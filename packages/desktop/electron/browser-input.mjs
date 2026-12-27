@@ -27,7 +27,8 @@ export function allowBrowserShortcuts(wc) {
   return allowed
 }
 
-function sendKey(wc, event) {
+function sendKey(wc, event, beforeInput) {
+  beforeInput?.()
   sendingKeys.add(wc)
   try {
     wc.sendInputEvent(event)
@@ -42,6 +43,7 @@ function watchEditKey(key, command) {
   let doc = document
   while (doc.activeElement?.contentDocument) doc = doc.activeElement.contentDocument
   const win = doc.defaultView
+  globalThis.applyBrowserEdit = command ? () => doc.execCommand(command) : undefined
   globalThis.browserEditKey = new Promise(resolve => {
     const finish = allowed => {
       win.removeEventListener('keydown', observe, true)
@@ -53,13 +55,7 @@ function watchEditKey(key, command) {
           event.shiftKey !== (command === 'redo') || event.key.toLowerCase() !== key) return
       win.removeEventListener('keydown', observe, true)
       // The event has finished propagating by the time the timer runs.
-      setTimeout(() => {
-        if (event.defaultPrevented) finish(false)
-        else if (command) {
-          doc.execCommand(command)
-          finish(false)
-        } else finish(true)
-      }, 0)
+      setTimeout(() => finish(!event.defaultPrevented), 0)
     }
     const timer = setTimeout(() => finish(false), 500)
     win.addEventListener('keydown', observe, true)
@@ -69,7 +65,7 @@ function watchEditKey(key, command) {
 const evaluate = (wc, code) =>
   answered('browser input', wc.executeJavaScriptInIsolatedWorld(INPUT_WORLD, [{ code }]), 2000)
 
-async function dispatchKey(wc, params, check) {
+async function dispatchKey(wc, params, check, beforeInput) {
   const { type, key = '', text, code, modifiers: mask = 0 } = params
   const char = type === 'char'
   const down = type === 'keyDown' || type === 'rawKeyDown'
@@ -87,21 +83,26 @@ async function dispatchKey(wc, params, check) {
     (mask === 4 ? macEdits.get(lower) : mask === 12 && lower === 'z' ? 'redo' : undefined)
   if (edit) {
     await evaluate(wc, `(${watchEditKey})(${JSON.stringify(lower)}, ${JSON.stringify(typeof edit === 'string' ? edit : null)})`)
-    check()
   }
 
-  sendKey(wc, { type, keyCode, modifiers })
+  sendKey(wc, { type, keyCode, modifiers }, beforeInput)
   // Electron treats keyDown as rawKeyDown. Give Blink the character as well.
-  if (type === 'keyDown' && text) sendKey(wc, { type: 'char', keyCode: text, modifiers })
+  if (type === 'keyDown' && text) sendKey(wc, { type: 'char', keyCode: text, modifiers }, beforeInput)
 
-  if (edit && await evaluate(wc, 'globalThis.browserEditKey')) {
-    check()
-    sendKey(wc, { ...edit, type: 'keyDown' })
+  if (!edit) return
+  check()
+  const useDefault = await evaluate(wc, 'globalThis.browserEditKey')
+  check()
+  if (!useDefault) return
+  if (typeof edit === 'string') {
+    await evaluate(wc, 'globalThis.applyBrowserEdit()')
+  } else {
+    sendKey(wc, { ...edit, type: 'keyDown' }, beforeInput)
     sendKey(wc, { ...edit, type: 'keyUp' })
   }
 }
 
-async function dispatchFrameKey(wc, send, params) {
+async function dispatchFrameKey(wc, send, params, beforeInput) {
   // A frame key has no corresponding OS event or app menu shortcut.
   const { nativeVirtualKeyCode: _native, isSystemKey: _system, ...event } = params
   if (process.platform === 'darwin' && !event.commands &&
@@ -113,7 +114,7 @@ async function dispatchFrameKey(wc, send, params) {
   }
   sendingKeys.add(wc)
   try {
-    return await send('Input.dispatchKeyEvent', event)
+    return await send('Input.dispatchKeyEvent', event, beforeInput)
   } finally {
     sendingKeys.delete(wc)
   }
@@ -160,7 +161,7 @@ export function createBrowserInput() {
     return emulating.get(wc)
   }
 
-  async function pointer(wc, method, params, check) {
+  async function pointer(wc, method, params, check, beforeInput) {
     const desk = wc.hostWebContents
     let work = pointers.get(desk)
     if (!work) {
@@ -173,8 +174,9 @@ export function createBrowserInput() {
     work.guests.add(wc.id)
     try {
       await work.ready
-      await keepPageFocused(wc)
       check()
+      await keepPageFocused(wc)
+      beforeInput()
       return await answered(method, wc.debugger.sendCommand(method, params))
     } finally {
       if (--work.count === 0) {
@@ -188,15 +190,17 @@ export function createBrowserInput() {
     }
   }
 
-  const keyboard = (wc, params, check, expectedFrame) => {
+  const keyboard = (wc, params, check, beforeInput, expectedFrame) => {
     const send = async () => {
       check()
-      const error = cause => new Error('The key could not be typed in that frame.', { cause })
-      const frame = await focusedFrameInput(wc, expectedFrame).catch(cause => { throw error(cause) })
+      const error = frameError('key', check)
+      const frame = await focusedFrameInput(wc, expectedFrame, check).catch(error)
       check()
-      if (frame) return dispatchFrameKey(wc, frame, params).catch(cause => { throw error(cause) })
-      typedKey.add(wc)
-      await dispatchKey(wc, params, check)
+      if (frame) return dispatchFrameKey(wc, frame, params, beforeInput).catch(error)
+      await dispatchKey(wc, params, check, () => {
+        beforeInput()
+        typedKey.add(wc)
+      })
       return {}
     }
     // In particular, a release that arrives while a shortcut is being
@@ -207,25 +211,36 @@ export function createBrowserInput() {
     void settled.then(() => { if (keyboards.get(wc) === settled) keyboards.delete(wc) })
     return work
   }
-  return async (wc, method, params, check, expectedFrame) => {
-    if (method === 'Input.dispatchKeyEvent') return keyboard(wc, params, check, expectedFrame)
+  const frameError = (input, check) => cause => {
+    check()
+    throw new Error(`The ${input} could not be typed in that frame.`, { cause })
+  }
+
+  return async (wc, method, params, check, options) => {
+    const beforeInput = () => {
+      check()
+      if (options?.input) options.input.dispatched = true
+    }
+    const expectedFrame = options?.expectedFrame
+    if (method === 'Input.dispatchKeyEvent') return keyboard(wc, params, check, beforeInput, expectedFrame)
     if (method === 'Input.insertText') {
       if (typeof params.text !== 'string') throw new Error('Give text to type on the page.')
       await keyboards.get(wc)
-      const error = cause => new Error('The text could not be typed in that frame.', { cause })
-      const frame = await focusedFrameInput(wc, expectedFrame).catch(cause => { throw error(cause) })
       check()
-      if (frame) return frame(method, params).catch(cause => { throw error(cause) })
+      const error = frameError('text', check)
+      const frame = await focusedFrameInput(wc, expectedFrame, check).catch(error)
+      check()
+      if (frame) return frame(method, params, beforeInput).catch(error)
       // sendInputEvent queues input and returns before Blink handles it.
       // Let the preceding keys reach the renderer before committing the text.
       if (typedKey.delete(wc)) await evaluate(wc, 'void 0')
-      check()
+      beforeInput()
       await answered(method, wc.insertText(params.text))
       return {}
     }
     // Chromium's composition command follows window focus, like its insertText.
     if (method === 'Input.imeSetComposition') throw new Error('Use Insert text to type into a page in the Browser pane.')
-    if (method.startsWith('Input.')) return pointer(wc, method, params, check)
+    if (method.startsWith('Input.')) return pointer(wc, method, params, check, beforeInput)
     return answered(method, wc.debugger.sendCommand(method, params))
   }
 }
