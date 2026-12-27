@@ -1,6 +1,7 @@
 import type { DatabaseSync, StatementSync } from 'node:sqlite'
 
 import { browserProfileStorageName, sessionBrowserProfile, sessionIndexCursorOf, type HistoryImportState, type HistorySummary, type HostParams, type HostResult, type Page, type RepoInfo, type RuntimeId, type SessionId, type SessionSummary, type WorkspaceFolderBinding } from '@harnessdesk/protocol'
+import { arrayOf, isBoolean, isNumber, isString, literalUnion, optional, optionalNullable, shape, tryParse, userContentValidator, type SessionQueue } from '@harnessdesk/protocol'
 
 import { dropSessionBody, openSessionDatabase } from './session-database.js'
 
@@ -160,7 +161,22 @@ const summaryWithCost = (row: Row): { summary: SessionSummary; cost: number | nu
 export const phoneCursorOf = (summary: Pick<SessionSummary, 'runtime' | 'id' | 'updatedAt' | 'lastCompletedAt'>, archived: boolean): string =>
   sessionIndexCursorOf({ updatedAt: lastActivity(summary), runtime: summary.runtime, id: summary.id }, archived ? 'only' : 'exclude')
 
-/** A list-only local index. Queries never read a transcript or ask an agent or Git. */
+const savedPausedQueue = shape({
+  status: literalUnion('paused'),
+  reason: optionalNullable(isString),
+  unconfirmedSend: optional(isBoolean),
+  messages: arrayOf(shape({
+    id: isString,
+    input: arrayOf(userContentValidator),
+    queuedAt: isNumber,
+    sendAt: optional(isNumber),
+    state: literalUnion('queued'),
+    person: isBoolean,
+    fixed: optional(isBoolean),
+  })),
+})
+
+/** The local conversation index. Queries never read a transcript or ask an agent or Git. */
 export class SessionIndex {
   readonly conversations: ConversationSegments
   readonly #db: DatabaseSync
@@ -176,6 +192,9 @@ export class SessionIndex {
   constructor(file: string, onChange?: (change: SessionIndexChange) => void) {
     this.#onChange = onChange
     this.#db = openSessionDatabase(file)
+    this.#db.exec(`CREATE TABLE IF NOT EXISTS paused_replies (
+      runtime TEXT NOT NULL, id TEXT NOT NULL, queue TEXT NOT NULL, PRIMARY KEY(runtime,id),
+      FOREIGN KEY(runtime,id) REFERENCES sessions(runtime,id) ON DELETE CASCADE)`)
     this.#db.exec(`CREATE TABLE IF NOT EXISTS phone_sessions (
       runtime TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(runtime,id),
       FOREIGN KEY(runtime,id) REFERENCES sessions(runtime,id) ON DELETE CASCADE)`)
@@ -851,6 +870,33 @@ export class SessionIndex {
   get(runtime: RuntimeId, id: SessionId): SessionSummary | null {
     const row = this.#row(runtime, id)
     return row ? summaryOf(row) : null
+  }
+
+  /** Keep a person's held replies with their conversation. Waiting queues stay in memory. */
+  savePausedReplies(runtime: RuntimeId, id: SessionId, queue: SessionQueue): void {
+    if (queue.status === 'paused' && queue.messages.length > 0) {
+      this.#db.prepare(`INSERT INTO paused_replies(runtime,id,queue) VALUES(?,?,?)
+        ON CONFLICT(runtime,id) DO UPDATE SET queue=excluded.queue`).run(runtime, id, JSON.stringify(queue))
+    } else {
+      this.#db.prepare('DELETE FROM paused_replies WHERE runtime=? AND id=?').run(runtime, id)
+    }
+  }
+
+  pausedReplies(): { runtime: RuntimeId; id: SessionId; queue: SessionQueue }[] {
+    const rows = this.#db.prepare(`SELECT p.runtime,p.id,p.queue FROM paused_replies p
+      JOIN sessions s ON s.runtime=p.runtime AND s.id=p.id WHERE s.removed_at IS NULL`).all() as
+      { runtime: RuntimeId; id: SessionId; queue: string }[]
+    return rows.flatMap(({ runtime, id, queue }) => {
+      try {
+        const raw: unknown = JSON.parse(queue)
+        const checked = tryParse(savedPausedQueue, raw)
+        if (checked.ok && checked.value.unconfirmedSend !== false && checked.value.messages.length > 0 &&
+            checked.value.messages.every(message => message.person && message.fixed === undefined)) {
+          return [{ runtime, id, queue: raw as SessionQueue }]
+        }
+      } catch { /* A damaged queue must never dispatch. */ }
+      return []
+    })
   }
 
   /** Keep the directory verified at creation or first use of an older conversation across index refreshes. */
