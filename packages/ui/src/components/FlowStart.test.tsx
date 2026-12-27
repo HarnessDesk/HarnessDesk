@@ -270,7 +270,7 @@ it('adds an installed runtime from a seat that requires held access without seat
   expect(onPolicy).not.toHaveBeenCalled()
 })
 
-it('names the model the agent’s own configuration starts a Seat with, not the catalogue default (#2323)', async () => {
+it('names the agent’s starting model and marks its starting effort as the default', async () => {
   const policy = TEAM_START_POLICIES['fix-and-review']
   const theStore = store({ entries: [], source: () => '', preview: emptyPreview,
     runtimes: [{ id: 'gamma', presentation: { name: 'Gamma' } } as never] })
@@ -279,13 +279,12 @@ it('names the model the agent’s own configuration starts a Seat with, not the 
     { id: 'sol-2', displayName: 'Sol 2', hidden: false, reasoningLevels: [], supportsImages: false },
   ])
   const note = 'Your configuration names sol-2.'
-  Object.assign(theStore, { startModelFor: vi.fn().mockResolvedValue({ model: 'sol-2', note }) })
+  Object.assign(theStore, { startModelFor: vi.fn().mockResolvedValue({ model: 'sol-2', effortLabel: 'Max', note }) })
   await act(async () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" onChange={() => {}} team={{ flow: policy, template: policy,
     preview: { ...emptyPreview(), seats: [seat('writer', false)] }, roster: new Map(), vars: {}, onVar: () => {}, onReadingChange: () => {}, onPolicy: () => {},
   }} /></StoreProvider>))
   expect(theStore.startModelFor).toHaveBeenCalledWith('gamma', '/repo')
-  expect(container.querySelector('[aria-label="Configure Writes"]')?.textContent).toContain('Gamma · Sol 2')
-  expect(container.querySelector('[aria-label="Configure Writes"]')?.textContent).not.toContain('Sol 1')
+  expect(container.querySelector('[aria-label="Configure Writes"]')?.textContent).toBe('Gamma · Sol 2 · Max (default)')
   await openConfiguration('Writes')
   expect(document.querySelector('[aria-label="Writes configuration"]')?.textContent).toContain(note)
 })
@@ -305,7 +304,7 @@ it('shows pinned model and effort from the automatic winner without making the r
     preview: { ...emptyPreview(), seats: [{ ...writer, plan: { ...writer.plan, candidates: [candidate({ seat: pinned, state: 'taken', reason: null })] } }] },
     roster: new Map(), vars: {}, onVar: () => {}, onReadingChange: () => {}, onPolicy,
   }} /></StoreProvider>))
-  expect(container.querySelector('[aria-label="Configure Writes"]')?.textContent).toContain('Gamma · Pinned model')
+  expect(container.querySelector('[aria-label="Configure Writes"]')?.textContent).toBe('Gamma · Pinned model · High')
   // A Seat that names its model does not ask the agent what it starts with (#2524).
   expect(theStore.startModelFor).not.toHaveBeenCalled()
   await openConfiguration('Writes')

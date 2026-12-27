@@ -13,6 +13,7 @@ import { decodeTerminalChunk, firstLocalUrl, lastPrintedLine } from '../lib/conv
 import { cacheTextSize, cachedTextSize, isTextSize, stepTextSize, type TextSize } from '../lib/text-size'
 import { applicableLevels, draftCarriedOf, readCarriedLevels, withCarriedLevel } from '../lib/carried-levels'
 import { readLastModels, startingModel, withLastModel } from '../lib/last-models'
+import { selectedChoice } from '../lib/options'
 import { approvalsProjectOf, draftApprovalsOf, draftApprovalsProject, draftStartFolder, hostApprovalsIn, withStartingApprovals, type HostApprovals } from '../lib/folder-approvals'
 import { isGitNotInstalled } from '../lib/git-view'
 import { canIsolateDraft, keepsWorkspacePlace } from '../lib/draft-isolation'
@@ -474,6 +475,8 @@ export const SCAN_REFRESH_MS = 5_000
 const FORGOTTEN_FOLDERS_KEPT = 2000
 
 export type UnheldCeilings = 'seat' | 'refuse'
+
+type StartModel = { readonly model: string; readonly note: string | null; readonly effortLabel: string | null }
 
 interface TerminalOpenOptions {
   readonly session?: SessionKey
@@ -4283,10 +4286,10 @@ export class AppStore {
    * nothing names one: the agent's own configuration settles it, so it is
    * read from the agent's new-session defaults (no composer pick applied),
    * never from the catalogue's default, which that configuration can
-   * override (#2323). The agent's own note on the model travels with it.
+   * override (#2323). The agent's note and current effort travel with it.
    * Null when the agent cannot say.
    */
-  startModelFor(runtime: RuntimeId, cwd?: string): Promise<{ readonly model: string; readonly note: string | null } | null> {
+  startModelFor(runtime: RuntimeId, cwd?: string): Promise<StartModel | null> {
     // Seats on the same agent and folder share one read while it is in flight (#2524).
     const key = JSON.stringify([runtime, cwd ?? null])
     const pending = this.#startModelReads.get(key)
@@ -4296,7 +4299,7 @@ export class AppStore {
     return read
   }
 
-  readonly #startModelReads = new Map<string, Promise<{ readonly model: string; readonly note: string | null } | null>>()
+  readonly #startModelReads = new Map<string, Promise<StartModel | null>>()
 
   /**
    * What a New Team closed without starting held, per project, for the dialog to come back as it was. Kept for this
@@ -4304,15 +4307,18 @@ export class AppStore {
    */
   readonly keptTeamDrafts = new Map<string, unknown>()
 
-  async #readStartModel(runtime: RuntimeId, cwd?: string): Promise<{ readonly model: string; readonly note: string | null } | null> {
+  async #readStartModel(runtime: RuntimeId, cwd?: string): Promise<StartModel | null> {
     // `fresh`: a Composer or Settings pick already applied to the shared draft
     // is not what a bare Seat starts with, so it must not be read back here.
     const options = await this.transport.request('runtime/sessionDefaults', { runtime, ...(cwd ? { cwd } : {}), fresh: true }).catch(() => null)
-    const option = options ? findOption(options, 'model') : undefined
+    if (!options) return null
+    const option = findOption(options, 'model')
     if (option?.type !== 'select' || typeof option.currentValue !== 'string' || !option.currentValue) return null
     // The note belongs to the selected choice; `description` describes the control.
-    const choice = option.choices.find(one => one.value === option.currentValue)
-    return { model: option.currentValue, note: choice?.description?.trim() || null }
+    const effort = options.find(one => one.category === 'thought_level' && one.type === 'select')
+    const effortLabel = effort?.type === 'select' && effort.currentValue
+      ? selectedChoice(effort)?.label || effort.currentValue : null
+    return { model: option.currentValue, note: selectedChoice(option)?.description?.trim() || null, effortLabel }
   }
 
   runtimeResources() { return this.transport.request('runtime/resources', {}) }

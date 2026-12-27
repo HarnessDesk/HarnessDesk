@@ -1097,18 +1097,19 @@ export const TeamSeatControls = ({ flowRole, label, root, seat, automaticSeat, a
   }, [runtime, store])
   // A Seat that names no model runs whatever the agent's own configuration
   // starts with, which can differ from the catalogue's default (#2323).
-  const [start, setStart] = useState<{ key: string; model: string | null; note: string | null } | null>(null)
+  const [start, setStart] = useState<{ key: string; value: Awaited<ReturnType<typeof store.startModelFor>> } | null>(null)
   // A Seat that names its model never shows the start model, so it is not read:
   // the read can wake an idle runtime and leave a probe conversation behind (#2524).
   const startKey = runtime && !effectiveSeat?.model ? JSON.stringify([runtime, root ?? null]) : null
   useEffect(() => {
     let live = true
     if (runtime && startKey) void store.startModelFor(runtimeId(runtime), root).then(
-      found => { if (live) setStart({ key: startKey, model: found?.model ?? null, note: found?.note ?? null }) },
-      () => { if (live) setStart({ key: startKey, model: null, note: null }) })
+      value => { if (live) setStart({ key: startKey, value }) },
+      () => { if (live) setStart({ key: startKey, value: null }) })
     return () => { live = false }
   }, [runtime, root, startKey, store])
   const started = start?.key === startKey ? start : null
+  const defaults = started?.value
   const models = catalog.runtime === runtime ? catalog.models : runtime === snapshot.activeRuntime ? snapshot.models : []
   const listedModels = withoutRepeatedNames({
     type: 'select', id: 'model', label: 'Model', currentValue: effectiveSeat?.model ?? '',
@@ -1116,7 +1117,7 @@ export const TeamSeatControls = ({ flowRole, label, root, seat, automaticSeat, a
   }).choices
   const modelNames = new Map<string, number>()
   for (const one of listedModels) modelNames.set(one.label, (modelNames.get(one.label) ?? 0) + 1)
-  const startModel = started?.model ?? null
+  const startModel = defaults?.model ?? null
   // Only an agent that cannot say what it starts with is taken at its catalogue's word.
   const model = effectiveSeat?.model || startModel ? models.find(one => one.id === (effectiveSeat?.model ?? startModel))
     : started ? models.find(one => one.isDefault) : undefined
@@ -1166,8 +1167,10 @@ export const TeamSeatControls = ({ flowRole, label, root, seat, automaticSeat, a
     ? models.find(one => one.id === effectiveSeat.model)?.displayName ?? effectiveSeat.model
     : startModel ? model?.displayName ?? startModel : model?.displayName
   const summary = [runtimeName, modelName].filter(Boolean).join(' · ')
-  // The chip carries a chosen effort too, so a reset is never invisible (#2437).
-  const effortName = effectiveSeat?.effort ? model?.reasoningLevels.find(one => one.id === effectiveSeat.effort)?.label ?? effectiveSeat.effort : null
+  const defaultEffort = !effectiveSeat?.effort && defaults?.effortLabel ? `${defaults.effortLabel} (default)` : null
+  const effortName = effectiveSeat?.effort
+    ? model?.reasoningLevels.find(one => one.id === effectiveSeat.effort)?.label ?? effectiveSeat.effort
+    : defaultEffort
   const chip = [summary, effortName].filter(Boolean).join(' · ')
   // A model change keeps the effort the new model also offers; one it does
   // not offer is dropped, and the Effort row says so until the next change.
@@ -1189,14 +1192,15 @@ export const TeamSeatControls = ({ flowRole, label, root, seat, automaticSeat, a
   const tagRole = useCallback((node: HTMLButtonElement | null) => { if (node && flowRole) node.dataset.flowRole = flowRole }, [flowRole])
   if (display) return <Text role="meta" truncate title={summary}>{summary}</Text>
   return <Popover fullWidth aria-label={`Configure ${label}`} title={chip} disabled={disabled} focusableWhenDisabled align="right" drop="up" panelWidth="fixed" triggerRef={tagRole}
-    triggerVariant={{ variant: 'outline', size: 'sm' }}
-    label={<><Text role="row" truncate>{chip}</Text><CaretIcon size={13} /></>}>
+    triggerVariant={{ variant: 'outline', size: defaultEffort ? 'wrap' : 'sm' }}
+    label={<><Text role="row" align={defaultEffort ? 'center' : undefined} truncate={!defaultEffort}
+      className={defaultEffort ? 'wrap-anywhere' : undefined}>{chip}</Text><CaretIcon size={13} /></>}>
     {() => <div role="group" aria-label={`${label} configuration`}>
       <Rows>
         <Row layout="aligned-control" title="Runtime" control={<TeamSeatPicker label={`Runtime for ${label}`} title={selectedRuntime?.presentation.name ?? automaticName ?? undefined} disabled={disabled} value={seat?.runtime ?? ''} choices={agentChoices} addChoices={addChoices}
           onChange={chooseRuntime} onOpenChange={checkUnknown} />} />
         {effectiveSeat && <>
-          <Row layout="aligned-control" title="Model" desc={!effectiveSeat.model && started?.note ? started.note : undefined} control={<TeamSeatPicker label={`Model for ${label}`} disabled={disabled} value={effectiveSeat.model ?? ''}
+          <Row layout="aligned-control" title="Model" desc={defaults?.note ?? undefined} control={<TeamSeatPicker label={`Model for ${label}`} disabled={disabled} value={effectiveSeat.model ?? ''}
             choices={[{ value: '', label: 'Default model' },
               ...(effectiveSeat.model && !models.some(one => one.id === effectiveSeat.model) ? [{ value: effectiveSeat.model, label: effectiveSeat.model }] : []),
               ...listedModels.map(one => ({ value: one.value, label: one.label, hint: (modelNames.get(one.label) ?? 0) > 1 ? one.value : undefined }))]}
