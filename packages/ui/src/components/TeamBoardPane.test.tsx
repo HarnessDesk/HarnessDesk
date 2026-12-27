@@ -1309,6 +1309,25 @@ it('a run stalled by one card leaves a sibling that already finished alone', asy
   expect(column('Needs you').textContent).toContain('Needs you2')
 })
 
+it('shows completed Run cards under Done with the first line of a saved task as its heading', async () => {
+  const task = intent({ id: 1, state: 'done', role: 'writer', title: 'Update the checkout guide\nInclude the new retry examples' })
+  const execution = {
+    id: 'finished-run', goal: ROOM, version: 2, state: 'settled', end: { kind: 'complete' },
+    reason: null, operations: [], legacyRun: null,
+    document: { format: 'agents', flow: { roles: [{ id: 'writer', kind: 'agent' }] } },
+    rounds: [{ n: 1, role: 'writer', cards: [1], seats: [], evidence: [], state: 'closed', cause: 'seed' }],
+  }
+  const { store } = rig([task])
+  const snapshot = { ...store.getSnapshot(), flowExecutions: new Map([[execution.id, execution]]) }
+  await render({ ...store, getSnapshot: () => snapshot } as unknown as AppStore)
+
+  const card = column('Done').querySelector('[data-task-target="1"]')!
+  expect(card.querySelector('h4')?.textContent).toBe('Update the checkout guide')
+  expect(card.textContent).toContain('Include the new retry examples')
+  expect(column('Ready').querySelector('[data-task-target="1"]')).toBeNull()
+  expect(container.textContent).not.toContain('Checking current evidence')
+})
+
 const chipsOf = (id: number): HTMLButtonElement | null =>
   container.querySelector<HTMLButtonElement>(`button[aria-label^="What the desk observed on #${id}"]`)
 

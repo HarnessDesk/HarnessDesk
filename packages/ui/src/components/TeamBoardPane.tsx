@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   PERSON_ADDITIONS_LABEL,
   sessionKey,
+  splitCardTitle,
   type BoardEvidence,
   type CardEvidence,
   type CheckUnseen,
@@ -392,7 +393,6 @@ export const TeamBoardPane = ({ room, focusCard }: { room: string; focusCard?: n
   }, [store, room])
   const evidence = snapshot.boardEvidence.get(room)
   const evidenceFailed = snapshot.boardEvidenceFailed.has(room)
-  const waitingForEvidence = evidence === undefined && intents.some((intent) => intent.state === 'done')
   useEffect(() => {
     let live = true
     void store
@@ -480,10 +480,10 @@ export const TeamBoardPane = ({ room, focusCard }: { room: string; focusCard?: n
     const out = new Map<number, Placement>()
     const pending = new Set(executions.flatMap(run => [...pendingFlowCards(run, snapshot.pendingConsent)]))
     for (const intent of intents) {
-      // A completed card's column is an evidence verdict. Until the first
-      // read succeeds, omitting it is honest; “nothing checked” is not.
-      if (intent.state === 'done' && evidence === undefined) continue
       const role = flowStepOf(intent, flowRun, executions)
+      // A live Run's completed card is an evidence verdict. Until the first
+      // read succeeds, omitting it is honest; “nothing checked” is not.
+      if (intent.state === 'done' && evidence === undefined && !role?.finished) continue
       out.set(
         intent.id,
         role?.kind === 'consent' && pending.has(intent.id)
@@ -541,8 +541,9 @@ export const TeamBoardPane = ({ room, focusCard }: { room: string; focusCard?: n
     return out
   }, [intents, placed])
   const shown = COLUMNS.filter(
-    (column) => column.id !== 'aside' || (byColumn.get('aside')?.length ?? 0) > 0,
+    (column) => (column.id !== 'aside' && column.id !== 'done') || (byColumn.get(column.id)?.length ?? 0) > 0,
   )
+  const waitingForEvidence = evidence === undefined && intents.some(intent => !placed.has(intent.id))
 
   /* The reason is only ever passed when there is one: `block` is the only verb
      that reads it, and handing the other four an explicit `undefined` makes
@@ -621,8 +622,8 @@ export const TeamBoardPane = ({ room, focusCard }: { room: string; focusCard?: n
             }
           >
             {evidenceFailed
-              ? 'The desk could not read the current facts, so completed work has not been placed.'
-              : 'Completed work will be placed after the desk reads its current facts.'}
+              ? 'The desk could not read the current facts for the remaining completed cards.'
+              : 'The remaining completed cards will be placed after the desk reads their current facts.'}
           </Banner>
         )}
   </> : null
@@ -687,7 +688,7 @@ export const TeamBoardPane = ({ room, focusCard }: { room: string; focusCard?: n
           )} />
         ) : (
           <Board derived data-layout="columns">
-            {['needs', 'working', 'review', 'todo', 'ready', 'aside'].flatMap(id => shown.filter(column => column.id === id)).map((column) => {
+            {['needs', 'working', 'review', 'todo', 'ready', 'done', 'aside'].flatMap(id => shown.filter(column => column.id === id)).map((column) => {
               const cards = byColumn.get(column.id) ?? []
               return (
                 <BoardColumn key={column.id} title={column.title} count={cards.length} data-column={column.id}>
@@ -924,7 +925,8 @@ const IntentCard = ({
   const host = role?.kind === 'job' || role?.kind === 'consent'
   const restricted = host || Boolean(hostRun?.providers && (hostRun.state === 'stopped' || hostRun.state === 'stalled'))
   const hostWork = host && hostRun ? <FlowHostWork execution={hostRun} card={intent.id} /> : null
-  const cardTitle = attempt ?? intent.title
+  const heading = splitCardTitle(intent.title)
+  const cardTitle = attempt ?? heading.title
   const checkOperation = role?.kind === 'check' && role.run
     ? snapshot.flowExecutions.get(role.run)?.operations.find((one) => one.kind === 'check' && one.card === intent.id)
     : null
@@ -933,7 +935,8 @@ const IntentCard = ({
   const openReviewDialog = (): void => { if (role?.review && role.run) setReviewDialog('review') }
   const openAnswerDialog = (): void => { if (role && !record) setReviewDialog(role.unchanged ? 'review' : 'answer') }
 
-  const { assignee, holderName, holderSeat, note, dependency } = jobCopy(intent, room, snapshot)
+  const { assignee, holderName, holderSeat, note: cardNote, dependency } = jobCopy(intent, room, snapshot)
+  const note = [...new Set([cardNote, heading.body, role?.finished ? stepWords(intent.detail) : null].filter(Boolean))].join('\n\n') || null
   const record = isRecord(snapshot.goals.get(room))
   const session = assignee
     ? snapshot.sessions.get(sessionKey(assignee.runtime, assignee.sessionId as SessionId))

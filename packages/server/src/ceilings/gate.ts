@@ -515,7 +515,9 @@ export class GatedRegistry implements CapabilityRegistry {
           hookAsk: true as const,
           toolPlugin: owner.plugin,
           toolPluginName: owner.pluginName,
-          deadlineAt: Date.now() + HOOK_ASK_MS,
+          deadlineAt: askers.every(({ plugin }) =>
+            plugin.identity.id === 'guardrails' && plugin.identity.source?.kind === 'builtin')
+            ? undefined : Date.now() + HOOK_ASK_MS,
           digest: randomUUID(),
           details: [
             { key: 'tool-plugin', label: 'Tool provider', value: owner.pluginName },

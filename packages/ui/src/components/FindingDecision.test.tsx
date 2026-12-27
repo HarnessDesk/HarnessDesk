@@ -5,6 +5,7 @@ import type { FindingRunView, GoalView } from '@harnessdesk/protocol'
 
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppStore } from '../state/store'
+import { PREVIEW_FINDINGS } from '../preview/findings-fixture'
 import { FindingDecision } from './FindingDecision'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -19,6 +20,8 @@ const view = (over: Partial<FindingRunView> = {}): FindingRunView => ({
   boundPr: { repo: 'acme/widgets', pr: 7 }, unbound: null, undecidable: null,
   ...over,
 })
+
+const waiting = PREVIEW_FINDINGS.slice(0, 2)
 
 const rig = (decideFindingRun: (input: unknown) => Promise<FindingRunView>): AppStore => {
   const snapshot = emptySnapshot()
@@ -88,7 +91,7 @@ it('a stop that is not the round ceiling shows no count field, and never sends r
   const onClose = vi.fn()
   render(store, {
     goal: 'g1',
-    view: view({ ceilingStop: false, reason: 'Review the new regression or security finding before continuing.' }),
+    view: view({ ceilingStop: false, reason: 'Two rounds ended without new evidence.' }),
     onClose,
   })
 
@@ -147,11 +150,11 @@ it('a run whose Goal is wrapped greys every action and says why, and sends nothi
   const decideFindingRun = vi.fn(async () => view())
   const store = rig(decideFindingRun as never)
   const undecidable = 'This Goal is wrapped. Its findings are history here; carry them into an open Goal to decide them.'
-  render(store, { goal: 'g1', view: view({ undecidable, pendingExceptions: ['finding-0002'] }), onClose: () => {} })
+  render(store, { goal: 'g1', view: view({ undecidable }), onClose: () => {} })
   expect(document.body.textContent).toContain(undecidable)
   const actions = [...document.querySelectorAll('button')].filter((one) =>
-    ['Authorise another round', 'Merge anyway', 'Drop', 'Admit selected', 'Decline selected'].includes(one.textContent ?? ''))
-  expect(actions).toHaveLength(5)
+    ['Authorise another round', 'Merge anyway', 'Drop', 'Send back to the writer', 'Not a problem'].includes(one.textContent ?? ''))
+  expect(actions).toHaveLength(3)
   expect(actions.every((one) => (one as HTMLButtonElement).disabled)).toBe(true)
   expect(decideFindingRun).not.toHaveBeenCalled()
 })
@@ -177,31 +180,22 @@ const wrapsLater = (store: AppStore, goal: string): (() => void) => {
 
 const finals = (): HTMLButtonElement[] =>
   [...document.querySelectorAll<HTMLButtonElement>('button')].filter((one) =>
-    ['Authorise another round', 'Merge anyway', 'Drop', 'Admit selected', 'Decline selected'].includes(one.textContent ?? ''))
+    ['Authorise another round', 'Merge anyway', 'Drop', 'Send back to the writer', 'Not a problem'].includes(one.textContent ?? ''))
 
 it('a decision already open stops offering its actions when the Team wraps, though the run it read still looks open', async () => {
   const decideFindingRun = vi.fn(async () => view())
   const store = rig(decideFindingRun as never)
   const wrap = wrapsLater(store, 'g1')
-  render(store, { goal: 'g1', view: view({ pendingExceptions: ['finding-0002'] }), onClose: () => {} })
+  render(store, { goal: 'g1', view: view({ pendingExceptions: [waiting[0]!.id], waitingFindings: waiting.slice(0, 1) }), onClose: () => {} })
 
-  // While the Team is open every action is on: a chosen exception and a
-  // reason are all it takes to arm the five.
-  act(() => document.querySelector<HTMLButtonElement>('[role="switch"]')!.click())
-  const textarea = document.querySelector('textarea')!
-  act(() => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(textarea, 'the ceiling was reached, one more try')
-    textarea.dispatchEvent(new Event('input', { bubbles: true }))
-  })
-  expect(finals()).toHaveLength(5)
-  expect(finals().every((one) => !one.disabled)).toBe(true)
+  expect(finals()).toHaveLength(2)
+  expect(finals().every(one => !one.disabled)).toBe(true)
   expect(document.body.textContent).not.toContain('This Team is wrapped')
 
   wrap()
 
-  expect(finals()).toHaveLength(5)
+  expect(finals()).toHaveLength(2)
   expect(finals().every((one) => one.disabled)).toBe(true)
-  expect(finals().every((one) => one.title === 'This Team is wrapped')).toBe(true)
   expect(document.body.textContent).toContain('This Team is wrapped')
   for (const one of finals()) act(() => one.click())
   await act(async () => {})
@@ -218,42 +212,23 @@ it('the host’s own reason for a closed run still reads first when it has one',
   expect(finals().every((one) => one.disabled && one.title === undecidable)).toBe(true)
 })
 
-it('a run with nothing pending greys both exception buttons with their reason', () => {
-  const store = rig((async () => view()) as never)
-  render(store, { goal: 'g1', view: view({ pendingExceptions: [] }), onClose: () => {} })
-  expect(document.body.textContent).toContain('No exceptions are pending.')
-  const admit = [...document.querySelectorAll('button')].find((one) => one.textContent === 'Admit selected')! as HTMLButtonElement
-  const decline = [...document.querySelectorAll('button')].find((one) => one.textContent === 'Decline selected')! as HTMLButtonElement
-  expect(admit.disabled).toBe(true)
-  expect(admit.title).toBe('No exceptions are pending.')
-  expect(decline.disabled).toBe(true)
-  expect(decline.title).toBe('No exceptions are pending.')
-})
-
-it('admitting a selected pending exception dispatches exactly that id, reachable from the dialog', async () => {
-  const decideFindingRun = vi.fn(async () => view())
+it('sending a finding back keeps the dialog open for the other finding and accepts an optional reason', async () => {
+  const stillWaiting = view({ pendingExceptions: [waiting[1]!.id], waitingFindings: waiting.slice(1) })
+  const decideFindingRun = vi.fn(async () => stillWaiting)
   const store = rig(decideFindingRun as never)
   const onClose = vi.fn()
-  render(store, { goal: 'g1', view: view({ pendingExceptions: ['finding-0002', 'finding-0005'] }), onClose })
-
-  const admit = [...document.querySelectorAll('button')].find((one) => one.textContent === 'Admit selected')! as HTMLButtonElement
-  expect(admit.disabled).toBe(true) // nothing selected yet
-
-  const switches = [...document.querySelectorAll<HTMLButtonElement>('[role="switch"]')]
-  expect(switches).toHaveLength(2)
-  act(() => switches[0]!.click())
-  expect(admit.disabled).toBe(false)
-
+  render(store, { goal: 'g1', view: view({ pendingExceptions: waiting.map(one => one.id), waitingFindings: waiting }), onClose })
+  expect(document.body.textContent).not.toContain('Authorise another round')
   const textarea = document.querySelector('textarea')!
   act(() => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(textarea, 'reviewed and it is real')
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(textarea, 'Seen in the retry')
     textarea.dispatchEvent(new Event('input', { bubbles: true }))
   })
-  await act(async () => { admit.click() })
-  expect(decideFindingRun).toHaveBeenCalledTimes(1)
-  expect(decideFindingRun).toHaveBeenCalledWith({
+  const sendBack = finals().find(one => one.textContent === 'Send back to the writer')!
+  await act(async () => sendBack.click())
+  expect(decideFindingRun).toHaveBeenCalledExactlyOnceWith({
     goal: 'g1', run: 'run-1', round: 2, stamp: 'stamp-1',
-    action: { kind: 'admit-exceptions', findings: ['finding-0002'] }, reason: 'reviewed and it is real',
+    action: { kind: 'decide-findings', back: [waiting[0]!.id], dismiss: [] }, reason: 'Seen in the retry',
   })
-  expect(onClose).toHaveBeenCalledTimes(1)
+  expect(onClose).not.toHaveBeenCalled()
 })

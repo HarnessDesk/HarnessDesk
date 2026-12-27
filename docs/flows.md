@@ -388,10 +388,10 @@ A v2 Flow's rule has one more condition, about the findings ledger rather than
 the answers: `when: { every: [approve], findings: open }` is met when the
 round that just finished raised findings that are still open and that no
 person declined. It is how an approve that still lists findings goes back to
-the writer. Three limits keep it from becoming a loop: a rule that names it
-fires at most once in a run; it is passed over when the run's round budget
-cannot hold the repair, its re-review and the handoff after it; and a
-declined exception does not count. When it is passed over, the next rule
+the writer. For advisory findings, the rule fires once per run and needs room
+for the repair, its re-review and the handoff. A blocking regression, a
+first-review blocking security finding or a finding sent back by the person
+can use the rule whenever another writer round remains. Dismissed findings are excluded. When the rule is passed over, the next rule
 fires as it would have, and a card may say how many findings are open with
 `{{findings.open}}`, so nothing is dropped without being counted. The
 writer reads what it was sent back for with `list_findings`. `finding/list`
@@ -1129,7 +1129,13 @@ design problem. A run saved before budgets existed keeps running as it was.
 The budget counts rounds the way the engine runs them; the Team's Run facts
 and the Teams list count the way a person reads a review loop, one write and
 its review as one round, so the built-in Write and review's `rounds: 7` is
-**up to three rounds** there, as its summary says.
+**up to three rounds** there, as its summary says. When **Check the change
+with** is set in New Team, the same three-cycle limit allows ten engine
+rounds. The check runs on the committed change before the reviewer opens.
+Failure hands its captured output to the next writer and uses the same run
+budget. The reviewer can also rerun it with `run_check` because the check is
+marked `onRequest`. The final handoff requires a passing automatic check at
+the approved revision. An empty command leaves the direct review route.
 
 **Findings are a ledger.** A reviewer raises each finding with
 `raise_finding` against a candidate it was offered; the writer claims a
@@ -1139,9 +1145,11 @@ card may also withdraw its own mistaken finding while it is still open;
 the reason is required and stays in the finding’s history. It cannot
 confirm a repair or reject one from that card. A claimed
 repair stays blocking until then. The first review of a subject freezes
-the blocking set; a later ordinary finding is advisory, and a regression
-or security finding that set does not hold, blocking or not and on any
-review, waits for a person. A ready rule also waits
+the blocking set. A later ordinary finding is advisory. A blocking
+regression or a first-review blocking security finding goes back to the
+writer while the agreed rounds allow it. A non-blocking regression, a
+non-blocking security finding or a new security finding on a later review
+waits for the person. A ready rule also waits
 while an admitted blocker is unresolved. A review round with several
 reviewers is blind until it closes: no reviewer reads another's card,
 context, findings or messages through the desk. A later review is handed a
@@ -1357,13 +1365,18 @@ approved, and no reviewer has read the new head since, its candidate carries
 abandons the person card ("Sent back for another review") and opens a new
 round of the role that reviewed, with the same title, brief and dependencies
 as the round that approved, on the moved head. An approve there opens a fresh
-person card. The Run saves the request and replays the same round after a restart.
+person card. With a command set in Write and review, the check runs on the
+moved head before the fresh review. The Run saves the request and replays the
+same round after a restart.
+
 On the merge step, **Send back to the writer…** takes up to 1,000 characters of
 feedback. The writer receives those words on a card starting from the approved
-commit. A fresh review follows the writer's revision and returns the next
-approval to you. The requested pass is part of the Run's record and uses none
-of the automatic round budget. Any further repair the Flow starts on its own
-uses its ordinary budget. The separate limits on unattended trigger work still apply.
+commit. If configured, the check runs on the revised commit before the fresh
+review. The Run still pauses for pending findings before returning the next
+approval to you. The requested pass uses none of the automatic round budget.
+Any further repair the Flow starts on its own uses its ordinary budget.
+The separate limits on unattended trigger work still apply.
+
 Write and review's
 person card reads `revision {{evidence.review.short}} on
 {{evidence.review.branch}}`: the approved revision's first seven characters and
@@ -1443,7 +1456,14 @@ progress; a run already saved keeps whatever it started with, even across a
 restart. Two rejected repairs of one finding stop the run early, at any round,
 because that is a design problem rather than a patch loop.
 
-Stopping is never silent, and never final. A run that hits its ceiling, its
+First-review blocking findings go to the writer, including security findings.
+Security findings outside that baseline and non-blocking regressions wait
+for a decision. **Decide findings** on Work shows the title and file and asks whether to send each one
+back to the writer or dismiss it. After the final decision, the Run resumes
+within the existing round allowance and evaluates its usual routing and stops.
+A blocking regression goes into the repair set without a decision.
+
+A run that hits its ceiling, its
 idle limit or a rejected repair loop stalls with the reason on the Goal's
 findings status, and a person chooses from there: **another round** (one
 transition past the stop, consumed once — a repair *and* a review may need two

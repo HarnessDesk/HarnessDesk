@@ -686,12 +686,19 @@ const findingRequest: Validator<string> = (value, path = '') => {
   }
   return text
 }
-const findingIds: Validator<string[]> = (value, path = '') => {
-  const ids = arrayOf(findingId)(value, path)
-  if (ids.length < 1 || ids.length > 200) throw new ValidationError(path, 'expected 1 to 200 findings')
+const findingIdList = (id: Validator<string>, min: number): Validator<string[]> => (value, path = '') => {
+  if (!Array.isArray(value) || value.length < min || value.length > 200) throw new ValidationError(path, `expected ${min} to 200 findings`)
+  const ids = arrayOf(id)(value, path)
   if (new Set(ids).size !== ids.length) throw new ValidationError(path, 'expected each finding once')
   return ids
 }
+const findingIds = findingIdList(findingId, 1)
+const findingChoices = findingIdList(findingId, 0)
+const phoneFindingChoices = findingIdList((value, path = '') => {
+  const id = isString(value, path)
+  if (!/^f-[a-f0-9]{16}$/.test(id)) throw new ValidationError(path, 'expected a finding id from the read')
+  return id
+}, 0)
 const findingReason: Validator<string> = (value, path = '') => atMost(4096, isFilled)(value, path)
 const findingRoundCount: Validator<number> = (value, path = '') => {
   const number = isNumber(value, path)
@@ -704,6 +711,7 @@ const findingDecisionAction = taggedUnion<FindingDecisionAction, 'kind'>('kind',
   drop: goalShape({ kind: literalUnion('drop') }),
   'admit-exceptions': goalShape({ kind: literalUnion('admit-exceptions'), findings: findingIds }),
   'decline-exceptions': goalShape({ kind: literalUnion('decline-exceptions'), findings: findingIds }),
+  'decide-findings': goalShape({ kind: literalUnion('decide-findings'), back: findingChoices, dismiss: findingChoices }),
   adjudicate: goalShape({
     kind: literalUnion('adjudicate'), finding: findingId, state: literalUnion('open', 'repaired', 'withdrawn'),
   }),
@@ -735,10 +743,16 @@ const findingValidators = {
   }),
   'finding/publication': goalShape({ goal: goalId, revision: goalInteger(0), enabled: isBoolean }),
   'finding/run': goalShape({ goal: goalId, run: findingRun }),
-  'finding/decide': goalShape({
-    goal: goalId, run: findingRun, round: goalInteger(1), stamp: goalHex([64]),
-    action: findingDecisionAction, reason: findingReason,
-  }),
+  'finding/decide': (value: unknown, path = '') => {
+    const input = goalShape({
+      goal: goalId, run: findingRun, round: goalInteger(1), stamp: goalHex([64]),
+      action: findingDecisionAction, reason: atMost(4096, isString),
+    })(value, path)
+    if (input.action.kind !== 'decide-findings' && input.action.kind !== 'admit-exceptions' && input.action.kind !== 'decline-exceptions') {
+      findingReason(input.reason, `${path}.reason`)
+    }
+    return input
+  },
   'finding/publications': goalShape({ goal: goalId, run: findingRun }),
   'finding/publish': goalShape({ goal: goalId, run: findingRun, action: findingPublishAction }),
 }
@@ -1593,7 +1607,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'workspace/team/run/read': phoneShape({ id: phoneText(128) }),
   'workspace/team/changes': phoneShape({ id: phoneText(128) }),
   'workspace/team/stop': phoneShape({ id: phoneText(128), run: phoneText(128), key: phoneStartKey, device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
-  'workspace/session/start': phoneShape({ images: optional(phoneImages), text: phoneText(32_000), project: optional(phoneText(120)), agent: optional(phoneText(120)), model: optional(phoneText(300)), effort: optional(literalUnion('low', 'medium', 'high', 'extra')), permissions: optional(phonePermissionPicks), key: optional(phoneStartKey), device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
+  'workspace/session/start': phoneShape({ images: optional(phoneImages), text: phoneText(32_000), project: optional(phoneText(120)), worktree: optional(isBoolean), agent: optional(phoneText(120)), model: optional(phoneText(300)), effort: optional(literalUnion('low', 'medium', 'high', 'extra')), permissions: optional(phonePermissionPicks), key: optional(phoneStartKey), device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
   'workspace/session/send': phoneShape({ images: optional(phoneImages), id: phoneText(300), text: phoneText(32_000), key: optional(phoneStartKey), device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
   'workspace/session/option': phoneShape({ id: phoneText(300), optionId: phoneText(120), value: phoneText(300) }),
   'workspace/session/rename': phoneShape({ id: phoneText(300), title: (value, path) => phoneText(200)(value, path).trim() }),
@@ -1614,6 +1628,10 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'workspace/session/tasks': phoneShape({ id: phoneText(300) }),
   'workspace/session/task/stop': phoneShape({ id: phoneText(300), task: phoneText(300), token: phoneText(64) }),
   'workspace/team/findings': phoneShape({ id: phoneText(128) }),
+  'workspace/team/findings/decide': phoneShape({
+    id: phoneText(128), stamp: goalHex([64]), key: phoneStartKey, back: phoneFindingChoices, dismiss: phoneFindingChoices,
+    device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)),
+  }),
   'workspace/team/check/preview': phoneShape({ id: phoneText(128), check: phoneText(120), key: phoneStartKey, device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
   'workspace/team/check/retry': phoneShape({ id: phoneText(128), check: phoneText(120), key: phoneStartKey, device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
   'workspace/session/changes': phoneShape({ id: phoneText(300) }),

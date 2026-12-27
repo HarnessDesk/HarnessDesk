@@ -513,6 +513,83 @@ test('a phone that may no longer run things, is gone or has paired again while i
   assert.deepEqual(said, [])
 })
 
+test('a Team seat reply from a browser keeps its key and checks device rights as it goes', async t => {
+  const { host, runtime, work, setTiers, setKind } = await desk(t)
+  setKind('browser')
+  runtime.hostApprovalsOffered = true
+  const { goal } = await host.call('goal/create', { root: work, sentence: 'Fix the banner' })
+  const seat = await host.call('goal/seat', { goal: goal.id, agent: 'implementer' })
+  const id = `${seat.session.runtime}:${seat.session.sessionId}`
+  const live = await until(async () => runtime.sessions.get(seat.session.sessionId), 'the seat')
+  const at = { runtime: runtime.info.id, sessionId: live.id }
+  const record = host.registry.get(at.runtime, at.sessionId)!
+  const said: string[] = []
+  runtime.onSend = (_live, text) => { said.push(text) }
+  const reply = { id, text: 'Check the narrow layout', key: KEY, ...PHONE }
+
+  await live.setOption(HOST_APPROVALS_OPTION_ID, 'allow')
+  setTiers(['read', 'run'])
+  await assert.rejects(host.call('workspace/session/send', reply), /does not ask before it runs commands/)
+  assert.deepEqual(record.queue.messages, [])
+
+  setTiers(['read', 'run', 'answer'])
+  assert.deepEqual(await host.call('workspace/session/send', reply), { queued: true })
+  assert.deepEqual(await host.call('workspace/session/send', reply), { queued: true })
+  assert.equal(record.queue.messages.length, 1)
+  setTiers(['read', 'answer'])
+  live.finish()
+  await until(async () => record.queue.status === 'paused' || null, 'the revoked browser reply to be held')
+  assert.deepEqual(said, [])
+
+  await host.call('turn/queue/flush', at)
+  await until(async () => said.length === 1 || null, 'the desk to release the reply')
+  assert.deepEqual(said, [reply.text])
+
+  live.finish()
+  await until(async () => record.running.size === 0 || null, 'the turn to end')
+  await host.call('goal/release', { goal: goal.id, seat: seat.id })
+  setTiers(['read', 'run', 'answer'])
+  await assert.rejects(host.call('workspace/session/send', { ...reply, key: KEY.replace(/11$/, '12') }), /not a session this desk can show/)
+  assert.deepEqual(said, [reply.text])
+})
+
+test('a browser adding words to a Team seat must hold its rights through delivery', async t => {
+  const { host, runtime, work, setTiers, setKind } = await desk(t)
+  setKind('browser')
+  runtime.hostApprovalsOffered = true
+  const { goal } = await host.call('goal/create', { root: work, sentence: 'Fix the banner' })
+  const seat = await host.call('goal/seat', { goal: goal.id, agent: 'implementer' })
+  const live = await until(async () => runtime.sessions.get(seat.session.sessionId), 'the seat')
+  const record = host.registry.get(runtime.info.id, live.id)!
+  const steer = () => host.call('workspace/session/steer', { id: `${seat.session.runtime}:${live.id}`, text: 'Start with the narrow layout', key: KEY, ...PHONE })
+
+  setTiers(['read', 'run'])
+  await live.setOption(HOST_APPROVALS_OPTION_ID, 'allow')
+  await assert.rejects(steer(), /does not ask before it runs commands/)
+  assert.deepEqual(live.steers, [])
+
+  setTiers(['read', 'run', 'answer'])
+  const once = PhoneActs.prototype.once
+  const beforeDelivery = t.mock.method(PhoneActs.prototype, 'once', function (this: PhoneActs, ...given: Parameters<typeof once>) {
+    const act = given[4]
+    given[4] = (async () => { setTiers(['read', 'answer']); return act() }) as typeof act
+    return once.apply(this, given)
+  })
+  await assert.rejects(steer(), { wireCode: 'tierNotGranted' })
+  assert.deepEqual(live.steers, [])
+  beforeDelivery.mock.restore()
+
+  setTiers(['read', 'run', 'answer'])
+  assert.deepEqual(await steer(), { state: 'added' }, 'refusals did not consume the key')
+  assert.equal(live.steers.length, 1)
+  live.finish()
+  await until(async () => record.running.size === 0 || null, 'the turn to end')
+  assert.deepEqual(await steer(), { state: 'added' }, 'the retry reports what happened to the original turn')
+  const idle = await host.call('workspace/session/steer', { id: `${seat.session.runtime}:${live.id}`, text: 'New work', key: KEY.replace(/11$/, '12'), ...PHONE })
+  assert.ok('code' in idle && idle.code === 'notRunning')
+  assert.deepEqual([live.steers.length, record.running.size, record.queue.messages.length], [1, 0, 0])
+})
+
 test('a browser with Start work alone reaches a session only while it asks, at the moment the words would go', async (t) => {
   const { host, runtime, project, setTiers, setKind } = await desk(t)
   setKind('browser')

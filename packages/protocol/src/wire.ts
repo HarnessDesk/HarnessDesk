@@ -1248,7 +1248,7 @@ export interface HostMethods {
    * With a `key`, a start and a message happen once for it: the same key again answers what the first came to. A
    * browser always sends one, since its link can drop with the answer on the way.
    */
-  'workspace/session/start': { params: { readonly text: string; readonly images?: readonly string[]; readonly project?: string; readonly agent?: string; readonly model?: string; readonly effort?: 'low' | 'medium' | 'high' | 'extra'; readonly permissions?: Readonly<Record<string, string>>; readonly key?: string } & PhoneCaller; result: { readonly id: string; readonly problem?: string; readonly code?: import('./phone.js').PhoneActRefusal } }
+  'workspace/session/start': { params: { readonly text: string; readonly images?: readonly string[]; readonly project?: string; readonly worktree?: boolean; readonly agent?: string; readonly model?: string; readonly effort?: 'low' | 'medium' | 'high' | 'extra'; readonly permissions?: Readonly<Record<string, string>>; readonly key?: string } & PhoneCaller; result: { readonly id: string; readonly problem?: string; readonly code?: import('./phone.js').PhoneActRefusal } }
   'workspace/session/opened': { params: { readonly id: string }; result: null }
   'workspace/session/send': { params: { readonly id: string; readonly text: string; readonly images?: readonly string[]; readonly key?: string } & PhoneCaller; result: { readonly queued?: boolean } | import('./phone.js').PhoneActProblem }
   /**
@@ -1282,6 +1282,10 @@ export interface HostMethods {
   'workspace/session/task/stop': { params: { readonly id: string; readonly task: string; readonly token: string }; result: import('./phone.js').PhoneTaskStopResult }
   /** A review's findings, to read. A check of the Team's Run again: a look at the exact command first, then the act under the same key. */
   'workspace/team/findings': { params: { readonly id: string }; result: import('./phone.js').PhoneFindingsResult }
+  'workspace/team/findings/decide': {
+    params: { readonly id: string; readonly stamp: string; readonly key: string; readonly back: readonly string[]; readonly dismiss: readonly string[] } & PhoneCaller
+    result: import('./phone.js').PhoneFindingsDecision
+  }
   'workspace/team/check/preview': { params: { readonly id: string; readonly check: string; readonly key: string } & PhoneCaller; result: import('./phone.js').PhoneCheckPreview }
   'workspace/team/check/retry': { params: { readonly id: string; readonly check: string; readonly key: string } & PhoneCaller; result: import('./phone.js').PhoneCheckRetryResult }
   /** One session's conversation for the phone: its words scrubbed, no command output, no lines of a change. */

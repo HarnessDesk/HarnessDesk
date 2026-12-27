@@ -1,5 +1,15 @@
 import type { RuntimeId, SessionKey } from './ids.js'
 
+/** A board card's heading is one short line. Its body keeps the original words. */
+export const splitCardTitle = (text: string): { title: string; body: string } => {
+  const value = text.trim()
+  const lines = value.split(/\r\n?|\n/)
+  const first = lines[0]!.trim()
+  const chars = Array.from(first)
+  if (chars.length > 80) return { title: `${chars.slice(0, 79).join('').trimEnd()}…`, body: value }
+  return { title: first, body: lines.slice(1).join('\n').trim() }
+}
+
 /**
  * Agents working together: the board and the channel.
  *

@@ -49,7 +49,7 @@ import { repairPacket } from './packet.js'
 import { boundPullRequest } from './publication.js'
 import type { Publications } from './publication.js'
 import { duplicate, foldPlay, type PlayEvent } from './play.js'
-import { admittedOf, advanceProgress, closeSeries, decideLoop, pendingOf, progressKeys, rejectedRepairs, roundLimit } from './rounds.js'
+import { FINDINGS_PAUSE, admittedOf, advanceProgress, closeSeries, decideLoop, pendingOf, progressKeys, rejectedRepairs, roundLimit } from './rounds.js'
 
 /**
  * The findings plane: the one writer of the findings ledger.
@@ -1250,9 +1250,11 @@ export class FindingsPlane {
     const inactive = this.#inactiveReasons(ledger, facts)
     const active = owned.filter((one) => (admitted.has(one.id) && !isResolved(one) && !inactive.has(one.id)) || one.problem !== null)
     const byCheckout: Record<string, number> = {}
+    const repairsByRound: Record<number, number> = {}
     for (const view of active) {
       // A carried or damaged finding cannot be safely attributed to a losing attempt.
       if (view.problem !== null || view.restored || view.origin.goal !== snapshot.goal || view.origin.run !== run) continue
+      if (view.category !== 'ordinary') repairsByRound[view.origin.round] = (repairsByRound[view.origin.round] ?? 0) + 1
       const cwd = ledger.records.find((record) => record.fact.kind === 'finding' && record.fact.id === view.id && record.finding?.event.kind === 'raise')?.checkout?.cwd
       if (cwd) byCheckout[cwd] = (byCheckout[cwd] ?? 0) + 1
     }
@@ -1260,7 +1262,7 @@ export class FindingsPlane {
     const open = leftOpenBy(snapshot, owned, inactive)
     for (const view of open) if (view.origin.run === run) openByRound[view.origin.round] = (openByRound[view.origin.round] ?? 0) + 1
     return {
-      blockers: active.length, byCheckout, open: open.length, openByRound,
+      blockers: active.length, byCheckout, repairsByRound, open: open.length, openByRound,
       pending: snapshot.findings.series.some((one) => one.pending.length > 0) || snapshot.pendingFindings > 0,
       unreadable: ledger.unreadable > 0,
     }
@@ -1284,7 +1286,8 @@ export class FindingsPlane {
     const series = this.#port.flows.seriesOfGoal?.(snapshot.goal) ?? snapshot.findings?.series ?? []
     const admitted = admittedOf(series)
     const last = snapshot.rounds.at(-1)
-    const blind = (this.#port.flows.embargoedRounds?.(snapshot.goal) ?? this.#port.flows.blindRounds?.(snapshot.goal) ?? []).some((one) => one.run === run)
+    const embargoes = this.#port.flows.embargoedRounds?.(snapshot.goal) ?? this.#port.flows.blindRounds?.(snapshot.goal) ?? []
+    const blind = embargoes.some((one) => one.run === run)
     const publication = this.#publisher ? await this.#publisher.status(run) : { publication: 'local' as const, reason: null }
     const facts = (await this.#port.flows.facts?.(snapshot.goal)) ?? []
     const inactive = this.#inactiveReasons(ledger, facts)
@@ -1304,6 +1307,11 @@ export class FindingsPlane {
     const goalReason = this.#port.goalClosed?.(snapshot.goal) ?? null
     const runConcluded = snapshot.state === 'stopped' || snapshot.state === 'settled'
     const lastOverride = (snapshot.findings?.overrides ?? []).at(-1) ?? null
+    const pending = pendingOf(snapshot.findings?.series ?? [])
+    const waitingFindings = embargoes.length ? [] : owned.filter(one => pending.has(one.id)).map(one => ({
+      id: one.id, title: one.title, body: one.body, category: one.category, anchor: one.anchor,
+      origin: one.origin, lifecycle: one.lifecycle, blocking: one.blocking, problem: one.problem,
+    }))
     const view = {
       run, goal: snapshot.goal, round: last?.n ?? 0,
       finished: automaticRoundsClosed(snapshot.findings?.closedRounds ?? [], snapshot.rounds),
@@ -1316,7 +1324,8 @@ export class FindingsPlane {
       publication: publication.publication,
       rounds: this.#publisher ? await this.#publisher.rounds(run) : [],
       reviewersFinished, reviewersTotal,
-      pendingExceptions: [...pendingOf(series)],
+      pendingExceptions: [...pending],
+      ...(waitingFindings.length ? { waitingFindings } : {}),
       repair: last ? (snapshot.leads[String(last.n)] ?? null) : null,
       boundPr: bound.kind === 'bound' ? { repo: bound.repo, pr: bound.pr } : null,
       unbound: bound.kind === 'none' ? bound.reason : null,
@@ -1355,9 +1364,10 @@ export class FindingsPlane {
     readonly stamp: string
     readonly action: FindingDecisionAction
     readonly reason: string
-  }): Promise<FindingRunView> {
+  }, options?: { readonly beforeWrite: () => void }): Promise<FindingRunView> {
     const reason = input.reason.trim()
-    if (reason === '' || input.reason.length > 4096) throw new Error('Say why, in 1 to 4096 characters.')
+    const choices = exceptionChoices(input.action)
+    if (input.reason.length > 4096 || (!choices && reason === '')) throw new Error('Say why, in 1 to 4096 characters.')
     const first = this.#port.flows.run?.(input.run)
     if (!first) throw new Error(`There is no flow run ${input.run}.`)
     if (first.goal !== input.goal) throw new Error('That run does not belong to this Goal.')
@@ -1385,20 +1395,42 @@ export class FindingsPlane {
         throw new Error('This run changed since you read it. Read it again before deciding.')
       }
       const project = await this.#port.projectOf(input.goal)
+      const pending = pendingOf(snapshot.findings.series)
+      if (choices) {
+        const { back, dismiss } = choices
+        const selected = [...back, ...dismiss]
+        if (!selected.length || new Set(selected).size !== selected.length || selected.some(id => !pending.has(id))) {
+          throw new Error('Choose each pending exception once. Read the run again if the findings have changed.')
+        }
+        if (current.undecidable) throw new Error(current.undecidable)
+        if (current.embargoed || this.#port.flows.embargoedRounds?.(input.goal).length) throw new Error('Wait for the review to finish before deciding.')
+        const ledger = await this.#serial(project, () => this.#ledger(project))
+        const owned = ledger.views.filter(one => one.ownerGoal === input.goal)
+        const round = snapshot.rounds.find(one => one.n === snapshot.findings!.stopped?.round)
+        const finishes = selected.length === pending.size && snapshot.findings.stopped?.reason === FINDINGS_PAUSE && round
+        const resume = finishes ? {
+          stopped: findingStop(snapshot.findings, snapshot.rounds, round, ledger, owned, new Set([...admittedOf(snapshot.findings.series), ...back]), false),
+        } : undefined
+        const nowClosed = this.#port.goalClosed?.(input.goal) ?? null
+        if (nowClosed) throw new Error(nowClosed)
+        options?.beforeWrite()
+        // The effect and its stamp are saved together, before any continuation can dispatch.
+        await ops.recordFindingChoices({
+          back,
+          dismiss,
+          ...(resume ? { resume } : {}),
+          receipt: { stamp: input.stamp, key },
+        })
+        return false
+      }
+      if (pending.size && (input.action.kind === 'another-round' || input.action.kind === 'merge-anyway')) {
+        throw new Error('Decide the waiting findings first.')
+      }
       const series = this.#port.flows.seriesOfGoal?.(input.goal) ?? snapshot.findings.series
       switch (input.action.kind) {
         case 'another-round':
           await ops.authorizeExtraRound(input.round, reason, input.action.rounds ?? 1)
           break
-        case 'admit-exceptions':
-        case 'decline-exceptions': {
-          const known = pendingOf(series)
-          if (input.action.findings.length === 0 || input.action.findings.some((id) => !known.has(id))) {
-            throw new Error('One or more of these findings are no longer a pending exception. Read the run again.')
-          }
-          await ops.recordExceptionDecision(input.action.findings, input.action.kind === 'admit-exceptions')
-          break
-        }
         case 'merge-anyway': {
           const facts = (await this.#port.flows.facts?.(input.goal)) ?? []
           const bound = boundPullRequest(facts)
@@ -1549,6 +1581,40 @@ export class FindingsPlane {
 
 // ------------------------------------------------------------- closing a round
 
+const exceptionChoices = (action: FindingDecisionAction): { back: readonly FindingId[]; dismiss: readonly FindingId[] } | null => {
+  switch (action.kind) {
+    case 'admit-exceptions': return { back: action.findings, dismiss: [] }
+    case 'decline-exceptions': return { back: [], dismiss: action.findings }
+    case 'decide-findings': return action
+    default: return null
+  }
+}
+
+/** The stop after counting a round, or after applying the person's choices to that same closed round. */
+function findingStop(
+  state: FindingRunState,
+  rounds: FindingRunSnapshot['rounds'],
+  round: FindingRunSnapshot['rounds'][number],
+  ledger: { readonly records: readonly EvidenceRecord[]; readonly unreadable: number },
+  owned: readonly FindingView[],
+  admitted: ReadonlySet<FindingId>,
+  pendingException: boolean,
+): FindingRunState['stopped'] {
+  if (round.reviews && ledger.unreadable > 0) return { round: round.n, ceiling: false,
+    reason: 'Some evidence records could not be read, so the open findings cannot be counted. A person has to look.' }
+  const active = owned.filter(one => (admitted.has(one.id) && !isResolved(one)) || one.problem !== null)
+  const idle = state.idleRounds
+  const decision = decideLoop({
+    closed: automaticRoundsClosed(state.closedRounds, rounds), limit: roundLimit(state, rounds), idle, idleLimit: state.budget.withoutProgress,
+    unresolvedRepairs: active.map(one => rejectedRepairs(ledger.records, one.id)), unresolved: active.length,
+    newProgress: false, reviewComplete: false, freshGuards: false, pendingException, plain: !round.reviews,
+  }, idle)
+  return decision.reason === null ? null : {
+    round: round.n, reason: decision.reason, ceiling: decision.ceiling,
+    ...(decision.budget ? { budget: decision.budget } : {}),
+  }
+}
+
 /**
  * A closed round's bookkeeping, computed from what the ledger, the facts and
  * the subjects say now. The first closed round is the progress baseline; a
@@ -1596,7 +1662,6 @@ export function closeRound(input: {
     }
   }
   const admitted = admittedOf(series)
-  const active = owned.filter((one) => (admitted.has(one.id) && !isResolved(one)) || one.problem !== null)
   // Progress: the run's own facts, as tuples it has not seen before.
   const cards = new Set(snapshot.rounds.flatMap((one) => one.cards))
   const facts = input.facts.filter((view) => view.record.card?.board === goal && cards.has(view.record.card.id))
@@ -1606,40 +1671,16 @@ export function closeRound(input: {
     confirmed: owned.filter((one) => isResolved(one)).map((one) => one.id),
   })
   const progress = advanceProgress(state.progress, keys, state.closedRounds.length === 0)
-  const closed = automaticRoundsClosed([...state.closedRounds, round.n], snapshot.rounds)
-  const decision = decideLoop({
-    closed,
-    limit: roundLimit(state, snapshot.rounds),
-    idle: state.idleRounds,
-    idleLimit: state.budget.withoutProgress,
-    // A person's answer moves the run on by itself: a plan sent back for revision is not a round without progress.
-    newProgress: progress.newProgress || round.decided === true,
-    personRequested: round.personRequested !== undefined,
-    unresolvedRepairs: active.map((one) => rejectedRepairs(ledger.records, one.id)),
-    unresolved: active.length,
-    // The flow's own rules route a ready round; this decides only whether to stop.
-    reviewComplete: false,
-    freshGuards: false,
-    pendingException: series.some((one) => one.pending.length > 0),
-    plain: !round.reviews,
-  })
-  /* An unreadable ledger stops only the review series's own rounds. A plain
-     round — a debate, a build — raises and decides no findings, so its stop,
-     when there is one, names the run's own budget instead (#1014). What
-     could not be read is an evidence record, not necessarily a finding. */
-  const unreadable = round.reviews && ledger.unreadable > 0 ? 'Some evidence records could not be read, so the open findings cannot be counted. A person has to look.' : null
-  const reason = unreadable ?? decision.reason
-  return {
+  const prior = admittedOf(state.series)
+  const newRegression = owned.some(one => one.category === 'regression' && admitted.has(one.id) && !prior.has(one.id) && !isResolved(one))
+  const next = {
     ...state,
     closedRounds: [...state.closedRounds, round.n],
-    idleRounds: decision.idle,
+    idleRounds: progress.newProgress || round.decided || newRegression ? 0 : state.idleRounds + (round.personRequested === undefined ? 1 : 0),
     progress: progress.progress,
     series,
-    stopped: reason !== null && (unreadable !== null || decision.next === 'person')
-      ? { round: round.n, reason, ceiling: unreadable === null && decision.ceiling,
-          ...(unreadable === null && decision.budget ? { budget: decision.budget } : {}) }
-      : null,
   }
+  return { ...next, stopped: findingStop(next, snapshot.rounds, round, ledger, owned, admitted, pendingOf(series).size > 0) }
 }
 
 /**

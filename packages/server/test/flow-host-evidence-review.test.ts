@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { FlowPreview } from '@harnessdesk/protocol'
+import { withWriteReviewCheck, type FlowPreview } from '@harnessdesk/protocol'
 import { test } from 'node:test'
 
 import { EvidencePlane } from '../src/evidence/plane.js'
 import { FlowExecutions } from '../src/flow-execution.js'
+import { parseFlowPolicy, serializeFlowPolicy } from '../src/flow-policy.js'
 
 import {
-  answer, board, claimed, cwdOf, desk, E2E, git, person, review, scopeOf, settled, shipped, start, TASK, type Behaviour, whenChanged, workInsideTheBrief, write,
+  answer, board, claimed, cwdOf, desk, E2E, execution, git, person, review, scopeOf, settled, shipped, start, TASK, type Behaviour, whenChanged, workInsideTheBrief, write,
 } from './fixtures/flow-host-evidence.js'
 
 /*
@@ -97,6 +98,97 @@ test('the fan-out review flow reaches its end', E2E, async (t) => {
   for (const card of await claimed(d, run.goal, 'review', 3)) await review(d, card, 'approve')
   await person(d, run.goal, 'ship', 'shipped')
   await settled(d, run.id)
+})
+
+test('Write and review sends a failed check back to the writer and reviews the repaired commit', E2E, async (t) => {
+  const d = await desk(t, undefined, { beforeHost: async stateDir => {
+    await writeFile(join(stateDir, 'agents', 'implementer', 'AGENT.md'),
+      '---\nname: implementer\nceiling: edit\nanswers: [committed]\nproduces: [diff]\nprefer: [fake]\n---\nWrite and commit the change.\n')
+  } })
+  const { document } = parseFlowPolicy(await shipped(d, 'fix-and-review'))
+  assert.equal(document?.format, 'agents')
+  const policy = withWriteReviewCheck(document.flow, 'cat attempt.txt; grep -qx "Cart check passed" attempt.txt')
+  const run = await start(d, serializeFlowPolicy(policy), { work: 'Fix the cart total' })
+
+  const [writer] = await claimed(d, run.goal, 'writer', 1)
+  await write(d, writer!, 'Cart total is wrong', 'committed')
+  const [repair] = await claimed(d, run.goal, 'writer', 1)
+  const failed = await board(d, run.goal)
+  assert.deepEqual(failed.map(card => [card.role, card.outcome]), [['writer', 'committed'], ['verify', 'fail'], ['writer', null]])
+  assert.match(failed[1]!.handoff ?? '', /Check output:\nCart total is wrong/)
+
+  const head = await write(d, repair!, 'Cart check passed', 'committed')
+  const [reviewer] = await claimed(d, run.goal, 'reviewer', 1)
+  const checked = await board(d, run.goal)
+  assert.deepEqual(checked.map(card => card.role), ['writer', 'verify', 'writer', 'verify', 'reviewer'])
+  assert.equal(checked[3]!.outcome, 'pass')
+  const advisory = await d.host.teamPlane.runCheck(reviewer!.id, { name: 'verify' }, scopeOf(reviewer!))
+  assert.match(advisory, /^verify passed .*\n[\s\S]*Cart check passed/)
+  await review(d, reviewer!, 'approve', head)
+  await person(d, run.goal, 'referee', 'dropped')
+  await settled(d, run.id)
+  const finished = await execution(d, run.id)
+  assert.equal(finished.rounds.at(-1)!.evidence.length, 2, 'handoff is backed by the check and review')
+})
+
+test('a person sends a checked change back without spending another review round and still decides pending findings', E2E, async t => {
+  const d = await desk(t, undefined, { beforeHost: async stateDir => {
+    await writeFile(join(stateDir, 'agents', 'implementer', 'AGENT.md'),
+      '---\nname: implementer\nceiling: edit\nanswers: [committed]\nproduces: [diff]\nprefer: [fake]\n---\nWrite and commit the change.\n')
+  } })
+  const { document } = parseFlowPolicy(await shipped(d, 'fix-and-review'))
+  assert.equal(document?.format, 'agents')
+  const checked = withWriteReviewCheck(document.flow, 'cat attempt.txt')
+  const run = await start(d, serializeFlowPolicy({ ...checked, budget: { rounds: 4, withoutProgress: 4 } }), { work: TASK.task })
+  const gate = () => whenChanged(d, async () => (await board(d, run.goal)).find(card => card.role === 'referee' && card.state === 'open') ?? null, 'the person’s merge decision')
+  const [writer] = await claimed(d, run.goal, 'writer', 1)
+  const approved = await write(d, writer!, 'first change', 'committed')
+  const [reviewer] = await claimed(d, run.goal, 'reviewer', 1)
+  await review(d, reviewer!, 'approve', approved)
+  const original = await gate()
+
+  const feedback = 'Handle retries before merging.\n  Keep the original error.'
+  await d.host.call('flow/review/again', { run: run.id, card: original.id, feedback })
+  const [revision] = await claimed(d, run.goal, 'writer', 1)
+  assert.equal(revision!.personAdditions, feedback)
+  assert.equal(await git(cwdOf(d, revision!), 'rev-parse', 'HEAD'), approved)
+  const revised = await write(d, revision!, 'revised change', 'committed')
+  const [nextReviewer] = await claimed(d, run.goal, 'reviewer', 1)
+  const revisedCheck = (await board(d, run.goal)).find(card => card.role === 'verify' && card.dependsOn.includes(revision!.id))
+  assert.equal(revisedCheck?.outcome, 'pass')
+  assert.deepEqual(nextReviewer!.dependsOn, [revisedCheck!.id])
+  const checkedRevision = (await d.host.call('evidence/board', { room: run.goal })).cards
+    .find(card => card.card === revisedCheck!.id)?.facts.find(view => view.record.fact.kind === 'check')?.record.fact
+  assert.equal(checkedRevision?.kind === 'check' && checkedRevision.at, revised)
+  const scope = scopeOf(nextReviewer!)
+  const [candidate] = await d.host.teamPlane.reviewCandidates(nextReviewer!.id, scope)
+  const finding = await d.host.teamPlane.raiseFinding({
+    intent: nextReviewer!.id, candidate: candidate!.id, request: 'new-security-finding',
+    title: 'Review the retry log', body: 'The error log may contain a session token.', blocking: false, category: 'security',
+  }, scope)
+  await review(d, nextReviewer!, 'approve', revised)
+
+  await whenChanged(d, async () => (await execution(d, run.id)).state === 'stalled' || null, 'the person’s findings decision')
+  assert.equal((await board(d, run.goal)).filter(card => card.role === 'referee').length, 1)
+  const waiting = await d.host.call('finding/run', { goal: run.goal, run: run.id })
+  assert.deepEqual(waiting.pendingExceptions, [finding.id])
+  await d.host.call('finding/decide', {
+    goal: run.goal, run: run.id, round: waiting.round, stamp: waiting.stamp, reason: '',
+    action: { kind: 'decline-exceptions', findings: [finding.id] },
+  })
+  const next = await gate()
+  assert.notEqual(next.id, original.id)
+  assert.match(next.detail ?? '', new RegExp(revised.slice(0, 7)))
+  const [attempt] = await d.host.call('flow/review/candidates', { run: run.id, card: next.id })
+  await d.host.call('flow/review/decide', { run: run.id, card: next.id, candidate: attempt!.id, verdict: 'dropped' })
+  const done = await settled(d, run.id)
+  assert.deepEqual(done.rounds.map(round => [round.role, round.personRequested ?? null]), [
+    ['writer', null], ['verify', null], ['reviewer', null], ['referee', 4],
+    ['writer', 4], ['verify', 4], ['reviewer', 4], ['referee', 4],
+  ])
+  const record = await d.host.call('finding/run', { goal: run.goal, run: run.id })
+  assert.equal(record.finished, 3)
+  assert.deepEqual(record.pendingExceptions, [])
 })
 
 test('a check, green CI and an open pull request, each observed at the build revision, open the ship card together', E2E, async (t) => {

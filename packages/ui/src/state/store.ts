@@ -460,7 +460,7 @@ export type {
   SeatRefusal,
   StoredCredential,
 } from './snapshot'
-import { Drafts, NEW_SESSION_DRAFT_KEY, UNSCOPED_RECOVERY_KEY, type NewRecoverableDraft, type RecoverableDraft } from './drafts'
+import { Drafts, newSessionDraftKey, UNSCOPED_RECOVERY_KEY, type NewRecoverableDraft, type RecoverableDraft } from './drafts'
 export type { RecoverableDraft } from './drafts'
 export { defaultRuntimeOf, emptySnapshot } from './snapshot'
 
@@ -497,6 +497,8 @@ interface ProjectOpening {
 interface WorkspaceDraft {
   readonly pane: Pane
   readonly handoff: AppSnapshot['draftHandoff']
+  readonly id: number
+  readonly key: SessionKey
 }
 
 interface OpenDraftOptions {
@@ -3242,16 +3244,19 @@ export class AppStore {
     this.#selectWork(view)
     return true
   }
-  #selectWork(request: WorkView): void {
+  #selectWork(request: WorkView, chatMember?: SessionKey): void {
     const remembered = focusedPane(this.#snapshot.layout).view
     // Opening a Team by identity returns to its remembered view; an explicit
     // history payload must instead be restored in full, even for the same room.
     const previous = [this.#snapshot.workbench.navigation.current, ...this.#snapshot.workbench.navigation.back.slice().reverse()]
       .find((entry) => entry.kind === 'work' && entry.view.kind === 'room' && request.kind === 'room' && entry.view.room === request.room)
-    const view = request.kind === 'room' && Object.keys(request).length === 2
+    const selected = request.kind === 'room' && Object.keys(request).length === 2
       ? remembered.kind === 'room' && remembered.room === request.room ? remembered
         : previous?.kind === 'work' ? previous.view : request
       : request
+    const view = chatMember !== undefined && selected.kind === 'room'
+      ? { ...selected, framePage: 'room' as const, chatLayout: 'thread' as const, chatMember }
+      : selected
     const main = (remembered.kind === 'conversation' || remembered.kind === 'room')
       && sameDestination(destinationOf(remembered), destinationOf(view)) ? this.#snapshot.layout
       : settleExpansion(singleConversation(onlyIn(this.#snapshot.layout, view)))
@@ -3449,10 +3454,6 @@ export class AppStore {
       this.notice('warning', `Open this repository first: ${promptLinkRepoText(link.repo)}`)
       return 'unmatched'
     }
-    // Read before the pane turns into the draft (a conversation's composer
-    // leaving for it starts the draft empty) and again after (a new chat's
-    // composer already on screen keeps what it holds).
-    const before = this.drafts.live(NEW_SESSION_DRAFT_KEY)
     const matches = () => {
       const opened = workspaceFolderAt(this.#snapshot.workspace)
       return opened?.path === folder.path && (!folder.identity || opened.identity === folder.identity)
@@ -3476,25 +3477,19 @@ export class AppStore {
     if (!current()) return 'superseded'
     if (!matches()) return 'not-opened'
     this.newDraft()
-    // Whatever the new chat's draft holds is set aside, not overwritten:
-    // its words unless they are the link's own, and its chips always.
-    const after = this.drafts.live(NEW_SESSION_DRAFT_KEY)
-    const setAside = new Set<string>()
-    for (const held of [before, after]) {
-      if (!held || (held.attachments.length === 0 && (held.text.trim() === '' || held.text === link.prompt))) continue
-      const identity = JSON.stringify([held.text, held.attachments.map((attachment) => attachment.path)])
-      if (setAside.has(identity)) continue
-      setAside.add(identity)
-      this.addRecoverableDraft(UNSCOPED_RECOVERY_KEY, {
+    const draftKey = newSessionDraftKey(this.#snapshot)
+    const held = this.drafts.live(draftKey)
+    if (held && (held.attachments.length > 0 || (held.text.trim() && held.text !== link.prompt))) {
+      this.addRecoverableDraft(draftKey, {
         text: held.text,
         attachments: held.attachments,
         reason: 'saved',
-        detail: 'Set aside for the draft a link opened. Restore it to the composer you choose.',
+        detail: 'Saved when a link opened a draft in this project.',
       })
     }
     // Kept for a composer drawn later, and handed to the new draft on screen
     // now — that pane's draft alone, once it is drawn.
-    this.drafts.setLive(NEW_SESSION_DRAFT_KEY, { text: link.prompt, attachments: [] })
+    this.drafts.setLive(draftKey, { text: link.prompt, attachments: [] })
     this.#patch({ promptLinkDraft: { text: link.prompt, context: promptLinkContext(link) } })
     const taken = await handOverToComposer({ text: link.prompt, paneId: this.#snapshot.layout.focused, newDraft: true }, { live: current })
     if (!current()) return 'superseded'
@@ -5628,7 +5623,7 @@ export class AppStore {
        * it lands in the sidebar instead, with a notice that offers to open it,
        * and the pane keeps the new draft and whatever is typed in it.
        */
-      readonly draft?: { readonly pane: string; readonly id: number; readonly text: string }
+      readonly draft?: { readonly pane: string; readonly id: number; readonly text: string; readonly key: SessionKey }
     } = {},
   ): Promise<SessionKey | null> {
     const navigation = this.#navigationEpoch
@@ -5768,11 +5763,7 @@ export class AppStore {
           // The follow-up was typed into the draft this session is replacing.
           // Move it before the conversation's composer reads its draft.
           if (current?.view.kind === 'conversation' && current.view.session === null && !left()) {
-            const followup = this.drafts.live(NEW_SESSION_DRAFT_KEY)
-            if (followup) {
-              this.drafts.setLive(key, followup)
-              this.drafts.setLive(NEW_SESSION_DRAFT_KEY, { text: '', attachments: [] })
-            }
+            this.drafts.moveLive(options.draft.key, key)
           }
         }
         this.#showInPane(key, options.split, options.area, draftPane?.id)
@@ -5891,7 +5882,7 @@ export class AppStore {
     if (!drafted) this.#openDraft()
     this.#parkedHandoff = null
     const cwd = options.cwd !== undefined ? options.cwd : (open?.cwd ?? null)
-    if (cwd && isChatFolder(cwd, this.#snapshot.chatsFolderRoots)) this.clearDraftFolder()
+    if (cwd && isChatFolder(cwd, this.#snapshot.chatsFolderRoots)) this.#setNoDraftFolder()
     this.#patch({
       draftHandoff: {
         runtime,
@@ -6033,7 +6024,7 @@ export class AppStore {
   #openDraft(options: OpenDraftOptions = {}): void {
     const place = this.#parkedHandoff?.cwd ?? this.#snapshot.workspace?.path
     const startsInChats = Boolean(place && isChatFolder(place, this.#snapshot.chatsFolderRoots))
-    if (startsInChats) this.clearDraftFolder()
+    if (startsInChats) this.#setNoDraftFolder()
     const navigation = this.#snapshot.workbench.navigation
     const layout = this.#snapshot.layout
     if (options.split) {
@@ -6176,6 +6167,7 @@ export class AppStore {
     const pane = this.#snapshot.layout.focused
     const id = draftIdOf(this.#snapshot, pane)
     if (this.#snapshot.draftsStarting.has(id)) return null
+    const draftKey = newSessionDraftKey(this.#snapshot)
     const attached = input.filter((part) => part.type !== 'text')
     const mine: FirstSend = { text: messageText(input), ...(attached.length > 0 ? { attached } : {}) }
     this.#patch({ draftsStarting: new Map(this.#snapshot.draftsStarting).set(id, mine) })
@@ -6184,7 +6176,7 @@ export class AppStore {
       const approvals = this.#composerApprovals()
       const place = await this.#draftStart(mine.text)
       if (!place) return null
-      key = await this.newSession({ ...place, ...approvals, draft: { pane, id, text: mine.text } })
+      key = await this.newSession({ ...place, ...approvals, draft: { pane, id, text: mine.text, key: draftKey } })
       return key
     } finally {
       // One patch: the draft's "starting" hands over to the conversation's
@@ -6974,14 +6966,14 @@ export class AppStore {
    * The team room, as a pane. Same keying and the same absence of a round
    * trip as `openTeamBoard` — the channel is already in the snapshot.
    */
-  openTeamRoom(room?: string): void {
+  openTeamRoom(room?: string, chatMember?: SessionKey): void {
     const base = this.#roomToShow(room)
     if (!base) return
     // Like a conversation: a room is a place to go, the one on screen included.
     this.closeFloatingSidebar()
     // Before the conversation, not after it: sessions on the left, the room in
     // the middle, the thread you are reading on the right.
-    this.openDefaultView({ kind: 'room', room: base })
+    this.#selectWork({ kind: 'room', room: base }, chatMember)
   }
 
   openGitHistory(root?: string): void {
@@ -11441,6 +11433,11 @@ export class AppStore {
 
   /** Clear only the draft's place, retaining its text, attachments and hand-off. */
   clearDraftFolder(): void {
+    this.#carryDraftToWorkspace(this.#draftForWorkspaceChoice(), null)
+    this.#setNoDraftFolder()
+  }
+
+  #setNoDraftFolder(): void {
     this.#navigationEpoch += 1
     this.#flowGeneration += 1
     this.#folderCleared = true
@@ -11941,7 +11938,14 @@ export class AppStore {
 
   #draftForWorkspaceChoice(): WorkspaceDraft | undefined {
     const pane = panes(this.#snapshot.layout.root).find(one => one.view.kind === 'conversation' && one.view.session === null)
-    return pane ? { pane, handoff: this.#snapshot.draftHandoff } : undefined
+    return pane ? { pane, handoff: this.#snapshot.draftHandoff, id: draftIdOf(this.#snapshot, pane.id), key: newSessionDraftKey(this.#snapshot) } : undefined
+  }
+
+  #carryDraftToWorkspace(draft: WorkspaceDraft | undefined, workspace: WorkspaceEntry | null): void {
+    if (!draft || draft.key !== newSessionDraftKey(this.#snapshot) || draft.handoff !== this.#snapshot.draftHandoff) return
+    const pane = findPane(this.#snapshot.layout, draft.pane.id)
+    if (pane?.view.kind !== 'conversation' || pane.view.session !== null || draft.id !== draftIdOf(this.#snapshot, pane.id)) return
+    this.drafts.moveLive(draft.key, newSessionDraftKey({ workspace, chatsFolderRoots: this.#snapshot.chatsFolderRoots }))
   }
 
   #workspaceOpensPending = 0
@@ -12006,6 +12010,7 @@ export class AppStore {
         this.#restoreLayout(workspace.path, { workspace, conversation })
       }
       else if (contextPicker) {
+        this.#carryDraftToWorkspace(draft, workspace)
         if (!this.#parkedHandoff) this.#returnToDefault()
         this.#restoreLayout(workspace.path, { workspace, contextPicker }, draft)
         window.dispatchEvent(new CustomEvent('harnessdesk:compose', { detail: '' }))
@@ -12039,6 +12044,7 @@ export class AppStore {
           }
           this.#patch({ workbench: adopted, layout: adopted.main })
         }
+        this.#carryDraftToWorkspace(draft, workspace)
         this.#patch({ workspace })
         // A destination with saved panes gets them back, with the draft in main.
         if ((!preserveLayout || saved) && (this.#layouts || draft || keepPage || atWork)) this.#restoreLayout(workspace.path, undefined, saved ? draft ?? this.#draftForWorkspaceChoice() : draft, atWork ? 'work' : keepPage)
@@ -12126,6 +12132,7 @@ export class AppStore {
       this.#preserveWorkspaceSource(this.#conversationWorkspaceSource?.navigation === this.#navigationEpoch
         ? this.#conversationWorkspaceSource : undefined)
       this.#navigationEpoch += 1
+      this.#carryDraftToWorkspace(draft, workspace)
       this.#patch({ workspace })
       if (this.#layouts || draft || keepPage) this.#restoreLayout(workspace.path, undefined, draft, keepPage)
       await this.loadWorkspaces()

@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { deskContextContent, wrapContext, leadMessageEnvelope, leadMessageKey, itemId, runtimeId, sessionId, turnId, approvalId, type AgentItem, type LeadChatControl, type PhoneWorkTurn, type Session, type Turn } from '@harnessdesk/protocol'
 import { JOB_NOTICE_KIND, JOB_NOTICE_SOURCE } from '../src/job-notices.js'
 import { assessApproval, buildThread, threadProjection } from '../src/phone-thread.js'
+import { browserDeskResult } from '../src/browser-desk.js'
 import { scrubAnswer, type AnswerLstat } from '../src/phone-redact.js'
 
 const cwd = '/Users/jane/project'
@@ -18,6 +19,40 @@ const run = (output: string): AgentItem => ({ id: itemId('run'), type: 'command'
 const change = (path: string, diff: string): AgentItem => ({ id: itemId(path), type: 'fileChange', status: 'completed', changes: [{ path, kind: { type: 'update' }, diff }] })
 const work = (result: ReturnType<typeof thread>) => result.turns.find(t => t.type === 'work')!
 const changes = (result: ReturnType<typeof thread>) => result.turns.find(t => t.type === 'changes')!
+
+test('phone work steps show tool names as words and keep invocation data at the desk', () => {
+  const tool = (name: string, source: Extract<AgentItem, { type: 'toolCall' }>['source'] = { kind: 'builtin' }): AgentItem => ({
+    id: itemId(`call-${name}`), type: 'toolCall', tool: name, source, status: 'failed',
+    args: { query: 'keep this query private' }, error: 'Failed with argument: keep this query private',
+  })
+  const steps = work(thread([
+    tool('list_files'), tool('mcp__harnessdesk__browser_open', { kind: 'mcp', server: 'harnessdesk' }),
+    tool('Write /Users/jane/private.md'), tool('sk-proj-1234567890abcdefghijklmnopqrstuv'),
+  ])).steps
+  assert.deepEqual(steps.map(step => step.title), ['Used List files', 'Used Browser open', 'Used a tool', 'Used a tool'])
+  assert.doesNotMatch(JSON.stringify(steps), /keep this query private|private\.md|sk-proj-/)
+  assert.ok(steps.every(step => step.failed))
+})
+
+test('remote session usage counts fresh input (including cache writes) and output, apart from context', () => {
+  for (const [inputTokens, cachedInputTokens, outputTokens, expected] of [
+    [53_000_000, 52_000_000, 500_000, 1_500_000],
+    [12_000, 0, 2_000, 14_000],
+    [10_000, 12_000, 600, 600],
+    [10_000, 10_000, 0, 0],
+  ] as const) {
+    const totals = { totalTokens: inputTokens + outputTokens, inputTokens, cachedInputTokens, outputTokens, cacheWriteTokens: 100, reasoningOutputTokens: 0 }
+    const result = buildThread({
+      id, session: { id: sessionId('chat'), runtime: runtimeId('agent'), cwd, status: { type: 'idle' }, createdAt: 1, updatedAt: 1, itemsLoaded: true, turns: [],
+        usage: { total: totals, last: totals, contextWindow: 100_000, contextUsed: 28_000 } } as Session,
+      running: false, project: 'project', pending: [], decided: [],
+    }, { home: '/Users/jane', seat: 'Agent' })
+    assert.equal(result.usedTokens, expected)
+    assert.deepEqual(result.context, { used: 28_000, size: 100_000 })
+    const browser = browserDeskResult('workspace/thread/read', result, ['read']) as { usedTokens?: number }
+    assert.equal(browser.usedTokens, expected)
+  }
+})
 
 test('only the final agent answer in a phone thread can show an inline API route', () => {
   const text = 'Path: `/v2/headers`'

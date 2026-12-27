@@ -300,7 +300,7 @@ test('the phone surface carries workspace controls at the tiers a phone needs, a
   assert.equal(PHONE_POLICY.methods['workspace/team/wrap'], 'run')
   assert.equal(PHONE_POLICY.methods['workspace/session/queue'], 'run')
   assert.equal(PHONE_POLICY.topics.workspace, 'read')
-  assert.deepEqual(Object.keys(PHONE_POLICY.methods).filter(name => name.startsWith('workspace/')).sort(), ['workspace/approval/decide', 'workspace/question/answer', 'workspace/read', 'workspace/session/archive', 'workspace/session/changes', 'workspace/session/delete', 'workspace/session/opened', 'workspace/session/option', 'workspace/session/pin', 'workspace/session/queue', 'workspace/session/rename', 'workspace/session/send', 'workspace/session/start', 'workspace/session/steer', 'workspace/session/task/stop', 'workspace/session/tasks', 'workspace/session/unread', 'workspace/sessions/list', 'workspace/stop', 'workspace/team/changes', 'workspace/team/check/preview', 'workspace/team/check/retry', 'workspace/team/findings', 'workspace/team/flows', 'workspace/team/preview', 'workspace/team/receipt', 'workspace/team/run/read', 'workspace/team/start', 'workspace/team/stop', 'workspace/team/wrap', 'workspace/thread/photos', 'workspace/thread/read'])
+  assert.deepEqual(Object.keys(PHONE_POLICY.methods).filter(name => name.startsWith('workspace/')).sort(), ['workspace/approval/decide', 'workspace/question/answer', 'workspace/read', 'workspace/session/archive', 'workspace/session/changes', 'workspace/session/delete', 'workspace/session/opened', 'workspace/session/option', 'workspace/session/pin', 'workspace/session/queue', 'workspace/session/rename', 'workspace/session/send', 'workspace/session/start', 'workspace/session/steer', 'workspace/session/task/stop', 'workspace/session/tasks', 'workspace/session/unread', 'workspace/sessions/list', 'workspace/stop', 'workspace/team/changes', 'workspace/team/check/preview', 'workspace/team/check/retry', 'workspace/team/findings', 'workspace/team/findings/decide', 'workspace/team/flows', 'workspace/team/preview', 'workspace/team/receipt', 'workspace/team/run/read', 'workspace/team/start', 'workspace/team/stop', 'workspace/team/wrap', 'workspace/thread/photos', 'workspace/thread/read'])
 })
 
 test('sent photos require a readable session and a visible message, never a URL or a file', async () => {
@@ -412,18 +412,22 @@ test('bad params are refused before any work, and a conversation that is not the
   } finally { await d.done() }
 })
 
-test('a Team seat’s conversation opens on the phone and takes an answer once, and nothing else', async () => {
+test('a Team seat’s conversation takes replies at Run and approval decisions once', async () => {
   const d = await door()
   try {
     d.state.own = false
     d.state.seat = true
+    const reader = await d.pair(['read', 'answer'])
+    assert.equal((await reader.request('workspace/session/send', { id: KEY, text: 'hello' })).error.code, 'tierNotGranted')
+    reader.close()
     const phone = await d.pair(['read', 'answer', 'run'])
     const thread = await phone.request('workspace/thread/read', { id: KEY })
     assert.equal(thread.ok, true, JSON.stringify(thread))
     assert.equal(thread.result.teamSeat, true)
+    assert.equal(thread.result.seatReplies, true)
     assert.equal(thread.result.permissions, undefined, 'a seat runs under its standing order: the phone changes none of it')
     const send = await phone.request('workspace/session/send', { id: KEY, text: 'hello' })
-    assert.equal(send.error.message, 'That is not a session this desk can show.')
+    assert.deepEqual(send.result, {})
     const stop = await phone.request('workspace/stop', { id: KEY })
     assert.equal(stop.error.message, 'That is not a session this desk can show.')
     const wide = await phone.request('workspace/approval/decide', { id: 'ap-1', session: KEY, allow: true, scope: 'session' })
@@ -432,7 +436,7 @@ test('a Team seat’s conversation opens on the phone and takes an answer once, 
     const once = await phone.request('workspace/approval/decide', { id: 'ap-1', session: KEY, allow: true })
     assert.equal(once.ok, true, JSON.stringify(once))
     assert.equal(d.state.responded.length, 1)
-    assert.deepEqual(d.state.actions.filter(one => one[0] !== 'opened'), [], 'nothing was sent, stopped or changed')
+    assert.deepEqual(d.state.actions.filter(one => one[0] !== 'opened'), [['send', { runtime: RT, sessionId: SID, input: [{ type: 'text', text: 'hello' }] }]])
 
     d.state.seat = false
     const gone = await phone.request('workspace/thread/read', { id: KEY })
@@ -458,6 +462,26 @@ test('a phone decides once or for the session through the window’s own answer,
     assert.deepEqual((d.state.responded as any[]).map(one => [one.approvalId, one.decision]), [['ap-1', { type: 'option', optionId: 'always-tool' }]])
     const again = await phone.request('workspace/approval/decide', { id: 'ap-1', session: KEY, allow: true })
     assert.match(again.error.message, /not waiting any more/)
+    phone.close()
+  } finally { await d.done() }
+})
+
+test('the phone wire delivers a 4,000-character command whole and takes Allow once', async () => {
+  const d = await door()
+  try {
+    const phone = await d.pair(['read', 'answer'])
+    const approval = asked()
+    assert.ok(approval.type === 'command')
+    const command = `echo "${'check this line\n'.padEnd(3_989, 'a b ')}done"`
+    assert.equal(command.length, 4_000)
+    d.state.pending = [{ ...approval, command }]
+    const { result } = await phone.request('workspace/thread/read', { id: KEY })
+    const shown = result.turns.find((turn: { type: string }) => turn.type === 'approval')
+    assert.equal(shown.command, command)
+    assert.equal(shown.allowAtDesk, undefined)
+    const decision = await phone.request('workspace/approval/decide', { id: shown.id, session: KEY, allow: true, scope: 'once' })
+    assert.deepEqual(decision.result, {})
+    assert.equal(d.state.responded[0]?.decision.optionId, 'allow')
     phone.close()
   } finally { await d.done() }
 })

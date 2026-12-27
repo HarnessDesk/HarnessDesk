@@ -8,7 +8,7 @@ import {
   type PhoneTeamStatus, type PhoneWorkAllowance, type PhoneWorkItem, type PhoneWorkPeriod, type PhoneWorkUsage, type PhoneWorkWorker,
   type RuntimeId, type SessionId, type SessionSummary, type UsageLane, type UsageReport, type UsageStandingStatus, useFirstNote, usageLaneBlocks, usageLaneNote, usageStandingSaid, usageStandingOf, usageIsFresh, keptReading, pacingAdvice, type PhoneWorkPacing,
 } from '@harnessdesk/protocol'
-import { folderName, micros, money, scrub } from './phone-redact.js'
+import { folderName, micros, money, phoneTeamTitle, scrub } from './phone-redact.js'
 import { lastActivity, phoneCursorOf } from './session-index.js'
 
 export { scrub }
@@ -361,7 +361,7 @@ export class PhoneWorkspace {
       const state = stage === 'you-review' ? 'idle' : stateOf(stage)
       // Why it waits, as the phone's Team row says it: a seat asking first, else a card waiting on the person.
       const detail = reason === 'flow-consent' ? 'Review a Flow step. Continue on desktop.' : state === 'needs-you' ? scrub(this.#ports.teamWaiting?.(input.view.goal.id) ?? cardAsk(input.view) ?? '', 160) : ''
-      items.push({ id: input.view.goal.id, title: scrub(input.view.goal.sentence) || 'Untitled',
+      items.push({ id: input.view.goal.id, title: phoneTeamTitle(input.view.goal.sentence),
         project: folderName(input.view.goal.root), kind: 'team', updatedAt: teamChangedAt(input.view),
         state, ...(state === 'needs-you' ? { reason } : {}), ...(detail ? { detail } : {}) })
     }
@@ -502,7 +502,7 @@ export class PhoneWorkspace {
     const priced = costs.filter((cost): cost is number => cost !== null)
     return {
       id: view.goal.id,
-      title: scrub(view.goal.sentence) || 'Untitled',
+      title: phoneTeamTitle(view.goal.sentence),
       project: folderName(view.goal.root),
       stage: stageOf(view, execution),
       progress: { done: cards.filter(card => card.state === 'done').length, total: cards.filter(card => card.state !== 'abandoned').length },

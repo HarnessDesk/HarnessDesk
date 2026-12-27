@@ -27,6 +27,21 @@ rules:
 `
 const AGENTS = [agent('writer-a', ['done']), agent('writer-b', ['done']), agent('reviewer', ['approve'])]
 
+test('a Flow card keeps a short first-line title and the full task in its body', async t => {
+  const rig = await goalRig(t)
+  const first = 'Update the checkout guide ' + 'for each retry and timeout scenario '.repeat(4).trimEnd()
+  const rest = 'Include the new retry examples.'
+  const source = THREE_STAGES.replace('seed: { role: author, title: Write it }',
+    `seed:\n  role: author\n  title: |-\n    ${first}\n    ${rest}\n  detail: Keep the existing examples.`)
+  const run = await rig.start(source, AGENTS)
+  const [card] = rig.board(run.goal).intents
+  assert.ok(card)
+  assert.match(card.title, /^Update the checkout guide/)
+  assert.ok(card.title.length <= 80 && !card.title.includes('\n'))
+  assert.ok(card.detail?.includes(`${first}\n${rest}`))
+  assert.ok(card.detail?.includes('Keep the existing examples.'))
+})
+
 test('a missing file split points to Run again without asking for another Team', () => {
   const reason = agreedSplit([], 1, 'Planner', 'Builder', 2, [])
   assert.equal(typeof reason, 'string')

@@ -8,7 +8,7 @@ import { handOverToComposer } from '../lib/compose'
 import { previewStore, PREVIEW_SESSION_KEY } from '../preview/harness'
 import { matchPromptLinkProject, promptLinkContext } from '../lib/prompt-link'
 import { PaneProvider, StoreProvider, useSnapshot } from '../state/context'
-import { draftsOf, NEW_SESSION_DRAFT_KEY } from '../state/drafts'
+import { draftsOf, newSessionDraftKey } from '../state/drafts'
 import { panes, sessionOf } from '../state/layout'
 import { AppStore } from '../state/store'
 import { Composer } from './Composer'
@@ -130,6 +130,14 @@ const type = (value: string): void => {
   })
 }
 
+const openProject = async (store: AppStore, path: string): Promise<void> => {
+  await act(async () => {
+    await store.openWorkspace(path)
+    // Store notifications are batched to a frame. Type after the composer has changed projects.
+    await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+  })
+}
+
 describe('a prompt link on the desk', () => {
   it('fills a new chat in the matching project, marks it, and sends nothing', async () => {
     const { store, request } = await mountDesk()
@@ -211,6 +219,20 @@ describe('a prompt link on the desk', () => {
     expect(kept).toContain('My own words')
     neverSent(request)
   })
+
+  it('leaves an unrelated project’s draft in place when opening a prompt link', async () => {
+    const { store } = await mountDesk()
+    await openProject(store, other.path)
+    type('Draft for the other project')
+
+    await act(async () => { await store.fillFromPromptLink({ repo: 'jane/widgets', prompt: 'From the link', pr: null, flow: null }) })
+    expect(textarea()?.value).toBe('From the link')
+    expect(container.textContent).not.toContain('Draft for the other project')
+    expect([...store.getSnapshot().recoverableDrafts.values()].flat()).toEqual([])
+
+    await openProject(store, other.path)
+    expect(textarea()?.value).toBe('Draft for the other project')
+  })
 })
 
 /** Frames run only when the test says so: React and the store then disagree for as long as it takes. */
@@ -246,7 +268,7 @@ const deferred = <T,>() => {
   return { promise, resolve }
 }
 
-const liveDraft = (store: AppStore) => draftsOf(store).live(NEW_SESSION_DRAFT_KEY)
+const liveDraft = (store: AppStore) => draftsOf(store).live(newSessionDraftKey(store.getSnapshot()))
 const setAside = (store: AppStore) => [...store.getSnapshot().recoverableDrafts.values()].flat()
 
 describe('a prompt link meets a desk already in use', () => {
@@ -285,6 +307,7 @@ describe('a prompt link meets a desk already in use', () => {
     ['no words', ''],
   ])('replaces the chips a new chat already held, with %s, and sets them aside', async (_, typed) => {
     const { store, request } = await mountDesk()
+    await openProject(store, widgets.path)
     await act(async () => {
       await handOverToComposer({ text: typed, attachments: [
         { name: 'notes.md', path: '/work/widgets/notes.md', kind: 'note', text: 'A file the chat carried' },
@@ -356,7 +379,7 @@ describe('a prompt link meets a desk already in use', () => {
     await act(async () => { newer = store.fillFromPromptLink({ repo: 'jane/widgets', prompt: 'Newer link', pr: null, flow: null }) })
     await act(async () => { answers[1]!.resolve([other, widgets]); expect(await newer).toBe('filled') })
     // The person moves on before the older link's answer comes back.
-    await act(async () => { await store.openWorkspace('/work/other') })
+    await openProject(store, other.path)
     type('My own words')
     await act(async () => { answers[0]!.resolve([other, widgets]); expect(await older).toBe('superseded') })
     expect(store.getSnapshot().workspace?.path).toBe('/work/other')

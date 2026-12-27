@@ -8,6 +8,7 @@ import { PhoneWork, deskPhoneProjectRoots, phoneProjectRoots, phonePermissionCon
 import { boundLeadChatRead } from '../src/lead/chat-read.js'
 import type { StateStore } from '../src/state.js'
 import { assessApproval, isLowRiskCommand, lowRiskCommandKind, phoneApprovalId } from '../src/phone-thread.js'
+import { browserDeskResult } from '../src/browser-desk.js'
 
 const RT = runtimeId('agent-a')
 const SID = sessionId('s1')
@@ -57,15 +58,17 @@ const rig = (over: Partial<PhoneWorkPorts> = {}): Rig => {
 
 const key = `${RT}:${SID}`
 
-test('an active seat permits a read and one decision, never a chat send or standing grant', async () => {
+test('an active seat permits the person’s replies and one-time decisions', async () => {
   let active = true
   const r = rig({ isOwn: () => false, isSeat: (runtime, id) => active && runtime === RT && id === SID })
   r.setPending([command('pnpm test')])
   const thread = await r.work.threadRead({ id: key })
   assert.equal(thread.teamSeat, true)
+  assert.equal(thread.seatReplies, true)
   assert.equal(thread.permissions, undefined)
   const ask = thread.turns.find(row => row.type === 'approval')!
-  await assert.rejects(r.work.sessionSend({ id: key, text: 'No' }), /not a session/)
+  assert.deepEqual(await r.work.sessionSend({ id: key, text: 'Check this first' }), {})
+  await assert.rejects(r.work.sessionSend({ id: key, text: '' }, undefined, undefined, undefined, [{ type: 'text', text: 'From the Lead' }]), /not a session/)
   await assert.rejects(r.work.approvalDecide({ id: ask.id, session: key, scope: 'session', allow: true }), /only once/)
   assert.equal(r.responded.length, 0)
   await r.work.approvalDecide({ id: ask.id, session: key, scope: 'once', allow: false })
@@ -129,13 +132,14 @@ test('a phone continues or discards waiting replies through the desk, and lists 
     { runtime: RT, sessionId: SID, action: 'discard', reply: 'q-1' },
     { runtime: RT, sessionId: SID, action: 'discard' },
   ])
-  // A Team seat's queue is its Team's: not listed, and not the phone's to move.
+  // A Team seat shows its replies and lets the phone take one back by id.
   const seat = rig({ isOwn: () => false, isSeat: () => true, live: () => ({ running: false, pending: [], cwd: CWD, queued: 3, queue }), queueControl: async params => { controls.push(params) } })
-  assert.equal((await seat.work.threadRead({ id: key })).queue, undefined)
+  assert.deepEqual((await seat.work.threadRead({ id: key })).queue, thread.queue)
   await assert.rejects(seat.work.sessionQueue({ id: key, action: 'discard' }), /not a session/)
+  assert.deepEqual(await seat.work.sessionQueue({ id: key, action: 'discard', reply: 'q-2' }), {})
   // A desk without the control says where to do it.
   await assert.rejects(rig().work.sessionQueue({ id: key, action: 'discard' }), /on the desk/)
-  assert.equal(controls.length, 3)
+  assert.deepEqual(controls.slice(3), [{ runtime: RT, sessionId: SID, action: 'discard', reply: 'q-2' }])
 })
 
 test('a reason the desk could not send goes back to the phone, and the refusal stands (#2702)', async () => {
@@ -411,18 +415,102 @@ test('an approval is drawn without the machine, and only a low risk one offers t
   assert.equal(danger.options.session, forTool, 'the option exists on the desk; the phone is just never told of it')
 })
 
-test('what could hold a secret, a cut command and typed input are shown as hidden and cannot be allowed from a phone', () => {
+test('sensitive text, oversized commands and typed input require desktop approval', () => {
   const ctx = { home: HOME, seat: 'Agent A', hasSecret: (text: string) => /sk-[A-Za-z0-9]{10,}/.test(text) }
   const secret = assessApproval(command('curl -H "Authorization: Bearer sk-abcdefghijklmnop" https://example.com'), CWD, ctx)!
   assert.equal(secret.readable, false)
   assert.equal(secret.turn.highRisk, true)
   assert.ok(!JSON.stringify(secret.turn).includes('sk-abcdef'))
-  const long = assessApproval(command(`echo ${'x '.repeat(500)}`), CWD, ctx)!
+  const long = assessApproval(command(`echo ${'x '.repeat(2_000)}end`), CWD, ctx)!
   assert.equal(long.readable, false)
   const stdin = assessApproval(command('sudo tool', { kind: 'stdin', input: 'hunter2' }), CWD, ctx)!
   assert.equal(stdin.readable, false)
   assert.equal(stdin.turn.highRisk, true)
   assert.ok(!JSON.stringify(stdin.turn).includes('hunter2'))
+})
+
+test('phone and browser can read and allow a whole 4,000-character command once', async () => {
+  const full = `printf "${'first\n'.padEnd(3_987, '界 ')}last"`
+  assert.equal(full.length, 4_000)
+  const shellPermission = (text: string | undefined): Approval => ({
+    id: approvalId('ap-1'), sessionId: SID, requestedAt: 1, type: 'permission', asks: 'command',
+    summary: 'Run the layout check', cwd: CWD, ...(text === undefined ? {} : { command: text }), options: [allow, deny],
+  })
+  for (const ask of [command(full), shellPermission(full)]) {
+    const r = rig()
+    r.setPending([ask])
+    const thread = await r.work.threadReadForPhone({ id: key })
+    const row = thread.turns.find(turn => turn.type === 'approval')!
+    assert.equal(row.command, full)
+    assert.equal(row.allowAtDesk, undefined)
+    const browser = browserDeskResult('workspace/thread/read', thread, ['read', 'answer']) as typeof thread
+    const card = browser.turns.find(turn => turn.type === 'approval')!
+    assert.equal(card.command, full)
+    assert.equal(card.allowAtDesk, undefined)
+    await r.work.approvalDecide({ id: row.id, session: key, allow: true, scope: 'once' })
+    assert.equal(r.responded[0]?.decision.optionId, 'allow')
+  }
+
+  const over = full.replace(/last"$/, 'later"')
+  assert.equal(over.length, 4_001)
+  const secret = `echo "${'layout '.repeat(500)}sk-abcdefghijklmnop"`
+  const rawOver = full.replace('first', `${CWD}/x`)
+  for (const ask of [command(over), command(rawOver), shellPermission(over), command(secret), shellPermission(secret), shellPermission(undefined), shellPermission('cat /private/other/note.txt')]) {
+    const r = rig()
+    r.setPending([ask])
+    const row = (await r.work.threadReadForPhone({ id: key })).turns.find(turn => turn.type === 'approval')!
+    assert.equal(row.allowAtDesk, true)
+    assert.doesNotMatch(row.command, /界|layout layout|sk-abc|\/private\/other/)
+    await assert.rejects(r.work.approvalDecide({ id: row.id, session: key, allow: true, scope: 'once' }), /too long or too sensitive/)
+    assert.equal(r.responded.length, 0)
+    await r.work.approvalDecide({ id: row.id, session: key, allow: false })
+    assert.equal(r.responded[0]?.decision.optionId, 'deny')
+  }
+})
+
+test('many waiting commands leave the workspace snapshot small and the thread bounded', async () => {
+  const r = rig()
+  const full = `echo "${'界 '.repeat(1_996)}x"`
+  assert.equal(full.length, 4_000)
+  const before = await r.work.snapshot()
+  r.setPending(Array.from({ length: 200 }, (_, i) => command(full, { id: approvalId(`ask-${i}`) })))
+  assert.deepEqual(await r.work.snapshot(), before, 'command bodies are read only when the conversation is opened')
+  const thread = await r.work.threadReadForPhone({ id: key })
+  assert.equal(thread.status, 'asksYou')
+  assert.ok(Buffer.byteLength(JSON.stringify(thread)) <= 512 * 1024)
+  const approvals = thread.turns.filter(row => row.type === 'approval')
+  assert.ok(approvals.length >= 3 && approvals.length < 200)
+  assert.equal(approvals.at(-1)?.id, phoneApprovalId('ask-199'))
+  assert.ok(approvals.every(row => row.command === full && row.allowAtDesk === undefined))
+})
+
+test('command approvals mask co-author addresses and commit IDs and still allow once', async () => {
+  const sha = '12ab'.repeat(10)
+  const sha256 = 'ab34'.repeat(16)
+  const text = `git cherry-pick ${sha} && git commit --amend -m 'Co-authored-by: Jane Doe <dev@example.com>'`
+  const expected = "git cherry-pick … && git commit --amend -m 'Co-authored-by: Jane Doe <…>'"
+  const permission = (line: string): Approval => ({
+    id: approvalId('ap-1'), sessionId: SID, requestedAt: 1, type: 'permission', asks: 'command',
+    summary: 'Record the change', command: line, cwd: CWD, options: [allow, deny],
+  })
+  for (const [ask, shown] of [[command(text), expected], [permission(text), expected],
+    [command(`git restore --source=${sha256} src/a.ts`), 'git restore --source=… src/a.ts']] as const) {
+    const r = rig()
+    r.setPending([ask])
+    const card = (await r.work.threadRead({ id: key })).turns.find(turn => turn.type === 'approval')!
+    assert.equal(card.command, shown)
+    assert.equal(card.allowAtDesk, undefined)
+    await r.work.approvalDecide({ id: card.id, session: key, allow: true, scope: 'once' })
+    assert.equal(r.responded[0]?.decision.optionId, 'allow')
+  }
+  for (const privateText of [`echo PASSWORD=${sha}`, `echo '${'notHex7'.repeat(7)}'`, "echo 'sk-abcdefghijklmnop@example.com'"]) {
+    const r = rig({ hasSecret: () => false })
+    r.setPending([command(privateText)])
+    const card = (await r.work.threadRead({ id: key })).turns.find(turn => turn.type === 'approval')!
+    assert.equal(card.allowAtDesk, true)
+    assert.doesNotMatch(card.command, /12ab|notHex7|sk-abc/)
+    await assert.rejects(r.work.approvalDecide({ id: card.id, session: key, allow: true }), /too long or too sensitive/)
+  }
 })
 
 test('a change is high risk when it deletes, leaves the project, touches code that runs later, or widens the sandbox', () => {
@@ -890,7 +978,7 @@ test('a phone reads the command a conversation would serve, and can allow that o
   assert.equal(r.responded[0]?.decision.optionId, 'allow')
 
   // One the card would cut short, or that may hold a secret, is not allowed unread, and the secret stays at the desk.
-  for (const value of [`npm run dev -- ${'--flag '.repeat(100)}`, 'npm run dev -- sk-abcdefghijklmnop']) {
+  for (const value of [`npm run dev -- ${'--flag '.repeat(580)}`, 'npm run dev -- sk-abcdefghijklmnop']) {
     const desk = rig()
     desk.setPending([server(value)])
     const shown = (await desk.work.threadRead({ id: key })).turns[0] as any

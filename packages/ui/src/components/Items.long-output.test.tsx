@@ -86,6 +86,51 @@ describe('long transcript content stays inside the conversation column', () => {
     expect(markdownCss).toMatch(/\.markdown pre code\s*\{[^}]*min-width:\s*max-content/s)
   })
 
+  it.each(["rg needle src", "/usr/bin/grep needle README.md", "/bin/zsh -lc 'rg needle src'"])('keeps a search with no matches quiet and folded (%s)', command => {
+    renderItem({ id: itemId('empty-search'), type: 'command', command, cwd: '/workspace',
+      origin: 'agent', actions: [], status: 'failed', exitCode: 1 })
+    const row = container.querySelector('button[aria-expanded]')!
+    expect(row.textContent).toContain('No matches')
+    expect(row.getAttribute('aria-expanded')).toBe('false')
+    expect(container.querySelector('[title="Failed"]')).toBeNull()
+  })
+
+  it.each([['rg needle src', 2], ['pnpm test', 1], ['rg needle src; exit 1', 1]])('keeps actual shell failures visible (%s, exit %s)', (command, exitCode) => {
+    renderItem({ id: itemId('shell-failure'), type: 'command', command, cwd: '/workspace',
+      origin: 'agent', actions: [], status: 'failed', exitCode })
+    expect(container.textContent).toContain('failed')
+    expect(container.textContent).not.toContain('No matches')
+  })
+
+  it('keeps a structured shell search result quiet and its output folded', () => {
+    renderItem({
+      id: itemId('shell-search'), type: 'toolCall', tool: 'Bash', source: { kind: 'builtin' }, status: 'failed',
+      args: {}, result: [{ type: 'json', value: { commandLine: "rg 'a|b'", exitCode: 1, combinedOutput: '' } }],
+    })
+    const row = container.querySelector<HTMLButtonElement>('button[aria-expanded]')!
+    expect(row.textContent).toContain('No matches')
+    expect(row.getAttribute('aria-expanded')).toBe('false')
+    act(() => row.click())
+    expect(container.textContent).not.toContain('Exit code 1')
+  })
+
+  it('shows five lines of live output and lets the reader open the full log', () => {
+    const lines = Array.from({ length: 20 }, (_, i) => `Output line ${i + 1}`)
+    const output = `${lines.join('\n')}\n`
+    const item = { id: itemId('live-command'), type: 'command', command: 'pnpm test', cwd: '/workspace',
+      origin: 'agent', actions: [], status: 'inProgress', output } as const
+    renderItem(item)
+    const body = () => container.querySelector('[data-slot="code-block-body"]')
+    expect(body()?.textContent).toContain(lines.slice(-5).join('\n'))
+    expect(body()?.textContent).not.toContain('Output line 15')
+    act(() => container.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click())
+    expect(body()?.textContent).toBe(output)
+    act(() => container.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click())
+    expect(body()?.textContent).not.toContain('Output line 15')
+    renderItem({ ...item, status: 'completed', exitCode: 0 })
+    expect(body()).toBeNull()
+  })
+
   it('leads a failed test report with the assertion and keeps the full report', () => {
     const summary = '✖ compares the title\nℹ tests 1\nℹ fail 1'
     const failure = '✖ failing tests:\n\n✖ compares the title\nAssertionError: expected two, received one'

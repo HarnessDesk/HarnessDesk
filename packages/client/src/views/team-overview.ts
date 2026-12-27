@@ -21,6 +21,7 @@
  * Text remains plain data; consumers render agent text through sanitize.ts.
  */
 import {
+  automaticRoundsClosed,
   checkoutWait,
   currentTurn,
   doingSentence,
@@ -45,6 +46,7 @@ import {
   type TeamSignal,
   sessionKey,
 } from '@harnessdesk/protocol'
+import { recordedRoundLimit } from './review-round.js'
 import { pendingFlowCards, runNeedsAttention, waitingForEvidence, waitingForFindings } from './run-attention.js'
 
 export type SeatState = 'needs-you' | 'unread' | 'working' | 'idle'
@@ -359,9 +361,8 @@ export function teamOverview(input: TeamOverviewInput): { run: RunStrip | null; 
     needsYou: pending.size > 0 || runNeedsAttention(execution, Boolean(reviewNeedsYou)),
     ...(findingRun ? { findingRun, publicationOn: input.publicationOn !== false } : {}),
     reviewRounds: execution.findings ? {
-      used: execution.findings.closedRounds.length,
-      of: Math.max(execution.findings.budget.rounds, execution.findings.extraRound
-        ? execution.findings.extraRound.after + (execution.findings.extraRound.count ?? 1) : 0),
+      used: automaticRoundsClosed(execution.findings.closedRounds, execution.rounds),
+      of: recordedRoundLimit(execution)!,
     } : null,
     total,
   } : null

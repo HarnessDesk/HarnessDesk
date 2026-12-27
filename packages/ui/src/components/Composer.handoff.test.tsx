@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { deskContextContent, runtimeId, sessionId, sessionKey, splitContextContent, type RuntimeInfo, type SessionKey, wrapContext } from '@harnessdesk/protocol'
 
 import { PaneProvider, StoreProvider } from '../state/context'
-import { Drafts, NEW_SESSION_DRAFT_KEY } from '../state/drafts'
+import { Drafts, newSessionDraftKey } from '../state/drafts'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
 import { Composer } from './Composer'
 import { handOverToComposer } from '../lib/compose'
@@ -174,7 +174,8 @@ it('a synthetic member composer accepts its exact owner target while the Team ro
 
 it('keeps the synthetic member fixture independent of a different window draft', () => {
   const otherWindow = new Drafts(sessionStorage)
-  otherWindow.setLive(NEW_SESSION_DRAFT_KEY, { text: 'Not yet.', attachments: [] })
+  const key = newSessionDraftKey({ workspace: { path: '/w', name: 'w', lastOpenedAt: 1 }, chatsFolderRoots: [] })
+  otherWindow.setLive(key, { text: 'Not yet.', attachments: [] })
   window.dispatchEvent(new Event('pagehide'))
   try {
     mount('team-main:member-session')
@@ -183,7 +184,7 @@ it('keeps the synthetic member fixture independent of a different window draft',
     expect(received).toHaveBeenCalledTimes(1)
     expect(textarea().value).toBe('Commit this member')
   } finally {
-    otherWindow.setLive(NEW_SESSION_DRAFT_KEY, { text: '', attachments: [] })
+    otherWindow.setLive(key, { text: '', attachments: [] })
   }
 })
 

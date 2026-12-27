@@ -312,7 +312,7 @@ const ListRow = ({
         data-role={size === 'sm' ? 'navigation' : density === 'compact' ? 'row' : 'subject'}
         className={cn(
           wrapTitle ? 'whitespace-normal [overflow-wrap:anywhere]' : 'truncate',
-          inline && 'min-w-0',
+          inline && 'shrink-0 max-w-1/2',
           size === 'sm'
             ? 'text-sm leading-(--hd-line-sm) font-normal'
             : 'text-(length:--hd-table-name-size) leading-(--hd-line) font-medium',

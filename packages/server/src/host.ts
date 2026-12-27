@@ -82,6 +82,7 @@ import { ReviewBase } from './review-base.js'
 import { queueTurn, sendTurn } from './methods/turns.js'
 import { startLogin } from './methods/runtimes.js'
 import { archiveConversation, createConversation, removeUnsent, unplacedHelper } from './methods/sessions.js'
+import { createSessionWorktree } from './methods/worktrees.js'
 import { readProcessParents, startedByAgent } from './own-agents.js'
 import { AgentDownError, isRuntimeDown } from './reopen-again.js'
 import { readProcessTable, resourcesFromProcessTable } from './runtime-resources.js'
@@ -427,7 +428,7 @@ import type { UsageSample } from './ledger/insight.js'
 import { InsightContexts } from './insight/context.js'
 import { within } from './seat-reads.js'
 import { expectedRecentFolderPath, recoverRecentWorkspaceFolder } from './workspace-recovery.js'
-import { CONFINE_DEADLINE_MS, LocalFiles, WORKSPACE_FOLDER_TIMEOUT_MS, assertAbsolute, captureWorkspace, changedWorkspaceFolder, confine, directFolderPath, isMissingWorkspaceFileError, measureWorkspaceFolder, outsideEveryWorkspace, readWorkspaceFolder, rootHeld, sameWorkspaceFolder, verifyWorkspaceSelection, volumeSilent } from './workspace.js'
+import { CONFINE_DEADLINE_MS, LocalFiles, WORKSPACE_FOLDER_TIMEOUT_MS, assertAbsolute, captureWorkspace, changedWorkspaceFolder, confine, confineWorkspaceAction, directFolderPath, isMissingWorkspaceFileError, measureWorkspaceFolder, outsideEveryWorkspace, readWorkspaceFolder, rootHeld, sameWorkspaceFolder, verifyWorkspaceSelection, volumeSilent } from './workspace.js'
 import { dispatch, TERMINAL_CHIP, type HostContext } from './methods/index.js'
 import { startGoal } from './methods/flows.js'
 import { ASKS_IN_A_TASK } from './client-plugins.js'
@@ -9102,7 +9103,7 @@ export class Host {
         carry: (input) => this.#findings.carry(input),
         setPublication: async (goal, revision, enabled) => goalViewForWire(await this.#goals.update(goal, revision, { findingPublication: enabled })),
         run: (input) => this.#findings.runView(input.run),
-        decide: (input) => this.#findings.decideRun(input),
+        decide: (input, options) => this.#findings.decideRun(input, options),
         publications: (input) => this.#findings.publications(input),
         publish: (input) => this.#findings.publish(input),
       },
@@ -11613,7 +11614,7 @@ export class Host {
     return answer === 'standing' ? 'refused' : answer
   }
 
-  async #askHeld(runtime: string, sessionId: string, question: HeldQuestion, gatewayWaitMs?: number, signal?: AbortSignal): Promise<'allowed' | 'standing' | 'refused' | 'unanswered'> {
+  async #askHeld(runtime: string, sessionId: string, question: HeldQuestion, gatewayWaitMs?: number | null, signal?: AbortSignal): Promise<'allowed' | 'standing' | 'refused' | 'unanswered'> {
     const record = this.registry.get(runtimeId(runtime), makeSessionId(sessionId))
     if (!record || this.#disposed) return 'unanswered'
     if (signal?.aborted) return 'unanswered'
@@ -11644,7 +11645,7 @@ export class Host {
     this.#audit.record(record.runtime, requested, () => record.session.cwd)
     this.registry.apply(record.runtime, requested)
     this.#push({ method: 'event', params: { runtime: record.runtime, event: requested } })
-    const waitMs = gatewayWaitMs ?? this.options.heldWaitMs ?? waitFor(String(record.runtime), HELD_WAIT_SEC) * 1000
+    const waitMs = gatewayWaitMs === undefined ? this.options.heldWaitMs ?? waitFor(String(record.runtime), HELD_WAIT_SEC) * 1000 : gatewayWaitMs
     return new Promise<'allowed' | 'standing' | 'refused' | 'unanswered'>((resolve) => {
       const abort = () => answer('unanswered', { outcome: 'abandoned', reason: 'The call ended before anyone answered.' })
       const answer = (said: 'allowed' | 'standing' | 'refused' | 'unanswered', resolution?: ApprovalResolution): void => {
@@ -11662,7 +11663,7 @@ export class Host {
         })
         resolve(said)
       }
-      const timer = setTimeout(() => answer('unanswered'), waitMs)
+      const timer = waitMs === null ? undefined : setTimeout(() => answer('unanswered'), waitMs)
       this.#heldAnswers.set(key, { runtime, sessionId, answer })
       signal?.addEventListener('abort', abort, { once: true })
       if (signal?.aborted) abort()
@@ -18430,14 +18431,13 @@ export class Host {
   /** The LAN phone link starts after the host does; the window learns of every change through `phone/changed`. */
   /** What a paired phone reads of the desk's work, built on first use from the planes it projects. */
   /**
-   * A seat's conversation, open and not restored, on a Team that still stands: the phone may open it and answer its
-   * approvals once.
+   * A seat's conversation, open and not restored, on a Team that still stands.
    */
   #phoneSeat(runtime: RuntimeId, id: SessionId): boolean {
     const team = this.#sessionIndex.activeSeat(runtime, id)
     if (!team) return false
     const seat = this.#evidence.seats.latestKeptOf(runtime, id)
-    return seat?.board === team && seat.closed === null && !seat.restored && this.#goalStore.standing(team) !== undefined
+    return seat?.board === team && seat.closed === null && !seat.restored && this.#goals.lifecycle(team) === 'open'
   }
 
   readonly #turnTimes = new Map<string, { revision: number; intervals: { start: number; end: number }[] }>()
@@ -19294,6 +19294,10 @@ export class Host {
         return !repo?.worktree || samePath(repo.root, root) || !opened.has(worktreePathKey(repo.root))
       })
     }
+    const projectBinding = (root: string) => {
+      const entry = this.#state.state.workspaces.find(one => one.path === root)
+      return entry && savedWorkspaceBinding(entry)
+    }
     return this.#phoneWork = new PhoneWork({
       agentProblem,
       modelsUnavailable,
@@ -19318,26 +19322,33 @@ export class Host {
       acts: this.#phoneActs,
       steers: runtime => this.#runtimes.get(runtime)?.info.capabilities.steer === true,
       steerTurn: async ({ runtime, sessionId, text }, effectStarted) => {
+        const at = { runtime, sessionId }
+        const visible = () => this.#sessionIndex.isOwn(runtime, sessionId) || this.#phoneSeat(runtime, sessionId)
+        const gone = { refused: 'That is not a session this desk can show.' }
         // Refused here, the words never left the desk.
+        if (!visible()) return gone
         try {
-          if (!this.#sessionIndex.isOwn(runtime, sessionId)) throw new Error('That is not a session this desk can show.')
-          this.#assertDispatchable({ runtime, sessionId })
+          this.#assertDispatchable(at)
         } catch (error) { return { refused: error instanceof Error ? error.message : '' } }
-        this.#noteReach({ runtime, sessionId })
+        this.#noteReach(at)
         // The person's own words, into this turn only: when it ended first the agent says so, and nothing is started.
         const input = recordDeskInput([{ type: 'text', text }])
         try {
-          await this.#dispatch({ runtime, sessionId }, live => this.#flows.withPersonSteer(runtime, sessionId, input, () => {
-            effectStarted?.()
-            return live.steer(input, { joinOnly: true })
-          }))
+          return await this.#dispatch(at, async live => {
+            if (!visible()) return gone
+            // Words for a working seat are kept for the later cards of its role, as the desk's own are.
+            await this.#flows.withPersonSteer(runtime, sessionId, input, () => {
+              effectStarted?.()
+              return live.steer(input, { joinOnly: true })
+            })
+            return 'added' as const
+          })
         } catch (error) {
           // Known not to have gone, or the agent's own refusal; anything else does not say whether the words went.
           const known = steerRejection(error)
           if (known) return known
           throw error
         }
-        return 'added'
       },
       runOf: run => this.#flows.runOf(run),
       workspace: this.#phoneWorkspaceView(),
@@ -19437,6 +19448,22 @@ export class Host {
       },
       projectRoots,
       projectName: root => folderName(this.#sessionIndex.repo(root)?.repo?.root ?? root),
+      worktrees: {
+        available: async root => {
+          try {
+            const path = await confineWorkspaceAction(root, projectBinding(root), this.#context.workspaces.confineGitRoot)
+            return Boolean(await this.#worktrees.startingPoint(path, { fromDefault: true }))
+          } catch { return false }
+        },
+        create: async (root, name, effectStarted) => {
+          const expectedFolder = projectBinding(root)
+          const created = await createSessionWorktree(this.#context, { root, name, fromDefault: true, ...(expectedFolder ? { expectedFolder } : {}) }, () => {
+            if (!projectRoots().includes(root)) throw new Error('That project is not available on this desk.')
+            effectStarted?.()
+          })
+          return created.path
+        },
+      },
       // What `holdFlow` would let one start in, and no more. A folder whose repository is the whole home folder goes by
       // its own name: the home folder's is the person's.
       assistantProjects: () => {
@@ -19484,20 +19511,22 @@ export class Host {
           throw error instanceof StartRefused && !await removeUnsent(this.#context, params) ? new StartRefused(error.why, true) : error
         })
       },
-      queue: async (params, admit, effectStarted, admitCwd, releases) => {
+      queue: async (params, admit, effectStarted, admitCwd, person) => {
+        const visible = () => this.#sessionIndex.isOwn(params.runtime, params.sessionId) ||
+          (person && this.#phoneSeat(params.runtime, params.sessionId))
         if (!this.registry.get(params.runtime, params.sessionId)) {
           // A preload is not an explicit desk open: it must not undo a removal
           // or restore an archive while its transcript is being read.
           const session = await this.#readTranscript(this.#runtime(params), makeSessionId(params.sessionId), false, admitCwd)
-          if (!this.#sessionIndex.isOwn(params.runtime, params.sessionId)) throw new Error('That is not a session this desk can show.')
+          if (!visible()) throw new Error('That is not a session this desk can show.')
           this.registry.upsert(session, this.registry.get(params.runtime, params.sessionId)?.live ?? null)
         }
         // The person's reply goes behind any held replies and releases them. A refusal's reason goes past them.
-        const assertQueueOpen = !releases && params.afterDeny !== true
+        const assertQueueOpen = !person && params.afterDeny !== true
           ? () => this.#assertLeadQueueOpen(this.registry.get(params.runtime, params.sessionId))
           : undefined
         const held = (): void => {
-          if (!this.#sessionIndex.isOwn(params.runtime, params.sessionId)) throw new Error('That is not a session this desk can show.')
+          if (!visible()) throw new Error('That is not a session this desk can show.')
           assertQueueOpen?.()
         }
         held()
@@ -19505,9 +19534,9 @@ export class Host {
         held()
         this.#noteReach(params)
         // A phone reply or a Lead send admitted above can resolve the unconfirmed hold.
-        const result = await queueTurn(this.#context, params, effectStarted, this.#scopedLiveAdmission(params, admitCwd, assertQueueOpen), false, true)
+        const result = await queueTurn(this.#context, params, effectStarted, this.#scopedLiveAdmission(params, admitCwd, assertQueueOpen), person, true)
         const record = this.registry.get(params.runtime, params.sessionId)
-        if (releases && !result.sent && record?.queue.status === 'paused') {
+        if (person && !result.sent && record?.queue.status === 'paused') {
           // In the order typed: the held ones go first, one per turn, and this one after them.
           // The person sends on what a browser left here as well. A browser's Continue does not: each reply one wrote is
           // asked about as it goes, and the person's own are the person's, whoever lets them go on.
@@ -19520,7 +19549,8 @@ export class Host {
       },
       queueControl: async (params, effectStarted) => {
         const record = this.registry.get(params.runtime, params.sessionId)
-        if (!this.#sessionIndex.isOwn(params.runtime, params.sessionId)) throw new Error('That is not a session this desk can show.')
+        const takesBackSeatReply = params.action === 'discard' && params.reply !== undefined && this.#phoneSeat(params.runtime, params.sessionId)
+        if (!takesBackSeatReply && !this.#sessionIndex.isOwn(params.runtime, params.sessionId)) throw new Error('That is not a session this desk can show.')
         if (!record) return
         if (record.queue.messages.length === 0) {
           if (record.queue.unconfirmedSend && params.reply === undefined && params.action !== 'now') {

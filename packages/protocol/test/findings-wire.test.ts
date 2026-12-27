@@ -74,6 +74,14 @@ test('a request cannot forge the stamp finding/run and finding/decide read back'
     assert.throws(() => request('finding/decide', { ...decide, [field]: 'x' }), ValidationError)
   }
 })
+test('the remote decision carries only a stamped, keyed choice using ids from the remote list', () => {
+  const decide = { id: 'g1', stamp: 'a'.repeat(64), key: 'decision-1', back: ['f-1234567890abcdef'], dismiss: [] }
+  assert.doesNotThrow(() => request('workspace/team/findings/decide', decide))
+  for (const invalid of [{ stamp: 'stale' }, { key: '' }, { back: [FINDING] }, { back: [...decide.back, ...decide.back] }, { reason: 'unexpected' }]) {
+    assert.throws(() => request('workspace/team/findings/decide', { ...decide, ...invalid }), ValidationError)
+  }
+})
+
 
 test('"another-round" takes an optional round count, a whole number from 1 to 20', () => {
   const decide = { goal: 'g1', run: 'run-1', round: 1, stamp: STAMP, reason: 'let a converging loop run' }

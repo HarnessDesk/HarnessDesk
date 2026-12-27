@@ -8,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
 import { approvalId, HOST_APPROVALS_OPTION_ID, itemId, runtimeId, sessionId, turnId, usageCrossingKey, type Session, type SessionQueue, type SessionSummary } from '@harnessdesk/protocol'
 import { Host } from '../src/host.js'
+import { browserDeskResult } from '../src/browser-desk.js'
 import { SessionIndex } from '../src/session-index.js'
 import { StateStore } from '../src/state.js'
 import { createChatFolder, rememberChatFolder } from '../src/chats.js'
@@ -271,6 +272,48 @@ test('phone project selection accepts a known displayed name and refuses unknown
   await assert.rejects(phoneCall(host, 'workspace/session/start', { text: 'Hello', project }), /project.*available|known project/i)
   await state.touchWorkspace({ path: join(root, 'other', 'acme-api'), name: 'acme-api', lastOpenedAt: 2 })
   await assert.rejects(phoneCall(host, 'workspace/session/start', { text: 'Hello', project: 'acme-api' }), /more than one|ambiguous/i)
+})
+
+test('a remote start offers committed projects and uses a managed worktree from the default branch', async t => {
+  const { host, root, runtime } = await desk(t)
+  const project = join(root, 'acme-api')
+  const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
+  for (const name of ['acme-api', 'empty', 'notes']) await mkdir(join(root, name), { recursive: true })
+  git(project, 'init', '-q', '-b', 'main')
+  git(project, '-c', 'user.name=Jane Doe', '-c', 'user.email=dev@example.com', 'commit', '-qm', 'Base', '--allow-empty')
+  const base = git(project, 'rev-parse', 'HEAD')
+  git(project, 'switch', '-qc', 'wip')
+  git(project, '-c', 'user.name=Jane Doe', '-c', 'user.email=dev@example.com', 'commit', '-qm', 'WIP', '--allow-empty')
+  await writeFile(join(project, 'team-draft.txt'), 'Ongoing work')
+  git(join(root, 'empty'), 'init', '-q', '-b', 'main')
+  for (const name of ['acme-api', 'empty', 'notes']) {
+    await host.call('workspace/open', { path: join(root, name) })
+  }
+  const snapshot = await phoneCall(host, 'workspace/read', {})
+  const choices = [{ name: 'acme-api', worktree: true }, { name: 'empty' }, { name: 'notes' }]
+  assert.deepEqual(snapshot.projects, ['acme-api', 'empty', 'notes'])
+  assert.deepEqual(snapshot.projectChoices, choices)
+  const browser = browserDeskResult('workspace/read', snapshot, ['read', 'run']) as { projectChoices: unknown }
+  assert.deepEqual(browser.projectChoices, choices)
+  for (const name of [undefined, 'empty', 'notes', project]) {
+    await assert.rejects(phoneCall(host, 'workspace/session/start', { text: 'Fix the importer', project: name, worktree: true }), /choose a project|worktree|not available/i)
+    assert.equal(runtime.lastCreateOptions, null, 'a refused worktree request must not start locally')
+  }
+  runtime.onSend = live => live.finish()
+  const start = { text: 'Fix the importer', project: 'acme-api', worktree: true, key: actKey(1), ...PHONE_CALLER }
+  const result = await phoneCall(host, 'workspace/session/start', start)
+  assert.ok(result.id.startsWith(`${runtime.info.id}:`))
+  assert.equal(result.problem, undefined)
+  const cwd = runtime.lastCreateOptions?.cwd
+  assert.ok(cwd && cwd !== project)
+  assert.equal(git(cwd, 'rev-parse', 'HEAD'), base)
+  assert.equal(git(cwd, 'branch', '--show-current'), 'harnessdesk/fix-importer')
+  assert.equal(git(project, 'branch', '--show-current'), 'wip')
+  assert.equal(fs.readFileSync(join(project, 'team-draft.txt'), 'utf8'), 'Ongoing work')
+  assert.equal(fs.existsSync(join(cwd, 'team-draft.txt')), false)
+  assert.deepEqual(await phoneCall(host, 'workspace/session/start', start), result)
+  assert.deepEqual((await host.call('worktree/list', { root: project })).filter(checkout => checkout.managed).map(checkout => checkout.path), [cwd])
+  assert.equal((await host.call('workspace/thread/read', { id: result.id })).project, 'acme-api')
 })
 
 test('phone stop refuses a runtime that does not support interrupt', async t => {
@@ -1014,22 +1057,47 @@ test('a message handed to the agent counts as running and names its conversation
   assert.equal(after.row?.title, 'sleep 30 && echo done', 'the name does not change when the agent echoes the words')
 })
 
-test('phone reads a seated Team member’s conversation through the real host while its Team stands, and still refuses to send to it', async t => {
+test('phone and browser can reply to a seated Team member while its Team stands', async t => {
   const { host, root, runtime } = await desk(t)
   const work = join(root, 'acme-api')
   await mkdir(join(root, 'agents', 'fixer'), { recursive: true })
   await writeFile(join(root, 'agents', 'fixer', 'AGENT.md'), ['---', 'name: Fixer', 'ceiling: read', `prefer: [${runtime.info.id}]`, '---', 'Fix the thing.', ''].join('\n'), 'utf8')
   await mkdir(work, { recursive: true })
-  await host.call('workspace/open' as never, { path: work } as never)
-  const goal = await host.call('goal/create' as never, { root: work, sentence: 'Fix the pause' } as never) as any
-  const seat = await host.call('goal/seat' as never, { goal: goal.goal.id, agent: 'fixer' } as never) as any
+  execFileSync('git', ['init', '-q'], { cwd: work })
+  await host.call('workspace/open', { path: work })
+  const goal = await host.call('goal/create', { root: work, sentence: 'Fix the pause' })
+  const seat = await host.call('goal/seat', { goal: goal.goal.id, agent: 'fixer' })
   const id = `${seat.session.runtime}:${seat.session.sessionId}`
   const listed = async () => (await phoneCall(host, 'workspace/sessions/list', {})).items.some((item: any) => item.id === id)
   for (let i = 0; i < 50 && await listed(); i++) await new Promise(resolve => setTimeout(resolve, 20))
   assert.equal(await listed(), false, 'a seat is a Team’s conversation, never one of the person’s own')
   const thread = await host.call('workspace/thread/read', { id })
-  assert.equal((thread as any).teamSeat, true)
-  await assert.rejects(phoneCall(host, 'workspace/session/send', { id, text: 'Hello' }), /not a session this desk can show|Team/)
+  assert.equal(thread.teamSeat, true)
+  const live = runtime.sessions.get(seat.session.sessionId)!
+  live.finish() // Seating opens with the Team's instructions.
+  await until(() => host.registry.get(runtime.info.id, live.id)!.running.size === 0)
+  const said: string[] = []
+  runtime.onSend = (_live, text) => { said.push(text) }
+  assert.deepEqual(await host.call('workspace/session/send', { id, text: 'Check the pause first' }), {})
+  assert.deepEqual(said, ['Check the pause first'])
+  assert.equal(thread.seatReplies, true)
+  assert.equal((browserDeskResult('workspace/thread/read', thread, ['read', 'run']) as { seatReplies?: true }).seatReplies, true)
+  assert.deepEqual(await host.call('workspace/session/send', { id, text: 'Then check resume' }), { queued: true })
+  assert.deepEqual(await host.call('workspace/session/send', { id, text: 'Keep this for later' }), { queued: true })
+  const steer = { id, text: 'The pause happens after switching tabs', key: actKey(1), ...PHONE_CALLER }
+  assert.deepEqual(await host.call('workspace/session/steer', steer), { state: 'added' })
+  assert.deepEqual(await host.call('workspace/session/steer', steer), { state: 'added' })
+  assert.deepEqual(steerTexts(live), [[steer.text, false]], 'the seat gets the person’s words in this turn once')
+  assert.deepEqual(said, ['Check the pause first'], 'the steer starts no turn and the replies still wait')
+  const replies = (await host.call('workspace/thread/read', { id })).queue?.replies ?? []
+  assert.deepEqual(replies.map(reply => reply.text), ['Then check resume', 'Keep this for later'])
+  for (const params of [{ action: 'continue' }, { action: 'discard' }, { action: 'now', reply: replies[0]!.id }] as const) {
+    await assert.rejects(host.call('workspace/session/queue', { id, ...params }), /not a session this desk can show/)
+  }
+  await host.call('workspace/session/queue', { id, action: 'discard', reply: replies[1]!.id })
+  live.finish()
+  await until(() => said.length === 2, 5000, 'the queued seat reply to go')
+  assert.deepEqual(said, ['Check the pause first', 'Then check resume'])
   // A second seat of the same Agent gets a name of its own on the phone, in the order the seats joined.
   await host.call('goal/seat' as never, { goal: goal.goal.id, agent: 'fixer' } as never)
   const team = (await phoneCall(host, 'workspace/read', {})).items.find((item: any) => item.kind === 'team' && item.id === goal.goal.id)
@@ -1175,7 +1243,7 @@ test('a phone’s added words join the running turn through the real host, once 
   await until(() => host.registry.get(runtime.info.id, id)!.running.size === 1, 5_000, 'the next turn to start')
   assert.deepEqual(await steer(2, 'One more thing'), { state: 'added' })
   assert.deepEqual(steerTexts(live).map(([text]) => text), ['Not that file', 'One more thing'])
-  // A Team seat's turn and an archived conversation are the desk's, and a caller the link did not prove is no phone.
+  // A stale seat address and an archive are outside this phone's scope, as is an unpaired caller.
   for (const target of ['seat', 'shelved']) await assert.rejects(phoneCall(host, 'workspace/session/steer', { id: `${runtime.info.id}:${target}`, text: 'x', key: actKey(3), ...PHONE_CALLER }), /not a session this desk can show|archived/)
   await assert.rejects(phoneCall(host, 'workspace/session/steer', { id: created.id, text: 'x', key: actKey(4) }), /Only a paired phone/)
 })

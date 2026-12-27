@@ -695,6 +695,33 @@ it('keeps the full stalled reason on Run and routes the other destinations there
   expect(execution.reason).toBe(reason)
 })
 
+it('answers the waiting finding directly from the Team’s Work page', async () => {
+  const reason = 'Review the new regression or security finding before continuing.'
+  const execution: FlowExecution = { version: 2, id: 'finding-stop', goal: ROOM, document: FLOW_DOCUMENT,
+    state: 'stalled', end: { kind: 'stalled' }, rounds: [], operations: [], legacyRun: null, reason }
+  const { store } = rig(undefined, undefined, {}, GOAL, new Map([[execution.id, execution]]))
+  const finding = { ...PREVIEW_FINDINGS[0]!, title: 'Retry skips the first item', anchor: { path: 'src/retry.ts', line: 15, side: 'RIGHT' as const } }
+  const view = { run: execution.id, goal: ROOM, round: 2, finished: 2, total: 3, embargoed: false, open: 1, blocking: 0, reason,
+    ceilingStop: false, stamp: 'read', publication: 'local', rounds: [], reviewersFinished: 1, reviewersTotal: 1,
+    pendingExceptions: [finding.id], waitingFindings: [finding], repair: null, boundPr: null, unbound: null, undecidable: null } as const
+  const snapshot = { ...store.getSnapshot(), findingRuns: new Map([[execution.id, view]]) }
+  const decideFindingRun = vi.fn(async () => ({ ...view, pendingExceptions: [], waitingFindings: [] }))
+  Object.assign(store, { getSnapshot: () => snapshot, decideFindingRun })
+  await render(store)
+  const need = container.querySelector('[data-slot="run-need"]')!
+  expect(need.textContent).toContain(reason)
+  expect(need.textContent).not.toContain('Run again…')
+  await act(async () => [...need.querySelectorAll('button')].find(one => one.textContent === 'Decide findings')!.click())
+  const dialog = document.querySelector('[role="dialog"]')!
+  expect(dialog.textContent).toContain('Retry skips the first item')
+  expect(dialog.textContent).toContain('src/retry.ts:15')
+  expect(dialog.textContent).not.toContain(finding.id)
+  expect(dialog.textContent).toContain('Send back to the writer')
+  await act(async () => [...dialog.querySelectorAll('button')].find(one => one.textContent === 'Not a problem')!.click())
+  expect(decideFindingRun).toHaveBeenCalledWith({ goal: ROOM, run: execution.id, round: 2, stamp: 'read',
+    action: { kind: 'decide-findings', back: [], dismiss: [finding.id] }, reason: '' })
+})
+
 it('offers the interrupted-check recovery only once on the Run page', async () => {
   const execution: FlowExecution = { version: 2, id: 'interrupted-run', goal: ROOM, document: FLOW_DOCUMENT, state: 'stalled', end: { kind: 'stalled' }, rounds: [], operations: [{ key: 'check:1', kind: 'check', state: 'uncertain', card: 1, seat: null }], legacyRun: null, reason: 'This check was interrupted. Review it before running it again.' }
   const { store } = rig(undefined, undefined, {}, GOAL, new Map([[execution.id, execution]]))
@@ -3980,6 +4007,9 @@ it('keeps shared Run usage through pending and failed refreshes, ordered against
   vi.useFakeTimers()
   try {
     await render(first.store)
+    // In Recent activity, a linked agent row opens its conversation. Read the recorded row in the timeline.
+    const fullRecord = [...container.querySelectorAll('button')].find(button => button.textContent === 'Full record')!
+    await act(async () => fullRecord.click())
     await act(async () => container.querySelector<HTMLButtonElement>('[data-row="card-1-1"]')!.click())
     const cost = () => container.querySelector('[data-slot="run-inspector"]')?.textContent ?? ''
     expect(cost()).toContain('$0.64')

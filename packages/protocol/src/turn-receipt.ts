@@ -1,6 +1,7 @@
 import type { AgentItem, ItemStatus } from './items.js'
 import type { Turn } from './session.js'
 import { readToolResult } from './tool-result.js'
+import { unwrapGitCommand } from './git-steer.js'
 import { planOf } from './plan.js'
 import { editedPathOf, toolCallVerb } from './tool-activity.js'
 
@@ -72,8 +73,27 @@ const declinedByPerson = (item: AgentItem): boolean => {
   })
 }
 
+/** A simple search uses exit 1 to report an empty result. */
+export const emptySearchResult = (commandLine: string, exitCode: number | null | undefined): boolean => {
+  if (exitCode !== 1) return false
+  const command = unwrapGitCommand(commandLine).trim()
+  // Ignore shell punctuation inside quoted arguments, such as a pattern with a pipe.
+  const unquoted = command.replace(/\\[^\r\n]|'[^']*'|"[^"$`\\]*(?:\\.[^"$`\\]*)*"/g, 'word')
+  return /^(?:[^\s'";&|<>$`()]+\/)?(?:rg|grep)(?:\s|$)/.test(command)
+    && !/[;&|<>$`()'"\r\n]/.test(unquoted)
+}
+
+export const searchFoundNothing = (item: AgentItem): boolean => {
+  if (!('status' in item) || (item.status !== 'completed' && item.status !== 'failed')) return false
+  if (item.type === 'command') return !item.startedInBackground && emptySearchResult(item.command, item.exitCode)
+  if (item.type !== 'toolCall' || item.error || item.result?.length !== 1 || item.result[0]?.type !== 'json') return false
+  const reading = readToolResult(item.result[0].value)
+  return reading.kind === 'command' && emptySearchResult(reading.command, reading.exitCode)
+}
+
 /** The status a reader sees after a step has supplied its final result. */
 export const effectiveItemStatus = (item: AgentItem): ItemStatus | undefined => {
+  if (searchFoundNothing(item)) return 'completed'
   const status = reportedStatus(item)
   return status === 'failed' && declinedByPerson(item) ? 'declined' : status
 }

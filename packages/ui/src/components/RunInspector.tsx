@@ -4,7 +4,7 @@ import { mayBeDocument } from '../state/committed-document'
 import { ToolProse, ToolSection, ToolFold, ToolBodyPinnedFoot, SectionHead, ListRows, ListRow } from '../design'
 import { PluginIcon, ShieldIcon, AgentIcon, CheckIcon, UserIcon } from './Icons'
 import { openExternal } from '../lib/desktop'
-import { checkoutWait, type FindingRoundPublication, type FindingView, type FlowCheckAttempt, type GoalState } from '@harnessdesk/protocol'
+import { automaticRoundsClosed, checkoutWait, type FindingRoundPublication, type FindingView, type FlowCheckAttempt, type GoalState } from '@harnessdesk/protocol'
 import { attemptWords, runTimeline, type RunTimelineInput } from '../lib/run-timeline'
 import { costWords, runSeatCosts } from '../lib/run-cost'
 import { runStateWord } from '../lib/run-state'
@@ -60,7 +60,7 @@ import { FlowConsentFacts, FlowOutputFacts, Button, SummaryList, SummaryItem, Ch
 import { commandShown } from '../lib/projects'
 import { sanitizeText } from '../lib/sanitize'
 import { wordOf } from '../lib/agents'
-import { approvedInPlace, runStopper, shownOutcome, stoppedWords } from '@harnessdesk/client/views'
+import { approvedInPlace, recordedRoundLimit, runStopper, shownOutcome, stoppedWords } from '@harnessdesk/client/views'
 import { flowModel } from '../lib/flow-model'
 import { shownRow } from '../lib/flow-overlay'
 import { ROLE_KIND_WORDS } from '../lib/shapes'
@@ -306,7 +306,7 @@ const RunSummary = ({ input, waiting = false, seats, faces, faceTints, pullReque
   const { header, rows } = runTimeline(input)
   const budget = execution.findings?.budget
   const extra = execution.findings?.extraRound
-  const limit = budget ? Math.max(budget.rounds, extra ? extra.after + (extra.count ?? 1) : 0) : null
+  const limit = recordedRoundLimit(execution)
   const { ids, recorded, summary: costSummary } = runSeatCosts(execution, seats)
   // Evidence is scoped to the cards this Run actually opened; another Run's PR is not this one's.
   const cardIds = new Set(execution.rounds.flatMap(one => one.cards))
@@ -318,7 +318,7 @@ const RunSummary = ({ input, waiting = false, seats, faces, faceTints, pullReque
   const branch = prRecord?.record.checkout?.branch
   const ci = facts.find(one => one.record.fact.kind === 'ci' && one.record.fact.at === pr?.head && one.freshness.state === 'fresh')?.record.fact
   const diff = facts.find(one => one.record.fact.kind === 'diff' && one.record.fact.to === pr?.head && !one.record.fact.dirty && one.freshness.state === 'fresh')?.record.fact
-  const closed = execution.findings?.closedRounds.length ?? execution.rounds.filter(one => one.state === 'closed').length
+  const closed = automaticRoundsClosed(execution.findings?.closedRounds ?? [], execution.rounds)
   const idle = execution.findings?.idleRounds ?? 0
   return <div data-slot="run-inspector" className="min-h-0 min-w-0 flex-1">
     <PanelFrame>
@@ -352,7 +352,7 @@ const RunSummary = ({ input, waiting = false, seats, faces, faceTints, pullReque
             {execution.continues && <SummaryItem label="Continues" action={<RunComparison key={execution.id} execution={execution} />}>Earlier Run</SummaryItem>}
             {execution.base && <SummaryItem label="Base" kind="path">{sanitizeText(`${execution.base.remote} · ${execution.base.branch ?? 'Default branch'} · ${execution.base.at}`)}</SummaryItem>}
             {input.origin && <SummaryItem label="Started by">{sanitizeText(input.origin)}</SummaryItem>}
-            {budget && <SummaryItem label="Budget"><Progress size="sm" value={closed} max={limit!} label={`${closed} of ${limit} rounds`} aria-label="Budget" /></SummaryItem>}
+            {limit !== null && <SummaryItem label="Budget"><Progress size="sm" value={closed} max={limit} label={`${closed} of ${limit} rounds`} aria-label="Budget" /></SummaryItem>}
             {budget && <SummaryItem label="Without progress"><Progress size="sm" value={idle} max={budget.withoutProgress} label={`${idle} of ${budget.withoutProgress} rounds`} aria-label="Without progress" /></SummaryItem>}
             <SummaryItem label="Cost">{costSummary ?? 'Not recorded'}</SummaryItem>
           </SummaryList>

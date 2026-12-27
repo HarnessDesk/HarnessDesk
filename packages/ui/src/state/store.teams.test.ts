@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import { AppStore } from './store'
+import { focusedPane } from './layout'
 import { overviewTeamStore } from '../preview/team-overview-fixture'
 import type { WireNotification } from '@harnessdesk/protocol'
 
@@ -28,17 +29,15 @@ it('refuses to Hide active work and reports a failed host read-mark write',async
  await new Promise(resolve=>setTimeout(resolve,0))
  expect(store.getSnapshot().notices.some(one=>one.message.includes('disk unavailable'))).toBe(true)
 })
-it('opening a Team through any door shows its room, and only the room marks it seen',async()=>{
+it.each(['openTeamRoom', 'openGoal'] as const)('%s shows the Team room, which marks itself seen',async open=>{
  const store=new AppStore('ws://localhost:0/')
  const view=overviewTeamStore('running').getSnapshot().goals.get('overview-team')!
  const writes=vi.spyOn(store.transport,'request').mockResolvedValue({...view,lastSeenAt:123} as never)
  const handlers=(store.transport as unknown as {handlers:{onNotification(n:WireNotification):void}}).handlers
  handlers.onNotification({method:'goal/changed',params:{view}})
- const shown=vi.spyOn(store,'openDefaultView')
- store.openTeamRoom('overview-team')
- store.openGoal('overview-team')
+ store[open]('overview-team')
  await new Promise(resolve=>setTimeout(resolve,0))
- expect(shown.mock.calls.map(([target])=>target)).toEqual([{kind:'room',room:'overview-team'},{kind:'room',room:'overview-team'}])
+ expect(focusedPane(store.getSnapshot().layout).view).toMatchObject({kind:'room',room:'overview-team'})
  // TeamRoomPane marks the Team seen once it is on screen (TeamRoomPane.test.tsx), so a door never writes twice.
  expect(writes).not.toHaveBeenCalledWith('goal/seen',expect.anything())
 })

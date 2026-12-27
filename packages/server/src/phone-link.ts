@@ -130,6 +130,7 @@ export const PHONE_POLICY: PhonePolicy = {
     'workspace/session/tasks': 'read',
     'workspace/session/task/stop': 'run',
     'workspace/team/findings': 'read',
+    'workspace/team/findings/decide': 'run',
     'workspace/team/check/preview': 'run',
     'workspace/team/check/retry': 'run',
     // Words for the worker the Lead has running: a message to an agent, as a reply to the Lead is.
@@ -324,7 +325,7 @@ const PHONE_DEVICE_METHODS = new Set([
   // Listing them names the device too: whether an assistant may start one is its own permission.
   'workspace/team/flows', 'workspace/team/start', 'workspace/team/preview', 'workspace/team/receipt', 'workspace/team/stop',
   // A once-only action is remembered under the key of the phone the link proved, never one the phone names.
-  'workspace/session/steer', 'workspace/team/check/preview', 'workspace/team/check/retry', 'lead/steer',
+  'workspace/session/steer', 'workspace/team/check/preview', 'workspace/team/check/retry', 'workspace/team/findings/decide', 'lead/steer',
   // A sign-in belongs to the phone that started it.
   // A start and a message are remembered under a key too, when the device sends one.
   'workspace/session/start', 'workspace/session/send',
@@ -335,7 +336,7 @@ const PHONE_DEVICE_METHODS = new Set([
 ])
 /** Methods about the asking phone itself: the link names it as `phone`, over anything the phone sent. */
 const PHONE_OWN_METHODS = new Set(['phone/unpair', 'phone/alerts/read', 'phone/cards/notes', 'phone/cards/mute', 'workspace/team/flows', 'workspace/team/start', 'workspace/team/preview', 'workspace/team/receipt', 'workspace/team/stop',
-  'workspace/session/steer', 'workspace/session/start', 'workspace/session/send', 'workspace/session/queue', 'workspace/approval/decide', 'workspace/team/check/preview', 'workspace/team/check/retry', 'lead/steer',
+  'workspace/session/steer', 'workspace/session/start', 'workspace/session/send', 'workspace/session/queue', 'workspace/approval/decide', 'workspace/team/check/preview', 'workspace/team/check/retry', 'workspace/team/findings/decide', 'lead/steer',
   'phone/signin/list', 'phone/signin/start', 'phone/signin/code', 'phone/signin/cancel'])
 const phoneDeviceRef = (device: Device) => ({
   id: `phone:${device.id.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 48)}`,

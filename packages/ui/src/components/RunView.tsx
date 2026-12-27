@@ -29,7 +29,7 @@ const words = (value: string): string => {
 export type RunViewTab = 'timeline' | 'flow'
 
 /** Read-only story. Selection belongs to the caller for the later inspector. */
-export const RunView = ({ home, model, execution, stepsInput, attemptsRead, faceTints, timelineDetail, selectedRow, selectedRows, onSelect, faces, seatNames, doing, pending = false, problem, onRetry, flow, view, onRunAgain, onWrap, onBoard, onReviewCheck, onDetails, unified = false, lead, introduction, recordRequest }: {
+export const RunView = ({ home, model, execution, stepsInput, attemptsRead, faceTints, timelineDetail, selectedRow, selectedRows, onSelect, faces, seatNames, doing, pending = false, problem, onRetry, flow, view, onRunAgain, onDecideFindings, onWrap, onBoard, onReviewCheck, onDetails, unified = false, lead, introduction, recordRequest, onOpenActivity }: {
   /** A Team reads its recorded path and recent events together. Other Run surfaces retain their view choice. */
   unified?: boolean
   recordRequest?: number
@@ -50,6 +50,7 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
   selectedRow: string | null
   selectedRows?: readonly string[]
   onSelect: (id: string) => void
+  onOpenActivity?: (round: number) => boolean
   faces?: ReadonlyMap<string, ReactNode>
   /** What each Seat is called, and the model it ran: the headers of the cards a round of several cards draws. */
   seatNames?: ReadonlyMap<string, SeatName>
@@ -67,6 +68,7 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
   /** The parent permission boundary supplies its truthful refusal. */
   stopRefusal?: string | null
   onRunAgain?: () => void
+  onDecideFindings?: (() => void) | undefined
   onWrap?: () => void
   onBoard?: () => void
   onReviewCheck?: () => void
@@ -114,16 +116,17 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
   const waitingDoor = waitingCard ? stepDoor(waitingCard, execution) : null
   const needsYou = header.needsYou || Boolean(waiting)
   const need = waiting ?? ending ?? model.rows.find(row => row.attention)
-  const endActions = (primary = false) => header.end ? <>
+  const decideFindings = onDecideFindings && <Button size="sm" onClick={onDecideFindings}>Decide findings</Button>
+  const endActions = (primary = false) => decideFindings || (header.end ? <>
     {(header.end.kind === 'complete' || (execution && endedOnPersonAnswer(execution))) && onWrap && <Button size="sm" variant={primary ? "default" : "outline"} onClick={onWrap}>Wrap</Button>}
     {header.interruptedCheck !== null && onReviewCheck ? <Button size="sm" variant={primary ? "default" : "outline"} onClick={onReviewCheck}>Review and run again…</Button>
       : onRunAgain ? <Button size="sm" variant={primary && header.end.kind !== 'complete' ? "default" : "outline"} onClick={onRunAgain}>Run again…</Button> : null}
     {header.end.kind === 'unrouted' && onBoard && <Button size="sm" variant="outline" onClick={onBoard}>Board</Button>}
-  </> : null
-  const needActions = header.end ? endActions(true) : waiting ? <Button onClick={() => onSelect(waiting.id)}>
+  </> : null)
+  const needActions = decideFindings || (header.end ? endActions(true) : waiting ? <Button onClick={() => onSelect(waiting.id)}>
     {waitingDoor?.kind === 'review' && waitingDoor.merge ? 'Open review decision' : 'Answer…'}
   </Button>
-    : onDetails ? <Button onClick={onDetails}>Review details</Button> : null
+    : onDetails ? <Button onClick={onDetails}>Review details</Button> : null)
   const round = Math.max(0, ...model.rows.flatMap(row => row.kind === 'round' && row.round !== null ? [row.round] : []))
   const steps: { row: typeof model.rows[number]; records: typeof model.rows }[] = []
   for (const row of model.rows) {
@@ -232,7 +235,7 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
     && !(header.interruptedCheck !== null && onReviewCheck)
   const latest = execution?.rounds.length ? Math.max(...execution.rounds.map(one => one.n)) : undefined
   const stepRecords = stepsInput ? <RunSteps doing={doing} recent={unified && !fullRecord ? 3 : undefined} input={stepsInput} selectedRow={selectedRow} selectedStep={selectedRow?.startsWith('step:') ? selectedRow.slice(5) : undefined} faces={faces} faceTints={faceTints} attemptsRead={attemptsRead} onSelect={onSelect}
-    onSelectStep={id => onSelect(`step:${id}`)} timeline seatNames={seatNames} /> : (unified && !fullRecord ? steps.slice(-3) : steps).map(renderTimelineStep)
+    onSelectStep={id => onSelect(`step:${id}`)} onOpenActivity={onOpenActivity} timeline seatNames={seatNames} /> : (unified && !fullRecord ? steps.slice(-3) : steps).map(renderTimelineStep)
   const record = unified && !fullRecord && stepsInput ? stepRecords : <Timeline aria-label="Run timeline">{stepRecords}</Timeline>
   const standing = needsYou && (!introduction || Boolean(header.end)) && <div data-slot="run-need" className={unified ? undefined : styles.need}>
     <Banner tone="warning" measure={unified ? 'container' : 'column'} title={words(waiting ? waiting.title : need?.title && need.title !== 'Needs you' ? need.title : 'This Run needs your attention')}

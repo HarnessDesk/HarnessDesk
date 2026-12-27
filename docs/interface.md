@@ -1857,14 +1857,15 @@ reads **Add and use**. On a Mac with no runtime installed, one that this
 build of HarnessDesk carries a copy of comes first, marked **Nothing to install**, and the line
 under the list is **See every runtime you can add, and how to install it: Add a
 runtime…**, which opens Settings › Runtimes › Add a runtime. The welcome replaces the sign-in, plan-window and
-unavailable panes described below until the desk has worked, and it never
-appears before the desk's conversation index has answered.
+unavailable panes described below until the desk has worked. A Team with a
+member or a completed card counts as work here. The welcome waits for the
+desk’s conversation index.
 
 An empty conversation offers runtimes already installed on this Mac, with a
 compact row of each runtime's name and a small secondary **Add** button beside
 **Installed on this Mac**. The pane draws before the background scan answers;
-the scan runs once per window and the offer is omitted when nothing new is
-found. Adding uses the same registration as Settings › Runtimes › Add a
+it refreshes when the draft is open and the window regains focus. Dismissing
+the offer keeps those runtimes out of the pane. Newly found runtimes can still appear. Adding uses the same registration as Settings › Runtimes › Add a
 runtime. The new runtime becomes available in the composer, and its offer
 disappears. When the draft's runtime cannot run (out of its window, signed
 out, or not working), the added runtime also becomes the draft's runtime.
@@ -3181,8 +3182,10 @@ On a reviewed merge step, **Approve and merge…** opens the review and merge
 question. **Approve the reviewed change…** opens the approval question when the
 change is already on its destination. **End run without merging…** sets that final step
 aside. **Send back to the writer…** opens a feedback box. The writer receives
-the feedback on the revision card and the reviewer reads the new commit before
-the next approval. You can find the requested rounds in the Run's record.
+the feedback on the revision card. When Write and review has a check, it runs
+on the revised commit before the reviewer reads it. Pending findings still ask
+for a decision before the next approval. You can find the requested rounds in
+the Run's record.
 
 A conflict-free merge records its revision, resulting commit, destination and
 time in the person step's handoff. Split then shows that receipt in the
@@ -3572,6 +3575,12 @@ Leaving it empty sends the
 attempts straight to the judge in Side by side, or to your choice in Mechanical
 contest, without a check round.
 
+In Write and review, **Check the change with** starts with the same project
+command and can be edited before Start. It runs after each committed write.
+A pass opens the review, and a failure sends the change and the check output
+back to the writer. The reviewer can also run the check on the revision it was
+given. Leave the field empty to go directly from writing to review.
+
 If the project is outside every open workspace, the refusal offers **Open**
 followed by the project name. Opening it keeps the form and refreshes the dry run so
 **Start Team** can proceed once its requirements are met.
@@ -3703,8 +3712,12 @@ Historical Runs show their own recorded state, without the current Team's
 attention summary. Human decisions remain marked in the graph and keep their
 actual task and inspector actions. Run history and a wrapped Team's Receipt remain in More.
 
-A findings wait, including a ledger that could not be read, raises **Needs you**
-and gives the person and reviewer a row leading to Findings.
+A findings wait raises **Needs you**. When the Run needs a decision, **Decide findings**
+opens it from Work. The dialog shows each finding’s title and file, with **Send back
+to the writer** and **Not a problem**. The reason is optional. The Run continues after
+the last choice when the next step is within the Run's allowance or is part
+of a pass you requested. Other findings waits, including an
+unreadable ledger, lead to Findings.
 A checkout that needs attention raises **Needs you** and shows how to continue.
 Other evidence waits read **Waiting** with their recorded reason in the Run strip. A review waiting
 to be posted keeps its own reason and Findings action, alongside any evidence
@@ -4289,6 +4302,7 @@ Queued phone replies are acknowledged as waiting. If Stop or a failed turn pause
 Details › Servers and an empty Browser pane offer the conversation agent’s running server tasks. Each shows its command; printed loopback URLs open in that conversation’s Browser pane and can be copied. Stop is offered only when the runtime says the task is stoppable. Servers are never discovered by scanning the machine or other processes in the folder.
 
 If the sandbox prevents listening on a port, the first start shows the command and asks to run servers outside the sandbox. **Allow once** starts that one, and the next asks again. **Allow for this conversation** applies to future server starts until you archive or delete the conversation. **Refuse** leaves the server stopped and lets you decide again next time.
+The request goes away when every call waiting to start that server has ended.
 
 ### Saved project run command
 

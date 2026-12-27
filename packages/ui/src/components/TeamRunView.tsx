@@ -99,8 +99,16 @@ export const TeamRunView = ({ execution, origin, onOpenSeat, onPickAttempt, draw
   const selectedStep = view.selectedRow?.startsWith('step:') ? view.selectedRow.slice(5) : stepForRow(execution, view.model.rows, view.selectedRow)
   const stepRows = rowsForStep(execution, view.model.rows, selectedStep)
   const faceTints = new Map(seats.filter(hasConversation).map(seat => [seat.record.id, runtimeTint(snapshot.runtimes.find(info => info.id === seat.record.session.runtime))]))
+  const openRoundSeat = (round: RunTimelineInput['execution']['rounds'][number] | undefined): boolean => {
+    if (round?.seats.length !== 1) return false
+    const seat = seats.find(one => one.record.id === round.seats[0])
+    if (!seat || !hasConversation(seat)) return false
+    onOpenSeat(seat.key)
+    return true
+  }
   const flow = drawFlow ? <RunFlow inline={view.unified} execution={execution} root={goal?.goal.root ?? null} seats={goal?.members ?? []}
     cards={cards} pendingConsent={snapshot.pendingConsent} sessions={snapshot.sessions} waitingSeats={waitingSeats} attempts={attempts ? new Map([...attempts].map(([id, history]) => [id, { attempts: history, complete: attemptsRead !== 'failed' && !incompleteAttempts?.has(id) }])) : undefined} selectedStep={selectedStep} onSelectStep={id => {
+      if (view.unified && openRoundSeat(execution.rounds.filter(round => round.role === id).at(-1))) return
       const rows = rowsForStep(execution, view.model.rows, id)
       const person = [...rows].reverse().find(rowId => view.model.rows.find(row => row.id === rowId)?.kind === 'person')
       // The step itself, as the timeline chooses it: Details shows its newest card, and nothing at all for a bare round.
@@ -108,7 +116,7 @@ export const TeamRunView = ({ execution, origin, onOpenSeat, onPickAttempt, draw
       if (person && owner) store.chooseWorkTool('details', 'run-details')
     }} faces={view.faces} faceTints={faceTints} doing={view.doing} /> : view.flow
   return <RunWorkspace {...view} home={snapshot.home} seatNames={new Map(seats.map(seat => [seat.record.id, { name: seat.name,
-    detail: seatDetail(seat.record.id) ?? null }]))} flow={flow} selectedRows={stepRows} onRetry={() => { setReadAgain(was => was + 1); view.onRetry?.() }} problem={view.problem ?? readProblem} inspector={{
+    detail: seatDetail(seat.record.id) ?? null }]))} flow={flow} onOpenActivity={n => openRoundSeat(execution.rounds.find(round => round.n === n))} selectedRows={stepRows} onRetry={() => { setReadAgain(was => was + 1); view.onRetry?.() }} problem={view.problem ?? readProblem} inspector={{
     home: snapshot.home,
     teamState: goal?.goal.state,
     waiting,

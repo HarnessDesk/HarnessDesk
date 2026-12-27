@@ -189,7 +189,7 @@ export class CodexSession implements AgentSession {
    * (`CodexRuntime`) to hand that one item back to the host as a `notice`
    * instead. Cleared once the turn ends: only its opening item needs this.
    */
-  readonly #silentTurnIds = new Map<string, 'agentBrief' | undefined>()
+  readonly #silentTurnIds = new Map<string, { kind?: 'agentBrief'; opening?: string }>()
   /**
    * A silent `turn/start` whose id is not known yet. Armed before the request
    * is written, then consumed by `noteTurnStarted`: the app-server can put its
@@ -519,7 +519,7 @@ export class CodexSession implements AgentSession {
     this.#turnRevision++
     this.#currentTurnId = turnId
     if (this.#pendingSilentOrder) {
-      this.#silentTurnIds.set(turnId, this.#pendingNoticeKind)
+      this.#silentTurnIds.set(turnId, { kind: this.#pendingNoticeKind })
       this.#pendingNoticeKind = undefined
       this.#pendingSilentOrder = false
     }
@@ -553,13 +553,12 @@ export class CodexSession implements AgentSession {
     if (active) this.noteTurnStarted(active.id)
   }
 
-  /** Whether `turnId`'s opening item is a standing order, not a person's turn — see `#silentTurnIds`. */
-  isSilentTurn(turnId: string): boolean {
-    return this.#silentTurnIds.has(turnId)
-  }
-
-  noticeKindOf(turnId: string): 'agentBrief' | undefined {
-    return this.#silentTurnIds.get(turnId)
+  /** Both events for the brief use one id. Later messages in this turn are the person's. */
+  silentOpening(turnId: string, itemId: string): { kind?: 'agentBrief' } | undefined {
+    const order = this.#silentTurnIds.get(turnId)
+    if (!order) return
+    order.opening ??= itemId
+    return order.opening === itemId ? order : undefined
   }
 
   async send(input: readonly UserContent[], opts?: { readonly recordAs?: 'user' | 'notice'; readonly noticeKind?: 'agentBrief'; readonly signal?: AbortSignal }): Promise<TurnId> {

@@ -845,10 +845,19 @@ export interface PhoneAgentChoice {
   readonly default?: true
 }
 
+export interface PhoneProjectChoice {
+  /** The admitted project name accepted by start. */
+  readonly name: string
+  /** The project has a starting commit for a managed worktree. */
+  readonly worktree?: true
+}
+
 export interface PhoneWorkSnapshot {
   readonly deskName: string
   /** Unambiguous admitted project names accepted by session start, sorted and capped at 50; never paths. */
   readonly projects: readonly string[]
+  /** The same projects with their start choices, when reported by the desk. */
+  readonly projectChoices?: readonly PhoneProjectChoice[]
   readonly items: readonly PhoneWorkItem[]
   /** Left out until the desk has scanned its usage once: the phone then says Unknown. */
   readonly usage?: PhoneWorkUsage
@@ -1051,6 +1060,7 @@ export interface PhoneQuestionCard {
 
 export interface PhoneWorkThread {
   readonly questions?: readonly PhoneQuestionCard[]
+  /** Session input excluding cache reads, plus output. */
   readonly usedTokens?: number
   /** The tokens in the model's context now, and how many it holds. Left out when the agent does not say both. */
   readonly context?: { readonly used: number; readonly size: number }
@@ -1060,9 +1070,11 @@ export interface PhoneWorkThread {
   readonly leadChatHolder?: 'lead' | 'person'
   /**
    * A Team seat's conversation, opened from its Team: the phone reads it and answers its approvals (allow once or
-   * deny), and offers no composer and no for-the-session grant. Left out for the person's own conversations.
+   * deny). A seat does not offer changes to its permissions or a for-the-session grant.
    */
   readonly teamSeat?: true
+  /** This desk accepts replies to this Team seat through `workspace/session/send`. */
+  readonly seatReplies?: true
   readonly id: string
   readonly title: string
   readonly project?: string
@@ -1408,9 +1420,9 @@ export interface PhoneTask {
 export interface PhoneTasksResult { readonly tasks: readonly PhoneTask[]; readonly more: number }
 export type PhoneTaskStopResult = { readonly state: 'stopped' | 'gone' } | PhoneActProblem
 
-/** One finding of a review, for reading: cut to these fields, and deciding it stays at the desk. */
+/** One finding of a review, cut to the fields a remote client may read. */
 export interface PhoneFinding {
-  /** A short id the desk makes from the ledger's own (`f-` and 16 hex characters): the same at every read, taken by no call. */
+  /** A short id the desk makes from the ledger's own (`f-` and 16 hex characters): the same at every read. */
   readonly id: string
   readonly title: string
   readonly body: string
@@ -1419,6 +1431,7 @@ export interface PhoneFinding {
   readonly state: 'open' | 'repaired' | 'withdrawn'
   readonly confirmed: boolean
   readonly round: number
+  readonly waits?: true
   readonly file?: string
   readonly line?: number
   readonly problem?: string
@@ -1429,10 +1442,14 @@ export interface PhoneFindingsResult {
   readonly blocking: number | null
   /** A review round is still out: its findings stay unseen until it closes, and the list is empty. */
   readonly sealed: boolean
+  /** The read to which a decision on these waiting findings must be bound. */
+  readonly stamp?: string
   readonly findings: readonly PhoneFinding[]
   readonly more: number
   readonly problem?: string
 }
+
+export type PhoneFindingsDecision = { readonly state: 'decided' } | PhoneActProblem
 
 /** What running a check again would do, shown before it is done. */
 export type PhoneCheckPreview =
@@ -1588,6 +1605,8 @@ export interface PhoneRunStep {
   readonly at?: number
   readonly n: number
   readonly role: string
+  /** The recorded wording of a person’s step, when the card names it. */
+  readonly title?: string
   readonly kind: 'agent' | 'check' | 'person' | 'host'
   readonly state: 'running' | 'waiting' | 'done' | 'stopped'
   /** The word the step answered with, once it has. */

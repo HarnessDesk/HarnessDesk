@@ -5,7 +5,7 @@ import {
   type BrowserAgent, type BrowserAgentChoice, type BrowserAllowance, type BrowserCapabilities, type BrowserDeskItem, type BrowserDeskSnapshot, type BrowserDeskTeamRun,
   type BrowserFlowPreview, type BrowserFlowSeat, type BrowserGrants, type BrowserLead, type BrowserLeadAction, type BrowserLeadCard, type BrowserLeadMessage, type BrowserLeadPlan, type BrowserLeadSchedule, type BrowserSessionsPage,
   type BrowserThread, type BrowserTurn, type LeadStage, type LeadThreadState, type PhoneApprovalState, type PhoneModelChoice, type PhonePermissionControl,
-  type PhoneQuestionCard, type PhoneQueuedReply, type PhoneSessionPermission, type PhoneStartDefaults, type PhoneTier, type PhoneWorkFileChange, type PhoneWorkQueue, type PhoneWorkStep, type UsageStandingStatus,
+  type PhoneProjectChoice, type PhoneQuestionCard, type PhoneQueuedReply, type PhoneSessionPermission, type PhoneStartDefaults, type PhoneTier, type PhoneWorkFileChange, type PhoneWorkQueue, type PhoneWorkStep, type UsageStandingStatus,
 } from '@harnessdesk/protocol'
 import type { Device, DeviceSurface } from '@harnessdesk/phone-link'
 
@@ -65,6 +65,7 @@ const startPermission: Cut<Omit<PhonePermissionControl, 'careful'>> = value => {
   return made && choices.length > 1 ? { ...made, choices } : undefined
 }
 const startDefaults = shape<NonNullable<BrowserDeskSnapshot['startDefaults']>>({ model: maybe(str), effort: maybe(effort), permissions: maybe(list(startPermission)) })
+const projectChoice = shape<PhoneProjectChoice>({ name: str, worktree: maybe(yes) })
 const allowance = byAgent(shape<BrowserAllowance>({
   id: str, name: str, brand: maybe(brand), standing: maybe(standing),
   lanes: value => value === undefined ? [] : list(shape<BrowserAllowance['lanes'][number]>({ label: str, left: maybe(num), resetsAt: maybe(num) }))(value),
@@ -82,12 +83,15 @@ export const browserDeskSnapshot = (snapshot: unknown, tiers: readonly PhoneTier
   const from = record(snapshot) ?? {}
   const may = grantsOf(tiers), able = capabilities(from['capabilities']) ?? { startSession: false, attach: false, chooseModel: false, chooseAgent: false, choosePermissions: false }
   const defaults = startDefaults(from['startDefaults']), usage = list(allowance)(record(from['usage'])?.['runtimes'])
+  const projects = list(str)(from['projects']) ?? []
+  const projectChoices = list(projectChoice)(from['projectChoices'])
   return {
-    deskName: str(from['deskName']) ?? '', may, items: list(deskItem)(from['items']) ?? [], projects: list(str)(from['projects']) ?? [],
+    deskName: str(from['deskName']) ?? '', may, items: list(deskItem)(from['items']) ?? [], projects,
+    ...(projectChoices ? { projectChoices } : {}),
     agents: list(agentChoice)(from['agents']) ?? [], ...(defaults ? { startDefaults: defaults } : {}), ...(usage ? { usage } : {}), ...(from['usageLoading'] === true ? { usageLoading: true } : {}),
     // The phones' switch for starting a Flow is not this browser's: its own row says whether it may.
     // A reason goes to the agent as a message of its own, so a browser gives one only where it may do both.
-    capabilities: { ...able, startFlow: (list(str)(from['projects']) ?? []).length > 0, denyWithReason: able.denyWithReason === true && may.start && may.answer },
+    capabilities: { ...able, startFlow: projects.length > 0, denyWithReason: able.denyWithReason === true && may.start && may.answer },
   }
 }
 const sessionsPage = shape<BrowserSessionsPage>({ items: list(deskItem), nextCursor: orNull(str) })
@@ -125,8 +129,9 @@ const sessionPermission = shape<PhoneSessionPermission>({
 })
 const thread = shape<BrowserThread>({
   id: str, title: str, project: maybe(str), agent: agent('model'), status: word('done', 'running', 'asksYou'), turns: list(turn), questions: maybe(list(question)),
+  usedTokens: maybe(num),
   context: maybe(shape<{ readonly used: number; readonly size: number }>({ used: num, size: num })), historyPending: maybe(bool), leadChatHolder: maybe(word('lead', 'person')), teamSeat: maybe(yes),
-  permissions: maybe(list(sessionPermission)), queue: maybe(queue),
+  seatReplies: maybe(yes), permissions: maybe(list(sessionPermission)), queue: maybe(queue),
 })
 
 // ------------------------------------------------------------------- a Team
@@ -289,6 +294,7 @@ const CALLS: Readonly<Record<string, Call>> = {
   'workspace/team/stop': run(stopped),
   'workspace/team/check/preview': run(WHOLE),
   'workspace/team/check/retry': run(retried),
+  'workspace/team/findings/decide': run(value => shape({ state: word('decided') })(value) ?? shape({ problem: str, code: str })(value)),
   'lead/thread/send': run(told),
   'lead/stop': run(lead),
   'lead/resume': run(lead),
@@ -392,7 +398,7 @@ export const browserDeskResult = (method: string, result: unknown, tiers: readon
 }
 
 /** The calls that happen once per key. A page's link can drop between a press and its answer, so it always sends one. */
-const KEYED: ReadonlySet<string> = new Set(['workspace/session/start', 'workspace/session/send', 'workspace/session/steer', 'workspace/team/start', 'workspace/team/stop', 'workspace/team/check/retry'])
+const KEYED: ReadonlySet<string> = new Set(['workspace/session/start', 'workspace/session/send', 'workspace/session/steer', 'workspace/team/start', 'workspace/team/stop', 'workspace/team/check/retry', 'workspace/team/findings/decide'])
 const isKey = (value: unknown): boolean => typeof value === 'string' && PHONE_START_KEY.test(value)
 
 /**

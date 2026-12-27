@@ -110,8 +110,8 @@ export interface PermissionApproval extends ApprovalBase {
   readonly step?: ApprovalStep
   /**
    * The shell line itself when `asks` is `command`, as the agent sent it,
-   * line breaks and all, which a one-line summary cannot carry. For the
-   * dialog only: policy, a Lead and the phone read the summary.
+   * line breaks and all, which a one-line summary cannot carry. Approval
+   * cards use it for display. Policy and the Lead read the summary.
    */
   readonly command?: string
   readonly options: readonly ApprovalOption[]
@@ -123,8 +123,8 @@ export interface ApprovalStep {
   readonly plugin: string
   /** Null for a step the plugin did not declare, which says nothing either way. */
   readonly undoable: boolean | null
-  /** When an unanswered question is read as no, in epoch milliseconds. */
-  readonly deadlineAt: number
+  /** When an unanswered question is read as no, in epoch milliseconds. Omitted when it waits for the person. */
+  readonly deadlineAt?: number
   /**
    * The sentence in pieces — the plugin's words, and each value filled in from the call — so a card can show the
    * values as values. Absent on a step the plugin did not declare; `summary` is the same sentence as one line.

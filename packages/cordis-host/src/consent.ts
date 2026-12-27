@@ -66,8 +66,8 @@ export interface ConsentQuestion {
   /** The sentence in pieces, its filled values marked as values. Absent for a step the plugin did not declare. */
   readonly parts?: readonly ActionSentencePart[]
   readonly details: readonly ConsentDetail[]
-  /** When an unanswered question is read as no. */
-  readonly deadlineAt: number
+  /** When an unanswered question is read as no. Omit when it waits for the person. */
+  readonly deadlineAt?: number
   /** The calling conversation and checkout. */
   readonly scope: ScopeQuery
   /**
@@ -359,12 +359,13 @@ export const toolConsentQuestion = (input: {
   if (tooLarge !== null) return { refused: tooLarge }
   const declared = input.tool.action === undefined ? undefined : input.actions.find((action) => action.id === input.tool.action)
   const parts = declared ? fillActionSentenceParts(declared.sentence, input.args) : undefined
+  const title = input.tool.title ?? input.tool.name
   return {
     plugin: input.plugin,
     pluginName: input.pluginName,
     action: declared ?? null,
     ...(input.tool.action !== undefined && !declared ? { named: input.tool.action } : {}),
-    sentence: actionSentenceText(parts ?? [{ text: `Run ${input.tool.title ?? input.tool.name}` }]),
+    sentence: actionSentenceText(parts ?? [{ text: /^Run\b/i.test(title) ? title : `Run ${title}` }]),
     ...(parts ? { parts } : {}),
     // The sentence's own values first, then the tool's parameters in the order it declares them.
     details: consentDetails(input.args, [...(declared ? actionPlaceholders(declared.sentence) : []), ...schemaOrder(input.tool.inputSchema)]),

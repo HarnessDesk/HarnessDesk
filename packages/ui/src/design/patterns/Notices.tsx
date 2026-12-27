@@ -289,7 +289,7 @@ const ActionButton = ({ action, variant, className }: { action: NoticeAct; varia
 )
 
 /**
- * The card at the foot of the sidebar. It holds every waiting message but
+ * The sidebar card holds every waiting message but
  * shows one, so the column never grows a stack; the pager says how many.
  */
 export const NoticeCard = ({

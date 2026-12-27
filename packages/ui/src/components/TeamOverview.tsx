@@ -46,7 +46,7 @@ const Cost = ({ row, metered }: { row: SeatRow; metered?: boolean }) => (
   </span>
 )
 
-export const TeamOverview = ({ attention, uncheckedDone = 0, onBoard, onTask, onBoardCard, onSeatAgent, model, timeline, faces, metered, unavailable, onOpen, answers, onRun, runName = 'Run', runReason, runRules, statusLine, defaultExpanded = false, onStop, onWrap, runNeedsYou = false, onFindings, runtimeNames, compact = false, pendingInChat = false, onChat, notices }: {
+export const TeamOverview = ({ attention, uncheckedDone = 0, onBoard, onTask, onBoardCard, onSeatAgent, model, timeline, faces, metered, unavailable, onOpen, answers, onRun, runName = 'Run', runReason, runRules, statusLine, defaultExpanded = false, onStop, onWrap, runNeedsYou = false, onFindings, onDecideFindings, runtimeNames, compact = false, pendingInChat = false, onChat, notices }: {
   compact?: boolean
   /** Questions and news about the seats themselves (a stopped seat's move), first in the body. */
   notices?: ReactNode
@@ -61,6 +61,7 @@ export const TeamOverview = ({ attention, uncheckedDone = 0, onBoard, onTask, on
   onBoardCard?: (card: number) => void
   model: ReturnType<typeof teamOverview>
   onFindings?: (() => void) | undefined
+  onDecideFindings?: (() => void) | undefined
   runtimeNames?: ReadonlyMap<string, string>
   /** Run card presentation is shared with its timeline and inspector. */
   timeline?: ReturnType<typeof runTimeline> | null
@@ -142,9 +143,9 @@ export const TeamOverview = ({ attention, uncheckedDone = 0, onBoard, onTask, on
     && !(compact && timeline?.header.end && row.kind === 'run'))
   const attentionAction = (row: Exclude<OverviewAttention, {kind:'request'}>) => row.kind === 'seat' ? onOpen ? () => onOpen(row.seat) : undefined
     : row.kind === 'stranded' ? onBoardCard ? () => onBoardCard(row.card) : onBoard
-    : row.kind === 'findings' || row.kind === 'publication' ? onFindings
+    : row.kind === 'findings' ? onDecideFindings ?? onFindings : row.kind === 'publication' ? onFindings
       : row.kind === 'board' ? onBoard : row.kind === 'needs-seat' ? onSeatAgent : onRun
-  const actionWords = (row: Exclude<OverviewAttention, {kind:'request'}>): string => row.kind === 'publication' || row.kind === 'findings' ? 'Open findings'
+  const actionWords = (row: Exclude<OverviewAttention, {kind:'request'}>): string => row.kind === 'findings' && onDecideFindings ? 'Decide findings' : row.kind === 'publication' || row.kind === 'findings' ? 'Open findings'
     : row.kind === 'stranded' ? 'Open task' : row.kind === 'board' ? 'Open Board' : row.kind === 'seat' ? 'Open conversation' : row.kind === 'needs-seat' ? 'Seat an agent' : 'Open Run'
   // Over the Flow, what waits is one line in one card: what it is, and the way
   // to it. The button already names the verb, so a wait whose title is that
@@ -159,7 +160,7 @@ export const TeamOverview = ({ attention, uncheckedDone = 0, onBoard, onTask, on
     const named = row.kind === 'stranded' || row.kind === 'seat' || row.kind === 'needs-seat' || row.kind === 'board'
     const action = attentionAction(row)
     return <Row kind="record" layout="record" key={`${row.kind}-${index}`} title={<StateMark state="needs" whole>{named || !why ? [words(row.title), why].filter(Boolean).join(' · ') : why}</StateMark>}
-      control={action && <Button variant="outline" size="sm" title={row.kind === 'findings' ? 'You or the reviewer can resolve this wait in Findings.' : undefined} onClick={action}>{actionWords(row)}</Button>} />
+      control={action && <Button variant="outline" size="sm" title={row.kind === 'findings' && !onDecideFindings ? 'You or the reviewer can resolve this wait in Findings.' : undefined} onClick={action}>{actionWords(row)}</Button>} />
   }
   const wrapRow = (uncheckedDone > 0 || wrapAction) && <ListRow endInset={compact ? 'none' : undefined}
     data-unchecked-done={uncheckedDone > 0 ? '' : undefined}
