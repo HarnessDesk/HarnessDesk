@@ -33,17 +33,18 @@ const candidatesOf = async (d: Desk, run: FlowExecution, card: Intent): Promise<
 /** The fix on `main` in the first round, its repair on a branch the writer makes in the second. */
 const movedAway = async (t: TestContext) => {
   const { d, run, before } = await started(t)
-  const fix = await write(d, await writer(d, run), 'the fix', 'committed')
+  const first = await writer(d, run)
+  const fix = await write(d, first, 'the fix', 'committed')
   await review(d, await reviewer(d, run), 'request-changes')
   const second = await writer(d, run)
   await git(cwdOf(d, second), 'checkout', '-q', '-b', 'repair')
   const repair = await write(d, second, 'the fix, repaired', 'committed')
   await review(d, await reviewer(d, run), 'approve')
-  return { d, run, before, fix, repair, card: await asked(d, run, 'referee') }
+  return { d, run, before, fix, repair, card: await asked(d, run, 'referee'), writers: [first, second] }
 }
 
 test('a Team that moves to its own branch in a later round says what it already put on main', E2E, async (t) => {
-  const { d, run, before, fix, repair, card } = await movedAway(t)
+  const { d, run, before, fix, repair, card, writers } = await movedAway(t)
   assert.deepEqual((await execution(d, run.id)).startedOn, { branch: 'main', at: before }, 'the Run keeps where it began')
   assert.equal(card.title, 'Merge the rest of the change into main')
   assert.ok(card.detail?.startsWith(`This Team’s revision ${fix.slice(0, 7)} is already on main. ` +
@@ -53,8 +54,12 @@ test('a Team that moves to its own branch in a later round says what it already 
   assert.deepEqual(candidate?.landed, { branch: 'main', at: fix, since: before }, 'what is there, and what to compare the whole change with')
   // A phone and an assistant read the same Run: neither answers this step, and both are told what is there.
   const away = async () => await d.host.call('workspace/team/run/read', { id: run.goal }) as PhoneTeamRun
-  assert.deepEqual((await away()).needs.map(one => [one.title, one.detail]),
+  const phone = await away()
+  assert.deepEqual(phone.needs.map(one => [one.title, one.detail]),
     [[card.title, `This Team’s revision ${fix.slice(0, 7)} is already on main. This step is decided at the computer.`]])
+  const steps = phone.steps.filter(step => step.role === 'writer')
+  assert.deepEqual(steps.map(step => [step.title, step.session]), writers.map(writer => [writer.title, `${writer.claim!.runtime}:${writer.claim!.sessionId}`]))
+  for (const step of steps) assert.equal((await d.host.call('workspace/thread/read', { id: step.session! })).teamSeat, true)
   assert.equal((await d.host.call('flow/person-card', { room: run.goal, card: card.id }))?.detail, card.detail, 'a command line is sent the step’s own words')
   await d.host.call('flow/review/decide', { run: run.id, card: card.id, candidate: candidate!.id, verdict: 'dropped' })
   await settled(d, run.id)

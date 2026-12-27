@@ -18434,9 +18434,9 @@ export class Host {
   /**
    * A seat's conversation, open and not restored, on a Team that still stands.
    */
-  #phoneSeat(runtime: RuntimeId, id: SessionId): boolean {
+  #phoneSeat(runtime: RuntimeId, id: SessionId, board?: string): boolean {
     const team = this.#sessionIndex.activeSeat(runtime, id)
-    if (!team) return false
+    if (!team || (board !== undefined && team !== board)) return false
     const seat = this.#evidence.seats.latestKeptOf(runtime, id)
     return seat?.board === team && seat.closed === null && !seat.restored && this.#goals.lifecycle(team) === 'open'
   }
@@ -19022,7 +19022,16 @@ export class Host {
         // started is somebody else's, never "started at this computer".
         lead: this.#flows.isLeadManaged(execution.id),
         waiting, consents: pendingFlowCards(execution, this.#pendingConsent.read(execution.id)),
-        seat: id => { const seat = this.#evidence.seats.byId(id as SeatId); return seat ? { role: seat.role, agent: labelOf(seat) } : null },
+        seat: id => {
+          const seat = this.#evidence.seats.byId(id as SeatId)
+          if (!seat || seat.board !== team) return null
+          const runtime = runtimeId(seat.session.runtime), session = makeSessionId(seat.session.sessionId)
+          const address = `${runtime}:${session}`
+          // The Read-tier Run page follows the same conversation admission as workspace/thread/read.
+          const readable = !brief && !seat.restored && this.#runtimes.has(runtime) && address.length <= 300 &&
+            (this.#sessionIndex.isOwn(runtime, session, true) || this.#phoneSeat(runtime, session, team))
+          return { role: seat.role, agent: labelOf(seat), ...(readable ? { session: address } : {}) }
+        },
       },
       seats: members.map(seat => ({
         id: seat.id, runtime: runtimeId(seat.session.runtime), session: makeSessionId(seat.session.sessionId),

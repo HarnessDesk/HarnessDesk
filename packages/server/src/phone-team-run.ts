@@ -5,7 +5,7 @@ import type {
 import { landedWords, ruleTitleWords, splitCardTitle, stepName as wordOf } from '@harnessdesk/protocol'
 import { approvedInPlace, runStopper, shownOutcome } from '@harnessdesk/client/views'
 
-import { scrub, scrubText } from './phone-redact.js'
+import { phoneTeamTitle, scrub, scrubText } from './phone-redact.js'
 
 /**
  * A Team's latest Flow run as a phone reads it, derived from what the host
@@ -28,6 +28,8 @@ import { scrub, scrubText } from './phone-redact.js'
 export interface PhoneRunSeat {
   readonly role: string | null
   readonly agent: PhoneAgentLabel
+  /** The conversation's phone address if it can be read. */
+  readonly session?: string
 }
 
 export interface PhoneRunFacts {
@@ -234,9 +236,10 @@ export const phoneTeamRun = (facts: PhoneRunFacts): PhoneTeamRun | null => {
     const seat = kind === 'agent' && round.seats.length === 1 ? facts.seat(round.seats[0]!) : null
     const outcome = scrub(outcomes.join(', '), 60)
     const at = plan ? policy.roles.findIndex(role => role.id === round.role) : -1
-    const card = kind === 'person' ? round.cards.map(id => cardOf.get(id)?.title).find(Boolean) : undefined
-    const title = card ? personTitle(card) : undefined
-    return { n: round.n, ...(at >= 0 ? { at } : {}), role: scrub(round.role, 60) || 'step', ...(title ? { title } : {}), kind, state, ...(outcome ? { outcome } : {}), ...(seat ? { agent: seat.agent } : {}) }
+    const card = kind === 'agent' || kind === 'person' ? round.cards.map(id => cardOf.get(id)?.title).find(Boolean) : undefined
+    const title = card ? (kind === 'agent' ? phoneTeamTitle(card) : personTitle(card)) : undefined
+    return { n: round.n, ...(at >= 0 ? { at } : {}), role: scrub(round.role, 60) || 'step', ...(title ? { title } : {}), kind, state,
+      ...(outcome ? { outcome } : {}), ...(seat ? { agent: seat.agent } : {}), ...(seat?.session ? { session: seat.session } : {}) }
   })
 
   const checks: PhoneRunCheck[] = policy.roles.flatMap((role): PhoneRunCheck[] => {

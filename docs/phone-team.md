@@ -319,8 +319,14 @@ never says more than the page.
 its latest round, and is `waiting` only while it waits for the person: a
 request that is open, a card its seat blocked by hand with a reason, or waiting
 replies that were held. The page carries `path` too, and each opened step says
-its place in it in `at`. `plan`,
-on the page, is the Flow's steps in order with what leads to what, so the steps
+its place in it in `at`.
+
+`steps[].title` is the masked title of the round's first recorded card for an
+agent or person step. `steps[].session` is present only for a single-seat agent
+round whose conversation the phone can read. Pass it as the `id` to
+`workspace/thread/read`.
+
+`plan` lists the Flow's steps in order with what leads to what, so the steps
 that have not opened can be drawn; it holds names, kinds, counts and answers
 and nothing else, and a Flow of more than 40 steps or 120 links has none. Both
 are left out by an older desk.
