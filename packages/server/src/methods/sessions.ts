@@ -444,6 +444,7 @@ export const sessionMethods = {
   },
 
   'transcripts/search': (ctx, params) => ctx.transcripts.search(params.query, { includeTools: params.includeTools }),
+  'transcripts/searchPage': (ctx, params) => ctx.transcripts.searchPage(params.query, { includeTools: params.includeTools }),
 
   'session/prepare-eviction': (ctx, params) => ctx.sessions.prepareEviction(params),
 

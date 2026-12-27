@@ -488,6 +488,55 @@ test('search still rejects a database query failure', async t => {
   }
 })
 
+test('a search yields to the host and returns the ordered prefix when time runs out', async t => {
+  const { home, store } = await fixture(t)
+  for (const id of ['b', 'a']) store.record(session([turn('t', [message('m', `needle in ${id}`)])], id))
+  await store.flush()
+  const db = new DatabaseSync(join(home, 'sessions.sqlite'))
+  try { db.exec('UPDATE sessions SET saved_at=1') } finally { db.close() }
+  let time = 0
+  let workTime = performance.now()
+  t.mock.method(performance, 'now', () => workTime)
+  const page = await store.searchMessages('needle', {
+    limit: 20, deadline: 3000, now: () => time, accept: () => true, view: text => text,
+    pick: ({ line }) => {
+      workTime += 100
+      setImmediate(() => { time = 3000 })
+      return line
+    },
+  })
+  assert.deepEqual(page, { hits: ['needle in a'], complete: false })
+})
+
+test('a word in the oldest conversation is found within the deadline even when its first and last trigrams are common', async t => {
+  const { home, store } = await fixture(t)
+  const query = 'reportquartzresults'
+  const line = `A ${query} reference`
+  store.record(session([turn('t', [message('m', line)])], 'old'))
+  store.record(session([turn('t', Array.from({ length: 600 }, (_, n) => message(`m${n}`, 'A status report with results')))], 'new'))
+  await store.flush()
+  const db = new DatabaseSync(join(home, 'sessions.sqlite'))
+  try {
+    db.exec(`UPDATE sessions SET saved_at=CASE id WHEN 'old' THEN 1 ELSE 2 END;
+      UPDATE items SET rowid=rowid+20000 WHERE id='old'`)
+  } finally { db.close() }
+
+  // Charge the clock for search steps so the old scan runs out of time before it reaches the only hit.
+  let phoneTime = 0
+  const phone = await store.searchMessages(query, {
+    limit: 20, deadline: 40, now: () => phoneTime++, accept: () => true, view: text => text,
+    pick: ({ id, line }) => [id, line],
+  })
+  let macTime = 0
+  const clock = t.mock.method(performance, 'now', () => (macTime += 25))
+  const mac = await store.searchPage(query)
+  clock.mock.restore()
+  assert.deepEqual(phone, { hits: [['old', line]], complete: true })
+  assert.deepEqual({ ids: mac.hits.map(hit => hit.summary.id), complete: mac.complete }, { ids: ['old'], complete: true })
+  const common = await store.searchPage('report', { limit: 1 })
+  assert.deepEqual({ ids: common.hits.map(hit => hit.summary.id), complete: common.complete }, { ids: ['new'], complete: false })
+})
+
 test('rollback and forget remove body, item, turn and FTS rows atomically while retaining the index', async t => {
   const { home, store, db } = await fixture(t)
   const index = new SessionIndex(join(home, 'sessions.sqlite'))

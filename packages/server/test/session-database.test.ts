@@ -56,6 +56,12 @@ const fixture = async (t: TestContext) => {
   return { file, peer }
 }
 
+/** The v3 tables that the search indexes need when opening a partial migration fixture. */
+const seedTranscriptTables = (db: DatabaseSync): void => db.exec(`
+  CREATE TABLE sessions(runtime TEXT,id TEXT,origin TEXT,removed_at REAL,saved_at REAL);
+  CREATE TABLE turns(runtime TEXT,id TEXT,seq INTEGER);
+  CREATE TABLE items(runtime TEXT,id TEXT,turn_id TEXT,position INTEGER,seq INTEGER);`)
+
 test('opening WAL mode waits for a short independent read lock', { timeout: 15_000 }, async t => {
   const { file, peer } = await fixture(t)
   const signal = new SharedArrayBuffer(8)
@@ -65,7 +71,7 @@ test('opening WAL mode waits for a short independent read lock', { timeout: 15_0
   try {
     assert.equal(Atomics.load(new Int32Array(signal), 1), 1, 'the peer finished its bounded hold')
     assert.equal(db.prepare('PRAGMA journal_mode').get()?.['journal_mode'], 'wal')
-    assert.equal(db.prepare('PRAGMA user_version').get()?.['user_version'], 18)
+    assert.equal(db.prepare('PRAGMA user_version').get()?.['user_version'], 19)
     assert.equal(db.prepare('SELECT value FROM fixture_marker').get()?.['value'], 'preserved')
   } finally { db.close() }
 })
@@ -81,7 +87,7 @@ test('concurrent initializers apply each migration only once after acquiring its
   for (const result of opened) {
     assert.notEqual(result, 'locked')
     const value = result as Opened
-    assert.equal(value.version, 18)
+    assert.equal(value.version, 19)
     assert.equal(value.marker, 'preserved')
     assert.ok(value.worktreeColumns.includes('title'))
     assert.ok(value.worktreeColumns.includes('updated_at'))
@@ -107,7 +113,7 @@ test('a newer schema committed while migration waits is rejected without modific
   assert.throws(() => { openSessionDatabase(file).close() }, { code: 'SESSION_INDEX_TOO_NEW', message: /newer schema/ })
   const after = new DatabaseSync(file, { readOnly: true })
   try {
-    assert.equal(after.prepare('PRAGMA user_version').get()?.['user_version'], 19)
+    assert.equal(after.prepare('PRAGMA user_version').get()?.['user_version'], 20)
     assert.equal(after.prepare('SELECT value FROM fixture_marker').get()?.['value'], 'preserved')
     assert.equal(after.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name = 'sessions'").get()?.['n'], 0)
   } finally { after.close() }
@@ -124,7 +130,7 @@ test('a lock that outlasts the busy budget still raises the real SQLite error', 
 test('database opening still rejects corrupted files and a newer schema', async t => {
   const { file } = await fixture(t)
   const newer = new DatabaseSync(file)
-  newer.exec('PRAGMA user_version = 19')
+  newer.exec('PRAGMA user_version = 20')
   newer.close()
   assert.throws(() => openSessionDatabase(file), { code: 'SESSION_INDEX_TOO_NEW', message: /newer schema/ })
   await writeFile(file, 'not a SQLite database')
@@ -134,6 +140,7 @@ test('database opening still rejects corrupted files and a newer schema', async 
 test('v12 keeps pending context and leaves cleared history without a guessed receipt', async t => {
   const { file } = await fixture(t)
   const old = new DatabaseSync(file)
+  seedTranscriptTables(old)
   old.exec(`CREATE TABLE conversation_switches(attempt_id TEXT PRIMARY KEY,runtime TEXT,id TEXT,target TEXT,allocated_id TEXT);
     CREATE TABLE conversation_segments(runtime TEXT,id TEXT,packet TEXT,sending INTEGER);
     CREATE TABLE conversation_restrictions(runtime TEXT NOT NULL,id TEXT NOT NULL,PRIMARY KEY(runtime,id));
@@ -155,6 +162,7 @@ test('v12 keeps pending context and leaves cleared history without a guessed rec
 test('v15 carries each restriction saved before it over as one a caller asked folders for, since none says why it was written', async t => {
   const { file } = await fixture(t)
   const old = new DatabaseSync(file)
+  seedTranscriptTables(old)
   old.exec(`CREATE TABLE conversation_restrictions (runtime TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(runtime,id));
     INSERT INTO conversation_restrictions VALUES('agent','on-a-route'),('agent','named-folders'),('other','on-a-route');
     PRAGMA user_version=14`)

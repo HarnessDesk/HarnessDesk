@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite'
 
 import { splitContext } from '@harnessdesk/protocol'
 
-const SCHEMA_VERSION = 18
+const SCHEMA_VERSION = 19
 const newerSchemaError = () => Object.assign(new Error('Session index is from a newer schema'), { code: 'SESSION_INDEX_TOO_NEW' })
 
 /** The index and transcript bodies share this schema and one database file. */
@@ -213,6 +213,13 @@ export function openSessionDatabase(file: string): DatabaseSync {
         mode TEXT NOT NULL CHECK(mode IN ('read','write','full')), turn TEXT);
         CREATE INDEX brief_session ON brief_runs(runtime,id);
         PRAGMA user_version = 18`)
+    })
+    if (version < 19) migrate(19, () => {
+      db.exec(`CREATE INDEX IF NOT EXISTS sessions_search_order ON sessions(saved_at DESC,runtime,id)
+          WHERE origin='desk' AND removed_at IS NULL;
+        CREATE INDEX IF NOT EXISTS turns_search_order ON turns(runtime,id,seq);
+        CREATE INDEX IF NOT EXISTS items_search_order ON items(runtime,id,turn_id,position,seq);
+        PRAGMA user_version = 19`)
     })
     return db
   } catch (error) { db.close(); throw error }

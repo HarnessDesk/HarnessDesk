@@ -55,7 +55,7 @@ const HIT: TranscriptHit = {
 
 const mount = async () => {
   const request = vi.fn(async (method: string) => {
-    if (method === 'transcripts/search') return [HIT]
+    if (method === 'transcripts/searchPage') return { hits: [HIT], complete: true }
     return { data: [], nextCursor: null }
   })
   const snapshot: AppSnapshot = {

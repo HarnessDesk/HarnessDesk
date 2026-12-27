@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { parseClientMessage, ValidationError } from '../src/index.js'
 
-test('tool-output search is an optional boolean, never a truthy wire value', () => {
-  const request = (params: unknown) => parseClientMessage({ id: 1, method: 'transcripts/search', params })
+for (const method of ['transcripts/search', 'transcripts/searchPage']) test(`${method} takes an optional boolean for tool output`, () => {
+  const request = (params: unknown) => parseClientMessage({ id: 1, method, params })
   assert.deepEqual(request({ query: 'words' }).params, { query: 'words', includeTools: undefined })
   assert.deepEqual(request({ query: 'words', includeTools: true }).params, { query: 'words', includeTools: true })
   assert.deepEqual(request({ query: 'words', includeTools: false }).params, { query: 'words', includeTools: false })
