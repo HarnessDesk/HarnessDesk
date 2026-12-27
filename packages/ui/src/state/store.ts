@@ -2635,6 +2635,9 @@ export class AppStore {
   async signInToHarnessDesk(): Promise<void> {
     await this.#updateHarnessDeskAccount(() => this.transport.request('account/signIn', {}))
   }
+  async recoverHarnessDeskStorage(): Promise<void> {
+    await this.#updateHarnessDeskAccount(() => this.transport.request('account/recoverStorage', {}))
+  }
   async openHarnessDeskSignIn(): Promise<void> {
     await this.#updateHarnessDeskAccount(() => this.transport.request('account/openSignIn', {}))
   }

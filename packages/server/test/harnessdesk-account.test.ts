@@ -788,6 +788,55 @@ for (const unavailable of [undefined, { protection: 'file permissions only', enc
 // not in the desktop app.
 const keyring = 'Signing in needs an unlocked keyring (GNOME Keyring or KWallet). Unlock it, or sign in to the desktop session with one, then open HarnessDesk again.'
 const withoutKeystore = { protection: 'file permissions only', unavailable: keyring, encrypt: (value: string) => Buffer.from(value), decrypt: (value: Buffer) => value.toString() }
+test('unreadable account can be set aside only while secure storage answers', async () => {
+  const r = await rig(); r.service.close()
+  const file = accountSecretsFile(r.dir, 'https://cloud.example.com')
+  const blob = Buffer.from('another computer'); await writeFile(file, blob)
+  let locked = false
+  const storage = { ...cipher, encrypt(text: string) { if (locked) throw new Error('locked'); return cipher.encrypt(text) }, decrypt(data: Buffer) { if (locked) throw new Error('locked'); return cipher.decrypt(data) } }
+  const service = new HarnessDeskAccount({ state: r.state, cipher: storage, cloudUrl: 'https://cloud.example.com', now: () => 1_000_000, fetch: r.request, openExternal: async () => {}, changed: () => {} })
+  const recover = service as unknown as { recoverStorage(): Promise<unknown> }
+  assert.equal((await service.status() as { recoverableStorage?: boolean }).recoverableStorage, true)
+  locked = true
+  await assert.rejects(recover.recoverStorage())
+  assert.deepEqual(await readFile(file), blob)
+  locked = false
+  await recover.recoverStorage()
+  const saved = (await readdir(r.dir)).find(name => name.startsWith(file.split('/').pop()! + '.'))!
+  assert.ok(saved)
+  assert.deepEqual(await readFile(join(r.dir, saved)), blob)
+  assert.equal((await service.signIn()).status, 'pending')
+  service.close()
+})
+test('a temporarily locked cipher does not offer recovery and keeps a file that opens later', async () => {
+  const r = await rig(); await r.service.signIn(); r.service.close()
+  const file = accountSecretsFile(r.dir, 'https://cloud.example.com')
+  const blob = await readFile(file)
+  let locked = true
+  const storage = { ...cipher, encrypt(text: string) { if (locked) throw new Error('locked'); return cipher.encrypt(text) }, decrypt(data: Buffer) { if (locked) throw new Error('locked'); return cipher.decrypt(data) } }
+  const service = new HarnessDeskAccount({ state: r.state, cipher: storage, cloudUrl: 'https://cloud.example.com', now: () => 1_000_000, fetch: r.request, changed: () => {} })
+  assert.equal((await service.status()).recoverableStorage, undefined)
+  await assert.rejects(service.recoverStorage())
+  locked = false
+  await service.recoverStorage()
+  assert.deepEqual(await readFile(file), blob)
+  assert.equal((await readdir(r.dir)).filter(name => name.includes('.preserved-')).length, 0)
+  service.close()
+})
+test('a file that becomes readable after recovery was offered is never moved', async () => {
+  const r = await rig(); await r.service.signIn(); r.service.close()
+  const file = accountSecretsFile(r.dir, 'https://cloud.example.com')
+  const blob = await readFile(file)
+  let canRead = false
+  const storage = { ...cipher, decrypt(data: Buffer) { if (!canRead && data.equals(blob)) throw new Error('unavailable'); return cipher.decrypt(data) } }
+  const service = new HarnessDeskAccount({ state: r.state, cipher: storage, cloudUrl: 'https://cloud.example.com', now: () => 1_000_000, fetch: r.request, changed: () => {} })
+  assert.equal((await service.status()).recoverableStorage, true)
+  canRead = true
+  await service.recoverStorage()
+  assert.deepEqual(await readFile(file), blob)
+  assert.equal((await readdir(r.dir)).filter(name => name.includes('.preserved-')).length, 0)
+  service.close()
+})
 test('a desk whose keystore cannot be used names the keyring when it refuses Sign in', async () => {
   const r = await rig(); r.service.close()
   const refused = new HarnessDeskAccount({ state: r.state, cipher: withoutKeystore, cloudUrl: 'https://cloud.example.com', fetch: async () => { assert.fail('no cloud calls without a keystore') }, openExternal: async () => {}, changed: () => {} })

@@ -1541,6 +1541,7 @@ const capabilityGrantOrNull: Validator<CapabilityGrant | null> = (value, path = 
 const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'account/status': shape({}),
   'account/signIn': shape({}),
+  'account/recoverStorage': shape({}),
   'account/openSignIn': shape({}),
   'account/cancel': shape({}),
   'account/delete': shape({}),

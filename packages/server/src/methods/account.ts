@@ -6,6 +6,7 @@ export const harnessDeskAccountMethods = {
   // each linked device as (`accountForWindow`), since the account's own list does not say which is a phone.
   'account/status': async (ctx) => ctx.accountForWindow(await ctx.harnessDeskAccount.status()),
   'account/signIn': async (ctx) => ctx.accountForWindow(await ctx.harnessDeskAccount.signIn()),
+  'account/recoverStorage': async (ctx) => ctx.accountForWindow(await ctx.harnessDeskAccount.recoverStorage()),
   'account/openSignIn': async (ctx) => ctx.accountForWindow(await ctx.harnessDeskAccount.openSignIn()),
   'account/cancel': async (ctx) => ctx.accountForWindow(await ctx.harnessDeskAccount.cancel()),
   'account/delete': async (ctx) => ctx.accountForWindow(await ctx.harnessDeskAccount.deleteAccount()),
