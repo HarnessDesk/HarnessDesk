@@ -175,11 +175,16 @@ export const turnMethods = {
 
   'turn/queue/clear': (ctx, params) => {
     const record = ctx.sessions.record(params)
-    if (params.onlyUnconfirmed) {
+    if (!params.onlyUnconfirmed) ctx.registry.clearQueue(record)
+    else if (record.queue.unconfirmedSend) {
       const now = Date.now()
-      if (!record.queue.unconfirmedSend || record.queue.messages.some(message => isDueQueued(message, now))) return null
+      if (record.queue.messages.some(message => isDueQueued(message, now))) {
+        // A window can still show Dismiss after a scheduled reply becomes due.
+        ctx.queue.push(record)
+        throw Object.assign(new Error('A reply is due and is still waiting.'), { wireCode: 'refused' })
+      }
       ctx.registry.resumeQueue(record)
-    } else ctx.registry.clearQueue(record)
+    }
     ctx.queue.push(record)
     return null
   },
