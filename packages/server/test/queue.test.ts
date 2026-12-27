@@ -176,6 +176,30 @@ test('a turn that failed holds the queue and repeats the backend\'s reason', asy
   )
 })
 
+test('Dismiss publishes the held queue and explains why a newly due reply stays waiting', async (t) => {
+  const harness = await start()
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  const session = await client.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: '/w' } }) as Session
+  const target = { runtime: FAKE_RUNTIME_ID, sessionId: session.id }
+  const record = harness.host.registry.get(target.runtime, target.sessionId)!
+  const now = Date.now(), sendAt = now + 60_000
+  t.mock.timers.enable({ apis: ['Date'], now })
+  await client.call('turn/queue', { ...target, sendAt, input: [{ type: 'text', text: 'Send the report' }] })
+  assert.equal(queueOf(client)?.messages[0]?.sendAt, sendAt)
+  harness.host.registry.pauseQueue(record, 'Delivery could not be confirmed.', { afterUnconfirmedSend: true })
+  const held = record.queue
+  assert.equal(held.unconfirmedSend, true)
+
+  t.mock.timers.setTime(sendAt)
+  client.events.length = 0
+  await assert.rejects(client.call('turn/queue/clear', { ...target, onlyUnconfirmed: true }), /reply is due and is still waiting/i)
+  assert.deepEqual(queueOf(client), JSON.parse(JSON.stringify(held)))
+  assert.equal(record.queue, held)
+  assert.equal(record.session.turns.length, 0)
+})
+
 test('a queued message can be dropped, reordered, and thrown away wholesale', async (t) => {
   const harness = await start()
   t.after(() => stop(harness))
