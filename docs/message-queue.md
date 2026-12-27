@@ -59,7 +59,7 @@ real keystrokes and mouse clicks.
 | Click **✕** on the last row | The strip disappears unless there is an unconfirmed send to review. The removed message is never sent. |
 | **Send now** on a held queue | The head goes out; the queue resumes ✓ |
 | **Discard** / **Discard all** | The whole queue is thrown away ✓ |
-| **Dismiss** when an unconfirmed send has no waiting replies | Clears the warning above the composer. The transcript keeps the attempted message. |
+| **Dismiss** when an unconfirmed send has no replies due | Clears the warning above the composer. Later replies keep their scheduled times, and the transcript keeps the attempted message. |
 | ⌘R, or the window reopened | The queue comes back, its hold and reason intact ✓ |
 
 A held queue puts its conversation in the sidebar's **Needs you** band, because

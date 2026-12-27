@@ -704,6 +704,15 @@ describe('a message timed to send later', () => {
   beforeEach(() => vi.useFakeTimers({ toFake: ['Date'], now: NOW }))
   afterEach(() => vi.useRealTimers())
 
+  it('can dismiss an unconfirmed send while the only reply is timed for later', () => {
+    const reason = 'The queued message could not be confirmed. Check the conversation before retrying.'
+    mount({ status: 'paused', reason, unconfirmedSend: true, messages: [timed('later', NOW + 60_000)] })
+    expect(container.textContent).toContain('Queued message unconfirmed')
+    expect(rows()[0]?.textContent).toContain('later')
+    click(button('Dismiss'))
+    expect(calls.clearQueue).toHaveBeenCalledWith(KEY, true)
+  })
+
   it('says on its row when it goes, and the strip says it is scheduled', () => {
     mount({ status: 'waiting', reason: null, messages: [
       timed('summarise what changed today', new Date(2026, 11, 16, 2, 0).getTime()),

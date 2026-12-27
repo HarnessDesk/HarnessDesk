@@ -14936,7 +14936,7 @@ export class Host {
           if (sendingAdmission.retireUnconfirmed === 'hold') {
             if (journal) this.#unconfirmedLeadSends.set(record, { journal: new WeakRef(journal), revision })
             else this.#unconfirmedLeadSends.delete(record)
-            this.registry.pauseQueue(record, QUEUED_SEND_UNCONFIRMED_MESSAGE, { afterUnconfirmedSend: true })
+            this.registry.pauseQueue(record, `${QUEUED_SEND_UNCONFIRMED_MESSAGE} ${describeError(error)}`, { afterUnconfirmedSend: true })
             // Keep the attempted words and attachment names, even if the agent never echoed them.
             const { injections, text } = splitContextContent(sending.input)
             const words = [...injections.map(block => isLeadMessageSource(block.label) ? leadMessageWords(block.text) : block.text), text]

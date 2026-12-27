@@ -172,8 +172,11 @@ export const turnMethods = {
 
   'turn/queue/clear': (ctx, params) => {
     const record = ctx.sessions.record(params)
-    if (params.onlyUnconfirmed && (!record.queue.unconfirmedSend || record.queue.messages.length > 0)) return null
-    ctx.registry.clearQueue(record)
+    if (params.onlyUnconfirmed) {
+      const now = Date.now()
+      if (!record.queue.unconfirmedSend || record.queue.messages.some(message => isDueQueued(message, now))) return null
+      ctx.registry.resumeQueue(record)
+    } else ctx.registry.clearQueue(record)
     ctx.queue.push(record)
     return null
   },
