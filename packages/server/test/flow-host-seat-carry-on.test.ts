@@ -95,6 +95,10 @@ test('a switch seats a replacement for the same card, hands it the work so far, 
   replacement.sessions.get(brief.session as never)!.finish('Ready.')
   const packet = await whenChanged(d, () => sent.find((one) => one.runtime === target.runtime && one.text.includes(HANDOFF_PREFIX)) ?? null, 'the handoff packet')
   assert.equal(packet.session, brief.session)
+  // One turn at a time: the card waits for the packet's turn, and follows it.
+  await settle()
+  assert.equal(sent.some((one) => one.runtime === target.runtime && one.text.startsWith('Card #')), false, 'the card waits while the packet is being read')
+  replacement.sessions.get(brief.session as never)!.finish('Read.')
   const order = await whenChanged(d, () => sent.find((one) => one.runtime === target.runtime && one.text.startsWith('Card #')) ?? null, 'the card handed to the replacement')
   assert.ok(sent.indexOf(packet) < sent.indexOf(order), 'the work so far arrives before the card')
   const goal = (await execution(d, run)).goal

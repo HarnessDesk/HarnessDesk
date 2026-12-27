@@ -8356,6 +8356,9 @@ export class Host {
    */
   /** A seat's own recovery when its turn ends: its card handed back, and a release waiting on it answered. */
   #recoverSeat(runtime: RuntimeId, sessionId: string): void {
+    const key = sessionKey(runtime, sessionId)
+    // A waiting reply on its way keeps the seat busy. If it starts no turn, nothing else would look at the card again.
+    if (this.#draining.has(key)) this.#recoverAfterDrain.add(key)
     void this.#flows.reArm(runtime, sessionId).catch((error: unknown) => {
       if (!this.#disposed) this.#logger.warn('a Seat could not be re-armed after its turn', { runtime, session: sessionId, error: String(error) })
     })
@@ -14702,6 +14705,8 @@ export class Host {
    * whole queue would go out at once.
    */
   readonly #draining = new Set<string>()
+  /** Seats whose turn ended while a waiting reply was on its way. */
+  readonly #recoverAfterDrain = new Set<string>()
 
   /**
    * Conversations a send is on its way to. `send` resolves when the
@@ -14750,7 +14755,10 @@ export class Host {
   }
 
   #queueBusy(record: SessionRecord): boolean {
-    return isBusy(record.session) || this.#sendingNow.has(recordKey(record)) || this.#draining.has(recordKey(record))
+    const key = recordKey(record)
+    // A drain whose message was taken back has nothing on its way, so the next words need not wait for it.
+    return isBusy(record.session) || this.#sendingNow.has(key) ||
+      (this.#draining.has(key) && record.queue.messages.some(message => message.state === 'sending'))
   }
 
   /**
@@ -15229,7 +15237,11 @@ export class Host {
       this.#draining.delete(key)
       if (!this.#disposed) void this.#carryOn.reachable(String(record.runtime), String(record.session.id)).catch(() => {})
       const ended = accepted && record.session.turns.some(turn => turn.id === accepted && turn.status !== 'inProgress')
-      if (ended || (!accepted && (cancelled || stopped() || this.#priorityReply(record) !== undefined))) void this.#drain(record)
+      // After a message taken back, the rest waits while the agent still reports work: its idle signal drains then.
+      const next = (cancelled && !this.#queueBusy(record)) || stopped() || this.#priorityReply(record) !== undefined
+      if (ended || (!accepted && next)) void this.#drain(record)
+      if (this.#recoverAfterDrain.delete(key) && !this.#disposed && (!accepted || ended) &&
+          !this.#carryOn.live(String(record.runtime), String(record.session.id))) this.#recoverSeat(record.runtime, String(record.session.id))
     }
   }
 

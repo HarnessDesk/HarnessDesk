@@ -75,3 +75,29 @@ test('text added to a working seat follows its role on later cards and orders in
   const fresh = await whenChanged(d, async () => (await board(d, second.goal)).find(card => card.dispatch === `${second.id}:1:0`) ?? null, 'the next Run’s first card')
   assert.equal(fresh.personAdditions, undefined, 'a new Run on the same Team starts with its own brief')
 })
+
+test('a seat gets its card back when the reply waiting for its turn is refused', { timeout: 30_000 }, async (t) => {
+  const d = await desk(t)
+  const orders: string[] = []
+  for (const runtime of d.runtimes) runtime.onSend = (_session, text) => { if (text.startsWith('Card #')) orders.push(text) }
+  const run = await start(d, FLOW, {})
+  const [writer] = await claimed(d, run.goal, 'writer', 1)
+  assert.ok(writer)
+  const address = scopeOf(writer)
+  const scope = { ...address, sessionId: sessionId(address.sessionId) }
+  const session = d.runtimes.find((runtime) => runtime.info.id === scope.runtime)!.sessions.get(scope.sessionId)!
+  // The brief's turn ends first, and the card's own turn begins.
+  session.finish()
+  await whenChanged(d, () => orders.length === 1 && session.busy ? true : null, 'the card handed to the seat')
+  await d.host.call('turn/queue', { ...scope, input: [{ type: 'text', text: 'Use the short name.' }] })
+  // The refusal comes after the turn's end was already looked at.
+  t.mock.method(session, 'send', async () => {
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    throw Object.assign(new Error('The agent would not take it.'), { rpcCode: -32600 })
+  }, { times: 1 })
+  session.finish()
+  await whenChanged(d, () => orders.length === 2 ? true : null, 'the card handed back after the refused reply')
+  assert.match(orders[1]!, new RegExp(`^Card #${writer.id}`))
+  const record = d.host.registry.get(scope.runtime, scope.sessionId)!
+  assert.deepEqual([record.queue.status, record.queue.messages.length], ['paused', 1], 'the refused reply is kept')
+})
