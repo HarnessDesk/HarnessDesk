@@ -27,8 +27,11 @@ import { reconcileProseReplay } from './reconcile-prose.js'
 
 const SEARCH_TIME = 3000
 const SEARCH_SLICE = 10
+const SEARCH_INDEX_LIMIT = 512
+const SEARCH_INDEX_WINDOW = 4096n
 
 type SearchRow = { runtime: string; id: string; kind: string; text: string }
+type SearchCandidate = { rowid: bigint; runtime: string; id: string; savedAt: number; turn: number; position: number; seq: number }
 type SearchOptions = { readonly limit?: number; readonly includeTools?: boolean }
 type SearchScan = {
   includeTools: boolean
@@ -1360,8 +1363,8 @@ export class TranscriptStore {
    * messages and the agent's answers. Tool output is opt-in; reasoning and
    * client scaffolding stay excluded — matching a conversation on
    * a word that appears only in a command's stderr surprises more than it
-   * helps. Most recent transcripts are read first, so under a result cap it
-   * is the oldest conversations that go unsearched, never the latest.
+   * helps. Matches are returned newest conversation first, so a result cap
+   * keeps the newest matches.
    */
   async search(query: string, options?: SearchOptions): Promise<readonly TranscriptHit[]> {
     return (await this.searchPage(query, options)).hits
@@ -1454,28 +1457,45 @@ export class TranscriptStore {
     } finally { db.close() }
   }
 
-  /**
-   * Walk indexes in result order. Surface even nonmatches as steps so a scan with zero hits
-   * can't hide a full-table scan in SQLite's first step. Skip to the next session once settled.
-   */
-  *#searchSteps(db: DatabaseSync, needle: string, { includeTools, accept, visit }: SearchScan): Generator<void, boolean> {
+  *#searchSteps(db: DatabaseSync, needle: string, options: SearchScan): Generator<void, boolean> {
+    const { includeTools, accept, visit } = options
+    const matchingText = `CASE
+      WHEN instr(message_text,?)>0 THEN text
+      ${includeTools ? `WHEN instr(tool_text,?)>0 THEN substr(text,1,${TOOL_INDEX_CAP})` : ''}
+      ELSE NULL END AS text`
+    const params = includeTools ? [needle, needle] : [needle]
+    const rowids = yield* indexedSearchRowids(db, needle, includeTools)
+    if (rowids !== null) {
+      if (rowids.length === 0) return true
+      const candidates = yield* orderedSearchCandidates(db, rowids)
+      const item = db.prepare(`SELECT kind,${matchingText} FROM items WHERE rowid=?`)
+      let session: SearchCandidate | undefined
+      let settled = false
+      for (const candidate of candidates) {
+        yield
+        const { runtime, id, rowid } = candidate
+        if (session?.runtime !== runtime || session.id !== id) {
+          session = candidate
+          settled = accept?.(runtime, id) === false
+        }
+        if (settled) continue
+        const row = item.get(...params, rowid)
+        if (!row || row.text === null) continue
+        const action = yield* visit({ runtime, id, kind: String(row.kind), text: String(row.text) }, db)
+        if (action === 'stop') return false
+        settled = action === 'next'
+      }
+      return true
+    }
+
+    // Short terms and large posting lists walk in result order. Surface even nonmatches
+    // as steps and skip the rest of a session once its result is settled.
     const sessions = db.prepare(`SELECT runtime,id FROM sessions INDEXED BY sessions_search_order
       WHERE origin='desk' AND removed_at IS NULL ORDER BY saved_at DESC,runtime,id`)
     const hasBody = db.prepare('SELECT 1 FROM bodies WHERE runtime=? AND id=?')
     const turns = db.prepare(`SELECT turn_id FROM turns INDEXED BY turns_search_order WHERE runtime=? AND id=? ORDER BY seq`)
-    const items = db.prepare(`SELECT kind, CASE
-        WHEN instr(message_text,?)>0 THEN text
-        ${includeTools ? `WHEN instr(tool_text,?)>0 THEN substr(text,1,${TOOL_INDEX_CAP})` : ''}
-        ELSE NULL END AS text
+    const items = db.prepare(`SELECT kind,${matchingText}
       FROM items INDEXED BY items_search_order WHERE runtime=? AND id=? AND turn_id=? ORDER BY position,seq`)
-    const params = includeTools ? [needle, needle] : [needle]
-    // A single trigram can prove a longer query absent with one index lookup. A posting
-    // only means to keep looking: the literal check below decides the actual matches.
-    const trigram = [...needle.slice(0, 6)].slice(0, 3)
-    const columns = includeTools ? '{message_text tool_text}' : 'message_text'
-    if (trigram.length === 3 && !trigram.includes('\0') &&
-        !db.prepare('SELECT rowid FROM items_fts WHERE items_fts MATCH ? LIMIT 1')
-          .get(`${columns} : "${trigram.join('').replaceAll('"', '""')}"`)) return true
     sessions: for (const session of sessions.iterate()) {
       yield
       const runtime = String(session.runtime), id = String(session.id)
@@ -1712,6 +1732,58 @@ export const plainLine = (raw: string): string =>
     .replace(/(^|[^\w*])\*(?=\S)([^*]+?)(?<=\S)\*(?!\w)/g, '$1$2')
     .replace(/`+([^`]+?)`+/g, '$1')
     .replace(/~~(?=\S)(.+?)(?<=\S)~~/g, '$1')
+
+/** Collect a small FTS posting list without letting one SQLite step walk the whole index. */
+function* indexedSearchRowids(db: DatabaseSync, needle: string, includeTools: boolean): Generator<void, bigint[] | null> {
+  if ([...needle.slice(0, 6)].length < 3 || needle.includes('\0')) return null
+  const columns = includeTools ? '{message_text tool_text}' : 'message_text'
+  const literal = (text: string) => `${columns} : "${text.replaceAll('"', '""')}"`
+  const expression = literal(needle)
+  // Every exact match contains this trigram. Seek directly to its next posting
+  // to skip ranges with no possible match, even when the first trigram is common.
+  const anchor = literal([...needle.slice(-6)].slice(-3).join(''))
+  const first = db.prepare('SELECT rowid FROM items_fts WHERE items_fts MATCH ? ORDER BY rowid LIMIT 1')
+  const next = db.prepare('SELECT rowid FROM items_fts WHERE items_fts MATCH ? AND rowid > ? ORDER BY rowid LIMIT 1')
+  const matches = db.prepare('SELECT rowid FROM items_fts WHERE items_fts MATCH ? AND rowid BETWEEN ? AND ?')
+  for (const statement of [first, next, matches]) statement.setReadBigInts(true)
+  const found: bigint[] = []
+  let start = first.get(anchor)?.rowid as bigint | undefined
+  const maxRowid = (1n << 63n) - 1n
+  while (start !== undefined) {
+    // Bound SQLite's work even in a stretch where the phrase has no matches.
+    yield
+    const end = start + SEARCH_INDEX_WINDOW - 1n
+    for (const posting of matches.iterate(expression, start, end < maxRowid ? end : maxRowid)) {
+      yield
+      if (found.length === SEARCH_INDEX_LIMIT) return null
+      found.push(posting.rowid as bigint)
+    }
+    start = end < maxRowid ? next.get(anchor, end)?.rowid as bigint | undefined : undefined
+  }
+  return found
+}
+
+/** Read only ordering keys for the bounded posting list, then order it like the conversation scan. */
+function* orderedSearchCandidates(db: DatabaseSync, rowids: readonly bigint[]): Generator<void, SearchCandidate[]> {
+  const read = db.prepare(`SELECT i.runtime,i.id,s.saved_at,t.seq AS turn,i.position,i.seq
+    FROM items i
+    CROSS JOIN sessions s ON s.runtime=i.runtime AND s.id=i.id
+    CROSS JOIN bodies b ON b.runtime=i.runtime AND b.id=i.id
+    CROSS JOIN turns t ON t.runtime=i.runtime AND t.id=i.id AND t.turn_id=i.turn_id
+    WHERE i.rowid=? AND s.origin='desk' AND s.removed_at IS NULL`)
+  const candidates: SearchCandidate[] = []
+  for (const rowid of rowids) {
+    yield
+    const row = read.get(rowid)
+    if (!row) continue
+    candidates.push({ rowid, runtime: String(row.runtime), id: String(row.id), savedAt: Number(row.saved_at ?? -Infinity),
+      turn: Number(row.turn), position: Number(row.position), seq: Number(row.seq) })
+  }
+  // SQLite's default text order compares UTF-8 bytes.
+  const binary = (a: string, b: string) => a === b ? 0 : Buffer.compare(Buffer.from(a), Buffer.from(b))
+  return candidates.sort((a, b) => b.savedAt - a.savedAt || binary(a.runtime, b.runtime) || binary(a.id, b.id) ||
+    a.turn - b.turn || a.position - b.position || a.seq - b.seq)
+}
 
 /**
  * Read the opening of an older body without materializing its turns or messages.
