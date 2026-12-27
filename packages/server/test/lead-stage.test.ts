@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { initialLeadState } from '@harnessdesk/lead'
-import type { LeadCard } from '@harnessdesk/protocol'
+import type { FlowExecutionEnd, LeadCard } from '@harnessdesk/protocol'
 import { leadThreadStage } from '../src/lead/projection.js'
 import { teamLeadStage } from '../src/work-stage.js'
 
@@ -26,6 +26,22 @@ test('a reserved Team is queued only before its execution exists', () => {
   assert.equal(teamLeadStage(view, null).stage, 'queued')
   assert.equal(teamLeadStage(view, { state: 'running' }).stage, 'working')
   assert.equal(teamLeadStage({ ...view, activity: 'needs-you' }, null).stage, 'you-answer')
+})
+
+test('only a stop the person made themselves leaves a stopped Team asking nothing', () => {
+  const view = { goal: { state: 'open' }, activity: 'working' } as Parameters<typeof teamLeadStage>[0]
+  const stage = (end: FlowExecutionEnd | null, state = 'stopped') => teamLeadStage(view, { state, end }).stage
+  assert.deepEqual(teamLeadStage(view, { state: 'stopped', end: { kind: 'stopped', by: 'person' } }), { stage: 'idle', reason: 'stopped' })
+  assert.equal(stage({ kind: 'stopped', by: 'person', via: { via: 'phone', client: 'device' } }), 'idle')
+  assert.equal(stage({ kind: 'stopped', by: 'person', via: { via: 'cli', client: 'terminal' } }), 'idle')
+  assert.equal(stage({ kind: 'stopped', by: 'person', via: { via: 'mcp', client: 'assistant' } }), 'you-blocked')
+  assert.equal(stage({ kind: 'stopped', by: 'person', via: { via: 'lead' } }), 'you-blocked')
+  assert.equal(stage({ kind: 'stopped', by: 'desk' }), 'you-blocked')
+  assert.equal(stage({ kind: 'job', card: 1, outcome: 'failed' }), 'you-blocked')
+  // An older record that kept no ending says nothing about who stopped it.
+  assert.equal(stage(null), 'you-blocked')
+  assert.equal(stage({ kind: 'stalled' }, 'stalled'), 'you-blocked')
+  assert.equal(teamLeadStage({ ...view, activity: 'needs-you' }, { state: 'stopped', end: { kind: 'stopped', by: 'person' } }).stage, 'you-answer')
 })
 
 test('abandoned journal decisions cannot make a thread queued after restart', () => {

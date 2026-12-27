@@ -22,7 +22,9 @@ export type LeadStageFacts =
       readonly stopped?: boolean }
   | { readonly kind: 'team'; readonly status: PhoneTeamStatus; readonly prepared: boolean
       /** Open, yet no Seat is busy and no run is live: nothing is happening until someone sends or starts something. */
-      readonly quiet?: boolean }
+      readonly quiet?: boolean
+      /** The person ended the Run themselves: a `stopped` Team then asks nothing of them. */
+      readonly stoppedByPerson?: boolean }
 
 /** Deliberately explicit: a new management reason must make a classification choice. */
 export const LEAD_WAIT_STAGES = {
@@ -69,6 +71,7 @@ export const LEAD_STAGE_TABLE: readonly Row[] = [
   { kind: 'session', when: () => true, stage: 'idle', reason: 'idle' },
   { kind: 'team', when: f => f.kind === 'team' && f.status === 'needs-you', stage: 'you-answer', reason: 'needs-you' },
   { kind: 'team', when: f => f.kind === 'team' && f.status === 'ready', stage: 'you-review', reason: 'result-ready' },
+  { kind: 'team', when: f => f.kind === 'team' && f.status === 'stopped' && f.stoppedByPerson === true, stage: 'idle', reason: 'stopped' },
   { kind: 'team', when: f => f.kind === 'team' && f.status === 'stopped', stage: 'you-blocked', reason: 'stopped' },
   { kind: 'team', when: f => f.kind === 'team' && f.prepared && f.status === 'working', stage: 'queued', reason: 'start-queued' },
   { kind: 'team', when: f => f.kind === 'team' && f.status === 'working' && f.quiet === true, stage: 'idle', reason: 'idle' },

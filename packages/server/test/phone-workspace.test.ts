@@ -826,6 +826,19 @@ test('ready Teams, stopped Teams and failed sessions now count as needing you', 
   } finally { await f.done() }
 })
 
+test('a Team the person stopped says Stopped and is counted nowhere as needing them', async () => {
+  const f = await fixture()
+  try {
+    const mine = team('mine', { run: 'stopped' })
+    f.teams = [{ ...mine, view: { ...mine.view, stage: 'idle', stageReason: 'stopped' } }, team('other', { run: 'stopped' })]
+    const items = Object.fromEntries((await f.workspace.workItems()).map(item => [item.id, item]))
+    assert.deepEqual([items['mine']!.phase, items['mine']!.line], ['done', 'Stopped'])
+    assert.deepEqual([items['other']!.phase, items['other']!.line], ['needsYou', 'Stopped'])
+    assert.equal((await f.workspace.dashboardRead({})).counts.needsYou, 1)
+    assert.equal((await f.workspace.deskSummary({})).totals.teams.needsYou, 1)
+  } finally { await f.done() }
+})
+
 test('a Lead Team offers Wrap once accepted and ready, and not while a posting waits on the desk', async () => {
   const f = await fixture()
   try {

@@ -690,6 +690,8 @@ export class PhoneWorkspace {
     return {
       stage, stageReason, id: row.id, kind: 'team', title: row.title, ...(row.project ? { project: row.project } : {}), phase, line,
       ...(inactive ? { phase: 'done' as const, line: 'Idle' } : {}),
+      // Stopped by the person: said as Stopped, and not listed among what needs them.
+      ...(stage === 'idle' && stageReason === 'stopped' ? { phase: 'done' as const } : {}),
       ...(owned && lead ? { by: lead.name } : {}),
       updatedAt: row.updatedAt, ...(row.cost === null ? {} : { cost: micros(row.cost) }),
       team: {

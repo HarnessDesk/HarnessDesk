@@ -1093,7 +1093,7 @@ export class LeadWorkLedger {
       this.#stop(item, 'Stopped: no activity the host can see for seven days')
       return
     }
-    const states: { stage: LeadStage; reason: string; settled: boolean; review?: string; stopped?: true; by?: LeadStopActor }[] = []
+    const states: { stage: LeadStage; reason: string; settled: boolean; review?: string; stopped?: true; team?: true; by?: LeadStopActor }[] = []
     const replies = this.ports.replies()
     for (const chat of item.links.chats) {
       const watch = item.watch[`chat:${chat}`] ??= {}
@@ -1144,6 +1144,13 @@ export class LeadWorkLedger {
       // A Team that left the desk settles the work only if it was seen finished; a deleted one did not finish it.
       if (!live) { states.push({ stage: 'idle', reason: 'gone', settled: watch.last === 'done' }); continue }
       if (live.done) { if (watch.last !== 'done') this.#fact(item, 'A Team finished and wrapped'); watch.last = 'done'; states.push({ stage: 'idle', reason: 'done', settled: true }); continue }
+      // Only a Team the person stopped is idle for this reason. It finished nothing, so it is not for the Lead to check.
+      if (live.stage === 'idle' && live.reason === 'stopped') {
+        if (watch.last !== 'stopped') this.#fact(item, 'The person stopped a Team')
+        watch.last = 'stopped'
+        states.push({ stage: 'idle', reason: 'stopped', settled: false, stopped: true, team: true, by: 'person' })
+        continue
+      }
       if (watch.last !== live.reason && isWaitingOnYou(live.stage)) this.#fact(item, REASONS[live.reason] ?? 'A Team waits for you')
       watch.last = live.reason
       states.push({ stage: live.stage, reason: live.reason, settled: false, ...(live.stage === 'idle' ? { review: 'The Team is idle' } : {}) })
@@ -1185,7 +1192,8 @@ export class LeadWorkLedger {
       // Everything left was stopped, not finished: the item closes as stopped and reopens if the chat works again. It names
       // who stopped it when one actor stopped every chat and the host saw them do it.
       const by = this.#stopActor(states)
-      this.#stop(item, by === 'person' ? 'Stopped: the person stopped its chat' : by === 'lead' ? 'Stopped: the Lead stopped its chat' : 'Stopped: its chat was stopped', by)
+      const team = states.every(state => !state.stopped || state.team)
+      this.#stop(item, team ? 'Stopped: the person stopped its Team' : by === 'person' ? 'Stopped: the person stopped its chat' : by === 'lead' ? 'Stopped: the Lead stopped its chat' : 'Stopped: its chat was stopped', by)
       item.stops = [...item.stops ?? [], { at: item.closedAt!, ...(by ? { by } : {}) }].slice(-LEAD_WORK_LIMITS.stopsKept)
       // A new stop is a new reason to ask: an answer the person gave before it (continue the last chat, say) does not
       // also cover the attempt after this one.
