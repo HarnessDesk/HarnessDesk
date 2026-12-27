@@ -708,7 +708,7 @@ end. A runtime filter pages that runtime's accounts, and **Load more conversatio
 also reaches the next page when the rows do not fill the column. Each project
 normally shows five rows, counting Teams and loose conversations together.
 The selected row, running conversations (including quiet ones), conversations
-that need you and Teams with work in progress or waiting for you stay in view,
+with an unread reply or waiting for you, and Teams with Seats in those states stay in view,
 even when that takes more than five rows. **Show more** expands the whole list
 and **Show less** folds it again. This expansion
 lasts for the UI session; project group folds are remembered. Pinned rows are

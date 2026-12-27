@@ -207,6 +207,9 @@ const sessionActivity = (snapshot: AppSnapshot, rowKey: SessionKey, summary?: Se
   return { key, live, approval, trace, backgrounded, backgroundFailure, needsYou, running, error, folderGone, quietSince }
 }
 
+const replyUnread = (summary: Pick<SessionSummary, 'lastCompletedAt' | 'lastOpenedAt'>): boolean =>
+  (summary.lastCompletedAt ?? 0) > (summary.lastOpenedAt ?? 0)
+
 const SessionRow = memo(({
   summary,
   now,
@@ -349,7 +352,7 @@ const SessionRow = memo(({
     pinned ? 'Pinned' : null,
     backgrounded > 0 ? `${backgrounded} running in the background` : null,
   ].filter(Boolean).join(' · ')
-  const unread = !visible && (summary.lastCompletedAt ?? 0) > (summary.lastOpenedAt ?? 0)
+  const unread = !visible && replyUnread(summary)
   // Only a conversation that has finished a turn, and is not already new, has a mark to keep.
   const canMarkUnread = summary.lastCompletedAt !== undefined && summary.lastCompletedAt <= (summary.lastOpenedAt ?? 0)
   const trailing: LeftColumnTrail | undefined = needsYou
@@ -1960,17 +1963,17 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
     }).filter((row) => row.label !== ''))].map(([row, word]) => [row.key, word] as const))
     const selectedIndex = selectedProjectRowIndex(allRows, activeKey, activeTeam?.id ?? null, snapshot.layout.root)
     const expanded = expandedProjects.has(group.root)
-    // Keep the existing order, reserving space for work in progress and the selected row.
+    // Keep the existing order, reserving space for running work, replies to read and the selected row.
     const quietRows = new Set<SessionSummary>()
     const kept = new Set(allRows.filter((row, index) => {
       if (index === selectedIndex) return true
       if (row.kind === 'room') {
         const team = teamRows.get(row.room.id)
-        return team?.state === 'needs-you' || team?.seats.some(seat => seat.state === 'working')
+        return team?.state === 'needs-you' || team?.seats.some(seat => seat.state === 'working' || seat.state === 'unread')
       }
       const activity = sessionActivity(snapshot, sessionKey(row.summary.runtime, row.summary.id), row.summary)
       if (activity.quietSince !== undefined) quietRows.add(row.summary)
-      return activity.needsYou || activity.running
+      return activity.needsYou || activity.running || (replyUnread(row.summary) && !sessionVisible(snapshot, activity.key))
     }))
     let spare = COLLAPSED_LIMIT - kept.size
     const foldedRows = allRows.filter(row => {

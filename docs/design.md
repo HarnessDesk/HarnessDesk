@@ -1382,11 +1382,11 @@ members do not also appear as loose rows. Wrapped Teams live on the Teams page.
 Agents and Plugins keep catalogue counts on their pages; a sidebar count
 is earned by attention, not by the size of a catalogue.
 
-A project initially shows at most five rows, counting Teams and loose
-conversations together. **Show more** expands it and **Show less** restores
-the cap. The selected conversation or its owning Team takes the fifth slot
-when it would otherwise be hidden. Expansion stays local to the UI session
-and is preserved when selection changes.
+A project normally shows five rows, counting Teams and loose conversations
+together. The selected row, running work, unread replies and conversations
+waiting for you stay visible even when they take more than five rows.
+**Show more** expands the list and **Show less** folds it again. Expansion stays
+local to the UI session and is preserved when selection changes.
 
 Project headers have no folder icon: their names use 14px secondary ink.
 The fold chevron follows the name, visible when folded or on hover or keyboard

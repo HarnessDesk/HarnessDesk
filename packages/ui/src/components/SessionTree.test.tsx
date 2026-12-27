@@ -2952,6 +2952,21 @@ it('updates the folded row and its mark together when only the index reports act
   expect(mark()).toBe('Working')
 })
 
+it('keeps older unread replies and pending approvals above Show more until they are handled', () => {
+  const recent = Array.from({ length: 6 }, (_, index) => summary({ id: `recent-${index}`, updatedAt: 20 - index }))
+  const unread = summary({ id: 'unread-reply', updatedAt: 10, lastCompletedAt: 10, lastOpenedAt: 9 })
+  const waiting = summary({ id: 'waiting-for-you', updatedAt: 9 })
+  const seen = summary({ id: 'read-reply', updatedAt: 8, lastCompletedAt: 7, lastOpenedAt: 8 })
+  const { container: tree, update } = treeWith([], [...recent, unread, waiting, seen])
+  const titles = () => [...tree.querySelectorAll('[data-region="session-row"] [data-slot="sidebar-menu-button"]')].map(row => row.getAttribute('aria-label'))
+  update({ approvals: [{ key: sessionKey(waiting.runtime, waiting.id), approval: {
+    id: approvalId('pending'), sessionId: waiting.id, requestedAt: 9, type: 'command', command: 'echo ready', cwd: '/repo', actions: [], options: [],
+  } }] })
+  expect(titles()).toEqual(['recent-0', 'recent-1', 'recent-2', 'unread-reply', 'waiting-for-you'])
+  update({ history: [...recent, { ...unread, lastOpenedAt: 21 }, waiting, seen], approvals: [] })
+  expect(titles()).toEqual(recent.slice(0, 5).map(row => row.id))
+})
+
 it('keeps a quiet row beside a background failure, and shows the failure once the run stops', () => {
   const quiet = summary({ id: 'quiet-run', status: { type: 'active' }, quietSince: 1 })
   const failed = summary({ ...quiet, id: 'failed-run' })
