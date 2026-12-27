@@ -267,6 +267,45 @@ test('a shell that does not answer about a missing agent is not asked again on t
   })
 })
 
+test('a failed probe after a profile edit uses the saved PATH until the next edit or retry', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 })
+  const stateDir = mkdtempSync(join(tmpdir(), 'hd-pathcache-edited-'))
+  t.after(() => rmSync(stateDir, { recursive: true, force: true }))
+  await withPath('/usr/bin', async () => {
+    let asked = 0, stamp = 111
+    const options = {
+      stateDir,
+      platform: 'darwin' as const,
+      home: stateDir,
+      env: { SHELL: '/bin/zsh', PATH: '/usr/bin' },
+      exists: (path: string) => path === '/bin/zsh',
+      list: () => [],
+      stampOf: (path: string) => path.endsWith('/.zshrc') ? stamp : null,
+      run: async () => {
+        asked++
+        if (asked === 1) return `${DELIM}/tools/bin${DELIM}`
+        if (asked === 4) return `${DELIM}/updated/bin${DELIM}`
+        throw new Error('the profile hung and the probe was killed')
+      },
+    }
+    await applyLoginShellPath(options).settled
+    stamp++
+    assert.equal((await applyLoginShellPath(options).settled).path, '/tools/bin:/usr/bin')
+    assert.equal(process.env['PATH'], '/tools/bin:/usr/bin')
+    const missing = { ...options, agentMissing: true }
+    assert.equal(applyLoginShellPath(missing).applied.path, '/tools/bin:/usr/bin')
+    assert.equal(asked, 2, 'a return with the already attempted stamps skips the probe')
+    stamp++
+    await applyLoginShellPath(missing).settled
+    assert.equal(asked, 3, 'another edit prompts an immediate retry')
+    t.mock.timers.tick(10 * 60_000 + 1)
+    assert.equal((await applyLoginShellPath(options).settled).path, '/updated/bin:/usr/bin')
+    assert.equal(asked, 4, 'the failed attempt is retried after the ordinary interval')
+    await applyLoginShellPath(options).settled
+    assert.equal(asked, 4, 'the successful answer is remembered')
+  })
+})
+
 test('a shell that never answers leaves the machine PATH standing, and settles anyway', async () => {
   await withPath('/usr/bin:/bin', async () => {
     const applied = applyLoginShellPath({

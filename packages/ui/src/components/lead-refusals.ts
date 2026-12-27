@@ -19,6 +19,7 @@ export const REFUSALS: Record<LeadControlRefusal, string> = {
   'lead-agent-stopped': 'This computer stopped the agent that runs the Lead. Choose another one in Settings › Lead.',
   'lead-secret-in-thread': 'This key already appears in the thread. Use a different key.',
   'lead-chat-effect-uncertain': 'The chat operation may have started. Inspect that chat on the desk, then choose Start new request before sending your next message.',
+  'lead-decision-stopped': 'This goal was stopped before the result could be published.',
   'lead-thread-closed': 'This Lead thread has finished.', 'lead-steer-unavailable': 'No worker is in a turn to steer right now.', 'lead-budget-stopped': 'This goal has used its allowance. Stop it to begin a new one.',
   'lead-protection-unavailable': 'Encrypted key storage is unavailable.', 'lead-request-in-flight': 'Wait for the current request to finish.',
   'lead-repeat-missing': 'This repeat has stopped or is no longer available. Open Settings to review it.',

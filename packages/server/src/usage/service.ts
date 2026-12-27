@@ -175,10 +175,8 @@ export class UsageService {
    * A source that fails keeps its previous reading with its own age showing;
    * one provider being down never blanks the screen.
    */
-  async reports(): Promise<readonly UsageReport[]> {
-    const runtimes = this.#options.runtimes()
-    const settled = await Promise.all(runtimes.map((runtime) => this.#reportFor(runtime)))
-    return settled.filter((report): report is UsageReport => report !== null).map(report => this.#display(report))
+  reports(): Promise<readonly UsageReport[]> {
+    return this.#readReports('poll')
   }
 
   /**
@@ -189,12 +187,20 @@ export class UsageService {
    * every agent it shows, so each of them is asked. Every other caller (a goal's allowance check, the Lead's meter
    * before a dispatch) is held to the same floor and the same sign-in rule as an automatic read.
    */
-  async refresh(runtime?: RuntimeId, options: { readonly byPerson?: boolean } = {}): Promise<readonly UsageReport[]> {
+  refresh(runtime?: RuntimeId, options: { readonly byPerson?: boolean } = {}): Promise<readonly UsageReport[]> {
+    return this.#readReports(options.byPerson ? 'person' : 'refresh', runtime)
+  }
+
+  async #readReports(reason: 'poll' | 'person' | 'refresh', id?: RuntimeId): Promise<readonly UsageReport[]> {
     const runtimes = this.#options
       .runtimes()
-      .filter((entry) => runtime === undefined || entry.info.id === runtime)
-    const settled = await Promise.all(runtimes.map((entry) => this.#reportFor(entry, options.byPerson ? 'person' : 'refresh')))
-    return settled.filter((report): report is UsageReport => report !== null).map(report => this.#display(report))
+      .filter(runtime => id === undefined || runtime.info.id === id)
+      .map(runtime => ({ runtime, current: this.#registrationGuard(runtime.info.id) }))
+    const settled = await Promise.all(runtimes.map(async ({ runtime, current }) => ({
+      report: await this.#reportFor(runtime, reason), current,
+    })))
+    // A finished read can lose its registration while the rest of the batch is still in flight.
+    return settled.flatMap(({ report, current }) => report && current() ? [this.#display(report)] : [])
   }
 
   /**

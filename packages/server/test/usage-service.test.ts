@@ -400,6 +400,36 @@ test('a scan still being settled when its agent is replaced leaves the new accou
   usage.dispose()
 })
 
+for (const method of ['reports', 'refresh'] as const) test(`a usage ${method} batch drops a finished reading if its agent was replaced before handoff`, { timeout: 2000 }, async t => {
+  let release!: () => void, enter!: () => void, finish!: () => void
+  const slow = new Promise<void>(resolve => { release = resolve })
+  const blocked = new Promise<void>(resolve => { enter = resolve })
+  const finished = new Promise<void>(resolve => { finish = resolve })
+  const status = (label: string) => ({ accounts: [{ kind: 'oauth', label }], signInMethods: [] })
+  const agent = (label: string) => {
+    const getAccount = async () => status(label)
+    return { ...runtime(METERED), getAccount, getAccountForPolling: getAccount }
+  }
+  const readSlow = async () => { enter(); await slow; return status('other') }
+  const other = { ...runtime(SILENT), getAccount: readSlow, getAccountForPolling: readSlow }
+  let agents = [agent('old'), other]
+  const usage = new UsageService({
+    runtimes: () => agents, meters: new Map(), spend: { spendFor: () => money(1) },
+    onReport: report => { if (report.runtime === METERED) finish() },
+  })
+  t.after(() => { release(); usage.dispose() })
+  const batch = usage[method]()
+  await Promise.all([blocked, finished])
+  // Let the first read return to Promise.all, while the second is still held.
+  await new Promise(resolve => setImmediate(resolve))
+  agents = [other]
+  await usage.unregister(METERED)
+  agents = [agent('new'), other]
+  assert.equal((await usage.refresh(METERED))[0]?.account, 'new')
+  release()
+  assert.deepEqual((await batch).map(report => report.account), ['other'])
+})
+
 test('removing one account of an agent keeps the other account’s reading and saved history', async t => {
   const { UsageHistory } = await import('../src/usage/history.js')
   const path = join(tempDir('hd-usage-two-accounts-'), 'history')
