@@ -31,9 +31,9 @@ export const FailedStartDialog = ({ start, onClose }: { start: FailedStart; onCl
   return <Dialog title="First message not sent" size="md" onClose={onClose} description={homeRelativeText(start.detail, home)} scrollDescription
     footer={<>
       <Button disabled={busy !== null} onClick={() => void act('retry')}>{busy === 'retry' ? 'Retrying…' : 'Retry send'}</Button>
-      <Button variant="outline" onClick={onClose}>Cancel</Button>
+      <Button variant="secondary" onClick={onClose}>Cancel</Button>
     </>}
-    footerAside={<Button variant="ghost" disabled={busy !== null} onClick={() => void act('discard')}>Discard message</Button>}>
+    footerAside={<Button variant="quiet" disabled={busy !== null} onClick={() => void act('discard')}>Discard message</Button>}>
     {start.text && <Text as="p" role="prose" className="whitespace-pre-wrap break-words">{start.text}</Text>}
     {attachments.length > 0 && <Text as="p" className="break-words">Attached {attachments.join(', ')}</Text>}
     <Text as="p" title={folder ? shortPath(folder, home) : undefined}>{location} {folder ? folderName(folder) : 'Chats'}</Text>
