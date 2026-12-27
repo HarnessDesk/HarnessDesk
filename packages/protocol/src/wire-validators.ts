@@ -1877,6 +1877,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   }),
   'session/search': shape({ runtime: isString, query: isString }),
   'transcripts/search': shape({ query: isString, includeTools: optional(isBoolean) }),
+  'transcripts/searchPage': shape({ query: isString, includeTools: optional(isBoolean) }),
   'backup/export': isObject,
   'backup/import': shape({ backup: isObject }),
   'brief/start': goalShape({

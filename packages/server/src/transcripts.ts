@@ -1,4 +1,6 @@
 import { dirname, join } from 'node:path'
+import type { DatabaseSync } from 'node:sqlite'
+import { setImmediate as yieldToHost } from 'node:timers/promises'
 import { isDeepStrictEqual } from 'node:util'
 
 import type {
@@ -22,6 +24,17 @@ import { publicationsIn, withPublications } from './publications.js'
 import { mergeReplayItem } from './replay-item.js'
 import { cutTurn, isCutOff } from './cut-turn.js'
 import { reconcileProseReplay } from './reconcile-prose.js'
+
+const SEARCH_TIME = 3000
+const SEARCH_SLICE = 10
+
+type SearchRow = { runtime: string; id: string; kind: string; text: string }
+type SearchOptions = { readonly limit?: number; readonly includeTools?: boolean }
+type SearchScan = {
+  includeTools: boolean
+  accept?: (runtime: string, id: string) => boolean
+  visit: (row: SearchRow, db: DatabaseSync) => Generator<void, 'continue' | 'next' | 'stop'>
+}
 
 /** The runtime has no retained transcript store yet (or it became unavailable). */
 export class MissingTranscriptRuntimeError extends Error {}
@@ -1350,97 +1363,135 @@ export class TranscriptStore {
    * helps. Most recent transcripts are read first, so under a result cap it
    * is the oldest conversations that go unsearched, never the latest.
    */
-  async search(query: string, options: { readonly limit?: number; readonly includeTools?: boolean } = {}): Promise<readonly TranscriptHit[]> {
+  async search(query: string, options?: SearchOptions): Promise<readonly TranscriptHit[]> {
+    return (await this.searchPage(query, options)).hits
+  }
+
+  async searchPage(query: string, options: SearchOptions = {}): Promise<{ hits: TranscriptHit[]; complete: boolean }> {
     const limit = Math.max(0, Math.floor(options.limit ?? 20))
     const needle = query.trim().toLowerCase()
-    if (!needle || !limit) return []
     const hits: TranscriptHit[] = []
-    const seen = new Set<string>()
-    for (const row of this.#matchingItems(needle, options.includeTools === true)) {
-      const key = JSON.stringify([row.runtime, row.id])
-      if (seen.has(key)) continue
-      const message = row.kind === 'assistantMessage' || row.kind === 'userMessage'
-      const text = String(row.text)
-      const hit = lineMatch(message ? text : text.slice(0, TOOL_INDEX_CAP), needle, message)
-      if (!hit) continue
-      seen.add(key)
-      try {
-        const facts = readTranscriptFacts(String(row.facts))
-        if (!facts) continue
-        // Old backup entries can lack a preview. Only their user messages are
-        // needed to derive one; tool payloads never make a search round trip.
-        const stored = facts.preview == null
-          ? this.#database.read(String(row.runtime), String(row.id), true)
-          : { ...facts, turns: [] }
-        if (!stored) continue
-        const summary = decodeBody(() => summaryOf(stored))
-        hits.push({ summary, ...hit, source: message ? 'message' : 'tool' } as TranscriptHit)
-      } catch (error) {
-        if (!(error instanceof InvalidTranscriptBodyError || error instanceof NewerTranscriptFormatError)) throw error
-        this.log('invalid transcript omitted from search', { runtime: row.runtime, session: row.id, error: String(error) })
-      }
-      if (hits.length >= limit) break
-    }
-    return hits
+    if (!needle || !limit) return { hits, complete: true }
+    const now = () => performance.now()
+    const log = this.log
+    const complete = await this.#scanSearch(needle, {
+      includeTools: options.includeTools === true, now, deadline: now() + SEARCH_TIME,
+      *visit(row, db) {
+        const message = row.kind === 'assistantMessage' || row.kind === 'userMessage'
+        const hit = lineMatch(message ? row.text : row.text.slice(0, TOOL_INDEX_CAP), needle, message)
+        if (!hit) return 'continue'
+        try {
+          const body = db.prepare('SELECT payload FROM bodies WHERE runtime=? AND id=?').get(row.runtime, row.id)
+          const facts = readTranscriptFacts(String(body?.payload))
+          if (!facts) return 'next'
+          // Older bodies can lack a preview. Walk those user messages in the same time slices.
+          const preview = facts.preview ?? (yield* searchPreview(db, row.runtime, row.id))
+          const summary = summaryOf({ ...facts, turns: [], preview })
+          if (hits.length === limit) return 'stop'
+          hits.push({ summary, ...hit, source: message ? 'message' : 'tool' })
+        } catch (error) {
+          if (!(error instanceof InvalidTranscriptBodyError || error instanceof NewerTranscriptFormatError)) throw error
+          log('invalid transcript omitted from search', { runtime: row.runtime, session: row.id, error: String(error) })
+        }
+        return 'next'
+      },
+    })
+    return { hits, complete }
   }
 
   /**
-   * The same search for a paired phone: messages only (never tool output), at most one hit for each conversation
-   * `accept` admits. Lines are taken from `view(message)`, the whole message as the caller shows it, so a rule that
-   * needs the whole message (a quoted value over several lines) has applied before a line is chosen. `pick` sees a
-   * matching line whole, with who said it, and returns the hit or null; a null passes on to the message's next matching
-   * line, then the conversation's next matching message. It stops after `limit` hits or at `deadline`, and says whether
-   * it had looked everywhere.
+   * The same search for a paired phone: messages only, at most one hit for each conversation `accept` admits.
+   * Redact the whole message before choosing a line, so a value hidden across several lines stays hidden.
+   * If `pick` declines a line, try the next one and then the conversation's next message.
    */
-  searchMessages<T>(query: string, options: { readonly limit: number; readonly deadline: number; readonly now: () => number;
+  async searchMessages<T>(query: string, options: { readonly limit: number; readonly deadline: number; readonly now: () => number;
     readonly accept: (runtime: string, id: string) => boolean;
     readonly view: (message: string) => string;
-    readonly pick: (found: { runtime: string; id: string; role: 'person' | 'agent'; line: string }) => T | null }): { hits: T[]; complete: boolean } {
+    readonly pick: (found: { runtime: string; id: string; role: 'person' | 'agent'; line: string }) => T | null }): Promise<{ hits: T[]; complete: boolean }> {
     const needle = query.trim().toLowerCase()
     const limit = Math.max(0, Math.floor(options.limit))
-    if (!needle || !limit) return { hits: [], complete: true }
     const hits: T[] = []
-    const settled = new Set<string>()
-    for (const row of this.#matchingItems(needle, false)) {
-      if (options.now() > options.deadline) return { hits, complete: false }
-      const runtime = String(row.runtime), id = String(row.id)
-      const key = JSON.stringify([runtime, id])
-      if (settled.has(key)) continue
-      if (!options.accept(runtime, id)) { settled.add(key); continue }
-      // A line the caller turns down (its match did not survive redaction) passes on to the next matching line.
-      let hit: T | null = null
-      for (const found of matchingLines(options.view(String(row.text)), needle, true)) {
-        hit = options.pick({ runtime, id, role: row.kind === 'userMessage' ? 'person' : 'agent', line: found.line })
-        if (hit !== null) break
-      }
-      if (hit === null) continue
-      settled.add(key)
-      // A full page is not the end: another conversation may still match, so the answer says it stopped short.
-      if (hits.length === limit) return { hits, complete: false }
-      hits.push(hit)
-    }
-    return { hits, complete: true }
+    if (!needle || !limit) return { hits, complete: true }
+    const complete = await this.#scanSearch(needle, {
+      ...options, includeTools: false,
+      *visit(row) {
+        for (const found of matchingLines(options.view(row.text), needle, true)) {
+          yield
+          const hit = options.pick({ runtime: row.runtime, id: row.id, role: row.kind === 'userMessage' ? 'person' : 'agent', line: found.line })
+          if (hit === null) continue
+          // A full page is only incomplete when another readable conversation matches or time runs out.
+          if (hits.length === limit) return 'stop'
+          hits.push(hit)
+          return 'next'
+        }
+        return 'continue'
+      },
+    })
+    return { hits, complete }
+  }
+
+  async #scanSearch(needle: string, options: SearchScan & { deadline: number; now: () => number }): Promise<boolean> {
+    const { deadline, now } = options
+    if (now() >= deadline) return false
+    const sliceStart = performance.now()
+    const db = this.#database.openReader()
+    try {
+      // Keep one read snapshot across yields, on a connection independent of the host's writes.
+      db.exec('BEGIN')
+      const scan = this.#searchSteps(db, needle, options)
+      try {
+        let yieldAt = sliceStart + SEARCH_SLICE
+        for (;;) {
+          if (performance.now() >= yieldAt) {
+            await yieldToHost()
+            yieldAt = performance.now() + SEARCH_SLICE
+          }
+          if (now() >= deadline) return false
+          const step = scan.next()
+          if (step.done) return step.value && now() < deadline
+        }
+      } finally { scan.return(false) }
+    } finally { db.close() }
   }
 
   /**
-   * The items whose words hold `needle`, newest conversation first and in reading order within one. Quoting the
-   * complete literal hides FTS operators; one- and two-character searches use the same columns directly, since a
-   * trigram index has no shorter tokens.
+   * Walk indexes in result order. Surface even nonmatches as steps so a scan with zero hits
+   * can't hide a full-table scan in SQLite's first step. Skip to the next session once settled.
    */
-  #matchingItems(needle: string, includeTools: boolean) {
+  *#searchSteps(db: DatabaseSync, needle: string, { includeTools, accept, visit }: SearchScan): Generator<void, boolean> {
+    const sessions = db.prepare(`SELECT runtime,id FROM sessions INDEXED BY sessions_search_order
+      WHERE origin='desk' AND removed_at IS NULL ORDER BY saved_at DESC,runtime,id`)
+    const hasBody = db.prepare('SELECT 1 FROM bodies WHERE runtime=? AND id=?')
+    const turns = db.prepare(`SELECT turn_id FROM turns INDEXED BY turns_search_order WHERE runtime=? AND id=? ORDER BY seq`)
+    const items = db.prepare(`SELECT kind, CASE
+        WHEN instr(message_text,?)>0 THEN text
+        ${includeTools ? `WHEN instr(tool_text,?)>0 THEN substr(text,1,${TOOL_INDEX_CAP})` : ''}
+        ELSE NULL END AS text
+      FROM items INDEXED BY items_search_order WHERE runtime=? AND id=? AND turn_id=? ORDER BY position,seq`)
+    const params = includeTools ? [needle, needle] : [needle]
+    // A single trigram can prove a longer query absent with one index lookup. A posting
+    // only means to keep looking: the literal check below decides the actual matches.
+    const trigram = [...needle.slice(0, 6)].slice(0, 3)
     const columns = includeTools ? '{message_text tool_text}' : 'message_text'
-    const match = [...needle].length >= 3 ? `items_fts MATCH ? AND ` : ''
-    const params: string[] = match ? [`${columns} : "${needle.replaceAll('"', '""')}"`] : []
-    params.push(needle)
-    if (includeTools) params.push(needle)
-    return this.#database.db.prepare(`SELECT i.runtime,i.id,i.kind,b.payload AS facts,
-      CASE WHEN i.kind IN ('assistantMessage','userMessage') THEN i.text ELSE substr(i.text,1,${TOOL_INDEX_CAP}) END AS text
-      FROM items_fts JOIN items i ON i.rowid=items_fts.rowid
-      JOIN bodies b ON b.runtime=i.runtime AND b.id=i.id
-      JOIN sessions s ON s.runtime=i.runtime AND s.id=i.id
-      JOIN turns t ON t.runtime=i.runtime AND t.id=i.id AND t.turn_id=i.turn_id
-      WHERE s.origin='desk' AND s.removed_at IS NULL AND ${match}(instr(items_fts.message_text,?)>0${includeTools ? ' OR instr(items_fts.tool_text,?)>0' : ''})
-      ORDER BY s.saved_at DESC,i.runtime,i.id,t.seq,i.position`).iterate(...params)
+    if (trigram.length === 3 && !trigram.includes('\0') &&
+        !db.prepare('SELECT rowid FROM items_fts WHERE items_fts MATCH ? LIMIT 1')
+          .get(`${columns} : "${trigram.join('').replaceAll('"', '""')}"`)) return true
+    sessions: for (const session of sessions.iterate()) {
+      yield
+      const runtime = String(session.runtime), id = String(session.id)
+      if (accept?.(runtime, id) === false || !hasBody.get(runtime, id)) continue
+      for (const turn of turns.iterate(runtime, id)) {
+        yield
+        for (const row of items.iterate(...params, runtime, id, turn.turn_id!)) {
+          yield
+          if (row.text === null) continue
+          const action = yield* visit({ runtime, id, kind: String(row.kind), text: String(row.text) }, db)
+          if (action === 'stop') return false
+          if (action === 'next') continue sessions
+        }
+      }
+    }
+    return true
   }
 
   /** Every retained body in the existing version-1 backup shape. An unreadable database refuses the backup. */
@@ -1661,6 +1712,33 @@ export const plainLine = (raw: string): string =>
     .replace(/(^|[^\w*])\*(?=\S)([^*]+?)(?<=\S)\*(?!\w)/g, '$1$2')
     .replace(/`+([^`]+?)`+/g, '$1')
     .replace(/~~(?=\S)(.+?)(?<=\S)~~/g, '$1')
+
+/**
+ * Read the opening of an older body without materializing its turns or messages.
+ * Check stored turn metadata and user payloads as a full transcript read would.
+ */
+function* searchPreview(db: DatabaseSync, runtime: string, id: string): Generator<void, string | null> {
+  const turns = db.prepare(`SELECT turn_id,payload FROM turns INDEXED BY turns_search_order WHERE runtime=? AND id=? ORDER BY seq`)
+  const items = db.prepare(`SELECT CASE WHEN kind='userMessage' THEN payload END AS payload FROM items INDEXED BY items_search_order
+    WHERE runtime=? AND id=? AND turn_id=? ORDER BY position,seq`)
+  let preview: string | null = null
+  for (const turn of turns.iterate(runtime, id)) {
+    yield
+    decodeBody(() => {
+      if (JSON.parse(String(turn.payload)).version !== 1) throw new Error('A stored turn has an unsupported format')
+    })
+    for (const row of items.iterate(runtime, id, turn.turn_id!)) {
+      yield
+      if (row.payload === null) continue
+      const opening = decodeBody(() => {
+        const item = JSON.parse(String(row.payload)) as AgentItem
+        return !preview && item.type === 'userMessage' && Array.isArray(item.content) ? namingOpeningOf(item.content) : ''
+      })
+      if (opening) preview = opening.slice(0, 120)
+    }
+  }
+  return preview
+}
 
 /** A literal match with the palette's existing clipping and offsets. */
 /** Each line of `text` that holds `needle`, whole, and where in it, in reading order. */

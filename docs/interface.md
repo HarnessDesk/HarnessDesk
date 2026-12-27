@@ -1664,7 +1664,8 @@ says **HarnessDesk’s copy** in one quiet line at the top.
 The search palette searches your messages and the agent's answers. **Include
 tool output** adds output from tools and commands, with those hits marked
 **Tool output**. Reasoning stays outside search, and the choice is remembered
-on this viewer.
+on this viewer. When the desk reaches its time or result limit, it shows the
+matches it found and says there may be more.
 
 **A question from the agent opens the question card**, its choices as rows
 and **Send** to answer. When the agent takes an answer of the person's own, a

@@ -488,6 +488,26 @@ test('search still rejects a database query failure', async t => {
   }
 })
 
+test('a search yields to the host and returns the ordered prefix when time runs out', async t => {
+  const { home, store } = await fixture(t)
+  for (const id of ['b', 'a']) store.record(session([turn('t', [message('m', `needle in ${id}`)])], id))
+  await store.flush()
+  const db = new DatabaseSync(join(home, 'sessions.sqlite'))
+  try { db.exec('UPDATE sessions SET saved_at=1') } finally { db.close() }
+  let time = 0
+  let workTime = performance.now()
+  t.mock.method(performance, 'now', () => workTime)
+  const page = await store.searchMessages('needle', {
+    limit: 20, deadline: 3000, now: () => time, accept: () => true, view: text => text,
+    pick: ({ line }) => {
+      workTime += 100
+      setImmediate(() => { time = 3000 })
+      return line
+    },
+  })
+  assert.deepEqual(page, { hits: ['needle in a'], complete: false })
+})
+
 test('rollback and forget remove body, item, turn and FTS rows atomically while retaining the index', async t => {
   const { home, store, db } = await fixture(t)
   const index = new SessionIndex(join(home, 'sessions.sqlite'))

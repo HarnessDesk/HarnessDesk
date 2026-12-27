@@ -1130,7 +1130,15 @@ export class PhoneWork {
     const archived = params.archived === true
     const search = this.#ports.transcripts
     if (!search) return { v: 1, hits: [], complete: true }
-    const seats: ReadonlyMap<string, string> = archived ? new Map() : await this.#ports.workspace.teamSeats?.() ?? new Map()
+    const now = this.#ports.now
+    const deadline = now() + SEARCH_TIME
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const teamSeats = archived ? undefined : this.#ports.workspace.teamSeats?.()
+    const seats = teamSeats
+      ? await Promise.race([teamSeats, new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), SEARCH_TIME) })])
+        .finally(() => clearTimeout(timer))
+      : new Map<string, string>()
+    if (seats === null) return { v: 1, hits: [], complete: false }
     const needle = params.query.trim().replace(/\s+/g, ' ').toLowerCase()
     const listed = (runtime: string, id: string): { id: string; kind: 'session' | 'team' } | null => {
       const team = seats.get(`${runtime}\u0000${id}`)
@@ -1142,9 +1150,8 @@ export class PhoneWork {
     // A Team is one row on the phone however many of its seats matched.
     const named = new Map<string, { id: string; kind: 'session' | 'team' } | null>()
     const shown = new Set<string>()
-    const now = this.#ports.now
-    const { hits, complete } = search.searchMessages(needle, {
-      limit: Math.min(params.limit ?? SEARCH_HITS, 50), deadline: now() + SEARCH_TIME, now,
+    const { hits, complete } = await search.searchMessages(needle, {
+      limit: Math.min(params.limit ?? SEARCH_HITS, 50), deadline, now,
       accept: (runtime, id) => {
         const key = `${runtime}:${id}`
         if (!named.has(key)) named.set(key, listed(runtime, id))

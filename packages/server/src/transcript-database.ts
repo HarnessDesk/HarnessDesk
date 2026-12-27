@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import type { DatabaseSync } from 'node:sqlite'
+import { DatabaseSync } from 'node:sqlite'
 import { canonicalTranscriptBody, typedUserText, type AgentItem, type RuntimeId, type SessionSource, type SessionId, type Turn, type TurnInsightContext } from '@harnessdesk/protocol'
 import { dropSessionBody, openSessionDatabase, transaction } from './session-database.js'
 import type { Stored } from './transcripts.js'
@@ -66,6 +66,11 @@ export class TranscriptDatabase {
   readonly #fingerprints = new Map<string, Map<string, string>>()
   constructor(readonly file: string) {}
   get db(): DatabaseSync { return this.#db ??= openSessionDatabase(this.file) }
+
+  openReader(): DatabaseSync {
+    // Use the writer's absolute location, which also ensures the schema has been initialized.
+    return new DatabaseSync(this.db.location()!, { readOnly: true })
+  }
 
   releaseMemory(runtime: RuntimeId, id: SessionId): void {
     this.#fingerprints.delete(JSON.stringify([runtime, id]))

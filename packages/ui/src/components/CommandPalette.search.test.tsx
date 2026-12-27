@@ -62,7 +62,7 @@ const LISTED_ACP: SessionSummary = {
 
 const mount = async (runtimes: AppSnapshot['runtimes'] = [], withWorkspace = false): Promise<{ request: ReturnType<typeof vi.fn> }> => {
   const request = vi.fn(async (method: string) => {
-    if (method === 'transcripts/search') return [HIT]
+    if (method === 'transcripts/searchPage') return { hits: [HIT], complete: true }
     if (method === 'session/search') return { data: [LISTED_ACP], nextCursor: null }
     return { data: [], nextCursor: null }
   })
@@ -117,7 +117,7 @@ it('a transcript-only conversation surfaces with the store’s matching line mar
     await new Promise((resolve) => setTimeout(resolve, 160))
   })
 
-  expect(request).toHaveBeenCalledWith('transcripts/search', { query: 'treasure' })
+  expect(request).toHaveBeenCalledWith('transcripts/searchPage', { query: 'treasure' })
   expect(document.body.querySelector('[aria-label="Command palette"]')?.textContent).toContain('The forgotten thread')
   // The matched words are lifted to full ink and the semibold weight inside
   // the match line — the text role's own ink step, not a ground of their own,
@@ -137,13 +137,13 @@ it('nothing is asked for a single character', async () => {
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 160))
   })
-  expect(request).not.toHaveBeenCalledWith('transcripts/search', expect.anything())
+  expect(request).not.toHaveBeenCalledWith('transcripts/searchPage', expect.anything())
 })
 
 it('keeps the palette open when an unavailable preview search has no result list', async () => {
   const { request } = await mount([], true)
   request.mockImplementation(async (method: string) => {
-    if (method === 'workspace/files' || method === 'transcripts/search') return null as never
+    if (method === 'workspace/files' || method === 'transcripts/searchPage') return null as never
     return { data: [], nextCursor: null }
   })
   // A real wire reply is always a list. The preview harness answers unimplemented
@@ -159,7 +159,10 @@ it('keeps the palette open when an unavailable preview search has no result list
 it('tool output is requested only when the viewer enables it and is rendered as text', async () => {
   const { request } = await mount()
   request.mockImplementation(async (method: string, params: { includeTools?: boolean }) => {
-    if (method === 'transcripts/search') return params.includeTools ? [{ ...HIT, source: 'tool', line: '<img src=x onerror=alert(1)> treasure output', start: 27, end: 35 }] : []
+    if (method === 'transcripts/searchPage') return {
+      hits: params.includeTools ? [{ ...HIT, source: 'tool', line: '<img src=x onerror=alert(1)> treasure output', start: 27, end: 35 }] : [],
+      complete: true,
+    }
     return { data: [], nextCursor: null }
   })
   type('treasure')
@@ -169,13 +172,13 @@ it('tool output is requested only when the viewer enables it and is rendered as 
   expect(control.getAttribute('aria-pressed')).toBe('false')
   act(() => control.click())
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 160)) })
-  expect(request).toHaveBeenLastCalledWith('transcripts/search', { query: 'treasure', includeTools: true })
+  expect(request).toHaveBeenLastCalledWith('transcripts/searchPage', { query: 'treasure', includeTools: true })
   expect(document.body.querySelector('[aria-label="Command palette"]')?.textContent).toContain('<img src=x onerror=alert(1)> treasure output')
   expect(document.body.querySelector('[aria-label="Command palette"]')?.textContent).toContain('Tool output')
   expect(document.body.querySelector('[aria-label="Command palette"] img[src="x"]')).toBeNull()
   act(() => control.click())
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 160)) })
-  expect(request).toHaveBeenLastCalledWith('transcripts/search', { query: 'treasure' })
+  expect(request).toHaveBeenLastCalledWith('transcripts/searchPage', { query: 'treasure' })
   expect(document.body.querySelector('[aria-label="Command palette"]')?.textContent).not.toContain('treasure output')
 })
 
@@ -199,37 +202,39 @@ it('never shows an answer to an earlier search under a newer one', async () => {
   const { request } = await mount()
   // Each search answers only after a later keystroke has already moved the
   // query on, the way a slow host answers a fast typist.
-  const answers = new Map<string, (hits: TranscriptHit[]) => void>()
+  const answers = new Map<string, (page: { hits: TranscriptHit[]; complete: boolean }) => void>()
   request.mockImplementation((method: string, params: { query?: string }) => {
-    if (method === 'transcripts/search') return new Promise((resolve) => answers.set(params.query ?? '', resolve))
+    if (method === 'transcripts/searchPage') return new Promise((resolve) => answers.set(params.query ?? '', resolve))
     return Promise.resolve({ data: [], nextCursor: null })
   })
   const palette = () => document.body.querySelector('[aria-label="Command palette"]')?.textContent ?? ''
 
   type('treasure')
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 160)) })
-  await act(async () => { answers.get('treasure')?.([HIT]) })
+  await act(async () => { answers.get('treasure')?.({ hits: [HIT], complete: false }) })
   expect(palette()).toContain('The forgotten thread')
+  expect(palette()).toContain('There may be more conversation matches.')
 
   // The query moves on; the old match and its line go with it at once, not
   // when the next answer lands.
   type('websocket flake')
   expect(palette()).not.toContain('The forgotten thread')
   expect(palette()).not.toContain('buried under')
+  expect(palette()).not.toContain('There may be more conversation matches.')
 
   // An answer that arrives late for a search already replaced is ignored too.
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 160)) })
   type('treasure map')
   const late = answers.get('websocket flake')
   expect(late).toBeDefined()
-  await act(async () => { late?.([HIT]) })
+  await act(async () => { late?.({ hits: [HIT], complete: false }) })
   expect(palette()).not.toContain('The forgotten thread')
 })
 
 it('names a worktree conversation by its project, with the worktree on hover (#2357)', async () => {
   const worktree = '/state/worktrees/shop-east-1a2b/session-0f9e8d7c'
   const listed: SessionSummary = { ...LISTED_ACP, cwd: worktree, title: 'Fix the cart badge', repo: { root: '/repo/shop-east', worktree: true } }
-  const request = vi.fn(async (method: string) => method === 'transcripts/search' ? [] : { data: [], nextCursor: null })
+  const request = vi.fn(async (method: string) => method === 'transcripts/searchPage' ? { hits: [], complete: true } : { data: [], nextCursor: null })
   const snapshot = { ...emptySnapshot(), status: 'open', runtimes: [], history: [listed] } as unknown as AppSnapshot
   const store = { subscribe: () => () => {}, refreshWorkspaceGit: vi.fn(async () => {}), getSnapshot: () => snapshot,
     loadAgents: async () => {}, transport: { request }, openSession: vi.fn(async () => {}) } as unknown as AppStore
@@ -256,7 +261,7 @@ it('names a content-only hit and a clone worktree after the project the sidebar 
   const indexed = [row('home-row', home, home, false), row('clone-row', clone, clone, false), row('tree-row', worktree, clone, true)]
   // A hit from the transcript store alone: it has a folder, and no repository.
   const hit = { ...HIT, summary: { ...HIT.summary, id: sessionId('ghost-tree'), runtime: runtimeId('codex'), cwd: worktree } } as TranscriptHit
-  const request = vi.fn(async (method: string) => method === 'transcripts/search' ? [hit] : { data: [], nextCursor: null })
+  const request = vi.fn(async (method: string) => method === 'transcripts/searchPage' ? { hits: [hit], complete: true } : { data: [], nextCursor: null })
   const snapshot = { ...emptySnapshot(), status: 'open', runtimes: [], history: indexed, historyIdentity: indexed,
     workspaces: [{ path: home, name: 'shop', lastOpenedAt: 1 }] } as unknown as AppSnapshot
   const store = { subscribe: () => () => {}, refreshWorkspaceGit: vi.fn(async () => {}), getSnapshot: () => snapshot,
@@ -278,7 +283,7 @@ it('names a Team Seat by its project while its repository has not arrived (#2357
   const lane = '/state/teams/shop-1a2b/lane-0f9e8d7c'
   const seatSession = { ...LISTED_ACP, id: sessionId('seat-1'), runtime: runtimeId('codex'), title: 'Seat conversation', cwd: lane } as SessionSummary
   const goals = new Map([['g', { members: [{ session: { runtime: runtimeId('codex'), sessionId: sessionId('seat-1') }, checkout: { project: '/repo/shop' } }] }]])
-  const request = vi.fn(async (method: string) => method === 'transcripts/search' ? [] : { data: [], nextCursor: null })
+  const request = vi.fn(async (method: string) => method === 'transcripts/searchPage' ? { hits: [], complete: true } : { data: [], nextCursor: null })
   const snapshot = { ...emptySnapshot(), status: 'open', runtimes: [], history: [seatSession], goals } as unknown as AppSnapshot
   const store = { subscribe: () => () => {}, refreshWorkspaceGit: vi.fn(async () => {}), getSnapshot: () => snapshot,
     loadAgents: async () => {}, transport: { request }, openSession: vi.fn(async () => {}) } as unknown as AppStore

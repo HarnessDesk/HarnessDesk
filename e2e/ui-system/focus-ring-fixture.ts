@@ -32,7 +32,7 @@ export async function mountFocusFixture(page: Page) {
           { path: '/work/harnessdesk/appearance.ts', relativePath: 'appearance.ts', score: 1, kind: 'file' },
         ].filter(file => file.relativePath.includes(params.query));
         if (method === 'session/search') return { data: [], nextCursor: null };
-        if (method === 'transcripts/search') return [];
+        if (method === 'transcripts/searchPage') return { hits: [], complete: true };
         return request(method, params);
       };
       store.patch({ harnessDeskAccount: { status: 'signedIn', account: { id: 'jane', name: 'Jane Doe', nickname: 'Jane at work', email: 'jane@example.com', pictureUrl: null }, desk: { name: 'Work Mac', reachable: false }, phones: [] } });

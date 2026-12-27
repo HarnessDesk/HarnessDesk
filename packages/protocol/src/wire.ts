@@ -2109,6 +2109,11 @@ export interface HostMethods {
     params: { readonly query: string; readonly includeTools?: boolean }
     result: readonly TranscriptHit[]
   }
+  /** The same search, with a flag when the deadline or result limit leaves more to look through. */
+  'transcripts/searchPage': {
+    params: HostMethods['transcripts/search']['params']
+    result: { readonly hits: readonly TranscriptHit[]; readonly complete: boolean }
+  }
   /** The backup file, assembled host-side. See `BackupFile` for what is in it. */
   'backup/export': {
     params: Record<string, never>
