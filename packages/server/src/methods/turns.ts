@@ -64,7 +64,7 @@ export async function queueTurn(ctx: HostContext, params: HostParams<'turn/queue
     return { queuedId: null, sent: true }
   }
   admitLive?.assertDispatch?.()
-  const message = ctx.registry.enqueue(record, ctx.queue.nextId(), recordDeskInput(params.input), effectStarted, admitLive, personSeat ?? undefined, params.sendAt)
+  const message = ctx.registry.enqueue(record, ctx.queue.nextId(), recordDeskInput(params.input), effectStarted, admitLive, personSeat ?? undefined, params.sendAt, person)
   // An admitted new reply can release an unconfirmed send when there was nothing due ahead of it.
   if (!due && record.queue.unconfirmedSend && releaseUnconfirmed) ctx.registry.resumeQueue(record)
   // A refusal's reason is the answer to what the agent just asked, so it goes next: ahead of what was already waiting,

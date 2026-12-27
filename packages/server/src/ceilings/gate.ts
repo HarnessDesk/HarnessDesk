@@ -354,6 +354,7 @@ interface ToolApproval {
   readonly consent: () => Pick<ConsentGate, 'decide'>
   readonly signalFor: (scope: ScopeQuery, delegated?: true) => AbortSignal | undefined
   readonly live: (scope: ScopeQuery) => boolean
+  readonly unattended?: (scope: ScopeQuery) => boolean
   readonly workspace?: (scope: ScopeQuery) => Promise<WorkspaceAdmission | undefined>
   readonly refusal?: (id: ContributionId, scope: ScopeQuery) => Promise<string | null> | undefined
 }
@@ -515,7 +516,7 @@ export class GatedRegistry implements CapabilityRegistry {
           hookAsk: true as const,
           toolPlugin: owner.plugin,
           toolPluginName: owner.pluginName,
-          deadlineAt: askers.every(({ plugin }) =>
+          deadlineAt: !approval.unattended?.(scope) && askers.every(({ plugin }) =>
             plugin.identity.id === 'guardrails' && plugin.identity.source?.kind === 'builtin')
             ? undefined : Date.now() + HOOK_ASK_MS,
           digest: randomUUID(),

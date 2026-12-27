@@ -1471,8 +1471,8 @@ delivery checks. `workspace/thread/read` carries the session's queue
 (`PhoneWorkThread.queue`, built by `phoneQueue` in
 `phone-thread.ts`), and `workspace/session/queue` {`id`, `action`:
 `continue` | `discard`, `reply`?} at Run continues it, or discards all of it or
-one reply, through the registry's own queue mutators. For a Team seat, it can
-take back a single reply by id. A desk with both says
+one reply, through the registry's own queue mutators. For a Team seat, the
+person can take back their own waiting replies, which carry `canDiscard`. A desk with both says
 `capabilities.queue`. The conversation's `session/queue` event pokes the
 workspace feed and the open thread, so the phone follows the strip. `workspace/session/option` {`id`, `optionId`, `value`} also needs
 Run, and moves one of a session's permission controls only toward more

@@ -1102,7 +1102,7 @@ export class PhoneWork {
     // change it, so it is read whatever the phone may set, and left out when the desk holds no list for the session.
     const model = phoneSessionModel(this.#ports.options?.(runtime, session) ?? read.options ?? null)
     // What waits to be sent, as the desk's strip lists it.
-    const queue = live.queue ? phoneQueue(live.queue, now) : null
+    const queue = live.queue ? phoneQueue(live.queue, now, seat) : null
     const thread = buildThread({
       ...(onMessage ? { onMessage } : {}),
       ...(showAnswerRoutes ? { projectAnswer: text => scrubAnswer(text, [read.cwd, summary?.repo?.root, this.#ports.home]) } : {}),
@@ -1858,7 +1858,7 @@ export class PhoneWork {
 
   /**
    * What the person does with a session's waiting replies from a phone: continue a held queue, take one reply back, or
-   * discard them all, the desk strip's own three answers. On a Team seat, only taking back one reply is available.
+   * discard them all, the desk strip's own three answers. On a Team seat, the person can take back their own replies.
    */
   async sessionQueue(params: HostParams<'workspace/session/queue'>): Promise<HostResult<'workspace/session/queue'>> {
     const { runtime, session } = this.#target(params.id, false, params.action === 'discard' && params.reply !== undefined)

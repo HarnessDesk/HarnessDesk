@@ -11920,6 +11920,8 @@ export class Host {
     workspace: (scope: ScopeQuery) => this.#shellWorkspace(scope),
     refusal: (id: ContributionId, scope: ScopeQuery) => this.#extensions?.toolRefusal?.(id, scope),
     live: (scope: ScopeQuery) => this.hookCallerLive(scope),
+    unattended: ({ runtime, sessionId }: ScopeQuery) =>
+      runtime !== undefined && sessionId !== undefined && this.#flows.unattended(runtime, sessionId),
     signalFor: (scope: ScopeQuery, delegated?: true) => this.toolCallSignal(scope, delegated),
   }
 
@@ -14801,14 +14803,21 @@ export class Host {
       const sending = this.registry.markSending(record)
       if (!sending || sending.id !== id) return
       this.#pushQueue(record)
+      let steered = false
       try {
         // The person's own waiting message: steered as theirs, never as relayed. Only into this turn: when it ended
         // first, the queue decides what the message does next, so a Stop pressed meanwhile still holds it.
-        await this.#dispatch({ runtime: record.runtime, sessionId: record.session.id }, (live) => {
-          this.registry.queuedHold(record, id)?.(true)
-          return live.steer(sending.input, { joinOnly: true })
+        const at = { runtime: record.runtime, sessionId: record.session.id }
+        await this.#dispatch(at, live => {
+          const steer = async () => {
+            this.registry.queuedHold(record, id)?.(true)
+            await live.steer(sending.input, { joinOnly: true })
+            steered = true
+          }
+          return sending.person ? this.#flows.withPersonSteer(at.runtime, at.sessionId, sending.input, steer) : steer()
         })
       } catch (error) {
+        if (steered) throw error
         record.queue = {
           ...record.queue,
           messages: record.queue.messages.map((message) => message.id === id ? { ...message, state: 'queued' } : message),
@@ -14830,10 +14839,14 @@ export class Host {
         this.#pushQueue(record)
         if (!this.#queueBusy(record)) void this.#drain(record)
         throw error
+      } finally {
+        // If recording the person's words failed after delivery, they still went to the agent.
+        if (steered) {
+          this.registry.cancelQueued(record, id)
+          this.#pushQueue(record)
+          if (!this.#queueBusy(record)) void this.#drain(record)
+        }
       }
-      this.registry.cancelQueued(record, id)
-      this.#pushQueue(record)
-      if (!this.#queueBusy(record)) void this.#drain(record)
       return
     }
     const key = recordKey(record)
@@ -19568,8 +19581,12 @@ export class Host {
       },
       queueControl: async (params, effectStarted) => {
         const record = this.registry.get(params.runtime, params.sessionId)
-        const takesBackSeatReply = params.action === 'discard' && params.reply !== undefined && this.#phoneSeat(params.runtime, params.sessionId)
-        if (!takesBackSeatReply && !this.#sessionIndex.isOwn(params.runtime, params.sessionId)) throw new Error('That is not a session this desk can show.')
+        const seat = this.#phoneSeat(params.runtime, params.sessionId)
+        const own = !this.#indexTeamOf(params.runtime, params.sessionId) && this.#sessionIndex.isOwn(params.runtime, params.sessionId)
+        const takesBackSeatReply = seat && params.action === 'discard' && params.reply !== undefined
+        if (!own && !takesBackSeatReply) {
+          throw new Error('That is not a session this desk can show.')
+        }
         if (!record) return
         if (record.queue.messages.length === 0) {
           if (record.queue.unconfirmedSend && params.reply === undefined && params.action !== 'now') {
@@ -19634,13 +19651,16 @@ export class Host {
           }
           return
         }
-        effectStarted?.()
-        if (params.reply === undefined) this.registry.clearQueue(record)
-        else {
+        if (params.reply === undefined) {
+          effectStarted?.()
+          this.registry.clearQueue(record)
+        } else {
           const reply = record.queue.messages.find(message => message.id === params.reply)
           // Gone already: it was sent or taken back, either way there is nothing to take back now.
           if (!reply) return
+          if (seat && !reply.person) throw new Error('You can only take back your own replies to this Team seat.')
           if (reply.state === 'sending') throw new Error('That reply is already on its way to the agent.')
+          effectStarted?.()
           this.registry.cancelQueued(record, reply.id)
         }
         this.#pushQueue(record)

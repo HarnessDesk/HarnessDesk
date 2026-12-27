@@ -397,6 +397,7 @@ export const createDefaultHost = (
     refusal: (id, scope) => host.hookApproval.refusal(id, scope),
     signalFor: (scope, delegated) => host.hookApproval.signalFor(scope, delegated),
     live: scope => host.hookApproval.live(scope),
+    unattended: scope => host.hookApproval.unattended(scope),
   })
   // A plugin's call to another plugin's tool takes the same way in as an agent's, and is on record.
   extensions.setPluginCallGate({
