@@ -1105,14 +1105,30 @@ test('phone and browser can reply to a seated Team member while its Team stands'
   // A seat record with no model of its own still names one, from its label's words after the agent.
   assert.ok(team.team.workers.every((worker: any) => typeof worker.seat.model === 'string' && worker.seat.model.length > 0), JSON.stringify(team.team.workers))
   // The first seat asks: the Team needs its person, says which seat and why, and that seat reads as waiting.
-  void runtime.sessions.get(seat.session.sessionId)!.askApproval(approvalId('ap-seat'))
-  const asking = async () => (await phoneCall(host, 'workspace/read', {})).items.find((item: any) => item.kind === 'team' && item.id === goal.goal.id)
+  const decision = live.askApproval(approvalId('ap-seat'))
+  const snapshot = () => phoneCall(host, 'workspace/read', {})
+  const teamOf = (view: any) => view.items.find((item: any) => item.kind === 'team' && item.id === goal.goal.id)
+  const asking = async () => teamOf(await snapshot())
   let waiting = await asking()
   for (let i = 0; i < 50 && waiting.phase !== 'needsYou'; i++) { await new Promise(resolve => setTimeout(resolve, 20)); waiting = await asking() }
   assert.equal(waiting.phase, 'needsYou')
   assert.equal(waiting.stage, 'you-answer')
   assert.match(waiting.team.waiting, /^Fixer 1 is waiting for your approval\.$/)
   assert.equal(waiting.team.workers[0].status, 'waiting')
+  const pending = (await host.call('workspace/thread/read', { id })).turns.find(row => row.type === 'approval')!
+  const forBrowser = async () => teamOf(browserDeskResult('workspace/read', await snapshot(), ['read']))
+  const ask = { member: 'Fixer 1', title: pending.title, detail: pending.command }
+  assert.deepEqual(waiting.team.ask, ask)
+  assert.deepEqual((await forBrowser()).team.ask, ask)
+  await host.call('workspace/approval/decide', { id: pending.id, session: id, allow: false })
+  await decision
+  assert.equal((await forBrowser()).team.ask, undefined)
+
+  void live.askQuestion(approvalId('qu-seat'), 'Review /home/jane/private.txt with dev@example.com?', [{ id: 'ok', label: 'Yes' }])
+  await until(() => host.registry.get(runtime.info.id, live.id)?.approvals.has(approvalId('qu-seat')) === true)
+  const prompt = (await host.call('workspace/thread/read', { id })).questions![0]!.questions[0]!.prompt
+  assert.equal(prompt, 'Review … with …')
+  assert.deepEqual((await forBrowser()).team.ask, { member: 'Fixer 1', title: 'Question for you', detail: prompt })
 })
 
 test('a Team seat whose conversation the desk has not loaded reads as idle on the phone, never as working', async t => {

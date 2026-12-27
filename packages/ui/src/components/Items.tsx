@@ -1,5 +1,5 @@
 import { WALKTHROUGH_CONTEXT, WALKTHROUGH_REQUEST } from '@harnessdesk/protocol'
-import { QUEUED_SEND_UNCONFIRMED, carryOnMarker, emptySearchResult, networkDestination, searchFoundNothing, splitSessionKey } from '@harnessdesk/protocol'
+import { QUEUED_SEND_UNCONFIRMED, carryOnMarker, emptySearchResult, networkDestination, searchFoundNothing, splitSessionKey, transcriptToolTitle } from '@harnessdesk/protocol'
 import { ReadOnlyTranscriptContext } from '../lib/read-only-transcript'
 import { FindRevealContext, useFindReveal } from '../lib/transcript-find'
 import {
@@ -134,7 +134,6 @@ import {
   ToolIcon,
   MergeIcon,
 } from './Icons'
-import { transcriptToolTitle } from '../lib/transcript-tool-title'
 import { surfaceFor } from '../lib/notice-policy'
 import { useActiveSession, useSessionKey, useSnapshot, useStore } from '../state/context'
 import { LEAD_MESSAGE_PREFIX, isLeadMessageSource, leadMessageKey, leadMessageWords, isAgentMessageSource, splitContextContent, wrapContext } from '../lib/context-envelope'
@@ -1396,7 +1395,7 @@ const ToolCall = ({ item, root }: { item: ToolCallItem; root?: string }) => {
     (detail?.kind === 'command' && SHELL_TOOLS.test(bare) && /^[a-z]+$/.test(bare))
   const wire = saysOnlyTheVerb ? null : wireNameOf(item.tool)
   // An MCP tool's server is the one word that says whose tool ran.
-  const recordedLabel = transcriptToolTitle(item) ?? described ?? (item.source.kind === 'mcp' ? `${item.source.server} · ${said}` : said)
+  const recordedLabel = transcriptToolTitle(item, described ?? said)
   const declinedCommand = detail?.kind === 'command' && item.status === 'declined'
   const label = declinedCommand ? `Declined ${detail.command}`
     : waiting ? `Waiting for approval · ${recordedLabel}` : recordedLabel
@@ -1432,7 +1431,7 @@ const ToolCall = ({ item, root }: { item: ToolCallItem; root?: string }) => {
           label
         )
       }
-      hoverTitle={relativePath ?? undefined}
+      hoverTitle={relativePath ?? (item.source.kind === 'mcp' ? label : undefined)}
       meta={
         noMatches ? <span>No matches</span> : counts ? (
           <ChangeStats added={counts.added} removed={counts.removed} />

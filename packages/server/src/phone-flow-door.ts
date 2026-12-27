@@ -12,7 +12,7 @@ import { projectCheckCommand } from './authoring/project-check.js'
 import { checksBeforeAnyWriter, writerRole } from './flow-handed.js'
 import { serializeFlowPolicy } from './flow-policy.js'
 import { phoneStartStands, type DeviceDoor } from './flows.js'
-import { scrub, scrubText } from './phone-redact.js'
+import { scrub, scrubText, tidyText } from './phone-redact.js'
 import { PHONE_KEY_TTL_MS, PHONE_STARTS_OFF, type PhoneKeyRecord, type PhoneStartClaim, type PhoneStarts, type PhoneStartTicket } from './phone-starts.js'
 
 /**
@@ -127,7 +127,7 @@ const COMMAND_SHOWN = 1000
  */
 const shownWhole = (command: string): boolean =>
   !leadDataContainsCredential(command) &&
-  scrubText(command, COMMAND_SHOWN) === command.replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim()
+  scrubText(command, COMMAND_SHOWN) === tidyText(command)
 
 const refused = (code: PhoneStartRefusal, problem: string): PhoneStartRefused => ({ problem: scrub(problem, 300) || 'The computer refused this.', code })
 

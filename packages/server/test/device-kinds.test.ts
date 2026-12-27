@@ -832,6 +832,17 @@ test('what a Run waits for says where it is answered, and what only the computer
   assert.deepEqual(made, { ...RUN_PAGE_FOR_A_BROWSER, needs: [{ ...RUN_PAGE_FOR_A_BROWSER.needs[0], session: 'agent-a:s1', request: 'approval-7' }, RUN_PAGE_FOR_A_BROWSER.needs[1]] })
 })
 
+test('a browser that can read conversations receives only the Team ask’s display fields', () => {
+  const snapshot = snapshotOf(), team = snapshot.items[0]!
+  const ask = { member: 'Writer', title: 'Run a command', detail: 'cat ~/notes.txt' }
+  const from = { ...snapshot, items: [{ ...team, phase: 'needsYou', team: { ...team.team, ask: { ...ask, request: 'private-ref' } } }] }
+  const reply = browserDeskResult('workspace/read', from, ['read']) as { items: { team: { ask?: unknown } }[] }
+  assert.deepEqual(reply.items[0]!.team.ask, ask)
+  const browser: Device = { id: 'browser', kind: 'browser', agreed: 2, name: 'Browser', tiers: ['read'], pub: 'p', pushKey: 'k', kid: 1, createdAt: 1, lastSeenAt: null }
+  assert.deepEqual(browserSurface(browser).event?.('workspace', from, browser), reply)
+  assert.equal('ask' in browserWorkSnapshot(from).items[0]!.team!, false)
+})
+
 test('a preview says what a start would do in full or is not sent, and its sentences are a browser’s', () => {
   const preview = { key: KEY, expiresAt: 9, machine: 'Studio', project: 'acme-app', goal: 'Fix it', flow: { id: 'f', revision: 'r', name: 'Fix and check' }, seats: [{ role: 'fixer', kind: 'writer', grant: 'edit', agent: { name: 'later-value', agent: 'Agent A', runs: 'Model One', model: 'later-value' } }],
     checks: [{ name: 'verify', command: 'pnpm test' }], person: [], budget: { rounds: 4, withoutProgress: 2 }, startsLeft: 3, notes: ['A person step is answered from this phone.'], laterField: 'later-value' }
