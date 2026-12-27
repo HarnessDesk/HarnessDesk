@@ -18426,14 +18426,13 @@ export class Host {
   /** The LAN phone link starts after the host does; the window learns of every change through `phone/changed`. */
   /** What a paired phone reads of the desk's work, built on first use from the planes it projects. */
   /**
-   * A seat's conversation, open and not restored, on a Team that still stands: the phone may open it and answer its
-   * approvals once.
+   * A seat's conversation, open and not restored, on a Team that still stands.
    */
   #phoneSeat(runtime: RuntimeId, id: SessionId): boolean {
     const team = this.#sessionIndex.activeSeat(runtime, id)
     if (!team) return false
     const seat = this.#evidence.seats.latestKeptOf(runtime, id)
-    return seat?.board === team && seat.closed === null && !seat.restored && this.#goalStore.standing(team) !== undefined
+    return seat?.board === team && seat.closed === null && !seat.restored && this.#goals.lifecycle(team) === 'open'
   }
 
   readonly #turnTimes = new Map<string, { revision: number; intervals: { start: number; end: number }[] }>()
@@ -19300,20 +19299,29 @@ export class Host {
       acts: this.#phoneActs,
       steers: runtime => this.#runtimes.get(runtime)?.info.capabilities.steer === true,
       steerTurn: async ({ runtime, sessionId, text }, effectStarted) => {
+        const at = { runtime, sessionId }
+        const visible = () => this.#sessionIndex.isOwn(runtime, sessionId) || this.#phoneSeat(runtime, sessionId)
+        const gone = { refused: 'That is not a session this desk can show.' }
         // Refused here, the words never left the desk.
+        if (!visible()) return gone
         try {
-          if (!this.#sessionIndex.isOwn(runtime, sessionId)) throw new Error('That is not a session this desk can show.')
-          this.#assertDispatchable({ runtime, sessionId })
+          this.#assertDispatchable(at)
         } catch (error) { return { refused: error instanceof Error ? error.message : '' } }
-        this.#noteReach({ runtime, sessionId })
+        this.#noteReach(at)
         // The person's own words, into this turn only: when it ended first the agent says so, and nothing is started.
-        try { await this.#dispatch({ runtime, sessionId }, live => { effectStarted?.(); return live.steer(recordDeskInput([{ type: 'text', text }]), { joinOnly: true }) }) } catch (error) {
+        try {
+          return await this.#dispatch(at, async live => {
+            if (!visible()) return gone
+            effectStarted?.()
+            await live.steer(recordDeskInput([{ type: 'text', text }]), { joinOnly: true })
+            return 'added' as const
+          })
+        } catch (error) {
           // Known not to have gone, or the agent's own refusal; anything else does not say whether the words went.
           const known = steerRejection(error)
           if (known) return known
           throw error
         }
-        return 'added'
       },
       runOf: run => this.#flows.runOf(run),
       workspace: this.#phoneWorkspaceView(),
@@ -19460,19 +19468,21 @@ export class Host {
           throw error instanceof StartRefused && !await removeUnsent(this.#context, params) ? new StartRefused(error.why, true) : error
         })
       },
-      queue: async (params, admit, effectStarted, admitCwd, releases) => {
+      queue: async (params, admit, effectStarted, admitCwd, person) => {
+        const visible = () => this.#sessionIndex.isOwn(params.runtime, params.sessionId) ||
+          (person && this.#phoneSeat(params.runtime, params.sessionId))
         if (!this.registry.get(params.runtime, params.sessionId)) {
           // A preload is not an explicit desk open: it must not undo a removal
           // or restore an archive while its transcript is being read.
           const session = await this.#readTranscript(this.#runtime(params), makeSessionId(params.sessionId), false, admitCwd)
-          if (!this.#sessionIndex.isOwn(params.runtime, params.sessionId)) throw new Error('That is not a session this desk can show.')
+          if (!visible()) throw new Error('That is not a session this desk can show.')
           this.registry.upsert(session, this.registry.get(params.runtime, params.sessionId)?.live ?? null)
         }
         // Held replies wait for the person. Their own reply releases them, behind them; a refusal's reason goes past
         // them; anyone else (the Lead) is told to leave them to the person.
         const held = (): void => {
-          if (!this.#sessionIndex.isOwn(params.runtime, params.sessionId)) throw new Error('That is not a session this desk can show.')
-          if (!releases && params.afterDeny !== true && this.registry.get(params.runtime, params.sessionId)?.queue.status === 'paused') {
+          if (!visible()) throw new Error('That is not a session this desk can show.')
+          if (!person && params.afterDeny !== true && this.registry.get(params.runtime, params.sessionId)?.queue.status === 'paused') {
             throw new Error('Earlier replies are paused. Continue them on the desk before replying.')
           }
         }
@@ -19480,9 +19490,9 @@ export class Host {
         await admit?.()
         held()
         this.#noteReach(params)
-        const result = await queueTurn(this.#context, params, effectStarted, this.#scopedLiveAdmission(params, admitCwd))
+        const result = await queueTurn(this.#context, params, effectStarted, this.#scopedLiveAdmission(params, admitCwd), person)
         const record = this.registry.get(params.runtime, params.sessionId)
-        if (releases && !result.sent && record?.queue.status === 'paused') {
+        if (person && !result.sent && record?.queue.status === 'paused') {
           // In the order typed: the held ones go first, one per turn, and this one after them.
           // The person sends on what a browser left here as well. A browser's Continue does not: each reply one wrote is
           // asked about as it goes, and the person's own are the person's, whoever lets them go on.
@@ -19495,7 +19505,8 @@ export class Host {
       },
       queueControl: async (params, effectStarted) => {
         const record = this.registry.get(params.runtime, params.sessionId)
-        if (!this.#sessionIndex.isOwn(params.runtime, params.sessionId)) throw new Error('That is not a session this desk can show.')
+        const takesBackSeatReply = params.action === 'discard' && params.reply !== undefined && this.#phoneSeat(params.runtime, params.sessionId)
+        if (!takesBackSeatReply && !this.#sessionIndex.isOwn(params.runtime, params.sessionId)) throw new Error('That is not a session this desk can show.')
         // Nothing held here: nothing waits, so there is nothing to continue or discard.
         if (!record || record.queue.messages.length === 0) return
         if (params.action === 'continue') {

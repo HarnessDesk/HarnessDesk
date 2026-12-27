@@ -715,18 +715,20 @@ export const commandTitle = (command: string): string => {
 export interface CommandView {
   /** The command as the person is asked to approve it: the project's folder as `.`, the home folder as `~`. */
   readonly text: string
-  /** False when it was cut, or could hold a secret, so nobody should be asked to approve what they cannot read. */
+  /** Whether the entire command is readable on the phone. */
   readonly whole: boolean
+  readonly tooLong?: true
 }
 
-const COMMAND_LIMIT = 600
+const APPROVAL_COMMAND_LIMIT = 4_000
 
 /**
  * A command to approve on a phone. Unlike the lines of a work fold it is shown with its arguments, because a person
- * cannot decide on a program's name alone; what it drops is the machine: the project's folder and the home folder
- * become `.` and `~`, and an address or a key-shaped string becomes an ellipsis.
+ * cannot decide on a program's name alone. The project's folder and the home folder become `.` and `~`. A command
+ * that needs its arguments redacted is held on the desk.
  */
 export const commandForApproval = (command: string, cwd: string | null | undefined, home: string | null | undefined, hasSecret: (text: string) => boolean): CommandView => {
+  if (command.length > APPROVAL_COMMAND_LIMIT) return { text: '', whole: false, tooLong: true }
   const script = unwrapPhoneCommand(command)
   if (script === null || hasSecret(command) || hasSecret(script) || withoutSecretValues(script) !== script || withoutUrlCredentials(script) !== script) return { text: '', whole: false }
   let text = script
@@ -740,6 +742,5 @@ export const commandForApproval = (command: string, cwd: string | null | undefin
   }
   swap(cwd, '.')
   swap(home, '~')
-  text = withoutIdentities(text)
-  return text.length <= COMMAND_LIMIT ? { text, whole: true } : { text: `${text.slice(0, COMMAND_LIMIT - 1)}…`, whole: false }
+  return withoutIdentities(text) === text ? { text, whole: true } : { text: '', whole: false }
 }

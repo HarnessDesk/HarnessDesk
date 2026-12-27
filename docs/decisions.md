@@ -9454,8 +9454,8 @@ The refusal comes first and stands on its own. If the reason cannot be sent
 (earlier replies are paused, say) or the request left before the answer
 arrived, the answer says `unsentReason` and the phone keeps the words for the
 person to send, rather than losing them or reporting the whole answer as
-failed. A Team seat's request takes no reason from a phone, because a seat
-takes its messages from its Team; a reason with an allow is refused.
+failed. To explain a refusal to a Team seat from a phone, deny the request,
+then reply in the seat's conversation. A reason with an allow is refused.
 
 ## The plugin API is read from the sources, and new services start as proposals — 2026-12-19
 

@@ -259,6 +259,7 @@ test('words are added to the running turn once per key, and a refusal sends noth
     assert.equal((await phone.request('workspace/session/steer', { id: `${RT}:${OTHER}`, text: 'x', key: key(8) })).error.code, 'methodFailed')
     assert.equal((await phone.request('workspace/session/steer', { id: SESSION, text: 'x', key: 'short' })).error.code, 'badRequest')
     assert.equal((await phone.request('workspace/session/steer', { id: SESSION, text: 'x', key: key(9), images: ['a'] })).error.code, 'badRequest')
+    assert.equal((await phone.request('workspace/session/steer', { id: SESSION, text: 'x', key: key(9), relayed: true })).error.code, 'badRequest')
     assert.equal((await phone.request('workspace/session/steer', { id: SESSION, text: 'x', key: key(9), phone: 'someone-else' })).result.state, 'added', 'the caller is the phone the link proved, whatever the request says')
 
     // Nobody can say whether the words went: the agent did not confirm, or it went away after taking them. That is
