@@ -20,8 +20,8 @@ export type DispatchAdmission<T> = ((value: T) => Promise<void>) & {
   readonly dispatchStarted?: () => void
   /** The ID returned by this exact accepted send, with its live handle. */
   readonly dispatchAccepted?: (turnId: string, live: T) => void
-  /** A carry-on-owned queued send must not be retried after an unconfirmed effect. */
-  readonly retireUnconfirmed?: boolean
+  /** Retire an unconfirmed queued send. 'hold' also records its words in the transcript and pauses the remaining queue. */
+  readonly retireUnconfirmed?: boolean | 'hold'
   /** A send crossed the effect boundary but its outcome could not be confirmed. */
   readonly dispatchUnconfirmed?: () => Promise<void>
   readonly queueRemoved?: () => void

@@ -6,7 +6,7 @@ import { createLeadJournal, initialLeadState, type LeadJournal, type LeadPermiss
 import { canonicalTranscriptBody, runtimeId, sessionId, turnId, type AgentError, type WireNotification } from '@harnessdesk/protocol'
 import { TranscriptStore } from '../src/transcripts.js'
 import { LeadFileJournal } from '../src/lead/journal.js'
-import { evidenceDesk, personLooks } from './fixtures/evidence-desk.js'
+import { evidenceDesk, personLooks, until } from './fixtures/evidence-desk.js'
 import { FakeRuntime, FakeSession } from './fixtures/fake-runtime.js'
 import { namesChat } from '../src/lead/chat-handles.js'
 
@@ -430,7 +430,7 @@ test('a queued retry rejected after dispatch asks without replay', { timeout: 30
     assert.equal(incident.state, 'asked')
     assert.equal(incident.attempts, 1)
     assert.match(incident.lastError.message, /confirm|check/i)
-    assert.equal(r.host.registry.get(target.runtime, target.sessionId)!.queue.status, 'paused')
+    assert.equal(r.host.registry.get(target.runtime, target.sessionId)!.queue.messages.length, 0)
     assert.equal(r.prompts.length, 2)
   } finally { releaseRead.resolve(); await r.idle() }
   assert.equal((await r.stored()).records[0].state, 'asked', 'an older turn observation cannot clear the newer unconfirmed send')
@@ -878,7 +878,52 @@ test('a message that waited behind a turn leaves when that turn went well, each 
   }
 })
 
-test('a send that could not be confirmed leaves the chat with the account that ran out', async t => {
+test('an unconfirmed queued Lead follow-up stays readable and needs a fresh send', async t => {
+  const r = await rig(t), created = await r.start()
+  const target = { runtime: r.runtime.info.id, sessionId: sessionId(created.id.slice(created.id.indexOf(':') + 1)) }
+  const session = r.runtime.sessions.get(String(target.sessionId))!
+  const followUp = 'Preserve  these words.\nAnd this line.'
+  const reply = { method: 'lead/chat/send', params: { id: created.id, text: followUp } } as const
+  assert.deepEqual(await r.execute(reply), { queued: true })
+
+  const send = session.send.bind(session)
+  let attempts = 0
+  t.mock.method(session, 'send', async (...args: Parameters<typeof send>) => {
+    if (args[0].some(part => part.type === 'text' && part.text.includes(followUp)) && ++attempts === 1) {
+      // Delivery may already have happened even though neither an echo nor a receipt reached the host.
+      throw new Error('Synthetic lost send confirmation')
+    }
+    return send(...args)
+  })
+  const record = r.host.registry.get(target.runtime, target.sessionId)!
+  r.host.registry.pauseQueue(record, 'Waiting for explicit delivery')
+  session.finish('The first turn finished')
+  await r.host.call('turn/queue/flush', target)
+  assert.equal(attempts, 1)
+
+  await r.host.call('workspace/session/send', { id: created.id, text: 'A new person message' })
+  await until(() => r.prompts.length > 1 ? true : null, 'the queue resumes after the person writes')
+  assert.equal(attempts, 1, 'the next person message cannot replay the unconfirmed follow-up')
+  assert.equal(r.prompts.at(-1), 'A new person message')
+  assert.equal(record.queue.messages.length, 0)
+  const transcript = await r.host.call('session/read', target)
+  const notice = transcript.turns.flatMap(turn => turn.items).find(item => item.type === 'notice' && item.text.includes(followUp))
+  assert.ok(notice?.type === 'notice', 'the transcript keeps the follow-up even without the agent echo')
+  assert.match(notice.text, /queued message could not be confirmed/i)
+
+  session.finish('The person message finished')
+  await r.execute(reply)
+  assert.equal(attempts, 2, 'a fresh send can deliver those words again')
+
+  session.finish('The fresh send finished')
+  await r.stop()
+  const reopened = await rig(t, r)
+  const saved = await reopened.host.call('session/read', target)
+  assert.ok(saved.turns.some(turn => turn.items.some(item => item.id === notice.id && item.type === 'notice' && item.text === notice.text)),
+    'the unconfirmed message is still readable after reopening the desk')
+})
+
+test('a fresh send after an unconfirmed retry still checks the account that ran out', async t => {
   for (const [now, goes] of [['two', false], ['one', true]] as const) {
     const r = await rig(t), created = await r.start()
     signIn(r.runtime, 'one')
@@ -897,6 +942,8 @@ test('a send that could not be confirmed leaves the chat with the account that r
     assert.deepEqual([record.kind, record.state, r.prompts.length], ['failed', 'asked', 2])
     signIn(r.runtime, now)
     await r.host.call('turn/queue/flush', target).catch(() => {}); await r.idle()
+    assert.equal(r.prompts.length, 2, 'continuing the queue cannot replay the unconfirmed message')
+    await r.execute({ method: 'lead/chat/send', params: { id: created.id, text: 'Go on after this turn' } }, goes ? 'succeeded' : 'failed')
     assert.equal(r.prompts.length, goes ? 3 : 2, now)
   }
 })

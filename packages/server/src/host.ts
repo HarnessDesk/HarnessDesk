@@ -14924,8 +14924,17 @@ export class Host {
         if (sendStarted) await sendingAdmission?.dispatchUnconfirmed?.().catch(() => this.#logger.warn('Lead chat recovery could not settle an unconfirmed send'))
         if (sendStarted && sendingAdmission?.retireUnconfirmed) {
           this.registry.cancelQueued(record, sending.id)
+          if (sendingAdmission.retireUnconfirmed === 'hold') {
+            this.registry.pauseQueue(record, describeError(error))
+            // Keep the text that actually went out, even if the agent never echoed it.
+            const { injections, text } = splitContextContent(sending.input)
+            const words = [...injections.map(block => isLeadMessageSource(block.label) ? leadMessageWords(block.text) : block.text), text]
+            this.#onEvent(record.runtime, {
+              type: 'notice', class: 'conversation', level: 'warning', sessionId: record.session.id,
+              message: ['The queued message could not be confirmed. Check the conversation before retrying.', ...words].filter(Boolean).join('\n\n'),
+            })
+          } else cancelled = true
           this.#pushQueue(record)
-          cancelled = true
           return
         }
         // Put it back exactly where it was and stop: the message is the thing

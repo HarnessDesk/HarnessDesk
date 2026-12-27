@@ -782,6 +782,7 @@ export class LeadChats {
           if (renewal.lease || currentRetry) unconfirmed = this.incidents?.unconfirmedReceipt(params.id, currentRetry, !!renewal.lease)
         },
         dispatchUnconfirmed: () => unconfirmed?.() ?? Promise.resolve(),
+        retireUnconfirmed: 'hold' as const,
         queueRemoved: discard,
         dispatchRefused: discard,
       })
