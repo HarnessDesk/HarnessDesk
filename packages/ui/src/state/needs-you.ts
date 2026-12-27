@@ -53,6 +53,7 @@ export const useNeedsYouAnswers = ({ room, execution, cards, pickAttempt }: {
       return { key: entry.key, approval: entry.approval, ...approvalDoor(entry.approval, words) }
     },
     answerStep: (card, outcome, note) => answerStep(store, room, card, outcome, note),
+    ...(execution ? { sendBack: async (card: number, feedback: string) => { await store.reviewFlowAgain(execution.id, card, feedback) } } : {}),
     approvalRefusals: (key, approval) => refusals.filter((one) => one.key === key && one.approval === approval)
       .map(({ choiceId, message }) => ({ choiceId, message })),
     respond: async (key, approval, decision: ApprovalDecision, choiceId) => {

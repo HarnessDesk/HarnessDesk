@@ -16,11 +16,12 @@ import type { AppStore } from '../state/store'
 const rememberedAttempts = new WeakMap<AppStore, { readonly run: string; readonly card: number; readonly attempt: ReviewCandidate }>()
 
 /** The Board and comparison shelf open the same person-step question and write the same recorded answer. */
-export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
+export const PersonStepDialog = ({ room, intent, role, mode, initialAnswer, onClose }: {
   room: string
   intent: Intent
   role: FlowStep
   mode: 'review' | 'answer'
+  initialAnswer?: 'merged' | undefined
   onClose: () => void
 }) => {
   const store = useStore()
@@ -28,6 +29,7 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
   const record = isRecord(snapshot.goals.get(room))
   const team = snapshot.teams.get(room)
   const root = team?.cwd ?? team?.root
+  const approval = mode === 'review' && initialAnswer === 'merged'
   const [refs, setRefs] = useState<GitRefsSummary | null>(null)
   const [gitError, setGitError] = useState<string | null>(null)
   const [gitDialog, setGitDialog] = useState<'merge' | 'diff' | 'landed' | null>(null)
@@ -50,7 +52,7 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
     /** The attempts are being read; the button keeps its own words, disabled (UX round 12-15, sam-50). */
     readonly loading: boolean
     readonly error: string | null
-  }>({ mode, run: role.run ?? '', candidates: [], selected: null, answer: mode === 'review' && role.outcomes.length === 1 ? role.outcomes[0]! : null, pending: false, loading: mode === 'review', error: null })
+  }>({ mode, run: role.run ?? '', candidates: [], selected: null, answer: initialAnswer ?? (mode === 'review' && role.outcomes.length === 1 ? role.outcomes[0]! : null), pending: false, loading: mode === 'review', error: null })
   // What is being answered: the handoff each card this one waits on left, the proposal itself on a plan's approval.
   const answering = mode === 'answer' ? (team?.intents ?? []).filter(one => intent.dependsOn.includes(one.id) && (one.handoff || one.note)) : []
   // What each answer does in this Run, as the Run inspector says it.
@@ -209,7 +211,8 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
         // The Flow's own title says merge; when no attempt changed a file, the question is only which one (sam-54).
         // It never turns on a pick: a title that changes under the choice reads as another question.
         title={title}
-        description={reviewDialog.mode === 'review' ? 'Choose the attempt this step answers for.' : 'Choose the answer for this step.'}
+        description={approval ? 'Review the change before confirming your decision.' :
+          reviewDialog.mode === 'review' ? 'Choose the attempt this step answers for.' : 'Choose the answer for this step.'}
         tall={mode === 'review'}
         onClose={dismiss}
         footerReadingOrder
@@ -226,7 +229,7 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
             {!reading && mergeAnswer && !nothingToMerge && <Button variant="secondary" disabled={disabled} onClick={() => void confirmReview().catch(() => {})}>I merged it</Button>}
             {!showDiff && <Button variant="secondary" onClick={dismiss}>Cancel</Button>}
             <Button ref={mergeButton} variant="default" disabled={reading || disabled} title={record ? RECORD_REASON : undefined} onClick={() => mergeAnswer ? mergeNow() : void confirmReview().catch(() => {})}>
-              {reviewDialog.pending ? 'Saving…' : acceptAnswer ? 'Accept' : mergeAnswer ? mergeLabel : 'Record answer'}
+              {reviewDialog.pending ? 'Saving…' : acceptAnswer ? 'Accept' : mergeAnswer ? mergeLabel : approval && answer === 'dropped' ? 'Drop the change' : 'Record answer'}
             </Button>
           </>
         )}

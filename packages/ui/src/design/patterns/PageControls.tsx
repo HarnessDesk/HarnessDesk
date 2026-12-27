@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { HTMLAttributes, ReactNode } from 'react'
 import { Row, Rows, Search, Text, Keycap, Note } from './Settings'
 import { NativeSelect } from '../ui/native-select'
 import styles from './PageControls.module.css'
@@ -25,7 +25,17 @@ export const ShortcutKeys = ({ keys }: { readonly keys: readonly string[] }) =>
 /** A complete page explanation in the prose role. */
 export const PageExplanation = ({ children }: { readonly children: ReactNode }) => <Text as="p" role="prose" ink="secondary" className={styles.explanation}>{children}</Text>
 /** Source prose retaining its line breaks, wrapping within the page. */
-export const PreservedText = ({ value }: { readonly value: string }) => <Text as="p" role="prose" className={styles.preserved}>{value}</Text>
+export const PreservedText = ({ value, label, compact = false, ...props }: Omit<HTMLAttributes<HTMLElement>, 'className' | 'style' | 'children'> & {
+  readonly value: string
+  readonly label?: string
+  readonly compact?: boolean
+}) => (
+  <Text {...props} data-preserved-text="" as={compact ? 'span' : 'p'} role={compact ? 'meta' : 'prose'}
+    ink={compact ? 'secondary' : undefined} className={compact ? `${styles.preserved} ${styles.compactText}` : styles.preserved}>
+    {label && <Text role={compact ? 'meta' : 'prose'} ink={compact ? 'secondary' : undefined} weight="medium" className={styles.preservedLabel}>{label}</Text>}
+    {value}
+  </Text>
+)
 /** A short qualifier beside the fact it belongs to. */
 export const InlineQualifier = ({ value }: { readonly value: string }) => <Text role="meta" className={styles.qualifier}>{value}</Text>
 /** Complete supporting notes that belong to a page group. */

@@ -1357,8 +1357,14 @@ approved, and no reviewer has read the new head since, its candidate carries
 abandons the person card ("Sent back for another review") and opens a new
 round of the role that reviewed, with the same title, brief and dependencies
 as the round that approved, on the moved head. An approve there opens a fresh
-person card. The sent-back round is saved on the run as `reviewAgain`, so a
-restart replays it, and it counts against the round budget. Write and review's
+person card. The Run saves the request and replays the same round after a restart.
+On the merge step, **Send back to the writer…** takes up to 1,000 characters of
+feedback. The writer receives those words on a card starting from the approved
+commit. A fresh review follows the writer's revision and returns the next
+approval to you. The requested pass is part of the Run's record and uses none
+of the automatic round budget. Any further repair the Flow starts on its own
+uses its ordinary budget. The separate limits on unattended trigger work still apply.
+Write and review's
 person card reads `revision {{evidence.review.short}} on
 {{evidence.review.branch}}`: the approved revision's first seven characters and
 the branch it was read on (`a detached HEAD` when it had none).

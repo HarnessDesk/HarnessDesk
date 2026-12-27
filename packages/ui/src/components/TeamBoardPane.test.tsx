@@ -110,10 +110,12 @@ it('shows the person’s exact addition in board and list views, including on a 
   await render(store)
   expect(container.textContent).toContain('Added by the person')
   expect(container.textContent).toContain(words)
+  expect(container.querySelector('[data-preserved-text]')?.textContent).toContain(words)
   expect(container.textContent).toContain('Finished the change.')
   await chooseBoardView('List')
   expect(container.textContent).toContain('Added by the person')
   expect(container.textContent).toContain(words)
+  expect(container.querySelector('tr [data-preserved-text]')?.textContent).toContain(words)
 })
 
 const state = (intents: readonly unknown[], extra: Partial<TeamState> = {}): TeamState =>

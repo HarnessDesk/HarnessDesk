@@ -1,4 +1,5 @@
 import { readFlowHostRole } from './flow-steps.js'
+import { WRITER_FEEDBACK_LIMIT } from './team.js'
 import { signInSite } from './browser-access.js'
 import { PLUGIN_SECRET_NAME, readPluginSecretValue, type PluginSecretValue } from './plugin-secrets.js'
 import { PHONE_DAILY_STARTS_MAX, PHONE_FLOW_GOAL_CHARS, PHONE_START_KEY, validPhonePhotos } from './phone.js'
@@ -2174,7 +2175,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'flow/answer/continue': goalShape({ run: isFilled }),
   'flow/review/candidates': goalShape({ run: isFilled, card: goalInteger(1) }),
   'flow/review/decide': goalShape({ run: isFilled, card: goalInteger(1), candidate: isFilled, verdict: isFilled, expectedBranch: optional(isFilled), merge: optional(isBoolean) }),
-  'flow/review/again': goalShape({ run: isFilled, card: goalInteger(1) }),
+  'flow/review/again': goalShape({ run: isFilled, card: goalInteger(1), feedback: optional(atMost(WRITER_FEEDBACK_LIMIT, isFilled)) }),
   'flow/update/preview': goalShape({ root: isString, id: isFilled }),
   'flow/update/apply': goalShape({ root: isString, token: isFilled }),
   'flow/customize/preview': goalShape({ root: isString, id: isFilled }),

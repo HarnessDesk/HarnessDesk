@@ -124,6 +124,7 @@ export interface IntentClaim {
 }
 
 export const PERSON_ADDITIONS_LABEL = 'Added by the person'
+export const WRITER_FEEDBACK_LIMIT = 1_000
 
 /**
  * One piece of shared work.

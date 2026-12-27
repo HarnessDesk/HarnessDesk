@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 
+import { automaticRoundsClosed } from '@harnessdesk/protocol'
 import type {
   PlayDecision, PlayReport, PlayRun,
   CarryFindingsInput,
@@ -1305,7 +1306,7 @@ export class FindingsPlane {
     const lastOverride = (snapshot.findings?.overrides ?? []).at(-1) ?? null
     const view = {
       run, goal: snapshot.goal, round: last?.n ?? 0,
-      finished: snapshot.findings?.closedRounds.length ?? 0,
+      finished: automaticRoundsClosed(snapshot.findings?.closedRounds ?? [], snapshot.rounds),
       total: snapshot.findings?.budget.rounds ?? 0,
       embargoed: blind,
       open: owned.filter((one) => !isResolved(one)).length,
@@ -1605,14 +1606,15 @@ export function closeRound(input: {
     confirmed: owned.filter((one) => isResolved(one)).map((one) => one.id),
   })
   const progress = advanceProgress(state.progress, keys, state.closedRounds.length === 0)
-  const closed = state.closedRounds.length + 1
+  const closed = automaticRoundsClosed([...state.closedRounds, round.n], snapshot.rounds)
   const decision = decideLoop({
     closed,
-    limit: roundLimit(state),
+    limit: roundLimit(state, snapshot.rounds),
     idle: state.idleRounds,
     idleLimit: state.budget.withoutProgress,
     // A person's answer moves the run on by itself: a plan sent back for revision is not a round without progress.
     newProgress: progress.newProgress || round.decided === true,
+    personRequested: round.personRequested !== undefined,
     unresolvedRepairs: active.map((one) => rejectedRepairs(ledger.records, one.id)),
     unresolved: active.length,
     // The flow's own rules route a ready round; this decides only whether to stop.

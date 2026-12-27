@@ -626,13 +626,13 @@ export class Flows implements TeamFlows {
   }
 
   /** Sends a person review card whose branch moved after its approving review back for another agent review. */
-  reviewAgain(run: string, card: number): Promise<FlowExecution> {
+  reviewAgain(run: string, card: number, feedback?: string): Promise<FlowExecution> {
     const executions = this.#executions
     if (!executions) throw new Error(`There is no flow run ${run}.`)
     const goal = executions.stored(run)?.goal
     // The same card lock a person's decision takes, so the two cannot interleave (#2556).
-    return goal && this.#review ? this.#review.withPersonCard(goal, card, () => executions.reviewAgain(run, card))
-      : executions.reviewAgain(run, card)
+    return goal && this.#review ? this.#review.withPersonCard(goal, card, () => executions.reviewAgain(run, card, feedback))
+      : executions.reviewAgain(run, card, feedback)
   }
 
   /** Resends a question answer kept after its already-closed hand-back failed. */

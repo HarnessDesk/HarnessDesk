@@ -11,7 +11,7 @@ import { isRuntimeDown, reopenAgainAfter, REOPEN_WAITS_MS } from './reopen-again
 import { shownOutcome } from '@harnessdesk/client/views'
 import { observedReviewTarget, reviewTargetDiagnostic } from './review-target-diagnostic.js'
 
-import { validFlowJob, DEFAULT_FLOW_BUDGET, MERGE_INTO, MERGE_INTO_WORDS, mergeWordsInPlace, mergeWordsLanded, canRouteFlowStep, completesRound, isPersonReviewStep } from '@harnessdesk/protocol'
+import { automaticRoundNumber, automaticRoundsClosed, validFlowJob, DEFAULT_FLOW_BUDGET, MERGE_INTO, MERGE_INTO_WORDS, mergeWordsInPlace, mergeWordsLanded, canRouteFlowStep, completesRound, isPersonReviewStep, WRITER_FEEDBACK_LIMIT } from '@harnessdesk/protocol'
 import type {
   CeilingLevel,
   CompiledFlow,
@@ -153,18 +153,21 @@ const additionsFor = (run: StoredFlowExecution, role: string): readonly PersonAd
   run.personAdditions && Object.hasOwn(run.personAdditions, role) ? run.personAdditions[role]! : []
 
 /**
- * What "Review again" on a `review: true` person card decided, journaled
- * before the card is set aside: the review round to open again — the one the
- * person round's own cause names — with the work it depends on and the
- * evidence it was opened on. `#decision` reads it as that person round's rule
- * only while `card` reads abandoned with `REVIEW_AGAIN_NOTE`, so a write
- * that never reached the board cannot redirect a later ordinary abandonment.
+ * A person's request to revisit a reviewed change, journaled before the
+ * approval card is set aside. A moved branch goes to its reviewer. Feedback
+ * goes to the writer first, with the approved commit pinned. The board must
+ * carry the matching disposition before this can redirect the Run.
  */
 export interface ReviewAgain {
   readonly card: number
   readonly then: FlowThen
   readonly dependsOn: readonly number[]
   readonly evidence: readonly string[]
+  readonly revision?: {
+    readonly feedback: string
+    readonly reviewer: string
+    readonly from: SeatPlan['handed'][number]
+  }
 }
 
 /**
@@ -175,6 +178,8 @@ export interface ReviewAgain {
 export const REVIEW_AGAIN_RULE = ' review-again'
 /** The note a person card carries when it is set aside for another review. */
 export const REVIEW_AGAIN_NOTE = 'Sent back for another review'
+const REVISE_NOTE = 'Sent back to the writer'
+const reviewAgainNote = (again: ReviewAgain): string => again.revision ? REVISE_NOTE : REVIEW_AGAIN_NOTE
 
 const cardFinishedAnswer = (card: number): string => `Card #${card} is already finished, so there is nothing to hand this answer to.`
 const missingAnswerSeat = (card: number, closed: boolean): string =>
@@ -1544,8 +1549,8 @@ export class FlowExecutions {
     const run = this.#get(id)
     const state = run.findings!
     if (state.closedRounds.includes(round)) return
-    const closed = state.closedRounds.length + 1
-    const limit = roundLimit(state)
+    const closed = automaticRoundsClosed([...state.closedRounds, round], run.rounds)
+    const limit = roundLimit(state, run.rounds)
     const decision = decideLoop({
       closed, limit, idle: state.idleRounds, idleLimit: state.budget.withoutProgress, newProgress: true,
       unresolvedRepairs: [], unresolved: 0, reviewComplete: false, freshGuards: false, pendingException: false,
@@ -2470,7 +2475,7 @@ export class FlowExecutions {
       return { state: 'no-match', reason: 'its one repair round was already used' }
     }
     // The repair, its re-review and the handoff each close a round after this one.
-    if (round.n + 3 > roundLimit(run.findings)) return { state: 'no-match', reason: 'the round budget has no room left for a repair and another review' }
+    if (automaticRoundNumber(round.n, run.rounds) + 3 > roundLimit(run.findings, run.rounds)) return { state: 'no-match', reason: 'the round budget has no room left for a repair and another review' }
     return { state: 'matched', evidence: [] }
   }
 
@@ -2965,12 +2970,14 @@ export class FlowExecutions {
    * "Review again": a `review: true` person card whose branch moved after the
    * agent review that approved it goes back for another review instead of
    * being answered. The review round the person round's cause names opens
-   * again, on the same work, so it reads the moved head. It is a round like
-   * any other: it counts against the budget, and its approval opens a new
-   * person card through the Flow's own rule. Refused while nothing moved.
+   * again and reads the moved head. With feedback, the writer revises the
+   * approved commit first. Both paths return through the Flow's own rules.
    */
-  reviewAgain(id: string, card: number): Promise<FlowExecution> {
+  reviewAgain(id: string, card: number, feedback?: string): Promise<FlowExecution> {
     if (!this.#runs.has(id)) return Promise.reject(new Error(`There is no flow run ${id}.`))
+    if (feedback !== undefined && (!feedback.trim() || feedback.length > WRITER_FEEDBACK_LIMIT)) {
+      return Promise.reject(new Error(`Write what the writer should change, up to ${WRITER_FEEDBACK_LIMIT} characters.`))
+    }
     return this.#queue.within(id, async () => {
       const run = this.#get(id)
       const binding = await this.#personReviewBindingNow(id, card)
@@ -2979,27 +2986,75 @@ export class FlowExecutions {
       if (!binding || !found || role?.kind !== 'person' || role.review !== true) {
         throw new Error('This card is not an open review step of this run, so it cannot be sent back for another review.')
       }
-      const facts = this.#facts ? await this.#facts(run.goal) : []
-      if (!binding.subjects.some((subject) => reviewGap(subject, binding.reviewed ?? [], facts))) {
-        throw new Error('The branch has not moved since the review that approved it, so there is nothing new to review.')
-      }
-      const approval = binding.reviewed?.filter((record) => record.fact.kind === 'review' && record.fact.by !== PERSON_REVIEWER_ID &&
-        binding.subjects.some((subject) => reviewGap(subject, [record], facts))).at(-1)
-      const reviewed = approval ? run.rounds.find((one) => one.n === approval.round) : undefined
-      const then = reviewed ? this.#thenOf(run, reviewed) : null
-      if (!reviewed || !then) throw new Error('The review this step was opened on can no longer be read, so it cannot be repeated.')
-      const board = this.#team.stateFor(run.goal)
-      const dependsOn = [...new Set(reviewed.cards.flatMap((one) => board.intents.find((intent) => intent.id === one)?.dependsOn ?? []))]
+      const again = feedback === undefined
+        ? await this.#repeatReview(run, card, binding)
+        : this.#reviseReview(run, card, binding, feedback)
       const now = this.#get(id)
-      await this.#put({ ...now, reviewAgain: { ...now.reviewAgain, [String(found.round.n)]: { card, then, dependsOn, evidence: reviewed.evidence } } })
-      await this.#team.intentAction(run.goal, card, 'abandon', REVIEW_AGAIN_NOTE)
+      if (this.#stopRequests.has(id)) throw new Error('This step is no longer waiting for an answer.')
+      await this.#put({ ...now, reviewAgain: { ...now.reviewAgain, [String(found.round.n)]: again } })
+      if (this.#stopRequests.has(id)) throw new Error('This step is no longer waiting for an answer.')
+      const note = reviewAgainNote(again)
+      await this.#team.intentAction(run.goal, card, 'abandon', note)
       const abandoned = this.#team.stateFor(run.goal).intents.find((one) => one.id === card)
-      if (abandoned?.state !== 'abandoned' || abandoned.note !== REVIEW_AGAIN_NOTE) {
+      if (abandoned?.state !== 'abandoned' || abandoned.note !== note) {
         throw new Error('The card could not be set aside, so no review was asked for. Try again.')
       }
       await this.#advance(id)
       return this.#projectExecution(this.#get(id))
     })
+  }
+
+  async #repeatReview(run: StoredFlowExecution, card: number, binding: PersonReviewBinding): Promise<ReviewAgain> {
+    const facts = this.#facts ? await this.#facts(run.goal) : []
+    if (!binding.subjects.some((subject) => reviewGap(subject, binding.reviewed ?? [], facts))) {
+      throw new Error('The branch has not moved since the review that approved it, so there is nothing new to review.')
+    }
+    const approval = binding.reviewed?.filter((record) => record.fact.kind === 'review' && record.fact.by !== PERSON_REVIEWER_ID &&
+      binding.subjects.some((subject) => reviewGap(subject, [record], facts))).at(-1)
+    const reviewed = approval ? run.rounds.find((one) => one.n === approval.round) : undefined
+    const then = reviewed ? this.#thenOf(run, reviewed) : null
+    if (!reviewed || !then) throw new Error('The review this step was opened on can no longer be read, so it cannot be repeated.')
+    const board = this.#team.stateFor(run.goal)
+    const dependsOn = [...new Set(reviewed.cards.flatMap((one) => board.intents.find((intent) => intent.id === one)?.dependsOn ?? []))]
+    return { card, then, dependsOn, evidence: reviewed.evidence }
+  }
+
+  #reviseReview(run: StoredFlowExecution, card: number, binding: PersonReviewBinding, feedback: string): ReviewAgain {
+    if (binding.refusal) throw new Error(binding.refusal)
+    const subject = binding.subjects.length === 1 ? binding.subjects[0] : undefined
+    const approval = subject && binding.reviewed?.find(record => record.fact.kind === 'review' && record.fact.by !== PERSON_REVIEWER_ID &&
+      record.fact.verdict === 'approve' && record.fact.at === subject.at &&
+      record.checkout?.cwd === subject.checkout.cwd && record.checkout.branch === subject.checkout.branch)
+    const reader = approval && run.rounds.find(round => round.n === approval.round)
+    const writer = subject && this.#cardOf(run.goal, subject.card)
+    const policy = policyOf(run)
+    if (!binding.answers.includes('merged') || !subject || !reader || !writer || writer.run.id !== run.id ||
+      !this.#writer(run, subject.card) || bindingsFor(run, writer.round.role).length !== 1 ||
+      !policy.rules.some(rule => rule.on === writer.round.role && rule.then.role === reader.role)) {
+      throw new Error('The desk could not verify one approved change and a writer that can send its revision back to this reviewer.')
+    }
+    const prior = this.#team.stateFor(run.goal).intents.find(intent => intent.id === subject.card)
+    return {
+      card, dependsOn: [subject.card], evidence: [],
+      then: { role: writer.round.role, title: 'Revise the reviewed change', detail: 'Make the requested changes and commit the revision for review.', ...(prior?.files.length ? { files: prior.files } : {}) },
+      revision: { feedback, reviewer: reader.role, from: { card: subject.card, at: subject.at, ...subject.checkout } },
+    }
+  }
+
+  /** A person authorizes one writer and review pass, through to the next decision on approval. */
+  #personRequestOf(run: StoredFlowExecution, cause: string, role: string): number | undefined {
+    const after = /^after:(\d+):(.+)$/.exec(cause)
+    if (!after) return undefined
+    const previous = run.rounds.find(round => round.n === Number(after[1]))
+    if (!previous) return undefined
+    if (after[2] === REVIEW_AGAIN_RULE) return previous.n
+    const origin = run.rounds.find(round => round.n === previous.personRequested)
+    const request = origin && run.reviewAgain?.[String(origin.n)]
+    if (!origin || !request) return undefined
+    const reviewer = request.revision?.reviewer ?? request.then.role
+    if (previous.role === reviewer && role === origin.role) return origin.n
+    if (request.revision && previous.role === request.then.role && role === reviewer) return origin.n
+    return undefined
   }
 
   /** What opened a round: the seed, the rule its `after:` cause names, or an earlier "Review again". Null when none can be read. */
@@ -4278,8 +4333,10 @@ export class FlowExecutions {
           JSON.stringify(requests.map(card => ({ note: card.note, handoff: card.handoff })))
       }
     }
+    const personRequested = this.#personRequestOf(run, cause.key, role.id)
     let round: FlowRoundState = existing ?? {
       n: run.rounds.length + 1, role: role.id, cards: [], seats: [], evidence: cause.evidence, state: 'opening', cause: cause.key,
+      ...(personRequested === undefined ? {} : { personRequested }),
     }
     if (run.lead) {
       await this.#lead!.round(run, leadRoundId(id, round.n))
@@ -4422,8 +4479,10 @@ export class FlowExecutions {
           ? `Finish this with complete_claim and an outcome of exactly one of: ${answers.join(', ')}.` : null,
         ...asksSplit,
       ].filter((one): one is string => Boolean(one)).join('\n\n')
-      const personAdditions = priorCard ? priorCard.personAdditions :
-        additionsFor(run, role.id).filter(entry => entry.round < round.n).map(entry => entry.text).join('\n\n')
+      const feedback = cause.key.endsWith(`:${REVIEW_AGAIN_RULE}`) ? run.reviewAgain?.[String(round.personRequested)]?.revision?.feedback : undefined
+      const carried = additionsFor(run, role.id).filter(entry => entry.round < round.n).map(entry => entry.text)
+      const combined = [...carried, feedback].filter(Boolean).join('\n\n')
+      const personAdditions = priorCard ? priorCard.personAdditions : feedback && combined.length > ROLE_ADDITIONS_LIMIT ? feedback : combined
       const files = parts ? parts[index]! : then.files ?? []
       const card = this.#team.addIntentForFlow(run.goal, {
         title: title as string,
@@ -4885,6 +4944,8 @@ export class FlowExecutions {
    * read it through, stops the round.
    */
   async #planSeats(run: StoredFlowExecution, round: FlowRoundState, isolate: boolean, dependsOn: readonly number[]): Promise<SeatPlan | string> {
+    const revision = round.cause.endsWith(`:${REVIEW_AGAIN_RULE}`) ? run.reviewAgain?.[String(round.personRequested)]?.revision : undefined
+    if (revision) return { base: revision.from.at, handed: [revision.from] }
     if (run.target?.kind === 'pull-request' && round.cards.some(card => this.requiresReview(run.goal, card))) {
       const frozen = run.target
       const bound = frozen.reviewBound !== false && !!frozen.repository && !!frozen.baseRef && !!frozen.base
@@ -5662,7 +5723,7 @@ export class FlowExecutions {
     // A person card set aside by "Review again" fires the review it saved, never a rule of the file; any other end
     // of that card — an answer, or a write that never reached the board — is read as the Flow reads it.
     const again = run.reviewAgain?.[String(round.n)]
-    if (again && cards.some((card) => card?.id === again.card && card.state === 'abandoned' && card.note === REVIEW_AGAIN_NOTE)) {
+    if (again && cards.some((card) => card?.id === again.card && card.state === 'abandoned' && card.note === reviewAgainNote(again))) {
       return {
         decision: { kind: 'fire', rule: { id: REVIEW_AGAIN_RULE, on: round.role, then: again.then }, evidence: again.evidence },
         completed: [...again.dependsOn],
@@ -5725,7 +5786,8 @@ export class FlowExecutions {
     }
     if (last.state !== 'closed') {
       const { pullRequestWait: _prior, ...round } = last
-      run = await this.#put({ ...this.#round(run, { ...round, state: 'closed' }), reason: null })
+      const sentBack = found.decision.kind === 'fire' && found.decision.rule.id === REVIEW_AGAIN_RULE
+      run = await this.#put({ ...this.#round(run, { ...round, state: 'closed', ...(sentBack ? { personRequested: round.personRequested ?? round.n } : {}) }), reason: null })
     }
     if (run.findings) {
       /* The close is journaled, then processed outside this queue, and no
@@ -5746,10 +5808,17 @@ export class FlowExecutions {
       const stopped = run.findings?.stopped
       // A person's "Another round" authorizes exactly this one transition past the stop; consumed here, not re-granted.
       const authorized = run.findings?.extraRound?.after === last.n
+      const personTransition = found.decision.kind === 'fire' &&
+        this.#personRequestOf(run, `after:${last.n}:${found.decision.rule.id}`, found.decision.rule.then.role) !== undefined
       if (stopped && stopped.round === last.n && found.decision.kind === 'fire' && !authorized) {
-        const budget = stopped.budget ?? (stopped.ceiling ? { which: 'rounds' as const, used: run.findings!.closedRounds.length } : null)
-        await this.#stall(id, stopped.reason, budget ? { kind: 'budget', ...budget } : { kind: 'stalled' })
-        return
+        if (stopped.budget && personTransition) {
+          run = await this.#put({ ...run, findings: { ...run.findings!, stopped: null } })
+        } else {
+          const budget = stopped.budget ?? (stopped.ceiling
+            ? { which: 'rounds' as const, used: automaticRoundsClosed(run.findings!.closedRounds, run.rounds) } : null)
+          await this.#stall(id, stopped.reason, budget ? { kind: 'budget', ...budget } : { kind: 'stalled' })
+          return
+        }
       }
     }
     const failed = run.steps?.find(step => step.phase === 'terminal' && step.output.outcome === 'failed')

@@ -18,4 +18,6 @@
    inside the paragraph without clipping it or shrinking the control. */
 .explanation:has([data-slot='button']) { padding-block: var(--hd-space-2); }
 .preserved { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+.compactText { display: block; width: 100%; }
+.preservedLabel { display: block; }
 .qualifier { margin-inline-start: var(--hd-space-2); }

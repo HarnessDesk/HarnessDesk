@@ -1,7 +1,7 @@
 import { isAbsolute } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import {
-  actionSentenceText, checkFlowJson, PLUGIN_ACTION_LIMITS, ARTIFACT_KINDS, artifactIdOf, isPluginJobId, validJobResult, isCeilingLevel, parseClientMessage,
+  actionSentenceText, checkFlowJson, PLUGIN_ACTION_LIMITS, ARTIFACT_KINDS, artifactIdOf, isPluginJobId, validJobResult, isCeilingLevel, parseClientMessage, WRITER_FEEDBACK_LIMIT,
   type FlowStepEvent, type FlowStepOutput, type AgentEntry, type FlowSeat, type FlowRun, type FlowSeatRecord, type Intent, type SeatRecord,
 } from '@harnessdesk/protocol'
 
@@ -388,6 +388,7 @@ export const executionOf = (raw: unknown): StoredFlowExecution => {
       !Array.isArray(round['cards']) || !(round['cards'] as unknown[]).every(integer) || !texts(round['seats']) ||
       !texts(round['evidence']) || !ROUND_STATES.includes(String(round['state'])) || !text(round['cause']) ||
       (round['pullRequestWait'] !== undefined && (!integer(round['pullRequestWait']) || round['pullRequestWait'] < 1)) ||
+      (round['personRequested'] !== undefined && (!integer(round['personRequested']) || round['personRequested'] < 1 || round['personRequested'] > Number(round['n']))) ||
       (round['inPlace'] !== undefined && !commitOn(round['inPlace']))) bad('has a round it cannot describe')
     numbers.add((round as { n: number }).n)
   }
@@ -503,12 +504,26 @@ export const executionOf = (raw: unknown): StoredFlowExecution => {
     if (!/^[1-9][0-9]*$/.test(round) || !object(entry) || !integer(entry['card']) || entry['card'] < 1) return false
     const owner = (raw['rounds'] as { n: number; cards: number[] }[]).find((one) => one.n === Number(round))
     const then = entry['then']
+    const revision = entry['revision']
+    if (revision !== undefined) {
+      if (!object(revision) || !text(revision['feedback']) || !revision['feedback'].trim() || revision['feedback'].length > WRITER_FEEDBACK_LIMIT ||
+        !text(revision['reviewer']) || !revision['reviewer']) return false
+      const from = revision['from']
+      if (!object(from) || !integer(from['card']) || !text(from['at']) || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(from['at']) ||
+        !text(from['cwd']) || !isAbsolute(from['cwd']) || !(from['branch'] === null || text(from['branch'])) ||
+        !Array.isArray(entry['dependsOn']) || entry['dependsOn'].length !== 1 || entry['dependsOn'][0] !== from['card']) return false
+    }
     return !!owner && owner.cards.includes(entry['card'] as number) &&
       Array.isArray(entry['dependsOn']) && (entry['dependsOn'] as unknown[]).every((card) => integer(card) && card >= 1) && texts(entry['evidence']) &&
       object(then) && text(then['role']) && !!then['role'] && text(then['title']) &&
       (then['detail'] === undefined || then['detail'] === null || text(then['detail'])) &&
       (then['files'] === undefined || texts(then['files'])) && (then['split'] === undefined || text(then['split']))
   }))) bad('has a review sent back that it cannot describe')
+  for (const round of raw['rounds'] as { personRequested?: number }[]) {
+    if (round.personRequested !== undefined && (!object(reviewAgain) || !Object.hasOwn(reviewAgain, String(round.personRequested)))) {
+      bad('names a person request it cannot describe')
+    }
+  }
   const compiled = raw['compiled']
   if (!object(compiled) || !Array.isArray(compiled['bindings']) || !Array.isArray(compiled['problems'])) bad('has no compiled policy')
   for (const binding of (compiled as { bindings: unknown[] }).bindings) {

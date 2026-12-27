@@ -8,7 +8,7 @@ import type { FlowExecution, Intent } from '@harnessdesk/protocol'
 import { AbandonCard } from '../components/AbandonCard'
 import { RunWorkspace } from '../components/RunWorkspace'
 import { runTimeline } from '../lib/run-timeline'
-import { runFixture } from './run-view-fixture'
+import { mergeReviewFixture, runFixture } from './run-view-fixture'
 
 const CatalogueRunWorkspace = (props: ComponentProps<typeof RunWorkspace>) => {
   const store = useMemo(previewStore, [])
@@ -20,7 +20,7 @@ const CatalogueRunWorkspace = (props: ComponentProps<typeof RunWorkspace>) => {
  * question: a card that has not finished offers Abandon card…, and a person's
  * step offers its words. Placeholder names and data only.
  */
-export const RUN_CONTROL_STATES = ['abandon', 'person-answer', 'person-review', 'check-abandon', 'narrow'] as const
+export const RUN_CONTROL_STATES = ['abandon', 'person-answer', 'person-review', 'merge-review', 'check-abandon', 'narrow'] as const
 export type RunControlScene = typeof RUN_CONTROL_STATES[number]
 
 /** What the question says first, by what the Flow does after the card. */
@@ -62,26 +62,27 @@ const OPEN_QUESTION: readonly Press[] = [labelled('Abandon card…')]
 const REFUSED_QUESTION: readonly Press[] = [labelled('Abandon card…'), asked('Abandon card')]
 
 export const RunControlExample = ({ scene }: { scene: RunControlScene }) => {
-  const person = ['person-answer', 'person-review', 'narrow'].includes(scene)
+  const person = ['person-answer', 'person-review', 'merge-review', 'narrow'].includes(scene)
   const check = scene === 'check-abandon'
-  const source = runFixture(person ? 'person' : 'running')
+  const source = scene === 'merge-review' ? mergeReviewFixture() : runFixture(person ? 'person' : 'running')
   const flow = source.execution.document.flow as unknown as Record<string, unknown>
   const rules = scene === 'person-review'
     ? [{ id: 'land', on: 'person', when: { every: ['approved'], evidence: [{ review: 'approved' }] }, then: { role: 'writer', title: 'Merge' } }]
-    : scene === 'abandon' ? [reviewer] : [{ id: 'ship', on: 'person', when: { every: ['approved'] }, then: { role: 'writer', title: 'Land the change' } }]
+    : scene === 'merge-review' ? source.execution.document.flow.rules
+      : scene === 'abandon' ? [reviewer] : [{ id: 'ship', on: 'person', when: { every: ['approved'] }, then: { role: 'writer', title: 'Land the change' } }]
   const execution = { ...source.execution,
     base: { remote: 'origin', branch: 'main', at: 'abc123' },
     rounds: check ? source.execution.rounds.map(round => round.n === 2 ? { ...round, state: 'running' as const } : round) : source.execution.rounds,
     document: { ...source.execution.document, flow: { ...flow, rules } } } as unknown as FlowExecution
   const input = { ...source, execution, cards: source.cards.map(card => card.id === (check ? 2 : 4)
     ? { ...card, ...(check ? { state: 'open' as const, claim: null, outcome: null } : {}),
-      detail: person ? 'Decide whether the retry change ships, once the review is in.' : 'Add the retry ceiling to the checkout call.' } : card) }
+      detail: scene === 'merge-review' ? card.detail : person ? 'Decide whether the retry change ships, once the review is in.' : 'Add the retry ceiling to the checkout call.' } : card) }
   const selectedRow = check ? 'check-2-2' : person ? 'person-4-4' : 'card-4-4'
   const workspace = (
     <CatalogueRunWorkspace model={runTimeline(input)} number={1} selectedRow={selectedRow} onSelect={() => {}}
       inspector={{ input, findingsRead: undefined,
         seats: [{ id: 'seat-0', name: 'Alpha', cost: { unit: 'turns', value: 4, estimated: false }, onOpen: () => {} }],
-        onAbandon: async () => {}, onAnswer: async () => {}, onPickAttempt: () => {} }} />
+        onAbandon: async () => {}, onAnswer: async () => {}, onPickAttempt: () => {}, onSendBack: async () => {} }} />
   )
   // At a narrow width a selection pushes the detail over the timeline: open it as a person would.
   return scene === 'narrow' ? <Pressed steps={OPEN_DETAIL}>{workspace}</Pressed> : workspace

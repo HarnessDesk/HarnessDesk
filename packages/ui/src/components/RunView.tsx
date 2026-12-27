@@ -6,6 +6,7 @@ import { commitDate } from '../lib/git-refs'
 import { type RunTimelineInput, type RunTimelineRow, type runTimeline } from '../lib/run-timeline'
 import { runReasonWords } from '../lib/run-reason'
 import { shownRow } from '../lib/flow-overlay'
+import { stepDoor } from '../lib/needs-you'
 import { ownStopReason, runStopper, stoppedLine, stoppedTitle, stoppedWords } from '@harnessdesk/client/views'
 import { sanitizeHtml, sanitizeText } from '../lib/sanitize'
 import { doingLine, type DoingLine } from '../lib/team-overview'
@@ -109,6 +110,8 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
   const header = model.header
   const ending = model.rows.find(row => row.kind === 'end')
   const waiting = !header.end ? model.rows.find(row => row.kind === 'person' && row.attention) : undefined
+  const waitingCard = waiting && stepsInput?.cards.find(card => card.id === waiting.card)
+  const waitingDoor = waitingCard ? stepDoor(waitingCard, execution) : null
   const needsYou = header.needsYou || Boolean(waiting)
   const need = waiting ?? ending ?? model.rows.find(row => row.attention)
   const endActions = (primary = false) => header.end ? <>
@@ -117,7 +120,9 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
       : onRunAgain ? <Button size="sm" variant={primary && header.end.kind !== 'complete' ? "default" : "outline"} onClick={onRunAgain}>Run again…</Button> : null}
     {header.end.kind === 'unrouted' && onBoard && <Button size="sm" variant="outline" onClick={onBoard}>Board</Button>}
   </> : null
-  const needActions = header.end ? endActions(true) : waiting ? <Button onClick={() => onSelect(waiting.id)}>Answer…</Button>
+  const needActions = header.end ? endActions(true) : waiting ? <Button onClick={() => onSelect(waiting.id)}>
+    {waitingDoor?.kind === 'review' && waitingDoor.merge ? 'Open review decision' : 'Answer…'}
+  </Button>
     : onDetails ? <Button onClick={onDetails}>Review details</Button> : null
   const round = Math.max(0, ...model.rows.flatMap(row => row.kind === 'round' && row.round !== null ? [row.round] : []))
   const steps: { row: typeof model.rows[number]; records: typeof model.rows }[] = []

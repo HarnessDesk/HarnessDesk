@@ -205,7 +205,45 @@ test('Write and review offers another review when the branch moved after the app
   await d.host.call('flow/review/decide', { run: run.id, card: again.id, candidate: settledCandidate!.id, verdict: 'dropped' })
   const done = await settled(d, run.id)
   assert.deepEqual(done.rounds.map((one) => one.role), ['writer', 'reviewer', 'referee', 'reviewer', 'referee'])
-  assert.equal(done.findings?.closedRounds.length, 5, 'every round, the set-aside referee included, counts against the budget')
+  assert.equal(done.findings?.closedRounds.length, 5, 'every round stays in the record')
+  assert.deepEqual(done.rounds.map(one => one.personRequested), [undefined, undefined, 3, 3, 3])
+})
+
+test('a person can send the reviewed change back at the round limit and the writer and reviewer take another pass', E2E, async t => {
+  const d = await desk(t)
+  const implementer = await readFile(join(builtinAgentRoot(), 'implementer', 'AGENT.md'), 'utf8')
+  await writeFile(join(d.stateDir, 'agents', 'implementer', 'AGENT.md'), implementer.replace(/^prefer:.*$/m, 'prefer: [fake]'))
+  const orders: string[] = []
+  for (const runtime of d.runtimes) runtime.onSend = (session, text, opts) => {
+    orders.push(text)
+    if (opts?.recordAs === 'notice' && !text.includes('Card #')) setTimeout(() => session.finish(), 0)
+  }
+  const flow = (await shipped(d, 'fix-and-review')).replace('rounds: 7', 'rounds: 3')
+  const run = await start(d, flow, { work: TASK.task })
+  const first = (await claimed(d, run.goal, 'writer', 1))[0]!
+  const approved = await write(d, first, 'first change', 'committed')
+  await review(d, (await claimed(d, run.goal, 'reviewer', 1))[0]!, 'approve')
+  const gate = () => whenChanged(d, async () => (await board(d, run.goal)).find(card => card.role === 'referee' && card.state === 'open') ?? null, 'the person’s merge decision')
+  const original = await gate()
+  const feedback = 'Keep {{work}} literal.\n  Handle the retry error before merging.'
+  await d.host.call('flow/review/again', { run: run.id, card: original.id, feedback })
+  const writer = (await claimed(d, run.goal, 'writer', 1))[0]!
+  assert.deepEqual(writer.dependsOn, [first.id])
+  assert.equal(await git(cwdOf(d, writer), 'rev-parse', 'HEAD'), approved)
+  assert.equal(writer.personAdditions, feedback)
+  const order = await whenChanged(d, () => orders.find(text => text.includes(`Card #${writer.id} `)) ?? null, 'the writer’s revision order')
+  assert.ok(order.includes(feedback))
+  const revised = await write(d, writer, 'revised change', 'committed')
+  await review(d, (await claimed(d, run.goal, 'reviewer', 1))[0]!, 'approve', revised)
+  const next = await gate()
+  assert.notEqual(next.id, original.id)
+  assert.ok(next.detail?.includes(revised.slice(0, 7)))
+  const [attempt] = await d.host.call('flow/review/candidates', { run: run.id, card: next.id })
+  await d.host.call('flow/review/decide', { run: run.id, card: next.id, candidate: attempt!.id, verdict: 'dropped' })
+  const done = await settled(d, run.id)
+  assert.deepEqual(done.rounds.map(one => one.role), ['writer', 'reviewer', 'referee', 'writer', 'reviewer', 'referee'])
+  assert.deepEqual(done.rounds.map(one => one.personRequested), [undefined, undefined, 3, 3, 3, 3])
+  assert.equal(done.findings?.budget.rounds, 3)
 })
 
 test('every flow that ships is one the flow-host-evidence files run to its end', async () => {

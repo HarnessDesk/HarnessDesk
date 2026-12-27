@@ -1346,6 +1346,7 @@ export const TeamRoomPane = ({
   }
   const decidingCard = deciding?.room === room ? intents.find(one => one.id === deciding.card) : undefined
   const decidingStep = decidingCard ? flowStepOf(decidingCard, undefined, runs) : null
+  const decidingDoor = decidingCard && decidingStep?.run ? stepDoor(decidingCard, runs.find(run => run.id === decidingStep.run)) : null
   // A stopped seat's question goes first on Work: over the summary, or over the Flow while a Run draws one.
   const seatNotices = <>{restoreSeatRuntimes}<SeatCarryOnNotices seats={seats.map(seat => ({ key: seat.key, name: overview.seats.find(row => row.seat === seat.record.id)?.name ?? seat.name }))} onOpen={key => show(key)} /></>
   const overviewSeats = new Map(overview.seats.map(row => [row.seat, row]))
@@ -1409,7 +1410,8 @@ export const TeamRoomPane = ({
       {comparison?.kind === 'waiting' && pickingComparison === comparison.id && <PersonStepDialog key={comparison.id}
         room={room} intent={comparison.card} role={comparison.step} mode="review" onClose={() => setPickingComparison(null)} />}
       {decidingCard && decidingStep && <PersonStepDialog key={`decide-${decidingCard.id}`}
-        room={room} intent={decidingCard} role={decidingStep} mode={decidingStep.review || decidingStep.unchanged ? 'review' : 'answer'} onClose={() => setDeciding(null)} />}
+        room={room} intent={decidingCard} role={decidingStep} mode={decidingStep.review || decidingStep.unchanged ? 'review' : 'answer'}
+        initialAnswer={decidingDoor?.kind === 'review' && decidingDoor.merge ? 'merged' : undefined} onClose={() => setDeciding(null)} />}
       {retryCheck && runs.some(one => one.id === retryCheck.run) && <RetryCheck run={retryCheck.run} card={retryCheck.card} onClose={() => setRetryCheck(null)} />}
 
       {goal ? <GoalHeader view={goal} coveredProblem={flowExecution?.reason ?? timelineRun?.reason} /> : null}

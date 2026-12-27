@@ -132,6 +132,7 @@ export const TeamRunView = ({ execution, origin, onOpenSeat, onPickAttempt, draw
     onAbandon: card => store.teamIntent(execution.goal, card, 'abandon'),
     onStop: view.onStop,
     onAnswer: (card, outcome, note) => answerStep(store, execution.goal, card, outcome, note),
+    onSendBack: async (card, feedback) => { await store.reviewFlowAgain(execution.id, card, feedback) },
     ...(onPickAttempt ? { onPickAttempt } : {}),
     reviewActions: {goal:execution.goal,run:execution.id,stamp:snapshot.findingRuns.get(execution.id)?.stamp ?? "reading"},
     seats: seats.map(seat => ({ id: seat.record.id, name: seat.name,

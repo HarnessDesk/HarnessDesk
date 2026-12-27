@@ -2,9 +2,10 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import type { EvidenceRecord, EvidenceView, FindingSeries, FindingView } from '@harnessdesk/protocol'
+import { automaticRoundsClosed } from '@harnessdesk/protocol'
 
 import {
-  advanceProgress, closeSeries, decideLoop, progressKeys, QuestionDeadline, QUESTION_STOP, rejectedRepairs, type LoopSample,
+  advanceProgress, closeSeries, decideLoop, progressKeys, QuestionDeadline, QUESTION_STOP, rejectedRepairs, roundLimit, type LoopSample,
 } from '../src/findings/rounds.js'
 
 /*
@@ -31,6 +32,18 @@ test('ceiling wins over green merge', () => {
   assert.equal(third.reason, 'Round 3 ended with 0 open findings. To let it continue, open Findings and choose Authorise another round.')
   assert.equal(third.ceiling, true, 'the round-ceiling stop is the one a count past one may answer at once')
   assert.equal(decideLoop(sample({ closed: 1, unresolved: 2 })).next, 'continue')
+})
+
+test('a requested pass leaves the budgets for automatic rounds and rounds without progress intact', () => {
+  const rounds = [{ n: 1 }, { n: 2 }, { n: 3, personRequested: 3 }, { n: 4, personRequested: 3 }, { n: 5 }]
+  const closed = automaticRoundsClosed([1, 2, 3, 4], rounds)
+  const limit = roundLimit({ budget: { rounds: 2 }, extraRound: { after: 4, count: 1 } }, rounds)
+  assert.equal(closed, 2)
+  assert.equal(limit, 3)
+  assert.equal(decideLoop(sample({ closed, limit, personRequested: true, idle: 1, newProgress: false })).idle, 1)
+  const next = decideLoop(sample({ closed: automaticRoundsClosed([1, 2, 3, 4, 5], rounds), limit, idle: 1, newProgress: false }))
+  assert.deepEqual(next.budget, { which: 'rounds', used: 3 })
+  assert.equal(decideLoop(sample({ closed, limit, personRequested: true, pendingException: true })).next, 'person')
 })
 
 test('a round-ceiling stop, plain or with a review series, names the exact way past it: Authorise another round', () => {

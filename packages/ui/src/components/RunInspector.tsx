@@ -39,6 +39,7 @@ export interface RunInspectorProps {
   onAnswer?: (card: number, outcome: string | null, note: string) => Promise<void>
   /** Opens the picker over a review step's attempts. */
   onPickAttempt?: (card: number) => void
+  onSendBack?: (card: number, feedback: string) => Promise<void>
   publication?: FindingRoundPublication | null
   reviewActions?: ReviewActionsTarget
   /**
@@ -116,7 +117,7 @@ const detailWords = (detail: string | null | undefined): string | null => {
 }
 
 /** Frozen step declarations and recorded detail; no transcript copies or guessed results. */
-export const RunInspector = ({ inspectionOnly = false, home, teamState, input, waiting, selectedRow, onSelect, doing, seats, onAbandon, onStop, onAnswer, onPickAttempt, publication, reviewActions, findingsRead, findingsLeft, attemptsRead, faces, faceTints, pullRequest, flowFile }: RunInspectorProps) => {
+export const RunInspector = ({ inspectionOnly = false, home, teamState, input, waiting, selectedRow, onSelect, doing, seats, onAbandon, onStop, onAnswer, onPickAttempt, onSendBack, publication, reviewActions, findingsRead, findingsLeft, attemptsRead, faces, faceTints, pullRequest, flowFile }: RunInspectorProps) => {
   const { execution, cards, evidence } = input
   const model = runTimeline(input)
   const stepId = selectedRow?.startsWith('step:') ? selectedRow.slice(5) : null
@@ -215,7 +216,7 @@ export const RunInspector = ({ inspectionOnly = false, home, teamState, input, w
         : <div key={one.id}><Text role="meta">From #{one.id}</Text><Words fold>{(one.handoff || one.note)!}</Words></div>)}</Section>}
       {door && onAnswer && onPickAttempt
         // The answer, its note and Abandon stay in view while a long proposal scrolls above them (sam-52).
-        ? <ToolBodyPinnedFoot><Section title="Your answer"><StepAnswer key={JSON.stringify([execution.id, card.id])} door={door} waiting={left?.page === null && left.read === 'reading'} onAnswer={onAnswer} onPickAttempt={onPickAttempt} /></Section>
+        ? <ToolBodyPinnedFoot><Section title="Your answer"><StepAnswer key={JSON.stringify([execution.id, card.id])} door={door} waiting={left?.page === null && left.read === 'reading'} onAnswer={onAnswer} onPickAttempt={onPickAttempt} onSendBack={onSendBack} /></Section>
           {abandon}</ToolBodyPinnedFoot>
         // A step that was given up can take no answer any more.
         : card.state !== 'abandoned' && <Section title="Outcomes"><Words>{role?.kind === 'person' ? role.outcomes.map(one => wordOf(one === card.outcome && approvedInPlace(card) ? 'approved' : one)).join(' · ') : 'Not recorded'}</Words></Section>}

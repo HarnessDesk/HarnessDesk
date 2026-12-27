@@ -35,7 +35,18 @@ export interface StepAnswer {
 export type StepDoor =
   | { readonly kind: 'answer'; readonly card: number; readonly answers: readonly StepAnswer[] }
   /** A review step needs the attempt it answers for, which only the board's picker records. */
-  | { readonly kind: 'review' | 'decision'; readonly card: number }
+  | { readonly kind: 'review'; readonly card: number; readonly merge?: 'merge' | 'approve'; readonly sendBack?: true }
+  | { readonly kind: 'decision'; readonly card: number }
+
+export const reviewDoorLabel = (door?: StepDoor | null): string =>
+  door?.kind === 'review' && door.merge === 'merge' ? 'Approve and merge…' :
+    door?.kind === 'review' && door.merge === 'approve' ? 'Approve the reviewed change…' : 'Pick an attempt…'
+
+export const endsWithoutMerging = (card: Intent, execution?: FlowExecution | null): boolean => {
+  const door = stepDoor(card, execution)
+  return execution?.state === 'running' && door?.kind === 'review' && Boolean(door.merge) &&
+    !execution.document.flow.rules.some(rule => rule.on === card.role)
+}
 
 /**
  * The way to answer a card a Flow addressed to a person, or null when it has
@@ -46,7 +57,18 @@ export const stepDoor = (card: Intent, execution: FlowExecution | null | undefin
   if (!execution || finished(card)) return null
   const step = flowStepOf(card, undefined, [execution])
   if (step?.kind !== 'person') return null
-  if (step.review) return { kind: 'review', card: card.id }
+  if (step.review) {
+    const round = execution.rounds.find(one => one.cards.includes(card.id))
+    const flow = execution.document.format === 'agents' ? execution.document.flow : null
+    const declared = flow?.roles.find(role => role.id === round?.role)
+    const ruleId = round && /^after:\d+:(.+)$/.exec(round.cause)?.[1]
+    const approved = ruleId && flow?.rules.some(rule =>
+      rule.id === ruleId && rule.then.role === round?.role && rule.when?.evidence?.some(guard => 'review' in guard && guard.review === 'approve'))
+    const merge = (approved || round?.inPlace) && declared?.kind === 'person' && declared.review && declared.outcomes.includes('merged')
+    return { kind: 'review', card: card.id,
+      ...(merge ? { merge: round?.inPlace ? 'approve' : 'merge' } : {}),
+      ...(merge && execution.state === 'running' && round?.state === 'running' && card.state === 'open' ? { sendBack: true } : {}) }
+  }
   if (step.unchanged) return { kind: 'decision', card: card.id }
   const flow = execution.document.format === 'agents' ? execution.document.flow : null
   const role = card.role ?? ''
@@ -112,6 +134,7 @@ export interface NeedsYouAnswers {
   readonly respond: (key: SessionKey, approval: Approval, decision: ApprovalDecision, choiceId: string) => Promise<void>
   /** Opens the picker over a review step's attempts, over the view that asked (sam-45). */
   readonly pickAttempt: (card: number) => void
+  readonly sendBack?: (card: number, feedback: string) => Promise<void>
 }
 
 export interface ApprovalChoice {

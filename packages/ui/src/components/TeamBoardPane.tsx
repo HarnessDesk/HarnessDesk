@@ -15,7 +15,7 @@ import {
   type TeamPeerInfo,
 } from '@harnessdesk/protocol'
 
-import { ChangeStats, Chip, Dialog, Dot, Field, Input, Note, SummaryItem, SummaryList, TableCell, TableRow, TableRowActions, Text } from '../design'
+import { ChangeStats, Chip, Dialog, Dot, Field, Input, Note, PreservedText, SummaryItem, SummaryList, TableCell, TableRow, TableRowActions, Text } from '../design'
 import { teamBoardLayout } from '../lib/team-board-layout'
 import { TeamBoardList, JOB_COLUMN_CLASS, type JobColumn } from './TeamBoardList'
 import { chipOf, ciVerdict, evidenceSummary, isCurrent, standingWords } from '../lib/evidence'
@@ -27,6 +27,7 @@ import { stepName } from '../lib/flow-model'
 import { namedGoalRun } from '../lib/goal-run'
 import { shortSha } from '../lib/git-refs'
 import { stepWords } from '../lib/run-timeline'
+import { endsWithoutMerging, reviewDoorLabel, stepDoor } from '../lib/needs-you'
 import { raceRoleId } from '../lib/flows'
 import { readinessOfRuntime } from '../lib/readiness'
 import { strandedAgent, strandedCause, strandedSentence, strandedTag } from '../lib/stranded'
@@ -35,6 +36,7 @@ import { usePane, useSnapshot, useStore } from '../state/context'
 import { useTopBarView } from '../panels/top-bar'
 import { AddWork } from './AddWork'
 import { PersonStepDialog } from './PersonStepDialog'
+import { SEND_BACK_TO_WRITER, WriterFeedback } from './WriterFeedback'
 import { EvidenceChips } from './EvidenceChips'
 import { RetryCheck } from './RetryCheck'
 import { RunCheck } from './RunCheck'
@@ -898,7 +900,7 @@ const IntentCard = ({
 }) => {
   const store = useStore()
   const snapshot = useSnapshot()
-  const [reviewDialog, setReviewDialog] = useState<'review' | 'answer' | null>(null)
+  const [reviewDialog, setReviewDialog] = useState<'review' | 'answer' | 'revise' | null>(null)
 
   /* The role this card was addressed to, as the running flow defines it.
      A room with no flow has no entry here at all, which is every room that
@@ -917,6 +919,8 @@ const IntentCard = ({
   )
 
   const hostRun = runOfCard(intent, [...snapshot.flowExecutions.values()].filter(run => run.goal === room))
+  const door = stepDoor(intent, hostRun)
+  const sendBack = door?.kind === 'review' && door.sendBack
   const host = role?.kind === 'job' || role?.kind === 'consent'
   const restricted = host || Boolean(hostRun?.providers && (hostRun.state === 'stopped' || hostRun.state === 'stalled'))
   const hostWork = host && hostRun ? <FlowHostWork execution={hostRun} card={intent.id} /> : null
@@ -964,7 +968,7 @@ const IntentCard = ({
        with no finishing verb at all. */
     ...(role?.continued ? [] // Nothing reads an answer to a Run that a newer Run continues.
       : role?.kind === 'person' && role.review && role.outcomes.length > 0 && intent.state !== 'done' && intent.state !== 'abandoned'
-      ? [{ verb: 'done' as const, label: 'Pick an attempt…', review: true as const }]
+      ? [{ verb: 'done' as const, label: reviewDoorLabel(door), review: true as const }]
       : role?.kind === 'person' && (role.unchanged || role.outcomes.length > 0) && intent.state !== 'done' && intent.state !== 'abandoned'
         ? [{ verb: 'done' as const, label: 'Answer…', answer: true as const }]
       : intent.state !== 'done' && intent.state !== 'abandoned'
@@ -989,7 +993,7 @@ const IntentCard = ({
        the reader lie to it to clear a card. Unclaimed work only: taking a card
        away from an agent mid-claim is `Release`. */
     ...(intent.state === 'open' || intent.state === 'blocked'
-      ? [{ verb: 'abandon' as const, label: 'Abandon', danger: true }]
+      ? [{ verb: 'abandon' as const, label: endsWithoutMerging(intent, hostRun) ? 'End run without merging' : 'Abandon', danger: true }]
       : []),
   ]
 
@@ -1036,6 +1040,7 @@ const IntentCard = ({
                 {/* A wrapped Team refuses every row for one reason, said once above them. */}
                 <MenuGroup refusal={record && RECORD_REASON}>
                   {onAssign ? <MenuItem label="Give this to…" onSelect={onAssign} /> : null}
+                  {sendBack && <MenuItem label={`${SEND_BACK_TO_WRITER}…`} onSelect={() => setReviewDialog('revise')} />}
                   {onAssign && (checkItems.length > 0 || verbs.length > 0) ? <MenuSeparator /> : null}
                   {checkItems.map((one) => (
                     <MenuItem
@@ -1106,10 +1111,7 @@ const IntentCard = ({
     </Button>
   ) : null
   const personAdditions = intent.personAdditions && (
-    <Text as="span" role="meta" ink="secondary" data-board-row className="block w-full whitespace-pre-wrap [overflow-wrap:anywhere]">
-      <Text as="span" role="meta" ink="secondary" weight="medium" className="block">{PERSON_ADDITIONS_LABEL}</Text>
-      {intent.personAdditions}
-    </Text>
+    <PreservedText compact label={PERSON_ADDITIONS_LABEL} value={intent.personAdditions} data-board-row />
   )
 
   return (
@@ -1121,7 +1123,7 @@ const IntentCard = ({
           {hostWork}
           {attempt && <Text as="div" role="muted" truncate title={intent.title}>{intent.title}</Text>}
           {note && note !== intent.title && <Text role="meta" className="whitespace-normal line-clamp-2 break-words [overflow-wrap:anywhere]" title={note}>{note}</Text>}
-          {personAdditions && <div className="mt-1">{personAdditions}</div>}
+          {personAdditions}
           {intent.files.length > 0 && <Text role="meta" className="block min-w-0 truncate" title={`Owns ${intent.files.join(', ')} while claimed`}>{intent.files.join(', ')}</Text>}
           {!host && listColumns.has('assignee') && <span className="@[720px]/board:hidden">
             {assignee ? <Button variant="ghost" size="inline" onClick={() => void store.openSession(assignee.sessionId as SessionId, { runtime: assignee.runtime })}
@@ -1304,7 +1306,10 @@ const IntentCard = ({
       nextAction={placement?.column === 'needs' && (intent.blockedBy === 'hand' || role?.live || canRetryCheck || strandedWords) ? primaryButton : null}
       actions={actions}
     />}
-    {reviewDialog && role && <PersonStepDialog room={room} intent={intent} role={role} mode={reviewDialog} onClose={() => setReviewDialog(null)} />}
+    {reviewDialog === 'revise' && sendBack && hostRun && !record && <WriterFeedback
+      onSend={async feedback => { await store.reviewFlowAgain(hostRun.id, intent.id, feedback) }} onClose={() => setReviewDialog(null)} />}
+    {reviewDialog && reviewDialog !== 'revise' && role && <PersonStepDialog room={room} intent={intent} role={role} mode={reviewDialog}
+      initialAnswer={door?.kind === 'review' && door.merge ? 'merged' : undefined} onClose={() => setReviewDialog(null)} />}
     </>
   )
 }

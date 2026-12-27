@@ -3177,6 +3177,13 @@ branch moved after the review approved it, a note names both short commits
 dialog closes and a new person step follows the next approval. Merged and
 Dropped stay available, and Dropped still asks which attempt.
 
+On a reviewed merge step, **Approve and merge…** opens the review and merge
+question. **Approve the reviewed change…** opens the approval question when the
+change is already on its destination. **End run without merging…** sets that final step
+aside. **Send back to the writer…** opens a feedback box. The writer receives
+the feedback on the revision card and the reviewer reads the new commit before
+the next approval. You can find the requested rounds in the Run's record.
+
 A conflict-free merge records its revision, resulting commit, destination and
 time in the person step's handoff. Split then shows that receipt in the
 same tab body, with elapsed time, agents, recorded cost when known, each attempt,

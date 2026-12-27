@@ -9510,9 +9510,9 @@ export class AppStore {
     return execution
   }
 
-  /** Send a person's review card back to the reviewer, because the branch moved after the approval. */
-  async reviewFlowAgain(run: string, card: number): Promise<FlowExecution> {
-    const execution = await this.transport.request('flow/review/again', { run, card })
+  /** Send a moved branch back for review, or send the approved change back to its writer with feedback. */
+  async reviewFlowAgain(run: string, card: number, feedback?: string): Promise<FlowExecution> {
+    const execution = await this.transport.request('flow/review/again', { run, card, ...(feedback === undefined ? {} : { feedback }) })
     const flowExecutions = new Map(this.#snapshot.flowExecutions)
     flowExecutions.set(execution.id, execution)
     this.#patch({ flowExecutions })

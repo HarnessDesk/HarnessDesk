@@ -3075,7 +3075,7 @@ export interface HostMethods {
    * approved it (`ReviewCandidate.unreviewed`). The card is set aside and a reviewer round opens on the moved head; it
    * counts against the run's round budget. Refused while nothing moved.
    */
-  'flow/review/again': { params: { readonly run: string; readonly card: number }; result: FlowExecution }
+  'flow/review/again': { params: { readonly run: string; readonly card: number; readonly feedback?: string }; result: FlowExecution }
   /** What updating this project flow to the Agent format would write, previewed before anything is touched. */
   'flow/update/preview': { params: { readonly root: string; readonly id: string }; result: FlowUpdatePreview }
   /** Applies a previously previewed update, exactly as shown. */
