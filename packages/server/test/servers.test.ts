@@ -328,6 +328,28 @@ test('server permission is unnecessary for full access and for a different proce
   assert.ok(!('session' in starts[1]!))
 })
 
+test('Browser Run uses the outside-sandbox provider for one command without granting the agent a start', async t => {
+  const { host, runtime, starts, invoke, owner, cwd } = await rig(t)
+  runtime.processes.blocksListening = async () => true
+  const other = new HoldFake()
+  Reflect.deleteProperty(other, 'processes')
+  host.register(other)
+  const session = await host.call('session/create', { runtime: other.info.id, options: { cwd } })
+  for (const target of [owner, { runtime: other.info.id, sessionId: session.id }]) {
+    const opened = await host.call('terminal/open', {
+      ...target, cwd, command: serve, size: { rows: 24, cols: 80 }, purpose: 'browser-run',
+    })
+    await host.call('terminal/close', { terminalId: opened.terminalId })
+    assert.equal(opened.runtime, runtime.info.id)
+    assert.equal(starts.at(-1)?.outsideSandbox, true)
+    assert.equal(starts.at(-1)?.session, undefined)
+  }
+  const denied = assert.rejects(invoke('start', { command: serve }), /Servers need permission/)
+  await answerServer(host, owner, 'refuse')
+  await denied
+  assert.equal(starts.length, 2)
+})
+
 test('concurrent starts share one sandboxed checkout server, with owner-only control after reload and a native task refresh', async t => {
   const { host, runtime, open, cwd, invoke, starts, tasks, owner } = await rig(t)
   const other = await open()

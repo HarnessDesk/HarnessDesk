@@ -66,6 +66,7 @@ export class Terminals {
     readonly cwd: string
     readonly size: TerminalSize
     readonly sessionId?: SessionId
+    readonly outsideSandbox?: true
     readonly command?: string | readonly string[]
   }): Promise<string> {
     const id = randomUUID()
@@ -75,7 +76,7 @@ export class Terminals {
       tty: true,
       size: options.size,
       env: TERMINAL_ENV,
-      ...(options.sessionId ? { session: options.sessionId } : {}),
+      ...(options.outsideSandbox ? { outsideSandbox: true } : options.sessionId ? { session: options.sessionId } : {}),
     })
     const record: TerminalRecord = {
       id,

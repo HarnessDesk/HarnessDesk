@@ -74,6 +74,10 @@ export async function terminalDirectory(ctx: HostContext, params: TerminalTarget
 /** PTYs that outlive a client reload, hosted by whichever runtime runs processes. */
 export const terminalMethods = {
   'terminal/open': async (ctx, params) => {
+    const browserRun = params.purpose === 'browser-run'
+    if (browserRun && (typeof params.command !== 'string' || !params.command.trim())) {
+      throw new Error('Browser Run needs a project command.')
+    }
     const provider = await terminalProvider(ctx, params)
     const cwd = await terminalDirectory(ctx, params)
     const terminalId = await ctx.terminals.open({
@@ -81,7 +85,9 @@ export const terminalMethods = {
       processes: provider.processes,
       cwd,
       size: params.size,
-      ...(params.sessionId && provider.own ? { sessionId: makeSessionId(params.sessionId) } : {}),
+      // Pressing Run authorizes this process alone. The renderer door does
+      // not grant permission to server_start or change the session profile.
+      ...(browserRun ? { outsideSandbox: true } : params.sessionId && provider.own ? { sessionId: makeSessionId(params.sessionId) } : {}),
       // Shell text stays text until the terminal host selects its platform's shell.
       ...(params.command !== undefined ? { command: params.command } : {}),
     })

@@ -4316,6 +4316,8 @@ The request goes away when every call waiting to start that server has ended.
 
 ### Saved project run command
 
+Pressing **Run** or **Install and run** in the Browser starts that command outside the sandbox, in a terminal beside the page. The press applies to that launch. If permission to listen is refused, the Browser shows the reason and offers the terminal output when available.
+
 Project settings › Commands saves one run command on this computer, shared by the project’s worktrees. While none is saved, `workspace/commands/read` also returns `suggestedRun`, read from the project's package.json and lockfile and never run; the empty Browser pane offers it. For a checkout with declared dependencies and no finished install (nothing in `node_modules` that a finished install leaves: its `.bin` folder, or `.package-lock.json`, `.modules.yaml` or `.yarn-state.yml`; nor a `.pnp.cjs`) it also returns `installFirst`, the same install `suggestedSetup` would offer, which the empty Browser pane runs before the run command on the one press. Details › Run command starts that saved command in the conversation’s checkout without an agent turn. Output appears in the existing terminal; Stop command retains the output, and Run again repeats it. Save never runs a command. The host runs saved text through its platform’s terminal shell, including the Windows command processor.
 
 

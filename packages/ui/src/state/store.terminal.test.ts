@@ -515,7 +515,7 @@ it('runs the project from a blank browser and loads the first local address it p
   store.setWindowSize(1280, 800)
   const tab = blankBrowser()
   await store.runProjectInBrowser({ cwd: PROJECT, command: 'pnpm dev', paneId: tab.paneId, tabId: tab.tabId })
-  expect(store.transport.request).toHaveBeenCalledWith('terminal/open', expect.objectContaining({ cwd: PROJECT, command: 'pnpm dev' }))
+  expect(store.transport.request).toHaveBeenCalledWith('terminal/open', expect.objectContaining({ cwd: PROJECT, command: 'pnpm dev', purpose: 'browser-run' }))
   // Vite bolds the port, and a chunk can end mid-address: neither is read short.
   output('  VITE ready\n  Local:   \x1b[36mhttp://localhost:\x1b[1m51')
   expect(tab.url()).toBe(BLANK)
@@ -577,6 +577,45 @@ const exited = (exitCode: number, terminalId = 'fixture-pty') => {
   const handlers = (store.transport as unknown as { handlers: TransportEvents }).handlers
   handlers.onNotification({ method: 'terminal/exited', params: { terminalId, exitCode } } as never)
 }
+
+it('keeps an early sandbox listen refusal on the Browser tab with the terminal that reported it', async () => {
+  await store.selectRuntime(RUNTIME)
+  await store.openWorkspace(PROJECT)
+  store.setWindowSize(1280, 800)
+  const tab = blankBrowser()
+  const request = vi.mocked(store.transport.request)
+  const fallback = request.getMockImplementation()!
+  request.mockImplementation((async (method: HostMethodName, params: unknown) => {
+    if (method !== 'terminal/open') return fallback(method as never, params as never)
+    output('Error: listen EPERM: operation not permitted 0.0.0.0:4173\n    at startServer (dev.js:12:8)\n')
+    exited(1)
+    return { terminalId: 'fixture-pty', runtime: RUNTIME }
+  }) as never)
+  await store.runProjectInBrowser({ cwd: PROJECT, command: 'pnpm dev', paneId: tab.paneId, tabId: tab.tabId })
+  expect(tab.url()).toBe(BLANK)
+  expect(store.getSnapshot().browserRunFailures.get(tab.tabId)).toEqual({
+    terminalId: 'fixture-pty', exitCode: 1, sandbox: true,
+    line: 'Error: listen EPERM: operation not permitted 0.0.0.0:4173',
+  })
+})
+
+it('shows a sandbox startup refusal even when no terminal could be opened', async () => {
+  await store.selectRuntime(RUNTIME)
+  await store.openWorkspace(PROJECT)
+  store.setWindowSize(1280, 800)
+  const tab = blankBrowser()
+  const request = vi.mocked(store.transport.request)
+  const fallback = request.getMockImplementation()!
+  request.mockImplementation((async (method: HostMethodName, params: unknown) => {
+    if (method === 'terminal/open') throw new Error('sandbox-exec: Operation not permitted')
+    return fallback(method as never, params as never)
+  }) as never)
+  await store.runProjectInBrowser({ cwd: PROJECT, command: 'pnpm dev', paneId: tab.paneId, tabId: tab.tabId })
+  expect(tab.url()).toBe(BLANK)
+  expect(store.getSnapshot().browserRunFailures.get(tab.tabId)).toEqual({
+    sandbox: true, line: 'sandbox-exec: Operation not permitted',
+  })
+})
 
 it('keeps the browser in front while the project it started runs in a terminal tab beside it', async () => {
   await store.selectRuntime(RUNTIME)

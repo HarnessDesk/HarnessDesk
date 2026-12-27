@@ -9,7 +9,7 @@ import { AdjacentReadChanges, preserveAdjacentLocal, reconcileAdjacentRead } fro
 import { isChatFolder, projectActionFolder, readChatsPreferences, recentWorkspace, requiresWorkspaceOpen, workspaceFolderAt, workspaceForActions } from '../lib/chats'
 import { newSessionRootOf } from '../lib/projects'
 import { isRuntimeNotRegistered, RUNTIME_NOT_ADDED } from '../lib/session-unavailable'
-import { decodeTerminalChunk, firstLocalUrl, lastPrintedLine } from '../lib/conversation-servers'
+import { browserRunUrl, decodeTerminalChunk, firstLocalUrl, lastPrintedLine, refusedServerListen } from '../lib/conversation-servers'
 import { cacheTextSize, cachedTextSize, isTextSize, stepTextSize, type TextSize } from '../lib/text-size'
 import { applicableLevels, draftCarriedOf, readCarriedLevels, withCarriedLevel } from '../lib/carried-levels'
 import { readLastModels, startingModel, withLastModel } from '../lib/last-models'
@@ -485,6 +485,12 @@ interface TerminalOpenOptions {
   readonly size?: TerminalSize
   /** Adds the terminal's tab without selecting it: what the person was looking at stays in front. */
   readonly background?: boolean
+}
+
+interface EarlyTerminalOutput {
+  readonly text: string
+  readonly decoder: TextDecoder
+  readonly exitCode?: number
 }
 
 /**
@@ -2534,12 +2540,15 @@ export class AppStore {
           }
           // A press of the browser's Run is waiting for its terminal's id;
           // whatever is printed meanwhile is kept for it, bounded.
-          if (this.#earlyOutputHolds > 0 && notification.method === 'terminal/output') {
+          if (this.#earlyOutputHolds > 0) {
             const id = notification.params.terminalId
             const held = this.#earlyOutput.get(id)
             if (held !== undefined || this.#earlyOutput.size < 8) {
               const decoder = held?.decoder ?? new TextDecoder()
-              this.#earlyOutput.set(id, { decoder, text: ((held?.text ?? '') + decodeTerminalChunk(decoder, notification.params.data)).slice(-16_384) })
+              const entry = held ?? { decoder, text: '' }
+              this.#earlyOutput.set(id, notification.method === 'terminal/output'
+                ? { ...entry, text: (entry.text + decodeTerminalChunk(decoder, notification.params.data)).slice(-16_384) }
+                : { ...entry, exitCode: notification.params.exitCode })
             }
           }
         }
@@ -7496,47 +7505,60 @@ export class AppStore {
    */
   async runProjectInBrowser(options: { readonly cwd: string; readonly command: string; readonly session?: SessionKey; readonly paneId: PaneId; readonly tabId: string }): Promise<void> {
     this.#setBrowserRunFailure(options.tabId, null)
+    const stillBlank = () => this.#browserTab(options.paneId, options.tabId)?.url === BLANK
     this.#earlyOutputHolds += 1
     let terminalId: string | undefined
+    let early: EarlyTerminalOutput | undefined
     try {
       // In the background: the page appears where the person pressed, and the
       // terminal waits in its own tab beside it.
-      terminalId = await this.#openTerminal({ cwd: options.cwd, command: options.command, background: true, ...(options.session ? { session: options.session } : {}) })
+      terminalId = await this.#openTerminal({ cwd: options.cwd, command: options.command, background: true, ...(options.session ? { session: options.session } : {}) }, undefined, 'browser-run')
+      if (terminalId) early = this.#earlyOutput.get(terminalId)
+    } catch (error) {
+      const message = describe(error)
+      const refused = refusedServerListen(message)
+      if (stillBlank()) this.#setBrowserRunFailure(options.tabId, {
+        line: refused || lastPrintedLine(message),
+        ...(refused || /\bsandbox(?:-exec)?\b/i.test(message) ? { sandbox: true } : {}),
+      })
     } finally {
       this.#earlyOutputHolds -= 1
+      if (this.#earlyOutputHolds === 0) this.#earlyOutput.clear()
+      else if (terminalId) this.#earlyOutput.delete(terminalId)
     }
-    const early = terminalId ? this.#earlyOutput.get(terminalId)?.text ?? '' : ''
-    if (this.#earlyOutputHolds === 0) this.#earlyOutput.clear()
-    else if (terminalId) this.#earlyOutput.delete(terminalId)
     if (!terminalId) return
     const id = terminalId
-    let addressed = false
-    // A server that ends before it names an address failed to start (a fresh
-    // checkout without its packages, a port taken): the blank tab says so,
-    // with its last line, rather than waiting on an address never coming.
-    let printed = early
-    const decoder = new TextDecoder()
-    const offExit = this.onTerminal(id, (notification) => {
-      if (notification.method === 'terminal/output') {
-        printed = (printed + decodeTerminalChunk(decoder, notification.params.data)).slice(-16_384)
-        return
-      }
-      offExit()
-      const { exitCode } = notification.params
-      // Not a failure to start: a clean end, a signal (Ctrl-C is 130, a stop
-      // 143), or a terminal the person closed themselves.
-      if (addressed || exitCode === 0 || exitCode > SIGNAL_EXIT || !mountOfTerminal(this.#snapshot.workbench, id)) return
-      const blank = this.#browserTab(options.paneId, options.tabId)?.url === BLANK
-      if (blank) this.#setBrowserRunFailure(options.tabId, { terminalId: id, exitCode, line: lastPrintedLine(printed) })
-    })
-    this.#watchLocalUrl(id, (url) => {
-      addressed = true
-      offExit()
+    let printed = early?.text ?? ''
+    const decoder = early?.decoder ?? new TextDecoder()
+    const navigate = () => {
+      const url = browserRunUrl(printed)
+      if (!url) return false
       this.#patchBrowser(options.paneId, (view) =>
         view.tabs.find((tab) => tab.id === options.tabId)?.url === BLANK
           ? claimBrowser(patchBrowserTab(view, options.tabId, { url }))
           : view)
-    }, early)
+      return true
+    }
+    const reportExit = (exitCode: number) => {
+      // Ctrl-C, Stop, and a clean exit do not read as failed starts.
+      if (exitCode === 0 || exitCode > SIGNAL_EXIT || !stillBlank() || !mountOfTerminal(this.#snapshot.workbench, id)) return
+      const refused = refusedServerListen(printed)
+      this.#setBrowserRunFailure(options.tabId, { terminalId: id, exitCode,
+        line: refused || lastPrintedLine(printed), ...(refused ? { sandbox: true } : {}),
+      })
+    }
+    if (navigate()) return
+    if (early?.exitCode !== undefined) { reportExit(early.exitCode); return }
+    const deadline = Date.now() + 60_000
+    const off = this.onTerminal(id, (notification) => {
+      if (notification.method === 'terminal/exited') {
+        off()
+        reportExit(notification.params.exitCode)
+      } else {
+        printed = (printed + decodeTerminalChunk(decoder, notification.params.data)).slice(-16_384)
+        if (Date.now() <= deadline && navigate()) off()
+      }
+    })
   }
 
   #setBrowserRunFailure(tabId: string, failure: BrowserRunFailure | null): void {
@@ -7589,9 +7611,9 @@ export class AppStore {
 
   /** How many presses are waiting on a terminal's id; while any is, output is held by terminal. */
   #earlyOutputHolds = 0
-  readonly #earlyOutput = new Map<string, { readonly text: string; readonly decoder: TextDecoder }>()
+  readonly #earlyOutput = new Map<string, EarlyTerminalOutput>()
 
-  async #openTerminal(options: TerminalOpenOptions, door?: symbol): Promise<string | undefined> {
+  async #openTerminal(options: TerminalOpenOptions, door?: symbol, purpose?: 'browser-run'): Promise<string | undefined> {
     if (this.#snapshot.windowHeight < FRAME.bottomPanel.min * 2) {
       this.resultNotice('warning', 'The terminal needs a window at least 240px tall.')
       return
@@ -7639,6 +7661,7 @@ export class AppStore {
         size: options.size ?? { rows: 24, cols: 80 },
         ...(session ? { sessionId: session.id } : {}),
         ...(options.command ? { command: options.command } : {}),
+        ...(purpose ? { purpose } : {}),
       })
       if (origin.cancelled || epoch !== this.#dockEpoch) {
         void this.transport.request('terminal/close', { terminalId }).catch(() => {})
@@ -7647,12 +7670,12 @@ export class AppStore {
       let opened = dockIn(this.#snapshot.workbench, 'bottom', {
           kind: 'terminal',
           terminalId,
-          // The panel names whoever actually hosts the process, so its
-          // "runs inside …'s sandbox" hint cannot lie.
           runtime: provider ?? runtime,
           cwd,
           ...(owner && session ? { session: owner } : {}),
           ...(options.command ? { command: options.command } : {}),
+          ...(purpose ? { purpose } : {}),
+          ...(purpose && expectedFolder?.identity ? { folderIdentity: expectedFolder.identity } : {}),
         })
       const subject = origin.subject
       if (subject && origin.pane) {
@@ -7668,6 +7691,7 @@ export class AppStore {
       this.#setWorkbench(opened)
       return terminalId
     } catch (error) {
+      if (purpose === 'browser-run' && !origin.cancelled && epoch === this.#dockEpoch) throw error
       this.resultNotice('error', describe(error))
     } finally {
       this.#terminalOpeningOrigins.delete(origin)
@@ -7688,6 +7712,7 @@ export class AppStore {
         size: { rows: 24, cols: 80 },
         ...(view.session ? { sessionId: splitSessionKey(view.session).id } : {}),
         ...(view.command ? { command: view.command } : {}),
+        ...(view.purpose ? { purpose: view.purpose, expectedFolder: { path: view.cwd, ...(view.folderIdentity ? { identity: view.folderIdentity } : {}) } } : {}),
       })
       const mount = mountOfTerminal(this.#snapshot.workbench, view.terminalId)
       if (!mount) {

@@ -2713,6 +2713,8 @@ export interface HostMethods {
       readonly sessionId?: SessionId
       /** One-off shell text (host-selected shell), or explicit executable argv. Ends when it exits. */
       readonly command?: string | readonly string[]
+      /** The desktop's Browser Run button runs this project command outside the sandbox. */
+      readonly purpose?: 'browser-run'
     }
     /** `runtime` is who actually hosts the process — the requested runtime,
      *  or the one the host fell back to when the requested one runs nothing. */

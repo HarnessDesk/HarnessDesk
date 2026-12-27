@@ -2070,6 +2070,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     size: shape({ rows: isNumber, cols: isNumber }),
     sessionId: optional(isString),
     command: optional((value, path) => typeof value === 'string' ? projectCommand(value, path) as string : arrayOf(isString)(value, path)),
+    purpose: optional(literalUnion('browser-run')),
   }),
   'terminal/attach': shape({ terminalId: isString }),
   'terminal/write': shape({ terminalId: isString, data: isString }),
