@@ -8874,6 +8874,8 @@ export class Host {
       jobs: this.#jobs,
       allowServersOutsideSandbox: async (caller, command, asked) => {
         const { runtime, sessionId: id } = caller
+        // Other items in the turn may belong to the same tool batch or to a helper.
+        // Only the requesting call's lifetime can withdraw the launch choices.
         // Stop ends the tool call that asks, and its card goes with it. A turn that ends by itself does not: a helper can outlast it.
         const stopped = this.#turnSignals.stopSignalFor(runtime, id)
         const signal = AbortSignal.any([asked, ...(stopped.aborted ? [] : [stopped])])
@@ -11529,8 +11531,6 @@ export class Host {
     answer: (answer: 'allowed' | 'standing' | 'refused' | 'unanswered', resolution?: ApprovalResolution) => void
     /** A question whose asker reads the option itself, not a verdict made of it: the browser's. */
     choose?: (optionId: string) => void
-    /** A later operation in the turn can supersede a server start while the caller still waits. */
-    serverContinued?: (activeTurn: TurnId) => void
   }>()
   readonly #heldOptions = new Map<string, readonly string[]>()
   /** Recent Stop settlements: a delayed runtime reply cannot replace abandonment. */
@@ -11646,13 +11646,6 @@ export class Host {
       ],
     }
     const key = approvalKey(runtime, sessionId, id)
-    const publish = (card: typeof approval) => {
-      this.#heldOptions.set(key, card.options.map(option => option.id))
-      const requested: AgentEvent = { type: 'approval/requested', approval: card }
-      this.#audit.record(record.runtime, requested, () => record.session.cwd)
-      this.registry.apply(record.runtime, requested)
-      this.#push({ method: 'event', params: { runtime: record.runtime, event: requested } })
-    }
     const waitMs = gatewayWaitMs === undefined ? this.options.heldWaitMs ?? waitFor(String(record.runtime), HELD_WAIT_SEC) * 1000 : gatewayWaitMs
     return new Promise<'allowed' | 'standing' | 'refused' | 'unanswered'>((resolve) => {
       const abort = () => answer('unanswered', { outcome: 'abandoned', reason: serverStart
@@ -11680,22 +11673,16 @@ export class Host {
         resolve(said)
       }
       const timer = waitMs === null ? undefined : setTimeout(() => answer('unanswered'), waitMs)
-      let continued = false
-      this.#heldAnswers.set(key, { runtime, sessionId, answer, ...(serverStart && turnId !== undefined ? {
-        serverContinued: activeTurn => {
-          if (continued || activeTurn !== turnId) return
-          continued = true
-          publish({
-            ...approval,
-            summary: 'Server start is still waiting',
-            reason: 'The agent has gone on. Dismiss to cancel this server start.',
-            options: [{ id: HELD_REFUSE, label: 'Dismiss', intent: 'cancel' }],
-          })
-        },
-      } : {}) })
+      this.#heldAnswers.set(key, { runtime, sessionId, answer })
       signal?.addEventListener('abort', abort, { once: true })
       if (signal?.aborted) abort()
-      else publish(approval)
+      else {
+        this.#heldOptions.set(key, approval.options.map(option => option.id))
+        const requested: AgentEvent = { type: 'approval/requested', approval }
+        this.#audit.record(record.runtime, requested, () => record.session.cwd)
+        this.registry.apply(record.runtime, requested)
+        this.#push({ method: 'event', params: { runtime: record.runtime, event: requested } })
+      }
     })
   }
 
@@ -16952,18 +16939,6 @@ export class Host {
     const eventSession = event.type === 'session/started' ? event.session.id : event.type === 'approval/requested' ? event.approval.sessionId :
       'sessionId' in event ? event.sessionId : undefined
     const priorRecord = eventSession ? this.registry.get(runtime, eventSession) : undefined
-    // New work can run in parallel with a live request. It tells us to take
-    // the launch choices away, while the call's own lifetime settles its card.
-    // Server starts can share this very question, so another server_start is excluded.
-    if (source && !replayOnlyBody && event.type === 'item/started' && priorRecord?.running.has(event.turnId) && priorRecord.approvals.size > 0 &&
-      (event.item.type === 'toolCall' && event.item.tool !== 'server_start' ||
-        event.item.type === 'command' && event.item.origin !== 'user' || event.item.type === 'fileChange') &&
-      event.item.status === 'inProgress' &&
-      !priorRecord.session.turns.find(turn => turn.id === event.turnId)?.items.some(item => item.id === event.item.id)) {
-      for (const id of priorRecord.approvals.keys()) {
-        this.#heldAnswers.get(approvalKey(runtime, event.sessionId, id))?.serverContinued?.(event.turnId)
-      }
-    }
     // Read before the fold clears it: only a turn this host saw running puts its changed files in the run record.
     const ranHere = event.type === 'turn/completed' && priorRecord?.running.has(event.turn.id) === true
     // An idle status that differs from the idle before it only in

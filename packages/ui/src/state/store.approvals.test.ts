@@ -44,25 +44,6 @@ it('does not restore a pending approval over a newer request with the same id', 
   expect(store.getSnapshot().approvals).toEqual([{ key, approval: fresh }])
 })
 
-it('refreshes a visible server request when the host withdraws its launch choices', () => {
-  const store = new AppStore('ws://localhost:0/')
-  const runtime = runtimeId('fixture')
-  const session = sessionId('session')
-  const original = {
-    id: approvalId('held-server'), sessionId: session, requestedAt: 1, gateway: true,
-    type: 'permission' as const, summary: 'Run this conversation’s servers outside its sandbox?',
-    options: [{ id: 'allow', label: 'Allow once', intent: 'approve' as const }],
-  }
-  const updated = {
-    ...original, summary: 'Server start is still waiting', reason: 'The agent has gone on. Dismiss to cancel this server start.',
-    options: [{ id: 'refuse', label: 'Dismiss', intent: 'cancel' as const }],
-  }
-  const handlers = (store.transport as unknown as { handlers: TransportEvents }).handlers
-  handlers.onEvent(runtime, { type: 'approval/requested', approval: original })
-  handlers.onEvent(runtime, { type: 'approval/requested', approval: updated })
-  expect(store.getSnapshot().approvals).toEqual([{ key: sessionKey(runtime, session), approval: updated }])
-})
-
 it('keeps an expired request in the inbox and a late answer cannot send or restore it', async () => {
   const store = new AppStore('ws://localhost:0/')
   Object.assign(store.getSnapshot(), { preferencesLoaded: true })
