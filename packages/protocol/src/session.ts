@@ -480,6 +480,8 @@ export interface RateLimits {
   readonly staleAfterMs?: number
   /** Identity of the effective credential, when a session-specific provider differs from the global login. */
   readonly account?: string | null
+  /** Adapter-to-host billing identity. Keep it out of client responses and persisted usage reports. */
+  readonly accountIdentity?: string
   /** The effective credential has no plan quota; a meter from a different sign-in must not fill it in. */
   readonly planLimitsUnavailable?: boolean
   readonly credits?: UsageCredits

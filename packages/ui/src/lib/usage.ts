@@ -1143,7 +1143,7 @@ export const describeHostReport = (
     all: lower.all.map(item => lane(item)!),
     reachedLane: lane(lower.reachedLane),
     pace: stablePace,
-    // A source-reported stop has no freshness deadline. The host clears it when there is evidence it ended.
+    // The host decides when a reported stop expires, even when its figures have no source time.
     stale: !hasStopWithoutFigures(report) && (!upper || lower.stale || upper.stale),
     age: upper && lower.age === upper.age ? lower.age : 'read time unverified',
   }
