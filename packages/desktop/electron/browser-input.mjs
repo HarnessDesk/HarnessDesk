@@ -141,45 +141,56 @@ function restoreDeskFocus(token, guestIds) {
 
 // Tab at the end of a page moves on into the desk, where the person may be
 // typing: their next Space would press whatever button it reached. Put the
-// focus back in the same event, before another key can arrive.
-function holdDeskFocus() {
-  const holding = globalThis.browserFocusHold
-  if (holding) {
-    holding.returns++
-    clearTimeout(holding.timer)
-    return
+// focus back in the same event, before another key can arrive. Every Tab holds
+// it for itself, and lets go by itself should the desk never hear the end of it.
+function holdDeskFocus(token, guest) {
+  let hold = globalThis.browserFocusHold
+  if (!hold) {
+    let held = document.activeElement
+    const guestOf = element => { try { return element.getWebContentsId() } catch { return undefined } }
+    const release = () => {
+      for (const tab of hold.tabs.values()) clearTimeout(tab.timer)
+      removeEventListener('focusin', moved, true)
+      removeEventListener('pointerdown', release, true)
+      removeEventListener('keydown', pressed, true)
+      if (globalThis.browserFocusHold === hold) globalThis.browserFocusHold = undefined
+    }
+    const moved = event => {
+      const to = event.target
+      if (to === held) return
+      // The app's own move, a dialog's field say, runs this under its script. A page's Tab has none.
+      if (new Error().stack.split('\n').length > 2) { held = to; return }
+      // The person pressed in the page itself, which the desk hears of only here.
+      if (to.tagName === 'WEBVIEW' && [...hold.tabs.values()].some(tab => tab.guest === guestOf(to))) return release()
+      if (held?.isConnected && held !== document.body) held.focus({ preventScroll: true })
+      if (document.activeElement === to) to.blur()
+    }
+    // The person's own move is theirs. Plain typing is not a move.
+    const pressed = event => {
+      if (['Tab', 'Enter', 'Escape'].includes(event.key) || event.metaKey || event.ctrlKey || event.altKey) release()
+    }
+    hold = globalThis.browserFocusHold = {
+      tabs: new Map(),
+      drop: token => {
+        clearTimeout(hold.tabs.get(token)?.timer)
+        hold.tabs.delete(token)
+        if (hold.tabs.size === 0) release()
+      },
+    }
+    addEventListener('focusin', moved, true)
+    addEventListener('pointerdown', release, true)
+    addEventListener('keydown', pressed, true)
   }
-  const held = document.activeElement
-  const hold = { returns: 1, release: () => {
-    clearTimeout(hold.timer)
-    removeEventListener('focusin', moved, true)
-    removeEventListener('pointerdown', hold.release, true)
-    removeEventListener('keydown', pressed, true)
-    if (globalThis.browserFocusHold === hold) globalThis.browserFocusHold = undefined
-  } }
-  const moved = event => {
-    if (event.target === held) return
-    // Once for each Tab: a dialog that insists on its own focus keeps it.
-    if (--hold.returns === 0) hold.release()
-    if (held?.isConnected && held !== document.body) held.focus({ preventScroll: true })
-    if (document.activeElement === event.target) event.target.blur()
-  }
-  // The person's own move is theirs. Plain typing is not a move.
-  const pressed = event => {
-    if (['Tab', 'Enter', 'Escape'].includes(event.key) || event.metaKey || event.ctrlKey || event.altKey) hold.release()
-  }
-  globalThis.browserFocusHold = hold
-  addEventListener('focusin', moved, true)
-  addEventListener('pointerdown', hold.release, true)
-  addEventListener('keydown', pressed, true)
+  hold.tabs.set(token, { guest, timer: setTimeout(() => hold.drop(token), 15_000) })
 }
 
 // The move into the desk can arrive after the page has answered its key.
-function releaseDeskFocus() {
+function releaseDeskFocus(token) {
   const hold = globalThis.browserFocusHold
-  if (!hold) return
-  clearTimeout(hold.timer)
-  hold.timer = setTimeout(hold.release, 250)
+  const tab = hold?.tabs.get(token)
+  if (!tab) return
+  clearTimeout(tab.timer)
+  tab.timer = setTimeout(() => hold.drop(token), 250)
 }
 
 const leavesPage = ({ type, key, modifiers = 0 }) =>
@@ -238,13 +249,15 @@ export function createBrowserInput() {
 
   async function holdingDesk(wc, check, type) {
     const desk = wc.hostWebContents
-    await answered('holding the desk’s focus', desk.executeJavaScript(`(${holdDeskFocus})()`), 2000)
+    const token = ++nextFocus
     try {
+      await answered('holding the desk’s focus', desk.executeJavaScript(`(${holdDeskFocus})(${token}, ${wc.id})`), 2000)
       check()
       return await type()
     } finally {
+      // Also after a hold that came too late: the desk runs both in order. The key has its own answer to give.
       if (!desk.isDestroyed()) {
-        await answered('releasing the desk’s focus', desk.executeJavaScript(`(${releaseDeskFocus})()`), 2000)
+        await answered('releasing the desk’s focus', desk.executeJavaScript(`(${releaseDeskFocus})(${token})`), 2000).catch(() => {})
       }
     }
   }

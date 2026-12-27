@@ -55,6 +55,16 @@ async function leavingThePage(desk, sender, focusEnd, modifiers) {
   // Their own Tab still moves on.
   await key(person, 'Tab', { code: 'Tab', vk: 9 })
   await eventually(() => desk.executeJavaScript('document.activeElement.id'), 'stop', 'the person’s own Tab moves the focus')
+  // A field the app itself moves to meanwhile, as a dialog's, is where the person types next.
+  await desk.executeJavaScript('composer.focus()')
+  await focusEnd()
+  await key(sender, 'Tab', { code: 'Tab', vk: 9, modifiers, release: true })
+  await desk.executeJavaScript('new Promise(done => setTimeout(() => { after.focus(); done() }, 20))')
+  await focusEnd()
+  await key(sender, 'Tab', { code: 'Tab', vk: 9, modifiers, release: true })
+  await pause(100)
+  assert.equal(await desk.executeJavaScript('document.activeElement.id'), 'after', 'the app’s own move stays')
+  await eventually(() => desk.executeJavaScript('globalThis.browserFocusHold === undefined'), true, 'nothing holds the focus afterwards')
 }
 
 async function crossSiteInput(desk, guest, inPlace, ordinary, readDesk, focusDesk) {
