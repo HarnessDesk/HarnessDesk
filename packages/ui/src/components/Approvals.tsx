@@ -383,6 +383,7 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
   const title = approval?.type === 'permission' && approval.networkAccess
     ? `Allow access to ${sanitizeText(networkDestination(approval.networkAccess))}?`
     : approval?.type === 'permission' && approval.asks === 'command' ? TITLES.command
+    : approval?.type === 'permission' && approval.asks === 'tool' ? 'Run this tool?'
     : approval?.type === 'permission' && approval.asks === 'plan' ? 'Approve this plan?'
     // A plugin's step: the sentence is the card's first line, so the title only asks.
     : approval?.type === 'permission' && approval.asks === 'action' ? 'Approve this step?'
@@ -593,7 +594,7 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
     placement: placementOf(option),
     disabled: isQuestion && (submitting || (option.intent !== 'cancel' && sendBlocked)),
     onSelect: () => pick(option),
-  }, ...(option === denyOption && !reasoning && !asksReason ? [{
+  }, ...(option === denyOption && !reasoning && !asksReason && !(approval.type === 'permission' && approval.asks === 'tool') ? [{
     id: 'deny-with-reason',
     label: 'Deny with a reason…',
     description: 'Deny, and tell the agent why',
@@ -735,8 +736,9 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
           )}
           {approval.type === 'elicitation' && (
             <>
-              <ApprovalReason className={styles.reason}>{approval.message}</ApprovalReason>
-              <ApprovalCode className={styles.command}>{JSON.stringify(approval.schema, null, 2)}</ApprovalCode>
+              <ApprovalReason className={styles.reason}>{sanitizeText(approval.message)}</ApprovalReason>
+              {typeof approval.schema === 'object' && approval.schema !== null && 'url' in approval.schema && typeof approval.schema.url === 'string' &&
+                <ApprovalMeta label="URL" wrap>{sanitizeText(approval.schema.url)}</ApprovalMeta>}
             </>
           )}
     </ApprovalDialog>

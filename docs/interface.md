@@ -2044,7 +2044,11 @@ Escape, Tab or a click outside leave it on the picker.
   carries its command and says nothing of the sandbox, escalation, permissions
   or full access); **Grant additional access?** is kept for a request that
   widens, or might widen, what the agent may do.
-- A command, file change or permission approval that offers a refusal also
+- A tool confirmation reads **Run this tool?**, with the server, tool and
+  arguments, and offers **Allow once** and **Decline**. A phone or browser
+  can allow the call once when it can show the complete request. A tool
+  question with fields keeps its question and **Cancel** and **Send** choices.
+- A command, file change or other permission approval that offers a refusal also
   offers **Deny with a reason…** beside Deny (no number key). The field opens
   below the request and above the buttons. Enter with words answers with the
   same refusal Deny gives, then adds **I declined

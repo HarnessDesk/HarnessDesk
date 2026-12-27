@@ -3,6 +3,7 @@ import {
   itemId,
   sessionId,
   turnId,
+  visibleText,
   type Approval,
   type ApprovalOption,
   type QuestionOption,
@@ -395,21 +396,88 @@ export type AnswerableElicitation = Exclude<
   { readonly mode: 'openai/userVerification' }
 >
 
+const record = (value: unknown): Record<string, unknown> | undefined =>
+  value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
+
+/** An empty object form asks for consent. A form that can require input stays a question. */
+const isConfirmation = (value: unknown): boolean => {
+  const schema = record(value)
+  if (schema?.['type'] !== 'object' || Object.keys(schema).some(key =>
+    !['$schema', 'type', 'title', 'description', 'properties', 'required', 'additionalProperties'].includes(key))) return false
+  const properties = record(schema['properties'])
+  const required = schema['required']
+  return (!Object.hasOwn(schema, 'properties') || (!!properties && Object.keys(properties).length === 0)) &&
+    (required === undefined || (Array.isArray(required) && required.length === 0)) &&
+    (schema['additionalProperties'] === undefined || typeof schema['additionalProperties'] === 'boolean')
+}
+
+/** Name each argument and keep strings, numbers, lists, and nested records distinct. */
+const argumentWords = (value: unknown): string => {
+  const lines: string[] = []
+  const pending: { value: unknown; label: string; indent: string }[] = [{ value, label: '', indent: '' }]
+  let entry: (typeof pending)[number] | undefined
+  while ((entry = pending.pop()) !== undefined) {
+    const { label, indent, value } = entry
+    const object = record(value)
+    const children = object ? Object.entries(object).map(([key, child]) => ({
+      label: /^[\w.-]+$/.test(key) ? key : visibleText(JSON.stringify(key)), value: child,
+    })) : Array.isArray(value) ? value.map((child, index) => ({ label: `Item ${index + 1}`, value: child })) : null
+    const prefix = label ? `${indent}${label}: ` : ''
+    if (children?.length) {
+      if (label || !object) lines.push(`${prefix}${object ? 'Object' : 'List'}`)
+      const childIndent = label || !object ? `${indent}  ` : indent
+      for (const child of children.reverse()) pending.push({ ...child, indent: childIndent })
+    } else {
+      const shown = object ? (label ? 'Empty object' : 'None') : Array.isArray(value) ? 'Empty list' : visibleText(JSON.stringify(value) ?? 'None')
+      lines.push(`${prefix}${shown}`)
+    }
+  }
+  return lines.join('\n')
+}
+
 export const mapElicitationApproval = (
   requestId: string,
   params: AnswerableElicitation,
-): { approval: Approval; raw: Map<string, unknown> } => ({
-  approval: {
-    ...base({ threadId: params.threadId, turnId: params.turnId }, requestId),
-    type: 'elicitation',
-    server: params.serverName,
-    message: params.message,
-    // 0.149.0 added an `openai/form` mode alongside `form`; both carry a
-    // schema, and only `url` carries a URL, so the URL case is the exception.
-    schema: params.mode === 'url' ? { url: params.url } : params.requestedSchema,
-  },
-  raw: new Map(),
-})
+): { approval: Approval; raw: Map<string, unknown> } => {
+  const common = base({ threadId: params.threadId, turnId: params.turnId }, requestId)
+  if (params.mode !== 'url' && isConfirmation(params.requestedSchema)) {
+    const meta = record(params._meta)
+    const call = meta?.['codex_approval_kind'] === 'mcp_tool_call' ? meta : undefined
+    const prefix = `Allow the ${params.serverName} MCP server to run tool `
+    const fallback = params.message.startsWith(prefix)
+      ? /^(?:"([\w.-]+)"|([\w.-]+))\?$/.exec(params.message.slice(prefix.length)) : null
+    const name = call?.['tool_name']
+    const tool = typeof name === 'string' && name !== '' ? name : fallback?.[1] ?? fallback?.[2]
+    const args = call?.['tool_params']
+    const hasArguments = call !== undefined && (args == null || record(args) !== undefined)
+    const standardMessage = tool !== undefined && [`${prefix}"${tool}"?`, `${prefix}${tool}?`].includes(params.message)
+    const reason = [standardMessage ? '' : visibleText(params.message), tool && !hasArguments ? 'Tool arguments were not provided.' : '']
+      .filter(Boolean).join('\n')
+    return {
+      approval: {
+        ...common, type: 'permission', asks: 'tool', summary: params.message,
+        reason: reason || null,
+        facts: [
+          { label: 'Server', value: visibleText(params.serverName) },
+          ...(tool ? [{ label: 'Tool', value: visibleText(tool) }] : []),
+          ...(hasArguments ? [{ label: 'Arguments', value: argumentWords(args ?? {}) }] : []),
+        ],
+        options: [
+          { id: 'allow', label: 'Allow once', intent: 'approve' },
+          { id: 'decline', label: 'Decline', intent: 'deny' },
+        ],
+      },
+      raw: new Map([['allow', { action: 'accept', content: {}, _meta: null }]]),
+    }
+  }
+  return {
+    approval: {
+      ...common, type: 'elicitation', server: params.serverName, message: params.message,
+      schema: params.mode === 'url' ? { url: params.url } : params.requestedSchema,
+    },
+    raw: new Map(),
+  }
+}
 
 /**
  * Turns a UI answer map back into the shape Codex expects for

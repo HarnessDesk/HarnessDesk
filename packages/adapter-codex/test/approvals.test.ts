@@ -316,7 +316,7 @@ test('a user-verification elicitation (0.155.0) is cancelled and said, never dra
   ])
 
   // The control: a form is still a question for the person.
-  const schema = { type: 'object', properties: {} } as const
+  const schema = { type: 'object', properties: { account: { type: 'string' } } } as const
   router.handle(
     {
       id: 8,
@@ -334,6 +334,37 @@ test('a user-verification elicitation (0.155.0) is cancelled and said, never dra
   assert.equal(asked[0].message, 'Which account?')
   assert.deepEqual(asked[0].schema, schema)
   assert.equal(answers.length, 1, 'a form waits for the person')
+})
+
+test('a fieldless MCP tool request waits for a one-time approval and answers with an elicitation result', () => {
+  const events: AgentEvent[] = []
+  const router = new ApprovalRouter(event => events.push(event))
+  const results: unknown[] = []
+  const params = {
+    threadId: 't1', turnId: 'turn-1', serverName: 'build-tools', environmentId: null,
+    mode: 'form', _meta: { codex_approval_kind: 'mcp_tool_call', tool_name: 'session_set_defaults', tool_params: { scheme: 'Example' } },
+    message: 'Allow the build-tools MCP server to run tool "session_set_defaults"?', requestedSchema: { type: 'object', properties: {} },
+  } as const
+  for (const decision of ['approve', 'deny', 'unexpected'] as const) {
+    router.handle({ id: 1, method: 'mcpServer/elicitation/request', params }, {
+      respond: result => results.push(result), fail: () => assert.fail('expected an elicitation result'),
+    }, () => undefined)
+    const asked = events.at(-1)
+    assert.ok(asked?.type === 'approval/requested' && asked.approval.type === 'permission')
+    const { approval } = asked
+    assert.deepEqual(approval.facts, [
+      { label: 'Server', value: 'build-tools' }, { label: 'Tool', value: 'session_set_defaults' },
+      { label: 'Arguments', value: 'scheme: "Example"' },
+    ])
+    assert.deepEqual(approval.options.map(option => [option.label, option.intent]), [['Allow once', 'approve'], ['Decline', 'deny']])
+    const option = approval.options.find(option => option.intent === decision)
+    router.respond(approval.id, option ? { type: 'option', optionId: option.id } : { type: 'content', value: {} })
+  }
+  assert.deepEqual(results, [
+    { action: 'accept', content: {}, _meta: null },
+    { action: 'decline', content: null, _meta: null },
+    { action: 'decline', content: null, _meta: null },
+  ])
 })
 
 for (const extra of [

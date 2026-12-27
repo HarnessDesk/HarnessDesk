@@ -84,6 +84,8 @@ describe('Approvals elicitation (#384)', () => {
 
   it('submits a content decision rather than an option decision when Send is clicked', () => {
     const store = mount(elicitationApproval)
+    expect(container.textContent).toContain('Please provide repository search parameters')
+    expect(container.textContent).not.toContain('"properties"')
 
     const buttons = container.querySelectorAll<HTMLButtonElement>('button')
     const sendButton = Array.from(buttons).find((b) => b.textContent?.includes('Send'))

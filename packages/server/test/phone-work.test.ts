@@ -8,7 +8,7 @@ import { PhoneWork, deskPhoneProjectRoots, phoneProjectRoots, phonePermissionCon
 import { boundLeadChatRead } from '../src/lead/chat-read.js'
 import type { StateStore } from '../src/state.js'
 import { assessApproval, isLowRiskCommand, lowRiskCommandKind, phoneApprovalId } from '../src/phone-thread.js'
-import { browserDeskResult } from '../src/browser-desk.js'
+import { browserDeskResult, browserRefusal } from '../src/browser-desk.js'
 
 const RT = runtimeId('agent-a')
 const SID = sessionId('s1')
@@ -57,6 +57,55 @@ const rig = (over: Partial<PhoneWorkPorts> = {}): Rig => {
 }
 
 const key = `${RT}:${SID}`
+
+test('phone and browser can decide a readable tool call once, with the entire call on the card', async () => {
+  const r = rig()
+  const base = {
+    type: 'permission', asks: 'tool', summary: 'Run the build tool', id: approvalId('tool-1'), sessionId: SID,
+    requestedAt: 1, options: [allow, deny],
+  } as const
+  const facts = [{ label: 'Server', value: 'build-tools' }, { label: 'Tool', value: 'session_set_defaults' }]
+  r.setPending([{ ...base, facts: [...facts, { label: 'Arguments', value: 'scheme: "Example"' }] }])
+  const thread = await r.work.threadRead({ id: key })
+  const card = thread.turns.find(turn => turn.type === 'approval')!
+  const full = 'Server: build-tools\nTool: session_set_defaults\nArguments: scheme: "Example"'
+  assert.equal(card.title, 'Run this tool?')
+  assert.equal(card.command, full)
+  assert.equal(card.denyLabel, 'Decline')
+  assert.equal(card.highRisk, true)
+  assert.equal(card.allowAtDesk, undefined)
+  const browser = browserDeskResult('workspace/thread/read', thread, ['read', 'answer']) as typeof thread
+  const browserCard = browser.turns.find(turn => turn.type === 'approval')!
+  assert.equal(browserCard.title, card.title)
+  assert.equal(browserCard.command, '')
+  assert.equal(browserCard.why, full)
+  assert.equal(browserCard.id, card.id)
+  assert.match(browserRefusal('workspace/approval/decide', { allow: true, scope: 'session' }, ['read', 'answer']) ?? '', /allowed once/)
+  await assert.rejects(r.work.approvalDecide({ id: card.id, session: key, allow: true, scope: 'session' }), /cannot be allowed for the whole session/)
+  await r.work.approvalDecide({ id: card.id, session: key, allow: true, scope: 'once' })
+  assert.deepEqual(r.responded.map(one => one.decision), [{ type: 'option', optionId: 'allow' }])
+  await assert.rejects(r.work.approvalDecide({ id: card.id, session: key, allow: true }), /not waiting any more/)
+
+  for (const [index, value] of [
+    undefined, 'scheme: "sk-placeholderSecret123"', 'path: "/outside/private.txt"', 'path: "/private"',
+    'path: "file:///etc/hosts"', 'path: "C:\\\\Users\\\\Jane"', `scheme: "${'test '.repeat(400)}"`,
+  ].entries()) {
+    r.setPending([{ ...base, id: approvalId(`hidden-tool-${index}`), facts: value === undefined ? facts : [...facts, { label: 'Arguments', value }] }])
+    const hiddenThread = await r.work.threadRead({ id: key })
+    const held = hiddenThread.turns.find(turn => turn.type === 'approval' && turn.state === 'pending')
+    assert.ok(held?.type === 'approval')
+    assert.equal(held.allowAtDesk, true)
+    assert.equal(held.command, 'Review the tool details on the desk.')
+    const browserThread = browserDeskResult('workspace/thread/read', hiddenThread, ['read', 'answer']) as typeof thread
+    const hidden = browserThread.turns.find(turn => turn.type === 'approval' && turn.state === 'pending')
+    assert.ok(hidden?.type === 'approval')
+    assert.equal(hidden.allowAtDesk, true)
+    assert.equal(hidden.why, held.command)
+    await assert.rejects(r.work.approvalDecide({ id: held.id, session: key, allow: true }), /too long or too sensitive/)
+    await r.work.approvalDecide({ id: held.id, session: key, allow: false })
+    assert.deepEqual(r.responded.at(-1).decision, { type: 'option', optionId: 'deny' })
+  }
+})
 
 test('an active seat permits the person’s replies and one-time decisions', async () => {
   let active = true
