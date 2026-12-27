@@ -28,7 +28,7 @@
 .button [data-slot='sidebar-menu-label'] { padding-inline-end: var(--hd-icon-target); }
 /* Crop the shared beginning of a long conversation title. The name itself
    keeps its own direction, including punctuation and numbers. */
-.labelEnd { display: block; direction: rtl; text-align: left; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.labelEnd, .row:has(.labelEnd) .badge [data-slot='chip-words'] > span { display: block; direction: rtl; text-align: left; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .button [data-slot='sidebar-menu-icon'] { width: var(--hd-space-4); height: var(--hd-space-4); }
 .button [data-slot='sidebar-menu-icon'] svg { width: var(--hd-space-4); height: var(--hd-space-4); display: block; }
 /* A glyph inside an inline wrapper (the hover-card trigger, a label span) sits on the text baseline of a 20px line box, a few pixels above the row's centre line; as a block it fills its wrapper and the slot centres it. */
@@ -180,8 +180,9 @@
   width: calc(100% - var(--seat-indent));
 }
 .row[data-left-prefix] .button [data-slot='sidebar-menu-label'] { padding-inline-end: 0; }
-/* A badge is a word beside the name, so the name gives way to it and the label's space is not left open before it. */
-.badge { flex: none; display: inline-flex; margin-inline-start: var(--hd-space-1); }
+/* The name gives way to the badge. Bound the badge to the label's content
+   box, leaving the flex gap and margin before it and the mark rail after it. */
+.badge { flex: none; display: inline-flex; min-inline-size: 0; max-inline-size: calc(100% - var(--hd-space-2) - var(--hd-space-1)); margin-inline-start: var(--hd-space-1); }
 .row[data-left-badged] .button [data-slot='sidebar-menu-label-content'] { flex: 0 1 auto; }
 .markPrefix { flex: none; margin-inline-end: calc(var(--hd-icon-target) + var(--hd-space-1)); white-space: nowrap; }
 

@@ -372,7 +372,7 @@ const SessionRow = memo(({
         if (event.key === 'Escape') { event.preventDefault(); setRenaming(false) }
       }} />} /> : <LeftColumnRow ref={rowRef} label={label} title={facts} keepLabelEnd={keepLabelEnd} selected={active && !suppressSelection} multiSelected={multiSelected}
       onClick={event => { if (onPick) onPick(summary, event); else void store.openSession(summary.id, { runtime: summary.runtime, browsing: true }) }}
-      {...(tell ? { badge: <Chip tone="neutral" variant="quiet" size="sm" label={tell} /> } : {})}
+      {...(tell ? { badge: <Chip tone="neutral" variant="quiet" size="sm" label={keepLabelEnd ? <span><bdi>{tell}</bdi></span> : tell} /> } : {})}
       icon={<SessionHoverCard session={currentSummary}><span aria-label={agentName}>{runtime ? <RuntimeMark runtime={runtime} size={16} /> : <AgentIcon size={16} />}</span></SessionHoverCard>}
       trailing={trailing} action={{ label: `Actions for ${label}`, expanded: menu.at !== null,
         onClick: event => { rowRef.current?.focus({ preventScroll: true }); if (multiSelected && onSelectionMenu) onSelectionMenu(event); else menu.open(event) } }} />}

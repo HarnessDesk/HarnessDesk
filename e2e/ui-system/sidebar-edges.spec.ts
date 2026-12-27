@@ -1,5 +1,6 @@
 import { expect, test, type Locator } from '@playwright/test'
 import { FRAME } from '../../packages/ui/src/design/frame'
+import type { AppSnapshot } from '../../packages/ui/src/state/store'
 
 const intersection = (a: { x: number; y: number; width: number; height: number }, b: { x: number; y: number; width: number; height: number }) =>
   a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
@@ -75,6 +76,45 @@ const expandProjects = async (sidebar: import('@playwright/test').Locator) => {
     if (await more.count()) await more.click()
   }
   await sidebar.evaluate(node => { if (node.contains(document.activeElement)) (document.activeElement as HTMLElement).blur() })
+}
+
+for (const theme of ['light', 'dark']) {
+  test('the end of a shared-start worktree title clears its unread dot in ' + theme, async ({ page }) => {
+    await page.goto('/preview.html?sidebar-structure&isolate&theme=' + theme)
+    await page.getByRole('combobox', { name: 'theme', exact: true }).selectOption(theme)
+    const sidebar = page.locator('#sidebar-structure')
+    await expect(sidebar).toBeVisible()
+    await page.evaluate(() => {
+      const { store } = (window as unknown as { __hdSidebarStructure: { store: {
+        getSnapshot(): AppSnapshot
+        patch(value: Partial<AppSnapshot>): void
+      } } }).__hdSidebarStructure
+      const seed = store.getSnapshot().history[3]!
+      const history = [2, 3].map(number => ({
+        ...seed, id: ('worktree-' + number) as typeof seed.id,
+        title: 'Review the conversation sidebar folding',
+        cwd: '/work/read-only-change-no-file-report-' + number,
+        repo: { root: seed.cwd, worktree: true },
+        git: { branch: 'harnessdesk/read-only-change-no-file-report-' + number },
+        lastCompletedAt: 90, lastOpenedAt: 50,
+      }))
+      store.patch({ history, historyIdentity: history, sessions: new Map(), teams: new Map(), approvals: [] })
+    })
+    const row = sidebar.locator('[data-left-row]').filter({ has: page.getByText('read-only-change-no-file-report-3', { exact: true }) })
+    const name = row.locator('[data-left-badge] [data-slot="chip-words"]')
+    const dot = row.locator('[data-left-mark] [data-slot="dot"]')
+    await expect(name).toBeVisible()
+    await expect(dot).toBeVisible()
+    for (const width of [200, 240, 280, 320]) {
+      await sidebar.evaluate((node, value) => { (node as HTMLElement).style.width = value + 'px' }, width)
+      for (const hovered of [false, true]) {
+        if (hovered) await row.hover()
+        else await page.mouse.move(0, 0)
+        const [label, mark] = await Promise.all([box(name), box(dot)])
+        expect(label.x + label.width, width + 'px, hovered=' + hovered).toBeLessThanOrEqual(mark.x)
+      }
+    }
+  })
 }
 
 test('hover actions take the rail and every trailing mark moves by the declared action count', async ({ page }, testInfo) => {
