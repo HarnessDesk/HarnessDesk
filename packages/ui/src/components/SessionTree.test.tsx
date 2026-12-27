@@ -6,9 +6,12 @@ import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import {
   runtimeId,
   approvalId,
+  itemId,
   sessionId,
   sessionKey,
+  turnId,
   wrapContext,
+  type CommandItem,
   type ConversationLineage,
   type RuntimeInfo,
   type GoalView,
@@ -3795,6 +3798,28 @@ it('marks a server failure only when it was not a requested stop', () => {
   expect(mark()).toBe('Background task failed')
   update({ tasks: new Map([[key, [{ ...task, state: 'stopped' }]]]) })
   expect(mark()).not.toBe('Background task failed')
+})
+
+it('clears a command failure from the sidebar when its turn completes', () => {
+  const one = summary({ id: 'retry-check', status: { type: 'idle' } })
+  const key = sessionKey(one.runtime, one.id)
+  const startedAt = 1_800_000_000_000
+  const command: CommandItem = { id: itemId('check'), type: 'command', command: 'pnpm test', cwd: one.cwd,
+    origin: 'agent', status: 'failed', actions: [], exitCode: 1 }
+  const turn = { id: turnId('reply'), startedAt, items: [command] }
+  const live: Session = { ...one, turns: [{ ...turn, status: 'inProgress' }], itemsLoaded: true }
+  const { update } = treeWith([], [one], [live])
+  const task = { id: 'check', itemId: command.id, label: 'Check the build', kind: 'command' as const,
+    state: 'failed' as const, stoppable: false, endedAt: startedAt + 2 }
+  update({ tasks: new Map([[key, [task]]]) })
+  const row = container.querySelector<HTMLButtonElement>('[data-region="session-row"] button')!
+  expect(row.title).toContain('Background task failed')
+
+  update({ sessions: new Map([[key, { ...live, turns: [{ ...turn, status: 'completed', completedAt: startedAt + 3 }] }]]) })
+  expect(row.title).not.toContain('Background task failed')
+
+  update({ tasks: new Map([[key, [{ ...task, endedAt: startedAt + 4 }]]]) })
+  expect(row.title).toContain('Background task failed')
 })
 
 it('distinguishes a failed background task from a pending approval', () => {

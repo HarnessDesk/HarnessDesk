@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { approvalId, runtimeId, sessionId, sessionKey, type LeadInbox } from '@harnessdesk/protocol'
+import { approvalId, runtimeId, sessionId, sessionKey, turnId, type LeadInbox } from '@harnessdesk/protocol'
 import type { AppSnapshot } from '../state/store'
 import { inboxWaiting } from './use-inbox-waiting'
 
@@ -149,6 +149,27 @@ it('lists background failures as outcomes, independently of needs-you rows', asy
   expect(rows).toMatchObject([{ title: 'Check the build', detail: 'Background task failed' }])
   rows[0]?.onOpen?.()
   expect(open).toHaveBeenCalledWith('agent', 'build')
+})
+
+it('drops a command that failed during a completed turn and keeps later failures', async () => {
+  const { backgroundFailures } = await import('./use-inbox-waiting')
+  const { emptySnapshot } = await import('../state/store')
+  const runtime = runtimeId('agent'), id = sessionId('build'), key = sessionKey(runtime, id)
+  const startedAt = 1_800_000_000_000
+  const session = { runtime, id, title: 'Check the build', cwd: '/work', status: { type: 'idle' } as const,
+    createdAt: startedAt, updatedAt: startedAt + 3, itemsLoaded: true,
+    turns: [{ id: turnId('reply'), status: 'completed' as const, startedAt, completedAt: startedAt + 3, items: [] }] }
+  const command = { id: 'check', label: 'Check', kind: 'command', state: 'failed', stoppable: false,
+    startedAt: startedAt + 1, endedAt: startedAt + 2 } as const
+  const snapshot = { ...emptySnapshot(), sessions: new Map([[key, session]]), tasks: new Map([[key, [command]]]) }
+  const open = vi.fn()
+  expect(backgroundFailures(snapshot, open)).toEqual([])
+
+  const server = { ...command, id: 'server', endedAt: startedAt + 4, server: { name: 'Preview', url: null } }
+  const job = { ...command, id: 'job', kind: 'other' as const, endedAt: startedAt + 5,
+    job: { plugin: 'build', kind: 'export', state: 'failed' as const } }
+  expect(backgroundFailures({ ...snapshot, tasks: new Map([[key, [command, server, job]]]) }, open))
+    .toMatchObject([{ title: 'Check the build', detail: '2 background tasks failed' }])
 })
 
 it('opens a consent by pending ID, without treating it as a Team or conversation', () => {
