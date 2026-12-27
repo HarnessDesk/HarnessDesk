@@ -77,6 +77,13 @@ describe('primaryShapeOf', () => {
   })
 })
 
+it('keeps an undated stop Out in Plans even when the next refresh failed', () => {
+  const stopped = report({ reached: 'spend_limit_reached', fetchedAt: 0, error: { message: 'Could not read usage' } })
+  const row = describeRow(stopped, NOON, {}, { lowerMs: NOON, upperMs: NOON + 1 })
+  expect(row.status).toBe('out')
+  expect(row.left.percent).toBeNull()
+})
+
 describe('shapeCountsOf', () => {
   it('counts every row by its shape, plus a total', () => {
     const shapes = ['windows', 'windows', 'allowance', 'balance', 'none'] as const

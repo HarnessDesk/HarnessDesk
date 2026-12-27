@@ -4,10 +4,11 @@ import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tempDir } from './scratch.js'
 
-import { isSilentUsage, runtimeId, trackedUsage, type AgentRuntime, type RuntimeId, type SpendSummary, type UsageReport } from '@harnessdesk/protocol'
+import { isSilentUsage, runtimeId, trackedUsage, usageStandingOf, type AgentRuntime, type RateLimits, type RuntimeId, type SpendSummary, type UsageReport } from '@harnessdesk/protocol'
 
 import { localUsageFor } from '../src/bootstrap.js'
 import { UsageService } from '../src/usage/service.js'
+import { allowanceOfReport } from '../src/usage/limit-reading.js'
 import { MeterAuthError, type MeterReading, type UsageMeter } from '../src/usage/meter.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
 import { LedgerStore } from '../src/ledger/store.js'
@@ -223,6 +224,120 @@ for (const fallbackAt of [1_000, 100_000]) test(`a fallback at ${fallbackAt} can
   assert.equal(report.lanes[0]?.usedPercent, 99)
   assert.equal(report.fetchedAt, 100_000)
   assert.ok(report.error, 'a successful read of an old file does not hide the failed refresh')
+})
+
+test('a stop without figures outlasts older readings and failed refreshes', async t => {
+  let now = 100_000
+  const old = { ...(await meter.read())!, fetchedAt: now - 30_000 }
+  let file = old
+  let live: RateLimits | Error | null = { account: old.account, lanes: [], reached: 'spend_limit_reached', fetchedAt: 0 }
+  const base = runtime(METERED)
+  const agent: AgentRuntime = { ...base, info: { ...base.info, capabilities: { ...base.info.capabilities, metered: true } },
+    getRateLimits: async () => { if (live instanceof Error) throw live; return live },
+  }
+  const usage = new UsageService({ runtimes: () => [agent], meters: new Map([[METERED, { ...meter, read: async () => file }]]),
+    now: () => now, onReport: () => {} })
+  t.after(() => usage.dispose())
+  const refresh = async () => (await usage.refresh(METERED, { byPerson: true }))[0]!
+
+  assert.equal(allowanceOfReport(await refresh(), now), 'spent', 'the older file cannot replace the stop on the first read')
+  live = new Error('offline')
+  now += 10_000
+  const failed = await refresh()
+  assert.equal(allowanceOfReport(usage.cached(METERED), now), 'spent')
+  assert.equal(usageStandingOf(failed, now).status, 'out')
+  assert.equal(failed.error?.message, 'offline')
+
+  live = { account: old.account, lanes: [], reached: 'spend_limit_reached', fetchedAt: 0 }
+  assert.equal(allowanceOfReport(await refresh(), now), 'spent')
+  live = { account: old.account, lanes: old.lanes, fetchedAt: 0 }
+  assert.equal(allowanceOfReport(await refresh(), now), 'spent', 'an undated reply cannot lift the stop')
+  live = null
+  file = { ...old, fetchedAt: 100_000 }
+  assert.equal(allowanceOfReport(await refresh(), now), 'spent', 'an equally dated reading cannot lift the stop')
+  file = { ...old, fetchedAt: now, lanes: [] }
+  assert.equal(allowanceOfReport(await refresh(), now), 'spent', 'a newer reply without allowance cannot lift the stop')
+  file = { ...file, credits: { remaining: 0, unit: 'USD' } }
+  assert.equal(allowanceOfReport(await refresh(), now), 'spent', 'a newer empty balance cannot lift the stop')
+  file = { ...old, account: 'other@example.com' }
+  assert.equal((await refresh()).account, old.account, 'a different account in an old file does not establish a sign-in change')
+  file = { ...old, fetchedAt: now }
+  assert.equal(allowanceOfReport(await refresh(), now), 'available')
+
+  live = { account: old.account, lanes: [], reached: 'spend_limit_reached', fetchedAt: 0 }
+  assert.equal(allowanceOfReport(await refresh(), now), 'spent')
+  live = { account: 'other@example.com', lanes: old.lanes, fetchedAt: now }
+  const replacement = await refresh()
+  assert.equal(replacement.account, 'other@example.com')
+  assert.equal(allowanceOfReport(replacement, now), 'available', 'a different signed-in account has its own allowance')
+})
+
+test('an unreadable file-only update preserves the stop beside recorded spend', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let now = 100_000
+  const reading = (await meter.read())!
+  const base = runtime(METERED)
+  const agent: AgentRuntime = { ...base, info: { ...base.info, capabilities: { ...base.info.capabilities, metered: true } },
+    getRateLimits: async () => ({ account: reading.account, lanes: [], reached: 'spend_limit_reached', fetchedAt: 0 }),
+  }
+  let fileReads = 0
+  const usage = new UsageService({ runtimes: () => [agent], meters: new Map([[METERED, { ...meter, read: async () => { fileReads++; return null } }]]),
+    spend: { spendFor: () => money(1) }, now: () => now, onReport: () => {} })
+  t.after(() => usage.dispose())
+  assert.equal(allowanceOfReport((await usage.refresh())[0]!, now), 'spent')
+  const before = fileReads
+  now += 60_000
+  usage.invalidate(METERED, 'file')
+  t.mock.timers.tick(150)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(fileReads, before + 1)
+  assert.equal(allowanceOfReport(usage.cached(METERED), now), 'spent')
+})
+
+test('a stop without figures expires at its named limit reset', async t => {
+  let now = 100_000
+  const old = { ...(await meter.read())!, fetchedAt: now - 30_000 }
+  const resetsAt = now + 10_000
+  const base = runtime(METERED)
+  const agent: AgentRuntime = { ...base, info: { ...base.info, capabilities: { ...base.info.capabilities, metered: true } },
+    getRateLimits: async () => ({ account: old.account, lanes: [{ ...old.lanes[0]!, usageKnown: false, resetsAt }], reached: 'weekly', fetchedAt: 0 }),
+  }
+  const usage = new UsageService({ runtimes: () => [agent], meters: new Map(), now: () => now, onReport: () => {} })
+  t.after(() => usage.dispose())
+  assert.equal(allowanceOfReport((await usage.refresh())[0]!, now), 'spent')
+  now = resetsAt
+  assert.equal(allowanceOfReport(usage.cached(METERED), now), 'unknown')
+  assert.equal(allowanceOfReport((await usage.refresh())[0]!, now), 'unknown', 'an undated repeat after the reset does not restore the stop')
+})
+
+test('a ledger update overtaken by a reported stop cannot publish the old allowance', async t => {
+  const now = 100_000
+  const old = (await meter.read())!
+  let limits: RateLimits = { account: old.account, lanes: old.lanes, fetchedAt: now - 1_000 }
+  const base = runtime(METERED)
+  const agent: AgentRuntime = { ...base, info: { ...base.info, capabilities: { ...base.info.capabilities, metered: true } },
+    getRateLimits: async () => limits,
+  }
+  let start!: () => void, release!: () => void
+  const started = new Promise<void>(resolve => { start = resolve })
+  const held = new Promise<void>(resolve => { release = resolve })
+  let settling = false
+  const usage = new UsageService({ runtimes: () => [agent], meters: new Map(), now: () => now, onReport: () => {},
+    spend: { spendFor: () => money(1) }, overlay: async report => {
+      if (settling && report.reached === null) { start(); await held }
+      return report
+    },
+  })
+  t.after(() => usage.dispose())
+  await usage.refresh()
+  settling = true
+  const ledger = usage.settleLedger()
+  await started
+  limits = { account: old.account, lanes: [], reached: 'spend_limit_reached', fetchedAt: 0 }
+  await usage.refresh(METERED, { byPerson: true })
+  release()
+  await ledger
+  assert.equal(allowanceOfReport(usage.cached(METERED), now), 'spent')
 })
 
 test('activity during an in-flight read gets a trailing read after the cooldown', async t => {

@@ -906,6 +906,10 @@ export const hasReading = (report: Pick<UsageReport, 'lanes' | 'credits'>): bool
   (report.credits !== null &&
     (report.credits.unlimited === true || (typeof report.credits.remaining === 'number' && Number.isFinite(report.credits.remaining))))
 
+/** An explicit stop can stand on its own, without a dated figure to go with it. */
+export const hasStopWithoutFigures = (report: Pick<UsageReport, 'lanes' | 'credits' | 'reached'>): boolean =>
+  report.reached !== null && !hasReading(report)
+
 /**
  * A refresh failed and the last good figures stand: the report carries an error and figures of its own, still dated
  * (`fetchedAt`) when they were read. The usage service keeps them rather than blanking the account (#2094), and a
@@ -994,7 +998,7 @@ export const markResetSinceRead = (report: UsageReport, now: number): UsageRepor
 export const usageStandingOf = (report: UsageReport, now: number): UsageStanding => {
   // A window has refilled since this was read: the figures are last cycle's, so nothing is known about now. Never
   // Ready (which would say there is room) and never Out (a spent window has since come back).
-  if (report.stale === 'reset') return { status: 'unknown', lane: null, left: null, runsOutAt: null, backAt: null, scopedOut: null }
+  if (report.stale === 'reset' && !hasStopWithoutFigures(report)) return { status: 'unknown', lane: null, left: null, runsOutAt: null, backAt: null, scopedOut: null }
   const lane = bindingLane(report.lanes)
   const left = lane ? remainingOf(lane) : null
   const reached = reachedLaneOf(report)
@@ -1004,9 +1008,8 @@ export const usageStandingOf = (report: UsageReport, now: number): UsageStanding
     report.lanes.find((each) => each.scope && each.placeholder !== true && remainingOf(each) === 0)
   const base = { lane, left: left === null ? null : Math.round(left), scopedOut: scopedOut ?? null }
 
-  // A failed read with nothing earlier to keep says nothing at all. One that kept its last good figures is judged on
-  // them below, as of when they were read.
-  if (report.error && !hasReading(report)) return { ...base, scopedOut: null, status: 'unknown', runsOutAt: null, backAt: null }
+  // After a failed read, a reported stop still stands and any kept figures are judged as of when they were read.
+  if (report.error && report.reached === null && !hasReading(report)) return { ...base, scopedOut: null, status: 'unknown', runsOutAt: null, backAt: null }
 
   // A balance beside unused models' figures is no answer either: it is what may be spent on top of a plan nobody read.
   if (report.reached === null && onlyUnusedModels(report.lanes)) return { ...base, status: 'unknown', runsOutAt: null, backAt: null }
