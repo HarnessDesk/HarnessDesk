@@ -227,6 +227,8 @@ test('signing in opens the app’s own page, once, and the assistant learns only
 })
 
 test('a task from an assistant starts carefully, counts against the day, and is followed to its changes', async t => {
+  // Keep both starts on the same local day, even when the test runs across midnight.
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 11, 26, 23, 59, 59) })
   const { host, agent, assistant, work } = await rig(t)
   execFileSync('git', ['init', '-q'], { cwd: work })
   await writeFile(join(work, 'a.txt'), 'one\n')
