@@ -341,7 +341,7 @@ try {
         // The Board asks the step's question, with what is still open, before it takes the word.
         await page.getByRole('menuitem', { name: 'Answer…', exact: true }).click()
         const question = page.getByRole('dialog')
-        await question.getByRole('radiogroup', { name: 'Answer', exact: true }).getByRole('radio', { name: /^merged/i }).click()
+        await question.getByRole('radiogroup', { name: 'Answer', exact: true }).getByRole('radio', { name: /^Approve/ }).click()
         await question.getByRole('button', { name: 'Record answer', exact: true }).click()
         await observe((cards, execution) => execution.state === 'settled' && cards.every(one => one.state === 'done'), 'contest completed')
         await tab('Overview')

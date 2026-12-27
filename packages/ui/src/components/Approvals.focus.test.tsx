@@ -157,6 +157,28 @@ it('takes no digit of a sentence being typed when it opens as its answer', () =>
   }
 })
 
+it('holds Escape up for no longer than the sentence, however often it is pressed', () => {
+  vi.useFakeTimers()
+  const composer = document.createElement('textarea')
+  document.body.appendChild(composer)
+  const press = (key: string, at: Element): void => {
+    act(() => { at.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })) })
+  }
+  try {
+    mount('pane-1', null)
+    composer.focus()
+    press('p', composer)
+    const store = mount('pane-1')
+    for (let at = 0; at < 3; at += 1) { press('Escape', card()!); vi.advanceTimersByTime(200) }
+    expect(store.respondToApproval).not.toHaveBeenCalled()
+    press('Escape', card()!)
+    expect(store.respondToApproval).toHaveBeenCalledOnce()
+  } finally {
+    vi.useRealTimers()
+    composer.remove()
+  }
+})
+
 it('leaves the keys alone while something covers the card', () => {
   /* A sidebar floating over a narrow window makes the pane under it inert.
      The keys are the sidebar's then: Escape is how it is put away, and denying

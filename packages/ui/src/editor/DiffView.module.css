@@ -23,7 +23,7 @@
 /* See `DiffViewProps.wrap`. `fixed` is what lets a cell wrap at all — and it makes the gutters' `1%`
    mean one percent of the table, which collapsed them to a character wide
    and stacked "10" down two lines. So under wrapping they take a real width:
-   the digits of the longest line number shown (`--diff-digits`, four at
+   the digits of the longest line number shown (`--diff-gutter`, four at
    least), plus the padding the cell already carries — the box is border-box,
    so the padding has to be added back or it eats the digits it was meant to
    sit beside. A number itself never wraps. */
@@ -34,7 +34,7 @@
 }
 
 .table[data-wrap] .gutter {
-  width: calc(var(--diff-digits, 4) * 1ch + 16px);
+  width: var(--diff-gutter, calc(4ch + 16px));
   white-space: nowrap;
   overflow-wrap: normal;
 }

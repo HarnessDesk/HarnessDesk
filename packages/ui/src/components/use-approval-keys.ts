@@ -23,8 +23,9 @@ export const TYPED_THROUGH_MS = 500
  * last had focus (#2382).
  *
  * `typedThrough` is until when a key is still the sentence a person was typing
- * when the card took the focus. Every such key moves it on by `TYPED_THROUGH_MS`, so
- * a digit further along the same sentence answers nothing either.
+ * when the card took the focus. Every character moves it on by `TYPED_THROUGH_MS`,
+ * so a digit further along the same sentence answers nothing either; Escape does
+ * not, so a person pressing it to get out is held up once at most.
  */
 export const useApprovalKeys = (scope: RefObject<HTMLElement | null>, enabled: boolean, docked: boolean,
   actions: readonly { readonly shortcut?: number; readonly onSelect: () => void; readonly disabled?: boolean }[],
@@ -38,7 +39,10 @@ export const useApprovalKeys = (scope: RefObject<HTMLElement | null>, enabled: b
          to the field), as the overlay does. */
       const inside = event.target instanceof Node && Boolean(scope.current?.contains(event.target))
       if ((docked || !fromAnywhere) && !inside) return
-      if (Date.now() < typedThrough.current) { typedThrough.current = Date.now() + TYPED_THROUGH_MS; return }
+      if (Date.now() < typedThrough.current) {
+        if (event.key.length === 1) typedThrough.current = Date.now() + TYPED_THROUGH_MS
+        return
+      }
       if (event.key === 'Escape' && deny) { event.preventDefault(); deny(); return }
       if (event.target instanceof Element && event.target.closest(TYPING)) return
       const action = actions.find(action => String(action.shortcut) === event.key && !action.disabled)

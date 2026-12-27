@@ -40,9 +40,9 @@ describe('DiffView wrapping', () => {
 
   it('keeps a line number whole: its column is as wide as the longest one, and it never wraps', () => {
     const at = (line: number) => renderToStaticMarkup(<DiffView diff={`@@ -${line},1 +${line},1 @@\n-was\n+is`} wrap />)
-    expect(at(4408)).not.toContain('--diff-digits')
-    expect(at(12044)).toContain('--diff-digits:5')
-    expect(diffCss).toMatch(/\.table\[data-wrap\] \.gutter \{[^}]*var\(--diff-digits, 4\)[^}]*white-space: nowrap/)
+    expect(at(4408)).not.toContain('--diff-gutter')
+    expect(at(12044)).toMatch(/--diff-gutter: ?calc\(5ch \+ 16px\)/)
+    expect(diffCss).toMatch(/\.table\[data-wrap\] \.gutter \{[^}]*var\(--diff-gutter, calc\(4ch \+ 16px\)\)[^}]*white-space: nowrap/)
   })
 
   it('renders the same rows either way — wrapping is presentation, not content', () => {

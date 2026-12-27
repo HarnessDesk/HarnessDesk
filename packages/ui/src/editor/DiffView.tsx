@@ -471,7 +471,7 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
       <div className={styles.scroll}>
         <table
           className={styles.table}
-          {...(shouldWrap ? { 'data-wrap': '', ...(digits > 4 ? { style: { '--diff-digits': digits } as CSSProperties } : {}) } : {})}
+          {...(shouldWrap ? { 'data-wrap': '', ...(digits > 4 ? { style: { '--diff-gutter': `calc(${digits}ch + 16px)` } as CSSProperties } : {}) } : {})}
           {...(inline ? { 'data-inline': '' } : {})}
         >
           <tbody>
