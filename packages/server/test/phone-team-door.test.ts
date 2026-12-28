@@ -213,6 +213,7 @@ const door = async (home?: string, withProject = false) => {
   const ctx = {
     phone: { state: () => attached?.state() ?? phoneLinkOff, pairing: () => attached!.pairing(), allow: (...a: never[]) => (attached!.allow as any)(...a),
       deny: (id: string) => attached!.deny(id), revoke: (d: string) => attached!.revoke(d) },
+    goals: { withListSnapshot: <T>(build: () => Promise<T>) => build() },
     phoneWork: work,
     phoneStarts: { view: () => starts.view(), set: async (revision: number, patch: { mayStart?: boolean; dailyStarts?: number }) => { const view = await starts.set(revision, patch); attached?.refresh(); return view } },
   } as unknown as HostContext

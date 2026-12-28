@@ -1,4 +1,5 @@
 import { teamLeadStage } from '../work-stage.js'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 
@@ -84,6 +85,7 @@ export interface GoalPlanePort extends GoalOperationPort {
   presentBoard?(board: TeamState): TeamState
   installProjection?(goal: string): void
   evidence(goal: string): Promise<BoardEvidence>
+  boardReader?(): (goal: string) => Promise<BoardEvidence>
   /** Every fact attributable to this Goal, by id — and the Seat that produced each, for `GoalReceipt['evidenceSeats']`. */
   evidenceIds(goal: string, project: string): Promise<readonly GoalReceiptEvidenceSeat[]>
   flow(goal: string): FlowRun | undefined
@@ -192,10 +194,16 @@ export class SeatBusyRefusal extends Error {
   }
 }
 
+interface GoalListSnapshot {
+  all: Promise<readonly GoalView[]> | undefined
+  open: boolean
+}
+
 /** Goals coordinate transactions; Team owns card and channel rules. */
 export class GoalPlane {
   readonly #assignments: Assignments
   readonly #wraps: Wraps
+  readonly #listSnapshot = new AsyncLocalStorage<GoalListSnapshot>()
   #lanes: LaneAllocator | null = null
   #lanePreferences: (() => import('@harnessdesk/protocol').LanePreferences) | null = null
   readonly #activity = new Map<string, NonNullable<GoalView['activity']>>()
@@ -271,9 +279,27 @@ export class GoalPlane {
     return this.#lanes.forSeat(seat)
   }
 
-  async list(root?: string): Promise<readonly GoalView[]> {
+  /** The Work rows, usage and Lead projections of one phone refresh share the same Team views. */
+  async withListSnapshot<T>(build: () => Promise<T>): Promise<T> {
+    const scope: GoalListSnapshot = { all: undefined, open: true }
+    try {
+      return await this.#listSnapshot.run(scope, build)
+    } finally {
+      scope.open = false
+      scope.all = undefined
+    }
+  }
+
+  list(root?: string): Promise<readonly GoalView[]> {
+    const scope = this.#listSnapshot.getStore()
+    if (root === undefined && scope?.open) return scope.all ??= this.#readList()
+    return this.#readList(root)
+  }
+
+  #readList(root?: string): Promise<readonly GoalView[]> {
+    const evidence = this.port.boardReader?.()
     return withCanonicalPaths(() => Promise.all(this.store.list().filter((one) => root === undefined || one.goal.root === root)
-      .map((one) => this.view(one.goal.id))))
+      .map((one) => this.view(one.goal.id, evidence))))
   }
 
   /**
@@ -281,7 +307,7 @@ export class GoalPlane {
    * Placements and the returned board share that capture. Claims keep their
    * raw dirty paths here, and the wire projection strips them for clients.
    */
-  async view(id: string): Promise<GoalView> {
+  async view(id: string, evidenceOf = (goal: string) => this.port.evidence(goal)): Promise<GoalView> {
     const captured = this.port.capture?.()
     const document = this.store.read(id)
     const seats = this.port.seats.all()
@@ -296,7 +322,7 @@ export class GoalPlane {
     let evidence: BoardEvidence | null = null
     let problem = this.#recoveryProblems.get(id) ?? this.store.problem
     try {
-      evidence = await this.port.evidence(id)
+      evidence = await evidenceOf(id)
     } catch (error) {
       problem = error instanceof Error ? error.message : String(error)
     }

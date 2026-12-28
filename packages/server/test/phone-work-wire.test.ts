@@ -113,6 +113,7 @@ const door = async (chooseModel = false, canDelete = false, session = conversati
   const ctx = {
     phone: { state: () => attached?.state() ?? phoneLinkOff, pairing: () => attached!.pairing(), allow: (...a: never[]) => (attached!.allow as any)(...a),
       deny: (id: string) => attached!.deny(id), revoke: (d: string) => attached!.revoke(d) },
+    goals: { withListSnapshot: <T>(build: () => Promise<T>) => build() },
     phoneWork: work,
     sessionIndex: { opened: (runtime: unknown, id: unknown) => { state.actions.push(['opened', runtime, id]) } },
     // The phone's stop is the person's: the host records it for the work ledger right before the stop is sent.

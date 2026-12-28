@@ -10,7 +10,7 @@ import type { SeatedAs } from '../registry.js'
 import { boardEvidence, freshnessReader, RunningChecks } from './board.js'
 import { assertCheckCleanup, recoverCheckProcesses } from './check-processes.js'
 import { CheckRuns } from './check-runs.js'
-import { readChecks, readChecksAt } from './checks-file.js'
+import { readChecks, readChecksAt, type ChecksFile } from './checks-file.js'
 import { readPullRequest, type GhInCheckout, type PullRequestRead } from './forge.js'
 import { boundPullRequest, repositoryOf } from '../findings/publication.js'
 import { Observer, type Look } from './observe.js'
@@ -84,6 +84,17 @@ export const cardStart = (
   lastDiffFrom: string | null | undefined,
   seatOpened: string | null | undefined,
 ): string | null => claimed ?? lastDiffFrom ?? seatOpened ?? null
+
+interface RoomRecords {
+  readonly records: EvidenceRecord[]
+  readonly lastCheckout: Map<number, EvidenceRecord>
+  readonly lastDiff: Map<number, EvidenceRecord>
+}
+
+interface BoardProjectRead {
+  readonly rooms: ReadonlyMap<string, RoomRecords>
+  readonly checks: ChecksFile
+}
 
 export class EvidencePlane {
   readonly #gh: GhInCheckout | undefined
@@ -237,15 +248,51 @@ export class EvidencePlane {
    * A room's evidence, read now: its project's facts for the room's cards, each
    * against its branch as it stands. Refuses a room the desk does not have.
    */
-  async board(room: string): Promise<BoardEvidence> {
+  board(room: string): Promise<BoardEvidence> {
+    return this.#board(room, project => this.#readBoardProject(project))
+  }
+
+  /** A Team list holds one project read, including for rooms reached through different worktrees. */
+  boardReader(): (room: string) => Promise<BoardEvidence> {
+    const projects = new Map<string, Promise<BoardProjectRead>>()
+    return room => this.#board(room, project => {
+      const held = projects.get(project)
+      if (held) return held
+      const reading = this.#readBoardProject(project)
+      projects.set(project, reading)
+      return reading
+    })
+  }
+
+  async #readBoardProject(project: string): Promise<BoardProjectRead> {
+    const { lines } = await this.store.read(project, 'evidence')
+    const rooms = new Map<string, RoomRecords>()
+    for (const line of lines) {
+      if (line.type !== 'evidence') continue
+      const record = line.record, card = record.card
+      if (!card) continue
+      let room = rooms.get(card.board)
+      if (!room) {
+        room = { records: [], lastCheckout: new Map(), lastDiff: new Map() }
+        rooms.set(card.board, room)
+      }
+      room.records.push(record)
+      // For the next look, use the last local fact in ledger order.
+      if (record.restored) continue
+      if (record.checkout) room.lastCheckout.set(card.id, record)
+      if (record.fact.kind === 'diff') room.lastDiff.set(card.id, record)
+    }
+    return { rooms, checks: await readChecks(project) }
+  }
+
+  async #board(room: string, readProject: (project: string) => Promise<BoardProjectRead>): Promise<BoardEvidence> {
     // Taken first, so a read that began later always carries the later stamp.
     const stamp = this.#nextStamp()
     const board = this.#port.board(room)
     if (!board) throw new Error(`There is no room ${room} on this desk.`)
     const project = await projectOf(board.cwd ?? board.root, board.root)
-    const { lines } = await this.store.read(project, 'evidence')
-    const checks = await readChecks(project)
-    const records = lines.flatMap((line) => (line.type === 'evidence' ? [line.record] : []))
+    const { rooms, checks } = await readProject(project)
+    const records = rooms.get(room)
     this.#lookAround(room, board, project, records)
     // One reason per check the file refuses — its first — and the file's own, when nothing in it can be read.
     const refused = new Map<string, string>()
@@ -256,7 +303,7 @@ export class EvidencePlane {
       room,
       stamp,
       project,
-      records,
+      records: records?.records ?? [],
       checks: checks.checks.map((check) => check.name),
       refused: [...refused].map(([name, why]) => ({ name, why })),
       unreadable: checks.problems.find((problem) => problem.check === undefined)?.text ?? null,
@@ -606,24 +653,21 @@ export class EvidencePlane {
    * settled card's diff is bounded to where it stopped (`until`, below); a
    * claimed one is measured all the way to its checkout's HEAD.
    */
-  #lookAround(room: string, board: TeamState, project: string, records: readonly EvidenceRecord[]): void {
+  #lookAround(room: string, board: TeamState, project: string, records: RoomRecords | undefined): void {
     if (this.#closed) return
     const looks: Look[] = []
     for (const intent of board.intents) {
       const holder =
         intent.state === 'claimed' && intent.claim ? this.#port.cwdOf(intent.claim.runtime, intent.claim.sessionId) : null
       // Where this desk last observed it: a fact a backup brought never says where to look.
-      const last = [...records]
-        .reverse()
-        .find((one) => !one.restored && one.card?.board === room && one.card.id === intent.id && one.checkout)
+      const last = records?.lastCheckout.get(intent.id)
       const cwd = holder ?? last?.checkout?.cwd ?? null
       if (!cwd || !this.observer.take(room, intent.id)) continue
       const seat = holder && intent.claim ? (this.seats.latestKeptOf(intent.claim.runtime, intent.claim.sessionId)?.id ?? null) : null
       /* Where the card's work began: its claim's own start while it is held;
          once it is not, the start its last diff was measured from — else the
          Seat this desk last saw on it. */
-      const lastDiff = [...records].reverse()
-        .find((one) => !one.restored && one.card?.board === room && one.card.id === intent.id && one.fact.kind === 'diff')
+      const lastDiff = records?.lastDiff.get(intent.id)
       const began = seat ?? (last?.seat ?? null)
       const since = cardStart(holder ? intent.claim?.head : null, lastDiff?.fact.kind === 'diff' ? lastDiff.fact.from : null,
         began ? this.seats.byId(began)?.checkout.head : null)

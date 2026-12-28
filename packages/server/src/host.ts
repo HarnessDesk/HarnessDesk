@@ -3088,6 +3088,7 @@ export class Host {
         }
       },
       evidence: (goal: string) => this.#evidence.board(goal),
+      boardReader: () => this.#evidence.boardReader(),
       evidenceIds: (goal: string, project: string) => this.#evidence.factIdsOfGoal(goal, project),
       flow: (goal: string) => this.#flows.runsFor(goal).find((run) => run.state === 'running' || run.state === 'stalled'),
       busy: (session) => {

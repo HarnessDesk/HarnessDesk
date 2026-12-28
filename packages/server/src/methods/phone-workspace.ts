@@ -10,7 +10,7 @@ import { sessionChanges } from './walkthrough.js'
  * methods (`methods/workspace.ts`) by name only; the phone's projection and action adapters live in `phone-work.ts`.
  */
 export const phoneWorkspaceMethods = {
-  'workspace/read': (ctx, params) => ctx.phoneWork.snapshot(params.refreshUsage),
+  'workspace/read': (ctx, params) => ctx.goals.withListSnapshot(() => ctx.phoneWork.snapshot(params.refreshUsage)),
   'workspace/sessions/list': (ctx, params) => ctx.phoneWork.sessionsList(params),
   // Current model membership is checked by PhoneWork before allocation and returns a phone problem.
   'workspace/team/start': (ctx, params) => ctx.phoneWork.teamStart(params),
