@@ -218,7 +218,7 @@ export const TeamOverview = ({ attention, uncheckedDone = 0, onBoard, onTask, on
                 <NeedsYouRow key={row.item.approval !== undefined
                   ? JSON.stringify([row.item.sessionKey ?? row.item.seat, row.item.approval])
                   : row.item.card !== null ? `card-${row.item.card}` : `${row.item.kind}-${row.item.seat}-${index}`} item={row.item}
-                  name={model.seats.find(one => one.seat === row.item.seat)?.name ?? null} answers={answers} onOpenSeat={onOpen} />
+                  name={model.seats.find(one => one.seat === row.item.seat)?.name ?? null} place={index} answers={answers} onOpenSeat={onOpen} />
               ) : <ListRow key={`${row.kind}-${index}`} title={words(row.title)}
                 subtitle={row.kind === 'publication' && findingsWait && row.reason === reason ? null : row.reason ? words(row.reason) : null} wrapSubtitle
                 trail={attentionAction(row) && <Button variant="outline" size="sm" title={row.kind === 'findings' ? 'You or the reviewer can resolve this wait in Findings.' : undefined} onClick={attentionAction(row)}>

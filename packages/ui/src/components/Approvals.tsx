@@ -619,7 +619,7 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
       icon={<AlertIcon />}
       queue={mine.length > 1 ? `1 of ${mine.length}` : undefined}
       focused={docked ? takeFocus : focused}
-      focusKey={approval.id}
+      focusKey={`${request.key} ${approval.id}`}
       actions={actions}
       placement={placement}
       beforeActions={reasoning && (

@@ -64,3 +64,22 @@ it('guards the fourth shortcut against typed-through input, then invokes the exp
   act(() => surface.dispatchEvent(new KeyboardEvent('keydown', { key: '4', bubbles: true })))
   expect(openPr).toHaveBeenCalledOnce()
 })
+
+it('takes no pointer press on an answer as it comes up, and opens what there is to read at once', () => {
+  vi.useFakeTimers()
+  const box = document.createElement('div'), root = createRoot(box), approve = vi.fn(), open = vi.fn()
+  document.body.append(box)
+  act(() => root.render(<LeadDecision type="result" id="result" title="Accept these changes?" pending={false} link={{ label: 'Open changes', run: open }} onApprove={approve} onDecline={vi.fn()} />))
+  clean.push(() => { act(() => root.unmount()); box.remove() })
+  const point = (name: string) => {
+    const target = [...box.querySelectorAll('button')].find(one => one.getAttribute('aria-label') === name)!
+    for (const type of ['pointerdown', 'mousedown', 'click']) act(() => { target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, detail: 1 })) })
+  }
+  point('Approve')
+  point('Open changes')
+  expect(approve).not.toHaveBeenCalled()
+  expect(open).toHaveBeenCalledOnce()
+  act(() => vi.advanceTimersByTime(600))
+  point('Approve')
+  expect(approve).toHaveBeenCalledOnce()
+})

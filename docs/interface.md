@@ -2250,6 +2250,19 @@ Escape, Tab or a click outside leave it on the picker.
   carries its command and says nothing of the sandbox, escalation, permissions
   or full access); **Grant additional access?** is kept for a request that
   widens, or might widen, what the agent may do.
+- A request comes up by itself, so **its answers take no press of the pointer in
+  their first 0.6 seconds**: a press already on its way to what stood there, the
+  second half of a double press, or one that began before the card did answers
+  nothing. Each request has its own time, so the second of two stacked requests
+  is not allowed by the press that answered the first; one conversation's card
+  says how many wait (**1 of 2**). The time starts over when answers hidden by
+  another tab, window or scroll come back, and when a row in a list moves up into
+  the place of one just answered. Nothing is drawn differently or disabled, the
+  focus stays where it was, and the next press works. The keyboard and a screen
+  reader answer as before, and what only opens something to read (**Open
+  conversation**, **Open changes**, disclosures) takes a press at once. The same
+  holds for a question's choices, Lead's decisions and waiting actions, the
+  Overview's answers and the browser hand-off bar.
 - A tool confirmation reads **Run this tool?**, with the server, tool and
   arguments, and offers **Allow once** and **Decline**. A phone or browser
   can allow the call once when it can show the complete request. A tool

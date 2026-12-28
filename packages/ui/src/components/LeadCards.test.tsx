@@ -339,3 +339,32 @@ it.each([
   expect(box.textContent).toContain(line)
   expect(box.textContent).not.toContain('agent prose must stay hidden')
 })
+
+it('takes no pointer press on a waiting action as it comes up, nor as it moves into the place of one answered', async () => {
+  vi.useFakeTimers()
+  try {
+    const box = document.createElement('div'); document.body.append(box); const root = createRoot(box)
+    const perform = vi.fn(async () => {})
+    const worker = (id: string) => ({ kind: 'worker-approval', id, runId: 'run', role: 'code reviewer', request: `read ${id}`, choices: ['yes-once', 'no'] })
+    const render = (ids: string[]) => act(() => root.render(<StoreProvider store={previewStore()}><LeadCards cards={[]} personActions={ids.map(worker)} contract={leadContract} onPerform={perform} onDecide={vi.fn()} onChanges={() => {}} onApprovals={() => {}} /></StoreProvider>))
+    clean.push(() => { act(() => root.unmount()); box.remove() })
+    const point = async () => {
+      const target = button(box, 'Yes once')
+      await act(async () => { for (const type of ['pointerdown', 'mousedown', 'click']) target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, detail: 1 })) })
+    }
+    render(['first', 'second'])
+    await point()
+    expect(perform).not.toHaveBeenCalled()
+    act(() => vi.advanceTimersByTime(600))
+    await point()
+    expect(perform).toHaveBeenCalledTimes(1)
+    render(['second'])
+    await point()
+    expect(perform).toHaveBeenCalledTimes(1)
+    act(() => vi.advanceTimersByTime(600))
+    await point()
+    expect(perform).toHaveBeenLastCalledWith({ id: 'second', contractDigest: leadContract.digest, choice: 'yes-once' })
+  } finally {
+    vi.useRealTimers()
+  }
+})

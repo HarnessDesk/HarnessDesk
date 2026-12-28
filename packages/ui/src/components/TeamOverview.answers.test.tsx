@@ -226,3 +226,29 @@ it.each(['answer','review'] as const)('uses the readable title for a person %s c
  expect(row.querySelector('[data-slot="list-row-subtitle"]')).toBeNull()
  expect(row.querySelector('[data-slot="list-row-title"]')?.className).not.toContain('truncate')
 })
+
+it('takes no pointer press on a request as its row comes up, nor as it moves into the place of one answered', () => {
+  vi.useFakeTimers()
+  try {
+    const first = command('a1', 'pnpm build'), second = command('a2', 'pnpm test')
+    const answers = fake([first, second])
+    const point = () => {
+      const target = buttonsIn(rows()[0]!).at(-1)!
+      for (const type of ['pointerdown', 'mousedown', 'click']) act(() => { target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, detail: 1 })) })
+    }
+    draw([item(), item({ approval: approvalId('a2') })], answers)
+    point()
+    expect(answers.respond).not.toHaveBeenCalled()
+    act(() => vi.advanceTimersByTime(600))
+    point()
+    expect(answers.respond).toHaveBeenCalledTimes(1)
+    draw([item({ approval: approvalId('a2') })], answers)
+    point()
+    expect(answers.respond).toHaveBeenCalledTimes(1)
+    act(() => vi.advanceTimersByTime(600))
+    point()
+    expect(answers.respond).toHaveBeenLastCalledWith(KEY, second, { type: 'option', optionId: 'yes' }, 'yes')
+  } finally {
+    vi.useRealTimers()
+  }
+})

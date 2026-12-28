@@ -17,7 +17,7 @@ export const LeadDecision = ({ id, type, title, pending, onApprove, onDecline, o
   const review = type === 'result' && Boolean(link)
   const [expanded, setExpanded] = useState(false)
   const actions: ApprovalDialogAction[] = [
-    ...(link ? [{ id: 'open', label: link.label, icon: review ? <DiffIcon /> : undefined, shortcut: 1, placement: 'safe' as const, onSelect: link.run }] : []),
+    ...(link ? [{ id: 'open', label: link.label, icon: review ? <DiffIcon /> : undefined, shortcut: 1, placement: 'safe' as const, opens: true, onSelect: link.run }] : []),
     ...(onApprove ? [{ id: 'approve', label: approveLabel, shortcut: link ? 3 : 2, placement: 'proceed' as const, disabled: pending, pending, onSelect: onApprove }] : []),
     ...(onDecline ? [{ id: 'decline', label: 'Decline', shortcut: link ? 2 : 1, placement: 'safe' as const, disabled: pending, pending, onSelect: onDecline }] : []),
     ...(onOpenPr ? [{ id: 'open-pr', label: 'Accept and open PR', shortcut: 4, placement: 'proceed' as const, disabled: pending, pending, onSelect: onOpenPr }] : []),

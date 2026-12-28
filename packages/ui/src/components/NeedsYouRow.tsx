@@ -1,4 +1,4 @@
-import { ActionError, ApprovalCode, ApprovalMeta, Button, Chip, ListRow, Text } from '../design'
+import { ActionError, ApprovalCode, ApprovalMeta, Button, Chip, ListRow, Text, useAnswerPress } from '../design'
 import type { ApprovalDetail, NeedsYouAnswers } from '../lib/needs-you'
 import { folderName } from '../lib/projects'
 import { sanitizeHtml, sanitizeText } from '../lib/sanitize'
@@ -49,10 +49,12 @@ const Detail = ({ detail }: { detail: ApprovalDetail }) => (
  * is shown with it. Where nothing can answer (no door, or none given) the row
  * is the sentence alone, as it was.
  */
-export const NeedsYouRow = ({ item, name, answers, onOpenSeat }: {
+export const NeedsYouRow = ({ item, name, place, answers, onOpenSeat }: {
   item: NeedsYouItem
   /** The Seat that asks, when there is one. */
   name: string | null
+  /** Where it stands in its list: a row that moves up into another's place takes no press at once. */
+  place?: number
   answers?: NeedsYouAnswers | undefined
   onOpenSeat?: ((seat: string) => void) | undefined
 }) => {
@@ -64,16 +66,17 @@ export const NeedsYouRow = ({ item, name, answers, onOpenSeat }: {
     ? answers.approvalRefusals(request.key, request.approval)
     : []
   const seat = item.seat
+  const press = useAnswerPress(request ? JSON.stringify([request.key, item.approval, place]) : undefined)
   const controls = step && answers
     ? <StepAnswer door={step} onAnswer={answers.answerStep} onPickAttempt={answers.pickAttempt} onSendBack={answers.sendBack} />
     : request && answers && item.approval !== undefined
       ? (
-        <div data-slot="request-answer" className="flex min-w-0 flex-col gap-2">
+        <div data-slot="request-answer" {...press.guard} className="flex min-w-0 flex-col gap-2">
           <Detail detail={request.detail} />
-          <div role="group" aria-label="Your answer" className="flex flex-wrap items-center gap-2">
+          <div ref={press.row} role="group" aria-label="Your answer" className="flex flex-wrap items-center gap-2">
             {request.choices.map((choice) => (
               <Button
-                key={choice.id} variant={choice.primary ? 'default' : 'outline'}
+                key={choice.id} data-answer="" variant={choice.primary ? 'default' : 'outline'}
                 disabled={refusals.some((refusal) => refusal.choiceId === choice.id)}
                 {...(choice.title ? { title: sanitizeText(choice.title) } : {})}
                 onClick={() => { void answers.respond(request.key, request.approval, choice.decision, choice.id) }}

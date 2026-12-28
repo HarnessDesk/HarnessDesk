@@ -1386,6 +1386,10 @@ the safety policy explicit and keeps the portal inside its conversation.
 The warning mark hangs in a gutter; title and body share one text column
 in both placements.
 
+A request comes up by itself, so its answers take no press of the pointer
+in their first moments, counted again for each request (`useAnswerPress`);
+`focusKey` is what names the request. A screen has nothing to remember.
+
 The overlay leaves the conversation readable: its scrim tints without a
 blur and takes no pointer, only the surface does, and its layer sits under
 the menus so the Inbox and other popovers open above a waiting request.

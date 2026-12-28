@@ -116,6 +116,7 @@ import {
   ToolPaneTabIcon,
   ToolPaneToolGroup,
   ToolbarGap,
+  useAnswerPress,
   useContextMenu,
   useSortable,
 } from '../design'
@@ -904,6 +905,7 @@ const useHandoff = (profile: string | null): Handoff | null => {
 export const BrowserHandoffBar = ({ handoff }: { handoff: Handoff }) => {
   const store = useStore()
   const [answering, setAnswering] = useState(false)
+  const press = useAnswerPress(`${handoff.key} ${handoff.approval.id}`)
   const answer = (optionId: string): void => {
     setAnswering(true)
     void store
@@ -913,24 +915,26 @@ export const BrowserHandoffBar = ({ handoff }: { handoff: Handoff }) => {
   const reason = handoff.approval.browser?.kind === 'handoff' ? handoff.approval.browser.reason : handoff.approval.reason ?? ''
   return (
     <NoticeHost size="compact" inset>
-      <Banner
-        tone="info"
-        role="status"
-        measure="container"
-        title={sanitizeText(handoff.approval.summary)}
-        actions={
-          <>
-            <BannerAction disabled={answering} onClick={() => answer(BROWSER_RETURNED)}>
-              Return control
-            </BannerAction>
-            <BannerAction variant="secondary" disabled={answering} onClick={() => answer(BROWSER_CANCELLED)}>
-              Cancel
-            </BannerAction>
-          </>
-        }
-      >
-        {sanitizeText(reason)}
-      </Banner>
+      <div ref={press.row} {...press.guard}>
+        <Banner
+          tone="info"
+          role="status"
+          measure="container"
+          title={sanitizeText(handoff.approval.summary)}
+          actions={
+            <>
+              <BannerAction data-answer="" disabled={answering} onClick={() => answer(BROWSER_RETURNED)}>
+                Return control
+              </BannerAction>
+              <BannerAction data-answer="" variant="secondary" disabled={answering} onClick={() => answer(BROWSER_CANCELLED)}>
+                Cancel
+              </BannerAction>
+            </>
+          }
+        >
+          {sanitizeText(reason)}
+        </Banner>
+      </div>
     </NoticeHost>
   )
 }

@@ -58,6 +58,8 @@ for (const scenario of ['refuse', 'allow', 'timeout', 'failure', 'stop', 'crash'
         else {
           await expect(page.getByText(/Upload build “42” for testing/).first()).toBeVisible(wait)
           expect((await jobs()).map(row => row.kind)).toEqual(['archive'])
+          // A card takes no press of the pointer in its first moments (`useAnswerPress`).
+          await page.waitForTimeout(700)
           await page.getByRole('button', { name: scenario === 'allow' ? 'Allow once' : 'Refuse', exact: true }).click()
         }
       } else if (scenario === 'restart') {
