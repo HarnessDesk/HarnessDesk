@@ -14260,7 +14260,8 @@ export class Host {
     }
     if (!alreadyAttached) this.#loadoutHandles.delete(live)
     this.#observeLoadout(runtime, id, record.session.cwd)
-    this.#logger.info('reopened a conversation whose agent had restarted', {
+    // Every window that shows a conversation comes through here, and one that is open is only handed back.
+    if (!priorLive) this.#logger.info('reopened a conversation its agent did not have open', {
       runtime: runtime.info.id,
       session: String(id),
     })
