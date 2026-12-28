@@ -8,6 +8,8 @@ import { emptySnapshot, type AppSnapshot, AppStore } from '../state/store'
 import type { ProjectGroup } from '../lib/projects'
 import { runtimeId, sessionId, sessionKey, type CaptureHealth, type HostMethodName, type HostParams, type SessionSummary, type WorkspaceEntry } from '@harnessdesk/protocol'
 import { captureHealth } from '../preview/provenance-fixture'
+import { ShellProvider } from '../panels/views'
+import { SessionTree } from './SessionTree'
 import { WorkspaceMenu } from './WorkspaceMenu'
 import { ChevronIcon, MoveFolderIcon } from './Icons'
 
@@ -231,6 +233,78 @@ it('shows a one-line path hint, exposes its full value as a title, and copies th
   expect(shown?.className).toContain('whitespace-nowrap')
   act(() => path.dispatchEvent(new MouseEvent('click', { bubbles: true })))
   expect(writeText).toHaveBeenCalledWith(absolute)
+})
+
+describe('Copy path from a project’s row in the sidebar', () => {
+  const main = '/projects/alpha'
+  const checkout = '/checkouts/alpha-fix'
+  const moved = '/moved/alpha'
+  const link = '/shortcut/alpha'
+  const entry = (path: string, realPath: string, root: string): WorkspaceEntry =>
+    ({ path, realPath, checkoutRoot: realPath, repo: { root, worktree: realPath !== root }, name: 'alpha', lastOpenedAt: 1 })
+  const chat = (id: string, cwd: string, root = cwd): SessionSummary => ({ id: sessionId(id), runtime: runtimeId('agent'), title: id,
+    preview: null, cwd, git: null, repo: { root, worktree: cwd !== root }, status: { type: 'notLoaded' }, createdAt: 1, updatedAt: 1,
+    archived: false }) as unknown as SessionSummary
+
+  /** The project's one row in the sidebar, its menu opened, over a disk where `gone` answers as given. */
+  const openProjectMenu = async (opened: WorkspaceEntry, history: SessionSummary[], gone: string | null,
+    answer: { state: 'missing' | 'unreachable'; found: string | null } = { state: 'missing', found: moved }) => {
+    const writeText = vi.fn(async () => {})
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    const store = new AppStore('ws://localhost:0/')
+    Object.assign(store.getSnapshot(), { ...emptySnapshot(), status: 'open', workspace: opened, workspaces: [opened], history })
+    vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName, params: unknown) => {
+      if (method !== 'workspace/locate') return method.endsWith('/list') ? [] : null
+      return (params as HostParams<'workspace/locate'>).paths.map((path) => path === gone
+        ? { path, message: 'alpha has moved.', ...answer }
+        : { path, state: 'present' })
+    }) as never)
+    await act(async () => root.render(
+      <StoreProvider store={store}>
+        <ShellProvider actions={{ chooseProject: () => {}, signIn: () => {}, openUsage: () => {}, openRuntimes: () => {}, openAgents: () => {}, reviewImports: () => {} }}>
+          <SessionTree now={2} />
+        </ShellProvider>
+      </StoreProvider>,
+    ))
+    const heads = [...container.querySelectorAll<HTMLElement>('[draggable="true"]')]
+    expect(heads).toHaveLength(1)
+    act(() => heads[0]!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true })))
+    // The host says where a folder is now a few turns after it is asked.
+    for (let turn = 0; turn < 4; turn += 1) await act(async () => {})
+    return { path: row('Copy path'), writeText }
+  }
+
+  it.each([
+    { scenario: 'a chat’s worktree is open', opened: entry(checkout, checkout, main),
+      history: [chat('main', main), chat('fix', checkout, main)], gone: null, folder: main },
+    { scenario: 'the project was opened again through a link', opened: entry(link, moved, moved),
+      history: [chat('before', link)], gone: null, folder: moved },
+    { scenario: 'the project’s folder moved', opened: entry(main, main, main),
+      history: [chat('main', main)], gone: main, folder: moved },
+    { scenario: 'the project moved while a chat’s worktree is open', opened: entry(checkout, checkout, main),
+      history: [chat('main', main), chat('fix', checkout, main)], gone: main, folder: moved },
+  ])('shows and copies a folder that exists when $scenario', async ({ opened, history, gone, folder }) => {
+    const { path, writeText } = await openProjectMenu(opened, history, gone)
+    expect(path.getAttribute('title')).toBe(folder)
+    expect(path.querySelector('[data-menu-hint] [data-slot="middle-truncate"] .sr-only')?.textContent).toBe(folder)
+    act(() => path.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(folder)
+  })
+
+  it.each([
+    { scenario: 'gone', state: 'missing' as const, opened: entry(main, main, main), history: [chat('main', main)] },
+    { scenario: 'gone while a chat’s worktree is open', state: 'missing' as const, opened: entry(checkout, checkout, main),
+      history: [chat('main', main), chat('fix', checkout, main)] },
+    { scenario: 'not this account’s to enter', state: 'unreachable' as const, opened: entry(main, main, main),
+      history: [chat('main', main)] },
+  ])('offers no path when the project’s folder is $scenario and nowhere else is known', async ({ state, opened, history }) => {
+    const { path, writeText } = await openProjectMenu(opened, history, main, { state, found: null })
+    expect(path.hasAttribute('disabled') || path.getAttribute('aria-disabled') === 'true').toBe(true)
+    expect(path.textContent).toBe('Copy path')
+    expect(path.getAttribute('title')).toBeNull()
+    act(() => path.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+    expect(writeText).not.toHaveBeenCalled()
+  })
 })
 
 /**

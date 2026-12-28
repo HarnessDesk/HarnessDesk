@@ -810,8 +810,12 @@ missing data.
 
 Project actions are grouped as starts, folder tools, arrangement and project
 removal. Pin or Unpin sits beside a **Move** flyout for Move up, Move down or
-Restore automatic order. Copy path shows a home-shortened path and copies the
-absolute path. Conversation actions are Rename and Pin, then **Mark as unread**
+Restore automatic order. Copy path shows and copies the absolute path of the
+project's folder, even while the open chat works in a worktree of the project;
+if that folder has moved and the desk has found it, the path is the new one, and
+if the folder is gone or closed to this account with no other one found, Copy
+path is unavailable.
+Conversation actions are Rename and Pin, then **Mark as unread**
 (only on a conversation that has finished a turn and is not already new), Open on the right,
 Branch from here and Copy title, then Archive and Remove from HarnessDesk. When
 the desk holds the only copy, the removal row says so. Delete everywhere follows

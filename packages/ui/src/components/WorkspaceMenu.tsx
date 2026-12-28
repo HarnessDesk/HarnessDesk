@@ -161,8 +161,17 @@ const WorkspaceRows = ({
   const [failedRead, setFailedRead] = useState<{
     root: string; path?: string; identity?: string; folderAvailable: boolean
   } | null>(null)
+  /* New session and Copy path take the project's folder, not the checkout the
+     open chat happens to work in. Any other opened folder is kept as it was
+     captured: a row's recorded spelling can lead elsewhere since. */
+  const projectFolder = current ? newSessionRootOf(snapshot.workspace, actualRoot) : actualRoot
   // A folder that is gone is said as gone, with the way back, and Git is never asked about it.
-  const located = useFolderWhereabouts([actualRoot])(actualRoot)
+  const whereabouts = useFolderWhereabouts([actualRoot, projectFolder])
+  const located = whereabouts(actualRoot)
+  /* Where the host found a project folder that moved, that is the path worth
+     copying. A folder that is gone with nowhere found leaves no path to give. */
+  const projectGone = absentFolder(whereabouts(projectFolder))
+  const copiedPath = projectGone ? projectGone.found : projectFolder
   const absent = absentFolder(located)
   const answered = located !== undefined
   const wayBack = absent && folderWayBack(absent, snapshot.home)
@@ -315,7 +324,7 @@ const WorkspaceRows = ({
         label="New session"
         hint={current || needsOpen ? undefined : 'Switches to this folder first.'}
         disabled={needsOpen || !ready}
-        onSelect={() => void store.startSessionIn(current ? newSessionRootOf(snapshot.workspace, actualRoot) : actualRoot)}
+        onSelect={() => void store.startSessionIn(projectFolder)}
       />
       {!isRepo ? (
         <MenuItem
@@ -371,9 +380,10 @@ const WorkspaceRows = ({
       <MenuItem
         icon={<CopyIcon size={14} />}
         label="Copy path"
-        hint={<MiddleTruncate>{actualRoot}</MiddleTruncate>}
-        title={actualRoot}
-        onSelect={() => void navigator.clipboard?.writeText(actualRoot)}
+        hint={copiedPath === null ? undefined : <MiddleTruncate>{copiedPath}</MiddleTruncate>}
+        title={copiedPath ?? undefined}
+        disabled={copiedPath === null}
+        onSelect={() => { if (copiedPath !== null) void navigator.clipboard?.writeText(copiedPath) }}
       />
       <MenuItem
         icon={<SettingsIcon size={14} />}
