@@ -35,7 +35,7 @@ import { conversationFolder, terminalCwdForSnapshot } from '../lib/terminal-scop
 import { type TeamChatLayout, type TeamFramePage } from './layout'
 import { replaceTeamPayload } from './workbench'
 import { settleConversationTool, conversationToolContext, fixedToolRefusal, forgetFrameSubject, supportsFixedTool, admitFixedTool, chooseSubjectTool, addSubjectToolTab, closeWorkToolTab as closeToolTab, selectWorkToolTab as selectToolTab, toolOf, revealFixedTool, type WorkTool } from './frame-tools'
-import { activeView, fixedSubject, isolateSessionBrowserProfiles, normalizeFixedWorkbench } from './workbench'
+import { activeView, fixedSubject, isolateSessionBrowserProfiles, normalizeFixedWorkbench, withoutSessionBrowser } from './workbench'
 import { readTeamsPrefs, teamListRow } from '../lib/teams-list'
 import { transcriptFingerprint, transcriptSessionFingerprint } from './transcript-fingerprint'
 import { teamsInput } from '../lib/teams-snapshot'
@@ -3952,6 +3952,7 @@ export class AppStore {
 
   /** Closes an archived conversation's pane, and says whether that left a new-session page in its worktree. */
   #closeArchived(key: SessionKey): boolean {
+    this.#closeSessionBrowser(key)
     const pane = panes(this.#snapshot.layout.root).find((entry) => sessionOf(entry) === key)
     if (!pane) return false
     const wasFocused = focusedPane(this.#snapshot.layout).id === pane.id
@@ -3963,6 +3964,27 @@ export class AppStore {
     const left = findPane(this.#snapshot.layout, pane.id)
     const drafted = left !== undefined && left.view.kind === 'conversation' && !sessionOf(left)
     return wasFocused && drafted && Boolean(this.#snapshot.workspace?.repo?.worktree)
+  }
+
+  /**
+   * Closes the browser an archived conversation worked in, here and in the saved
+   * layout of every other folder. Left open it is loaded again at each start, a
+   * process of its own for a page whose server went with the conversation.
+   */
+  #closeSessionBrowser(key: SessionKey): void {
+    const { runtime, id } = splitSessionKey(key)
+    const profile = sessionBrowserProfile(runtime, id)
+    this.closeBrowser(profile)
+    const here = this.#snapshot.workspace?.path
+    const changed = Object.entries(this.#layouts ?? {}).flatMap(([path, raw]) => {
+      if (path === here) return []
+      const saved = readWorkbench(raw)
+      const next = saved && withoutSessionBrowser(saved, profile)
+      return next && next !== saved ? [[path, next] as const] : []
+    })
+    if (!changed.length) return
+    this.#layouts = { ...this.#layouts, ...Object.fromEntries(changed) }
+    this.#persistLayouts()
   }
 
   /** Where an archived conversation went, with the way there: its row just leaves the list. */
@@ -11963,6 +11985,7 @@ export class AppStore {
           : {}
       this.#discardUnsavedStartupChat()
       if (this.#snapshot.workspace) this.#restoreLayout(this.#snapshot.workspace.path)
+      this.#tidyLayouts(this.#snapshot.workspaces)
       const savedOptions = preferences['draftDefaultOptions']
       if (typeof savedOptions === 'object' && savedOptions !== null && !Array.isArray(savedOptions)) {
         for (const [runtime, options] of Object.entries(savedOptions)) {
@@ -12260,6 +12283,52 @@ export class AppStore {
 
   #folderCleared = false
   #recentRead = 0
+  #layoutsTidied = false
+
+  /**
+   * Once a start, when both lists are here: a layout is kept for a folder that is
+   * still listed. Each conversation's own worktree saves one, and nothing took it
+   * away with the worktree, so the file every pane change writes only grew.
+   */
+  #tidyLayouts(workspaces: readonly { readonly path: string }[]): void {
+    if (this.#layoutsTidied || !this.#layouts || !workspaces.length) return
+    this.#layoutsTidied = true
+    const listed = new Set(workspaces.map(one => one.path)).add(this.#snapshot.workspace?.path ?? '')
+    const kept = Object.entries(this.#layouts).filter(([path]) => listed.has(path))
+    if (kept.length !== Object.keys(this.#layouts).length) {
+      this.#layouts = Object.fromEntries(kept)
+      this.#persistLayouts()
+    }
+    void this.#closeArchivedBrowsers()
+  }
+
+  /**
+   * The browsers of conversations that were archived with nothing here to see it:
+   * on the phone, in the agent's own window, or by a version that left them open.
+   * Their conversation is in no list, so nobody could find the page to close it.
+   */
+  async #closeArchivedBrowsers(): Promise<void> {
+    const looking = new Set<SessionKey>()
+    for (const workbench of [this.#snapshot.workbench, ...Object.values(this.#layouts ?? {}).map(raw => readWorkbench(raw))]) {
+      for (const { mounted: { view } } of workbench ? mountedViewsIn(workbench) : []) {
+        const owner = view.kind === 'browser' && view.profile ? browserProfileSession(view.profile) : null
+        if (owner) looking.add(sessionKey(owner.runtime, owner.sessionId))
+      }
+    }
+    for (const pane of panes(this.#snapshot.layout.root)) { const key = sessionOf(pane); if (key) looking.delete(key) }
+    let cursor: string | undefined
+    try {
+      while (looking.size) {
+        const page = await this.transport.request('session/index', { archived: 'only', pageSize: 500, ...(cursor ? { cursor } : {}) })
+        for (const row of page.data) {
+          const key = sessionKey(row.runtime, row.id)
+          if (looking.delete(key)) this.#closeSessionBrowser(key)
+        }
+        if (!page.nextCursor || page.nextCursor === cursor) return
+        cursor = page.nextCursor
+      }
+    } catch { /* The next start asks again. */ }
+  }
   #startupWorkspace: { path: string; navigation: number } | null = null
 
   #discardUnsavedStartupChat(): void {
@@ -12315,6 +12384,7 @@ export class AppStore {
         if (current?.realPath && workspace?.path === current.realPath) this.#keepWorkbench(this.#snapshot.workbench)
         else this.#restoreLayout(workspace?.path ?? null)
       }
+      this.#tidyLayouts(workspaces)
       void this.loadWorktrees()
     } catch (error) {
       if (read === this.#recentRead) this.infoNotice('warning', describe(error))

@@ -149,6 +149,49 @@ it('confirms one reviewed batch and names a changed folder among successful disc
   expect(document.querySelector('[title="The worktree changed. Review it again."]')?.textContent).toContain('Conversation two')
 })
 
+it('leaves the person free while a batch is discarded, and says how it ended wherever they are', async () => {
+  const rows = ['one', 'two', 'other'].map(id => ({
+    ...summary(id, 'fake'),
+    worktree: { path: `/synthetic/worktrees/${id}`, branch: `harnessdesk/${id}`, state: 'kept' as const },
+  }))
+  const waiting: (() => void)[] = []
+  const { request, store } = await mount([runtime('fake', 'Demo Agent')], { fake: rows }, {}, async (method, { sessionId }) => {
+    if (method === 'session/discardIgnoredWorktree') return new Promise<null>(resolve => { waiting.push(() => {
+      rows.splice(0, 1)
+      resolve(null)
+    }) })
+    return { modified: sessionId === 'other', ignored: true, detached: false, bytes: 1024, stamp: sessionId === 'other' ? null : sessionId }
+  })
+  const notice = vi.fn()
+  Object.assign(store, { notice })
+  const section = () => container.querySelector('section[aria-label="Kept worktrees"]')
+  const reviewsOf = (id: string) => request.mock.calls.filter(([method, params]) => method === 'session/keptWorktreeReview' && params.sessionId === id).length
+  await act(async () => button('Discard 2 · 2 KB')!.click())
+  await act(async () => dialogButton('Discard 2')!.click())
+  expect(document.querySelector('[role="alertdialog"]')).toBeNull()
+  expect(button('Discarding 1 of 2…')?.disabled).toBe(true)
+  const before = reviewsOf('other')
+  await act(async () => waiting[0]!())
+  expect(button('Discarding 2 of 2…')?.disabled).toBe(true)
+  expect(section()?.textContent).not.toContain('Conversation one')
+  expect(section()?.textContent).toContain('Conversation otherUncommitted changes')
+  expect(reviewsOf('other')).toBe(before)
+
+  // Another page, and back: the batch went on, and is still there to see.
+  const page = (shown: boolean) => act(async () => root.render(<StoreProvider store={store}>{shown && <ArchiveSection />}</StoreProvider>))
+  await page(false)
+  await page(true)
+  expect(button('Discarding 2 of 2…')?.disabled).toBe(true)
+  await page(false)
+  await act(async () => waiting[1]!())
+  expect(notice.mock.calls).toEqual([['info', '2 worktrees discarded.']])
+  await page(true)
+  expect(section()?.textContent).toContain('2 worktrees discarded')
+  await page(false)
+  await page(true)
+  expect(section()?.textContent).not.toContain('discarded')
+})
+
 it('offers the measured folders while other folders are still being checked', async () => {
   const rows = ['first', 'waiting'].map(id => ({
     ...summary(id, 'fake'),

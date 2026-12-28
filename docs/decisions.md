@@ -12063,3 +12063,26 @@ of them.
 - **Nobody at the window, a new chat's options wait.** Another program can open
   projects in a window nobody looks at, and each would have started the selected
   agent. They are read when somebody comes back.
+
+## What a conversation leaves behind goes with it — 2026-12-27
+
+Forty-nine conversations of one day, each in its own worktree, were archived
+together and what stayed was counted. The desk still listed 43 folders that no
+longer existed, kept a window layout for each and, at every start, loaded seven
+pages whose servers had gone with their conversations.
+
+- **A worktree is not a project.** Opening one lists it, for its identity and
+  its shell grant. The list holds fifty, so fifty conversations pushed out every
+  project not opened since, and its Approvals choice with it. Worktrees the desk
+  made are counted apart. Rejected: not listing them, which many readers of the
+  list depend on while the folder is there.
+- **A removed worktree is dropped at the next start, not at once.** Undo and
+  Restore make it again within the same run, and its layout is still wanted then.
+  Only a folder of the desk's own that is truly absent goes; a project on a disk
+  that is not connected stays. A layout is kept for a folder that is listed.
+- **Archive closes the conversation's browser**, as it closes its pane. Undo
+  opens neither again.
+- **Discarding a batch does not hold the window.** One folder of installed
+  packages takes about twenty seconds, nineteen took seven minutes, all of it
+  under a dialog with nothing to decide. Rejected: moving the folders aside and
+  deleting them later, which would report as gone what still fills the disk.

@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { lstat, mkdir, readdir, readFile, realpath, rm, rmdir, stat } from 'node:fs/promises'
+import { mkdir, readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, parse, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
@@ -19,6 +19,7 @@ import { withGitMutation } from './git-mutation.js'
 import { gitReason } from './git-reason.js'
 import { mergeBack, mergeState } from './merge-back.js'
 import { pathWithin, worktreePathKey } from './path-identity.js'
+import { lstat, readdir, realpath, rm, rmdir, stat } from './plain-fs.js'
 
 /**
  * Git worktrees, one per conversation that asks for one.

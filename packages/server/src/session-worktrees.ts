@@ -1,5 +1,4 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { access, lstat, realpath, stat } from 'node:fs/promises'
 import { join, resolve, relative, sep } from 'node:path'
 import { findOption, SessionFolderGoneError, type AgentSession, type CeilingControl } from '@harnessdesk/protocol'
 import type { HostParams, HostResult, RuntimeId, SessionBranches, SessionId, SessionReopenFolder, StorageCandidate, StorageKeptWorktree, Worktree } from '@harnessdesk/protocol'
@@ -10,6 +9,7 @@ import { diskBytes } from './storage-walk.js'
 import { inventory } from './git-worktree.js'
 import { isMissingWorkspaceFileError, measureWorkspaceFolder, readWorkspaceFolder, sameWorkspaceFolder } from './workspace.js'
 import { canonicalPath, pathWithin, worktreePathKey } from './path-identity.js'
+import { access, lstat, realpath, stat } from './plain-fs.js'
 
 type ArchiveReview = Omit<HostResult<'session/keptWorktreeReview'>, 'inUse'> & { readonly state: string }
 const ARCHIVE_REVIEW_MS = 5 * 60_000
