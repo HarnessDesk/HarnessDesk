@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto'
 import type { Stats } from 'node:fs'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 
 import { gitFiltersOff, gitMergeDriversOff } from './git-hardening.js'
 import { readGit, streamGitFields } from './git-read.js'
 import { GIT_REASON_NAMES, gitReason } from './git-reason.js'
 import { isSha } from './git-revision.js'
-import { lstat, readdir, readFile, readlink } from './plain-fs.js'
+import { lstat, readdir, readFile, readlink, realpath } from './plain-fs.js'
 
 /**
  * Before Git writes in a person's checkout: which of their files stand where
@@ -118,6 +118,58 @@ const leavesOut = (root: string): Promise<boolean> =>
 const headOf = (root: string): Promise<string | null> =>
   git(root, ['rev-parse', '-q', '--verify', 'HEAD']).then(out => out.trim(), unless1(null))
 
+/** Settings with which Git may settle in earnest what conflicts in the preview, each with the one value that changes nothing. */
+const SETTLING: readonly (readonly [key: string, harmless: RegExp])[] = [
+  ['merge.renormalize', /^(?:false|no|off|0|)$/i],
+  // A preview merges by `histogram` whatever this says, and a rebase does not.
+  ['diff.algorithm', /^histogram$/i],
+  ['pull.twohead', /^ort$/],
+  ['rebase.backend', /^merge$/],
+]
+
+/** Where a file is once every link is followed, also one that is not there yet; null for a link to such a one. */
+const placeOf = async (file: string): Promise<string | null> => {
+  const real = await realpath(file).catch(absent)
+  if (real) return real
+  if (await lstat(file).catch(absent)) return null
+  const above = await placeOf(dirname(file))
+  return above && join(above, basename(file))
+}
+
+/** Whether Git reads attributes, a `merge` one perhaps, from a file the checkout itself holds: that changes on the way. */
+const attributesWithin = async (root: string): Promise<boolean> => {
+  const top = await realpath(root)
+  for (const args of [['var', 'GIT_ATTR_GLOBAL'], ['rev-parse', '--path-format=absolute', '--git-path', 'info/attributes']]) {
+    // Git before 2.41 cannot say which file it is.
+    const named = await git(root, args).then(out => out.replace(/\r?\n$/, ''), () => null)
+    if (!named) return true
+    const place = await placeOf(resolve(root, named))
+    if (!place) return true
+    const from = relative(top, place)
+    const [first = ''] = from.split(/[\\/]/)
+    if (first !== '..' && !isAbsolute(from) && !isGitFolder(first)) return true
+  }
+  return false
+}
+
+/**
+ * Whether a conflict in the preview may be none in earnest, so that Git goes on
+ * to the steps after it. A preview merges as Git does but for this: no driver
+ * of the person's, none of `SETTLING`, and the attributes the checkout has now.
+ * Clean and smudge filters, and a resolution Git remembers (`rerere`), settle
+ * nothing: Git stops there all the same.
+ */
+const maySettle = async (root: string, writes: Writes): Promise<boolean> => {
+  for (const path of writes.keys()) if (fold(basename(path)) === '.gitattributes') return true
+  const listed = await git(root, ['config', '-z', '--get-regexp', `^(${SETTLING.map(([key]) => key.replace('.', String.raw`\.`)).join('|')})$`]).catch(unless1(''))
+  for (const setting of listed.split('\0').filter(Boolean)) {
+    const [key, value] = setting.split('\n')
+    // A name without a value says yes.
+    if (value === undefined || !SETTLING.find(([name]) => name === key)?.[1].test(value)) return true
+  }
+  return attributesWithin(root)
+}
+
 /**
  * Merges tried in Git's object store alone, to learn every path the real one
  * writes: a file can land where this side renamed its folder to. No filter and
@@ -128,17 +180,21 @@ const headOf = (root: string): Promise<string | null> =>
  * folder of its name, which Git moves to a name of its own making (`thing~` and
  * words that differ from one verb to the next). And `unsure` says that a step
  * could not be told: this Git is too old to preview, or the step comes after one
- * that conflicted here and may not in earnest. `sides` are then the changes
- * whose renamed folders a file may be moved into.
+ * that conflicted here and may not in earnest (`settle`). `sides` are then the
+ * changes whose renamed folders a file may be moved into. With `apart`, the tries
+ * are not steps of one line, so a conflict in one says nothing of the next.
  */
-const previewer = async (root: string) => {
-  const off = [...await gitFiltersOff(root), ...await gitMergeDriversOff(root), '-c', 'merge.renormalize=false']
+const previewer = async (root: string, apart = false) => {
+  const drivers = await gitMergeDriversOff(root)
+  const off = [...await gitFiltersOff(root), ...drivers, '-c', 'merge.renormalize=false']
   const [, major, minor] = /(\d+)\.(\d+)/.exec(await git(root, ['version'])) ?? []
   const takesTrees = Number(major) > 2 || (Number(major) === 2 && Number(minor) >= 45)
   const besides = new Set<string>()
   const sides: (readonly [from: string, to: string])[] = []
   let unsure = false
   let conflicted = false
+  /** What each step after a conflict writes, if Git gets there. */
+  const later: Writes[] = []
   /** Where the preview is no guide, every path of a change, and each folder above it, may be the one that met its like. */
   const guess = (writes: Writes): void => {
     unsure = true
@@ -151,7 +207,7 @@ const previewer = async (root: string) => {
     (await git(root, ['-c', 'user.name=HarnessDesk', '-c', 'user.email=preview@example.invalid', 'commit-tree', tree, '-m', 'preview'])).trim()
   /** The tree `to` merged onto `onto` leaves, and what that writes; null when this Git cannot say. */
   const merge = async (onto: string, to: string, base?: string): Promise<{ readonly tree: string; readonly writes: Writes } | null> => {
-    if (conflicted) unsure = true
+    const follows = conflicted
     let tree: string | undefined
     try {
       await listGit(root, [...off, 'merge-tree', '--write-tree', '--allow-unrelated-histories', '--name-only', '--no-messages', '-z',
@@ -171,8 +227,14 @@ const previewer = async (root: string) => {
       const label = labels.find(one => path.endsWith(one)) ?? labels.find(one => plain.endsWith(one))
       if (label) besides.add((path.endsWith(label) ? path : plain).slice(0, -label.length))
     }
+    if (follows) later.push(writes)
     if (unsure) guess(writes)
     return { tree, writes }
+  }
+  /** Once every step is tried, with all they write: Git stops at a conflict, unless something may settle it. */
+  const settle = async (all: Writes): Promise<void> => {
+    if (later.length === 0) return
+    if (apart || drivers.length > 0 || await maySettle(root, all)) for (const writes of later) guess(writes)
   }
   /** One commit's change (`base` to `to`) brought onto `onto`: what that writes, and what it leaves. */
   const change = async (onto: string, to: string, base: string): Promise<{ writes: Writes; tip: string }> => {
@@ -185,7 +247,7 @@ const previewer = async (root: string) => {
   }
   const nothing = (like: string): Promise<string> =>
     commit(like.length === 64 ? '6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321' : '4b825dc642cb6eb9a060e54bf8d69288fbee4904')
-  return { merge, change, commit, nothing, guess, besides, sides, unsure: () => unsure }
+  return { merge, change, commit, nothing, guess, settle, besides, sides, unsure: () => unsure }
 }
 type Preview = Awaited<ReturnType<typeof previewer>>
 
@@ -496,6 +558,7 @@ const comingBack = async (preview: Preview, stash: string, onto: readonly string
 
 /** The look at all that a preview found, after a reset that sets local edits aside first when `aside` holds them. */
 const inTheWayOf = async (root: string, preview: Preview, writes: Writes, head = '', aside: string | null = null): Promise<Set<string>> => {
+  await preview.settle(writes)
   const index = await readIndex(root)
   const reset = aside ? await resetTo(root, head, index) : new Map() as Writes
   const names = new Set([
@@ -520,7 +583,7 @@ export const assertMergeKeepsFiles = (cwd: string, revisions: readonly string[],
   const fresh: string[] = []
   for (const revision of revisions) if (!head || !await ancestor(root, revision, head)) fresh.push(revision)
   if (fresh.length === 0 && !how.fetch) return []
-  const preview = await previewer(root)
+  const preview = await previewer(root, fresh.length > 1)
   const writes: Writes = new Map()
   const results: string[] = []
   for (const revision of fresh) {

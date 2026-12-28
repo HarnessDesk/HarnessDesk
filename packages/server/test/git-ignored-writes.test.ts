@@ -698,6 +698,112 @@ for (const [what, moved, mine] of [
   }
 }
 
+/** Both sides change `app.txt`, `work` moves `web` as well, and `main` has one more commit. An ignored file stands in `mine`. */
+const clashing = async (to: string, mine: string): Promise<string> => {
+  const dir = await seed()
+  await put(dir, 'app.txt', 'one\n')
+  await put(dir, 'web/index.ts', numbered(60))
+  await put(dir, 'packages/ui/a.ts', 'a\n')
+  await commit(dir, 'start')
+  await git(dir, 'checkout', '-qb', 'work')
+  await put(dir, 'app.txt', 'theirs\n')
+  await git(dir, 'mv', 'web', to)
+  await commit(dir, 'theirs')
+  await git(dir, 'checkout', '-q', 'main')
+  await put(dir, 'app.txt', 'mine\n')
+  await commit(dir, 'mine')
+  await put(dir, 'b.txt', 'b\n')
+  await commit(dir, 'more')
+  await put(dir, '.git/info/exclude', 'node_modules\n')
+  await put(dir, mine, MINE)
+  return dir
+}
+
+for (const [what, to, mine] of [
+  ['moved into another', 'packages/web', 'packages/ui/node_modules/x/index.js'],
+  ['was renamed', 'site', 'site/node_modules/x/index.js'],
+] as const) {
+  test(`a rebase that clashes names the file that clashed, also when a folder ${what}`, async () => {
+    const dir = await clashing(to, mine)
+    const before = await git(dir, 'rev-parse', 'HEAD')
+    const said = (await refusalOf(rebase(dir, 'work'))).message
+    assert.match(said, /would not apply cleanly and was aborted; nothing changed\. The file that clashed: app\.txt\./)
+    assert.equal(await read(dir, mine), MINE)
+    assert.equal(await git(dir, 'rev-parse', 'HEAD'), before)
+  })
+}
+
+test('a rebase that clashes names the file under settings that settle no clash', async () => {
+  const dir = await clashing('packages/web', 'packages/ui/node_modules/x/index.js')
+  for (const [key, value] of [['merge.renormalize', 'false'], ['diff.algorithm', 'histogram'], ['pull.twohead', 'ort'], ['rebase.backend', 'merge'],
+    ['rerere.enabled', 'true'], ['rerere.autoUpdate', 'true'], ['filter.same.clean', 'cat'], ['filter.same.smudge', 'cat']] as const) await git(dir, 'config', key, value)
+  // Settled once by hand, so that Git remembers how.
+  const before = await git(dir, 'rev-parse', 'HEAD')
+  await git(dir, 'rebase', 'work').catch(() => {})
+  await put(dir, 'app.txt', 'both\n')
+  await git(dir, 'add', 'app.txt')
+  await git(dir, '-c', 'core.editor=true', 'rebase', '--continue')
+  await git(dir, 'reset', '-q', '--hard', before)
+  assert.match((await refusalOf(rebase(dir, 'work'))).message, /would not apply cleanly and was aborted; nothing changed\./)
+  assert.equal(await read(dir, 'packages/ui/node_modules/x/index.js'), MINE)
+  assert.equal(await git(dir, 'rev-parse', 'HEAD'), before)
+})
+
+test('a merge that clashes goes ahead with edits set aside, which wait for its end', async () => {
+  const dir = await clashing('packages/web', 'packages/ui/node_modules/x/index.js')
+  await git(dir, 'config', 'merge.autoStash', 'true')
+  await put(dir, 'web/index.ts', numbered(60).replace('line 3\n', 'line three\n'))
+  assert.deepEqual((await merge(dir, 'work')).conflicts, ['app.txt'])
+  assert.equal(await read(dir, 'packages/ui/node_modules/x/index.js'), MINE)
+  assert.notEqual(await git(dir, 'rev-parse', 'MERGE_AUTOSTASH'), '')
+})
+
+const spelled = (letters: string): string => [...letters].map(letter => `s${letter}\n`).join('')
+const UNION = '*.gen merge=union\n'
+const CLASH = [numbered(12), numbered(12).replace('line 3\n', 'line three\n'), numbered(12).replace('line 3\n', 'line drei\n')] as const
+/** What may settle a clash in earnest: `a.gen` before, on `work` and on `main`, and what is set. The marks of the clash hide from the next step that its folder was renamed. */
+const SETTLES: readonly [what: string, texts: readonly string[], set: (dir: string) => Promise<unknown>, theirs?: readonly [path: string, text: string]][] = [
+  ['merge.renormalize', [numbered(12), numbered(12).replaceAll('\n', '\r\n'), CLASH[2]], async dir => {
+    await put(dir, '.git/info/attributes', '* text=auto\n')
+    await git(dir, 'config', 'merge.renormalize', 'true')
+  }],
+  ['diff.algorithm', ['102410232404312', '12024102324043112410232404312', '10241023240221002'].map(spelled),
+    dir => git(dir, 'config', 'diff.algorithm', 'patience')],
+  ['pull.twohead', CLASH, dir => git(dir, 'config', 'pull.twohead', 'ours')],
+  ['rebase.backend', ['043433304200313221', '0434324200313322143433304200313221', '043434042002221'].map(spelled),
+    dir => git(dir, 'config', 'rebase.backend', 'apply')],
+  ['a .gitattributes the other side brings', CLASH, async () => {}, ['.gitattributes', UNION]],
+  ['core.attributesFile in the checkout', CLASH, dir => git(dir, 'config', 'core.attributesFile', join(dir, 'shared')), ['shared', UNION]],
+  ['info/attributes linked into the checkout', CLASH, async dir => {
+    await rm(join(dir, '.git/info/attributes'), { force: true })
+    await symlink('../../shared', join(dir, '.git/info/attributes'))
+  }, ['shared', UNION]],
+]
+for (const [what, [first, theirs, mine], set, brings] of SETTLES) {
+  test(`a rebase still names the renamed folder when a clash may be settled by ${what}`, async () => {
+    const dir = await seed()
+    await git(dir, 'config', 'merge.directoryRenames', 'true')
+    await put(dir, 'old/a.gen', first!)
+    await commit(dir, 'start')
+    await git(dir, 'checkout', '-qb', 'work')
+    await git(dir, 'mv', 'old', 'new')
+    await put(dir, 'new/a.gen', theirs!)
+    if (brings) await put(dir, ...brings)
+    await commit(dir, 'theirs')
+    await git(dir, 'checkout', '-q', 'main')
+    await put(dir, 'old/a.gen', mine!)
+    await commit(dir, 'mine')
+    await put(dir, 'old/notes', 'committed\n')
+    await commit(dir, 'own notes')
+    await set(dir)
+    await put(dir, '.git/info/exclude', '/new/notes\n')
+    await put(dir, 'new/notes', MINE)
+    const said = await rebase(dir, 'work').then(() => 'went ahead', (error: Error) => error.message)
+    assert.equal(await read(dir, 'new/notes'), MINE)
+    assert.match(said, /Git could not tell.*new\/.*Move/)
+  })
+}
+
 for (const verb of ['merge', 'rebase', 'cherry-pick', 'revert', 'stash', 'pull'] as const) {
   test(`${verb} stops for a file named as Git would name one side of a file against a folder`, async () => {
     const dir = await seed()
