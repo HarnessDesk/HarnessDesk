@@ -37,7 +37,8 @@ import { replaceTeamPayload } from './workbench'
 import { settleConversationTool, conversationToolContext, fixedToolRefusal, forgetFrameSubject, supportsFixedTool, admitFixedTool, chooseSubjectTool, addSubjectToolTab, closeWorkToolTab as closeToolTab, selectWorkToolTab as selectToolTab, toolOf, revealFixedTool, type WorkTool } from './frame-tools'
 import { activeView, fixedSubject, isolateSessionBrowserProfiles, normalizeFixedWorkbench, withoutSessionBrowser } from './workbench'
 import { readTeamsPrefs, teamListRow } from '../lib/teams-list'
-import { transcriptBodyFingerprint, transcriptFingerprint, transcriptSessionFingerprint, withListFactsOf } from './transcript-fingerprint'
+import { HeardTranscript, turnHolds } from './heard-transcript'
+import { factsOf, transcriptBodyFingerprint, transcriptFingerprint, transcriptSessionFingerprint, withListFactsOf } from './transcript-fingerprint'
 import { teamsInput } from '../lib/teams-snapshot'
 import { roomFoldersGone } from '../lib/room-folders'
 import {
@@ -1230,8 +1231,13 @@ export class AppStore {
   // Only an unbroken, verified-cursor invalidation chain may be re-proved.
   readonly #transcriptReproof = new Map<SessionKey, { watermark: TranscriptWatermark; change: number; connection: number; removal: number; draftRevision: number; body: WeakRef<Session>; fingerprint: string; owners: Set<symbol> }>()
   readonly #transcriptOrphans = new Set<PendingTranscript>()
-  readonly #releasedTranscripts = new Map<SessionKey, { identity: string; turnCount: number; watermark: TranscriptWatermark; connection: number; removal: number; metadata: string; hostTitle: string | null; owner: object; pending: PendingTranscript; itemTypes: Map<string, Map<string, AgentItem['type']>>; awaitedItems: Map<string, Map<string, Set<AgentItem['type']>>>; changed: boolean; eligible: boolean; dirty: boolean; invalidation?: TranscriptWatermark; observed?: TranscriptWatermark; quarantinedLast?: { fence: TranscriptWatermark; fingerprint: string }; inFlight?: Promise<boolean>; flightConnection?: number }>()
-  readonly #releasedOrphans: { identity: string; watermark: TranscriptWatermark; pending: PendingTranscript }[] = []
+  /** `watermark`: of the copy it was unloaded against. `latest`: the newest this window heard of the chat. `titled`: a name was told since.
+   * `ends`: how many turns ended since. `refused`: how many had when a copy was last refused. */
+  readonly #releasedTranscripts = new Map<SessionKey, { watermark: TranscriptWatermark; latest: TranscriptWatermark; connection: number; removal: number; hostTitle: string | null; titled: boolean; heard: HeardTranscript; changed: number; ends: number; refused?: number; lastEvent?: { fence: TranscriptWatermark; text: string }; asked: boolean; inFlight?: Promise<boolean>; flightConnection?: number }>()
+  /** What the chats in `missingFromCopy` lacked when they were opened, and still lack. */
+  readonly #missingFromCopy = new Map<SessionKey, { heard: HeardTranscript; newer: boolean; lost: ReadonlyMap<string, string> }[]>()
+  /** Released chats removed while it was unclear what they held. Nothing is unloaded over them. */
+  readonly #releasedOrphans: { watermark: TranscriptWatermark; heard: HeardTranscript }[] = []
   readonly #transcriptPending = new Map<SessionKey, { owner: object; capture: PendingTranscript; base: TranscriptWatermark; connection: number; removal: number; inFlight: boolean; dirty: boolean; eligible: boolean }>()
   readonly #transcriptReceipts = new Map<SessionKey, { authority: { watermark: TranscriptWatermark; lastFingerprint: string | null; sessionFingerprint: string; hostTitle: string | null }; change: number; planningChange: number; draftRevision: number }>()
   readonly #transcriptTouches = new Map<SessionKey, number>()
@@ -1244,10 +1250,6 @@ export class AppStore {
   #transcriptPressureDirty = false
   #pendingStartupLayouts = 0
   #transcriptChange = 0
-  #transcriptOwnerChanges = 0
-
-  /** Body restoration tolerates lease changes, but no other transcript fence changes. */
-  #transcriptRestoreChange(): number { return this.#transcriptChange - this.#transcriptOwnerChanges }
 
   /** Cursor presence alone is not an eviction receipt or a verified current body. */
   transcriptCacheVerified(runtime: RuntimeId, id: SessionId): boolean {
@@ -1263,7 +1265,6 @@ export class AppStore {
     this.#transcriptAuthority.delete(key)
     this.#transcriptReceipts.delete(key)
     this.#transcriptChange++
-    this.#transcriptOwnerChanges++
     let released = false
     return () => {
       if (released) return
@@ -1281,11 +1282,9 @@ export class AppStore {
       if (owners.size === 0 && this.#transcriptOwners.get(key) === owners) {
         this.#transcriptOwners.delete(key)
         this.#transcriptChange++
-        this.#transcriptOwnerChanges++
         this.#scheduleTranscriptPressure()
       } else {
         this.#transcriptChange++
-        this.#transcriptOwnerChanges++
       }
       if (advance && reproof && this.#transcriptReproof.get(key) === reproof) {
         reproof.owners.delete(token)
@@ -1540,7 +1539,8 @@ export class AppStore {
       const snapshot = await this.transport.request('session/cache-snapshot', { runtime, sessionId: id })
       if (!snapshot || snapshot.session.runtime !== runtime || snapshot.session.id !== id || !snapshot.session.itemsLoaded ||
           this.#transcriptProtected(key, snapshot.session) || !this.#validTranscriptFence(snapshot.watermark) || !/^[a-f0-9]{64}$/.test(snapshot.identity)) return false
-      if (bodyFingerprint !== transcriptBodyFingerprint(snapshot.session)) return false
+      // What the host's copy leaves out stays here when the messages go, so it is no difference.
+      if (bodyFingerprint !== transcriptBodyFingerprint({ ...before, ...snapshot.session })) return false
       if (local !== canonicalTranscriptBody(snapshot.session.turns).canonical) return false
       const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(local))
       const identity = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('')
@@ -1604,10 +1604,8 @@ export class AppStore {
     if (!session || !receipt || !authority || receipt.authority !== authority || receipt.change !== this.#transcriptChange ||
         receipt.draftRevision !== this.drafts.revision || this.#transcriptProtected(key, session) || this.#transcriptRecoveryBlocked.has(key) ||
         this.#transcriptPending.has(key) || !session.itemsLoaded || transcriptSessionFingerprint(session) !== authority.sessionFingerprint) return false
-    const identity = transcriptFingerprint(canonicalTranscriptBody(session.turns).canonical)
-    const owner = {}, metadata = transcriptBodyFingerprint({ ...session, turns: [], itemsLoaded: false })
-    this.#releasedTranscripts.set(key, { identity, turnCount: session.turns.length, watermark: authority.watermark, connection: this.#chatConnectionGeneration,
-      removal: this.#sessionRemovalRevisions.get(key) ?? 0, metadata, hostTitle: authority.hostTitle, owner, pending: new PendingTranscript({ runtime, sessionId: id, owner }), itemTypes: new Map(), awaitedItems: new Map(), changed: false, eligible: true, dirty: false })
+    this.#releasedTranscripts.set(key, { watermark: authority.watermark, latest: authority.watermark, connection: this.#chatConnectionGeneration,
+      removal: this.#sessionRemovalRevisions.get(key) ?? 0, hostTitle: authority.hostTitle, titled: false, heard: new HeardTranscript(session.turns), changed: 0, ends: 0, asked: false })
     const sessions = new Map(this.#snapshot.sessions)
     sessions.set(key, { ...session, turns: [], itemsLoaded: false })
     this.#transcriptReceipts.delete(key)
@@ -1617,172 +1615,119 @@ export class AppStore {
     return true
   }
 
-  /** Restore only the descriptor-matched Host snapshot; never reopen an agent. */
-  async restoreTranscript(runtime: RuntimeId, id: SessionId): Promise<boolean> {
-    const key = sessionKey(runtime, id), descriptor = this.#releasedTranscripts.get(key)
-    if (!descriptor) return true
-    const operationConnection = this.#chatConnectionGeneration
-    const rebind = descriptor.connection !== operationConnection
-    if (rebind && descriptor.changed) return false
-    if (descriptor.inFlight && descriptor.flightConnection === operationConnection) return descriptor.inFlight
+  /**
+   * Puts the messages of an unloaded chat back from the host's copy of them, which has to hold every word, output,
+   * attachment and item this window held and heard. A chat that moved on while it was asked for is asked for again.
+   * A chat somebody `asked` for is read as opening it reads it when the host has no settled copy to give, and shown as
+   * the host has it, with a sentence that says so, when part of what was here is not in there. Unasked, a refused copy
+   * is asked for again only once a turn has ended.
+   */
+  async restoreTranscript(runtime: RuntimeId, id: SessionId, asked = true): Promise<boolean> {
+    const key = sessionKey(runtime, id), released = this.#releasedTranscripts.get(key)
+    if (!released) return true
+    const connection = this.#chatConnectionGeneration
+    if (!asked && released.refused === released.ends) return false
+    released.asked ||= asked
+    if (released.inFlight && released.flightConnection === connection) return released.inFlight
     const release = this.retainTranscript(runtime, id)
-    const change = this.#transcriptRestoreChange(), draftRevision = this.drafts.revision
-    descriptor.dirty = false
+    let ends = released.ends
+    const attempt = async (): Promise<boolean | 'moved' | 'refused'> => {
+      const { latest, changed } = released
+      ends = released.ends
+      const snapshot = await this.transport.request('session/cache-snapshot', { runtime, sessionId: id })
+      if (!snapshot && !released.asked) return false
+      const { keptArchived: _kept, ...session } = snapshot ? { ...snapshot.session, keptArchived: undefined } : await this.transport.request('session/read', { runtime, sessionId: id })
+      const held = this.#snapshot.sessions.get(key)
+      if (!held || held.itemsLoaded || this.#releasedTranscripts.get(key) !== released || connection !== this.#chatConnectionGeneration ||
+          released.removal !== (this.#sessionRemovalRevisions.get(key) ?? 0) ||
+          session.runtime !== runtime || session.id !== id || !session.itemsLoaded || session.partialHistory) return false
+      const { heard } = released
+      let newer = false, advanced = false
+      if (snapshot) {
+        const { watermark, identity } = snapshot, newest = released.latest
+        if (!this.#validTranscriptFence(watermark) || !/^[a-f0-9]{64}$/.test(identity) ||
+            transcriptFingerprint(canonicalTranscriptBody(session.turns).canonical) !== identity) return 'refused'
+        const known = watermark.epoch === newest.epoch && watermark.generation === newest.generation
+        if (known && (watermark.sequence < newest.sequence || watermark.revision < newest.revision)) return newest !== latest ? 'moved' : 'refused'
+        newer = known && watermark.sequence > newest.sequence
+        // The host moved on from the copy this body was, and told nothing of the chat: what it has now is the chat.
+        advanced = newer && !released.changed
+      }
+      let missing: ReadonlyMap<string, string> | null = null
+      if (!advanced && !heard.heldBy(session.turns, newer)) {
+        if (!snapshot && released.changed !== changed) return 'moved'
+        // Nothing is written by showing it, and what it lacks is not on the screen either way. An empty copy shows nothing.
+        if (!released.asked || !session.turns.length) return 'refused'
+        missing = heard.missingFrom(session.turns, newer)
+      }
+      // The last thing said wins, whoever said it. What was told here stands in the held conversation, and only fills
+      // what the copy leaves out.
+      const { title, ...rest } = held, copy = { ...factsOf(held), ...session, turns: heard.fill(session.turns),
+        ...(snapshot || released.changed === changed ? {} : { status: held.status }) }
+      const sessions = new Map(this.#snapshot.sessions)
+      // A window still showing the name the host's copy had was told no other: a newer one on that copy is news to it.
+      sessions.set(key, withListFactsOf(copy, !released.titled && (title ?? null) === released.hostTitle ? rest : held))
+      this.#patch({ sessions })
+      if (missing) this.#missingFromCopy.set(key, [...this.#missingFromCopy.get(key) ?? [], { heard, newer, lost: missing }])
+      this.#settleMissing(key, copy.turns, held.turns, !!missing)
+      this.#releasedTranscripts.delete(key)
+      this.#transcriptRecoveryBlocked.delete(key)
+      if (snapshot) this.#transcriptCursors.set(key, { watermark: snapshot.watermark, lastFingerprint: null })
+      return true
+    }
     const run = (async (): Promise<boolean> => {
       try {
-        const snapshot = await this.transport.request('session/cache-snapshot', { runtime, sessionId: id })
-        const held = this.#snapshot.sessions.get(key)
-        const captured = descriptor.changed ? descriptor.pending.inspect() : null
-        const cursor = captured?.watermark
-        const sameIncarnation = snapshot && snapshot.watermark.epoch === descriptor.watermark.epoch && snapshot.watermark.generation === descriptor.watermark.generation
-        const advancedWithoutLocalData = !descriptor.changed && sameIncarnation && snapshot.watermark.sequence > descriptor.watermark.sequence && snapshot.watermark.revision >= descriptor.watermark.revision
-        if (!snapshot || !held || this.#releasedTranscripts.get(key) !== descriptor || !descriptor.eligible || captured?.unresolved ||
-            operationConnection !== this.#chatConnectionGeneration || descriptor.removal !== (this.#sessionRemovalRevisions.get(key) ?? 0) ||
-            this.#transcriptRestoreChange() !== change || this.drafts.revision !== draftRevision || held.itemsLoaded ||
-            transcriptBodyFingerprint(held) !== descriptor.metadata || snapshot.session.runtime !== runtime || snapshot.session.id !== id ||
-            !snapshot.session.itemsLoaded || snapshot.session.partialHistory || !this.#validTranscriptFence(snapshot.watermark) ||
-            (!rebind && (snapshot.watermark.epoch !== descriptor.watermark.epoch || snapshot.watermark.generation !== descriptor.watermark.generation ||
-              snapshot.watermark.sequence < descriptor.watermark.sequence || snapshot.watermark.revision < descriptor.watermark.revision)) ||
-            !/^[a-f0-9]{64}$/.test(snapshot.identity) || transcriptFingerprint(canonicalTranscriptBody(snapshot.session.turns).canonical) !== snapshot.identity ||
-            (descriptor.invalidation && (!sameIncarnation || snapshot.watermark.sequence < descriptor.invalidation.sequence || snapshot.watermark.revision < descriptor.invalidation.revision)) ||
-            (!descriptor.changed && !advancedWithoutLocalData && transcriptBodyFingerprint({ ...snapshot.session, turns: [], itemsLoaded: false }) !== descriptor.metadata)) return false
-        if (!descriptor.changed && !advancedWithoutLocalData && snapshot.identity !== descriptor.identity) return false
-        if (captured) {
-          // Rich deltas are not independently materialized here. Only their
-          // actual same-family item completion may supersede them.
-          if ([...descriptor.awaitedItems.values()].some(items => [...items.values()].some(types => [...types].some(type => type !== 'assistantMessage' && type !== 'command')))) return false
-          // Wire JSON has no undefined, non-finite numbers, cycles or exotic
-          // values. Compare complete objects canonically; array order matters.
-          const wireValue = (value: unknown, seen = new Set<object>()): unknown => {
-            if (value === null || typeof value === 'string' || typeof value === 'boolean') return value
-            if (typeof value === 'number' && Number.isFinite(value)) return value
-            if (typeof value !== 'object' || seen.has(value)) throw new Error('Invalid wire value')
-            seen.add(value)
-            try {
-              if (Array.isArray(value)) {
-                if (Object.keys(value).length !== value.length) throw new Error('Invalid wire array')
-                for (let index = 0; index < value.length; index++) if (!Object.hasOwn(value, index)) throw new Error('Invalid wire array')
-                return value.map(entry => wireValue(entry, seen))
-              }
-              if ((Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null) || Reflect.ownKeys(value).length !== Object.keys(value).length || Reflect.ownKeys(value).some(key => typeof key !== 'string')) throw new Error('Invalid wire object')
-              return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([key, entry]) => [key, wireValue(entry, seen)]))
-            } finally { seen.delete(value) }
-          }
-          const wireEqual = (left: unknown, right: unknown): boolean => {
-            try { return JSON.stringify(wireValue(left)) === JSON.stringify(wireValue(right)) } catch { return false }
-          }
-          if (!cursor || cursor.epoch !== descriptor.watermark.epoch || cursor.generation !== descriptor.watermark.generation ||
-              cursor.sequence <= descriptor.watermark.sequence || snapshot.watermark.sequence < cursor.sequence || snapshot.watermark.revision < cursor.revision) return false
-          if (captured.session) for (const [field, value] of Object.entries(captured.session)) {
-            // Later observed typed field replacements supersede this replay.
-            if (Object.hasOwn(captured.sessionFields, field)) continue
-            const actual = snapshot.session[field as keyof Session]
-            // The list's, not the body's: the snapshot may leave them out.
-            if (field === 'title' || field === 'archived' || field === 'quietSince') continue
-            // A runtime may fill a previously absent sidebar preview from its
-            // stored opening while a newly observed turn is being recorded.
-            // The checks below still prove the old body and every new turn.
-            if (field === 'preview' && value == null && typeof actual === 'string' && actual.length > 0 &&
-                snapshot.session.turns.slice(descriptor.turnCount).some(turn => captured.turns.some(observed => observed.id === turn.id))) continue
-            if (field === 'updatedAt' && typeof value === 'number' && typeof actual === 'number') {
-              if (actual < value) return false
-            } else if (!wireEqual(actual, value)) return false
-          }
-          for (const [field, value] of Object.entries(captured.sessionFields)) {
-            if (!wireEqual(snapshot.session[field as keyof Session], value)) return false
-          }
-          if (new Set(snapshot.session.turns.map(turn => turn.id)).size !== snapshot.session.turns.length) return false
-          let previousTurn = -1
-          for (const turn of captured.turns) {
-            const turnIndex = snapshot.session.turns.findIndex((value, index) => index > previousTurn && value.id === turn.id)
-            if (turnIndex < 0) return false
-            previousTurn = turnIndex
-            const found = snapshot.session.turns[turnIndex]!
-            if (new Set(found.items.map(item => item.id)).size !== found.items.length) return false
-            if (turn.metadata && Object.entries(turn.metadata).some(([field, value]) => {
-              if ((field === 'diff' && turn.diff !== undefined) || (field === 'plan' && turn.plan !== undefined)) return false
-              return !wireEqual(found[field as keyof typeof found], value)
-            })) return false
-            if ((turn.diff !== undefined && !wireEqual(found.diff, turn.diff)) || (turn.plan !== undefined && !wireEqual(found.plan, turn.plan))) return false
-            let previousItem = -1
-            for (const item of turn.items) {
-              const itemIndex = found.items.findIndex((value, index) => index > previousItem && value.id === item.id)
-              if (itemIndex < 0) return false
-              previousItem = itemIndex
-            }
-          }
-          // Prove the exact evicted baseline by reversing only captured
-          // append deltas on old turns. New turns must have been observed.
-          if (snapshot.session.turns.length < descriptor.turnCount) return false
-          const observedTurns = new Set(captured.turns.map(turn => turn.id))
-          if (snapshot.session.turns.slice(descriptor.turnCount).some(turn => !observedTurns.has(turn.id))) return false
-          const byTurn = new Map(captured.turns.map(turn => [turn.id, new Map(turn.items.map(item => [item.id, item.delta]))]))
-          let validSuffix = true
-          const previousTurns = snapshot.session.turns.slice(0, descriptor.turnCount).map(turn => ({ ...turn, items: turn.items.map(item => {
-            const delta = byTurn.get(turn.id)?.get(item.id)
-            if (!delta || (delta.assistantText === undefined && delta.commandOutput === undefined)) return item
-            if (item.type === 'assistantMessage' && delta.assistantText !== undefined && delta.commandOutput === undefined && item.text.endsWith(delta.assistantText)) return { ...item, text: item.text.slice(0, item.text.length - delta.assistantText.length) }
-            if (item.type === 'command' && delta.commandOutput !== undefined && delta.assistantText === undefined && typeof item.output === 'string' && item.output.endsWith(delta.commandOutput)) return { ...item, output: item.output.slice(0, item.output.length - delta.commandOutput.length) }
-            validSuffix = false
-            return item
-          }) }))
-          if (!validSuffix || transcriptFingerprint(canonicalTranscriptBody(previousTurns).canonical) !== descriptor.identity) return false
-          for (const turn of captured.turns) for (const item of turn.items) {
-            const foundIndex = snapshot.session.turns.findIndex(value => value.id === turn.id)
-            if (foundIndex >= descriptor.turnCount && !item.replacement && !item.candidates.length && (item.delta.assistantText !== undefined || item.delta.commandOutput !== undefined)) return false
-          }
-          // Only material with a concrete counterpart in this same full
-          // snapshot can leave the protected capture. In-progress text/output
-          // may extend, and an in-progress command may finish; other observed
-          // fields must still agree.
-          const representedItem = (observed: AgentItem, found: AgentItem): boolean => {
-            if (observed.type !== found.type || observed.id !== found.id) return false
-            if (observed.type !== 'userMessage' && observed.type !== 'assistantMessage' && observed.type !== 'command') return wireEqual(observed, found)
-            return Object.entries(observed).every(([field, value]) => {
-              const actual = found[field as keyof AgentItem]
-              if ((field === 'text' || field === 'output') && typeof value === 'string') return typeof actual === 'string' && actual.startsWith(value)
-              if (field === 'status' && value === 'inProgress' && observed.type === 'command' && found.type === 'command') return ['inProgress', 'completed', 'failed', 'declined'].includes(found.status)
-              return wireEqual(actual, value)
-            })
-          }
-          for (const turn of captured.turns) for (const item of turn.items) {
-            const found = snapshot.session.turns.find(value => value.id === turn.id)?.items.find(value => value.id === item.id)
-            if (!found || item.deltaCandidates.length || (item.replacement && !representedItem(item.replacement, found)) || item.candidates.some(value => !representedItem(value, found))) return false
-            const { assistantText, commandOutput, ...unsupported } = item.delta
-            if (Object.keys(unsupported).length) return false
-            if (assistantText !== undefined) {
-              if (found.type !== 'assistantMessage') return false
-              const prefixes = [item.replacement, ...item.candidates].filter((value): value is Extract<AgentItem, { type: 'assistantMessage' }> => value?.type === 'assistantMessage').map(value => value.text)
-              if (prefixes.length ? prefixes.some(prefix => !found.text.startsWith(prefix + assistantText)) : !found.text.endsWith(assistantText)) return false
-            }
-            if (commandOutput !== undefined) {
-              if (found.type !== 'command' || typeof found.output !== 'string') return false
-              const prefixes = [item.replacement, ...item.candidates].filter((value): value is Extract<AgentItem, { type: 'command' }> => value?.type === 'command').map(value => value.output ?? '')
-              if (prefixes.length ? prefixes.some(prefix => !found.output!.startsWith(prefix + commandOutput)) : !found.output.endsWith(commandOutput)) return false
-            }
-            if (!item.replacement && !item.candidates.length && assistantText === undefined && commandOutput === undefined) return false
-          }
-          if (!descriptor.pending.retire({ ...snapshot.watermark, full: true, identityValid: true }, descriptor.owner, true)) return false
-        }
-        const sessions = new Map(this.#snapshot.sessions)
-        // A window still showing the name the host's copy had was told no other: a newer one on that copy is news to it.
-        const { title, ...known } = held
-        sessions.set(key, withListFactsOf(snapshot.session, (title ?? null) === descriptor.hostTitle ? known : held))
-        this.#patch({ sessions })
-        this.#releasedTranscripts.delete(key)
-        this.#transcriptRecoveryBlocked.delete(key)
-        this.#transcriptCursors.set(key, { watermark: snapshot.watermark, lastFingerprint: null })
-        return true
+        let result = await attempt()
+        for (let again = 0; result === 'moved' && again < 2; again++) result = await attempt()
+        if (result === 'moved' || result === 'refused') released.refused = ends
+        return result === true
       } catch { return false }
       finally { release() }
     })()
-    descriptor.inFlight = run
-    descriptor.flightConnection = operationConnection
-    void run.then(() => {
-      if (descriptor.inFlight === run) { descriptor.inFlight = undefined; descriptor.flightConnection = undefined }
-      if (descriptor.dirty && descriptor.eligible && this.#releasedTranscripts.get(key) === descriptor) void this.restoreTranscript(runtime, id)
+    released.inFlight = run
+    released.flightConnection = connection
+    void run.then(opened => {
+      if (released.inFlight === run) { released.inFlight = undefined; released.flightConnection = undefined; released.asked = false }
+      // Its turn ended while the refused copy was on its way.
+      if (!opened && released.refused === ends && released.ends !== ends) void this.restoreTranscript(runtime, id, false)
     })
     return run
+  }
+
+  /**
+   * Says what a chat still lacks, now that it is as `turns` has it: less once a later copy brings some of it back, and
+   * nothing once all of it is there. Its place moves only with a new loss, or when its turn is gone or named otherwise.
+   */
+  #settleMissing(key: SessionKey, turns: readonly Turn[], before: readonly Turn[], found = false): void {
+    const told = this.#missingFromCopy.get(key), shown = this.#snapshot.missingFromCopy.get(key), last = turns[turns.length - 1]
+    if (!told || !last) return
+    const still = told.flatMap(entry => {
+      const now = entry.heard.missingFrom(turns, entry.newer), lost = new Map([...entry.lost].filter(([place]) => now?.has(place)))
+      return lost.size ? [{ ...entry, lost }] : []
+    })
+    if (!still.length) { this.dismissMissingFromCopy(key); return }
+    this.#missingFromCopy.set(key, still)
+    // A piece can be lost to two copies in turn.
+    const words = still.reduce<string[]>((all, { lost }) => [...all, ...[...lost.values()].filter(piece => piece && !all.includes(piece))], []).join('\n\n')
+    const after = found || !shown ? last.id : turns.some(turn => turn.id === shown.after) ? shown.after : (turns[before.findIndex(turn => turn.id === shown.after)] ?? last).id
+    if (shown?.words !== words || shown.after !== after) this.#patch({ missingFromCopy: new Map(this.#snapshot.missingFromCopy).set(key, { words, after }) })
+  }
+
+  /** The person has read that part of a chat is not in the saved conversation. */
+  dismissMissingFromCopy(key: SessionKey): void {
+    this.#missingFromCopy.delete(key)
+    if (!this.#snapshot.missingFromCopy.has(key)) return
+    const missingFromCopy = new Map(this.#snapshot.missingFromCopy)
+    missingFromCopy.delete(key)
+    this.#patch({ missingFromCopy })
+  }
+
+  /** Moves the newest this window heard of an unloaded chat to `fence`, and notes whether something was missed before it. */
+  #heardOfReleased(released: { latest: TranscriptWatermark; heard: HeardTranscript }, fence: unknown): void {
+    if (!this.#validTranscriptFence(fence)) { released.heard.missed(false); return }
+    const { latest } = released, same = fence.epoch === latest.epoch && fence.generation === latest.generation
+    if (!same || fence.sequence > latest.sequence) released.latest = fence
+    if (!same || fence.sequence !== latest.sequence + 1) released.heard.missed(same && fence.sequence > latest.sequence)
   }
 
   #validTranscriptFence(value: unknown): value is TranscriptWatermark {
@@ -1849,81 +1794,32 @@ export class AppStore {
     }
     const key = sessionKey(runtime, id), released = this.#releasedTranscripts.get(key)
     if (released) {
-      const expected = event.type === 'item/started' || event.type === 'item/completed'
-        ? released.awaitedItems.get(event.turnId)?.get(event.item.id) : undefined
-      const deltaType: AgentItem['type'] | undefined = event.type !== 'item/delta' ? undefined : event.delta.kind === 'assistantText' ? 'assistantMessage' : event.delta.kind === 'commandOutput' ? 'command' :
-        event.delta.kind === 'fileChangePatch' ? 'fileChange' : event.delta.kind === 'planText' ? 'plan' : event.delta.kind === 'toolProgress' ? 'toolCall' : 'reasoning'
-      const knownType = event.type === 'item/delta' ? released.itemTypes.get(event.turnId)?.get(event.itemId) : undefined
-      const incoming = event.type === 'session/started' ? event.session.turns.flatMap(turn => turn.items.map(item => ({ turnId: turn.id, item }))) :
-        event.type === 'turn/started' || event.type === 'turn/completed' ? event.turn.items.map(item => ({ turnId: event.turn.id, item })) :
-        event.type === 'item/started' || event.type === 'item/completed' ? [{ turnId: event.turnId, item: event.item }] : []
-      // Before ordered capture can replace prior material, compare every real
-      // item (including those nested in a full replay) with its known family.
-      const mismatch = (!!knownType && !!deltaType && knownType !== deltaType) || incoming.some(({ turnId, item }) => {
-        const known = released.itemTypes.get(turnId)?.get(item.id), awaited = released.awaitedItems.get(turnId)?.get(item.id)
-        return (!!known && known !== item.type) || (!!awaited && [...awaited].some(type => type !== item.type))
-      })
-      let conflictFingerprint: string | null = null
-      if (mismatch && this.#validTranscriptFence(fence)) {
-        try { conflictFingerprint = transcriptFingerprint(JSON.stringify(event)) } catch { /* Keep the event protected. */ }
-        const previous = released.quarantinedLast
-        if (conflictFingerprint && previous && previous.fingerprint === conflictFingerprint && previous.fence.epoch === fence.epoch &&
-            previous.fence.generation === fence.generation && previous.fence.sequence === fence.sequence && previous.fence.revision === fence.revision) return
-      }
-      const result = mismatch && (event.type === 'session/started' || event.type === 'turn/started' || event.type === 'turn/completed' || event.type === 'item/started' || event.type === 'item/completed' || event.type === 'item/delta')
-        ? (released.pending.quarantine(event, released.owner) ? 'unresolved' : 'ignored')
-        : released.pending.observe(event, fence, released.owner)
-      if (result === 'duplicate') return
-      if (mismatch && result === 'unresolved' && conflictFingerprint && this.#validTranscriptFence(fence)) released.quarantinedLast = { fence: { ...fence }, fingerprint: conflictFingerprint }
-      this.#notifyPublication(event)
+      const valid = this.#validTranscriptFence(fence), last = released.lastEvent, text = JSON.stringify(event)
+      if (valid && last?.text === text && last.fence.epoch === fence.epoch && last.fence.generation === fence.generation &&
+          last.fence.sequence === fence.sequence && last.fence.revision === fence.revision) return
+      released.lastEvent = valid ? { fence, text } : undefined
+      this.#heardOfReleased(released, fence)
+      released.changed++
+      if (event.type === 'turn/completed' || event.type === 'session/detached') released.ends++
       this.#transcriptChange++
-      released.changed = true
-      released.dirty = true
-      const invalidation = released.invalidation ?? released.watermark
-      const floor = released.observed && released.observed.sequence > invalidation.sequence ? released.observed : invalidation
-      // These families have no additional event owner and their captured
-      // material can be checked in the body. Notice items require exact wire
-      // equality during restoration; notice events remain protected.
-      const supportedItem = (item: AgentItem) => item.type === 'userMessage' || item.type === 'assistantMessage' || item.type === 'command' || item.type === 'reasoning' || item.type === 'fileChange' || item.type === 'plan' || item.type === 'toolCall' || item.type === 'publication' || item.type === 'carryOn' || item.type === 'notice'
-      const represented = (event.type === 'session/started' && event.session.itemsLoaded && !event.session.partialHistory &&
-          event.session.turns.every(turn => turn.items.every(supportedItem) && new Set(turn.items.map(item => item.id)).size === turn.items.length) &&
-          new Set(event.session.turns.map(turn => turn.id)).size === event.session.turns.length) ||
-        event.type === 'turn/diff' || event.type === 'turn/plan' || event.type === 'session/title' || event.type === 'session/status' || event.type === 'session/settings' || event.type === 'session/options' || event.type === 'session/memory' || event.type === 'session/goal' || event.type === 'usage/updated' || event.type === 'session/closed' ||
-        ((event.type === 'turn/started' || event.type === 'turn/completed') && event.turn.items.every(supportedItem) && new Set(event.turn.items.map(item => item.id)).size === event.turn.items.length) ||
-        ((event.type === 'item/started' || event.type === 'item/completed') && supportedItem(event.item)) ||
-        (event.type === 'item/delta' && ['assistantText', 'commandOutput', 'reasoningSummary', 'reasoningSummaryPart', 'reasoningText', 'fileChangePatch', 'planText', 'toolProgress'].includes(event.delta.kind)) ||
-        event.type === 'session/queue' || event.type === 'session/tasks' || event.type === 'approval/requested' || event.type === 'approval/resolved'
-      if (result !== 'accepted' || !this.#validTranscriptFence(fence) || fence.epoch !== floor.epoch ||
-          fence.generation !== floor.generation || fence.sequence !== floor.sequence + 1 || fence.revision < floor.revision || !represented) released.eligible = false
-      else {
-        released.observed = fence
-        const remember = (turnId: string, item: AgentItem) => {
-          let items = released.itemTypes.get(turnId)
-          if (!items) { items = new Map(); released.itemTypes.set(turnId, items) }
-          items.set(item.id, item.type)
-        }
-        if (event.type === 'session/started') for (const turn of event.session.turns) for (const item of turn.items) remember(turn.id, item)
-        if (event.type === 'turn/started' || event.type === 'turn/completed') for (const item of event.turn.items) remember(event.turn.id, item)
-        if (event.type === 'item/started' || event.type === 'item/completed') remember(event.turnId, event.item)
-        if (event.type === 'item/delta') {
-          const type = deltaType!
-          let items = released.awaitedItems.get(event.turnId)
-          if (!items) { items = new Map(); released.awaitedItems.set(event.turnId, items) }
-          let types = items.get(event.itemId)
-          if (!types) { types = new Set(); items.set(event.itemId, types) }
-          types.add(type)
-        }
-        if (event.type === 'item/completed' && expected) {
-          const items = released.awaitedItems.get(event.turnId)!
-          items.delete(event.item.id)
-          if (items.size === 0) released.awaitedItems.delete(event.turnId)
-        }
-      }
       this.#transcriptRecoveryBlocked.add(key)
       this.#transcriptCursors.delete(key)
-      // Existing non-transcript owners must still receive their events once.
-      if (event.type === 'session/queue' || event.type === 'session/tasks' || event.type === 'approval/requested' || event.type === 'approval/resolved') this.#onEvent(runtime, event)
-      if (released.eligible) void this.restoreTranscript(runtime, id)
+      const message = event.type.startsWith('turn/') || event.type.startsWith('item/') || event.type === 'notice' || event.type === 'error'
+      if (event.type === 'session/started') {
+        const { title, archived: _archived, quietSince: _quiet, ...facts } = factsOf(event.session), held = this.#snapshot.sessions.get(key)
+        // The name the host's copy had all along is no answer to one a person gave in the list.
+        const named = title != null && (released.titled || title !== released.hostTitle)
+        if (named) released.titled = true
+        if (held) this.#patch({ sessions: new Map(this.#snapshot.sessions).set(key, { ...held, ...facts, ...(named ? { title } : {}) }) })
+      } else if (!message) {
+        if (event.type === 'session/title') released.titled = true
+        this.#onEvent(runtime, event)
+      }
+      if (message || event.type === 'session/started') {
+        released.heard.hear(event)
+        this.#notifyPublication(event)
+      }
+      void this.restoreTranscript(runtime, id, false)
       return
     }
     const entry = this.#transcriptAuthority.get(key), cursorEntry = this.#transcriptCursors.get(key), previous = cursorEntry?.watermark
@@ -2077,13 +1973,8 @@ export class AppStore {
             } catch { this.#transcriptReproof.delete(key) }
           } else this.#transcriptReproof.delete(key)
           if (released) {
-            const watermark = notification.params.watermark
-            const invalidation = released.invalidation ?? released.watermark
-            const floor = released.observed && released.observed.sequence > invalidation.sequence ? released.observed : invalidation
-            if (!this.#validTranscriptFence(watermark) || watermark.epoch !== floor.epoch || watermark.generation !== floor.generation ||
-                watermark.sequence !== floor.sequence + 1 || watermark.revision < floor.revision) released.eligible = false
-            else { released.invalidation = watermark; released.dirty = true }
-            if (released.changed && released.eligible) void this.restoreTranscript(notification.params.runtime, notification.params.sessionId)
+            this.#heardOfReleased(released, notification.params.watermark)
+            if (released.changed) void this.restoreTranscript(notification.params.runtime, notification.params.sessionId, false)
             this.#transcriptRecoveryBlocked.add(key)
           }
           if (this.#transcriptCursors.has(key)) this.#transcriptRecoveryBlocked.add(key)
@@ -2145,8 +2036,10 @@ export class AppStore {
               // A closed body's metadata is silent about the transcript this
               // window already shows. A full sync still replaces it outright.
               // What the list says of it is not the body's, and may have changed while this window was away.
-              const synced = held && (this.#transcriptPending.has(key) || this.#releasedTranscripts.has(key))
-                ? withListFactsOf(held, session)
+              const released = this.#releasedTranscripts.get(key)
+              released?.heard.missed(false)
+              const synced = held && (released || this.#transcriptPending.has(key))
+                ? withListFactsOf(released ? { ...held, ...factsOf(session) } : held, session)
                 : !session.itemsLoaded && held
                   // Entire turns may have arrived while disconnected. Keep the
                   // displayed text until the visible pane reads the latest body.
@@ -5640,7 +5533,7 @@ export class AppStore {
     try {
       if (this.#releasedTranscripts.has(key) && !await this.restoreTranscript(runtime, id)) throw new Error('The saved conversation could not be restored')
       const shown = options.restoring || options.preview || options.shown
-      const { keptArchived, ...session } = await this.transport.request('session/read', { runtime, sessionId: id, ...(shown ? {} : { reopen: true as const }) })
+      const { keptArchived, ...session } = await this.#answerAbout(key, () => this.transport.request('session/read', { runtime, sessionId: id, ...(shown ? {} : { reopen: true as const }) }))
       if (!stillHeld()) return false
       this.#rememberConversations([session], false)
       const redirected = openLatest()
@@ -5669,8 +5562,8 @@ export class AppStore {
         reading = stayed !== 'reached'
         if (!stillHeld()) return false
       }
-      const { folderGone, ...live } = await this.transport.request('session/resume', { runtime, sessionId: id,
-        ...(options.restoredCwd ? { options: { cwd: options.restoredCwd } } : {}), ...(reading ? { reading: true as const } : {}) })
+      const { folderGone, ...live } = await this.#answerAbout(key, () => this.transport.request('session/resume', { runtime, sessionId: id,
+        ...(options.restoredCwd ? { options: { cwd: options.restoredCwd } } : {}), ...(reading ? { reading: true as const } : {}) }))
       if (!stillHeld()) return false
       if (reading) this.#openToRead.add(key)
       else this.#openToRead.delete(key)
@@ -5905,7 +5798,7 @@ export class AppStore {
     if (this.#runtimeAbsent(runtime)) return
     const removal = this.#sessionRemovalRevisions.get(key) ?? 0
     // A refusal is told by what the person does next, which needs it too.
-    void this.transport.request('session/resume', { runtime, sessionId: id }).then(({ folderGone: _gone, ...live }) => {
+    void this.#answerAbout(key, () => this.transport.request('session/resume', { runtime, sessionId: id })).then(({ folderGone: _gone, ...live }) => {
       const held = this.#snapshot.sessions.get(key)
       if (!held || (this.#sessionRemovalRevisions.get(key) ?? 0) !== removal) return
       this.#setSession({ ...live, title: held.title, preview: held.preview })
@@ -7075,7 +6968,7 @@ export class AppStore {
    */
   #dropRemoved(key: SessionKey, deleted: boolean): void {
     // Notes on its diff wait in this window: Undo and Archive can bring the conversation back.
-    if (deleted) lineNotes.clear(key)
+    if (deleted) { lineNotes.clear(key); this.dismissMissingFromCopy(key) }
     if (this.#snapshot.adjacentSession?.key === key) this.closeAdjacentSession()
     const released = this.#releasedTranscripts.get(key)
     const removal = this.#sessionRemovalRevisions.get(key) ?? 0
@@ -7088,7 +6981,8 @@ export class AppStore {
       return !observed.unresolved && observed.watermark?.epoch === base.epoch && observed.watermark.generation === base.generation
     }
     if (released) {
-      if (!currentOwner(released) || (released.changed && !matchingCapture(released.pending, released.watermark))) this.#releasedOrphans.push(released)
+      const { latest, watermark } = released
+      if (!currentOwner(released) || latest.epoch !== watermark.epoch || latest.generation !== watermark.generation) this.#releasedOrphans.push(released)
       this.#releasedTranscripts.delete(key)
     }
     const pending = this.#transcriptPending.get(key)
@@ -14045,6 +13939,7 @@ export class AppStore {
     if (published.some(item => item.type === 'publication' && (item.reference.kind === 'branch' || item.reference.kind === 'pullRequest'))) for (const listener of this.#gitRecordListeners) listener()
   }
   #onEvent(runtime: RuntimeId, event: AgentEvent): void {
+    this.#noteTold(runtime, event)
     if (event.type === 'session/closed' || event.type === 'session/detached') this.#retainMovedFolderSession(sessionKey(runtime, event.sessionId), false)
     this.#notifyPublication(event)
     if (event.type === 'turn/completed' && sessionVisible(this.#snapshot, sessionKey(runtime, event.sessionId))) {
@@ -14212,7 +14107,7 @@ export class AppStore {
     // A streamed piece already sits in the one item it belongs to, and the rest
     // of the body is what this window held. Merging the two again walked the
     // whole history for every piece, so a long conversation answered slowly.
-    if (next !== existing) this.#setSession(next, event.type === 'item/delta' && existing.itemsLoaded)
+    if (next !== existing) this.#setSession(next, event.type === 'item/delta' && existing.itemsLoaded && 'piece')
     if (event.type === 'turn/completed') this.#noteModelOutcome(runtime, next, event.turn)
     if (event.type === 'session/options' && Object.keys(this.#draftsByRuntime[runtime] ?? {}).length > 0) {
       void this.newSessionDefaultsFor(runtime).catch(error => this.#tellDraftOptionsFailure(runtime, error, 'live'))
@@ -14275,8 +14170,44 @@ export class AppStore {
 
   readonly #pendingConversationNotices = new PendingConversationNotices()
 
-  /** `reconciled`: the body is already built on the held one, so it is put in place without the read merge. */
-  #setSession(session: Session, reconciled = false): void {
+  /** What was told of a conversation while an answer about it was on its way. `turns`: true for one that started since. */
+  readonly #toldMeanwhile = new Map<SessionKey, Set<{ readonly fields: Set<keyof Session>; readonly turns: Map<string, boolean> }>>()
+
+  #noteTold(runtime: RuntimeId, event: AgentEvent): void {
+    if (this.#toldMeanwhile.size === 0 || !('sessionId' in event) || !event.sessionId) return
+    const field: keyof Session | null = event.type === 'session/status' || event.type === 'session/closed' || event.type === 'session/detached' || event.type === 'error' ? 'status'
+      : event.type === 'usage/updated' ? 'usage' : event.type === 'session/title' ? 'title' : event.type === 'session/settings' ? 'settings'
+      : event.type === 'session/options' ? 'options' : event.type === 'session/memory' ? 'memory' : event.type === 'session/goal' ? 'goal' : null
+    const turn = 'turn' in event ? event.turn.id : 'turnId' in event ? event.turnId : null
+    for (const told of this.#toldMeanwhile.get(sessionKey(runtime, event.sessionId)) ?? []) {
+      if (field) told.fields.add(field)
+      if (turn) told.turns.set(turn, event.type === 'turn/started' || told.turns.get(turn) === true)
+    }
+  }
+
+  /**
+   * Asks for a conversation that may go on before the answer lands: a message sent while it is still opening. The answer
+   * can be older than what was told meanwhile, so that stays.
+   */
+  async #answerAbout<T extends Session>(key: SessionKey, ask: () => Promise<T>): Promise<T> {
+    const told = { fields: new Set<keyof Session>(), turns: new Map<string, boolean>() }, asking = this.#toldMeanwhile.get(key) ?? new Set()
+    this.#toldMeanwhile.set(key, asking.add(told))
+    try {
+      const answer = await ask(), held = this.#snapshot.sessions.get(key)
+      if (!held || (told.fields.size === 0 && told.turns.size === 0)) return answer
+      const next = { ...answer, ...Object.fromEntries([...told.fields].filter(field => held[field] !== undefined).map(field => [field, held[field]])) }
+      if (!answer.itemsLoaded) return next
+      const ours = new Map(held.turns.filter(turn => told.turns.has(turn.id)).map(turn => [turn.id, turn]))
+      const turns = answer.turns.map(turn => { const mine = ours.get(turn.id); return mine && turnHolds(mine, turn) ? mine : turn })
+      return { ...next, turns: [...turns, ...[...ours.values()].filter(turn => told.turns.get(turn.id) && !answer.turns.some(other => other.id === turn.id))] }
+    } finally {
+      asking.delete(told)
+      if (asking.size === 0) this.#toldMeanwhile.delete(key)
+    }
+  }
+
+  /** `reconciled`: the body is already built on the held one, so it is put in place without the read merge. A `piece` of an item is no new copy. */
+  #setSession(session: Session, reconciled: boolean | 'piece' = false): void {
     this.#transcriptChange++
     this.#transcriptAuthority.delete(sessionKey(session.runtime, session.id))
     this.#transcriptReceipts.delete(sessionKey(session.runtime, session.id))
@@ -14296,8 +14227,10 @@ export class AppStore {
     const read = existing?.archived !== undefined && session.archived === undefined
       ? { ...session, archived: existing.archived }
       : session
-    sessions.set(key, existing && !reconciled ? mergeRead(existing, read) : read)
+    const next = existing && !reconciled ? mergeRead(existing, read) : read
+    sessions.set(key, next)
     this.#patch({ sessions })
+    if (reconciled !== 'piece' && next.itemsLoaded && next.turns !== existing?.turns) this.#settleMissing(key, next.turns, existing?.turns ?? [])
   }
 
   /**

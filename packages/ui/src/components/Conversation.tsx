@@ -1,7 +1,7 @@
 import { isSilenced, type NoticeIdentity } from '../lib/notice-policy'
 import { loopbackUrl } from '../lib/loopback-url'
 import { fileLink, filePathInRoot } from '../lib/file-link'
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
 import { editorConversation, QuoteReply } from '../editor'
 import { folderName } from '../lib/projects'
@@ -102,6 +102,7 @@ import { TurnWork } from './TurnWork'
 import { GoalBar, JobsBar } from './SessionBars'
 import { ConversationMap } from './ConversationMap'
 import { MessageQueue } from './MessageQueue'
+import { MissingFromCopy, MissingFromCopyStatus } from './MissingFromCopy'
 import { RemoveWorktree } from './RemoveWorktree'
 import { BringHome } from './BringHome'
 import { measuredSessionFolder, missingSessionFolder, sessionFolderRecord } from '../lib/session-folders'
@@ -923,6 +924,7 @@ export const Conversation = ({
   return (
     <FindQueryContext.Provider value={find.query}>
     <ConversationShell dockInFlow>
+      <MissingFromCopyStatus sessionKey={key} />
       {renaming && <Dialog title="Rename conversation" onClose={() => setRenaming(false)} footer={<>
         <Button disabled={!rename.trim()} onClick={() => void renameSubject()}>Rename</Button>
         <Button variant="secondary" onClick={() => setRenaming(false)}>Cancel</Button>
@@ -983,7 +985,8 @@ export const Conversation = ({
               const streamingId =
                 busy && writing && turn.id === live?.id ? (turn.items[turn.items.length - 1]?.id ?? null) : null
               return (
-                <div key={turn.id} data-turn={turn.id} data-conversation-segment={key}>
+                <Fragment key={turn.id}>
+                <div data-turn={turn.id} data-conversation-segment={key}>
                   {/* A carry-on marker at the boundary is itself the rule. */}
                   {turnIndex > 0 && !carryOnAtBoundary(session.turns[turnIndex - 1], turn) && <Separator className={styles.turnDivider} />}
                   {/* The two halves are marked separately because the rail on the
@@ -1023,6 +1026,8 @@ export const Conversation = ({
                     <ItemView key={item.id} item={item} root={session.cwd} />
                   ))}
                 </div>
+                {key && <MissingFromCopy sessionKey={key} turn={turn.id} />}
+                </Fragment>
               )
             })}
             <ConversationFindings key={key} session={session} />

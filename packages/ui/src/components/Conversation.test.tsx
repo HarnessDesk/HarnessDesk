@@ -1192,6 +1192,37 @@ it('continues a refused chat with its retained transcript on the same runtime', 
   expect(store.handOff).toHaveBeenCalledWith(one.runtime, 'transcript', KEY)
 })
 
+it.each(['Synthetic answer', ''])('says after the turn it opened with that part of a chat is not in the saved conversation, and copies the words it has: "%s"', async words => {
+  const turn = (id: string, text: string) => ({ id: turnId(id), status: 'completed' as const, items: [{ id: itemId(`${id}-answer`), type: 'assistantMessage' as const, text }] })
+  const one = session({ turns: [turn('kept', 'Kept answer'), turn('newer', 'Newer answer')] })
+  const { store } = rig(one, new Map(), { missingFromCopy: new Map([[KEY, { words, after: turnId('kept') }]]) })
+  const writeText = vi.fn(async () => {})
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+  store.dismissMissingFromCopy = vi.fn()
+  render(store)
+  const text = container.querySelector('[data-live-transcript]')?.textContent ?? '', said = text.indexOf('Part of what this window showed earlier is not in the saved conversation.')
+  expect(said).toBeGreaterThan(text.indexOf('Kept answer'))
+  expect(said).toBeLessThan(text.indexOf('Newer answer'))
+  const copy = container.querySelector<HTMLButtonElement>('button[aria-label="Copy what this window has"]')
+  expect(!!copy).toBe(!!words)
+  if (copy) await act(async () => copy.click())
+  expect(writeText.mock.calls).toEqual(words ? [[words]] : [])
+  act(() => container.querySelector<HTMLButtonElement>('[data-live-transcript] button[aria-label="Dismiss"]')!.click())
+  expect(store.dismissMissingFromCopy).toHaveBeenCalledWith(KEY)
+  vi.unstubAllGlobals()
+})
+
+it('announces that part of a chat is missing in a status region that was there before', () => {
+  const loading = rig(session({ itemsLoaded: false }))
+  render(loading.store)
+  const region = container.querySelector('[data-missing-from-copy][role="status"]')
+  expect(region?.textContent).toBe('')
+  const one = session({ turns: [{ id: turnId('kept'), status: 'completed', items: [{ id: itemId('kept-answer'), type: 'assistantMessage', text: 'Kept answer' }] }] })
+  render(rig(one, new Map(), { missingFromCopy: new Map([[KEY, { words: '', after: turnId('kept') }]]) }).store)
+  expect(container.querySelector('[data-missing-from-copy][role="status"]')).toBe(region)
+  expect(region?.textContent).toContain('is not in the saved conversation')
+})
+
 it('shows pending history with its retained answer and one quiet saving note', () => {
   const one = session({ turns: [{ id: turnId('pending-turn'), status: 'completed', items: [{ id: itemId('pending-answer'), type: 'assistantMessage', text: 'Retained answer' }] }], ...({ historyPending: true } as Partial<Session>) })
   render(rig(one).store)
