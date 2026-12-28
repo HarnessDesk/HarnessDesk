@@ -32,8 +32,8 @@ export interface FailedStart {
   /** An older record with a session and no delivery state may already have sent. */
   readonly delivery?: 'ready' | 'unconfirmed'
   readonly detail: string
-  /** What the person has to give before this can be sent: another place, or a picture an earlier version had no room for. */
-  readonly needs?: 'picture' | 'place'
+  /** What the person has to give before this can be sent: another place or chat, or a picture an earlier version had no room for. */
+  readonly needs?: 'picture' | 'place' | 'chat'
 }
 
 /** Whose a saved message is, asked before anything is made for it. `start` is null when the desk has not been given it yet. */
@@ -58,4 +58,6 @@ export const hasContent = (input: readonly UserContent[]): boolean => input.some
 
 export type FailedStartDelivery = { readonly outcome: 'accepted'; readonly session: SessionKey }
   | { readonly outcome: 'refused'; readonly detail: string }
+  /** Its chat could not be opened again. This is the message without that chat, and it says why. */
+  | { readonly outcome: 'closed'; readonly start: FailedStart }
   | { readonly outcome: 'unconfirmed'; readonly session?: SessionKey }

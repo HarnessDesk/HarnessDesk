@@ -21,6 +21,7 @@ import {
 } from '@harnessdesk/protocol'
 import { WebSocketServer, type WebSocket } from 'ws'
 
+import { isForFirstMessage } from './failed-starts.js'
 import { PreviewFileTooLargeError, type Host } from './host.js'
 import type { Logger } from './log.js'
 import type { ManagedDoor } from './managed-host.js'
@@ -263,7 +264,7 @@ const handleMessage = async (
     const result = parsed.method === 'backup/importChunk'
       ? await host.importBackupChunk(parsed.params as HostParams<'backup/importChunk'>, appendBackup)
       // A first message is in the hands of the window that sends it, for as long as that one is connected.
-      : await host.call(parsed.method as HostMethodName, parsed.params as never, parsed.method.startsWith('session/startRecovery/') ? connection : undefined)
+      : await host.call(parsed.method as HostMethodName, parsed.params as never, isForFirstMessage(parsed.method, parsed.params) ? connection : undefined)
     send({ id: parsed.id, ok: true, result })
   } catch (error) {
     const details = detailsOf(error)

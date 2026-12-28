@@ -1185,6 +1185,7 @@ app.on('window-all-closed', () => {
 const quitConfirmation = attachQuitConfirmation(app, {
   working: () => host?.workingConversations() ?? 0,
   starting: () => host?.startsInWindows() ?? 0,
+  startsKept: () => host?.startsAreKept() === true,
   env: process.env,
   ask: showMessage,
   installing: () => appUpdates?.installing() === true,

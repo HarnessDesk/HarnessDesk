@@ -43,6 +43,8 @@ class Desk {
   gone: string[] = []
   kept: string | null = null
   busy = false
+  /** What the desk answers when it cannot open the chat of a saved message again. */
+  closed: FailedStart | null = null
   /** What the window of this desk is sending for the first time: nobody else is shown it, until that window is gone. */
   readonly onTheirWay = new Set<string>()
   /** The saved messages this window has asked for and is not through with: a quit asks about each. */
@@ -73,6 +75,11 @@ class Desk {
         return { outcome: 'yours', start: open, folderGone: this.gone.includes(this.chats.find((chat) => open?.session?.endsWith(chat.id))?.cwd ?? String(open?.place.cwd)) }
       default: {
         const session = sessionKey(AGENT, sessionId(String(params['sessionId'])))
+        if (this.closed) {
+          this.starts.set(id, this.closed)
+          this.claimed.delete(id)
+          return { outcome: 'closed', start: this.closed }
+        }
         this.starts.set(id, { sent: session })
         this.claimed.delete(id)
         return { outcome: 'accepted', session }
@@ -541,6 +548,57 @@ describe('a message a retry cannot send goes back into the box', () => {
     await store.openFailedStart(saved().id)
     expect(box(store)?.text).toBe('Fix the parser')
     expect(store.drafts.recoverable(key)).toMatchObject([{ text: 'and the tests' }])
+  })
+})
+
+describe('a Retry in a chat that is there already', () => {
+  const chat = sessionKey(AGENT, sessionId('chat-9')), start = saved({ place: { cwd: '/trees/one', whole: true }, session: chat, delivery: 'ready' })
+  const { session: _session, delivery: _delivery, ...words } = start
+
+  it('gives the words back when the agent cannot open that chat any more, for a new one in the same place', async () => {
+    const { desk, store } = await card(start)
+    desk.closed = { ...words, needs: 'chat', detail: 'Its chat could not be opened again. This chat is gone.' }
+    await store.retryFailedStart(start.id)
+    expect(store.getSnapshot().failedStarts).toEqual([desk.closed])
+    expect([...desk.claimed]).toEqual([])
+    await store.retryFailedStart(start.id)
+    expect(desk.asked('session/startRecovery/send'), 'it is not tried for ever').toHaveLength(1)
+    expect(await store.openFailedStart(start.id)).toBe(true)
+    expect(box(store)).toMatchObject({ text: 'Fix the parser', attachments: [{ kind: 'image', name: 'Parser output' }] })
+    expect(store.getSnapshot()).toMatchObject({ failedStarts: [], activeSessionKey: null, draftPlace: { kind: 'existing', path: '/trees/one' } })
+  })
+
+  it('is over when this window cannot restore that chat, says so, and can be pressed again', async () => {
+    const { desk, store } = await card(start)
+    const restoring = vi.spyOn(store, 'retainTranscript').mockImplementation(() => { throw new Error('The saved conversation could not be restored') })
+    await store.retryFailedStart(start.id)
+    await settle()
+    const failed = { ...start, detail: 'The saved conversation could not be restored' }
+    expect([[...desk.claimed], desk.starts.get(start.id), store.getSnapshot().failedStarts]).toEqual([[], failed, [failed]])
+    restoring.mockRestore()
+    await store.retryFailedStart(start.id)
+    expect([store.getSnapshot().failedStarts, desk.asked('session/startRecovery/send')]).toMatchObject([[], [{ sessionId: 'chat-9' }]])
+  })
+
+  it('is not said to be in doubt when the desk answered that it did not send it', async () => {
+    const { desk, store } = await card(start)
+    desk.hold = (call) => call.method === 'session/startRecovery/send'
+    const retry = store.retryFailedStart(start.id)
+    await settle()
+    desk.held[0]!.refuse('The disk is full.')
+    await retry
+    expect(store.getSnapshot().failedStarts).toEqual([{ ...start, detail: 'The disk is full.' }])
+    expect([...desk.claimed]).toEqual([])
+  })
+
+  it('is in doubt when no answer came', async () => {
+    const { desk, store } = await card(start)
+    desk.hold = (call) => call.method === 'session/startRecovery/send'
+    const retry = store.retryFailedStart(start.id)
+    await settle()
+    desk.held[0]!.refuse('The connection to HarnessDesk was lost.', { unanswered: true })
+    await retry
+    expect(store.getSnapshot().failedStarts).toMatchObject([{ session: chat, delivery: 'unconfirmed' }])
   })
 })
 

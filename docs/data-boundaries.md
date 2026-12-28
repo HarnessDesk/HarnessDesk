@@ -42,10 +42,11 @@ From the press of Send in a new chat, the desk keeps its message, attachments,
 and start location in `failed-starts/` in the local host state folder. The file
 is deleted when the agent has the message or it is back in its message box. One
 whose session did not start stays there until it is sent or discarded. A local
-browser copy waits only while the host has not acknowledged a change. Retry
-sends the saved input to the chosen agent through the ordinary message queue.
-Sending or discarding it then removes the words and attachments and leaves a
-receipt so a repeated request cannot deliver the same message again.
+browser copy waits only while the host has not acknowledged a change. A desk
+ended in the middle of writing the file can leave a temporary copy beside it.
+Retry sends the saved input to the chosen agent through the ordinary message
+queue. Sending or discarding it then removes the words and attachments and
+leaves a receipt so a repeated request cannot deliver the same message again.
 The host's start failure log records the operation and failure category.
 
 ## Plugin jobs and artifacts

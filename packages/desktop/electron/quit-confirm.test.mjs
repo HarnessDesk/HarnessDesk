@@ -32,6 +32,21 @@ test('the quit prompt warns that a message still being sent may be lost', () => 
   assert.equal(quitChosen(1), false)
 })
 
+test('the quit prompt says where the first message of a new chat waits', () => {
+  assert.deepEqual([quitPrompt(1, 1).message, quitPrompt(1, 1).detail],
+    ['A new chat is still starting.', 'Quitting stops it. Its message will be in the Inbox when HarnessDesk opens again.'])
+  assert.deepEqual([quitPrompt(2, 2).message, quitPrompt(2, 2).detail],
+    ['2 new chats are still starting.', 'Quitting stops them. Their messages will be in the Inbox when HarnessDesk opens again.'])
+  assert.deepEqual([quitPrompt(3, 1).message, quitPrompt(3, 1).detail],
+    ['3 conversations are still working.', 'Quitting stops them. You can continue them when HarnessDesk opens again, but a message still being sent may be lost. The first message of a new chat will be in the Inbox.'])
+})
+
+test('it promises the Inbox only for a message the desk could save', () => {
+  assert.deepEqual([quitPrompt(1, 1, false).message, quitPrompt(1, 1, false).detail],
+    ['A new chat is still starting.', 'Quitting stops it, and its message may be lost.'])
+  assert.deepEqual(quitPrompt(3, 1, false).detail, quitPrompt(3).detail)
+})
+
 /** The handlers in main.mjs's order: the question, then disposal, then the signals. */
 const wire = ({ working = 2, starting = 0, answer = () => Promise.resolve(0), installing = () => false, finishesInBackground } = {}) => {
   const app = new EventEmitter(), signals = new EventEmitter()
@@ -113,7 +128,7 @@ test('Keep agents running still asks about a first message only its window can b
   app.quit()
   await settled()
   // The two others go on in the menu bar, so the question is not about them.
-  assert.deepEqual(log.prompt, quitPrompt(1))
+  assert.deepEqual(log.prompt, quitPrompt(1, 1))
   assert.deepEqual([log.prompts, log.disposals], [1, 1], 'Quit goes on after the answer')
 })
 

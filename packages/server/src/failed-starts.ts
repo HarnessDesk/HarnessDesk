@@ -62,11 +62,29 @@ export interface Asking { readonly window: AbortSignal | undefined; readonly gon
 const sending = new Map<string, {
   /** Sent for the first time, so no window has a card for it: it is in no list, and leaves no receipt. */
   readonly first: boolean
+  /** It is on disk. */
+  kept: boolean
   /** Its chat, once it has one. */
   session: SessionKey | undefined
   readonly window: AbortSignal | undefined
   readonly forget: () => void
 }>()
+
+/**
+ * Who has a message at present, by file: a new token each time a window takes
+ * it. What a request made is only of use to the attempt it was made for.
+ */
+const attempts = new Map<string, symbol>()
+
+/** The requests a window makes for a first message. Whose the message is follows from the connection they come over. */
+export const isForFirstMessage = (method: string, params: unknown): boolean =>
+  method.startsWith('session/startRecovery/') || (['worktree/create', 'session/create', 'turn/queue'].includes(method) && (params as { start?: unknown } | null)?.start !== undefined)
+
+/** A message is one window's at a time. One that was cut off, and is back, finds it in the hands of another. */
+function assertMine(path: string, window: AbortSignal | undefined): void {
+  const held = sending.get(path)
+  if (held && held.window !== window) throw new Error('Another window is sending this message.')
+}
 
 function letGo(path: string): void {
   sending.get(path)?.forget()
@@ -81,7 +99,8 @@ function hold(path: string, first: boolean, session: SessionKey | undefined, { w
     void (writes.get(path) ?? Promise.resolve()).catch(() => {}).then(gone)
   }
   before?.forget()
-  sending.set(path, { first: before?.first ?? first, session, window, forget: () => window?.removeEventListener('abort', left) })
+  attempts.set(path, Symbol())
+  sending.set(path, { first: before?.first ?? first, kept: before?.kept ?? !first, session, window, forget: () => window?.removeEventListener('abort', left) })
   if (window?.aborted) left()
   else window?.addEventListener('abort', left, { once: true })
 }
@@ -95,6 +114,12 @@ const hasChat = (path: string, session: SessionKey): void => {
 export const startsOnTheirWay = (home: string): readonly (SessionKey | undefined)[] => {
   const mine = join(folder(home), sep)
   return [...sending].flatMap(([path, { session }]) => path.startsWith(mine) ? [session] : [])
+}
+
+/** Whether every one of them is on disk, so that the Inbox has it after a quit. */
+export const startsAreKept = (home: string): boolean => {
+  const mine = join(folder(home), sep)
+  return [...sending].every(([path, { kept }]) => kept || !path.startsWith(mine))
 }
 
 export async function listFailedStarts(home: string): Promise<readonly FailedStart[]> {
@@ -115,6 +140,8 @@ export function beginStart(home: string, start: FailedStart, by: Asking): Promis
   const path = file(home, start.id)
   const kept = change(path, async () => {
     if (!await read(path)) await write(home, path, start)
+    const held = sending.get(path)
+    if (held) held.kept = true
     return null
   })
   hold(path, true, undefined, by)
@@ -122,23 +149,37 @@ export function beginStart(home: string, start: FailedStart, by: Asking): Promis
 }
 
 /**
- * What a request made for a message on its way, written down before it is
+ * Makes something for a message on its way, and writes it down before it is
  * answered, so that the next try goes on with it. A failure to write is not one
  * of the request: what it made is there, and its window goes on with it.
+ *
+ * An answer can come when its window has gone and another try has begun, or the
+ * message was sent or discarded. Then it changes nothing, and what it made is
+ * for nobody: `takeAway`.
  */
-export async function noteStart(home: string, id: string | undefined, made: Pick<FailedStart, 'place'> | { readonly session: SessionKey; readonly delivery: 'ready' }): Promise<void> {
-  if (id === undefined) return
+export async function makeForStart<T>(home: string, id: string | undefined, window: AbortSignal | undefined, make: () => Promise<T>,
+  made: (answer: T) => Pick<FailedStart, 'place'> | { readonly session: SessionKey; readonly delivery: 'ready' }, takeAway: (answer: T) => Promise<unknown>): Promise<T> {
+  if (id === undefined) return make()
   const path = file(home, id)
-  if ('session' in made) hasChat(path, made.session)
+  assertMine(path, window)
+  const attempt = attempts.get(path), answer = await make(), note = made(answer)
+  if (attempts.get(path) !== attempt) {
+    // A window that is there takes back itself what it no longer wants.
+    if (window?.aborted) await takeAway(answer)
+    return answer
+  }
+  if ('session' in note) hasChat(path, note.session)
   await change(path, async () => {
     const start = await read(path)
-    if (start && !('resolved' in start) && !start.session) await write(home, path, { ...start, ...made })
+    if (attempts.get(path) === attempt && start && !('resolved' in start) && !start.session) await write(home, path, { ...start, ...note })
   }).catch(() => {})
+  return answer
 }
 
-export function saveFailedStart(home: string, start: FailedStart): Promise<null> {
+export function saveFailedStart(home: string, start: FailedStart, window: AbortSignal | undefined): Promise<null> {
   const path = file(home, start.id)
   return change(path, async () => {
+    assertMine(path, window)
     try {
       const current = await read(path)
       // A replay of an old save cannot undo a delivery or a discard.
@@ -167,11 +208,13 @@ export function claimFailedStart(home: string, id: string, by: Asking, gone: (st
 async function settle(home: string, path: string, receipt: Receipt): Promise<void> {
   if (sending.get(path)?.first) await rm(path, { force: true })
   else await write(home, path, receipt)
+  attempts.delete(path)
 }
 
-export function removeFailedStart(home: string, id: string): Promise<null> {
+export function removeFailedStart(home: string, id: string, window: AbortSignal | undefined): Promise<null> {
   const path = file(home, id)
   return change(path, async () => {
+    assertMine(path, window)
     try {
       const current = await read(path)
       if (!current || !('resolved' in current)) await settle(home, path, { resolved: 'discarded' })
@@ -202,14 +245,16 @@ async function handOver<T>(home: string, path: string, fence: FailedStart, send:
  * sent all the same. One that did not go stays in that window's hands, which
  * then saves or removes it.
  */
-export function sendFirst<T>(home: string, id: string, session: SessionKey, send: (began: () => void) => Promise<T>): Promise<T> {
+export function sendFirst<T>(home: string, id: string, session: SessionKey, window: AbortSignal | undefined, send: (began: () => void) => Promise<T>): Promise<T> {
   const path = file(home, id)
   return change(path, async () => {
+    assertMine(path, window)
     const start = await read(path).catch(() => null)
     hasChat(path, session)
     if (!start) {
       const answer = await send(() => {})
       letGo(path)
+      attempts.delete(path)
       return answer
     }
     if ('resolved' in start) throw new Error(start.resolved === 'accepted' ? 'This message was already sent.' : 'This message was discarded in another window.')
@@ -226,10 +271,12 @@ export function sendFirst<T>(home: string, id: string, session: SessionKey, send
   })
 }
 
-export function sendFailedStart(home: string, id: string, session: SessionKey,
-  send: (start: FailedStart, began: () => void) => Promise<unknown>): Promise<FailedStartDelivery> {
+/** `open` opens its chat again, which was closed with the desk that made it. */
+export function sendFailedStart(home: string, id: string, session: SessionKey, window: AbortSignal | undefined,
+  { check, open, send }: { readonly check: (start: FailedStart) => Promise<string | null>; readonly open: () => Promise<unknown>; readonly send: (start: FailedStart, began: () => void) => Promise<unknown> }): Promise<FailedStartDelivery> {
   const path = file(home, id)
   return change<FailedStartDelivery>(path, async () => {
+    assertMine(path, window)
     try {
       const start = await read(path)
       if (!start) return { outcome: 'unconfirmed' }
@@ -237,7 +284,17 @@ export function sendFailedStart(home: string, id: string, session: SessionKey,
       if (start.session && (start.session !== session || start.delivery !== 'ready')) return { outcome: 'unconfirmed', session: start.session }
 
       if (!hasContent(start.input)) return { outcome: 'refused', detail: 'There is nothing in this message to send.' }
+      const refusal = await check(start)
+      if (refusal) return { outcome: 'refused', detail: refusal }
       hasChat(path, session)
+      try { await open() }
+      catch (error) {
+        // Its words are still the person's: they go into the box of a new chat, in the same place.
+        const { session: _session, delivery: _delivery, ...words } = start
+        const closed: FailedStart = { ...words, needs: 'chat', detail: `Its chat could not be opened again. ${said(error)}` }
+        await write(home, path, closed)
+        return { outcome: 'closed', start: closed }
+      }
       const fence = { ...start, session, delivery: 'unconfirmed' } as const
       await write(home, path, fence)
       const handed = await handOver(home, path, fence, began => send(fence, began))

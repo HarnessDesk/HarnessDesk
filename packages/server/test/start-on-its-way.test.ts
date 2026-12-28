@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { cp, mkdir, readdir, rm, writeFile } from 'node:fs/promises'
+import { access, cp, mkdir, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
@@ -14,6 +14,7 @@ import { sessionKey, type FailedStart, type HostMethodName, type Session, type W
 
 import { FakeRuntime, FAKE_RUNTIME_ID, type FakeSession } from './fixtures/fake-runtime.js'
 import { Client, halt, start, stop, until, type Harness } from './fixtures/harness.js'
+import { Worktrees } from '../src/worktree.js'
 import { tempDir } from './scratch.js'
 
 const WORDS = [{ type: 'text' as const, text: 'Fix the parser' }, { type: 'image' as const, url: 'data:image/png;base64,iVBORw0KGgo=', name: 'Parser output' }]
@@ -43,7 +44,7 @@ async function desk(t: TestContext) {
   runtime.onSend = () => {}
   const h = await start({ catalogRefreshMs: 0 }, undefined, runtime)
   let up = true
-  t.after(async () => { if (up) await stop(h); else await rm(h.stateDir, { recursive: true, force: true }) })
+  t.after(async () => { if (up) await stop(h) })
   const window = async (on: Harness = h) => {
     const client = await Client.connect(on.server)
     return {
@@ -59,15 +60,31 @@ async function desk(t: TestContext) {
     place: { cwd: repo, worktree: 'parser fix', whole: true }, detail: 'HarnessDesk was closed or reloaded before this message was sent.', ...change })
   const chatIn = (from: typeof one, start: string | undefined, cwd: string) =>
     from.call<Session>('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd }, ...(start ? { start } : {}) })
-  /** The desk as the next launch finds it when this one ended at this moment, with no time to put anything in order. */
+  /** The desk as the next launch finds it when this one ended at this moment, with no time to put anything in order. The agent keeps its own chats. */
   const afterKill = async () => {
     const at = tempDir('hd-first-message-after-')
     await cp(h.stateDir, at, { recursive: true, filter: path => !/\.sock$|desk-writer\.lock/.test(path) })
-    const next = await start({ catalogRefreshMs: 0 }, at, Object.assign(new FakeRuntime(), { onSend: () => {} }))
-    t.after(() => stop(next))
-    return { next, window: await window(next) }
+    return launch(at)
   }
-  return { h, runtime, repo, one, window, message, chatIn, afterKill, left: () => { up = false }, kept: () => readdir(join(h.stateDir, 'failed-starts')) }
+  const afterQuit = async () => { up = false; await halt(h); return launch(h.stateDir) }
+  const launch = async (at: string) => {
+    const got: string[] = [], agent = Object.assign(new FakeRuntime(), { onSend: (chat: FakeSession, text: string) => { got.push(`${chat.id}: ${text}`) } })
+    agent.reserveSessionIds(runtime.minted.size)
+    for (const [id, cwd] of runtime.minted) agent.minted.set(id, cwd)
+    const next = await start({ catalogRefreshMs: 0 }, at, agent)
+    t.after(() => stop(next))
+    return { next, window: await window(next), got }
+  }
+  /** Retry, as a window does it: it asks whose the message is, makes what is not there yet, and sends. */
+  const retry = async (from: typeof one, id: string) => {
+    const claim = await from.call<{ outcome: string; start: FailedStart }>('session/startRecovery/claim', { id })
+    assert.equal(claim.outcome, 'yours')
+    const { place, session } = claim.start
+    const cwd = place.worktree ? (await from.call<Worktree>('worktree/create', { root: place.cwd, name: place.worktree, start: id })).path : place.cwd!
+    const sessionId = session ? session.slice(session.indexOf('\0') + 1) : (await chatIn(from, id, cwd)).id
+    return { sessionId, cwd, answer: await from.call<{ outcome: string }>('session/startRecovery/send', { id, runtime: FAKE_RUNTIME_ID, sessionId }) }
+  }
+  return { h, runtime, repo, one, window, message, chatIn, retry, afterKill, afterQuit, kept: () => readdir(join(h.stateDir, 'failed-starts')) }
 }
 
 test('a new chat\u2019s first message is work from Send until its agent has it, and counted once', async t => {
@@ -75,7 +92,7 @@ test('a new chat\u2019s first message is work from Send until its agent has it, 
   assert.deepEqual(counts(h), NOTHING)
   const { id } = message()
   await one.call('session/startRecovery/begin', message({ id }))
-  assert.deepEqual(counts(h), STARTING, 'nothing is made for it yet')
+  assert.deepEqual([counts(h), h.host.startsAreKept()], [STARTING, true], 'nothing is made for it yet')
   const tree = await one.call<Worktree>('worktree/create', { root: message().place.cwd, name: 'parser fix', start: id })
   assert.deepEqual(counts(h), STARTING, 'its worktree is made')
 
@@ -105,18 +122,22 @@ test('a new chat\u2019s first message is work from Send until its agent has it, 
 for (const [when, made] of [['before anything was made', 0], ['after its worktree was made', 1], ['after its chat was made', 2]] as const) {
   for (const how of ['quit', 'killed'] as const) {
     test(`${how} ${when}, the message is there once at the next start, and sent only by the person`, async t => {
-      const { h, repo, one, message, chatIn, afterKill, left } = await desk(t)
+      const { repo, one, message, chatIn, retry, afterKill, afterQuit } = await desk(t)
       const first = message()
       await one.call('session/startRecovery/begin', first)
       const tree = made > 0 ? await one.call<Worktree>('worktree/create', { root: repo, name: 'parser fix', start: first.id }) : null
       const chat = made > 1 ? await chatIn(one, first.id, tree!.path) : null
-      if (how === 'quit') { await halt(h); left() }
-      const { next, window } = await afterKill()
+      const { next, window, got } = await (how === 'quit' ? afterQuit() : afterKill())
       const place = tree ? { cwd: tree.path, whole: true } : first.place
       assert.deepEqual(await window.list(), [{ ...first, place, ...(chat ? { session: sessionKey(FAKE_RUNTIME_ID, chat.id), delivery: 'ready' } : {}) }])
       assert.equal(next.runtime.sessions.size, 0, 'nothing is started or sent by itself')
       assert.deepEqual(counts(next), NOTHING, 'a message that waits for the person is not on its way')
-      assert.equal((await window.call<{ outcome: string }>('session/startRecovery/claim', { id: first.id })).outcome, 'yours')
+      const { sessionId, cwd, answer } = await retry(window, first.id)
+      assert.deepEqual(answer, { outcome: 'accepted', session: sessionKey(FAKE_RUNTIME_ID, sessionId as never) })
+      assert.deepEqual(got, [`${sessionId}: Fix the parser`], 'its agent has it once')
+      if (tree) assert.equal(cwd, tree.path)
+      if (chat) assert.equal(sessionId, chat.id, 'in the chat that was made for it')
+      assert.deepEqual(await window.list(), [])
     })
   }
 }
@@ -159,10 +180,124 @@ test('a refusal is answered in the agent\u2019s own words, and stops holding the
   const first = message({ place: { cwd: repo, whole: true } })
   await one.call('session/startRecovery/begin', first)
   const chat = await chatIn(one, first.id, repo)
-  runtime.sessions.get(chat.id)!.sendFailure = Object.assign(new Error('The agent refused the message.'), { code: 'rpc' })
+  runtime.sessions.get(chat.id)!.sendFailure = Object.assign(new Error('The agent refused the message.'), { code: -32000 })
   await assert.rejects(one.call('turn/queue', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id, input: WORDS, start: first.id }), { message: 'The agent refused the message.' })
   await one.call('session/startRecovery/remove', { id: first.id })
   assert.deepEqual([counts(h), await one.list(), await kept()], [NOTHING, [], []])
+})
+
+test('a refusal nobody was there to hear waits in the agent\u2019s own words, and can be sent again', async t => {
+  const { runtime, repo, one, window, message, chatIn, retry } = await desk(t)
+  const two = await window(), first = message({ place: { cwd: repo, whole: true } })
+  await one.call('session/startRecovery/begin', first)
+  const chat = await chatIn(one, first.id, repo), live = runtime.sessions.get(chat.id)!, send = live.send.bind(live), asked = gate()
+  live.send = async () => { await asked.wait(); live.send = send; throw Object.assign(new Error('The agent refused the message.'), { code: -32000 }) }
+  one.call('turn/queue', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id, input: WORDS, start: first.id }).catch(() => {})
+  await until(() => asked.reached)
+  one.close()
+  asked.open()
+  await until(() => two.told() > 0)
+  assert.deepEqual(await two.list(), [{ ...first, session: sessionKey(FAKE_RUNTIME_ID, chat.id), delivery: 'ready', detail: 'The agent refused the message.' }])
+  assert.equal((await retry(two, first.id)).answer.outcome, 'accepted')
+})
+
+test('a chat that cannot be opened again gives the message back, and says why', async t => {
+  const { repo, one, message, chatIn, afterKill } = await desk(t)
+  const first = message({ place: { cwd: repo, whole: true } })
+  await one.call('session/startRecovery/begin', first)
+  const chat = await chatIn(one, first.id, repo)
+  const { next, window, got } = await afterKill()
+  next.runtime.resumeFailure = new Error('This chat is gone.')
+  const claim = await window.call<{ outcome: string }>('session/startRecovery/claim', { id: first.id })
+  assert.equal(claim.outcome, 'yours')
+  const answer = await window.call<{ outcome: string; start: FailedStart }>('session/startRecovery/send', { id: first.id, runtime: FAKE_RUNTIME_ID, sessionId: chat.id })
+  assert.equal(answer.outcome, 'closed')
+  const { detail, ...rest } = answer.start, { detail: _was, ...asSent } = first
+  assert.deepEqual(rest, { ...asSent, needs: 'chat' }, 'the message as it was, for the box of a new chat in the same place')
+  assert.match(detail, /^Its chat could not be opened again\. .*This chat is gone\./)
+  assert.deepEqual([await window.list(), got, counts(next)], [[answer.start], [], NOTHING])
+})
+
+for (const what of ['worktree', 'chat'] as const) {
+  test(`a ${what} that comes once Retry has begun again changes nothing, and is taken away`, async t => {
+    const { h, runtime, repo, one, window, message, chatIn, retry } = await desk(t)
+    const two = await window(), first = message(), got: string[] = []
+    runtime.onSend = chat => { got.push(String(chat.id)) }
+    await one.call('session/startRecovery/begin', first)
+    const making = gate(), made = gate()
+    let holds = true
+    const held = async <T>(make: () => Promise<T>): Promise<T> => {
+      if (!holds) return make()
+      holds = false
+      await making.wait()
+      try { return await make() } finally { made.reached = true }
+    }
+    if (what === 'chat') {
+      const tree = await one.call<Worktree>('worktree/create', { root: repo, name: 'parser fix', start: first.id })
+      const create = runtime.createSession.bind(runtime)
+      runtime.createSession = options => held(() => create(options))
+      chatIn(one, first.id, tree.path).catch(() => {})
+    } else {
+      const create = Worktrees.prototype.create
+      t.mock.method(Worktrees.prototype, 'create', function (this: Worktrees, ...asked: Parameters<typeof create>) { return held(() => create.apply(this, asked)) })
+      one.call('worktree/create', { root: repo, name: 'parser fix', start: first.id }).catch(() => {})
+    }
+    await until(() => making.reached)
+    one.close()
+    await until(() => two.told() > 0)
+    if (what === 'chat') {
+      // The Retry has its own chat, and the first one comes before that is sent to.
+      const claim = await two.call<{ start: FailedStart }>('session/startRecovery/claim', { id: first.id })
+      const mine = await chatIn(two, first.id, claim.start.place.cwd!)
+      making.open()
+      await until(() => made.reached && h.host.registry.all().length === 1)
+      assert.deepEqual(await two.call('session/startRecovery/send', { id: first.id, runtime: FAKE_RUNTIME_ID, sessionId: mine.id }),
+        { outcome: 'accepted', session: sessionKey(FAKE_RUNTIME_ID, mine.id) })
+      assert.deepEqual(got, [String(mine.id)])
+      return
+    }
+    const { sessionId, cwd, answer } = await retry(two, first.id)
+    assert.equal(answer.outcome, 'accepted')
+    making.open()
+    await until(() => made.reached)
+    const trees = () => git(repo, 'worktree', 'list', '--porcelain').toString().split('\n').filter(line => line.startsWith('worktree ')).length
+    await until(() => trees() === 2, 5_000, 'the late worktree to go')
+    await access(cwd)
+    assert.deepEqual(got, [sessionId])
+  })
+}
+
+test('a chat that comes after its window has gone is kept for the Retry, while nobody has begun one', async t => {
+  const { h, runtime, repo, one, window, message, chatIn, retry } = await desk(t)
+  const two = await window(), first = message({ place: { cwd: repo, whole: true } })
+  await one.call('session/startRecovery/begin', first)
+  const making = gate(), create = runtime.createSession.bind(runtime)
+  runtime.createSession = async options => { await making.wait(); return create(options) }
+  chatIn(one, first.id, repo).catch(() => {})
+  await until(() => making.reached)
+  one.close()
+  await until(() => two.told() > 0)
+  making.open()
+  await until(() => h.host.registry.all().length === 1)
+  for (const end = Date.now() + 5_000; Date.now() < end && !(await two.list())[0]?.session;) await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal((await retry(two, first.id)).answer.outcome, 'accepted')
+  assert.equal(h.host.registry.all().length, 1)
+})
+
+test('a window that comes back to a message another one retries leaves it alone', async t => {
+  const { h, repo, one, window, message, chatIn } = await desk(t)
+  const two = await window(), first = message({ place: { cwd: repo, whole: true } })
+  await one.call('session/startRecovery/begin', first)
+  one.close()
+  await until(() => two.told() > 0)
+  assert.equal((await two.call<{ outcome: string }>('session/startRecovery/claim', { id: first.id })).outcome, 'yours')
+  const back = await window(), words = { message: 'Another window is sending this message.' }
+  await assert.rejects(chatIn(back, first.id, repo), words)
+  await assert.rejects(back.call('session/startRecovery/remove', { id: first.id }), words)
+  await assert.rejects(back.call('session/startRecovery/save', first), words)
+  assert.deepEqual([counts(h), h.host.registry.all().length], [STARTING, 0], 'nothing was made for it')
+  const chat = await chatIn(two, first.id, repo)
+  assert.equal((await two.call<{ outcome: string }>('session/startRecovery/send', { id: first.id, runtime: FAKE_RUNTIME_ID, sessionId: chat.id })).outcome, 'accepted')
 })
 
 test('another window is not shown a message on its way, and is told of it when the first window goes', async t => {
@@ -211,7 +346,7 @@ test('a desk that cannot write it down says so, still asks before a quit, and st
   await writeFile(join(h.stateDir, 'failed-starts'), 'in the way')
   const first = message({ place: { cwd: repo, whole: true } })
   await assert.rejects(one.call('session/startRecovery/begin', first))
-  assert.deepEqual(counts(h), STARTING)
+  assert.deepEqual([counts(h), h.host.startsAreKept()], [STARTING, false])
   const chat = await chatIn(one, first.id, repo)
   assert.deepEqual(await one.call('turn/queue', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id, input: WORDS, start: first.id }), { queuedId: null, sent: true })
   runtime.sessions.get(chat.id)!.finish()

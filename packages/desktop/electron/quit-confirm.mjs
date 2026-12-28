@@ -16,17 +16,25 @@ export const QUIT_WITHOUT_ASKING = 'HARNESSDESK_QUIT_WITHOUT_ASKING'
 export const shouldConfirmQuit = ({ working, answered = false, fromSignal = false, installing = false, env = {} }) =>
   Number.isInteger(working) && working > 0 && !answered && !fromSignal && !installing && !(env[QUIT_WITHOUT_ASKING] ?? '').trim().replace(/^0$/, '')
 
-/** The message box for a quit over `working` conversations; button 0 quits, button 1 stays. */
-export const quitPrompt = (working) => ({
-  type: 'warning',
-  buttons: ['Quit', 'Cancel'],
-  defaultId: 1,
-  cancelId: 1,
-  message: working === 1 ? 'A conversation is still working.' : `${working} conversations are still working.`,
-  detail: working === 1
-    ? 'Quitting stops it. You can continue it when HarnessDesk opens again, but a message still being sent may be lost.'
-    : 'Quitting stops them. You can continue them when HarnessDesk opens again, but a message still being sent may be lost.',
-})
+/**
+ * The message box for a quit over `working` conversations; button 0 quits, button 1 stays. `starting` of them are new
+ * chats whose first message has not left yet. Where the desk has `kept` it, that message waits in the Inbox.
+ */
+export const quitPrompt = (working, starting = 0, kept = true) => {
+  const one = working === 1, only = starting > 0 && starting >= working, stops = `Quitting stops ${one ? 'it' : 'them'}`
+  return {
+    type: 'warning',
+    buttons: ['Quit', 'Cancel'],
+    defaultId: 1,
+    cancelId: 1,
+    message: only ? one ? 'A new chat is still starting.' : `${working} new chats are still starting.`
+      : one ? 'A conversation is still working.' : `${working} conversations are still working.`,
+    detail: !only ? `${stops}. You can continue ${one ? 'it' : 'them'} when HarnessDesk opens again, but a message still being sent may be lost.${
+        starting > 0 && kept ? ` The first message of ${starting === 1 ? 'a new chat' : 'the new chats'} will be in the Inbox.` : ''}`
+      : kept ? `${stops}. ${one ? 'Its message' : 'Their messages'} will be in the Inbox when HarnessDesk opens again.`
+        : `${stops}, and ${one ? 'its message' : 'their messages'} may be lost.`,
+  }
+}
 
 /** Whether the pressed button was Quit. */
 export const quitChosen = (response) => response === 0
@@ -49,10 +57,11 @@ export const confirmStalledQuit = async (ask, signal) => quitChosen(await ask({
  * the person is deciding on from one that is going ahead — without guessing
  * from `defaultPrevented`, which disposal sets on every normal quit.
  *
- * `starting` counts the new chats a window is still starting. A quit that lets
+ * `starting` counts the new chats a window is still starting, `startsKept` says
+ * whether the desk has saved their messages. A quit that lets
  * the agents finish closes that window all the same, so it asks about those.
  */
-export const attachQuitConfirmation = (app, { working, starting = () => 0, env = {}, ask, installing = () => false, finishesInBackground = async () => false }) => {
+export const attachQuitConfirmation = (app, { working, starting = () => 0, startsKept = () => true, env = {}, ask, installing = () => false, finishesInBackground = async () => false }) => {
   let answered = false, fromSignal = false, asking = false
   app.on('before-quit', (event) => {
     if (!shouldConfirmQuit({ working: working(), answered, fromSignal, installing: installing(), env })) return
@@ -71,12 +80,12 @@ export const attachQuitConfirmation = (app, { working, starting = () => 0, env =
         asking = false
         return
       }
-      const count = background ? starting() : working()
+      const starts = starting(), count = background ? starts : working()
       if (count === 0) {
         asking = false
         return quit()
       }
-      const response = await ask(quitPrompt(count))
+      const response = await ask(quitPrompt(count, starts, startsKept()))
       asking = false
       if (quitChosen(response)) quit()
     }).catch(() => { asking = false })

@@ -293,7 +293,7 @@ export const failedStartValidator = shape({
   delivery: optional(literalUnion('ready', 'unconfirmed')),
   project: optional(isString),
   detail: isString,
-  needs: optional(literalUnion('picture', 'place')),
+  needs: optional(literalUnion('picture', 'place', 'chat')),
 }) as Validator<FailedStart>
 
 const nonEmptyUserContent: Validator<UserContent[]> = (value, path = '') => {

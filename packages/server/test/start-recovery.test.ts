@@ -200,9 +200,9 @@ test('a window asks whose a saved message is before it makes anything for it', a
   assert.deepEqual(await claim(mine.id, 'one, reloaded'), { outcome: 'yours', start: mine, folderGone: false })
   assert.deepEqual(await claim(mine.id, 'two'), { outcome: 'busy' })
   // The first window made the chat, and is through with it.
-  await host.call('session/startRecovery/save', { ...mine, session, delivery: 'ready' })
+  await host.call('session/startRecovery/save', { ...mine, session, delivery: 'ready' }, windows['one, reloaded'].signal)
   assert.deepEqual(await claim(mine.id, 'two'), { outcome: 'yours', start: { ...mine, session, delivery: 'ready' }, folderGone: false })
-  await host.call('session/startRecovery/send', { id: mine.id, ...chat })
+  await host.call('session/startRecovery/send', { id: mine.id, ...chat }, windows.two.signal)
   assert.deepEqual(await claim(mine.id), { outcome: 'sent', session })
 
   const thrown = await save()

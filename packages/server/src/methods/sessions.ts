@@ -29,7 +29,7 @@ import {
 
 import type { EffectStarted } from '../dispatch-admission.js'
 import { createChatFolder, rememberChatFolder } from '../chats.js'
-import { beginStart, claimFailedStart, listFailedStarts, noteStart, removeFailedStart, saveFailedStart, sendFailedStart, type Asking } from '../failed-starts.js'
+import { beginStart, claimFailedStart, listFailedStarts, makeForStart, removeFailedStart, saveFailedStart, sendFailedStart, type Asking } from '../failed-starts.js'
 import * as gitOps from '../git-ops.js'
 import { HomeFileReadError } from '../home-file.js'
 import { StartRefused } from '../phone-work.js'
@@ -297,6 +297,12 @@ export const leaveArchiveToSend = async (ctx: HostContext, params: { runtime: Ru
 /** Whose hands a first message is in. When that window goes, the others are told that the message waits. */
 const asking = (ctx: HostContext): Asking => ({ window: ctx.clientSignal, gone: () => ctx.push({ method: 'session/startRecovery/changed', params: {} }) })
 
+/** What came for a start that is over goes, unless somebody has used it since. Nobody is there to be told what stays. */
+export const takeAwayLate = async (ctx: HostContext, made: HostParams<'session/startRecovery/takeBack'>): Promise<void> => {
+  const { kept } = await takeBackStart(ctx, made, removeUnsent).catch((error: unknown) => ({ kept: String(error) }))
+  if (kept) ctx.logger.warn('what a start made too late was kept', { kept })
+}
+
 /** Shared allocation path; the optional receipt is host-only and marks the runtime effect. */
 export async function createConversation(ctx: HostContext, params: HostParams<'session/create'>, effectStarted?: EffectStarted,
   /** The handle the creation attached, handed over the moment it is attached, before any later await. */
@@ -516,22 +522,26 @@ export const sessionMethods = {
     return ctx.sessionIndex.archived(params.runtime, makeSessionId(params.sessionId)) ? { ...shown, keptArchived: true as const } : shown
   },
 
-  'session/create': async (ctx, params) => {
-    const session = await createConversation(ctx, params)
-    await noteStart(ctx.state.directory, params.start, { session: sessionKey(session.runtime, session.id), delivery: 'ready' })
-    return session
-  },
+  'session/create': (ctx, params) => makeForStart(ctx.state.directory, params.start, ctx.clientSignal, () => createConversation(ctx, params),
+    session => ({ session: sessionKey(session.runtime, session.id), delivery: 'ready' }),
+    session => takeAwayLate(ctx, { chat: { runtime: session.runtime, sessionId: session.id } })),
   'session/startRecovery/list': ctx => listFailedStarts(ctx.state.directory),
   'session/startRecovery/begin': (ctx, params) => beginStart(ctx.state.directory, params, asking(ctx)),
-  'session/startRecovery/save': (ctx, params) => saveFailedStart(ctx.state.directory, params),
+  'session/startRecovery/save': (ctx, params) => saveFailedStart(ctx.state.directory, params, ctx.clientSignal),
   'session/startRecovery/send': (ctx, { id, ...target }) =>
-    sendFailedStart(ctx.state.directory, id, sessionKey(target.runtime, target.sessionId), async (start, began) => {
-      if (start.runtime && start.runtime !== target.runtime) throw new Error('The saved message belongs to a different agent.')
-      if (await startFolderIsGone(ctx, { ...start, session: sessionKey(target.runtime, target.sessionId) })) throw new Error('The folder of this chat is no longer there.')
-      const sendAt = start.sendAt !== undefined && start.sendAt > Date.now() ? start.sendAt : undefined
-      return queueTurn(ctx, { ...target, input: start.input, sendAt }, began, undefined, true)
+    sendFailedStart(ctx.state.directory, id, sessionKey(target.runtime, target.sessionId), ctx.clientSignal, {
+      check: async start => start.runtime && start.runtime !== target.runtime ? 'The saved message belongs to a different agent.'
+        : await startFolderIsGone(ctx, { ...start, session: sessionKey(target.runtime, target.sessionId) }) ? 'The folder of this chat is no longer there.' : null,
+      open: async () => {
+        ctx.sessions.assertDispatchable(target)
+        await ctx.sessions.live(target)
+      },
+      send: (start, began) => {
+        const sendAt = start.sendAt !== undefined && start.sendAt > Date.now() ? start.sendAt : undefined
+        return queueTurn(ctx, { ...target, input: start.input, sendAt }, began, undefined, true)
+      },
     }),
-  'session/startRecovery/remove': (ctx, { id }) => removeFailedStart(ctx.state.directory, id),
+  'session/startRecovery/remove': (ctx, { id }) => removeFailedStart(ctx.state.directory, id, ctx.clientSignal),
   'session/startRecovery/claim': (ctx, { id }) => claimFailedStart(ctx.state.directory, id, asking(ctx), start => startFolderIsGone(ctx, start)),
   'session/startRecovery/takeBack': (ctx, params) => takeBackStart(ctx, params, removeUnsent),
 

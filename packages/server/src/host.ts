@@ -255,7 +255,7 @@ import { AgentFileRoots } from './agent-file-roots.js'
 import { AgentWatch } from './agent-watch.js'
 import { Agents } from './agents.js'
 import { PluginFlows } from './plugin-flows.js'
-import { startsOnTheirWay } from './failed-starts.js'
+import { isForFirstMessage, startsAreKept, startsOnTheirWay } from './failed-starts.js'
 import { FlowCatalog } from './flow-catalog.js'
 import { LeadAdmission, leadPredecessorReadiness } from './lead/admission.js'
 import { LeadBudgets } from './lead/budgets.js'
@@ -5227,6 +5227,9 @@ export class Host {
     return this.#withoutTurn(startsOnTheirWay(this.#state.directory))
   }
 
+  /** Whether those are saved, so that the Inbox has them after a quit. */
+  startsAreKept(): boolean { return startsAreKept(this.#state.directory) }
+
   /** How many of these starts are not yet counted as a conversation with a turn in flight. */
   #withoutTurn(starts: readonly (SessionKey | undefined)[] = []): number {
     return starts.filter(key => {
@@ -7010,7 +7013,7 @@ export class Host {
     if (assistant) return this.#call(method, params, {
       ...this.#context, ...(clientSignal ? { clientSignal } : {}), assistant: { ...assistant, projects: this.assistantGround.projects },
     })
-    if ((method === 'brief/read' || method.startsWith('session/startRecovery/')) && clientSignal) return this.#call(method, params, { ...this.#context, clientSignal })
+    if (clientSignal && (method === 'brief/read' || isForFirstMessage(method, params))) return this.#call(method, params, { ...this.#context, clientSignal })
     if (method === 'turn/interrupt' || method === 'session/close' || method === 'session/delete') {
       const target = params as { runtime: RuntimeId; sessionId: SessionId }
       const conversation = JSON.stringify([String(target.runtime), String(target.sessionId)])

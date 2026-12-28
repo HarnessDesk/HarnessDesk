@@ -37,7 +37,7 @@ export interface ClearingUp {
 }
 
 /** What a saved message lacks before it can be sent. A record without its whole place is of a version that kept only the folder. */
-export const startNeeds = ({ needs, input, place, session }: FailedStart): 'picture' | 'place' | 'content' | null =>
+export const startNeeds = ({ needs, input, place, session }: FailedStart): 'picture' | 'place' | 'chat' | 'content' | null =>
   needs ?? (!hasContent(input) ? 'content'
     : session || place.whole || place.cwd === null || place.worktree || place.testCommit || place.isolated ? null : 'place')
 

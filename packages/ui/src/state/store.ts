@@ -6876,19 +6876,29 @@ export class AppStore {
       }
       // The next try goes on with this chat, which the desk wrote down as it made it.
       start = { ...start, session: key, delivery: 'ready' }
-      let sent = false
-      const outcome = await this.#withTranscriptOwner(key, () => this.transport.request('session/startRecovery/send',
-        { id, ...address(key) }, { onSend: () => { sent = true } }))
-        .catch(error => sent ? { outcome: 'unconfirmed' as const, session: key }
-          : { outcome: 'refused' as const, detail: describe(error) })
+      let desk = true
+      const outcome = await this.#withTranscriptOwner(key, () => this.transport.request('session/startRecovery/send', { id, ...address(key) }))
+        .catch((error: unknown) => {
+          // Only without an answer is there a doubt. Anything else came before the agent was asked, in this window or on the desk.
+          if ((error as { unanswered?: unknown } | null)?.unanswered === true) return { outcome: 'unconfirmed' as const, session: key }
+          desk = false
+          return { outcome: 'refused' as const, detail: describe(error) }
+        })
       if (outcome.outcome === 'unconfirmed') {
         const session = outcome.session ?? key
         this.#showFailedStart(id, { ...start, session, delivery: 'unconfirmed' })
         this.#inspectFirstSend(session)
         return
       }
+      if (outcome.outcome === 'closed') {
+        this.#showFailedStart(id, outcome.start)
+        return
+      }
       if (outcome.outcome === 'refused') {
-        this.#showFailedStart(id, { ...start, session: key, delivery: 'ready', detail: outcome.detail })
+        const waits = { ...start, detail: outcome.detail }
+        // A refusal of the desk's own is noted there. Any other is given to it, which ends this Retry there too.
+        if (desk) this.#showFailedStart(id, waits)
+        else await this.#saveFailedStart(waits)
         return
       }
       this.#showFailedStart(id, null)
