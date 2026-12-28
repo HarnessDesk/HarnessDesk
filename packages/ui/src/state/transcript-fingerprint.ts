@@ -12,11 +12,15 @@ export const transcriptSessionFingerprint = (value: unknown): string => transcri
 }))
 
 /**
- * The same without the archive mark, for comparing a held body with the host's snapshot of it. The mark is the list's:
- * archiving changes nothing in a body, and the snapshot does not carry it.
+ * The same without what the list says of a conversation, for comparing a held body with the host's snapshot of it. Its
+ * name, its archive mark and since when it is quiet change nothing in a body, and the snapshot may not carry them.
  */
-export const transcriptBodyFingerprint = ({ archived: _mark, ...body }: Session): string => transcriptSessionFingerprint(body)
+export const transcriptBodyFingerprint = ({ title: _name, archived: _mark, quietSince: _quiet, ...body }: Session): string => transcriptSessionFingerprint(body)
 
-/** A body put back from a snapshot stays archived, or not, as this window knew it. */
-export const withArchiveOf = (snapshot: Session, known: Session): Session =>
-  known.archived === undefined || known.archived === snapshot.archived ? snapshot : { ...snapshot, archived: known.archived }
+/** A body, with what the list says of it as `known` has it: a name or an archive mark it is silent about stays as it was. */
+export const withListFactsOf = ({ quietSince: _quiet, ...body }: Session, known: Session): Session => ({
+  ...body,
+  ...(known.title === undefined ? {} : { title: known.title }),
+  ...(known.archived === undefined ? {} : { archived: known.archived }),
+  ...(known.quietSince === undefined ? {} : { quietSince: known.quietSince }),
+})

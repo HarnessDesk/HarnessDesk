@@ -1243,7 +1243,11 @@ have no row in the list, so an index change names them as removed; it carries
 their mark beside that, and a restore reaches every open window at once.
 The mark is the list's and no part of a body: a window that unloads messages to
 save memory, and proves them against the host's copy, leaves it out of the proof
-and keeps its own when the messages come back.
+and keeps its own when the messages come back. A conversation's name and since
+when it is quiet are treated the same: the list can change either while the
+messages are away, and the host's copy may never learn it, as with an agent that
+keeps no names. Only a window still showing the name that copy had takes a newer
+one from it.
 
 ## Removing a worktree reads what it holds within a deadline, and holds ignored files to names, sizes and modes
 
