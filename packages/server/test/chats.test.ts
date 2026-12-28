@@ -26,6 +26,7 @@ const setup = async () => {
     runtimes: { resolve: () => runtime, ensureStarted: async () => {} },
     laneEnvironment: { forCheckout: () => undefined },
     grants: { view: () => null },
+    registry: { get: () => undefined },
     sessions: { attach: async (_runtime: unknown, id: string) => ({ id, runtime: runtime.info.id, cwd: created[Number(id) - 1] }) },
   } as unknown as HostContext
   Object.assign(ctx, { workspaces: {
