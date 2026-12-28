@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import childProcess, { type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { syncBuiltinESMExports } from 'node:module'
 import { test } from 'node:test'
@@ -192,6 +193,23 @@ test('server-initiated requests are handed to a listener and answered', async (t
   })
   await server.request('turn/start', { threadId: 'thread-1', input: [] } as never)
   await answered
+})
+
+test('what the app-server asks belongs to nobody’s call, though a call started it', async (t) => {
+  const call = new AsyncLocalStorage<string>()
+  const server = make('approval')
+  t.after(() => server.stop())
+  // A seat opened by another agent's tool call starts its app-server from inside that call, which ends long before.
+  await call.run('the call that started it', () => server.start())
+
+  const asked = new Promise<string | undefined>((resolve) => {
+    server.onServerRequest((_request, responder) => {
+      responder.respond({ decision: 'accept' })
+      resolve(call.getStore())
+    })
+  })
+  await server.request('turn/start', { threadId: 'thread-1', input: [] } as never)
+  assert.equal(await asked, undefined)
 })
 
 test('an unhandled server request is refused rather than left hanging', async (t) => {

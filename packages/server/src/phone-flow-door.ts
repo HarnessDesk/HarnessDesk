@@ -11,6 +11,7 @@ import { leadDataContainsCredential } from '@harnessdesk/lead'
 import { projectCheckCommand } from './authoring/project-check.js'
 import { checksBeforeAnyWriter, writerRole } from './flow-handed.js'
 import { serializeFlowPolicy } from './flow-policy.js'
+import { CHANGED_CHECKOUT } from './flow-preview.js'
 import { phoneStartStands, type DeviceDoor } from './flows.js'
 import { scrub, scrubText, tidyText } from './phone-redact.js'
 import { PHONE_KEY_TTL_MS, PHONE_STARTS_OFF, type PhoneKeyRecord, type PhoneStartClaim, type PhoneStarts, type PhoneStartTicket } from './phone-starts.js'
@@ -506,9 +507,11 @@ export class PhoneFlowDoor {
       if (made?.running) return { id: '', ...refused('keyUsed', STILL_FINISHING) }
       // An admitted key is used for good, so its failure is `failed` whatever caused it: the phone starts again as a
       // new request, never by previewing under this key.
-      const answer = refused('failed', wireCodeOf(error) === 'refused'
-        ? 'This Flow or its seating changed while it was starting. Look at it again and start it as a new request.'
-        : error instanceof Error ? error.message : '')
+      const answer = refused('failed', error instanceof Error && error.message === CHANGED_CHECKOUT
+        ? 'The files in this project that are not committed changed while it was starting. Look at it again and start it as a new request.'
+        : wireCodeOf(error) === 'refused'
+          ? 'This Flow or its seating changed while it was starting. Look at it again and start it as a new request.'
+          : error instanceof Error ? error.message : '')
       await this.#ports.starts.settle(device.id, key, answer, claim.ticket).catch(() => {})
       return { id: '', ...answer }
     }

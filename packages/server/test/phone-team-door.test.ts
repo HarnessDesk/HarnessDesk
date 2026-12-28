@@ -8,6 +8,7 @@ import { PhoneSim } from '@harnessdesk/phone-link/sim'
 import { approvalId, runtimeId, sessionId, type Approval, type EvidenceRecord, type FlowEntry, type FlowExecution, type FlowPreview, type FlowStartedBy, type FlowStoppedVia, type PhoneTier, type PhoneWorkItem, type WireNotification } from '@harnessdesk/protocol'
 import { assistantResult } from '../src/assistant-device.js'
 import { browserDeskResult } from '../src/browser-desk.js'
+import { CHANGED_CHECKOUT } from '../src/flow-preview.js'
 import { parseFlowPolicy } from '../src/flow-policy.js'
 import { Logger } from '../src/log.js'
 import { dispatch, type HostContext } from '../src/methods/index.js'
@@ -1031,6 +1032,22 @@ test('a start the desk refuses after admitting it is failed for good, whatever t
     assert.deepEqual((await phone.request('workspace/team/receipt', { key: key(1) })).result, { state: 'failed', problem: answer.problem, code: 'failed' })
     assert.equal((await phone.request('workspace/team/preview', look(1))).result.code, 'keyUsed')
     assert.equal(await d.started(), 0)
+    phone.close()
+  } finally { await d.done() }
+})
+
+test('a start refused because uncommitted files changed says that, not that the Flow did', async () => {
+  const d = await door()
+  try {
+    await d.allowStarts()
+    const phone = await d.pair()
+    await phone.request('workspace/team/preview', look(1))
+    d.state.failStart = Object.assign(new Error(CHANGED_CHECKOUT), { wireCode: 'refused' })
+    const answer = (await phone.request('workspace/team/start', go(1))).result
+    assert.deepEqual([answer.id, answer.code], ['', 'failed'])
+    assert.match(answer.problem, /not committed/)
+    assert.doesNotMatch(answer.problem, /seating/)
+    assert.match(answer.problem, /new request/)
     phone.close()
   } finally { await d.done() }
 })

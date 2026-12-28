@@ -858,8 +858,12 @@ missing data.
 
 Project actions are grouped as starts, folder tools, arrangement and project
 removal. Pin or Unpin sits beside a **Move** flyout for Move up, Move down or
-Restore automatic order. Copy path shows a home-shortened path and copies the
-absolute path. Conversation actions are Rename and Pin, then **Mark as unread**
+Restore automatic order. Copy path shows and copies the absolute path of the
+project's folder, even while the open chat works in a worktree of the project;
+if that folder has moved and the desk has found it, the path is the new one, and
+if the folder is gone or closed to this account with no other one found, Copy
+path is unavailable.
+Conversation actions are Rename and Pin, then **Mark as unread**
 (only on a conversation that has finished a turn and is not already new), Open on the right,
 Branch from here and Copy title, then Archive and Remove from HarnessDesk. When
 the desk holds the only copy, the removal row says so. Delete everywhere follows
@@ -3958,8 +3962,12 @@ The form reads the identical strict dry run before **Start Team**: every Seat mu
 *hold* its ceiling here, so a runtime that can only be asked shows its exact
 refusal and fix beside its row rather than starting under a weaker policy.
 Automatic skips preferences that cannot enforce the required access. An edit
-refusal explains that editing and local commits must be enforced without
-publishing, and asks you to choose another runtime. **See the problem below**
+refusal says that the agent can't write here because HarnessDesk can't keep its
+changes inside the project, and asks for another one. Where no agent on the desk
+can take a step, the line beside **Start Team** says so and which one to install
+or sign in to, or that one has to be added; **New session** beside it starts one
+agent alone.
+**See the problem below**
 points to the full explanation when Start is unavailable. A read-only refusal
 names the runtime and explains that it can be asked to stay read-only but cannot
 be held to it, then offers choosing another runtime or starting from **/race**.
@@ -4080,11 +4088,14 @@ attention summary. Human decisions remain marked in the graph and keep their
 actual task and inspector actions. Run history and a wrapped Team's Receipt remain in More.
 
 A findings wait raises **Needs you**. When the Run needs a decision, **Decide findings**
-opens it from Work. The dialog shows each finding’s title and file, with **Send back
+opens it from Work. The dialog shows each finding’s title, kind and file and what the reviewer wrote, with **Send back
 to the writer** and **Not a problem**. The reason is optional. The Run continues after
 the last choice when the next step is within the Run's allowance or is part
 of a pass you requested. Other findings waits, including an
 unreadable ledger, lead to Findings.
+When the review rounds stop at their limit, or because they brought nothing new,
+**Decide this run…** stands before **Run again…** on Work. It asks for a reason and
+offers another round, a merge anyway or a drop, the same choices as in Findings.
 A checkout that needs attention raises **Needs you** and shows how to continue.
 Other evidence waits read **Waiting** with their recorded reason in the Run strip. A review waiting
 to be posted keeps its own reason and Findings action, alongside any evidence

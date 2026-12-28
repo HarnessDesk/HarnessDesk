@@ -37,6 +37,31 @@ test('edits inside the list pass; outside it, or by a path that does not start a
   assert.equal(writeRootsDecision('Edit', {}, [w])?.permissionDecision, 'deny', 'no path is not a path inside')
 })
 
+test('Git\'s own files are refused to the edit tools, not put to the person: at any depth, in any letters, and through a link', async () => {
+  const { base, w } = await roots()
+  await mkdir(join(w, 'src', 'nested', '.git'), { recursive: true })
+  await writeFile(join(w, '.git'), `gitdir: ${join(base, 'main', '.git', 'worktrees', 'w')}\n`)
+  await symlink(join(w, '.git'), join(w, 'pointer'))
+  await symlink(join(w, 'src', 'nested', '.git'), join(w, 'inside'))
+  const refused = [
+    '.git', '.GIT', '.Git', '.git/config', 'src/nested/.git/config', 'src/nested/.GIT/hooks/pre-commit', 'src/not-yet/.git/config',
+    'pointer', 'inside/config', '.g\u200cit', '.git.', '.git ./config', 'git~1', '.git::$INDEX_ALLOCATION/config',
+  ]
+  for (const name of refused) for (const tool of ['Write', 'Edit', 'MultiEdit']) {
+    assert.equal(writeRootsDecision(tool, { file_path: `${w}/${name}` }, [w])?.permissionDecision, 'deny', `${tool} ${JSON.stringify(name)}`)
+  }
+  assert.equal(writeRootsDecision('NotebookEdit', { notebook_path: join(w, '.git', 'n.ipynb') }, [w])?.permissionDecision, 'deny')
+  assert.match(writeRootsDecision('Edit', { file_path: join(w, '.git') }, [w])?.permissionDecisionReason ?? '', /Git/)
+  for (const name of ['.gitignore', '.gitattributes', '.github/workflows/a.yml', 'src/git/config', 'notes.git', '.gitmodules', 'digit~1']) {
+    assert.equal(writeRootsDecision('Write', { file_path: join(w, name) }, [w]), undefined, `${name} is an ordinary file`)
+  }
+  // A folder of the list that itself lies under a `.git` is one the person chose: only what is below it is looked at.
+  const odd = join(base, 'main', '.git', 'kept', 'w')
+  await mkdir(odd, { recursive: true })
+  assert.equal(writeRootsDecision('Write', { file_path: join(odd, 'a.ts') }, [odd]), undefined)
+  assert.equal(writeRootsDecision('Write', { file_path: join(odd, '.git') }, [odd])?.permissionDecision, 'deny')
+})
+
 test('Bash is asked, except the read-only allowlist (R2-8); other MCP servers are denied; reads pass', async () => {
   const { w } = await roots()
   assert.equal(writeRootsDecision('Bash', { command: 'npm test' }, [w])?.permissionDecision, 'ask')

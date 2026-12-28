@@ -826,6 +826,36 @@ it('a model picked in a conversation is the next new chat\'s model for that agen
     .toMatchObject({ options: { options: { model: 'current' } } })
 })
 
+it('models picked quickly one after another leave the last one taken for the next chat, whatever order they are answered in', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  Object.assign(store.getSnapshot(), { activeRuntime: runtime, workspace: { path: '/workspace', name: 'workspace' } })
+  const answers = new Map<unknown, (error?: Error) => void>()
+  vi.spyOn(store.transport, 'request').mockImplementation(((method: HostMethodName, params: { value?: unknown }) => method === 'session/options/set'
+    ? new Promise((resolve, reject) => answers.set(params.value, error => error ? reject(error) : resolve(null)))
+    : Promise.resolve(null)) as never)
+  const key = sessionKey(runtime, sessionId('running'))
+  const running = { runtime, id: sessionId('running'), cwd: '/workspace', status: { type: 'idle' }, turns: [], createdAt: 0, updatedAt: 0 } as unknown as Session
+  const layout = store.getSnapshot().layout
+  Object.assign(store.getSnapshot(), { sessions: new Map([[key, running]]),
+    layout: { ...layout, root: { kind: 'pane', id: 'running-pane', view: { kind: 'conversation', session: key } } } })
+  const [first, second, third] = ['a', 'b', 'c'].map(model => store.setOption('model', model, key))
+  answers.get('a')!()
+  await first
+  answers.get('c')!()
+  await third
+  expect(store.getSnapshot().draftValues).toEqual({ model: 'c' })
+  answers.get('b')!()
+  await second
+  expect(store.getSnapshot().draftValues).toEqual({ model: 'c' })
+  // A later pick that was refused took nothing: the one before it stands.
+  const [fourth, fifth] = ['d', 'e'].map(model => store.setOption('model', model, key))
+  answers.get('e')!(new Error('No such model.'))
+  await fifth
+  answers.get('d')!()
+  await fourth
+  expect(store.getSnapshot().draftValues).toEqual({ model: 'd' })
+})
+
 it('a model picked in a Team seat\'s conversation leaves the agent\'s next-chat model alone', async () => {
   const store = new AppStore('ws://localhost:0/')
   const request = vi.spyOn(store.transport, 'request').mockResolvedValue(null as never)

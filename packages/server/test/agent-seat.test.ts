@@ -4381,6 +4381,7 @@ test('held-only seating closes a candidate whose readback is asked before its br
   await assert.rejects(seatAgent(seen.ctx, { id: 'reviewer', cwd: '/tmp/x' }, { board: 'goal-1', role: null, requireHeld: true }), (error: unknown) => {
     assert.ok(error instanceof SeatRefusedError)
     assert.deepEqual((error as InstanceType<typeof SeatRefusedError>).wireData.candidates.map((one) => one.reason), [{ kind: 'unheld', level: 'edit', detail: 'the sandbox reads back as full access', required: true }])
+    assert.match(String(error), /holder cannot write here, because HarnessDesk cannot keep its changes inside this project: the sandbox reads back as full access\. Choose another agent, or add one\./i)
     return true
   })
   assert.equal(seen.created.length, 1, 'it was opened, provisionally')

@@ -118,6 +118,9 @@ test('a project’s filter is said again in the person’s words, or as nothing'
   assert.deepEqual(said(true, ['global', 'filter.a.clean\ntwo'], ['local', 'filter.a.process\ncat']), ['filter.a.process=', 'filter.a.required=true'])
   // Where Git would have kept the file as it is anyway, nothing is lost by keeping it so.
   assert.deepEqual(said(true, ['local', 'filter.a.smudge\ncat']), ['filter.a.smudge=', 'filter.a.required=false'])
+  // Where Git would have refused the file, it still does.
+  assert.deepEqual(said(true, ['local', 'filter.a.smudge\ncat'], ['local', 'filter.a.required\ntrue']), ['filter.a.smudge=', 'filter.a.required=true'])
+  assert.deepEqual(said(true, ['global', 'filter.a.required\ntrue'], ['local', 'filter.a.smudge\ncat']), ['filter.a.smudge=', 'filter.a.required=true'])
   assert.deepEqual(said(true, ['local', 'filter.a.required\nfalse']), ['filter.a.required=false'])
   assert.deepEqual(said(true, ['local', 'filter.a.clean\n']), ['filter.a.clean=', 'filter.a.required=false'])
   assert.throws(() => said(false, ['local', 'filter.a=b.clean\ncat']), /this project has a filter named a=b, which cannot be left out/)

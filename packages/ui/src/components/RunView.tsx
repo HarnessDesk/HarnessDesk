@@ -30,7 +30,7 @@ const words = (value: string): string => {
 export type RunViewTab = 'timeline' | 'flow'
 
 /** Read-only story. Selection belongs to the caller for the later inspector. */
-export const RunView = ({ home, model, execution, stepsInput, attemptsRead, faceTints, timelineDetail, selectedRow, selectedRows, onSelect, faces, seatNames, doing, pending = false, problem, onRetry, flow, view, onRunAgain, onDecideFindings, onWrap, onBoard, onReviewCheck, onDetails, continuationAction, unified = false, lead, introduction, recordRequest, branchRoot }: {
+export const RunView = ({ home, model, execution, stepsInput, attemptsRead, faceTints, timelineDetail, selectedRow, selectedRows, onSelect, faces, seatNames, doing, pending = false, problem, onRetry, flow, view, onRunAgain, onDecideFindings, onDecideRun, onWrap, onBoard, onReviewCheck, onDetails, continuationAction, unified = false, lead, introduction, recordRequest, branchRoot }: {
   /** A Team reads its recorded path and recent events together. Other Run surfaces retain their view choice. */
   unified?: boolean
   recordRequest?: number
@@ -71,6 +71,8 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
   stopRefusal?: string | null
   onRunAgain?: () => void
   onDecideFindings?: (() => void) | undefined
+  /** The run's review rounds stopped, and the person may let it go on. */
+  onDecideRun?: (() => void) | undefined
   onWrap?: () => void
   onBoard?: () => void
   onReviewCheck?: () => void
@@ -121,9 +123,10 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
   const need = waiting ?? ending ?? model.rows.find(row => row.attention)
   const decideFindings = onDecideFindings && <Button size="sm" onClick={onDecideFindings}>Decide findings</Button>
   const endActions = (primary = false) => stepsInput?.continued ? continuationAction : decideFindings || (header.end ? <>
+    {onDecideRun && <Button size="sm" onClick={onDecideRun}>Decide this run…</Button>}
     {(header.end.kind === 'complete' || (execution && endedOnPersonAnswer(execution))) && onWrap && <Button size="sm" variant={primary ? "default" : "outline"} onClick={onWrap}>Wrap</Button>}
     {header.interruptedCheck !== null && onReviewCheck ? <Button size="sm" variant={primary ? "default" : "outline"} onClick={onReviewCheck}>Review and run again…</Button>
-      : onRunAgain ? <Button size="sm" variant={primary && header.end.kind !== 'complete' ? "default" : "outline"} onClick={onRunAgain}>Run again…</Button> : null}
+      : onRunAgain ? <Button size="sm" variant={primary && !onDecideRun && header.end.kind !== 'complete' ? "default" : "outline"} onClick={onRunAgain}>Run again…</Button> : null}
     {header.end.kind === 'unrouted' && onBoard && <Button size="sm" variant="outline" onClick={onBoard}>Board</Button>}
   </> : null)
   const needActions = decideFindings || (header.end ? endActions(true) : waiting ? <Button onClick={() => onSelect(waiting.id)}>

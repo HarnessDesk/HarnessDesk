@@ -26,6 +26,7 @@ import {
 
 import { installedPluginRefusal, toolCeiling } from './ceilings/tools.js'
 import { checkFlowJobSchema, flowConsentValues } from './flow-step-inputs.js'
+import type { Revision } from './evidence/revision.js'
 import type { FlowCatalog } from './flow-catalog.js'
 import type { PluginFlows } from './plugin-flows.js'
 import type { SeatOptionsProblem } from './seat-options.js'
@@ -77,8 +78,8 @@ export interface FlowPreviewPort {
   /** Checks the selected project's admission and the first round's checkout without creating authority or a lane. */
   /** `commits`: some Seat of this Flow may commit, which needs a Git project with a first commit even on a shared checkout. */
   seatProjectProblem?(root: string, cwd: string, isolate: boolean, commits?: boolean): Promise<string | null>
-  /** The branch the project's own checkout at `cwd` is on: null for a detached HEAD, undefined when git cannot say. */
-  checkoutBranch?(cwd: string): Promise<string | null | undefined>
+  /** The branch the project's own checkout at `cwd` is on and what is not committed in it; null when git cannot say. */
+  checkoutState?(cwd: string): Promise<Pick<Revision, 'branch' | 'dirtyFiles' | 'dirtyNames' | 'dirtyFrom'> | null>
   /** Predicts whether this candidate will get HarnessDesk's tool server in its actual flow checkout. */
   pluginToolsProblem?(runtime: string, root: string, lane: boolean): Promise<string | null>
   /** The selected model's actual effort and thinking controls, using the runtime's session-opening refusal. */
@@ -96,8 +97,11 @@ export interface FlowPreviewPort {
   /** A retried check's own run: its saved source and inputs, read back for the equality check — never a new choice. */
   previewCheck?(run: string, card: number): Promise<CheckRetry>
   storedRun?(run: string): Promise<{ readonly source: string; readonly vars: Readonly<Record<string, string>>; readonly compiled?: CompiledFlow; readonly independent?: readonly string[]; readonly independentRuntimes?: FlowIndependenceRuntimes } | null>
-  /** Host-owned Team identity and effective checkout for a fresh continuation. Refuses a different project. */
-  continuation?(run: string, root: string): Promise<{ readonly team: string; readonly cwd: string }>
+  /**
+   * Host-owned Team identity and effective checkout for a fresh continuation. Refuses a different project.
+   * `pinned`: the Team is pinned to a commit, so each of its Seats works in a worktree of its own.
+   */
+  continuation?(run: string, root: string): Promise<{ readonly team: string; readonly cwd: string; readonly pinned?: true }>
   /**
    * The project's own declared checks (`.harnessdesk/checks.yml`), as the
    * commands they run — asked only when this flow's own roles leave a
@@ -146,11 +150,13 @@ const winningRuntimes = (seats: readonly FlowPreviewSeat[]): FlowIndependenceRun
 const PLAN_READS = 4
 
 export const CHANGED_PREVIEW = 'This flow or its seating changed. Review the dry run again before starting.'
+/** The refusal of a start whose Flow and seating still hold, and only the checkout moved. */
+export const CHANGED_CHECKOUT = 'The files here that are not committed have changed. Review the dry run again before starting.'
 
 interface HeldPreview {
   readonly requireHeld?: true
   lead?: FlowLeadBinding
-  readonly continuation?: { readonly run: string; readonly team: string; readonly cwd: string }
+  readonly continuation?: { readonly run: string; readonly team: string; readonly cwd: string; readonly pinned?: true }
   readonly root: string
   readonly source: string
   readonly vars: Readonly<Record<string, string>>
@@ -165,6 +171,8 @@ interface HeldPreview {
   readonly compiled: CompiledFlow
   readonly seats: readonly FlowPreviewSeat[]
   readonly commands: FlowPreview['commands']
+  /** The files the dry run said are not committed in the project's checkout: see `Uncommitted`. */
+  readonly uncommitted?: Uncommitted
   readonly expires: number
   /** Set only for a check-retry preview: the finished or interrupted run/card this token is additionally bound to. */
   readonly retryCheck?: CheckRetry
@@ -213,6 +221,42 @@ const fingerprint = (input: { compiled: CompiledFlow; seats: readonly FlowPrevie
 
 /** Why an old-format flow's preview carries no start token: the one thing that makes it startable here. */
 export const LEGACY_START = 'This Flow uses the old format, so it cannot start a new Team. Update it from the project’s Flows list first.'
+
+/**
+ * What is uncommitted when the first card is claimed counts as there before it, so `commit_work` leaves it out.
+ * No list means there is more than the desk keeps (`DIRTY_PATHS_CAP`), and then it commits nothing for that card.
+ */
+const uncommittedSentence = (files: number, paths: readonly string[] | null, from: readonly (string | null)[] | null): string => {
+  if (paths === null) return `${files} files or folders here are not committed, too many for the desk to keep track of, so it cannot commit the first step’s work. Commit them before Start.`
+  const one = files === 1
+  // Git lists a folder that is new as a whole as one entry, ending in a slash.
+  const noun = paths.some((path) => path.endsWith('/')) ? (one ? 'file or folder' : 'files or folders') : (one ? 'file' : 'files')
+  const them = one ? 'it' : 'them'
+  const named = paths.map((path, index) => from?.[index] ? `${path} (renamed from ${from[index]})` : path)
+  return `${files} ${noun} here ${one ? 'is' : 'are'} not committed${files <= 3 ? `: ${named.join(', ')}` : ''}. The run’s commits leave ${them} out, even if the run changes ${them}. Commit ${them} before Start if the work should build on ${them}.`
+}
+
+/** The names a preview's warning covers, a rename's old one too; null when there are too many for the desk to commit beside. */
+type Uncommitted = readonly string[] | null
+
+/** Whether a start would leave out more than its dry run said. `undefined` is a read that found nothing to warn of. */
+const leavesOutUnsaid = (said: Uncommitted | undefined, now: Uncommitted | undefined): boolean => {
+  // Nothing is left out now; or it was already said that the desk can commit nothing.
+  if (now === undefined || said === null) return false
+  // A folder that was new as a whole stands for what is in it: staging one of its files lists that file by itself.
+  return said === undefined || now === null ||
+    now.some((name) => !said.some((one) => one === name || (one.endsWith('/') && name.startsWith(one))))
+}
+
+/**
+ * A Team pinned to a commit (`Goal.at`) seats nobody in the project's own checkout: a start on a target with a
+ * commit makes one, and Run again can continue one.
+ */
+const pinnedToCommit = (frontDoor: FrontDoorBinding | undefined, continuation: HeldPreview['continuation']): boolean =>
+  Boolean(frontDoor?.target.resolved?.head) || continuation?.pinned === true
+
+/** A preview as `#build` reads it: what is shown, and what a start is later held to but no client is sent apart. */
+type Built = Omit<FlowPreview, 'token'> & { readonly uncommitted?: Uncommitted }
 
 const emptyPreview = (problems: readonly FlowProblem[]): FlowPreview => ({
   token: null,
@@ -408,9 +452,9 @@ export class FlowPreviews {
         return emptyPreview([{ level: 'error', at: 'run', text: error instanceof Error ? error.message : String(error) }])
       }
     }
-    const built = retryCheck && retryCompiled?.document.format === 'agents'
+    const { uncommitted, ...built }: Built = retryCheck && retryCompiled?.document.format === 'agents'
       ? { compiled: retryCompiled, seats: [], commands: [retryCheck.command], guards: [], messaging: retryCompiled.document.flow.messaging, problems: [] }
-      : await this.#build(root, actualSource, options.attended === false, frontDoor !== undefined || options.requireHeld === true, null, options.seats, continuation?.cwd, confirmedRoles(options.independent), actualVars, options.pluginSource, savedAnswers)
+      : await this.#build(root, actualSource, options.attended === false, frontDoor !== undefined || options.requireHeld === true, null, options.seats, continuation?.cwd, confirmedRoles(options.independent), actualVars, options.pluginSource, savedAnswers, pinnedToCommit(frontDoor, continuation))
     if (built.compiled.document.format === 'agents' && built.compiled.document.flow.base &&
       frontDoor && (frontDoor.goal || frontDoor.target.resolved)) {
       return { ...built, token: null, problems: [...built.problems, { level: 'error', at: 'base', text: 'A Flow with a remote base starts a new Team from the project. Remove base to review a target or use an existing Team.' }] }
@@ -432,7 +476,7 @@ export class FlowPreviews {
         root, source: actualSource, vars: structuredClone(actualVars), attended: options.attended !== false, overrides: options.seats ?? {},
         independent: options.independent || savedAnswers?.independent?.length ? independent : null,
         ...(independent.length ? { independentRuntimes: runtimes } : {}),
-        compiled: built.compiled, seats: built.seats, commands: built.commands, ...(continuation ? { continuation } : {}),
+        compiled: built.compiled, seats: built.seats, commands: built.commands, ...(continuation ? { continuation } : {}), ...(uncommitted !== undefined ? { uncommitted } : {}),
         expires: this.#port.now() + TOKEN_TTL_MS, ...(retry ? { retryOf: retry } : {}), ...(retryCheck ? { retryCheck } : {}), ...(frontDoor ? { frontDoor } : {}), consumed: false,
       })
     }
@@ -463,7 +507,8 @@ export class FlowPreviews {
    */
   async freeze(root: string, source: string, options: { readonly unattended?: boolean; readonly againRole?: string | null; readonly pluginSource?: PluginFlowSource } = {}): Promise<FlowPreview> {
     await this.#port.confine(root)
-    return { ...(await this.#build(root, source, options.unattended === true, false, options.againRole ?? null, {}, root, null, {}, options.pluginSource)), token: null }
+    const { uncommitted: _uncommitted, ...built } = await this.#build(root, source, options.unattended === true, false, options.againRole ?? null, {}, root, null, {}, options.pluginSource)
+    return { ...built, token: null }
   }
 
   /**
@@ -493,7 +538,7 @@ export class FlowPreviews {
    * which keeps warning and leaves the decision to the step; a person's dry
    * run passes the roles they confirmed, and asks about every other one.
    */
-  async #build(root: string, source: string, unattended = false, requireHeld = false, againRole: string | null = null, overrides: NonNullable<FlowRunOptions['seats']> = {}, cwd = root, confirmed: ReadonlySet<string> | null = null, vars: Readonly<Record<string, string>> = {}, pluginSource?: PluginFlowSource, savedAnswers: SavedRun | null = null): Promise<Omit<FlowPreview, 'token'>> {
+  async #build(root: string, source: string, unattended = false, requireHeld = false, againRole: string | null = null, overrides: NonNullable<FlowRunOptions['seats']> = {}, cwd = root, confirmed: ReadonlySet<string> | null = null, vars: Readonly<Record<string, string>> = {}, pluginSource?: PluginFlowSource, savedAnswers: SavedRun | null = null, pinned = false): Promise<Built> {
     const problems: FlowProblem[] = []
     const parsed = parseFlowPolicy(source)
     problems.push(...parsed.problems)
@@ -522,6 +567,7 @@ export class FlowPreviews {
     // one), so the old one is never handed a token that could only fail.
     if (compiled.document.format !== 'agents') problems.push({ level: 'error', at: 'format', text: LEGACY_START })
     const seats: FlowPreviewSeat[] = []
+    let uncommitted: Uncommitted | undefined
     if (compiled.document.format === 'agents') {
       const base = compiled.document.flow.base
       const prRules = compiled.document.flow.rules.flatMap((rule, index) => {
@@ -659,12 +705,22 @@ export class FlowPreviews {
           /* A first step that commits in the project's own checkout commits on whatever branch it is on: the desk
              never moves that checkout, and an agent cannot make a branch there (its sandbox may keep `.git`
              read-only). Say which branch before Start, so work landing on the default branch is no surprise
-             (UX round 12-15). */
-          if (!problem && !lane && binding.index === 0 && mayCommit(binding.agent, binding.grant) && this.#port.checkoutBranch) {
-            const branch = await this.#port.checkoutBranch(cwd)
-            if (branch !== undefined) problems.push({ level: 'warning', at: `roles.${role.id}`, text: branch === null
-              ? 'The first step commits in this project’s own checkout, which is on no branch. Switch the project to a branch before Start to keep its commits on one.'
-              : `Any commits the first step makes will go on ${branch}, the branch checked out in this project.` })
+             (UX round 12-15). The same read says what is not committed there, which no commit of the run will hold.
+             The first round is handed no work, so only `isolate`, `base` or a Team pinned to a commit moves it off
+             that checkout; a route back into a lane (`lane`) is a later round's. Any of its Seats may be the one
+             that commits. */
+          if (!problem && binding.index === 0 && !role.isolate && !pinned && compiled.document.flow.base === undefined &&
+              compiled.bindings.some((one) => one.role === role.id && mayCommit(one.agent, one.grant)) && this.#port.checkoutState) {
+            const state = await this.#port.checkoutState(cwd)
+            if (state) {
+              problems.push({ level: 'warning', at: `roles.${role.id}`, text: state.branch === null
+                ? 'The first step commits in this project’s own checkout, which is on no branch. Switch the project to a branch before Start to keep its commits on one.'
+                : `Any commits the first step makes will go on ${state.branch}, the branch checked out in this project.` })
+              if (state.dirtyFiles) {
+                uncommitted = state.dirtyNames && [...state.dirtyNames, ...(state.dirtyFrom ?? []).flatMap((from) => from ?? [])]
+                problems.push({ level: 'warning', at: `roles.${role.id}`, text: uncommittedSentence(state.dirtyFiles, state.dirtyNames, state.dirtyFrom) })
+              }
+            }
           }
         }
         const checkout = await this.#port.checkoutPath?.(cwd, lane) ?? cwd
@@ -876,7 +932,7 @@ export class FlowPreviews {
     const messaging = compiled.document.format === 'agents' ? compiled.document.flow.messaging : 'board-only'
     const shown = compiled.document.format === 'agents' ? Object.fromEntries(compiled.document.flow.roles.flatMap(role => role.kind === 'agent' && Object.hasOwn(overrides, role.id)
       ? [[role.id, { file: role.seats, run: overrides[role.id]! }]] : [])) : {}
-    return { compiled, seats, commands, guards, messaging, problems, ...(hostSteps ? { hostSteps } : {}), ...(Object.keys(shown).length ? { overrides: shown } : {}) }
+    return { compiled, seats, commands, guards, messaging, problems, ...(hostSteps ? { hostSteps } : {}), ...(Object.keys(shown).length ? { overrides: shown } : {}), ...(uncommitted !== undefined ? { uncommitted } : {}) }
   }
 
   /** What the Lead's tool guard may know of a held preview: its source and expiry. Reading spends nothing. */
@@ -942,7 +998,7 @@ export class FlowPreviews {
         if (JSON.stringify(fresh) !== JSON.stringify(held.continuation)) return null
       } catch { return null }
     }
-    const fresh = await this.#build(root, source, !held.attended, held.frontDoor !== undefined || held.requireHeld === true, null, held.overrides, held.continuation?.cwd, held.independent === null ? null : new Set(held.independent), held.vars, held.compiled.pluginSource)
+    const fresh = await this.#build(root, source, !held.attended, held.frontDoor !== undefined || held.requireHeld === true, null, held.overrides, held.continuation?.cwd, held.independent === null ? null : new Set(held.independent), held.vars, held.compiled.pluginSource, null, pinnedToCommit(held.frontDoor, held.continuation))
     if (fresh.problems.some((one) => one.level === 'error')) return null
     if (fingerprint({ compiled: fresh.compiled, seats: fresh.seats, commands: fresh.commands }) !== fingerprint(held)) return null
     if (held.frontDoor) {
@@ -956,6 +1012,8 @@ export class FlowPreviews {
       }
       if (facts !== held.frontDoor.target.facts) return null
     }
+    // Last, so this is said only when nothing else moved. Fewer files, none, or a read that fails hold up nothing.
+    if (leavesOutUnsaid(held.uncommitted, fresh.uncommitted)) throw Object.assign(new Error(CHANGED_CHECKOUT), { wireCode: 'refused' })
     return { ...(held.lead ? { lead: held.lead } : {}), compiled: held.compiled, commands: held.commands, frontDoor: held.frontDoor ?? null, attended: held.attended, overrides: held.overrides, independent: held.independent ?? [],
       ...(held.independentRuntimes ? { independentRuntimes: held.independentRuntimes } : {}), ...(held.continuation ? { continuation: held.continuation } : {}) }
   }

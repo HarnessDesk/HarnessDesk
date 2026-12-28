@@ -7,8 +7,8 @@ import type { AgentEntry, AgentEntrySelection, FlowEntry, FlowExecution, FlowPol
 import { ActionError, Banner, Button, Checkbox, Chip, Dialog, DisclosureChevron, DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, Field, Fieldset, FlowCard, FlowCardGrid, FormStack, Input, IssueMark, Note, Row, Rows, SectionHead, Search, SelectedFlow, SubRows, Text, Textarea } from '../design'
 import { folderName } from '../lib/projects'
 import { usePlaceName } from '../lib/session-branches'
-import { ANSWER_FIRST, firstUseDefaults, pickerSections, quickFlowChoices, readShapeStarts, recordShapeStart, refusalAtSeat, shapeSummary, sharedAttemptRuntime, startingModel, varySharedAttempts } from '../lib/team-start'
-import { agentName, inForce, matchesAgentDefinition, seatTaken } from '../lib/agents'
+import { ANSWER_FIRST, firstUseDefaults, pickerSections, quickFlowChoices, readShapeStarts, recordShapeStart, refusalAtSeat, roleCeiling, shapeSummary, sharedAttemptRuntime, startingModel, varySharedAttempts } from '../lib/team-start'
+import { agentName, fixWords, inForce, matchesAgentDefinition, passedOver, reasonWords, refusalOf, seatGap, seatNeeds, seatTaken } from '../lib/agents'
 import styles from './FrontDoor.module.css'
 import { shortSha } from '../lib/evidence'
 import { boundInputValues } from '../lib/shapes'
@@ -73,6 +73,14 @@ type ShapeDrafts = Map<string, { source: string; vars: Readonly<Record<string, s
  * the person had written, by Escape, Cancel or the X alike (UX round 12-15); a start clears it.
  */
 type KeptDraft = { readonly task: string; readonly sentence: string; readonly drafts: ShapeDrafts; readonly wrote: boolean }
+/** Why an Agent could not be seated, by the names on screen: the host's own sentence quotes the seat as its file writes it. */
+const seatFailure = (agent: string, error: unknown): string => {
+  const refused = refusalOf(error)?.find(one => one.reason)
+  if (!refused?.reason) return error instanceof Error ? error.message : String(error)
+  const why = reasonWords(refused.reason, refused.runtimeName).replace(/[.!?]$/, '')
+  return `${agent} was not added: ${why}.${refused.fix?.kind === 'install' || refused.fix?.kind === 'signIn' ? ` ${fixWords(refused.fix, refused.runtimeName)} in Settings › Runtimes.` : ''}`
+}
+
 // A stand-in store (the preview's, a test's) may answer with something else: it keeps nothing.
 const keptDraftsOf = (store: { readonly keptTeamDrafts?: Map<string, unknown> }) => store.keptTeamDrafts instanceof Map ? store.keptTeamDrafts as Map<string, KeptDraft> : undefined
 
@@ -540,6 +548,13 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
     return seat ? [{ problem: one, seat }] : []
   }) : []
   const seatsRefused = [...new Set(atSeat.map(entry => entry.seat.label))].join(' and ')
+  /* Seats none of the desk's agents can take: choosing among them leads nowhere, so the footer says what is missing. */
+  const gaps = compiled?.format === 'agents' && flow ? atSeat.flatMap(({ seat }) => {
+    const plan = flow.seats.find(one => one.role === seat.role && one.index === seat.index)?.plan
+    const role = compiled.flow.roles.find(one => one.id === seat.role)
+    const gap = plan && role?.kind === 'agent' ? seatGap(passedOver(plan, flow.seats.map(one => one.plan)), seatNeeds(plan) ?? roleCeiling(role, roster), snapshot.runtimes) : null
+    return gap ? [{ label: seat.label, mend: gap.mend }] : []
+  }) : []
   const listed = errors.filter(one => !atSeat.some(entry => entry.problem === one))
   const refusals = listed.filter(one => one.confirm?.kind !== 'independent')
   /** Each unreadable role gets its own confirmation. */
@@ -593,6 +608,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
     // beside a refusal, is named after it, never repeated here (UX round 12-15).
     : refusals.length ? `${refusals[0]!.text.split('\n').join(' ')}${refusals.length > 1 ? ` (and ${refusals.length - 1} more above)` : ''}`
     // With one agent on the desk there is no other to choose, so it says where one comes from and what else works (#2852).
+    : gaps.length ? `No agent you have can take ${[...new Set(gaps.map(one => one.label))].join(' and ')} yet. ${gaps[0]!.mend?.fix ? fixWords(gaps[0]!.mend.fix, gaps[0]!.mend.runtimeName) : 'Add one that can'} in Settings › Runtimes.`
     : atSeat.length ? snapshot.runtimes.length === 1
       ? `This Flow needs another agent for ${seatsRefused}. Add one in Settings › Runtimes, or change the Flow.`
       : `Choose another agent for ${seatsRefused}.`
@@ -709,6 +725,10 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
     : pendingAgents.length && !plainRoster ? 'Read this project’s Agents again before starting.' : null
   const refreshPlainAgents = () => usesWindowRoster ? store.loadAgents('roster') : readProjectAgents()
   const rosterFailed = usesWindowRoster ? snapshot.agentsProblem !== null : scopedRoster?.project === root && scopedRoster.entries === null
+  // What failed stands under the list, which goes away while it is read again and takes the scroll with it.
+  useEffect(() => {
+    if (plainRoster && startProblem && document.activeElement === startFailureRef.current) startFailureRef.current?.scrollIntoView({ block: 'nearest' })
+  }, [plainRoster, startProblem])
   const choosePlainAgent = (agent: AgentEntry, checked: boolean): void => {
     setSelectedAgents(previous => {
       const next = new Map(previous)
@@ -770,7 +790,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
           if (agent === writer) setCardGiven(true)
           done.add(agent)
           setSeated(new Set(done))
-        } catch (error) { failures.push(error instanceof Error ? error.message : String(error)) }
+        } catch (error) { failures.push(seatFailure(choice.name, error)) }
       }
       if (failures.length) {
         setStartProblem(failures.join(' '))

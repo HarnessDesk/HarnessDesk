@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
-import { mkdir, realpath } from 'node:fs/promises'
+import { mkdir, realpath, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { desk, E2E, settled } from './fixtures/flow-host-evidence.js'
+import { desk, E2E, git, settled } from './fixtures/flow-host-evidence.js'
 
 const FLOW = `version: 2
 name: Check the Team checkout
@@ -96,4 +96,34 @@ test('the wire continuation previews the retained Team checkout and runs its che
   d.runs.push(third.id)
   assert.equal(third.continues, next.id)
   assert.equal(third.goal, earlier.goal)
+})
+
+test('Run again on a Team pinned to a commit says nothing of the files in the project checkout', E2E, async t => {
+  const d = await desk(t)
+  const root = await realpath(d.root)
+  await git(root, 'branch', 'pinned')
+  const source = `version: 2
+name: Begin by hand
+roles:
+  person: { kind: person, outcomes: [done] }
+seed: { role: person, title: Begin }
+`
+  const writing = `version: 2
+name: Write
+roles:
+  writer: { kind: agent, uses: implementer, grant: edit }
+seed: { role: writer, title: Write it }
+`
+  const said = async (context: { kind: 'branch'; branch: string } | { kind: 'project' }) => {
+    const dry = await d.host.call('authoring/start/preview', { context: { ...context, root }, source, vars: {} })
+    assert.ok(dry.flow.token, JSON.stringify(dry.flow.problems))
+    const earlier = await d.host.call('flow/start-goal', { root, source, sentence: 'Begin', token: dry.flow.token })
+    d.runs.push(earlier.id)
+    await d.host.call('flow/execution/stop', { run: earlier.id, reason: 'Write instead' })
+    const again = await d.host.call('flow/preview', { root, source: writing, continues: earlier.id })
+    return again.problems.filter(one => /branch checked out in this project|not committed/.test(one.text)).length
+  }
+  await writeFile(join(root, 'notes.md'), 'x\n')
+  assert.equal(await said({ kind: 'branch', branch: 'pinned' }), 0)
+  assert.equal(await said({ kind: 'project' }), 2, 'a Team that is not pinned writes in the project checkout')
 })

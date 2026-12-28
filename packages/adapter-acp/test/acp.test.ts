@@ -776,6 +776,25 @@ test('ACP modes and config options land on the capability surface unchanged', as
   }
 })
 
+test('a pick reads back as itself while the agent’s word on the pick before it is still coming', async () => {
+  const runtime = make({ FAKE_ACP_LATE_WORD: '1' })
+  await runtime.start()
+  try {
+    const session = await runtime.createSession({ cwd: '/tmp/w' })
+    const held = (id: string) => session.options().find((option) => option.id === id)?.currentValue
+    for (const [id, first, second] of [['mode', 'terse', 'chatty'], ['model', 'large', 'small']] as const) {
+      await session.setOption(id, first)
+      assert.equal(held(id), first)
+      await session.setOption(id, second)
+      assert.equal(held(id), second, `the ${id}`)
+      await session.setOption(id, first)
+      assert.equal(held(id), first, `the ${id}, a third time`)
+    }
+  } finally {
+    await runtime.dispose()
+  }
+})
+
 test('an ACP config mode option is written through config options when native modes share its id', async () => {
   const runtime = make({ FAKE_ACP_CONFIG_MODE: '1' })
   await runtime.start()

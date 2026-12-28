@@ -2865,7 +2865,7 @@ const findingDecisionSnapshot = emptySnapshot()
 const findingDecisionStore = { subscribe: () => () => {}, getSnapshot: () => findingDecisionSnapshot } as unknown as AppStore
 const FINDING_DECISION_CEILING_VIEW: FindingRunView = {
   run: 'run-catalogue', goal: 'goal-catalogue', round: 4, finished: 3, total: 4, embargoed: false, open: 0, blocking: 0,
-  reason: 'Round 4 ended with 0 open findings. To let it continue, open Findings and choose Authorise another round.',
+  reason: 'Round 4 ended with 0 open findings. To let it continue, choose Decide this run, then Authorise another round.',
   ceilingStop: true, stamp: 'catalogue-stamp-ceiling', publication: 'posted', rounds: [],
   reviewersFinished: null, reviewersTotal: null, pendingExceptions: [], repair: null,
   boundPr: { repo: 'acme/widgets', pr: 42 }, unbound: null, undecidable: null,
@@ -3732,7 +3732,7 @@ export const COMPOSITION_BOARDS: BoardSpec[] = [
   {
     id: 'finding-decision',
     title: 'FindingDecision · Decide this run',
-    about: 'The round-ceiling dialog authorises more rounds. Waiting findings show a title and file with a decision for each.',
+    about: 'The round-ceiling dialog authorises more rounds. Waiting findings show their kind, file and what the reviewer wrote, with a decision for each.',
     render: FindingDecisionBoard,
   },
   { id: 'popup-menu', title: 'Menu rows', about: 'One row renderer, with both whole-level icon policies.', render: () => <PopupMenuBoard /> },

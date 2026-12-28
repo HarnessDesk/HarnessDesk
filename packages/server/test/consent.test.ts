@@ -1060,6 +1060,13 @@ const hookDesk = async (t: TestContext) => {
   return { ...d, registry, tool, adapterCall, counts: () => [calls, checks] }
 }
 
+test('review: a call that was over before it could run says so, and never that the person refused it', async t => {
+  const d = await hookDesk(t)
+  const answer = await withToolCall({ signal: AbortSignal.abort() }, d.adapterCall)
+  assert.deepEqual(answer, { ok: false, error: 'Not done: this call of check_build was already over (cancelled, timed out or its turn ended) before it could run. Nobody refused it.' })
+  assert.deepEqual(d.counts(), [0, 0])
+})
+
 test('review: the bridge checks its tool once and pauses its clock only for the card', async t => {
   const d = await hookDesk(t)
   const waiting: boolean[] = []
