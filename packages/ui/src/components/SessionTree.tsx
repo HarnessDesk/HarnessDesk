@@ -6,7 +6,7 @@ import { useHeldOrder } from '../lib/held-order'
 import { selectOnFocus } from '../lib/select-on-focus'
 import { teamsInput } from '../lib/teams-snapshot'
 import { goneProjectFolders, roomsByProjectFor } from '../lib/room-folders'
-import { ROW_STATE_TITLE, SidebarMenuState } from '../design'
+import { MiddleTruncate, ROW_STATE_TITLE, SidebarMenuState } from '../design'
 import { teamInSidebar, teamListRow, type TeamListState } from '../lib/teams-list'
 import {
   Button,
@@ -48,6 +48,7 @@ import { agentGroups, agentKey, agentKeyOf } from '../lib/accounts'
 import { measuredSessionFolder, missingSessionFolder, sessionFolderRecord } from '../lib/session-folders'
 import { folderName, groupByProject, groupHolding, isWorktreeSession, migratedRoots, newSessionRootOf, projectGroupRootOf, projectRootOf, roomGroupRootOf, seatProjectsOf, type ProjectGroup } from '../lib/projects'
 import { backgroundFailureLabel } from '../lib/tasks'
+import { whereNamesDiffer } from '../lib/name-cut'
 import { firstAsk, indexedSessionLabel, repeatedLabelNumbers } from '../lib/sessions'
 import { recreatableWorktree } from '../lib/session-worktree'
 import { seatLabelsOf, teamKeysOf } from '../lib/seat-names'
@@ -223,7 +224,7 @@ const SessionRow = memo(({
   virtualCount,
   repeat,
   tell,
-  keepLabelEnd = false,
+  differsAt,
 }: {
   summary: SessionSummary
   now: number
@@ -235,7 +236,7 @@ const SessionRow = memo(({
    * a clipped name cannot take it with it; the number is then not needed.
    */
   tell?: string
-  keepLabelEnd?: boolean
+  differsAt?: number
   multiSelected?: boolean
   onSelectionMenu?: (event: ReactMouseEvent) => void
   onPick?: (summary: SessionSummary, event: ReactMouseEvent<HTMLButtonElement>) => void
@@ -373,9 +374,9 @@ const SessionRow = memo(({
       onKeyDown={event => {
         if (event.key === 'Enter') commitRename()
         if (event.key === 'Escape') { event.preventDefault(); setRenaming(false) }
-      }} />} /> : <LeftColumnRow ref={rowRef} label={label} title={facts} keepLabelEnd={keepLabelEnd} selected={active && !suppressSelection} multiSelected={multiSelected}
+      }} />} /> : <LeftColumnRow ref={rowRef} label={label} title={facts} differsAt={differsAt} selected={active && !suppressSelection} multiSelected={multiSelected}
       onClick={event => { if (onPick) onPick(summary, event); else void store.openSession(summary.id, { runtime: summary.runtime, browsing: true }) }}
-      {...(tell ? { badge: <Chip tone="neutral" variant="quiet" size="sm" label={keepLabelEnd ? <span><bdi>{tell}</bdi></span> : tell} /> } : {})}
+      {...(tell ? { badge: <Chip tone="neutral" variant="quiet" size="sm" label={tell === agentName ? tell : <MiddleTruncate at="word">{tell}</MiddleTruncate>} /> } : {})}
       icon={<SessionHoverCard session={currentSummary}><span aria-label={agentName}>{runtime ? <RuntimeMark runtime={runtime} size={16} /> : <AgentIcon size={16} />}</span></SessionHoverCard>}
       trailing={trailing} action={{ label: `Actions for ${label}`, expanded: menu.at !== null,
         onClick: event => { rowRef.current?.focus({ preventScroll: true }); if (multiSelected && onSelectionMenu) onSelectionMenu(event); else menu.open(event) } }} />}
@@ -822,22 +823,18 @@ type ProjectRow =
   | { kind: 'room'; room: TeamState; updatedAt: number; pinnedIndex: null }
   | { kind: 'session'; summary: SessionSummary; updatedAt: number; pinnedIndex: number | null }
 
-const sharedTitleStarts = (snapshot: AppSnapshot, summaries: readonly SessionSummary[]): ReadonlySet<SessionKey> => {
-  const firstByPrefix = new Map<string, SessionKey>()
-  const shared = new Set<SessionKey>()
+/** Where each drawn name stops being like another in the same project, so that a cut keeps what tells them apart. */
+const titleDifferences = (snapshot: AppSnapshot, summaries: readonly SessionSummary[], repeats?: ReadonlyMap<string, number>): ReadonlyMap<SessionKey, number> => {
   const seatLabels = seatLabelsOf(snapshot)
-  for (const summary of summaries) {
+  const rows = new Map(summaries.map(summary => {
     const key = sessionKey(summary.runtime, summary.id)
     const live = snapshot.sessions.get(activeSegmentKey(snapshot.conversationLineages, key))
     const label = indexedSessionLabel(summary, live ? { title: live.title, preview: live.preview ?? firstAsk(live) } : undefined, seatLabels.get(String(key)))
-    const prefix = Array.from(label.toLowerCase()).slice(0, 20).join('')
-    const first = firstByPrefix.get(prefix)
-    if (first && first !== key) {
-      shared.add(first)
-      shared.add(key)
-    } else firstByPrefix.set(prefix, key)
-  }
-  return shared
+    const repeat = repeats?.get(String(key))
+    return [key, `${summary.fromPhone ? 'Phone · ' : ''}${label}${repeat ? ` (${repeat})` : ''}`] as const
+  }))
+  const differs = whereNamesDiffer([...rows.values()])
+  return new Map([...rows.keys()].map((key, index) => [key, differs[index]!] as const))
 }
 
 interface RowNavigation {
@@ -1884,7 +1881,7 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
       .filter(summary => liftedKeys.has(String(sessionKey(summary.runtime, summary.id))))
     if (pins.length > 0) pinnedIn.set(group, pins)
   }
-  const sharedStartsIn = new Map<ProjectGroup, ReadonlySet<SessionKey>>()
+  const differencesIn = new Map<ProjectGroup, ReadonlyMap<SessionKey, number>>()
   const renderGroup = (group: ProjectGroup, folderless = false) => {
     const open = folderless ? noFolderOpen : !collapsed.has(group.root)
     const allRooms = (folderless ? chatFolders : projectRoots(group))
@@ -1981,8 +1978,8 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
     const rows = expanded ? allRows : foldedRows
     // A lifted pin is still visible and belongs to this project.
     const shown = open ? rows.flatMap(row => row.kind === 'session' ? [row.summary] : []) : []
-    const sharedStarts = sharedTitleStarts(snapshot, [...(pinnedIn.get(group) ?? []), ...shown])
-    sharedStartsIn.set(group, sharedStarts)
+    const differences = titleDifferences(snapshot, [...(pinnedIn.get(group) ?? []), ...shown], new Map([...repeats].filter(([key]) => !tells.has(key))))
+    differencesIn.set(group, differences)
     selectionOrder.push(...shown)
     const activeRowIndex = rows.findIndex(row => row === allRows[selectedIndex])
     const hiddenQuiet = expanded ? 0 : quietRows.size
@@ -2028,7 +2025,7 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
               }} /> : undefined}
             renderRow={(row, index) => {
               if (row.kind === 'session') return <SessionRow key={row.summary.id} summary={row.summary} now={now} onDelete={setDeleting} suppressSelection={suppressSelection} multiSelected={selection.size ? selection.has(String(sessionKey(row.summary.runtime, row.summary.id))) : undefined} onSelectionMenu={selection.size > 1 ? selectionMenu.open : undefined} onPick={pickSession} virtualKey={`session:${row.summary.runtime}:${row.summary.id}`} virtualIndex={index} virtualCount={rows.length} repeat={repeats.get(String(sessionKey(row.summary.runtime, row.summary.id)))} tell={tells.get(String(sessionKey(row.summary.runtime, row.summary.id)))}
-                keepLabelEnd={sharedStarts.has(sessionKey(row.summary.runtime, row.summary.id))} />
+                differsAt={differences.get(sessionKey(row.summary.runtime, row.summary.id))} />
               const selected = activeTeam?.id === row.room.id || panes(snapshot.layout.root).some(pane => pane.view.kind === 'room' && pane.view.room === row.room.id)
               const matchingMembers = searching || snapshot.listPrefs.agent !== null
                 ? roomMembers(row.room, group.sessions, snapshot, liftedKeys, historyByKey)
@@ -2116,13 +2113,13 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
     }
   }
 
-  const pinnedTitleEnds = new Set<SessionKey>()
+  const pinnedDifferences = new Map<SessionKey, number>()
   for (const [group, pins] of pinnedIn) {
     // Pins stay visible even when Other projects or the Chats group is hidden.
-    const sharedStarts = sharedStartsIn.get(group) ?? sharedTitleStarts(snapshot, pins)
+    const differences = differencesIn.get(group) ?? titleDifferences(snapshot, pins)
     for (const summary of pins) {
       const key = sessionKey(summary.runtime, summary.id)
-      if (sharedStarts.has(key)) pinnedTitleEnds.add(key)
+      pinnedDifferences.set(key, differences.get(key) ?? 0)
     }
   }
   const pinnedBand = pinnedRows.length > 0 && (
@@ -2130,7 +2127,7 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
       <LeftColumnGroup heading={!compactTeams} label={compactTeams ? 'Pinned' : `Pinned · ${pinnedRows.length}`}>
         {compactTeams && <LeftColumnSectionHead label="Pinned" />}
         {pinnedRows.map(summary => <SessionRow key={`p-${summary.runtime}-${summary.id}`} summary={summary} now={now} onDelete={setDeleting} suppressSelection={suppressSelection} multiSelected={selection.size ? selection.has(String(sessionKey(summary.runtime, summary.id))) : undefined} onSelectionMenu={selection.size > 1 ? selectionMenu.open : undefined} onPick={pickSession}
-          keepLabelEnd={pinnedTitleEnds.has(sessionKey(summary.runtime, summary.id))} />)}
+          differsAt={pinnedDifferences.get(sessionKey(summary.runtime, summary.id))} />)}
         {!compactTeams && <Separator />}
       </LeftColumnGroup>
     </div>

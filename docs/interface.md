@@ -756,10 +756,12 @@ A conversation is named by its title or the first thing you asked, passing
 over an agent's summary of its compacted history. A Team's Seat with no words
 of yours to name it is called by its job and Team, such as
 **Implementer · Fix the retry bug**.
-Conversation rows show the beginning of long titles. Visible rows in the same
-project, including pinned conversations, show the ending when they share the
-first 20 characters, ignoring case.
-The full title is available on hover.
+A name too long for its row ends after its last whole word that fits. Where
+that would leave two visible rows of the same project reading alike, pinned
+conversations included, the words they share give way and the part that differs
+stays: **Checkout summary … upright** beside **Checkout … sideways**. A name is
+never cut inside a word unless one word is wider than the row. The full title
+is on hover.
 
 Inline plugin panels share a scroll area below Projects. It uses at most
 40 percent of the sidebar and leaves room for the project list. Each plugin has

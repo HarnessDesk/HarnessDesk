@@ -32,6 +32,26 @@ stands on disk, the screen says whose it is and keeps the id on hover.
 
 ---
 
+## A name is cut between its words — 2026-12-28
+
+Two conversations whose names shared their first twenty characters were drawn
+from the end instead of the beginning, so that the part that differs showed.
+The browser did that cut, by turning the row's direction around, and it lands
+wherever the pixels run out: "…ser zoom and terminal find". It also gave up the
+beginning of a name even where the beginning already told the two apart.
+
+`NameTruncate` measures instead, as `MiddleTruncate` does for a path. It keeps
+the whole words that fit. `whereNamesDiffer` says where a name stops being like
+the one most like it in the list; only when a cut would hide that point do the
+shared words give way, and what room is left goes back to the beginning. The
+text in the row stays the whole name, with the cut drawn over it, so a search
+and a screen reader are not given half a title.
+
+**The rule:** a cut falls between words, and never on what tells two names in
+one list apart.
+
+---
+
 ## Going through conversations does not start their agents — 2026-12-22
 
 A conversation clicked in the sidebar, picked in the palette or stepped to
