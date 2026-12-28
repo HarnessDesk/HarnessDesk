@@ -15,7 +15,10 @@ const mount = () => {
   return { surface, approve, digit }
 }
 it('a pointer press survives the microtask before focus and permits a decision digit', async () => {
+  vi.useFakeTimers()
   const { surface, approve, digit } = mount()
+  // A press is deliberate once the card has stood there.
+  act(() => vi.advanceTimersByTime(700))
   await act(async () => { surface.dispatchEvent(new Event('pointerdown', { bubbles: true })); await Promise.resolve() })
   act(() => surface.focus()); digit()
   expect(approve).toHaveBeenCalledOnce()
@@ -50,6 +53,7 @@ it.each(['focusin', 'timeout'])('consumes a pointer press at the following %s', 
 })
 
 it('guards the fourth shortcut against typed-through input, then invokes the explicit PR action once deliberately focused', () => {
+  vi.useFakeTimers()
   const box = document.createElement('div'), root = createRoot(box), openPr = vi.fn()
   document.body.append(box)
   act(() => root.render(<LeadDecision type="result" id="result" title="Accept these changes?" pending={false} link={{ label: 'Open changes', run: vi.fn() }} onApprove={vi.fn()} onDecline={vi.fn()} onOpenPr={openPr} />))
@@ -57,6 +61,7 @@ it('guards the fourth shortcut against typed-through input, then invokes the exp
   const surface = box.querySelector<HTMLElement>('[data-slot="approval-card"]')!
   act(() => { surface.focus(); surface.dispatchEvent(new KeyboardEvent('keydown', { key: '4', bubbles: true })) })
   expect(openPr).not.toHaveBeenCalled()
+  act(() => vi.advanceTimersByTime(700))
   act(() => { surface.dispatchEvent(new Event('pointerdown', { bubbles: true })); surface.dispatchEvent(new KeyboardEvent('keydown', { key: '4', bubbles: true })) })
   expect(openPr).not.toHaveBeenCalled()
   const show = surface.querySelector<HTMLButtonElement>('[aria-expanded="false"]')!
@@ -79,7 +84,17 @@ it('takes no pointer press on an answer as it comes up, and opens what there is 
   point('Open changes')
   expect(approve).not.toHaveBeenCalled()
   expect(open).toHaveBeenCalledOnce()
-  act(() => vi.advanceTimersByTime(600))
+  act(() => vi.advanceTimersByTime(700))
   point('Approve')
   expect(approve).toHaveBeenCalledOnce()
+})
+
+it('keeps a typed-through digit guarded through a press it did not take', () => {
+  vi.useFakeTimers()
+  const { surface, approve, digit } = mount()
+  act(() => surface.focus())
+  const target = surface.querySelector('button[aria-label="Approve"]')!
+  act(() => { target.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true, detail: 1 })) })
+  digit()
+  expect(approve).not.toHaveBeenCalled()
 })

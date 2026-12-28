@@ -253,7 +253,7 @@ it('takes no pointer press as the bar comes up over the page', async () => {
     }
     await point()
     expect(store.respondToApproval).not.toHaveBeenCalled()
-    act(() => { vi.advanceTimersByTime(600) })
+    act(() => { vi.advanceTimersByTime(700) })
     await point()
     expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'held-handoff', { type: 'option', optionId: BROWSER_RETURNED })
   } finally {

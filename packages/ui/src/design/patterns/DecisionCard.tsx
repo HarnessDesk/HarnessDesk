@@ -14,7 +14,7 @@ type DecisionContentProps = {
   choicesSlot?: string
   beforeActions?: ReactNode
   /** Names the request these actions answer. Given one, they take no press of
-      the pointer in its first moments (`useAnswerPress`). */
+      the pointer until they have stood where they are (`useAnswerPress`). */
   request?: string
 }
 
@@ -31,7 +31,7 @@ export const DecisionCardContent = ({ heading, mark, aside, actions, children, o
   titleAs?: 'h2' | typeof DialogTitle
 }) => {
   const press = useAnswerPress(request)
-  return <div data-part="decision" {...press.guard} className="flex min-w-0 items-start gap-2 wrap-anywhere">
+  return <div data-part="decision" ref={press.ref} {...press.guard} className="flex min-w-0 items-start gap-2 wrap-anywhere">
     {mark && <span className="flex h-(--hd-line-lg) shrink-0 items-center">{mark}</span>}
     <div data-part="decision-body" className="flex min-w-0 flex-1 flex-col gap-2">
       <header className="flex min-w-0 items-start gap-2">
@@ -40,7 +40,7 @@ export const DecisionCardContent = ({ heading, mark, aside, actions, children, o
       </header>
       {children && <div data-part="decision-evidence" className="min-w-0 empty:hidden">{children}</div>}
       {beforeActions}
-      <div ref={press.row} data-slot={choicesSlot} data-part="decision-actions" className={actionRow}>{actions}</div>
+      <div data-slot={choicesSlot} data-part="decision-actions" className={actionRow}>{actions}</div>
       {options}
     </div>
   </div>

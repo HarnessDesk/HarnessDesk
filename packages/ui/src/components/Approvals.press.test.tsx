@@ -1,4 +1,4 @@
-import { act } from 'react'
+import { act, useEffect, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
@@ -6,6 +6,7 @@ import { sessionKey, type Approval, type RuntimeId, type RuntimeInfo } from '@ha
 
 import { PaneProvider, StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
+import { buttonNamed as button, fire, installLayout, layout, press, removeLayout, stood, wait } from '../test/press-layout'
 import { Approvals } from './Approvals'
 
 /*
@@ -20,10 +21,15 @@ const SESSION = 'session-1'
 const KEY = sessionKey(RUNTIME, SESSION)
 const info = { id: RUNTIME, name: 'Agent A', capabilities: {}, presentation: { name: 'Agent A' } } as unknown as RuntimeInfo
 
-const command = (id: string) => ({
-  id, sessionId: SESSION, requestedAt: 0, type: 'command', command: `echo ${id}`, cwd: '/tmp', actions: [],
-  options: [{ id: 'yes', label: 'Run it', intent: 'approve' }, { id: 'no', label: "Don't run it", intent: 'deny' }],
+const command = (id: string, options: readonly object[] = [{ id: 'yes', label: 'Run it', intent: 'approve' }, { id: 'no', label: "Don't run it", intent: 'deny' }]) => ({
+  id, sessionId: SESSION, requestedAt: 0, type: 'command', command: `echo ${id}`, cwd: '/tmp', actions: [], options,
 }) as unknown as Approval
+
+const WITH_ALWAYS = [
+  { id: 'yes', label: 'Allow', intent: 'approve' },
+  { id: 'always', label: 'Always allow', intent: 'approveAlways' },
+  { id: 'no', label: 'Deny', intent: 'deny' },
+]
 
 const question = {
   id: 'question-1', sessionId: SESSION, requestedAt: 0, type: 'userInput',
@@ -32,9 +38,11 @@ const question = {
 
 let container: HTMLDivElement
 let root: Root
+const respond = vi.fn(async () => ({ ok: true }))
 
 beforeEach(() => {
-  vi.useFakeTimers()
+  installLayout()
+  respond.mockClear()
   container = document.createElement('div')
   document.body.appendChild(container)
   root = createRoot(container)
@@ -42,47 +50,28 @@ beforeEach(() => {
 
 afterEach(() => {
   act(() => root.unmount())
-  container.remove()
-  vi.useRealTimers()
-  vi.unstubAllGlobals()
-  delete (HTMLElement.prototype as { checkVisibility?: unknown }).checkVisibility
-  delete (document as { hidden?: boolean }).hidden
+  document.body.innerHTML = ''
+  removeLayout()
 })
 
-const respond = vi.fn(async () => ({ ok: true }))
-beforeEach(() => respond.mockClear())
-
-const show = (approvals: readonly Approval[], props: Parameters<typeof Approvals>[0] = {}) => {
+const card = (approvals: readonly Approval[], props: Parameters<typeof Approvals>[0] = {}) => {
+  const base = emptySnapshot()
   const snapshot: AppSnapshot = {
-    ...emptySnapshot(), status: 'open', activeRuntime: RUNTIME, runtimes: [info],
+    ...base, status: 'open', activeRuntime: RUNTIME, runtimes: [info],
     approvals: approvals.map(approval => ({ key: KEY, approval })),
+    layout: { ...base.layout, focused: 'pane-1' as never },
+    workbench: { ...base.workbench, main: { ...base.workbench.main, focused: 'pane-1' as never }, focus: null },
   }
   const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, respondToApproval: respond } as unknown as AppStore
-  act(() => root.render(
+  return (
     <StoreProvider store={store}>
       <PaneProvider scope={{ paneId: 'pane-1' as never, view: { kind: 'conversation', session: KEY }, sessionKey: KEY }}>
         <Approvals {...props} />
       </PaneProvider>
-    </StoreProvider>,
-  ))
+    </StoreProvider>
+  )
 }
-
-const button = (label: string): HTMLButtonElement => {
-  const found = [...document.querySelectorAll('button')].find(one => (one.getAttribute('aria-label') ?? one.textContent) === label)
-  if (!found) throw new Error(`no button ${label}`)
-  return found
-}
-const fire = (target: Element, type: string, detail = 1): MouseEvent => {
-  const event = new MouseEvent(type, { bubbles: true, cancelable: true, detail })
-  act(() => { target.dispatchEvent(event) })
-  return event
-}
-/** A press of the pointer, as a browser sends one. */
-const press = (label: string, detail = 1): void => {
-  const target = button(label)
-  for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) fire(target, type, detail)
-}
-const wait = (ms: number): void => { act(() => { vi.advanceTimersByTime(ms) }) }
+const show = (approvals: readonly Approval[], props: Parameters<typeof Approvals>[0] = {}) => act(() => root.render(card(approvals, props)))
 
 it.each(['overlay', 'docked'] as const)('takes no press of the pointer as a request comes up, and takes the next one (%s)', placement => {
   show([command('a')], { placement })
@@ -92,10 +81,10 @@ it.each(['overlay', 'docked'] as const)('takes no press of the pointer as a requ
   // Nothing looks refused, and nothing is half done.
   expect(button('Run it').disabled).toBe(false)
   expect(button('Run it').getAttribute('aria-busy')).not.toBe('true')
-  wait(599)
+  wait(500)
   press('Run it')
   expect(respond).not.toHaveBeenCalled()
-  wait(1)
+  wait(200)
   press('Run it')
   expect(respond).toHaveBeenCalledOnce()
 })
@@ -103,28 +92,31 @@ it.each(['overlay', 'docked'] as const)('takes no press of the pointer as a requ
 it('gives the second of two stacked requests moments of its own', () => {
   show([command('a'), command('b')])
   expect(document.body.textContent).toContain('1 of 2')
-  wait(2000)
+  stood()
   press('Run it')
   expect(respond).toHaveBeenLastCalledWith(KEY, 'a', expect.anything())
   // The second takes the first's place in the same frame; the double press lands on it.
   show([command('b')])
   press('Run it', 2)
   expect(respond).toHaveBeenCalledTimes(1)
-  wait(600)
+  stood()
   press('Run it')
   expect(respond).toHaveBeenLastCalledWith(KEY, 'b', expect.anything())
 })
 
 it('takes no press that began before the request stood there', () => {
-  fire(document.body, 'pointerdown')
   show([command('a')])
-  wait(700)
+  stood()
+  // Down on the first request's button, which the second takes over before the pointer is let go.
+  fire(button('Run it'), 'pointerdown')
+  show([command('b')])
+  stood()
   fire(button('Run it'), 'click')
   expect(respond).not.toHaveBeenCalled()
   // Nor one begun in its first moments and let go after them.
-  show([command('b')])
+  show([command('c')])
   fire(button('Run it'), 'pointerdown')
-  wait(700)
+  stood()
   fire(button('Run it'), 'click')
   expect(respond).not.toHaveBeenCalled()
   press('Run it')
@@ -134,7 +126,7 @@ it('takes no press that began before the request stood there', () => {
 it('leaves the focus where it was when it takes no press, so the next space bar answers nothing', () => {
   show([command('a')])
   expect(fire(button('Run it'), 'mousedown').defaultPrevented).toBe(true)
-  wait(600)
+  stood()
   expect(fire(button('Run it'), 'mousedown').defaultPrevented).toBe(false)
 })
 
@@ -143,8 +135,8 @@ it('takes a press with no place on the screen, and a number key, at once', () =>
   fire(button('Run it'), 'click', 0)
   expect(respond).toHaveBeenCalledOnce()
   show([command('b')], { placement: 'docked' })
-  const card = container.querySelector('[data-slot="approval-card"]')!
-  act(() => { card.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true, cancelable: true })) })
+  const surface = container.querySelector('[data-slot="approval-card"]')!
+  act(() => { surface.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true, cancelable: true })) })
   expect(respond).toHaveBeenCalledTimes(2)
 })
 
@@ -154,7 +146,7 @@ it('holds the choices of a question the same way', () => {
   expect(button('Live').hasAttribute('data-selected')).toBe(false)
   press('Cancel')
   expect(respond).not.toHaveBeenCalled()
-  wait(600)
+  stood()
   press('Live')
   expect(button('Live').hasAttribute('data-selected')).toBe(true)
 })
@@ -166,23 +158,80 @@ it('leaves what is not an answer free at once', () => {
   expect(open).toHaveBeenCalledOnce()
 })
 
-it('starts over when a request that was hidden comes back', () => {
-  let shown = true
-  ;(HTMLElement.prototype as { checkVisibility?: () => boolean }).checkVisibility = () => shown
+it('starts over when a double press on Deny with a reason… would land on the answer that slid into its place', () => {
+  show([command('a', WITH_ALWAYS)])
+  stood()
+  press('Deny with a reason…')
+  wait(150)
+  press('Always allow', 2)
+  press('Allow', 2)
+  expect(respond).not.toHaveBeenCalled()
+  stood()
+  press('Always allow')
+  expect(respond).toHaveBeenCalledOnce()
+})
+
+it('starts over when the reason field opens under an answer that stays where it is', () => {
+  show([command('a', [{ id: 'yes', label: 'Allow', intent: 'approve' }, { id: 'no', label: 'No, and say what to do', intent: 'deny', wantsReason: true }])])
+  stood()
+  press('No, and say what to do')
+  wait(150)
+  press('No, and say what to do', 2)
+  expect(respond).not.toHaveBeenCalled()
+  stood()
+  press('No, and say what to do')
+  expect(respond).toHaveBeenCalledOnce()
+})
+
+it('starts over when the answers stand elsewhere than a moment ago', () => {
   show([command('a')])
-  wait(2000)
-  // Another tab is brought over it, and then taken away again.
-  shown = false
-  wait(500)
-  shown = true
+  stood()
+  // The pane was narrowed and the row wrapped; nothing rendered again.
+  layout.shift = 40
   press('Run it')
   expect(respond).not.toHaveBeenCalled()
-  wait(600)
-  // The window goes away and comes back.
+  stood()
+  press('Run it')
+  expect(respond).toHaveBeenCalledOnce()
+})
+
+it('counts a request that arrived under a dialog from when the dialog has gone', () => {
+  layout.covered = true
+  show([command('a')])
+  wait(2000)
+  layout.covered = false
+  press('Run it')
+  expect(respond).not.toHaveBeenCalled()
+  stood()
+  press('Run it')
+  expect(respond).toHaveBeenCalledOnce()
+})
+
+it('starts over when the window the request was in comes back', () => {
+  show([command('a')])
+  stood()
   Object.defineProperty(document, 'hidden', { configurable: true, value: true })
   act(() => { document.dispatchEvent(new Event('visibilitychange')) })
+  wait(2000)
   Object.defineProperty(document, 'hidden', { configurable: true, value: false })
   act(() => { document.dispatchEvent(new Event('visibilitychange')) })
+  press('Run it')
+  expect(respond).not.toHaveBeenCalled()
+  stood()
+  press('Run it')
+  expect(respond).toHaveBeenCalledOnce()
+})
+
+it('counts from the first frame that was painted, not from when the card was drawn', () => {
+  const frames: FrameRequestCallback[] = []
+  vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) => frames.push(frame))
+  vi.stubGlobal('cancelAnimationFrame', () => {})
+  const paint = () => act(() => { for (let turn = 0; turn < 2; turn += 1) for (const frame of frames.splice(0)) frame(performance.now()) })
+  show([command('a')])
+  // The page is busy for a second before the card is on the screen.
+  wait(900)
+  press('Run it')
+  paint()
   press('Run it')
   expect(respond).not.toHaveBeenCalled()
   wait(600)
@@ -190,20 +239,60 @@ it('starts over when a request that was hidden comes back', () => {
   expect(respond).toHaveBeenCalledOnce()
 })
 
-it('starts over when the answers are scrolled back into view', () => {
-  let tell: (seen: boolean) => void = () => {}
-  vi.stubGlobal('IntersectionObserver', class {
-    constructor(callback: (entries: { isIntersecting: boolean }[]) => void) { tell = seen => callback([{ isIntersecting: seen }]) }
-    observe() {}
-    disconnect() {}
-  })
-  show([command('a')], { placement: 'docked' })
-  act(() => tell(false))
+it('takes the time of a press from the press, not from when the page got round to it', () => {
+  show([command('a')])
+  const made = performance.now() + 100
   wait(2000)
-  act(() => tell(true))
-  press('Run it')
+  press('Run it', 1, made)
   expect(respond).not.toHaveBeenCalled()
-  wait(600)
+  press('Run it', 1, performance.now())
+  expect(respond).toHaveBeenCalledOnce()
+})
+
+it('is not held up by the computer’s clock being set back', () => {
+  show([command('a')])
+  vi.setSystemTime(Date.now() - 3_600_000)
+  stood()
+  press('Run it')
+  expect(respond).toHaveBeenCalledOnce()
+})
+
+it('judges a click that had no press of its own by when it came, not by an old press', () => {
+  fire(document.body, 'pointerdown')
+  show([command('a')])
+  stood()
+  fire(button('Run it'), 'click')
+  expect(respond).toHaveBeenCalledOnce()
+})
+
+it.each(['answer', 'card'] as const)('keeps a sentence guarded through a press on the %s that it did not take', where => {
+  const composer = document.body.appendChild(document.createElement('textarea'))
+  const key = (name: string, at: Element) => act(() => { at.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true })) })
+  show([])
+  composer.focus()
+  key('p', composer)
+  show([command('a')])
+  const surface = document.querySelector('[role="dialog"]')!
+  expect(document.activeElement).toBe(surface)
+  press(where === 'answer' ? button('Run it') : surface)
+  wait(100)
+  key('1', surface)
+  expect(respond).not.toHaveBeenCalled()
+})
+
+it('stays answerable beside a conversation that is still streaming', () => {
+  const Stream = () => {
+    const [words, setWords] = useState('')
+    useEffect(() => { const timer = setInterval(() => setWords(was => `${was} word`), 40); return () => clearInterval(timer) }, [])
+    return <p>{words}</p>
+  }
+  act(() => root.render(<><Stream />{card([command('a')], { placement: 'docked' })}</>))
+  for (let turn = 0; turn < 40; turn += 1) {
+    wait(50)
+    // The list the card is in renders again while it does.
+    if (turn % 4 === 0) act(() => root.render(<><Stream />{card([command('a')], { placement: 'docked' })}</>))
+  }
+  expect(document.querySelector('p')!.textContent!.length).toBeGreaterThan(100)
   press('Run it')
   expect(respond).toHaveBeenCalledOnce()
 })

@@ -87,8 +87,10 @@ it('asks about working alone only once the reply has ended, and a press meant fo
   await going(true)
   expect(button('Stop')).toBeDefined()
   expect(question()).not.toBeNull()
-  vi.useFakeTimers({ now: Date.now() + 1000, toFake: ['Date'] })
-  try { await point('Only when I write') } finally { vi.useRealTimers() }
+  // The card has been painted; then a second passes on the clock that presses are told on.
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 60)) })
+  const later1 = vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 1000)
+  try { await point('Only when I write') } finally { later1.mockRestore() }
   expect(sent('lead/agent/away')).toEqual([{ agent: 'alpha', on: false }])
   clean.splice(0).forEach(fn => fn())
 

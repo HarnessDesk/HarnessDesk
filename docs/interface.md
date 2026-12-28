@@ -2250,19 +2250,24 @@ Escape, Tab or a click outside leave it on the picker.
   carries its command and says nothing of the sandbox, escalation, permissions
   or full access); **Grant additional access?** is kept for a request that
   widens, or might widen, what the agent may do.
-- A request comes up by itself, so **its answers take no press of the pointer in
-  their first 0.6 seconds**: a press already on its way to what stood there, the
-  second half of a double press, or one that began before the card did answers
-  nothing. Each request has its own time, so the second of two stacked requests
-  is not allowed by the press that answered the first; one conversation's card
-  says how many wait (**1 of 2**). The time starts over when answers hidden by
-  another tab, window or scroll come back, and when a row in a list moves up into
-  the place of one just answered. Nothing is drawn differently or disabled, the
-  focus stays where it was, and the next press works. The keyboard and a screen
-  reader answer as before, and what only opens something to read (**Open
-  conversation**, **Open changes**, disclosures) takes a press at once. The same
-  holds for a question's choices, Lead's decisions and waiting actions, the
-  Overview's answers and the browser hand-off bar.
+- A request comes up by itself, and its answers can move, so **an answer takes no
+  press of the pointer until it has stood where it is for 0.6 seconds**, counted
+  from when it is on the screen. A press already on its way to what stood there,
+  the second half of a double press, or one that began before the answer did
+  answers nothing. The time starts over whenever the answers on a card are not
+  what they were a moment ago: the next request in the same place (one
+  conversation's card says how many wait, **1 of 2**), the reason field opened or
+  closed, an answer added or enabled, the row wrapped anew, a card above or below
+  leaving or coming, a scroll, and a dialog, tab or window over the card and gone
+  again. An answer that keeps moving takes no press until it holds still. Nothing
+  is drawn differently or disabled; a press that is not taken moves no focus and
+  does not count as deliberate, so words still being typed answer nothing; the
+  next press works. The keyboard and a screen reader answer as before, and what
+  only opens something to read takes a press at once. The same holds for a
+  question's choices, Lead's decisions and waiting actions, a Flow step's answers,
+  the decision notices above the composer (usage limit, merge back, a removed
+  worktree), a comparison's answer, the Overview's answers and the browser
+  hand-off bar.
 - A tool confirmation reads **Run this tool?**, with the server, tool and
   arguments, and offers **Allow once** and **Decline**. A phone or browser
   can allow the call once when it can show the complete request. A tool

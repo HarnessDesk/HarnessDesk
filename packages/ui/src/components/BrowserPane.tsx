@@ -915,7 +915,7 @@ export const BrowserHandoffBar = ({ handoff }: { handoff: Handoff }) => {
   const reason = handoff.approval.browser?.kind === 'handoff' ? handoff.approval.browser.reason : handoff.approval.reason ?? ''
   return (
     <NoticeHost size="compact" inset>
-      <div ref={press.row} {...press.guard}>
+      <div ref={press.ref} {...press.guard}>
         <Banner
           tone="info"
           role="status"

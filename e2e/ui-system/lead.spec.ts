@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test'
 import { LEAD_LIMITS } from '../../packages/protocol/dist/src/index.js'
 import { buildHostRenderer } from './host-renderer'
 import { openLead, openLeadHost, sendLeadGoal } from './lead-host'
+import { pressAnswer } from './press-answer'
 
 test.use({ screenshot: 'off', trace: 'off', video: 'off' })
 
@@ -20,9 +21,7 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(plan.getByRole('button', { name: 'Approve', exact: true })).toBeVisible({ timeout: 30_000 })
       await expect(page.locator('[data-slot="lead-plan-flow"]')).toContainText('Approve to start')
       expect((await rig.host.call('goal/list', {})).length).toBe(0)
-      // A card takes no press of the pointer in its first moments (`useAnswerPress`).
-      await page.waitForTimeout(700)
-      await plan.getByRole('button', { name: 'Approve', exact: true }).click()
+      await pressAnswer(plan.getByRole('button', { name: 'Approve', exact: true }))
       await rig.waitFor(() => rig.journal.state.phase === 'running', 'approved work starts')
       await rig.releaseWorkers()
       const result = page.locator('[data-lead-decision-type="result"]')
@@ -49,8 +48,7 @@ for (const theme of ['light', 'dark'] as const) {
         }
       })
       await expect(result.getByRole('button', { name: 'Accept', exact: true })).toBeEnabled()
-      await page.waitForTimeout(700) // the card’s first moments take no press
-      await result.getByRole('button', { name: 'Accept', exact: true }).click()
+      await pressAnswer(result.getByRole('button', { name: 'Accept', exact: true }))
       await page.waitForFunction(() => (window as any).__leadDecisionStarted, null, { timeout: 10_000 })
       // Acceptance revalidates and saves both real person gates; allow the
       // local host's complete decision, rather than only its former preflight.
@@ -83,11 +81,9 @@ for (const theme of ['light', 'dark'] as const) {
           return original(method, params)
         }
       })
-      await page.waitForTimeout(700) // the card’s first moments take no press
-      await approve.click()
+      await pressAnswer(approve)
       await desk.visit(other); await openLead(other, theme)
-      await other.waitForTimeout(700) // the card’s first moments take no press
-      await other.locator('[data-lead-decision-type="plan"]').getByRole('button', { name: 'Approve', exact: true }).click()
+      await pressAnswer(other.locator('[data-lead-decision-type="plan"]').getByRole('button', { name: 'Approve', exact: true }))
       await rig.waitFor(() => rig.journal.state.runs.length > 0, 'other window approves and starts work')
       await page.evaluate(() => (window as any).__leadReleaseDecision())
       await expect(page.getByRole('alert')).toContainText(/already has a decision|changed.*latest/i)
@@ -146,8 +142,7 @@ for (const theme of ['light', 'dark'] as const) {
       await settings.getByRole('button', { name: 'Open', exact: true }).click()
       const permission = page.locator('[data-lead-decision-type="permission-change"]')
       await expect(permission).toContainText('Manage')
-      await page.waitForTimeout(700) // the card’s first moments take no press
-      await permission.getByRole('button', { name: 'Approve', exact: true }).click()
+      await pressAnswer(permission.getByRole('button', { name: 'Approve', exact: true }))
       await expect.poll(() => rig.journal.state.policy?.mode).toBe('manage')
       await page.getByRole('button', { name: 'Lead settings', exact: true }).click()
       if (await limits.isVisible()) await limits.click()
@@ -164,8 +159,7 @@ for (const theme of ['light', 'dark'] as const) {
       await expect.poll(() => rig.journal.state.cards.some(card => card.type === 'budget-change')).toBe(true)
       await settings.getByRole('button', { name: 'Open', exact: true }).click()
       expect(rig.journal.state.budget?.caps.rounds).toBe(before - 2)
-      await page.waitForTimeout(700) // the card’s first moments take no press
-      await page.locator('[data-lead-decision-type="budget-change"]').getByRole('button', { name: 'Approve', exact: true }).click()
+      await pressAnswer(page.locator('[data-lead-decision-type="budget-change"]').getByRole('button', { name: 'Approve', exact: true }))
       await expect.poll(() => rig.journal.state.budget?.caps.rounds).toBe(before)
       // The spending limit is the person's own setting: on with an amount, then Off, each applies at once with no card.
       const cards = rig.journal.state.cards.filter(card => card.type === 'budget-change').length
