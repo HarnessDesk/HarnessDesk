@@ -189,19 +189,21 @@ const previewer = async (root: string) => {
 }
 type Preview = Awaited<ReturnType<typeof previewer>>
 
-/** The folders a change renamed others to, the highest of each. A file added to the old one may be moved into the new. */
+/** The folders a change renamed others to or moved them into, the highest of each. A file added to the old one may be moved there. */
 const renamedTo = async (root: string, sides: Preview['sides']): Promise<Set<string>> => {
   const folders = new Set<string>()
-  for (const [from, to] of sides) {
+  // Barely alike is enough, however many there are: what stands in the way of a file must not depend on it.
+  // Git itself wants half, and then pairs some files otherwise, so its own pairs are read as well.
+  for (const alike of ['-M10%', '-M50%']) for (const [from, to] of sides) {
     let entry: string[] = []
-    // Barely alike is enough, however many there are: what stands in the way of a file must not depend on it.
-    await listGit(root, ['diff-tree', '-r', '--no-commit-id', '--raw', '-z', '-M10%', '-l0', '--diff-filter=R', from, to, '--'], field => {
+    await listGit(root, ['diff-tree', '-r', '--no-commit-id', '--raw', '-z', alike, '-l0', '--diff-filter=R', from, to, '--'], field => {
       entry.push(field)
       if (entry.length < 3) return
       const [before, after] = [dirname(entry[1]!), dirname(entry[2]!)].map(folder => folder === '.' ? [] : folder.split('/')) as [string[], string[]]
       entry = []
       while (before.length > 0 && before.at(-1) === after.at(-1)) { before.pop(); after.pop() }
-      if (before.length > 0) folders.add(after.join('/'))
+      // Nothing left before: the folder moved into another, which is what is left after.
+      if (before.length > 0 || after.length > 0) folders.add(after.join('/'))
     })
   }
   return folders
@@ -294,7 +296,7 @@ const assertRenamesTold = async (root: string, preview: Preview, index: Index): 
     for await (const own of ownWithin(root, index, folder)) {
       if (isGitFolder(own)) continue
       const named = folder ? `${folder}/` : basename(root)
-      throw new Stop(`Git could not tell whether files of yours in ${named} would be overwritten: another folder was renamed to it on the way. Move your own files out of ${named} before trying again. No checkout files were changed.`)
+      throw new Stop(`Git could not tell whether files of yours in ${named} would be overwritten: another folder was renamed to it, or moved into it, on the way. Move your own files out of ${named} before trying again. No checkout files were changed.`)
     }
   }
 }

@@ -606,6 +606,98 @@ test('a rebase names the renamed folder when a merge driver of the person’s de
   assert.match(said, /Git could not tell.*new\/.*Move/)
 })
 
+/** Lines of their own, `same` of them those of `numbered(100)`. */
+const numbered = (count: number, same = count): string =>
+  Array.from({ length: count }, (_, i) => i < same ? `line ${i}\n` : `other ${same} ${i}\n`).join('')
+
+/**
+ * `work` moves the one file of `from` elsewhere (`moved`), and `main` adds
+ * `notes` to `from`. With `driver`, `main` first makes the file again, which
+ * only a merge driver of the person's settles. Their own `notes` stands at `mine`.
+ */
+const movedFolder = async (how: { from: string; moved: Record<string, string>; mine: string; driver?: 'true' | 'conflict' }): Promise<{ dir: string; notes: string }> => {
+  const dir = await seed()
+  if (how.driver) {
+    await git(dir, 'config', 'merge.directoryRenames', how.driver)
+    await git(dir, 'config', 'merge.theirs.driver', 'cp %B %A')
+    await put(dir, '.gitattributes', '*.gen merge=theirs\n')
+  }
+  await put(dir, `${how.from}/a.gen`, numbered(100))
+  await commit(dir, 'generated')
+  await git(dir, 'checkout', '-qb', 'work')
+  await git(dir, 'rm', '-rq', how.from)
+  for (const [path, text] of Object.entries(how.moved)) await put(dir, path, text)
+  await commit(dir, 'moved')
+  await git(dir, 'checkout', '-q', 'main')
+  if (how.driver) {
+    await put(dir, `${how.from}/a.gen`, 'made again\nall of it\n')
+    await commit(dir, 'made again')
+  }
+  await put(dir, `${how.from}/notes`, 'committed\n')
+  const notes = await commit(dir, 'own notes')
+  await put(dir, '.git/info/exclude', `/${how.mine}\n`)
+  return { dir, notes }
+}
+
+/** Runs `act` with a Git that answers as one from before 2.38 does: its merge-tree knows no --write-tree. */
+const withOldGit = async (act: () => Promise<unknown>): Promise<void> => {
+  const bin = await tempDir()
+  const real = (await run('sh', ['-c', 'command -v git'])).stdout.trim()
+  await writeFile(join(bin, 'git'), `#!/bin/sh
+for a in "$@"; do case $a in
+  --write-tree) echo "error: unknown option \\\`write-tree'" >&2; exit 129;;
+  version) echo "git version 2.30.0"; exit 0;;
+esac; done
+exec '${real}' "$@"
+`, { mode: 0o755 })
+  const path = process.env['PATH']
+  process.env['PATH'] = `${bin}:${path}`
+  try { await act() } finally { process.env['PATH'] = path }
+}
+
+const near = numbered(100).replace('line 3\n', 'line three\n')
+/** The folder went to `new` at about 72%, and a file of the old name elsewhere is about 55% alike. */
+const PARTLY = { 'new/z.gen': numbered(100, 80), 'other/a.gen': numbered(100, 66) }
+
+for (const [from, to, driver] of [['old', 'packages/old', 'true'], ['old', 'packages/app/old', 'conflict'], ['web', 'packages/web', 'conflict']] as const) {
+  test(`a rebase past a driver’s conflict names the folder when ${from} moved to ${to}, directoryRenames=${driver}`, async () => {
+    const { dir } = await movedFolder({ from, moved: { [`${to}/a.gen`]: near }, mine: `${to}/notes`, driver })
+    await put(dir, `${to}/notes`, MINE)
+    const said = await rebase(dir, 'work').then(() => 'went ahead', (error: Error) => error.message)
+    assert.equal(await read(dir, `${to}/notes`), MINE)
+    assert.match(said, /Git could not tell.*packages\/.*Move/)
+  })
+}
+
+for (const driver of ['true', 'conflict'] as const) {
+  test(`a rebase past a driver’s conflict names a renamed folder that is only partly alike, directoryRenames=${driver}`, async () => {
+    const { dir } = await movedFolder({ from: 'old', moved: PARTLY, mine: 'new/notes', driver })
+    await put(dir, 'new/notes', MINE)
+    const said = await rebase(dir, 'work').then(() => 'went ahead', (error: Error) => error.message)
+    assert.equal(await read(dir, 'new/notes'), MINE)
+    assert.match(said, /Git could not tell.*new\/.*Move/)
+  })
+}
+
+for (const [what, moved, mine] of [
+  ['a folder moved into another', { 'packages/old/a.gen': near }, 'packages/old/notes'],
+  ['a renamed folder that is only partly alike', PARTLY, 'new/notes'],
+] as const) {
+  for (const verb of ['merge', 'rebase', 'cherry-pick'] as const) {
+    test(`${verb} with a Git too old to preview names ${what}`, async () => {
+      const { dir, notes } = await movedFolder({ from: 'old', moved, mine })
+      if (verb === 'cherry-pick') await git(dir, 'checkout', '-q', 'work')
+      await put(dir, mine, MINE)
+      await withOldGit(async () => {
+        const acting = verb === 'merge' ? merge(dir, 'work') : verb === 'rebase' ? rebase(dir, 'work') : cherryPick(dir, notes)
+        const said = await acting.then(() => 'went ahead', (error: Error) => error.message)
+        assert.equal(await read(dir, mine), MINE)
+        assert.match(said, /Git could not tell.*(?:new|packages)\/.*Move/)
+      })
+    })
+  }
+}
+
 for (const verb of ['merge', 'rebase', 'cherry-pick', 'revert', 'stash', 'pull'] as const) {
   test(`${verb} stops for a file named as Git would name one side of a file against a folder`, async () => {
     const dir = await seed()
