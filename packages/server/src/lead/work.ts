@@ -1,4 +1,4 @@
-import { isWaitingOnYou, LEAD_WORK_GROUPS, LEAD_WORK_LIMITS, leadStopTally, leadWorkGroup, quoteLeadWorkText, type LeadStage, type LeadStopActor, type LeadWorkBoard, type LeadWorkCard, type LeadWorkStop,
+import { isWaitingOnYou, LEAD_WORK_GROUPS, LEAD_WORK_LIMITS, leadStopTally, leadWorkGroup, quoteLeadWorkText, type LeadStage, type LeadStopActor, type LeadWorkBoard, type LeadWorkCard, type LeadWorkChat, type LeadWorkStop,
   type LeadAsk,
   type LeadWorkClose, type LeadWorkDetail, type LeadWorkFact, type LeadWorkLinks, type LeadWorkNote, type LeadWorkOrigin, type LeadWorkStage,
   LEAD_PROOF_LIMITS, leadProofOpen, parseLeadProof, type LeadProof, type LeadProofAsk, type LeadProofMark, type LeadReminder, type LeadReminderSet } from '@harnessdesk/protocol'
@@ -16,6 +16,8 @@ export interface LeadWorkPorts {
   readonly project: () => string | null
   /** A chat's host stage; null when the desk no longer holds it. */
   readonly chat: (id: string) => LeadWorkLinkState | null
+  /** The name of a chat that is in a turn now and that the person did not take over; null for any other. */
+  readonly working?: (id: string) => string | null
   /** The handle the Lead knows a chat by, when it has one: what the ledger's refusals name a chat with. */
   readonly handle?: (id: string) => string | undefined
   /** Every Team the desk knows, by id; `done` once its result was accepted and it wrapped. */
@@ -1240,6 +1242,13 @@ export class LeadWorkLedger {
       ...(item.proof ? { proof: this.#proof(item.id, item.proof) } : {}),
     }
   }
+  /** Every linked chat still in a turn, asked of the desk each time: a closed item or a newer attempt ends no chat. */
+  #running(): LeadWorkChat[] {
+    return [...new Set(this.stored.items.flatMap(item => item.links.chats))].flatMap(id => {
+      const title = this.ports.working?.(id) ?? null
+      return title === null ? [] : [{ id, title }]
+    }).slice(0, LEAD_WORK_LIMITS.items)
+  }
   #board(state: 'open' | 'all'): LeadWorkBoard {
     const now = this.ports.now()
     const order = (a: Item, b: Item) => LEAD_WORK_GROUPS.indexOf(leadWorkGroup(a.stage)) - LEAD_WORK_GROUPS.indexOf(leadWorkGroup(b.stage)) ||
@@ -1253,8 +1262,9 @@ export class LeadWorkLedger {
     const ended = this.#reminders().filter(entry => entry.state !== 'set' && entry.clearedAt === undefined && now - (entry.firedAt ?? entry.cancelledAt ?? 0) < LEAD_WORK_LIMITS.reminderShownMs)
       .sort((a, b) => (b.firedAt ?? b.cancelledAt ?? 0) - (a.firedAt ?? a.cancelledAt ?? 0)).slice(0, LEAD_WORK_LIMITS.remindersSet)
     const reminders = [...set.slice(0, LEAD_WORK_LIMITS.remindersSet), ...ended].map(({ wakeKey: _key, retried: _retried, firedRevision: _fired, clearedAt: _cleared, ...entry }) => entry)
+    const running = this.#running()
     return { version: 1, items: [...open.slice(0, LEAD_WORK_LIMITS.items), ...shown].sort(order).map(item => this.#card(item)), more: closed.length - shown.length,
-      ...(reminders.length ? { reminders } : {}) }
+      ...(reminders.length ? { reminders } : {}), ...(running.length ? { running } : {}) }
   }
 
   #write<T>(change: () => T): Promise<T> {

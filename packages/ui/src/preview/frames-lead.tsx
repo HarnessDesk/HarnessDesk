@@ -22,7 +22,7 @@ import { AgentIcon, TeamIcon } from '../components/Icons'
 import { useTheme } from '../state/theme'
 import { previewStore } from './harness'
 import { isLeadAgentScene, leadAgentRuntimes, leadAgentView, leadAgentWork } from './lead-agent-fixture'
-import { LEAD_SCENES, pluginStepRows, leadContextFacts, leadPresenceFixture, leadWorkFixture, leadContract, leadMemory, leadMemoryAgainView, leadMemoryView, leadProjection, leadRuntime, leadSettingsProposals, leadSettingsWordsProposal, leadSceneProjection, leadSchedule, type LeadScene } from './lead-fixture'
+import { LEAD_SCENES, pluginStepRows, leadContextFacts, leadPresenceFixture, leadStoppedWork, leadWorkFixture, leadContract, leadMemory, leadMemoryAgainView, leadMemoryView, leadProjection, leadRuntime, leadSettingsProposals, leadSettingsWordsProposal, leadSceneProjection, leadSchedule, type LeadScene } from './lead-fixture'
 import { type LeadAgentChoose, type LeadProofLine, LEAD_AUTONOMY_DEFAULTS, LEAD_LIMITS, LEAD_RULE_DEFAULTS, LEAD_RULE_SECTIONS, LEAD_RULE_TITLES, type LeadAutonomyChange, type LeadAutonomyKind, type LeadAutonomyModes, type LeadAutonomyView, type LeadRuleSectionView, type LeadSettingsProposal, type LeadRuleVersion, type HostMethodName, type LeadWorkBoard, type LeadWindowProjection, type ConsentPolicyRow, type ConsentPolicyView } from '@harnessdesk/protocol'
 
 /** Isolated fake window facade. No connect(), Keychain or vendor requests. */
@@ -48,7 +48,7 @@ export const createLeadFixtureStore = (scene: LeadScene) => {
   const shellRequest = store.transport.request.bind(store.transport)
   let current = leadSceneProjection(scene), schedule = leadSchedule, memory = leadMemory
   let memoryView = scene === 'memory-proposal-again' ? leadMemoryAgainView : scene === 'memory-proposal' || scene === 'settings-memory' ? leadMemoryView : { ...leadMemoryView, revision: 0, core: [], archive: [], inbox: [], history: [], coreBytes: 0 }
-  let work: LeadWorkBoard = isLeadAgentScene(scene) ? leadAgentWork(scene) : scene === 'work-ledger' ? leadWorkFixture : { version: 1, items: [], more: 0 }
+  let work: LeadWorkBoard = isLeadAgentScene(scene) ? leadAgentWork(scene) : scene === 'work-ledger' ? leadWorkFixture : scene === 'stopped-chat' || scene === 'stopped-chats' ? leadStoppedWork(scene) : { version: 1, items: [], more: 0 }
   let presence = scene === 'presence' || scene === 'away-digest' ? leadPresenceFixture() : { version: 1 as const, digest: null, brief: { enabled: false, at: '07:30' },
     // The desk's record: the first question answered, the newest still open after the person wrote about something else.
     asks: scene === 'ask-options' ? [{ id: 'ordinary-ask', status: 'answered' as const, answer: { option: 'Fix focus only', by: 'Desktop', at: Date.now() - 600_000 } }, { id: 'live-ask', status: 'open' as const }] : [] }
@@ -215,6 +215,13 @@ export const createLeadFixtureStore = (scene: LeadScene) => {
       return rulesView()
     }
     if (method === 'lead/work/list') return work
+    // As on the desk: a chat that was stopped leaves the running ones, and every window is told.
+    if (method === 'turn/interrupt' && work.running) {
+      const { running, ...rest } = work, left = running.filter(chat => chat.id !== `${params.runtime}:${params.sessionId}`)
+      work = left.length ? { ...rest, running: left } : rest
+      queueMicrotask(() => store.lead.changed({ method: 'lead/work/changed', params: work }))
+      return {}
+    }
     if (method === 'lead/work/close') {
       // As on the desk: the person's close moves the item to Done, newest first, and is never undone.
       const closed = work.items.find(item => item.id === params.id)

@@ -564,7 +564,7 @@ it.each(['running', 'waiting-for-user'] as const)('confirms Stop goal from %s an
   let release!: () => void
   request.mockImplementation(async method => {
     if (method === 'lead/stop') await new Promise<void>(resolve => { release = resolve })
-    return { ...base, revision: base.revision + 1, thread: { ...base.thread, state: 'stopped' } } as never
+    return { ...base, revision: base.revision + 1, thread: { ...base.thread, state: 'stopped', contract: leadPlan.contract } } as never
   })
   await act(async () => { confirm.click(); confirm.click() })
   expect(request.mock.calls.filter(([method]) => method === 'lead/stop')).toEqual([['lead/stop', { expectedRevision: base.revision }]])
@@ -1276,4 +1276,72 @@ it('#2147: a door to a reminder cancelled since lands on the list of work, not n
   const work = box.querySelector('[data-testid="lead-rail"] [data-slot="lead-work"] [data-slot="tool-section-fold"]')
   expect(work).not.toBeNull()
   expect(document.activeElement).toBe(work)
+})
+
+const chatsRunning = (...titles: string[]) => ({ ...leadWorkFixture, running: titles.map((title, at) => ({ id: `fixture:job-${at + 1}`, title })) })
+/** The page reads the board itself, so the desk's answer is the same board its push carries. */
+const mountWork = async (projection: LeadWindowProjection, first: ReturnType<typeof chatsRunning>) => {
+  const page = await mount(projection), answer = page.request.getMockImplementation()!
+  let board: typeof leadWorkFixture = first
+  page.request.mockImplementation(async (...args) => args[0] === 'lead/work/list' ? board as never : answer(...args))
+  const work = async (next: typeof leadWorkFixture) => { board = next; await act(async () => page.store.lead.changed({ method: 'lead/work/changed', params: next })) }
+  await work(first)
+  return { ...page, work }
+}
+const stillRunning = (box: Element) => box.querySelector('[data-slot="lead-still-running"]')
+
+it('#2982: without an agreed plan it is the Lead that was stopped, by the name it has', async () => {
+  const base = leadProjection(), stopped = { ...base.thread, state: 'stopped' as const, contract: null, messages: [goalMessage] }
+  const { box, update } = await mount({ ...base, thread: stopped })
+  expect(liveLine(box)?.textContent).toBe('Dex was stopped.')
+  await update({ settings: { ...base.settings, name: 'lex' } })
+  expect(liveLine(box)?.textContent).toBe('Lex was stopped.')
+  await update({ thread: { ...stopped, pr: { repository: 'acme/widgets', number: 12, branch: 'repair-focus', head: 'b'.repeat(40), state: 'open', at: 1, branchOwner: 'lead' } } as never })
+  expect(liveLine(box)?.textContent).toBe('This goal was stopped.')
+})
+
+it('#2982: after Stop the page names the chat that still works, opens it, stops it, and goes quiet when it ends', async () => {
+  const base = leadProjection(), stopped = { ...base.thread, state: 'stopped' as const, contract: null, messages: [goalMessage] }
+  const { box, store, work, update } = await mountWork({ ...base, requestInFlight: true, thread: { ...stopped, state: 'planning' } }, chatsRunning('Fix the retry status list'))
+  expect(stillRunning(box), 'the Lead at work has the Work list for this').toBeNull()
+  await update({ requestInFlight: false, thread: stopped })
+  expect(stillRunning(box)?.textContent).toContain('Fix the retry status list')
+  expect(stillRunning(box)?.textContent).toContain('still running')
+  const open = vi.spyOn(store, 'openSession').mockResolvedValue(undefined as never), interrupt = vi.spyOn(store, 'interrupt').mockResolvedValue(undefined as never)
+  await act(async () => button('Open Fix the retry status list').click())
+  expect(open).toHaveBeenCalledWith('job-1', { runtime: 'fixture' })
+  await act(async () => button('Stop Fix the retry status list').click())
+  expect(interrupt).toHaveBeenCalledTimes(1)
+  await work(leadWorkFixture)
+  expect(stillRunning(box)).toBeNull()
+})
+
+it('#2982: several chats still at work are counted, with a list that opens', async () => {
+  const base = leadProjection()
+  const { box, store, work } = await mountWork({ ...base, thread: { ...base.thread, state: 'stopped', contract: null, messages: [goalMessage] } }, chatsRunning('Fix the retry status list', 'Draft the release notes'))
+  const fold = stillRunning(box)!.querySelector<HTMLButtonElement>('button[aria-expanded]')!
+  expect(fold.textContent).toContain('2 chats are still running')
+  expect(fold.getAttribute('aria-expanded')).toBe('false')
+  await act(async () => fold.click())
+  expect(fold.getAttribute('aria-expanded')).toBe('true')
+  expect([...box.querySelectorAll('[data-still-running]')].map(row => row.getAttribute('data-still-running'))).toEqual(['fixture:job-1', 'fixture:job-2'])
+  const interrupt = vi.spyOn(store, 'interrupt').mockResolvedValue(undefined as never)
+  await act(async () => button('Stop Draft the release notes').click())
+  expect(interrupt).toHaveBeenCalledTimes(1)
+  await work(chatsRunning('Fix the retry status list'))
+  expect(stillRunning(box)?.textContent).toContain('Fix the retry status list')
+  expect(stillRunning(box)?.querySelector('button[aria-expanded]')).toBeNull()
+})
+
+it('#2982: the stop question says which chat goes on, and says nothing of chats when none does', async () => {
+  const base = leadProjection()
+  const { box, work } = await mountWork({ ...base, thread: { ...base.thread, state: 'running', contract: leadPlan.contract, messages: [goalMessage] } }, chatsRunning('Fix the retry status list'))
+  await act(async () => box.querySelector<HTMLButtonElement>('[data-slot="lead-run-strip"] button')!.click())
+  const words = () => document.querySelector('[role="alertdialog"]')!.textContent
+  expect(words()).toContain('\u201cFix the retry status list\u201d, a chat Dex started, goes on working.')
+  await work(chatsRunning('Fix the retry status list', 'Draft the release notes'))
+  expect(words()).toContain('2 chats Dex started go on working.')
+  await work(leadWorkFixture)
+  expect(words()).toContain('Stops this goal and its running work.')
+  expect(words()).not.toContain('chat')
 })

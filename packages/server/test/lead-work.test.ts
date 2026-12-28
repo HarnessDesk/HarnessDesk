@@ -1343,3 +1343,11 @@ test('reminders that are over are kept for a while, never without end', async t 
   await early.ledger.setReminder({ text: 'Another', at: early.now() + 10 * 60_000, cause: 'person' })
   assert.ok((await early.ledger.board('all')).reminders!.some(one => one.id === first.id))
 })
+
+test('#2982: the board\'s running chats are read strictly, and an empty list is left out', () => {
+  const board = { version: 1, items: [], more: 0 }, running = [{ id: 'fixture:one', title: 'Fix the retry status list' }]
+  assert.deepEqual(parseLeadWorkBoard({ ...board, running }).running, running)
+  assert.equal(Object.hasOwn(parseLeadWorkBoard({ ...board, running: [] }), 'running'), false)
+  for (const bad of [[{ id: 'fixture:one' }], [{ id: 'fixture:one', title: ' ' }], [{ ...running[0], path: '/workspace' }], 'fixture:one'])
+    assert.throws(() => parseLeadWorkBoard({ ...board, running: bad }))
+})

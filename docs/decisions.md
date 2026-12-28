@@ -7,6 +7,36 @@ the rule is the last line of its section.
 
 ---
 
+## A stop says what stopped, and what goes on — 2026-12-28
+
+Stopped while it wrote a reply, the Lead ended and a chat it had started went on
+and spent. The page said "This goal was stopped.", with no plan agreed and no word
+of the chat (#2982).
+
+- **No goal, no word of one.** Before a plan is agreed or a pull request followed,
+  the line reads "Dex was stopped.", by the name in the settings. The live line and
+  the one kept in the thread come from one function, `leadStopLine`.
+- **Stop leaves the chats, and says so.** The person may want them to finish. After
+  a stop the page names each chat still in a turn, with Open and Stop, and the stop
+  question names them too. Rejected: stopping them with the Lead, which ends work
+  nobody asked to end, and a choice in the question, since a reply stops with none.
+- **The conversation answers, not the work item.** An item can wait on the person,
+  be closed or have a newer attempt while its chat still works. The host asks each
+  linked chat whether it is in a turn, so a second window, a page opened later and a
+  desk started again say the same.
+- **A chat the person took over is not listed.** It is theirs, and its Stop is in its
+  own composer. Handed back while it works, it is listed again.
+- **A chat that ends wakes nobody after a stop.** That was so already. The Lead's own
+  check-back was not held: it opened a new goal on a stopped thread. It now waits,
+  still set, until the thread is open again. What the person set themselves, a
+  reminder or a repeat, keeps its time. A thread that closed in any other way, or
+  stopped at an allowance, takes a check-back as before.
+
+**Rule:** after Stop, the page names whatever still works, and nothing the Lead set
+for itself starts it again.
+
+---
+
 ## A saved file is never replaced by a guess — 2026-12-28
 
 Keys, conversation names and other stores took a file they could not read for

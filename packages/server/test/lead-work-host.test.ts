@@ -546,3 +546,30 @@ test('#2166: each person message carries the surface that sent it, and every lat
   assert.ok(said(second.at(-2)!).includes(LEAD_SURFACE_LINES.phone), 'the earlier phone message still reads as the phone\'s')
   assert.ok(stored.every(message => !('surface' in leadShownMessage(message))), 'the surface is the Lead\'s context, not a new field on the thread both surfaces draw')
 })
+
+test('#2982: the Lead\'s own check-back waits out the person\'s Stop, and comes once they write', async t => {
+  const r = await workRig(t)
+  let calls = 0
+  const controls = r.controls(async () => ({ status: 'completed', text: `Reply ${++calls}.` }))
+  const checkBack = () => controls.remind('wake-own', 'Reminder you set for work work-1. Check on it.', { reminder: 'remind-1', text: 'Check on the release', person: false }, ['stopped', 'accepted', 'declined'].includes(r.journal.state.phase))
+  await controls.send({ idempotencyKey: 'person-1', text: 'Watch the release' }); await controls.idle()
+  await controls.stop({ expectedRevision: r.journal.state.seq })
+  assert.equal(r.journal.state.phase, 'stopped')
+  const said = r.journal.state.messages.length
+  assert.equal(await checkBack(), false, 'a stopped Lead does not start itself again')
+  await controls.idle()
+  assert.deepEqual([r.journal.state.phase, r.journal.state.messages.length, calls], ['stopped', said, 1])
+  // The person writes: the thread is open again, and the check-back that waited is delivered.
+  await controls.send({ idempotencyKey: 'person-2', text: 'Go on' }); await controls.idle()
+  assert.equal(await checkBack(), true); await controls.idle()
+})
+
+test('#2982: a reminder the person asked for keeps its time after their Stop', async t => {
+  const r = await workRig(t)
+  const controls = r.controls(async () => ({ status: 'completed', text: 'Time to send the notes.' }))
+  await controls.send({ idempotencyKey: 'person-1', text: 'Watch the release' }); await controls.idle()
+  await controls.stop({ expectedRevision: r.journal.state.seq })
+  assert.equal(await controls.remind('wake-person', 'Reminder remind-2, which you set for the person, is due now.', { reminder: 'remind-2', text: 'send the notes', person: true }, true), true)
+  await controls.idle()
+  assert.equal(r.journal.state.messages.at(-1)?.text, 'Time to send the notes.')
+})

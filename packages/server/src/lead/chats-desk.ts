@@ -198,6 +198,7 @@ export class LeadDeskChats {
     for (const one of this.#rooms.values()) if (await one.recovers(id)) return true
     return false
   }
+  workingTitle(id: string): string | null { return (this.#holding(id) ?? this.#selected).workingTitle(id) }
   workState(id: string): ReturnType<LeadChats['workState']> { return (this.#holding(id) ?? this.#selected).workState(id) }
   liveHeld(include?: (id: string) => boolean): number { return [...this.#rooms.values()].reduce((sum, room) => sum + room.liveHeld(include), 0) }
   get effectsQueued(): boolean { return this.#selected.effectsQueued }

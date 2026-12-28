@@ -1,5 +1,5 @@
 import { leadThreadStage } from './projection.js'
-import { LEAD_STEP_THINKING, LEAD_STOP_RECORD, boundLeadApprovalHistory, leadFailureRecord, leadModelName, leadSurfaceOf, leadDisplayName, leadRequestFailure, leadWorkerApprovalEntries } from '@harnessdesk/protocol'
+import { LEAD_STEP_THINKING, LEAD_STOP_RECORD, boundLeadApprovalHistory, leadFailureRecord, leadModelName, leadSurfaceOf, leadDisplayName, leadHasGoal, leadStopLine, leadRequestFailure, leadWorkerApprovalEntries } from '@harnessdesk/protocol'
 import {
   parseLeadApprovalRevoke, parseLeadMessage, parseLeadAsk, parseLeadProactiveOutput, leadProactiveReport, leadWaitNeedsChange, LEAD_CONTROL_REFUSALS, LEAD_MANAGEMENT_REASONS, parseLeadCardDecisionFor, parseLeadWindowProjection, parseLeadSettingsProjection, parseLeadSettingsUpdate, parseLeadNameReceipt,
   parseLeadOrigin, type LeadOrigin, type LeadMessageTrigger, parseLeadThreadSend, parseLeadResume, parseLeadActionInput, parseLeadSteerInput, type LeadSteer, type LeadAction, type LeadActionInput,
@@ -669,8 +669,9 @@ export class LeadControls {
     // A failure is one by the projection's own rule: a wait on the person whose reason is a request that did not complete.
     const failure = stopped || state.phase !== 'waiting-for-user' ? null : leadRequestFailure(state.managementReason, leadDisplayName(state.name), this.options.readRateLimit?.() ?? null)
     const budget = state.budget, stop = budget?.stop?.reason ?? 'cancelled'
-    const line = stopped ? stop === 'budget' && budget && leadStoppedAtCeiling(budget) ? 'Stopped by a spending safeguard.'
-      : LEAD_STOP_RECORD[stop] : failure ? leadFailureRecord(failure.detail) : null
+    const safeguard = stop === 'budget' && !!budget && leadStoppedAtCeiling(budget)
+    // Before a plan is agreed there is no goal to name: the same line the page showed live, with the Lead's name.
+    const line = stopped ? !leadHasGoal(state) ? leadStopLine(state, stop, safeguard) : safeguard ? 'Stopped by a spending safeguard.' : LEAD_STOP_RECORD[stop] : failure ? leadFailureRecord(failure.detail) : null
     if (!line) return false
     // The line is written when the thread moves on, which may be long after (a message queued while the desk was away);
     // it carries the time of what it records, so a surface dates it there and not at the moment it was written.
@@ -850,7 +851,7 @@ export class LeadControls {
    * where silence is a fair answer. `begin` opens a goal first when the thread has closed, the way a scheduled run
    * does. A thread that waits on the person cannot take a wake, so the person's reminder is said there in the Lead's
    * name without a model request, and the thread goes on waiting. False when it cannot go now (a request in flight,
-   * an uncertain effect, a closed or waiting thread for the Lead's own check-back, no key); the host's timer offers it again.
+   * an uncertain effect, a waiting thread or one somebody stopped for the Lead's own check-back, no key); the host's timer offers it again.
    */
   remind(key: string, text: string, wake?: { readonly reminder: string; readonly text: string; readonly person: boolean }, begin = false): Promise<boolean> { return this.#queue(async () => {
     const { journal, service } = this.options
@@ -866,6 +867,8 @@ export class LeadControls {
       return true
     }
     if (this.#inFlight() || leadContainsSecret([text, wake?.text ?? ''])) return false
+    // Somebody stopped the Lead: its own check-back does not start it again. It waits, still set, for the next message.
+    if (wake && !wake.person && journal.state.phase === 'stopped' && (journal.state.budget?.stop?.reason ?? 'cancelled') === 'cancelled') return false
     const marked = wake ? { kind: 'reminder' as const, reminder: wake.reminder, text: wake.text } : undefined
     if (wake?.person && leadWaitsOnPerson(journal.state)) {
       // Marked as the desk's line: no model wrote it, so it is not the Lead's reply to the chats it started before.

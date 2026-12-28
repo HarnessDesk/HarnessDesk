@@ -1,7 +1,7 @@
 import { leadActivityLabel } from './lead-permission-labels'
 import { PullRequestRecord } from './GitRecord'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { LEAD_REQUEST_FAILURE_TEXT, leadNoSpendLimit, leadStoppedAtCeiling, leadWaitNeedsAgent, leadWaitNeedsChange, leadWaitNeedsKey, leadWaitUnsent, type LeadMemoryCandidate, type LeadSettingsProposal, type LeadWorkCard, type LeadMessageRef, type LeadStopReason, type LeadWindowProjection } from '@harnessdesk/protocol'
+import { LEAD_REQUEST_FAILURE_TEXT, leadHasGoal, leadNoSpendLimit, leadStopLine, leadStoppedAtCeiling, leadWaitNeedsAgent, leadWaitNeedsChange, leadWaitNeedsKey, leadWaitUnsent, type LeadMemoryCandidate, type LeadSettingsProposal, type LeadWorkCard, type LeadMessageRef, type LeadWindowProjection } from '@harnessdesk/protocol'
 import { Banner, Button, Chip, ConfirmDialog, LeadSlot, LeadTurn, LeadWorking, ConversationComposerFrame, ComposerNoticeStack, ComposerText, ComposerTools, ComposerGap, ComposerSend, ComposerTrack, ConversationShell, ConversationThread, ConversationDock, ConversationEmptyState, scrollThreadToEnd, threadFollowsEnd, LeadAvatar, LeadGreeting, Menu, MenuItem, Page, Popover, Spinner, Text, Marker, MarkerContent, TurnWorkLive, useComposerHeightVar } from '../design'
 import { openExternal } from '../lib/desktop'
 import { leadWakeLine } from '../lib/lead-presence'
@@ -26,6 +26,7 @@ import { LeadDetails, leadGoalInHand } from './LeadDetails'
 import { useShell } from '../panels/views'
 import { AtIcon, FolderIcon, FolderOpenIcon, PlusIcon, RouteIcon, SendIcon, SettingsIcon, SquareMenuIcon, StopIcon } from './Icons'
 import { LeadStatusPanel, useLeadControls } from './LeadControls'
+import { LeadStillRunning, leadRunningChats, leadStopConsequence } from './LeadStillRunning'
 import { pageRailOpen, sidebarPlacement } from '../state/workbench'
 import { focusWhenDrawn } from '../lib/focus-when-drawn'
 import { folderName } from '../lib/projects'
@@ -80,17 +81,6 @@ const WAITS: Record<NonNullable<LeadWindowProjection['waitReason']>, string> = {
   'lead-child-exited': '{label} stopped unexpectedly. Sending a message also continues.',
   'lead-child-exited-again': '{label} stopped again at the same step, so resuming would only repeat it. The desk log names the step. Sending a message tries again.',
   'lead-request-cancelled': 'The request was cancelled.',
-}
-// Why a goal ended, when no stopped card says it already. A person's own Stop needs no reason.
-const STOPPED: Record<LeadStopReason, string> = {
-  cancelled: 'This goal was stopped.',
-  budget: 'This goal was stopped at its spending allowance.',
-  rounds: 'This goal was stopped at its round allowance.',
-  'unknown-spend': "This goal was stopped because HarnessDesk could not verify that it could continue.",
-  'connection-lost': 'This goal was stopped when the connection to the workers was lost.',
-  recovery: "This goal was stopped because its work couldn't be recovered.",
-  error: 'This goal was stopped by an error.',
-  deadline: 'This goal was stopped at its deadline.',
 }
 const runsWords = (runs: number) => runs ? `${runs} ${runs === 1 ? 'run' : 'runs'}` : 'no runs yet'
 /** An option's words as a typed answer matches them: case, spacing and end punctuation aside. */
@@ -152,7 +142,7 @@ export const LeadPage = ({ initialGoal = '', focus = null, nonce }: { readonly i
   const setupWait = leadWaitNeedsChange(state.waitReason) || state.waitReason === 'lead-worker-audit-failed' && state.wayOut !== 'resume'
   const canStop = !!state.thread && !['stopped', 'accepted', 'declined'].includes(state.thread.state) &&
     (!!state.thread.contract || !!state.thread.pr || state.requestInFlight || terminalWait)
-  const goalActive = canStop && (!!state.thread?.contract || !!state.thread?.pr) && !terminalWait
+  const hasGoal = !!state.thread && leadHasGoal(state.thread), goalActive = canStop && hasGoal && !terminalWait
   const stopAction = <Button variant="ghost" disabled={stopping || decisionPending !== null} onClick={() => setConfirmStop(true)}>Stop goal</Button>
   const stop = async () => {
     if (stoppingRef.current || decisionLock.current) return
@@ -255,7 +245,9 @@ export const LeadPage = ({ initialGoal = '', focus = null, nonce }: { readonly i
   const repair = pr && !state.error ? repairOnHead(pr, handback) : null
   const repairActive = phase === 'running' && repair?.stage === 'running'
   const stopReason = budget?.stop?.reason ?? 'cancelled'
-  const stopText = stopReason === 'budget' && budget && leadStoppedAtCeiling(budget) ? 'This goal was stopped by a spending safeguard.' : STOPPED[stopReason]
+  // Without an agreed plan or a followed pull request no goal was stopped: the Lead was, by its name.
+  const stopText = state.thread && state.settings && leadStopLine({ ...state.thread, name: state.settings.name }, stopReason, !!budget && leadStoppedAtCeiling(budget))
+  const chatsRunning = leadRunningChats(state.work)
   const live = state.error || repairActive ? null
     : phase === 'running' && progress ? <TurnWorkLive data-slot="lead-live-line" data-kind="running">{`Step ${progress.step} of ${progress.steps}${contract?.steps[progress.step - 1] ? ` · ${contract.steps[progress.step - 1]!.title}` : ''} · ${runsWords(progress.runs)}`}</TurnWorkLive>
     : phase === 'stopped' && !cards.some(card => card.type === 'stopped') ? <TurnWorkLive settled data-slot="lead-live-line" data-kind="stopped">{stopText}</TurnWorkLive>
@@ -419,6 +411,7 @@ export const LeadPage = ({ initialGoal = '', focus = null, nonce }: { readonly i
           }} />
           {unavailable && <Banner>{REFUSALS['lead-runtime-unsupported']}{state.settings?.unavailableReason ? <Text as="span" role="muted">{` ${state.settings.unavailableReason.charAt(0).toUpperCase()}${state.settings.unavailableReason.slice(1)}.`}</Text> : null}</Banner>}
           <LeadAway active={active} state={state} label={label} />
+          {phase === 'stopped' && !state.error && <LeadStillRunning chats={chatsRunning} />}
           {goalActive && !review && <LeadSlot slot="lead-run-strip"><Banner mark={<LeadAvatar name={name} size="turn" />} actions={stopAction}>{phase === 'following' ? `Following #${pr?.number ?? ''}` : repairActive ? `Repairing ${repair.kind === 'checks' ? 'checks' : 'review comments'} · round ${repair.round}` : phase === 'running' ? `${label} is running 1 goal` : phase === 'awaiting-plan' ? 'A plan is waiting for you' : phase === 'waiting-for-user' ? leadWaitUnsent(state.waitReason) ? `${label}'s last request was not sent` : `${label} is waiting for you` : `${label} is planning`}{state.progress?.since !== undefined ? ` · ${leadElapsed(now - state.progress.since)}` : ''}{phase === 'running' && leadWakeLine(state.presence) ? <Text as="span" role="muted">{` · ${leadWakeLine(state.presence)}`}</Text> : null}</Banner></LeadSlot>}
           {(error || state.error) && <Banner role="alert" tone="warning">{error ?? REFUSALS['lead-projection-failed']}</Banner>}
           {terminalWait && <Banner actions={canStop ? stopAction : undefined}>{WAITS[state.waitReason!].replaceAll('{label}', label)}</Banner>}
@@ -470,7 +463,7 @@ export const LeadPage = ({ initialGoal = '', focus = null, nonce }: { readonly i
     </ConversationDock>}
     {controls.dialog}
     {active && confirmStop && <ConfirmDialog title="Stop this goal?" confirmLabel="Stop goal" cancelLabel="Keep working" busy={stopping} onConfirm={() => void stop()} onCancel={() => setConfirmStop(false)}>
-      <Text role="prose">Stops this goal and its running work. Files and worktrees are left as they are. You can send a new goal afterward.</Text>
+      <Text role="prose">{leadStopConsequence(chatsRunning, label, hasGoal || terminalWait)}</Text>
     </ConfirmDialog>}
   </ConversationShell>
 }

@@ -2871,12 +2871,22 @@ test('a stop kept once the thread moves on says what stopped and carries the sto
   assert.equal(s.journal.state.budget!.stop!.at, 2_000)
   // The desk is away for a while; a message queued meanwhile arrives much later and moves the stopped thread on.
   now = 900_000; await s.controls.send({ idempotencyKey: 'later', text: 'Say hello once' })
-  const kept = s.journal.state.messages.find(message => message.role === 'system' && message.text === 'This goal was stopped.')
-  assert.ok(kept, 'the kept line says what stopped')
+  const kept = s.journal.state.messages.find(message => message.role === 'system' && message.text === 'Dex was stopped.')
+  assert.ok(kept, 'no plan was agreed: the kept line names the Lead, not a goal')
   assert.equal(kept!.at, 2_000, 'dated at the stop')
   const shown = (await s.controls.readThread()).thread.messages
   assert.equal(shown.find((message: any) => message.id === kept!.id)?.at, 2_000)
   assert.equal(shown.find((message: any) => message.role === 'user')?.at, 900_000)
+})
+
+test('#2982: with a plan agreed the kept line still names the goal', async () => {
+  const s = await rig({ configured: true, controls: { readRequestInFlight: () => false } })
+  try {
+    await s.journal.offerCard(plan); await s.call('lead/card/decide', planClick); await s.controls.idle()
+    await s.journal.stop(); await s.journal.runStopEffects(async () => {})
+    await s.controls.send({ idempotencyKey: 'next', text: 'Start the next one' })
+    assert.ok(s.journal.state.messages.some(message => message.role === 'system' && message.text === 'This goal was stopped.'))
+  } finally { s.controls.close() }
 })
 
 test('a goal stopped at its limit is still kept as that once the limit is Off', async () => {
@@ -2890,7 +2900,7 @@ test('a goal stopped at its limit is still kept as that once the limit is Off', 
     await s.controls.setSpendLimit({ usdMicros: null, expectedRevision: s.journal.state.seq })
     assert.equal(s.journal.state.budget!.caps.usdMicros, LEAD_LIMITS.maxUsdMicros)
     await s.controls.send({ idempotencyKey: 'next', text: 'Start the next one' })
-    assert.ok(s.journal.state.messages.some(message => message.role === 'system' && message.text === 'Stopped at the spending limit.'))
+    assert.ok(s.journal.state.messages.some(message => message.role === 'system' && message.text === 'Dex was stopped at its spending allowance.'))
   } finally { s.controls.close() }
 })
 

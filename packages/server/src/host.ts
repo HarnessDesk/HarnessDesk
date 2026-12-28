@@ -5704,6 +5704,7 @@ export class Host {
     const work = new LeadWorkLedger({ file: join(this.#state.directory, 'lead', 'work.json'), now: () => Date.now(),
       project: () => folderName(project.path),
       chat: id => this.#leadChats?.workState(id) ?? null,
+      working: id => chatControl.tookOver(id) ? null : this.#leadChats?.workingTitle(id) ?? null,
       handle: id => handles.of(id),
       version: async id => { const cwd = this.#leadTestFolder(id) ?? this.#leadChatFolder(id); return cwd ? leadWorkVersion(cwd) : null },
       place: id => this.#leadChatFolder(id),
@@ -19551,6 +19552,8 @@ export class Host {
     if (holder === 'person' && knownChat && !fenced) fence()
     try {
       if (!await store.setHolder(home, id, holder, knownChat)) throw new Error('That chat is not in this project’s chat list or Lead control record.')
+      // Whose the chat is decides whether the board names it among the Lead's running ones.
+      void this.#leadWork?.touch().catch(() => {})
       this.#push({ method: 'lead/chats/controlChanged', params: store.desk(project.path) })
       if (cancelled) await this.#noteLeadChatCancellation(id, cancelled)
       await store.list(home)

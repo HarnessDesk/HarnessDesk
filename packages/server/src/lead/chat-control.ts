@@ -147,6 +147,8 @@ export class LeadChatControlStore {
     for (const chats of this.#projects.values()) if (chats.some(chat => chat.id === id && chat.holder === 'lead')) return true
     return false
   }
+  /** Whether the person took this chat over, in whichever project it is. */
+  tookOver(id: string): boolean { return this.#heldByPerson(id) }
   /** The chats the Lead directs now, in every project. */
   directed(): readonly string[] { return [...new Set([...this.#projects.values()].flat().map(chat => chat.id))].filter(id => this.directs(id)) }
   /** Chat identity is global even when its cwd or selected project changes. */

@@ -195,7 +195,7 @@ it.each(['light', 'dark'])('previews the one quiet line while the Lead plans, wh
   const url = window.location.href; window.history.replaceState(null, '', `?theme=${theme}`)
   const box = document.createElement('div'); document.body.append(box); const root = createRoot(box)
   const line = () => box.querySelector('[data-slot="lead-live-line"]')
-  const frame = (scene: 'planning' | 'running' | 'stopped') => act(async () => root.render(<StoreProvider store={previewStore()}><LeadFrame scene={scene} /></StoreProvider>))
+  const frame = (scene: 'planning' | 'running' | 'stopped' | 'stopped-chat') => act(async () => root.render(<StoreProvider store={previewStore()}><LeadFrame scene={scene} /></StoreProvider>))
   try {
     await frame('planning')
     expect(box.querySelector('[data-slot="lead-working"]')?.textContent).toContain('Thinking')
@@ -211,6 +211,14 @@ it.each(['light', 'dark'])('previews the one quiet line while the Lead plans, wh
     await frame('stopped')
     expect(line()?.textContent).toBe('This goal was stopped.')
     expect(line()?.hasAttribute('data-settled')).toBe(true)
+    // Stopped before a plan, with a chat that goes on: its Stop takes the notice with it.
+    await frame('stopped-chat')
+    expect(line()?.textContent).toBe('Dex was stopped.')
+    const still = () => box.querySelector('[data-slot="lead-still-running"]')
+    expect(still()?.textContent).toContain('\u201cMake the empty state keyboard accessible\u201d is still running.')
+    await act(async () => still()!.querySelector<HTMLButtonElement>('button[aria-label^="Stop "]')!.click())
+    await act(async () => {})
+    expect(still()).toBeNull()
   } finally { act(() => root.unmount()); box.remove(); window.history.replaceState(null, '', url); document.body.removeAttribute('data-hd-dark-theme') }
 })
 

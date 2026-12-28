@@ -21,7 +21,7 @@ export const leadWorkGroups = (board: LeadWorkBoard, waiting: readonly LeadWorkW
     .filter(entry => entry.goal || entry.items.length + entry.waiting.length > 0)
 
 const PULL_REQUEST = /^([\w.-]+\/[\w.-]+)#(\d+)$/
-const chatKey = (id: string) => { const at = id.indexOf(':'); return at > 0 ? { runtime: runtimeId(id.slice(0, at)), session: sessionId(id.slice(at + 1)) } : null }
+export const chatKey = (id: string) => { const at = id.indexOf(':'); return at > 0 ? { runtime: runtimeId(id.slice(0, at)), session: sessionId(id.slice(at + 1)) } : null }
 
 /** The chat that did an item's work last, or null when none did. */
 export const leadWorkChat = (card: LeadWorkCard) => { const chat = card.links.chats.at(-1); return chat ? chatKey(chat) : null }

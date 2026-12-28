@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { leadChatHandleOf, leadWorkCards } from '@harnessdesk/lead'
+import type { LeadWorkBoard } from '@harnessdesk/protocol'
 import { rig, type Rig } from './fixtures/lead-attempts-rig.js'
 
 type Card = { id: string, stage: string, fact?: string, stoppedBy?: string }
@@ -402,4 +403,46 @@ test('#2145: a question stored before the starts rule keeps the old answer behav
   const started = await r.execute({ method: 'lead/chat/start', params: { text: 'Fix the stalled build' } })
   assert.match((started.value as { id?: string }).id ?? '', /./, JSON.stringify(started.value))
   assert.equal((started.value as { problem?: string }).problem, undefined)
+})
+
+test('#2982: the board names the chats the Lead started that still work, through a stop of the Lead, until each one ends', async t => {
+  const r = await rig(t), boards: LeadWorkBoard[] = []
+  t.after(r.host.addBroadcaster(note => { if (note.method === 'lead/work/changed') boards.push(note.params) }))
+  const start = async (text: string) => (await r.execute({ method: 'lead/chat/start', params: { text, cause: 'person' } })).value as { id: string; ledgerItem: string }
+  const read = async () => ((await r.host.call('lead/work/list', {})).running ?? []).map(chat => chat.id).sort()
+  const becomes = async (ids: readonly string[], why: string) => {
+    for (let tries = 0; tries < 100 && JSON.stringify(await read()) !== JSON.stringify([...ids].sort()); tries++) await new Promise(resolve => setTimeout(resolve, 20))
+    assert.deepEqual(await read(), [...ids].sort(), why)
+  }
+  await r.personWrites('Fix the retry status list, and draft the release notes')
+  assert.equal((await r.host.call('lead/work/list', {})).running, undefined, 'nothing works yet, so nothing is said')
+  const one = await start('Fix the retry status list'), two = await start('Draft the release notes')
+  await becomes([one.id, two.id], 'both chats are in a turn')
+  await r.host.call('lead/stop', { expectedRevision: r.journal.state.seq })
+  assert.equal(r.journal.state.phase, 'stopped')
+  await becomes([one.id, two.id], 'stopping the Lead stops no chat, and the board says so')
+  const named = (await r.host.call('lead/work/list', {})).running!
+  assert.ok(named.every(chat => chat.title.trim()), 'each has a name to show')
+  assert.deepEqual((await r.host.call('lead/work/list', {})).running, named, 'a window opened later reads the same')
+  assert.equal(((await r.host.call('workspace/read', {})).work as { running?: unknown } | undefined)?.running, undefined, 'the phone\'s board keeps the shape its contract has')
+  // Work the person closed says nothing about its chat: that one still works.
+  await r.host.call('lead/work/close', { id: two.ledgerItem, outcome: 'dropped' })
+  await becomes([one.id, two.id], 'closing the item does not end its chat')
+  // The person's own chat is not the Lead's to report; handed back, it is again.
+  await r.host.call('lead/chat/takeOver', { id: one.id })
+  await becomes([two.id], 'a chat the person took over is theirs')
+  assert.deepEqual(boards.at(-1)?.running?.map(chat => chat.id), [two.id], 'an open window is told at once')
+  await r.host.call('lead/chat/handBack', { id: one.id })
+  await becomes([one.id, two.id], 'handed back, it is the Lead\'s again')
+  const phase = r.journal.state.phase, said = r.journal.state.messages.length
+  await windowStop(r, two.id); await becomes([one.id], 'a stopped chat leaves')
+  assert.deepEqual(boards.at(-1)?.running?.map(chat => chat.id), [one.id])
+  await windowStop(r, one.id); await becomes([], 'and the last one takes the line with it')
+  assert.equal((await r.host.call('lead/work/list', {})).running, undefined)
+  await new Promise(resolve => setTimeout(resolve, 400))
+  assert.deepEqual([r.journal.state.phase, r.journal.state.messages.length], [phase, said], 'a chat that ends after the stop wakes nobody')
+  // After a restart nothing works until something is started again, and the board says that too.
+  await r.stop()
+  const again = await rig(t, { stateDir: r.stateDir, repo: r.repo, records: r.records })
+  assert.equal((await again.host.call('lead/work/list', {})).running, undefined)
 })

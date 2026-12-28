@@ -1,4 +1,4 @@
-import { leadStage, quoteLeadWorkText, type LeadStage, type LeadStartCause } from '@harnessdesk/protocol'
+import { LEAD_WORK_LIMITS, leadStage, quoteLeadWorkText, type LeadStage, type LeadStartCause } from '@harnessdesk/protocol'
 import type { DispatchAdmission } from '../dispatch-admission.js'
 import { LEAD_LIMITS, deskContextContent, leadDisplayName, leadMessageAsk, leadMessageEnvelope, leadMessageKey } from '@harnessdesk/protocol'
 import { LeadChatHeldError, type LeadChatControlStore } from './chat-control.js'
@@ -732,6 +732,14 @@ export class LeadChats {
     const state = leadStage({ kind: 'session', archived: summary.archived === true, waiting: live.approvalWaiting ?? live.waiting, running: recovering || live.running,
       failed: recovering ? false : live.failed ?? false, queuePaused: live.queuePaused ?? false, unconfirmedSend: live.unconfirmedSend === true, queued: live.queued ?? false, stopped: live.stopped ?? false })
     return live.turn ? { ...state, turn: live.turn } : state
+  }
+  /** The name of a linked chat that is in a turn now, one that waits for an approval too; null when it is not. */
+  workingTitle(id: string): string | null {
+    const at = id.indexOf(':')
+    if (at <= 0) return null
+    const runtime = runtimeId(id.slice(0, at)), session = sessionId(id.slice(at + 1)), summary = this.ports.index.get(runtime, session)
+    if (!summary || !this.ports.live(runtime, session).running) return null
+    return scrub(summary.title ?? summary.preview ?? '', LEAD_WORK_LIMITS.titleChars) || 'Conversation'
   }
   send(input: HostParams<'lead/chat/send'>, currentRetry?: () => boolean, retryStarted?: () => void, retryBusy?: () => void): Promise<HostResult<'lead/chat/send'>> {
     const { effectId, cause = 'automatic', ...params } = input
