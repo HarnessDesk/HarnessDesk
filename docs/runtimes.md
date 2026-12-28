@@ -839,6 +839,8 @@ processes to write to the same transcript simultaneously (verified on
 single thread). For `mcp-oauth-locks`, Codex synchronises token store updates
 across processes (`rmcp-client/src/oauth/store_lock.rs`). The host ensures
 these directories exist in the primary home before constructing symlinks.
+`sessions` and `archived_sessions` are made early for the same reason, and a
+real folder of either name in a slot is never replaced by a link.
 
 The symlink farm is rebuilt on every process start. When a runtime updates a
 file via an atomic write (creating a new file and renaming it), the symlink
@@ -878,9 +880,13 @@ creation waits for the underlying process to become ready, avoiding issues
 where early sign-in queries are rejected during Codex startup.
 
 Removing an account signs out the session, stops the process, deregisters
-the runtime, and deletes the symlink farm. Deleting symlinks leaves target
-files and session histories in the primary home untouched. Account additions
-and removals are broadcast to clients in real time.
+the runtime, and deletes the credential and the links, except those to
+`sessions` and `archived_sessions`: Codex records a conversation's file by its
+path through the slot, and refuses the conversation when that path is gone.
+Files in the slot that are not links stay too. At start, slots an older version
+deleted whole are made again with only those two links when Codex's
+`state_5.sqlite`, which is only read, still names them. Account additions and
+removals are broadcast to clients in real time.
 
 When you sign into an identity already authenticated on another account,
 HarnessDesk prevents duplicate entries:

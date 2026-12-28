@@ -1161,6 +1161,8 @@ const AgentAccounts = ({
         >
           {removing.slot?.forgetUnknown
             ? 'Removes this account from HarnessDesk. Its agent or system credentials may remain. Conversations stay with the runtime.'
+            : removing.slot?.ownSessions
+            ? 'It may be signed in already. Its sign-in is forgotten. Its conversations are its own and go with it.'
             : removing.slot?.home
             ? `It may be signed in already. Its sign-in at ${shortPath(removing.slot.home, snapshot.home)} is forgotten; conversations stay with the runtime.`
             : 'It may be signed in already. Its sign-in is forgotten; conversations stay with the runtime.'}
@@ -1870,6 +1872,8 @@ const AccountDetail = ({
           {info.slot?.removable
             ? info.slot.forgetUnknown
               ? 'Removes this account from HarnessDesk. Its agent or system credentials may remain. Conversations stay with the runtime.'
+              : info.slot.ownSessions
+              ? 'Its sign-in is forgotten. Its conversations are its own and go with it.'
               : 'Its sign-in is forgotten. Conversations stay with the runtime.'
             : `${info.presentation.name} forgets this sign-in. Signing in again is the only way back.`}
         </ConfirmDialog>

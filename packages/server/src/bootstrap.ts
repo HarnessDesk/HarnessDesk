@@ -7,7 +7,7 @@ import { chmodSync, existsSync, mkdirSync, renameSync, unlinkSync, writeFileSync
 
 import { AcpRuntime, geminiTrustsFolder, geminiTrustsFolderStatus, type AcpAgentConfig } from '@harnessdesk/adapter-acp'
 import { SIMULATOR_UDID, leadDisplayName, runtimeId, sessionId, type AgentSession, type RuntimeInfo } from '@harnessdesk/protocol'
-import { CodexRuntime, CODEX_RUNTIME_ID } from '@harnessdesk/adapter-codex'
+import { CODEX_ACCOUNT_LINKS, CodexRuntime, CODEX_RUNTIME_ID } from '@harnessdesk/adapter-codex'
 import { ComputerEngine, ComputerHelper, computerPlatformProblem, IosEngine, iosPlatformProblem, ScreenStreams, ExtensionKernel, setBrowserAccess, setBrowserEngine, setConsentPort, PluginStore, setPluginSecretVault, setPluginStore, setRunRecordEngine, RUN_RECORD_NO_PROJECT, withToolCall, type BrowserEngine, type ComputerControl as ComputerLease } from '@harnessdesk/cordis-host'
 import { SupervisedExtensionHost } from '@harnessdesk/extension-host'
 import { bridgeToolView, invokeForBridge, TOOL_SOCKET_PATH_LIMIT, ToolGateway, type BridgeCaller } from './tool-gateway.js'
@@ -16,6 +16,7 @@ import { ASSISTANTS_COMMAND } from './assistants.js'
 import { attachmentGateway } from './attachments/wiring.js'
 import { builtinPlugins } from '@harnessdesk/plugins'
 
+import { conversationFoldersNamed, type AgentLinks } from './account-links.js'
 import { AccountSlots, accountIdentity, codexPrimaryHome, writeGatewayConfig, type AccountSlot } from './accounts.js'
 import { AcpAccounts } from './acp-accounts.js'
 import { ACP_REGISTRY_URL, AcpRegistry, storedAgentPaths } from './acp-registry.js'
@@ -420,10 +421,10 @@ export const createDefaultHost = (
   // of its own — a symlink farm that keeps the sessions, the config and the
   // state database shared and only `auth.json` apart. See `accounts.ts`; the
   // host knows none of this, which is why the factory is built out here.
-  const slots = new AccountSlots(join(stateDir, 'accounts.json'), (message, details) =>
-    logger.child('accounts').info(message, details),
-  )
   const codexHome = codexPrimaryHome(options.codexHome)
+  const codexLinks: AgentLinks = { home: codexHome, ...CODEX_ACCOUNT_LINKS }
+  const slots = new AccountSlots(join(stateDir, 'accounts.json'), (message, details) =>
+    logger.child('accounts').info(message, details), new Map([[CODEX_RUNTIME_ID, codexLinks]]))
   // A missing auth file cannot establish that a slot is empty: the agent may
   // keep its credential elsewhere, or the slot may need to be signed in again.
   // Retain it until the person explicitly removes it.
@@ -517,7 +518,7 @@ export const createDefaultHost = (
         pendingCodexSlots.set(slot.id, { slot, runtime })
         return runtime
       } catch (error) {
-        slots.remove(slot.id, true, slot)
+        slots.discard(slot)
         throw error
       }
     },
@@ -530,7 +531,7 @@ export const createDefaultHost = (
     rollbackAdd: async (runtime) => {
       const owned = pendingCodexSlots.get(runtime.info.id) ?? codexSlots.get(runtime.info.id)
       if (owned?.runtime !== runtime) return
-      try { slots.remove(runtime.info.id, true, owned.slot) } finally {
+      try { slots.discard(owned.slot) } finally {
         if (pendingCodexSlots.get(runtime.info.id)?.runtime === runtime) pendingCodexSlots.delete(runtime.info.id)
         if (codexSlots.get(runtime.info.id)?.runtime === runtime) codexSlots.delete(runtime.info.id)
       }
@@ -1016,6 +1017,18 @@ export const createDefaultHost = (
     host.register(runtime)
     codexSlots.set(slot.id, { slot, runtime })
   }
+
+  // An older version deleted a removed account's folder whole, and Codex then
+  // refused every conversation it had recorded through it. Looked for once,
+  // beside everything else, and silent when there is none.
+  let stopped = false
+  host.onDispose(() => { stopped = true })
+  void conversationFoldersNamed(CODEX_RUNTIME_ID, codexLinks, join(stateDir, 'accounts')).then(names => {
+    const restored = stopped ? [] : slots.restoreConversations(CODEX_RUNTIME_ID, names)
+    if (restored.length > 0) logger.child('accounts').info('conversations of removed accounts can be opened again', { folders: restored })
+  }).catch((error: unknown) => {
+    logger.child('accounts').warn('conversations of removed accounts were not looked for', { error: String(error) })
+  })
 
   // Said again, with the file and what to do, by whatever needs a key.
   void host.credentials.warm().catch(error => agentsLog.warn('saved keys could not be read', { reason: String(error) }))

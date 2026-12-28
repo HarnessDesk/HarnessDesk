@@ -71,6 +71,48 @@ person who missed it would not know that the old file exists.
 
 ---
 
+## A removed account leaves the way to its conversations — 2026-12-28
+
+An added Codex account is a folder of links to Codex's own home. Codex writes
+down where each conversation's file is by the path it was opened through, so for
+an added account that path leads through its folder. Removing the account
+deleted the folder. The files were safe, but Codex answered "missing source
+rollout" or "no rollout found" for good, in its own app too, and still listed
+them. Measured on 0.173.0: with only the links `sessions` and
+`archived_sessions` back, they are read, opened and archived again. An archived
+conversation is recorded through the second link, so both are needed.
+
+- **The links to the conversations stay; the sign-in and the other links go.**
+  What is left is not an account: accounts are the rows of `accounts.json`, never
+  the folders on disk. A new account never takes a folder that exists.
+- **What is not a link stays.** The old removal deleted the folder with all it
+  held. A newer Codex can make a file there that has no link yet, a settings file
+  can replace its link, and an account that archived before the first one ever did
+  got a folder of its own, with the only copy of those conversations. Only the
+  sign-in, scratch files, locks and a gateway's own settings are deleted.
+- **A start does not delete such a folder either.** Making the links again
+  replaced a real `archived_sessions` as soon as Codex's home had one. It now
+  stays, and both folders are made and shared when the account is added.
+- **Folders an older version deleted are made again.** Once at each start, beside
+  everything else, a reader looks in Codex's state database for paths under this
+  desk's own accounts folder. It reads a copy when Codex has the file open, and
+  never writes to it. Another file name, table or column, another desk's folder,
+  or a name this desk does not give an account: nothing is made. A desk that never
+  had a second account does not read it at all.
+- **An account whose owner could not be read keeps its whole folder**, as before.
+
+Rejected: writing the right path into Codex's database, which is Codex's own;
+moving real files into Codex's home, which can meet a file of the same name; and
+clearing kept folders once Codex no longer names them, since two links cost
+nothing and a wrong guess costs a conversation. Antigravity's extra accounts have
+real folders and conversations of their own, so nothing links through them. Their
+folder goes to the Trash, and the question before it now says that.
+
+**The rule:** the adapter names the entries whose paths its agent writes down
+(`AgentLinks`), and a link to one of them outlives the account.
+
+---
+
 ## A worktree is called by the chat it was made for — 2026-12-28
 
 The desk names a chat's worktree and branch by an id, which is right on disk
