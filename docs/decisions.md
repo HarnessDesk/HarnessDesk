@@ -1299,6 +1299,13 @@ messages are away, and the host's copy may never learn it, as with an agent that
 keeps no names. Only a window still showing the name that copy had takes a newer
 one from it.
 
+Work done elsewhere while the messages are away is no reason to refuse the
+host's copy. A turn's end tells its items a second time, often a moment later or
+in other words, and the host keeps one of the two tellings: the window accepts
+either. A later read of the agent's own history can leave the settings out of
+the copy, and the window keeps the ones it was last told of. A copy that is
+older, or lacks something the window heard, is still refused.
+
 ## Removing a worktree reads what it holds within a deadline, and holds ignored files to names, sizes and modes
 
 "Remove this worktree…" confirms against an inventory of everything the removal

@@ -7,7 +7,8 @@ import { preserveDeskContext } from './reduce.js'
 type Fence = TranscriptWatermark
 type Coverage = Fence & { readonly full: boolean; readonly identityValid: boolean }
 type Delta = { assistantText?: string; commandOutput?: string; planText?: string; reasoningSummary?: Record<string, string>; reasoningSummaryParts?: number[]; reasoningText?: Record<string, string>; fileChanges?: FileChange[] }
-type Item = { readonly id: string; replacement?: AgentItem; delta: Delta; candidates: Map<string, AgentItem>; deltaCandidates: Map<string, ItemDelta> }
+/** `summary`: the item as its turn's end told it, while nothing later was heard of it. */
+type Item = { readonly id: string; replacement?: AgentItem; summary?: AgentItem; delta: Delta; candidates: Map<string, AgentItem>; deltaCandidates: Map<string, ItemDelta> }
 type TurnState = { readonly id: string; metadata?: Omit<Turn, 'items'>; metadataCandidates: Map<string, Omit<Turn, 'items'>>; started?: boolean; diff?: string; plan?: Turn['plan']; diffCandidates: Map<string, string>; planCandidates: Map<string, NonNullable<Turn['plan']>>; items: Map<string, Item> }
 type Notice = Omit<Extract<AgentEvent, { type: 'notice' }>, 'type' | 'sessionId'>
 type NoticeState = Notice & { readonly lastEventId?: string; readonly completedAt?: number }
@@ -83,6 +84,7 @@ class Material {
     const firstStart = kind === 'start' && !target.started
     const eligible = quarantine || kind === 'complete' || firstStart
     if (kind === 'start') target.started = true
+    if (!quarantine) for (const item of items) delete target.items.get(item.id)?.summary
     if (eligible) for (const item of items) {
       if (kind === 'complete' || quarantine) this.#candidate(turn.id, item)
       else if (this.#turn(turn.id).items.has(item.id)) this.#candidate(turn.id, item)
@@ -92,6 +94,7 @@ class Material {
   #replace(turnId: string, incoming: AgentItem, complete: boolean, quarantine: boolean, ordered = false, preservePrior = false): void {
     const item = this.#item(turnId, incoming.id)
     if (quarantine && !ordered) { this.#candidate(turnId, incoming); return }
+    delete item.summary
     const previous = item.replacement
     if (preservePrior && previous) this.#candidate(turnId, previous)
     let replacement = previous ? (preserveDeskContext([incoming], [previous])[0] ?? incoming) : incoming
@@ -119,6 +122,7 @@ class Material {
           item.deltaCandidates.set(canonical(d), d)
           return
         }
+        delete item.summary
         const out = item.delta
         switch (d.kind) {
           case 'assistantText': out.assistantText = (out.assistantText ?? '') + d.text; break
@@ -132,7 +136,10 @@ class Material {
         }
         return
       }
-      case 'turn/started': case 'turn/completed': this.#turnEvent(event.turn, event.type === 'turn/started' ? 'start' : 'complete', quarantine && !ordered); return
+      case 'turn/started': case 'turn/completed':
+        this.#turnEvent(event.turn, event.type === 'turn/started' ? 'start' : 'complete', quarantine && !ordered)
+        if (event.type === 'turn/completed' && !quarantine) for (const item of event.turn.items) this.#item(event.turn.id, item.id).summary = item
+        return
       case 'turn/diff': { const turn = this.#turn(event.turnId); if (quarantine && !ordered) turn.diffCandidates.set(event.diff, event.diff); else turn.diff = event.diff; return }
       case 'turn/plan': { const turn = this.#turn(event.turnId); if (quarantine && !ordered) turn.planCandidates.set(canonical(event.steps), event.steps); else turn.plan = event.steps; return }
       case 'notice': {
@@ -213,7 +220,7 @@ class Material {
   inspect() {
     return { session: this.#session, sessionCandidates: [...this.#sessions.values()], sessionFields: this.#sessionFields, sessionFieldCandidates: Object.fromEntries([...this.#sessionFieldCandidates].map(([name, values]) => [name, [...values.values()]])),
       turns: [...this.#turns.values()].map(turn => ({ id: turn.id, metadata: turn.metadata, metadataCandidates: [...turn.metadataCandidates.values()], diff: turn.diff, plan: turn.plan, diffCandidates: [...turn.diffCandidates.values()], planCandidates: [...turn.planCandidates.values()],
-        items: [...turn.items.values()].map(item => ({ id: item.id, replacement: item.replacement, delta: item.delta, candidates: [...item.candidates.values()], deltaCandidates: [...item.deltaCandidates.values()] })) })),
+        items: [...turn.items.values()].map(item => ({ id: item.id, replacement: item.replacement, ...(item.summary ? { summary: item.summary } : {}), delta: item.delta, candidates: [...item.candidates.values()], deltaCandidates: [...item.deltaCandidates.values()] })) })),
       notices: [...this.#notices.values()], errors: [...this.#errors.values()] }
   }
 }

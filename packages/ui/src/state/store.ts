@@ -1646,10 +1646,21 @@ export class AppStore {
             (descriptor.invalidation && (!sameIncarnation || snapshot.watermark.sequence < descriptor.invalidation.sequence || snapshot.watermark.revision < descriptor.invalidation.revision)) ||
             (!descriptor.changed && !advancedWithoutLocalData && transcriptBodyFingerprint({ ...snapshot.session, turns: [], itemsLoaded: false }) !== descriptor.metadata)) return false
         if (!descriptor.changed && !advancedWithoutLocalData && snapshot.identity !== descriptor.identity) return false
+        let heard: Pick<Session, 'title' | 'settings' | 'options'> = {}
         if (captured) {
           // Rich deltas are not independently materialized here. Only their
-          // actual same-family item completion may supersede them.
-          if ([...descriptor.awaitedItems.values()].some(items => [...items.values()].some(types => [...types].some(type => type !== 'assistantMessage' && type !== 'command')))) return false
+          // actual same-family item completion may supersede them, or, for an
+          // agent that completes its thinking only with the turn, a turn's end
+          // that has all of the thinking heard.
+          const thoughtWhole = (turn: string, id: string): boolean => {
+            const item = captured.turns.find(value => value.id === turn)?.items.find(value => value.id === id), whole = item?.summary
+            return !!item && whole?.type === 'reasoning' &&
+              Object.entries(item.delta.reasoningText ?? {}).every(([at, text]) => whole.content[Number(at)]?.includes(text)) &&
+              Object.entries(item.delta.reasoningSummary ?? {}).every(([at, text]) => whole.summary[Number(at)]?.includes(text)) &&
+              (item.delta.reasoningSummaryParts ?? []).every(at => whole.summary[at] !== undefined)
+          }
+          if ([...descriptor.awaitedItems].some(([turn, items]) => [...items].some(([id, types]) => [...types].some(type =>
+            type !== 'assistantMessage' && type !== 'command' && !(type === 'reasoning' && thoughtWhole(turn, id)))))) return false
           // Wire JSON has no undefined, non-finite numbers, cycles or exotic
           // values. Compare complete objects canonically; array order matters.
           const wireValue = (value: unknown, seen = new Set<object>()): unknown => {
@@ -1672,9 +1683,18 @@ export class AppStore {
           }
           if (!cursor || cursor.epoch !== descriptor.watermark.epoch || cursor.generation !== descriptor.watermark.generation ||
               cursor.sequence <= descriptor.watermark.sequence || snapshot.watermark.sequence < cursor.sequence || snapshot.watermark.revision < cursor.revision) return false
+          // A later read of the agent's own history can replace the Host's copy, and says nothing of these. Each has an
+          // event of its own, so what this window last heard of them still stands.
+          const unsaid = (field: string) => (field === 'settings' || field === 'options') &&
+            snapshot.session[field] === undefined && snapshot.watermark.sequence > cursor.sequence
+          const { settings, options } = { ...captured.session, ...captured.sessionFields } as Partial<Session>
+          const named = (captured.sessionFields as Partial<Session>).title
+          if (named !== undefined) heard = { title: named }
+          if (settings && unsaid('settings')) heard = { ...heard, settings }
+          if (options && unsaid('options')) heard = { ...heard, options }
           if (captured.session) for (const [field, value] of Object.entries(captured.session)) {
             // Later observed typed field replacements supersede this replay.
-            if (Object.hasOwn(captured.sessionFields, field)) continue
+            if (Object.hasOwn(captured.sessionFields, field) || unsaid(field)) continue
             const actual = snapshot.session[field as keyof Session]
             // The list's, not the body's: the snapshot may leave them out.
             if (field === 'title' || field === 'archived' || field === 'quietSince') continue
@@ -1688,7 +1708,7 @@ export class AppStore {
             } else if (!wireEqual(actual, value)) return false
           }
           for (const [field, value] of Object.entries(captured.sessionFields)) {
-            if (!wireEqual(snapshot.session[field as keyof Session], value)) return false
+            if (field !== 'title' && !unsaid(field) && !wireEqual(snapshot.session[field as keyof Session], value)) return false
           }
           if (new Set(snapshot.session.turns.map(turn => turn.id)).size !== snapshot.session.turns.length) return false
           let previousTurn = -1
@@ -1746,17 +1766,22 @@ export class AppStore {
           }
           for (const turn of captured.turns) for (const item of turn.items) {
             const found = snapshot.session.turns.find(value => value.id === turn.id)?.items.find(value => value.id === item.id)
-            if (!found || item.deltaCandidates.length || (item.replacement && !representedItem(item.replacement, found)) || item.candidates.some(value => !representedItem(value, found))) return false
+            // A turn's end tells its items again, and may time or word them otherwise. The Host keeps either that telling
+            // or the one it streamed (`reduceSession`), so a copy with either whole has all this window heard of the item.
+            const summary = item.summary
+            if (found && summary && representedItem(summary, found)) continue
+            const candidates = summary && item.replacement ? item.candidates.filter(value => !wireEqual(value, summary)) : item.candidates
+            if (!found || item.deltaCandidates.length || (item.replacement && !representedItem(item.replacement, found)) || candidates.some(value => !representedItem(value, found))) return false
             const { assistantText, commandOutput, ...unsupported } = item.delta
             if (Object.keys(unsupported).length) return false
             if (assistantText !== undefined) {
               if (found.type !== 'assistantMessage') return false
-              const prefixes = [item.replacement, ...item.candidates].filter((value): value is Extract<AgentItem, { type: 'assistantMessage' }> => value?.type === 'assistantMessage').map(value => value.text)
+              const prefixes = [item.replacement, ...candidates].filter((value): value is Extract<AgentItem, { type: 'assistantMessage' }> => value?.type === 'assistantMessage').map(value => value.text)
               if (prefixes.length ? prefixes.some(prefix => !found.text.startsWith(prefix + assistantText)) : !found.text.endsWith(assistantText)) return false
             }
             if (commandOutput !== undefined) {
               if (found.type !== 'command' || typeof found.output !== 'string') return false
-              const prefixes = [item.replacement, ...item.candidates].filter((value): value is Extract<AgentItem, { type: 'command' }> => value?.type === 'command').map(value => value.output ?? '')
+              const prefixes = [item.replacement, ...candidates].filter((value): value is Extract<AgentItem, { type: 'command' }> => value?.type === 'command').map(value => value.output ?? '')
               if (prefixes.length ? prefixes.some(prefix => !found.output!.startsWith(prefix + commandOutput)) : !found.output.endsWith(commandOutput)) return false
             }
             if (!item.replacement && !item.candidates.length && assistantText === undefined && commandOutput === undefined) return false
@@ -1766,7 +1791,7 @@ export class AppStore {
         const sessions = new Map(this.#snapshot.sessions)
         // A window still showing the name the host's copy had was told no other: a newer one on that copy is news to it.
         const { title, ...known } = held
-        sessions.set(key, withListFactsOf(snapshot.session, (title ?? null) === descriptor.hostTitle ? known : held))
+        sessions.set(key, withListFactsOf({ ...snapshot.session, ...heard }, (title ?? null) === descriptor.hostTitle ? known : held))
         this.#patch({ sessions })
         this.#releasedTranscripts.delete(key)
         this.#transcriptRecoveryBlocked.delete(key)
