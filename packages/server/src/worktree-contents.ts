@@ -249,7 +249,7 @@ const readContents = async (git: CheckoutReader, disk: Disk, options: LookOption
   const tracked = new Tracked(git.root, unseen.files, disk)
   for (const entry of entries) {
     if (entry.index !== '!') continue
-    const found = await ignoredEntry(git.root, entry.path.replace(/\/$/, ''), tracked, disk, seen)
+    const found = await ignoredEntry(git, entry.path.replace(/\/$/, ''), tracked, disk, seen)
     if (found === null) own.push(entry.path)
     else if (found.own.length) { own.push(...found.own); repository ||= found.repository }
     else output.push(entry.path)
@@ -329,14 +329,14 @@ const worstWithin = async (root: string, folders: readonly string[], disk: Disk)
 }
 
 /** An entry Git ignores: null when it is the person's own, otherwise what of theirs is inside. */
-const ignoredEntry = async (root: string, path: string, tracked: Tracked, disk: Disk, seen?: (path: string) => void): Promise<Found | null> => {
+const ignoredEntry = async ({ root, gitDir }: CheckoutReader, path: string, tracked: Tracked, disk: Disk, seen?: (path: string) => void): Promise<Found | null> => {
   const name = basename(path), kind = await kindAt(join(root, path), disk), nothing = { own: [], repository: false }
   if (kind === 'file') return name === '.DS_Store' || name.endsWith('.tsbuildinfo') ? nothing : null
   if (kind !== 'folder' && kind !== 'link') return null
   const maker = Object.hasOwn(MADE_BY, name) ? join(dirname(path), MADE_BY[name]!) : name === ENVIRONMENT && kind === 'folder' ? join(path, ENVIRONMENT_FILE) : null
   if (!maker || await kindAt(join(root, maker), disk) !== 'file') return null
   if (kind === 'link') return nothing // Only the link goes.
-  return name === 'node_modules' ? ownOnTop(root, path, disk, seen) : ownWithin(root, path, tracked, disk, seen)
+  return name === 'node_modules' ? ownOnTop(root, path, disk, seen) : ownWithin(root, gitDir, path, tracked, disk, seen)
 }
 
 const absent = (error: NodeJS.ErrnoException): null => {

@@ -1900,7 +1900,7 @@ export class Host {
       undefined,
       path => this.registry.all().some(({ session, live }) => live !== null &&
         pathWithin(path, canonicalPath(session.cwd))),
-      { idle: path => this.#stillRunning.terminalsIdle(path), closingTakesFolder: () => archiveWorktreeOf(this.#state.state.preferences) !== 'keep' })
+      { idle: async path => await this.#stillRunning.idleTerminals(path) !== null, closingTakesFolder: () => archiveWorktreeOf(this.#state.state.preferences) !== 'keep' })
     this.#storage = new Storage(this.#sessionIndex, this.#state.directory, usage => this.#push({ method: 'storage/usageChanged', params: usage }))
     this.#reviewBase = new ReviewBase(this.#sessionIndex)
     this.#sessionIndexRepos = new SessionIndexRepos(this.#sessionIndex, { savedFolder: cwd => {

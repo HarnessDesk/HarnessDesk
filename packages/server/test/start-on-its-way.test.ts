@@ -286,7 +286,8 @@ for (const what of ['worktree', 'chat'] as const) {
     making.open()
     await until(() => made.reached)
     const trees = () => git(repo, 'worktree', 'list', '--porcelain').toString().split('\n').filter(line => line.startsWith('worktree ')).length
-    await until(() => trees() === 2, 5_000, 'the late worktree to go')
+    // Some thirty Git starts, on a Mac each through the developer-tool shim.
+    await until(() => trees() === 2, 20_000, 'the late worktree to go')
     await access(cwd)
     assert.deepEqual(got, [sessionId])
   })

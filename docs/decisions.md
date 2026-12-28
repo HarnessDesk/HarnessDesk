@@ -557,7 +557,8 @@ or it cannot be told, and why.
 - **Build output is read through, and only what a build writes goes**
   (`worktree-output.ts`). That is a kind of file that compilers and bundlers write
   (code and its maps, styles, fonts, compiled code), a list with a name only builds
-  give (`package.json`, a manifest), a page whose source of that name Git tracks, a
+  give (`package.json`, a manifest), a page when Git tracks a page or a page's template
+  of that name (code called `index.ts` says nothing about an `index.html`), a
   file in a place only the tool writes in (Swift's
   index and intermediates, Cargo's fingerprints), an empty file, or a file whose
   content is that of one Git tracks. Everything else in there is named: notes, a table of
@@ -578,10 +579,13 @@ or it cannot be told, and why.
 - `node_modules` is looked at on top only, for a repository, a patch being written
   (`.pnpm_patches`) and files put there.
 - **In `.venv` the installers' own records decide.** Every installed package lists its
-  files. What is on such a list goes, and is read when it was written later than the
-  list or has a name that says secret. So does what making the environment writes. An
-  `activate` file changed afterwards, where people put their keys, is named, and so is
-  everything else at the top or between the packages.
+  files. What is on such a list goes when its content is what the list says; one listed
+  without its content is named. So does what making the environment writes. People put
+  their keys in the `activate` files, so one goes only when it is, to the letter, what
+  Python's `venv` or uv writes for this folder and this prompt (`worktree-activate.ts`
+  has the digests of those texts). One of a version not listed there is named, and so is
+  everything else at the top or between the packages. The time of a file decided this at
+  first, and a key put in with the same command as the environment was made went unseen.
 - **Clean is what a checkout would write again** (`worktree-written.ts`), and not what
   Git calls clean. Git compares what it would commit. A filter that strips the results
   from a notebook makes six hours of them invisible, and an Undo brings the notebook
@@ -598,7 +602,7 @@ or it cannot be told, and why.
   the branch stays with the branch, so a commit made again with better words does not
   keep anything, and Git is asked only when something is left after that. When the merged
   branch is to go as well, its history counts for nothing: a commit only it names keeps
-  both. What a reset or a rebase left, changes Git set aside and refs of the worktree's own
+  both. Taking back a stopped start deletes the branch too, and is held to the same. What a reset or a rebase left, changes Git set aside and refs of the worktree's own
   count like its history.
 - **A history that cannot be read keeps the folder.** The log can be missing, or the
   repository can keep it in Git's newer form (reftable), which we do not read. Support
@@ -645,7 +649,9 @@ or it cannot be told, and why.
   questions, and three of them did not know background tasks: a server lost its
   folder and nothing on the screen said that it ran. A kind of work that is added
   there is known to all four. Removing or bringing back a worktree by hand, in the
-  sidebar or in History, asks it too and waits for turns and tasks.
+  sidebar or in History, asks it too and waits for turns and tasks. So does taking back a
+  stopped start: a terminal that runs something or a background task keeps its worktree,
+  and the chat they belong to stays with it, where the person can still reach them.
 - **A folder and not a conversation.** Many old folders have no mark and were used
   by several conversations, a writer and its reader, and the ownership rule
   refuses those. Archive and the batch may take one when it holds only packages
