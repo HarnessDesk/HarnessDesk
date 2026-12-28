@@ -112,4 +112,15 @@ test('a checkpoint holds the changes there are, or says that none was taken', as
   git(root, 'commit', '-qam', 'Theirs')
   assert.throws(() => git(root, 'merge', '-q', 'main'))
   assert.equal(await run('create_checkpoint'), '!No checkpoint was taken: this merge still has conflicts.')
+
+  // Two at once share what they write to, and each is taken.
+  git(root, 'merge', '--abort')
+  writeFileSync(join(root, 'a.txt'), 'three\n')
+  for (const said of await Promise.all(Array.from({ length: 4 }, () => run('create_checkpoint')))) {
+    assert.equal(git(root, 'show', `${/Checkpoint ([0-9a-f]{12}) recorded/.exec(said)?.[1] ?? assert.fail(said)}:a.txt`), 'three')
+  }
+
+  // Another Git command holds what is staged. That is no conflict.
+  writeFileSync(join(root, '.git', 'index.lock'), '')
+  assert.match(await run('create_checkpoint'), /^!No checkpoint was taken: Git could not read what is staged\. Another Git command may be at work/)
 })

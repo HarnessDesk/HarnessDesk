@@ -87,7 +87,11 @@ export const checkpointPlugin: HarnessPlugin = {
         const head = await git(['rev-parse', 'HEAD'])
         if (!head) return null
         const staged = await git(['write-tree'])
-        if (!staged) throw new Error('No checkpoint was taken: this merge still has conflicts.')
+        if (!staged) {
+          throw new Error(await git(['ls-files', '--unmerged'])
+            ? 'No checkpoint was taken: this merge still has conflicts.'
+            : 'No checkpoint was taken: Git could not read what is staged. Another Git command may be at work in this project; try again.')
+        }
         const folders = (await made('ls-tree', '-r', '-d', '-z', '--full-tree', staged)).split('\0')
         const inner = folders.filter((entry) => entry.startsWith('160000 ')).map((entry) => entry.slice(entry.indexOf('\t') + 1))
         // Beside the project's own, which is only read, and written over each time.
@@ -100,8 +104,12 @@ export const checkpointPlugin: HarnessPlugin = {
         return tree === await made('rev-parse', 'HEAD^{tree}') ? head : made(...BY_DESK, 'commit-tree', '-p', head, '-m', 'Checkpoint', tree)
       }
 
+      let turn: Promise<unknown> = Promise.resolve()
       const take = async (scope: ScopeQuery | undefined, note: string): Promise<Checkpoint | null> => {
-        const sha = await snapshot()
+        // One after another: they write to the same index, and Git lets one command at a time read what is staged.
+        const mine = turn.then(snapshot)
+        turn = mine.catch(() => null)
+        const sha = await mine
         if (!sha) return null
         const checkpoint = { sha: sha.slice(0, 12), at: Date.now(), note }
         sessions.get(scope).checkpoints.push(checkpoint)
