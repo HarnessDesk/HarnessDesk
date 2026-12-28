@@ -6,7 +6,7 @@ import { test, type TestContext } from 'node:test'
 import { ExtensionKernel, setForgeEngine, type ForgeEngine } from '@harnessdesk/cordis-host'
 
 import { checkpointPlugin, gitPlugin } from '../src/index.js'
-import { git, innerRepository } from './fixtures/inner-repository.js'
+import { git, innerRepository, personSettings } from './fixtures/inner-repository.js'
 
 /** A repository inside the project is its own: the desk's Git tools say which commit it is on, and look no further. */
 
@@ -30,11 +30,7 @@ const kernelFor = async (t: TestContext, root: string, plugin: typeof gitPlugin)
 test('the Git tools never look for changes inside a repository in the project', async (t) => {
   const w = innerRepository(t)
   // The person's own settings may ask Git to show what changed inside.
-  const settings = join(w.base, 'settings')
-  writeFileSync(settings, '[diff]\n\tsubmodule = diff\n[submodule]\n\trecurse = true\n[status]\n\tsubmoduleSummary = true\n')
-  const before = process.env['GIT_CONFIG_GLOBAL']
-  process.env['GIT_CONFIG_GLOBAL'] = settings
-  t.after(() => { if (before === undefined) delete process.env['GIT_CONFIG_GLOBAL']; else process.env['GIT_CONFIG_GLOBAL'] = before })
+  personSettings(t, join(w.base, 'home'), '[diff]\n\tsubmodule = diff\n[submodule]\n\trecurse = true\n[status]\n\tsubmoduleSummary = true\n')
   setForgeEngine({
     repository: async () => 'acme/widgets', publicationAllowed: async () => ({ ok: true }), seat: async () => null, record: async () => [],
   } as unknown as ForgeEngine)

@@ -1901,10 +1901,15 @@ Status disables Git's implicit submodule content reads and reads initialized
 children through the same isolated runner, retaining their content, untracked,
 and commit-change reporting. Parent diffs use short gitlink summaries rather
 than starting child diff commands, and pass `--no-ext-diff --no-textconv`.
-The Git plugin's own commands are put together in one place
-(`gitReadCommand`) and do not read children at all: `git_status` and
-`git_diff` list a submodule when its commit moved, and a checkpoint of a
-project with submodules leaves them at the commit the project has. One test
+The Git and checkpoint plugins' own reads are put together in one place
+(`gitRead` in `packages/plugins`) and do not read children at all:
+`git_status` and `git_diff` list a submodule when its commit moved, and a
+checkpoint of a project with submodules leaves them at the commit the project
+has. They keep to the same rule for filters: the person's own are used and one
+that only the project defines is not. A plugin can hand Git arguments and not
+another configuration, so its settings are asked for just before each read. A
+checkpoint writes files down, so it is refused, with the reason, when a changed
+file needs a filter that is not used. One test
 calls every tool the desk offers in a folder whose settings name programs
 (`desk-tools-start-nothing.test.ts`); a new tool needs its line there.
 Automatic checkouts inspect the target tree's attributes in a private index

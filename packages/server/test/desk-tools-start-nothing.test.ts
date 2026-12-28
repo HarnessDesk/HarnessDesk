@@ -38,6 +38,10 @@ interface Line {
 const ASKS = 'asks'
 /** It hands the call to the app's own browser or a device, and says nothing of the folder. Its plugin may start no program. */
 const ENGINE = 'engine'
+const PLAIN = '*.txt diff=own\n'
+/** The person has a filter of this name for all their projects. The project names another program for it. */
+const FILTERED = `${PLAIN}*.dat filter=own\n`
+const attributes = (lane: string, lines: string): Promise<void> => writeFile(join(lane, '.gitattributes'), lines)
 const NOT_THIS_SEAT = { says: /^!(Publish|Merge) refused: this seat may edit, not (publish|merge)/ } as const
 
 /** In the order they are called. */
@@ -81,23 +85,27 @@ const TABLE = (card: number): Readonly<Record<string, Line | readonly Line[] | t
   notify_person: { args: { where: 'app', title: 'Hello' }, says: /^Sent\./ },
   run_check: { args: { intent: card }, says: /^Refused: run_check is for Seats that only read/ },
   review_candidates: { args: { intent: card }, says: /no revision to judge/ },
-  record_review: { args: { intent: card, candidate: 'a', verdict: 'approve' }, says: /^!/ },
-  raise_finding: { args: { intent: card, candidate: 'a', request: 'r', title: 'T', body: 'B', category: 'bug', blocking: true }, says: /^!/ },
-  repair_finding: { args: { intent: card, finding: 'a', request: 'r', expected: 1, note: 'N' }, says: /^!/ },
-  decide_finding: { args: { intent: card, candidate: 'a', finding: 'a', request: 'r', expected: 1, state: 'resolved', note: 'N' }, says: /^!/ },
+  record_review: { args: { intent: card, candidate: 'a', verdict: 'approve' }, says: /^!"approve" is not an answer this step accepts/ },
+  raise_finding: { args: { intent: card, candidate: 'a', request: 'r', title: 'T', body: 'B', category: 'ordinary', blocking: true }, says: /^!Card #\d+ is not a review card/ },
+  repair_finding: { args: { intent: card, finding: 'finding-1', request: 'r', expected: 1, note: 'N' }, says: /^!There is no such finding on this Goal/ },
+  decide_finding: { args: { intent: card, candidate: 'a', finding: 'finding-1', request: 'r', expected: 1, state: 'open', note: 'N' }, says: /^!Card #\d+ is not a review card/ },
   list_findings: { args: { intent: card }, says: /no findings/ },
   ask_agent: { args: { agent: 'fake', question: 'Is it right?' }, says: /^!This conversation may not ask another agent/ },
   commit_work: [
-    { args: { intent: card, message: 'Say hallo' }, says: /^Refused: loose is a Git repository of its own, so nothing was committed/ },
-    { first: (lane) => rm(join(lane, 'loose'), { recursive: true, force: true }), args: { intent: card, message: 'Say hallo' }, says: /^Committed 4 files as [0-9a-f]{40}\.$/ },
+    { first: (lane) => attributes(lane, PLAIN), args: { intent: card, message: 'Say hallo' }, says: /^Refused: loose is a Git repository of its own, so nothing was committed/ },
+    {
+      first: async (lane) => { await rm(join(lane, 'loose'), { recursive: true, force: true }); await attributes(lane, FILTERED) },
+      args: { intent: card, message: 'Say hallo again' }, says: /^Refused: some of this card’s files go through a git filter/,
+    },
+    { first: (lane) => attributes(lane, PLAIN), args: { intent: card, message: 'Say hallo at last' }, says: /^Committed 5 files as [0-9a-f]{40}\.$/ },
   ],
-  // The submodule is on another commit, which is not this card's to record.
-  complete_claim: { args: { intent: card, outcome: 'done' }, says: /^You have 1 uncommitted file/ },
+  // The submodule is on another commit, which is not this card's to record, and the other file is written again before each call.
+  complete_claim: { args: { intent: card, outcome: 'done' }, says: /^You have 2 uncommitted files/ },
   release_claim: { args: { intent: 2 }, says: /Released #2/ },
 
   fetch_url: { args: { url: 'http://127.0.0.1:1/' }, says: /^!Permission denied: network/ },
   picture_compare: { args: { pictures: ['link.txt', 'src/greet.txt'], labels: ['a', 'b'] }, says: /^!Unknown picture/ },
-  report_play_finding: { args: { title: 'A', steps: ['B'], where: 'C', confidence: 'high' }, says: /./ },
+  report_play_finding: { args: { title: 'A', steps: 'B', where: 'C', confidence: 'sure' }, says: /"commit": "[0-9a-f]{40}"/ },
   server_list: { says: /"servers": \[\]/ },
   server_logs: { says: /^!No server named/ },
   browser_screenshot: ENGINE, browser_read_page: ENGINE, browser_console: ENGINE, browser_network: ENGINE, browser_handoff: ENGINE,
@@ -130,11 +138,13 @@ const world = async (t: TestContext) => {
   await mkdir(bin)
   await writeFile(join(bin, 'gh'), '#!/bin/sh\necho "no pull requests found" >&2\nexit 1\n')
   await chmod(join(bin, 'gh'), 0o755)
-  const settings = join(base, 'settings')
-  await writeFile(settings, '[diff]\n\tsubmodule = diff\n[submodule]\n\trecurse = true\n[status]\n\tsubmoduleSummary = true\n[protocol "file"]\n\tallow = always\n')
-  const before = { PATH: process.env['PATH'], GIT_CONFIG_GLOBAL: process.env['GIT_CONFIG_GLOBAL'] }
-  process.env['PATH'] = `${bin}${delimiter}${before.PATH ?? ''}`
-  process.env['GIT_CONFIG_GLOBAL'] = settings
+  // A plugin's programs are not told of `GIT_CONFIG_GLOBAL`, only where home is.
+  const home = join(base, 'home'), settings = join(home, '.gitconfig')
+  await mkdir(home)
+  await writeFile(settings, '[filter "own"]\n\tclean = cat\n\tsmudge = cat\n[diff]\n\tsubmodule = diff\n[submodule]\n\trecurse = true\n[status]\n\tsubmoduleSummary = true\n[protocol "file"]\n\tallow = always\n')
+  const before = Object.fromEntries(['PATH', 'GIT_CONFIG_GLOBAL', 'HOME', 'XDG_CONFIG_HOME'].map((name) => [name, process.env[name]]))
+  process.env['PATH'] = `${bin}${delimiter}${before['PATH'] ?? ''}`
+  Object.assign(process.env, { GIT_CONFIG_GLOBAL: settings, HOME: home, XDG_CONFIG_HOME: join(home, '.config') })
   t.after(() => {
     for (const [name, value] of Object.entries(before)) if (value === undefined) delete process.env[name]; else process.env[name] = value
   })
@@ -150,8 +160,6 @@ const world = async (t: TestContext) => {
     await git(at, 'add', '-A')
     await git(at, 'commit', '-qm', 'Inner')
     await trapped(at, 'inner')
-    await git(at, 'config', 'filter.own.clean', named('inner clean'))
-    await git(at, 'config', 'filter.own.smudge', named('inner smudge'))
   }
   const HOOKS = ['pre-commit', 'prepare-commit-msg', 'commit-msg', 'post-commit', 'post-checkout', 'post-index-change', 'reference-transaction', 'pre-push', 'post-merge', 'pre-auto-gc', 'post-rewrite']
   const trapped = async (at: string, whose: string): Promise<void> => {
@@ -165,6 +173,7 @@ const world = async (t: TestContext) => {
       ['core.hooksPath', hooks], ['core.fsmonitor', named(`${whose} fsmonitor`)], ['core.pager', named(`${whose} pager`)], ['core.editor', named(`${whose} editor`)],
       ['core.sshCommand', named(`${whose} ssh`)], ['core.askPass', named(`${whose} askpass`)], ['credential.helper', `!${named(`${whose} credential`)}`],
       ['diff.external', named(`${whose} external`)], ['diff.own.command', named(`${whose} diff`)], ['diff.own.textconv', named(`${whose} textconv`)],
+      ['filter.own.clean', named(`${whose} clean`)], ['filter.own.smudge', named(`${whose} smudge`)],
       ['log.showSignature', 'true'], ['gpg.program', named(`${whose} gpg`)], ['commit.gpgSign', 'true'], ['submodule.inner.update', `!${named(`${whose} update`)}`],
     ] as const) await git(at, 'config', key, value)
   }
@@ -174,6 +183,7 @@ const world = async (t: TestContext) => {
   await repo.git('config', 'user.email', 'dev@example.com')
   await mkdir(join(repo.dir, 'src'))
   await writeFile(join(repo.dir, 'src/greet.txt'), 'hello\n')
+  await writeFile(join(repo.dir, 'src/table.dat'), 'aaaa\n')
   await writeFile(join(repo.dir, '.gitmodules'), '[submodule "inner"]\n\tpath = inner\n\turl = ./inner\n')
   await inner(join(repo.dir, 'inner'))
   await git(repo.dir, '-c', 'advice.addEmbeddedRepo=false', 'add', '-A')
@@ -216,7 +226,7 @@ const world = async (t: TestContext) => {
   await writeFile(closed, 'words from a closed file\n')
   await symlink(closed, join(lane, 'link.txt'))
   await writeFile(join(lane, '.gitmodules'), '[submodule "inner"]\n\tpath = inner\n\turl = ./inner\n\tignore = none\n\tfetchRecurseSubmodules = true\n')
-  await writeFile(join(lane, '.gitattributes'), '*.txt diff=own\n')
+  await attributes(lane, FILTERED)
   await writeFile(join(lane, 'src/greet.txt'), 'hallo\n')
   await inner(join(lane, 'inner'))
   await inner(join(lane, 'loose'))
@@ -235,7 +245,7 @@ const world = async (t: TestContext) => {
     /** The same number of bytes each time, or Git knows of the change without reading the file. */
     change: async (): Promise<void> => {
       count += 1
-      for (const at of ['inner', 'loose']) await writeFile(join(lane, at, 'f.txt'), `b${String(count).padStart(3, '0')}\n`).catch(() => {})
+      for (const at of ['inner/f.txt', 'loose/f.txt', 'src/table.dat']) await writeFile(join(lane, at), `b${String(count).padStart(3, '0')}\n`).catch(() => {})
     },
     /** What was started since the last time this was asked. */
     ran: async (): Promise<readonly string[]> => {
@@ -260,7 +270,7 @@ test('no desk tool an agent held to its folder can call starts what the folder o
     await w.ran()
     await w.git(w.lane, 'status', '--short')
     const ran = await w.ran()
-    for (const name of ['inner clean', 'inner fsmonitor', 'project fsmonitor']) assert.ok(ran.includes(name), `${name}: ${ran.join(', ')}`)
+    for (const name of ['inner clean', 'inner fsmonitor', 'project clean', 'project fsmonitor']) assert.ok(ran.includes(name), `${name}: ${ran.join(', ')}`)
   }
   await live()
   const wrong: string[] = []
@@ -280,6 +290,7 @@ test('no desk tool an agent held to its folder can call starts what the folder o
     }
   }
   assert.deepEqual(wrong, [])
+  await attributes(w.lane, FILTERED)
   await live()
 
   // Git takes no command from this file: it stops there. Nothing is to start before it does.
