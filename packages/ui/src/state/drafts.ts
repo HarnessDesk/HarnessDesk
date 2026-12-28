@@ -23,6 +23,8 @@ export interface Draft {
   readonly imagesWillBeLostOnReload?: boolean
   /** Why this message is back in the box after it was sent. It goes where the message goes, a reload included. */
   readonly refusal?: string
+  /** Who a Team's message is for, so words that come back are never sent to more people than they were written for. */
+  readonly to?: readonly SessionKey[]
 }
 
 export type RecoverableAttachment = Omit<DraftAttachment, 'id'> & { readonly id?: string }
@@ -77,6 +79,8 @@ export const newSessionDraftKey = ({ workspace, chatsFolderRoots }: {
 }
 /** The Lead composer's live words. One Lead, one draft; an empty box is kept as no draft. */
 export const LEAD_DRAFT_KEY = '\u0000lead-live' as SessionKey
+/** The message being written in a Team, one per Team. */
+export const teamDraftKey = (room: string): SessionKey => `\u0000team-live:${room}` as SessionKey
 
 const empty = (draft: Draft): boolean =>
   draft.text.trim() === '' && draft.attachments.length === 0 && !draft.imagesWillBeLostOnReload
@@ -93,6 +97,7 @@ const copyDraft = (draft: Draft): Draft => ({
   attachments: [...draft.attachments],
   ...(draft.imagesWillBeLostOnReload ? { imagesWillBeLostOnReload: true } : {}),
   ...(draft.refusal ? { refusal: draft.refusal } : {}),
+  ...(draft.to?.length ? { to: [...draft.to] } : {}),
 })
 
 const parseDraft = (value: unknown): Draft | null => {
@@ -109,6 +114,7 @@ const parseDraft = (value: unknown): Draft | null => {
     ),
     ...(candidate.imagesWillBeLostOnReload === true ? { imagesWillBeLostOnReload: true } : {}),
     ...(typeof candidate.refusal === 'string' ? { refusal: candidate.refusal } : {}),
+    ...(Array.isArray(candidate.to) && candidate.to.length > 0 && candidate.to.every(one => typeof one === 'string') ? { to: candidate.to as unknown as readonly SessionKey[] } : {}),
   }
 }
 
@@ -240,6 +246,7 @@ export class Drafts {
                 attachments,
                 ...(live.imagesWillBeLostOnReload || imageOmitted ? { imagesWillBeLostOnReload: true } : {}),
                 ...(live.refusal ? { refusal: live.refusal } : {}),
+                ...(live.to?.length ? { to: live.to } : {}),
               },
             }
           : {}),

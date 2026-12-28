@@ -247,6 +247,21 @@ it('the explicit grid default keeps an unavailable recipient and reports its ref
   expect(trouble).toHaveBeenCalledWith('1 of 2 did not take it. The row in the channel says why.')
 })
 
+it('does not send words addressed to one member to everybody while the members are not known', () => {
+  const { store } = rig(null)
+  const draft: RoomComposerDraft = { text: 'Only for you', to: [OPUS.key] }
+  const show = (members: readonly RoomMember[] | null) => act(() => root.render(<StoreProvider store={store}><RoomComposer
+    room={ROOM} members={members} messaging onMessaging={async () => {}} onTrouble={() => {}} onPosted={() => {}}
+    draftState={{ value: draft, onChange: () => {} }}
+  /></StoreProvider>))
+  show(null)
+  expect(send().disabled).toBe(true)
+  act(() => press('Enter'))
+  expect(store.teamPost).not.toHaveBeenCalled()
+  show([OPUS, GPT])
+  expect(send().disabled).toBe(false)
+})
+
 it('keeps an explicit grid draft until its visible recipients are loaded', () => {
   const { store } = rig(null, true, [OPUS.key, GPT.key])
   act(() => type('Keep this until the Seats are known'))

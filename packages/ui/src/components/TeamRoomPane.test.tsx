@@ -437,6 +437,21 @@ const type = (box: HTMLTextAreaElement, text: string): void => {
   box.dispatchEvent(new Event('input', { bubbles: true }))
 }
 
+it('gives back the message being written after the window reloads', async () => {
+  sessionStorage.clear()
+  await render(rig().store)
+  await act(async () => row('Chat').click())
+  act(() => type(container.querySelector('textarea')!, 'Half a sentence'))
+  window.dispatchEvent(new Event('pagehide'))
+  act(() => root.unmount())
+  root = createRoot(container)
+  await render(rig().store)
+  await act(async () => row('Chat').click())
+  expect(container.querySelector('textarea')!.value).toBe('Half a sentence')
+  act(() => type(container.querySelector('textarea')!, ''))
+  window.dispatchEvent(new Event('pagehide'))
+})
+
 /* The audience anchor, and the menu it opens. The menu is portalled to the
    body — a fixed panel inside an overflowing pane is a panel with a scrollbar
    — so it is looked for there rather than in the pane. */

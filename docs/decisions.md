@@ -7,6 +7,46 @@ the rule is the last line of its section.
 
 ---
 
+## One undrawable thing costs one thing — 2026-12-28
+
+One answer with a link the window could not draw made all of it blank: the chat,
+the sidebar, the message being typed, and with them the way to stop the agent.
+React takes the whole tree away when nothing catches an error.
+
+One pattern, `FaultBoundary`, holds an error to the part it happened in, at three
+sizes: one message or card, one area, the whole window. The smallest around the
+error catches it. In its place stand one sentence and one button.
+
+- **Few places, where a whole thing would be missing.** A message, a turn, a card,
+  a tool, a page, a dialog, a column. A boundary around every small part would
+  hide faults in places nobody looks, and leave windows half true.
+- **Try again, or Reload where trying cannot help.** The window as a whole, and a
+  page whose file an update took away: the refusal is kept for as long as the
+  window lives, so only a reload gets past it.
+- **New content tries by itself, and waits longer each time it fails.** A streaming
+  answer changes many times a second. Trying at each change would draw and fail
+  without end; never trying would leave a broken row after the answer was whole.
+  The wait starts at a second and doubles to thirty, and the newest content always
+  gets its turn. Another conversation or page is tried at once.
+- **A request nobody can read is not answered.** It keeps its place in the queue
+  and in Needs you, and offers neither Allow nor Reject: a yes or a no to unknown
+  words is a guess. Stop is the one way on, so its card stands at the top of the
+  pane. At the bottom, where a request belongs, it covered Stop in a narrow pane.
+- **A dialog closes as it always did, without its answers.** The cross stays and
+  the buttons that answer go. For a question that comes as a dialog, the cross
+  is its no.
+- **The log has our word for the part, and the class of the error.** The message of
+  an error can quote the chat, a path or a link. React prints it to the console,
+  and the console's errors go to the app's log, so the window's root says the short
+  line instead, and the log keeps no source for it.
+- **A Team's message is kept like a chat's.** It lived only in the pane, so a pane
+  drawn again lost it. It now comes back with the members it was for, and Send
+  waits until the Team's members are known: sent earlier, words for one member
+  would have gone to all.
+
+Rule: a new place where a person would see a whole thing missing gets
+`FaultBoundary`; no screen catches errors of its own.
+
 ## A saved file is never replaced by a guess — 2026-12-28
 
 Keys, conversation names and other stores took a file they could not read for

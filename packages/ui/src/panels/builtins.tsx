@@ -32,7 +32,7 @@ import {
 import { offeredHere } from '../lib/contributions'
 import { useSnapshot, useSessionKey } from '../state/context'
 import { resolveComponent } from '../slots/registry'
-import { EmptyState } from '../design'
+import { EmptyState, FaultBoundary } from '../design'
 import { useMount } from './mount'
 import { registerView, useShell } from './views'
 
@@ -94,6 +94,8 @@ const ConversationView = () => {
 
   return (
     <>
+      {/* Held apart from the request beside it: one that waits on the person stays when the chat cannot be drawn. */}
+      <FaultBoundary part="conversation" size="area" subject={key} content={session}>
       <Conversation
         header={mount?.area !== 'right'}
         mainContent={editor && key ? <EditorMain key={key} subject={`session:${key}`} runtime={session.runtime} root={session.cwd} /> : undefined}
@@ -102,6 +104,7 @@ const ConversationView = () => {
         onOpenUsage={shell.openUsage}
         onOpenRuntimes={shell.openRuntimes}
       />
+      </FaultBoundary>
       {mount?.area !== 'right' && <Approvals />}
     </>
   )

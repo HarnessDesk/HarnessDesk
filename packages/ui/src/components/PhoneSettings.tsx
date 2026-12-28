@@ -4,7 +4,7 @@ import { PhoneAppRow } from './PhoneApp'
 import { useSnapshot } from '../state/context'
 import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { PHONE_REFUSALS_COUNTED, PHONE_REFUSAL_TTL_MS, type BrowserDeviceChange, type PhoneAlerts, type PhoneAlertsReason, type PhoneDeviceKind, type PhoneDeviceView, type PhoneLinkState, type PhoneRefusalReason, type PhoneRefusalView, type PhonePairing, type PhoneStartsView, type PhoneTier, type ScreenState } from '@harnessdesk/protocol'
-import { Banner, Button, Chip, CodeText, ConfirmDialog, CopyButton, InlineParts, QrCode, Row, Rows, Section, SectionHead, Spinner, Switch, Text } from '../design'
+import { Banner, Button, Chip, CodeText, ConfirmDialog, CopyButton, DialogBoundary, InlineParts, QrCode, Row, Rows, Section, SectionHead, Spinner, Switch, Text } from '../design'
 
 import { useStore } from '../state/context'
 import { sanitizeText } from '../lib/sanitize'
@@ -551,10 +551,15 @@ export const phoneMatchCode = (deviceId: string): string => `${deviceId.slice(0,
 
 /** A phone is asking to join. Whatever page is open, the person at the desk is asked once. */
 export const PhoneAsk = () => {
-  const { store, state, busy, run, error } = usePhone()
+  const { store, state } = usePhone()
   // An assistant from the account waits in the same list and is asked about on the assistants' own page (`AssistantAsk`).
   const ask = state.pending.find(one => one.kind !== 'assistant')
   if (!ask) return null
+  return <DialogBoundary subject={ask.id} onClose={() => { void store.phone.deny(ask.id).catch(() => {}) }}><PhoneAskDialog ask={ask} /></DialogBoundary>
+}
+
+const PhoneAskDialog = ({ ask }: { readonly ask: PhoneLinkState['pending'][number] }) => {
+  const { store, busy, run, error } = usePhone()
   // What is asking is the desk's own record of the code it showed, never the device's word for itself.
   const browser = ask.kind === 'browser'
   return <ConfirmDialog title={browser ? 'Allow this browser?' : 'Allow this phone?'} confirmLabel="Allow" cancelLabel="Not now" busy={busy}

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { SessionKey } from '@harnessdesk/protocol'
 
-import { Drafts, draftsOf, LEAD_DRAFT_KEY, UNSCOPED_RECOVERY_KEY } from './drafts'
+import { Drafts, draftsOf, LEAD_DRAFT_KEY, teamDraftKey, UNSCOPED_RECOVERY_KEY } from './drafts'
 
 const a = 'codex\u0000a' as SessionKey
 const b = 'claude\u0000b' as SessionKey
@@ -92,6 +92,14 @@ describe('draft reload storage', () => {
     expect(reloaded.live(LEAD_DRAFT_KEY)).toBeNull()
     window.dispatchEvent(new Event('pagehide'))
     expect(new Drafts().live(LEAD_DRAFT_KEY)).toBeNull()
+  })
+
+  it('keeps a Team message and who it is for across a reload', () => {
+    const member = 'agent:one' as SessionKey, key = teamDraftKey('room-1')
+    new Drafts().setLive(key, { text: 'Only for you', attachments: [], to: [member] })
+    window.dispatchEvent(new Event('pagehide'))
+    expect(new Drafts().live(key)).toMatchObject({ text: 'Only for you', to: [member] })
+    expect(new Drafts().live(teamDraftKey('room-2'))).toBeNull()
   })
 
   it('flushes the newest live and recoverable drafts on pagehide', () => {

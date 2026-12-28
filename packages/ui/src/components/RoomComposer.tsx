@@ -365,7 +365,8 @@ export const RoomComposer = ({
   const waits = queued.length > 0 && queued.length === recipients.length
   const over = draft.length > limit
   const empty = known && recipients.length === 0
-  const canSend = !record && draft.trim().length > 0 && !over && !empty && (defaultAudience === undefined || known)
+  // Words that came back may name someone the roster has not answered for yet: sent now they would go to everybody.
+  const canSend = !record && draft.trim().length > 0 && !over && !empty && (known || (defaultAudience === undefined && to.length === 0))
 
   const channel = snapshot.teams.get(room)?.channel ?? []
   const lastPost = [...channel].reverse().find((one): one is TeamMessage => one.kind === 'message' && one.from.kind === 'user')

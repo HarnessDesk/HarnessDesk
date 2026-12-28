@@ -46,6 +46,7 @@ import { CompactPanelFrames, compactAgentsStore, compactChangesStore, shapeChang
 import { quoteChangesStore } from './diff-quote-fixture'
 import { TablesFamily } from '../design/explorer/tables-family'
 import { NoticesFrame } from './frames-notices'
+import { FaultFrames } from './frames-faults'
 import { CatalogueRefusedUndo } from '../design/explorer/boards'
 import { SidebarStructureExample } from './sidebar-structure-fixture'
 import { SiteRunPreview } from '../../site-demo/run-demo'
@@ -1566,6 +1567,8 @@ createRoot(container).render(
           ? <RefusedUndoPreview />
           : new URLSearchParams(window.location.search).has('project-polish')
           ? <ProjectPolishFrame />
+          : new URLSearchParams(window.location.search).has('faults')
+          ? <FaultFrames />
           : new URLSearchParams(window.location.search).has('notices')
           ? <NoticesFrame />
           : new URLSearchParams(window.location.search).has('findings')

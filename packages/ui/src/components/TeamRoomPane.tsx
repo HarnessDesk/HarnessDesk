@@ -66,6 +66,7 @@ import { budgetMeterWords, formatMeterUsd, intakeStopWords, openTriggerWaits, or
 import { runOrigin } from '../lib/run-origin'
 import { stepName } from '../lib/flow-model'
 import { PaneProvider, usePane, useSnapshot, useStore } from '../state/context'
+import { draftsOf, teamDraftKey } from '../state/drafts'
 import { useNeedsYouAnswers } from '../state/needs-you'
 import type { AppSnapshot } from '../state/snapshot'
 import { sidebarPlacement } from '../state/workbench'
@@ -331,14 +332,24 @@ export const TeamRoomPane = ({
     mount?.view.kind === 'room' ? mount.view.watching : undefined,
   ))
   // The words and audience belong to the room, through Chat, grid and expand.
+  // They are kept with every other draft too, so they are there again after this pane was drawn anew or the window reloaded.
+  const kept = draftsOf(store)
+  const before = useMemo((): RoomComposerDraft => {
+    const live = kept.live(teamDraftKey(room))
+    return live ? { text: live.text, to: live.to ?? [] } : EMPTY_ROOM_DRAFT
+  }, [kept, room])
   const [drafts, setDrafts] = useState<Readonly<Record<string, RoomComposerDraft>>>({})
+  useEffect(() => {
+    const draft = drafts[room]
+    if (draft) kept.setLive(teamDraftKey(room), { text: draft.text, attachments: [], to: draft.to })
+  }, [kept, room, drafts])
   const changeDraft = useCallback<RoomComposerDraftState['onChange']>((next) => {
     setDrafts((current) => ({
       ...current,
-      [room]: typeof next === 'function' ? next(current[room] ?? EMPTY_ROOM_DRAFT) : next,
+      [room]: typeof next === 'function' ? next(current[room] ?? before) : next,
     }))
-  }, [room])
-  const roomDraft: RoomComposerDraftState = { value: drafts[room] ?? EMPTY_ROOM_DRAFT, onChange: changeDraft }
+  }, [room, before])
+  const roomDraft: RoomComposerDraftState = { value: drafts[room] ?? before, onChange: changeDraft }
   const [composerTroubles, setComposerTroubles] = useState<Readonly<Record<string, string | null>>>({})
   const composerTrouble = composerTroubles[room] ?? null
   const setComposerTrouble = useCallback((message: string | null) => {

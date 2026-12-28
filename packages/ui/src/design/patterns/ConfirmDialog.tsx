@@ -166,6 +166,7 @@ export const ConfirmDialog = ({
     setNode(each)
   }, [])
   const lift = useFooterHold(reserveHeight ? null : node)
+  const [unread, setUnread] = useState(false)
   return (
   /*
    * Base UI's alert dialog, wearing the app's dialog classes.
@@ -211,7 +212,7 @@ export const ConfirmDialog = ({
       />
       {/* The body is the shared padded slot and the alert dialog's description:
           a confirm can hold a whole skill or command while the answers stay fixed. */}
-      <DialogBody id={descriptionId} layout="reading" className={styles.confirmationBody}>
+      <DialogBody id={descriptionId} layout="reading" className={styles.confirmationBody} onFault={setUnread}>
         {children}
       </DialogBody>
       {/* The proceeding action is written first. The footer is `row-reverse`,
@@ -225,7 +226,8 @@ export const ConfirmDialog = ({
         <>
           {/* One act, in ink, or red when it destroys. The ways to keep things
               as they are wear the grey plate every second button wears. */}
-          <Button
+          {/* What could not be shown was not read, so it is not agreed to. */}
+          {!unread && <Button
             variant={tone === 'destructive' ? 'danger' : 'default'}
             onClick={onConfirm}
             disabled={busy || pending}
@@ -236,8 +238,8 @@ export const ConfirmDialog = ({
                 <span>{busy ? busyLabel ?? confirmLabel : confirmLabel}</span>
               </span>
             )}
-          </Button>
-          {alternative && <Button variant="secondary" onClick={alternative.onClick} disabled={busy}>
+          </Button>}
+          {!unread && alternative && <Button variant="secondary" onClick={alternative.onClick} disabled={busy}>
             {alternative.label}
           </Button>}
           <Button ref={cancel} variant="secondary" onClick={onCancel} disabled={busy}>

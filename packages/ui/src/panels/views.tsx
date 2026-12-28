@@ -13,7 +13,8 @@ import type { IconProps } from '../components/Icons'
 import type { AreaId } from '../state/workbench'
 import type { PaneView } from '../state/layout'
 import type { AppSnapshot } from '../state/store'
-import { useSnapshot } from '../state/context'
+import { useSessionKey, useSnapshot } from '../state/context'
+import { FaultBoundary } from '../design'
 
 /**
  * The view registry: which component draws a view, and where it may live.
@@ -328,11 +329,12 @@ export const useShell = (): ShellActions => useContext(ShellContext)
  * in either of them would make the two import each other.
  *
  * An unregistered kind draws nothing, deliberately: a persisted layout naming
- * a view this build does not have should cost that panel, not the window.
+ * a view this build does not have should cost that panel, not the window. A
+ * view that throws costs the same, for as long as it is about the same thing.
  */
 export const ViewHost = ({ view }: { view: PaneView }) => {
-  const definition = views.get(view.kind)
+  const definition = views.get(view.kind), session = useSessionKey()
   if (!definition) return null
   const Component = definition.component
-  return <Component />
+  return <FaultBoundary part={view.kind} size="area" subject={JSON.stringify([view, session])}><Component /></FaultBoundary>
 }
