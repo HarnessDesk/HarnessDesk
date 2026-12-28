@@ -80,8 +80,8 @@ test('the profile picture can request a native Dock icon', () => {
 test('the shell awaits a fronted profile before sending a command', () => {
   const engine = read('browser-scopes.mjs')
   const send = engine.slice(engine.indexOf('send: (method, params, options) =>'))
-  assert.match(send, /await front\(profile\)/)
-  assert.ok(send.indexOf('await front(profile)') < send.indexOf('sendToPage(wc, method'))
+  assert.match(send, /await front\(profile, wc, input\)/)
+  assert.ok(send.indexOf('await front(profile, wc, input)') < send.indexOf('sendToPage(wc, method'))
   assert.match(engine, /event\.sender === currentWindow\(\)\?\.webContents/)
   assert.match(engine, /wc\.hostWebContents !== currentWindow\(\)\?\.webContents/)
   assert.match(engine, /wc\.session === sessionForPartition/)

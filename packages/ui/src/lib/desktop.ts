@@ -182,7 +182,7 @@ export interface DesktopBridge {
     ran?(guestId: number, id: number, outcome: boolean | { readonly error: string }): void
   }
   browserGone?(request: { profile: string | null; webContentsId: number | null }): void
-  browserFocused?(request: number): void
+  browserFocused?(request: number, error?: string): void
   onBrowserViewport?(handler: (request: BrowserViewportRequest) => void): () => void
   browserViewportReady?(reply: BrowserViewportReply): void
   /**
@@ -194,12 +194,8 @@ export interface DesktopBridge {
   browserPainting?(request: number, moved: boolean): void
   onBrowserShow?(handler: (request: { profile: string | null; url: string }) => void): () => void
   onBrowserClose?(handler: (request: { profile: string | null }) => void): () => void
-  /**
-   * The shell asking for the driven tab to be brought forward, which it does
-   * before every tool command: Chromium freezes a `<webview>` nobody is
-   * looking at, so a backgrounded tab screenshots stale.
-   */
-  onBrowserFocus?(handler: (request: { profile: string | null; request: number }) => void): () => void
+  /** Prepares a specific guest for a fronted command without selecting another conversation. */
+  onBrowserFocus?(handler: (request: { profile: string | null; request: number; webContentsId: number; requiresVisible: boolean }) => void): () => void
   /**
    * Photographs one of the pane's tabs — named by `webContents` id, which
    * the shell checks against the tabs the pane itself reported — and writes

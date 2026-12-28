@@ -2,9 +2,9 @@
  * Runs `fn` once, after the next frame has been painted, or as soon as the
  * window is found hidden, since a hidden window paints no frames at all.
  *
- * A browser command waits for the renderer to commit its retained tab.
+ * A browser resize or screenshot layout waits for the renderer to commit.
  * A hidden window (the app hidden, minimised, or covered) may never run
- * `requestAnimationFrame`, so the command proceeds on the timer there.
+ * `requestAnimationFrame`, so the callback runs on the timer there.
  *
  * The check is a timer rather than a `visibilitychange` listener because the
  * window may already be hidden when it is asked, and a store that coalesces

@@ -203,9 +203,9 @@ contextBridge.exposeInMainWorld('harnessdesk', {
       return () => ipcRenderer.removeListener('harnessdesk:app-page', receive)
     },
   },
-  browserFocused: (request) => {
+  browserFocused: (request, error) => {
     if (Number.isInteger(request)) {
-      ipcRenderer.send('harnessdesk:browser-focused', { request })
+      ipcRenderer.send('harnessdesk:browser-focused', { request, error })
     }
   },
   onBrowserViewport: shareIpc('harnessdesk:browser-viewport', (handler, request) => handler(request)),
@@ -234,12 +234,10 @@ contextBridge.exposeInMainWorld('harnessdesk', {
     return () => ipcRenderer.removeListener('harnessdesk:browser-show', listener)
   },
   onBrowserClose: shareIpc('harnessdesk:browser-close', (handler, request) => handler({ profile: request?.profile ?? null })),
-  // Before the tools act, the driven tab has to be the tab on screen:
-  // Chromium stops rasterising a <webview> nobody is looking at.
+  // Before a fronted command, the renderer checks the specific guest.
   onBrowserFocus: (handler) => {
     if (typeof handler !== 'function') return () => {}
-    const listener = (_event, request) =>
-      handler({ profile: request?.profile ?? null, request: request?.request })
+    const listener = (_event, request) => handler(request)
     ipcRenderer.on('harnessdesk:browser-focus', listener)
     return () => ipcRenderer.removeListener('harnessdesk:browser-focus', listener)
   },
