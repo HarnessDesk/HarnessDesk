@@ -8,7 +8,7 @@ import { lstat, readdir, readFile, rm } from './plain-fs.js'
 import { parsePorcelain } from './porcelain.js'
 import { holdRoots, rootHeld } from './workspace.js'
 import { HistoryUnread, worktreeEntryOf, type Checkout } from './worktree-entry.js'
-import { mountedIn, otherDiskAt } from './worktree-mounts.js'
+import { mountedIn, MOUNTS_UNTOLD, MountsUntold, otherDiskAt } from './worktree-mounts.js'
 import { whileLooking } from './worktree-removal.js'
 import { each, isWorst, ownOnTop, ownWithin, Tracked, worstFirst, type Found } from './worktree-output.js'
 import { rewritten, shortCommit, trackedFile, unnamedCommits, type Disk, type TrackedFile } from './worktree-written.js'
@@ -213,7 +213,8 @@ const read = (...look: Parameters<typeof readNow>): Promise<WorktreeContents> =>
 const readNow = async (at: string | Checkout, options: { readonly deadlineMs?: number }, work: (git: CheckoutReader, disk: Disk, signal: AbortSignal) => Promise<WorktreeContents>): Promise<WorktreeContents> => {
   const path = typeof at === 'string' ? at : at.folder
   const unknown = (reason: string): WorktreeContents => ({ holds: 'unknown', output: [], own: [], changed: [], repository: false, reason })
-  const late = 'its files could not be read in time', tooLate = (): WorktreeContents => ({ ...unknown(late), late: true })
+  let listing = false
+  const late = 'its files could not be read in time', tooLate = (): WorktreeContents => ({ ...unknown(listing ? MOUNTS_UNTOLD : late), late: true })
   if (rootHeld(path)) return tooLate()
   const deadline = new AbortController(), pending = new Set<Promise<unknown>>()
   const ended = new Promise<never>((_, reject) => deadline.signal.addEventListener('abort', () => reject(new Unreadable(late)), { once: true }))
@@ -230,7 +231,10 @@ const readNow = async (at: string | Checkout, options: { readonly deadlineMs?: n
   }
   try {
     const reading = (async () => {
-      const checkout = typeof at === 'string' ? await disk(() => worktreeEntryOf(at)) : at, [place] = await mountedIn(checkout.folder)
+      const checkout = typeof at === 'string' ? await disk(() => worktreeEntryOf(at)) : at
+      listing = true
+      const [place] = await mountedIn(checkout.folder)
+      listing = false
       if (place !== undefined) return { ...unknown(otherDiskAt(place)), otherDisk: true as const }
       return readCheckout(checkout, limitsOf(deadline.signal), git => work(git, disk, deadline.signal))
     })()
@@ -241,6 +245,7 @@ const readNow = async (at: string | Checkout, options: { readonly deadlineMs?: n
       if (pending.size) holdRoots([resolve(path)], [...pending])
       return tooLate()
     }
+    if (error instanceof MountsUntold) return { ...unknown(MOUNTS_UNTOLD), late: true }
     if (error instanceof HistoryUnread) return { ...unknown(error.reason), historyUnread: true }
     const file = (error as NodeJS.ErrnoException).path
     const name = typeof file === 'string' ? relative(path, file) : ''

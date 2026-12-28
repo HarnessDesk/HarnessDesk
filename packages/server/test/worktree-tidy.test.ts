@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
-import { execFileSync, spawn } from 'node:child_process'
+import childProcess, { execFileSync, spawn } from 'node:child_process'
 import fsPromises, { access, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -10,7 +11,7 @@ import type { RuntimeProcess } from '@harnessdesk/protocol'
 import { Host } from '../src/host.js'
 import { Logger } from '../src/log.js'
 import { StateStore } from '../src/state.js'
-import { Worktrees } from '../src/worktree.js'
+import { remove, Worktrees } from '../src/worktree.js'
 import { removalsSettled } from '../src/worktree-removal.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
 import { exists, fixture, git, PACKAGES, put, real, RealTerminals, TASK, until } from './fixtures/tidy-desk.js'
@@ -225,6 +226,33 @@ process.exit(require('node:child_process').spawnSync(${JSON.stringify(real)}, ar
   await assert.rejects(host.call('session/discardIgnoredWorktree', { ...own.chat, stamp }), (error: Error) => /it holds \.env/.test(error.message) && !('wireCode' in error && error.wireCode))
   await host.call('session/discardIgnoredWorktree', { ...chat, stamp })
   assert.equal(await exists(tree.path), false)
+})
+
+test('a list of mounts that fails or hangs keeps the worktree in one plain sentence, and is asked for again', { skip: process.platform !== 'darwin' && process.platform !== 'linux' }, async t => {
+  const { repo, host, keep } = await fixture(t), realExec = childProcess.execFile as (...all: unknown[]) => unknown, timer = globalThis.setTimeout
+  const reason = 'it could not be told whether another disk is mounted in it', message = `The worktree was kept, because ${reason}.`
+  for (const [how, script] of [['fails', 'echo no >&2; exit 64'], ['hangs', 'exec sleep 30']] as const) await t.test(how, async t => {
+    const { tree, chat } = await keep(`List ${how}`, PACKAGES), stamp = (await host.call('session/keptWorktreeReview', chat)).stamp!
+    let asked = 0
+    const mocks = [t.mock.method(childProcess, 'execFile', ((file: string, args: readonly string[], ...rest: unknown[]) => {
+      const mounts = file === '/sbin/mount' || file === 'cat' && args[0] === '/proc/self/mountinfo'
+      if (mounts) asked++
+      return realExec(...mounts ? ['/bin/sh', ['-c', script]] : [file, args], ...rest)
+    }) as never), t.mock.method(globalThis, 'setTimeout', ((work: () => void, ms?: number, ...rest: []) => timer(work, ms === 20_000 ? 700 : ms, ...rest)) as typeof setTimeout)]
+    syncBuiltinESMExports()
+    try {
+      const review = await host.call('session/keptWorktreeReview', chat)
+      assert.deepEqual([review.unread, review.stamp], [reason, null])
+      // `worktreeLate` is what the batch asks for once more at its end.
+      await assert.rejects(host.call('session/discardIgnoredWorktree', { ...chat, stamp }), { message, wireCode: 'worktreeLate' })
+      await assert.rejects(host.call('session/worktreePreview', chat), { message })
+      await assert.rejects(remove(tree.path, { stateDir: join(repo, '..', 'home'), onlyOutput: true }), { message, wireCode: 'worktreeLate' })
+      assert.ok(asked >= 4)
+    } finally { for (const one of mocks) one.mock.restore(); syncBuiltinESMExports() }
+    assert.equal(await exists(join(tree.path, 'node_modules')), true)
+    await host.call('session/discardIgnoredWorktree', { ...chat, stamp })
+    assert.equal(await exists(tree.path), false)
+  })
 })
 
 test('a kept worktree on no branch goes when a branch or a tag of the project has its commit, and the question names that one', async t => {

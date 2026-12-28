@@ -193,7 +193,7 @@ test('not even one that knows the names we gave them, while the deletion stands 
       return t.mock.method(fsPromises, name, async (...args: unknown[]) => {
         const found = await real(...args)
         // What was asked for before the look has its answer by then.
-        if (String(args[0]).startsWith(aside) && step++ === at) looking = whileLooking(async () => { await new Promise(resolve => setTimeout(resolve, 10)); if (existsSync(aside)) program(aside) })
+        if (String(args[0]).startsWith(aside) && step++ === at) looking = whileLooking(async () => { await new Promise(resolve => setTimeout(resolve, 10)); try { program(aside) } catch (error) { if (existsSync(aside)) throw error /* The last of it went meanwhile. */ } })
         return found
       })
     })

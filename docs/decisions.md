@@ -838,7 +838,9 @@ characters of Git's progress.
 - **Another disk keeps the folder.** The system's list of mounts is asked at every look and
   once more right before the folder is moved, because a disk can come in between, and one
   whose folder has moved cannot be taken out again. An empty list is no answer, since the
-  disk the system runs from is always on it, and keeps the folder too. The deletion does not go into a folder of
+  disk the system runs from is always on it, and keeps the folder too. When the list
+  fails, hangs or is empty, the person reads that this could not be told, never a program's
+  own words, and the batch asks once more at its end. The deletion does not go into a folder of
   another disk either. Windows has no such list, so there only that second check holds.
 - **Renamed first, looked at after.** The first version looked and then renamed,
   and an edit saved in between went with the folder. Going through build output
