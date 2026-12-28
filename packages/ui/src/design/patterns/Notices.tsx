@@ -118,6 +118,12 @@ export type NoticeMessage = {
    * toast draws it.
    */
   readonly place?: NoticeAct
+  /**
+   * Ends what the message says still runs ("Archived. It is still working."),
+   * beside the action. The one second button a toast may have: what it ends goes
+   * on unseen, and nothing else on the screen reaches it. Only a toast draws it.
+   */
+  readonly stop?: NoticeAct
   /** When it was raised, for the inbox's time column. */
   readonly at?: number
   /** Only the inbox keeps read state. */
@@ -845,6 +851,7 @@ export const showToast = (
     ...(how.persist ? { duration: how.stay ? Number.POSITIVE_INFINITY : FAILURE_TOAST_MS, closeButton: true } : {}),
     ...(body ? { description: body } : {}),
     ...(message.action ? { action: { label: message.action.label, onClick: message.action.onSelect } } : {}),
+    ...(message.stop ? { cancel: { label: message.stop.label, onClick: message.stop.onSelect } } : {}),
   }
   const id = message.tone === 'danger' ? toast.error(message.title, options)
     : message.tone === 'warning' ? toast.warning(message.title, options)

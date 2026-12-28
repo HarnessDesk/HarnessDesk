@@ -39,11 +39,12 @@ import { resumeSeatSession } from '../session-resume.js'
 import { OpenUnavailableError } from '../open-coordinator.js'
 import { laneEnvironmentFor } from '../goals/lane-environment.js'
 import type { TestCheckout } from '../session-index.js'
+import { terminalOwner, type TerminalActivity } from '../terminals.js'
 import { grantedSession } from '../grants/settings.js'
 import { assertAbsoluteCwd, CONFINE_DEADLINE_MS, workspaceActionPath } from '../workspace.js'
 import type { HostContext, MethodsUnder } from './context.js'
 import { checkOption } from './runtimes.js'
-import { queueTurn } from './turns.js'
+import { queueTurn, stopAsPerson } from './turns.js'
 
 const OPTION_CALLER_WAIT_MS = 5_000
 
@@ -239,10 +240,15 @@ export const removeUnsent = async (ctx: HostContext, at: { readonly runtime: Run
 }
 
 /** Archive authority and worktree cleanup are shared by the row and Team wrap. */
-export const archiveConversation = async (ctx: HostContext, params: { runtime: RuntimeId; sessionId: SessionId; archived: boolean }, check: () => void = () => {}) => {
+export const archiveConversation = async (ctx: HostContext, params: HostParams<'session/archive'>, check: () => void = () => {}): Promise<HostResult<'session/archive'>> => {
   check()
   const runtime = ctx.runtimes.resolve(params)
   const id = makeSessionId(params.sessionId)
+  // Stop comes from the notice of an archive that found something running: the conversation is in the archive already.
+  if (params.archived && params.stop && ctx.sessionIndex.archived(runtime.info.id, id)) {
+    await stopRunning(ctx, runtime.info.id, id)
+    return settleArchived(ctx, runtime.info.id, id)
+  }
   if (runtime.historyAuthorityKnown?.() === false) await ctx.runtimes.ensureStarted(runtime)
   check()
   if (!params.archived && !runtime.info.capabilities.archiveHistory) await ctx.archive.requireReadable()
@@ -263,13 +269,57 @@ export const archiveConversation = async (ctx: HostContext, params: { runtime: R
   if (params.archived && runtime.info.capabilities.resume) await ctx.sessions.releaseQuiet({ runtime: runtime.info.id, sessionId: id })
   check()
   ctx.sessionIndex.setArchived(runtime.info.id, id, params.archived)
+  if (params.archived) return settleArchived(ctx, runtime.info.id, id, !remembered)
+  return restored.warning ? { warning: restored.warning } : null
+}
+
+/** What goes on in an archived conversation that nobody sees any more: its turn, and what its terminals run. */
+const stillRunning = async (ctx: HostContext, runtime: RuntimeId, id: SessionId): Promise<TerminalActivity> => {
+  const terminals = await ctx.terminals.activity(terminalOwner(runtime, id), ctx.sessionWorktrees.endingFolder(runtime, id))
+  const running = [isWorking(ctx, runtime, id) && 'It is still working.', terminals.running].filter(Boolean).join(' ')
+  return { ids: terminals.ids, ...(running ? { running } : {}) }
+}
+
+const isWorking = (ctx: HostContext, runtime: RuntimeId, id: SessionId): boolean => {
+  const record = ctx.registry.get(runtime, id)
+  return !!record && (isBusy(record.session) || record.running.size > 0)
+}
+
+const STOP_WAIT_MS = 10_000
+/** The person pressed Stop in the archive's notice: its turn and its terminals end. */
+const stopRunning = async (ctx: HostContext, runtime: RuntimeId, id: SessionId): Promise<void> => {
+  if (isWorking(ctx, runtime, id)) {
+    await stopAsPerson(ctx, { runtime, sessionId: id })
+    // The agent answers a stop when it has taken it, and ends its turn a moment later.
+    for (const until = Date.now() + STOP_WAIT_MS; isWorking(ctx, runtime, id) && Date.now() < until;) await new Promise(resolve => setTimeout(resolve, 50))
+  }
+  const { ids } = await ctx.terminals.activity(terminalOwner(runtime, id), ctx.sessionWorktrees.endingFolder(runtime, id))
+  await Promise.all(ids.map(terminal => ctx.terminals.close(terminal)))
+}
+
+/** The terminals of a conversation that is gone end with it, unless one still runs something: then its worktree stays. */
+export const endIdleTerminals = async (ctx: HostContext, runtime: RuntimeId, id: SessionId): Promise<void> => {
+  const { ids, running } = await ctx.terminals.activity(terminalOwner(runtime, id), ctx.sessionWorktrees.endingFolder(runtime, id))
+  if (!running) await Promise.all(ids.map(terminal => ctx.terminals.close(terminal)))
+}
+
+/** The archive's part with the worktree. While something runs it stays; terminals at their prompt end before it goes. */
+const settleArchived = async (ctx: HostContext, runtime: RuntimeId, id: SessionId, unread = false): Promise<HostResult<'session/archive'>> => {
   // What archiving does with the worktree is the person's setting
   // (Settings › Archive); removing it, branch kept, is the default.
-  const mode = params.archived ? archiveWorktreeOf(ctx.state.state.preferences) : 'remove'
-  const warning = !params.archived ? restored.warning
-    : mode === 'keep' ? await ctx.sessionWorktrees.reconcile(runtime.info.id, id).then(() => undefined)
-    : await ctx.sessionWorktrees.cleanup(runtime.info.id, id, !remembered, mode === 'removeAndDeleteMerged')
-  return warning ? { warning } : null
+  const mode = archiveWorktreeOf(ctx.state.state.preferences)
+  const { ids, running } = await stillRunning(ctx, runtime, id)
+  if (running) {
+    const stays = mode !== 'keep' && await ctx.sessionWorktrees.holdRunning(runtime, id)
+    return { running, ...(stays ? { warning: 'Its worktree stays.' } : {}) }
+  }
+  if (mode === 'keep') {
+    await ctx.sessionWorktrees.reconcile(runtime, id)
+    return null
+  }
+  if (ctx.sessionWorktrees.endingFolder(runtime, id)) await Promise.all(ids.map(terminal => ctx.terminals.close(terminal)))
+  const outcome = await ctx.sessionWorktrees.cleanup(runtime, id, unread, mode === 'removeAndDeleteMerged')
+  return outcome.warning || outcome.went ? outcome : null
 }
 
 const leavingArchive = new WeakMap<HostContext, Map<string, Promise<void>>>()
@@ -719,7 +769,8 @@ export const sessionMethods = {
     ctx.sessions.discardConflictOwners(conflictOwners)
     await ctx.loadouts.forget(runtime.info.id, id)
     ctx.sessionIndex.deleted(runtime.info.id, id)
-    const worktreeWarning = await ctx.sessionWorktrees.cleanup(runtime.info.id, id, !remembered)
+    await endIdleTerminals(ctx, runtime.info.id, id)
+    const { warning: worktreeWarning } = await ctx.sessionWorktrees.cleanup(runtime.info.id, id, !remembered)
     let archiveWarning: string | undefined
     try { await ctx.archive.forget(runtime.info.id, id) }
     catch (error) {

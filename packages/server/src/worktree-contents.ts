@@ -36,6 +36,23 @@ export interface WorktreeContents {
   readonly reason?: string
 }
 
+/** At most three names, in words. */
+const named = (names: readonly string[]): string => {
+  const shown = names.slice(0, 3), more = names.length - shown.length
+  const last = more ? `${more} more` : shown.length > 1 ? shown.pop()! : null
+  return `${shown.join(', ')}${last ? ` and ${last}` : ''}`
+}
+
+/** Why a worktree stays, as the end of "because …": with the names of what is only there. */
+export const whyKept = ({ changed, own, reason }: WorktreeContents): string => reason ?? (
+  !changed.length ? `it holds ${named(own)}`
+  : `it has changes that are not committed: ${named([...changed].sort())}${own.length ? `. It also holds ${named(own)}` : ''}`)
+
+/** Refuses a removal nobody was asked about: the folder holds something of the person's, or it cannot be told. */
+export class WorktreeHeldError extends Error {
+  constructor(readonly contents: WorktreeContents) { super(`The worktree was kept, because ${whyKept(contents)}.`) }
+}
+
 /** The folders that are made again, and the file beside each that says so. `.venv` carries its own. */
 const MADE_BY: Readonly<Record<string, string>> = {
   node_modules: 'package.json', dist: 'package.json', build: 'package.json', '.build': 'Package.swift', target: 'Cargo.toml',
@@ -157,6 +174,7 @@ const readContents = async (root: string, disk: Disk, signal: AbortSignal): Prom
     else if (found.own.length) { own.push(...found.own); repository ||= found.repository }
     else output.push(entry.path)
   }
+  own.sort()
   return { holds: own.length || changed.length ? 'own' : 'output', output, own, changed, repository }
 }
 

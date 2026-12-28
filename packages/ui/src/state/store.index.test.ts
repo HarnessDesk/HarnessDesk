@@ -255,6 +255,36 @@ it('says where an archived conversation went, with Undo and a link there (round 
   expect(open).toHaveBeenCalledWith({ kind: 'settings', route: { kind: 'section', section: 'archive', focus: null } })
 })
 
+it('says what still runs for an archived conversation, with Stop beside Undo, and what became of its worktree', async () => {
+  change([row('one')])
+  request.mockImplementation((async (method: HostMethodName, params: { stop?: boolean }) => method !== 'session/archive' ? null
+    : params.stop ? { went: 'Its worktree was removed with its packages and build output; the branch stays.' }
+    : { running: 'Its terminal still runs python3.', warning: 'Its worktree stays.' }) as never)
+  await store.archiveSession(sessionId('one'), runtime, 'Greeting test')
+  const said = store.getSnapshot().notices.at(-1)!
+  expect(said.message).toBe('Archived "Greeting test". Its terminal still runs python3. Its worktree stays.')
+  expect([said.stop?.label, said.action?.label]).toEqual(['Stop', 'Undo'])
+  said.stop!.run()
+  await vi.waitFor(() => expect(store.getSnapshot().notices.at(-1)!.message).toBe('Stopped. Its worktree was removed with its packages and build output; the branch stays.'))
+  expect(request).toHaveBeenLastCalledWith('session/archive', { runtime, sessionId: 'one', archived: true, stop: true })
+  const ended = store.getSnapshot().notices.at(-1)!
+  expect([ended.stop, ended.action?.label, ended.subject]).toEqual([undefined, 'Undo', said.subject])
+})
+
+it('counts what still runs when several are archived, and stops only those', async () => {
+  const rows = [row('one'), row('two'), row('three')]
+  change(rows)
+  request.mockImplementation((async (method: HostMethodName, params: { sessionId: string; stop?: boolean }) =>
+    method === 'session/archive' && params.sessionId !== 'two' && !params.stop ? { running: 'It is still working.', warning: 'Its worktree stays.' } : null) as never)
+  await store.archiveSessions(rows)
+  const said = store.getSnapshot().notices.at(-1)!
+  expect(said.message).toBe('Archived 3 sessions. 2 are still running. 2 worktrees stayed for review.')
+  request.mockClear()
+  said.stop!.run()
+  await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2))
+  expect(request.mock.calls.map(([, params]: readonly unknown[]) => (params as { sessionId: string }).sessionId).sort()).toEqual(['one', 'three'])
+})
+
 it('does not schedule list reloads from title or turn events', async () => {
   vi.useFakeTimers()
   try {

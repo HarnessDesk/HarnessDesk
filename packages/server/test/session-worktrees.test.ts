@@ -33,7 +33,8 @@ async function fixture(t: { after(fn: () => Promise<void>): void }, detached = f
   if (linkedHome) { await mkdir(join(root, 'data')); await symlink(join(root, 'data'), home, 'junction') }
   execFileSync('git', ['init', '-q', '-b', 'main', repo])
   await writeFile(join(repo, 'tracked.txt'), 'original\n')
-  await writeFile(join(repo, '.gitignore'), '.env\nignored/\n')
+  await writeFile(join(repo, 'package.json'), '{}\n')
+  await writeFile(join(repo, '.gitignore'), '.env\nignored/\nnode_modules/\n')
   git(repo, 'add', '.'); git(repo, 'commit', '-qm', 'Synthetic initial commit')
   const host = new Host({ state: new StateStore(join(home, 'state.json')), builtinAgents: join(home, 'agents'),
     libraryHome: join(home, 'library'), logger: new Logger('test', { level: 'error', console: false }) })
@@ -46,6 +47,17 @@ async function fixture(t: { after(fn: () => Promise<void>): void }, detached = f
   const session = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: tree.path } })
   const pointer = { runtime: runtime.info.id, sessionId: session.id }
   return { root, repo, home, host, runtime, worktrees, tree, session, pointer }
+}
+
+/** A file in installed packages: with only such files in it, the batch may take a worktree. */
+const PACKAGE = join('node_modules', 'some', 'index.js')
+/** Archived when it held an `.env`, so it was kept; by now there are only packages in it. */
+const keepWithPackages = async (host: Host, pointer: { runtime: never; sessionId: never } | Record<string, unknown>, path: string, text = 'synthetic package') => {
+  await writeFile(join(path, '.env'), 'synthetic value')
+  await host.call('session/archive', { ...pointer, archived: true } as never)
+  await rm(join(path, '.env'))
+  await mkdir(dirname(join(path, PACKAGE)), { recursive: true })
+  await writeFile(join(path, PACKAGE), text)
 }
 
 test('archiving a test conversation leaves the checkout that holds the tested commit', async t => {
@@ -210,7 +222,7 @@ describe('conversation-owned worktrees', { concurrency: 4 }, () => {
     await host.call('session/remove', { ...pointer, removed: true })
     assert.equal(await exists(tree.path), true)
     await host.call('session/remove', { ...pointer, removed: false })
-    assert.match((await host.call('session/delete', pointer)).warning ?? '', /was kept, because it has files Git ignores, such as installed packages\. Check it/)
+    assert.match((await host.call('session/delete', pointer)).warning ?? '', /was kept, because it holds \.env\. Check it/)
     assert.equal(await exists(tree.path), true)
     const db = new DatabaseSync(join(home, 'sessions.sqlite'))
     try { assert.equal(db.prepare('SELECT state FROM session_worktrees WHERE id=?').get(pointer.sessionId)?.state, 'kept') }
@@ -803,22 +815,20 @@ describe('conversation-owned worktrees', { concurrency: 4 }, () => {
     })
   })
 
-  test('batch discard only accepts reviewed ignored files and rechecks each worktree', async t => {
+  test('batch discard only accepts reviewed packages and build output and rechecks each worktree', async t => {
     const { host, repo, runtime, tree, pointer, worktrees } = await fixture(t)
     const review = (p: typeof pointer) => host.call('session/keptWorktreeReview', p)
     const discard = (p: typeof pointer, stamp: string) =>
       host.call('session/discardIgnoredWorktree', { ...p, stamp })
     const keep = async (name: string, edit?: (path: string) => Promise<void>) => {
       const checkout = await worktrees.create(repo, { name })
-      await writeFile(join(checkout.path, '.env'), 'synthetic ignored content')
-      await edit?.(checkout.path)
       const session = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: checkout.path } })
       const owner = { ...pointer, sessionId: session.id }
-      await host.call('session/archive', { ...owner, archived: true })
+      await keepWithPackages(host, owner, checkout.path)
+      await edit?.(checkout.path)
       return { checkout, owner }
     }
-    await writeFile(join(tree.path, '.env'), 'synthetic ignored content')
-    await host.call('session/archive', { ...pointer, archived: true })
+    await keepWithPackages(host, pointer, tree.path)
     const eligible = await review(pointer)
     assert.ok(eligible.stamp && eligible.bytes && eligible.bytes > 0)
     const dirty = await keep('Dirty', path => writeFile(join(path, 'untracked.txt'), 'uncommitted'))
@@ -826,13 +836,13 @@ describe('conversation-owned worktrees', { concurrency: 4 }, () => {
     assert.equal(dirtyReview.modified, true)
     assert.equal(dirtyReview.stamp, null)
     const committed = await keep('Committed', async path => {
-      await rm(join(path, '.env'))
+      await rm(join(path, 'node_modules'), { recursive: true })
       await writeFile(join(path, 'tracked.txt'), 'unique commit')
     })
     git(committed.checkout.path, 'commit', '-am', 'Retain synthetic commit')
     const head = git(committed.checkout.path, 'rev-parse', 'HEAD')
     const committedReview = await review(committed.owner)
-    assert.equal(committedReview.ignored, false)
+    assert.deepEqual(committedReview.own, [])
     assert.ok(committedReview.stamp, 'a retained branch is sufficient')
     await discard(committed.owner, committedReview.stamp)
     assert.equal(await exists(committed.checkout.path), false)
@@ -843,8 +853,8 @@ describe('conversation-owned worktrees', { concurrency: 4 }, () => {
     const changed = await keep('Changed')
     const confirmed = await review(changed.owner)
     assert.ok(confirmed.stamp)
-    await writeFile(join(changed.checkout.path, '.env'), 'Synthetic ignored content')
-    await assert.rejects(discard(changed.owner, confirmed.stamp), /changed/i)
+    await writeFile(join(changed.checkout.path, '.env'), 'KEY=one')
+    await assert.rejects(discard(changed.owner, confirmed.stamp), /was kept, because it holds \.env/)
     assert.equal(await exists(join(changed.checkout.path, '.env')), true)
     assert.equal(await host.call('session/discardWorktreeStatus', { ...changed.owner, path: changed.checkout.path }), 'kept')
     await discard(pointer, eligible.stamp)
@@ -857,8 +867,7 @@ describe('conversation-owned worktrees', { concurrency: 4 }, () => {
     for (const by of ['git', 'hand'] as const) for (const put of ['a worktree', 'a link'] as const) for (const when of ['before the review', 'after the review'] as const) await t.test(`${put} put there by ${by}, ${when}`, async t => {
       const fixed = await fixture(t)
       const { host, pointer, tree, repo, root } = fixed
-      await writeFile(join(tree.path, '.env'), 'kept value')
-      await host.call('session/archive', { ...pointer, archived: true })
+      await keepWithPackages(host, pointer, tree.path, 'kept value')
       // Nothing unsaved in it, so only whose it is can keep it.
       const neighbour = await openNeighbour(fixed, false)
       const aside = join(root, 'moved-aside')
@@ -878,15 +887,14 @@ describe('conversation-owned worktrees', { concurrency: 4 }, () => {
         await assert.rejects(host.call('session/keptWorktreeReview', pointer), { message: NOT_OURS })
       }
       await neighbour.survives(put === 'a link' ? neighbour.tree.path : tree.path)
-      assert.equal(await readFile(join(aside, '.env'), 'utf8'), 'kept value')
+      assert.equal(await readFile(join(aside, PACKAGE), 'utf8'), 'kept value')
     })
   })
 
   test('batch discard and Discard ask whose the worktree is first, and again after the last read', async t => {
     for (const verb of ['batch discard', 'Discard'] as const) for (const when of ['first', 'after the last read'] as const) await t.test(`${verb}, ${when}`, async t => {
       const { host, pointer, tree, home } = await fixture(t)
-      await writeFile(join(tree.path, '.env'), 'kept value')
-      await host.call('session/archive', { ...pointer, archived: true })
+      await keepWithPackages(host, pointer, tree.path, 'kept value')
       // The folder, its branch, commit and files all stay as reviewed: only the mark says it is another's.
       const file = await markOf(tree.path), own = await readFile(file, 'utf8')
       const another = `${JSON.stringify([pointer.runtime, 'another-conversation'])}\n`
@@ -908,7 +916,7 @@ describe('conversation-owned worktrees', { concurrency: 4 }, () => {
         }
         await assert.rejects(ask(when === 'first' ? () => writeFile(file, another) : undefined), { message: NOT_OURS })
         assert.equal(reads, when === 'first' ? 0 : 1, 'refused at the place this case is about')
-        assert.equal(await readFile(join(tree.path, '.env'), 'utf8'), 'kept value')
+        assert.equal(await readFile(join(tree.path, PACKAGE), 'utf8'), 'kept value')
         await writeFile(file, own)
         await ask()
         assert.equal(await exists(tree.path), false)
@@ -933,7 +941,7 @@ describe('conversation-owned worktrees', { concurrency: 4 }, () => {
       await host.call('session/archive', { ...pointer, archived: true })
       const review = await host.call('session/keptWorktreeReview', pointer)
       assert.equal(review.stamp, null)
-      assert.equal(review.holdsRepository, true)
+      assert.deepEqual(review.own, ['ignored/'])
       const individual = await host.call('session/worktreePreview', pointer)
       assert.equal(individual.holdsRepository, true)
       await assert.rejects(host.call('session/discardIgnoredWorktree', { ...pointer, stamp: individual.stamp }), /Review/)
@@ -949,7 +957,7 @@ describe('conversation-owned worktrees', { concurrency: 4 }, () => {
     await host.call('session/archive', { ...pointer, archived: true })
     const review = await host.call('session/keptWorktreeReview', pointer)
     assert.equal(review.modified, false)
-    assert.equal(review.holdsRepository, true)
+    assert.ok(review.own.includes('vendor/mirror/HEAD'))
     assert.equal(review.stamp, null)
   })
 
@@ -981,12 +989,12 @@ describe('conversation-owned worktrees', { concurrency: 4 }, () => {
       git(tree.path, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', source, 'component')
       git(tree.path, 'commit', '-qm', 'Track the component')
       if (!initialized) git(tree.path, 'submodule', 'deinit', '--', 'component')
-      await writeFile(join(tree.path, '.env'), 'synthetic ignored file')
-      await host.call('session/archive', { ...pointer, archived: true })
+      await keepWithPackages(host, pointer, tree.path)
       const review = await host.call('session/keptWorktreeReview', pointer)
       assert.equal(review.modified, false)
-      assert.equal(review.holdsRepository, initialized)
-      assert.equal(review.stamp === null, initialized)
+      // Taken out of the folder, its commits are still in Git's entry for this worktree and go with it.
+      assert.equal(review.holdsRepository, true)
+      assert.equal(review.stamp, null)
       assert.equal((await host.call('session/worktreePreview', pointer)).holdsRepository, initialized)
       assert.equal(await exists(join(tree.path, 'component', '.git')), initialized)
     })
@@ -999,7 +1007,7 @@ describe('conversation-owned worktrees', { concurrency: 4 }, () => {
     await host.call('session/archive', { ...pointer, archived: true })
     const review = await host.call('session/keptWorktreeReview', pointer)
     assert.equal(review.inUse, true)
-    assert.equal(review.ignored, true)
+    assert.deepEqual(review.own, ['.env'])
     assert.ok(review.bytes && review.bytes > 0)
     assert.equal(review.stamp, null)
   })
@@ -1007,16 +1015,15 @@ describe('conversation-owned worktrees', { concurrency: 4 }, () => {
   test('reuses the review on a second visit but invalidates it after a discard refusal', async t => {
     const { host, pointer, tree } = await fixture(t)
     const file = join(tree.path, '.env')
-    await writeFile(file, 'first')
-    await host.call('session/archive', { ...pointer, archived: true })
+    await keepWithPackages(host, pointer, tree.path)
     const first = await host.call('session/keptWorktreeReview', pointer)
     assert.ok(first.stamp)
     await writeFile(file, 'a larger value')
     assert.deepEqual(await host.call('session/keptWorktreeReview', pointer), first)
-    await assert.rejects(host.call('session/discardIgnoredWorktree', { ...pointer, stamp: first.stamp }), /changed/i)
+    await assert.rejects(host.call('session/discardIgnoredWorktree', { ...pointer, stamp: first.stamp }), /was kept, because it holds \.env/)
     const refreshed = await host.call('session/keptWorktreeReview', pointer)
-    assert.notEqual(refreshed.stamp, first.stamp)
-    assert.ok(refreshed.bytes! > first.bytes!)
+    assert.equal(refreshed.stamp, null)
+    assert.deepEqual(refreshed.own, ['.env'])
   })
 
   test('automatic cleanup keeps a detached checkout and its unique HEAD', async t => {
@@ -1118,9 +1125,9 @@ describe('conversation-owned worktrees', { concurrency: 4 }, () => {
   test('force is confined to confirmed Discard and dirty Storage cleanup', async () => {
     const source = await readFile(new URL('../../src/session-worktrees.ts', import.meta.url), 'utf8')
     assert.equal((source.match(/force:\s*true/g) ?? []).length, 2)
-    assert.ok(source.includes('dirty ? { force: true, expectedInventory: approved.key }'))
+    assert.ok(source.includes('dirty ? { force: true } : { onlyOutput: true }'))
     assert.ok(source.lastIndexOf('force: true') > source.indexOf('discard(runtime:'))
-    assert.ok(source.includes('keepIgnored: true'))
+    assert.ok(source.includes('onlyOutput: true'))
   })
 })
 
@@ -1166,11 +1173,10 @@ process.exit(spawnSync(${JSON.stringify(gitBinary)}, args, { stdio: 'inherit' })
   })
 })
 
-test('batch discard checks the inventory after Git prepares the removal', async t => {
+test('batch discard looks into the folder again after Git prepares the removal', async t => {
   const { root, host, pointer, tree } = await fixture(t)
   const file = join(tree.path, '.env')
-  await writeFile(file, 'original')
-  await host.call('session/archive', { ...pointer, archived: true })
+  await keepWithPackages(host, pointer, tree.path)
   const { stamp } = await host.call('session/keptWorktreeReview', pointer)
   assert.ok(stamp)
   const gitBinary = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
@@ -1187,7 +1193,7 @@ process.exit(result.status ?? 1)
   const originalPath = process.env.PATH
   process.env.PATH = `${shim}${delimiter}${originalPath}`
   try {
-    await assert.rejects(host.call('session/discardIgnoredWorktree', { ...pointer, stamp }), /changed/i)
+    await assert.rejects(host.call('session/discardIgnoredWorktree', { ...pointer, stamp }), /was kept, because it holds \.env/)
     assert.equal(await readFile(file, 'utf8'), 'replaced')
   } finally {
     process.env.PATH = originalPath
@@ -1200,8 +1206,7 @@ test('batch discard leaves a checkout whose HEAD or branch changes during the fi
     const head = git(tree.path, 'rev-parse', 'HEAD')
     const next = git(tree.path, 'commit-tree', 'HEAD^{tree}', '-p', head, '-m', 'Advance without editing files')
     git(tree.path, 'branch', 'alternate', head)
-    await writeFile(join(tree.path, '.env'), 'synthetic ignored file')
-    await host.call('session/archive', { ...pointer, archived: true })
+    await keepWithPackages(host, pointer, tree.path)
     const { stamp } = await host.call('session/keptWorktreeReview', pointer)
     assert.ok(stamp)
 
@@ -1214,7 +1219,7 @@ test('batch discard leaves a checkout whose HEAD or branch changes during the fi
 const { spawnSync } = require('node:child_process')
 const git = ${JSON.stringify(gitBinary)}
 const args = process.argv.slice(2)
-if (args.includes('--others') && args.includes('--ignored')) {
+if (args.includes('--ignored=matching')) {
   const moved = spawnSync(git, ${JSON.stringify(['-C', tree.path, ...change])}, { stdio: 'inherit' })
   if (moved.status !== 0) process.exit(moved.status ?? 1)
 }
@@ -1227,7 +1232,7 @@ process.exit(called.status ?? 1)
       await assert.rejects(host.call('session/discardIgnoredWorktree', { ...pointer, stamp }), /changed/i)
       assert.equal(git(tree.path, 'rev-parse', 'HEAD'), move === 'advance' ? next : head)
       assert.equal(git(tree.path, 'branch', '--show-current'), move === 'detach' ? '' : move === 'switch' ? 'alternate' : tree.branch)
-      assert.equal(await exists(join(tree.path, '.env')), true)
+      assert.equal(await exists(join(tree.path, PACKAGE)), true)
     } finally {
       process.env.PATH = originalPath
     }

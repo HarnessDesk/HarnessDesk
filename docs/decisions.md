@@ -310,7 +310,24 @@ or it cannot be told, and why.
   files of `node_modules` are not listed. That list, and a size for every file
   in it, was the wait of ten seconds and more.
 
-**The known limit:** an `.env` put deep inside `node_modules` is not seen.
+- **Asked again right before the folder goes.** An answer given to a list or a
+  question is only for showing. The removal reads the folder itself, last.
+- **What still runs keeps the folder.** A turn at work, or a terminal that runs
+  something, is said in the archive's notice with Stop beside Undo, because the
+  row and the pane are gone and nothing else shows it. A terminal at its prompt
+  ends with the folder. This is the one second button a toast may have.
+- **A folder and not a conversation.** Many old folders have no mark and were used
+  by several conversations, a writer and its reader, and the ownership rule
+  refuses those. Archive and the batch may take one when it holds only packages
+  and build output and every conversation recorded there is archived with none at
+  work. The list names them all. With anything of its own in it the refusal stands.
+- **The batch ends where the person says.** One folder that stays does not stop
+  the rest, Stop ends it after the folder in hand, and closing HarnessDesk leaves
+  each folder whole or gone.
+
+**The known limits:** an `.env` put deep inside `node_modules` is not seen. What a
+terminal runs is read from the system's list of processes. Where that says
+nothing, on Windows for one, an open terminal counts as one that runs something.
 
 **The rule: only what is shown to be packages or build output goes without a
 question. When it is unclear, the folder stays and says why.**

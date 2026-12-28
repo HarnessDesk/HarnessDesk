@@ -1184,23 +1184,33 @@ the confirmation shows the error and HarnessDesk keeps its copy for retry.
 If the files are on another disk, the confirmation points to Archive as a
 way to hide the conversation.
 
-**Worktrees follow the conversation.** Archive removes its clean managed
-worktree; Remove waits until Undo ends, and Delete everywhere removes it after
-the runtime accepts. A branch always stays. Uncommitted work, ignored content,
-a detached checkout or another active conversation keeps the checkout.
+**Worktrees follow the conversation.** Archive removes its managed worktree when
+there is nothing in it but what Git has, installed packages and build output;
+Remove waits until Undo ends, and Delete everywhere removes it after the runtime
+accepts. A branch always stays. When packages went too, the notice says "Its
+worktree was removed with its packages and build output; the branch stays", and
+Undo brings the worktree back without them. Uncommitted work, a file Git ignores
+that is not packages or build output (an `.env`, a log, a folder of pictures), a
+detached checkout or another active conversation keeps the checkout, and the
+notice names the files. What cannot be read keeps it too, with the reason.
+
+**Archiving a conversation that is still busy says so**: "It is still working." or
+"Its terminal still runs python3.", with **Stop** beside Undo. Its worktree stays
+while something runs; Stop ends it and then does what Archive does. A terminal at
+its prompt ends with the worktree.
 A test checkout is the exception when it is still at the exact commit you
 chose. Archive stops its servers and removes a clean copy unless you chose
 to keep worktrees. Returning restores that commit. Output such as screenshots
 and logs stays in the kept checkout. **Kept worktrees** lists the folders in
-Archive, with their Git state and sizes as they finish loading. The batch button
-counts the folders already reviewed and shows their total size. It keeps the
-branches, including their local commits. A folder with uncommitted changes, a
-detached checkout or another repository requires an individual review.
-Folders in use stay. Archive checks each folder again before discarding it and
-names any it could not discard. Any write to an ignored file since the review
-keeps the folder, a cache included: nobody works in a kept worktree.
-The button counts them as they go, and nobody has to wait there: the batch goes
-on in any other page, and says at the end how many went. Archiving a
+Archive, with their Git state and sizes as they finish loading. A folder several
+conversations used is one row with all their names. A row shows the files that are
+only there. The batch button counts the folders that hold only packages and build
+output and shows their total size. It keeps the branches, including their local
+commits. Every other folder requires an individual review. Folders in use stay.
+Archive looks into each folder again before discarding it, and names any it could
+not discard with the reason. "Discarding 12 of 32…" counts them as they go, and
+**Stop** ends the batch after the folder in hand. Nobody has to wait there: the
+batch goes on in any other page, and says at the end how many went. Archiving a
 conversation also closes the browser it worked in.
 **Review** opens the individual confirmation, which names what will be lost
 and asks again if that inventory changes, files inside submodules included. A kept detached checkout stays
@@ -1234,7 +1244,8 @@ When its agent says it was archived in the agent's own window, the row moves to
 Archive here too.
 
 Archiving several at once, from a selection or from a project's menu, answers
-with one notice: how many, how many worktrees stayed for review, Undo for all
+with one notice: how many, how many are still running (with Stop for those), how
+many worktrees stayed for review, Undo for all
 of them, and the way to Settings › Archive. The question a project's menu asks
 names the number that goes and keeps it while the rows leave the list. A
 Team's conversations stay until it is wrapped, and so does one that is still

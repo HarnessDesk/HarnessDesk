@@ -1175,6 +1175,17 @@ describe('an error toast', () => {
   })
 })
 
+it('puts Stop beside the action of a toast that says something still runs', () => {
+  const store = makeStore({}), stop = vi.fn()
+  act(() => { root.render(<StoreProvider store={store}><Notices /></StoreProvider>) })
+  act(() => (store as unknown as { pushNotice(notice: Omit<StoreNotice, 'id'>): void }).pushNotice({ level: 'info', message: 'Archived. It is still working.', at: 1,
+    action: { label: 'Undo', run: () => {} }, stop: { label: 'Stop', run: stop } }))
+  const [message] = showToast.mock.calls.at(-1)!
+  expect([message.action?.label, message.stop?.label]).toEqual(['Undo', 'Stop'])
+  message.stop!.onSelect()
+  expect(stop).toHaveBeenCalledOnce()
+})
+
 it('a deliberate retry of the same failing action replaces the toast on screen instead of stacking a second one', () => {
   const store = makeStore({})
   act(() => {

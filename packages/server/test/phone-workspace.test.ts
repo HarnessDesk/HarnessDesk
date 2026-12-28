@@ -1180,8 +1180,11 @@ for (const [verb, params] of [
   } as unknown as HostContext['runtimes'], names: { set: async () => {} } as unknown as HostContext['names'],
     archive: { requireReadable: async () => {}, set: async () => {} } as unknown as HostContext['archive'],
     servers: { close: async () => {} } as unknown as HostContext['servers'], sessionWorktrees: {
-      remember: async () => {}, prepare: async () => ({}), cleanup: async () => undefined,
+      remember: async () => {}, prepare: async () => ({}), endingFolder: () => null, cleanup: async () => ({}),
     } as unknown as HostContext['sessionWorktrees'],
+    // Archive says what still runs; here nothing is open.
+    registry: { get: () => undefined } as unknown as HostContext['registry'],
+    terminals: { activity: async () => ({ ids: [] }) } as unknown as HostContext['terminals'],
     // Archive reads the worktree setting; none stored is the default.
     state: { state: { preferences: {} } } as unknown as HostContext['state'] })
   try {

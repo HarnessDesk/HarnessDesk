@@ -4,10 +4,12 @@ import { Button, Chip, ConfirmDialog, InlineParts, Note, NoteList, Row, Rows, Ro
 import { sessionLabel } from '../lib/sessions'
 import { storageSize } from '../lib/storage-size'
 import { useSnapshot, useStore } from '../state/context'
-import { countOf, discardKept, pointerOf, saidOf, setDiscardBatch, showDiscardBatch, useDiscardBatch, type DiscardProblem, type KeptWorktree } from '../state/kept-worktrees'
+import { countOf, discardKept, pointerOf, saidOf, setDiscardBatch, showDiscardBatch, stopDiscarding, useDiscardBatch, type DiscardProblem, type KeptWorktree } from '../state/kept-worktrees'
 
 type Review = HostResult<'session/keptWorktreeReview'>
 const labelOf = (summary: SessionSummary) => sessionLabel(summary.title, summary.preview)
+/** What is only in the folder, as short as a chip: two names and how many more. */
+const ownOf = ({ own, ownCount }: Review) => `${own.slice(0, 2).join(', ')}${ownCount > 2 ? ` +${ownCount - 2}` : ''}`
 const totalOf = (rows: readonly KeptWorktree[]) => storageSize(rows.reduce((sum, row) => sum + row.bytes, 0))
 
 export const ArchiveKeptWorktrees = ({ sessions, active, onReview, onDiscarded }: {
@@ -19,11 +21,10 @@ export const ArchiveKeptWorktrees = ({ sessions, active, onReview, onDiscarded }
   const store = useStore()
   const { status: connection } = useSnapshot()
   const kept = useMemo(() => {
-    const folders = new Map<string, SessionSummary>()
-    for (const row of sessions) if (row.worktree?.state === 'kept' && !folders.has(row.worktree.path)) {
-      folders.set(row.worktree.path, row)
-    }
-    return [...folders].map(([path, summary]) => ({ path, summary }))
+    // A writer and its reader share one folder, and it is discarded for both.
+    const folders = new Map<string, SessionSummary[]>()
+    for (const row of sessions) if (row.worktree?.state === 'kept') folders.set(row.worktree.path, [...folders.get(row.worktree.path) ?? [], row])
+    return [...folders].map(([path, rows]) => ({ path, summary: rows[0]!, label: rows.map(labelOf).join(', ') }))
   }, [sessions])
   const [reviews, setReviews] = useState<{ kept: typeof kept; byPath: ReadonlyMap<string, Review | null> }>()
   const [confirmed, setConfirmed] = useState<readonly KeptWorktree[] | null>(null)
@@ -90,46 +91,48 @@ export const ArchiveKeptWorktrees = ({ sessions, active, onReview, onDiscarded }
   }, [connection, result, store])
 
   const byPath = reviews?.kept === kept ? reviews.byPath : undefined
-  const candidates = kept.flatMap(({ path, summary }) => {
+  const candidates = kept.flatMap(({ path, summary, label }) => {
     const review = byPath?.get(path)
-    return review?.stamp && review.bytes !== null ? [{ path, summary, stamp: review.stamp, bytes: review.bytes }] : []
+    return review?.stamp && review.bytes !== null ? [{ path, summary, label, stamp: review.stamp, bytes: review.bytes }] : []
   })
   const done = batch ? batch.discarded.size + batch.problems.length : 0
 
   if (!kept.length && !batch && !confirmed) return null
   return (
-    <Section title="Kept worktrees" action={(running || kept.length > 0) &&
+    <Section title="Kept worktrees" action={running ? <InlineParts>
+      <RowValue numeric><span role="status">Discarding {Math.min(done + 1, batch.worktrees.length)} of {batch.worktrees.length}…</span></RowValue>
+      <Button variant="outline" size="sm" disabled={batch.stopped} title="The folder in hand is finished first" onClick={() => stopDiscarding(store)}>{batch.stopped ? 'Stopping…' : 'Stop'}</Button>
+    </InlineParts> : kept.length > 0 &&
       <Button variant="outline" size="sm"
-        disabled={!candidates.length || running || result?.problems.some(problem => problem.outcome === 'checking')}
+        disabled={!candidates.length || result?.problems.some(problem => problem.outcome === 'checking')}
         onClick={() => setConfirmed(candidates)}>
-        {running ? `Discarding ${Math.min(done + 1, batch.worktrees.length)} of ${batch.worktrees.length}…`
-          : candidates.length ? `Discard ${candidates.length} · ${totalOf(candidates)}…` : 'Discard'}
+        {candidates.length ? `Discard ${candidates.length} · ${totalOf(candidates)}…` : 'Discard'}
       </Button>}>
       {result && <Note tone={result.problems.length ? 'warn' : undefined} role="status">
         {saidOf(result)}
         {result.problems.length > 0 && <NoteList>
-          {result.problems.map(({ candidate, reason, outcome }) => <li key={candidate.path} title={reason}>
-            {labelOf(candidate.summary)} · {outcome === 'checking' ? 'Checking discard' : outcome === 'kept' ? 'Kept'
-              : outcome === 'not-sent' ? 'Not sent' : reason.startsWith('The worktree changed') ? 'Worktree changed' : 'Discard unconfirmed'}
+          {result.problems.map(({ candidate, reason, outcome }) => <li key={candidate.path} title={outcome === 'refused' ? candidate.path : reason}>
+            {candidate.label} · {outcome === 'refused' ? reason : outcome === 'checking' ? 'Checking discard' : outcome === 'kept' ? 'Kept'
+              : outcome === 'not-sent' ? 'Not sent' : 'Discard unconfirmed'}
           </li>)}
         </NoteList>}
       </Note>}
       <Rows>
-        {kept.map(({ path, summary }) => {
+        {kept.map(({ path, label, summary }) => {
           const review = byPath?.get(path)
           const status = review === undefined ? 'Checking…' : review === null ? 'Unavailable'
-            : review.modified ? 'Uncommitted changes' : review.detached ? 'Detached'
-            : review.ignored && !review.holdsRepository ? 'Only ignored files' : null
-          const chips = (status || review?.inUse || review?.holdsRepository) && <InlineParts>
-            {status && <Chip size="sm" tone={review?.modified || review?.detached ? 'warning' : 'neutral'}>{status}</Chip>}
+            : review.unread ? review.unread[0]!.toUpperCase() + review.unread.slice(1) : (review.modified ? 'Uncommitted changes' : review.detached ? 'Detached' : null)
+          const chips = (status || review?.ownCount || review?.inUse || review?.holdsRepository) && <InlineParts>
+            {status && <Chip size="sm" tone={review ? 'warning' : 'neutral'}>{status}</Chip>}
+            {!!review?.ownCount && <Chip size="sm" tone="warning" title={`Only here: ${review.own.join(', ')}${review.ownCount > review.own.length ? ` and ${review.ownCount - review.own.length} more` : ''}`}>{ownOf(review)}</Chip>}
             {review?.holdsRepository && <Chip size="sm" tone="warning">Holds another repository</Chip>}
             {review?.inUse && <Chip size="sm" tone="neutral">In use</Chip>}
           </InlineParts>
-          return <Row key={path} kind="record" title={labelOf(summary)} tooltip={path}
+          return <Row key={path} kind="record" title={label} tooltip={path}
             titleChip={chips} control={<>
               <RowValue numeric>{review?.bytes != null ? storageSize(review.bytes)
                 : <span title={review === undefined ? 'Measuring size' : 'Size unavailable'}>—</span>}</RowValue>
-              <Button variant="outline" size="sm" aria-label={`Review ${labelOf(summary)} worktree`}
+              <Button variant="outline" size="sm" aria-label={`Review ${label} worktree`}
                 disabled={held.has(path) || review?.inUse} onClick={() => onReview(summary)}>Review</Button>
             </>} />
         })}
@@ -137,7 +140,7 @@ export const ArchiveKeptWorktrees = ({ sessions, active, onReview, onDiscarded }
       {active && confirmed && <ConfirmDialog title={`Discard ${countOf(confirmed.length)}?`}
         tone="destructive" confirmLabel={`Discard ${confirmed.length}`}
         onCancel={() => setConfirmed(null)} onConfirm={() => { setConfirmed(null); void discardKept(store, confirmed) }}>
-        <p>The folders take about {totalOf(confirmed)}. Their branches are kept.</p>
+        <p>They hold only packages and build output, about {totalOf(confirmed)}. Their branches are kept.</p>
       </ConfirmDialog>}
     </Section>
   )

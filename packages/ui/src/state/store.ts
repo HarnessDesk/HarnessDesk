@@ -3934,7 +3934,7 @@ export class AppStore {
   async archiveSessions(
     sessions: readonly SessionSummary[], canArchive: (row: SessionSummary) => boolean = () => true,
   ): Promise<boolean> {
-    const done: SessionSummary[] = []
+    const done: SessionSummary[] = [], running: SessionSummary[] = []
     let kept = 0
     let archiveReadFailure: string | undefined
     const one = async (summary: SessionSummary): Promise<void> => {
@@ -3942,6 +3942,7 @@ export class AppStore {
       try {
         const outcome = await this.#archive(summary.runtime, summary.id)
         if (outcome?.warning) kept++
+        if (outcome?.running) running.push(summary)
         this.#changeHistory([{ ...summary, archived: true }])
         const key = sessionKey(summary.runtime, summary.id)
         // At once: by the end of a long list the person may be somewhere else.
@@ -3964,10 +3965,14 @@ export class AppStore {
     }
     this.resultNotice(failed > 0 ? 'warning' : 'info', [`Archived ${done.length} session${done.length === 1 ? '' : 's'}.`,
       failed > 0 && `${failed} could not be archived.`,
+      running.length > 0 && `${running.length} ${running.length === 1 ? 'is' : 'are'} still running.`,
       kept > 0 && `${kept} worktree${kept === 1 ? '' : 's'} stayed for review.`, archiveReadFailure].filter(Boolean).join(' '), {
       label: 'Undo',
       run: () => void (async () => { for (const { id, runtime } of done) await this.unarchiveSession(id, runtime) })(),
-    }, this.#inArchive(done.length))
+    }, this.#inArchive(done.length), undefined, running.length === 0 ? undefined : {
+      label: 'Stop',
+      run: () => void (async () => { for (const { id, runtime } of running) await this.#stopArchived(id, runtime) })(),
+    })
     return failed === 0
   }
 
@@ -6978,10 +6983,24 @@ export class AppStore {
       // And says where it went, with the way there: the row just leaves the
       // list, and a person who did not see the toast's Undo could not tell
       // where the conversation had gone (blind test round 19, G14).
-      this.resultNotice('info', [label ? `Archived "${label}".` : 'Archived.', result?.warning].filter(Boolean).join(' '), {
-        label: 'Undo',
-        run: () => void this.unarchiveSession(id, owner),
-      }, this.#inArchive(), `archived:${key}`)
+      this.#sayArchived(label ? `Archived "${label}".` : 'Archived.', id, owner, result)
+    } catch (error) {
+      this.resultNotice('error', describe(error))
+    }
+  }
+
+  /** What still runs for it is said in the same breath, with Stop beside Undo: its row and its pane are gone, so nothing else shows it. */
+  #sayArchived(head: string, id: SessionId, owner: RuntimeId, result: HostResult<'session/archive'>): void {
+    this.resultNotice('info', [head, result?.running, result?.warning, result?.went].filter(Boolean).join(' '), {
+      label: 'Undo',
+      run: () => void this.unarchiveSession(id, owner),
+    }, this.#inArchive(), `archived:${sessionKey(owner, id)}`, result?.running ? { label: 'Stop', run: () => void this.#stopArchived(id, owner) } : undefined)
+  }
+
+  async #stopArchived(id: SessionId, owner: RuntimeId): Promise<void> {
+    try {
+      const result = await this.transport.request('session/archive', { runtime: owner, sessionId: id, archived: true, stop: true })
+      this.#sayArchived(result?.running ? 'It did not stop yet.' : 'Stopped.', id, owner, result)
     } catch (error) {
       this.resultNotice('error', describe(error))
     }
@@ -13548,7 +13567,7 @@ export class AppStore {
     this.resultNotice(level, message, action)
   }
 
-  resultNotice(level: NoticeLevel, message: string, action?: NoticeAction, place?: Notice['place'], subject?: string): void {
+  resultNotice(level: NoticeLevel, message: string, action?: NoticeAction, place?: Notice['place'], subject?: string, stop?: NoticeAction): void {
     // The same failure often reaches us twice — once as the turn's error and
     // once as the runtime's error notification. One toast is information;
     // two identical toasts is a bug report about the toasts. A toast that
@@ -13573,6 +13592,7 @@ export class AppStore {
       message,
       at: now,
       ...(action ? { action } : {}),
+      ...(stop ? { stop } : {}),
       ...(place ? { place } : {}),
       ...(subject ? { subject } : {}),
     }

@@ -21,6 +21,7 @@ import { mergeBack, mergeState } from './merge-back.js'
 import { pathWithin, samePath, worktreePathKey } from './path-identity.js'
 import { access, existsSync, lstat, lstatSync, readdir, readFile, readFileSync, realpath, realpathNativeSync, rm, stat } from './plain-fs.js'
 import { CHECKOUT_TIMEOUT_MS, gitLink, worktreeEntryOf } from './worktree-entry.js'
+import { worktreeContents, WorktreeHeldError } from './worktree-contents.js'
 import { prepareRemoval } from './worktree-removal.js'
 
 export { samePath } from './path-identity.js'
@@ -439,7 +440,7 @@ export class Worktrees {
   }
 
   remove(path: string, options: { readonly force?: boolean; readonly assertUnused?: (target: string) => void; readonly reviewedInventory?: (target: string) => Promise<GitWorktreeInventory> } = {}): Promise<{ readonly branch: string | null }> {
-    return remove(path, { ...options, manual: true, stateDir: this.stateDir })
+    return remove(path, { ...options, manual: true, stateDir: this.stateDir }).then(({ branch }) => ({ branch }))
   }
 
   bringHome(path: string, names: readonly string[] = [], assertUnused?: (target: string) => void): Promise<{ readonly branch: string; readonly from: string | null; readonly root: string; readonly warning?: string }> {
@@ -1114,7 +1115,8 @@ export const confineToOpenRepository = async (path: string, roots: readonly stri
 
 interface RemoveOptions {
   readonly force?: boolean
-  readonly keepIgnored?: boolean
+  /** For a removal nobody confirms: refuses unless the folder holds only packages and build output, looked at last. */
+  readonly onlyOutput?: boolean
   readonly keepDetached?: boolean
   readonly testHash?: string
   readonly manual?: boolean
@@ -1128,8 +1130,14 @@ interface RemoveOptions {
   readonly stateDir: string
 }
 
+export interface RemovedWorktree {
+  readonly branch: string | null
+  /** With `onlyOutput`: packages or build output went with it, which bringing it back does not make again. */
+  readonly packages: boolean
+}
+
 /** Removes a managed worktree, keeping its branch and requiring force to discard uncommitted work. */
-export const remove = async (path: string, options: RemoveOptions): Promise<{ readonly branch: string | null }> => {
+export const remove = async (path: string, options: RemoveOptions): Promise<RemovedWorktree> => {
   if (options.ownedBy) await assertOwnWorktree(path, options.ownedBy)
   const main = await repositoryRoot(path)
   if (!main) throw new Error(`${path} is not a git worktree.`)
@@ -1140,7 +1148,7 @@ export const remove = async (path: string, options: RemoveOptions): Promise<{ re
     : removeInRepository(main, path, options)
 }
 
-const removeInRepository = async (main: string, path: string, options: RemoveOptions): Promise<{ readonly branch: string | null }> => {
+const removeInRepository = async (main: string, path: string, options: RemoveOptions): Promise<RemovedWorktree> => {
   const target = await canonical(path)
   const entry = (await list(main, options.stateDir)).find((candidate) => samePath(candidate.path, target))
   if (!entry) throw new Error(`${path} is not a worktree of ${main}.`)
@@ -1157,28 +1165,29 @@ const removeInRepository = async (main: string, path: string, options: RemoveOpt
   // from the slowest to the quickest, so the last of them is as near to the
   // removal as it can be.
   const removeFolder = await prepareRemoval(main, target)
-  const pending = options.reviewedInventory ? null : await changes(target)
-  if (!options.force && pending && (pending.modified > 0 || pending.untracked > 0 || options.keepIgnored && pending.ignoredCount > 0)) {
-    throw new WorktreeDirtyError(target, pending)
-  }
+  const pending = options.reviewedInventory || options.onlyOutput ? null : await changes(target)
+  if (!options.force && pending && (pending.modified > 0 || pending.untracked > 0)) throw new WorktreeDirtyError(target, pending)
   const held = options.reviewedInventory ? await options.reviewedInventory(target) : null
-  if (!options.force && held && (held.changeCount > 0 || options.keepIgnored && held.ignoredCount > 0)) {
-    throw new WorktreeDirtyError(target, summarizeChanges(held.changes, held.ignored, held.ignoredCount))
-  }
+  if (!options.force && held && held.changeCount > 0) throw new WorktreeDirtyError(target, summarizeChanges(held.changes, held.ignored, held.ignoredCount))
   // A save inside an ignored folder, after the scan has read that file, can go unnoticed.
   await options.verifyRemoval?.(entry)
+  if (options.manual) {
+    const blocked = await worktreeRemovalBlock(main, target, options.stateDir)
+    if (blocked) throw new Error(blocked)
+  }
+  let packages = false
+  if (options.onlyOutput) {
+    const contents = await worktreeContents(target)
+    if (contents.holds !== 'output') throw new WorktreeHeldError(contents)
+    packages = contents.output.length > 0
+  } else if (!options.force) await assertGitWouldRemove(target)
   // HEAD can move while the files are read, and neither reading above holds it.
-  if (options.verifyRemoval && entry.branch) {
+  if ((options.verifyRemoval || options.onlyOutput) && entry.branch) {
     const head = await git(target, ['rev-parse', 'HEAD', '--symbolic-full-name', 'HEAD']).catch(() => '')
     if (head.trim().replace(/\r\n/g, '\n') !== `${entry.head}\nrefs/heads/${entry.branch}`) {
       throw new Error('The worktree changed branches or commits. Review it again.')
     }
   }
-  if (options.manual) {
-    const blocked = await worktreeRemovalBlock(main, target, options.stateDir)
-    if (blocked) throw new Error(blocked)
-  }
-  if (!options.force) await assertGitWouldRemove(target)
   if (options.ownedBy) await assertOwnWorktree(path, options.ownedBy)
   await removeFolder(() => {
     // The live owner is asked with nothing between this and the rename. A
@@ -1186,7 +1195,7 @@ const removeInRepository = async (main: string, path: string, options: RemoveOpt
     options.assertUnused?.(target)
     assertWorktreeInPlace(path, target)
   })
-  return { branch: entry.branch }
+  return { branch: entry.branch, packages }
 }
 
 /**

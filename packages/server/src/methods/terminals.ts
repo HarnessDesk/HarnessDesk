@@ -1,6 +1,7 @@
 import { sessionId as makeSessionId, type HostParams } from '@harnessdesk/protocol'
 
 import { within } from '../seat-reads.js'
+import { terminalOwner } from '../terminals.js'
 import { confine, workspaceActionPath } from '../workspace.js'
 import type { HostContext, MethodsUnder } from './context.js'
 
@@ -90,6 +91,7 @@ export const terminalMethods = {
       ...(browserRun ? { outsideSandbox: true } : params.sessionId && provider.own ? { sessionId: makeSessionId(params.sessionId) } : {}),
       // Shell text stays text until the terminal host selects its platform's shell.
       ...(params.command !== undefined ? { command: params.command } : {}),
+      ...(params.sessionId ? { owner: terminalOwner(ctx.runtimes.resolve(params).info.id, makeSessionId(params.sessionId)) } : {}),
     })
     return { terminalId, runtime: provider.runtime }
   },

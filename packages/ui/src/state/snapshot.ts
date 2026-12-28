@@ -221,6 +221,8 @@ export interface Notice {
    * toast expires.
    */
   readonly action?: NoticeAction
+  /** Ends what the message says still runs, beside the action: the one second button a toast may have. */
+  readonly stop?: NoticeAction
   /** Where what it reports went: a sentence, then a link to that place, after the message. */
   readonly place?: { readonly text: string; readonly label: string; readonly run: () => void }
   /**

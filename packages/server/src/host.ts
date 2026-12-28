@@ -82,7 +82,7 @@ import { Walkthroughs } from './walkthrough.js'
 import { ReviewBase } from './review-base.js'
 import { queueTurn, sendTurn } from './methods/turns.js'
 import { startLogin } from './methods/runtimes.js'
-import { archiveConversation, createConversation, leaveArchive, removeUnsent, unplacedHelper } from './methods/sessions.js'
+import { archiveConversation, createConversation, endIdleTerminals, leaveArchive, removeUnsent, unplacedHelper } from './methods/sessions.js'
 import { createSessionWorktree } from './methods/worktrees.js'
 import { readProcessParents, startedByAgent } from './own-agents.js'
 import { AgentDownError, isRuntimeDown } from './reopen-again.js'
@@ -1859,7 +1859,8 @@ export class Host {
       (runtime, id) => { const entry = this.registry.get(runtime, id); return !!entry && (entry.live !== null || entry.running.size > 0 || isBusy(entry.session)) },
       undefined,
       path => this.registry.all().some(({ session, live }) => live !== null &&
-        pathWithin(path, canonicalPath(session.cwd))))
+        pathWithin(path, canonicalPath(session.cwd))),
+      path => this.#terminals.openIn(path))
     this.#storage = new Storage(this.#sessionIndex, this.#state.directory, usage => this.#push({ method: 'storage/usageChanged', params: usage }))
     this.#reviewBase = new ReviewBase(this.#sessionIndex)
     this.#sessionIndexRepos = new SessionIndexRepos(this.#sessionIndex, { savedFolder: cwd => {
@@ -16408,7 +16409,8 @@ export class Host {
         if (this.#disposed) return
         if (!this.#sessionIndex.isRemoved(row.runtime, row.id)) continue
         this.#sessionIndex.forgetStartCommit(row.runtime, row.id)
-        const warning = await this.#sessionWorktrees.cleanup(row.runtime, row.id)
+        await endIdleTerminals(this.#context, row.runtime, row.id)
+        const { warning } = await this.#sessionWorktrees.cleanup(row.runtime, row.id)
         if (warning) this.#push({ method: 'session/worktreeKept', params: { runtime: row.runtime, sessionId: row.id, message: warning } })
       }
     })().finally(() => { this.#removalSweepWork = null })

@@ -3,10 +3,10 @@ import { join, resolve, relative, sep } from 'node:path'
 import { findOption, SessionFolderGoneError, type AgentSession, type CeilingControl } from '@harnessdesk/protocol'
 import type { HostParams, HostResult, RuntimeId, SessionBranches, SessionId, SessionReopenFolder, StorageCandidate, StorageKeptWorktree, Worktree } from '@harnessdesk/protocol'
 import { SessionIndex, type TestCheckout, type IndexedWorktree, type SessionWorktreeRecord } from './session-index.js'
-import { assertOwnWorktree, clearHalfRestored, createDetached, testCommitOf, changes, list, remove, restore, repositoryRoot, samePath, shellCheckoutIdentity, worktreeEntryPath, worktreeMark, markWorktree, WorktreeDirtyError, branchExists, deleteSessionBranch, sessionBranchFacts, type WorktreeClaim } from './worktree.js'
+import { assertOwnWorktree, clearHalfRestored, createDetached, testCommitOf, changes, list, remove, restore, repositoryRoot, samePath, shellCheckoutIdentity, worktreeEntryPath, worktreeMark, markWorktree, branchExists, deleteSessionBranch, sessionBranchFacts, type WorktreeClaim } from './worktree.js'
 import { holdCeiling } from './ceilings/hold.js'
 import { diskBytes } from './storage-walk.js'
-import { worktreeKey } from './worktree-contents.js'
+import { whyKept, worktreeContents, WorktreeHeldError, worktreeKey } from './worktree-contents.js'
 import { inventory } from './git-worktree.js'
 import { isMissingWorkspaceFileError, measureWorkspaceFolder, readWorkspaceFolder, sameWorkspaceFolder } from './workspace.js'
 import { canonicalPath, pathWithin, worktreePathKey } from './path-identity.js'
@@ -14,6 +14,11 @@ import { access, lstat, realpath, stat } from './plain-fs.js'
 
 type ArchiveReview = Omit<HostResult<'session/keptWorktreeReview'>, 'inUse'> & { readonly state: string }
 const ARCHIVE_REVIEW_MS = 5 * 60_000
+const OWN_SHOWN = 20
+
+/** What became of a conversation's worktree, in sentences for a notice. */
+export interface WorktreeCleanup { readonly warning?: string; readonly went?: string }
+const kept = (why: string): WorktreeCleanup => ({ warning: `The session’s separate copy of the project was kept, because ${why}.` })
 
 /** A conversation, as a worktree's mark names it. */
 const nameOf = (row: { runtime: RuntimeId; id: SessionId }): string => JSON.stringify([row.runtime, row.id])
@@ -28,7 +33,8 @@ export class SessionWorktrees {
     private readonly working: (path: string) => boolean,
     private readonly live: (runtime: RuntimeId, id: SessionId) => boolean = () => false,
     private readonly removeWorktree: typeof remove = remove,
-    private readonly liveAtPath: (path: string) => boolean = () => false) {}
+    private readonly liveAtPath: (path: string) => boolean = () => false,
+    private readonly terminalAt: (path: string) => boolean = () => false) {}
 
   #serial<T>(work: () => Promise<T>): Promise<T> {
     const next = this.#tail.then(work)
@@ -52,7 +58,7 @@ export class SessionWorktrees {
 
   async abandonTest(test: TestCheckout): Promise<void> {
     await readWorkspaceFolder(test.path, test)
-    await this.removeWorktree(test.path, { stateDir: this.stateDir, keepIgnored: true, testHash: test.hash,
+    await this.removeWorktree(test.path, { stateDir: this.stateDir, onlyOutput: true, testHash: test.hash,
       assertUnused: target => this.#assertUnused(test.path, target) })
   }
 
@@ -143,6 +149,38 @@ export class SessionWorktrees {
     return { root: row.root, names: [nameOf(row)], contested: this.#others(row).length > 0 }
   }
 
+  /**
+   * For a removal that takes only packages and build output, which acts on the
+   * folder and not on one conversation. A worktree several conversations used,
+   * with nothing to say whose it is, counts when every one of them is done.
+   */
+  #folderClaim(row: SessionWorktreeRecord): WorktreeClaim {
+    const rows = [row, ...this.#others(row)]
+    return rows.length > 1 && this.#allDone(row) ? { root: row.root, names: rows.map(nameOf) } : this.#claim(row)
+  }
+
+  #allDone(row: SessionWorktreeRecord): boolean {
+    return !this.index.worktreeInUse(row.path) && !this.working(row.path) &&
+      [row, ...this.#others(row)].every(({ runtime, id }) => this.index.get(runtime, id)?.archived === true || this.index.isRemoved(runtime, id) || this.index.isDeleted(runtime, id))
+  }
+
+  /** The folder of a conversation that is over, when no other conversation is still in it. */
+  endingFolder(runtime: RuntimeId, id: SessionId): string | null {
+    const record = this.index.worktree(runtime, id)
+    return record && record.state !== 'removed' && !this.index.worktreeInUse(record.path) ? record.path : null
+  }
+
+  /** Something still runs for it, so its worktree stays. Whether it has one. */
+  holdRunning(runtime: RuntimeId, id: SessionId): Promise<boolean> {
+    return this.#serial(async () => {
+      await this.#remember(runtime, id).catch(() => {})
+      const record = this.index.worktree(runtime, id)
+      if (!record || record.state === 'removed' || !await access(record.path).then(() => true, () => false)) return false
+      this.index.worktreeState(record.path, 'kept')
+      return true
+    })
+  }
+
   /** Adds a conversation that starts in a worktree to its mark. Several share one on purpose: Continue earlier work, a Team's seats. */
   async #join(record: SessionWorktreeRecord): Promise<void> {
     const mark = await worktreeMark(record.path)
@@ -196,17 +234,17 @@ export class SessionWorktrees {
   }
 
   /** `dropMerged`: the archive setting that also deletes the branch once the main checkout's branch has it. */
-  cleanup(runtime: RuntimeId, id: SessionId, unreadInventory = false, dropMerged = false): Promise<string | undefined> {
+  cleanup(runtime: RuntimeId, id: SessionId, unreadInventory = false, dropMerged = false): Promise<WorktreeCleanup> {
     return this.#serial(async () => {
       await this.#remember(runtime, id).catch(() => { unreadInventory = true })
       const record = this.index.worktree(runtime, id)
-      if (!record) return unreadInventory ? 'The session’s separate copy of the project was kept, because the computer could not check what is in it.' : undefined
+      if (!record) return unreadInventory ? kept('the computer could not check what is in it') : {}
       if (record.state === 'removed') {
         // Removed while another conversation shared it: the last one archived settles the branch.
         if (dropMerged && record.branch && !this.index.worktreeInUse(record.path) && !await access(record.path).then(() => true, () => false)) {
           await this.#dropMerged(record.root, record.branch)
         }
-        return
+        return {}
       }
       // Removed by hand while the conversation stayed (History › Worktrees ›
       // Remove): nothing is left to keep, and the branch is, so it is in the
@@ -216,27 +254,30 @@ export class SessionWorktrees {
         // A conversation still open on this worktree keeps its branch, and
         // with it the way back (Recreate), however merged it is.
         if (dropMerged && record.branch && !this.index.worktreeInUse(record.path)) await this.#dropMerged(record.root, record.branch)
-        return
+        return {}
       }
       if (this.index.worktreeInUse(record.path) || this.working(record.path)) {
         this.index.worktreeState(record.path, 'kept')
-        return 'The session’s separate copy of the project was kept, because another session still uses it.'
+        return kept('another session still uses it')
+      }
+      if (this.terminalAt(record.path)) {
+        this.index.worktreeState(record.path, 'kept')
+        return kept('a terminal is still open in it')
       }
       try {
         const test = this.test(runtime, id)
         if (test) await this.verifyTest(test, record.path)
-        const removed = await this.removeWorktree(record.path, { stateDir: this.stateDir, keepIgnored: true, keepDetached: true,
+        const removed = await this.removeWorktree(record.path, { stateDir: this.stateDir, onlyOutput: true, keepDetached: true,
           ...(test ? { testHash: test.hash } : {}),
-          ownedBy: this.#claim(record), assertUnused: target => this.#assertUnused(record.path, target) })
+          ...this.#asFolder(record) })
         this.index.worktreeState(record.path, 'removed', removed.branch)
-        if (dropMerged && removed.branch) await this.#dropMerged(record.root, removed.branch)
+        const merged = dropMerged && removed.branch !== null && await this.#dropMerged(record.root, removed.branch)
+        return removed.packages ? { went: `Its worktree was removed with its packages and build output${merged || !removed.branch ? '' : '; the branch stays'}.` } : {}
       } catch (error) {
-        // Git failures, unreadable inventories and dirty trees all keep the verb successful.
+        // Git failures, unreadable folders and what is the person's own all keep the verb successful.
         this.index.worktreeState(record.path, 'kept')
-        const holds = !(error instanceof WorktreeDirtyError) ? ''
-          : error.changes.modified + error.changes.untracked > 0 ? ', because it has changes that are not committed'
-          : ', because it has files Git ignores, such as installed packages'
-        return `The session’s separate copy of the project was kept${holds}. Check it in Archive on the computer before deleting it.`
+        const because = error instanceof WorktreeHeldError ? `, because ${whyKept(error.contents)}` : ''
+        return { warning: `The session’s separate copy of the project was kept${because}. Check it in Archive on the computer before deleting it.` }
       }
     }).finally(() => {
       if (this.index.isDeleted(runtime, id)) this.index.forgetTest(runtime, id)
@@ -248,11 +289,12 @@ export class SessionWorktrees {
    * refusal of any kind (unmerged, checked out elsewhere, a detached main
    * checkout) leaves it where it is without a word, as Archive's default does.
    */
-  async #dropMerged(root: string, branch: string): Promise<void> {
+  async #dropMerged(root: string, branch: string): Promise<boolean> {
     try {
       await deleteSessionBranch(root, { name: branch }, { stateDir: this.stateDir, isSession: name => this.#sessionBranchNames(root).has(name) })
       this.#forget(root, branch)
-    } catch { /* The branch stays. */ }
+      return true
+    } catch { return false /* The branch stays. */ }
   }
 
   /** The branches conversations' worktrees in this repository were cut on. */
@@ -381,8 +423,8 @@ export class SessionWorktrees {
           if (dirty) await asShown()
           // Count what actually goes now, never the earlier size estimate.
           const bytes = await diskBytes(row.path)
-          const result = await this.removeWorktree(row.path, { stateDir: this.stateDir, keepIgnored: true, keepDetached: true,
-            ...(dirty ? { force: true, verifyRemoval: asShown } : {}),
+          const result = await this.removeWorktree(row.path, { stateDir: this.stateDir, keepDetached: true, verifyRemoval: asShown,
+            ...(dirty ? { force: true } : { onlyOutput: true }),
             ownedBy: this.#claim(row),
             assertUnused: target => {
               if (!samePath(target, row.path) || !this.#inactive(params, row.path).length) throw new Error('A conversation now uses this worktree.')
@@ -556,11 +598,21 @@ export class SessionWorktrees {
 
   /** `target` is the folder that would really go; through a link higher up, its conversations are saved under that name. */
   #assertUnused(path: string, target = path): void {
+    if (this.terminalAt(path) || this.terminalAt(target)) throw new Error('A terminal is still open in this worktree. Close it before discarding.')
     if (this.#inUse(path, target)) throw new Error('A conversation still uses this worktree. Archive it before discarding.')
   }
 
   #inUse(path: string, target: string): boolean {
-    return [path, target].some(folder => this.index.worktreeInUse(folder) || this.working(folder))
+    return [path, target].some(folder => this.index.worktreeInUse(folder) || this.working(folder) || this.terminalAt(folder))
+  }
+
+  /** A removal that acts on the folder: whose it may be, and the last look at who is in it. */
+  #asFolder(record: SessionWorktreeRecord) {
+    const ownedBy = this.#folderClaim(record), shared = ownedBy.names.length > 1
+    return { ownedBy, assertUnused: (target: string): void => {
+      this.#assertUnused(record.path, target)
+      if (shared && !this.#allDone(record)) throw new Error('Another conversation still uses this worktree.')
+    } }
   }
 
   #archivedKept(runtime: RuntimeId, id: SessionId): SessionWorktreeRecord {
@@ -580,31 +632,34 @@ export class SessionWorktrees {
     return entry
   }
 
-  async #archiveInventory(entry: Worktree) {
+  /** What the batch holds a folder to: this folder, on this branch and commit, with nothing of its own. */
+  async #archiveFacts(entry: Worktree) {
     const identity = await lstat(entry.path, { bigint: true })
     if (!identity.isDirectory()) throw new Error('The worktree folder changed. Review it again.')
-    const contents = await inventory(entry.path, { exactIgnored: true })
+    const contents = await worktreeContents(entry.path)
+    const own = [...[...contents.changed].sort(), ...contents.own]
     return {
-      state: JSON.stringify([entry.path, String(identity.dev), String(identity.ino), entry.head, entry.branch, contents.stateId]),
-      modified: contents.changeCount > 0,
-      ignored: contents.ignoredCount > 0,
-      holdsRepository: contents.holdsRepository === true,
-      detached: entry.branch === null,
+      state: JSON.stringify([entry.path, String(identity.dev), String(identity.ino), entry.head, entry.branch]),
+      eligible: contents.holds === 'output' && entry.branch !== null,
+      facts: {
+        modified: contents.changed.length > 0, own: own.slice(0, OWN_SHOWN), ownCount: own.length,
+        ...(contents.reason ? { unread: contents.reason } : {}),
+        holdsRepository: contents.repository, detached: entry.branch === null,
+      },
     }
   }
 
   async #measureArchiveWorktree(record: SessionWorktreeRecord): Promise<ArchiveReview> {
     const entry = await this.#archiveEntry(record)
-    const facts = await this.#archiveInventory(entry)
+    const { state, eligible, facts } = await this.#archiveFacts(entry)
     const bytes = await diskBytes(entry.path).catch(() => null)
-    const stamp = !facts.modified && !facts.holdsRepository && !facts.detached && bytes !== null ? randomUUID() : null
-    return { ...facts, bytes, stamp }
+    return { ...facts, state, bytes, stamp: eligible ? randomUUID() : null }
   }
 
   async reviewKept(runtime: RuntimeId, id: SessionId): Promise<HostResult<'session/keptWorktreeReview'>> {
     const record = this.#archivedKept(runtime, id)
     // Asked at every visit, not kept with the reading: another worktree can be put at its path since.
-    await assertOwnWorktree(record.path, this.#claim(record))
+    await assertOwnWorktree(record.path, this.#folderClaim(record))
     const key = JSON.stringify([runtime, id])
     const now = Date.now()
     let review = this.#archiveReviews.get(key)
@@ -631,19 +686,17 @@ export class SessionWorktrees {
         throw new Error('Review the worktree again before discarding it.')
       }
       this.#archiveReviews.delete(key)
-      const removed = await this.removeWorktree(record.path, { stateDir: this.stateDir, keepDetached: true,
-        ownedBy: this.#claim(record),
+      const { ownedBy, assertUnused } = this.#asFolder(record)
+      const removed = await this.removeWorktree(record.path, { stateDir: this.stateDir, keepDetached: true, onlyOutput: true, ownedBy,
         verifyRemoval: async entry => {
-          const observed = await this.#archiveEntry(record)
-          if (observed.branch !== entry.branch || observed.head !== entry.head) throw new Error('The worktree changed. Review it again.')
-          const current = await this.#archiveInventory(observed)
-          if (current.state !== approved.state || current.modified || current.holdsRepository || current.detached) {
+          const identity = await lstat(entry.path, { bigint: true })
+          if (JSON.stringify([entry.path, String(identity.dev), String(identity.ino), entry.head, entry.branch]) !== approved.state) {
             throw new Error('The worktree changed. Review it again.')
           }
         },
         assertUnused: target => {
           if (!samePath(this.#archivedKept(runtime, id).path, record.path)) throw new Error('The worktree changed.')
-          this.#assertUnused(record.path, target)
+          assertUnused(target)
         },
       })
       this.index.worktreeState(record.path, 'removed', removed.branch)

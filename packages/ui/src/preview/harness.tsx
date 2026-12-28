@@ -2541,7 +2541,7 @@ class PreviewStore {
         })), nextCursor: null }
       }
       if (method === 'session/keptWorktreeReview') return {
-        modified: true, ignored: true, holdsRepository: true, detached: false, inUse: false, bytes: 3_854_732, stamp: null,
+        modified: true, own: ['src/settings.ts', 'notes.txt', '.env'], ownCount: 3, holdsRepository: true, detached: false, inUse: false, bytes: 3_854_732, stamp: null,
       }
       if (method === 'session/worktreePreview') return { changes: {
         modified: 1, untracked: 1, unpushedCommits: 2, files: ['src/settings.ts', 'notes.txt'],

@@ -66,7 +66,7 @@ const removeElsewhere = (tree: string, state: string, path = process.env['PATH']
 test('a removal takes the folder and Git’s entry, keeps the branch, and leaves nothing beside it', async t => {
   const { repo, state, tree, names, listed } = await fixture(t)
   mkdirSync(join(tree.path, 'node_modules')); writeFileSync(join(tree.path, 'node_modules', 'a.js'), 'a')
-  assert.deepEqual(await remove(tree.path, { stateDir: state }), { branch: tree.branch })
+  assert.deepEqual(await remove(tree.path, { stateDir: state }), { branch: tree.branch, packages: false })
   assert.equal(existsSync(tree.path), false)
   assert.equal(listed(), false)
   assert.equal(git(repo, 'rev-parse', tree.branch!), tree.head)

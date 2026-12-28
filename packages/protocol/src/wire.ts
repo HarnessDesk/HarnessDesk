@@ -2254,8 +2254,10 @@ export interface HostMethods {
   'session/pins': { params: Record<string, never>; result: readonly string[] }
   'session/pin': { params: { readonly runtime: RuntimeId; readonly sessionId: string; readonly pinned: boolean }; result: null }
   'session/archive': {
-    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly archived: boolean }
-    result: { readonly warning?: string } | null
+    /** `stop`: end what still runs for it, then do with its worktree what Archive does. */
+    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly archived: boolean; readonly stop?: boolean }
+    /** Sentences for the notice. `warning`: why its worktree stays. `went`: what went with its worktree. `running`: what goes on unseen, which Stop ends. */
+    result: { readonly warning?: string; readonly went?: string; readonly running?: string } | null
   }
   /** Remove the desk's copy, or Undo during the body retention window. */
   'session/remove': {
@@ -2270,7 +2272,11 @@ export interface HostMethods {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }
     result: {
       readonly modified: boolean
-      readonly ignored: boolean
+      /** What only this folder has, by name: at most twenty of `ownCount`. */
+      readonly own: readonly string[]
+      readonly ownCount: number
+      /** Why it cannot be told what the folder holds. */
+      readonly unread?: string
       readonly holdsRepository: boolean
       readonly detached: boolean
       readonly inUse: boolean

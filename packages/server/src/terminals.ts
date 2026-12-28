@@ -2,6 +2,9 @@ import { randomUUID } from 'node:crypto'
 
 import { stripEscapes } from '@harnessdesk/protocol'
 
+import { canonicalPath, pathWithin } from './path-identity.js'
+import { readTerminalShells, type TerminalShell } from './terminal-shells.js'
+
 import type {
   RuntimeId,
   RuntimeProcess,
@@ -46,6 +49,11 @@ interface TerminalRecord {
   readonly id: string
   readonly runtime: RuntimeId
   readonly cwd: string
+  /** The conversation it was opened from. */
+  readonly owner: string | null
+  /** The command it runs instead of a shell. */
+  readonly command: string | null
+  readonly openedAt: number
   process: RuntimeProcess
   size: TerminalSize
   scrollback: Buffer[]
@@ -55,10 +63,17 @@ interface TerminalRecord {
   lastOutputAt: number
 }
 
+/** A conversation, as its terminals name it. */
+export const terminalOwner = (runtime: RuntimeId, id: SessionId): string => JSON.stringify([runtime, id])
+
+/** The terminals of a conversation that is over, and the sentence for what they still run. */
+export interface TerminalActivity { readonly ids: readonly string[]; readonly running?: string }
+
 export class Terminals {
   readonly #records = new Map<string, TerminalRecord>()
 
-  constructor(private readonly push: (notification: WireNotification) => void) {}
+  constructor(private readonly push: (notification: WireNotification) => void,
+    private readonly shells: (shell: string) => Promise<readonly TerminalShell[] | null> = readTerminalShells) {}
 
   async open(options: {
     readonly runtime: RuntimeId
@@ -68,8 +83,9 @@ export class Terminals {
     readonly sessionId?: SessionId
     readonly outsideSandbox?: true
     readonly command?: string | readonly string[]
+    readonly owner?: string
   }): Promise<string> {
-    const id = randomUUID()
+    const id = randomUUID(), openedAt = Date.now()
     const process = await options.processes.spawn({
       cwd: options.cwd,
       command: typeof options.command === 'string' ? commandShell(options.command) : options.command ?? defaultShell(),
@@ -82,6 +98,9 @@ export class Terminals {
       id,
       runtime: options.runtime,
       cwd: options.cwd,
+      owner: options.owner ?? null,
+      command: options.command === undefined ? null : typeof options.command === 'string' ? options.command : options.command.join(' '),
+      openedAt,
       process,
       size: options.size,
       scrollback: [],
@@ -138,6 +157,41 @@ export class Terminals {
     if (record.exitCode === null) {
       await record.process.kill().catch(() => {})
     }
+  }
+
+  #open(): TerminalRecord[] { return [...this.#records.values()].filter(record => record.exitCode === null) }
+
+  /** Whether a terminal that has not ended was opened in this folder. */
+  openIn(folder: string): boolean {
+    return this.#open().some(record => pathWithin(folder, canonicalPath(record.cwd)))
+  }
+
+  /** The open terminals of a conversation and, when nobody else uses it, of its worktree. One at its prompt runs nothing. */
+  async activity(owner: string, folder: string | null): Promise<TerminalActivity> {
+    const open = this.#open()
+    const mine = open.filter(record => record.owner === owner || folder !== null && pathWithin(folder, canonicalPath(record.cwd)))
+    const ids = mine.map(record => record.id), names = new Set<string>()
+    let untold = 0, busy = 0
+    for (const { command } of mine) if (command !== null) { busy++; names.add(command.length > 60 ? `${command.slice(0, 59)}…` : command) }
+    const prompts = mine.filter(record => record.command === null)
+    if (prompts.length) {
+      const shells = await this.shells(defaultShell()[0]!)
+      const allIdle = shells !== null && shells.length >= open.length && shells.every(shell => !shell.running.length)
+      for (const record of allIdle ? [] : prompts) {
+        // A terminal does not name its process. In one folder both lists are in the order they were opened.
+        const cwd = canonicalPath(record.cwd)
+        const records = open.filter(other => canonicalPath(other.cwd) === cwd).sort((a, b) => a.openedAt - b.openedAt)
+        const there = (shells ?? []).filter(shell => shell.cwd === cwd).sort((a, b) => a.startedAt - b.startedAt)
+        const running = there.length === records.length ? there[records.indexOf(record)]!.running : null
+        if (running === null) untold++
+        else if (running.length) { busy++; for (const name of running) names.add(name) }
+      }
+    }
+    if (busy) {
+      const said = [...names], last = said.length > 1 ? ` and ${said.pop()}` : ''
+      return { ids, running: busy > 1 ? `Its terminals still run ${said.join(', ')}${last}.` : `Its terminal still runs ${said.join(', ')}${last}.` }
+    }
+    return { ids, ...(untold ? { running: untold > 1 ? 'Its terminals are still open.' : 'Its terminal is still open.' } : {}) }
   }
 
   /** Every terminal on a runtime is dead once the runtime is; say so rather than hang. */
