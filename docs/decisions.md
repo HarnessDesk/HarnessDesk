@@ -7,6 +7,17 @@ the rule is the last line of its section.
 
 ---
 
+## Git replaces an ignored file only when the person has read its name — 2026-12-28
+
+A hard reset to a commit that held an `.env` replaced the person's own ignored `.env` and reported success. The dialog said it erases uncommitted work, and an ignored file is in no list of changes, so nothing had told them. Measured on real repositories, the same loss sat in Abort merge, in stashing and automatic stashes when a folder had taken a tracked file's name, in Discard for that same swap, and inside submodules for a switch or a reset with `submodule.recurse` on.
+
+- **Everything stops, and only the hard reset can go on.** Merge and Pull already stopped with the names, so the rest do the same. A hard reset is asked for in order to throw work away, so its dialog keeps the names it was refused with and its button becomes **Overwrite and reset**. The yes is a fingerprint of the names: a file that turned up since is asked about again.
+- **A reset is measured against the disk, not against the last commit.** The two commits can agree while the reset still writes: a file taken out of the index, or a tracked file whose name a folder now has. What counts is every path the target has that the index or the disk no longer does.
+- **The look is the last thing before Git writes.** It comes after a merge's preparation, and the files are read again after the merge is previewed. Git itself guards ignored files only for a checkout and a fast-forward.
+- **A stash that keeps the file is not a loss.** A file taken out of the index goes into the stash with its contents and comes back with it, so stashing goes ahead there.
+- **Pull moves submodules as `git pull` does, and with its command.** Fetching and merging apart had dropped `git submodule update --recursive --checkout`, so the next commit of everything moved the submodule back. `--checkout` also passes over a `submodule.<name>.update` that names a program. Unlike `git pull`, it looks inside the submodules first and stops before merging.
+- **Rejected:** moving the ignored file aside and carrying on. A setting that is suddenly the project's own, with a copy somewhere, is the same surprise with a longer way back.
+
 ## A worktree is called by the chat it was made for — 2026-12-28
 
 The desk names a chat's worktree and branch by an id, which is right on disk

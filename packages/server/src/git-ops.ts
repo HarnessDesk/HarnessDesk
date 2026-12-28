@@ -11,6 +11,7 @@ import { readGit } from './git-read.js'
 import { isSha, reviewBaseRef } from './git-revision.js'
 import { gitReason } from './git-reason.js'
 import { withGitMutation } from './git-mutation.js'
+import { assertSubmoduleFilesPreserved } from './git-ignored.js'
 import { ConfinedTree } from './confined-tree.js'
 import { canonicalTarget, isWithinPath } from './path-confinement.js'
 
@@ -440,6 +441,15 @@ export const assertCleanTree = async (root: string): Promise<void> => {
   if (dirty.length > 0) throw new DirtyTreeError(dirty)
 }
 
+/** The commit `git checkout <branch>` goes to: the branch, another name for a commit, or the remote branch it would be made from. */
+const tipFor = async (root: string, branch: string): Promise<string | null> => {
+  for (const name of [`refs/heads/${branch}`, branch]) {
+    const tip = (await git(root, ['rev-parse', '-q', '--verify', `${name}^{commit}`]).catch(() => '')).trim()
+    if (tip) return tip
+  }
+  return (await git(root, ['for-each-ref', '--format=%(objectname)', `refs/remotes/*/${branch}`]).catch(() => '')).split('\n')[0]!.trim() || null
+}
+
 /**
  * Checks a branch out, creating it from the current head when asked. Refuses
  * on a dirty tree: git would carry the changes over silently, and "where did
@@ -453,6 +463,9 @@ export const checkout = async (
   await checkoutPreflight(root, branch)
   if (options.at !== undefined && !isSha(options.at)) throw new Error(`"${options.at}" is not a commit id.`)
   const target = options.create ? ['-b', branch, ...(options.at ? [options.at] : [])] : [branch]
+  // A new branch at the current commit moves nothing. Git's own guard covers the project's files, not its submodules'.
+  const at = options.create ? options.at : await tipFor(root, branch)
+  if (at) await assertSubmoduleFilesPreserved(root, at)
   try {
     await personGit(root, ['checkout', '--no-overwrite-ignore', ...target])
   } catch (error) {

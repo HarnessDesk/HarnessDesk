@@ -194,7 +194,14 @@ cherry-pick or revert is waiting to be concluded; a merge started from the
 Merge dialog says its outcome once, as a passing line, and opens Changes.
 When a checkout, pull or merge finds an ignored local file it would
 overwrite, the action stops and names the path. The same check applies when
-applying or replaying changes.
+applying or replaying changes, stashing, aborting a merge, and committing one
+whose automatic stash comes back; with `submodule.recurse` on it looks inside
+the submodules too. Discarding stops for any file standing where the tracked
+one goes. Only a hard reset can go on: its dialog names the ignored files and
+the button becomes **Overwrite and reset**, a yes to those files and no others.
+
+With `submodule.recurse` on, Pull also moves the submodules to the commits the
+project names, as `git pull` does.
 
 The bar follows the checkout, not the pane's own verbs: History opened on a
 checkout that is mid-merge — a merge run in a terminal, by an agent, or before

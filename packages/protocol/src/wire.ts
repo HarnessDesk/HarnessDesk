@@ -3724,10 +3724,13 @@ export interface HostMethods {
   'git/deleteTag': { params: { readonly root: string; readonly name: string }; result: null }
   /**
    * Moves the current branch to a commit. `hard` erases uncommitted work;
-   * the dialog that sends it says so in red and asks again.
+   * the dialog that sends it says so in red and asks again. A hard reset that
+   * would replace files Git ignores is refused with `ignoredFilesInTheWay`,
+   * which names them; its `data.seen` sent back as `overwriteIgnored` is the
+   * person's yes to exactly those files, and any other asks again.
    */
   'git/reset': {
-    params: { readonly root: string; readonly to: string; readonly mode: GitResetMode }
+    params: { readonly root: string; readonly to: string; readonly mode: GitResetMode; readonly overwriteIgnored?: string }
     result: null
   }
   /** Reverts one commit (a merge against its first parent); conflicts stay, named. */

@@ -54,6 +54,12 @@ export { MergeDialog, DiffRangeDialog } from '../design'
 
 const reason = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 
+/** What the host's refusal over ignored files stands for, sent back as the person's yes to exactly those; null for any other refusal. */
+const ignoredInTheWay = (error: unknown): string | null => {
+  const { code, data } = error as { code?: unknown; data?: { seen?: unknown } | null }
+  return code === 'ignoredFilesInTheWay' && typeof data?.seen === 'string' ? data.seen : null
+}
+
 /**
  * One row of the commit dialog: a path and what committing it records. Every
  * `GitFileStatus` word, plus `nothing` — which is not a state a file can be
@@ -591,16 +597,19 @@ export const ResetDialog = ({
   const [mode, setMode] = useState<GitResetMode>('mixed')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // The ignored files the last refusal named: pressing again says yes to those.
+  const [overwrite, setOverwrite] = useState<string | null>(null)
 
   const reset = async (): Promise<void> => {
     setBusy(true)
     setError(null)
     try {
-      await store.transport.request('git/reset', { root, to, mode })
+      await store.transport.request('git/reset', { root, to, mode, ...(overwrite ? { overwriteIgnored: overwrite } : {}) })
       store.notice('info', `Reset ${branch} to ${shortSha(to)} (${mode}).`)
       onDone(true)
     } catch (raised) {
       setError(reason(raised))
+      setOverwrite(ignoredInTheWay(raised))
       setBusy(false)
     }
   }
@@ -614,7 +623,7 @@ export const ResetDialog = ({
       footer={
         <>
           <Button variant={mode === 'hard' ? 'danger' : 'default'} onClick={() => void reset()} disabled={busy}>
-            {busy ? 'Resetting…' : mode === 'hard' ? 'Reset and discard' : 'Reset'}
+            {busy ? 'Resetting…' : overwrite ? 'Overwrite and reset' : mode === 'hard' ? 'Reset and discard' : 'Reset'}
           </Button>
           <Button variant="secondary" onClick={() => onDone(false)} disabled={busy}>
             Cancel
@@ -637,7 +646,11 @@ export const ResetDialog = ({
               variant="choice" size="row" className={styles.mode}
               {...(mode === choice.mode ? { 'data-on': '' } : {})}
               {...(choice.mode === 'hard' ? { 'data-hard': '' } : {})}
-              onClick={() => setMode(choice.mode)}
+              onClick={() => {
+                setMode(choice.mode)
+                setError(null)
+                setOverwrite(null)
+              }}
             >
               <Text role="row" {...(choice.mode === 'hard' ? { tone: 'danger' as const } : {})}>{choice.label}</Text>
               <Text role="muted">{choice.what}</Text>

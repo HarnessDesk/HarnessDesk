@@ -1066,6 +1066,8 @@ for (const move of ['checkout before merge', 'reset after merge'] as const) {
         }
         return ''
       }
+      // Nothing is configured here; Git says so with exit code 1.
+      if (args[0] === 'config') throw Object.assign(new Error('unset'), { code: 1 })
       throw new Error(`Unexpected Git command: ${args.join(' ')}`)
     })
     try {
