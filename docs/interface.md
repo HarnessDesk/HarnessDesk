@@ -1177,7 +1177,9 @@ counts the folders already reviewed and shows their total size. It keeps the
 branches, including their local commits. A folder with uncommitted changes, a
 detached checkout or another repository requires an individual review.
 Folders in use stay. Archive checks each folder again before discarding it and
-names any it could not discard.
+names any it could not discard. The button counts them as they go, and nobody has
+to wait there: the batch goes on in any other page, and says at the end how many
+went. Archiving a conversation also closes the browser it worked in.
 **Review** opens the individual confirmation, which names what will be lost
 and asks again if that inventory changes. A kept detached checkout stays
 even after confirmation: create or check out a branch at its current commit
