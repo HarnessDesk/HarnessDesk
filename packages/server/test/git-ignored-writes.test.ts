@@ -1,19 +1,19 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, test } from 'node:test'
 import { promisify } from 'node:util'
 
-import { checkoutCommit, commitAll, discardFiles, merge, mergeAbort, mergeVerified, pull, rebase, reset, stashApply, stashSave } from '../src/git-actions.js'
+import { checkoutCommit, cherryPick, commitAll, discardFiles, merge, mergeAbort, mergeVerified, pull, rebase, reset, stashApply, stashSave } from '../src/git-actions.js'
 import { assertIgnoredFilesPreserved } from '../src/git-ignored.js'
 import { checkout } from '../src/git-ops.js'
 
 /**
- * Every action that lets Git write in a person's checkout, met by an ignored
- * file standing where it writes. Git counts such a file as nobody's: it is in
- * no commit and in no status, so once replaced it is gone. Real repositories,
+ * Every action that lets Git write in a person's checkout, met by a file of
+ * theirs standing where it writes. Git counts an ignored file as nobody's: it
+ * is in no commit and in no status, so once replaced it is gone. Real repositories,
  * one per case.
  */
 
@@ -88,7 +88,7 @@ const folderInTheWay = async (dir: string): Promise<void> => {
   await put(dir, 'conf/my.key', MINE)
 }
 
-type Refusal = Error & { wireCode?: string; wireData?: { seen: string } }
+type Refusal = Error & { wireCode?: string; wireData?: { seen: string; files: string[] } }
 const refusalOf = async (acting: Promise<unknown>): Promise<Refusal> => {
   const refusal = await acting.then(() => null, (error: unknown) => error)
   assert.ok(refusal instanceof Error, 'the action went ahead')
@@ -102,7 +102,7 @@ test('a hard reset names the ignored file it would replace, and replaces it only
   const before = await git(dir, 'rev-parse', 'HEAD')
 
   const refusal = await refusalOf(reset(dir, older, 'hard'))
-  assert.equal(refusal.message, 'Ignored files in app would be overwritten: .env.')
+  assert.equal(refusal.message, 'Files in app would be overwritten: .env.')
   assert.equal(refusal.wireCode, 'ignoredFilesInTheWay')
   assert.equal(await read(dir, '.env'), MINE)
   assert.equal(await git(dir, 'rev-parse', 'HEAD'), before)
@@ -180,7 +180,7 @@ test('aborting a merge stops before it replaces an ignored file, and the merge s
   const { stopped } = await merge(dir, 'work')
   await put(dir, '.env', MINE)
 
-  assert.equal((await refusalOf(mergeAbort(dir, stopped!))).message, 'Ignored files in app would be overwritten: .env. Move them before trying again.')
+  assert.equal((await refusalOf(mergeAbort(dir, stopped!))).message, 'Files in app would be overwritten: .env. Move them before trying again.')
   assert.equal(await read(dir, '.env'), MINE)
   assert.equal(await git(dir, 'rev-parse', 'MERGE_HEAD'), stopped!.mergeHead)
 
@@ -201,7 +201,7 @@ for (const end of ['aborting', 'committing'] as const) {
     await put(dir, 'a.txt', 'both\n')
 
     const refusal = await refusalOf(end === 'aborting' ? mergeAbort(dir, stopped!) : commitAll(dir, 'both'))
-    assert.match(refusal.message, /Ignored files in app would be overwritten: \.env\./)
+    assert.match(refusal.message, /Files in app would be overwritten: \.env\./)
     assert.equal(await read(dir, '.env'), MINE)
     assert.equal(await git(dir, 'rev-parse', 'MERGE_HEAD'), stopped!.mergeHead)
   })
@@ -373,7 +373,7 @@ test('pull stops before merging when a submodule’s ignored file is in the way'
   const dir = await seedSubmoduleSettings()
   await put(dir, 'lib/.env', MINE)
   const before = await git(dir, 'rev-parse', 'HEAD')
-  assert.match((await refusalOf(pull(dir))).message, /Ignored files in app would be overwritten: lib\/\.env\./)
+  assert.match((await refusalOf(pull(dir))).message, /Files in app would be overwritten: lib\/\.env\./)
   assert.equal(await read(dir, 'lib/.env'), MINE)
   assert.equal(await git(dir, 'rev-parse', 'HEAD'), before)
   assert.equal(await git(dir, 'status', '--porcelain'), '')
@@ -397,3 +397,369 @@ for (const [verb, act] of [
     assert.equal(await git(dir, 'rev-parse', 'HEAD'), before)
   })
 }
+
+// ------------------------------------------- what only the disk can answer
+
+/** `work` brings `path`; `main`, checked out, does not have it. */
+const incoming = async (path: string, text = 'incoming\n'): Promise<string> => {
+  const dir = await seed()
+  await git(dir, 'config', 'core.precomposeunicode', 'false')
+  await git(dir, 'checkout', '-qb', 'work')
+  await put(dir, path, text)
+  await commit(dir, 'their work', path)
+  await git(dir, 'checkout', '-q', 'main')
+  await git(dir, 'commit', '--allow-empty', '-qm', 'our work')
+  return dir
+}
+/** Whether this disk opens the one name by the other. */
+const oneName = async (a: string, b: string): Promise<boolean> => {
+  const dir = await tempDir()
+  await writeFile(join(dir, a), '')
+  return stat(join(dir, b)).then(() => true, () => false)
+}
+
+for (const [what, theirs, mine] of [
+  ['a decomposed name', 'cafe\u0301.key', 'caf\u00e9.key'],
+  ['capitals', 'Site.KEY', 'site.key'],
+  ['a letter written as two', 'strasse.key', 'stra\u00dfe.key'],
+] as const) {
+  test(`a file is found on the disk by ${what}`, async t => {
+    if (!await oneName(mine, theirs)) return t.skip('this disk keeps the two names apart')
+    for (const act of [
+      (dir: string) => reset(dir, 'work', 'hard'),
+      (dir: string) => merge(dir, 'work'),
+      (dir: string) => rebase(dir, 'work'),
+      async (dir: string) => cherryPick(dir, await git(dir, 'rev-parse', 'work')),
+    ]) {
+      const dir = await incoming(theirs)
+      await git(dir, 'config', 'core.ignorecase', 'false')
+      await put(dir, mine, MINE)
+      assert.match((await refusalOf(act(dir))).message, /^Files in app would be overwritten: /)
+      assert.equal(await read(dir, mine), MINE)
+    }
+  })
+}
+
+test('a repository of the person’s inside the checkout keeps its files', async () => {
+  for (const act of [(dir: string) => reset(dir, 'work', 'hard'), (dir: string) => merge(dir, 'work'), (dir: string) => rebase(dir, 'work')]) {
+    const dir = await incoming('own/.env')
+    await mkdir(join(dir, 'own'))
+    await git(join(dir, 'own'), 'init', '-q')
+    await put(dir, 'own/.env', MINE)
+    assert.match((await refusalOf(act(dir))).message, /own\/\.env/)
+    assert.equal(await read(dir, 'own/.env'), MINE)
+  }
+})
+
+test('a link standing in for a folder is kept when a merge is aborted', async () => {
+  const dir = await seed()
+  await put(dir, 'site/x', 'shared\n')
+  await put(dir, '.gitignore', '.env\nsite\n')
+  await commit(dir, 'a folder', '.gitignore', 'site/x')
+  await divergedOn(dir, async () => { await git(dir, 'rm', '-q', 'site/x') })
+  const { stopped } = await merge(dir, 'work')
+  await symlink(await tempDir(), join(dir, 'site'))
+  assert.match((await refusalOf(mergeAbort(dir, stopped!))).message, /: site\./)
+  assert.equal(await read(dir, 'site/x'), '(gone)')
+})
+
+test('an ignored folder on both sides and a file with the very same content raise no question', async () => {
+  for (const act of [(dir: string) => reset(dir, 'work', 'hard'), (dir: string) => merge(dir, 'work'), (dir: string) => rebase(dir, 'work')]) {
+    const dir = await incoming('site.key', 'the same\n')
+    await put(dir, 'site.key', 'the same\n')
+    await put(dir, 'local/out.js', MINE)
+    await act(dir)
+    assert.equal(await read(dir, 'site.key'), 'the same\n')
+    assert.equal(await read(dir, 'local/out.js'), MINE)
+  }
+})
+
+test('edits Git was told not to look for are named before a hard reset or a stash drops them', async () => {
+  const dir = await seed()
+  await git(dir, 'update-index', '--assume-unchanged', 'conf')
+  await put(dir, 'conf', MINE)
+  await put(dir, 'a.txt', 'two\n')
+  assert.match((await refusalOf(reset(dir, 'HEAD', 'hard'))).message, /: conf\./)
+  assert.match((await refusalOf(stashSave(dir))).message, /: conf\./)
+  assert.equal(await read(dir, 'conf'), MINE)
+})
+
+// ------------------------------------------------------- the yes to a reset
+
+test('the yes to a hard reset names every file and holds for those files as they were', async () => {
+  const dir = await seed()
+  await rm(join(dir, 'conf'))
+  const names = Array.from({ length: 8 }, (_, n) => `conf/${n}.key`)
+  for (const name of names) await put(dir, name, MINE)
+
+  const first = await refusalOf(reset(dir, 'HEAD', 'hard'))
+  assert.match(first.message, /conf\/0\.key, .* and 3 more\.$/)
+  assert.deepEqual(first.wireData!.files, names)
+
+  await put(dir, 'conf/3.key', 'other settings\n')
+  const changed = await refusalOf(reset(dir, 'HEAD', 'hard', first.wireData!.seen))
+  await put(dir, 'conf/9.key', MINE)
+  const added = await refusalOf(reset(dir, 'HEAD', 'hard', changed.wireData!.seen))
+  assert.equal(await read(dir, 'conf/3.key'), 'other settings\n')
+  assert.deepEqual(added.wireData!.files, [...names, 'conf/9.key'])
+
+  await reset(dir, 'HEAD', 'hard', added.wireData!.seen)
+  assert.equal(await read(dir, 'conf'), 'shared\n')
+})
+
+// ----------------------------------------------------------------- a rebase
+
+test('a rebase stops for a file only a renamed folder leads to', async () => {
+  const dir = await seed()
+  for (const n of [1, 2, 3, 4]) await put(dir, `old/${n}`, `a file of some length, number ${n}\n`)
+  await commit(dir, 'a folder', 'old')
+  await git(dir, 'checkout', '-qb', 'work')
+  await git(dir, 'mv', 'old', 'new')
+  await git(dir, 'commit', '-qm', 'rename the folder')
+  await git(dir, 'checkout', '-q', 'main')
+  await put(dir, 'old/notes', 'committed\n')
+  await commit(dir, 'notes', 'old/notes')
+  await put(dir, '.git/info/exclude', 'new/\n')
+  await put(dir, 'new/notes', MINE)
+  assert.match((await refusalOf(rebase(dir, 'work'))).message, /: new\/notes\./)
+  assert.equal(await read(dir, 'new/notes'), MINE)
+})
+
+test('a merge stops for a file its automatic stash would come back over', async () => {
+  const dir = await seed()
+  for (const n of [1, 2, 3, 4]) await put(dir, `old/${n}`, `a file of some length, number ${n}\n`)
+  await commit(dir, 'a folder', 'old')
+  await git(dir, 'checkout', '-qb', 'work')
+  await git(dir, 'mv', 'old', 'new')
+  await git(dir, 'commit', '-qm', 'rename the folder')
+  await git(dir, 'checkout', '-q', 'main')
+  await git(dir, 'config', 'merge.autoStash', 'true')
+  await put(dir, 'old/notes', 'staged\n')
+  await git(dir, 'add', 'old/notes')
+  await put(dir, '.git/info/exclude', 'new/\n')
+  await put(dir, 'new/notes', MINE)
+  assert.match((await refusalOf(merge(dir, 'work'))).message, /: new\/notes\./)
+  assert.equal(await read(dir, 'new/notes'), MINE)
+  assert.equal(await git(dir, 'stash', 'list'), '')
+})
+
+test('a rebase that would make merges again is refused, for their files cannot be told', async () => {
+  const dir = await incoming('b.txt')
+  await git(dir, 'checkout', '-qb', 'side', 'HEAD~1')
+  await put(dir, 'c.txt', 'c\n')
+  await commit(dir, 'side', 'c.txt')
+  await git(dir, 'checkout', '-q', 'main')
+  await git(dir, 'merge', '-q', '--no-edit', 'side')
+  await git(dir, 'config', 'rebase.rebaseMerges', 'true')
+  const before = await git(dir, 'rev-parse', 'HEAD')
+  assert.match((await refusalOf(rebase(dir, 'work'))).message, /merges/)
+  assert.equal(await git(dir, 'rev-parse', 'HEAD'), before)
+})
+
+test('a rebase that leaves something behind does not say that nothing changed', async () => {
+  const dir = await seed()
+  await divergedOn(dir, async () => {})
+  // The person’s own hook writes when the rebase checks out, and what it wrote stays.
+  await put(dir, '.git/hooks/post-checkout', '#!/bin/sh\necho hook >> hook.txt\n')
+  await run('chmod', ['+x', join(dir, '.git/hooks/post-checkout')])
+  const { message } = await refusalOf(rebase(dir, 'work'))
+  assert.match(message, /would not apply cleanly/)
+  assert.doesNotMatch(message, /nothing changed/)
+})
+
+// ------------------------------------------- an automatic stash that stays
+
+for (const [verb, setting] of [['merge', 'merge.autoStash'], ['rebase', 'rebase.autoStash'], ['pull', 'pull.autoStash']] as const) {
+  test(`${verb} says where the edits are that it could not put back`, async () => {
+    const origin = await seed()
+    const dir = join(await tempDir(), 'app')
+    await run('git', ['clone', '-q', origin, dir])
+    await put(origin, 'a.txt', 'theirs\n')
+    await commit(origin, 'second')
+    await git(dir, 'fetch', '-q')
+    await git(dir, 'config', setting, 'true')
+    await put(dir, 'a.txt', 'mine\n')
+    const said = verb === 'merge' ? await merge(dir, 'origin/main') : verb === 'rebase' ? await rebase(dir, 'origin/main') : await pull(dir)
+    assert.match(said.summary, /did not go back cleanly.*stash@\{0\}/)
+    if (verb !== 'rebase') assert.deepEqual((said as { conflicts: readonly string[] }).conflicts, ['a.txt'])
+    assert.equal(await git(dir, 'show', 'stash@{0}:a.txt'), 'mine')
+  })
+
+  test(`${verb} with ${setting} stops for plain new files in a tracked file’s place`, async () => {
+    const origin = await seed()
+    const dir = join(await tempDir(), 'app')
+    await run('git', ['clone', '-q', origin, dir])
+    await put(origin, 'b.txt', 'two\n')
+    await commit(origin, 'second')
+    await git(dir, 'fetch', '-q')
+    await git(dir, 'config', setting, 'true')
+    await rm(join(dir, 'conf'))
+    await put(dir, 'conf/notes.txt', MINE)
+    const acting = verb === 'merge' ? merge(dir, 'origin/main') : verb === 'rebase' ? rebase(dir, 'origin/main') : pull(dir)
+    assert.match((await refusalOf(acting)).message, /conf\/notes\.txt/)
+    assert.equal(await read(dir, 'conf/notes.txt'), MINE)
+  })
+}
+
+test('a stash keeps plain new files in a tracked file’s place, and stops for a repository there', async () => {
+  const dir = await seed()
+  await rm(join(dir, 'conf'))
+  await put(dir, 'conf/notes.txt', MINE)
+  await stashSave(dir)
+  assert.equal(await git(dir, 'show', 'stash@{0}^3:conf/notes.txt'), MINE.trim())
+
+  const other = await seed()
+  await rm(join(other, 'conf'))
+  await mkdir(join(other, 'conf'))
+  await git(join(other, 'conf'), 'init', '-q')
+  await put(other, 'conf/notes.txt', MINE)
+  await commit(join(other, 'conf'), 'mine')
+  assert.match((await refusalOf(stashSave(other))).message, /conf\/notes\.txt/)
+  assert.equal(await read(other, 'conf/notes.txt'), MINE)
+})
+
+// ------------------------------------------------------- submodules, further
+
+/** `app` where `lib`, a submodule on `main`, is `before` on the branch `older`. */
+const submoduleAfter = async (before: (dir: string) => Promise<void>): Promise<string> => {
+  const lib = await seed()
+  const dir = await seed()
+  await git(dir, 'checkout', '-qb', 'older')
+  await before(dir)
+  await commit(dir, 'without the submodule')
+  await git(dir, 'checkout', '-q', 'main')
+  await git(dir, 'submodule', '--quiet', 'add', lib, 'lib')
+  await commit(dir, 'a submodule')
+  return dir
+}
+for (const recurse of ['true', 'false']) {
+  test(`a commit where the submodule was plain files keeps an ignored file inside it, submodule.recurse ${recurse}`, async () => {
+    for (const before of [(dir: string) => put(dir, 'lib', 'a file\n'), (dir: string) => put(dir, 'lib/.env', 'committed\n')]) {
+      for (const act of [
+        (dir: string) => reset(dir, 'older', 'hard'),
+        async (dir: string) => checkoutCommit(dir, await git(dir, 'rev-parse', 'older')),
+      ]) {
+        const dir = await submoduleAfter(before)
+        await git(dir, 'config', 'submodule.recurse', recurse)
+        await put(dir, 'lib/.env', MINE)
+        assert.match((await refusalOf(act(dir))).message, /lib\/\.env/)
+        assert.equal(await read(dir, 'lib/.env'), MINE)
+      }
+    }
+  })
+}
+
+test('a folder that becomes a submodule again keeps an ignored file inside it', async () => {
+  const dir = await submoduleAfter(dir => put(dir, 'lib/x', 'a file\n'))
+  await git(dir, 'submodule', '--quiet', 'deinit', '-f', 'lib')
+  await git(dir, 'checkout', '-q', 'older')
+  await git(dir, 'config', 'submodule.recurse', 'true')
+  await git(dir, 'config', 'submodule.lib.url', await seed())
+  await put(dir, 'lib/.env', MINE)
+  for (const act of [() => reset(dir, 'main', 'hard'), () => checkout(dir, 'main')]) {
+    assert.match((await refusalOf(act())).message, /lib\/\.env/)
+    assert.equal(await read(dir, 'lib/.env'), MINE)
+  }
+})
+
+test('a file or a link named like the submodule is kept', async () => {
+  for (const make of [(dir: string) => put(dir, 'lib', MINE), (dir: string) => symlink('/nowhere', join(dir, 'lib'))]) {
+    const dir = await submoduleAfter(dir => put(dir, 'b.txt', 'b\n'))
+    await git(dir, 'checkout', '-q', 'older')
+    await rm(join(dir, 'lib'), { recursive: true, force: true })
+    await make(dir)
+    assert.match((await refusalOf(reset(dir, 'main', 'hard'))).message, /: lib\./)
+  }
+})
+
+test('aborting a merge keeps an ignored file inside a submodule it moves back', async () => {
+  const dir = await seedSubmoduleSettings()
+  await git(dir, 'fetch', '-q')
+  await git(join(dir, 'lib'), 'checkout', '-q', await git(dir, 'rev-parse', 'origin/main:lib'))
+  await commit(dir, 'move the submodule here', 'lib')
+  await git(dir, 'checkout', '-qb', 'work', 'HEAD~1')
+  await put(dir, 'a.txt', 'theirs\n')
+  await commit(dir, 'their work', 'a.txt')
+  await git(dir, 'checkout', '-q', 'main')
+  await put(dir, 'a.txt', 'ours\n')
+  await commit(dir, 'our work', 'a.txt')
+  const { stopped } = await merge(dir, 'work')
+  await git(join(dir, 'lib'), 'checkout', '-q', 'HEAD~1')
+  await put(dir, 'lib/.env', MINE)
+  await git(dir, 'add', 'lib')
+  assert.match((await refusalOf(mergeAbort(dir, stopped!))).message, /lib\/\.env/)
+  assert.equal(await read(dir, 'lib/.env'), MINE)
+})
+
+test('switching to a branch two remotes have follows checkout.defaultRemote to its submodule', async () => {
+  const dir = await seedSubmoduleSettings()
+  await git(dir, 'fetch', '-q')
+  await git(dir, 'remote', 'add', 'zz', await git(dir, 'remote', 'get-url', 'origin'))
+  await git(dir, 'update-ref', 'refs/remotes/origin/next', 'HEAD')
+  await git(dir, 'update-ref', 'refs/remotes/zz/next', 'origin/main')
+  await git(dir, 'config', 'checkout.defaultRemote', 'zz')
+  await put(dir, 'lib/.env', MINE)
+  assert.match((await refusalOf(checkout(dir, 'next'))).message, /lib\/\.env/)
+  assert.equal(await read(dir, 'lib/.env'), MINE)
+})
+
+test('pull brings a commit no branch of the submodule has, as git pull does', async () => {
+  const dir = await seedSubmodule()
+  const lib = await git(join(dir, 'lib'), 'remote', 'get-url', 'origin')
+  // The commit the project needs is left on no branch.
+  await git(lib, 'config', 'uploadpack.allowAnySHA1InWant', 'true')
+  await git(lib, 'reset', '-q', '--hard', 'HEAD~1')
+  await git(dir, 'config', 'fetch.recurseSubmodules', 'false')
+  const said = await pull(dir)
+  assert.equal(await libFollows(dir), true)
+  assert.match(said.summary, /Updated: lib\./)
+})
+
+test('pull looks once more after a submodule was fetched', async () => {
+  const dir = await seedSubmoduleSettings()
+  await git(dir, 'config', 'fetch.recurseSubmodules', 'false')
+  const upload = join(await tempDir(), 'upload')
+  await writeFile(upload, `#!/bin/sh\nprintf 'local settings\\n' > '${join(dir, 'lib/.env')}'\nexec git-upload-pack "$@"\n`, { mode: 0o755 })
+  await git(join(dir, 'lib'), 'config', 'remote.origin.uploadpack', upload)
+  const before = await git(dir, 'rev-parse', 'HEAD')
+  assert.match((await refusalOf(pull(dir))).message, /lib\/\.env/)
+  assert.equal(await read(dir, 'lib/.env'), MINE)
+  assert.equal(await git(dir, 'rev-parse', 'HEAD'), before)
+})
+
+/** `app` holds the submodules `one` and `two`; upstream has since moved those in `moving`. */
+const twoSubmodules = async (...moving: string[]): Promise<string> => {
+  const lib = await seed()
+  const upstream = await seed()
+  for (const name of ['one', 'two']) await git(upstream, 'submodule', '--quiet', 'add', lib, name)
+  await commit(upstream, 'two submodules')
+  const dir = join(await tempDir(), 'app')
+  await run('git', ['clone', '-q', '--recurse-submodules', upstream, dir])
+  await git(dir, 'config', 'submodule.recurse', 'true')
+  await put(lib, 'a.txt', 'moved\n')
+  const at = await commit(lib, 'their work')
+  for (const name of moving) {
+    await git(join(upstream, name), 'fetch', '-q')
+    await git(join(upstream, name), 'checkout', '-q', at)
+  }
+  await commit(upstream, 'move them')
+  return dir
+}
+
+test('pull says which submodule moved and which did not', async () => {
+  const dir = await twoSubmodules('one', 'two')
+  await put(dir, 'two/a.txt', 'my edit\n')
+  const { message } = await refusalOf(pull(dir))
+  assert.match(message, /The pull is merged.*Updated: one\. Not updated: two\./)
+  assert.equal(await read(dir, 'two/a.txt'), 'my edit\n')
+})
+
+test('pull asks no other submodule for anything when fetch.recurseSubmodules is false', async () => {
+  const dir = await twoSubmodules('one')
+  await git(dir, 'config', 'fetch.recurseSubmodules', 'false')
+  const mark = join(await tempDir(), 'started')
+  await git(join(dir, 'two'), 'config', 'remote.origin.uploadpack', `touch '${mark}'; git-upload-pack`)
+  await pull(dir)
+  assert.equal(await git(join(dir, 'one'), 'rev-parse', 'HEAD'), await git(dir, 'rev-parse', 'HEAD:one'))
+  await assert.rejects(stat(mark), { code: 'ENOENT' })
+})

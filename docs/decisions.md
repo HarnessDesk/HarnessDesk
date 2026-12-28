@@ -7,16 +7,20 @@ the rule is the last line of its section.
 
 ---
 
-## Git replaces an ignored file only when the person has read its name — 2026-12-28
+## Git writes over a person's file only when they have read its name — 2026-12-28
 
-A hard reset to a commit that held an `.env` replaced the person's own ignored `.env` and reported success. The dialog said it erases uncommitted work, and an ignored file is in no list of changes, so nothing had told them. Measured on real repositories, the same loss sat in Abort merge, in stashing and automatic stashes when a folder had taken a tracked file's name, in Discard for that same swap, and inside submodules for a switch or a reset with `submodule.recurse` on.
+A hard reset to a commit that held an `.env` replaced the person's own ignored `.env` and reported success. The dialog said it erases uncommitted work, and an ignored file is in no list of changes, so nothing had told them. The first answer compared the names in `git status` with the names Git would write, and still lost files: a name composed another way, a folder where a file goes, a repository inside the checkout, an ignore rule that changes halfway through a rebase.
 
-- **Everything stops, and only the hard reset can go on.** Merge and Pull already stopped with the names, so the rest do the same. A hard reset is asked for in order to throw work away, so its dialog keeps the names it was refused with and its button becomes **Overwrite and reset**. The yes is a fingerprint of the names: a file that turned up since is asked about again.
-- **A reset is measured against the disk, not against the last commit.** The two commits can agree while the reset still writes: a file taken out of the index, or a tracked file whose name a folder now has. What counts is every path the target has that the index or the disk no longer does.
-- **The look is the last thing before Git writes.** It comes after a merge's preparation, and the files are read again after the merge is previewed. Git itself guards ignored files only for a checkout and a fast-forward.
-- **A stash that keeps the file is not a loss.** A file taken out of the index goes into the stash with its contents and comes back with it, so stashing goes ahead there.
-- **Pull moves submodules as `git pull` does, and with its command.** Fetching and merging apart had dropped `git submodule update --recursive --checkout`, so the next commit of everything moved the submodule back. `--checkout` also passes over a `submodule.<name>.update` that names a program. Unlike `git pull`, it looks inside the submodules first and stops before merging.
-- **Rejected:** moving the ignored file aside and carrying on. A setting that is suddenly the project's own, with a copy somewhere, is the same surprise with a longer way back.
+- **The disk answers, not a status.** Each action works out the paths Git will write or remove, from the trees alone. One function (`standing` in `git-ignored.ts`) then looks on the disk at each of those paths and each folder above it. What is there and was not put there by Git is named, ignored or not. A file with the very content Git would write is not in the way.
+- **What Git writes is previewed, not guessed.** A merge, and each commit a rebase replays, is tried in Git's object store first, because a file can land in a folder the other side renamed. So is an automatic stash, which can come back over something. A merge set to use a subtree, and a rebase with `rebase.rebaseMerges` over a branch with merges, cannot be told beforehand and are refused.
+- **Everything stops, and only the hard reset can go on.** A hard reset is asked for in order to throw work away, so its dialog keeps the names it was refused with and its button becomes **Overwrite and reset**. The yes stands for the target and for each file's name, size and times, so one that is new or has changed is asked about again. It also names files marked `--assume-unchanged`, whose edits no list shows and a reset drops.
+- **A stash that keeps the file is not a loss.** Plain new files go into a stash made by hand, so it goes ahead. An automatic stash takes tracked files only, so there they stop it. One that cannot be put back is said, with the stash that has the work.
+- **The look comes last.** Pull fetches the commits its submodules lack before it, each from its own remote as `git submodule update` does, and asks no other submodule for anything.
+- **A small gap remains.** Git takes no list of files to leave alone, so a file made in the moment between the look and Git's own write, about a tenth of a second, can still be replaced. What a person's own hook writes while Git runs is the hook's: the look cannot see it, and Git runs it as their terminal would.
+- **Some stops are for nothing,** and are left so because the other way round loses a file. A path outside a sparse checkout: turn on `core.sparseCheckout`, keep a file of your own at an excluded path, and reset to a commit that has it. A submodule with `submodule.<name>.active=false`: with `submodule.recurse` on, pull a commit that moves it and holds a file of the same name as an ignored one inside it. In both Git would have left the file alone.
+- **Rejected:** moving the file aside and carrying on. A setting that is suddenly the project's own, with a copy somewhere, is the same surprise with a longer way back.
+
+**The rule:** before the host has Git write in a person's checkout, it asks `git-ignored.ts` with the paths Git will write. A new verb adds its paths there, never a check of its own.
 
 ## A worktree is called by the chat it was made for — 2026-12-28
 

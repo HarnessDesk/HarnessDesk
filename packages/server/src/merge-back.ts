@@ -166,6 +166,8 @@ export const mergeBack = async (path: string, options: { readonly stateDir: stri
     // between the two. This call started that merge, so it takes it back out
     // of the main checkout, and the conflict goes where every other one goes.
     // This call started that merge, so the abort names it, as any abort does.
+    // It landed, and only the main checkout's own edits did not go back.
+    if (outcome.merged) throw new Error(outcome.summary)
     if (!outcome.stopped) throw new Error(`Merging back into ${base} stopped in ${folder} on a conflict. Conclude or abort it there.`)
     await mergeAbort(main, outcome.stopped)
   }

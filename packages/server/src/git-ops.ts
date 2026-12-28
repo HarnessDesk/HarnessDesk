@@ -11,7 +11,7 @@ import { readGit } from './git-read.js'
 import { isSha, reviewBaseRef } from './git-revision.js'
 import { gitReason } from './git-reason.js'
 import { withGitMutation } from './git-mutation.js'
-import { assertSubmoduleFilesPreserved } from './git-ignored.js'
+import { assertIgnoredFilesPreserved } from './git-ignored.js'
 import { ConfinedTree } from './confined-tree.js'
 import { canonicalTarget, isWithinPath } from './path-confinement.js'
 
@@ -447,7 +447,11 @@ const tipFor = async (root: string, branch: string): Promise<string | null> => {
     const tip = (await git(root, ['rev-parse', '-q', '--verify', `${name}^{commit}`]).catch(() => '')).trim()
     if (tip) return tip
   }
-  return (await git(root, ['for-each-ref', '--format=%(objectname)', `refs/remotes/*/${branch}`]).catch(() => '')).split('\n')[0]!.trim() || null
+  const remote = (await git(root, ['config', '--get', 'checkout.defaultRemote']).catch(() => '')).trim()
+  const found = (await git(root, ['for-each-ref', '--format=%(objectname) %(refname)', `refs/remotes/*/${branch}`]).catch(() => '')).split('\n').filter(Boolean)
+  // Several remotes have it: Git takes the one the person named for that, and else refuses.
+  const taken = found.find((line) => line.endsWith(` refs/remotes/${remote}/${branch}`)) ?? found[0]
+  return taken?.split(' ')[0] ?? null
 }
 
 /**
@@ -463,9 +467,9 @@ export const checkout = async (
   await checkoutPreflight(root, branch)
   if (options.at !== undefined && !isSha(options.at)) throw new Error(`"${options.at}" is not a commit id.`)
   const target = options.create ? ['-b', branch, ...(options.at ? [options.at] : [])] : [branch]
-  // A new branch at the current commit moves nothing. Git's own guard covers the project's files, not its submodules'.
+  // A new branch at the current commit moves nothing.
   const at = options.create ? options.at : await tipFor(root, branch)
-  if (at) await assertSubmoduleFilesPreserved(root, at)
+  if (at) await assertIgnoredFilesPreserved(root, [at])
   try {
     await personGit(root, ['checkout', '--no-overwrite-ignore', ...target])
   } catch (error) {

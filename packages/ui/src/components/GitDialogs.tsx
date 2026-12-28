@@ -54,11 +54,15 @@ export { MergeDialog, DiffRangeDialog } from '../design'
 
 const reason = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 
-/** What the host's refusal over ignored files stands for, sent back as the person's yes to exactly those; null for any other refusal. */
-const ignoredInTheWay = (error: unknown): string | null => {
-  const { code, data } = error as { code?: unknown; data?: { seen?: unknown } | null }
-  return code === 'ignoredFilesInTheWay' && typeof data?.seen === 'string' ? data.seen : null
+/** Files a hard reset would replace, and what is sent back as the person's yes to exactly those. */
+type InTheWay = { readonly seen: string; readonly files: readonly string[] }
+/** What the host's refusal over them names; null for any other refusal. */
+const inTheWay = (error: unknown): InTheWay | null => {
+  const { code, data } = error as { code?: unknown; data?: Partial<InTheWay> | null }
+  return code === 'ignoredFilesInTheWay' && typeof data?.seen === 'string' ? { seen: data.seen, files: data.files ?? [] } : null
 }
+/** How many the refusal's own sentence names before it only counts. */
+const NAMED = 5
 
 /**
  * One row of the commit dialog: a path and what committing it records. Every
@@ -211,12 +215,12 @@ export const CommitDialog = ({ root, onDone }: { root: string; onDone: (done: bo
     setBusy(true)
     setError(null)
     try {
-      const { sha } = await store.transport.request('git/commitAll', {
+      const { sha, note } = await store.transport.request('git/commitAll', {
         root,
         message: message.trim(),
         ...(wholeTree ? {} : { paths: chosen.map((file) => file.path) }),
       })
-      store.notice('info', `Committed ${shortSha(sha)}.`)
+      store.notice('info', `Committed ${shortSha(sha)}.${note ? ` ${note}` : ''}`)
       onDone(true)
     } catch (raised) {
       busyRef.current = false
@@ -597,19 +601,19 @@ export const ResetDialog = ({
   const [mode, setMode] = useState<GitResetMode>('mixed')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  // The ignored files the last refusal named: pressing again says yes to those.
-  const [overwrite, setOverwrite] = useState<string | null>(null)
+  // The files the last refusal named: pressing again says yes to those.
+  const [overwrite, setOverwrite] = useState<InTheWay | null>(null)
 
   const reset = async (): Promise<void> => {
     setBusy(true)
     setError(null)
     try {
-      await store.transport.request('git/reset', { root, to, mode, ...(overwrite ? { overwriteIgnored: overwrite } : {}) })
+      await store.transport.request('git/reset', { root, to, mode, ...(overwrite ? { overwriteIgnored: overwrite.seen } : {}) })
       store.notice('info', `Reset ${branch} to ${shortSha(to)} (${mode}).`)
       onDone(true)
     } catch (raised) {
       setError(reason(raised))
-      setOverwrite(ignoredInTheWay(raised))
+      setOverwrite(inTheWay(raised))
       setBusy(false)
     }
   }
@@ -659,6 +663,15 @@ export const ResetDialog = ({
         </div>
         {error && (
           <ActionError>{error}</ActionError>
+        )}
+        {overwrite && overwrite.files.length > NAMED && (
+          <Textarea
+            variant="editor" controlSize="compact"
+            readOnly
+            rows={6}
+            value={overwrite.files.join('\n')}
+            aria-label="Files that would be overwritten"
+          />
         )}
       </div>
     </Dialog>

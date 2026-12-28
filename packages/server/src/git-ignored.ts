@@ -1,14 +1,30 @@
 import { createHash } from 'node:crypto'
-import { basename, join } from 'node:path'
+import type { Stats } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
 
 import { gitFiltersOff, gitMergeDriversOff } from './git-hardening.js'
 import { readGit, streamGitFields } from './git-read.js'
-import { GIT_REASON_NAMES } from './git-reason.js'
+import { GIT_REASON_NAMES, gitReason } from './git-reason.js'
 import { isSha } from './git-revision.js'
-import { lstat, opendir } from './plain-fs.js'
+import { lstat, readdir, readFile, readlink } from './plain-fs.js'
+
+/**
+ * Before Git writes in a person's checkout: which of their files stand where
+ * it writes.
+ *
+ * Every action answers in the same two steps. It works out the paths Git will
+ * write or remove, from the trees and never from a status. Then `standing`
+ * looks on the disk at each of those paths and at each folder above it. What
+ * is there and was not put there by Git is named, ignored or not. So the disk
+ * answers for a name spelled otherwise, for a folder where a file goes, for a
+ * repository inside the checkout, and for ignore rules that change on the way.
+ */
 
 export const MERGE_PREVIEW_FAILURE = 'Git could not preview the merge. No checkout files were changed.'
-const IGNORED_CHECK_FAILURE = 'Git could not check for ignored files. No checkout files were changed.'
+const CHECK_FAILURE = 'Git could not check which files are in the way. No checkout files were changed.'
+
+/** A stop in words of its own, said as it is. */
+class Stop extends Error {}
 
 const git = async (root: string, args: readonly string[]): Promise<string> =>
   (await readGit(root, args, { timeout: 60_000 })).stdout
@@ -16,291 +32,531 @@ const git = async (root: string, args: readonly string[]): Promise<string> =>
 const listGit = (root: string, args: readonly string[], onField: Parameters<typeof streamGitFields>[2]): Promise<void> =>
   streamGitFields(root, args, onField, { timeout: 60_000 })
 
-function* parents(path: string): Iterable<string> {
-  for (let end = path.lastIndexOf('/'); end > 0; end = path.lastIndexOf('/', end - 1)) {
-    yield path.slice(0, end)
-  }
-}
-
 const absent = (error: NodeJS.ErrnoException): null => {
   if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null
   throw error
 }
 
-const overwrittenInDirectory = async (root: string, directory: string, path: string): Promise<string | null> => {
-  let entry = directory
-  for (const segment of path.slice(directory.length + 1).split('/')) {
-    entry += `/${segment}`
-    const found = await lstat(join(root, entry)).catch(absent)
-    if (!found) return null
-    if (!found.isDirectory()) return entry
-  }
-  const dir = await opendir(join(root, path))
-  try { return await dir.read() ? path : null }
-  finally { await dir.close() }
+/** Git's own "no" (exit 1) as an answer, and any other failure as one. */
+const unless1 = <T>(answer: T) => (error: unknown): T => {
+  if ((error as { code?: unknown }).code === 1) return answer
+  throw error
 }
 
-async function* filesWithin(root: string, folder: string): AsyncGenerator<string> {
-  for await (const entry of await opendir(join(root, folder))) {
-    const path = `${folder}/${entry.name}`
-    if (entry.isDirectory()) yield* filesWithin(root, path)
-    else yield path
+// ------------------------------------------------------ what Git will write
+
+/** What a path becomes. `GONE` is a path Git removes; an empty `oid` is a content not known here. */
+interface Write { readonly mode: string; readonly oid: string }
+type Writes = Map<string, Write>
+const GONE = '000000'
+const LINK = '160000'
+
+const RAW = ['--raw', '--no-abbrev', '--no-renames', '-z'] as const
+
+/** Reads raw comparisons, keeping the side Git will write. */
+const compared = async (root: string, args: readonly string[], side: 'old' | 'new'): Promise<Writes> => {
+  const writes: Writes = new Map()
+  const at = side === 'old' ? 0 : 1
+  let entry: string[] | null = null
+  await listGit(root, args, field => {
+    if (!entry) { if (field) entry = field.slice(1).split(' '); return }
+    // A conflicted path is compared with nothing, so what it becomes is unknown.
+    const unknown = entry[4] === 'U' && entry[at] === GONE
+    const now = unknown ? { mode: '100644', oid: '' } : { mode: entry[at]!, oid: entry[at + 2]! }
+    const before = writes.get(field)
+    // Several commits can name one path: that one of them removes it is kept.
+    writes.set(field, !before || (before.mode === now.mode && before.oid === now.oid)
+      ? now
+      : { mode: before.mode === GONE ? GONE : now.mode, oid: '' })
+    entry = null
+  })
+  return writes
+}
+
+/** A path written twice on the way ends as neither content for certain. */
+const add = (to: Writes, from: Writes): void => {
+  for (const [path, write] of from) {
+    const before = to.get(path)
+    to.set(path, !before || (before.mode === write.mode && before.oid === write.oid)
+      ? write
+      : { mode: write.mode === GONE ? before.mode : write.mode, oid: '' })
   }
 }
 
-/** What Git removes to write `path`: a file where one of its folders goes, or all that a folder of its own name holds. */
-async function* filesInTheWay(root: string, path: string): AsyncGenerator<string> {
-  const above = [...parents(path)].reverse()
-  for (const at of [...above, path]) {
-    const found = await lstat(join(root, at)).catch(absent)
-    if (!found) return
-    if (found.isDirectory()) continue
-    if (at !== path) yield at
-    return
-  }
-  yield* filesWithin(root, path)
+const treeOf = async (root: string, tree: string, keep: (mode: string) => boolean = () => true): Promise<Writes> => {
+  const writes: Writes = new Map()
+  await listGit(root, ['ls-tree', '-r', '-z', tree], entry => {
+    const found = /^(\d+) \w+ ([0-9a-f]+)\t([\s\S]+)$/.exec(entry)
+    if (found && keep(found[1]!)) writes.set(found[3]!, { mode: found[1]!, oid: found[2]! })
+  })
+  return writes
+}
+const linksOf = (root: string, tree: string): Promise<Writes> => treeOf(root, tree, mode => mode === LINK)
+
+const between = (root: string, from: string | null, to: string): Promise<Writes> => from === null
+  ? treeOf(root, to)
+  : compared(root, ['diff-tree', '-r', '--no-commit-id', ...RAW, '--ignore-submodules=none', from, to, '--'], 'new')
+
+/** A switch, or the reset that aborts a merge: every path the index has otherwise. */
+const switched = (root: string, tree: string): Promise<Writes> =>
+  compared(root, ['diff-index', '--cached', ...RAW, '--ignore-submodules=none', tree, '--'], 'old')
+
+/** Tracked paths whose files changed, by the stored times alone: no filter is started. */
+const changed = async (root: string, only: string): Promise<Writes> =>
+  compared(root, [...await gitFiltersOff(root), 'diff-files', ...RAW, `--diff-filter=${only}`, '--ignore-submodules=dirty', '--'], 'old')
+
+/** A hard reset writes those too, and each tracked file that is gone, is of another kind, or that Git was told to take as unchanged. */
+const resetTo = async (root: string, tree: string, index: Index): Promise<Writes> => {
+  const writes = await switched(root, tree)
+  for (const [path, write] of await changed(root, 'DTU')) if (!writes.has(path)) writes.set(path, write)
+  for (const [path, entry] of index.assumed) if (!writes.has(path)) writes.set(path, entry)
+  return writes
 }
 
 const ancestor = async (root: string, from: string, to: string): Promise<boolean> =>
-  git(root, ['merge-base', '--is-ancestor', from, to]).then(() => true, (error: unknown) => {
-    if ((error as { code?: unknown }).code === 1) return false
-    throw error
-  })
+  git(root, ['merge-base', '--is-ancestor', from, to]).then(() => true, unless1(false))
 
-/** ORT can put an incoming file at a new path when this side renamed its directory. */
-const resultTree = async (root: string, from: string, to: string, base?: string): Promise<string | null> => {
-  let tree: string | undefined
-  try {
-    const filters = await gitFiltersOff(root)
-    const drivers = await gitMergeDriversOff(root)
-    await listGit(root, [...filters, ...drivers, '-c', 'merge.renormalize=false',
-      'merge-tree', '--write-tree', '--allow-unrelated-histories', '--name-only', '--no-messages', '-z',
-      ...(base ? ['--merge-base', base] : []), from, to], field => { tree ??= field })
-  } catch (error) {
-    const failed = error as { code?: unknown; stderr?: string }
-    // The direct incoming paths still protect Git versions without these options.
-    if (failed.code === 129 && /unknown option [`'](?:write-tree|allow-unrelated-histories|merge-base|no-messages)['`]/.test(failed.stderr ?? '')) {
-      return null
+const headOf = (root: string): Promise<string | null> =>
+  git(root, ['rev-parse', '-q', '--verify', 'HEAD']).then(out => out.trim(), unless1(null))
+
+/**
+ * Merges tried in Git's object store alone, to learn every path the real one
+ * writes: a file can land where this side renamed its folder to. No filter and
+ * no merge driver is started; a file one of them would merge counts as
+ * conflicting, which writes the same path. Null when this Git is too old, and
+ * the change itself is then all there is to go by.
+ */
+const previewer = async (root: string) => {
+  const off = [...await gitFiltersOff(root), ...await gitMergeDriversOff(root), '-c', 'merge.renormalize=false']
+  const [, major, minor] = /(\d+)\.(\d+)/.exec(await git(root, ['version'])) ?? []
+  const takesTrees = Number(major) > 2 || (Number(major) === 2 && Number(minor) >= 45)
+  /** A tree to go on from. Git before 2.45 previews only commits, so there it goes under one nothing refers to. */
+  const commit = async (tree: string): Promise<string> => takesTrees ? tree :
+    (await git(root, ['-c', 'user.name=HarnessDesk', '-c', 'user.email=preview@example.invalid', 'commit-tree', tree, '-m', 'preview'])).trim()
+  const merge = async (onto: string, to: string, base?: string): Promise<string | null> => {
+    let tree: string | undefined
+    try {
+      await listGit(root, [...off, 'merge-tree', '--write-tree', '--allow-unrelated-histories', '--name-only', '--no-messages', '-z',
+        ...(base ? ['--merge-base', base] : []), onto, to], field => { tree ??= field })
+    } catch (error) {
+      const failed = error as { code?: unknown; stderr?: string }
+      if (failed.code === 129 && /unknown option [`'](?:write-tree|allow-unrelated-histories|merge-base|no-messages)['`]/.test(failed.stderr ?? '')) return null
+      if (failed.code !== 1) throw new Stop(MERGE_PREVIEW_FAILURE, { cause: error })
     }
-    if (failed.code !== 1) throw new Error(MERGE_PREVIEW_FAILURE, { cause: error })
+    if (!tree || !isSha(tree)) throw new Stop(MERGE_PREVIEW_FAILURE)
+    return tree
   }
-  if (!tree || !isSha(tree)) throw new Error(MERGE_PREVIEW_FAILURE)
-  return tree
+  /** One commit's change (`base` to `to`) brought onto `onto`: what that writes, and what it leaves. */
+  const change = async (onto: string, to: string, base: string): Promise<{ writes: Writes; tip: string }> => {
+    const tree = await merge(onto, to, base)
+    return tree ? { writes: await between(root, onto, tree), tip: await commit(tree) } : { writes: await between(root, base, to), tip: onto }
+  }
+  const nothing = (like: string): Promise<string> =>
+    commit(like.length === 64 ? '6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321' : '4b825dc642cb6eb9a060e54bf8d69288fbee4904')
+  return { merge, change, commit, nothing }
 }
 
-/** Collects the ignored files standing where Git is about to write, in the checkout whose top is `root`. */
-const ignoredFiles = async (root: string) => {
-  const ignoreCase = await git(root, ['config', '--bool', '--get', 'core.ignorecase']).then(out => out.trim() === 'true', (error: unknown) => {
-    if ((error as { code?: unknown }).code === 1) return false
-    throw error
+// ------------------------------------------------------ what is on the disk
+
+/** One spelling for the names a disk may take for one: composed or not, capitals or not, a letter written as two. */
+const fold = (path: string): string => path.normalize('NFD').toLowerCase().toUpperCase().toLowerCase()
+
+/** What Git holds as its own. `hidden` is an entry whose edits Git was told not to look for. */
+interface Entry extends Write { readonly hidden: boolean }
+interface Index {
+  readonly get: (path: string) => Entry | undefined
+  /** The entry the file at `path` belongs to, also when the index spells its name otherwise. */
+  readonly at: (path: string, found: Stats) => Promise<Entry | undefined>
+  /** The entries `git update-index --assume-unchanged` marked, which a hard reset writes over all the same. */
+  readonly assumed: ReadonlyMap<string, Entry>
+}
+const readIndex = async (root: string, edited?: Writes): Promise<Index> => {
+  const entries = new Map<string, Entry>()
+  const assumed = new Map<string, Entry>()
+  await listGit(root, ['ls-files', '-v', '--stage', '-z'], field => {
+    const tab = field.indexOf('\t')
+    if (tab < 0) return
+    const path = field.slice(tab + 1)
+    const [tag, mode, oid] = field.slice(0, tab).split(' ')
+    const entry = { mode: mode!, oid: oid!, hidden: /^[a-zS]$/.test(tag!) || edited?.has(path) === true }
+    entries.set(path, entry)
+    if (/^[a-z]$/.test(tag!)) assumed.set(path, entry)
   })
-  const key = (path: string): string => ignoreCase ? path.toLowerCase() : path
-  const entries = new Map<string, string>()
-  const containsIgnored = new Map<string, string>()
-  const collisions = new Set<string>()
-  /** Reads what is ignored now; false when nothing is. */
-  const look = async (): Promise<boolean> => {
-    entries.clear()
-    containsIgnored.clear()
-    // Keep only ignored entries from status. With renames off, every record has one field.
-    await listGit(root, ['status', '--porcelain=v1', '-z', '--ignored=matching',
-      '--untracked-files=normal', '--ignore-submodules=all', '--no-renames'], field => {
-      if (!field.startsWith('!! ')) return
-      const path = field.slice(3)
-      const at = key(path.replace(/\/$/, ''))
-      entries.set(at, path)
-      for (const parent of parents(at)) containsIgnored.set(parent, path)
-    })
-    return entries.size > 0
-  }
-  const inspect = (path: string): void | Promise<void> => {
-    if (!path) return
-    const at = key(path)
-    const conflict = entries.get(at) ?? containsIgnored.get(at)
-    if (conflict) collisions.add(conflict)
-    for (const parent of parents(path)) {
-      const ignoredParent = entries.get(key(parent))
-      if (!ignoredParent) continue
-      if (ignoredParent.endsWith('/')) {
-        return overwrittenInDirectory(root, parent, path).then(overwritten => {
-          if (overwritten) collisions.add(overwritten)
-        })
-      }
-      collisions.add(ignoredParent)
-      break
+  let folded: Map<string, string[]> | undefined
+  const at = async (path: string, found: Stats): Promise<Entry | undefined> => {
+    const exact = entries.get(path)
+    if (exact) return exact
+    if (!folded) {
+      folded = new Map()
+      for (const name of entries.keys()) folded.set(fold(name), [...folded.get(fold(name)) ?? [], name])
     }
+    for (const other of folded.get(fold(path)) ?? []) {
+      const same = await lstat(join(root, other)).catch(absent)
+      if (same && same.ino === found.ino && same.dev === found.dev) return entries.get(other)
+    }
+    return undefined
   }
-  /**
-   * What a hard reset to `revision` writes back: every path it has that the
-   * index or the disk no longer does. `index` leaves the disk out, as
-   * `reset --merge` does. `stashed` is the reset inside a stash, which has just
-   * put a file at such a path in the stash, so only other files are lost.
-   */
-  const inspectReset = (revision: string, how: { readonly index?: boolean; readonly stashed?: boolean } = {}): Promise<void> =>
-    listGit(root, ['diff-index', ...(how.index ? ['--cached'] : []), '--no-renames', '--ignore-submodules=all',
-      '--name-only', '--diff-filter=DU', '-z', revision, '--'], how.stashed
-      ? async path => {
-        const found = path ? await lstat(join(root, path)).catch(absent) : null
-        if (!found || found.isDirectory()) await inspect(path)
-      }
-      : inspect)
-  return { look, inspect, inspectReset, collisions }
+  return { get: path => entries.get(path), at, assumed }
 }
 
-const topOf = async (cwd: string): Promise<string> => (await git(cwd, ['rev-parse', '--show-toplevel'])).replace(/\r?\n$/, '')
+/** The largest file read to find that Git would write the very same. */
+const COMPARED = 16 * 1024 * 1024
+const holds = async (file: string, found: Stats, { mode, oid }: Write): Promise<boolean> => {
+  if (!oid || found.size > COMPARED || found.isSymbolicLink() !== (mode === '120000')) return false
+  if (!found.isSymbolicLink() && !found.isFile()) return false
+  const content = found.isSymbolicLink() ? Buffer.from(await readlink(file)) : await readFile(file)
+  return createHash(oid.length === 64 ? 'sha256' : 'sha1').update(`blob ${content.length}\0`).update(content).digest('hex') === oid
+}
+
+const isGitFolder = (name: string): boolean => name.toLowerCase() === '.git'
+
+/**
+ * Each file under `folder` that Git did not put there. A submodule answers
+ * with its own index; any other repository is the person's, all of it.
+ */
+async function* ownWithin(root: string, index: Index, folder: string): AsyncGenerator<string> {
+  const entries = await readdir(join(root, folder), { withFileTypes: true })
+  const repository = folder !== '' && entries.some(entry => isGitFolder(entry.name))
+  if (repository && index.get(folder)?.mode === LINK) {
+    const inside = join(root, folder)
+    for await (const path of ownWithin(inside, await readIndex(inside, await changed(inside, 'MTU')), '')) yield `${folder}/${path}`
+    return
+  }
+  for (const entry of entries) {
+    const path = folder ? `${folder}/${entry.name}` : entry.name
+    if (isGitFolder(entry.name)) {
+      if (repository || entry.isDirectory()) yield path
+    } else if (entry.isDirectory()) yield* ownWithin(root, index, path)
+    else {
+      const found = await lstat(join(root, path)).catch(absent)
+      const tracked = found && await index.at(path, found)
+      if (found && (!tracked || tracked.hidden || tracked.mode === LINK)) yield path
+    }
+  }
+}
+
+const LOOKS_AT_ONCE = 32
+
+/**
+ * The person's files standing where Git will write, named as the disk spells
+ * them. `stashed` is the reset inside a stash, which has just put the file at
+ * such a path in the stash, so only other files are lost.
+ */
+const standing = async (root: string, writes: Writes, index: Index, how: { readonly stashed?: boolean } = {}): Promise<Set<string>> => {
+  const names = new Set<string>()
+  const looked = new Map<string, Promise<Stats | null>>()
+  const look = (path: string): Promise<Stats | null> => {
+    let found = looked.get(path)
+    if (!found) looked.set(path, found = lstat(join(root, path)).catch(absent))
+    return found
+  }
+  const listed = new Map<string, Promise<ReadonlySet<string>>>()
+  const name = async (path: string): Promise<void> => {
+    const [folder, last] = [dirname(path), basename(path)]
+    let names_ = listed.get(folder)
+    if (!names_) listed.set(folder, names_ = readdir(join(root, folder)).then(all => new Set(all)))
+    const all = await names_
+    const spelled = all.has(last) ? last : [...all].find(one => fold(one) === fold(last)) ?? last
+    names.add(folder === '.' ? spelled : `${folder}/${spelled}`)
+  }
+  const at = async (path: string, write: Write): Promise<void> => {
+    for (let end = path.indexOf('/'); end > 0; end = path.indexOf('/', end + 1)) {
+      const above = path.slice(0, end)
+      const found = await look(above)
+      if (!found) return
+      if (found.isDirectory()) continue
+      const entry = await index.at(above, found)
+      if (write.mode !== GONE && (!entry || entry.mode === LINK)) await name(above)
+      return
+    }
+    const found = await lstat(join(root, path)).catch(absent)
+    if (!found) return
+    if (found.isDirectory()) {
+      // A submodule's folder is `submodules`' to look into.
+      if (write.mode !== GONE && write.mode !== LINK) for await (const own of ownWithin(root, index, path)) names.add(own)
+      return
+    }
+    const entry = await index.at(path, found)
+    if (entry && entry.mode !== LINK && !entry.hidden) return
+    if (!entry?.hidden) {
+      if (write.mode === GONE) return
+      if (how.stashed && write.mode !== LINK && !entry) return
+    } else if (await holds(join(root, path), found, entry)) return
+    if (!await holds(join(root, path), found, write)) await name(path)
+  }
+  const all = [...writes]
+  for (let from = 0; from < all.length; from += LOOKS_AT_ONCE) {
+    await Promise.all(all.slice(from, from + LOOKS_AT_ONCE).map(([path, write]) => at(path, write)))
+  }
+  return names
+}
+
+/**
+ * The same look inside each submodule Git will move to where `links` has it.
+ * Git guards none of an ignored file, a submodule's least of all. One without
+ * the commit is left to Git, which cannot move it either.
+ */
+const submodules = async (root: string, links: Writes, index: Index, hard = false): Promise<Set<string>> => {
+  const names = await standing(root, links, index)
+  for (const [path, { oid }] of links) {
+    const inside = join(root, path)
+    if (!(await lstat(inside).catch(absent))?.isDirectory()) continue
+    if (!await lstat(join(inside, '.git')).catch(absent)) {
+      for await (const own of ownWithin(root, index, path)) names.add(own)
+      continue
+    }
+    if (!await hasCommit(inside, oid)) continue
+    const inner = await readIndex(inside)
+    for (const name of [
+      ...await standing(inside, await (hard ? resetTo(inside, oid, inner) : switched(inside, oid)), inner),
+      ...await submodules(inside, await linksOf(inside, oid), inner, hard),
+    ]) names.add(`${path}/${name}`)
+  }
+  return names
+}
+
+const hasCommit = (root: string, commit: string): Promise<boolean> =>
+  git(root, ['cat-file', '-e', `${commit}^{commit}`]).then(() => true, () => false)
 
 /** Whether the person has Git move submodules along with the project (`submodule.recurse`). */
 export const recursesSubmodules = (root: string): Promise<boolean> =>
-  git(root, ['config', '--bool', '--get', 'submodule.recurse']).then(out => out.trim() === 'true', (error: unknown) => {
-    if ((error as { code?: unknown }).code === 1) return false
-    throw error
-  })
+  git(root, ['config', '--bool', '--get', 'submodule.recurse']).then(out => out.trim() === 'true', unless1(false))
 
-/**
- * The ignored files inside the submodules that `tree` moves. Git has no guard
- * for them: `--no-overwrite-ignore` stops at the project's own files. A
- * submodule without the commit is left to Git, which cannot move it either,
- * unless `fetch` can bring the commit first.
- */
-const inSubmodules = async (root: string, tree: string, fetch?: () => Promise<void>): Promise<string[]> => {
-  const links: { readonly path: string; readonly at: string }[] = []
-  await listGit(root, ['ls-tree', '-r', '-z', tree], entry => {
-    const link = /^160000 commit ([0-9a-f]+)\t([\s\S]+)$/.exec(entry)
-    if (link) links.push({ at: link[1]!, path: link[2]! })
-  })
-  const found: string[] = []
-  for (const { path, at } of links) {
+/** The submodules `tree` has, each with where it is now; one not checked out is left out. */
+export const submodulePlaces = async (root: string, tree: string): Promise<Map<string, { readonly wanted: string; readonly at: string | null }>> => {
+  const places = new Map<string, { wanted: string; at: string | null }>()
+  for (const [path, { oid }] of await linksOf(root, tree)) {
+    if (await lstat(join(root, path, '.git')).catch(absent)) places.set(path, { wanted: oid, at: await headOf(join(root, path)) })
+  }
+  return places
+}
+
+/** Has `fetch` bring each commit a submodule lacks and is about to move to; stops when one cannot be had. */
+type FetchCommit = (submodule: string, commit: string) => Promise<void>
+const bringCommits = async (root: string, tree: string, fetch: FetchCommit): Promise<void> => {
+  for (const [path, { oid }] of await linksOf(root, tree)) {
     const inside = join(root, path)
     if (!await lstat(join(inside, '.git')).catch(absent)) continue
-    const has = (): Promise<boolean> => git(inside, ['cat-file', '-e', `${at}^{commit}`]).then(() => true, () => false)
-    if (!await has()) {
-      if (!fetch) continue
-      await fetch()
-      if (!await has()) throw new Error(`The submodule ${path} does not have the commit this project needs. No checkout files were changed.`)
+    if (!await hasCommit(inside, oid)) {
+      await fetch(inside, oid)
+      if (!await hasCommit(inside, oid)) throw new Stop(`The submodule ${path} does not have the commit this project needs. No checkout files were changed.`)
     }
-    const files = await ignoredFiles(inside)
-    if (await files.look()) await files.inspectReset(at)
-    for (const name of [...files.collisions, ...await inSubmodules(inside, at, fetch)]) found.push(`${path}/${name}`)
+    await bringCommits(inside, oid, fetch)
   }
-  return found
 }
 
-interface Writes {
-  readonly merge?: boolean
-  readonly changeFrom?: string | null
-  readonly replay?: boolean
-  /** Git sets local edits aside first (an automatic stash), which puts every tracked file back. */
-  readonly stashes?: boolean
-  /** Submodules follow the result; `fetch` brings a commit one of them lacks. */
-  readonly submodules?: { readonly fetch: () => Promise<void> }
-}
+// ------------------------------------------------------------- the refusals
 
-/**
- * Protect ignored files before a write Git cannot guard itself, or before
- * removing a worktree whose branch we are about to check out.
- */
-const checkIgnoredPaths = async (root: string, revisions: readonly string[], options: Writes): Promise<readonly string[]> => {
-  const files = await ignoredFiles(root)
-  const { inspect, collisions } = files
-  if (!await files.look() && !options.submodules) return []
-
-  const head = await git(root, ['rev-parse', '-q', '--verify', 'HEAD']).then(out => out.trim(), (error: unknown) => {
-    if ((error as { code?: unknown }).code === 1) return null
-    throw error
-  })
-
-  const inspectWrites = (from: string | null, tree: string): Promise<void> => listGit(root, from
-    ? ['diff-tree', '-r', '--no-commit-id', '--no-renames', '--ignore-submodules=none', '--name-only', '--diff-filter=ACMRT', '-z', from, tree, '--']
-    : ['ls-tree', '-r', '--name-only', '-z', tree], inspect)
-
-  for (const revision of revisions) {
-    if (collisions.size > 0) break
-    const from = options.changeFrom === undefined ? head : options.changeFrom
-    const alreadyContains = head !== null && (options.merge || options.replay) && await ancestor(root, revision, head)
-    if (alreadyContains && options.merge) continue
-    // A rebase sets edits aside even when it then finds nothing to do.
-    if (options.stashes && head) await files.inspectReset(head, { stashed: true })
-    // Rebase can leave a linear history exactly where it is, even if the ancestor had other files.
-    if (alreadyContains && options.replay && !(await git(root, ['rev-list', '--merges', '-1', `${revision}..${head}`])).trim()) continue
-    const divergent = options.merge && head && revisions.length === 1 && !await ancestor(root, head, revision)
-    const tree = divergent ? await resultTree(root, head, revision) : null
-    const result = options.changeFrom && head && head !== options.changeFrom ? await resultTree(root, head, revision, options.changeFrom) : null
-    // Previewing a merge takes a while, so the files are read again after it.
-    if (tree || result) await files.look()
-    await inspectWrites(from, tree ?? revision)
-    if (result) await inspectWrites(head, result)
-    if (options.submodules) for (const path of await inSubmodules(root, tree ?? revision, options.submodules.fetch)) collisions.add(path)
-    if (!head || collisions.size > 0) continue
-    if (options.replay && !alreadyContains) {
-      // The replay can write an ignored path even when neither branch tip has it.
-      await listGit(root, ['log', '--format=', '--right-only', '--cherry-pick', '--no-merges',
-        '--no-renames', '--ignore-submodules=none', '--name-only', '--diff-filter=ACMRT', '-z', `${revision}...${head}`, '--'], inspect)
-    }
-  }
-  return [...collisions]
-}
+const topOf = async (cwd: string): Promise<string> => (await git(cwd, ['rev-parse', '--show-toplevel'])).replace(/\r?\n$/, '')
 
 /** The refusal's sentence: which files, and how many more. */
-const inTheWay = (root: string, names: readonly string[], what = 'Ignored files'): string => {
+const inTheWay = (root: string, names: readonly string[]): string => {
   const more = names.length - GIT_REASON_NAMES
-  return `${what} in ${basename(root)} would be overwritten: ${names.slice(0, GIT_REASON_NAMES).join(', ')}${more > 0 ? ` and ${more} more` : ''}.`
+  return `Files in ${basename(root)} would be overwritten: ${names.slice(0, GIT_REASON_NAMES).join(', ')}${more > 0 ? ` and ${more} more` : ''}.`
+}
+
+const read = async (cwd: string, find: (root: string) => Promise<Iterable<string>>): Promise<{ root: string; names: string[] }> => {
+  try {
+    const root = await topOf(cwd)
+    return { root, names: [...await find(root)].sort() }
+  } catch (error) {
+    throw error instanceof Stop ? error : new Error(CHECK_FAILURE, { cause: error })
+  }
 }
 
 /** Stops, naming the files, when `find` finds any; stops as well when it cannot tell. */
-const stopFor = async (cwd: string, find: (root: string) => Promise<readonly string[]>, unread = IGNORED_CHECK_FAILURE): Promise<void> => {
-  let root = cwd
-  const names = await topOf(cwd).then(top => find(root = top)).catch((error: Error) => {
-    if (error.message.endsWith('No checkout files were changed.')) throw error
-    throw new Error(unread, { cause: error })
-  })
+const stopFor = async (cwd: string, find: (root: string) => Promise<Iterable<string>>): Promise<void> => {
+  const { root, names } = await read(cwd, find)
   if (names.length > 0) throw new Error(`${inTheWay(root, names)} Move them before trying again.`)
 }
 
-/** Without `options`, the write is a plain switch to the one revision, which can move submodules too. */
-export const assertIgnoredFilesPreserved = async (cwd: string, revisions: readonly string[], options?: Writes): Promise<void> => {
-  await stopFor(cwd, root => checkIgnoredPaths(root, revisions, options ?? {}), options?.merge ? MERGE_PREVIEW_FAILURE : undefined)
-  if (!options) for (const revision of revisions) await assertSubmoduleFilesPreserved(cwd, revision)
-}
+/** Before a plain switch to each of `revisions`, with the submodules Git moves along. */
+export const assertIgnoredFilesPreserved = (cwd: string, revisions: readonly string[]): Promise<void> => stopFor(cwd, async root => {
+  const names = new Set<string>()
+  const recurse = await recursesSubmodules(root)
+  for (const revision of revisions) {
+    const writes = await switched(root, revision)
+    const index = await readIndex(root)
+    for (const name of await standing(root, writes, index)) names.add(name)
+    if (!recurse) continue
+    for (const name of await submodules(root, new Map([...writes].filter(([, { mode }]) => mode === LINK)), index)) names.add(name)
+  }
+  return names
+})
 
-/** Before Git moves the submodules to where `revision` has them. Nothing to do unless the person has it do so. */
-export const assertSubmoduleFilesPreserved = async (cwd: string, revision: string, fetch?: () => Promise<void>): Promise<void> => {
-  if (await recursesSubmodules(cwd)) await stopFor(cwd, root => inSubmodules(root, revision, fetch))
-}
-
-/** Before the reset inside another verb: the one that aborts a merge (`index`), or the one that ends a stash (`stashed`). */
-export const assertResetKeepsIgnored = (cwd: string, how: { readonly index: true } | { readonly stashed: true }): Promise<void> =>
-  stopFor(cwd, async root => {
-    const files = await ignoredFiles(root)
-    if (await files.look()) await files.inspectReset('HEAD', how)
-    return [...files.collisions]
+/**
+ * What an automatic stash sets aside, made as Git will make it; null when
+ * there is nothing. Git puts every tracked file back after it, so what that
+ * writes is looked at with the rest.
+ */
+const setAside = async (root: string): Promise<string | null> =>
+  await git(root, ['stash', 'create']).then(out => out.trim() || null, (error: unknown) => {
+    throw new Stop(`Git could not set your uncommitted changes aside: ${gitReason(error)}. No checkout files were changed.`)
   })
 
-/** Before putting tracked files back from the index. `leaving` are paths the same action moves away first. */
-export const assertRestoreKeepsFiles = async (root: string, paths: readonly string[], leaving: ReadonlySet<string>): Promise<void> => {
-  const names = new Set<string>()
-  for (const path of paths) for await (const name of filesInTheWay(root, path)) if (!leaving.has(name)) names.add(name)
-  if (names.size > 0) throw new Error(`${inTheWay(root, [...names], 'Files')} Move them before trying again.`)
+/** The paths written when `stash` comes back onto each of `onto`. */
+const comingBack = async (root: string, preview: Awaited<ReturnType<typeof previewer>>, stash: string, onto: readonly string[]): Promise<Writes> => {
+  const writes: Writes = new Map()
+  for (const tip of onto) add(writes, (await preview.change(tip, stash, `${stash}^1`)).writes)
+  return writes
 }
 
-/** A refusal the person can overrule: `seen` stands for exactly the files it names. */
+/** The look for a verb that may set local edits aside first and bring them back last. */
+const afterSettingAside = async (root: string, head: string, aside: string | null, writes: Writes): Promise<Set<string>> => {
+  const index = await readIndex(root)
+  const reset = aside ? await resetTo(root, head, index) : new Map() as Writes
+  return new Set([...await standing(root, reset, index, { stashed: true }), ...await standing(root, writes, index)])
+}
+
+/**
+ * Before a merge of `revisions` into what is checked out. `fetch` is given when
+ * submodules follow the result: their commits come first, and the look last.
+ */
+export const assertMergeKeepsFiles = (cwd: string, revisions: readonly string[], how: {
+  readonly stashes: boolean
+  /** The person's settings pick another strategy, which may not follow a rename as the preview does. */
+  readonly otherStrategy?: boolean
+  readonly fetch?: FetchCommit
+}): Promise<void> => stopFor(cwd, async root => {
+  const head = await headOf(root)
+  const fresh: string[] = []
+  for (const revision of revisions) if (!head || !await ancestor(root, revision, head)) fresh.push(revision)
+  if (fresh.length === 0 && !how.fetch) return []
+  const preview = await previewer(root)
+  const writes: Writes = new Map()
+  const results: string[] = []
+  for (const revision of fresh) {
+    const parted = head && fresh.length === 1 && !await ancestor(root, head, revision)
+    const tree = parted ? await preview.merge(head, revision) : null
+    add(writes, await between(root, head, tree ?? revision))
+    if (tree && how.otherStrategy) add(writes, await between(root, head, revision))
+    results.push(tree ? await preview.commit(tree) : revision)
+  }
+  const aside = how.stashes && head && fresh.length > 0 ? await setAside(root) : null
+  if (aside) add(writes, await comingBack(root, preview, aside, results))
+  const result = results[0] ?? head
+  if (how.fetch && result) await bringCommits(root, result, how.fetch)
+  const names = await afterSettingAside(root, head ?? '', aside, writes)
+  if (how.fetch && result) for (const name of await submodules(root, await linksOf(root, result), await readIndex(root))) names.add(name)
+  return names
+})
+
+/** Before the submodules move to where HEAD has them, as the end of a pull. */
+export const assertSubmodulesKeepFiles = (cwd: string, fetch: FetchCommit): Promise<void> => stopFor(cwd, async root => {
+  await bringCommits(root, 'HEAD', fetch)
+  return submodules(root, await linksOf(root, 'HEAD'), await readIndex(root))
+})
+
+/** Before a rebase onto `revision`: each commit is replayed in turn, for a step can write a path neither tip has. */
+export const assertRebaseKeepsFiles = (cwd: string, revision: string, how: { readonly stashes: boolean; readonly remakesMerges: boolean }): Promise<void> => stopFor(cwd, async root => {
+  const head = await headOf(root)
+  if (!head) return []
+  const preview = await previewer(root)
+  const writes: Writes = new Map()
+  const merges = (await git(root, ['rev-list', '--merges', '-1', `${revision}..${head}`])).trim() !== ''
+  let tip = head
+  // A line of commits already on top of it stays exactly where it is.
+  if (merges || !await ancestor(root, revision, head)) {
+    if (merges && how.remakesMerges) {
+      throw new Stop('This branch has merges that rebase.rebaseMerges makes again, and which files that writes cannot be told before it runs. Rebase it in a terminal. No checkout files were changed.')
+    }
+    add(writes, await between(root, head, revision))
+    tip = revision
+    const replayed = ['--right-only', '--cherry-pick', '--no-merges', `${revision}...${head}`]
+    const commits = (await git(root, ['rev-list', '--reverse', '--topo-order', '--parents', ...replayed])).split('\n').filter(Boolean)
+    // Where nothing was removed nothing was renamed, so each commit writes its own paths and one reading has them all.
+    const base = merges || how.stashes ? '' : (await git(root, ['merge-base', revision, head]).catch(unless1(''))).trim()
+    const own = base ? await compared(root, ['log', '--format=', ...RAW, '--ignore-submodules=none', ...replayed, '--'], 'new') : null
+    const renames = !own || [own, await between(root, base, revision)].some(one => [...one.values()].some(({ mode }) => mode === GONE))
+    if (!renames) add(writes, own)
+    else for (const line of commits) {
+      const [commit, parent] = line.split(' ')
+      const step = await preview.change(tip, commit!, parent ?? await preview.nothing(commit!))
+      add(writes, step.writes)
+      tip = step.tip
+    }
+  }
+  const aside = how.stashes ? await setAside(root) : null
+  if (aside) add(writes, await comingBack(root, preview, aside, [tip]))
+  return afterSettingAside(root, head, aside, writes)
+})
+
+/**
+ * Before one change, `from` to `to`, is brought onto what is checked out: a
+ * cherry-pick, a revert, or a stash with the new files it holds (`untracked`).
+ */
+export const assertChangeKeepsFiles = (cwd: string, from: string | null, to: string, untracked?: string): Promise<void> => stopFor(cwd, async root => {
+  const preview = await previewer(root)
+  // Staged work is part of what a stash is applied onto; Git refuses one over a conflict by itself.
+  const staged = await git(root, ['write-tree']).then(out => preview.commit(out.trim()), () => 'HEAD')
+  const { writes } = await preview.change(staged, to, from ?? await preview.nothing(to))
+  if (untracked) add(writes, await treeOf(root, untracked))
+  return standing(root, writes, await readIndex(root))
+})
+
+/** Before the hard reset a stash ends in. What the stash itself takes, plain new files among it, is not lost. */
+export const assertStashKeepsFiles = (cwd: string): Promise<void> => stopFor(cwd, async root => {
+  const index = await readIndex(root)
+  const names = await standing(root, await resetTo(root, 'HEAD', index), index, { stashed: true })
+  if (names.size === 0) return names
+  const taken = new Set<string>()
+  await listGit(root, ['ls-files', '--others', '--exclude-standard', '-z'], path => { taken.add(path.normalize('NFC')) })
+  return [...names].filter(name => !taken.has(name.normalize('NFC')))
+})
+
+/** Before a merge ends. One that set local edits aside before it began brings them back then, over whatever stands there. */
+export const assertMergeEndKeepsFiles = (cwd: string, end: 'commit' | 'abort'): Promise<void> => stopFor(cwd, async root => {
+  const stash = await git(root, ['rev-parse', '-q', '--verify', 'MERGE_AUTOSTASH']).then(out => out.trim(), unless1(null))
+  const writes = end === 'abort' ? await switched(root, 'HEAD') : new Map() as Writes
+  if (stash) {
+    const preview = await previewer(root)
+    const onto = end === 'abort' ? 'HEAD' : await preview.commit((await git(root, ['write-tree'])).trim())
+    add(writes, await comingBack(root, preview, stash, [onto]))
+  }
+  const index = await readIndex(root)
+  const names = await standing(root, writes, index)
+  if (end === 'abort' && await recursesSubmodules(root)) for (const name of await submodules(root, await linksOf(root, 'HEAD'), index)) names.add(name)
+  return names
+})
+
+/** Before putting tracked files back from the index. `leaving` are paths the same action moves away first. */
+export const assertRestoreKeepsFiles = (root: string, paths: readonly string[], leaving: ReadonlySet<string>): Promise<void> => stopFor(root, async top => {
+  const index = await readIndex(top)
+  const gone = new Set([...leaving].map(path => path.normalize('NFC')))
+  const names = await standing(top, new Map(paths.map(path => [path, index.get(path) ?? { mode: '100644', oid: '' }])), index)
+  return [...names].filter(name => !gone.has(name.normalize('NFC')))
+})
+
+/** A refusal the person can overrule: `seen` stands for exactly `files`, as they were. */
 export class IgnoredFilesInTheWayError extends Error {
   readonly wireCode = 'ignoredFilesInTheWay'
-  constructor(message: string, readonly wireData: { readonly seen: string }) {
+  constructor(message: string, readonly wireData: { readonly seen: string; readonly files: readonly string[] }) {
     super(message)
     this.name = 'IgnoredFilesInTheWayError'
   }
 }
 
+/** A file as it is now: which, how large, and when it last changed. A folder is all that it holds. */
+const asItIs = async (path: string): Promise<string> => {
+  const found = await lstat(path).catch(absent)
+  if (!found) return 'gone'
+  if (!found.isDirectory()) return [found.ino, found.size, found.mtimeMs, found.ctimeMs].join(':')
+  const within = createHash('sha256')
+  for (const name of (await readdir(path)).sort()) within.update(`${name}\0${await asItIs(join(path, name))}\0`)
+  return within.digest('hex')
+}
+
 /** Before a hard reset, which has no guard in Git at all. `agreed` is the `seen` of the refusal the person said yes to. */
 export const assertHardResetAgreed = async (cwd: string, revision: string, agreed?: string): Promise<void> => {
-  const root = await topOf(cwd)
-  const read = async (): Promise<string[]> => {
-    const files = await ignoredFiles(root)
-    if (await files.look()) await files.inspectReset(revision)
-    return [...files.collisions, ...await recursesSubmodules(root) ? await inSubmodules(root, revision) : []].sort()
-  }
-  const names = await read().catch((error: unknown) => { throw new Error(IGNORED_CHECK_FAILURE, { cause: error }) })
+  const seen = createHash('sha256').update(revision)
+  const { root, names } = await read(cwd, async root => {
+    const index = await readIndex(root)
+    const names = await standing(root, await resetTo(root, revision, index), index)
+    if (await recursesSubmodules(root)) for (const name of await submodules(root, await linksOf(root, revision), index, true)) names.add(name)
+    for (const name of [...names].sort()) seen.update(`\0${name}\0${await asItIs(join(root, name))}`)
+    return names
+  })
   if (names.length === 0) return
-  const seen = createHash('sha256').update(names.join('\0')).digest('hex')
-  if (seen !== agreed) throw new IgnoredFilesInTheWayError(inTheWay(root, names), { seen })
+  const now = seen.digest('hex')
+  if (now !== agreed) throw new IgnoredFilesInTheWayError(inTheWay(root, names), { seen: now, files: names })
 }

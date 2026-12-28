@@ -3662,7 +3662,8 @@ export interface HostMethods {
    */
   'git/commitAll': {
     params: { readonly root: string; readonly message: string; readonly paths?: readonly string[] }
-    result: { readonly sha: string }
+    /** `note` says where edits are that Git set aside for the merge and could not put back. */
+    result: { readonly sha: string; readonly note?: string }
   }
   /** Stages the named files — a new file, an edit or a deletion — and nothing else. Paths are repository-relative. */
   'git/stage': { params: { readonly root: string; readonly paths: readonly string[] }; result: null }
@@ -3725,9 +3726,10 @@ export interface HostMethods {
   /**
    * Moves the current branch to a commit. `hard` erases uncommitted work;
    * the dialog that sends it says so in red and asks again. A hard reset that
-   * would replace files Git ignores is refused with `ignoredFilesInTheWay`,
-   * which names them; its `data.seen` sent back as `overwriteIgnored` is the
-   * person's yes to exactly those files, and any other asks again.
+   * would replace files Git does not track is refused with
+   * `ignoredFilesInTheWay`: `data.files` names every one, and `data.seen` sent
+   * back as `overwriteIgnored` is the person's yes to exactly those as they
+   * were. One that is new or has changed asks again.
    */
   'git/reset': {
     params: { readonly root: string; readonly to: string; readonly mode: GitResetMode; readonly overwriteIgnored?: string }
