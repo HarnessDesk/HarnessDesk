@@ -524,14 +524,15 @@ const DIALOG_TREE: Worktree = {
 
 const DIALOG_MAIN: Worktree = { path: '/work/storefront', branch: 'main', head: 'a', isMain: true, managed: false }
 
-const DIALOG_CHANGES: WorktreeChanges = {
+const DIALOG_CHANGES = {
   modified: 0,
   untracked: 0,
   unpushedCommits: 2,
   files: [],
   ignored: ['.env', 'node_modules/'],
   ignoredCount: 2,
-}
+  stateId: 'preview',
+} satisfies WorktreeChanges & { stateId: string }
 
 const WorktreeDialogs = ({ which, onClose }: { which: 'remove' | 'bring back'; onClose: () => void }) => {
   const snapshot = {

@@ -5,13 +5,13 @@ import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, parse, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 
-import { repoKey, type RepoInfo, type Worktree, type WorktreeChanges, type WorktreeMergeBack, type WorktreeMergeState } from '@harnessdesk/protocol'
+import { repoKey, type GitWorktreeInventory, type RepoInfo, type Worktree, type WorktreeChanges, type WorktreeMergeBack, type WorktreeMergeState } from '@harnessdesk/protocol'
 
 import { defaultStateDir } from './state.js'
 import { assertAbsolute } from './workspace.js'
 
 import { parsePorcelain } from './porcelain.js'
-import { HARDENED_GIT_CONFIG } from './git-hardening.js'
+import { automaticMutationConfig, HARDENED_GIT_CONFIG } from './git-hardening.js'
 import { automaticCheckout, readGit } from './git-read.js'
 import { commonDir } from './git-ops.js'
 import { withGitMutation } from './git-mutation.js'
@@ -341,15 +341,15 @@ export class Worktrees {
     return create(repoRoot, { ...options, stateDir: this.stateDir })
   }
 
-  changes(path: string): Promise<WorktreeChanges> {
-    return changes(path)
+  changes(path: string, held?: GitWorktreeInventory): Promise<WorktreeChanges> {
+    return changes(path, held)
   }
 
   startingPoint(repoRoot: string, options: { readonly base?: string; readonly fromDefault?: boolean }): Promise<{ readonly name: string; readonly sha: string } | null> {
     return startingPoint(repoRoot, options)
   }
 
-  remove(path: string, options: { readonly force?: boolean; readonly assertUnused?: (target: string) => void } = {}): Promise<{ readonly branch: string | null }> {
+  remove(path: string, options: { readonly force?: boolean; readonly assertUnused?: (target: string) => void; readonly reviewedInventory?: (target: string) => Promise<GitWorktreeInventory> } = {}): Promise<{ readonly branch: string | null }> {
     return remove(path, { ...options, stateDir: this.stateDir })
   }
 
@@ -797,16 +797,9 @@ export const removeCheckoutsLeftBehind = async (stateDir: string): Promise<strin
 }
 
 /** What would be lost if this worktree were removed right now. */
-export const changes = async (path: string): Promise<WorktreeChanges> => {
-  const porcelain = await git(path, ['status', '--porcelain=v1', '-z', '--untracked-files=all'])
-  const files: string[] = []
-  let modified = 0
-  let untracked = 0
-  for (const entry of parsePorcelain(porcelain)) {
-    files.push(entry.path)
-    if (entry.index === '?' && entry.worktree === '?') untracked += 1
-    else modified += 1
-  }
+export const changes = async (path: string, held?: GitWorktreeInventory): Promise<WorktreeChanges> => {
+  const entries = held?.changes ?? parsePorcelain(await git(path, ['status', '--porcelain=v1', '-z', '--untracked-files=all']))
+    .map(entry => ({ path: entry.path, status: `${entry.index}${entry.worktree}` }))
   // Commits on this branch that no other ref contains would vanish with the
   // branch — and the branch is kept, so they are reported, not counted as a
   // reason to refuse. Upstream is the usual other ref; main is the fallback.
@@ -832,14 +825,21 @@ export const changes = async (path: string): Promise<WorktreeChanges> => {
      emptied silently. That `.env` was never in git, so nothing can put it
      back — which makes naming it the whole fix (#209). Read with directories
      collapsed, so `node_modules/` is one entry rather than thirty thousand. */
-  const ignored = await ignoredIn(path)
+  const ignored = held?.ignored ?? await ignoredIn(path)
+  return summarizeChanges(entries, ignored, held?.ignoredCount ?? ignored.length, unpushedCommits)
+}
+
+const summarizeChanges = (
+  entries: GitWorktreeInventory['changes'], ignored: readonly string[], ignoredCount: number, unpushedCommits = 0,
+): WorktreeChanges => {
+  const untracked = entries.filter(entry => entry.status === '??').length
   return {
-    modified,
+    modified: entries.length - untracked,
     untracked,
     unpushedCommits,
-    files,
+    files: entries.map(entry => entry.path),
     ignored: ignored.slice(0, SHOWN_IGNORED),
-    ignoredCount: ignored.length,
+    ignoredCount,
   }
 }
 
@@ -940,7 +940,8 @@ export const confineToOpenRepository = async (path: string, roots: readonly stri
 export const remove = async (
   path: string,
   options: { readonly force?: boolean; readonly keepIgnored?: boolean; readonly keepDetached?: boolean; readonly testHash?: string;
-    readonly expectedInventory?: string; readonly assertUnused?: (target: string) => void; readonly stateDir: string },
+    readonly expectedInventory?: string; readonly assertUnused?: (target: string) => void;
+    readonly reviewedInventory?: (target: string) => Promise<GitWorktreeInventory>; readonly stateDir: string },
 ): Promise<{ readonly branch: string | null }> => {
   const main = await repositoryRoot(path)
   if (!main) throw new Error(`${path} is not a git worktree.`)
@@ -956,15 +957,21 @@ export const remove = async (
   if (options.testHash && (entry.branch !== null || entry.head !== options.testHash)) throw new Error('The tested checkout changed.')
   if (options.keepDetached && !options.testHash && !entry.branch) throw new Error('The detached worktree has no branch retaining its commits. Create or check out a branch at its current commit before discarding it.')
 
-  const pending = await changes(target)
+  const args = ['worktree', 'remove', ...(options.force ? ['--force'] : []), target]
+  const command = ['-C', main, ...await automaticMutationConfig(main, args), ...args]
+  const pending = options.reviewedInventory ? null : await changes(target)
   if (options.expectedInventory !== undefined && await worktreeInventoryKey(target) !== options.expectedInventory) throw new Error('The worktree changed. Review it again before discarding.')
-  if (!options.force && (pending.modified > 0 || pending.untracked > 0 || options.keepIgnored && pending.ignoredCount > 0)) {
+  const held = options.reviewedInventory ? await options.reviewedInventory(target) : null
+  if (!options.force && held && (held.changeCount > 0 || options.keepIgnored && held.ignoredCount > 0)) {
+    throw new WorktreeDirtyError(target, summarizeChanges(held.changes, held.ignored, held.ignoredCount))
+  }
+  if (!options.force && pending && (pending.modified > 0 || pending.untracked > 0 || options.keepIgnored && pending.ignoredCount > 0)) {
     throw new WorktreeDirtyError(target, pending)
   }
-  // Admission can change during the asynchronous Git reads above. Check the
-  // live owner at the mutation boundary, with no await before spawning Git.
+  // Check the live owner after the final listing and spawn with no intervening
+  // await. Writes that race Git's own removal command can still arrive.
   options.assertUnused?.(target)
-  await git(main, ['worktree', 'remove', ...(options.force ? ['--force'] : []), target]).catch((error: unknown) => {
+  await run('git', command, { timeout: 30_000, maxBuffer: 8 * 1024 * 1024 }).catch((error: unknown) => {
     throw new Error(`Git would not remove the worktree at ${target}. ${gitSaid(error)}`)
   })
   // Some Git versions leave an empty directory. If the path has already

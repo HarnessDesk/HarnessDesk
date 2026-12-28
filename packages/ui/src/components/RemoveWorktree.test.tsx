@@ -53,7 +53,7 @@ const rig = async (
     transport: {
       request: vi.fn(async () => {
         if (changes instanceof Error) throw changes
-        return changes
+        return { stateId: 'reviewed', ...changes }
       }),
     },
     removeWorktree: vi.fn(async () => true),
@@ -80,7 +80,7 @@ it('removes a clean worktree without asking to discard anything', async () => {
   expect(text).toContain('Nothing uncommitted. 1 commit on the branch has not been pushed; the branch keeps it.')
   await act(async () => button('Remove worktree')!.click())
 
-  expect(store.removeWorktree).toHaveBeenCalledWith(TREE.path, false)
+  expect(store.removeWorktree).toHaveBeenCalledExactlyOnceWith(TREE.path, false, 'reviewed')
   expect(onClose).toHaveBeenCalled()
 })
 
@@ -94,7 +94,30 @@ it('names every file a removal would discard before it offers to discard them', 
   expect(button('Remove worktree')).toBeUndefined()
 
   await act(async () => button('Discard changes and remove')!.click())
-  expect(store.removeWorktree).toHaveBeenCalledWith(TREE.path, true)
+  expect(store.removeWorktree).toHaveBeenCalledExactlyOnceWith(TREE.path, true, 'reviewed')
+})
+
+it('shows a newly saved document in the same question before discarding it', async () => {
+  const before = { modified: 1, untracked: 0, unpushedCommits: 0, files: ['draft.txt'], ignored: [], ignoredCount: 0, stateId: 'before' }
+  const { store, onClose } = await rig(before)
+  vi.mocked(store.removeWorktree).mockResolvedValueOnce('changed')
+  vi.mocked(store.transport.request).mockResolvedValueOnce({
+    ...before, untracked: 1, files: ['draft.txt', 'notes.txt'], stateId: 'after',
+  })
+  const dialog = document.querySelector('[role="alertdialog"]')
+
+  await act(async () => button('Discard changes and remove')!.click())
+  expect(document.body.textContent).toContain('notes.txt')
+  expect(dialog).not.toBeNull()
+  expect(document.querySelector('[role="alertdialog"]')).toBe(dialog)
+  expect(document.activeElement).toBe(button('Keep'))
+  expect(onClose).not.toHaveBeenCalled()
+  expect(store.removeWorktree).toHaveBeenCalledTimes(1)
+  expect(store.removeWorktree).toHaveBeenNthCalledWith(1, TREE.path, true, 'before')
+
+  await act(async () => button('Discard changes and remove')!.click())
+  expect(store.removeWorktree).toHaveBeenNthCalledWith(2, TREE.path, true, 'after')
+  expect(onClose).toHaveBeenCalledOnce()
 })
 
 it('says what it could not read, and offers nothing it cannot back', async () => {
@@ -103,6 +126,18 @@ it('says what it could not read, and offers nothing it cannot back', async () =>
   expect(document.body.textContent).toContain('not a git repository')
   expect(button('Remove worktree')?.disabled).toBe(true)
   expect(store.removeWorktree).not.toHaveBeenCalled()
+})
+
+it('keeps the reviewed file list when removal fails for another reason', async () => {
+  const { store, onClose } = await rig({
+    modified: 1, untracked: 0, unpushedCommits: 0, files: ['draft.txt'], ignored: [], ignoredCount: 0,
+  })
+  vi.mocked(store.removeWorktree).mockResolvedValueOnce(false)
+  await act(async () => button('Discard changes and remove')!.click())
+  expect(store.transport.request).toHaveBeenCalledTimes(1)
+  expect(document.body.textContent).toContain('draft.txt')
+  expect(button('Discard changes and remove')?.disabled).toBe(false)
+  expect(onClose).not.toHaveBeenCalled()
 })
 
 it('names what git ignores before it deletes the folder, and tells a file from a rebuildable folder', async () => {
@@ -129,7 +164,7 @@ it('names what git ignores before it deletes the folder, and tells a file from a
   // with no force — ignored files are named, not treated as a refusal.
   expect(text).toContain('Nothing uncommitted.')
   await act(async () => button('Remove worktree')!.click())
-  expect(store.removeWorktree).toHaveBeenCalledWith(TREE.path, false)
+  expect(store.removeWorktree).toHaveBeenCalledExactlyOnceWith(TREE.path, false, 'reviewed')
 })
 
 it('says nothing about ignored files when git ignores nothing here', async () => {

@@ -44,16 +44,20 @@ export const RemoveWorktree = ({
 }) => {
   const store = useStore()
   const snapshot = useSnapshot()
-  const [changes, setChanges] = useState<WorktreeChanges | null>(null)
+  const [preview, setPreview] = useState<{ path: string; changes: WorktreeChanges & { stateId: string } } | null>(null)
+  const [review, setReview] = useState(0)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const changes = preview?.path === worktree.path ? preview.changes : null
 
   useEffect(() => {
     let cancelled = false
+    setError(null)
     void store.transport
-      .request('worktree/changes', { path: worktree.path })
+      .request('worktree/changes', { path: worktree.path, forRemoval: true })
       .then((result) => {
-        if (!cancelled) setChanges(result)
+        if (!result.stateId) throw new Error("Couldn't verify what this worktree holds.")
+        if (!cancelled) setPreview({ path: worktree.path, changes: { ...result, stateId: result.stateId } })
       })
       .catch((thrown: unknown) => {
         if (!cancelled) setError(thrown instanceof Error ? thrown.message : String(thrown))
@@ -61,7 +65,7 @@ export const RemoveWorktree = ({
     return () => {
       cancelled = true
     }
-  }, [store, worktree.path])
+  }, [store, worktree.path, review])
 
   const dirty = changes !== null && changes.modified + changes.untracked > 0
   // A conversation mid-turn in the worktree would lose whatever it writes after
@@ -70,11 +74,16 @@ export const RemoveWorktree = ({
     (session) => isPathInside(session.cwd, worktree.path) && isBusy(session),
   )
 
-  const remove = async (force: boolean): Promise<void> => {
+  const remove = async (): Promise<void> => {
+    if (!changes || busy || working) return
     setBusy(true)
     try {
-      const removed = await store.removeWorktree(worktree.path, force)
-      if (removed) onClose()
+      const removed = await store.removeWorktree(worktree.path, dirty, changes.stateId)
+      if (removed === true) onClose()
+      else if (removed === 'changed') {
+        setPreview(null)
+        setReview(value => value + 1)
+      }
     } finally {
       setBusy(false)
     }
@@ -92,7 +101,8 @@ export const RemoveWorktree = ({
       busyLabel={dirty ? 'Discarding…' : 'Removing…'}
       busy={busy}
       pending={changes === null || working}
-      onConfirm={() => void remove(dirty)}
+      focusCancel={review > 0}
+      onConfirm={() => void remove()}
       onCancel={onClose}
     >
       {/* The folder is the subject, so it stands on its own line above the

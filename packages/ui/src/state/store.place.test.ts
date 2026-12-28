@@ -1108,7 +1108,7 @@ describe('removing a worktree', () => {
     await store.openSession(sessionId('s-1'), { runtime: AGENT })
     answers['worktree/list'] = [LISTED.main]
 
-    expect(await store.removeWorktree(TREE)).toBe(true)
+    expect(await store.removeWorktree(TREE, false, 'reviewed')).toBe(true)
 
     const snapshot = store.getSnapshot()
     expect(snapshot.workspace?.path).toBe(REPO.path)
@@ -1121,7 +1121,7 @@ describe('removing a worktree', () => {
     store.startDraftIn({ kind: 'existing', path: TREE, branch: 'harnessdesk/parser-fix' })
     answers['worktree/list'] = [LISTED.main]
 
-    expect(await store.removeWorktree(TREE)).toBe(true)
+    expect(await store.removeWorktree(TREE, false, 'reviewed')).toBe(true)
 
     expect(store.getSnapshot().draftPlace).toBeNull()
     expect(store.getSnapshot().workspace?.path).toBe(REPO.path)

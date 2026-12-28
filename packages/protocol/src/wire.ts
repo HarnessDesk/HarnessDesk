@@ -2789,14 +2789,18 @@ export interface HostMethods {
     params: { readonly root: string; readonly base?: string; readonly fromDefault?: boolean }
     result: { readonly name: string; readonly sha: string } | null
   }
-  'worktree/changes': { params: { readonly path: string }; result: WorktreeChanges }
+  'worktree/changes': {
+    params: { readonly path: string; readonly forRemoval?: boolean }
+    result: WorktreeChanges & { readonly stateId?: string }
+  }
   /**
-   * Refused with the list of what would be lost unless `force` is set. The
-   * interface shows that list and asks before it ever sends `force`. Only for
-   * a worktree HarnessDesk made, of a repository opened here.
+   * Send the removal preview's stateId as `expect`. Any changed inventory
+   * calls for a fresh review, including after a clean preview. `force`
+   * authorizes discarding tracked and untracked changes. Only for a worktree
+   * HarnessDesk made, of a repository opened here.
    */
   'worktree/remove': {
-    params: { readonly path: string; readonly force?: boolean }
+    params: { readonly path: string; readonly force?: boolean; readonly expect?: string }
     result: { readonly branch: string | null }
   }
   /**

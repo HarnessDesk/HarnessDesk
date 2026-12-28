@@ -1449,9 +1449,16 @@ and lists what git ignores there on the same footing: the branch is kept either
 way, but the folder goes and an `.env` in it goes with the folder. Files a dev
 server or build tool keeps writing in ignored folders, such as a cache, do not
 make the removal fail or ask again unless a name appears or goes or a file
-changes size or mode. The reading has twenty seconds; past that the removal is refused
+changes size or mode. A save to an individually ignored file such as `.env`
+asks again even when its size stays the same. The reading has twenty seconds.
+Past that the removal is refused
 with "Couldn't list what this worktree holds in time; nothing was removed", and
 nothing is taken.
+
+The inventory includes paths inside submodules, including files saved in an
+uninitialized submodule directory. If the inventory changes
+before removal, the same dialog refreshes the list and asks you to confirm
+again, even when the first list was empty.
 
 **Branches a conversation left behind are listed, and merged ones go in one
 click.** History › Worktrees › **Session branches…** lists the branches

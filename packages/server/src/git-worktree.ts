@@ -178,14 +178,10 @@ const parseList = (out: string): Listed[] => {
  * **What the digest holds of a file depends on whose it is.** What git reports
  * as changed, tracked or not, is somebody's own work: it is held to the file's
  * mode, identity, size and both times, ctime among them because a write moves
- * it and setting mtime cannot put it back. What git ignores is what a tool
- * makes again — dependencies, build output, caches — and a dev server or a
- * watcher is often writing there while a person decides, so held to its times
- * it would make the lane impossible to remove. It is held to its path, type,
- * size and mode instead, and the folders it is read through to their mode and
- * identity: a name that appears or goes, a file that changes size or mode, or a folder
- * swapped for another still voids a confirmation, and a write that leaves the
- * size alone does not.
+ * it and setting mtime cannot put it back. Individually ignored files get
+ * the same treatment. Inside an ignored folder, tools often rewrite caches
+ * and build output while a person decides. The digest there holds path,
+ * type, size and mode, and the folders it reads through by mode and identity.
  *
  * **The whole reading has a deadline**, git and disk together. A stalled mount
  * under an ignored folder holds a git listing, or a call to the disk, for as
@@ -201,6 +197,8 @@ const INVENTORY_DEADLINE_MS = 20_000
 export interface InventoryOptions {
   /** How long the whole reading may take; a test shortens it. */
   readonly deadlineMs?: number
+  /** The conversation dialog lists every uncommitted path. */
+  readonly allChanges?: boolean
 }
 
 /** What a reading that ran out of time is refused with: the consequence, in the words a removal reports it. */
@@ -315,40 +313,78 @@ const inventoryEntry = async (root: string, path: string, parents: ParentMetadat
 
 type InventoryDisk = <T>(read: () => Promise<T>) => Promise<T>
 
-const readInventory = async (path: string, signal: AbortSignal, disk: InventoryDisk): Promise<GitWorktreeInventory> => {
-  const root = await disk(() => realpath(path))
-  signal.throwIfAborted()
-  const changes: { path: string; status: string }[] = []
-  const ignored: string[] = []
+export class WorktreeInventoryChanged extends Error {
+  readonly wireCode = 'worktreeChanged'
+  constructor(message = 'The worktree changed while reading its inventory. Review it again.') { super(message) }
+}
 
-  const out = await git(path, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], undefined, signal)
-  for (const entry of parsePorcelain(out)) {
-    changes.push({ path: entry.path, status: `${entry.index}${entry.worktree}` })
+const ignoredFiles = ['ls-files', '--others', '--ignored', '--exclude-standard', '-z']
+const inventoryStatus = ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignored=matching', '--ignore-submodules=dirty']
+
+/** Keep empty gitlinks as well as initialized ones. Never follow a checkout symlink. */
+const inventorySubmodules = async (root: string, signal: AbortSignal, disk: InventoryDisk) => {
+  const links = new Set<string>()
+  for await (const record of inventoryGitFields(root, ['ls-files', '--stage', '-z'], signal)) {
+    const tab = record.indexOf('\t')
+    if (tab >= 0 && record.startsWith('160000 ')) links.add(record.slice(tab + 1))
   }
-
-  // Keep ignored folders collapsed, independently of status.showUntrackedFiles:
-  // `no` hides contents removal would delete, while `all` expands each file.
-  const dirty = await git(path, ['status', '--porcelain=v1', '-z', '--ignored', '--untracked-files=normal'], undefined, signal)
-  /* Through the reader, not `startsWith('!! ')` over every field: an origin is
-     a bare path, so a source *named* `!! something` was read as an ignored
-     record and reported as ignored having never been. */
-  for (const entry of parsePorcelain(dirty)) {
-    if (entry.index === '!' && entry.worktree === '!') ignored.push(entry.path)
+  const modules = new Map<string, string | null>()
+  for (const link of links) {
+    if (!link.split('/').every(part => part && part !== '..' && part !== '.') || !isWithinPath(root, join(root, link))) {
+      throw new Error('The submodule checkout layout cannot be read.')
+    }
+    const { info, text } = await inventoryEntry(root, `${link}/.git`, new Map(), EXACT, disk)
+    if (info && !info.isFile() && !info.isDirectory()) throw new Error('The submodule checkout layout cannot be read.')
+    modules.set(link, info ? text : null)
   }
+  return modules
+}
 
-  // Over the whole inventory, not the shown slice: a change beyond the cap
-  // still has to invalidate a confirmation.
+const inventoryStaged = async (root: string, signal: AbortSignal) => {
   const digest = createHash('sha256')
-  digest.update(out)
   // Compare only staged changes, then retain every conflict stage separately.
-  // Neither listing needs the unchanged entries of a large index.
   for (const args of [
     ['diff', '--cached', '--raw', '--no-abbrev', '--no-renames', '--no-ext-diff', '--no-textconv', '-z'],
     ['ls-files', '--unmerged', '-z'],
   ]) {
     digest.update('\0')
-    for await (const field of inventoryGitFields(path, args, signal)) digest.update(field).update('\0')
+    for await (const field of inventoryGitFields(root, args, signal)) digest.update(field).update('\0')
   }
+  return digest.digest('hex')
+}
+
+interface InventoryChecks {
+  readonly listings: (() => Promise<void>)[]
+  readonly final: (() => Promise<void>)[]
+}
+
+const readCheckoutInventory = async (
+  path: string, signal: AbortSignal, disk: InventoryDisk, checks: InventoryChecks,
+  depth = 0,
+): Promise<GitWorktreeInventory> => {
+  const root = await disk(() => realpath(path))
+  if (depth >= 16 || (depth > 0 && !samePath(root, path))) throw new Error('The submodule checkout layout cannot be read.')
+  const changes: { path: string; status: string }[] = []
+  const ignored: string[] = []
+
+  // A rule that ignores a whole directory earns a folder entry. A directory
+  // whose contents alone are ignored still names the individual files.
+  const readRevision = () => depth > 0 ? git(root, ['rev-parse', '--revs-only', 'HEAD'], undefined, signal) : ''
+  const [out, submodules, staged, revision] = await Promise.all([
+    git(root, inventoryStatus, undefined, signal),
+    inventorySubmodules(root, signal, disk),
+    inventoryStaged(root, signal),
+    readRevision(),
+  ])
+  for (const entry of parsePorcelain(out)) {
+    if (entry.index === '!' && entry.worktree === '!') ignored.push(entry.path)
+    else changes.push({ path: entry.path, status: `${entry.index}${entry.worktree}` })
+  }
+
+  // Over the whole inventory, not the shown slice: a change beyond the cap
+  // still has to invalidate a confirmation.
+  const digest = createHash('sha256')
+  digest.update(out).update('\0').update(staged).update('\0').update(revision)
   for (const change of changes) digest.update(`${change.status}\u0000${change.path}\u0000`)
   for (const entry of ignored) digest.update(`!!\u0000${entry}\u0000`)
   // Git can collapse wholly ignored directories even with all untracked
@@ -361,13 +397,19 @@ const readInventory = async (path: string, signal: AbortSignal, disk: InventoryD
     return {
       file,
       text: info === null && holding.skipsAbsent ? '' : `${file}\0${text}\0`,
+      present: info !== null,
       directory: info?.isDirectory() ?? false,
     }
   }
   type Fingerprint = Awaited<ReturnType<typeof fingerprint>>
-  const changed = () => new Error('The worktree changed while reading its inventory. Review it again.')
-  const include = async (entry: Fingerprint, concurrency: number, parents: ParentMetadata, holding: Holding): Promise<string> => {
-    if (!entry.directory) return entry.text
+  const include = async (
+    entry: Fingerprint, concurrency: number, parents: ParentMetadata, holding: Holding,
+    onFile?: (file: Fingerprint) => void,
+  ): Promise<string> => {
+    if (!entry.directory) {
+      if (entry.present) onFile?.(entry)
+      return entry.text
+    }
     // Each subtree has its own digest, so parallel siblings cannot reorder
     // the confirmation. Divide the batch's worker budget among its subtrees.
     const subtree = createHash('sha256').update(entry.text)
@@ -380,16 +422,32 @@ const readInventory = async (path: string, signal: AbortSignal, disk: InventoryD
       throw error
     })).sort()
     for (let start = 0; start < names.length; start += concurrency) {
-      for (const text of await readBatch(names.slice(start, start + concurrency).map((name) => `${prefix}/${name}`), holding, concurrency)) {
+      for (const text of await readBatch(names.slice(start, start + concurrency).map((name) => `${prefix}/${name}`), holding, concurrency, onFile)) {
         subtree.update(text)
       }
     }
     const again = (await fingerprint(entry.file, parents, holding)).text
     if (again === '' && holding.skipsAbsent) return ''
-    if (again !== entry.text) throw changed()
+    if (again !== entry.text) throw new WorktreeInventoryChanged()
+    checks.listings.push(async () => {
+      if ((await fingerprint(entry.file, new Map(), holding)).text !== entry.text) throw new WorktreeInventoryChanged()
+      const now = (await disk(() => readdir(join(root, prefix)))).sort()
+      if (now.length !== names.length || now.some((name, index) => name !== names[index])) throw new WorktreeInventoryChanged()
+    })
     return `${entry.text}${subtree.digest('hex')}\0`
   }
-  const readBatch = async (files: string[], holding: Holding, concurrency = 64): Promise<string[]> => {
+  const recheckParents = async (parents: ParentMetadata, holding: Holding, concurrency: number) => {
+    const ancestors = [...parents]
+    for (let start = 0; start < ancestors.length; start += concurrency) {
+      await Promise.all(ancestors.slice(start, start + concurrency).map(async ([path, before]) => {
+        if ((await inventoryMetadata(path, holding.folder, disk)).text !== (await before).text) throw new WorktreeInventoryChanged()
+      }))
+    }
+  }
+  const exactEntries = new Map<string, string>()
+  const readBatch = async (
+    files: string[], holding: Holding, concurrency = 64, onFile?: (file: Fingerprint) => void,
+  ): Promise<string[]> => {
     // A reading that has run out of time asks nothing more of the disk.
     signal.throwIfAborted()
     // Cache promises as well as their metadata text: siblings share the
@@ -397,40 +455,107 @@ const readInventory = async (path: string, signal: AbortSignal, disk: InventoryD
     // after the batch (including any nested traversal) has finished.
     const parents: ParentMetadata = new Map()
     const entries = await Promise.all(files.map((file) => fingerprint(file, parents, holding)))
+    if (holding === EXACT) for (const entry of entries) exactEntries.set(entry.file, entry.text)
     const share = Math.max(1, Math.floor(concurrency / Math.max(1, files.length)))
-    const texts = await Promise.all(entries.map((entry) => include(entry, share, parents, holding)))
-    const ancestors = [...parents]
-    for (let start = 0; start < ancestors.length; start += concurrency) {
-      await Promise.all(ancestors.slice(start, start + concurrency).map(async ([path, before]) => {
-        if ((await inventoryMetadata(path, holding.folder, disk)).text !== (await before).text) throw changed()
-      }))
-    }
+    const texts = await Promise.all(entries.map((entry) => include(entry, share, parents, holding, onFile)))
+    await recheckParents(parents, holding, concurrency)
     return texts
   }
-  const changedFiles = [...new Set(changes.map((change) => change.path))].sort()
+  const reportedChanges = new Set(changes.map((change) => change.path))
+  const changedFiles = [...reportedChanges].filter(file => !submodules.has(file)).sort()
   for (let start = 0; start < changedFiles.length; start += 64) {
     for (const text of await readBatch(changedFiles.slice(start, start + 64), EXACT)) digest.update(text)
   }
   digest.update('\0ignored\0')
   // Bound metadata reads while retaining Git's record order in the digest.
+  const ignoredPaths = createHash('sha256')
+  const individuallyIgnored = new Set(ignored.filter(file => !file.endsWith('/')))
   let batch: string[] = []
   const flush = async (): Promise<void> => {
-    for (const text of await readBatch(batch, IGNORED)) digest.update(text)
+    const texts = await readBatch(batch, IGNORED)
+    for (const [index, text] of texts.entries()) {
+      if (text) ignoredPaths.update(batch[index]!).update('\0')
+      digest.update(text)
+    }
     batch = []
   }
-  for await (const file of inventoryGitFields(path, ['ls-files', '--others', '--ignored', '--exclude-standard', '-z'], signal)) {
+  for await (const file of inventoryGitFields(root, ignoredFiles, signal)) {
+    if (individuallyIgnored.has(file)) {
+      await flush()
+      for (const text of await readBatch([file], EXACT)) digest.update(text)
+      ignoredPaths.update(file).update('\0')
+      continue
+    }
     batch.push(file)
     if (batch.length === 64) await flush()
   }
   await flush()
 
+  for (const [link, identity] of submodules) {
+    if (identity === null) {
+      // Git reports the gitlink, but never lists files put in its empty directory.
+      const files = new Map<string, string>()
+      await readBatch([link], EXACT, 64, ({ file, text }) => files.set(file, text))
+      for (const file of [...files.keys()].sort()) {
+        if (!reportedChanges.has(file)) changes.push({ path: file, status: '??' })
+        digest.update(files.get(file)!)
+      }
+      continue
+    }
+    const child = await readCheckoutInventory(join(root, link), signal, disk, checks, depth + 1)
+    digest.update('\0submodule\0').update(link).update('\0').update(identity).update('\0').update(child.stateId)
+    for (const change of child.changes) changes.push({ path: `${link}/${change.path}`, status: change.status })
+    for (const file of child.ignored) ignored.push(`${link}/${file}`)
+  }
+
+  const shownIgnoredPaths = ignoredPaths.digest('hex')
+  checks.listings.push(async () => {
+    if (!samePath(await disk(() => realpath(path)), root)) throw new WorktreeInventoryChanged()
+    const paths = createHash('sha256')
+    const listIgnored = async () => {
+      for await (const file of inventoryGitFields(root, ignoredFiles, signal)) paths.update(file).update('\0')
+    }
+    const [modules] = await Promise.all([
+      inventorySubmodules(root, signal, disk),
+      listIgnored(),
+    ])
+    if (paths.digest('hex') !== shownIgnoredPaths || modules.size !== submodules.size ||
+      [...submodules].some(([link, identity]) => modules.get(link) !== identity)) throw new WorktreeInventoryChanged()
+  })
+  checks.final.push(async () => {
+    const [status, stagedNow, revisionNow] = await Promise.all([
+      git(root, inventoryStatus, undefined, signal), inventoryStaged(root, signal), readRevision(),
+    ])
+    if (out !== status || staged !== stagedNow || revision !== revisionNow) throw new WorktreeInventoryChanged()
+    const files = [...exactEntries.keys()]
+    for (let start = 0; start < files.length; start += 64) {
+      const parents: ParentMetadata = new Map()
+      const entries = await Promise.all(files.slice(start, start + 64).map(file => fingerprint(file, parents, EXACT)))
+      if (entries.some(entry => exactEntries.get(entry.file) !== entry.text)) throw new WorktreeInventoryChanged()
+      await recheckParents(parents, EXACT, 64)
+    }
+  })
+
   return {
-    changes: changes.slice(0, SHOWN),
-    ignored: ignored.slice(0, SHOWN),
+    changes,
+    ignored,
     changeCount: changes.length,
     ignoredCount: ignored.length,
     stateId: digest.digest('hex').slice(0, 32),
   }
+}
+
+const readInventory = async (path: string, signal: AbortSignal, disk: InventoryDisk, allChanges: boolean): Promise<GitWorktreeInventory> => {
+  const checks: InventoryChecks = { listings: [], final: [] }
+  const held = await readCheckoutInventory(path, signal, disk, checks)
+  // Finish the slow listings for the entire tree before its last status,
+  // staged records and exact fingerprints. Limit parallel checkout reads.
+  for (const phase of [checks.listings, checks.final]) {
+    for (let start = 0; start < phase.length; start += 4) {
+      await Promise.all(phase.slice(start, start + 4).map(check => check()))
+    }
+  }
+  return { ...held, changes: allChanges ? held.changes : held.changes.slice(0, SHOWN), ignored: held.ignored.slice(0, SHOWN) }
 }
 
 export const inventory = async (path: string, options: InventoryOptions = {}): Promise<GitWorktreeInventory> => {
@@ -446,7 +571,7 @@ export const inventory = async (path: string, options: InventoryOptions = {}): P
   }
   const timer = setTimeout(() => deadline.abort(unfinished()), options.deadlineMs ?? INVENTORY_DEADLINE_MS)
   try {
-    const reading = readInventory(path, deadline.signal, disk)
+    const reading = readInventory(path, deadline.signal, disk, options.allChanges ?? false)
     // Once the deadline has answered, what the stopped work says on its way down has no one to hear it.
     reading.catch(() => {})
     return await Promise.race([reading, ended(deadline.signal)])

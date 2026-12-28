@@ -3,6 +3,7 @@ import { resolve, sep } from 'node:path'
 import { isBusy, type HostParams } from '@harnessdesk/protocol'
 
 import type { EffectStarted } from '../dispatch-admission.js'
+import { inventory, WorktreeInventoryChanged } from '../git-worktree.js'
 import { confineToOpenRepository, openRepositoryRoot, repositoryRoot } from '../worktree.js'
 import { canonicalPath, pathWithin } from '../path-identity.js'
 import { assertAbsolute, confineWorkspaceAction, workspaceActionPath } from '../workspace.js'
@@ -62,6 +63,10 @@ export const worktreeMethods = {
 
   'worktree/changes': async (ctx, params) => {
     await confineToOpenRepository(params.path, await ctx.workspaces.openRoots(params.path, 'repository'))
+    if (params.forRemoval) {
+      const held = await inventory(params.path, { allChanges: true })
+      return { ...await ctx.worktrees.changes(params.path, held), stateId: held.stateId }
+    }
     return ctx.worktrees.changes(params.path)
   },
 
@@ -78,7 +83,21 @@ export const worktreeMethods = {
       if (working) throw new Error(`A conversation in ${params.path} is still working. Remove it once its turn ends.`)
     }
     assertUnused(target)
-    return ctx.worktrees.remove(target, { ...(params.force ? { force: true } : {}), assertUnused })
+    return ctx.worktrees.remove(target, {
+      force: params.force,
+      assertUnused,
+      reviewedInventory: async (path) => {
+        const held = await inventory(path, { allChanges: true })
+        if (params.expect === undefined) {
+          if (params.force || held.changeCount > 0 || held.ignoredCount > 0) {
+            throw new Error('Reload the window and try again.')
+          }
+        } else if (params.expect !== held.stateId) {
+          throw new WorktreeInventoryChanged('The worktree changed. Review it again before removing it.')
+        }
+        return held
+      },
+    })
   },
 
   'worktree/bringHome': async (ctx, params) => {

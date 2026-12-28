@@ -10660,10 +10660,9 @@ export class AppStore {
   }
 
   /**
-   * Removes a worktree. Without `force` the host refuses when work would be
-   * lost; the caller shows what would be lost and asks before sending force.
+   * Removes a worktree against the inventory shown in the confirmation.
    */
-  async removeWorktree(path: string, force = false): Promise<boolean> {
+  async removeWorktree(path: string, force: boolean, expect: string): Promise<boolean | 'changed'> {
     // Read before asking: once the folder is gone, the list read before it is
     // the one place that still says where the project's own checkout is.
     const main = this.#snapshot.worktrees.find((entry) => entry.isMain && !isPathInside(entry.path, path))?.path
@@ -10671,6 +10670,7 @@ export class AppStore {
     try {
       const { branch } = await this.transport.request('worktree/remove', {
         path,
+        expect,
         ...(force ? { force: true } : {}),
       })
       this.resultNotice('info', branch ? `Worktree removed. Branch ${branch} was kept.` : 'Worktree removed.')
@@ -10701,6 +10701,7 @@ export class AppStore {
       return true
     } catch (error) {
       this.resultNotice('warning', describe(error))
+      if ((error as { code?: unknown } | null)?.code === 'worktreeChanged') return 'changed'
       return false
     }
   }

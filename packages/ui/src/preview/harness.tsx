@@ -2547,7 +2547,7 @@ class PreviewStore {
       if (method === 'session/discardWorktree') return { discarded: true }
       if (method === 'worktree/changes') return {
         modified: 1, untracked: 1, unpushedCommits: 2, files: ['src/settings.ts', 'notes.txt'],
-        ignored: ['.env', 'build/'], ignoredCount: 2,
+        ignored: ['.env', 'build/'], ignoredCount: 2, stateId: 'synthetic-confirmation',
       }
       if (method === 'session/list') {
         const runtime = (params as { runtime: string }).runtime

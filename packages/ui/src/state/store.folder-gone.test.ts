@@ -560,7 +560,7 @@ describe('worktree pane cleanup on Windows-style paths (#638)', () => {
     await store.openSession(ID, { runtime: RUNTIME })
     expect(store.getSnapshot().layout.root.kind).toBe('pane')
 
-    const success = await store.removeWorktree(worktreePath, true)
+    const success = await store.removeWorktree(worktreePath, true, 'reviewed')
     expect(success).toBe(true)
 
     // The pane whose session lived in childCwd should be closed
