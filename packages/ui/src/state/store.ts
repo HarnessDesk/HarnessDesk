@@ -381,6 +381,9 @@ const AGENT_NOTICE_LIMIT = 6
 /** What one account read came back with: a refusal is `failed`, never an empty answer. */
 type AccountAnswer = { readonly failed: boolean; readonly status: AccountStatus | null }
 type AccountReadOptions = { readonly background?: boolean }
+/** An answer kept to be shown, and no proof of who is signed in now. One that lists nobody has nothing to mark. */
+const asLastKnown = (status: AccountStatus): AccountStatus =>
+  status.accounts.length > 0 && !status.lastKnown ? { ...status, lastKnown: true } : status
 
 /** A failed account read is asked again this soon, then twice as long each time, up to the last. */
 const ACCOUNT_RETRY_FIRST_MS = 2_000
@@ -2174,6 +2177,9 @@ export class AppStore {
           for (const id of new Set([...this.#snapshot.runtimes.map(runtime => runtime.id), ...runtimes.map(runtime => runtime.id)])) {
             this.#accountOwners.set(id, (this.#accountOwners.get(id) ?? 0) + 1)
           }
+          // Anything already asked was asked over an earlier connection, maybe of a host that has since started
+          // its agents again.
+          const askedBefore = this.#accountReads.size > 0
           this.#patch({
             sessions,
             seatActivities: new Map(),
@@ -2189,6 +2195,12 @@ export class AppStore {
               this.#snapshot.defaultRuntime ?? this.#snapshot.activeRuntime ?? runtimes[0]?.id ?? null,
           })
           for (const runtime of runtimes) this.#historyRemovedRuntimes.delete(runtime.id)
+          if (askedBefore) {
+            const held = { ...this.#snapshot.accountsByRuntime }
+            for (const runtime of runtimes) this.#holdFromBefore(held, runtime.id)
+            this.#patch({ accountsByRuntime: held })
+            void this.loadAccounts({ background: true })
+          }
           if (this.#historyLoaded || this.#historyPageChanges) void this.loadHistory({ reset: true, reconcile: true })
           void this.refreshRuntime({ background: true })
           void this.#resumeVisible()
@@ -2962,16 +2974,20 @@ export class AppStore {
     if (!runtime) return
     const refresh = ++this.#activeRuntimeRefresh
     const healthChange = this.#activeHealthChange
-    const [polledHealth, [accountRead, accountAnswer], limits, models, runtimeOptions] = await Promise.all([
+    // Applied as it arrives: what is read beside it can take a minute, and who is signed in does not wait for it.
+    // The per-agent map is keyed by agent, so this read counts wherever the user has moved to — as one more
+    // numbered read, never over a newer one.
+    const account = this.#readAccount(runtime, background).then(([read, answer]) => {
+      this.#applyAccounts([[runtime, read, answer]])
+      if (this.#snapshot.activeRuntime === runtime) this.#patch({ account: this.#snapshot.accountsByRuntime[runtime] ?? null })
+    })
+    const [polledHealth, , limits, models, runtimeOptions] = await Promise.all([
       this.transport.request('runtime/health', { runtime }).catch(() => null),
-      this.#readAccount(runtime, background),
+      account,
       this.transport.request('runtime/limits', { runtime }).catch(() => null),
       this.transport.request('runtime/models', { runtime }).catch(() => [] as ModelInfo[]),
       this.transport.request('runtime/options', { runtime }).catch(() => [] as ConfigOption[]),
     ])
-    // The per-agent map is keyed by agent, so this read counts wherever the
-    // user has moved to — as one more numbered read, never over a newer one.
-    this.#applyAccounts([[runtime, accountRead, accountAnswer]])
     if (this.#snapshot.activeRuntime !== runtime) return
     // Discovery can report idle again while cached models are being read.
     // A health notification supersedes only the health sampled by this poll.
@@ -2984,6 +3000,7 @@ export class AppStore {
     // The per-runtime maps are what every seat, card and pane reads; a
     // poll that answered only the singular slots left them one step behind,
     // and a crash seen here alone was one the seat could not restart.
+    const startedBefore = this.#accountsBeforeStart.get(runtime)
     this.#patch({
       health,
       account: this.#snapshot.accountsByRuntime[runtime] ?? null,
@@ -2992,6 +3009,8 @@ export class AppStore {
       runtimeOptions,
       ...(health ? { healthByRuntime: { ...this.#snapshot.healthByRuntime, [runtime]: health } } : {}),
     })
+    // A start first heard of from this poll: the answer above was asked before it, so ask once more.
+    if (health?.state === 'ready' && this.#accountsBeforeStart.get(runtime) !== startedBefore) void this.#askAccounts([runtime], background)
     if (health?.state === 'ready') {
       void this.loadSkills()
       void this.loadDraftOptions()
@@ -3937,6 +3956,23 @@ export class AppStore {
   #accountReads = new Map<RuntimeId, number>()
 
   /**
+   * The number of the last account read asked before each agent's latest start.
+   * An answer to that read or an earlier one says who was signed in before it.
+   */
+  #accountsBeforeStart = new Map<RuntimeId, number>()
+
+  /**
+   * From the moment an agent starts, what it had said about who is signed in is
+   * from before: kept to be shown, marked `lastKnown`, until a read asked from
+   * now on answers.
+   */
+  #holdFromBefore(accounts: Partial<Record<RuntimeId, AccountStatus>>, id: RuntimeId): void {
+    this.#accountsBeforeStart.set(id, this.#accountReads.get(id) ?? 0)
+    const held = accounts[id]
+    if (held) accounts[id] = asLastKnown(held)
+  }
+
+  /**
    * The agents whose newest account read failed, and the one re-ask for them.
    *
    * A read that failed used to drop the agent's status and leave it there:
@@ -4002,8 +4038,8 @@ export class AppStore {
   }
 
   async #askAccounts(ids: readonly RuntimeId[], background = true): Promise<void> {
-    const entries = await Promise.all(ids.map(async (id) => [id, ...(await this.#readAccount(id, background))] as const))
-    this.#applyAccounts(entries)
+    // Each as it arrives: one slow agent holds nobody else's answer.
+    await Promise.all(ids.map(async (id) => this.#applyAccounts([[id, ...(await this.#readAccount(id, background))]])))
   }
 
   /** One agent's read, numbered as it is asked. A failure is the request refusing, never an answer. */
@@ -4049,11 +4085,16 @@ export class AppStore {
       if (answer.failed) {
         // A failed read says nothing new about who is signed in, so the
         // last answer stands rather than being thrown away for no answer.
+        // Marked as that: it is no proof of who is signed in now.
         this.#accountFailed.set(id, read)
+        const kept = accountsByRuntime[id]
+        if (kept) accountsByRuntime[id] = asLastKnown(kept)
         continue
       }
       this.#accountFailed.delete(id)
-      if (answer.status) accountsByRuntime[id] = answer.status
+      // Asked before the agent last started: it is shown, and proves nothing about the agent as it is now.
+      const current = read > (this.#accountsBeforeStart.get(id) ?? 0)
+      if (answer.status) accountsByRuntime[id] = current ? answer.status : asLastKnown(answer.status)
       else delete accountsByRuntime[id]
     }
     this.#patch({ accountsByRuntime })
@@ -14073,6 +14114,15 @@ export class AppStore {
       this.#routeRead++
       next.routes = []
       next.draftRouteId = null
+    }
+    // Every write of a runtime's health passes here, so this is where a start is seen.
+    if (next.healthByRuntime !== this.#snapshot.healthByRuntime) {
+      for (const [id, health] of Object.entries(next.healthByRuntime) as [RuntimeId, RuntimeHealth][]) {
+        if ((health.state !== 'starting' && health.state !== 'ready') || this.#snapshot.healthByRuntime[id]?.state === health.state) continue
+        const held = { ...next.accountsByRuntime }
+        this.#holdFromBefore(held, id)
+        next.accountsByRuntime = held
+      }
     }
     if (patch.agents) {
       // Folder-specific seats survive a fresh roster only for the very same definition.

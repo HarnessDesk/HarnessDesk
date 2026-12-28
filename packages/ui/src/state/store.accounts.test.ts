@@ -305,6 +305,108 @@ describe('an account read that fails (#1021)', () => {
     per[ADDED] = 'fail'
     await store.loadAccounts()
     expect(store.getSnapshot().accountsByRuntime[ADDED]?.accounts).toHaveLength(1)
+    // Kept to be shown, and marked: a read that failed is no proof of who is signed in now.
+    expect(store.getSnapshot().accountsByRuntime[ADDED]?.lastKnown).toBe(true)
+
+    per[ADDED] = { accounts: [{ kind: 'chatgpt', label: 'ada@example.com' }], signInMethods: [] }
+    await store.loadAccounts()
+    expect(store.getSnapshot().accountsByRuntime[ADDED]?.lastKnown).toBeUndefined()
+  })
+
+  const signed = { accounts: [{ kind: 'chatgpt', label: 'ada@example.com' }], signInMethods: [] }
+  const health = (id: string, state: string): void =>
+    handlers().onNotification({ method: 'runtime/healthChanged', params: { runtime: id, health: { state } } })
+  const lastKnown = (id: typeof ADDED): boolean => store.getSnapshot().accountsByRuntime[id]?.lastKnown === true
+
+  it.each([['the selected agent', [ADDED]], ['another agent', [OTHER, ADDED]]])(
+    'holds %s\'s earlier answer as last known from the moment it starts until it is asked again', async (_, ids) => {
+      roster(...ids)
+      per[ADDED] = signed
+      await store.loadAccounts()
+      expect(lastKnown(ADDED)).toBe(false)
+
+      let release!: (value: unknown) => void
+      per[ADDED] = () => new Promise(resolve => { release = resolve })
+      health(ADDED, 'starting')
+      expect(lastKnown(ADDED)).toBe(true)
+      health(ADDED, 'ready')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(lastKnown(ADDED)).toBe(true)
+
+      release(signed)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(lastKnown(ADDED)).toBe(false)
+    })
+
+  it('takes an answer asked for before the start as last known, though it lands after', async () => {
+    roster(ADDED)
+    await vi.advanceTimersByTimeAsync(0)
+    let release!: (value: unknown) => void
+    per[ADDED] = () => new Promise(resolve => { release = resolve })
+    const asked = store.loadAccounts()
+    await vi.advanceTimersByTimeAsync(0)
+    health(ADDED, 'starting')
+    release(signed)
+    await asked
+    expect(store.getSnapshot().accountsByRuntime[ADDED]?.accounts).toHaveLength(1)
+    expect(lastKnown(ADDED)).toBe(true)
+  })
+
+  it('asks every agent again after a reconnect, and holds what it had as last known until then', async () => {
+    roster(OTHER, ADDED)
+    per[ADDED] = signed
+    await store.loadAccounts()
+    let release!: (value: unknown) => void
+    per[ADDED] = () => new Promise(resolve => { release = resolve })
+    const before = readsOf(ADDED)
+    roster(OTHER, ADDED)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(lastKnown(ADDED)).toBe(true)
+    expect(readsOf(ADDED)).toBeGreaterThan(before)
+    release(signed)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(lastKnown(ADDED)).toBe(false)
+  })
+
+  it('asks once more when a health poll is the first to say the agent has started', async () => {
+    roster(ADDED)
+    await vi.advanceTimersByTimeAsync(0)
+    health(ADDED, 'idle')
+    vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName) => {
+      if (method === 'runtime/account') { reads.push(ADDED); return signed }
+      if (method === 'runtime/health') return { state: 'ready' }
+      return null
+    }) as never)
+    const before = readsOf(ADDED)
+    await store.refreshRuntime()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(readsOf(ADDED)).toBe(before + 2)
+    expect(lastKnown(ADDED)).toBe(false)
+  })
+
+  it('applies each agent\'s answer as it arrives, whatever another is still saying', async () => {
+    roster(OTHER, ADDED)
+    await vi.advanceTimersByTimeAsync(0)
+    per[OTHER] = () => new Promise(() => {})
+    per[ADDED] = signed
+    void store.loadAccounts()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(store.getSnapshot().accountsByRuntime[ADDED]?.accounts).toHaveLength(1)
+  })
+
+  it('applies the selected agent\'s account when it arrives, not after its models', async () => {
+    roster(ADDED)
+    per[ADDED] = signed
+    await store.loadAccounts()
+    vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName) => {
+      if (method === 'runtime/account') return { accounts: [], signInMethods: [] }
+      if (method === 'runtime/models') return new Promise(() => {})
+      return null
+    }) as never)
+    void store.refreshRuntime()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(store.getSnapshot().accountsByRuntime[ADDED]?.accounts).toHaveLength(0)
+    expect(store.getSnapshot().account?.accounts).toHaveLength(0)
   })
 
   it('marks an extra slot unverified on idle and rejects an older in-flight signed-in read', async () => {
