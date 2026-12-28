@@ -16290,23 +16290,21 @@ export class Host {
       for (const archived of ['only', 'exclude'] as const) {
         let cursor: string | undefined
         const seen = new Set<string>()
-        const confirmed: SessionSummary[] = []
         do {
           if (this.#disposed || this.#runtimes.get(runtime.info.id) !== runtime) return
           const page = (await this.#runtimeHistoryReaders.get(runtime)!({ archived, pageSize: 500, ...(cursor ? { cursor } : {}) }))!
           if (this.#disposed || this.#runtimes.get(runtime.info.id) !== runtime) return
-          confirmed.push(...page.data)
+          // Each page as it comes: it says all there is to say of its own rows, and thousands take most of a minute.
+          for (const row of page.data) {
+            if (this.#sessionIndex.fillMissingMetadata({ ...row, runtime: runtime.info.id })) this.#sessionIndexRepos.read(row.cwd)
+            const key = String(sessionKey(runtime.info.id, row.id))
+            if (this.#indexArchiveChanges.get(key) !== revisions.get(key)) continue
+            this.#sessionIndex.confirmArchived(runtime.info.id, row.id, archived === 'only')
+          }
           cursor = page.nextCursor ?? undefined
           if (cursor && seen.has(cursor)) throw new Error('Archive listing repeated its cursor')
           if (cursor) seen.add(cursor)
         } while (cursor)
-        if (this.#disposed || this.#runtimes.get(runtime.info.id) !== runtime) return
-        for (const row of confirmed) {
-          if (this.#sessionIndex.fillMissingMetadata({ ...row, runtime: runtime.info.id })) this.#sessionIndexRepos.read(row.cwd)
-          const key = String(sessionKey(runtime.info.id, row.id))
-          if (this.#indexArchiveChanges.get(key) !== revisions.get(key)) continue
-          this.#sessionIndex.confirmArchived(runtime.info.id, row.id, archived === 'only')
-        }
       }
       // Some native listings omit their own ids. Only a per-thread answer
       // can resolve them; absence and failed reads prove nothing.
