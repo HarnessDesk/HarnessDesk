@@ -211,6 +211,8 @@ export interface HostContext {
     markUnread(runtime: RuntimeId, id: SessionId): void
     setTitle(runtime: RuntimeId, id: SessionId, title: string | null): void
     archived(runtime: RuntimeId, id: SessionId): boolean
+    /** What a conversation is called in the list. */
+    title(runtime: RuntimeId, id: SessionId): string | null
     setArchived(runtime: RuntimeId, id: SessionId, archived: boolean): void
     /** What the agent's own archive says about a conversation already on the list. */
     confirmArchived(runtime: RuntimeId, id: SessionId, archived: boolean): void
@@ -237,6 +239,8 @@ export interface HostContext {
   allowServersOutsideSandbox(caller: import('../servers.js').ServerCaller, command: string, signal: AbortSignal): Promise<'always' | 'once' | false>
   readonly storage: import('../storage.js').Storage
   readonly sessionWorktrees: import('../session-worktrees.js').SessionWorktrees
+  /** What still runs in a worktree or for a conversation: turns, background tasks and terminals. */
+  readonly stillRunning: import('../still-running.js').StillRunning
   readonly worktrees: Worktrees
   readonly team: Team
   /** The phone link's controls; refuses with `phone-link-unavailable` where the link is not running. */
@@ -526,6 +530,8 @@ export interface HostContext {
 
   readonly sessions: {
     interrupt(runtime: RuntimeId, live: AgentSession): Promise<void>
+    /** Takes back every approval and question a conversation still waits on. Its agent is told, and nobody waits for it. */
+    withdrawQuestions(runtime: RuntimeId, id: SessionId, reason: string): Promise<void>
     archive(params: HostParams<'session/archive'>): Promise<HostResult<'session/archive'>>
     delete(params: HostParams<'session/delete'>): Promise<HostResult<'session/delete'>>
     terminalFolder(runtime: RuntimeId, id: SessionId, cwd: string, expected?: WorkspaceFolderBinding): Promise<WorkspaceFolderBinding>

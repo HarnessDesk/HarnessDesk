@@ -278,7 +278,6 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
 
   const [commits, setCommits] = useState<readonly GitLogCommit[]>([])
   const [hasMore, setHasMore] = useState(false)
-  const [loading, setLoading] = useState(true)
   const [refsSummary, setRefsSummary] = useState<GitRefsSummary | null>(null)
   const [repositoryState, setRepositoryState] = useState<'present' | 'absent' | 'gitNotInstalled' | null>(null)
   const [dirtyCount, setDirtyCount] = useState(0)
@@ -300,6 +299,12 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
   const { tick: treeTick, back } = useTreeRefresh(root !== null && visible)
   const historyKey = JSON.stringify([root, scope, needle, search, tick, back])
   const [loadedFor, setLoadedFor] = useState('')
+  /** The list the commits are of. Reading the same list again leaves it on screen until the new one is there. */
+  const listKey = JSON.stringify([root, scope, needle, search])
+  const [shownFor, setShownFor] = useState('')
+  const reading = shownFor !== listKey
+  const onScreen = useRef({ list: shownFor, count: 0 })
+  onScreen.current = { list: shownFor, count: commits.length }
   const provenance = useProvenanceBatch(root, loadedFor === historyKey ? commits.map((commit) => commit.sha) : [], historyKey)
 
   // One generation per reload: a page arriving for a root or query the pane
@@ -317,27 +322,38 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
   useEffect(() => {
     if (!root) return
     const mine = (gen.current += 1)
-    setLoading(true)
+    const again = onScreen.current.list === listKey
+    // As far as the person has scrolled, or the page would jump. The host answers up to its own limit at a time.
+    const wanted = again ? Math.max(PAGE, onScreen.current.count) : PAGE
+    const readLog = async (): Promise<HistoryPage> => {
+      let page: HistoryPage = { commits: [], hasMore: true }
+      while (page.hasMore && page.commits.length < wanted) {
+        const skip = page.commits.length
+        const next: HistoryPage = await request('git/log', { root, scope, ...(skip ? { skip } : {}), limit: wanted - skip, ...(needle ? { query: needle, search } : {}) })
+        page = { commits: [...page.commits, ...next.commits], hasMore: next.hasMore && next.commits.length > 0 }
+      }
+      return page
+    }
+    // A failed read says nothing about the repository: `undefined` leaves what is shown.
     void Promise.all([
-      request('git/log', { root, scope, limit: PAGE, ...(needle ? { query: needle, search } : {}) }).catch(
-        (): HistoryPage => ({ commits: [], hasMore: false }),
-      ),
-      request('git/refs', { root }).catch(error => isGitNotInstalled(error) ? 'gitNotInstalled' as const : null),
+      readLog().catch((): HistoryPage | undefined => again ? undefined : { commits: [], hasMore: false }),
+      request('git/refs', { root }).catch(error => isGitNotInstalled(error) ? 'gitNotInstalled' as const : again ? undefined : null),
       // A repository with one checkout is the common case, so this stays
       // quiet rather than empty-stating: the rail's section and the toolbar
       // badge both simply do not appear until there is a second one.
-      request('git/worktrees', { root }).catch((): readonly GitWorktree[] => []),
+      request('git/worktrees', { root }).catch((): readonly GitWorktree[] | undefined => again ? undefined : []),
     ]).then(([page, refsResult, checkouts]) => {
       if (gen.current !== mine) return
       setLoadedFor(historyKey)
-      setCommits(page.commits)
-      setHasMore(page.hasMore)
-      setRefsSummary(refsResult === 'gitNotInstalled' ? null : refsResult)
-      setRepositoryState(refsResult === 'gitNotInstalled' ? refsResult : refsResult ? 'present' : 'absent')
-      setWorktrees(checkouts)
-      setLoading(false)
+      setShownFor(listKey)
+      if (page) { setCommits(page.commits); setHasMore(page.hasMore) }
+      if (refsResult !== undefined) {
+        setRefsSummary(refsResult === 'gitNotInstalled' ? null : refsResult)
+        setRepositoryState(refsResult === 'gitNotInstalled' ? refsResult : refsResult ? 'present' : 'absent')
+      }
+      if (checkouts) setWorktrees(checkouts)
     })
-  }, [root, scope, needle, search, historyKey, request])
+  }, [root, scope, needle, search, historyKey, listKey, request])
 
   // The quiet tree poll updates the live count without reloading the commit graph.
   useEffect(() => {
@@ -1053,7 +1069,7 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
         </span>
         <ToolbarGap />
         <Text role="meta" numeric className={styles.count}>
-          {loading ? 'Reading…' : `${total.toLocaleString()}${hasMore ? '+' : ''} commits`}
+          {reading ? 'Reading…' : `${total.toLocaleString()}${hasMore ? '+' : ''} commits`}
         </Text>
       </ToolPaneBar>
 
@@ -1139,7 +1155,7 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
               role={total > 0 ? 'rowgroup' : undefined}
               tabIndex={total > 0 ? -1 : undefined}
             >
-              {total === 0 && !loading ? (
+              {total === 0 && !reading ? (
                 <EmptyState
                   variant="inline"
                   title={

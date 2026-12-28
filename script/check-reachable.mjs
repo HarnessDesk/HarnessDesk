@@ -50,6 +50,8 @@ const CALLERS = ['packages/ui/src', 'packages/desktop/electron', 'packages/clien
 // (`packages/lead/src/tools.ts` imports it; Settings › Lead offers its methods as rules).
 // It is an actual caller surface, not the host mapping methods back to itself.
 const LEAD_CALLER = 'packages/protocol/src/lead-tools.ts'
+// How the window sends a backup to restore, whole or in pieces. It counts only while a caller above sends one with it.
+const BACKUP_CALLER = { file: 'packages/protocol/src/backup-transfer.ts', sends: /\bsendBackupImport\s*\(/ }
 
 /**
  * The methods no surface calls, and why each is allowed to stay that way.
@@ -322,6 +324,8 @@ if (isMain) {
     .map((file) => ({ file, text: readFileSync(file, 'utf8') }))
 
   sources.push({ file: join(root, LEAD_CALLER), text: readFileSync(join(root, LEAD_CALLER), 'utf8') })
+  if (sources.some(({ file, text }) => BACKUP_CALLER.sends.test(withoutComments(text, file, { strict: true }))))
+    sources.push({ file: join(root, BACKUP_CALLER.file), text: readFileSync(join(root, BACKUP_CALLER.file), 'utf8') })
   const reached = reachedBy(methods, sources)
   const unreached = methods.filter((method) => !reached.has(method))
 

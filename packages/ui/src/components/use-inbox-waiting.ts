@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useSyncExternalStore } from 'react'
 import { isLeadReasonSlug, runtimeId, sessionId, sessionKey, splitSessionKey, workWaitWords, type LeadInbox, type LeadInboxItem } from '@harnessdesk/protocol'
-import type { InboxWaiting } from '../design'
+import type { InboxRunning, InboxWaiting } from '../design'
 import { useSnapshot, useStore } from '../state/context'
 import type { AppSnapshot, AppStore } from '../state/store'
 import { sanitizeText } from '../lib/sanitize'
-import { indexedSessionLabel } from '../lib/sessions'
+import { runsSaid } from '../lib/runs-unseen'
+import { indexedSessionLabel, sessionLabel } from '../lib/sessions'
 import { backgroundFailureLabel } from '../lib/tasks'
 
 type Opens = {
@@ -99,14 +100,17 @@ export const useLeadInbox = (): LeadInbox | null => {
 }
 
 /** The bell's needs-you rows, including any first messages that wait on this desk. */
-export const useInboxWaiting = (consent?: (id: string) => void, reviewStart?: (id: string) => void): { readonly rows: readonly InboxWaiting[]; readonly needs: number; readonly failures: readonly InboxWaiting[] } => {
+export const useInboxWaiting = (consent?: (id: string) => void, reviewStart?: (id: string) => void): { readonly rows: readonly InboxWaiting[]; readonly needs: number; readonly failures: readonly InboxWaiting[]; readonly running: readonly InboxRunning[] } => {
   const store = useStore(), inbox = useLeadInbox()
-  const { tasks, sessions, history, historyIdentity, failedStarts, pendingFailedStarts } = useSnapshot()
+  const { tasks, sessions, history, historyIdentity, failedStarts, pendingFailedStarts, archivedRunning } = useSnapshot()
   const failures = useMemo(() => backgroundFailures({ tasks, sessions, history, historyIdentity }, (runtime, session) => {
     void store.openSession(sessionId(session), { runtime: runtimeId(runtime) }).then(() => {
       if (store.getSnapshot().activeSessionKey === sessionKey(runtime, session)) store.openDetailsTab('tasks')
     })
   }), [tasks, sessions, history, historyIdentity, store])
+  const running = useMemo(() => (archivedRunning ?? []).map(row => ({ id: `${row.runtime}:${row.sessionId}`, title: sessionLabel(row.title, null),
+    state: runsSaid(row.runs), ...(row.detail ? { detail: row.detail } : {}), stopping: row.stopping === true,
+    onOpen: () => void store.openSession(row.sessionId, { runtime: row.runtime }), onStop: () => void store.stopArchived(row) })), [archivedRunning, store])
   return useMemo(() => {
     const starts = reviewStart ? failedStarts.map(start => ({
       id: `failed-start:${start.id}`,
@@ -124,6 +128,6 @@ export const useInboxWaiting = (consent?: (id: string) => void, reviewStart?: (i
       team: id => { void store.openTeamWaiting(id) },
       chat: (runtime, session) => { void store.openSession(sessionId(session), { runtime: runtimeId(runtime) }) },
     })
-    return { rows: [...starts, ...waiting], needs: (inbox?.needsYou ?? 0) + starts.length, failures }
-  }, [inbox, store, failures, consent, failedStarts, pendingFailedStarts, reviewStart])
+    return { rows: [...starts, ...waiting], needs: (inbox?.needsYou ?? 0) + starts.length, failures, running }
+  }, [inbox, store, failures, running, consent, failedStarts, pendingFailedStarts, reviewStart])
 }

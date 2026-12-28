@@ -522,7 +522,7 @@ test('archive preserves work, approvals, queued input and running tasks', async 
       if (busy === 'turn') record.running.add('working' as never)
       if (busy === 'approval') record.approvals.set('approval', {} as never)
       if (busy === 'queue') record.queue = { ...record.queue, messages: [{ id: 'queued' } as never] }
-      if (busy === 'task') record.tasks = [{ id: 'task', state: 'running' } as never]
+      if (busy === 'task') record.tasks = [{ id: 'task', kind: 'command', label: 'npm run dev', state: 'running' } as never]
       await rig.client.call('session/archive', { ...params, archived: true })
       assert.equal(closes, 0, busy)
       assert.equal(record.live, live, busy)

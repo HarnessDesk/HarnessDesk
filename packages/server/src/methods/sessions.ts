@@ -40,11 +40,12 @@ import { folderIsGone, startFolderIsGone, takeBackStart } from '../start-take-ba
 import { OpenUnavailableError } from '../open-coordinator.js'
 import { laneEnvironmentFor } from '../goals/lane-environment.js'
 import type { TestCheckout } from '../session-index.js'
+import type { RunsFor } from '../still-running.js'
 import { grantedSession } from '../grants/settings.js'
 import { assertAbsoluteCwd, CONFINE_DEADLINE_MS, workspaceActionPath } from '../workspace.js'
 import type { HostContext, MethodsUnder } from './context.js'
 import { checkOption } from './runtimes.js'
-import { queueTurn } from './turns.js'
+import { queueTurn, stopAsPerson, stopTask } from './turns.js'
 
 const OPTION_CALLER_WAIT_MS = 5_000
 
@@ -241,10 +242,16 @@ export const removeUnsent = async (ctx: HostContext, at: { readonly runtime: Run
 }
 
 /** Archive authority and worktree cleanup are shared by the row and Team wrap. */
-export const archiveConversation = async (ctx: HostContext, params: { runtime: RuntimeId; sessionId: SessionId; archived: boolean }, check: () => void = () => {}) => {
+export const archiveConversation = async (ctx: HostContext, params: HostParams<'session/archive'>, check: () => void = () => {}): Promise<HostResult<'session/archive'>> => {
   check()
   const runtime = ctx.runtimes.resolve(params)
   const id = makeSessionId(params.sessionId)
+  // Stop comes from the notice of an archive that found something running: the conversation is in the archive already.
+  // Restored since, in this window or another, it is only stopped: Stop never archives.
+  if (params.archived && params.stop) {
+    await stopRunning(ctx, runtime.info.id, id)
+    return ctx.sessionIndex.archived(runtime.info.id, id) ? settleArchived(ctx, runtime.info.id, id) : null
+  }
   if (runtime.historyAuthorityKnown?.() === false) await ctx.runtimes.ensureStarted(runtime)
   check()
   if (!params.archived && !runtime.info.capabilities.archiveHistory) await ctx.archive.requireReadable()
@@ -265,13 +272,87 @@ export const archiveConversation = async (ctx: HostContext, params: { runtime: R
   if (params.archived && runtime.info.capabilities.resume) await ctx.sessions.releaseQuiet({ runtime: runtime.info.id, sessionId: id })
   check()
   ctx.sessionIndex.setArchived(runtime.info.id, id, params.archived)
+  if (params.archived) return settleArchived(ctx, runtime.info.id, id, !remembered)
+  return restored.warning ? { warning: restored.warning } : null
+}
+
+/** What goes on in an archived conversation that nobody sees any more. */
+const stillRunning = (ctx: HostContext, runtime: RuntimeId, id: SessionId): Promise<RunsFor> =>
+  ctx.stillRunning.of(runtime, id, ctx.sessionWorktrees.endingFolder(runtime, id))
+
+const STOP_WAIT_MS = 10_000
+/** The person pressed Stop for an archived conversation: its turn, its background tasks and its terminals end, and nothing that waits starts. */
+const stopRunning = async (ctx: HostContext, runtime: RuntimeId, id: SessionId): Promise<void> => {
+  // Held first, as the conversation's own Stop does: the next message would begin a turn that nobody sees.
+  const record = ctx.registry.get(runtime, id)
+  if (record) {
+    ctx.queue.stopHolds(record)
+    // One set for later holds only itself everywhere else. In the archive its turn would begin unseen as well.
+    if (ctx.sessionIndex.archived(runtime, id)) {
+      ctx.registry.holdBehind(record, () => true, 'It was stopped in the archive.')
+      ctx.queue.push(record)
+    }
+  }
+  // The agent answers a stop when it has taken it, and ends its work a moment later.
+  const ends = Date.now() + STOP_WAIT_MS
+  const over = async (goesOn: () => boolean): Promise<void> => { while (goesOn() && Date.now() < ends) await new Promise(resolve => setTimeout(resolve, 50)) }
+  // A question nobody will answer now must not hold up the stop, nor stay behind when its turn is over.
+  const withdraw = (): Promise<void> => ctx.sessions.withdrawQuestions(runtime, id, 'It was stopped in the archive.')
+  await withdraw()
+  // One that is only starting has nothing to interrupt yet.
+  await over(() => ctx.stillRunning.turn(runtime, id) === 'starting')
+  if (ctx.stillRunning.turn(runtime, id) === 'running') {
+    // It can end by itself in the same moment.
+    await stopAsPerson(ctx, { runtime, sessionId: id }).catch((error: unknown) => { if (ctx.stillRunning.turn(runtime, id)) throw error })
+    await over(() => ctx.stillRunning.turn(runtime, id) !== null)
+  }
+  await withdraw()
+  await Promise.all(ctx.stillRunning.tasks(runtime, id).map(task => stopTask(ctx, { runtime, sessionId: id, taskId: task.id })))
+  await over(() => ctx.stillRunning.tasks(runtime, id).length > 0)
+  const { terminals } = await stillRunning(ctx, runtime, id)
+  await Promise.all(terminals.map(terminal => ctx.terminals.close(terminal)))
+}
+
+/** The terminals of a conversation that is gone end with it, unless one still runs something: then its worktree stays. */
+export const endIdleTerminals = async (ctx: HostContext, runtime: RuntimeId, id: SessionId): Promise<void> => {
+  const { terminals, running } = await stillRunning(ctx, runtime, id)
+  if (!running) await Promise.all(terminals.map(terminal => ctx.terminals.close(terminal)))
+}
+
+/** The archive's part with the worktree. While something runs it stays; terminals at their prompt end before it goes. */
+const settleArchived = async (ctx: HostContext, runtime: RuntimeId, id: SessionId, unread = false): Promise<HostResult<'session/archive'>> => {
   // What archiving does with the worktree is the person's setting
   // (Settings › Archive); removing it, branch kept, is the default.
-  const mode = params.archived ? archiveWorktreeOf(ctx.state.state.preferences) : 'remove'
-  const warning = !params.archived ? restored.warning
-    : mode === 'keep' ? await ctx.sessionWorktrees.reconcile(runtime.info.id, id).then(() => undefined)
-    : await ctx.sessionWorktrees.cleanup(runtime.info.id, id, !remembered, mode === 'removeAndDeleteMerged')
-  return warning ? { warning } : null
+  const mode = archiveWorktreeOf(ctx.state.state.preferences)
+  const { terminals, running, runs } = await stillRunning(ctx, runtime, id)
+  if (running) {
+    let left = leftRunning.get(ctx.registry)
+    if (!left) leftRunning.set(ctx.registry, left = new Map())
+    left.set(sessionKey(runtime, id), { runtime, sessionId: id })
+    const stays = mode !== 'keep' && await ctx.sessionWorktrees.holdRunning(runtime, id)
+    return { running, runs: runs!, ...(stays ? { warning: 'Its worktree stays.' } : {}) }
+  }
+  if (mode === 'keep') {
+    await ctx.sessionWorktrees.reconcile(runtime, id)
+    return null
+  }
+  if (ctx.sessionWorktrees.endingFolder(runtime, id)) await Promise.all(terminals.map(terminal => ctx.terminals.close(terminal)))
+  const outcome = await ctx.sessionWorktrees.cleanup(runtime, id, unread, mode === 'removeAndDeleteMerged')
+  return outcome.warning || outcome.went ? outcome : null
+}
+
+/** Archived with something still running: where to look for terminals, not what is true by now. */
+const leftRunning = new WeakMap<HostContext['registry'], Map<string, { readonly runtime: RuntimeId; readonly sessionId: SessionId }>>()
+const archivedRunning = async (ctx: HostContext): Promise<HostResult<'session/archivedRunning'>> => {
+  const left = leftRunning.get(ctx.registry), found: HostResult<'session/archivedRunning'>[number][] = []
+  // One can begin again in the archive too: a message set for later goes out.
+  const asked = new Map([...left ?? [], ...ctx.stillRunning.conversations().map(at => [sessionKey(at.runtime, at.sessionId), at] as const)])
+  for (const [key, at] of asked) {
+    const { running, runs, detail } = ctx.sessionIndex.archived(at.runtime, at.sessionId) ? await stillRunning(ctx, at.runtime, at.sessionId) : {} as Partial<RunsFor>
+    if (running) found.push({ ...at, title: ctx.sessionIndex.title(at.runtime, at.sessionId), running, runs: runs!, ...(detail ? { detail } : {}) })
+    else left?.delete(key)
+  }
+  return found
 }
 
 const leavingArchive = new WeakMap<HostContext['registry'], Map<string, Promise<void>>>()
@@ -305,11 +386,18 @@ export const takeAwayLate = async (ctx: HostContext, made: HostParams<'session/s
 }
 
 /** Shared allocation path; the optional receipt is host-only and marks the runtime effect. */
-export async function createConversation(ctx: HostContext, params: HostParams<'session/create'>, effectStarted?: EffectStarted,
+export function createConversation(ctx: HostContext, params: HostParams<'session/create'>, effectStarted?: EffectStarted,
   /** The handle the creation attached, handed over the moment it is attached, before any later await. */
   attached?: (live: AgentSession) => void,
   /** Host-only proof of the opening choices before a brief becomes usable. */
   admit?: (live: AgentSession) => Promise<void>): Promise<HostResult<'session/create'>> {
+  const create = () => createIn(ctx, params, effectStarted, attached, admit)
+  // Until the desk holds it, only this says that the folder is in use.
+  return typeof params.options.cwd === 'string' ? ctx.stillRunning.starting(params.options.cwd, null, create) : create()
+}
+
+const createIn = async (ctx: HostContext, params: HostParams<'session/create'>, effectStarted: EffectStarted | undefined,
+  attached: ((live: AgentSession) => void) | undefined, admit: ((live: AgentSession) => Promise<void>) | undefined): Promise<HostResult<'session/create'>> => {
   // Before any runtime is handed it, here and in a reopen or a fork. The
   // adapters pass a cwd on as given, and an agent reads a relative one
   // against its own working directory, which it has from this process:
@@ -406,7 +494,13 @@ export async function createConversation(ctx: HostContext, params: HostParams<'s
 }
 
 /** The window and paired devices share the native fork and its inherited limits. */
-export async function forkConversation(ctx: HostContext, params: HostParams<'session/fork'>, effectStarted?: EffectStarted): Promise<Session> {
+export function forkConversation(ctx: HostContext, params: HostParams<'session/fork'>, effectStarted?: EffectStarted): Promise<Session> {
+  const fork = () => forkFrom(ctx, params, effectStarted)
+  const cwd = params.options?.cwd ?? ctx.registry.get(params.runtime, params.sessionId)?.session.cwd ?? ctx.sessionIndex.get(params.runtime, params.sessionId)?.cwd
+  return typeof cwd === 'string' ? ctx.stillRunning.starting(cwd, null, fork) : fork()
+}
+
+const forkFrom = async (ctx: HostContext, params: HostParams<'session/fork'>, effectStarted?: EffectStarted): Promise<Session> => {
   if (ctx.briefs.readOnly(params.runtime, params.sessionId)) throw new Error('Start a new conversation to work outside this read-only conversation.')
   assertAbsoluteCwd(params.options)
   const runtime = ctx.runtimes.resolve(params)
@@ -683,6 +777,7 @@ export const sessionMethods = {
     return null
   },
   'session/archive': archiveConversation,
+  'session/archivedRunning': archivedRunning,
   'session/restoreWorktree': async (ctx, params) => {
     const runtime = ctx.runtimes.resolve(params)
     const id = makeSessionId(params.sessionId)
@@ -698,6 +793,13 @@ export const sessionMethods = {
     return restored
   },
   'session/worktreePreview': (ctx, params) => ctx.sessionWorktrees.preview(params.runtime, makeSessionId(params.sessionId)),
+  'session/worktreesAside': ctx => ctx.sessionWorktrees.aside(),
+  'session/revealWorktree': async (ctx, params) => {
+    if (!ctx.options.revealPath) throw new Error('Showing a folder in the file browser needs the desktop app.')
+    // The conversation is named and never a path: the folder is one of ours, under its own name or one we gave it.
+    await ctx.options.revealPath(await ctx.sessionWorktrees.whereIs(params.runtime, makeSessionId(params.sessionId)))
+    return null
+  },
   'session/keptWorktreeReview': (ctx, params) => ctx.sessionWorktrees.reviewKept(params.runtime, makeSessionId(params.sessionId)),
   'session/discardWorktreeStatus': (ctx, params) =>
     ctx.sessionWorktrees.discardStatus(params.runtime, makeSessionId(params.sessionId), params.path),
@@ -749,7 +851,8 @@ export const sessionMethods = {
     ctx.sessions.discardConflictOwners(conflictOwners)
     await ctx.loadouts.forget(runtime.info.id, id)
     ctx.sessionIndex.deleted(runtime.info.id, id)
-    const worktreeWarning = await ctx.sessionWorktrees.cleanup(runtime.info.id, id, !remembered)
+    await endIdleTerminals(ctx, runtime.info.id, id)
+    const { warning: worktreeWarning, went } = await ctx.sessionWorktrees.cleanup(runtime.info.id, id, !remembered)
     // The conversation is gone by now: a file that cannot be read is said, and the rest of the delete goes on.
     const kept: string[] = []
     for (const store of [ctx.archive, ctx.names, ctx.lastPicks]) {
@@ -772,6 +875,7 @@ export const sessionMethods = {
     ctx.push({ method: 'session/removed', params: { runtime: runtime.info.id, sessionId: id, deleted: true } })
     return {
       ...(warning ? { warning } : {}),
+      ...(went ? { went } : {}),
       disposition: outcome?.disposition ?? 'trash',
       ...(outcome?.removed !== undefined ? { removed: outcome.removed } : {}),
     }

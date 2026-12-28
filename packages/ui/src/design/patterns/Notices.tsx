@@ -118,6 +118,12 @@ export type NoticeMessage = {
    * toast draws it.
    */
   readonly place?: NoticeAct
+  /**
+   * Ends what the message says still runs ("Archived. It is still working."),
+   * beside the action. The one second button a toast may have: what it ends goes
+   * on unseen, and nothing else on the screen reaches it. Only a toast draws it.
+   */
+  readonly stop?: NoticeAct
   /** When it was raised, for the inbox's time column. */
   readonly at?: number
   /** Only the inbox keeps read state. */
@@ -654,6 +660,19 @@ export interface InboxWaiting {
   readonly onOpen?: () => void
 }
 
+/** An archived conversation that is not finished. The inbox shows what it does, and the ways on. */
+export interface InboxRunning {
+  readonly id: string
+  readonly title: string
+  /** What it does, in two or three words: it runs, it waits for an answer, or when its message goes out. */
+  readonly state: string
+  /** What there is to say besides that. */
+  readonly detail?: string
+  readonly stopping: boolean
+  readonly onOpen: () => void
+  readonly onStop: () => void
+}
+
 /**
  * The inbox: messages kept until they are cleared, newest first, under
  * day headings. A compact title row expands into details and actions,
@@ -779,11 +798,11 @@ export const InboxPanel = ({
   side = 'right',
   size = 'icon-sm',
   ...list
-}: Parameters<typeof InboxList>[0] & { side?: 'top' | 'right' | 'bottom' | 'left'; size?: 'icon-sm' | 'icon-xs'; waiting?: readonly InboxWaiting[]; failures?: readonly InboxWaiting[]
+}: Parameters<typeof InboxList>[0] & { side?: 'top' | 'right' | 'bottom' | 'left'; size?: 'icon-sm' | 'icon-xs'; waiting?: readonly InboxWaiting[]; failures?: readonly InboxWaiting[]; running?: readonly InboxRunning[]
   /** How many things need the person, as the desk counts them; a row can stand for more than one. Defaults to the rows. */
   needs?: number }) => {
   const unread = list.messages.filter((message) => !message.read).length, needs = list.needs ?? list.waiting?.length ?? 0
-  const said = [needs ? `${needs} need${needs === 1 ? 's' : ''} you` : '', unread ? `${unread} unread` : '', list.failures?.length ? `${list.failures.length} with failed background tasks` : ''].filter(Boolean).join(', ')
+  const said = [needs ? `${needs} need${needs === 1 ? 's' : ''} you` : '', unread ? `${unread} unread` : '', list.failures?.length ? `${list.failures.length} with failed background tasks` : '', list.running?.length ? `${list.running.length} archived and not finished` : ''].filter(Boolean).join(', ')
   const name = said ? `Inbox, ${said}` : 'Inbox'
   return (
     <Popover
@@ -845,6 +864,7 @@ export const showToast = (
     ...(how.persist ? { duration: how.stay ? Number.POSITIVE_INFINITY : FAILURE_TOAST_MS, closeButton: true } : {}),
     ...(body ? { description: body } : {}),
     ...(message.action ? { action: { label: message.action.label, onClick: message.action.onSelect } } : {}),
+    ...(message.stop ? { cancel: { label: message.stop.label, onClick: message.stop.onSelect } } : {}),
   }
   const id = message.tone === 'danger' ? toast.error(message.title, options)
     : message.tone === 'warning' ? toast.warning(message.title, options)

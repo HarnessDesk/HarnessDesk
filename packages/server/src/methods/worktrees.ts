@@ -5,7 +5,7 @@ import { isBusy, type HostParams } from '@harnessdesk/protocol'
 import type { EffectStarted } from '../dispatch-admission.js'
 import { inventory, WorktreeInventoryChanged } from '../git-worktree.js'
 import { assertWorktreeInPlace, confineToOpenRepository, openRepositoryRoot, repositoryRoot, worktreeRemovalBlock } from '../worktree.js'
-import { canonicalPath, pathWithin } from '../path-identity.js'
+import { canonicalPath } from '../path-identity.js'
 import { makeForStart } from '../failed-starts.js'
 import { noteMadeWorktree } from '../start-take-back.js'
 import { assertAbsolute, confineWorkspaceAction, workspaceActionPath } from '../workspace.js'
@@ -85,17 +85,14 @@ export const worktreeMethods = {
     const assertUnused = (path: string): void => {
       // `target` is already resolved, so the path the person was shown is checked here.
       assertWorktreeInPlace(params.path, target)
-      const working = ctx.registry.snapshot().some(session =>
-        (isBusy(session) || (ctx.registry.get(session.runtime, session.id)?.running.size ?? 0) > 0) &&
-        pathWithin(path, canonicalPath(session.cwd)))
-      if (working) throw new Error(`A conversation in ${params.path} is still working. Remove it once its turn ends.`)
+      ctx.stillRunning.assertQuiet(path, params.path, 'Remove it')
     }
     assertUnused(target)
     const removed = await ctx.worktrees.remove(target, {
       force: params.force,
       assertUnused,
-      reviewedInventory: async (path) => {
-        const held = await inventory(path, { allChanges: true })
+      reviewedInventory: async ({ folder, entry }) => {
+        const held = await inventory(folder, { allChanges: true, entry })
         if (params.expect === undefined) {
           if (params.force || held.changeCount > 0 || held.ignoredCount > 0) {
             throw new Error('Reload the window and try again.')
@@ -113,16 +110,15 @@ export const worktreeMethods = {
   'worktree/bringHome': async (ctx, params) => {
     await confineToOpenRepository(params.path, await ctx.workspaces.openRoots(params.path, 'repository'))
     // The dialog holds the move while a conversation in the worktree is
-    // working, but a turn can start between the dialog and this request. The
-    // registry is the host's own record of every live session, so the move
-    // is held here as well; a turn that starts after this is what it cannot see.
-    const target = resolve(params.path)
-    const working = ctx.registry.snapshot().find((session) => {
-      const cwd = resolve(session.cwd)
-      return (cwd === target || cwd.startsWith(target + sep)) && isBusy(session)
-    })
-    if (working) throw new Error(`A conversation in ${params.path} is still working. Bring it back once its turn ends.`)
-    return ctx.worktrees.bringHome(params.path, await ctx.sessionWorktrees.namesAt(canonicalPath(params.path)))
+    // working, but a turn can start after it, also while this waits behind
+    // another worktree's removal. So the host asks its own record of every
+    // live session now, and again right before the folder goes.
+    const assertUnused = (path: string): void => {
+      ctx.stillRunning.assertQuiet(path, params.path, 'Bring it back')
+    }
+    const target = canonicalPath(params.path)
+    assertUnused(target)
+    return ctx.worktrees.bringHome(params.path, await ctx.sessionWorktrees.namesAt(target), assertUnused)
   },
 
   'worktree/mergeState': async (ctx, params) => {

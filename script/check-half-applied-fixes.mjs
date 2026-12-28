@@ -85,9 +85,11 @@ export const checkRawPathComparisons = (source, fileName = 'source.ts') => {
       const rightIsPath = isPathLike(rightText)
 
       if (leftIsPath && rightIsPath) {
+        // Two paths that were both made canonical are the comparison this asks for.
+        const canonical = (n) => ts.isCallExpression(n) && ['canonicalPath', 'worktreePathKey'].includes(n.expression.getText(sf))
         // Exclude comparisons against literal strings (like '' or '/') unless both are paths
         const isLiteral = (n) => ts.isStringLiteral(n) || n.kind === ts.SyntaxKind.NullKeyword
-        if (!isLiteral(node.left) && !isLiteral(node.right)) {
+        if (!isLiteral(node.left) && !isLiteral(node.right) && !(canonical(node.left) && canonical(node.right))) {
           const { line, character } = sf.getLineAndCharacterOfPosition(node.getStart(sf))
           issues.push({
             rule: 'path-comparison-bypass',

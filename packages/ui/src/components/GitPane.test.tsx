@@ -1908,3 +1908,33 @@ it('the refs filter matches a session branch by its conversation title (#2444)',
   expect(rail.querySelector('[data-git-ref="harnessdesk/session-abc"]')).not.toBeNull()
   expect(rail.querySelector('[data-git-ref="main"]')).toBeNull()
 })
+
+it('keeps the commits already scrolled through when the window comes back', async () => {
+  const all = Array.from({ length: 700 }, (_, index) => commit(`sha${index}`, `Commit ${index}`))
+  let hold: ((value: unknown) => void) | null = null, wait = false, fail = false
+  const { request } = await mount({ on: { 'git/log': async ({ skip = 0, limit = 400 }: { skip?: number; limit?: number }) => {
+    if (wait) await new Promise(resolve => { hold = resolve })
+    if (fail) throw new Error('synthetic refusal')
+    return { commits: all.slice(skip, skip + limit), hasMore: all.length > skip + limit }
+  } } })
+  const list = container.querySelector<HTMLElement>('[role="grid"][aria-label="Commits"] [role="rowgroup"]')!
+  const comeBack = () => act(async () => { window.dispatchEvent(new Event('focus')) })
+  Object.defineProperties(list, { clientHeight: { configurable: true, value: 400 }, scrollHeight: { configurable: true, value: 9000 } })
+  list.scrollTop = 8900
+  await act(async () => list.dispatchEvent(new Event('scroll', { bubbles: true })))
+  expect(container.textContent).toContain('700 commits')
+
+  wait = true
+  await comeBack()
+  expect(container.textContent).toContain('700 commits')
+  expect(container.textContent).not.toContain('Reading…')
+  wait = false
+  await act(async () => hold!(null))
+  expect(container.textContent).toContain('700 commits')
+  expect(request.mock.calls.filter(([method]) => method === 'git/log').at(-1)?.[1]).toMatchObject({ limit: 700 })
+
+  // A read that fails says nothing about the history: what is shown stays.
+  fail = true
+  await comeBack()
+  expect(container.textContent).toContain('700 commits')
+})

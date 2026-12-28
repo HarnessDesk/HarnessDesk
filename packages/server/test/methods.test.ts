@@ -8,10 +8,11 @@ import test from 'node:test'
 
 import { tempDir } from './scratch.js'
 
-import { knownMethods, parseClientMessage, runtimeId, sessionId, type AgentRuntime, type RuntimeHealth } from '@harnessdesk/protocol'
+import { emptyQueue, knownMethods, parseClientMessage, runtimeId, sessionId, type AgentRuntime, type RuntimeHealth } from '@harnessdesk/protocol'
 
 import { dispatch, hostMethods, methodDomains, type HostContext } from '../src/methods/index.js'
 import { StateStore } from '../src/state.js'
+import { StillRunning } from '../src/still-running.js'
 import { Worktrees } from '../src/worktree.js'
 import * as terminalModule from '../src/methods/terminals.js'
 
@@ -117,10 +118,15 @@ const fakeRuntime = (id: string, options: { processes?: boolean; ready?: boolean
     ...(options.processes ? { processes: { tag: id } } : {}),
   }) as unknown as AgentRuntime
 
+/** What still runs, for conversations given as far as a test is about them. */
+const runningIn = (sessions: readonly unknown[], more: object = {}): StillRunning => new StillRunning(
+  () => sessions.map(session => ({ runtime: 'fake', session: { turns: [], ...session as object }, running: new Set(), approvals: new Map(), tasks: [], queue: emptyQueue(), ...more })) as never,
+  { openedIn: () => [], activity: async () => ({ ids: [] }) })
+
 const contextWith = (overrides: object): HostContext => ({
   state: { directory: tempDir('hd-methods-state-') },
   logger: { warn: () => {} }, conversations: { project: (session: unknown) => session }, grants: { view: () => null, hold: async () => {} },
-  briefs: { readOnly: () => false }, sessionWorktrees: { namesAt: async () => [], removedByHand: async () => {} }, ...overrides,
+  stillRunning: runningIn([]), briefs: { readOnly: () => false }, sessionWorktrees: { namesAt: async () => [], removedByHand: async () => {} }, ...overrides,
 }) as unknown as HostContext
 
 test('client methods belong only to the client door', async () => {
@@ -832,7 +838,8 @@ test('removal keeps a document saved in one submodule while rechecking another',
   const lstat = fsPromises.lstat
   let markerReads = 0
   t.mock.method(fsPromises, 'lstat', (async (...args: Parameters<typeof lstat>) => {
-    if (args[0] === marker && ++markerReads === 2) await fsPromises.writeFile(document, 'saved during review\n')
+    // The inventory's own reads of it, one for each look; Git's view of the module reads the same file for itself.
+    if (args[0] === marker && (args[1] as { bigint?: boolean } | undefined)?.bigint && ++markerReads === 2) await fsPromises.writeFile(document, 'saved during review\n')
     return lstat(...args)
   }) as typeof lstat)
   syncBuiltinESMExports()
@@ -901,14 +908,7 @@ test('worktree removal is refused while a conversation in the worktree is still 
   let removed = false
   const ctx = contextWith({
     workspaces: { openRoots: () => [repo] },
-    registry: {
-      snapshot: () => [
-        {
-          cwd: tree,
-          status: { type: 'active' },
-        },
-      ],
-    },
+    stillRunning: runningIn([{ cwd: tree, status: { type: 'active' } }]),
     worktrees: {
       remove: async () => {
         removed = true
@@ -924,6 +924,21 @@ test('worktree removal is refused while a conversation in the worktree is still 
   assert.equal(removed, false)
 })
 
+test('a worktree is not removed or brought back while a background task runs in it', async () => {
+  const repo = tempDir('hd-methods-repo-task-')
+  execFileSync('git', ['init', '-q', '-b', 'main', repo])
+  let asked = 0
+  const ctx = contextWith({
+    workspaces: { openRoots: () => [repo] },
+    sessionWorktrees: { namesAt: async () => [] },
+    stillRunning: runningIn([{ cwd: repo, status: { type: 'idle' } }], { tasks: [{ id: 't1', kind: 'command', label: 'npm run dev', state: 'running' }] }),
+    worktrees: { remove: async () => { asked++; return { branch: null } }, bringHome: async () => { asked++ } },
+  })
+  await assert.rejects(dispatch(ctx, 'worktree/remove', { path: repo }), /A background task still runs in .*\. Remove it once it is stopped\./)
+  await assert.rejects(dispatch(ctx, 'worktree/bringHome', { path: repo }), /A background task still runs in .*\. Bring it back once it is stopped\./)
+  assert.equal(asked, 0)
+})
+
 test('worktree removal rechecks a turn admitted during Git reads', async () => {
   const repo = tempDir('hd-methods-repo-busy-')
   execFileSync('git', ['init', '-q', '-b', 'main', repo])
@@ -933,7 +948,7 @@ test('worktree removal rechecks a turn admitted during Git reads', async () => {
   const running = new Set()
   const ctx = contextWith({
     workspaces: { openRoots: () => [repo] },
-    registry: { snapshot: () => [{ cwd: repo, runtime, id, status, turns: [] }], get: () => ({ running }) },
+    stillRunning: runningIn([{ cwd: repo, runtime, id, status }], { running }),
     worktrees: {
       remove: async (path: string, options: { assertUnused?: (target: string) => void }) => {
         running.add('new-turn')
@@ -1184,7 +1199,7 @@ test('a worktree is not brought home while a conversation in it is working', asy
   const ctx = (sessions: readonly unknown[]): HostContext =>
     contextWith({
       workspaces: { openRoots: () => [repo] },
-      registry: { snapshot: () => sessions },
+      stillRunning: runningIn(sessions),
       worktrees: {
         bringHome: async () => {
           asked += 1

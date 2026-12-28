@@ -78,9 +78,11 @@ export const Notices = () => {
           tone: TOAST_TONE[notice.level] ?? 'neutral',
           title: shortenNoticeText(notice.message, store.getSnapshot().home),
           ...(notice.action ? { action: { label: notice.action.label, onSelect: () => notice.action?.run() } } : {}),
+          ...(notice.stop ? { stop: { label: notice.stop.label, onSelect: () => notice.stop?.run() } } : {}),
           ...(notice.place ? { body: notice.place.text, place: { label: notice.place.label, onSelect: () => notice.place?.run() } } : {}),
         },
-        notice.level === 'info' ? { expiresAt: notice.action?.expiresAt }
+        notice.working ? { persist: true, stay: true }
+          : notice.level === 'info' ? { expiresAt: notice.action?.expiresAt }
           // An action is something to answer: it stays until closed.
           : notice.action ? { persist: true, stay: true } : { persist: true },
       )

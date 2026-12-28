@@ -109,6 +109,24 @@ export async function stopAsPerson(ctx: HostContext, params: HostParams<'turn/in
   }
 }
 
+/** Ends one background task, whoever runs it: the desk's own server, a plugin's job or the agent. Whether it stopped. */
+export async function stopTask(ctx: HostContext, params: HostParams<'tasks/stop'>): Promise<boolean> {
+  const runtime = ctx.runtimes.resolve(params)
+  if (ctx.servers.hasTask(params.taskId)) return ctx.servers.stopTask(params, params.taskId)
+  if (ctx.jobs.hasTask(params.taskId)) return ctx.jobs.stopTask(params, params.taskId)
+  if (!runtime.tasks) return false
+  const stopped = await runtime.tasks.stop(makeSessionId(params.sessionId), params.taskId)
+  // Killing something the agent started is worth a line: the agent will
+  // find the task gone and has no way to know a person did it.
+  ctx.logger.info('a background task was stopped from the interface', {
+    runtime: params.runtime,
+    session: params.sessionId,
+    task: params.taskId,
+    stopped,
+  })
+  return stopped
+}
+
 /**
  * What happens inside a conversation: turns, the message queue that waits for
  * one to end, the agent's background tasks, and the answer to an approval.
@@ -223,22 +241,7 @@ export const turnMethods = {
     return tasks
   },
 
-  'tasks/stop': async (ctx, params) => {
-    const runtime = ctx.runtimes.resolve(params)
-    if (ctx.servers.hasTask(params.taskId)) return { stopped: await ctx.servers.stopTask(params, params.taskId) }
-    if (ctx.jobs.hasTask(params.taskId)) return { stopped: ctx.jobs.stopTask(params, params.taskId) }
-    if (!runtime.tasks) return { stopped: false }
-    const stopped = await runtime.tasks.stop(makeSessionId(params.sessionId), params.taskId)
-    // Killing something the agent started is worth a line: the agent will
-    // find the task gone and has no way to know a person did it.
-    ctx.logger.info('a background task was stopped from the interface', {
-      runtime: params.runtime,
-      session: params.sessionId,
-      task: params.taskId,
-      stopped,
-    })
-    return { stopped }
-  },
+  'tasks/stop': async (ctx, params) => ({ stopped: await stopTask(ctx, params) }),
 
   /**
    * Drops the finished rows. Running work is never touched: this is the
