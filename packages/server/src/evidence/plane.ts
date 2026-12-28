@@ -97,9 +97,15 @@ interface BoardProjectRead {
   readonly checks: ChecksFile
 }
 
+/** A read of a project's records, and how many writes the store had been asked for when it began. */
+interface HeldRead<T> {
+  readonly written: number
+  readonly value: Promise<T>
+}
+
 /** The records one refresh has read, by project. */
 interface RefreshReads {
-  readonly projects: Map<string, Promise<readonly EvidenceRecord[]>>
+  readonly projects: Map<string, HeldRead<readonly EvidenceRecord[]>>
   open: boolean
 }
 
@@ -262,19 +268,14 @@ export class EvidencePlane {
 
   /** A Team list holds one project read, including for rooms reached through different worktrees. */
   boardReader(): (room: string) => Promise<BoardEvidence> {
-    const projects = new Map<string, Promise<BoardProjectRead>>()
-    return room => this.#board(room, project => {
-      const held = projects.get(project)
-      if (held) return held
-      const reading = this.#readBoardProject(project)
-      projects.set(project, reading)
-      return reading
-    })
+    const projects = new Map<string, HeldRead<BoardProjectRead>>()
+    return room => this.#board(room, project => this.#kept(projects, project, () => this.#readBoardProject(project)))
   }
 
   /**
    * One refresh of a list reads each project's records once, whoever in it asks: the Team rows, and what is said of
-   * each Team's Run. Nothing is held past `build`, so the next refresh reads what was added since.
+   * each Team's Run. A refresh can wait a while on an agent, so a read is used again only while nothing has been
+   * written since it began, and nothing is held past `build`.
    */
   async withOneRead<T>(build: () => Promise<T>): Promise<T> {
     const scope: RefreshReads = { projects: new Map(), open: true }
@@ -290,10 +291,17 @@ export class EvidencePlane {
     const read = async () => (await this.store.read(project, 'evidence')).lines.flatMap((line) => (line.type === 'evidence' ? [line.record] : []))
     const scope = this.#refresh.getStore()
     // Work a refresh left running behind it reads for itself.
-    if (!scope?.open) return read()
-    let held = scope.projects.get(project)
-    if (!held) scope.projects.set(project, (held = read()))
-    return held
+    return scope?.open ? this.#kept(scope.projects, project, read) : read()
+  }
+
+  /** The read held for a project, unless anything has been written since that read began. */
+  #kept<T>(held: Map<string, HeldRead<T>>, project: string, read: () => Promise<T>): Promise<T> {
+    const written = this.store.generation
+    const one = held.get(project)
+    if (one?.written === written) return one.value
+    const value = read()
+    held.set(project, { written, value })
+    return value
   }
 
   async #readBoardProject(project: string): Promise<BoardProjectRead> {
