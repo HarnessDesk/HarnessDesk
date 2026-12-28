@@ -580,17 +580,19 @@ Every message in the channel tracks an explicit delivery state:
 | State | Meaning | UI Representation |
 | --- | --- | --- |
 | `delivered` | Accepted into the receiver's active context window. | Displayed cleanly without badges (delivery is the quiet default). |
-| `queued` | Receiver is currently mid-turn; queued for delivery when turn ends. | Chip and explanation. |
+| `queued` | Waiting for the receiver's turn to end, or awaiting a delivery receipt. | Queued or sending chip. |
 | `held` | Inbound policy holds the message; requires user release. | Amber chip, reason, and **Deliver now** button. |
-| `refused` | Undelivered due to policy, loop guard, closed target, or invalid address. | Rose chip with host refusal sentence. |
+| `refused` | Delivery was refused, or the desk restarted without knowing whether the send reached the receiver. | Refused or unconfirmed chip with the reason. |
 | `shown` | The reply produced by an awakened agent, mirrored to the channel. | Appears in channel; never forwarded. |
 
 `held` is configured via **Customize › Plugins › Working together → How new
 conversations take messages**, or per Seat with *Accept messages*, *Hold
-messages* and *Refuse messages* in its actions menu. `queued` occurs when the recipient is actively
-executing a turn. If the host restarts while deliveries are in flight, any
-in-memory `queued` row becomes `refused` with an explicit reason rather than
-silently disappearing.
+messages* and *Refuse messages* in its actions menu. After a restart, messages
+that were still waiting are marked **refused** and can be sent again. Messages
+whose send may have started are marked **unconfirmed** and retain their
+recipient so the person can check the conversation. Older queued messages
+without an attempt record are also unconfirmed. Neither is sent again by the
+desk on restart.
 
 **Demonstrated.** All three of `refused`, `delivered`, and the retry path on
 one board:

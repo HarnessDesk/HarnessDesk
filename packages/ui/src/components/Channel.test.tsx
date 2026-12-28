@@ -207,6 +207,23 @@ it('names the trigger, not the person at the keyboard, for a card its own run op
   expect(container.textContent).not.toContain('You added')
 })
 
+it('keeps unconfirmed Team delivery visible after the person sends the instruction again', async () => {
+  const to = { runtime: runtimeId('codex'), sessionId: 'c1', title: 'Reviewer' }
+  const text = 'Review the release notes.'
+  const reason = 'Delivery was not confirmed. Check the receiving conversation before sending again.'
+  const { store } = rig({ channel: [
+    { id: 'first', at: 1, kind: 'message', from: { kind: 'user' }, to, text,
+      state: 'refused', deliveryStarted: true, reason },
+    { id: 'second', at: 2, kind: 'message', from: { kind: 'user' }, to, text,
+      state: 'delivered' },
+  ] })
+  await render(store)
+  expect(container.textContent).toContain('unconfirmed')
+  expect(container.textContent).toContain('Reviewer')
+  expect(container.textContent).toContain(reason)
+  expect(container.textContent).not.toContain('First attempt refused')
+})
+
 it('a held message is one press from delivered', async () => {
   const { store } = rig()
   await render(store)

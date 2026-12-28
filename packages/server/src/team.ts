@@ -629,6 +629,21 @@ export const STOP_HEAD_TIMEOUT_MS = 10_000
 
 const keyOf = (runtime: string, sessionId: string): SessionKey => sessionKey(runtime, sessionId)
 
+/** The queue itself is process-local. Recover its receipts without replaying them. */
+export function recoverTeamMail(entry: TeamEntry): TeamEntry {
+  if (entry.kind !== 'message' || entry.state !== 'queued') return entry
+  // An older queued row has no evidence of whether its send had started.
+  const unconfirmed = entry.deliveryStarted !== false
+  return {
+    ...entry,
+    state: 'refused',
+    deliveryStarted: unconfirmed,
+    reason: unconfirmed
+      ? 'Delivery was not confirmed. Check the receiving conversation before sending again.'
+      : 'The desk restarted before the message was delivered.',
+  }
+}
+
 function mailForDepartingSeat(message: TeamMessage, { runtime, sessionId }: SeatRecord['session']): boolean {
   return (message.to?.runtime === runtime && message.to.sessionId === sessionId) ||
     (message.state === 'held' && message.from.kind === 'agent' && message.from.runtime === runtime && message.from.sessionId === sessionId)
@@ -1171,19 +1186,7 @@ export class Team {
             files: Array.isArray(intent.files) ? intent.files : [],
             dependsOn: Array.isArray(intent.dependsOn) ? intent.dependsOn : [],
           })),
-          // A `queued` row waits on an in-memory delivery, and this is a
-          // fresh memory: left as it was it would read "queued" forever.
-          // Refused-with-the-reason is the honest state — nothing is
-          // dropped silently, including by a restart.
-          channel: raw.channel.map((entry) =>
-            entry.kind === 'message' && entry.state === 'queued'
-              ? {
-                  ...entry,
-                  state: 'refused' as const,
-                  reason: 'The desk restarted before the message was delivered.',
-                }
-              : entry,
-          ),
+          channel: raw.channel.map(recoverTeamMail),
         })
       } catch (error) {
         // An unreadable board must not read as an empty one that the next
@@ -2351,7 +2354,7 @@ export class Team {
       // A person's own posts and hand-released mail keep their delivery authority.
       const queuedForSeat = entry.state === 'queued' && queued.has(entry.id)
       if (!queuedForSeat && !(entry.state === 'held' && mailForDepartingSeat(entry, seat.session))) return entry
-      return { ...entry, state: 'refused', reason: 'The Seat was released before the message was read.' }
+      return { ...entry, state: 'refused', deliveryStarted: undefined, reason: 'The Seat was released before the message was read.' }
     }
     // A send admitted during staging can be queued behind this very operation. Carry its receipt here.
     const release = this.#departingSeats.get(room)?.get(String(seat.id))?.saved
@@ -3688,6 +3691,10 @@ export class Team {
     if (completed) this.#show(runtime, sessionId, completed.answer, completed.failure)
     // The turn is over; its denials no longer gate the sender's mail.
     this.#deniedInTurn.delete(key)
+    await this.#drainMail(runtime, sessionId, key)
+  }
+
+  async #drainMail(runtime: RuntimeId, sessionId: string, key: SessionKey): Promise<void> {
     if (this.#draining.has(key)) return
     // Before anything is taken off the queue: a row from a room this
     // conversation is no longer in must never be sent.
@@ -3698,13 +3705,37 @@ export class Team {
     try {
       // Re-read liveness *inside* the flight: the state that made the nudge
       // fire is not necessarily the state now.
-      const peer = this.#port
-        .peers()
-        .find((p) => p.runtime === runtime && p.sessionId === sessionId)
-      if (!peer || peer.busy || peer.queuedByUser > 0) return
-      const next = waiting.shift()
-      if (waiting.length === 0) this.#pending.delete(key)
+      const receiver = () => this.#port.peers().find((p) => p.runtime === runtime && p.sessionId === sessionId)
+      const initial = receiver()
+      if (!initial || initial.busy || initial.queuedByUser > 0) return
+      const next = waiting[0]
       if (!next) return
+      // A send can reach the agent before its receipt comes back. Save that
+      // possibility first, leaving the pending entry cancellable during the write.
+      const writes = this.#updateEntry(next.roots, next.entryId, { deliveryStarted: true }, true)
+      const failure = (await Promise.all(writes)).find(error => error !== null)
+      const current = this.#pending.get(key)
+      if (current?.[0] !== next) {
+        // The head was settled during the write. Pick up any surviving mail.
+        if (current?.length) queueMicrotask(() => { void this.#drainMail(runtime, sessionId, key) })
+        return
+      }
+      const peer = receiver()
+      if (writes.length && !failure && peer && (peer.busy || peer.queuedByUser > 0)) {
+        this.#updateEntry(next.roots, next.entryId, { deliveryStarted: false })
+        return
+      }
+      current.shift()
+      if (current.length === 0) this.#pending.delete(key)
+      if (failure || !writes.length || !peer) {
+        this.#updateEntry(next.roots, next.entryId, {
+          state: 'refused',
+          reason: failure || !writes.length
+            ? 'The desk could not save the delivery attempt. The message was not sent.'
+            : 'The conversation closed before the message was read.',
+        })
+        return
+      }
       try {
         const original = this.#askerOf(next.roots, next.entryId)
         const board = next.roots.map((root) => this.#boards.get(root)).find(Boolean)
@@ -5421,6 +5452,7 @@ export class Team {
       to: args.to ?? null,
       text: args.text,
       state: args.state,
+      ...(args.state === 'queued' ? { deliveryStarted: false } : {}),
       reason: args.reason ?? null,
       envelope: args.envelope ?? null,
       ...(args.batch ? { batch: args.batch } : {}),
@@ -5533,15 +5565,16 @@ export class Team {
     }
   }
 
-  #updateEntry(roots: readonly string[], entryId: string, patch: Partial<TeamMessage>): Promise<Error | null>[] {
+  #updateEntry(roots: readonly string[], entryId: string, patch: Partial<TeamMessage>, durable = false): Promise<Error | null>[] {
     const writes: Promise<Error | null>[] = []
     for (const root of roots) {
       const board = this.#boards.get(root)
-      if (!board) continue
+      if (!board?.channel.some(entry => entry.kind === 'message' && entry.id === entryId)) continue
+      const delivery = patch.state === undefined ? {} : { deliveryStarted: patch.state === 'queued' ? false : undefined }
       board.channel = board.channel.map((entry) =>
-        entry.id === entryId && entry.kind === 'message' ? { ...entry, ...patch } : entry,
+        entry.id === entryId && entry.kind === 'message' ? { ...entry, ...delivery, ...patch } : entry,
       )
-      const saved = this.#commit(board)
+      const saved = this.#commit(board, true, undefined, durable)
       if (saved) writes.push(saved)
     }
     return writes
@@ -5794,7 +5827,7 @@ export class Team {
    * never landed. `undo` puts the change back should that save fail, before
    * any later save is built, so nothing refused is ever written afterwards.
    */
-  #commit(board: Board, touchActivity = true, undo?: () => void): Promise<Error | null> | undefined {
+  #commit(board: Board, touchActivity = true, undo?: () => void, durable = false): Promise<Error | null> | undefined {
     if (touchActivity) board.updatedAt = Date.now()
     this.#trim(board)
     const state = this.#stateOf(board)
@@ -5883,6 +5916,7 @@ export class Team {
       this.#settleCheckout(state, error)
       return error
     })
+    if (durable) return written
   }
 
   /** Runs `then` once a save is durable — at once on a board with no Goal behind it — and never after one that failed. */

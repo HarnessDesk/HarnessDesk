@@ -21,7 +21,7 @@ import { TurnItem } from './TurnWork'
  * Long bodies fold only when the rendered content actually overflows.
  */
 
-export type ChannelState = 'delivered' | 'queued' | 'held' | 'refused' | 'shown'
+export type ChannelState = 'delivered' | 'queued' | 'held' | 'refused' | 'shown' | 'sending' | 'unconfirmed'
 
 /** The face column, which every row keeps open so its words start on one line. */
 const FACE = 'grid-cols-[var(--hd-space-10)_minmax(0,1fr)] gap-(--hd-space-2)'
@@ -140,6 +140,8 @@ const TROUBLE_TONE: Readonly<Record<string, Tone>> = {
   refused: 'danger',
   held: 'warning',
   queued: 'neutral',
+  sending: 'neutral',
+  unconfirmed: 'warning',
 }
 
 const troubleTone = (state: string): Tone => TROUBLE_TONE[state] ?? 'neutral'
@@ -364,7 +366,7 @@ export const ChannelMessage = ({
           {/* A message's trouble, in the same footer the transcript's own
               reads its time and actions from — status on the left, the one
               action a held delivery offers on the right. */}
-          {(state === 'held' || state === 'refused' || state === 'queued') && (
+          {Object.hasOwn(TROUBLE_TONE, state) && (
             <MessageFooter align={own ? 'end' : 'start'} className={`mt-1.5 flex-wrap gap-1.5 ${own ? 'max-w-2/3' : ''}`}>
               <Chip tone={troubleTone(state)}>{state}</Chip>
               {reason && (

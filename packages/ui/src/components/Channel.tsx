@@ -1,4 +1,4 @@
-import { roomUserIdentity } from '@harnessdesk/protocol'
+import { roomUserIdentity, teamDeliveryStatus } from '@harnessdesk/protocol'
 import { memo, useMemo, type ReactNode } from 'react'
 
 import { sessionKey } from '@harnessdesk/protocol'
@@ -190,7 +190,7 @@ export const readChannel = (
        on the state alone collapsed them into one chip and silently dropped
        the second reason. Which is the actionable difference this channel
        exists to keep. */
-    const outcomeOf = (copy: TeamMessage): string => `${copy.state}\u0000${copy.reason ?? ''}`
+    const outcomeOf = (copy: TeamMessage): string => `${teamDeliveryStatus(copy)}\u0000${copy.reason ?? ''}`
     const byOutcome = new Map<string, TeamMessage[]>()
     for (const copy of copies) {
       const key = outcomeOf(copy)
@@ -204,7 +204,7 @@ export const readChannel = (
       .map((group) => {
         const one = group[0] as TeamMessage
         return {
-          state: one.state,
+          state: teamDeliveryStatus(one),
           names: group.map(nameOf),
           ...(one.reason ? { reason: one.reason } : {}),
         }
@@ -220,7 +220,7 @@ export const readChannel = (
   const laterDeliveries = new Map<string, Map<string, string>>()
   for (let i = channel.length - 1; i >= 0; i -= 1) {
     const entry = channel[i]
-    if (entry?.kind !== 'message') continue
+    if (entry?.kind !== 'message' || entry.deliveryStarted === true) continue
     const key = senderKey(entry.from)
     const sender = laterDeliveries.get(key)
     if (entry.state !== 'refused') {
@@ -425,7 +425,7 @@ export const ChannelStream = memo(function ChannelStream({
                hand-out shows the template it was made from — the words every
                member got, slots and all — rather than the first member's copy. */
             body={<Markdown text={row.entry.batch ? row.entry.batch.template : row.entry.text} chat />}
-            state={row.entry.state}
+            state={teamDeliveryStatus(row.entry)}
             grouped={row.grouped && !startsDay}
             brand={row.entry.from.kind === 'agent' ? brands.get(row.entry.from.runtime) ?? undefined : undefined}
             face={row.entry.from.kind === 'user' && (!row.grouped || startsDay) ? (

@@ -413,7 +413,7 @@ import { documentOf, GoalStore, restoredLane, type GoalDocument } from './goals/
 import type { GoalOperation } from './goals/operations.js'
 import { acquireDeskWriter, type DeskWriter } from './goals/writer-lease.js'
 import { carryCardWork } from './card-claims.js'
-import { declinedRequest, Team, type TeamPeer, type TeamSender, type TeamTurnFailure } from './team.js'
+import { declinedRequest, recoverTeamMail, Team, type TeamPeer, type TeamSender, type TeamTurnFailure } from './team.js'
 import { transcriptSessionFacts, TranscriptSaveRefusedError, TranscriptStore } from './transcripts.js'
 import { conflictsWithRunningPrompt, reconcileProseReplay } from './reconcile-prose.js'
 import { adoptNativeReplay, replayCoversPeople } from './adopt-replay.js'
@@ -7326,17 +7326,8 @@ export class Host {
   async #recoverGoalMail(): Promise<void> {
     for (const document of this.#goalStore.list()) {
       if (document.restored || document.goal.state === 'wrapped') continue
-      let changed = false
-      const channel = document.board.channel.map((entry) => {
-        if (entry.kind !== 'message' || entry.state !== 'queued') return entry
-        changed = true
-        return {
-          ...entry,
-          state: 'refused' as const,
-          reason: 'The desk restarted before the message was delivered.',
-        }
-      })
-      if (!changed) continue
+      const channel = document.board.channel.map(recoverTeamMail)
+      if (channel.every((entry, index) => entry === document.board.channel[index])) continue
       await this.#goalStore.save({
         ...document,
         board: { ...document.board, channel },

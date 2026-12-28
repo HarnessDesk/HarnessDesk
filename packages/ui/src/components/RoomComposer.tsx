@@ -17,6 +17,7 @@ import {
 import {
   TEAM_MESSAGE_CHARS,
   sessionKey,
+  teamDeliveryStatus,
   type SessionId,
   type SessionKey,
   type TeamPeerInfo,
@@ -624,8 +625,9 @@ export const RoomComposer = ({
     {outcomes.length > 0 && <TurnWorkLive settled data-slot="room-composer-outcomes" role="status">
       {outcomes.map((one, index) => {
         const member = one.to ? roster.find((member) => member.key === sessionKey(one.to!.runtime, one.to!.sessionId as SessionId)) : null
+        const delivery = teamDeliveryStatus(one)
         return <span key={one.id}>
-          {index > 0 ? ' · ' : ''}{member?.displayName ?? member?.peer.nickname ?? one.to?.nickname ?? one.to?.title ?? 'Everyone'}: {one.state === 'queued' ? 'Queued — next after this turn' : one.state}{one.reason ? ` — ${one.reason}` : ''}
+          {index > 0 ? ' · ' : ''}{member?.displayName ?? member?.peer.nickname ?? one.to?.nickname ?? one.to?.title ?? 'Everyone'}: {delivery === 'queued' ? 'Queued — next after this turn' : delivery}{one.reason ? ` — ${one.reason}` : ''}
         </span>
       })}
     </TurnWorkLive>}
