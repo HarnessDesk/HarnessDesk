@@ -178,7 +178,10 @@ export const MessageQueue = () => {
   })
 
   if (!queue || (queue.messages.length === 0 && !queue.unconfirmedSend)) return null
-  const paused = queue.status === 'paused'
+  // The whole queue waits for the person, or only the replies that carry a hold of their own.
+  const stopped = queue.status === 'paused' && !queue.byReplies
+  const held = queue.messages.find((message) => message.held)?.held
+  const paused = queue.status === 'paused' || Boolean(held)
   const count = queue.messages.length
   const waiting = `${count} message${count === 1 ? '' : 's'} waiting`
   const now = Date.now()
@@ -208,7 +211,7 @@ export const MessageQueue = () => {
         </Text>
         <Text role="meta" ink={paused ? 'primary' : 'secondary'} className={queue.unconfirmedSend ? undefined : styles.headerText} title={queue.unconfirmedSend ? queue.reason ?? undefined : undefined}>
           {queue.unconfirmedSend ? (count === 0 ? 'Queued message unconfirmed' : `Queued message unconfirmed. ${waiting}.`)
-            : paused ? `${queue.reason ?? 'The turn did not finish.'} ${waiting}.`
+            : paused ? `${queue.reason ?? held ?? 'The turn did not finish.'} ${waiting}.`
             : scheduled ? `${count} message${count === 1 ? '' : 's'} scheduled`
               : `${waiting} — sent when this turn ends`}
         </Text>
@@ -252,7 +255,7 @@ export const MessageQueue = () => {
                 {!message.fixed && <Carried message={message} />}
               </>
             )}
-            <When paused={paused} state={message.state} sendAt={message.sendAt} now={now} />
+            <When held={stopped || Boolean(message.held)} reason={message.held ?? queue.reason} state={message.state} sendAt={message.sendAt} now={now} />
             {!message.fixed && message.state === 'queued' && editing?.id !== message.id && (
               <Button
                 type="button"
@@ -379,26 +382,28 @@ const withEditedText = (input: readonly UserContent[], text: string): readonly U
 }
 
 /**
- * Whether any of them will run at all. The position number already says the
- * order, so a moving queue adds nothing beside it; a held queue that still
- * counts 1, 2, 3 would read as imminent when nothing is moving.
+ * Whether this one will run at all. The position number already says the
+ * order, so a moving reply adds nothing beside it; a held one that still
+ * counts 1, 2, 3 would read as imminent when it is not moving.
  */
 const When = ({
-  paused,
+  held,
+  reason,
   state,
   sendAt,
   now,
 }: {
-  paused: boolean
+  held: boolean
+  reason?: string | null | undefined
   state: string
   /** A message timed to send later says when, which no position number can. */
   sendAt?: number | undefined
   now: number
 }) => {
   if (state === 'sending') return null
-  if (paused) return <Text role="meta">held</Text>
-  if (sendAt !== undefined) return <Text role="meta" className={styles.action} title={fullWhen(sendAt)}>{sendAtLabel(sendAt, now)}</Text>
-  return null
+  const when = sendAt !== undefined && (!held || sendAt > now) ? sendAtLabel(sendAt, now) : null
+  if (held) return <Text role="meta" className={styles.action} title={reason ?? undefined}>{when ? `held · ${when}` : 'held'}</Text>
+  return when && <Text role="meta" className={styles.action} title={fullWhen(sendAt!)}>{when}</Text>
 }
 
 /** What rides with a queued message beyond its words, counted rather than listed. */

@@ -216,6 +216,8 @@ export interface QueuedMessage {
    * usual. A timed message holds only itself; untimed ones behind it go past.
    */
   readonly sendAt?: number
+  /** Why it waits for the person: the agent refused the message it was behind. Null once the person has let it go. */
+  readonly held?: string | null
 }
 
 /** How far ahead a message can be timed: a week. */
@@ -251,6 +253,15 @@ export interface SessionQueue {
   readonly reason?: string | null
   /** A queued Lead message left without a receipt. This pause can outlast the last waiting reply. */
   readonly unconfirmedSend?: true
+  /** Paused only by its replies' own holds (`queueAt`): read from them each time, never kept. */
+  readonly byReplies?: true
+}
+
+/** The queue as it stands at `now`: also paused, with the agent's reason, while every reply that is due is held. */
+export const queueAt = (queue: SessionQueue, now: number): SessionQueue => {
+  if (queue.status === 'paused' || !queue.messages.some(message => message.held)) return queue
+  const due = queue.messages.filter(message => isDueQueued(message, now))
+  return due[0]?.held && due.every(message => message.held) ? { ...queue, status: 'paused', reason: due[0].held, byReplies: true } : queue
 }
 
 /** An empty queue — what every session starts with, and returns to. */

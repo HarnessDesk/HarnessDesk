@@ -733,6 +733,30 @@ describe('a message timed to send later', () => {
     expect(plain(rows()[1]?.textContent)).toContain('Sends at 11:40 PM')
   })
 
+  it('beside a held reply, does not read as held when it goes by itself', () => {
+    const reason = 'The agent would not take it.'
+    mount({ status: 'paused', reason, byReplies: true, messages: [
+      timed('later', new Date(2026, 11, 15, 23, 40).getTime()),
+      { id: 'q1', input: [{ type: 'text', text: 'and this' }], queuedAt: 0, state: 'queued', held: reason },
+    ] })
+    expect(container.textContent).toContain(`${reason} 2 messages waiting.`)
+    expect(plain(rows()[0]?.textContent)).toContain('Sends at 11:40 PM')
+    expect(rows()[0]?.textContent).not.toContain('held')
+    expect(rows()[1]?.textContent).toContain('held')
+  })
+
+  it('held for the person, says so beside its time, with the reason', () => {
+    const reason = 'The agent would not take it.'
+    mount({ status: 'waiting', reason: null, messages: [
+      { ...timed('later', new Date(2026, 11, 15, 23, 40).getTime()), held: reason },
+      { ...timed('let go', new Date(2026, 11, 15, 23, 50).getTime(), 'q1'), held: null },
+    ] })
+    expect(container.textContent).toContain(`${reason} 2 messages waiting.`)
+    expect(plain(rows()[0]?.textContent)).toContain('held · Sends at 11:40 PM')
+    expect(rows()[0]?.querySelector(`[title="${reason}"]`)).not.toBeNull()
+    expect(rows()[1]?.textContent).not.toContain('held')
+  })
+
   it('reads the clock again each minute, so a row does not go stale at its time', () => {
     vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'], now: NOW })
     mount({ status: 'waiting', reason: null, messages: [timed('later', NOW + 2 * 60_000)] })

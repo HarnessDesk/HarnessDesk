@@ -32,10 +32,12 @@ export async function sendTurn(ctx: HostContext, params: HostParams<'turn/send'>
   const existing = person ? ctx.registry.get(params.runtime, params.sessionId) : undefined
   const held = existing?.live ? existing : undefined
   const personSeat = held ? ctx.queue.retiredPersonSeat(held) : null
+  // Taken before the conversation reopens: a reply queued meanwhile is behind this message.
+  const older = new Set(ctx.registry.get(params.runtime, params.sessionId)?.queue.messages.map(message => message.id))
   const turnId = await ctx.sessions.dispatch(params, live => {
     const record = ctx.sessions.record(params)
     if (held && record !== held) throw new Error('The conversation changed before its message could be sent.')
-    return ctx.queue.sendNow(record, recordDeskInput(params.input), live, effectStarted, admitLive, personSeat)
+    return ctx.queue.sendNow(record, recordDeskInput(params.input), live, effectStarted, admitLive, personSeat, older)
   })
   return { turnId: String(turnId) }
 }
@@ -164,7 +166,7 @@ export const turnMethods = {
       throw new Error('A turn is still running. Stop it first, or add to it instead.')
     }
     ctx.registry.releaseHolds(record)
-    ctx.registry.resumeQueue(record)
+    ctx.registry.resumeQueue(record, () => true)
     ctx.queue.push(record)
     await ctx.queue.drain(record)
     return null
