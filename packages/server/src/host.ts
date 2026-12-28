@@ -7305,7 +7305,7 @@ export class Host {
     const at = state.updatedAt || Date.now()
     const intents = state.intents
     await this.#seatHeldCards.observe(this.#evidence.seats.all(), state, (card) => this.#flows.bindingOf(state.id, card)?.session)
-    await this.#goalStore.save({
+    const next: GoalDocument = {
       ...document,
       ...(retiredWork.length ? { retiredWork } : {}),
       goal: {
@@ -7328,7 +7328,12 @@ export class Host {
           roster: legacy.roster,
         },
       } : {}),
-    }, document.goal.revision)
+    }
+    /* A read of who is here remembers their names, which only a Team kept since before Goals has a place for. On any
+       other nothing changed, and a new revision would tell a person that the receipt they are reviewing is stale. */
+    const same = at <= document.goal.updatedAt && isDeepStrictEqual(
+      { ...next, goal: { ...next.goal, revision: document.goal.revision, updatedAt: document.goal.updatedAt } }, document)
+    if (!same) await this.#goalStore.save(next, document.goal.revision)
     this.#team.restoreCheckoutRetirements(state.id, this.#goalStore.checkoutRetirements(state.id))
     await this.#refreshTeamProjection(state.id)
   }
