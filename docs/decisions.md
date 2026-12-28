@@ -1231,6 +1231,20 @@ starts there. When an agent refuses to open a conversation because it is in the
 agent's archive, the index records that, so its row moves instead of offering a
 conversation that cannot open.
 
+The host still holds an archived conversation it had open, and a window lists
+every open conversation that is not marked archived. The mark is in the index,
+not in the open body, so a window that connected again listed them all until the
+host put it on each conversation it sends: when a client connects, when an agent
+announces one again, and in the answer to a read. It belongs there and not in
+the window, which has one page of the index and cannot tell an archived
+conversation from one further down. It says "not archived" as plainly, because a
+window reads a missing mark as no change. A Team's member and imported history
+have no row in the list, so an index change names them as removed; it carries
+their mark beside that, and a restore reaches every open window at once.
+The mark is the list's and no part of a body: a window that unloads messages to
+save memory, and proves them against the host's copy, leaves it out of the proof
+and keeps its own when the messages come back.
+
 ## Removing a worktree reads what it holds within a deadline, and holds ignored files to names, sizes and modes
 
 "Remove this worktree…" confirms against an inventory of everything the removal
