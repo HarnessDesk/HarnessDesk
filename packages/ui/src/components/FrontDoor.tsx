@@ -52,6 +52,8 @@ export interface FrontDoorProps {
   readonly reopenInPlace?: boolean
   /** The projects this Team may start on, for a caller not tied to one: the project beside the title becomes a menu of them. */
   readonly projects?: { readonly roots: readonly string[]; readonly choose: (root: string) => void }
+  /** Closing puts the command this was opened from back in the message box, so New session takes no words along. */
+  readonly commandReturns?: boolean
   readonly onClose: () => void
   readonly onStarted: (execution: FlowExecution) => void
 }
@@ -69,7 +71,7 @@ type ShapeDrafts = Map<string, { source: string; vars: Readonly<Record<string, s
  * in the window's store. Reopened for that project, the dialog comes back as it was. Closing it once erased the task
  * the person had written, by Escape, Cancel or the X alike (UX round 12-15); a start clears it.
  */
-type KeptDraft = { readonly task: string; readonly sentence: string; readonly drafts: ShapeDrafts }
+type KeptDraft = { readonly task: string; readonly sentence: string; readonly drafts: ShapeDrafts; readonly wrote: boolean }
 // A stand-in store (the preview's, a test's) may answer with something else: it keeps nothing.
 const keptDraftsOf = (store: { readonly keptTeamDrafts?: Map<string, unknown> }) => store.keptTeamDrafts instanceof Map ? store.keptTeamDrafts as Map<string, KeptDraft> : undefined
 
@@ -124,7 +126,7 @@ const sortShapes = (entries: readonly FlowEntry[]): readonly FlowEntry[] =>
     return a.name.localeCompare(b.name) || a.id.localeCompare(b.id)
   })
 
-export const FrontDoor = ({ context, goal, initial, initialPlain = false, initialTask = '', conversationReview, initialSource, initialDone = '', onTaskChange, onDoneChange, projectProblem, startBlocked = null, onProjectOpened, reopenInPlace = false, projects, onClose, onStarted }: FrontDoorProps) => {
+export const FrontDoor = ({ context, goal, initial, initialPlain = false, initialTask = '', conversationReview, initialSource, initialDone = '', onTaskChange, onDoneChange, projectProblem, startBlocked = null, onProjectOpened, reopenInPlace = false, projects, commandReturns = false, onClose, onStarted }: FrontDoorProps) => {
   const store = useStore()
   const snapshot = useSnapshot()
   const root = context.root
@@ -194,10 +196,12 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
   const [initializingChoice, setInitializingChoice] = useState(false)
   const [starts] = useState(readShapeStarts)
   // Only a project's own New Team keeps a draft: a caller that hands in a task or a Goal owns what it holds.
-  const keeps = context.kind === 'project' && !goal && !conversationReview && !initialTask && !initialDone && initialSource === undefined
+  const keeps = context.kind === 'project' && !goal && !conversationReview && !commandReturns && !initialTask && !initialDone && initialSource === undefined
   const [kept] = useState(() => keeps ? keptDraftsOf(store)?.get(root) : undefined)
   const [task, setTask] = useState(kept?.task ?? initialTask)
   const taskRef = useRef(kept?.task ?? initialTask)
+  // Whether the task in the box is the person's: a shape's own default is not theirs to take to a session.
+  const wroteTask = useRef(kept ? kept.wrote : Boolean(initialTask))
   const [plainTeam, setPlainTeam] = useState(initialPlain && initialSource === undefined && !goal)
   const [isolated, setIsolated] = useState(false)
   const [selectedAgents, setSelectedAgents] = useState<ReadonlyMap<string, PlainAgentChoice>>(new Map())
@@ -227,13 +231,15 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
   const typed = useRef(Boolean(kept))
   useEffect(() => {
     if (!keeps || startedHere.current || !typed.current) return
-    if (task.trim() || sentence.trim()) keptDraftsOf(store)?.set(root, { task, sentence, drafts: drafts.current })
+    if (task.trim() || sentence.trim()) keptDraftsOf(store)?.set(root, { task, sentence, drafts: drafts.current, wrote: wroteTask.current })
     else keptDraftsOf(store)?.delete(root)
   }, [keeps, root, task, sentence, store])
   const released = (): void => { startedHere.current = true; keptDraftsOf(store)?.delete(root) }
   const [problem, setProblem] = useState<string | null>(null)
   const [starting, setStarting] = useState(false)
   const [startProblem, setStartProblem] = useState<string | null>(null)
+  // A single session is being opened instead: locked as for a start, without saying a Team is starting.
+  const [leaving, setLeaving] = useState(false)
   const startFailureRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!startProblem) return
@@ -424,8 +430,8 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
         }
         const defaults = { ...Object.fromEntries(inputs.map((input) => [input.id, learn.vars[input.id] ?? input.default ?? ''])), ...draft?.vars }
         if (primary && taskRef.current) defaults[primary.id] = taskRef.current
-        else if (primary) { taskRef.current = defaults[primary.id] ?? ''; setTask(taskRef.current) }
-        else if (context.kind === 'project' && !taskRef.current) { taskRef.current = policy?.seed.title ?? learn.sentence; setTask(taskRef.current) }
+        else if (primary) { wroteTask.current = false; taskRef.current = defaults[primary.id] ?? ''; setTask(taskRef.current) }
+        else if (context.kind === 'project' && !taskRef.current) { wroteTask.current = false; taskRef.current = policy?.seed.title ?? learn.sentence; setTask(taskRef.current) }
         setVars(defaults)
         if (defaultsPolicy && defaultsPolicy !== policy) {
           // Expose the pending policy and inputs together so continued task
@@ -776,6 +782,24 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
       setStartProblem(error instanceof Error ? error.message : 'The desk did not create this Team.')
     } finally { setStarting(false) }
   }
+  // One agent instead. The dialog closes only once that session is open, so a folder that cannot be opened leaves the words here.
+  const newSession = async (): Promise<void> => {
+    const carried = !commandReturns && wroteTask.current ? task.trim() : ''
+    setStarting(true)
+    setLeaving(true)
+    if (!await store.newSessionWith(root, carried)) {
+      setStarting(false)
+      setLeaving(false)
+      return
+    }
+    // Carried words are the message box's now: kept here too, they would be taken along a second time.
+    if (keeps && carried) {
+      released()
+      // The shapes' edits hold the task as well. Done when stayed behind, so it is still kept.
+      if (sentence.trim()) keptDraftsOf(store)?.set(root, { task: '', sentence, drafts: new Map(), wrote: false })
+    }
+    onClose()
+  }
   const project = folderName(root)
   const openProject = async (): Promise<void> => {
     if (openingProject) return
@@ -853,10 +877,10 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
       footerReadingOrder
       footer={<>
         <Button variant="secondary" disabled={starting} onClick={onClose}>Cancel</Button>
-        <Button variant="default" aria-describedby={reason ? 'team-start-reason' : undefined} disabled={!canStart} onClick={() => void (plainTeam ? submitPlain() : start())}>{starting ? 'Starting…' : created ? 'Retry unfinished' : conversationReview ? 'Start review' : 'Start Team'}</Button>
+        <Button variant="default" aria-describedby={reason ? 'team-start-reason' : undefined} disabled={!canStart} onClick={() => void (plainTeam ? submitPlain() : start())}>{starting && !leaving ? 'Starting…' : created ? 'Retry unfinished' : conversationReview ? 'Start review' : 'Start Team'}</Button>
       </>}
       footerAside={reason && <Note id="team-start-reason" role="status">{`${reason}`}</Note>}
-      footerNavigation={!conversationReview && <><Text as="span" role="muted">Only need one agent?</Text><Button variant="quiet" size="inline-link" disabled={locked} onClick={() => { onClose(); store.newDraft() }}>New session ⌘N</Button></>}
+      footerNavigation={!conversationReview && <><Text as="span" role="muted">Only need one agent?</Text><Button variant="quiet" size="inline-link" disabled={locked} onClick={() => void newSession()}>New session ⌘N</Button></>}
     >
       <FormStack>
         {conversationReview && <Rows>
@@ -873,7 +897,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
         <Field label={taskLabel} error={taskIssue ? <IssueMark message={taskIssue} tone="danger" /> : undefined}>
           {control => <Textarea {...control} aria-label={taskLabel} maxLength={conversationReview ? 4096 : undefined} autoFocus value={task} disabled={locked || readingAccounts} onChange={event => {
             const next = event.target.value
-            typed.current = true; taskRef.current = next; setTask(next); onTaskChange?.(next); setPlainDryRun(false)
+            typed.current = true; wroteTask.current = true; taskRef.current = next; setTask(next); onTaskChange?.(next); setPlainDryRun(false)
             if (primary && !plainTeam) {
               if (policyPending && !pin.current && compiled?.format === 'agents') {
                 const nextVars = { ...vars, [primary.id]: next }

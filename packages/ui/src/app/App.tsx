@@ -718,7 +718,7 @@ export const App = () => {
         <RaceStart
           root={projectRootOf(workspace)!}
           task={raceStart.task}
-          onClose={cancelled => store.closeRaceStart(cancelled)}
+          onClose={(cancelled, words) => store.closeRaceStart(cancelled, words)}
         />
       )}
       {/* A save from the command line whose plugin now asks for something new: the same dialog as any update. */}
