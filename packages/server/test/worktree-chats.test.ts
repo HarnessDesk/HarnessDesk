@@ -228,6 +228,29 @@ test('a chat’s work is done only when it is known to be: committed, and in the
   assert.deepEqual(done(), [])
 })
 
+test('a start branch that is gone takes no other chat’s place in the question', posix, async (t) => {
+  const { repo, index, worktrees, chat } = await desk(t)
+  const clean = (await git(repo, 'rev-parse', 'HEAD')).trim()
+  // The ones that are gone come first: as many worktrees as the others, and recorded before them.
+  for (const [at, from] of ['gone', 'gone-too', 'topic/deep', 'main'].entries()) {
+    const branch = `harnessdesk/session-${at}`, path = join(repo, '..', `session-${at}`)
+    await git(repo, 'branch', branch)
+    chat(from, path, branch, at)
+    index.setWorktreeWork(path, { from, clean })
+  }
+  const done = () => index.list({ pageSize: 50 }).data.filter(row => row.worktree?.done).map(row => String(row.id)).sort()
+  await git(repo, 'branch', 'topic/deep')
+  const started = await gitStarted(t, () => worktrees.settled(repo))
+  assert.ok(started.length <= 2, started.join('\n'))
+  assert.deepEqual(done(), ['main', 'topic/deep'])
+
+  // The same when git keeps its branches in one file.
+  for (const from of ['main', 'topic/deep']) index.setWorktreeWork(join(repo, '..', `session-${from === 'main' ? 3 : 2}`), { done: false })
+  await git(repo, 'pack-refs', '--all')
+  await worktrees.settled(repo)
+  assert.deepEqual(done(), ['main', 'topic/deep'])
+})
+
 test('merging a worktree back says its work is done', async (t) => {
   const { repo, index, worktrees, chat } = await desk(t)
   const tree = await worktrees.create(repo, { name: 'session-back' })

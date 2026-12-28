@@ -96,11 +96,22 @@ either side moved on after the merge.
 
 **The bound:** listing worktrees costs at most four git processes, however many
 there are: two for the list, and one `for-each-ref --merged` for each of at most
-two start branches, those with the most worktrees. It compares no contents and
-looks inside no worktree. Listings asked for while one runs share the next. The
-names are answered before any of it is asked, and the list of conversations
-lists no worktrees at all: what is known is on its rows, and a turn's end or a
-merge updates them, in every project.
+two start branches, those with the most worktrees among the branches that still
+exist. It compares no contents and looks inside no worktree. Listings asked for
+while one runs share the next. The names are answered before any of it is asked,
+and the list of conversations lists no worktrees to be drawn: what is known is
+on its rows, and a turn's end or a merge updates them, in every project. The
+open project is listed once more when the person comes back to the window and
+when its whole list is opened, because that is when something done outside a
+turn matters.
+
+**What is not noticed:** changes made by hand after the last turn, and a stash or
+a side branch that a turn left behind, are not noticed until the next look at
+that worktree. Until then its conversation can count as done. It is then folded
+under **Show more**, not gone: folded is not hidden from search or from Archive.
+Noticing at once would mean looking inside every worktree, which is the cost
+this rule ended. A turn that starts makes its worktree's work unknown again, also
+when the conversation is so new that its worktree is not on record yet.
 
 Only one conversation speaks for a worktree while the one it was made for is
 listed, or every reviewer would be kept too.

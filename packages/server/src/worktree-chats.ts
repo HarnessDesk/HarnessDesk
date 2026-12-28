@@ -1,3 +1,6 @@
+import { access, readFile } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
+
 import type { Worktree, WorktreeMergeBack } from '@harnessdesk/protocol'
 
 import { readGit } from './git-read.js'
@@ -8,6 +11,21 @@ const git = async (cwd: string, ...args: string[]): Promise<string> => (await re
 
 /** The branches a listing asks about. With the listing's own two that is four git processes, whatever it lists. */
 const TARGETS = 2
+
+const there = (path: string): Promise<boolean> => access(path).then(() => true, () => false)
+
+/**
+ * Which of these branches a repository still has. Read from the files git keeps them in, so that it starts no git; where
+ * they are kept some other way every one counts, and asking git about one that is gone only finds nothing merged.
+ */
+const branchesKept = async (root: string, names: readonly string[]): Promise<ReadonlySet<string>> => {
+  const link = /^gitdir: (.+)/.exec(await readFile(join(root, '.git'), 'utf8').catch(() => ''))?.[1]
+  const dir = link ? resolve(root, link) : join(root, '.git')
+  if (!await there(join(dir, 'refs', 'heads')) || await there(join(dir, 'reftable'))) return new Set(names)
+  const packed = new Set((await readFile(join(dir, 'packed-refs'), 'utf8').catch(() => '')).split('\n').map(line => line.slice(line.indexOf(' ') + 1)))
+  const kept = await Promise.all(names.map(name => packed.has(`refs/heads/${name}`) || there(join(dir, 'refs', 'heads', name))))
+  return new Set(names.filter((_, at) => kept[at]))
+}
 
 /** One run at a time for each key. Whoever asks while one runs shares the next: what they asked about may be newer than the running one saw. */
 const sharing = <T>(work: (key: string) => Promise<T>): ((key: string) => Promise<T>) => {
@@ -106,7 +124,8 @@ export class WorktreesWithChats extends Worktrees {
     const targets = new Map<string, number>()
     for (const { branch, from, clean } of trees) if (branch && from && clean) targets.set(from, (targets.get(from) ?? 0) + 1)
     // A repository with worktrees from more branches than this keeps the rest in view.
-    const asked = [...targets].sort((a, b) => b[1] - a[1]).slice(0, TARGETS).map(([from]) => from)
+    const kept = await branchesKept(root, [...targets.keys()])
+    const asked = [...targets].filter(([from]) => kept.has(from)).sort((a, b) => b[1] - a[1]).slice(0, TARGETS).map(([from]) => from)
     const merged = new Set((await Promise.all(asked.map(async from => {
       const refs = await git(root, 'for-each-ref', `--merged=refs/heads/${from}`, '--format=%(objectname) %(refname)', 'refs/heads/harnessdesk/').catch(() => '')
       return refs.split('\n').filter(Boolean).map(line => `${from} ${line}`)
