@@ -8,7 +8,7 @@ import { promisify } from 'node:util'
 
 import { commitCardWork } from '../src/card-commit.js'
 import { diff as diffOf } from '../src/git.js'
-import { pathsAddedSince, revisionOf } from '../src/evidence/revision.js'
+import { dirtyAtClaim, pathsAddedSince, revisionOf } from '../src/evidence/revision.js'
 import { repositoryOf } from '../src/worktree.js'
 
 /**
@@ -49,7 +49,7 @@ const repo = async (t: TestContext): Promise<string> => {
 }
 
 /** The claim's snapshot, read the way the desk reads it at claim. */
-const snapshot = async (cwd: string): Promise<readonly string[]> => (await revisionOf(cwd))!.dirtyPaths!
+const snapshot = async (cwd: string): Promise<readonly string[]> => dirtyAtClaim((await revisionOf(cwd))!)!
 
 /** What `complete_claim` counts as this card's uncommitted files. */
 const uncommitted = async (cwd: string, before: readonly string[]): Promise<readonly string[]> => pathsAddedSince(await snapshot(cwd), before)
@@ -78,6 +78,18 @@ test('commit_work commits only what changed since the claim, and leaves what was
   assert.deepEqual(await commitCardWork(root, before, 'Again'), {
     refused: 'Nothing to commit: no file changed since this card was claimed is uncommitted.',
   })
+})
+
+test('commit_work leaves out both halves of a rename staged before the claim, though it is unstaged since', async (t) => {
+  const root = await repo(t)
+  await git(root, 'mv', 'a.txt', 'renamed.txt')
+  const before = await snapshot(root)
+  await writeFile(join(root, 'notes.md'), '# Notes\n')
+  await git(root, 'reset', '-q')
+  const done = await commitCardWork(root, before, 'Write the notes')
+  assert.ok('commit' in done, JSON.stringify(done))
+  assert.deepEqual(done.paths, ['notes.md'])
+  assert.equal(await git(root, 'status', '--porcelain=v1'), ' D a.txt\n?? renamed.txt\n', 'the rename is still the person’s to commit')
 })
 
 test('commit_work leaves out a rename staged before a claim already on disk, though its old name holds an arrow', async (t) => {

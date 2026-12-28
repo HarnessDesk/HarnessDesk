@@ -360,7 +360,7 @@ import { AttachmentsPlane, receiptFrom, type AttachmentSubject as PlaneAttachmen
 import { ATTACHMENT_TRUST_FILE, AttachmentTrust } from './attachments/trust.js'
 import { resolveAttachmentDeclarations } from './attachments/catalog.js'
 import { ghInCheckout, type GhInCheckout } from './evidence/forge.js'
-import { checkoutMarkOf, projectOf, revisionOf, tipOf, upstreamTipOf } from './evidence/revision.js'
+import { checkoutMarkOf, dirtyAtClaim, projectOf, revisionOf, tipOf, upstreamTipOf } from './evidence/revision.js'
 import { consultUsageOf, type SeatOpening } from './evidence/records.js'
 import { incarnationOf, SEEN_FILE } from './evidence/seen.js'
 import { DevelopmentServers } from './servers.js'
@@ -2222,7 +2222,7 @@ export class Host {
         const [revision, upstream, checkoutMark, identity] = await Promise.all([
           revisionOf(physical), upstreamTipOf(physical), checkoutMarkOf(physical), shellCheckoutIdentity(physical),
         ])
-        return revision ? { head: revision.head, branch: revision.branch, upstream, dirtyPaths: revision.dirtyPaths, checkoutMark,
+        return revision ? { head: revision.head, branch: revision.branch, upstream, dirtyPaths: dirtyAtClaim(revision), checkoutMark,
           checkoutRoot: identity?.checkoutRoot ?? physical } : null
       },
       cwdOf: (runtime, sessionId) => this.#sessionCwd(runtime, sessionId),
@@ -7920,7 +7920,7 @@ export class Host {
     const physical = canonicalPath(opening.checkout.cwd)
     const [upstream, dirtyPaths, checkoutMark, identity] = await Promise.all([
       upstreamTipOf(physical).catch(() => null),
-      revisionOf(physical).then((revision) => revision?.dirtyPaths ?? null).catch(() => null),
+      revisionOf(physical).then((revision) => revision && dirtyAtClaim(revision)).catch(() => null),
       checkoutMarkOf(physical).catch(() => null),
       shellCheckoutIdentity(physical),
     ])

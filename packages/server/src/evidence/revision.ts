@@ -101,9 +101,18 @@ export interface Revision {
    * was not renamed (a copy's source stays where it was). Null as a whole when `dirtyNames` is.
    */
   readonly dirtyFrom: readonly (string | null)[] | null
+  /** The old names of `dirtyPaths`' renames, in the same spelling. Null when `dirtyPaths` is. */
+  readonly renamedPaths: readonly string[] | null
   /** Whether a file git tracks is changed, staged or not, from that same read. True when the read failed: unknown is never clean. */
   readonly trackedDirty: boolean
 }
+
+/**
+ * What a claim keeps of a checkout as not its card's work (`IntentClaim.dirtyPaths`). A rename staged before the claim
+ * is two paths of it: unstaged later, the old name is a deletion of its own, and somebody else's.
+ */
+export const dirtyAtClaim = (revision: Pick<Revision, 'dirtyPaths' | 'renamedPaths'>): readonly string[] | null =>
+  revision.dirtyPaths && [...revision.dirtyPaths, ...(revision.renamedPaths ?? [])]
 
 /**
  * Past this many dirty paths, `revisionAt` drops the list to `null` rather
@@ -143,13 +152,13 @@ const unquoted = (shown: string): string => !shown.startsWith('"') ? shown : sho
  * name two files: elsewhere ` -> ` is part of a name. Git quotes a name with a space in it, so an old name is one
  * quoted string or holds no space; any other blank in either name, a Unicode line separator too, is part of it.
  */
-const namesOfStatusLine = (line: string): { readonly name: string; readonly from: string | null } => {
+const namesOfStatusLine = (line: string): { readonly name: string; readonly from: string | null; readonly spelledFrom: string | null } => {
   const status = line.slice(0, 2)
   const rest = line.slice(3)
   const pair = /[RC]/.test(status) ? /^("(?:\\.|[^"\\])*"|[^ ]+) -> (.*)$/s.exec(rest) : null
   return pair
-    ? { name: unquoted(pair[2]!), from: status.includes('R') ? unquoted(pair[1]!) : null }
-    : { name: unquoted(rest), from: null }
+    ? { name: unquoted(pair[2]!), ...(status.includes('R') ? { from: unquoted(pair[1]!), spelledFrom: pair[1]! } : { from: null, spelledFrom: null }) }
+    : { name: unquoted(rest), from: null, spelledFrom: null }
 }
 
 /**
@@ -235,6 +244,7 @@ export const revisionAt = async (cwd: string, head: Sha): Promise<Revision> => {
     dirtyPaths: paths === null || paths.length > DIRTY_PATHS_CAP ? null : paths,
     dirtyNames: names && names.map(({ name }) => name),
     dirtyFrom: names && names.map(({ from }) => from),
+    renamedPaths: names && names.flatMap(({ spelledFrom }) => spelledFrom ?? []),
     trackedDirty: lines === null || lines.some((line) => !line.startsWith('??')),
   }
 }
