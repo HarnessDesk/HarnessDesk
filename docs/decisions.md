@@ -25,6 +25,11 @@ rows on screen are asked first, so a rename shows at once. A worktree is known
 by its path. A branch name is looked up only in its own repository, because two
 projects can each have a branch of the same name.
 
+A worktree that was moved is at a path no conversation knows. Its mark moves
+with it, so the host still says whose it is, and where no listing was read its
+branch says it. The conversation's own record is left alone: Archive decides by
+it which folder it may delete.
+
 The folder and the branch are kept where they are needed to find the work on
 disk: on hover, in the card's branch row, and in what copies a path. A chat
 nobody titled is said by its day and first words, and two that still read the

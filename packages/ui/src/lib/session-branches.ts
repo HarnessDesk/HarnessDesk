@@ -18,8 +18,8 @@ export interface SessionBranches {
   readonly place: (at: { readonly path: string; readonly branch?: string | null }) => string | null
   /** The branch of the conversation in front, or null when it has none in this repository. */
   readonly focused: string | null
-  /** The agent of the conversation the worktree at a path was made for, or null when no conversation names it. */
-  readonly agent: (path: string) => RuntimeId | null
+  /** The agent of the conversation a worktree was made for, or null when no conversation names it. */
+  readonly agent: (path: string, branch?: string | null) => RuntimeId | null
 }
 
 /** A folder or branch the desk named by an id (`harnessdesk/session-<uuid>`), which says nothing to a person. */
@@ -48,7 +48,9 @@ const chatName = ({ title, preview, createdAt }: Named): string => {
  * `title`.
  *
  * A path is one worktree. A branch name is not one branch: another project can
- * have the same, so branches are named only in the repository of `root`.
+ * have the same, so branches are named only in the repository of `root`. A
+ * worktree that was moved is at no path a conversation knows, and is found by
+ * its branch in its own repository.
  */
 export const sessionBranches = (
   history: readonly SessionSummary[],
@@ -60,7 +62,8 @@ export const sessionBranches = (
   // The folder asked about may itself be one of the repository's worktrees.
   const home = root === null ? null : worktrees.some((tree) => tree.path === root) ? main
     : history.find((row) => row.repo && (row.cwd === root || row.worktree?.path === root))?.repo?.root ?? root
-  const paths = new Map<string, Named>(), branches = new Map<string, Named>()
+  const here = home ?? main ?? null
+  const paths = new Map<string, Named>(), branches = new Map<string, Named>(), ownBranches = new Map<string, Named>()
   const rows = new Map<string, SessionSummary>()
   let focused: string | null = null
   const first = (names: Map<string, Named>, at: string, row: SessionSummary): void => {
@@ -75,14 +78,17 @@ export const sessionBranches = (
     const { path, branch, madeFor } = row.worktree
     const local = branch && (home === null || !row.repo || row.repo.root === home) ? branch : null
     if (local && activeKey === sessionKey(row.runtime, row.id)) focused = local
+    const own = branch && here !== null && row.repo?.root === here ? branch : null
     if (madeFor) {
       const maker = rows.get(sessionKey(madeFor.runtime, madeFor.sessionId)) ?? madeFor
       paths.set(path, maker)
       if (local) branches.set(local, maker)
+      if (own) ownBranches.set(own, maker)
       continue
     }
     first(paths, path, row)
     if (local) first(branches, local, row)
+    if (own) first(ownBranches, own, row)
   }
   for (const { path, branch, chat } of worktrees) {
     if (!chat) continue
@@ -90,15 +96,17 @@ export const sessionBranches = (
     paths.set(path, named)
     if (branch && (home === null || main === home)) branches.set(branch, named)
   }
+  const madeFor = (path: string, branch?: string | null): Named | undefined => paths.get(path)
+    ?? (branch && (root !== null || worktrees.some((tree) => tree.path === path)) ? ownBranches.get(branch) : undefined)
   return {
     label: (branch) => { const named = branches.get(branch); return named ? chatName(named) : branch },
     place: ({ path, branch }) => {
-      const named = paths.get(path)
+      const named = madeFor(path, branch)
       if (named) return chatName(named)
       return namedById(path) || namedById(branch) ? 'Worktree without a chat' : null
     },
     focused,
-    agent: (path) => paths.get(path)?.runtime ?? null,
+    agent: (path, branch) => madeFor(path, branch)?.runtime ?? null,
   }
 }
 
@@ -243,7 +251,7 @@ export const worktreeRowNames = (snapshot: NamingFacts, entries: readonly Placed
     const started = snapshot.worktrees.find((one) => one.path === entry.path)?.chat?.createdAt
     return {
       path: entry.path, label: label(entry), branch: entry.branch,
-      agent: agentName(lane(entry)?.agent ?? sessions.agent(entry.path)),
+      agent: agentName(lane(entry)?.agent ?? sessions.agent(entry.path, entry.branch)),
       ...(started ? { when: shortWhen(started, Date.now()) } : {}),
     }
   }))].map(([row, word]) => [row.path, word] as const))

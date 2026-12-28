@@ -112,6 +112,26 @@ it('lets no chat of another project name a worktree or a branch that is called t
   for (const root of ['/work/shop', '/trees/shop/checkout-retry']) expect(sessionBranches([site, shop], null, [], root).label(branch)).toBe('Retry the payment')
 })
 
+it('keeps the chat’s name on a worktree that was moved, found by its branch', () => {
+  const branch = 'harnessdesk/checkout-retry', moved = { path: '/work/checkout-retry-moved', branch }
+  const at = (project: string, title: string, over: Partial<SessionSummary['worktree']> = {}): SessionSummary => ({ ...row(title, title, branch), cwd: `/trees/${project}/one`,
+    repo: { root: `/work/${project}`, worktree: true }, worktree: { path: `/trees/${project}/one`, branch, state: 'present', ...over } })
+  const shop = at('shop', 'Retry the payment'), site = at('site', 'Rebuild the site')
+  const trees = [tree({ path: '/work/shop', branch: 'main', isMain: true, managed: false }), tree({ ...moved, managed: false })]
+  // Asked with the project's folder, or with nothing but the list of its worktrees.
+  for (const root of ['/work/shop', null]) {
+    const { place, agent } = sessionBranches([site, shop], null, trees, root)
+    expect(place(moved)).toBe('Retry the payment')
+    expect(agent(moved.path, branch)).toBe(AGENT)
+  }
+  expect(worktreeRowNames({ history: [site, shop], activeSessionKey: null, worktrees: trees, teams: new Map(), flowExecutions: new Map(), goals: new Map(), runtimes: [], models: [] }, [trees[1]!]).label(trees[1]!)).toBe('Retry the payment')
+  // Another project's chat is on a branch called the same, and a chat whose worktree is gone names nothing.
+  expect(sessionBranches([site], null, trees, null).place(moved)).toBeNull()
+  expect(sessionBranches([at('shop', 'Gone work', { state: 'removed' })], null, trees, null).place(moved)).toBeNull()
+  // A folder that is no worktree of the project is not named by a branch it happens to share.
+  expect(sessionBranches([shop], null, trees, null).place({ path: '/trees/site/other', branch })).toBeNull()
+})
+
 it('tells two deleted chats without a title apart, and by no commit', () => {
   const trees = ['one', 'two', 'three'].map((name) => tree({ path: `/w/session-${name}`, branch: `harnessdesk/${ID.replace('b090', name === 'one' ? 'b091' : name === 'two' ? 'b092' : 'b093')}`,
     chat: { ...chat(name, null), createdAt: name === 'three' ? null : DECEMBER_12 } }))

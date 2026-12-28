@@ -251,6 +251,24 @@ test('a start branch that is gone takes no other chat’s place in the question'
   assert.deepEqual(done(), ['main', 'topic/deep'])
 })
 
+test('a worktree that was moved keeps the name of the chat it was made for, archived too', async (t) => {
+  const { repo, index, worktrees, chat, chatOf } = await desk(t)
+  const tree = await worktrees.create(repo, { name: 'session-moved' })
+  chat('maker', tree.path, tree.branch, 1)
+  chat('reviewer', tree.path, tree.branch, 2)
+  await markWorktree(tree.path, [name('maker'), name('reviewer')])
+  const to = join(repo, '..', 'moved-here')
+  await git(repo, 'worktree', 'move', tree.path, to)
+  assert.equal((await chatOf(to))?.title, 'Chat maker')
+  // Archived after the move, its old folder is not there any more.
+  index.setArchived(runtime, sessionId('maker'), true)
+  index.worktreeState(tree.path, 'removed')
+  assert.equal((await chatOf(to))?.title, 'Chat maker')
+  // One nobody made a chat for, beside it, has no name to give.
+  await git(repo, 'worktree', 'add', '-q', '-b', 'by-hand', join(repo, '..', 'by-hand'))
+  assert.equal(await chatOf(join(repo, '..', 'by-hand')), undefined)
+})
+
 test('merging a worktree back says its work is done', async (t) => {
   const { repo, index, worktrees, chat } = await desk(t)
   const tree = await worktrees.create(repo, { name: 'session-back' })

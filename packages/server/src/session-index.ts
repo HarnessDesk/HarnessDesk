@@ -119,8 +119,9 @@ export const lastActivity = (summary: Pick<SessionSummary, 'updatedAt' | 'lastCo
   Math.max(summary.updatedAt, summary.lastCompletedAt ?? 0)
 
 /** The conversation a worktree's path was made for: the first its mark named, else the oldest recorded there. */
-const MADE_FOR = `SELECT o.runtime,o.id AS sessionId,COALESCE(n.title,o.title) AS title,n.preview,COALESCE(n.created_at,o.updated_at) AS createdAt
-  FROM session_worktrees o LEFT JOIN sessions n USING(runtime,id) WHERE o.state<>'removed' AND`
+const CHATS = `SELECT o.runtime,o.id AS sessionId,COALESCE(n.title,o.title) AS title,n.preview,COALESCE(n.created_at,o.updated_at) AS createdAt
+  FROM session_worktrees o LEFT JOIN sessions n USING(runtime,id) WHERE`
+const MADE_FOR = `${CHATS} o.state<>'removed' AND`
 const OLDEST = 'n.created_at IS NULL,n.created_at,o.rowid'
 
 const SELECT = `SELECT s.*,
@@ -1107,12 +1108,14 @@ export class SessionIndex {
   /**
    * The conversation the worktree at a path was made for, archived or deleted
    * ones too. `first` is the conversation its mark names first; without one,
-   * the oldest recorded there is taken for it.
+   * the oldest recorded there is taken for it. A worktree that was moved took
+   * its mark along, so the one named there is its own wherever it is recorded.
    */
   worktreeChat(path: string, first?: string): WorktreeChat | undefined {
     const indexedPath = windowsPaths ? 'worktree_path_key(o.path)' : 'o.path'
     const rows = this.#db.prepare(`${MADE_FOR} ${indexedPath}=? ORDER BY ${OLDEST}`).all(worktreePathKey(path)) as unknown as WorktreeChat[]
     const found = rows.find(row => JSON.stringify([row.runtime, row.sessionId]) === first) ?? rows[0]
+      ?? (first ? this.#db.prepare(`${CHATS} json_array(o.runtime,o.id)=?`).get(first) as unknown as WorktreeChat | undefined : undefined)
     return found && { ...found }
   }
 

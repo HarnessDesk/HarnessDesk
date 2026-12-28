@@ -70,9 +70,11 @@ export class WorktreesWithChats extends Worktrees {
     // The names are the answer; what is merged reaches the list of conversations when it is known.
     void this.settled(repoRoot)
     return Promise.all(trees.map(async tree => {
-      if (tree.isMain || !tree.managed) return tree
+      if (tree.isMain) return tree
       // A mark that cannot be read says nothing about who was first.
       const first = (await worktreeMark(tree.path).catch(() => null))?.[0]
+      // Outside the desk's own folder only a mark says that it was made here, and then moved.
+      if (!tree.managed && !first) return tree
       const chat = this.index.worktreeChat(tree.path, first)
       return chat ? { ...tree, chat } : tree
     }))
