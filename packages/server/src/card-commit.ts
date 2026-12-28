@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { copyFile, lstat, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 
 import { DEFAULT_COMMIT_COAUTHOR } from '@harnessdesk/plugins'
@@ -258,11 +258,12 @@ const strayed = async (cwd: string, made: MadeCheckout): Promise<string | null> 
   if (!made.lane) return null
   const folder = await realpath(cwd).catch(() => null)
   if (folder === null || !samePath(here.checkoutRoot, folder) || !samePath(dirname(dirname(here.gitDir)), here.gitCommonDir) || basename(dirname(here.gitDir)) !== 'worktrees') return gone
-  // The repository's own record of where this worktree is: another worktree's record names another folder.
-  const recorded = await readFile(join(here.gitDir, 'gitdir'), 'utf8').then((text) => realpath(dirname(text.trim())), () => null).catch(() => null)
+  // The repository's own record of where this worktree is: another worktree's record names another folder. Git may keep it relative to that record.
+  const recorded = await readFile(join(here.gitDir, 'gitdir'), 'utf8').then((text) => realpath(dirname(resolve(here.gitDir, text.trim()))), () => null).catch(() => null)
   if (recorded === null || !samePath(recorded, folder)) return gone
   if (made.branches.length === 0) return null
-  const branch = (await git(folder, ['symbolic-ref', '--quiet', '--short', 'HEAD']).catch(() => '')).trim()
+  // The whole name: Git shortens a branch to `heads/…` when a tag has its name too.
+  const branch = (await git(folder, ['symbolic-ref', '--quiet', 'HEAD']).catch(() => '')).trim().replace(/^refs\/heads\//, '')
   if (made.branches.includes(branch)) return null
   return `this Seat’s worktree was made on ${made.branches[0]}: it is on ${branch || 'no branch'}, not ${made.branches[0]}`
 }

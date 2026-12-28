@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { promisify } from 'node:util'
 
@@ -1111,6 +1111,21 @@ test('commit_work commits inside a worktree lane, on the lane’s branch', async
   assert.equal((await git(root, 'rev-parse', 'lane')).trim(), done.commit, 'the lane’s branch moved')
   assert.equal((await git(root, 'rev-parse', 'main')).trim(), main, 'and the main checkout’s did not')
   assert.deepEqual((await git(lane, 'show', '--name-only', '--format=', 'HEAD')).trim(), 'docs/answer.md')
+})
+
+test('commit_work knows the desk’s own lane by a relative record, and beside a tag of its branch’s name', async (t) => {
+  const root = await repo(t)
+  const lane = join(root, '..', 'lane')
+  await git(root, 'worktree', 'add', '-q', '-b', 'lane', lane)
+  await git(root, 'tag', 'lane')
+  // As Git writes it under `worktree.useRelativePaths`.
+  const record = join(root, '.git', 'worktrees', 'lane')
+  await writeFile(join(record, 'gitdir'), `${relative(await realpath(record), join(await realpath(lane), '.git'))}\n`)
+  const before = await snapshot(lane)
+  await writeFile(join(lane, 'notes.md'), '# Notes\n')
+  const done = await commitCardWork(lane, before, 'Write the notes', null, null, { project: root, lane: true, branches: ['lane'] })
+  assert.ok('commit' in done, JSON.stringify(done))
+  assert.equal((await git(root, 'rev-parse', 'refs/heads/lane')).trim(), done.commit)
 })
 
 test('commit_work refuses a lane whose folder no longer is the worktree and branch the desk made for it', async (t) => {
