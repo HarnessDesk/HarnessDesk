@@ -655,6 +655,7 @@ export const teamPlugin: HarnessPlugin = {
         chip: {
           description: 'The shared board: intents, claims, and who holds what.',
           icon: 'team',
+          requiresTeam: true,
         },
         resolve: (scope) => ctx.team.board(scope),
       })

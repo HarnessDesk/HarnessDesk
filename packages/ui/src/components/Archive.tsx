@@ -2,7 +2,7 @@ import { useDestinationActive } from '../panels/destination-page'
 import { PageExplanation, PageControls } from '../design'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { sessionKey, type RuntimeId, type RuntimeInfo, type SessionId, type SessionSummary, type WorktreeChanges } from '@harnessdesk/protocol'
+import { sessionKey, type RuntimeId, type RuntimeInfo, type SessionId, type SessionSummary } from '@harnessdesk/protocol'
 
 import { groupByProject, projectNamer, seatProjectsOf } from '../lib/projects'
 import { sessionLabel } from '../lib/sessions'
@@ -12,6 +12,7 @@ import { FolderIcon, SearchIcon, UndoIcon } from './Icons'
 import { BoardMenuButton, DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, Button, EmptyState, Note, Row, Rows, Search, Section, Chip } from '../design'
 import { DiscardWorktree } from './DiscardWorktree'
 import { ArchiveWorktreeSection } from './SettingsArchiveWorktree'
+import { ArchiveKeptWorktrees } from './ArchiveKeptWorktrees'
 
 /**
  * The archive: everything taken out of the session list, and the two things
@@ -90,6 +91,13 @@ export const ArchiveSection = () => {
     return () => { generation.current++ }
   }, [destinationActive, load, snapshot.historyIdentity])
 
+  const onDiscarded = useCallback((paths: ReadonlySet<string>) => {
+    setSessions(current => current.map(row => row.worktree && paths.has(row.worktree.path)
+      ? { ...row, worktree: { ...row.worktree, state: 'removed' } }
+      : row))
+    void load()
+  }, [load])
+
   // Live indexed projects keep the sidebar's home. An archive-only project's
   // full history elects its oldest checkout, regardless of archive page order.
   const projectOf = useMemo(() => {
@@ -148,6 +156,8 @@ export const ArchiveSection = () => {
 
       {loading && <Note>Reading the archive…</Note>}
 
+      <ArchiveKeptWorktrees sessions={sessions} active={destinationActive} onReview={setDiscarding} onDiscarded={onDiscarded} />
+
       {!loading && sessions.length > 0 && (
         <PageControls search={{label:"Search archived conversations",placeholder:"Search the archive",value:query,change:setQuery}}/>
       )}
@@ -167,7 +177,7 @@ export const ArchiveSection = () => {
                     kind="record"
                     mark={<FolderIcon size={16} />}
                     title={sessionLabel(summary.title, summary.preview)}
-                    titleChip={summary.worktree?.state === 'kept' ? <KeptChip summary={summary} /> : undefined}
+                    titleChip={summary.worktree?.state === 'kept' ? <Chip size="sm" tone="warning">Worktree kept</Chip> : undefined}
                     desc={<><span title={`Folder: ${summary.cwd}`}>{projectOf(summary)}</span>{` · last active ${new Date(
                       summary.updatedAt,
                     ).toLocaleDateString(undefined, {
@@ -261,22 +271,3 @@ const blurbFor = (runtime: RuntimeInfo): string =>
   runtime.capabilities.archiveHistory
     ? `${runtime.presentation.name} keeps this archive itself, so a conversation archived here is archived in its own window too.`
     : `HarnessDesk keeps this archive. The conversation is untouched and still listed in ${runtime.presentation.name}’s own window.`
-
-const inventoryTitle = (changes: WorktreeChanges): string =>
-  `${changes.modified} modified, ${changes.untracked} untracked files; ${changes.ignoredCount} ignored entries`
-
-const KeptChip = ({ summary }: { summary: SessionSummary }) => {
-  const destinationActive = useDestinationActive()
-
-  const store = useStore()
-  const [title, setTitle] = useState('The worktree stayed. Review it before discarding.')
-  useEffect(() => {
-    if (!destinationActive) return
-
-    let cancelled = false
-    void store.transport.request('worktree/changes', { path: summary.worktree!.path })
-      .then(changes => { if (!cancelled) setTitle(inventoryTitle(changes)) }).catch(() => {})
-    return () => { cancelled = true }
-  }, [destinationActive, store, summary.worktree?.path])
-  return <Chip tone="warning" size="sm" title={title}>Worktree kept</Chip>
-}

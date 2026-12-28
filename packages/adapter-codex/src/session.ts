@@ -159,7 +159,7 @@ export class CodexSession implements AgentSession {
   /** Sends still starting a turn here: asked for, not yet answered with the turn they started. */
   #starting = 0
   #turnRevision = 0
-  readonly #interruptions = new Map<string, Promise<void>>()
+  readonly #interruptions = new Map<string, { readonly pending: Promise<void>; readonly commands: readonly string[] }>()
   readonly #turnEndWaiters = new Set<() => void>()
   readonly #pendingInputs: (readonly UserContent[])[] = []
   readonly #recordedInputs = new Map<string, readonly UserContent[]>()
@@ -537,6 +537,10 @@ export class CodexSession implements AgentSession {
     for (const settled of this.#turnEndWaiters) settled()
   }
 
+  commandsAtInterrupt(turnId: string): readonly string[] | undefined {
+    return this.#interruptions.get(turnId)?.commands
+  }
+
   get activeTurnId(): TurnId | null {
     return this.#currentTurnId ? makeTurnId(this.#currentTurnId) : null
   }
@@ -799,7 +803,10 @@ export class CodexSession implements AgentSession {
   async interruptTurn(): Promise<void> {
     const turnId = this.#requireActiveTurn('interrupt')
     const prior = this.#interruptions.get(turnId)
-    if (prior) return prior
+    if (prior) return prior.pending
+    // The interrupt can turn a running command into a failed completion before
+    // the turn ends. Remember which commands were still running when Stop came.
+    const commands = [...this.#runningCommands].flatMap(([id, command]) => command.turnId === turnId ? [id] : [])
     const named = this.deps.interruptible?.(this.id, turnId) ?? turnId
     const request = (id: string) => this.deps.server.request('turn/interrupt',
       { threadId: this.id, turnId: id }, { timeoutMs: 2_000 })
@@ -817,7 +824,7 @@ export class CodexSession implements AgentSession {
     })()
     // Keep an acknowledged interrupt until completion, so close after Stop
     // never repeats a request the app-server can leave unanswered.
-    this.#interruptions.set(turnId, interruption)
+    this.#interruptions.set(turnId, { pending: interruption, commands })
     return interruption
   }
 

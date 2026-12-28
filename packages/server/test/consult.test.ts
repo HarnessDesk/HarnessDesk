@@ -608,7 +608,7 @@ const storedRun = async (dir: string, run: string): Promise<unknown> => {
 }
 
 /** A trigger Goal whose reviewer Seat may ask `fake` this many times, at work. */
-const triggerSeat = async (t: TestContext, times = 1, usage?: () => readonly UsageSample[]): Promise<{ d: Awaited<ReturnType<typeof intakeDesk>>; goal: string; caller: { runtime: string; sessionId: string } }> => {
+const triggerSeat = async (t: TestContext, times = 1, usage?: () => readonly UsageSample[], models?: { caller: string; consult: string }): Promise<{ d: Awaited<ReturnType<typeof intakeDesk>>; goal: string; caller: { runtime: string; sessionId: string } }> => {
   const repo = await makeRepo('hd-consult-trigger-')
   await commitTriggers(repo, `- id: triage
   on: issue
@@ -619,12 +619,12 @@ const triggerSeat = async (t: TestContext, times = 1, usage?: () => readonly Usa
   await writeFile(join(repo.dir, '.harnessdesk', 'flows', 'review-pr.yml'), `version: 2
 name: Review a pull request
 roles:
-  reviewer: { kind: agent, uses: reviewer, grant: read, ask: { seats: [fake], times: ${times} } }
+  reviewer: { kind: agent, uses: reviewer, grant: read, ask: { seats: [${models ? `fake=${models.consult}` : 'fake'}], times: ${times} } }
 seed: { role: reviewer, title: Review it }
 rules: []
 `)
   await repo.git('commit', '-qam', 'ask')
-  const d = await intakeDesk({ repo, ...(usage ? { usage } : {}) })
+  const d = await intakeDesk({ repo, ...(usage ? { usage } : {}), ...(models ? { prefer: `fake=${models.caller}` } : {}) })
   t.after(() => d.stop())
   const root = repo.dir
   const preview = await d.host.call('trigger/preview', { root, id: 'triage' })
@@ -696,6 +696,26 @@ const USAGE = (usd: number | null) => ({
   total: { totalTokens: 1500, inputTokens: 1200, cachedInputTokens: 200, outputTokens: 300, reasoningOutputTokens: 0 },
   last: { totalTokens: 1500, inputTokens: 1200, cachedInputTokens: 200, outputTokens: 300, reasoningOutputTokens: 0 },
   ...(usd === null ? {} : { cost: { amount: usd, currency: 'USD' } }),
+})
+
+test('a trigger consult checks the spent model it asks before sending the question', E2E, async (t) => {
+  const { d, goal, caller } = await triggerSeat(t, 1, undefined, { caller: 'fake-2', consult: 'fake-1' })
+  d.runtime.getRateLimits = async () => ({ lanes: [
+    { id: 'weekly', label: 'Weekly', usedPercent: 25, windowMinutes: 10_080, resetsAt: null },
+    { id: 'weekly:fake-1', label: 'Weekly', scope: 'Fake One', usedPercent: 100, windowMinutes: 10_080, resetsAt: null },
+  ], reached: 'weekly:fake-1' })
+  await d.host.call('usage/refresh', { runtime: d.runtime.info.id })
+  assert.deepEqual(await d.host.intakePlane.beforeDispatch(goal), { ok: true }, 'the caller’s model still has allowance')
+
+  let sent = false
+  d.runtime.onSend = (session, text) => {
+    if (!text.includes(CONSULT_PROMPT)) return
+    sent = true
+    setImmediate(() => (session as HoldSession).finish('4'))
+  }
+  await assert.rejects(d.host.consultPlane.ask({ agent: 'fake', question: 'What is 2+2?', context: null }, caller),
+    (error: Error) => code('askBudget')(error) && /allowance left/.test(error.message))
+  assert.equal(sent, false)
 })
 
 test('on a trigger’s Goal the consult is metered against the caller’s run, as its own window on the caller’s Goal', E2E, async (t) => {

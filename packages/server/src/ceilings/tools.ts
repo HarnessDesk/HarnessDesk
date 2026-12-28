@@ -50,6 +50,24 @@ export const toolCeiling = (tool: Pick<ToolContribution, 'name'> & Partial<Pick<
   return 'read'
 }
 
+// A read ceiling also lets a reviewer advance work, record evidence, or ask someone to act.
+const READ_CEILING_ACTIONS = new Set([
+  'claim_work', 'claim_next', 'complete_claim', 'release_claim', 'run_check',
+  'record_review', 'raise_finding', 'repair_finding', 'decide_finding',
+  'ask_agent', 'report_play_finding', 'browser_handoff', 'picture_compare',
+])
+
+/** A shipped tool that only observes on this call. Installed tools are always tracked. */
+export const deskToolInspects = (tool: ToolContribution, plugin: PluginInstance | undefined, args: unknown): boolean => {
+  if (plugin?.identity.source?.kind !== 'builtin' || READ_CEILING_ACTIONS.has(tool.name)) return false
+  const waitsOnPage = plugin.identity.id === 'browser' && tool.name === 'browser_page' && args && typeof args === 'object' && 'action' in args && args.action === 'wait'
+  if (!waitsOnPage && !(plugin.identity.id === 'team' && tool.name === 'check_conflicts') && toolCeiling(tool, plugin) !== 'read') return false
+  const fields = tool.inputSchema.properties
+  const savesPicture = fields && typeof fields === 'object' && Object.hasOwn(fields, 'saveAs') &&
+    args && typeof args === 'object' && 'saveAs' in args && typeof args.saveAs === 'string'
+  return !savesPicture
+}
+
 /** What a granted power lets a plugin do, by the level a Seat needs for it: the same powers `toolCeiling` places above. */
 const powersAt = (granted: PluginInstance['permissions'], needs: CeilingLevel): readonly string[] => needs === 'merge' ? [
   ...(granted.shell ? ['run programs on this computer'] : []),

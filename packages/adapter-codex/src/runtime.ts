@@ -514,9 +514,17 @@ export class CodexRuntime implements AgentRuntime {
         // A review's turn is told as any other turn is before anything reads
         // it; see `ReviewTurns`.
         for (const seen of this.#reviewTurns.see(notification)) {
+          const stoppedCommands = seen.method === 'turn/completed' && seen.params.turn.status === 'interrupted'
+            ? this.#sessions.get(seen.params.threadId)?.commandsAtInterrupt(seen.params.turn.id)
+            : undefined
           this.#track(seen)
           const childrenMoved = this.#noteChildWork(seen)
-          for (const event of mapNotification(seen, this.#id)) this.#emit(this.#withSubagents(this.#deSpeak(this.#withObservedCap(event))))
+          for (const event of mapNotification(seen, this.#id)) {
+            const ended = event.type === 'turn/completed' && stoppedCommands?.length
+              ? { ...event, turn: { ...event.turn, interruptedItems: stoppedCommands } }
+              : event
+            this.#emit(this.#withSubagents(this.#deSpeak(this.#withObservedCap(ended))))
+          }
           if (childrenMoved || (seen.method === 'turn/completed' && this.#sessions.has(seen.params.threadId))) this.#reconsiderSubagents()
         }
       }),

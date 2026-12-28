@@ -15,6 +15,24 @@ const machineAction = async (operation, ...args) => {
   return response.value
 }
 
+// Each window runs its own preload. Mounted panes share its IPC listener
+// and keep their own profile and guest checks in the renderer.
+const shareIpc = (channel, deliver) => {
+  const subscribers = new Set()
+  const receive = (_event, payload) => {
+    for (const subscriber of [...subscribers]) subscriber(payload)
+  }
+  return (handler) => {
+    if (typeof handler !== 'function') return () => {}
+    const subscriber = (payload) => deliver(handler, payload)
+    subscribers.add(subscriber)
+    if (subscribers.size === 1) ipcRenderer.on(channel, receive)
+    return () => {
+      if (subscribers.delete(subscriber) && subscribers.size === 0) ipcRenderer.removeListener(channel, receive)
+    }
+  }
+}
+
 contextBridge.exposeInMainWorld('harnessdesk', {
   platform: process.platform,
   machines: {
@@ -152,12 +170,7 @@ contextBridge.exposeInMainWorld('harnessdesk', {
   },
 
   /** Menu items dispatch here so the renderer owns one implementation of each action. */
-  onShortcut: (handler) => {
-    if (typeof handler !== 'function') return () => {}
-    const listener = (_event, name) => handler(String(name))
-    ipcRenderer.on('harnessdesk:shortcut', listener)
-    return () => ipcRenderer.removeListener('harnessdesk:shortcut', listener)
-  },
+  onShortcut: shareIpc('harnessdesk:shortcut', (handler, name) => handler(String(name))),
 
   // The browser pane ↔ the browser engine in main. The pane names its
   // <webview> by id so main can drive it over the DevTools protocol; main
@@ -190,17 +203,12 @@ contextBridge.exposeInMainWorld('harnessdesk', {
       return () => ipcRenderer.removeListener('harnessdesk:app-page', receive)
     },
   },
-  browserFocused: (request) => {
+  browserFocused: (request, error) => {
     if (Number.isInteger(request)) {
-      ipcRenderer.send('harnessdesk:browser-focused', { request })
+      ipcRenderer.send('harnessdesk:browser-focused', { request, error })
     }
   },
-  onBrowserViewport: (handler) => {
-    if (typeof handler !== 'function') return () => {}
-    const listener = (_event, request) => handler(request)
-    ipcRenderer.on('harnessdesk:browser-viewport', listener)
-    return () => ipcRenderer.removeListener('harnessdesk:browser-viewport', listener)
-  },
+  onBrowserViewport: shareIpc('harnessdesk:browser-viewport', (handler, request) => handler(request)),
   browserViewportReady: (reply) => ipcRenderer.send('harnessdesk:browser-viewport-ready', reply),
   // A screenshot of a tab parked out of sight needs it laid out where it can draw.
   onBrowserPaint: (handler) => {
@@ -225,18 +233,11 @@ contextBridge.exposeInMainWorld('harnessdesk', {
     ipcRenderer.on('harnessdesk:browser-show', listener)
     return () => ipcRenderer.removeListener('harnessdesk:browser-show', listener)
   },
-  onBrowserClose: (handler) => {
-    if (typeof handler !== 'function') return () => {}
-    const listener = (_event, request) => handler({ profile: request?.profile ?? null })
-    ipcRenderer.on('harnessdesk:browser-close', listener)
-    return () => ipcRenderer.removeListener('harnessdesk:browser-close', listener)
-  },
-  // Before the tools act, the driven tab has to be the tab on screen:
-  // Chromium stops rasterising a <webview> nobody is looking at.
+  onBrowserClose: shareIpc('harnessdesk:browser-close', (handler, request) => handler({ profile: request?.profile ?? null })),
+  // Before a fronted command, the renderer checks the specific guest.
   onBrowserFocus: (handler) => {
     if (typeof handler !== 'function') return () => {}
-    const listener = (_event, request) =>
-      handler({ profile: request?.profile ?? null, request: request?.request })
+    const listener = (_event, request) => handler(request)
     ipcRenderer.on('harnessdesk:browser-focus', listener)
     return () => ipcRenderer.removeListener('harnessdesk:browser-focus', listener)
   },
@@ -283,14 +284,9 @@ contextBridge.exposeInMainWorld('harnessdesk', {
   revealDownload: (path) => {
     if (typeof path === 'string' && path.length > 0) ipcRenderer.send('harnessdesk:browser-reveal-download', path)
   },
-  onBrowserOpenTab: (handler) => {
-    if (typeof handler !== 'function') return () => {}
-    const listener = (_event, request) => {
-      if (typeof request?.url === 'string') {
-        handler({ url: request.url, profile: request.profile ?? null })
-      }
+  onBrowserOpenTab: shareIpc('harnessdesk:browser-open-tab', (handler, request) => {
+    if (typeof request?.url === 'string') {
+      handler({ url: request.url, profile: request.profile ?? null })
     }
-    ipcRenderer.on('harnessdesk:browser-open-tab', listener)
-    return () => ipcRenderer.removeListener('harnessdesk:browser-open-tab', listener)
-  },
+  }),
 })

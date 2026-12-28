@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
-import type { CarryOnChoice, CarryOnIncidentView, CarryOnItem, CarryOnOwner, CarryOnScope, ModelInfo } from '@harnessdesk/protocol'
+import { itemId, turnId, type CarryOnChoice, type CarryOnIncidentView, type CarryOnItem, type CarryOnOwner, type CarryOnScope, type ModelInfo, type Turn } from '@harnessdesk/protocol'
 
 import { type CarryOnAccount, BACKOFF_MS, INCIDENT_LIMIT, CarryOnIncidents, type CarryOnRecord } from '../src/carry-on/incidents.js'
 import { CarryOnService, type CarryOnPorts, type CarryOnRuntime, type CarryOnSeatPorts } from '../src/carry-on/service.js'
@@ -93,6 +93,7 @@ const rig = async (t: TestContext, options: {
     runtimes: () => available,
     mayGoOn: async () => !options.away,
     signedInAs: async () => state.signedInAs,
+    signInFence: () => () => true,
     rank: () => ({ tier: 1, resetsAt: null }),
     meter: async () => ({ reached: options.reached ?? true, blocked: options.reached ?? true, resetsAt: options.resetsAt === undefined ? null : options.resetsAt, known: true }),
     models: async (): Promise<readonly ModelInfo[]> => [],
@@ -954,6 +955,76 @@ const until = async (check: () => boolean, what: string): Promise<void> => {
   assert.ok(check(), what)
 }
 const sends = (r: Rig) => r.calls.filter(call => call.startsWith('send '))
+
+test('limit recovery needs a later turn with a reply to clear an asked card', async t => {
+  const r = await rig(t, { choice: 'ask' })
+  const refusedAt = r.clock
+  const turns: Turn[] = [{ ...LIMIT, id: turnId(LIMIT.id), status: 'failed', items: [], completedAt: refusedAt }]
+  const service = r.reopen({ turns: () => turns })
+  await service.ended('codex', 's1', LIMIT)
+  assert.equal(service.list()[0]?.state, 'asked')
+
+  const reply = { id: itemId('reply'), type: 'assistantMessage', text: 'The timeout is covered.' } as const
+  const complete = async (turn: Turn) => {
+    turns.push(turn)
+    await service.ended('codex', 's1', { id: turn.id, status: turn.status, observed: true })
+    return service.list()[0]?.state
+  }
+  r.clock += 10
+  const earlier = await complete({ id: turnId('earlier'), status: 'completed', startedAt: refusedAt - 1, completedAt: r.clock, items: [reply] })
+  const inferred = await complete({ id: turnId('inferred'), status: 'completed', startedAt: refusedAt + 1, completedAt: r.clock,
+    items: [{ id: itemId('late-call'), type: 'toolCall', tool: 'check', source: { kind: 'builtin' }, status: 'completed', args: {} }] })
+  assert.deepEqual([earlier, inferred], ['asked', 'asked'], 'an older reply and a tool-only completion both keep the card')
+  assert.equal(await complete({ id: turnId('newer'), status: 'completed', startedAt: refusedAt + 2, completedAt: r.clock, items: [reply] }), undefined)
+  assert.equal(r.published.at(-1)?.incident, null)
+})
+
+test('limit recovery skips the card when a later reply completes during the meter read', async t => {
+  const r = await rig(t, { choice: 'ask' })
+  const meter = deferred<{ reached: boolean; blocked: boolean; resetsAt: number | null }>()
+  const refusedAt = r.clock
+  const turns: Turn[] = [{ ...LIMIT, id: turnId(LIMIT.id), status: 'failed', items: [], completedAt: refusedAt }]
+  const service = r.reopen({ turns: () => turns, meter: () => meter.promise })
+  const refusal = service.ended('codex', 's1', LIMIT)
+  r.clock += 10
+  turns.push({ id: turnId('newer'), status: 'completed', startedAt: refusedAt + 1, completedAt: r.clock,
+    items: [{ id: itemId('reply'), type: 'assistantMessage', text: 'The timeout is covered.' }] })
+  await service.ended('codex', 's1', { id: 'newer', status: 'completed', observed: true })
+  meter.resolve({ reached: true, blocked: true, resetsAt: null })
+
+  assert.equal(await refusal, false)
+  assert.deepEqual(r.published, [], 'no old question is published')
+  assert.equal(service.live('codex', 's1'), false)
+})
+
+for (const [name, startedAt] of [['in the same second', 1_000_000_000], ['with no start time', null]] as const) {
+  test(`limit recovery takes a reply that began ${name} as the refusal`, async t => {
+    const r = await rig(t, { choice: 'ask' })
+    const turns: Turn[] = [{ ...LIMIT, id: turnId(LIMIT.id), status: 'failed', items: [], completedAt: r.clock + 400 }]
+    const service = r.reopen({ turns: () => turns })
+    await service.ended('codex', 's1', LIMIT)
+    assert.equal(service.list()[0]?.state, 'asked')
+    turns.push({ id: turnId('newer'), status: 'completed', startedAt, completedAt: r.clock + 900,
+      items: [{ id: itemId('reply'), type: 'assistantMessage', text: 'The timeout is covered.' }] })
+    await service.ended('codex', 's1', { id: 'newer', status: 'completed', observed: true })
+    assert.equal(service.list()[0]?.state, undefined)
+  })
+}
+
+test('a limit whose turn the transcript does not have is not over for an answer given before it, in the same second', async t => {
+  const r = await rig(t, { choice: 'ask' })
+  const turns: Turn[] = [{ id: turnId('older'), status: 'completed', startedAt: r.clock + 100, completedAt: r.clock + 200,
+    items: [{ id: itemId('reply'), type: 'assistantMessage', text: 'The timeout is covered.' }] }]
+  const service = r.reopen({ turns: () => turns })
+  r.clock += 400
+  await service.ended('codex', 's1', LIMIT)
+  assert.equal(service.list()[0]?.state, 'asked')
+  // One from a later second is after it, wherever the transcript has it.
+  turns.push({ id: turnId('newer'), status: 'completed', startedAt: r.clock + 1000, completedAt: r.clock + 1500,
+    items: [{ id: itemId('later'), type: 'assistantMessage', text: 'And the retry.' }] })
+  await service.ended('codex', 's1', { id: 'newer', status: 'completed', observed: true })
+  assert.equal(service.list()[0]?.state, undefined)
+})
 
 test('a person’s message during the first meter read wins: the old failure opens nothing', async t => {
   const r = await rig(t)

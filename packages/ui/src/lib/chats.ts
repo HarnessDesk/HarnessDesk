@@ -1,5 +1,5 @@
 import { isPathInside } from './paths'
-import type { WorkspaceEntry, WorkspaceFolderBinding } from '@harnessdesk/protocol'
+import { sameWorkspaceFolderIdentity, type WorkspaceEntry, type WorkspaceFolderBinding } from '@harnessdesk/protocol'
 import type { AppSnapshot } from '../state/snapshot'
 
 /** Roots are individual host-created chat folders, never the configured parent. */
@@ -54,7 +54,7 @@ export const recentWorkspace = (current: WorkspaceEntry | null, workspaces: read
   if (current.realPath && entry.realPath) {
     // Another window explicitly reopened this spelling at a different folder. Actions in this
     // window still belong to the physical folder it opened, including a package inside a checkout.
-    const replaced = current.folderIdentity && entry.folderIdentity && current.folderIdentity !== entry.folderIdentity
+    const replaced = current.folderIdentity && entry.folderIdentity && !sameWorkspaceFolderIdentity(current.folderIdentity, entry.folderIdentity)
     if (!sameFolder(entry.realPath, current.realPath) || replaced) {
       const saved = workspaces.find(one => one.path === current.realPath)
       return { ...current, path: current.realPath, name: saved?.name ?? current.name }

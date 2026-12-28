@@ -173,10 +173,10 @@ A single object, `{ "agents": [...] }`. Each has `id`, `name`, `state` (`ready`,
 ### `harnessdesk agent show`
 
 ```
-harnessdesk agent show <agent>
+harnessdesk agent show <agent> [--cwd DIR]
 ```
 
-Shows one agent with the models and options new work on it starts with. It starts the agent when it is not running, because only the agent knows its own options.
+Shows one agent with the models and options new work on it starts with. It starts the agent when it is not running, because only the agent knows its own options. An agent can have other options in another project, so it says which folder they were read in.
 
 Needs the **read** tier.
 
@@ -184,14 +184,18 @@ Needs the **read** tier.
 
 - `<agent>`: The agent’s id, as `harnessdesk agents` lists it.
 
+**Flags**
+
+- `--cwd DIR`: Read the options as they are in this folder, which is in an open project. Left out, they are read in the first open project.
+
 **With `--json`**
 
-The agent as `agents` lists it, with `options`. Each option has `id`, `label`, `type` (`select` or `boolean`), its `value` and, for a select, its `choices`. `refused` on an option or a choice says why an assistant cannot set it.
+The agent as `agents` lists it, with `options`. Each option has `id`, `label`, `type` (`select` or `boolean`), its `value` and, for a select, its `choices`. `refused` on an option or a choice says why an assistant cannot set it. `folder` is where the options were read, or null when that was in no project. `startRefused` is there only when a task in that folder would be refused for what is saved, and says why.
 
 **Exit codes**
 
 - `0`: Done.
-- `4`: There is no such agent on this desk.
+- `4`: There is no such agent on this desk, or the folder is in no open project.
 
 ### `harnessdesk agent set`
 

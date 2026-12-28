@@ -107,6 +107,45 @@ const currentProject = (): string | null =>
 const currentProjectRoot = (): string | null =>
   container.querySelector<HTMLElement>('[data-current]')?.closest<HTMLElement>('[data-project-root]')?.dataset.projectRoot ?? null
 
+it('shows one project and its conversations when the index recovers their saved folders', async () => {
+  const repo = { root: REPO, worktree: false }
+  const open = { ...workspace(REPO, repo), realPath: REPO, folderIdentity: '16777234:42:100' }
+  const old = { ...open, folderIdentity: '16777233:42:100' }
+  const checkout = '/saved/worktrees/review'
+  const rows = [
+    { ...session('Project conversation', REPO, repo), folderBinding: { path: REPO, identity: old.folderIdentity }, folderGone: true },
+    { ...session('Worktree conversation', checkout, { ...repo, worktree: true }),
+      folderBinding: { path: checkout, identity: '16777233:43:200' }, folderGone: true },
+  ]
+  const store = new AppStore('ws://localhost:0/')
+  Object.assign(store.getSnapshot(), { status: 'open', activeRuntime: runtime.id, runtimes: [runtime], workspace: open, workspaces: [open, old] })
+  let indexed = rows
+  vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName) =>
+    method === 'session/index' ? { data: indexed, nextCursor: null } : null) as never)
+  await act(async () => {
+    await store.loadHistory({ reset: true })
+    root.render(<StoreProvider store={store}><SessionTree now={2} /></StoreProvider>)
+  })
+  expect(container.textContent).toContain('2 folders are gone')
+  await act(async () => {
+    indexed = rows.map(row => ({ ...row, folderGone: false }))
+    const refreshed = new Promise<void>(resolve => {
+      const unsubscribe = store.subscribe(() => {
+        unsubscribe()
+        resolve()
+      })
+    })
+    notify(store, { method: 'session/indexChanged', params: {
+      upserted: indexed, removed: [], pinnedSessions: [], firstPageCursor: null,
+    } })
+    await refreshed
+  })
+  expect(projects()).toEqual(['repo'])
+  expect(container.textContent).not.toContain('folders are gone')
+  expect(container.querySelector('[data-project-root="/repo"]')?.textContent).toContain('Project conversation')
+  expect(container.querySelector('[data-project-root="/repo"]')?.textContent).toContain('Worktree conversation')
+})
+
 it('files unknown folders in one folded group after projects, keeping root and row actions', () => {
   const unknown = (id: string) => ({ ...session(id, '', { root: '', worktree: false }), title: null, preview: `First prompt ${id}`, repo: null })
   render([unknown('one'), unknown('two'), session('root', '/', { root: '/', worktree: false })], workspace(REPO, { root: REPO, worktree: false }), { listPrefs: { ...emptySnapshot().listPrefs, othersOpen: true } })

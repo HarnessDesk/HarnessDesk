@@ -1,5 +1,5 @@
-import { lstat, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
+import { lstat, readdir } from './plain-fs.js'
 
 /** Four outstanding fs operations at most; symbolic links are measured, never followed. */
 export const diskBytes = (root: string): Promise<number> => new Promise((resolve, reject) => {

@@ -19,6 +19,23 @@ const row = (id: string, updatedAt = 10, cwd = '/demo/project'): SessionSummary 
 })
 const tick = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
 
+test('the session index keeps a saved folder present after a device renumbering', t => {
+  const index = new SessionIndex(':memory:')
+  t.after(() => index.close())
+  const saved = row('saved')
+  const folder = { path: saved.cwd, identity: '16777233:42:100' }
+  index.upsert(saved, { origin: 'desk', archived: false })
+  index.captureFolder(runtime, saved.id, saved.cwd, folder)
+
+  const measure = (identity: string) => index.putRepo(saved.cwd, { folder: { ...folder, identity }, repo: { root: saved.cwd, worktree: false }, exists: true, checkedAt: 1 })
+  measure('16777234:42:100')
+  assert.equal(index.get(runtime, saved.id)?.folderGone, false)
+  assert.equal(index.list().data[0]?.repo?.root, saved.cwd)
+
+  measure('16777234:42:200')
+  assert.equal(index.get(runtime, saved.id)?.folderGone, true)
+})
+
 test('seed gives old folderless conversations their first typed prompt as a preview', async () => {
   const home = await mkdtemp(join(tmpdir(), 'hd-folderless-seed-'))
   const folder = join(home, 'transcripts', runtime)
@@ -104,8 +121,28 @@ test('keyset pages tied timestamps without duplicates and filters imported, Team
       cursor = page.nextCursor ?? undefined
     } while (cursor)
     assert.deepEqual(keys, ['fake:a', 'fake:b', 'fake:c', 'other:a'])
+    const projectPage = index.list({ pageSize: 3, includeTeamSeats: true })
+    const lastPage = index.list({ cursor: projectPage.nextCursor!, includeTeamSeats: true })
+    assert.deepEqual(lastPage.data.map(({ id, teamId }) => [id, teamId]), [['team', 'team-one'], ['a', undefined]])
     assert.deepEqual(index.list({ archived: 'only' }).data.map((item) => item.id), ['archived'])
     assert.throws(() => index.list({ cursor: 'broken' }), /cursor/i)
+  } finally { index.close() }
+})
+
+test('project pages mark only the rows whose folders have not been measured', () => {
+  const index = new SessionIndex(':memory:')
+  try {
+    const project = '/demo/project', nested = project + '/nested'
+    index.upsert(row('root', 2, project))
+    index.upsert(row('nested', 1, nested))
+    index.putRepo(project, { repo: null, exists: true, checkedAt: 1 })
+    const projectRows = () => index.list({ includeTeamSeats: true }).data
+    const pending = () => projectRows().filter(row => row.folderPending).map(row => row.id)
+    assert.deepEqual(pending(), ['nested'])
+    assert.ok(index.list().data.every(row => !row.folderPending))
+    index.putRepo(nested, { repo: { root: project, worktree: false }, exists: true, checkedAt: 2 })
+    assert.deepEqual(pending(), [])
+    assert.equal(projectRows().find(row => row.id === 'nested')?.repo?.root, project)
   } finally { index.close() }
 })
 

@@ -171,6 +171,72 @@ const tabs = (): HTMLElement[] => [...container.querySelectorAll<HTMLElement>('[
 const webviews = (): HTMLElement[] => [...container.querySelectorAll<HTMLElement>('webview')]
 const pages = (): HTMLElement[] => [...container.querySelectorAll<HTMLElement>('[role="tabpanel"]')]
 
+const browserEvent = <Payload,>() => {
+  const handlers = new Set<(payload: Payload) => void>()
+  return {
+    subscribe(handler: (payload: Payload) => void) {
+      handlers.add(handler)
+      return () => { handlers.delete(handler) }
+    },
+    emit(payload: Payload) {
+      for (const handler of handlers) handler(payload)
+    },
+  }
+}
+
+test('browser events affect only the pane that owns the profile or guest', async () => {
+  const shortcut = browserEvent<string>()
+  const close = browserEvent<{ profile: string | null }>()
+  const openTab = browserEvent<{ profile: string | null; url: string }>()
+  const viewport = browserEvent<{ request: number; profile: string; webContentsId: number; expiresAt: number }>()
+  const ready = vi.fn()
+  const viewportReady = vi.fn()
+  Object.assign(window.harnessdesk!, {
+    onShortcut: shortcut.subscribe,
+    onBrowserClose: close.subscribe,
+    onBrowserOpenTab: openTab.subscribe,
+    onBrowserViewport: viewport.subscribe,
+    browserReady: ready,
+    browserViewportReady: viewportReady,
+  } satisfies Partial<DesktopBridge>)
+  const { store, calls } = storeOf()
+  act(() => root.render(
+    <StoreProvider store={store}>
+      <MountProvider scope={{ area: 'right', id: 'a', view: browserView('https://example.com/a', 'lane-a') }}><BrowserPane /></MountProvider>
+      <MountProvider scope={{ area: 'right', id: 'b', view: browserView('https://example.com/b', 'lane-b') }}><BrowserPane /></MountProvider>
+    </StoreProvider>,
+  ))
+  const [a, b] = webviews()
+  const zoomA = vi.fn()
+  const zoomB = vi.fn()
+  Object.assign(a!, { getWebContentsId: () => 11, setZoomLevel: zoomA })
+  Object.assign(b!, { getWebContentsId: () => 22, setZoomLevel: zoomB })
+  vi.spyOn(b!.parentElement!, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 600))
+  act(() => {
+    a!.dispatchEvent(new Event('dom-ready'))
+    b!.dispatchEvent(new Event('dom-ready'))
+  })
+  ready.mockClear()
+  zoomA.mockClear()
+  zoomB.mockClear()
+
+  const popup = { profile: 'lane-b', url: 'https://example.com/popup' }
+  await act(async () => {
+    shortcut.emit('browser-zoom-in:11')
+    openTab.emit(popup)
+    close.emit({ profile: 'lane-b' })
+    viewport.emit({ request: 1, profile: 'lane-b', webContentsId: 22, expiresAt: Date.now() + 2000 })
+    await new Promise<void>(resolve => afterPaint(resolve))
+  })
+  expect(zoomPercent(zoomA.mock.lastCall?.[0])).toBe(110)
+  expect(zoomB).not.toHaveBeenCalled()
+  expect(calls.newBrowserTab.mock.calls).toEqual([['b', popup.url, { fromPage: true }]])
+  expect(ready.mock.calls).toEqual([[{ profile: 'lane-b', webContentsId: 22 }]])
+  expect(viewportReady.mock.calls).toEqual([
+    [{ request: 1, webContentsId: 22, width: 400, height: 600, scale: 1 }],
+  ])
+})
+
 test('a custom page size frames its guest and is shown in Device sizes', () => {
   const base = addBrowserTab(browserView('https://a.test/'), 'https://b.test/')
   const view = patchBrowserTab(base, base.active, { device: 'tablet', pageSize: { width: 916, height: 576 } })

@@ -842,6 +842,47 @@ test('the real Host previews, durably wraps, recovers the receipt, and refuses l
   }
 })
 
+test('reading the Chat roster of a wrapped Team leaves its save status clear', async t => {
+  const work = tempDir('hd-wrapped-chat-')
+  const rig = await start()
+  const client = await Client.connect(rig.server)
+  t.after(async () => { client.close(); await stop(rig) })
+  await client.call('workspace/open', { path: work })
+  const { goal: { id: room } } = await client.call('goal/create', { root: work, sentence: 'Review the changes' }) as GoalView
+  const choices = { summary: 'Reviewed and complete.', cards: [] }
+  const preview = await client.call('goal/preview', { goal: room, choices }) as WrapPreview
+  await client.call('goal/wrap', { goal: room, stamp: preview.stamp, choices })
+  await rig.host.teamPlane.flush()
+  assert.equal((await client.call('team/state', { room }) as TeamState).problem, null)
+
+  await client.call('team/peers', { room })
+  await rig.host.teamPlane.flush()
+
+  assert.equal((await client.call('team/state', { room }) as TeamState).problem, null)
+  await assert.rejects(client.call('goal/update', { goal: room, revision: 1, sentence: 'Still reviewing' }),
+    /This Team is read-only/)
+})
+
+test('a failed roster save on an open Team still reports its problem', async t => {
+  const work = tempDir('hd-open-chat-')
+  const rig = await start()
+  const client = await Client.connect(rig.server)
+  t.after(async () => { client.close(); await stop(rig) })
+  await client.call('workspace/open', { path: work })
+  const { goal: { id: room } } = await client.call('goal/create', { root: work, sentence: 'Review the changes' }) as GoalView
+  await rig.host.teamPlane.flush()
+  const save = GoalStore.prototype.save
+  t.mock.method(GoalStore.prototype, 'save', function (this: GoalStore, ...args: Parameters<typeof save>) {
+    if (args[0].goal.id === room) return Promise.reject(new Error('Test disk write failed'))
+    return save.apply(this, args)
+  })
+
+  await client.call('team/peers', { room })
+  await rig.host.teamPlane.flush()
+
+  assert.equal((await client.call('team/state', { room }) as TeamState).problem, 'Test disk write failed')
+})
+
 /*
  * A card added while a wrap is in progress either lands before the wrap reads
  * the board — and the wrap is refused as stale — or is refused itself. Never

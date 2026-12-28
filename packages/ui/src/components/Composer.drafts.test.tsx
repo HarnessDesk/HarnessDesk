@@ -710,7 +710,7 @@ describe('folderless drafts (#1727)', () => {
     expect(send().disabled).toBe(false)
     act(() => { send().click(); send().click() })
     expect(choose).not.toHaveBeenCalled()
-    expect(store.queue).toHaveBeenCalledExactlyOnceWith([{ type: 'text', text: 'Build the task' }], null, undefined, undefined, expect.any(Function), expect.any(Function))
+    expect(store.queue).toHaveBeenCalledExactlyOnceWith([{ type: 'text', text: 'Build the task' }], null, undefined, expect.any(Function), expect.any(Function), expect.any(Function))
     await act(async () => settle(true))
     expect(textarea().value).toBe('')
   })

@@ -9,10 +9,8 @@ import { installPanelComponent } from './slots/PanelBlocks'
 import { AppStore } from './state/store'
 import { StoreProvider } from './state/context'
 import { installOverlayScrollbarTracking } from './styles/overlay-scrollbars'
-import './styles/app.css'
-import './design/foundation/tokens.reading.css'
+import './styles/app-cascade'
 
-document.body.dataset.hdReading = 'compact'
 installPanelComponent()
 installOverlayScrollbarTracking()
 

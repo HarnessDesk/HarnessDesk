@@ -305,7 +305,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
   const store = useStore()
   const messagesHeld = useContext(RoomMessagesHeld)
   const snapshot = useSnapshot()
-  const { goals, workbench, windowWidth, health, draftHandoff, contributions, planEdits, workspace, activeRuntime, history, skills, recoverableDrafts } = snapshot
+  const { goals, teams, workbench, windowWidth, health, draftHandoff, contributions, planEdits, workspace, activeRuntime, history, skills, recoverableDrafts } = snapshot
   const session = useActiveSession()
   const sessionPresent = Boolean(session)
   const key = useSessionKey()
@@ -473,6 +473,10 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
       ),
     [contributions, scope],
   )
+  const offeredChips = useMemo(() => {
+    const onTeam = key !== null && [...teams.values()].some(team => team.members.includes(key))
+    return onTeam ? chipProviders : chipProviders.filter(provider => !provider.chip?.requiresTeam)
+  }, [chipProviders, key, teams])
   const [refPrompt, setRefPrompt] = useState<{ id: string; target: string; fromPalette: boolean } | null>(null)
   const { runtime: scopeRuntime, sessionId: scopeSession, workspaceRoot: scopeRoot } = scope
   const place = snapshot.draftPlace
@@ -481,17 +485,17 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
     : place?.kind === 'worktree' ? place.root
     : draftHandoff?.cwd ?? scopeRoot
   const promptTarget = JSON.stringify([key, key ? null : draftId, scopeRuntime, draftProject])
-  const activePrompt = refPrompt?.target === promptTarget ? chipProviders.find(provider => provider.id === refPrompt.id) : undefined
+  const activePrompt = refPrompt?.target === promptTarget ? offeredChips.find(provider => provider.id === refPrompt.id) : undefined
   useLayoutEffect(() => {
     setRefPrompt(current => current?.target === promptTarget ? current : null)
   }, [promptTarget])
   const picker = snapshot.draftContextPicker
   useLayoutEffect(() => {
     if (key || !focused || !picker || picker.draftId !== draftId) return
-    const provider = chipProviders.find(entry => entry.id === picker.id && entry.chip?.suggests)
+    const provider = offeredChips.find(entry => entry.id === picker.id && entry.chip?.suggests)
     if (provider) setRefPrompt({ id: provider.id, target: promptTarget, fromPalette: true })
     store.clearDraftContextPicker(draftId)
-  }, [chipProviders, draftId, focused, key, picker, promptTarget, store])
+  }, [offeredChips, draftId, focused, key, picker, promptTarget, store])
   const promptProviderId = activePrompt?.id
   const suggestReferences = useCallback((query: string) => store.transport.request('context/suggest', {
     id: promptProviderId ?? '', query,
@@ -546,7 +550,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
     (pasted: string): boolean => {
       const candidate = pasted.trim()
       if (!candidate || candidate.includes('\n')) return false
-      for (const provider of chipProviders) {
+      for (const provider of offeredChips) {
         if (!provider.chip?.match) continue
         try {
           if (new RegExp(`^(?:${provider.chip.match})$`).test(candidate)) {
@@ -559,10 +563,12 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
       }
       return false
     },
-    [addContext, chipProviders],
+    [addContext, offeredChips],
   )
   /*
-   * A chip whose provider is no longer offered comes off the draft.
+   * A chip whose provider goes away comes off the draft. A Team board chip
+   * stays on the draft after the conversation leaves the Team so sending it
+   * can explain why the board is unavailable.
    *
    * A provider can leave while a draft sits there: its plugin is switched off
    * in Settings, uninstalled, or has not come back after a restart — and one
@@ -935,9 +941,13 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
     let startSaved = false
     // A first message can make its conversation and still be refused by it: that conversation is on screen, so it holds the words.
     let started: ReturnType<typeof sessionKey> | null = null
+    const onRefusal: NonNullable<Parameters<typeof store.queue>[3]> = (message, copy) => {
+      failure = message
+      continueInCopy = copy
+    }
     const delivered = key
-      ? await store.queue(content, key, sendAt, (message, copy) => { failure = message; continueInCopy = copy })
-      : await store.queue(content, null, sendAt, undefined, () => { startSaved = true }, (made) => { started = made })
+      ? await store.queue(content, key, sendAt, onRefusal)
+      : await store.queue(content, null, sendAt, onRefusal, () => { startSaved = true }, (made) => { started = made })
     if (delivered || startSaved) return
     if (failure && key && mounted.current && draftOf.current === key && storedUnder.current === draftKey && !drafts.live(draftKey)) {
       drafts.setLive(draftKey, draft)
@@ -960,9 +970,10 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
       } : undefined
       setSendRefusal({ key, message: failure, ...(run ? { copy: { draft, run } } : {}) })
     } else {
-      recoverDraft(draft, key ?? started, failure)
-      if (key && failure && continueInCopy) {
-        store.resultNotice('error', failure, { label: 'Continue in a copy', run: continueInCopy }, undefined, heldConversationNotice(key))
+      const owner = key ?? started
+      recoverDraft(draft, owner, failure)
+      if (owner && failure && continueInCopy) {
+        store.resultNotice('error', failure, { label: 'Continue in a copy', run: continueInCopy }, undefined, heldConversationNotice(owner))
       }
     }
   }, [
@@ -1449,9 +1460,9 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
               <MenuItem icon={<ImageIcon size={16} />} label="Attach images…" title="Or paste, or drop them here." disabled={acceptsImages ? false : `${runtime.presentation.name} does not accept images.`} onSelect={() => filePicker.current?.click()} />
               <MenuItem icon={<AtIcon size={16} />} label="Add a file" shortcut="@" onSelect={() => { onChange(text.length > 0 && !text.endsWith(' ') ? `${text} @` : `${text}@`); textarea.current?.focus() }} />
               <MenuItem icon={<SlashIcon size={16} />} label="Slash commands" shortcut="/" onSelect={() => { onChange('/'); textarea.current?.focus() }} />
-              {chipProviders.length > 0 && <>
+              {offeredChips.length > 0 && <>
                 <MenuLabel>Add context</MenuLabel>
-                {chipProviders.map(provider => <MenuItem key={provider.id} icon={contextChipIcon(provider.chip?.icon, provider.form)} label={`${provider.label}${(provider.chip?.prompt || provider.chip?.suggests) ? '…' : ''}`} title={provider.chip?.description} onSelect={() => { if (provider.chip?.prompt || provider.chip?.suggests) setRefPrompt({ id: provider.id, target: promptTarget, fromPalette: false }); else addContext(provider) }} />)}
+                {offeredChips.map(provider => <MenuItem key={provider.id} icon={contextChipIcon(provider.chip?.icon, provider.form)} label={`${provider.label}${(provider.chip?.prompt || provider.chip?.suggests) ? '…' : ''}`} title={provider.chip?.description} onSelect={() => { if (provider.chip?.prompt || provider.chip?.suggests) setRefPrompt({ id: provider.id, target: promptTarget, fromPalette: false }); else addContext(provider) }} />)}
                 <MenuLabel>Project</MenuLabel>
               </>}
               <MenuItem icon={<FolderOpenIcon size={16} />} label="Change project folder…" onSelect={() => chooseProjectForDraft(store, onChooseProject)} />

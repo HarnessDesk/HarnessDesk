@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readFile, realpath, rename, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
-import { gitWritePreferences, HOST_APPROVALS_FOLDERS_PREFERENCE, lanePreferences, type ApprovalsFoldersSnapshot } from '@harnessdesk/protocol'
+import { gitWritePreferences, HOST_APPROVALS_FOLDERS_PREFERENCE, lanePreferences, sameWorkspaceFolderIdentity, type ApprovalsFoldersSnapshot } from '@harnessdesk/protocol'
 import { withoutAccountRules } from './carry-on/retired-rules.js'
 import { isManagedChatFolder } from './chats.js'
+import { isWithinPath } from './path-confinement.js'
 
 /**
  * HarnessDesk-side persistence.
@@ -100,7 +101,7 @@ export const savedWorkspaceBinding = (entry: WorkspaceRecord) => {
 /** Bumped only when an older build could no longer read the file truthfully. */
 const FORMAT = 1
 
-/** The most projects the list remembers; the managed chats folder is not counted. */
+/** The most projects the list remembers; the managed chats folder is not counted, and this desk's own worktrees are counted apart. */
 const WORKSPACE_LIMIT = 50
 
 const EMPTY: AppState = { workspaces: [], preferences: {} }
@@ -182,10 +183,22 @@ export class StateStore {
   }
 
   constructor(private readonly file: string = join(defaultStateDir(), 'state.json')) {}
+  /** Where this desk makes worktrees, by every name it has: one is listed by its physical path, and either folder may be a link. */
+  #worktreeRoots: readonly string[] = []
 
   /** The directory everything HarnessDesk persists lives under — worktrees included. */
   get directory(): string {
     return dirname(this.file)
+  }
+
+  /**
+   * Whether a folder is a worktree this desk made for a conversation. Opening
+   * one lists it, as opening a project does, but it is never a project of the
+   * person's: counted as one, fifty conversations pushed out every project
+   * they had not opened since, and its Approvals choice with it.
+   */
+  #ownWorktree(path: string): boolean {
+    return [join(this.directory, 'worktrees'), ...this.#worktreeRoots].some(root => path !== root && isWithinPath(root, path))
   }
 
   /** This installation's opaque name, minted on first load and then permanent. */
@@ -204,6 +217,9 @@ export class StateStore {
       })
     })
     this.#refused = false
+    this.#worktreeRoots = await Promise.all([
+      realpath(this.directory).then(home => join(home, 'worktrees')), realpath(join(this.directory, 'worktrees')),
+    ].map(root => root.catch(() => join(this.directory, 'worktrees'))))
     let minted = false
     try {
       const parsed = JSON.parse(raw) as Partial<AppState> & {
@@ -228,13 +244,15 @@ export class StateStore {
           typeof (entry as { path?: unknown }).path === 'string' &&
           (entry as { path: string }).path !== '',
       )
-      this.#state = {
-        workspaces,
-        preferences:
-          typeof parsed.preferences === 'object' && parsed.preferences !== null
-            ? withoutAccountRules(parsed.preferences as Record<string, unknown>)
-            : {},
-      }
+      // Archiving a conversation removes its worktree and Restore makes it again. Nothing of a removed one is left to
+      // list, except where the window was left: it says there that the folder is gone.
+      const left = await Promise.all(workspaces.map(async (entry, index) => index === 0 || !this.#ownWorktree(entry.path) ||
+        await lstat(entry.path).then(() => true, (error: NodeJS.ErrnoException) => error.code !== 'ENOENT')))
+      const listed = workspaces.filter((_, index) => left[index])
+      const preferences = typeof parsed.preferences === 'object' && parsed.preferences !== null
+        ? withoutAccountRules(parsed.preferences as Record<string, unknown>)
+        : {}
+      this.#state = { workspaces: listed, preferences: listed.length < workspaces.length ? keptApprovalsFolders(preferences, listed) : preferences }
     } catch (error) {
       if (this.#refused) throw error
       // Keep the existing recovery for a corrupt file that was read successfully.
@@ -319,7 +337,7 @@ export class StateStore {
     const previous = existing && savedWorkspaceFolder(existing)
     const destination = savedWorkspaceFolder(record)
     const rebound = previous !== undefined && destination !== undefined && relative(previous, destination) !== ''
-    const replaced = existing?.folderIdentity && record.folderIdentity && existing.folderIdentity !== record.folderIdentity
+    const replaced = existing?.folderIdentity && record.folderIdentity && !sameWorkspaceFolderIdentity(existing.folderIdentity, record.folderIdentity)
     const id = record.id ?? (rebound || replaced ? undefined : existing?.id) ?? randomUUID()
     // Other windows may still have the old target open. Keep its original admission, id and recency.
     const retain = rebound && previous !== existing?.path && !this.#state.workspaces.some(entry => entry.path === previous)
@@ -332,8 +350,9 @@ export class StateStore {
     // for: the Approvals choice goes with the old id. An entry saved before ids
     // existed is given its first one without being a different folder.
     const replacedFolder = existing !== undefined && (Boolean(rebound || replaced) || (existing.id !== undefined && id !== existing.id))
-    let keptChat = false, projects = 0
+    let keptChat = false, projects = 0, worktrees = 0
     const workspaces = [{ ...record, id }, ...others].filter(entry => {
+      if (this.#ownWorktree(entry.path)) return ++worktrees <= WORKSPACE_LIMIT
       if (!isManagedChatFolder(this, entry.path)) return ++projects <= WORKSPACE_LIMIT
       if (keptChat) return false
       keptChat = true
@@ -356,12 +375,12 @@ export class StateStore {
   /**
    * The projects list as a backup carries it: path, name and recency only.
    * The folder identity, physical path and shell grant were measured on this
-   * machine and mean nothing on another; the managed chats folder is this
-   * machine's own.
+   * machine and mean nothing on another; the managed chats folder and the
+   * desk's worktrees are this machine's own.
    */
   portableWorkspaces(): PortableWorkspace[] {
     return this.#state.workspaces
-      .filter(entry => isAbsolute(entry.path) && !isManagedChatFolder(this, entry.path))
+      .filter(entry => isAbsolute(entry.path) && !isManagedChatFolder(this, entry.path) && !this.#ownWorktree(entry.path))
       .map(({ path, name, lastOpenedAt }) => ({
         path,
         name: typeof name === 'string' && name !== '' ? name : basename(path) || path,
@@ -379,7 +398,7 @@ export class StateStore {
   async restoreWorkspaces(raw: unknown): Promise<{ restored: number; skipped: number }> {
     const entries = Array.isArray(raw) ? raw : []
     let skipped = 0
-    const listed = this.#state.workspaces.filter(entry => !isManagedChatFolder(this, entry.path)).length
+    const listed = this.#state.workspaces.filter(entry => !isManagedChatFolder(this, entry.path) && !this.#ownWorktree(entry.path)).length
     const added: WorkspaceRecord[] = []
     for (const entry of entries) {
       const { path, name, lastOpenedAt } = (entry ?? {}) as Partial<Record<keyof PortableWorkspace, unknown>>

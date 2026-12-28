@@ -595,7 +595,7 @@ export interface HostContext {
    * a flow and an Agent are seated on cannot drift apart.
    */
   readonly seats: {
-    applyPicks(live: AgentSession, seat: FlowSeat): Promise<void>
+    applyPicks(live: AgentSession, seat: FlowSeat, kept?: ReadonlySet<string>): Promise<void>
     /**
      * Opens a conversation on the seat, in `cwd`, named `title`, puts it on
      * the seat's picks, and answers with what it is actually running, read

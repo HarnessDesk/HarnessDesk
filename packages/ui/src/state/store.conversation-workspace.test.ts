@@ -551,6 +551,28 @@ it('lands in the project, not the worktree, after archiving the conversation in 
   expect(store.getSnapshot().activeSessionKey).toBeNull()
 })
 
+it.each(['listed', 'a Team member'] as const)('leaves an archived conversation (%s) with its row, not once its worktree is gone, and only once', async kind => {
+  const project: WorkspaceEntry = { path: '/work/storefront', name: 'storefront', lastOpenedAt: 3 }
+  open = path => path === project.path ? project : { ...TREE, path }
+  await store.openSession(sessionId('slow'), { runtime: AGENT })
+  const base = vi.mocked(store.transport.request).getMockImplementation()!
+  const answer = deferred<null>()
+  vi.mocked(store.transport.request).mockImplementation(((method: HostMethodName, params: never) =>
+    method === 'session/archive' ? answer.promise : base(method, params)) as never)
+  const archiving = store.archiveSession(sessionId('slow'), AGENT, 'Slow')
+  const row = { id: sessionId('slow'), runtime: AGENT, cwd: TREE.path, updatedAt: 1, createdAt: 1, status: { type: 'notLoaded' }, archived: true } as unknown as SessionSummary
+  const handlers = (store.transport as unknown as { handlers: { onNotification(value: unknown): void } }).handlers
+  handlers.onNotification({ method: 'session/indexChanged', params: kind === 'listed' ? { upserted: [row], removed: [] }
+    : { upserted: [], removed: [{ runtime: AGENT, id: row.id, archived: true }] } })
+  expect(store.getSnapshot().activeSessionKey).toBeNull()
+  await vi.waitFor(() => expect(store.getSnapshot().workspace?.path).toBe(project.path))
+  // Opened again from Archive before the answer: that is where the person is now.
+  await store.openSession(sessionId('slow'), { runtime: AGENT })
+  answer.resolve(null)
+  await archiving
+  expect(store.getSnapshot().activeSessionKey).toBe(sessionKey(AGENT, sessionId('slow')))
+})
+
 it('leaves the person where they went while the rest of a project was still being archived', async () => {
   const project: WorkspaceEntry = { path: '/work/storefront', name: 'storefront', lastOpenedAt: 3 }
   open = path => path === project.path ? project : { ...TREE, path }

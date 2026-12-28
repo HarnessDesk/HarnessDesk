@@ -449,11 +449,15 @@ export interface PhoneWorkWorker {
   readonly cost: PhoneMoney
 }
 
-/** Display words from a Team member's pending request. The conversation holds the answer controls. */
+/** A preview of a Team member's pending request. The conversation holds the answer controls. */
 export interface PhoneTeamAsk {
   readonly member: string
   readonly title: string
   readonly detail?: string
+  /** The seat's conversation, "<agent>:<session>", as the answer calls take it. */
+  readonly session?: string
+  /** The request's conversation card ID, as `workspace/approval/decide` or `workspace/question/answer` takes it. */
+  readonly request?: string
 }
 
 export interface PhoneWorkTeam {
@@ -772,6 +776,8 @@ export interface PhoneWorkCapabilities {
   readonly decide: boolean
   /** A phone's deny can carry a reason (`workspace/approval/decide` `reason`). Absent on a desk that takes none. */
   readonly denyWithReason?: boolean
+  /** The same where the request offers only to cancel the turn: the turn ends, and the reason starts the next one. Absent on a desk that refuses it. */
+  readonly cancelWithReason?: boolean
   /**
    * Threads carry the session's waiting replies (`PhoneWorkThread.queue`), and a phone can continue or discard them
    * (`workspace/session/queue`). A reply sent while they are held releases them, the new one behind them. Absent on a

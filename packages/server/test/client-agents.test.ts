@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { asSignInRefusal, type ConfigOption, type OptionValue } from '@harnessdesk/protocol'
@@ -273,6 +273,127 @@ test('a task from an assistant starts carefully, counts against the day, and is 
 
 
 // A name that reaches Codex as the first turn begins can be refused, and the list then shows the whole brief (2026-12-25).
+/** Switches an agent starts with on, unless it is told otherwise. */
+const switches = (values: Values): readonly ConfigOption[] => {
+  const on = (id: string) => values[id] !== false
+  const confirm = { title: 'Sure?', body: 'It costs more.', action: 'Turn on' }
+  return [
+    { id: 'thinking', type: 'boolean', category: 'thought_level', label: 'Thinking', currentValue: on('thinking') },
+    { id: 'widest', type: 'boolean', category: '_speed', label: 'Widest window', currentValue: on('widest'), confirm },
+    { id: 'unplaced', type: 'boolean', category: 'other', label: 'Unplaced', currentValue: on('unplaced'), confirm },
+  ]
+}
+const pace = ['model', 'effort', 'fast', 'thinking', 'widest']
+
+test('a task starts with the settings the agent is shown with, whether or not it names the agent', async t => {
+  const { host, agent, peer, assistant, work } = await rig(t)
+  agent.more = switches
+  await host.call('workspace/open', { path: work })
+  await host.call('app/state/set', { patch: { activeRuntime: 'tuned', draftValues: { tuned: { model: 'large', fast: true } } } })
+  const helper = await assistant({ start: true }), terminal = await peer()
+  await terminal.hello()
+  const read = (options: readonly { id: string; value?: unknown; currentValue?: unknown }[]) =>
+    Object.fromEntries(options.filter(one => pace.includes(one.id)).map(one => [one.id, one.value ?? one.currentValue]))
+  const shown = read(ok(await helper.call('client/agent', { runtime: 'tuned' })).options)
+  assert.deepEqual(shown, { model: 'large', effort: 'medium', fast: true, thinking: true, widest: true })
+  const started = async (client: Peer, more: object) => {
+    ok(await client.call('brief/start', { brief: 'Fix it', cwd: work, ...(client === terminal ? { mode: 'read' } : {}), ...more }))
+    return agent.opened.at(-1)!.session.options()
+  }
+  for (const client of [helper, terminal]) {
+    assert.deepEqual(read(await started(client, {})), shown, 'with no agent named')
+    const named = await started(client, { seat: { runtime: 'tuned' } })
+    assert.deepEqual(read(named), shown, 'with the agent named')
+    assert.equal(named.find(one => one.id === 'unplaced')!.currentValue, false, 'a switch nobody can place is not carried over')
+    assert.deepEqual(read(await started(client, { seat: { runtime: 'tuned', model: 'small', effort: 'high' } })), { ...shown, model: 'small', effort: 'high' })
+    assert.deepEqual(read(await started(client, { mode: 'read', seat: { runtime: 'tuned' } })), shown, 'and read only')
+  }
+  assert.equal(read(await started(terminal, { seat: { runtime: 'tuned', thinking: false } }))['thinking'], false, 'what the start says itself goes first')
+  // Naming the model it is on changes nothing, so what the person saved for that model stays. Another model starts as its agent says.
+  await host.call('app/state/set', { patch: { draftValues: { tuned: { model: 'large', effort: 'high', fast: true, thinking: false } } } })
+  const saved = read(ok(await helper.call('client/agent', { runtime: 'tuned' })).options)
+  assert.deepEqual(saved, { model: 'large', effort: 'high', fast: true, thinking: false, widest: true })
+  for (const client of [helper, terminal]) {
+    assert.deepEqual(read(await started(client, { seat: { runtime: 'tuned', model: 'large' } })), saved, 'with its own model named')
+    assert.deepEqual(read(await started(client, { seat: { runtime: 'tuned', model: 'small' } })), { ...saved, model: 'small', effort: 'medium', thinking: true })
+  }
+})
+
+test('an assistant is shown an agent as it is in a project it may work in, never in one it may not', async t => {
+  const { host, agent, assistant, work } = await rig(t)
+  const own = join(work, '..', 'person'), home = process.env['HOME']
+  await mkdir(own); await writeFile(join(work, 'notes.txt'), 'notes')
+  await host.call('workspace/open', { path: work }); await host.call('workspace/open', { path: own })
+  process.env['HOME'] = own
+  t.after(() => { process.env['HOME'] = home })
+  const asked: (string | undefined)[] = [], read = agent.defaultSessionOptions.bind(agent)
+  agent.defaultSessionOptions = async (cwd?: string, values: Values = {}) => { asked.push(cwd); return read(cwd, values) }
+  const helper = await assistant({ settings: true })
+  assert.deepEqual(ok(await helper.call('client/projects', {})).map((one: any) => one.path), [work])
+  assert.equal(ok(await helper.call('client/agent', { runtime: 'tuned' })).folder, work)
+  assert.equal(ok(await helper.call('client/agent/set', { runtime: 'tuned', set: { effort: 'high' } })).folder, work)
+  assert.deepEqual([...new Set(asked)], [work], 'the other folder is not even read')
+  // A project opened through a link stays the folder it was opened on, wherever the link leads later.
+  const [link, linked, elsewhere] = ['link', 'linked', 'elsewhere'].map(name => join(work, '..', name)) as [string, string, string]
+  await mkdir(linked); await mkdir(elsewhere); await symlink(linked, link)
+  await host.call('workspace/open', { path: link })
+  await rm(link); await symlink(elsewhere, link)
+  asked.length = 0
+  assert.equal(ok(await helper.call('client/agent', { runtime: 'tuned' })).folder, linked)
+  assert.deepEqual([...new Set(asked)], [linked], 'nor what the link leads to now')
+  const file = await helper.call('client/agent', { runtime: 'tuned', cwd: join(work, 'notes.txt') })
+  assert.match(file.error?.message ?? '', /^That folder is not in a project open in HarnessDesk\./, 'a file is not a folder to work in')
+})
+
+test('an agent is shown as it is in the folder a task is for, and says when a task there would not start', async t => {
+  const { host, agent, peer, assistant, work } = await rig(t)
+  const other = join(work, '..', 'other'), closed = join(work, '..', 'closed')
+  await mkdir(join(other, 'inner'), { recursive: true }); await mkdir(closed)
+  await host.call('workspace/open', { path: other }); await host.call('workspace/open', { path: work })
+  const read = agent.defaultSessionOptions.bind(agent)
+  // One project has its own list of voices, and a saved choice is not on it.
+  agent.defaultSessionOptions = async (cwd?: string, values: Values = {}) => (await read(cwd, values)).map(option =>
+    option.id === 'voice' && option.type === 'select' && cwd?.startsWith(other) ? { ...option, currentValue: 'quiet', choices: [{ value: 'quiet', label: 'Quiet' }] } : option)
+  const helper = await assistant({ start: true }), terminal = await peer()
+  await terminal.hello()
+  const first = ok(await helper.call('client/projects', {}))[0].path
+  for (const client of [helper, terminal]) {
+    const show = async (cwd?: string) => {
+      const shown = ok(await client.call('client/agent', { runtime: 'tuned', ...(cwd ? { cwd } : {}) }))
+      return [shown.folder, shown.options.find((one: any) => one.id === 'voice').value, shown.startRefused]
+    }
+    await host.call('app/state/set', { patch: { draftValues: {} } })
+    assert.deepEqual(await show(work), [work, 'plain', undefined])
+    assert.deepEqual(await show(join(other, 'inner')), [join(other, 'inner'), 'quiet', undefined])
+    assert.ok([work, other].includes((await show())[0]), `with none named it says which it read; the first is ${first}`)
+    await host.call('app/state/set', { patch: { draftValues: { tuned: { voice: 'loud' } } } })
+    assert.deepEqual(await show(work), [work, 'loud', undefined])
+    const [folder, , why] = await show(other)
+    assert.equal(folder, other)
+    const start = await client.call('brief/start', { brief: 'Fix it', cwd: other, mode: 'read', seat: { runtime: 'tuned' } })
+    assert.equal(start.error?.message, why, 'the reason is the one a start gives')
+    assert.match(why, /^Saved new-session choices need attention/)
+    for (const cwd of [closed, join(closed, 'gone')]) {
+      const outside = await client.call('client/agent', { runtime: 'tuned', cwd })
+      assert.match(outside.error?.message ?? '', /^That folder is not in a project open in HarnessDesk\./, cwd)
+    }
+  }
+})
+
+test('a Team seat starts with the switches nobody asked for off', async t => {
+  const { host, agent, work } = await rig(t)
+  agent.more = switches
+  execFileSync('git', ['init', '-q'], { cwd: work })
+  await host.call('workspace/open', { path: work })
+  await host.call('app/state/set', { patch: { draftValues: { tuned: { fast: true } } } })
+  await mkdir(join(work, '.harnessdesk', 'agents', 'fixer'), { recursive: true })
+  await writeFile(join(work, '.harnessdesk', 'agents', 'fixer', 'AGENT.md'), '---\nname: Fixer\nceiling: read\nprefer: [tuned]\n---\nFix the thing.\n')
+  const goal = await host.call('goal/create', { root: work, sentence: 'Fix it' })
+  await host.call('goal/seat', { goal: goal.goal.id, agent: 'fixer' })
+  const now = Object.fromEntries(agent.opened.at(-1)!.session.options().map(one => [one.id, one.currentValue]))
+  assert.deepEqual([now['fast'], now['thinking'], now['widest'], now['unplaced']], [false, false, false, false])
+})
+
 test('a task from an assistant has its name before its work begins, and one with no name of its own takes its first line', async t => {
   const { host, agent, assistant, work } = await rig(t)
   await host.call('workspace/open', { path: work })

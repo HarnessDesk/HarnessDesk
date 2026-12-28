@@ -101,6 +101,9 @@ const idOf = (element: Element): number | null => {
   }
 }
 
+const guestById = (id: number): HTMLElement | undefined =>
+  [...document.querySelectorAll<HTMLElement>('webview')].find(guest => idOf(guest) === id)
+
 /** What to lift to draw this tab, read from the page as it is with nothing lifted. Null when nothing has to move. */
 const liftsFor = (guest: HTMLElement): (readonly [HTMLElement, Readonly<Record<string, string>>])[] | null => {
   if (onScreen(guest)) return null
@@ -135,7 +138,7 @@ type Hold = { readonly guest: HTMLElement; readonly elements: readonly HTMLEleme
  * or when the tab or the page goes away. `hold` says whether the tab had to be
  * moved, which then has to be painted where it is.
  */
-export const guestPainter = (): { hold(webContentsId: number, on: boolean): boolean; releaseAll(): void } => {
+export const guestPainter = () => {
   const held = new Map<number, Hold>()
   const lifted = new Map<HTMLElement, Lift>()
 
@@ -172,10 +175,19 @@ export const guestPainter = (): { hold(webContentsId: number, on: boolean): bool
   }
 
   return {
-    hold(webContentsId, on) {
+    placement(webContentsId: number): 'closed' | 'parked' | 'shown' {
+      const guest = guestById(webContentsId)
+      if (!guest) return 'closed'
+      // A capture can temporarily lay a parked page out under the visible pane.
+      for (let element: HTMLElement | null = guest; element; element = element.parentElement) {
+        if (lifted.has(element)) return 'parked'
+      }
+      return onScreen(guest) ? 'shown' : 'parked'
+    },
+    hold(webContentsId: number, on: boolean): boolean {
       release(webContentsId)
       if (!on) return false
-      const guest = [...document.querySelectorAll<HTMLElement>('webview')].find((one) => idOf(one) === webContentsId)
+      const guest = guestById(webContentsId)
       if (!guest) return false
       // Set the other holds' lifts aside to read the page, then put them back,
       // all before anything is drawn. Their transitions stay off meanwhile.

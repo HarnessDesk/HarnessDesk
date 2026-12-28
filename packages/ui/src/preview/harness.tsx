@@ -2540,10 +2540,13 @@ class PreviewStore {
           ...(index === 0 ? { worktree: { path: '/synthetic/worktrees/storefront/review-settings', branch: 'harnessdesk/review-settings', state: 'kept' } } : {}),
         })), nextCursor: null }
       }
+      if (method === 'session/keptWorktreeReview') return {
+        modified: true, ignored: true, holdsRepository: true, detached: false, inUse: false, bytes: 3_854_732, stamp: null,
+      }
       if (method === 'session/worktreePreview') return { changes: {
         modified: 1, untracked: 1, unpushedCommits: 2, files: ['src/settings.ts', 'notes.txt'],
         ignored: ['.env', 'build/'], ignoredCount: 2,
-      }, stamp: 'synthetic-confirmation' }
+      }, stamp: 'synthetic-confirmation', holdsRepository: true }
       if (method === 'session/discardWorktree') return { discarded: true }
       if (method === 'worktree/changes') return {
         modified: 1, untracked: 1, unpushedCommits: 2, files: ['src/settings.ts', 'notes.txt'],

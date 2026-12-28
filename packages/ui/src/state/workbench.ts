@@ -1410,6 +1410,11 @@ export const readWorkbench = (raw: unknown, windowHeight = 900, leadAvailable = 
   return isolateSessionBrowserProfiles(workbench)
 }
 
+/** The workbench without one conversation's own browser; the same one when it holds none. */
+export const withoutSessionBrowser = (before: Workbench, profile: string): Workbench => mountedViews(before)
+  .filter(({ mounted: { view } }) => view.kind === 'browser' && view.profile === profile)
+  .reduce((workbench, { mounted }) => undock(workbench, mounted.id), before)
+
 /** Run again after legacy panels are rehomed and their conversation owners are assigned. */
 export const isolateSessionBrowserProfiles = (before: Workbench): Workbench => {
   let workbench = before

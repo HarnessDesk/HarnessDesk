@@ -687,6 +687,63 @@ test('native archive seed waits for authority, retries a failure and never adopt
   assert.equal(runtime.history.length, 3)
 })
 
+test('a conversation archived in the agent’s own window moves with the page that says so, and a later page that fails moves nothing', { timeout: 20_000 }, async t => {
+  const { mkdir, writeFile } = await import('node:fs/promises')
+  const { sessionId } = await import('@harnessdesk/protocol')
+  const root = tempDir('hd-index-pages-'), folder = join(root, 'transcripts', 'fake')
+  await mkdir(folder, { recursive: true })
+  const ids = ['newest', 'older', 'open']
+  for (const id of ids) await writeFile(join(folder, `${id}.json`), JSON.stringify({
+    version: 1, runtime: 'fake', id, savedAt: 10, title: `Synthetic ${id}`, cwd: root, turns: [],
+  }))
+  const host = new Host({ logger: silent, state: new StateStore(join(root, 'state.json')),
+    builtinAgents: join(root, 'agents'), libraryHome: join(root, 'library') })
+  let answer = (): void => {}
+  // A test that ends early must not leave a page unanswered: closing the host waits for it.
+  t.after(() => { answer(); return host.dispose() })
+  const runtime = new FakeRuntime()
+  const row = (id: string) => ({ runtime: runtime.info.id, id: sessionId(id), title: id, cwd: root, createdAt: 1, updatedAt: 10, status: { type: 'notLoaded' as const } })
+  runtime.history.push(...ids.map(row))
+  host.register(runtime)
+  await host.start()
+  const listed = async (archived?: 'only') => (await host.call('session/index', archived ? { archived } : {})).data.map(one => String(one.id)).sort()
+  const until = async (test: () => Promise<boolean>) => { for (let i = 0; i < 200 && !await test(); i++) await new Promise(resolve => setTimeout(resolve, 10)) }
+  await until(async () => (await listed()).length === 3)
+  assert.deepEqual(await listed(), ['newest', 'older', 'open'])
+
+  // The agent now has two in its archive, a page each, and the second page is slow to come.
+  const asked: (string | null | undefined)[] = []
+  let second: Promise<void> = new Promise(resolve => { answer = resolve }), fails = true, next: string | null = null
+  runtime.listSessions = async (query = {}) => {
+    if (query.archived !== 'only') return { data: [row('open')], nextCursor: null }
+    asked.push(query.cursor)
+    if (!query.cursor) return { data: [row('newest')], nextCursor: 'page-2' }
+    await second
+    if (fails) throw new Error('Synthetic page failed')
+    return { data: [row('older')], nextCursor: next }
+  }
+  await host.call('session/list', { runtime: runtime.info.id, archived: 'only' })
+  await until(async () => (await listed('only')).length > 0)
+  assert.deepEqual(await listed('only'), ['newest'], 'with the first page, while the next is still on its way')
+  assert.deepEqual(await listed(), ['older', 'open'])
+
+  answer()
+  await new Promise(resolve => setTimeout(resolve, 50))
+  assert.deepEqual([await listed('only'), await listed()], [['newest'], ['older', 'open']], 'the page that failed moved nothing, either way')
+
+  // Nor does one that would only send the check round in a circle.
+  second = Promise.resolve(); fails = false; next = 'page-2'
+  await host.call('session/list', { runtime: runtime.info.id, archived: 'only' })
+  await new Promise(resolve => setTimeout(resolve, 100))
+  assert.deepEqual([await listed('only'), await listed()], [['newest'], ['older', 'open']])
+
+  next = null
+  await host.call('session/list', { runtime: runtime.info.id, archived: 'only' })
+  await until(async () => (await listed('only')).length === 2)
+  assert.deepEqual([await listed('only'), await listed()], [['newest', 'older'], ['open']])
+  assert.ok(asked.includes('page-2'))
+})
+
 test('a persisted active row without a live handle is not loaded after restart', async (t) => {
   const { SessionIndex } = await import('../src/session-index.js')
   const { runtimeId, sessionId } = await import('@harnessdesk/protocol')

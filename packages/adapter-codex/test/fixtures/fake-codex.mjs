@@ -2929,19 +2929,26 @@ rl.on('line', (line) => {
       // progress with a process id, listed among the thread's background terminals,
       // and left running by `turn/interrupt`. `runheld-unnamed` tells no process id
       // on the item, so only the list says which process it is.
-      const held = /^(runheld|runheld-unnamed)\s+(.+)$/.exec(said)
+      const held = /^(runheld|runheld-unnamed|runheld-after-failure)\s+(.+)$/.exec(said)
       if (held) {
         send(response)
         const threadId = THREAD, turnId = TURN, command = held[2]
         setImmediate(() => {
           notify('turn/started', { threadId, turn: { id: turnId, items: [], itemsView: 'full', status: 'inProgress', error: null, startedAt: nowMs() } })
+          if (held[1] === 'runheld-after-failure') {
+            notify('item/completed', { threadId, turnId, item: {
+              type: 'commandExecution', id: 'call-false', command: 'false', cwd: settingsState.cwd,
+              processId: null, source: 'agent', status: 'failed', commandActions: [],
+              aggregatedOutput: 'Failed before Stop', exitCode: 1, durationMs: 10,
+            } })
+          }
           backgroundCounter += 1
           const processId = String(1000 + backgroundCounter)
           const itemId = `call-run${backgroundCounter}`
           backgroundTerminals.set(processId, { base: {}, itemId, processId, command, cwd: settingsState.cwd, osPid: 40000 + backgroundCounter, cpuPercent: 0, rssKb: 1024 })
           notify('item/started', { threadId, turnId, startedAtMs: nowMs(), item: {
             type: 'commandExecution', id: itemId, command, cwd: settingsState.cwd,
-            processId: held[1] === 'runheld' ? processId : null, source: 'agent', status: 'inProgress',
+            processId: held[1] === 'runheld-unnamed' ? null : processId, source: 'agent', status: 'inProgress',
             commandActions: [{ type: 'unknown', command }], aggregatedOutput: null, exitCode: null, durationMs: null,
           } })
         })
@@ -3062,6 +3069,15 @@ rl.on('line', (line) => {
       }
       if (process.env.FAKE_CODEX_HOLD_INTERRUPT === '1') return
       send({ id, result: {} })
+      if (process.env.FAKE_CODEX_STOP_COMMAND_EXIT !== undefined) {
+        const exitCode = Number(process.env.FAKE_CODEX_STOP_COMMAND_EXIT)
+        for (const { itemId, command, cwd, processId } of backgroundTerminals.values()) {
+          notify('item/completed', { threadId: params.threadId, turnId: params.turnId, item: {
+            type: 'commandExecution', id: itemId, command, cwd, processId, source: 'agent',
+            status: exitCode === 0 ? 'completed' : 'failed', commandActions: [], aggregatedOutput: 'Command output', exitCode, durationMs: 1200,
+          } })
+        }
+      }
       afterHold(process.env.FAKE_CODEX_INTERRUPT_GATE, () => notify('turn/completed', {
         threadId: params.threadId ?? THREAD,
         turn: { id: params.turnId, items: [], itemsView: 'summary', status: 'interrupted', error: null },

@@ -55,7 +55,7 @@ export interface BrowserDeskItem extends BrowserWorkItem {
 }
 
 /** What this desk can do for a browser, whether or not the person has turned it on. */
-export type BrowserCapabilities = Pick<PhoneWorkCapabilities, 'startSession' | 'startFlow' | 'steer' | 'queueNow' | 'tasks' | 'markUnread' | 'findings' | 'checkRetry' | 'attach' | 'chooseModel' | 'chooseAgent' | 'choosePermissions' | 'denyWithReason' | 'searchContent'>
+export type BrowserCapabilities = Pick<PhoneWorkCapabilities, 'startSession' | 'startFlow' | 'steer' | 'queueNow' | 'tasks' | 'markUnread' | 'findings' | 'checkRetry' | 'attach' | 'chooseModel' | 'chooseAgent' | 'choosePermissions' | 'denyWithReason' | 'cancelWithReason' | 'searchContent'>
 
 /** `workspace/read` and the `workspace` event. A page tells this one from the rows alone by `may`. */
 export interface BrowserDeskSnapshot extends BrowserWorkSnapshot {

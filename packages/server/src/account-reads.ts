@@ -1,6 +1,8 @@
+import { createHash } from 'node:crypto'
 import type { AccountStatus, AgentRuntime, RuntimeId } from '@harnessdesk/protocol'
 
 import type { Logger } from './log.js'
+import { saysNeither } from './runtime-cache.js'
 
 export const ACCOUNT_READ_DEADLINE_MS = 10_000
 export const readRuntimeAccount = (runtime: AgentRuntime, background: boolean): Promise<AccountStatus> =>
@@ -13,8 +15,44 @@ export class AccountReads {
   /** How the read in flight is ended early: its callers handed on, or refused. */
   #ending: { readonly handOver: (read?: () => Promise<AccountStatus>, background?: boolean) => void; readonly refuse: (error: Error) => void } | null = null
   #closed = false
+  #revision = 0
+  #changedAt = 0
+  // An anonymous account has a null digest. An unchecked answer has no digest.
+  #lastAccount: { readonly digest: string | null | undefined; readonly revision: number } | undefined
 
   constructor(private readonly runtime: RuntimeId, private readonly logger: Logger) {}
+
+  /** Notice order is also used to retry reads whose answers may come from different sides of a notice. */
+  get revision(): number { return this.#revision }
+
+  /** An account notice carries no identity. Its fresh read can confirm a change at this revision. */
+  notice(pendingReadsCurrent = false): void {
+    this.#revision++
+    if (!pendingReadsCurrent) this.invalidate()
+  }
+
+  authCompleted(): void {
+    this.#changedAt = ++this.#revision
+    if (this.#lastAccount) this.#lastAccount = { digest: undefined, revision: this.#revision }
+    this.invalidate()
+  }
+
+  signInFence(): () => boolean {
+    const at = this.#revision
+    const anonymous = this.#lastAccount?.digest === null
+    return () => !this.#closed && this.#changedAt <= at
+      && (this.#revision === at || (!anonymous && this.#lastAccount?.digest !== null))
+  }
+
+  #remember(status: AccountStatus): void {
+    const names = status.accounts.map(account => JSON.stringify([account.kind, account.email ?? account.label])).sort()
+    const digest = saysNeither(status) || status.lastKnown ? undefined
+      : status.accounts.some(account => account.anonymous) ? null : createHash('sha256').update(JSON.stringify(names)).digest('hex')
+    const before = this.#lastAccount
+    if (before && before.revision !== this.#revision && digest !== undefined && before.digest !== digest
+        && (before.digest !== undefined || names.length > 0)) this.#changedAt = this.#revision
+    if (digest !== undefined || !before) this.#lastAccount = { digest, revision: this.#revision }
+  }
 
   /**
    * The account changed. A read that began before the notice may report what
@@ -77,7 +115,10 @@ export class AccountReads {
         handOver: (next = read, nextBackground = background) => end(() => resolve(this.#begin(next, nextBackground))),
         refuse: (error) => end(() => reject(error)),
       }
-      void attempt.then((status) => end(() => resolve(status)), (error: unknown) => end(() => reject(error)))
+      void attempt.then((status) => end(() => {
+        if (!background) this.#remember(status)
+        resolve(status)
+      }), (error: unknown) => end(() => reject(error)))
     })
     this.#pending = pending
     this.#background = background

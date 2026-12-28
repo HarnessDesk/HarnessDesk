@@ -8,6 +8,7 @@ import { FlowCatalog } from '../src/flow-catalog.js'
 import { FlowUpdates, TreeQueue, applyMigration, type MigrationPort } from '../src/flow-update.js'
 import { parseAgentDefinition } from '../src/agent-def.js'
 import { parseFlowPolicy } from '../src/flow-policy.js'
+import { renumberDevice } from './fixtures/renumber-device.js'
 import { tempDir } from './scratch.js'
 
 const legacy = `
@@ -280,7 +281,7 @@ test('on an unsupported platform the update is shown but never applied', async (
   await assert.rejects(readdir(state), { code: 'ENOENT' })
 })
 
-test('interrupted conversion leaves the old flow runnable and a restarted desk continues from its journal', async () => {
+test('interrupted conversion resumes after a device renumbering without creating Agents twice', async t => {
   const { project, path, state, catalogue, updates } = await setup()
   await writeFile(path, twoAgents, 'utf8')
   const preview = await updates.preview(project, 'review')
@@ -295,7 +296,10 @@ test('interrupted conversion leaves the old flow runnable and a restarted desk c
   assert.equal(await readFile(path, 'utf8'), twoAgents)
   assert.deepEqual(await readdir(flows), ['review.yml'])
   const writer = await lstat(join(project, '.harnessdesk', 'agents', 'review-writer', 'AGENT.md'))
+  const beforeRestart = await updates.preview(project, 'review')
 
+  renumberDevice(t, 'lstat', await realpath(project))
+  assert.equal((await updates.apply(project, beforeRestart.token)).state, 'refused', 'an in-process preview still pins the device')
   const restarted = new FlowUpdates({ stateDir: state, catalogue })
   const resumed = await restarted.preview(project, 'review')
   assert.equal(resumed.resuming, true)

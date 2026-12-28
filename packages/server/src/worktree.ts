@@ -1,7 +1,6 @@
 import { execFile } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
-import { appendFile, lstat, mkdir, readdir, readFile, realpath, rm, rmdir, stat } from 'node:fs/promises'
+import { appendFile, mkdir, readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, parse, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
@@ -20,6 +19,7 @@ import { withGitMutation } from './git-mutation.js'
 import { gitReason } from './git-reason.js'
 import { mergeBack, mergeState } from './merge-back.js'
 import { pathWithin, worktreePathKey } from './path-identity.js'
+import { existsSync, lstat, lstatSync, readdir, readFileSync, realpath, realpathNativeSync, rm, rmdir, stat } from './plain-fs.js'
 
 /**
  * Git worktrees, one per conversation that asks for one.
@@ -160,7 +160,7 @@ export const assertWorktreeInPlace = (path: string, target?: string): void => {
   // `resolve` drops a trailing separator, which would make lstat follow the link.
   const entry = resolve(path)
   const found = lstatSync(entry, { throwIfNoEntry: false })
-  if (found?.isSymbolicLink() || (found && target !== undefined && !samePath(realpathSync.native(entry), target))) {
+  if (found?.isSymbolicLink() || (found && target !== undefined && !samePath(realpathNativeSync(entry), target))) {
     throw new Error('This path no longer leads to the worktree’s own folder, so nothing was deleted. If a link stands there, delete the link and use Remove again in History’s worktree list.')
   }
   if (found) assertProjectInPlace(path)
@@ -708,7 +708,18 @@ export const create = async (
   await mkdir(home, { recursive: true })
 
   const base = await chooseBase(main, options)
-  const target = await automaticCheckout(main, base ?? 'HEAD').catch((error: unknown) => { throw notMade(error) })
+  const target = await automaticCheckout(main, base).catch(async (error: unknown) => {
+    const branchLike = options.base && base !== 'HEAD' && !/^[0-9a-f]{4,64}$/i.test(base)
+    if (branchLike && gitReason(error) === 'Needed a single revision') {
+      const validName = await git(main, ['check-ref-format', `refs/heads/${base}`]).then(() => true, () => false)
+      const missing = validName && await git(main, ['rev-parse', '--verify', '--quiet', '--end-of-options', base])
+        .then(() => false, (failure: unknown) => (failure as { code?: number }).code === 1)
+      if (missing) {
+        throw new Error(`Could not make the worktree: The branch "${base}" no longer exists.`, { cause: error })
+      }
+    }
+    throw notMade(error)
+  })
   const upstream = await remoteTrackingBase(main, base ?? 'HEAD')
   const { path, branch } = await namingInTurn(main, async () => {
     // Taken names are every local branch, not just the ones a worktree has
@@ -1129,7 +1140,10 @@ interface RemoveOptions {
   /** Whose worktree it has to be, checked first and again after the last read. */
   readonly ownedBy?: WorktreeClaim
   readonly assertUnused?: (target: string) => void
+  /** Reads what the folder holds and refuses unless it is what the person was shown. */
   readonly reviewedInventory?: (target: string) => Promise<GitWorktreeInventory>
+  /** The same for a kept worktree, whose review holds its branch and commit as well. */
+  readonly verifyRemoval?: (entry: Worktree) => Promise<void>
   readonly stateDir: string
 }
 
@@ -1158,16 +1172,28 @@ const removeInRepository = async (main: string, path: string, options: RemoveOpt
   if (options.testHash && (entry.branch !== null || entry.head !== options.testHash)) throw new Error('The tested checkout changed.')
   if (options.keepDetached && !options.testHash && !entry.branch) throw new Error('The detached worktree has no branch retaining its commits. Create or check out a branch at its current commit before discarding it.')
 
+  // Everything that reads and is not a check comes first. The checks follow
+  // from the slowest to the quickest, so the last of them is as near to the
+  // removal as it can be.
   const args = ['worktree', 'remove', ...(options.force ? ['--force'] : []), target]
   const command = ['-C', main, ...await automaticMutationConfig(main, args), ...args]
   const pending = options.reviewedInventory ? null : await changes(target)
+  if (!options.force && pending && (pending.modified > 0 || pending.untracked > 0 || options.keepIgnored && pending.ignoredCount > 0)) {
+    throw new WorktreeDirtyError(target, pending)
+  }
   if (options.expectedInventory !== undefined && await worktreeInventoryKey(target) !== options.expectedInventory) throw new Error('The worktree changed. Review it again before discarding.')
   const held = options.reviewedInventory ? await options.reviewedInventory(target) : null
   if (!options.force && held && (held.changeCount > 0 || options.keepIgnored && held.ignoredCount > 0)) {
     throw new WorktreeDirtyError(target, summarizeChanges(held.changes, held.ignored, held.ignoredCount))
   }
-  if (!options.force && pending && (pending.modified > 0 || pending.untracked > 0 || options.keepIgnored && pending.ignoredCount > 0)) {
-    throw new WorktreeDirtyError(target, pending)
+  // A save inside an ignored folder, after the scan has read that file, can go unnoticed.
+  await options.verifyRemoval?.(entry)
+  // HEAD can move while the files are read, and neither reading above holds it.
+  if (options.verifyRemoval && entry.branch) {
+    const head = await git(target, ['rev-parse', 'HEAD', '--symbolic-full-name', 'HEAD']).catch(() => '')
+    if (head.trim().replace(/\r\n/g, '\n') !== `${entry.head}\nrefs/heads/${entry.branch}`) {
+      throw new Error('The worktree changed branches or commits. Review it again.')
+    }
   }
   if (options.manual) {
     const blocked = await worktreeRemovalBlock(main, target, options.stateDir)

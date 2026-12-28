@@ -157,7 +157,9 @@ export function createProfileBrowserEngine({
   })
   ipc.on('harnessdesk:browser-focused', (event, request) => {
     if (!deskSender(event)) return
-    focused.get(request?.request)?.resolve(null)
+    const entry = focused.get(request?.request)
+    if (typeof request?.error === 'string') entry?.reject(new Error(request.error))
+    else entry?.resolve(null)
   })
   ipc.on('harnessdesk:browser-viewport-ready', (event, reply) => {
     if (!deskSender(event)) return
@@ -173,17 +175,22 @@ export function createProfileBrowserEngine({
     if (!deskSender(event)) return
     paints.get(reply?.request)?.resolve(reply.moved === true)
   })
-  const front = async (profile) => {
+  const closedWindow = () => new Error('The browser window is closed. Reopen HarnessDesk and this conversation’s Browser pane, then try again.')
+  const front = async (profile, wc, requiresVisible) => {
     const window = currentWindow()
-    if (!window || window.isDestroyed()) throw new Error('The browser window is closed.')
+    if (!window || window.isDestroyed()) throw closedWindow()
     const request = ++nextRequest
-    const ready = pending(focused, request, 'The browser profile did not become visible in time.')
+    const ready = pending(focused, request, 'The Browser pane did not answer in time. Bring HarnessDesk on screen, open this conversation’s Browser pane, and try again.')
     try {
-      window.webContents.send('harnessdesk:browser-focus', { profile, request })
+      window.webContents.send('harnessdesk:browser-focus', { profile, request, webContentsId: wc.id, requiresVisible })
     } catch (error) {
       focused.get(request)?.reject(error)
     }
-    await ready
+    try {
+      await ready
+    } finally {
+      if (window.isDestroyed() || window !== currentWindow()) throw closedWindow()
+    }
   }
   const attach = async (wc) => {
     let work = attaching.get(wc)
@@ -387,12 +394,6 @@ export function createProfileBrowserEngine({
     // The queue protects fronting and focus. A pinned guest needs neither,
     // and an unanswered capture must never hold up its input releases.
     const schedule = inPlace ? body => body() : serial
-    const check = () => {
-      assertGuest(profile, wc)
-      if (inPlace && guests.get(profileKey(profile)) !== wc) {
-        throw new Error('The driven browser tab changed.')
-      }
-    }
     return {
       tabSignal: life.tab.signal,
       documentSignal: () => life.document.signal,
@@ -404,11 +405,20 @@ export function createProfileBrowserEngine({
       send: (method, params, options) => {
         const document = life.document.signal
         const signal = options?.signal
+        const input = method.startsWith('Input.')
+        const check = () => {
+          const window = currentWindow()
+          if (!window || window.isDestroyed()) throw closedWindow()
+          if ((inPlace || input) && guests.get(profileKey(profile)) !== wc) {
+            throw new Error('The driven browser tab closed or changed. Open this conversation’s Browser pane and try again.')
+          }
+          assertGuest(profile, wc)
+        }
         if (options?.input) options.input.dispatched = false
         return schedule(async () => {
           signal?.throwIfAborted()
-          assertGuest(profile, wc)
-          if (!inPlace) await front(profile)
+          check()
+          if (!inPlace) await front(profile, wc, input)
           signal?.throwIfAborted()
           check()
           if (method === 'Page.captureScreenshot') return screenshot(wc, params ?? {})

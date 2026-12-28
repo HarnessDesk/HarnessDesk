@@ -40,6 +40,7 @@ const NOFOLLOW_ANY = 0x20000000
 export interface TreeIdentity {
   readonly dev: string
   readonly ino: string
+  readonly birthtimeNs?: string
 }
 
 export type TreeEntryKind = 'file' | 'dir' | 'link' | 'other'
@@ -64,6 +65,18 @@ const errnoOf = (error: unknown): string => String((error as { code?: unknown } 
 const coded = (message: string, code: string): Error => Object.assign(new Error(message), { code })
 const identityOf = (info: { readonly dev: bigint; readonly ino: bigint }): TreeIdentity => ({ dev: String(info.dev), ino: String(info.ino) })
 const sameIdentity = (left: TreeIdentity, right: TreeIdentity): boolean => left.dev === right.dev && left.ino === right.ino
+
+export const isTreeIdentity = (value: unknown): value is TreeIdentity => {
+  if (!value || typeof value !== 'object') return false
+  const { dev, ino, birthtimeNs } = value as Partial<TreeIdentity>
+  return typeof dev === 'string' && typeof ino === 'string' &&
+    (birthtimeNs === undefined || (typeof birthtimeNs === 'string' && /^[1-9]\d*$/.test(birthtimeNs)))
+}
+
+/** Journals already checked the canonical path. Older journals can only use device and inode. */
+export const sameSavedTreeIdentity = (saved: TreeIdentity, current: TreeIdentity): boolean =>
+  saved.birthtimeNs === undefined ? sameIdentity(saved, current) :
+    saved.ino === current.ino && saved.birthtimeNs === current.birthtimeNs
 
 const linkRefusal = (rel: string): Error =>
   coded(`"${rel}" is reached through a link, so it was not used: files here are only read and written through a real directory.`, 'HD_TREE_LINK')
@@ -112,8 +125,8 @@ export class ConfinedTree {
     const canonical = await realpath(root)
     const info = await lstat(canonical, { bigint: true })
     if (!info.isDirectory()) throw coded('This is not a folder, so nothing inside it was read.', 'ENOTDIR')
-    const identity = identityOf(info)
-    if (options.expect && !sameIdentity(options.expect, identity)) throw rootChanged()
+    const identity = { ...identityOf(info), ...(info.ino > 0n && info.birthtimeNs > 0n ? { birthtimeNs: String(info.birthtimeNs) } : {}) }
+    if (options.expect && (options.expect.dev !== identity.dev || !sameSavedTreeIdentity(options.expect, identity))) throw rootChanged()
     return new ConfinedTree(canonical, identity, options.platform ?? process.platform)
   }
 
