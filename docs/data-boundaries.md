@@ -372,6 +372,12 @@ paths are sent. A session with no title of its own is named, as on the desk,
 from the scrubbed first line of its opening message.
 A conversation it reads carries the name of the model the session is on, as
 the session's own list names it.
+The Team row in `workspace/read` and the `workspace` event can preview a
+readable seat's pending request as `team.ask`. When the request has a
+conversation card, the preview also carries `session` (the runtime and
+session ID joined by a colon) and `request` (the card ID used to answer the
+approval or question). A paired browser gets these two preview fields only
+with Answer enabled. Its conversation access still lets it read the request.
 A phone with Read can also search the words of the conversations it lists. The
 desk searches its own stored transcripts (messages, never tool output) and
 sends back, for each matching conversation, its id and one matching line,

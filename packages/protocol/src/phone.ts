@@ -448,11 +448,15 @@ export interface PhoneWorkWorker {
   readonly cost: PhoneMoney
 }
 
-/** Display words from a Team member's pending request. The conversation holds the answer controls. */
+/** A preview of a Team member's pending request. The conversation holds the answer controls. */
 export interface PhoneTeamAsk {
   readonly member: string
   readonly title: string
   readonly detail?: string
+  /** The seat's conversation, "<agent>:<session>", as the answer calls take it. */
+  readonly session?: string
+  /** The request's conversation card ID, as `workspace/approval/decide` or `workspace/question/answer` takes it. */
+  readonly request?: string
 }
 
 export interface PhoneWorkTeam {

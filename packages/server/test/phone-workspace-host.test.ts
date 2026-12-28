@@ -1160,13 +1160,15 @@ test('phone and browser can reply to a seated Team member while its Team stands'
   await until(() => said.length === 2, 5000, 'the queued seat reply to go')
   assert.deepEqual(said, ['Check the pause first', 'Then check resume'])
   // A second seat of the same Agent gets a name of its own on the phone, in the order the seats joined.
-  await host.call('goal/seat' as never, { goal: goal.goal.id, agent: 'fixer' } as never)
+  const secondSeat = await host.call('goal/seat', { goal: goal.goal.id, agent: 'fixer' })
   const team = (await phoneCall(host, 'workspace/read', {})).items.find((item: any) => item.kind === 'team' && item.id === goal.goal.id)
   assert.deepEqual(team.team.workers.map((worker: any) => worker.title), ['Fixer 1', 'Fixer 2'])
   // A seat record with no model of its own still names one, from its label's words after the agent.
   assert.ok(team.team.workers.every((worker: any) => typeof worker.seat.model === 'string' && worker.seat.model.length > 0), JSON.stringify(team.team.workers))
   // The first seat asks: the Team needs its person, says which seat and why, and that seat reads as waiting.
+  const second = runtime.sessions.get(secondSeat.session.sessionId)!
   const decision = live.askApproval(approvalId('ap-seat'))
+  const secondDecision = second.askApproval(approvalId('ap-other-seat'))
   const snapshot = () => phoneCall(host, 'workspace/read', {})
   const teamOf = (view: any) => view.items.find((item: any) => item.kind === 'team' && item.id === goal.goal.id)
   const asking = async () => teamOf(await snapshot())
@@ -1176,20 +1178,53 @@ test('phone and browser can reply to a seated Team member while its Team stands'
   assert.equal(waiting.stage, 'you-answer')
   assert.match(waiting.team.waiting, /^Fixer 1 is waiting for your approval\.$/)
   assert.equal(waiting.team.workers[0].status, 'waiting')
-  const pending = (await host.call('workspace/thread/read', { id })).turns.find(row => row.type === 'approval')!
-  const forBrowser = async () => teamOf(browserDeskResult('workspace/read', await snapshot(), ['read']))
+  const firstThread = await host.call('workspace/thread/read', { id })
+  const pending = firstThread.turns.find(row => row.type === 'approval' && row.state === 'pending')
+  assert.equal(pending?.type, 'approval')
+  const forBrowser = async (canAnswer = false) =>
+    teamOf(browserDeskResult('workspace/read', await snapshot(), canAnswer ? ['read', 'answer'] : ['read']))
   const ask = { member: 'Fixer 1', title: pending.title, detail: pending.command }
-  assert.deepEqual(waiting.team.ask, ask)
   assert.deepEqual((await forBrowser()).team.ask, ask)
-  await host.call('workspace/approval/decide', { id: pending.id, session: id, allow: false })
-  await decision
+  const readOnlyThread = browserDeskResult('workspace/thread/read', firstThread, ['read']) as typeof firstThread
+  assert.ok(readOnlyThread.turns.some(row => row.type === 'approval' && row.id === pending.id))
+  assert.deepEqual(waiting.team.ask, { ...ask, session: id, request: pending.id })
+  const firstAsk = (await forBrowser(true)).team.ask
+  assert.deepEqual(firstAsk, waiting.team.ask)
+  await host.call('workspace/approval/decide', { id: firstAsk.request, session: firstAsk.session, allow: false })
+  assert.deepEqual(await decision, { type: 'option', optionId: 'opt-1' })
+
+  const otherId = `${secondSeat.session.runtime}:${secondSeat.session.sessionId}`
+  const otherPending = (await host.call('workspace/thread/read', { id: otherId })).turns.find(row => row.type === 'approval' && row.state === 'pending')
+  assert.equal(otherPending?.type, 'approval')
+  const secondAsk = (await forBrowser(true)).team.ask
+  assert.equal(otherPending.title, pending.title)
+  assert.equal(otherPending.command, pending.command)
+  assert.notEqual(otherPending.id, pending.id)
+  assert.deepEqual(secondAsk, { ...ask, member: 'Fixer 2', session: otherId, request: otherPending.id })
+  await host.call('workspace/approval/decide', { id: secondAsk.request, session: secondAsk.session, allow: false })
+  assert.deepEqual(await secondDecision, { type: 'option', optionId: 'opt-1' })
   assert.equal((await forBrowser()).team.ask, undefined)
 
-  void live.askQuestion(approvalId('qu-seat'), 'Review /home/jane/private.txt with dev@example.com?', [{ id: 'ok', label: 'Yes' }])
+  const answer = live.askQuestion(approvalId('qu-seat'), 'Review /home/jane/private.txt with dev@example.com?', [{ id: 'ok', label: 'Yes' }])
   await until(() => host.registry.get(runtime.info.id, live.id)?.approvals.has(approvalId('qu-seat')) === true)
-  const prompt = (await host.call('workspace/thread/read', { id })).questions![0]!.questions[0]!.prompt
+  const question = (await host.call('workspace/thread/read', { id })).questions![0]!
+  const prompt = question.questions[0]!.prompt
   assert.equal(prompt, 'Review … with …')
-  assert.deepEqual((await forBrowser()).team.ask, { member: 'Fixer 1', title: 'Question for you', detail: prompt })
+  const words = { member: 'Fixer 1', title: 'Question for you', detail: prompt }
+  assert.deepEqual((await forBrowser()).team.ask, words)
+  const questionAsk = (await forBrowser(true)).team.ask
+  assert.deepEqual(questionAsk, { ...words, session: id, request: question.id })
+  await host.call('workspace/question/answer', { id: questionAsk.request, session: questionAsk.session, answers: [{ choices: ['0'] }] })
+  const answered = await answer
+  assert.equal(answered.type, 'answers')
+  assert.deepEqual(answered.answers.q, ['ok'])
+
+  // The conversation cannot show a question with no offered answers.
+  void live.askQuestion(approvalId('qu-desk'), 'Ask on desktop', [])
+  await until(() => host.registry.get(runtime.info.id, live.id)?.approvals.has(approvalId('qu-desk')) === true)
+  assert.equal((await host.call('workspace/thread/read', { id })).questions, undefined)
+  assert.deepEqual((await asking()).team.ask, { member: 'Fixer 1', title: 'Question for you' })
+  assert.deepEqual((await forBrowser(true)).team.ask, { member: 'Fixer 1', title: 'Question for you' })
 })
 
 test('a Team queue only allows taking back a reply written by the person', async t => {

@@ -4,7 +4,7 @@ import { basename, isAbsolute, relative, win32 } from 'node:path'
 import { createHash } from 'node:crypto'
 import type {
   AgentItem, Approval, ApprovalOption, CommandItem, FileChange, PhoneApprovalState, PhoneDiffLine, PhoneDiffHunk, PhoneQueuedReply, PhoneSessionChanges, PhoneWorkFileChange, PhoneWorkQueue, PhoneWorkStep, PhoneWorkThread, PhoneWorkTurn,
-  PhoneTeamAsk, PlanStep, Session, SessionQueue, SplitText, ToolCallItem, Turn, UserContent,
+  PhoneQuestionCard, PhoneTeamAsk, PlanStep, Session, SessionQueue, SplitText, ToolCallItem, Turn, UserContent,
 } from '@harnessdesk/protocol'
 import { JOB_NOTICE_KIND, JOB_NOTICE_SOURCE, jobNoticeDetails } from './job-notices.js'
 import { commandForApproval, commandTitle, powerShellScript, projectPath, scrub, scrubText, scrubProjectText, unwrapPhoneCommand } from './phone-redact.js'
@@ -37,7 +37,7 @@ const phoneRowId = (parts: readonly (string | number)[]): string =>
 
 /** Phone IDs are aliases only: the host matches them against its own pending approvals. */
 // Bind a reply to the precise pending request, including choice order. Raw option ids stay on the desk.
-export const questionCard = (ask: Approval): import('@harnessdesk/protocol').PhoneQuestionCard | null => {
+export const questionCard = (ask: Approval): PhoneQuestionCard | null => {
   if (ask.type !== 'userInput' || !ask.questions.length || ask.questions.length > 16 ||
       new Set(ask.questions.map(q => q.id)).size !== ask.questions.length) return null
   const questions = ask.questions.map(q => ({
@@ -773,12 +773,14 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
 const PREVIEW_FILES = 3
 const PREVIEW_LINES = 8
 
-/** Short display words for the Team snapshot, drawn from the same cards as its conversation. */
-export const teamAskWords = (approval: Approval, cwd: string, context: ThreadContext): Omit<PhoneTeamAsk, 'member'> => {
+/** The first pending request's preview and the ID its conversation card carries. */
+export const teamAskWords = (approval: Approval, cwd: string, context: ThreadContext): Omit<PhoneTeamAsk, 'member' | 'session'> => {
   const turn = assessApproval(approval, cwd, context)?.turn
-  const words = turn ? turn.command || turn.why : questionCard(approval)?.questions[0]?.prompt
+  const question = turn ? null : questionCard(approval)
+  const words = turn ? turn.command || turn.why : question?.questions[0]?.prompt
   const detail = words && words.length > 200 ? `${words.slice(0, 199).trimEnd()}…` : words
-  return { title: turn?.title ?? 'Question for you', ...(detail ? { detail } : {}) }
+  const request = turn ? phoneApprovalId(turn.id) : question && questionCardsFit([question]) ? question.id : undefined
+  return { title: turn?.title ?? 'Question for you', ...(detail ? { detail } : {}), ...(request ? { request } : {}) }
 }
 
 /**
@@ -1270,6 +1272,7 @@ export const checkoutChanges = (files: readonly { readonly path: string; readonl
 /** Leave room below the relay's 1 MiB encrypted-frame ceiling, including wire framing. */
 const THREAD_BYTES = 512 * 1024
 const jsonBytes = (value: unknown): number => Buffer.byteLength(JSON.stringify(value), 'utf8')
+const questionCardsFit = (cards: readonly PhoneQuestionCard[]): boolean => jsonBytes(cards) <= 32_000
 
 const fitChanges = (turn: Extract<PhoneWorkTurn, { type: 'changes' }>, budget: number): PhoneWorkTurn | null => {
   const files = turn.files.map(file => ({ ...file, hunks: [] as PhoneDiffHunk[] }))
@@ -1434,7 +1437,7 @@ export const buildThread = (input: ThreadInput, context: ThreadContext): PhoneWo
   // The sessions list's own project, so a row and its conversation never name two.
   const { project } = input
   const asks: PhoneWorkTurn[] = []
-  const cards: NonNullable<ReturnType<typeof questionCard>>[] = []
+  const cards: PhoneQuestionCard[] = []
   let question = false
   const pendingCounts = new Map<string, number>()
   for (const approval of input.pending) {
@@ -1445,7 +1448,7 @@ export const buildThread = (input: ThreadInput, context: ThreadContext): PhoneWo
     if (assessed) asks.push({ ...assessed.turn, id: phoneApprovalId(raw, occurrence) })
     else {
       const card = questionCard(approval)
-      if (card && cards.length < 4 && jsonBytes([...cards, card]) <= 32_000) cards.push(card)
+      if (card && cards.length < 4 && questionCardsFit([...cards, card])) cards.push(card)
       else question = true
     }
   }
