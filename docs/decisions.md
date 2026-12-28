@@ -1858,8 +1858,10 @@ the ones git's own status names, passed as literal pathspecs through a file,
 and the supplied message is written to a file and preserved, at most 8000
 characters before the desk's attribution is added. Work a filter would touch — an LFS-tracked file, say — is refused
 in one sentence and nothing is committed, because with every filter off it
-would go into history raw. A submodule is never looked into: it is its own
-repository. A folder that is a Git repository and no submodule of the project
+would go into history raw. A submodule's own files are never committed: it is
+its own repository. The commit it moved to is recorded with the rest, as
+`git commit -a` would, unless the project says to ignore its changes, and when
+only its own files are left the tool says to commit those inside it. A folder that is a Git repository and no submodule of the project
 yet is refused by name: it would become a submodule that says nowhere where
 its files come from. And the tool refuses while another open card whose Seat may
 commit works in the same checkout, since "changed since my claim" would then

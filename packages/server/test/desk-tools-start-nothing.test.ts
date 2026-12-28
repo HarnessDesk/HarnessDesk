@@ -97,9 +97,9 @@ const TABLE = (card: number): Readonly<Record<string, Line | readonly Line[] | t
       first: async (lane) => { await rm(join(lane, 'loose'), { recursive: true, force: true }); await attributes(lane, FILTERED) },
       args: { intent: card, message: 'Say hallo again' }, says: /^Refused: some of this card’s files go through a git filter/,
     },
-    { first: (lane) => attributes(lane, PLAIN), args: { intent: card, message: 'Say hallo at last' }, says: /^Committed 5 files as [0-9a-f]{40}\.$/ },
+    { first: (lane) => attributes(lane, PLAIN), args: { intent: card, message: 'Say hallo at last' }, says: /^Committed 6 files as [0-9a-f]{40}\.$/ },
   ],
-  // The submodule is on another commit, which is not this card's to record, and the other file is written again before each call.
+  // The commit the submodule is on was recorded with the rest. A file of its own and one of the project's are written again before each call.
   complete_claim: { args: { intent: card, outcome: 'done' }, says: /^You have 2 uncommitted files/ },
   release_claim: { args: { intent: 2 }, says: /Released #2/ },
 
