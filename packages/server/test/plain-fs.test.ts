@@ -35,3 +35,20 @@ test('a folder that holds a packed app is measured by what is on the disk, thoug
     console.log(JSON.stringify(await diskBytes(${JSON.stringify(dir)})))
   `), 10)
 })
+
+test('a worktree that holds a packed app can be read, so that it can be discarded', () => {
+  const dir = tempDir('hd-plain-fs-'), git = (...args: string[]): string => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8' })
+  git('init', '-q', '-b', 'main')
+  writeFileSync(join(dir, '.gitignore'), 'release/\n')
+  git('add', '-A')
+  git('-c', 'user.name=Jane Doe', '-c', 'user.email=dev@example.com', 'commit', '-qm', 'Start')
+  mkdirSync(join(dir, 'release'))
+  writeFileSync(join(dir, 'release', 'app.asar'), 'packed')
+  const read = inElectron(`
+    import { inventory } from '${built('git-worktree')}'
+    const read = () => inventory(${JSON.stringify(dir)}, { exactIgnored: true })
+    const first = await read(), second = await read()
+    console.log(JSON.stringify({ ignored: first.ignored, same: first.stateId === second.stateId }))
+  `)
+  assert.deepEqual(read, { ignored: ['release/'], same: true })
+})
