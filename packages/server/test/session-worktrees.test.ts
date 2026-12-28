@@ -324,7 +324,7 @@ describe('conversation-owned worktrees', { concurrency: 4 }, () => {
     const neighbour = await openNeighbour(fixed)
     const index = new SessionIndex(join(fixed.home, 'sessions.sqlite'))
     try {
-      const trees = new SessionWorktrees(index, fixed.home, () => false, () => false, async (path, options) => {
+      const trees = new SessionWorktrees(index, fixed.home, () => [], () => false, async (path, options) => {
         return remove(path, { ...options, assertUnused: target => {
           execFileSync('git', ['-C', repo, 'worktree', 'move', tree.path, join(root, 'moved-aside')])
           symlinkSync(neighbour.tree.path, tree.path, 'junction')
@@ -475,7 +475,7 @@ describe('conversation-owned worktrees', { concurrency: 4 }, () => {
         saved(home, 'UPDATE sessions SET updated_at=1')
         const index = new SessionIndex(join(home, 'sessions.sqlite'))
         try {
-          const trees = new SessionWorktrees(index, home, () => false), params = { olderThanDays: 30 as const, exclude: [] }
+          const trees = new SessionWorktrees(index, home, () => []), params = { olderThanDays: 30 as const, exclude: [] }
           const { inventoryToken } = await trees.cleanupPreview(params)
           assert.equal((await trees.cleanupInactive({ ...params, inventoryToken, includeDirty: false })).removed, 1)
         } finally { index.close() }
@@ -618,7 +618,7 @@ describe('conversation-owned worktrees', { concurrency: 4 }, () => {
       assert.deepEqual(recordOf(home, all[0]!.sessionId), { branch: tree.branch, state: 'present' })
       if (next === 'the next record') {
         const index = new SessionIndex(join(home, 'sessions.sqlite'))
-        try { await new SessionWorktrees(index, home, () => false).remember(all[0]!.runtime, all[0]!.sessionId) } finally { index.close() }
+        try { await new SessionWorktrees(index, home, () => []).remember(all[0]!.runtime, all[0]!.sessionId) } finally { index.close() }
         assert.equal(await readFile(mark, 'utf8'), `${line(all[0]!)}\n`)
       }
       if (next === 'another conversation starts') all.push(await open())
@@ -767,7 +767,7 @@ describe('conversation-owned worktrees', { concurrency: 4 }, () => {
       db.close()
       const index = new SessionIndex(join(home, 'sessions.sqlite'))
       try {
-        const trees = new SessionWorktrees(index, home, () => false)
+        const trees = new SessionWorktrees(index, home, () => [])
         const params = { olderThanDays: 30 as const, exclude: [] }
         const replace = async () => {
           git(repo, 'worktree', 'move', tree.path, join(root, 'moved-aside'))
@@ -920,7 +920,7 @@ describe('conversation-owned worktrees', { concurrency: 4 }, () => {
       let reads = 0
       const index = new SessionIndex(join(home, 'sessions.sqlite'))
       try {
-        const trees = new SessionWorktrees(index, home, () => false, () => false, (path, options) => remove(path, { ...options,
+        const trees = new SessionWorktrees(index, home, () => [], () => false, (path, options) => remove(path, { ...options,
           verifyRemoval: async (entry, at, look) => {
             await options.verifyRemoval?.(entry, at, look)
             reads++
@@ -1022,10 +1022,11 @@ describe('conversation-owned worktrees', { concurrency: 4 }, () => {
   test('reviews a kept worktree shared with an open conversation without authorizing discard', async t => {
     const { host, pointer, tree, runtime } = await fixture(t)
     await writeFile(join(tree.path, '.env'), 'synthetic ignored file')
-    await host.call('session/create', { runtime: runtime.info.id, options: { cwd: tree.path } })
+    const { id: sessionId } = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: tree.path } })
+    await host.call('session/setTitle', { runtime: runtime.info.id, sessionId, title: 'Read it again' })
     await host.call('session/archive', { ...pointer, archived: true })
     const review = await host.call('session/keptWorktreeReview', pointer)
-    assert.equal(review.inUse, true)
+    assert.deepEqual(review.usedBy, [{ runtime: runtime.info.id, sessionId, title: 'Read it again', archived: false }])
     assert.deepEqual(review.own, ['.env'])
     assert.equal(review.stamp, null)
   })
@@ -1058,7 +1059,7 @@ describe('conversation-owned worktrees', { concurrency: 4 }, () => {
         await host.call(method, { ...pointer, removed: true })
         // Run the same cleanup entry the delayed body sweep uses, after expiry.
         const index = new SessionIndex(join(home, 'sessions.sqlite'))
-        try { await new SessionWorktrees(index, home, () => false).cleanup(pointer.runtime, pointer.sessionId) }
+        try { await new SessionWorktrees(index, home, () => []).cleanup(pointer.runtime, pointer.sessionId) }
         finally { index.close() }
       }
       assert.equal(await exists(tree.path), true)

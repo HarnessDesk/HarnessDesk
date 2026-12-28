@@ -237,7 +237,7 @@ test('the removal spy sees force only after Discard or confirmed dirty cleanup; 
   const { remove } = await import('../src/worktree.js')
   const index = new SessionIndex(join(home, 'sessions.sqlite')); t.after(() => index.close())
   const calls: Parameters<typeof remove>[1][] = []
-  const manager = new SessionWorktrees(index, home, () => false, () => false, (path, options) => { calls.push(options); return remove(path, options) })
+  const manager = new SessionWorktrees(index, home, () => [], () => false, (path, options) => { calls.push(options); return remove(path, options) })
   const clean = await create('Automatic')
   db.prepare('UPDATE sessions SET archived=1 WHERE id=?').run(clean.session.id)
   await manager.cleanup(clean.pointer.runtime, clean.pointer.sessionId)
@@ -358,7 +358,7 @@ test('cleanup checks current pins for the target at the point of removal', async
   t.after(() => index.close())
   const inventory = t.mock.method(index, 'storageWorktrees')
   const candidate = await create('Pinned while removal was preparing')
-  const manager = new SessionWorktrees(index, home, () => false, () => false, (path, options) => {
+  const manager = new SessionWorktrees(index, home, () => [], () => false, (path, options) => {
     index.setPinned(candidate.pointer.runtime, candidate.pointer.sessionId, true)
     return remove(path, options)
   })

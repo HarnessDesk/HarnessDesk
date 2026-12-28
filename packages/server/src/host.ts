@@ -78,6 +78,7 @@ import { LoadoutStore, LoadoutRecorder } from './loadouts.js'
 import { readKeptTranscriptFile } from './kept-transcript.js'
 import { Storage } from './storage.js'
 import { SessionWorktrees } from './session-worktrees.js'
+import { StillRunning } from './still-running.js'
 import { WorktreesWithChats } from './worktree-chats.js'
 import { Walkthroughs } from './walkthrough.js'
 import { ReviewBase } from './review-base.js'
@@ -331,7 +332,7 @@ import * as gitHistory from './git-history.js'
 import { FolderAbsentError, folderAbsenceIn } from './folder-absence.js'
 import { hasGitHubRemote, isAncestor, landedRevision, mergeVerified, verifyMerge } from './git-actions.js'
 import { canonicalDestination } from './git-worktree.js'
-import { canonicalPath, pathWithin, withCanonicalPaths, worktreePathKey, worktreePathWithin } from './path-identity.js'
+import { canonicalPath, pathWithin, withCanonicalPaths, worktreePathKey } from './path-identity.js'
 import { extraRoots, openProjectLinks, projectRootsFor, projectRootsWith, readLinkedRepository, rememberedSpellings, requestedRoots, withoutGifts, type ProjectRoot } from './project-repositories.js'
 import { dropFlowBase, fetchFlowBase } from './flow-base.js'
 import { finishRemovals, removalsSettled } from './worktree-removal.js'
@@ -1330,6 +1331,7 @@ export class Host {
   #cacheEvictionTimer: ReturnType<typeof setTimeout> | undefined
   readonly #storage: Storage
   readonly #sessionWorktrees: SessionWorktrees
+  readonly #stillRunning: StillRunning
   readonly #quietRuns: QuietRuns
   readonly #sessionIndex: SessionIndex
   readonly #reviewBase: ReviewBase
@@ -1860,14 +1862,12 @@ export class Host {
       this.#push({ method: 'session/indexChanged', params: { pinnedSessions: this.#sessionIndex.pins(), upserted: change.upserted.filter(row => this.#runtimes.has(row.runtime)).map(row => this.#indexStatus(row)), removed: change.removed, firstPageCursor: firstPage.nextCursor ?? null } })
     })
     this.#listedWorktrees = new WorktreesWithChats(this.#state.directory, this.#sessionIndex)
-    this.#sessionWorktrees = new SessionWorktrees(this.#sessionIndex, this.#state.directory, path =>
-      this.registry.all().some(({ session, running }) => (isBusy(session) || running.size > 0) &&
-        worktreePathWithin(path, canonicalPath(session.cwd))),
+    this.#stillRunning = new StillRunning(() => this.registry.all(), this.#terminals)
+    this.#sessionWorktrees = new SessionWorktrees(this.#sessionIndex, this.#state.directory, path => this.#stillRunning.in(path),
       (runtime, id) => { const entry = this.registry.get(runtime, id); return !!entry && (entry.live !== null || entry.running.size > 0 || isBusy(entry.session)) },
       undefined,
       path => this.registry.all().some(({ session, live }) => live !== null &&
-        pathWithin(path, canonicalPath(session.cwd))),
-      path => this.#terminals.openIn(path))
+        pathWithin(path, canonicalPath(session.cwd))))
     this.#storage = new Storage(this.#sessionIndex, this.#state.directory, usage => this.#push({ method: 'storage/usageChanged', params: usage }))
     this.#reviewBase = new ReviewBase(this.#sessionIndex)
     this.#sessionIndexRepos = new SessionIndexRepos(this.#sessionIndex, { savedFolder: cwd => {
@@ -9074,6 +9074,7 @@ export class Host {
       },
       worktrees: this.#listedWorktrees,
       sessionWorktrees: this.#sessionWorktrees,
+      stillRunning: this.#stillRunning,
       reviewBase: this.#reviewBase,
       walkthroughs: this.#walkthroughs,
       storage: this.#storage,

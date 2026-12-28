@@ -59,6 +59,9 @@ const summary = (id: string, runtimeId: string, cwd = '/repo/app'): SessionSumma
     archived: true,
   }) as unknown as SessionSummary
 
+/** A review that says nothing of note, where a test is not about it. */
+const unread = { modified: false, own: [], ownCount: 0, holdsRepository: false, detached: false, usedBy: [], stamp: null }
+
 const mount = async (
   runtimes: readonly RuntimeInfo[],
   rows: Readonly<Record<string, readonly SessionSummary[]>>,
@@ -73,7 +76,7 @@ const mount = async (
   const usageListeners = new Set<(usage: StorageUsage) => void>()
   const request = vi.fn(async (method: string, params: { runtimes?: string[]; runtime?: string; sessionId: string }) => method === 'storage/usage'
     ? usageOf(sizes ?? Object.fromEntries(keptPaths.map(path => [path, 1024]))) : method !== 'session/index' && reviewRequest
-    ? reviewRequest(method, params) : ({
+    ? reviewRequest(method, params).then(answer => method === 'session/keptWorktreeReview' && answer ? { own: [], ownCount: 0, usedBy: [], ...answer } : answer) : method === 'session/keptWorktreeReview' ? unread : ({
     data: (params.runtimes ?? [params.runtime!]).flatMap(runtime => rows[runtime] ?? []),
     nextCursor: null,
   }))
@@ -116,7 +119,7 @@ const dialogButton = (label: string): HTMLButtonElement | undefined =>
 const keptRows = (...ids: readonly string[]) => ids.map(id => ({ ...summary(id, 'fake'),
   worktree: { path: `/synthetic/worktrees/${id}`, branch: `harnessdesk/${id}`, state: 'kept' as const } }))
 const onlyPackages = async (_method: string, { sessionId }: { sessionId: string }) =>
-  ({ modified: false, own: [], ownCount: 0, holdsRepository: false, detached: false, inUse: false, stamp: sessionId })
+  ({ modified: false, own: [], ownCount: 0, holdsRepository: false, detached: false, stamp: sessionId })
 const rowOf = (title: string) => [...container.querySelectorAll<HTMLElement>('[data-slot="row"]')].find(row => row.textContent?.includes(title))!
 
 const keptSection = () => container.querySelector('section[aria-label="Kept worktrees"]')!
@@ -225,14 +228,12 @@ it('confirms one reviewed batch and names a changed folder among successful disc
     }
     const modified = sessionId === 'dirty'
     const holdsRepository = sessionId === 'repository'
-    const inUse = sessionId === 'in-use'
     const detached = sessionId === 'detached'
-    return { modified, own: modified ? ['draft.txt'] : [], ownCount: modified ? 1 : 0, holdsRepository, inUse, detached,
-      stamp: modified || holdsRepository || inUse || detached ? null : sessionId }
+    return { modified, own: modified ? ['draft.txt'] : [], ownCount: modified ? 1 : 0, holdsRepository, detached,
+      usedBy: sessionId === 'in-use' ? [{ runtime: 'fake', sessionId: 'reader', title: 'Read it again', archived: false }] : [],
+      stamp: modified || holdsRepository || sessionId === 'in-use' || detached ? null : sessionId }
   })
-  const shared = container.querySelector<HTMLButtonElement>('button[aria-label="Review Conversation in-use worktree"]')!
-  expect(shared.disabled).toBe(true)
-  expect(shared.closest('[data-slot="row"]')?.textContent).toContain('Conversation in-useIn use1 KBReview')
+  expect(rowOf('Conversation in-use').textContent).toContain('Conversation in-useIn use by “Read it again”1 KBOpen')
   await act(async () => button('Discard 3 · 3 KB')!.click())
   const dialog = document.querySelector('[role="alertdialog"]')
   expect(dialog?.textContent).toContain('Discard 3 worktrees?')
@@ -291,12 +292,12 @@ it('leaves the person free while a batch is discarded, and says how it ended whe
 it('names what a kept folder holds of its own, and leaves it out of the batch', async () => {
   const rows = ['built', 'own', 'unread'].map(id => ({ ...summary(id, 'fake'), worktree: { path: `/synthetic/worktrees/${id}`, branch: `harnessdesk/${id}`, state: 'kept' as const } }))
   await mount([runtime('fake', 'Demo Agent')], { fake: rows }, {}, async (_method, { sessionId }) => ({
-    modified: false, holdsRepository: false, detached: false, inUse: false,
+    modified: false, holdsRepository: false, detached: false,
     own: sessionId === 'own' ? ['.env', 'output/', 'server.log'] : [], ownCount: sessionId === 'own' ? 3 : 0,
     ...(sessionId === 'unread' ? { unread: 'its files could not be read in time' } : {}),
     stamp: sessionId === 'built' ? 'built' : null }))
   const section = container.querySelector('section[aria-label="Kept worktrees"]')!
-  expect(section.textContent).toContain('Conversation own.env, output/ +1')
+  expect(section.textContent).toContain('Conversation own.env, output/+1')
   expect(section.querySelector('[title="Only here: .env, output/, server.log"]')).not.toBeNull()
   expect(section.textContent).toContain('Conversation unreadIts files could not be read in time')
   expect(section.textContent).not.toContain('ignored')
@@ -306,7 +307,7 @@ it('names what a kept folder holds of its own, and leaves it out of the batch', 
 it('a folder that could not be put back says so, and opens where it is', async () => {
   const row = { ...summary('moved', 'fake'), worktree: { path: '/synthetic/worktrees/moved', branch: 'harnessdesk/moved', state: 'kept' as const } }
   const aside = '/synthetic/worktrees/.hd-checking-0123456789abcdef-moved', unread = `its folder could not be put back at /synthetic/worktrees/moved. All its files are in ${aside}`
-  const { store } = await mount([runtime('fake', 'Demo Agent')], { fake: [row] }, {}, async () => ({ modified: false, holdsRepository: false, detached: false, inUse: false, own: [], ownCount: 0, unread, aside, stamp: null }))
+  const { store } = await mount([runtime('fake', 'Demo Agent')], { fake: [row] }, {}, async () => ({ modified: false, holdsRepository: false, detached: false, own: [], ownCount: 0, unread, aside, stamp: null }))
   const reveal = store.revealWorktree = vi.fn(async () => {})
   const section = container.querySelector('section[aria-label="Kept worktrees"]')!
   expect(section.querySelector(`[title="${unread}"]`)?.textContent).toBe('Could not be put back')
@@ -318,7 +319,7 @@ it('a folder that could not be put back says so, and opens where it is', async (
 it('lists a folder a writer and its reader shared once, with both names', async () => {
   const worktree = { path: '/synthetic/worktrees/shared', branch: 'harnessdesk/shared', state: 'kept' as const }
   await mount([runtime('fake', 'Demo Agent')], { fake: [{ ...summary('writer', 'fake'), worktree }, { ...summary('reader', 'fake'), worktree }] }, {}, async () => ({
-    modified: false, own: [], ownCount: 0, holdsRepository: false, detached: false, inUse: false, stamp: 'shared' }))
+    modified: false, own: [], ownCount: 0, holdsRepository: false, detached: false, stamp: 'shared' }))
   const rows = container.querySelectorAll('section[aria-label="Kept worktrees"] [data-slot="row"]')
   expect(rows).toHaveLength(1)
   expect(rows[0]!.textContent).toContain('Conversation writer, Conversation reader')
@@ -366,7 +367,7 @@ it('looks again into a folder once a conversation in it has ended its turn', asy
   const rows = keptRows('one', 'two', 'shared')
   let ended = false
   const { request, change } = await mount([runtime('fake', 'Demo Agent')], { fake: rows }, {}, async (_method, { sessionId }) => ({
-    modified: !ended && sessionId === 'one', own: [], ownCount: 0, holdsRepository: false, detached: false, inUse: !ended && sessionId === 'shared', stamp: ended || sessionId === 'two' ? sessionId : null }))
+    modified: !ended && sessionId === 'one', own: [], ownCount: 0, holdsRepository: false, detached: false, usedBy: !ended && sessionId === 'shared' ? [{ runtime: 'fake', sessionId: 'reader', title: 'Read it again', archived: false }] : [], stamp: ended || sessionId === 'two' ? sessionId : null }))
   const reviews = () => request.mock.calls.filter(([method]) => method === 'session/keptWorktreeReview').map(([, params]) => params.sessionId)
   expect(keptSection().textContent).toContain('Conversation oneUncommitted changes')
   expect(keptSection().textContent).toContain('Conversation sharedIn use')
@@ -393,6 +394,95 @@ it('says so when the answer for a discarded worktree never came and nobody is on
   await act(async () => waiting[0]!(Object.assign(new Error('The connection closed.'), { unanswered: true })))
   await act(async () => waiting[1]!(Object.assign(new Error('The connection closed.'), { unanswered: true })))
   expect(notice.mock.calls).toEqual([['warning', '0 of 2 worktrees discarded. The answer for 2 did not arrive. Settings › Archive checks again.']])
+})
+
+const uses = (id: string, archived: boolean) => ({ runtime: 'fake', sessionId: id, title: `Conversation ${id}`, archived })
+
+it('says which conversation keeps a worktree in use, with the way to end that', async () => {
+  let running = true
+  let answer!: () => void
+  const answered = new Promise<void>(resolve => { answer = resolve })
+  const { store } = await mount([runtime('fake', 'Demo Agent')], { fake: keptRows('own', 'shared', 'served') }, {}, async (_method, { sessionId }) => ({
+    ...await onlyPackages('', { sessionId }), stamp: null,
+    usedBy: sessionId === 'own' ? running ? [uses('own', true)] : [] : sessionId === 'shared' ? [uses('reader', false), uses('writer', false)] : [uses('server', true)] }))
+  const openSession = vi.fn(async () => {}), stopArchived = vi.fn(() => answered)
+  Object.assign(store, { openSession, stopArchived })
+  expect(rowOf('Conversation own').textContent).toBe('Conversation ownStill running1 KBStop')
+  expect(rowOf('Conversation shared').textContent).toBe('Conversation sharedIn use by “Conversation reader”+11 KBOpen')
+  expect(rowOf('Conversation served').textContent).toBe('Conversation servedIn use by “Conversation server”1 KBStop')
+  await act(async () => rowOf('Conversation shared').querySelector('button')!.click())
+  expect(openSession).toHaveBeenCalledWith('reader', { runtime: 'fake' })
+  await act(async () => rowOf('Conversation own').querySelector('button')!.click())
+  expect(stopArchived.mock.calls).toEqual([[uses('own', true)]])
+  expect(rowOf('Conversation own').textContent).toContain('Stopping…')
+  running = false
+  await act(async () => answer())
+  expect(rowOf('Conversation own').textContent).toBe('Conversation own1 KBReview')
+})
+
+it('offers no review before a folder has been looked into', async () => {
+  await mount([runtime('fake', 'Demo Agent')], { fake: keptRows('one') }, {}, () => new Promise(() => {}))
+  expect(rowOf('Conversation one').textContent).toBe('Conversation oneChecking…1 KB')
+})
+
+it('says beside the button what stays and why, and leads to it; nothing greyed is left', async () => {
+  const kinds: Record<string, object> = { env1: { own: ['.env'], ownCount: 1 }, env2: { own: ['.env.local', 'a.txt'], ownCount: 2, modified: true },
+    work: { own: ['a.txt'], ownCount: 1, modified: true }, used: { usedBy: [uses('reader', false)] } }
+  await mount([runtime('fake', 'Demo Agent')], { fake: keptRows('env1', 'built', 'env2', 'work', 'used') }, {}, async (method, { sessionId }) =>
+    method === 'session/discardIgnoredWorktree' ? null : { ...await onlyPackages('', { sessionId }), ...kinds[sessionId], ...(kinds[sessionId] ? { stamp: null } : {}) })
+  const said = '4 stay: 2 with an .env, 1 with uncommitted work, 1 in use'
+  const rows = () => [...keptSection().querySelectorAll('[data-slot="row"]')].length
+  expect(rows()).toBe(5)
+  await act(async () => button(said)!.click())
+  expect(rows()).toBe(4)
+  expect(button(said)!.getAttribute('aria-pressed')).toBe('true')
+  await act(async () => button(said)!.click())
+  expect(rows()).toBe(5)
+  await act(async () => button('Discard 1 · 1 KB…')!.click())
+  expect(document.querySelector('[role="alertdialog"]')!.textContent).toContain('It holds only packages and build output, about 1 KB. Its branch is kept.')
+})
+
+it('shows no button that does nothing when every worktree stays', async () => {
+  await mount([runtime('fake', 'Demo Agent')], { fake: keptRows('one') }, {}, async (_method, params) => ({ ...await onlyPackages('', params), own: ['.env'], ownCount: 1, stamp: null }))
+  expect(keptSection().querySelector('[data-slot="section-head"]')!.textContent).toBe('Kept worktrees1 stays: with an .env')
+  expect(keptSection().querySelector('[data-slot="section-head"] button')).toBeNull()
+})
+
+it('waits five seconds for a check that hangs, then offers the others and says which one is left out', async () => {
+  vi.useFakeTimers()
+  try {
+    let answer!: () => void
+    await mount([runtime('fake', 'Demo Agent')], { fake: keptRows('one', 'stuck', 'two') }, {}, (method, params) => params.sessionId === 'stuck'
+      ? new Promise(resolve => { answer = () => resolve(onlyPackages(method, params)) }) : onlyPackages(method, params))
+    await act(async () => vi.advanceTimersByTimeAsync(4_900))
+    expect(off(button('Checking 2 of 3…'))).toBe(true)
+    await act(async () => vi.advanceTimersByTimeAsync(200))
+    expect(off(button('Discard 2 · 2 KB…'))).toBe(false)
+    expect(keptSection().textContent).toContain('“Conversation stuck” is still being checked')
+    await act(async () => button('Discard 2')!.click())
+    expect(document.querySelector('[role="alertdialog"]')!.textContent).toContain('“Conversation stuck” is still being checked, so it is left out.')
+    await act(async () => answer())
+    expect(button('Discard 3 · 3 KB…')).toBeTruthy()
+    expect(keptSection().textContent).not.toContain('still being checked')
+  } finally { vi.useRealTimers() }
+})
+
+it('goes on to the next folders while the first ones hang', async () => {
+  vi.useFakeTimers()
+  try {
+    const stuck = ['a', 'b', 'c', 'd', 'e', 'f']
+    await mount([runtime('fake', 'Demo Agent')], { fake: keptRows(...stuck, 'last') }, {}, (method, params) => stuck.includes(params.sessionId) ? new Promise(() => {}) : onlyPackages(method, params))
+    await act(async () => vi.advanceTimersByTimeAsync(6_100))
+    expect(off(button('Discard 1 · 1 KB…'))).toBe(false)
+    expect(keptSection().textContent).toContain('6 are still being checked')
+  } finally { vi.useRealTimers() }
+})
+
+it('never cuts off how many files more there are', async () => {
+  await mount([runtime('fake', 'Demo Agent')], { fake: keptRows('one') }, {}, async (_method, params) => ({ ...await onlyPackages('', params),
+    own: ['.env', 'notes-for-the-person-who-reads-this.md', 'a.txt', 'b.txt'], ownCount: 9, stamp: null }))
+  const count = [...rowOf('Conversation one').querySelectorAll('span')].find(node => node.textContent === '+7')!
+  expect(count.closest('.truncate')).toBeNull()
 })
 
 it('asks once, when every folder has been looked into, and counts them until then', async () => {
@@ -570,7 +660,7 @@ it('names kept worktrees on the label line and confirms the inventory before dis
   expect(document.body.textContent).toContain('Worktree kept')
   expect(request).toHaveBeenCalledWith('session/keptWorktreeReview', { runtime: 'fake', sessionId: 'kept' }, { signal: expect.any(AbortSignal) })
   expect(request.mock.calls.some(([method]) => method === 'session/worktreePreview')).toBe(false)
-  request.mockImplementation(async (method: string) => method === 'session/worktreePreview'
+  request.mockImplementation(async (method: string) => method === 'session/keptWorktreeReview' ? unread : method === 'session/worktreePreview'
     ? { changes: { modified: 1, untracked: 0, unpushedCommits: 0, files: ['tracked.txt'], ignored: ['.env', 'ignored/'], ignoredCount: 2 }, stamp: 'preview-1' }
     : { discarded: true })
   await act(async () => (container.querySelector('button[aria-label="Conversation kept actions"]') as HTMLButtonElement).click())
@@ -595,7 +685,7 @@ it('asks for another confirmation when the discard inventory changed', async () 
   const row = { ...summary('kept', 'fake'), worktree: { path: '/synthetic/worktrees/task', branch: 'harnessdesk/task', state: 'kept' as const } }
   const { request } = await mount([runtime('fake', 'Demo Agent')], { fake: [row] })
   const changes = { modified: 1, untracked: 0, unpushedCommits: 0, files: ['tracked.txt'], ignored: [], ignoredCount: 0 }
-  request.mockImplementation(async (method: string) => method === 'session/worktreePreview' ? { changes, stamp: 'original' }
+  request.mockImplementation(async (method: string) => method === 'session/keptWorktreeReview' ? unread : method === 'session/worktreePreview' ? { changes, stamp: 'original' }
     : { discarded: false, preview: { changes: { ...changes, untracked: 1, files: ['tracked.txt', 'new.txt'] }, stamp: 'changed' } })
   await act(async () => (container.querySelector('button[aria-label="Conversation kept actions"]') as HTMLButtonElement).click())
   await act(async () => [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(node => node.textContent === 'Discard worktree…')!.click())

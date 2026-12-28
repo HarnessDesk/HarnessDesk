@@ -305,14 +305,14 @@ it('says what still runs for an archived conversation, with Stop beside Undo, an
   await vi.waitFor(() => expect(store.getSnapshot().notices.at(-1)!.message).toBe('Stopped "Greeting test". Its worktree was removed with its packages and build output; the branch stays.'))
   expect(request).toHaveBeenCalledWith('session/archive', { runtime, sessionId: 'one', archived: true, stop: true })
   const ended = store.getSnapshot().notices.at(-1)!
-  expect([ended.stop, ended.action?.label]).toEqual([undefined, 'Undo'])
+  expect([ended.stop, ended.action?.label]).toEqual([undefined, 'Restore'])
 })
 
 const stops = () => request.mock.calls.filter(([method, params]: readonly unknown[]) => method === 'session/archive' && (params as { stop?: boolean }).stop)
   .map(([, params]: readonly unknown[]) => (params as { sessionId: string }).sessionId)
 const last = () => store.getSnapshot().notices.at(-1)!
 
-it('stops several with one notice: at once that Stop was taken, then what stopped, with one Undo for all', async () => {
+it('stops several with one notice: at once that Stop was taken, then what stopped, and Stop again for the rest', async () => {
   const rows = ['one', 'two', 'three', 'four'].map(id => row(id, { title: `Task ${id}` })), answer = deferred<void>()
   change(rows)
   request.mockImplementation((async (method: HostMethodName, params: { sessionId: string; archived?: boolean; stop?: boolean }) => {
@@ -329,10 +329,39 @@ it('stops several with one notice: at once that Stop was taken, then what stoppe
   answer.resolve()
   await vi.waitFor(() => expect(last().message).toBe('Stopped "Task one" and "Task three". "Task four" did not stop yet. 2 worktrees were removed with their packages and build output. 1 worktree stayed for review.'))
   expect(new Set(store.getSnapshot().notices.slice(before).map(one => one.subject)).size).toBe(1)
-  expect(last().stop?.label).toBe('Stop')
+  expect([last().action?.label, last().stop]).toEqual(['Stop again', undefined])
   request.mockClear()
   last().action!.run()
-  await vi.waitFor(() => expect(request.mock.calls.filter(([method, params]: readonly unknown[]) => method === 'session/archive' && !(params as { archived: boolean }).archived)).toHaveLength(4))
+  expect(stops()).toEqual(['four'])
+})
+
+it('stops only what is still in the archive when Stop on the notice of several is pressed', async () => {
+  const rows = ['one', 'two'].map(id => row(id, { title: `Task ${id}` }))
+  change(rows)
+  request.mockImplementation((async (method: HostMethodName, params: { archived?: boolean; stop?: boolean }) =>
+    method === 'session/archive' && params.archived && !params.stop ? { running: 'It is still working.' } : null) as never)
+  await store.archiveSessions(rows)
+  const { stop } = last()
+  change([row('two', { title: 'Task two', archived: false })])
+  stop!.run()
+  expect(stops()).toEqual(['one'])
+})
+
+it('says in two sentences that a Stop failed, with Stop again as the button', async () => {
+  let refuse = true
+  request.mockImplementation((async (method: HostMethodName, params: { stop?: boolean }) => {
+    if (method !== 'session/archive') return null
+    if (params.stop && refuse) throw new Error('the agent is not responding')
+    return params.stop ? null : { running: 'It is still working.' }
+  }) as never)
+  await store.archiveSession(sessionId('one'), runtime, 'Greeting test')
+  last().stop!.run()
+  await vi.waitFor(() => expect(last().message).toBe('"Greeting test" could not be stopped. The agent is not responding.'))
+  expect([last().level, last().action?.label, last().stop, last().place]).toEqual(['error', 'Stop again', undefined, undefined])
+  refuse = false
+  last().action!.run()
+  await vi.waitFor(() => expect(last().message).toBe('Stopped "Greeting test".'))
+  expect(last().action?.label).toBe('Restore')
 })
 
 it('takes the notice away once its conversation is back in the list, from here or from another window', async () => {
@@ -366,7 +395,7 @@ it('keeps what runs for archived conversations at hand until it ends, and shows 
     await vi.advanceTimersByTimeAsync(60_000)
     const [one] = store.getSnapshot().archivedRunning
     expect([one?.title, one?.running, one?.stopping]).toEqual(['Greeting test', 'It is still working.', false])
-    store.stopArchived(one!)
+    void store.stopArchived(one!)
     expect(store.getSnapshot().archivedRunning[0]?.stopping).toBe(true)
     await vi.advanceTimersByTimeAsync(6_000)
     expect(store.getSnapshot().archivedRunning[0]?.stopping).toBe(true)

@@ -472,10 +472,17 @@ or it cannot be told, and why.
 - **Git is told what to read**: this folder, and its own entry for it. It finds
   neither itself, so no setting (`core.worktree`) can have another folder judged
   in its place.
-- **What still runs keeps the folder.** A turn at work, or a terminal that runs
-  something, is said in the archive's notice with Stop beside Undo, because the
+- **What still runs keeps the folder.** A turn at work, a background task, a
+  terminal that runs something, or a message set for later is said in the archive's
+  notice with Stop beside Undo, because the
   row and the pane are gone and nothing else shows it. A terminal at its prompt
   ends with the folder. This is the one second button a toast may have.
+- **One question for all that runs** (`StillRunning`). Whether a folder may go, which
+  conversation the row names, what Stop ends and what the Inbox lists were four
+  questions, and three of them did not know background tasks: a server lost its
+  folder and nothing on the screen said that it ran. A kind of work that is added
+  there is known to all four. Removing or bringing back a worktree by hand, in the
+  sidebar or in History, asks it too and waits for turns and tasks.
 - **A folder and not a conversation.** Many old folders have no mark and were used
   by several conversations, a writer and its reader, and the ownership rule
   refuses those. Archive and the batch may take one when it holds only packages
@@ -499,11 +506,17 @@ or it cannot be told, and why.
   dropping its entries once at the end was not worth it: that is one of the sixteen,
   and a batch cut off in the middle would leave folders Git still lists.
 - **Stop only stops, and is there for as long as something runs.** A conversation
-  restored since is stopped and stays where it is. The notice leaves after ten
+  restored since is stopped and stays where it is; the Stop of a notice about
+  several leaves it alone. Stop holds the queue first, messages set for later
+  included: an agent can report the turn it stopped as one that ended by itself, and
+  the next message would begin unseen. The notice leaves after ten
   seconds, so the Inbox lists what runs, asked again every five seconds while there
   is any. A Stop can take ten seconds, so it is said at once that it was taken.
 - **One look, then one question.** The batch button waits until every folder has
-  been looked into. It used to grow from 5 to 25 under the pointer.
+  been looked into. It used to grow from 5 to 25 under the pointer. A check that
+  hangs may hold it for five seconds, and is then named as left out. Two folders are
+  looked into first and the others after the first answer: six at once share the
+  disk, and the first answer came as late as the sixth.
 - **Whoever takes packages says so**: Archive, Delete everywhere, and Remove when
   its Undo has ended, which names the conversation, because by then nothing on the
   screen does.

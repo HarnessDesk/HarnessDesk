@@ -16,6 +16,7 @@ import { createDetached, list as sessionList, removeCheckoutsLeftBehind, reposit
 import type { HostContext } from '../src/methods/context.js'
 import { gitMethods } from '../src/methods/git.js'
 import { worktreeMethods } from '../src/methods/worktrees.js'
+import { StillRunning, type RunsHere } from '../src/still-running.js'
 import { captureShellProject, shellProjectUnchanged } from '../src/shell-project.js'
 
 /**
@@ -84,6 +85,27 @@ const gone = async (path: string): Promise<boolean> => {
   }
 }
 
+test('a worktree listed in the history stays while something runs in it, also when that starts during the look', async () => {
+  const { repo, beside, state } = await seedRepo()
+  const ours = await createDetached(repo, { name: 'draft', at: (await git(repo, 'rev-parse', 'HEAD')).trim(), stateDir: state })
+  const own = join(beside, 'own')
+  await git(repo, 'worktree', 'add', '-q', '-b', 'own', own)
+  for (const path of [ours, own]) for (const kind of ['task', 'turn'] as const) for (const late of [false, true]) {
+    let asked = 0
+    class Runs extends StillRunning {
+      override in(): readonly RunsHere[] { return late && asked++ === 0 ? [] : [{ kind, chat: null }] }
+    }
+    const ctx = {
+      state: { directory: state }, workspaces: { confineGitRoot: async () => repo }, sessionWorktrees: { removedByHand: async () => {} },
+      stillRunning: new Runs(() => [], { openedIn: () => [], activity: async () => ({ ids: [] }) }),
+    } as unknown as HostContext
+    const refused = await gitMethods['git/worktreeRemove'](ctx, { root: repo, path }).catch((error: unknown) => error)
+    assert.equal(await gone(path), false, `${kind}, late: ${late}`)
+    assert.match(String(refused), kind === 'task' ? /A background task still runs in .* Remove it once it is stopped\./ : /is still working\. Remove it once its turn ends\./)
+    assert.equal(await git(path, 'status', '--porcelain'), '')
+  }
+})
+
 for (const route of ['History', 'conversation'] as const) {
   test(`${route} removal keeps the only checkout holding a detached commit`, async () => {
     const { repo, state } = await seedRepo()
@@ -103,6 +125,7 @@ for (const route of ['History', 'conversation'] as const) {
       worktrees: new Worktrees(state),
       registry: { snapshot: () => [] },
       sessionWorktrees: { removedByHand: async () => {} },
+      stillRunning: new StillRunning(() => [], { openedIn: () => [], activity: async () => ({ ids: [] }) }),
     } as unknown as HostContext
     const read = async () => {
       const held = route === 'History'

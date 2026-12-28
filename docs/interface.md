@@ -1211,12 +1211,17 @@ key or settings file inside build output, a
 detached checkout or another active conversation keeps the checkout, and the
 notice names the files. What cannot be read keeps it too, with the reason.
 
-**Archiving a conversation that is still busy says so**: "It is still working." or
-"Its terminal still runs python3.", with **Stop** beside Undo. Its worktree stays,
+**Archiving a conversation that is still busy says so**: "It is still working.",
+"It waits for your approval.", "A background task still runs: npm run dev." or
+"Its terminal still runs python3.", with **Stop** beside Undo. A message set for
+later counts too. Its worktree stays,
 also once that has ended by itself, and is listed under **Kept worktrees**. Stop
-ends what runs and then does what Archive does. The notice says "Stopping…" at
-once and then how it ended. Several archived together get one notice, which names
-what stopped and has one Undo for all. As long as something runs, the Inbox lists
+ends what runs and then does what Archive does. Messages that wait behind the turn
+are held first, so none begins where nobody sees it. The notice says "Stopping…" at
+once and then how it ended, with **Restore** to take the conversation out of the
+archive. When a Stop fails, it says why and the button is **Stop again**.
+Several archived together get one notice, which names what stopped; its Stop leaves
+alone what was restored since. As long as something runs, the Inbox lists
 it under **Archived, still running** with the same Stop, because nothing else
 shows it. Restoring the conversation takes its notice away. A terminal at its
 prompt ends with the worktree.
@@ -1227,12 +1232,18 @@ and logs stays in the kept checkout. **Kept worktrees** lists the folders in
 Archive, with their Git state as it is read and the sizes known from before at
 once. A folder several
 conversations used is one row with all their names. A row shows the files that are
-only there; its name comes first, and what does not fit beside it goes below. The
-batch button says "Checking 5 of 40…" until every folder has been looked into. Then
+only there, an `.env`, a key or a database before the rest, and always how many
+more there are. Its name comes first, and what does not fit beside it goes below. Each
+row answers as soon as its folder has been looked into. The
+batch button says "Checking 5 of 40…" until then. One check that hangs holds it for
+five seconds; the others can go then, and the page says which one is left out. Then
 it counts the folders that hold only packages and what a build writes,
 and shows their total size, "at least 28 GB" while some are not measured. It keeps the branches, including their local
-commits. Every other folder requires an individual review. Folders in use stay, and
-a row is looked into again when a turn in its conversation has ended.
+commits. Beside it the page says how many stay and why, "10 stay: 5 with an .env, 3
+with uncommitted work, 2 in use"; pressing that shows only those. Each of them
+requires an individual review. A folder in use says by which conversation, with
+**Open**, or **Stop** when that one is archived. A row is looked into again when a
+turn in its conversation has ended.
 A review holds until something in the folder changes, however long the question
 stays open. Archive looks into each folder again before discarding it, and names any it could
 not discard with the reason. One that another window discarded first counts as discarded. "Discarding 12 of 32…" counts them as they go, and
@@ -3214,7 +3225,8 @@ If the desk cannot confirm whether a retry was accepted, it opens the
 conversation so the person can check what arrived.
 
 **Archived, still running** lists archived conversations that still work, or whose
-terminal still runs something, with what runs and a Stop for each. The rows leave
+background task or terminal still runs something, with a Stop for each. A row says
+more only when there is more to say: what runs, or that it waits for your approval. The rows leave
 when that ends or the conversation is restored; they are never read or cleared.
 
 Conversation warnings, context compaction and model changes stay as quiet

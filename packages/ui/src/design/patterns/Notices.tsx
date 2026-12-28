@@ -664,8 +664,8 @@ export interface InboxWaiting {
 export interface InboxRunning {
   readonly id: string
   readonly title: string
-  /** What runs, in words. */
-  readonly detail: string
+  /** What there is to say besides that it still runs, which the group's heading says for all of them. */
+  readonly detail?: string
   readonly stopping: boolean
   readonly onStop: () => void
 }

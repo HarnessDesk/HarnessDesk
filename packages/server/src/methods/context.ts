@@ -239,6 +239,8 @@ export interface HostContext {
   allowServersOutsideSandbox(caller: import('../servers.js').ServerCaller, command: string, signal: AbortSignal): Promise<'always' | 'once' | false>
   readonly storage: import('../storage.js').Storage
   readonly sessionWorktrees: import('../session-worktrees.js').SessionWorktrees
+  /** What still runs in a worktree or for a conversation: turns, background tasks and terminals. */
+  readonly stillRunning: import('../still-running.js').StillRunning
   readonly worktrees: Worktrees
   readonly team: Team
   /** The phone link's controls; refuses with `phone-link-unavailable` where the link is not running. */

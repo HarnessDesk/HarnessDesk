@@ -2280,10 +2280,13 @@ export interface HostMethods {
     /** Sentences for the notice. `warning`: why its worktree stays. `went`: what went with its worktree. `running`: what goes on unseen, which Stop ends. `aside`: where its folder stands, when it could not be put back. */
     result: { readonly warning?: string; readonly went?: string; readonly running?: string; readonly aside?: string } | null
   }
-  /** Archived conversations that still work, or whose terminals still run something. Nothing else on screen shows them. */
+  /**
+   * Archived conversations that still work, or whose background tasks or terminals still run something. Nothing else on
+   * screen shows them. `detail`: what there is to say of one besides that it is still working.
+   */
   'session/archivedRunning': {
     params: Record<string, never>
-    result: readonly { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly title: string | null; readonly running: string }[]
+    result: readonly { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly title: string | null; readonly running: string; readonly detail?: string }[]
   }
   /** Remove the desk's copy, or Undo during the body retention window. */
   'session/remove': {
@@ -2307,7 +2310,8 @@ export interface HostMethods {
       readonly aside?: string
       readonly holdsRepository: boolean
       readonly detached: boolean
-      readonly inUse: boolean
+      /** The conversations that keep it in use. One on the lists can be opened; what an `archived` one still runs can be stopped. */
+      readonly usedBy: readonly { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly title: string | null; readonly archived: boolean }[]
       /** Present only when the folder is eligible for batch discard. It says what was seen, and holds until that has changed on the disk. */
       readonly stamp: string | null
     }

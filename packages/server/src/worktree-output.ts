@@ -21,8 +21,10 @@ export interface Found { readonly own: readonly string[]; readonly repository: b
 
 /** Settings, keys and certificates, databases and their copies, installers and archives: never only build output. */
 const DATABASE = '(?:sqlite3?|db3?|mdb|realm|duckdb)(?:-wal|-shm|-journal)?'
-const OWN_NAME = new RegExp(`^(?:\\.(?:npmrc|netrc|pgpass|pypirc|htpasswd|git-credentials|dockercfg)|id_(?:rsa|dsa|ecdsa|ed25519).*|.*\\.(?:${[
-  'pem|key|p8|p12|pfx|crt|cer|der|csr|jks|keystore|kdbx|ppk|mobileprovision|provisionprofile',
+const KEYS = 'pem|key|p8|p12|pfx|crt|cer|der|csr|jks|keystore|kdbx|ppk|mobileprovision|provisionprofile'
+const SECRET = `\\.(?:npmrc|netrc|pgpass|pypirc|htpasswd|git-credentials|dockercfg)|id_(?:rsa|dsa|ecdsa|ed25519).*`
+const OWN_NAME = new RegExp(`^(?:${SECRET}|.*\\.(?:${[
+  KEYS,
   DATABASE, `${DATABASE}(?:[._-](?:bak|old|orig|backup|copy|\\d+)|~)+`,
   'dmg|pkg|ipa|apk|aab|exe|msi|deb|rpm|appimage|zip|7z|rar|gz|xz|tar(?:\\.[^.]+)?|tgz|txz',
 ].join('|')}))$`, 'is')
@@ -34,6 +36,21 @@ const isOwnName = (name: string): boolean => /^\.env/i.test(name) || OWN_NAME.te
 const OWN_WORD = /^(?:env|dotenv|keys?|creds?|passwd|passphrases?|(?:api|access|private|public|secret|auth|ssh|host|deploy|signing|encryption|license)keys?|\w*(?:secret|password|token|credential|account)s?)$/
 const saysOwn = (name: string): boolean =>
   name.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/).some(word => OWN_WORD.test(word))
+
+const IS_SECRET = new RegExp(`^(?:${SECRET}|.*\\.(?:${KEYS}))$`, 'is'), IS_DATABASE = new RegExp(`\\.${DATABASE}$`, 'i')
+/**
+ * What only a folder has, for a line that has room for a few names: settings,
+ * then keys and secrets, then databases, then the rest. A word in its name does
+ * not make a changed file of the project's a secret.
+ */
+export const worstFirst = (changed: readonly string[], own: readonly string[]): readonly string[] => {
+  const rank = (path: string, mine: boolean): number => {
+    const name = path.replace(/\/$/, '').split('/').at(-1)!
+    return /^\.env/i.test(name) ? 0 : IS_SECRET.test(name) || mine && saysOwn(name) ? 1 : IS_DATABASE.test(name) ? 2 : 3
+  }
+  return [...changed.map(path => ({ path, at: rank(path, false) })), ...own.map(path => ({ path, at: rank(path, true) }))]
+    .sort((a, b) => a.at - b.at).map(({ path }) => path)
+}
 
 /** Code for a machine, a font, a packed app: no build needs a name for it, and nobody writes one by hand. */
 const BINARY = /\.(?:wasm|py[cod]|class|o|a|so|dylib|dll|lib|pdb|rlib|rmeta|node|asar|blockmap|pcm|pch|dia|scan|priors|swift(?:module|doc|sourceinfo)|woff2?|ttf|otf|eot)$/is

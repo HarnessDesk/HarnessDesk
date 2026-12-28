@@ -847,6 +847,9 @@ const said = (held: GitWorktreeInventory): string => {
 
 // ------------------------------------------------------------------ remove
 
+/** `assertUnused` throws while something runs in the folder. It is asked with nothing between it and the removal. */
+interface RemoveOptions extends InventoryOptions { readonly assertUnused?: (path: string) => void }
+
 /**
  * Removes a worktree. The main checkout refuses always; a worktree holding
  * uncommitted work refuses unless `force`, with the files named — the same
@@ -860,9 +863,9 @@ export const remove = async (
   force: boolean,
   expect: string | undefined,
   stateDir: string,
-  inventoryOptions: InventoryOptions = {},
+  options: RemoveOptions = {},
 ): Promise<{ branch: string | null }> => withGitMutation(await repositoryRoot(root) ?? root,
-  () => removeInRepository(root, path, force, expect, stateDir, inventoryOptions))
+  () => removeInRepository(root, path, force, expect, stateDir, options))
 
 const removeInRepository = async (
   root: string,
@@ -870,7 +873,7 @@ const removeInRepository = async (
   force: boolean,
   expect: string | undefined,
   stateDir: string,
-  inventoryOptions: InventoryOptions,
+  { assertUnused, ...inventoryOptions }: RemoveOptions,
 ): Promise<{ branch: string | null }> => {
   assertWorktreeInPlace(path)
   const worktrees = await list(root, stateDir)
@@ -927,7 +930,10 @@ const removeInRepository = async (
     await look(here)
     await assertClean()
     await lookWhole(here)
-    await removeFolder(lookWhole, () => assertWorktreeInPlace(path, target))
+    await removeFolder(lookWhole, () => {
+      assertUnused?.(target)
+      assertWorktreeInPlace(path, target)
+    })
     return { branch: entry.branch }
   }
 
@@ -938,6 +944,7 @@ const removeInRepository = async (
     await look(null)
     await assertHead(entry, await worktreeEntryOf(target))
   }
+  assertUnused?.(target)
   assertWorktreeInPlace(path, target)
   try {
     // Nor can what is cut off be finished, so Git is given all the time it needs: killed, it leaves half.

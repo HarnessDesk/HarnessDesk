@@ -297,6 +297,22 @@ process.exit(status ?? 1)
   for (const { tree } of many) assert.equal(git(repo, 'rev-parse', tree.branch!), tree.head)
 })
 
+test('Git that stumbles over another worktree going away is asked again', async t => {
+  const { root, host, keep } = await fixture(t), shim = join(root, 'shim'), failed = join(root, 'failed')
+  const { tree, chat } = await keep('Beside another', PACKAGES)
+  const { stamp } = await host.call('session/keptWorktreeReview', chat)
+  await put(shim, { git: `#!/bin/sh
+case " $* " in *" worktree remove "*) if [ ! -e '${failed}' ]; then : > '${failed}'; echo 'fatal: failed to read .git/worktrees/other/commondir: No such file or directory' >&2; exit 128; fi;; esac
+exec '${real}' "$@"
+` })
+  execFileSync('chmod', ['755', join(shim, 'git')])
+  const before = process.env['PATH']
+  process.env['PATH'] = `${shim}${delimiter}${before}`
+  try { await host.call('session/discardIgnoredWorktree', { ...chat, stamp: stamp! }) } finally { process.env['PATH'] = before }
+  assert.equal(await exists(failed), true)
+  assert.equal(await exists(tree.path), false)
+})
+
 test('Stop on a conversation that is out of the archive by then only stops it', async t => {
   const { host, open, state } = await fixture(t)
   const { tree, chat } = await open('Working', PACKAGES)
@@ -322,6 +338,85 @@ test('what runs for an archived conversation is listed until it ends', async t =
   assert.deepEqual(await host.call('session/archivedRunning', {}), [{ ...chat, title: 'Tidy the shelf', running: 'It is still working.' }])
   await host.call('session/archive', { ...chat, archived: true, stop: true })
   assert.deepEqual(await host.call('session/archivedRunning', {}), [])
+})
+
+test('Stop on an archived conversation holds what waits behind its turn', async t => {
+  const { host, runtime, open } = await fixture(t)
+  const { chat } = await open('Working', PACKAGES)
+  await host.call('turn/send', { ...chat, input: [{ type: 'text', text: 'Keep working' }] })
+  // An agent may report the turn it stopped as one that ended by itself.
+  const session = runtime.sessions.get(chat.sessionId)!
+  session.interrupt = async () => session.finish('done')
+  await host.call('turn/queue', { ...chat, input: [{ type: 'text', text: 'And then the next one' }] })
+  await host.call('session/archive', { ...chat, archived: true })
+  await host.call('session/archive', { ...chat, archived: true, stop: true })
+  await new Promise(resolve => setTimeout(resolve, 200))
+  const record = host.registry.get(chat.runtime, chat.sessionId)!
+  assert.equal(record.running.size, 0, 'no turn begins where nobody sees it')
+  assert.equal(record.queue.messages.length, 1, 'the message is kept, for when the conversation is back')
+  assert.deepEqual(await host.call('session/archivedRunning', {}), [])
+})
+
+const TASK = { id: 't1', kind: 'command', label: 'npm run dev', state: 'running', stoppable: true } as const
+
+test('a background task that still runs keeps the worktree, is listed, and ends with Stop', async t => {
+  const { host, runtime, open, state } = await fixture(t)
+  const { tree, chat } = await open('Serving', PACKAGES)
+  runtime.tasks.put(chat.sessionId, [TASK])
+  const running = 'A background task still runs: npm run dev.'
+  assert.deepEqual(await host.call('session/archive', { ...chat, archived: true }), { running, warning: 'Its worktree stays.' })
+  assert.equal(await exists(join(tree.path, 'node_modules')), true)
+  assert.equal(await state(chat), 'kept')
+  assert.deepEqual((await host.call('session/archivedRunning', {})).map(({ sessionId, running, detail }) => [sessionId, running, detail]), [[chat.sessionId, running, running]])
+  const review = await host.call('session/keptWorktreeReview', chat)
+  assert.deepEqual([review.stamp, review.usedBy.map(({ sessionId, archived }) => [sessionId, archived])], [null, [[chat.sessionId, true]]])
+  await assert.rejects(host.call('session/worktreePreview', chat), /A background task still runs in this worktree/)
+  assert.match((await host.call('session/archive', { ...chat, archived: true, stop: true }))?.went ?? '', /packages and build output/)
+  assert.equal(runtime.taskLists.get(chat.sessionId)![0]!.state, 'stopped')
+  assert.equal(await exists(tree.path), false)
+})
+
+test('a task that another conversation runs in the worktree keeps it too', async t => {
+  const { host, repo, runtime, open, talk } = await fixture(t)
+  const { tree, chat } = await open('Served', PACKAGES), other = await talk(repo)
+  runtime.tasks.put(other.sessionId, [{ ...TASK, cwd: tree.path }])
+  assert.match((await host.call('session/archive', { ...chat, archived: true }))?.warning ?? '', /because a background task still runs in it/)
+  assert.equal(await exists(join(tree.path, 'node_modules')), true)
+  assert.deepEqual((await host.call('session/keptWorktreeReview', chat)).usedBy.map(({ sessionId, archived }) => [sessionId, archived]), [[other.sessionId, false]])
+})
+
+test('an archived conversation that waits for an approval says that', async t => {
+  const { host, runtime, open } = await fixture(t)
+  const { chat } = await open('Asking', PACKAGES)
+  await host.call('turn/send', { ...chat, input: [{ type: 'text', text: 'Clean up' }] })
+  void runtime.sessions.get(chat.sessionId)!.askApproval('a1' as never).catch(() => {})
+  await until('the approval', () => host.registry.get(chat.runtime, chat.sessionId)!.approvals.size > 0)
+  assert.equal((await host.call('session/archive', { ...chat, archived: true }))?.running, 'It waits for your approval.')
+  assert.equal((await host.call('session/archivedRunning', {}))[0]?.detail, 'It waits for your approval.')
+})
+
+test('a message set for later keeps the worktree it will work in, and Stop holds it', async t => {
+  const { host, open } = await fixture(t)
+  const { tree, chat } = await open('Later', PACKAGES)
+  await host.call('turn/queue', { ...chat, input: [{ type: 'text', text: 'Run the tests again' }], sendAt: Date.now() + 60_000 })
+  assert.equal((await host.call('session/archive', { ...chat, archived: true }))?.running, 'A message to it is still to go out.')
+  assert.equal(await exists(join(tree.path, 'node_modules')), true)
+  assert.equal((await host.call('session/archivedRunning', {})).length, 1)
+  await host.call('session/archive', { ...chat, archived: true, stop: true })
+  assert.deepEqual(await host.call('session/archivedRunning', {}), [])
+  assert.equal(await exists(tree.path), false)
+  const [message] = host.registry.get(chat.runtime, chat.sessionId)!.queue.messages
+  assert.equal(message?.held, 'It was stopped in the archive.', 'it is kept, and waits for the person')
+})
+
+test('settings, keys and databases come first among what only the folder has', async t => {
+  const { host, keep } = await fixture(t)
+  const logs = Object.fromEntries(Array.from({ length: 30 }, (_, at) => [`a${at}.log`, 'a line']))
+  const { chat } = await keep('Own', { ...logs, 'shop.sqlite': 'rows', 'server.pem': 'synthetic', '.env.local': 'KEY=synthetic', '.env': 'KEY=synthetic', 'plan.txt': 'x' })
+  const review = await host.call('session/keptWorktreeReview', chat)
+  assert.deepEqual(new Set(review.own.slice(0, 2).map(path => path.split('/').at(-1))), new Set(['.env', '.env.local']))
+  assert.deepEqual(review.own.slice(2, 4), ['server.pem', 'shop.sqlite'])
+  assert.deepEqual([review.own.length, review.ownCount], [20, 35])
 })
 
 test('Delete everywhere and Remove say what went with the worktree', async t => {
@@ -393,7 +488,7 @@ test('a worktree whose folder could not be put back is told where it stands, ope
   assert.equal(await state(chat), 'kept')
 
   const review = await host.call('session/keptWorktreeReview', chat)
-  assert.deepEqual([review.aside, review.stamp, review.inUse], [folder, null, false])
+  assert.deepEqual([review.aside, review.stamp, review.usedBy], [folder, null, []])
   assert.ok(review.unread!.includes('could not be put back'), review.unread!)
   const [row, ...more] = await host.call('storage/kept', {})
   assert.deepEqual([more.length, row!.sessionId, row!.path, row!.aside], [0, chat.sessionId, tree.path, folder])

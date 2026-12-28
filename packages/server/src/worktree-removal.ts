@@ -89,6 +89,23 @@ export const prepareRemoval = async (main: string, path: string, locked = false)
   return (look, ready) => removePrepared({ path, entry, command, locked, look, ready })
 }
 
+/**
+ * Git reads the entry of every worktree of the project first, and gives up when
+ * one goes while it reads: another removal beside this one. The folder was
+ * judged and nothing of it is gone, so Git is asked again.
+ */
+const askGit = async (command: readonly string[], stands: () => Promise<boolean>): Promise<void> => {
+  for (let left = 3; ; left--) {
+    try {
+      await run('git', command, { timeout: CHECKOUT_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024 })
+      return
+    } catch (error) {
+      if (!left || (error as { killed?: boolean }).killed || !await stands()) throw error
+      await new Promise(resolve => setTimeout(resolve, 50))
+    }
+  }
+}
+
 const removePrepared = async ({ path, entry, command, locked, look, ready }: {
   readonly path: string; readonly entry: string; readonly command: readonly string[]; readonly locked: boolean; readonly look: LastLook; readonly ready?: (() => void) | undefined
 }): Promise<void> => {
@@ -113,7 +130,7 @@ const removePrepared = async ({ path, entry, command, locked, look, ready }: {
       throw error
     }
     try {
-      await run('git', command, { timeout: CHECKOUT_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024 })
+      await askGit(command, async () => await isWhole(entry) && !existsSync(path))
     } catch (error) {
       // Cut off with the entry already in pieces, there is no worktree to go back to. Nor is there where a program has made
       // the folder again meanwhile: Git refuses that one, it stays as it is, and what goes was judged. The entry goes without Git.

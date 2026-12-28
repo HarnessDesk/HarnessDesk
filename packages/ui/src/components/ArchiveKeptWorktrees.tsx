@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { HostResult, SessionSummary, StorageUsage } from '@harnessdesk/protocol'
-import { Button, Chip, ConfirmDialog, InlineParts, Note, NoteList, Row, Rows, RowValue, Section } from '../design'
+import { Button, Chip, ConfirmDialog, InlineName, InlineParts, Note, NoteList, Row, Rows, RowValue, Section } from '../design'
 import { countOf } from '../lib/archived'
 import { sessionLabel } from '../lib/sessions'
 import { storageSize } from '../lib/storage-size'
@@ -9,8 +9,22 @@ import { AT_ONCE, discardKept, pointerOf, saidOf, setDiscardBatch, showDiscardBa
 
 type Review = HostResult<'session/keptWorktreeReview'>
 const labelOf = (summary: SessionSummary) => sessionLabel(summary.title, summary.preview)
-/** What is only in the folder, as short as a chip: two names and how many more. */
-const ownOf = ({ own, ownCount }: Review) => `${own.slice(0, 2).join(', ')}${ownCount > 2 ? ` +${ownCount - 2}` : ''}`
+const titleOf = ({ title }: { readonly title: string | null }) => sessionLabel(title, null)
+/** How long one check may hold the button that waits for all of them. */
+const PATIENCE_MS = 5_000
+const FIRST = 2
+/** Why one stays, in the words of a count: `5 with an .env`. */
+const staysFor = (review: Review | null): string => !review ? 'that could not be read' : review.usedBy.length ? 'in use'
+  : review.aside ? 'that could not be put back' : review.own.some(path => /(?:^|\/)\.env[^/]*$/i.test(path)) ? 'with an .env'
+  : review.modified ? 'with uncommitted work' : review.ownCount ? 'with files only there'
+  : review.holdsRepository ? 'with another repository' : review.detached ? 'on no branch' : 'that could not be read'
+/** The reasons with their numbers, the most common first. */
+const reasonsOf = (reviews: readonly (Review | null)[]): string => {
+  if (reviews.length === 1) return `1 stays: ${staysFor(reviews[0]!)}`
+  const counts = new Map<string, number>()
+  for (const why of reviews.map(staysFor)) counts.set(why, (counts.get(why) ?? 0) + 1)
+  return `${reviews.length} stay: ${[...counts].sort((a, b) => b[1] - a[1]).map(([why, count]) => `${count} ${why}`).join(', ')}`
+}
 /** What they take together, as far as it is known. */
 const totalOf = (rows: readonly KeptWorktree[]): { readonly size: string; readonly all: boolean } | null => {
   const known = rows.flatMap(row => row.bytes === null ? [] : [row.bytes])
@@ -88,14 +102,27 @@ export const ArchiveKeptWorktrees = ({ sessions, active, arrive, onReview, onDis
     if (document.activeElement === document.body) (action.current ?? ended.current)?.focus({ preventScroll: true })
   }, [running])
 
+  /** The ones whose check has gone on for too long to wait for. It goes on, and its answer still counts. */
+  const [slow, setSlow] = useState<ReadonlySet<string>>(new Set())
   /** What each row's conversations had done when its folder was read. */
   const readAt = useRef(new Map<string, string>())
   const lookInto = useCallback(async ({ path, summary }: Kept[number], lifetime: AbortSignal): Promise<Review | null | undefined> => {
     readAt.current.set(path, steps.current.get(path) ?? '')
     const signal = AbortSignal.any([lifetime, AbortSignal.timeout(30_000)])
+    const patience = setTimeout(() => setSlow(was => new Set(was).add(path)), PATIENCE_MS)
     const review = await store.transport.request('session/keptWorktreeReview', pointerOf(summary), { signal }).catch(() => null)
+    clearTimeout(patience)
+    setSlow(was => was.has(path) ? new Set([...was].filter(one => one !== path)) : was)
     return lifetime.aborted ? undefined : review
   }, [store])
+  /** The same, with the answer on its row. Whether there was one. */
+  const look = useCallback(async (row: Kept[number], lifetime: AbortSignal): Promise<boolean> => {
+    const review = await lookInto(row, lifetime)
+    if (review === undefined) return false
+    known.current = new Map(known.current).set(row.path, review)
+    setReviews(known.current)
+    return true
+  }, [lookInto])
 
   useEffect(() => {
     if (!active || !kept.length) return
@@ -108,17 +135,20 @@ export const ArchiveKeptWorktrees = ({ sessions, active, arrive, onReview, onDis
     const unread = kept.filter(({ path }) => !(running && byPath.has(path)) && !held.has(path))
     known.current = byPath
     setReviews(byPath)
+    let started = 0
+    const start = (upTo: number): void => { for (; started < upTo; started++) void read() }
     const read = async () => {
       while (!readLifetime.signal.aborted && next < unread.length) {
-        const row = unread[next++]!, review = await lookInto(row, readLifetime.signal)
-        if (review === undefined) return
-        known.current = new Map(known.current).set(row.path, review)
-        setReviews(known.current)
+        // One that hangs does not keep the next from being looked into.
+        await Promise.race([look(unread[next++]!, readLifetime.signal), new Promise(resolve => setTimeout(resolve, PATIENCE_MS))])
+        start(AT_ONCE)
       }
     }
-    for (let at = 0; at < AT_ONCE; at++) void read()
-    return () => readLifetime.abort()
-  }, [active, kept, lookInto, running, held, back])
+    // Two first: six share the disk and the processors, and the first answer would come as late as the sixth.
+    start(FIRST)
+    const others = setTimeout(() => start(AT_ONCE), 1_000)
+    return () => { clearTimeout(others); readLifetime.abort() }
+  }, [active, kept, look, running, held, back])
 
   // A turn that ends changes what its folder holds, and lets go of one in use. Only those are looked into again.
   useEffect(() => {
@@ -126,14 +156,9 @@ export const ArchiveKeptWorktrees = ({ sessions, active, arrive, onReview, onDis
     const lifetime = new AbortController(), open = new Set<string>()
     for (const row of kept) {
       const review = known.current.get(row.path)
-      if (review === undefined || held.has(row.path) || !review?.inUse && readAt.current.get(row.path) === steps.current.get(row.path)) continue
+      if (review === undefined || held.has(row.path) || !review?.usedBy.length && readAt.current.get(row.path) === steps.current.get(row.path)) continue
       open.add(row.path)
-      void lookInto(row, lifetime.signal).then(review => {
-        if (review === undefined) return
-        open.delete(row.path)
-        known.current = new Map(known.current).set(row.path, review)
-        setReviews(known.current)
-      })
+      void look(row, lifetime.signal).then(told => { if (told) open.delete(row.path) })
     }
     // Cut off by the next change, it is due again.
     return () => { lifetime.abort(); for (const path of open) readAt.current.delete(path) }
@@ -173,20 +198,40 @@ export const ArchiveKeptWorktrees = ({ sessions, active, arrive, onReview, onDis
     return review?.stamp ? [{ path, summary, label, stamp: review.stamp, bytes: sizes.get(path) ?? null }] : []
   })
   // One look at all of them, then one question: a number that grows under the pointer is not one to press.
-  const looked = kept.filter(({ path }) => byPath.has(path)).length, looking = looked < kept.length
+  const looked = kept.filter(({ path }) => byPath.has(path)).length
+  const late = kept.filter(({ path }) => !byPath.has(path) && slow.has(path)), looking = looked + late.length < kept.length
+  /** Looked into, and not for the batch. */
+  const staying = kept.filter(({ path }) => byPath.has(path) && !byPath.get(path)?.stamp)
+  const [onlyStaying, setOnlyStaying] = useState(false)
+  const filtered = onlyStaying && staying.length > 0
+  const lateSaid = late.length === 1 ? `“${late[0]!.label}” is still being checked` : late.length ? `${late.length} are still being checked` : ''
+  const staySaid = [staying.length > 0 && reasonsOf(staying.map(({ path }) => byPath.get(path) ?? null)), lateSaid].filter(Boolean).join('. ')
+
+  /** Stop was pressed on their row, and the desk has not answered yet. */
+  const [ending, setEnding] = useState<ReadonlySet<string>>(new Set())
+  const stopUse = async (row: Kept[number], user: Review['usedBy'][number]): Promise<void> => {
+    setEnding(was => new Set(was).add(row.path))
+    await store.stopArchived(user)
+    // Whatever it left, the row says what is true now.
+    await look(row, AbortSignal.timeout(30_000))
+    setEnding(was => new Set([...was].filter(one => one !== row.path)))
+  }
   const done = batch ? batch.discarded.size + batch.problems.length : 0
 
   if (!kept.length && !batch && !confirmed) return null
   return (
     <Section ref={here} title="Kept worktrees" action={(running || kept.length > 0) && <InlineParts>
+      {!running && staySaid && (staying.length > 0 && staying.length < kept.length
+        ? <Button variant="outline" size="sm" aria-pressed={filtered} title={filtered ? 'Show all of them' : 'Show only the ones that stay'} onClick={() => setOnlyStaying(!filtered)}>{staySaid}</Button>
+        : <RowValue>{staySaid}</RowValue>)}
       {running && <RowValue numeric><span role="status">Discarding {Math.min(done + 1, batch.worktrees.length)} of {batch.worktrees.length}…</span></RowValue>}
-      <Button ref={action} variant="outline" size="sm" focusableWhenDisabled
-        disabled={running ? batch.stopped : looking || !candidates.length || result?.problems.some(problem => problem.outcome === 'checking')}
+      {(running || looking || candidates.length > 0) && <Button ref={action} variant="outline" size="sm" focusableWhenDisabled
+        disabled={running ? batch.stopped : looking || result?.problems.some(problem => problem.outcome === 'checking')}
         title={running ? 'The folders in hand are finished first' : undefined}
         onClick={() => running ? stopDiscarding(store) : setConfirmed(candidates)}>
         {running ? batch.stopped ? 'Stopping…' : 'Stop' : looking ? `Checking ${looked} of ${kept.length}…`
-          : candidates.length ? `Discard ${candidates.length}${amountOf(candidates)}…` : 'Discard'}
-      </Button>
+          : `Discard ${candidates.length}${amountOf(candidates)}…`}
+      </Button>}
     </InlineParts>}>
       {result && <Note ref={ended} tabIndex={-1} tone={result.problems.length ? 'warn' : undefined} role="status">
         {saidOf(result)}
@@ -198,30 +243,36 @@ export const ArchiveKeptWorktrees = ({ sessions, active, arrive, onReview, onDis
         </NoteList>}
       </Note>}
       <Rows>
-        {kept.map(({ path, label, summary }) => {
-          const review = byPath.get(path), bytes = sizes.get(path)
+        {(filtered ? staying : kept).map(row => {
+          const { path, label, summary } = row, review = byPath.get(path), bytes = sizes.get(path), user = review?.usedBy[0]
+          const mine = user?.sessionId === summary.id && user.runtime === summary.runtime
           const status = review === undefined ? 'Checking…' : review === null ? 'Unavailable'
             : review.aside ? 'Could not be put back' : review.unread ? review.unread[0]!.toUpperCase() + review.unread.slice(1) : (review.modified ? 'Uncommitted changes' : review.detached ? 'Detached' : null)
-          const chips = (status || review?.ownCount || review?.inUse || review?.holdsRepository) && <InlineParts>
+          const chips = (status || review?.ownCount || user || review?.holdsRepository) && <InlineParts>
             {status && <Chip size="sm" tone={review ? 'warning' : 'neutral'} title={review?.aside && review.unread}>{status}</Chip>}
-            {!!review?.ownCount && <Chip size="sm" tone="warning" title={`Only here: ${review.own.join(', ')}${review.ownCount > review.own.length ? ` and ${review.ownCount - review.own.length} more` : ''}`}>{ownOf(review)}</Chip>}
+            {!!review?.ownCount && <Chip size="sm" tone="warning" title={`Only here: ${review.own.join(', ')}${review.ownCount > review.own.length ? ` and ${review.ownCount - review.own.length} more` : ''}`}>
+              <InlineName trail={review.ownCount > 2 && <span>+{review.ownCount - 2}</span>}>{review.own.slice(0, 2).join(', ')}</InlineName></Chip>}
             {review?.holdsRepository && <Chip size="sm" tone="warning">Holds another repository</Chip>}
-            {review?.inUse && <Chip size="sm" tone="neutral">In use</Chip>}
+            {user && <Chip size="sm" tone="neutral">{mine ? 'Still running'
+              : <InlineName trail={review.usedBy.length > 1 && <span>+{review.usedBy.length - 1}</span>}>{`In use by “${titleOf(user)}”`}</InlineName>}</Chip>}
           </InlineParts>
           return <Row key={path} kind="record" layout="record" title={label} tooltip={review?.aside ?? path}
             titleChip={chips} control={<>
               <RowValue numeric>{bytes !== undefined ? storageSize(bytes)
                 : <span title={!usage || usage.computing ? 'Measuring size' : 'Size unavailable'}>—</span>}</RowValue>
               {review?.aside ? <Button variant="outline" size="sm" aria-label={`Open the folder of ${label}`} onClick={() => void store.revealWorktree(summary.runtime, summary.id)}>Open folder</Button>
-                : <Button variant="outline" size="sm" aria-label={`Review ${label} worktree`}
-                  disabled={held.has(path) || review?.inUse} onClick={() => onReview(summary)}>Review</Button>}
+                : user?.archived ? <Button variant="outline" size="sm" aria-label={`Stop ${titleOf(user)}`} focusableWhenDisabled disabled={ending.has(path)}
+                  onClick={() => void stopUse(row, user)}>{ending.has(path) ? 'Stopping…' : 'Stop'}</Button>
+                : user ? <Button variant="outline" size="sm" aria-label={`Open ${titleOf(user)}`} onClick={() => void store.openSession(user.sessionId, { runtime: user.runtime })}>Open</Button>
+                : review !== undefined && <Button variant="outline" size="sm" aria-label={`Review ${label} worktree`}
+                  disabled={held.has(path)} onClick={() => onReview(summary)}>Review</Button>}
             </>} />
         })}
       </Rows>
       {active && confirmed && <ConfirmDialog title={`Discard ${countOf(confirmed.length)}?`}
         tone="destructive" confirmLabel={`Discard ${confirmed.length}`}
         onCancel={() => setConfirmed(null)} onConfirm={() => { pressed.current = true; setConfirmed(null); void discardKept(store, confirmed) }}>
-        <p>They hold only packages and build output{sizeOf(confirmed)}. Their branches are kept.</p>
+        <p>{confirmed.length === 1 ? 'It holds' : 'They hold'} only packages and build output{sizeOf(confirmed)}. {confirmed.length === 1 ? 'Its branch is' : 'Their branches are'} kept.{lateSaid && ` ${lateSaid}, so ${late.length === 1 ? 'it is' : 'they are'} left out.`}</p>
       </ConfirmDialog>}
     </Section>
   )

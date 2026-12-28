@@ -9,6 +9,12 @@ export const countOf = (count: number): string => `${count} ${count === 1 ? 'wor
 export const wentWithPackages = (count: number): string =>
   `${countOf(count)} ${count === 1 ? 'was removed with its' : 'were removed with their'} packages and build output.`
 
+/** What an agent answered, as a sentence that can follow another. */
+export const asSentence = (text: string): string => {
+  const said = text.trim()
+  return said && `${said[0]!.toUpperCase()}${said.slice(1)}${/[.!?…]$/.test(said) ? '' : '.'}`
+}
+
 /** Three by name, the rest by number. Empty when none has a name. */
 export const namesOfArchived = (rows: readonly Archived[]): string => {
   const names = rows.flatMap(row => row.label ? [`"${row.label}"`] : [])

@@ -162,8 +162,12 @@ export class Terminals {
   #open(): TerminalRecord[] { return [...this.#records.values()].filter(record => record.exitCode === null) }
 
   /** Whether a terminal that has not ended was opened in this folder. */
-  openIn(folder: string): boolean {
-    return this.#open().some(record => pathWithin(folder, canonicalPath(record.cwd)))
+  openedIn(folder: string): readonly ({ readonly runtime: RuntimeId; readonly sessionId: SessionId } | null)[] {
+    return this.#open().filter(record => pathWithin(folder, canonicalPath(record.cwd))).map(({ owner }) => {
+      if (owner === null) return null
+      const [runtime, sessionId] = JSON.parse(owner) as [RuntimeId, SessionId]
+      return { runtime, sessionId }
+    })
   }
 
   /** The open terminals of a conversation and, when nobody else uses it, of its worktree. One at its prompt runs nothing. */

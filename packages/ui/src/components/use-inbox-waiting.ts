@@ -108,7 +108,7 @@ export const useInboxWaiting = (consent?: (id: string) => void, reviewStart?: (i
     })
   }), [tasks, sessions, history, historyIdentity, store])
   const running = useMemo(() => (archivedRunning ?? []).map(row => ({ id: `${row.runtime}:${row.sessionId}`, title: sessionLabel(row.title, null),
-    detail: row.running, stopping: row.stopping === true, onStop: () => store.stopArchived(row) })), [archivedRunning, store])
+    ...(row.detail ? { detail: row.detail } : {}), stopping: row.stopping === true, onStop: () => void store.stopArchived(row) })), [archivedRunning, store])
   return useMemo(() => {
     const starts = reviewStart ? failedStarts.map(start => ({
       id: `failed-start:${start.id}`,

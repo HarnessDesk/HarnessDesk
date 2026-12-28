@@ -1183,8 +1183,7 @@ for (const [verb, params] of [
       remember: async () => {}, prepare: async () => ({}), endingFolder: () => null, cleanup: async () => ({}),
     } as unknown as HostContext['sessionWorktrees'],
     // Archive says what still runs; here nothing is open.
-    registry: { get: () => undefined } as unknown as HostContext['registry'],
-    terminals: { activity: async () => ({ ids: [] }) } as unknown as HostContext['terminals'],
+    stillRunning: { of: async () => ({ terminals: [] }) } as unknown as HostContext['stillRunning'],
     // Archive reads the worktree setting; none stored is the default.
     state: { state: { preferences: {} } } as unknown as HostContext['state'] })
   try {
