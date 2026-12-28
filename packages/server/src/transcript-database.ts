@@ -314,10 +314,11 @@ export class TranscriptDatabase {
 /**
  * Reads a save back over a connection of its own, and can tell afterwards whether the file has been written since.
  *
- * SQLite's `data_version` moves when any other connection commits, and `total_changes()` when this one does. Both are
- * read before the body is, so an equal pair later means the body that was read is still the one on disk. An open
+ * SQLite's `data_version` moves when any other connection commits, and `total_changes()` when this one does. An open
  * connection follows a file that is moved away, so which file the path names is compared as well. A file another
- * program overwrites in place, past SQLite, is not noticed here, nor by any reader already open.
+ * program overwrites in place, past SQLite, moves none of those, though a fresh full read can find the turn gone:
+ * the size and change time of the database and of its `-wal` are compared for that. All of it is taken before the
+ * body is read, so an equal reading later means nothing seen here has written since.
  */
 export class DurableReadback {
   #before: string | null = null
@@ -337,8 +338,11 @@ export class DurableReadback {
     try {
       const version = this.database.db.prepare('PRAGMA data_version').get()?.data_version
       const changes = this.database.db.prepare('SELECT total_changes() AS changes').get()?.changes
-      const { dev, ino } = statSync(this.database.file, { bigint: true })
-      return Number.isSafeInteger(version) && Number.isSafeInteger(changes) ? `${version}:${changes}:${dev}:${ino}` : null
+      const file = statSync(this.database.file, { bigint: true })
+      // SQLite's own name for the file: its -wal lies beside that one, also when the path given is a link.
+      const wal = statSync(`${this.database.db.location()}-wal`, { bigint: true })
+      return Number.isSafeInteger(version) && Number.isSafeInteger(changes)
+        ? [version, changes, file.dev, file.ino, file.size, file.ctimeNs, wal.size, wal.ctimeNs].join(':') : null
     } catch { return null }
   }
 

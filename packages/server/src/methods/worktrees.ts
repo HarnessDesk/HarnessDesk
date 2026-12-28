@@ -4,7 +4,7 @@ import { isBusy, type HostParams } from '@harnessdesk/protocol'
 
 import type { EffectStarted } from '../dispatch-admission.js'
 import { inventory, WorktreeInventoryChanged } from '../git-worktree.js'
-import { confineToOpenRepository, openRepositoryRoot, repositoryRoot, worktreeRemovalBlock } from '../worktree.js'
+import { assertWorktreeInPlace, confineToOpenRepository, openRepositoryRoot, repositoryRoot, worktreeRemovalBlock } from '../worktree.js'
 import { canonicalPath, pathWithin } from '../path-identity.js'
 import { assertAbsolute, confineWorkspaceAction, workspaceActionPath } from '../workspace.js'
 import type { HostContext, MethodsUnder } from './context.js'
@@ -64,6 +64,7 @@ export const worktreeMethods = {
   'worktree/changes': async (ctx, params) => {
     await confineToOpenRepository(params.path, await ctx.workspaces.openRoots(params.path, 'repository'))
     if (params.forRemoval) {
+      assertWorktreeInPlace(params.path)
       const held = await inventory(params.path, { allChanges: true })
       const removalBlocked = await worktreeRemovalBlock(params.path, canonicalPath(params.path), ctx.state.directory)
       return { ...await ctx.worktrees.changes(params.path, held), stateId: held.stateId, removalBlocked }
@@ -78,13 +79,15 @@ export const worktreeMethods = {
     // A conversation mid-turn in the worktree would lose whatever it writes after
     // the folder goes, so the removal is held while any session in it is working.
     const assertUnused = (path: string): void => {
+      // `target` is already resolved, so the path the person was shown is checked here.
+      assertWorktreeInPlace(params.path, target)
       const working = ctx.registry.snapshot().some(session =>
         (isBusy(session) || (ctx.registry.get(session.runtime, session.id)?.running.size ?? 0) > 0) &&
         pathWithin(path, canonicalPath(session.cwd)))
       if (working) throw new Error(`A conversation in ${params.path} is still working. Remove it once its turn ends.`)
     }
     assertUnused(target)
-    return ctx.worktrees.remove(target, {
+    const removed = await ctx.worktrees.remove(target, {
       force: params.force,
       assertUnused,
       reviewedInventory: async (path) => {
@@ -99,6 +102,8 @@ export const worktreeMethods = {
         return held
       },
     })
+    await ctx.sessionWorktrees.removedByHand(target)
+    return removed
   },
 
   'worktree/bringHome': async (ctx, params) => {
@@ -113,7 +118,7 @@ export const worktreeMethods = {
       return (cwd === target || cwd.startsWith(target + sep)) && isBusy(session)
     })
     if (working) throw new Error(`A conversation in ${params.path} is still working. Bring it back once its turn ends.`)
-    return ctx.worktrees.bringHome(params.path)
+    return ctx.worktrees.bringHome(params.path, await ctx.sessionWorktrees.namesAt(canonicalPath(params.path)))
   },
 
   'worktree/mergeState': async (ctx, params) => {

@@ -1205,9 +1205,17 @@ conversation also closes the browser it worked in.
 **Review** opens the individual confirmation, which names what will be lost
 and asks again if that inventory changes, files inside submodules included. A kept detached checkout stays
 even after confirmation: create or check out a branch at its current commit
-before discarding its folder. Returning to the conversation
-puts the worktree back from its branch; if the branch is gone, it opens in the
-main checkout and says so.
+before discarding its folder. Archive, Discard, Storage and "Bring it back" act
+only on the conversation's own worktree: never on a link at its path, and
+otherwise only when the mark HarnessDesk leaves in Git's own entry for the
+worktree names the conversation. A worktree without a mark, from before there
+were marks or made by you, counts while Git still has it under its folder's name
+and no other conversation is recorded there. A switched branch or a restored
+folder makes no difference. If it cannot be shown, nothing is deleted and the
+message points to Remove in History's worktree list; after the project folder
+was moved, it points to Git's worktree repair, which joins the two again.
+Returning to the conversation puts the worktree back from its branch; if the
+branch is gone, it opens in the main checkout and says so.
 
 **Only a person takes a conversation out of the archive**: Unarchive, choosing
 it to go on in it, typing in it, or a message sent to it. A window that comes

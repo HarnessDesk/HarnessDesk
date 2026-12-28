@@ -1721,7 +1721,7 @@ export class Host {
       this.#logger.warn('runtime observations could not be saved or read', { error: String(error) })
     })
     this.#goalStore = new GoalStore(this.#state.directory)
-    this.#worktrees = new Worktrees(this.#state.directory)
+    this.#worktrees = new Worktrees(this.#state.directory, tree => this.#sessionIndex.endWorktrees(tree))
     this.#laneStore = new LaneStore(this.#state.directory)
     this.#lanes = new LaneAllocator({
       list: () => this.#laneStore.list(),

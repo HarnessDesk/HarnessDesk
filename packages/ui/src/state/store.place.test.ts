@@ -637,6 +637,10 @@ describe('where a draft starts', () => {
     // The agent opened its turn before the message landed in it. With nothing in the
     // turn the pane showed the empty welcome, and the message seemed lost (mara-47).
     expect(store.getSnapshot().firstSends.get(key)).toEqual({ text: 'Say hello' })
+    // Nor does a piece of an answer whose item has not arrived.
+    handlers.onEvent(AGENT, { type: 'item/delta', sessionId: sessionId('first'), turnId: 'turn-1', itemId: 'a1',
+      delta: { kind: 'assistantText', text: 'Hello' } } as never)
+    expect(store.getSnapshot().firstSends.get(key)).toEqual({ text: 'Say hello' })
     handlers.onEvent(AGENT, { type: 'item/started', sessionId: sessionId('first'), turnId: 'turn-1',
       item: { id: 'u1', type: 'userMessage', content: [{ type: 'text', text: 'Say hello' }] } } as never)
     expect(store.getSnapshot().firstSends.has(key)).toBe(false)

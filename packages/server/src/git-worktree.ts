@@ -12,7 +12,7 @@ import { isRevisionName } from './git-revision.js'
 
 import type { GitWorktree, GitWorktreeCheckout, GitWorktreeInventory } from '@harnessdesk/protocol'
 
-import { changes, mainEntryFolder, readGitWorktreeList, repositoryRoot, unretainedWorktreeHeads, worktreeHome, WorktreeDirtyError, samePath, worktreeRemovalBlock } from './worktree.js'
+import { assertWorktreeInPlace, changes, mainEntryFolder, readGitWorktreeList, repositoryRoot, unretainedWorktreeHeads, worktreeHome, WorktreeDirtyError, samePath, worktreeRemovalBlock } from './worktree.js'
 
 import { gitReason } from './git-reason.js'
 import { parsePorcelain } from './porcelain.js'
@@ -612,6 +612,9 @@ export const list = async (root: string, stateDir: string): Promise<GitWorktree[
 /** The one entry a verb is about, found by path however it was spelled. */
 const find = async (worktrees: readonly GitWorktree[], path: string): Promise<GitWorktree | null> => {
   const target = await canonical(path)
+  // A link left where another worktree was resolves to this one as well.
+  const exact = worktrees.find(entry => samePath(entry.path, target))
+  if (exact) return exact
   for (const entry of worktrees) {
     if (samePath(await canonical(entry.path), target)) return entry
   }
@@ -628,6 +631,7 @@ export const inventoryOf = async (
   path: string,
   stateDir: string,
 ): Promise<GitWorktreeInventory> => {
+  assertWorktreeInPlace(path)
   const entry = await find(await list(root, stateDir), path)
   if (!entry) throw new Error(`${path} is not a worktree of this repository.`)
   const target = await canonical(entry.path)
@@ -824,6 +828,7 @@ const removeInRepository = async (
   stateDir: string,
   inventoryOptions: InventoryOptions,
 ): Promise<{ branch: string | null }> => {
+  assertWorktreeInPlace(path)
   const worktrees = await list(root, stateDir)
   const entry = await find(worktrees, path)
   if (!entry) throw new Error(`${path} is not a worktree of this repository.`)
@@ -866,6 +871,7 @@ const removeInRepository = async (
   // Re-read HEAD and its retaining refs after inventory, even for a missing folder.
   const blocked = await worktreeRemovalBlock(root, target, stateDir)
   if (blocked) throw new Error(blocked)
+  assertWorktreeInPlace(path, target)
   try {
     await personGit(root, ['worktree', 'remove', ...(force ? ['--force'] : []), target], SLOW)
   } catch (error) {

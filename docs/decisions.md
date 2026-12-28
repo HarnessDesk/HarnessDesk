@@ -225,6 +225,56 @@ shell-gated tool, which does neither. Scanning ports would pick up unrelated
 processes and could never prove ownership. A second process list in the
 renderer would lose the link to the owner on reload.
 
+## A worktree says whose it is — 2026-12-27
+
+Discard deleted another conversation's uncommitted work. It went by the saved
+path, and that path had become a link to the other conversation's worktree.
+Everything that can be compared from outside then failed in turn. A folder's
+identity changes when it is restored or its disk is mounted again, and a branch
+changes when an agent switches it. Git's own name for a worktree survives both,
+but it says where a worktree was made and not whose it is: remove one, delete
+its branch, start another conversation with the same first words, and the new
+worktree has the old one's name and path.
+
+So the worktree says it itself. HarnessDesk keeps a small file, `harnessdesk`,
+in Git's own entry for the worktree (`.git/worktrees/<name>/`), with a line for
+each conversation it belongs to. It moves with the entry and ends with it, so
+nothing made later at the same path can inherit it.
+
+- **The rule.** Archive, Discard, Storage and "Bring it back" act only when the
+  folder and the repository's entry lead to each other and the mark names the
+  conversation. Another name, no name yet or a mark that cannot be read is a
+  refusal. A worktree without a mark, made before this or by the person, counts
+  only when Git named it after its folder and no other conversation, apart from
+  deleted ones, is recorded at the path.
+- **Who writes it.** HarnessDesk makes a worktree before the conversation
+  exists, so the mark starts empty and a conversation adds its line when it is
+  first recorded, if the folder is still the very one it started in (the
+  identity saved at its start, which counts for nothing after that). If that
+  write fails it is tried again at the next record and at Archive. On a disk
+  that gives folders no identity it signs only a mark nobody has signed, and
+  otherwise the worktree is kept and listed. Conversations that share a worktree on purpose (Continue earlier
+  work, a Team's seats) each add theirs. One that starts in an unmarked worktree
+  marks it for both, if it was certainly the one other conversation's. A
+  worktree that is put back is marked again only when HarnessDesk made the
+  folder just then, for the conversations the last mark named; the index keeps
+  those names. A folder found at the path is never marked for coming back to it.
+- **What a new worktree ends.** Making one takes a free path and a free branch
+  name, so at that moment, and at no other, whatever was recorded at the path is
+  ended. A conversation that starts in a worktree never ends another one.
+- **What it costs.** An older worktree that several conversations already
+  shared has nothing to tell sharing from a reused path, so it is kept, and
+  Remove in History's worktree list is the way out.
+
+Remove in History ends the record of every conversation the worktree was kept
+for. A check that fails never changes a saved branch.
+
+**The rule: a path, a name or a branch says where a worktree is; only its mark
+says whose. When neither the mark nor, without one, the name can show it,
+nothing is deleted.**
+
+---
+
 ## A worktree merges back into the branch it started from — 2026-12-15
 
 A desk tester's new-worktree draft said **From main · 2702078**, and after the turn the merge offered **line-tally-since**, the feature branch the project's checkout was on, at the same commit. The worktree was cut from the default branch by the 2026-10-19 rule, so independent sessions do not carry each other's work; the merge went wherever the main checkout happened to be.
@@ -1243,7 +1293,11 @@ have no row in the list, so an index change names them as removed; it carries
 their mark beside that, and a restore reaches every open window at once.
 The mark is the list's and no part of a body: a window that unloads messages to
 save memory, and proves them against the host's copy, leaves it out of the proof
-and keeps its own when the messages come back.
+and keeps its own when the messages come back. A conversation's name and since
+when it is quiet are treated the same: the list can change either while the
+messages are away, and the host's copy may never learn it, as with an agent that
+keeps no names. Only a window still showing the name that copy had takes a newer
+one from it.
 
 ## Removing a worktree reads what it holds within a deadline, and holds ignored files to names, sizes and modes
 

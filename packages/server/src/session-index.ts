@@ -1073,9 +1073,33 @@ export class SessionIndex {
     this.#notify(record.runtime, record.id, false)
   }
 
+  /** Every conversation recorded at a worktree's path, also those whose own worktree there has ended. */
+  worktreesAt(path: string): readonly SessionWorktreeRecord[] {
+    return this.#db.prepare('SELECT * FROM session_worktrees WHERE path=?').all(path) as unknown as SessionWorktreeRecord[]
+  }
+
+  /** Every conversation still in the worktree moves together. One whose worktree has ended is not in it, even at the same path. */
   worktreeState(path: string, state: SessionWorktreeRecord['state'], branch?: string | null): void {
-    const records = this.#db.prepare('SELECT * FROM session_worktrees WHERE path=?').all(path) as unknown as SessionWorktreeRecord[]
-    for (const record of records) this.rememberWorktree({ ...record, state, ...(branch === undefined ? {} : { branch }) })
+    for (const record of this.worktreesAt(path)) if (record.state !== 'removed') this.rememberWorktree({ ...record, state, ...(branch === undefined ? {} : { branch }) })
+  }
+
+  /**
+   * A worktree was just made here, so whatever was recorded at its path has
+   * ended, and so has a branch of its name: a new worktree only takes free ones.
+   */
+  endWorktrees(tree: { readonly path: string; readonly branch: string | null }): void {
+    for (const record of this.worktreesAt(tree.path)) this.rememberWorktree({ ...record, state: 'removed', branch: record.branch === tree.branch ? null : record.branch })
+  }
+
+  /** The conversations the mark of the last worktree at this path named, kept for when that worktree is put back. */
+  worktreeNames(path: string): readonly string[] {
+    const value = this.#db.prepare('SELECT value FROM meta WHERE key=?').get(`worktree-names:${path}`)?.['value']
+    return typeof value === 'string' ? JSON.parse(value) as string[] : []
+  }
+
+  nameWorktree(path: string, names: readonly string[]): void {
+    this.#db.prepare('INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value')
+      .run(`worktree-names:${path}`, JSON.stringify(names))
   }
 
   /** A branch git no longer has: the worktree records that named it name none, so nothing offers to restore from it. */

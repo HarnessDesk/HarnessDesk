@@ -440,6 +440,19 @@ it('shows a detached Discard refusal and requires a fresh review', async () => {
   expect(container.textContent).toContain('Worktree kept')
 })
 
+it('says plainly that an unconfirmed worktree was left alone, and names the way out', async () => {
+  const row = { ...summary('kept', 'fake'), worktree: { path: '/synthetic/worktrees/task', branch: 'harnessdesk/task', state: 'kept' as const } }
+  const { request } = await mount([runtime('fake', 'Demo Agent')], { fake: [row] })
+  const refusal = 'HarnessDesk cannot confirm that this folder is this conversation’s worktree, so nothing was deleted. To remove a worktree, use Remove in History’s worktree list.'
+  request.mockImplementation(async () => { throw new Error(refusal) })
+  await act(async () => (container.querySelector('button[aria-label="Conversation kept actions"]') as HTMLButtonElement).click())
+  await act(async () => [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(node => node.textContent === 'Discard worktree…')!.click())
+  const dialog = document.querySelector('[role="alertdialog"]')
+  expect(dialog?.textContent).toContain(refusal)
+  expect(dialog?.textContent).not.toContain('Error:')
+  expect(button('Discard worktree')!.disabled).toBe(true)
+})
+
 it('names a worktree conversation by its project, with the worktree on hover (#2357)', async () => {
   const codex = runtime('codex', 'OpenAI Codex', { archiveHistory: true })
   const worktree = '/state/worktrees/shop-east-1a2b/session-0f9e8d7c'
