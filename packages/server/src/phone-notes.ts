@@ -1,6 +1,4 @@
 import { randomBytes } from 'node:crypto'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
 import {
   PHONE_NOTE_MUTES,
   PHONE_NOTE_TITLE_CHARS,
@@ -13,6 +11,7 @@ import {
 import type { PluginNote, PluginNoteResult } from '@harnessdesk/cordis-host'
 import type { PhonePlugin } from './phone-cards.js'
 import { scrub } from './phone-redact.js'
+import { HomeFileReadError, readSavedFile, refuseNewerFile, writeHomeFile } from './home-file.js'
 
 /** A note's words as a phone reads them, in the list and in the push alike: scrubbed as card text is, one line. */
 const said = (text: string): string => scrub(text, PHONE_NOTE_TITLE_CHARS)
@@ -95,7 +94,7 @@ export class PhoneNotes {
   /** A note from the plugin `owner` (its instance id), already checked by the kernel for its grant and its shape. */
   async send(owner: string, note: PluginNote): Promise<PluginNoteResult> {
     this.#sender(owner, note)
-    const mutes = await this.#load()
+    const mutes = await this.#mutesNow()
     // Asked again once the mutes are read: a plugin that stopped, or a card that went, while the desk read them sends nothing.
     const plugin = this.#sender(owner, note)
     const now = this.#now()
@@ -140,7 +139,7 @@ export class PhoneNotes {
 
   /** The notes this phone may read, newest first, and every plugin that may send it one. */
   async notes(params: { readonly phone?: string }): Promise<PhoneCardNotes> {
-    const mutes = await this.#load()
+    const mutes = await this.#mutesNow()
     const plugins = this.#ports.plugins()
     this.#settle(plugins)
     await this.#prune(mutes)
@@ -216,9 +215,7 @@ export class PhoneNotes {
     const card = fold.card !== null && present.cards.includes(fold.card) ? fold.card : null
     const note: PhoneCardNote = { id: noteId(), plugin, name: said(present.name), title: fold.title, card, at: this.#now(), folded: fold.count }
     this.#summarised.set(plugin, note.at)
-    void this.#load().then(mutes => { if (!this.#closed) this.#keep(note, mutes) }, error => {
-      this.#ports.log?.('phone note mutes could not be read', { error: error instanceof Error ? error.name : 'error' })
-    })
+    void this.#mutesNow().then(mutes => { if (!this.#closed) this.#keep(note, mutes) })
   }
 
   #keep(note: PhoneCardNote, mutes: ReadonlyMap<string, ReadonlySet<string>>): void {
@@ -239,27 +236,28 @@ export class PhoneNotes {
 
   async #load(): Promise<Map<string, Set<string>>> {
     if (this.#mutes) return this.#mutes
-    this.#loading ??= (async () => {
+    this.#loading ??= readSavedFile(this.#ports.file, text => {
+      const stored = JSON.parse(text) as Partial<Stored> | null
+      refuseNewerFile(this.#ports.file, stored?.v, 1)
+      if (stored?.v !== 1 || typeof stored.phones !== 'object' || stored.phones === null) throw new TypeError('Not a list of mutes')
       const mutes = new Map<string, Set<string>>()
-      let text: string
-      try { text = await readFile(this.#ports.file, 'utf8') } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') this.#ports.log?.('phone note mutes could not be read', { error: (error as NodeJS.ErrnoException).code ?? 'error' })
-        return mutes
+      for (const [phone, plugins] of Object.entries(stored.phones)) {
+        if (!Array.isArray(plugins)) continue
+        const kept = plugins.filter((one): one is string => typeof one === 'string').slice(0, PHONE_NOTE_MUTES)
+        if (kept.length) mutes.set(phone, new Set(kept))
       }
-      try {
-        const stored = JSON.parse(text) as Partial<Stored>
-        if (stored.v === 1 && typeof stored.phones === 'object' && stored.phones !== null) {
-          for (const [phone, plugins] of Object.entries(stored.phones)) {
-            if (!Array.isArray(plugins)) continue
-            const kept = plugins.filter((one): one is string => typeof one === 'string').slice(0, PHONE_NOTE_MUTES)
-            if (kept.length) mutes.set(phone, new Set(kept))
-          }
-        }
-      } catch { this.#ports.log?.('phone note mutes could not be read', { error: 'parse' }) }
       return mutes
-    })()
+    }).then(mutes => mutes ?? new Map<string, Set<string>>()).finally(() => { this.#loading = null })
     this.#mutes = await this.#loading
     return this.#mutes
+  }
+
+  /** For a note on its way out: with the file unreadable for now nobody counts as muted, and the next use reads it again. */
+  async #mutesNow(): Promise<Map<string, Set<string>>> {
+    return this.#load().catch(error => {
+      this.#ports.log?.('phone note mutes could not be read', { error: error instanceof HomeFileReadError ? error.shortMessage : 'error' })
+      return new Map<string, Set<string>>()
+    })
   }
 
   /** Drops the mutes of phones no longer paired. */
@@ -278,13 +276,7 @@ export class PhoneNotes {
   async #save(mutes: ReadonlyMap<string, ReadonlySet<string>>): Promise<void> {
     const stored: Stored = { v: 1, phones: Object.fromEntries([...mutes].map(([phone, plugins]) => [phone, [...plugins].sort()])) }
     const file = this.#ports.file
-    const write = this.#writes.catch(() => {}).then(async () => {
-      await mkdir(dirname(file), { recursive: true })
-      // Write-then-rename, like the host's other files: a crash mid-write never leaves a file that will not parse.
-      const temp = `${file}.${process.pid}.tmp`
-      await writeFile(temp, `${JSON.stringify(stored, null, 2)}\n`)
-      await rename(temp, file)
-    })
+    const write = this.#writes.catch(() => {}).then(() => writeHomeFile(file, `${JSON.stringify(stored, null, 2)}\n`))
     this.#writes = write.catch(() => {})
     await write
   }

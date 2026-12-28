@@ -1017,7 +1017,8 @@ export const createDefaultHost = (
     codexSlots.set(slot.id, { slot, runtime })
   }
 
-  void host.credentials.warm()
+  // Said again, with the file and what to do, by whatever needs a key.
+  void host.credentials.warm().catch(error => agentsLog.warn('saved keys could not be read', { reason: String(error) }))
   for (const agent of agentRegistry.configs()) {
     if (host.hasRuntime(runtimeId(agent.id))) {
       agentsLog.warn('an agent in agents.json was ignored', {

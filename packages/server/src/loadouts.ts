@@ -8,6 +8,7 @@ import {
   type RuntimeLoadoutPart, type RuntimeId, type SeatId, type SessionId,
 } from '@harnessdesk/protocol'
 import { LoadoutDigests } from './loadout-digests.js'
+import { savedAt, savedLines, setFileAside } from './home-file.js'
 
 const PARTS = ['skills', 'mcp', 'memory', 'agents'] as const
 const MAX_RECORD_BYTES = 2 * 1024 * 1024
@@ -53,7 +54,7 @@ export class LoadoutStore {
   async history(runtime: RuntimeId, session: SessionId): Promise<readonly ConversationLoadout[]> {
     let text: string
     try {
-      const handle = await open(this.#path(runtime, session), constants.O_RDONLY | constants.O_NOFOLLOW)
+      const path = this.#path(runtime, session), handle = await open(await savedAt(path).catch(() => path), constants.O_RDONLY | constants.O_NOFOLLOW)
       try { if ((await handle.stat()).size > MAX_FILE_BYTES) throw new Error('Loadout history is too large.'); text = await handle.readFile('utf8') }
       finally { await handle.close() }
     } catch (error) {
@@ -90,6 +91,7 @@ export class LoadoutStore {
   async append(input: Omit<ConversationLoadout, 'epoch'>): Promise<void> {
     return this.#write(async () => {
       const old = await this.history(input.runtime, input.session)
+      const lines = await savedLines(this.#path(input.runtime, input.session))
       const record: ConversationLoadout = { ...input, epoch: (old.at(-1)?.epoch ?? -1) + 1 }
       if (!validRecord(record)) throw new Error('Invalid conversation loadout.')
       if (old.length && sameParts(old.at(-1)!, record)) return
@@ -99,12 +101,14 @@ export class LoadoutStore {
       await mkdir(this.folder, { recursive: true, mode: 0o700 })
       const path = this.#path(input.runtime, input.session)
       await mkdir(join(this.folder, fileName(input.runtime)), { recursive: true, mode: 0o700 })
-      const temporary = `${path}.${randomUUID()}.tmp`
+      // Reading stops at a damaged line. What follows it is not carried over, so the file as it was is kept.
+      const damaged = lines > old.length, target = damaged ? path : await savedAt(path), temporary = `${target}.${randomUUID()}.tmp`
       try {
         const handle = await open(temporary, 'wx', 0o600)
         try { await handle.writeFile(kept.map(value => JSON.stringify(value)).join('\n') + '\n'); await handle.sync() }
         finally { await handle.close() }
-        await rename(temporary, path)
+        if (damaged) setFileAside(path)
+        await rename(temporary, target)
       } finally { await rm(temporary, { force: true }) }
     })
   }

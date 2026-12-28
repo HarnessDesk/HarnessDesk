@@ -7,6 +7,70 @@ the rule is the last line of its section.
 
 ---
 
+## A saved file is never replaced by a guess — 2026-12-28
+
+Keys, conversation names and other stores took a file they could not read for
+no file. The next save then wrote one entry over all the others. A cut-short
+`state.json` became an empty one the same way.
+
+One rule, in `home-file.ts`, answers for these files. Missing means new. There
+and not readable means nothing is written over it, and the action says which file
+and what to do; the next try reads it again. Damaged means it is moved to a dated
+name before anything new is written, and the Inbox says once where it is. Valid
+JSON that is not what the file holds, `{}` among it, is damaged too. A file from a
+newer HarnessDesk is left alone and nothing is written over it. A link to nowhere
+cannot be read: the disk it is on can come back. A save is a new file, flushed and
+renamed.
+
+- **Refused at the save, not at the start.** A desk that cannot read its names
+  still lists conversations under the agent's titles. Only `state.json` stops the
+  start: without it every screen would be a guess, and the first change would be
+  saved over it.
+- **The copy on the disk is the fact.** A word kept only in memory was lost with a
+  start that failed, a kill or a full disk. Each start looks for the dated copies
+  and tells of each one nobody was told of.
+- **What cannot be read is said at the start.** A missing name or archive mark
+  looks like something the desk forgot. The Inbox names the file once, and again
+  only when the file has changed since. Paused triggers say why there too.
+- **One bad file stops only what needs it.** The Library opens without its own
+  list. A phone is always removed, also when the list of phones to unlink cannot
+  be saved: a lost phone is a matter of safety, and the account is asked at once.
+- **A file written by hand stays where it is.** `agents.json`, `seating.json` and
+  `plans.json` hold a person's own typing. A missing comma is theirs to fix, and
+  moving the file away would hide it, so a save is refused until then.
+- **Deleting an account asks for more than signing in.** Signing in may put a
+  damaged computer record aside, since the worst case is a second row for the
+  computer. Deletion does not, because it must be sure whose account it is.
+- **What spends or allows stays off.** While the trigger settings cannot be read,
+  or are damaged, triggers are paused.
+- **A backup says what it lacks.** It is still made, since most of it is better
+  than none, and its first sentence is that it is not complete. One project's
+  unreadable records leave out that project and no other. A restore of such a
+  backup says the same, since that is when it matters. A restore checks each file
+  it adds to before it changes anything, and leaves this desk's own words about
+  its files in the Inbox.
+- **A row this desk cannot use is still saved.** After a desk folder is moved, its
+  accounts point at the old place. They are not used, and they stay in the list.
+- **The list of keys is what the disk holds.** A key that was not saved is not
+  listed, and one that was not deleted still is.
+- **What a killed save leaves is cleared at the next start, the keys' first.** It
+  can hold every key. A whole one stays while the file itself is missing or empty,
+  since it may be the only good one. A damaged copy is kept, so its notice says that a key
+  deleted later stays in it until the person moves it to the Trash.
+- **An account is added only when the list of accounts is saved.** It used to
+  appear and be gone after a restart.
+- **The text is never quoted.** A JSON parser puts part of the text in its error,
+  and here that can be a key, so a failed parse is never logged or passed on.
+
+Rejected: repairing a cut-short file, which guesses at what was cut; keeping only
+a copy and working on in the damaged file; and a switch for the notice, since a
+person who missed it would not know that the old file exists.
+
+**The rule:** a store reads through `readSavedFile` and saves through
+`writeHomeFile`. A `catch` that turns a failed read into an empty list is a bug.
+
+---
+
 ## A worktree is called by the chat it was made for — 2026-12-28
 
 The desk names a chat's worktree and branch by an id, which is right on disk
@@ -444,7 +508,7 @@ The ledger keeps its rows by the transcript file they came from, and keeps them 
 
 - **What counts as the same event is what the agent says it is.** The store remembers each event against the first file that counted it, and no other file counts it. Claude Code: the message id, or the request id. Qwen Code: the record uuid. Gemini CLI: the message id. OpenCode and Cline: the session id. Codex writes no id on a record, so its event is the exact line, whose millisecond time and the session's running total no distinct event shares. A turn is the turn of the call that answers it (Codex: its own `turn_context` line).
 - **No identity, no merging.** A record without one (an old line with neither id, a database without the id column) is always counted, and so are the remote and desk-transcript sources, which are not read from files at all. Merging events that merely look alike — same tokens, same minute — would drop real work, which is worse than the double count it prevents.
-- **The copy that is still here counts.** A gone file can be replaced when it has an identity for every recorded call and the present file counts all its events in the final read. The present file takes ownership of those events and replaces the old rows in one commit. Each earlier copy is checked against the whole read.
+- **The copy that is still here counts.** A gone file can be replaced when it has an identity for every recorded call and the present file counts all its events in the final read. The present file takes ownership of those events and replaces the old rows in one commit. Each earlier copy is checked against the whole read. A call that another file still holds, such as a fork read first or a second, longer older copy, is accounted for there: it stays with that file and does not hold the replacement back.
 - **Existing ledgers keep their history.** Before resetting the cursors, the upgrade saves a transcript's call IDs when the cursor has a distinct ID for every recorded call. The next scan reads each source still there from its start. A copy with the same session filename skips calls the missing transcript already counted. It replaces the older rows and discards the saved IDs in the same commit once it contains every saved call. Both histories stay when the IDs are missing or incomplete. Multi-session databases share a fixed filename across unrelated histories, so a missing database keeps its historical rows.
 
 Rejected: deciding two paths are one file by their tail or folder (Claude Code names the folder after the project's path, which is what moved); and keeping a row per event to deduplicate at query time (a long history is around a million calls, and every report would pay for it). The cost is one full read of the history after the upgrade, the same price the hour and turn migrations paid, and a 64-bit key per event in the store.
@@ -1587,6 +1651,14 @@ file when the agent cannot answer and SQLite has no body; it never changes or
 migrates that file. The transcript store never reads,
 writes or removes them. Backups retain their existing transcript-entry format;
 a daily database snapshot runs on a worker and keeps the newest three copies.
+
+A `sessions.sqlite` of 0 bytes is damaged (2026-12-28). SQLite opens it as a new
+one and says nothing, and three days later the copies of the empty one had pushed
+out every good one. It is now put aside like any saved file, with its `-wal` file,
+and the Inbox names the daily copies there are with their dates. While the present
+database holds no conversation, no copy of it takes the place of another. The
+copies from before the damage stay as long as the damaged file does: a few new
+conversations would otherwise push them out. Nothing restores one by itself yet.
 
 Search covers typed messages and answers by default, and tool output only
 when asked (owner, 2026-10-08). Tool output is capped at 3,000 characters in

@@ -1,8 +1,7 @@
 import { signInSite, type NewSignIn, type PluginSecretDeclaration, type PluginSecretKind, type PluginSecretOwner, type PluginSecretStatus, type PluginSecretValue, type PluginSecretsView, type SavedSignIn, type SignInsView } from '@harnessdesk/protocol'
 import { decodeSeed } from './time-code.js'
 import { randomUUID, randomBytes } from 'node:crypto'
-import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { readSavedFile, readSavedFileSync, savedRecord, writeHomeFile } from './home-file.js'
 
 /**
  * The credential broker.
@@ -154,8 +153,12 @@ export class CredentialBroker {
   readonly #path: string
   readonly #cipher: CredentialCipher
   #entries: Map<string, StoredEntry> | null = null
+  /** Entries of a shape this build does not know. Saved back as they were read. */
+  #others: Record<string, unknown> = {}
   #loading: Promise<Map<string, StoredEntry>> | null = null
   #writes: Promise<void> = Promise.resolve()
+  /** The save asked for last. The ones before it are the past: it carries their changes too. */
+  #latest = 0
 
   constructor(path: string, cipher: CredentialCipher = plainCipher) {
     this.#path = path
@@ -648,47 +651,43 @@ export class CredentialBroker {
     return value
   }
 
+  /** The stored keys. A file that cannot be read throws and is asked again next time: no key is called gone for it. */
   async #load(): Promise<Map<string, StoredEntry>> {
     if (this.#entries) return this.#entries
-    if (this.#loading) return this.#loading
-    this.#loading = (async () => {
-      try {
-        const raw = JSON.parse(await readFile(this.#path, 'utf8')) as unknown
-        const entries = new Map<string, StoredEntry>()
-        if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
-          for (const [ref, entry] of Object.entries(raw)) {
-            if (
-              entry &&
-              typeof entry === 'object' &&
-              typeof (entry as StoredEntry).name === 'string' &&
-              typeof (entry as StoredEntry).blob === 'string'
-            ) {
-              entries.set(ref, entry as StoredEntry)
-            }
-          }
-        }
-        this.#entries = entries
-      } catch {
-        this.#entries = new Map()
-      } finally {
-        this.#loading = null
-      }
-      return this.#entries
-    })()
+    this.#loading ??= readSavedFile(this.#path, text => this.#parse(text))
+      .then(read => this.#keep(read)).finally(() => { this.#loading = null })
     return this.#loading
   }
 
+  #parse(text: string): { entries: Map<string, StoredEntry>; others: Record<string, unknown> } {
+    const entries = new Map<string, StoredEntry>(), others: Record<string, unknown> = {}
+    for (const [ref, entry] of Object.entries(savedRecord(this.#path, text)) as [string, Partial<StoredEntry> | null][]) {
+      if (typeof entry?.name === 'string' && typeof entry.blob === 'string') entries.set(ref, entry as StoredEntry)
+      else others[ref] = entry
+    }
+    // An empty list is one whose last key was deleted, and a named entry this build cannot use is a newer one's. Anything else is damage.
+    const unusable = Object.values(others) as (Partial<StoredEntry> | null)[]
+    if (entries.size === 0 && unusable.length > 0 && !unusable.some(entry => typeof entry?.name === 'string')) throw new TypeError('Not a list of keys')
+    return { entries, others }
+  }
+
+  #keep(read: { entries: Map<string, StoredEntry>; others: Record<string, unknown> } | undefined): Map<string, StoredEntry> {
+    this.#others = read?.others ?? {}
+    return this.#entries = read?.entries ?? new Map<string, StoredEntry>()
+  }
+
+  /** Rejects when the disk did not take it. The list is then read again, so it never shows what is not saved. */
   async #persist(entries: Map<string, StoredEntry>): Promise<void> {
-    const snapshot = JSON.stringify(Object.fromEntries(entries), null, 2)
-    const previous = this.#writes
-    const current = (async () => {
-      await previous.catch(() => {})
-      await mkdir(dirname(this.#path), { recursive: true })
-      const temp = `${this.#path}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`
-      await writeFile(temp, snapshot, { mode: 0o600 })
-      await chmod(temp, 0o600)
-      await rename(temp, this.#path)
-    })()
+    const snapshot = JSON.stringify({ ...this.#others, ...Object.fromEntries(entries) }, null, 2)
+    const mine = this.#latest += 1
+    const current = this.#writes.then(() => writeHomeFile(this.#path, snapshot, 0o600)).catch((error: unknown) => {
+      // At once and in one step: a key can be asked for without a wait (`peek`).
+      if (mine === this.#latest) {
+        this.#entries = null
+        try { this.#keep(readSavedFileSync(this.#path, text => this.#parse(text))) } catch { /* The next use reads it, and says why it cannot. */ }
+      }
+      throw error
+    })
     this.#writes = current.catch(() => {})
     await current
   }

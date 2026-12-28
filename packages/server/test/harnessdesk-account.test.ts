@@ -1412,7 +1412,7 @@ test('an unreadable saved desk record survives sign-in and can be reused on retr
     syncBuiltinESMExports()
   }
   assert.equal(await readFile(file, 'utf8'), original)
-  assert.equal((failure as Error | undefined)?.message, `HarnessDesk could not read ${file}.`)
+  assert.equal((failure as Error | undefined)?.message, `HarnessDesk could not read ${file}. Give your user access to it, then try again.`)
   assert.equal(r.calls.length, 0)
   assert.equal(r.opened.length, 0)
   const status = await r.service.signIn()
@@ -1449,7 +1449,7 @@ test('a signed-in desk still opens while its saved record is unreadable', async 
     assert.equal(status.account?.email, 'jane@example.com')
     assert.equal(await realRead(file, 'utf8'), original)
     r.calls.length = 0
-    await assert.rejects(reopened.deleteAccount({ accountId: status.account!.id, signInGeneration: status.signInGeneration! }), { message: `HarnessDesk could not read ${file}.` })
+    await assert.rejects(reopened.deleteAccount({ accountId: status.account!.id, signInGeneration: status.signInGeneration! }), { message: `HarnessDesk could not read ${file}. Give your user access to it, then try again.` })
     assert.equal(r.calls.some(call => call.path === '/v1/account/delete'), false)
     assert.equal(await realRead(file, 'utf8'), original)
   } finally {
@@ -1460,6 +1460,51 @@ test('a signed-in desk still opens while its saved record is unreadable', async 
   assert.equal(refreshed.status, 'signedIn')
   assert.equal(refreshed.error, undefined)
   assert.equal(await readFile(file, 'utf8'), original)
+})
+
+/** The damaged record files put aside beside the record. */
+const recordsAside = async (dir: string) => (await readdir(dir)).filter(name => name.includes('.desk.json.damaged-'))
+for (const [how, text] of [['empty', ''], ['cut short', '{"version":1,"origin":"https://cloud.exa'], ['another shape', '[]']] as const) {
+  test(`a saved desk record that is ${how} is put aside, and the person signs in`, async t => {
+    const r = await rig()
+    t.after(() => r.service.close())
+    const file = accountRecordFile(r.dir, 'https://cloud.example.com')
+    await writeFile(file, text)
+    assert.equal((await r.service.signIn()).status, 'pending')
+    r.approve(); await r.timers.shift()!()
+    assert.equal((await r.service.status()).status, 'signedIn')
+    const kept = await recordsAside(r.dir)
+    assert.equal(kept.length, 1)
+    assert.equal(await readFile(join(r.dir, kept[0]!), 'utf8'), text, 'the damaged record is kept as it was')
+    assert.ok(await recordedId(r.dir), 'and a new one is in its place')
+  })
+}
+
+test('a saved desk record that cannot be opened at all says so, with what to do', async t => {
+  const r = await rig()
+  t.after(() => r.service.close())
+  const file = accountRecordFile(r.dir, 'https://cloud.example.com')
+  await mkdir(file)
+  await assert.rejects(r.service.signIn(), { message: `HarnessDesk could not read ${file}. A folder is in its place. Move the folder away, then try again.` })
+  assert.deepEqual(await recordsAside(r.dir), [])
+  await rm(file, { recursive: true })
+  assert.equal((await r.service.signIn()).status, 'pending')
+})
+
+test('Delete account stays refused while the saved desk record is damaged, and signing in again opens it', async t => {
+  const r = await rig()
+  t.after(() => r.service.close())
+  const confirmed = await signInForDeletion(r)
+  const file = accountRecordFile(r.dir, 'https://cloud.example.com')
+  await writeFile(file, '{"version":1,"ori')
+  await assert.rejects(r.service.deleteAccount(confirmed), /is damaged, so it is not certain whose account this is\. Sign out, sign in again/)
+  assert.equal(r.calls.some(call => call.path === '/v1/account/delete'), false)
+  assert.equal(await readFile(file, 'utf8'), '{"version":1,"ori', 'and nothing of it was moved')
+  await r.service.signOut(); r.unrevoke()
+  await r.service.signIn()
+  while ((await r.service.status()).status === 'pending') await r.timers.shift()!()
+  await r.service.deleteAccount(deletionConfirmation(await r.service.status()))
+  assert.equal(r.calls.some(call => call.path === '/v1/account/delete'), true)
 })
 
 /** Signs in once, then loses the key the way a keystore does: the sealed file goes, the record beside it stays. */

@@ -301,6 +301,7 @@ export class TranscriptStore {
   ) {
     this.#database = new TranscriptDatabase(join(dirname(directory), 'sessions.sqlite'))
     this.#snapshots = new DailySessionSnapshots(this.#database.file, {
+      holds: () => this.#database.db.prepare('SELECT 1 FROM bodies LIMIT 1').get() !== undefined,
       onError: error => this.log('conversation snapshot not saved', { error: String(error) }),
     })
     this.#snapshots.schedule()

@@ -1,12 +1,11 @@
 import { execFile } from 'node:child_process'
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
-import { mkdir, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { readFile, realpath, stat } from 'node:fs/promises'
 import { promisify } from 'node:util'
 
 import { plainCipher, type CredentialCipher } from '../credentials.js'
-import { errnoOf, NOTHING_YET } from '../errno.js'
 import { HARDENED_GIT_CONFIG } from '../git-hardening.js'
+import { HomeFileReadError, readSavedFile, savedRecord, writeHomeFile, writeNewKey } from '../home-file.js'
 
 /**
  * The commands a person has approved on this machine.
@@ -230,16 +229,13 @@ export class CommandsSeen {
       const read = await this.#read()
       if (read.refused !== null) {
         if (!mintKey) return
-        throw new Error(`${read.refused}, so the command you saw could not be recorded, and it was not run.`)
+        throw new Error(`The command you saw was not run, because it could not be recorded. ${read.refused}`)
       }
       const key = read.key ?? (mintKey ? await this.#mintKey() : null)
       if (key === null) return
       const changed = next(read.key ? read.seen : { approvals: [], before: [] }, key)
       if (changed === null) return
-      await mkdir(dirname(this.#file), { recursive: true })
-      const temp = `${this.#file}.${process.pid}.tmp`
-      await writeFile(temp, `${JSON.stringify({ version: FORMAT, ...changed }, null, 2)}\n`, { mode: 0o600 })
-      await rename(temp, this.#file)
+      await writeHomeFile(this.#file, `${JSON.stringify({ version: FORMAT, ...changed }, null, 2)}\n`, 0o600)
     })
     this.#writes = write.catch(() => {})
     return write
@@ -249,35 +245,16 @@ export class CommandsSeen {
   async #read(): Promise<{ readonly seen: SeenFile; readonly key: Buffer | null; readonly refused: string | null }> {
     const empty: SeenFile = { approvals: [], before: [] }
     const key = await this.#readKey()
-    let raw: string
     try {
-      raw = await readFile(this.#file, 'utf8')
+      const seen = await readSavedFile(this.#file, (text): SeenFile => {
+        const { approvals, before } = savedRecord(this.#file, text, FORMAT)
+        if (!Array.isArray(approvals) || !Array.isArray(before)) throw new TypeError('Not the commands a person approved')
+        return { approvals: approvals.filter(isApproval), before: before.filter(isBefore) }
+      })
+      return { seen: seen ?? empty, key, refused: null }
     } catch (error) {
-      if (NOTHING_YET.has(errnoOf(error))) return { seen: empty, key, refused: null }
-      return { seen: empty, key, refused: `${this.#file} could not be read: ${error instanceof Error ? error.message : String(error)}` }
-    }
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(raw)
-    } catch {
-      return { seen: empty, key, refused: null }
-    }
-    const file = parsed as { version?: unknown; approvals?: unknown; before?: unknown } | null
-    if (typeof file !== 'object' || file === null) return { seen: empty, key, refused: null }
-    if (typeof file.version === 'number' && file.version > FORMAT) {
-      return {
-        seen: empty,
-        key,
-        refused: `${this.#file} was written by a newer HarnessDesk (format ${file.version}; this build reads ${FORMAT})`,
-      }
-    }
-    return {
-      seen: {
-        approvals: Array.isArray(file.approvals) ? file.approvals.filter(isApproval) : [],
-        before: Array.isArray(file.before) ? file.before.filter(isBefore) : [],
-      },
-      key,
-      refused: null,
+      if (!(error instanceof HomeFileReadError)) throw error
+      return { seen: empty, key, refused: error.message }
     }
   }
 
@@ -294,10 +271,7 @@ export class CommandsSeen {
   /** A new key, sealed and kept — replacing one this machine cannot unseal, whose entries could never verify again. */
   async #mintKey(): Promise<Buffer> {
     const key = randomBytes(32)
-    await mkdir(dirname(this.#keyFile), { recursive: true })
-    const temp = `${this.#keyFile}.${process.pid}.tmp`
-    await writeFile(temp, this.#cipher.encrypt(key.toString('hex')), { mode: 0o600 })
-    await rename(temp, this.#keyFile)
+    await writeNewKey(this.#keyFile, this.#cipher.encrypt(key.toString('hex')))
     return key
   }
 

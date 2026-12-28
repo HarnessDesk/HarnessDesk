@@ -16,7 +16,7 @@ import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 import { runtimeId, type RuntimeId } from '@harnessdesk/protocol'
-import { HomeFileReadError, readHomeFileSync } from './home-file.js'
+import { HomeFileReadError, readSavedFileSync, savedAtSync, savedRecord } from './home-file.js'
 
 /** Whether a directory path is strictly a descendant of `parentDir`. */
 const isUnder = (candidate: string, parentDir: string): boolean => {
@@ -349,6 +349,8 @@ export const slotConfigured = (slot: AccountSlot): boolean =>
  */
 export class AccountSlots {
   #slots: AccountSlot[] = []
+  /** Rows this desk cannot use, as they were read: a home outside its folder, as when the desk moved. Saved back. */
+  #others: readonly unknown[] = []
   #loaded = false
   readonly #uncertainRemovals = new Map<AccountSlot, number>()
   readonly #heldHomes = new Map<symbol, AccountSlot>()
@@ -383,7 +385,8 @@ export class AccountSlots {
     // Once loaded, the host owns these slot objects. Keep their identities
     // through a read check so rollback can still find its exact owner.
     if (this.#loaded) return
-    this.#slots = saved
+    this.#slots = saved.slots
+    this.#others = saved.others
     this.#loaded = true
   }
 
@@ -428,7 +431,12 @@ export class AccountSlots {
     const linked = linkHome(primary, home, gateway ? gatewayPrivateEntries : undefined)
     const slot: AccountSlot = { id, agent, home, createdAt: Date.now(), ...(gateway ? { gateway } : {}) }
     this.#slots = [...this.#slots, slot]
-    this.#write()
+    if (!this.#write()) {
+      // It would look added and be gone after a restart, sign-in and all.
+      this.#slots = this.#slots.filter(entry => entry !== slot)
+      this.purge(slot)
+      throw new Error(`The account was not added: HarnessDesk could not save ${this.file}. Check that your user can write there and that the disk has room, then try again.`)
+    }
     this.log?.('account slot created', {
       runtime: id,
       home,
@@ -460,12 +468,12 @@ export class AccountSlots {
     if (!slot) throw new Error('The account slot is no longer owned by this runtime.')
     const position = this.positionOf(slot)
     const remaining = this.#slots.filter(entry => entry !== slot)
-    const body = `${JSON.stringify({ accounts: remaining }, null, 2)}\n`
+    const body = this.#body(remaining)
     mkdirSync(dirname(this.file), { recursive: true })
-    const temporary = `${this.file}.tmp-${process.pid}`
-    writeFileSync(temporary, body, 'utf8')
+    const target = savedAtSync(this.file), temporary = `${target}.tmp-${process.pid}`
+    writeFileSync(temporary, body, { encoding: 'utf8', flush: true })
     try {
-      renameSync(temporary, this.file)
+      renameSync(temporary, target)
     } catch (error) {
       // Some failures can be reported after the rename took effect. Reconcile
       // only an exact observed body and remember the owner so a retry can
@@ -491,11 +499,11 @@ export class AccountSlots {
     this.#readForWrite()
     const restored = [...this.#slots]
     restored.splice(Math.max(0, Math.min(position, restored.length)), 0, slot)
-    const body = `${JSON.stringify({ accounts: restored }, null, 2)}\n`
+    const body = this.#body(restored)
     mkdirSync(dirname(this.file), { recursive: true })
-    const temporary = `${this.file}.tmp-${process.pid}`
-    writeFileSync(temporary, body, 'utf8')
-    try { renameSync(temporary, this.file) } catch (error) {
+    const target = savedAtSync(this.file), temporary = `${target}.tmp-${process.pid}`
+    writeFileSync(temporary, body, { encoding: 'utf8', flush: true })
+    try { renameSync(temporary, target) } catch (error) {
       try { if (readFileSync(this.file, 'utf8') === body) { this.#slots = restored; this.#uncertainRemovals.delete(slot) } } catch {}
       throw error
     }
@@ -604,15 +612,22 @@ export class AccountSlots {
     return folded.map(slot => slot.id)
   }
 
-  #write(): void {
-    const body = `${JSON.stringify({ accounts: this.#slots }, null, 2)}\n`
+  #body(slots: readonly AccountSlot[]): string {
+    return `${JSON.stringify({ accounts: [...slots, ...this.#others] }, null, 2)}\n`
+  }
+
+  /** False when the list could not be saved: the last one is still there, whole. */
+  #write(): boolean {
+    const body = this.#body(this.#slots)
     try {
       mkdirSync(join(this.file, '..'), { recursive: true })
-      const temporary = `${this.file}.tmp-${process.pid}`
-      writeFileSync(temporary, body, 'utf8')
-      renameSync(temporary, this.file)
+      const target = savedAtSync(this.file), temporary = `${target}.tmp-${process.pid}`
+      writeFileSync(temporary, body, { encoding: 'utf8', flush: true })
+      renameSync(temporary, target)
+      return true
     } catch (error) {
       this.log?.('the account roster could not be written', { file: this.file, error: String(error) })
+      return false
     }
   }
 }
@@ -626,27 +641,20 @@ const isGateway = (value: AccountSlot['gateway']): boolean =>
     typeof value.endpoint === 'string' &&
     typeof value.credentialRef === 'string')
 
-const readRoster = (file: string): AccountSlot[] => {
-  const raw = readHomeFileSync(file)
-  if (raw === undefined) return []
-  try {
-    const parsed = JSON.parse(raw) as { accounts?: unknown } | null
-    if (!Array.isArray(parsed?.accounts)) throw new TypeError('Invalid account roster')
-    const accountsDir = resolve(dirname(file), 'accounts')
-    return parsed.accounts.filter(
-      (entry): entry is AccountSlot =>
-        typeof entry === 'object' &&
-        entry !== null &&
-        typeof (entry as AccountSlot).id === 'string' &&
-        typeof (entry as AccountSlot).agent === 'string' &&
-        typeof (entry as AccountSlot).home === 'string' &&
-        isUnder((entry as AccountSlot).home, accountsDir) &&
-        // A half-written gateway is worse than none: the slot would be kept
-        // through `pruneEmpty` as a gateway account and then have no endpoint
-        // to reach. Dropping it here makes it an ordinary abandoned slot.
-        isGateway((entry as AccountSlot).gateway),
-    )
-  } catch (error) {
-    throw new HomeFileReadError(file, error)
-  }
-}
+const readRoster = (file: string): { slots: AccountSlot[]; others: unknown[] } => readSavedFileSync(file, text => {
+  const { accounts } = savedRecord(file, text)
+  if (!Array.isArray(accounts)) throw new TypeError('Invalid account roster')
+  const accountsDir = resolve(dirname(file), 'accounts')
+  const usable = (entry: unknown): entry is AccountSlot =>
+      typeof entry === 'object' &&
+      entry !== null &&
+      typeof (entry as AccountSlot).id === 'string' &&
+      typeof (entry as AccountSlot).agent === 'string' &&
+      typeof (entry as AccountSlot).home === 'string' &&
+      isUnder((entry as AccountSlot).home, accountsDir) &&
+      // A half-written gateway is worse than none: the slot would be kept
+      // through `pruneEmpty` as a gateway account and then have no endpoint
+      // to reach. Not used here, and saved back as it was read.
+      isGateway((entry as AccountSlot).gateway)
+  return { slots: accounts.filter(usable), others: accounts.filter(entry => !usable(entry)) }
+}) ?? { slots: [], others: [] }
