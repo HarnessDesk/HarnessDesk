@@ -358,14 +358,13 @@ export const commitCardWork = async (
   }
   if (!merging && own.length === 0) return nothingToCommit(top, seen)
   const paths = [...new Set(own.flatMap((entry) => (entry.from ? [entry.path, entry.from] : [entry.path])))]
-  // Git commits no folder by the name of the file it replaced, though it stages one.
-  const replaced = !merging && (await Promise.all(paths.map((path) => !path.endsWith('/') && unmoved.has(path) && isFolder(join(top, path))))).includes(true)
-  // What the card deleted or moved with git is staged already and in neither place `git add` looks, which refuses such a path.
-  const settled = new Set<string>()
-  for (const entry of own) {
-    const gone = entry.status[0] === 'D' ? entry.path : entry.status[0] === 'R' ? entry.from : null
-    if (gone !== null && await lstat(join(top, gone)).then(() => false, () => true)) settled.add(gone)
-  }
+  // What the card deleted or moved with git is staged already, and `git add` refuses such a path. One that is back as a new file is staged like any other.
+  const fresh = new Set(entries.filter((entry) => entry.status[0] === '?').map((entry) => entry.path.replace(/\/$/, '')))
+  const settled = new Set(own.flatMap((entry) => (entry.status[0] === 'D' ? [entry.path] : entry.status[0] === 'R' && entry.from ? [entry.from] : [])).filter((path) => !fresh.has(path)))
+  // Git commits by name only what the disk has by that name. Not a folder where a file was, nor a name that went while something is still found under it.
+  const replaced = !merging && (await Promise.all(paths.map((path) => settled.has(path)
+    ? lstat(join(top, path)).then(() => true, () => false)
+    : !path.endsWith('/') && unmoved.has(path) && isFolder(join(top, path))))).includes(true)
   const toStage = paths.filter((path) => !settled.has(path))
   const filtered = await filteredAmong(top, paths).catch(() => null)
   if (filtered === null) return { refused: 'Refused: the checkout’s git attributes could not be read, so nothing was committed.' }
@@ -387,6 +386,8 @@ export const commitCardWork = async (
     await writeFile(pathspecs, paths.join('\0') + '\0')
     const unstaged = join(scratch, 'unstaged')
     await writeFile(unstaged, toStage.join('\0') + '\0')
+    const gone = join(scratch, 'gone')
+    await writeFile(gone, [...settled].join('\0') + '\0')
     await writeFile(text, await attributedMessage(top, message, credit, deskCredit))
     const env = isolatedEnv({
       GIT_AUTHOR_NAME: identity.name,
@@ -420,7 +421,8 @@ export const commitCardWork = async (
       const apart = replaced ? { ...env, GIT_INDEX_FILE: join(scratch, 'apart') } : null
       if (apart) {
         await git(top, ['read-tree', base], { config, env: apart })
-        await git(top, add(pathspecs), { config, env: apart })
+        if (settled.size) await git(top, ['rm', '-q', '-f', '--cached', `--pathspec-from-file=${gone}`, '--pathspec-file-nul'], { config, env: apart })
+        if (staging) await git(top, add(unstaged), { config, env: apart })
       }
       await git(
         top,

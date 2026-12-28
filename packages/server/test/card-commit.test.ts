@@ -399,17 +399,21 @@ test('commit_work leaves a submodule the card itself added or moved to the perso
 })
 
 test('commit_work commits what the card itself deleted or moved with git', async (t) => {
-  for (const [name, args, others, files] of [
-    ['deleted', ['rm', '-q', 'a.txt'], false, 'shared.txt'],
-    ['moved', ['mv', 'a.txt', 'b.txt'], false, 'b.txt\nshared.txt'],
-    ['deleted beside a new file', ['rm', '-q', 'a.txt'], true, 'notes.md\nshared.txt'],
-  ] as const) {
+  const cases: readonly (readonly [string, (root: string) => Promise<unknown>, string])[] = [
+    ['deleted', (root) => git(root, 'rm', '-q', 'a.txt'), 'shared.txt'],
+    ['moved', (root) => git(root, 'mv', 'a.txt', 'b.txt'), 'b.txt\nshared.txt'],
+    ['deleted beside a new file', async (root) => { await git(root, 'rm', '-q', 'a.txt'); await writeFile(join(root, 'notes.md'), 'card notes\n') }, 'notes.md\nshared.txt'],
+    // In these a file is still found under the name that went.
+    ['kept on the disk and ignored', async (root) => { await git(root, 'rm', '-q', '--cached', 'a.txt'); await writeFile(join(root, '.gitignore'), 'a.txt\n') }, '.gitignore\nshared.txt'],
+    ['moved to the same name in capitals', (root) => git(root, 'mv', 'a.txt', 'A.txt'), 'A.txt\nshared.txt'],
+    ['moved into a folder of its own name', async (root) => { await git(root, 'mv', 'a.txt', 'x'); await mkdir(join(root, 'a.txt')); await git(root, 'mv', 'x', 'a.txt/in.txt') }, 'a.txt/in.txt\nshared.txt'],
+  ]
+  for (const [name, change, files] of cases) {
     await t.test(name, async (t) => {
       const root = await repo(t)
       await writeFile(join(root, 'person.txt'), 'not the card’s\n')
       const before = await snapshot(root)
-      await git(root, ...args)
-      if (others) await writeFile(join(root, 'notes.md'), 'card notes\n')
+      await change(root)
       const done = await commitCardWork(root, before, 'Tidy up')
       assert.ok('commit' in done, JSON.stringify(done))
       assert.equal((await git(root, 'ls-tree', '-r', '--name-only', 'HEAD')).trim(), files)
