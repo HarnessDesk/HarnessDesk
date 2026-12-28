@@ -1,6 +1,6 @@
 import type { RuntimeId, SessionKey } from './ids.js'
 import type { UserContent } from './items.js'
-import type { HostApprovals } from './options.js'
+import type { HostApprovals, OptionValue } from './options.js'
 
 export interface DraftStartPlace {
   readonly cwd?: string | null
@@ -20,6 +20,8 @@ export interface FailedStart {
   readonly routeId: string | null
   readonly approvals?: { readonly runtime: RuntimeId; readonly value: HostApprovals }
   readonly carried?: { readonly runtime: RuntimeId; readonly values: Readonly<Record<string, string>> }
+  /** What the composer's controls said when it was sent: a retry starts on these, or says why not. */
+  readonly values?: Readonly<Record<string, OptionValue>>
   readonly sendAt?: number
   readonly session?: SessionKey
   /** An older record with a session and no delivery state may already have sent. */

@@ -23,7 +23,9 @@ import { compactModelLabels, defaultValues, levelWorthNaming, riskTone, selected
 import { matchPreset, presetsFor } from '../state/presets'
 import { describeChecked, describeUpdate, describeVersion } from '../lib/versions'
 import { openExternal } from '../lib/desktop'
-import { useActiveSession, useRuntime, useSessionKey, useSnapshot, useStore } from '../state/context'
+import { useActiveSession, usePane, useRuntime, useSessionKey, useSnapshot, useStore } from '../state/context'
+import { STARTING_PICK } from '../state/first-start'
+import { draftIdOf } from '../state/snapshot'
 import { useSeatAgent } from '../state/seat-agent'
 import { optionsBySlot, slotForCategory, speedInUse, type ComposerOptionSlot, type StaleDefault } from '../lib/composer-slots'
 import {
@@ -468,6 +470,12 @@ const InToolbar = ({ refer, children }: { refer: (node: HTMLSpanElement | null) 
   </span>
 )
 
+/** Whether this pane's first message is on its way: what it starts with was settled when it was sent. */
+const useDraftStarting = (): boolean => {
+  const snapshot = useSnapshot(), pane = usePane()
+  return snapshot.draftsStarting?.has(draftIdOf(snapshot, pane?.paneId.split(':')[0])) === true
+}
+
 /**
  * The option list the composer's controls act on: the live session's, or —
  * before any session exists — the runtime's draft list for the next one.
@@ -477,10 +485,13 @@ const InToolbar = ({ refer, children }: { refer: (node: HTMLSpanElement | null) 
 const useComposerOptions = (): readonly ConfigOption[] | undefined => {
   const session = useActiveSession()
   const { draftOptions, draftApprovals, draftCarried } = useSnapshot()
+  const starting = useDraftStarting()
   // Approvals before a session exists is the project's remembered choice, and
   // a permission level may be carried from the project's last conversation.
-  const draft = useMemo(() => draftOptions ? withCarriedLevels(withDraftApprovals(draftOptions, draftApprovals), draftCarried) : undefined,
-    [draftOptions, draftApprovals, draftCarried])
+  const draft = useMemo(() => {
+    const options = draftOptions ? withCarriedLevels(withDraftApprovals(draftOptions, draftApprovals), draftCarried) : undefined
+    return starting ? options?.map((option) => ({ ...option, disabled: STARTING_PICK })) : options
+  }, [draftOptions, draftApprovals, draftCarried, starting])
   return session ? session.options : draft
 }
 
@@ -947,6 +958,7 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
   const [waitingOpen, setWaitingOpen] = useState(false)
   const where = `${runtime ?? ''}\n${snapshot.workspace?.path ?? ''}`
   const draft = useDraftControls()
+  const sending = useDraftStarting() && !session
   const earlyPick = picked?.where === where ? picked.id : null
   const models = slots.model.filter((option) => option.category === 'model')
   const levels = slots.model.filter((option) => option.category === 'thought_level')
@@ -1019,6 +1031,7 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
         label={one.label}
         name={one.label}
         title="Applied when the model list for this folder is ready."
+        disabled={sending ? STARTING_PICK : false}
         onSelect={() => {
           const pick = { where, id: one.value }
           setEarlyPick(pick)

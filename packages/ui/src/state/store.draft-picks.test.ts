@@ -3,12 +3,16 @@
  * their way. Every answer here is given by hand, in the order the test names:
  * the picks were lost by answers arriving in an order nobody had tried.
  */
-import { expect, it, vi } from 'vitest'
-import { runtimeId, sessionId, type ConfigOption, type HostMethodName, type OptionValue } from '@harnessdesk/protocol'
-import { AppStore } from './store'
+import { afterEach, expect, it, vi } from 'vitest'
+import { runtimeId, sessionId, sessionKey, type ConfigOption, type HostMethodName, type OptionValue } from '@harnessdesk/protocol'
+import { AppStore, PICK_WAIT_MS } from './store'
+import { draftIdOf } from './snapshot'
 
 const AGENT = runtimeId('test-agent')
 const REPO = { path: '/project-a', name: 'project-a', lastOpenedAt: 0 }
+const OTHER = { path: '/project-b', name: 'project-b', lastOpenedAt: 0, git: { branch: 'main', sha: 'abc' } }
+
+afterEach(() => { vi.useRealTimers(); sessionStorage.clear(); localStorage.clear() })
 
 const LEVELS: Readonly<Record<string, readonly string[]>> = { large: ['default', 'medium', 'high', 'max'], small: ['default', 'medium', 'high'] }
 const NAMES: Readonly<Record<string, string>> = { large: 'Large', small: 'Small', default: 'Default', medium: 'Medium', high: 'High', max: 'Max' }
@@ -38,10 +42,16 @@ const rig = async (saved: Readonly<Record<string, OptionValue>> = {}) => {
   const waiting: Ask[] = []
   const calls: { method: string; params: Record<string, unknown> }[] = []
   const saves: (() => void)[] = []
+  /** Methods answered by hand, by name. */
+  const held = new Map<string, { resolve(value: unknown): void; reject(error: Error): void }[]>()
   let holdSaves = false
   let preferences: Record<string, unknown> = { draftValues: { [AGENT]: saved } }
   vi.spyOn(store.transport, 'request').mockImplementation(((method: HostMethodName, params: Record<string, unknown>) => {
     calls.push({ method, params })
+    const hands = held.get(method)
+    if (hands) return new Promise((resolve, reject) => { hands.push({ resolve, reject }) })
+    if (method === 'workspace/open') return Promise.resolve(params['path'] === OTHER.path ? OTHER : { ...REPO, git: null })
+    if (method === 'workspace/recent') return Promise.resolve([REPO, OTHER])
     if (method === 'runtime/sessionDefaults') {
       return new Promise((resolve, reject) => {
         const one: Ask = { params, answer: (options) => resolve(options ?? listed(params['values'] as never)), refuse: (message) => reject(new Error(message)) }
@@ -55,6 +65,8 @@ const rig = async (saved: Readonly<Record<string, OptionValue>> = {}) => {
     }
     if (method === 'session/create') return Promise.resolve({ runtime: AGENT, id: sessionId('new'), cwd: REPO.path, status: { type: 'idle' }, turns: [], createdAt: 0, updatedAt: 0 })
     if (method === 'turn/queue') return Promise.resolve({ queuedId: null, sent: true })
+    if (method === 'worktree/list') return Promise.resolve([])
+    if (method === 'session/startRecovery/send') return Promise.resolve({ outcome: 'accepted', session: sessionKey(AGENT, sessionId('new')) })
     return Promise.resolve(null)
   }) as never)
   await store.loadPreferences()
@@ -76,8 +88,14 @@ const rig = async (saved: Readonly<Record<string, OptionValue>> = {}) => {
   const notify = (value: unknown) => (store.transport as unknown as { handlers: { onNotification(value: unknown): void } }).handlers.onNotification(value)
   const load = async () => { const reading = store.loadDraftOptions(); await answerAll(); await reading }
   const save = { hold: () => { holdSaves = true }, release: () => { holdSaves = false; for (const one of saves.splice(0)) one() }, held: () => saves.length }
-  return { store, waiting, save, next, answerAll, shown, created, notices, notify, load, preferences: () => preferences }
+  const hold = (method: HostMethodName) => { const hands: { resolve(value: unknown): void; reject(error: Error): void }[] = []; held.set(method, hands); return hands }
+  const asked = (method: HostMethodName) => calls.filter((one) => one.method === method).map((one) => one.params)
+  const draft = () => draftIdOf(store.getSnapshot())
+  return { store, waiting, save, next, answerAll, shown, created, notices, notify, load, hold, asked, draft, preferences: () => preferences }
 }
+
+const WORDS = [{ type: 'text', text: 'Fix the parser' }] as const
+const MADE = { runtime: AGENT, id: sessionId('new'), cwd: REPO.path, status: { type: 'idle' }, turns: [], createdAt: 0, updatedAt: 0 }
 
 it('keeps a pick on its control when a read asked for before it answers after it', async () => {
   const { store, next, answerAll, shown, load } = await rig()
@@ -247,7 +265,7 @@ it('does not send on another value when the start\u2019s folder no longer offers
   await answerAll()
   expect(await sent).toBe(false)
   expect(created()).toEqual([])
-  expect(notices()).toEqual(["Your message was not sent. Couldn't set Model to Small: This value is no longer offered."])
+  expect(notices()).toEqual(["Your message was not sent. Couldn't set Model to Small: the agent does not offer it."])
 })
 
 it('keeps a pick over defaults another window or program saves while it is on its way', async () => {
@@ -324,4 +342,279 @@ it('shows a pick on its way again when the person switches agents and comes back
   await picked
   expect(store.getSnapshot().draftValues).toEqual({ model: 'small' })
   expect(shown()).toBe('small default')
+})
+
+/* From the press of Send until the agent has the message. */
+
+it.each(['another project', 'another worktree', 'another agent'] as const)('starts where it stood when Send was pressed, though %s is chosen while it waits', async (moved) => {
+  const { store, load, answerAll, asked, created } = await rig()
+  await load()
+  store.startDraftIn({ kind: 'existing', path: '/project-a-tree', branch: 'fix' })
+  void store.setOption('model', 'small')
+  const sent = store.queue(WORDS)
+  await settle()
+  if (moved === 'another project') await store.openWorkspace(OTHER.path)
+  else if (moved === 'another worktree') store.startDraftIn({ kind: 'existing', path: '/project-a-other', branch: 'other' })
+  else void store.selectRuntime(runtimeId('other-agent'), { remember: false })
+  await answerAll()
+  expect(await sent).toBe(true)
+  expect(asked('session/create')).toMatchObject([{ runtime: AGENT, options: { cwd: '/project-a-tree' } }])
+  expect(created()).toMatchObject([{ model: 'small' }])
+})
+
+it('starts where it stood when the folder\u2019s Git state is still being read as the person leaves', async () => {
+  const { store, load, answerAll, asked, hold } = await rig()
+  await load()
+  const git = hold('git/status')
+  const sent = store.queue(WORDS)
+  await vi.waitFor(() => expect(git).toHaveLength(1))
+  await store.openWorkspace(OTHER.path)
+  for (const one of git) one.resolve(null)
+  await answerAll()
+  expect(await sent).toBe(true)
+  expect(asked('session/create')).toMatchObject([{ options: { cwd: REPO.path } }])
+})
+
+it('starts on what the button said at Send, not on a pick made for the next chat meanwhile', async () => {
+  const { store, load, answerAll, created, hold } = await rig({ model: 'small', effort: 'high' })
+  await load()
+  store.startDraftIn(null)
+  const made = hold('session/create')
+  const sent = store.queue(WORDS)
+  await settle()
+  store.newDraft()
+  void store.setOption('model', 'large')
+  await answerAll()
+  await vi.waitFor(() => expect(made).toHaveLength(1))
+  made[0]!.resolve(MADE)
+  await answerAll()
+  expect(await sent).toBe(true)
+  expect(created()).toEqual([{ model: 'small', effort: 'high' }])
+})
+
+it('lets the newest pick through when an older one is never answered', async () => {
+  const { store, next, load, shown, answerAll, created } = await rig()
+  await load()
+  store.startDraftIn(null)
+  void store.setOption('model', 'small')
+  await next()
+  void store.setOption('effort', 'high')
+  const sent = store.queue(WORDS)
+  await answerAll()
+  expect(shown()).toBe('small high')
+  expect(await sent).toBe(true)
+  expect(created()).toEqual([{ model: 'small', effort: 'high' }])
+})
+
+it('ends the wait for an agent that never answers, and does not send', async () => {
+  const { store, load, created, notices, shown } = await rig()
+  await load()
+  store.startDraftIn(null)
+  vi.useFakeTimers()
+  void store.setOption('model', 'small')
+  const sent = store.queue(WORDS)
+  await vi.advanceTimersByTimeAsync(PICK_WAIT_MS)
+  expect(await sent).toBe(false)
+  expect(created()).toEqual([])
+  expect(shown()).toBe('large default')
+  expect(notices()).toEqual(["Your message was not sent. Couldn't set Model to Small: The agent did not answer."])
+  expect(store.getSnapshot().draftsStarting.size).toBe(0)
+})
+
+it('stops a start that waits, says nothing, and never sends it later', async () => {
+  const { store, load, created, notices, answerAll, draft } = await rig()
+  await load()
+  store.startDraftIn(null)
+  void store.setOption('model', 'small')
+  const sent = store.queue(WORDS)
+  await settle()
+  store.stopStart(draft())
+  expect(await sent).toBe(false)
+  expect(store.getSnapshot().draftsStarting.size).toBe(0)
+  await answerAll()
+  expect(created()).toEqual([])
+  expect(notices()).toEqual([])
+  expect(store.getSnapshot().draftValues, 'the pick itself still stands').toEqual({ model: 'small' })
+})
+
+it('takes away a conversation that arrives after its start was stopped', async () => {
+  const { store, load, answerAll, hold, asked, draft } = await rig()
+  await load()
+  store.startDraftIn(null)
+  const made = hold('session/create')
+  const sent = store.queue(WORDS)
+  await answerAll()
+  await vi.waitFor(() => expect(made).toHaveLength(1))
+  store.stopStart(draft())
+  expect(await sent).toBe(false)
+  made[0]!.resolve(MADE)
+  await settle()
+  expect(asked('session/remove')).toEqual([{ runtime: AGENT, sessionId: 'new', removed: true }])
+  expect(asked('turn/queue')).toEqual([])
+  expect(store.getSnapshot().activeSessionKey).toBeNull()
+})
+
+it('keeps the words, the attachments and the choices through a reload until the agent has them', async () => {
+  const { store, load, answerAll, hold } = await rig()
+  await load()
+  store.startDraftIn(null)
+  const input = [...WORDS, { type: 'image', url: 'data:image/png;base64,iVBORw0KGgo=', name: 'Pasted image' }] as const
+  const taken = hold('turn/queue')
+  void store.setOption('model', 'small')
+  const sent = store.queue(input)
+  await settle()
+  expect(store.getSnapshot().failedStarts, 'nothing has failed in this window').toEqual([])
+  const kept = { ...sessionStorage }
+  const reloaded = () => new AppStore('ws://localhost:0/').getSnapshot().failedStarts
+  expect(reloaded()).toMatchObject([{ text: 'Fix the parser', input, runtime: AGENT, place: { cwd: REPO.path }, values: { model: 'small' } }])
+  // This window did not reload: put back what the reading took.
+  localStorage.clear()
+  for (const [key, value] of Object.entries(kept)) sessionStorage.setItem(key, value as string)
+  await answerAll()
+  await vi.waitFor(() => expect(taken).toHaveLength(1))
+  const after = { ...sessionStorage }
+  expect(reloaded()).toMatchObject([{ input, session: sessionKey(AGENT, sessionId('new')), delivery: 'unconfirmed' }])
+  localStorage.clear()
+  for (const [key, value] of Object.entries(after)) sessionStorage.setItem(key, value as string)
+  taken[0]!.resolve({ queuedId: null, sent: true })
+  expect(await sent).toBe(true)
+  expect(reloaded()).toEqual([])
+})
+
+it('goes back to the last pick the agent took, not past it', async () => {
+  const { store, load, shown, notices, waiting } = await rig()
+  await load()
+  const picks = [store.setOption('effort', 'high'), store.setOption('effort', 'medium'), store.setOption('effort', 'max')]
+  for (await settle(); waiting.length > 0; await settle()) {
+    const one = waiting.shift()!
+    if (one.params.values?.['effort'] === 'max') one.refuse('Your plan does not include it.')
+    else one.answer()
+  }
+  await Promise.all(picks)
+  expect(shown()).toBe('large medium')
+  expect(store.getSnapshot().draftValues).toEqual({ effort: 'medium' })
+  expect(notices()).toEqual(["Couldn't set Effort to Max: Your plan does not include it."])
+})
+
+it('names every pick that was refused while Send waited', async () => {
+  const { store, load, created, notices, waiting } = await rig()
+  await load()
+  store.startDraftIn(null)
+  void store.setOption('model', 'small')
+  void store.setOption('effort', 'high')
+  const sent = store.queue(WORDS)
+  for (await settle(); waiting.length > 0; await settle()) {
+    const one = waiting.shift()!, values = one.params.values ?? {}
+    if (values['model'] === 'small') one.refuse('Your plan does not include Small.')
+    else if (values['effort'] === 'high') one.refuse('High is switched off.')
+    else one.answer()
+  }
+  expect(await sent).toBe(false)
+  expect(created()).toEqual([])
+  expect(notices()).toEqual(["Your message was not sent. Couldn't set Model to Small: Your plan does not include Small. Couldn't set Effort to High: High is switched off."])
+})
+
+it('takes no pick for a chat whose message is on its way, and says so', async () => {
+  const { store, load, shown, created, notices, answerAll } = await rig()
+  await load()
+  store.startDraftIn(null)
+  void store.setOption('model', 'small')
+  const sent = store.queue(WORDS)
+  await settle()
+  await store.setOption('effort', 'high')
+  expect(shown()).toBe('small default')
+  expect(notices()).toEqual(['This chat is starting. Its settings can be changed once it is open.'])
+  await answerAll()
+  expect(await sent).toBe(true)
+  expect(created()).toEqual([{ model: 'small', effort: 'default' }])
+})
+
+it('keeps a saved effort for the model that has it, and says what the other one lacks', async () => {
+  const { store, load, shown, notices, answerAll, preferences } = await rig({ model: 'large', effort: 'max' })
+  await load()
+  const picked = store.setOption('model', 'small')
+  await answerAll()
+  await picked
+  expect(shown()).toBe('small default')
+  expect(notices()).toEqual(['Small does not offer Max, so Effort is on Default. Large keeps Max.'])
+  expect(store.getSnapshot().staleDraftDefaults[AGENT] ?? []).toEqual([])
+  expect(preferences()).toMatchObject({ draftValues: { [AGENT]: { model: 'small' } }, draftModelValues: { [AGENT]: { large: { effort: 'max' } } } })
+  // The other model's own choice is kept the same way.
+  const high = store.setOption('effort', 'high')
+  await answerAll()
+  await high
+  const back = store.setOption('model', 'large')
+  await answerAll()
+  await back
+  expect(shown()).toBe('large max')
+  expect(store.getSnapshot().draftValues).toEqual({ model: 'large', effort: 'max' })
+  const again = store.setOption('model', 'small')
+  await answerAll()
+  await again
+  expect(shown()).toBe('small high')
+})
+
+it('judges a pick for the next chat in that chat\u2019s folder, not in the folder of the message still waiting', async () => {
+  const { store, load, answerAll, waiting } = await rig()
+  await load()
+  store.startDraftIn(null)
+  void store.setOption('effort', 'medium')
+  const sent = store.queue(WORDS)
+  await settle()
+  await store.openWorkspace(OTHER.path)
+  waiting.length = 0
+  void store.setOption('effort', 'high')
+  await settle()
+  expect(waiting.filter((one) => one.params.values?.['effort'] === 'high').map((one) => one.params.cwd)).toEqual([OTHER.path])
+  await answerAll()
+  expect(await sent).toBe(true)
+})
+
+it('uses the worktree a stopped start was still making when Send is pressed again', async () => {
+  const { store, load, answerAll, hold, asked, draft } = await rig()
+  await load()
+  await store.armWorktree(REPO.path, 'parser fix')
+  const trees = hold('worktree/create')
+  const first = store.queue(WORDS)
+  await vi.waitFor(() => expect(trees).toHaveLength(1))
+  store.stopStart(draft())
+  expect(await first).toBe(false)
+  const second = store.queue(WORDS)
+  await settle()
+  expect(trees, 'the same worktree is not asked for twice').toHaveLength(1)
+  trees[0]!.resolve({ path: '/trees/parser-fix', branch: 'parser-fix', head: 'abc', isMain: false, managed: true })
+  await answerAll()
+  expect(await second).toBe(true)
+  expect(asked('session/create')).toMatchObject([{ options: { cwd: '/trees/parser-fix' } }])
+})
+
+it('tries a message again from the Inbox on what its button said, whatever is picked since', async () => {
+  const { store, load, answerAll, hold, created } = await rig({ model: 'small', effort: 'high' })
+  await load()
+  store.startDraftIn(null)
+  const made = hold('session/create')
+  const sent = store.queue(WORDS)
+  await answerAll()
+  await vi.waitFor(() => expect(made).toHaveLength(1))
+  store.newDraft()
+  made[0]!.reject(new Error('The agent could not start.'))
+  expect(await sent).toBe(false)
+  void store.setOption('model', 'large')
+  await answerAll()
+  const again = store.retryFailedStart(store.getSnapshot().failedStarts[0]!.id)
+  await answerAll()
+  await vi.waitFor(() => expect(made).toHaveLength(2))
+  made[1]!.resolve(MADE)
+  await again
+  expect(created()).toEqual([{ model: 'small', effort: 'high' }, { model: 'small', effort: 'high' }])
+})
+
+it('never gives two chats that both start the same worktree', async () => {
+  const { store, load, hold } = await rig()
+  await load()
+  const trees = hold('worktree/create')
+  void store.newSession({ runtime: AGENT, cwd: REPO.path, worktree: 'parser fix' })
+  void store.newSession({ runtime: AGENT, cwd: REPO.path, worktree: 'parser fix' })
+  await settle()
+  expect(trees).toHaveLength(2)
 })

@@ -467,7 +467,8 @@ export type {
 } from './snapshot'
 import { Drafts, newSessionDraftKey, UNSCOPED_RECOVERY_KEY, type NewRecoverableDraft, type RecoverableDraft } from './drafts'
 import type { DraftStartPlace, FailedStart } from '@harnessdesk/protocol'
-import { cacheFailedStart, clearCachedFailedStart, pendingFailedStarts } from './failed-start-cache'
+import { cacheFailedStart, clearCachedFailedStart, dropStart, interruptedStarts, keepStart, pendingFailedStarts } from './failed-start-cache'
+import { FirstStart, STARTING_PICK, StartStopped, type DraftPick } from './first-start'
 export type { RecoverableDraft } from './drafts'
 export { defaultRuntimeOf, emptySnapshot } from './snapshot'
 
@@ -531,22 +532,38 @@ const draftRecommendations = (options: readonly ConfigOption[], saved: Readonly<
   return values
 }
 
-/** One pick for the next session, from the moment it is made until the runtime has answered it. */
-interface DraftPick {
-  readonly id: string
-  readonly value: OptionValue
-  /** What it asked for, as a sentence's verb and object: "set Effort to High". */
-  readonly words: string
-  /** A message waits for this pick, so its refusal is said with what became of the message. */
-  sending?: boolean
-  refusal?: string
-}
-
 const NOT_SENT = 'Your message was not sent.'
+
+/** How long the agent may take to answer a pick, or to say what a new chat would start with. */
+export const PICK_WAIT_MS = 60_000
+
+class NoAnswer extends Error { constructor() { super('The agent did not answer.') } }
+
+/** The answer, or `NoAnswer`: a question nobody answers may not hold up a chat for good. */
+const answered = <T,>(work: Promise<T>): Promise<T> => new Promise<T>((resolve, reject) => {
+  const timer = setTimeout(() => reject(new NoAnswer()), PICK_WAIT_MS)
+  void work.then(resolve, reject).finally(() => clearTimeout(timer))
+})
+
+/** A reason that ends as a sentence, so that another one can follow it. */
+const ended = (text: string): string => /[.!?…]$/.test(text) ? text : `${text}.`
+
+/** By agent, then by model: the settings kept for that model. */
+type ModelDrafts = Readonly<Record<string, Readonly<Record<string, Readonly<Record<string, OptionValue>>>>>>
+
+const pickWords = (label: string, value: OptionValue, name: string): string =>
+  typeof value === 'boolean' ? `turn ${value ? 'on' : 'off'} ${label}` : `set ${label} to ${name}`
+
+const modelOf = (options: readonly ConfigOption[]): ConfigOption | undefined =>
+  options.find((one) => one.category === 'model') ?? options.find((one) => one.id === 'model')
+
+/** The name a list gives a value, or the value itself where it has none. */
+const valueName = (option: ConfigOption | undefined, value: OptionValue): string =>
+  (option?.type === 'select' ? option.choices.find((one) => one.value === value)?.label : undefined) ?? String(value)
 
 /** Why a pick is not in the list the runtime answered with, to follow a colon. */
 const pickRefusal = (options: readonly ConfigOption[], id: string, value: OptionValue): string => {
-  const option = findOption(options, id), model = options.find((one) => one.category === 'model')
+  const option = findOption(options, id), model = modelOf(options)
   const on = model?.type === 'select' && model.id !== id ? model.choices.find((one) => one.value === model.currentValue)?.label : undefined
   if (!option) return `${on ?? 'the agent'} does not have this setting.`
   if (option.disabled) return option.disabled
@@ -2051,6 +2068,7 @@ export class AppStore {
     this.#snapshot = { ...this.#snapshot, recoverableDrafts: this.drafts.recoverableSnapshot() }
     this.drafts.onRecoverableChange(() => this.#patch({ recoverableDrafts: this.drafts.recoverableSnapshot() }))
     const pending = pendingFailedStarts()
+    for (const start of interruptedStarts()) pending.set(start.id, start)
     for (const [id, start] of pending) this.#failedStartChanges.set(id, start)
     this.#snapshot = { ...this.#snapshot,
       failedStarts: [...pending.values()].filter((start): start is FailedStart => start !== null),
@@ -3272,7 +3290,7 @@ export class AppStore {
     // An accepted answer is on the controls already (`#rememberDraftDefaults`), and one that a pick or a newer
     // read overtook must not go over what those put there: the button went back to the old model for as long as
     // the pick took. What it does do is fill in controls that have nothing.
-    if (failed || (!this.#snapshot.draftOptions && !this.#draftPicks.get(runtime)?.size)) this.#listDraft(runtime, options)
+    if (failed || (!this.#snapshot.draftOptions && !this.#draftPicks.get(runtime)?.length)) this.#listDraft(runtime, options)
   }
 
   // ------------------------------------------------------------------ sign-in
@@ -5942,6 +5960,9 @@ export class AppStore {
     }).catch(() => {})
   }
 
+  /** Worktrees the host is still making, with the start each was asked for. */
+  readonly #worktreesBeingMade = new Map<string, { readonly tree: Promise<Worktree>; readonly start?: FirstStart }>()
+
   /**
    * Starts a conversation in the workspace, or in a fresh worktree of it when
    * `worktree` names one. A worktree session runs on its own branch in its
@@ -5990,8 +6011,10 @@ export class AppStore {
        * showed them for. Only a start from the composer carries them.
        */
       readonly carried?: { readonly runtime: RuntimeId; readonly values: Readonly<Record<string, string>> }
-      /** The picks the draft's button named when this was sent. The start is refused rather than made on others. */
-      readonly shown?: Readonly<Record<string, OptionValue>>
+      /** What the draft's controls said when this was sent. The start is refused rather than made on anything else. */
+      readonly values?: Readonly<Record<string, OptionValue>>
+      /** The first message this start is for, which holds the page it was sent from. */
+      readonly start?: FirstStart
       /**
        * The draft this start was sent from: its pane, its id there, and its
        * first message. The conversation opens in that pane while the pane
@@ -6002,13 +6025,14 @@ export class AppStore {
       readonly draft?: { readonly pane: string; readonly id: number; readonly text: string; readonly key: SessionKey }
     } = {},
   ): Promise<SessionKey | null> {
-    const navigation = this.#navigationEpoch
+    const navigation = options.start?.page.navigation ?? this.#navigationEpoch
+    const stopped = (): boolean => options.start?.stopped === true
     const candidate = (options.draft && findPane(this.#snapshot.layout, options.draft.pane)) || focusedPane(this.#snapshot.layout)
     const draftPane = options.reveal !== false && options.split === undefined && (!options.area || options.area === 'main')
       && candidate.view.kind === 'conversation' && candidate.view.session === null ? candidate : null
     const draftSubject = draftPane ? `draft:${draftPane.id}` : null
     const runtime = options.runtime ?? this.#snapshot.activeRuntime
-    const expectedFolder = workspaceFolderAt(this.#snapshot.workspace, options.cwd)
+    const expectedFolder = workspaceFolderAt(options.start ? options.start.page.place.workspace : this.#snapshot.workspace, options.cwd)
     const workspace = options.cwd === null ? undefined : expectedFolder?.path ?? options.cwd ?? this.#snapshot.workspace?.path
     /* A folder this app has proof is gone is never where a session starts.
        Without this, the open folder being the deleted one turned every way
@@ -6031,13 +6055,21 @@ export class AppStore {
       }
       if (worktree !== undefined && workspace) {
         const attemptedPlace = this.#snapshot.draftPlace
-        const created = await this.transport.request('worktree/create', {
+        // Stop leaves the worktree being made, and the next Send of the same draft waits for that one.
+        // Only a stopped start gives its worktree up: two chats that both start never share one.
+        const at = JSON.stringify([workspace, worktree, options.base ?? null, fromDefault === true])
+        const left = this.#worktreesBeingMade.get(at)
+        const making = left?.start?.stopped ? left.tree : this.transport.request('worktree/create', {
           root: workspace,
           ...(expectedFolder ? { expectedFolder } : {}),
           name: worktree,
           ...(options.base ? { base: options.base } : {}),
           ...(fromDefault ? { fromDefault: true } : {}),
-        }).catch((error: unknown) => {
+        })
+        const entry = { tree: making, start: options.start }
+        this.#worktreesBeingMade.set(at, entry)
+        void making.catch(() => {}).finally(() => { if (this.#worktreesBeingMade.get(at) === entry) this.#worktreesBeingMade.delete(at) })
+        const created = await making.catch((error: unknown) => {
           // Failed allocation made no usable checkout. Restore only this
           // automatic choice; a newer or explicitly armed place belongs to
           // the person. Successful allocations still survive runtime refusal.
@@ -6058,6 +6090,7 @@ export class AppStore {
           (place.root === workspace || place.root === options.cwd) && place.name === worktree) {
           this.#patch({ draftPlace: { kind: 'existing', path: created.path, branch: created.branch } })
         }
+        if (stopped()) return null
       }
       // The picks that ride along belong to the runtime the session starts
       // on. The snapshot's draftValues follow the *active* runtime, and a
@@ -6067,7 +6100,8 @@ export class AppStore {
       // Validate saved picks at the creation boundary: declarations may have
       // changed since the draft last read them.
       const values = await this.#newSessionValues(runtime, cwd ?? null, options.approvals?.runtime === runtime ? options.approvals.value : null,
-        options.carried?.runtime === runtime ? options.carried.values : null, options.shown)
+        options.carried?.runtime === runtime ? options.carried.values : null, options.values)
+      if (stopped()) return null
       const routeId = options.routeId === undefined ? this.#snapshot.draftRouteId : options.routeId
       const session = await this.transport.request('session/create', {
         runtime,
@@ -6079,9 +6113,15 @@ export class AppStore {
           ...(routeId ? { routeId } : {}),
         } as never,
       })
+      if (stopped()) {
+        // Made after the person stopped it. Nothing was said in it, so it leaves the lists again.
+        void this.transport.request('session/remove', { runtime, sessionId: session.id, removed: true }).catch(() => {})
+        return null
+      }
       if (!cwd && !this.#chatRootsVersion) this.#patch({ chatsFolderRoots: [...new Set([...this.#snapshot.chatsFolderRoots, session.cwd])] })
       this.#setSession(session)
       const key = sessionKey(runtime, session.id)
+      if (options.start) this.#keepStart(options.start, { session: key, delivery: 'ready' })
       // A fresh draft shown in the pane since the send means the person
       // moved on — read again after every wait below, because the window's
       // move to the conversation's folder takes time too.
@@ -6178,6 +6218,7 @@ export class AppStore {
       this.#ensureHistorySummary(session)
       return key
     } catch (error) {
+      if (stopped()) return null
       const message = describe(error)
       if (!options.onFailure?.(message)) this.resultNotice('error', message)
       return null
@@ -6488,13 +6529,15 @@ export class AppStore {
    * either wastes a trip finding it or, worse, answers about the folder it
    * is actually in.
    */
-  async #draftStart(text?: string): Promise<DraftStartPlace | null> {
+  async #draftStart(start: FirstStart, text: string): Promise<DraftStartPlace | null> {
     // A place the person chose outranks the one the packet names: the
     // packet says where the work *was*, the choice says where it goes next.
     // The folder is read where the composer's Approvals value reads it
     // (`draftStartFolder`), so the conversation starts in the project it shows.
-    const place = this.#snapshot.draftPlace
-    const folder = draftStartFolder(this.#snapshot)
+    // All of it as it stood when Send was pressed: the window may be elsewhere by now.
+    const { pane, id, place: page } = start.page
+    const place = page.draftPlace
+    const folder = draftStartFolder(page)
     if (place?.kind === 'test') return { cwd: place.root, testCommit: place.commit }
     if (place?.kind === 'worktree') {
       // An armed place keeps its name: the default one was named for the
@@ -6502,58 +6545,87 @@ export class AppStore {
       // could cut a second checkout beside one still being made.
       return { cwd: place.root, worktree: place.name, ...(place.base ? { base: place.base } : {}), ...(place.fromDefault ? { fromDefault: true } : {}) }
     }
-    if (place || this.#snapshot.draftHandoff?.cwd) return folder ? { cwd: folder } : {}
-    let workspace = this.#snapshot.workspace
-    if (workspace && keepsWorkspacePlace(workspace)) return {}
-    if (workspace && workspace.git == null) {
-      const root = workspace.path, navigation = this.#navigationEpoch
-      const runtime = this.#snapshot.activeRuntime, handoff = this.#snapshot.draftHandoff
-      const checked = await this.refreshWorkspaceGit(root)
-      if (navigation !== this.#navigationEpoch || this.#snapshot.workspace?.path !== root) return null
-      if (runtime !== this.#snapshot.activeRuntime || handoff !== this.#snapshot.draftHandoff) return null
-      // An explicit choice made while the read was pending wins.
-      if (this.#snapshot.draftPlace !== null) return this.#draftStart(text)
-      workspace = this.#snapshot.workspace
-      if (!checked || workspace.git === undefined) {
-        const pane = this.#snapshot.layout.focused
-        const draft = draftIdOf(this.#snapshot, pane)
-        this.resultNotice('error', 'Could not check this folder’s Git state. Try again, or choose Local.', {
+    if (place || page.draftHandoff?.cwd) return folder ? { cwd: folder } : {}
+    let workspace = page.workspace
+    if (!workspace || keepsWorkspacePlace(workspace)) return {}
+    const root = workspace.path
+    const here = (): boolean => pane === this.#snapshot.layout.focused && id === draftIdOf(this.#snapshot, pane) &&
+      this.#snapshot.workspace?.path === root && this.#snapshot.draftPlace === null
+    if (workspace.git == null) {
+      const checked = await start.until(this.refreshWorkspaceGit(root))
+      const read = [this.#snapshot.workspace, ...this.#snapshot.workspaces].find((one) => one?.path === root)
+      const git = read ? read.git : this.#snapshot.workspaceGitFacts.get(root)
+      if (!checked || git === undefined) {
+        this.resultNotice('error', 'Could not check this folder’s Git state. Try again, or choose Local.', here() ? {
           label: 'Use Local',
-          run: () => {
-            if (navigation === this.#navigationEpoch && runtime === this.#snapshot.activeRuntime &&
-              pane === this.#snapshot.layout.focused && draft === draftIdOf(this.#snapshot, pane) &&
-              this.#snapshot.workspace?.path === root && this.#snapshot.draftPlace === null) {
-              this.startDraftIn(null, { remember: false })
-            }
-          },
-        }, undefined, `draft-git:${draft}`)
+          run: () => { if (here()) this.startDraftIn(null, { remember: false }) },
+        } : undefined, undefined, `draft-git:${id}`)
         return null
       }
+      workspace = { ...workspace, git }
     }
-    if (workspace && canIsolateDraft(workspace)) {
-      // Keep the choice before allocation so a failed runtime start retries
-      // in the checkout already made for this draft.
-      const place = this.#armAutomaticWorktree(workspace.path, text)
-      return { cwd: place.root, worktree: place.name, fromDefault: true }
-    }
-    return {}
+    if (!canIsolateDraft(workspace)) return {}
+    const name = automaticWorktreeName(text)
+    // Keep the choice before allocation so a failed runtime start retries
+    // in the checkout already made for this draft.
+    if (here()) this.#patch({ draftPlace: { kind: 'worktree', root, name, fromDefault: true } })
+    return { cwd: root, worktree: name, fromDefault: true }
+  }
+
+  /** The first messages on their way, by the draft each was sent from. */
+  readonly #starts = new Map<number, FirstStart>()
+
+  /**
+   * Send was pressed on a draft: takes down everything its first message
+   * starts with, as it stands on the page now. Null while the draft's last
+   * message is still starting. Every press ends with `endStart`.
+   */
+  pressStart(): FirstStart | null {
+    const snapshot = this.#snapshot
+    const pane = snapshot.layout.focused, id = draftIdOf(snapshot, pane)
+    if (snapshot.draftsStarting.has(id)) return null
+    const runtime = snapshot.activeRuntime ?? undefined
+    const picks = (runtime && this.#draftPicks.get(runtime)) || []
+    const start = new FirstStart({ pane, id, draftKey: newSessionDraftKey(snapshot), navigation: this.#navigationEpoch, runtime,
+      routeId: snapshot.draftRouteId, ...this.#composerApprovals(),
+      place: { draftPlace: snapshot.draftPlace, draftHandoff: snapshot.draftHandoff, workspace: snapshot.workspace },
+      values: runtime ? this.#pickedDraftValues(runtime) : {}, picks })
+    for (const pick of picks) pick.start = start
+    this.#starts.set(id, start)
+    this.#patch({ draftsStarting: new Map(snapshot.draftsStarting).set(id, { text: '', preparing: true }) })
+    return start
+  }
+
+  /** The person no longer wants a draft's first message sent. It goes back to the composer; nothing more is said. */
+  stopStart(draft: number): void {
+    this.#starts.get(draft)?.stop()
+  }
+
+  /** A press is over, whatever came of it: its draft may send again, and nothing is kept for a reload. */
+  endStart(start: FirstStart): void {
+    if (start.record) dropStart(start.record.id)
+    start.record = null
+    if (this.#starts.get(start.page.id) !== start) return
+    this.#starts.delete(start.page.id)
+    const draftsStarting = new Map(this.#snapshot.draftsStarting)
+    if (draftsStarting.delete(start.page.id)) this.#patch({ draftsStarting })
+  }
+
+  #keepStart(start: FirstStart, change: Partial<FailedStart>): void {
+    if (!start.record) return
+    start.record = { ...start.record, ...change }
+    keepStart(start.record)
   }
 
   /**
    * Makes the draft's conversation for its first message. Until it exists the
    * draft shows that message as starting, so the send reads as taken — a
    * worktree, an agent and a folder switch can take seconds — and a second
-   * one is held rather than cutting a second conversation.
+   * one is held rather than cutting a second conversation. The message is
+   * kept for a reload until `endStart`.
    */
-  async #startDraft(input: readonly UserContent[], sendAt?: number, onStartSaved?: () => void): Promise<SessionKey | null> {
-    const pane = this.#snapshot.layout.focused
-    const id = draftIdOf(this.#snapshot, pane)
-    if (this.#snapshot.draftsStarting.has(id)) return null
-    const draftKey = newSessionDraftKey(this.#snapshot)
-    const runtime = this.#snapshot.activeRuntime ?? undefined
-    const routeId = this.#snapshot.draftRouteId
-    const approvals = this.#composerApprovals()
-    let retryPlace: FailedStart['place'] = { cwd: draftStartFolder(this.#snapshot) }
+  async #startDraft(start: FirstStart, input: readonly UserContent[], sendAt?: number, onStartSaved?: () => void): Promise<SessionKey | null> {
+    const { pane, id, draftKey, runtime, routeId, approvals, carried, values, picks } = start.page
     let detail = 'The session could not start.'
     const left = () => {
       const current = findPane(this.#snapshot.layout, pane)?.view
@@ -6562,36 +6634,42 @@ export class AppStore {
     }
     const attached = input.filter((part) => part.type !== 'text')
     const mine: FirstSend = { text: messageText(input), ...(attached.length > 0 ? { attached } : {}) }
+    const settings = { ...(approvals ? { approvals } : {}), ...(carried ? { carried } : {}), values }
+    start.record = { id: crypto.randomUUID(), text: mine.text, input, place: { cwd: draftStartFolder(start.page.place) },
+      ...(runtime ? { runtime } : {}), routeId, ...settings, ...(sendAt === undefined ? {} : { sendAt }),
+      detail: 'HarnessDesk was reloaded before this message was sent.' }
+    keepStart(start.record)
     this.#patch({ draftsStarting: new Map(this.#snapshot.draftsStarting).set(id, mine) })
     let key: SessionKey | null = null
     try {
       // The button names the picks from the moment they are made, so the start waits until the agent took them.
-      const refusal = runtime && this.#draftPicks.get(runtime)?.size ? await this.#draftPicksTaken(runtime) : null
-      if (refusal !== null) {
-        detail = `${NOT_SENT} ${refusal}`
+      if (picks.length > 0) await start.until(Promise.all(picks.map((pick) => pick.answered)))
+      const refusals = picks.flatMap((pick) => pick.refusal === undefined ? [] : [ended(pick.refusal)])
+      if (refusals.length > 0) {
+        detail = [NOT_SENT, ...refusals].join(' ')
         if (!left()) this.resultNotice('warning', detail)
         return null
       }
-      const shown = runtime ? this.#draftsByRuntime[runtime] ?? {} : {}
-      const place = await this.#draftStart(mine.text)
+      const place = await this.#draftStart(start, mine.text)
       if (!place) return null
-      retryPlace = { ...place, cwd: place.cwd === undefined ? retryPlace.cwd : place.cwd }
-      key = await this.newSession({ ...retryPlace, ...approvals, shown, runtime, routeId, draft: { pane, id, text: mine.text, key: draftKey },
-        onCheckout: tree => { retryPlace = { cwd: tree.path } },
+      this.#keepStart(start, { place: { ...place, cwd: place.cwd === undefined ? start.record.place.cwd : place.cwd } })
+      key = await start.until(this.newSession({ ...start.record.place, ...settings, start, ...(runtime ? { runtime } : {}), routeId,
+        draft: { pane, id, text: mine.text, key: draftKey },
+        onCheckout: tree => this.#keepStart(start, { place: { cwd: tree.path } }),
         onFailure: message => {
           detail = message
           return left()
         },
-      })
+      }))
       return key
     } catch (error) {
+      if (error instanceof StartStopped) return null
       detail = describe(error)
       if (!left()) this.resultNotice('error', detail)
       return null
     } finally {
-      if (!key && left()) {
-        const saved = { id: crypto.randomUUID(), text: mine.text, input, place: retryPlace, runtime,
-          routeId, ...approvals, sendAt, detail }
+      if (!key && !start.stopped && start.record && left()) {
+        const saved = { ...start.record, detail }
         const saving = this.#saveFailedStart(saved)
         onStartSaved?.()
         void saving.then(() => {
@@ -6602,12 +6680,11 @@ export class AppStore {
       }
       // One patch: the draft's "starting" hands over to the conversation's
       // first send, so the pane never shows the welcome in between.
-      const ours = this.#snapshot.draftsStarting.get(id) === mine
-      const draftsStarting = ours ? new Map(this.#snapshot.draftsStarting) : this.#snapshot.draftsStarting
-      if (ours) (draftsStarting as Map<number, FirstSend>).delete(id)
-      if (ours || key) {
-        this.#patch({ draftsStarting, ...(key ? { firstSends: new Map(this.#snapshot.firstSends).set(key, mine) } : {}) })
-      }
+      this.#starts.delete(id)
+      const draftsStarting = new Map(this.#snapshot.draftsStarting)
+      draftsStarting.delete(id)
+      this.#patch({ draftsStarting, ...(key ? { firstSends: new Map(this.#snapshot.firstSends).set(key, mine) } : {}) })
+      if (!key) this.endStart(start)
     }
   }
 
@@ -6643,6 +6720,7 @@ export class AppStore {
           if (this.#failedStartChanges.get(id) === start) {
             this.#failedStartChanges.delete(id)
             clearCachedFailedStart(id)
+            dropStart(id)
             const pending = new Map(this.#snapshot.pendingFailedStarts)
             pending.delete(id)
             this.#patch({ pendingFailedStarts: pending })
@@ -6693,7 +6771,7 @@ export class AppStore {
       if (this.#failedStartChanges.has(id)) return
       let detail = start.detail
       const key = start.session ?? await this.newSession({ ...start.place, runtime: start.runtime, routeId: start.routeId,
-        approvals: start.approvals, carried: start.carried, reveal: false,
+        approvals: start.approvals, carried: start.carried, values: start.values, reveal: false,
         onCheckout: async tree => {
           start = { ...start, place: { cwd: tree.path } }
           await this.#saveFailedStart(start)
@@ -6774,19 +6852,25 @@ export class AppStore {
   async send(input: readonly UserContent[], key = this.#snapshot.activeSessionKey): Promise<void> {
     // Typing into an empty workspace is how a session starts: create it, then
     // send, so the first message is one gesture rather than two.
+    let start: FirstStart | null = null
     if (!key) {
-      key = await this.#startDraft(input)
+      start = this.pressStart()
+      key = start && await this.#startDraft(start, input)
       if (!key) return
     }
-    if (!key || this.#snapshot.switchingConversations.has(key) || activeSegmentKey(this.#snapshot.conversationLineages, key) !== key) {
-      if (key) this.#dropFirstSend(key)
+    if (this.#snapshot.switchingConversations.has(key) || activeSegmentKey(this.#snapshot.conversationLineages, key) !== key) {
+      this.#dropFirstSend(key)
+      if (start) this.endStart(start)
       return
     }
     try {
+      if (start) this.#keepStart(start, { delivery: 'unconfirmed' })
       await this.#withTranscriptOwner(key, () => this.transport.request('turn/send', { ...address(key!), input }))
     } catch (error) {
       this.#dropFirstSend(key)
       this.resultNotice('error', describe(error))
+    } finally {
+      if (start) this.endStart(start)
     }
   }
 
@@ -11120,6 +11204,8 @@ export class AppStore {
   async #setDraftOption(id: string, value: OptionValue): Promise<void> {
     const runtime = this.#snapshot.activeRuntime
     if (!runtime) return
+    // Its message left with what stood here at Send, and this page becomes that chat: a pick now could reach neither.
+    if (this.#snapshot.draftsStarting.has(draftIdOf(this.#snapshot))) { this.resultNotice('info', STARTING_PICK); return }
     // Approvals, where nothing saved for the agent names it, is the
     // project's choice rather than the agent's (`lib/folder-approvals`).
     if (id === HOST_APPROVALS_OPTION_ID && this.#snapshot.draftApprovals !== null && (value === 'ask' || value === 'allow')) {
@@ -11138,7 +11224,18 @@ export class AppStore {
 
   /** Capture validated start values without competing starts invalidating each other. */
   async #newSessionValues(runtime: RuntimeId, cwd: string | null, approvals: HostApprovals | null = null,
-    carried: Readonly<Record<string, string>> | null = null, shown: Readonly<Record<string, OptionValue>> = {}): Promise<Readonly<Record<string, OptionValue>>> {
+    carried: Readonly<Record<string, string>> | null = null, shown?: Readonly<Record<string, OptionValue>>): Promise<Readonly<Record<string, OptionValue>>> {
+    const starting = (options: readonly ConfigOption[], saved: Readonly<Record<string, OptionValue>>) => {
+      const recommendations = draftRecommendations(options, saved)
+      // What the composer showed for Approvals, where the agent offers the
+      // host's control and nothing saved for the agent names it.
+      // The levels the composer showed as carried, where the fresh options
+      // still vouch for them and nothing saved for the agent names them.
+      return withStartingApprovals({ ...Object.fromEntries(options.filter(option => option.id in recommendations)
+        .map(option => [option.id, option.currentValue])), ...applicableLevels(carried ?? undefined, options, saved), ...saved }, options, saved, approvals)
+    }
+    // A first message brings its own values, so it neither waits for what is picked for other chats nor changes it.
+    if (shown) return starting(...await this.#shownValues(runtime, cwd, shown))
     const previous = this.#creationDefaults[runtime] ?? Promise.resolve({})
     const validation = previous.catch(() => ({})).then(async () => {
       let revision: number
@@ -11150,22 +11247,29 @@ export class AppStore {
         // A refresh or a user pick may supersede a pending validation.
         // Its cached answer is not permission to send the old defaults.
       } while (this.#draftRevisions[runtime] !== revision)
-      const options = this.#draftOptionsByRuntime[runtime] ?? []
-      const recommendations = draftRecommendations(options, this.#draftsByRuntime[runtime] ?? {})
-      // What the composer showed for Approvals, where the agent offers the
-      // host's control and nothing saved for the agent names it.
-      // The levels the composer showed as carried, where the fresh options
-      // still vouch for them and nothing saved for the agent names them.
-      const saved = this.#draftsByRuntime[runtime] ?? {}
-      // A value the button showed at Send that this folder no longer takes: the person is asked, not started on another.
-      const lost = (this.#snapshot.staleDraftDefaults[runtime] ?? []).find((one) => !(one.id in saved) && shown[one.id] === one.value)
-      if (lost) throw new Error(`${NOT_SENT} Couldn't set ${lost.label} to ${lost.valueLabel}: ${lost.reason}`)
-      return withStartingApprovals({ ...Object.fromEntries(options.filter(option => option.id in recommendations)
-        .map(option => [option.id, option.currentValue])), ...applicableLevels(carried ?? undefined, options, saved), ...saved }, options, saved, approvals)
+      return starting(this.#draftOptionsByRuntime[runtime] ?? [], this.#draftsByRuntime[runtime] ?? {})
     })
     this.#creationDefaults[runtime] = validation
     try { return await validation }
     finally { if (this.#creationDefaults[runtime] === validation) delete this.#creationDefaults[runtime] }
+  }
+
+  /** Asks the agent about exactly what the controls said at Send. Whatever it will not start with is said, never replaced. */
+  async #shownValues(runtime: RuntimeId, cwd: string | null, shown: Readonly<Record<string, OptionValue>>): Promise<[readonly ConfigOption[], Readonly<Record<string, OptionValue>>]> {
+    const known = this.#draftOptionsByRuntime[runtime]
+    const options = await answered(this.newSessionDefaultsFor(runtime, cwd, { starting: true, values: shown }))
+      .catch((error: unknown) => { throw error instanceof NoAnswer ? new Error(`${NOT_SENT} ${error.message}`) : error })
+    const lost = staleDefaults(shown, options, known)
+    if (lost.length === 0) return [options, modelFirstValues(shown, options)]
+    // The same picks still stand on the page, so its controls learn it too, and the next Send starts on what they say then.
+    if (sameWireValue(this.#draftsByRuntime[runtime] ?? {}, shown)) {
+      this.#nextDraftRevision(runtime)
+      await this.#rememberDraftDefaults(runtime, shown, options)
+    }
+    // The others were judged against another model then, so only the model is said.
+    const said = lost.filter((one) => one.category === 'model')
+    throw new Error([NOT_SENT, ...(said.length > 0 ? said : lost).map((one) =>
+      ended(`Couldn't ${pickWords(one.label, one.value, one.valueLabel)}: ${pickRefusal(options, one.id, one.value)}`))].join(' '))
   }
 
   /**
@@ -11184,12 +11288,15 @@ export class AppStore {
    */
 
   async newSessionDefaultsFor(runtime: RuntimeId, cwd: string | null | undefined = this.#snapshot.workspace?.path,
-    { fresh = false, starting = false }: { readonly fresh?: boolean; readonly starting?: boolean } = {}): Promise<readonly ConfigOption[]> {
+    { fresh = false, starting = false, values }: { readonly fresh?: boolean; readonly starting?: boolean
+      /** Asked about instead of the saved picks: a first message's own. Nothing is remembered of the answer. */
+      readonly values?: Readonly<Record<string, OptionValue>> } = {}): Promise<readonly ConfigOption[]> {
     // A read must not invalidate a user pick whose answer is still in flight.
-    while (this.#pendingDraftSetters[runtime]) await this.#pendingDraftSetters[runtime]
-    const revision = this.#nextDraftRevision(runtime)
+    while (!values && this.#pendingDraftSetters[runtime]) await this.#pendingDraftSetters[runtime]
+    const revision = values ? this.#draftRevisions[runtime] : this.#nextDraftRevision(runtime)
+    const overtaken = (): boolean => !values && this.#draftRevisions[runtime] !== revision
     try {
-      const asked = this.#draftsByRuntime[runtime] ?? {}
+      const asked = values ?? this.#draftsByRuntime[runtime] ?? {}
       const params = { runtime, ...(cwd ? { cwd } : {}) }
       // Retry discovery through the same resolver; an unread or rejected list
       // is never an accepted set of start values.
@@ -11200,7 +11307,7 @@ export class AppStore {
       // Somebody starting a conversation is why an agent that waits for a sign-in is asked again, and once is enough.
       try { declared = await this.transport.request('runtime/sessionDefaults', starting ? { ...first, starting } : first) }
       catch { declared = await this.transport.request('runtime/sessionDefaults', first) }
-      if (this.#draftRevisions[runtime] !== revision) return this.#draftOptionsByRuntime[runtime] ?? []
+      if (overtaken()) return this.#draftOptionsByRuntime[runtime] ?? []
       // Reasoning and other controls can depend on the selected model. Resolve
       // a valid saved model (or profile that chooses one) before judging its
       // dependent saved values against the agent's default declarations.
@@ -11215,7 +11322,7 @@ export class AppStore {
       const selectorValues = modelFirstValues({ ...fallbackSelectors, ...validSelectors }, declared)
       if (Object.keys(selectorValues).length > 0 && Object.keys({ ...draftRecommendations(declared, asked), ...asked }).some((id) => !(id in selectors))) {
         declared = await this.transport.request('runtime/sessionDefaults', { ...params, values: selectorValues })
-        if (this.#draftRevisions[runtime] !== revision) return this.#draftOptionsByRuntime[runtime] ?? []
+        if (overtaken()) return this.#draftOptionsByRuntime[runtime] ?? []
       }
       const invalid = new Set(staleDefaults(asked, declared, this.#draftOptionsByRuntime[runtime])
         .filter((one) => one.reason !== 'The runtime returned a different value.').map((one) => one.id))
@@ -11229,7 +11336,7 @@ export class AppStore {
       if (JSON.stringify(resolved) !== JSON.stringify(applicable)) {
         options = await this.transport.request('runtime/sessionDefaults', { ...params, values: resolved })
       }
-      if (this.#draftRevisions[runtime] !== revision) return this.#draftOptionsByRuntime[runtime] ?? []
+      if (overtaken()) return this.#draftOptionsByRuntime[runtime] ?? []
       const accepted = kept(saved, options, this.#draftOptionsByRuntime[runtime])
       for (const [id, value] of Object.entries(draftRecommendations(options, accepted))) {
         // An effort the agent will not take as recommended falls back to the value it holds now: the start
@@ -11238,12 +11345,13 @@ export class AppStore {
           throw new Error(`The runtime did not accept its recommended ${findOption(options, id)?.label ?? id}. Choose a default in Settings and try again.`)
         }
       }
+      if (values) return options
       this.#rememberStartingModel(runtime, cwd, options)
       await this.#rememberDraftDefaults(runtime, asked, options)
       return options
     } catch (error) {
       // The failure of a read that something newer took over is nobody's news, and empties no control.
-      if (this.#draftRevisions[runtime] !== revision) return this.#draftOptionsByRuntime[runtime] ?? []
+      if (overtaken()) return this.#draftOptionsByRuntime[runtime] ?? []
       throw error
     }
   }
@@ -11270,11 +11378,11 @@ export class AppStore {
   }
 
   /** Keeps the rejected fact and the accepted start values as separate records. */
-  async #rememberDraftDefaults(runtime: RuntimeId, asked: Readonly<Record<string, OptionValue>>, options: readonly ConfigOption[], replaced?: string): Promise<void> {
+  async #rememberDraftDefaults(runtime: RuntimeId, asked: Readonly<Record<string, OptionValue>>, options: readonly ConfigOption[], replaced: readonly string[] = []): Promise<void> {
     const rejected = staleDefaults(asked, options, this.#draftOptionsByRuntime[runtime])
     const ids = new Set(rejected.map((one) => one.id))
     const previous = this.#snapshot.staleDraftDefaults[runtime] ?? []
-    const stale = [...previous.filter((one) => one.id !== replaced && !ids.has(one.id)), ...rejected]
+    const stale = [...previous.filter((one) => !replaced.includes(one.id) && !ids.has(one.id)), ...rejected]
     const values = kept(asked, options, this.#draftOptionsByRuntime[runtime])
     const changed = JSON.stringify(this.#draftsByRuntime[runtime] ?? {}) !== JSON.stringify(values)
       || JSON.stringify(previous) !== JSON.stringify(stale)
@@ -11289,7 +11397,9 @@ export class AppStore {
   /** Deletes a saved pick without changing the agent's current selection. */
   async clearNewSessionDefault(runtime: RuntimeId, id: string): Promise<readonly ConfigOption[]> {
     this.#nextDraftRevision(runtime)
-    const waiting = this.#draftPicks.get(runtime)?.delete(id)
+    const picks = this.#draftPicks.get(runtime) ?? []
+    const waiting = picks.some((one) => one.id === id)
+    if (waiting) this.#endDraftPicks(runtime, picks.filter((one) => one.id === id))
     const { [id]: _removed, ...values } = this.#draftsByRuntime[runtime] ?? {}
     this.#draftsByRuntime[runtime] = values
     const staleDraftDefaults = { ...this.#snapshot.staleDraftDefaults,
@@ -11345,11 +11455,13 @@ export class AppStore {
     id: string,
     value: OptionValue,
   ): Promise<readonly ConfigOption[]> {
-    const picks = this.#draftPicks.get(runtime) ?? new Map<string, DraftPick>()
-    if (picks.size === 0 && this.#snapshot.activeRuntime === runtime) this.#draftListed = this.#snapshot.draftOptions
-    this.#draftPicks.set(runtime, picks)
-    const pick: DraftPick = { id, value, words: this.#draftPickWords(runtime, id, value) }
-    picks.set(id, pick)
+    const picks = this.#draftPicks.get(runtime) ?? []
+    if (picks.length === 0 && this.#snapshot.activeRuntime === runtime) this.#draftListed = this.#snapshot.draftOptions
+    // A message on its way keeps the pick it was sent with; it no longer waits for an answer about this control.
+    for (const one of picks) if (one.id === id && one.start) one.end()
+    let end!: () => void
+    const answeredPick = new Promise<void>((resolve) => { end = resolve })
+    this.#draftPicks.set(runtime, [...picks, { id, value, words: this.#draftPickWords(runtime, id, value), answered: answeredPick, end }])
     // An answer asked for before this pick no longer applies.
     this.#nextDraftRevision(runtime)
     // The pick shows on its control at once. The runtime's answer can take
@@ -11357,63 +11469,110 @@ export class AppStore {
     // list — and a control that still named the old choice read as a click
     // that had not landed, so people clicked again.
     this.#showDraft(runtime)
-    // One at a time, in the order they were made: an effort picked right
-    // after a model is judged against that model, and a refusal is one pick's.
-    const before = this.#pendingDraftSetters[runtime]
-    const pending = (before ? before.then(() => this.#settleDraftPick(runtime, pick)) : this.#settleDraftPick(runtime, pick)).finally(() => {
+    const pending = this.#settleDraftPicks(runtime).finally(() => {
       if (this.#pendingDraftSetters[runtime] === pending) delete this.#pendingDraftSetters[runtime]
     })
     this.#pendingDraftSetters[runtime] = pending
     return pending
   }
 
-  /** The picks no runtime has answered yet, by control: drawn over what it last accepted, and only one per control. */
-  readonly #draftPicks = new Map<RuntimeId, Map<string, DraftPick>>()
+  /**
+   * The picks no runtime has answered yet, oldest first, drawn over what it
+   * last accepted. The newest of each control is the one shown; an older one
+   * under it is what the control goes back to if that is refused.
+   */
+  readonly #draftPicks = new Map<RuntimeId, readonly DraftPick[]>()
+  readonly #draftPickRuns = new Map<RuntimeId, number>()
 
-  async #settleDraftPick(runtime: RuntimeId, pick: DraftPick): Promise<readonly ConfigOption[]> {
-    const { id, value } = pick
+  #endDraftPicks(runtime: RuntimeId, done: readonly DraftPick[]): void {
+    const left = (this.#draftPicks.get(runtime) ?? []).filter((one) => !done.includes(one))
+    if (left.length > 0) this.#draftPicks.set(runtime, left)
+    else this.#draftPicks.delete(runtime)
+    for (const one of done) one.end()
+  }
+
+  /**
+   * Asks the runtime about every waiting pick in one question, the newest of
+   * each control, at once: a pick never waits for the answer to an older one,
+   * and an effort is judged against the model picked before it. When the
+   * runtime refuses the question itself, they are asked one more at a time to
+   * find which one it was.
+   */
+  async #settleDraftPicks(runtime: RuntimeId): Promise<readonly ConfigOption[]> {
+    const run = (this.#draftPickRuns.get(runtime) ?? 0) + 1
+    this.#draftPickRuns.set(runtime, run)
     const known = () => this.#draftOptionsByRuntime[runtime] ?? []
-    // A newer pick of the same control, or clearing it, speaks for this one.
-    const stands = () => this.#draftPicks.get(runtime)?.get(id) === pick
+    const mine = () => this.#draftPickRuns.get(runtime) === run
+    let first = Infinity
     for (;;) {
-      if (!stands()) return known()
-      const base = this.#draftsByRuntime[runtime], cwd = this.#snapshot.workspace?.path
-      // Defaults saved elsewhere, or another folder, came in under the question: it is asked again about those.
-      const moved = () => this.#draftsByRuntime[runtime] !== base || this.#snapshot.workspace?.path !== cwd
-      const asked = modelFirstValues({ ...base, [id]: value }, known())
+      const list = this.#draftPicks.get(runtime), waiting = list ?? []
+      const held = this.#draftsByRuntime[runtime], base = held ?? {}
+      const newest = waiting.filter((one, at) => !waiting.slice(at + 1).some((later) => later.id === one.id))
+      // A message on its way is judged in the folder it was sent from, wherever the window is by now.
+      const folder = () => { const start = newest.find((one) => one.start && !one.start.stopped)?.start
+        return start ? start.page.place.workspace?.path : this.#snapshot.workspace?.path }
+      const cwd = folder()
+      // Another pick, defaults saved elsewhere or another folder came in under the question: it is asked again about those.
+      const stands = () => mine() && this.#draftPicks.get(runtime) === list && this.#draftsByRuntime[runtime] === held && folder() === cwd
+      const modelId = modelOf(known())?.id ?? 'model'
+      const top = [...newest.filter((one) => one.id === modelId), ...newest.filter((one) => one.id !== modelId)]
+      const tried = top.slice(0, first)
+      const picked = Object.fromEntries(tried.map((one) => [one.id, one.value]))
+      const from = base[modelId] ?? known().find((one) => one.id === modelId)?.currentValue
+      const switched = modelId in picked && picked[modelId] !== from
+      // What was chosen on this model before comes back with it.
+      const own = switched ? this.#draftsByModel[runtime]?.[String(picked[modelId])] ?? {} : {}
+      const asked = modelFirstValues({ ...base, ...own, ...picked }, known())
       const params = { runtime, ...(cwd ? { cwd } : {}) }
-      let options: readonly ConfigOption[] = [], refusal: string | null = null
+      let options: readonly ConfigOption[]
       try {
-        options = await this.transport.request('runtime/sessionDefaults', { ...params, values: asked })
-        if (!stands() || moved()) continue
-        const recommended = draftRecommendations(options, asked)
-        if (Object.keys(recommended).length > 0) {
-          options = await this.transport.request('runtime/sessionDefaults', {
-            ...params, values: modelFirstValues({ ...recommended, ...asked }, options),
-          })
+        options = await answered(this.transport.request('runtime/sessionDefaults', { ...params, values: asked }))
+        if (stands() && tried.length > 0) {
+          const recommended = draftRecommendations(options, asked)
+          if (Object.keys(recommended).length > 0) {
+            options = await answered(this.transport.request('runtime/sessionDefaults', {
+              ...params, values: modelFirstValues({ ...recommended, ...asked }, options),
+            }))
+          }
         }
-      } catch (error) { refusal = describe(error) }
-      if (!stands()) return known()
-      if (moved()) continue
+      } catch (error) {
+        if (!mine() || tried.length === 0) return known()
+        if (!stands()) continue
+        // No answer is no answer for any of them: asking about each would only wait that many times longer.
+        if (error instanceof NoAnswer) { this.#refuseDraftPicks(runtime, top.map((one) => [one, error.message]), waiting); return known() }
+        if (tried.length > 1 && first === Infinity) { first = 1; continue }
+        this.#refuseDraftPicks(runtime, [[tried.at(-1)!, describe(error)]])
+        first = Infinity
+        continue
+      }
+      if (!mine()) return known()
+      if (!stands()) continue
       // What the runtime did with a pick is read off the list it answered
       // with, not assumed from the call returning.
       const values = kept(asked, options, known())
-      if (refusal === null && options.length > 0 && !(id in values)) refusal = pickRefusal(options, id, value)
-      if (refusal !== null) return this.#takeBackDraftPick(runtime, pick, refusal, params, moved)
-      this.#draftPicks.get(runtime)!.delete(id)
-      // A model with no thinking mode leaves the switch off and says why;
-      // keeping `thinking: true` stored anyway would send it again on the
-      // next question, and again after that.
-      for (const dropped of Object.keys(asked)) {
-        if (dropped in values || dropped === id || options.length === 0) continue
-        const option = findOption(options, dropped)
-        this.resultNotice(
-          'info',
-          option?.disabled ?? `This model has no ${option?.label ?? dropped} setting, so it was left alone.`,
-        )
+      const refused = options.length > 0 ? tried.filter((one) => !(one.id in values)) : []
+      if (refused.length > 0) {
+        // A refused model leaves the others to be judged against the one that stays.
+        const model = refused.find((one) => one.id === modelId)
+        this.#refuseDraftPicks(runtime, (model ? [model] : refused).map((one) => [one, pickRefusal(options, one.id, one.value)]))
+        first = Infinity
+        continue
       }
-      this.#rememberStartingModel(runtime, cwd, options)
-      await this.#rememberDraftDefaults(runtime, asked, options, id)
+      if (tried.length < top.length) { first = tried.length + 1; continue }
+      const setAside = switched && typeof from === 'string'
+        ? Object.entries(base).filter(([id, value]) => id !== modelId && values[id] !== value) : []
+      this.#keepForModel(runtime, switched ? String(picked[modelId]) : null, typeof from === 'string' ? from : null, Object.fromEntries(setAside))
+      // A message that waits says it itself: what its button showed is not what it would start on.
+      if (!newest.some((one) => one.start && !one.start.stopped)) {
+        for (const [id, value] of Object.entries(asked)) {
+          if (id in values || options.length === 0) continue
+          this.resultNotice('info', this.#leftOut(id, value, options, known(), setAside.some(([one]) => one === id) ? from : undefined))
+        }
+      }
+      this.#endDraftPicks(runtime, waiting)
+      if (tried.length > 0) this.#rememberStartingModel(runtime, cwd, options)
+      const saved = Object.fromEntries(Object.entries(asked).filter(([id]) => id in values || !setAside.some(([one]) => one === id)))
+      await this.#rememberDraftDefaults(runtime, saved, options, [...Object.keys(picked), ...setAside.map(([id]) => id)])
       return options
     }
   }
@@ -11423,22 +11582,32 @@ export class AppStore {
    * says so. A Send that waits for the pick says it instead, with what became
    * of the message (`#startDraft`).
    */
-  async #takeBackDraftPick(runtime: RuntimeId, pick: DraftPick, reason: string,
-    params: { readonly runtime: RuntimeId; readonly cwd?: string }, moved: () => boolean): Promise<readonly ConfigOption[]> {
-    pick.refusal = `Couldn't ${pick.words}: ${reason}`
-    this.#draftPicks.get(runtime)?.delete(pick.id)
+  #refuseDraftPicks(runtime: RuntimeId, refused: readonly (readonly [DraftPick, string])[], done: readonly DraftPick[] = refused.map(([pick]) => pick)): void {
+    for (const [pick, reason] of refused) pick.refusal = `Couldn't ${pick.words}: ${reason}`
+    this.#endDraftPicks(runtime, done)
     this.#showDraft(runtime)
-    if (!pick.sending) this.resultNotice('warning', pick.refusal)
-    // The runtime may keep one draft for every question, so it is asked about the accepted picks again.
-    const accepted = this.#draftsByRuntime[runtime] ?? {}
-    try {
-      const options = await this.transport.request('runtime/sessionDefaults', { ...params, values: accepted })
-      if (!moved()) {
-        await this.#rememberDraftDefaults(runtime, accepted, options)
-        return options
-      }
-    } catch { /* Nothing answered: the controls stay on what was last known. */ }
-    return this.#draftOptionsByRuntime[runtime] ?? []
+    for (const [pick] of refused) if (!pick.start || pick.start.stopped) this.resultNotice('warning', pick.refusal!)
+  }
+
+  /** Settings the person chose on a model, set aside while the chosen model does not have them. */
+  #draftsByModel: ModelDrafts = {}
+
+  #keepForModel(runtime: RuntimeId, to: string | null, from: string | null, values: Readonly<Record<string, OptionValue>>): void {
+    if (to === null) return
+    const { [to]: _taken, ...others } = this.#draftsByModel[runtime] ?? {}
+    const models = from !== null && Object.keys(values).length > 0 ? { ...others, [from]: { ...others[from], ...values } } : others
+    this.#draftsByModel = { ...this.#draftsByModel, [runtime]: models }
+  }
+
+  /** What became of a saved setting that the list answered with does not have, and which model keeps it. */
+  #leftOut(id: string, value: OptionValue, options: readonly ConfigOption[], before: readonly ConfigOption[], keeper: OptionValue | undefined): string {
+    const option = findOption(options, id), earlier = findOption(before, id) ?? option
+    const model = modelOf(options)
+    const on = model ? valueName(model, model.currentValue) : 'The agent', label = earlier?.label ?? id
+    const name = typeof value === 'boolean' ? `${label} ${value ? 'on' : 'off'}` : valueName(earlier, value)
+    const said = option?.disabled ? ended(option.disabled) : !option ? `${on} has no ${label} setting.`
+      : `${on} does not offer ${name}, so ${label} is ${typeof option.currentValue === 'boolean' ? option.currentValue ? 'on' : 'off' : `on ${valueName(option, option.currentValue)}`}.`
+    return keeper === undefined ? said : `${said} ${valueName(modelOf(before), keeper)} keeps ${name}.`
   }
 
   /** What a pick asked for, in the words the person picked it by: a later list may no longer have them. */
@@ -11446,10 +11615,9 @@ export class AppStore {
     const active = this.#snapshot.activeRuntime === runtime
     const option = findOption((active ? this.#snapshot.draftOptions : null) ?? [], id) ?? findOption(this.#draftOptionsByRuntime[runtime] ?? [], id)
     const label = option?.label ?? (id === 'model' ? 'Model' : id)
-    if (typeof value === 'boolean') return `turn ${value ? 'on' : 'off'} ${label}`
-    const name = (option?.type === 'select' ? option.choices.find((one) => one.value === value)?.label : undefined)
-      ?? (active ? this.#snapshot.models.find((one) => one.id === value)?.displayName : undefined) ?? value
-    return `set ${label} to ${name}`
+    const listed = valueName(option, value)
+    return pickWords(label, value, listed !== value ? listed
+      : (active ? this.#snapshot.models.find((one) => one.id === value)?.displayName : undefined) ?? listed)
   }
 
   /** The draft's list as the runtime last declared it, kept while a waiting pick is drawn over it. */
@@ -11465,26 +11633,18 @@ export class AppStore {
   /** What the runtime accepted, with the picks still waiting for its answer on top. */
   #pickedDraftValues(runtime: RuntimeId): Readonly<Record<string, OptionValue>> {
     const accepted = this.#draftsByRuntime[runtime] ?? {}, picks = this.#draftPicks.get(runtime)
-    return picks?.size ? { ...accepted, ...Object.fromEntries([...picks.values()].map((one) => [one.id, one.value])) } : accepted
+    return picks ? { ...accepted, ...Object.fromEntries(picks.map((one) => [one.id, one.value])) } : accepted
   }
 
   /** Draws the declared list and the waiting picks: the one place the draft's controls are drawn from. */
   #showDraft(runtime: RuntimeId): void {
     if (this.#snapshot.activeRuntime !== runtime) return
     const picks = this.#draftPicks.get(runtime), listed = this.#draftListed
-    const draftOptions = picks?.size && listed ? listed.map((option) => {
-      const pick = picks.get(option.id)
+    const draftOptions = picks && listed ? listed.map((option) => {
+      const pick = [...picks].reverse().find((one) => one.id === option.id)
       return pick && refuseOptionValue(option, pick.value) === null ? { ...option, currentValue: pick.value } as ConfigOption : option
     }) : listed
     this.#patch({ draftOptions, draftValues: this.#pickedDraftValues(runtime) })
-  }
-
-  /** Waits for the picks on their way when the person sends. Their first refusal, or null when all were taken. */
-  async #draftPicksTaken(runtime: RuntimeId): Promise<string | null> {
-    const picks = [...this.#draftPicks.get(runtime)?.values() ?? []]
-    for (const pick of picks) pick.sending = true
-    while (this.#pendingDraftSetters[runtime]) await this.#pendingDraftSetters[runtime]
-    return picks.find((one) => one.refusal !== undefined)?.refusal ?? null
   }
 
   /**
@@ -11540,7 +11700,7 @@ export class AppStore {
         ...(one.type === 'select' ? { choices: one.choices.filter((choice) => choice.value === one.currentValue).map(({ value, label }) => ({ value, label })) } : {}),
       })),
     ]))
-    const patch = { draftValues: { ...this.#draftsByRuntime }, staleDraftDefaults: this.#snapshot.staleDraftDefaults, draftDefaultOptions }
+    const patch = { draftValues: { ...this.#draftsByRuntime }, draftModelValues: this.#draftsByModel, staleDraftDefaults: this.#snapshot.staleDraftDefaults, draftDefaultOptions }
     return this.#draftWrite = this.#draftWrite.then(() => this.#writePreference(patch, 'The draft options'))
   }
 
@@ -11872,19 +12032,27 @@ export class AppStore {
    *
    * `sendAt` times it: the host holds it until then, even on an idle
    * conversation (Send later).
+   *
+   * `start` is the press of Send this first message belongs to (`pressStart`).
+   * Without one, this call is the press.
    */
-  async queue(input: readonly UserContent[], key = this.#snapshot.activeSessionKey, sendAt?: number, onRefusal?: QueueRefusal, onStartSaved?: () => void, onStarted?: (key: SessionKey) => void): Promise<boolean> {
+  async queue(input: readonly UserContent[], key = this.#snapshot.activeSessionKey, sendAt?: number, onRefusal?: QueueRefusal, onStartSaved?: () => void, onStarted?: (key: SessionKey) => void, pressed?: FirstStart | null): Promise<boolean> {
+    let start: FirstStart | null = null
     if (!key) {
-      key = await this.#startDraft(input, sendAt, onStartSaved)
+      start = pressed ?? this.pressStart()
+      key = start && await this.#startDraft(start, input, sendAt, onStartSaved)
       if (!key) return false
       onStarted?.(key)
     }
-    if (!key || this.#snapshot.switchingConversations.has(key) || activeSegmentKey(this.#snapshot.conversationLineages, key) !== key) {
-      if (key) this.#dropFirstSend(key)
+    if (this.#snapshot.switchingConversations.has(key) || activeSegmentKey(this.#snapshot.conversationLineages, key) !== key) {
+      this.#dropFirstSend(key)
+      if (start) this.endStart(start)
       onRefusal?.('The conversation changed before the message could be sent.')
       return false
     }
     try {
+      // From here the agent may have it, so after a reload it is looked for in its conversation rather than sent again.
+      if (start) this.#keepStart(start, { delivery: 'unconfirmed' })
       await this.#withTranscriptOwner(key, () => this.transport.request('turn/queue', { ...address(key!), input, ...(sendAt === undefined ? {} : { sendAt }) }))
       return true
     } catch (error) {
@@ -11901,6 +12069,8 @@ export class AppStore {
       if (onRefusal) onRefusal(message, copy)
       else this.resultNotice('error', message, copy ? { label: 'Continue in a copy', run: copy } : undefined, undefined, subject)
       return false
+    } finally {
+      if (start) this.endStart(start)
     }
   }
 
@@ -12204,6 +12374,8 @@ export class AppStore {
         // Not asked here: that would start an idle agent at launch. The refresh that follows reads a running one.
         if (mine && Object.keys(mine).length > 0) this.#patch({ draftValues: mine })
       }
+      const byModel = preferences['draftModelValues']
+      if (typeof byModel === 'object' && byModel !== null && !Array.isArray(byModel)) this.#draftsByModel = byModel as ModelDrafts
       // The host's numbered list, read on every connect; a bare list only
       // from a host that sends none, and only until the host says more. A read
       // begun before a reconnect answers for the old host and is not taken.

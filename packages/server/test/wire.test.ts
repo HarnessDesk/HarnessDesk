@@ -801,6 +801,7 @@ test('saved first messages and their attachments survive a host restart and can 
     id: '56f3096a-7ed6-4e92-9a29-960c25149567', text: 'Fix the parser',
     input: [{ type: 'text', text: 'Fix the parser' }, { type: 'image', name: 'Parser output', url: 'data:image/png;base64,iVBORw0KGgo=' }],
     runtime: FAKE_RUNTIME_ID, routeId: null, place: { cwd: join(first.stateDir, 'parser-fix') }, detail: 'Agent is unavailable',
+    values: { model: 'small', thinking: true },
   }
   const writer = await Client.connect(first.server)
   try {

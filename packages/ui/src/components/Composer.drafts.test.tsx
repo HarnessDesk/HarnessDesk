@@ -753,14 +753,14 @@ describe('folderless drafts (#1727)', () => {
     drawNewSessionDraft()
     expect(textarea().value).toBe('Keep the next task')
   })
-  it('keeps the text recoverable when creation fails', async () => {
+  it('keeps the text in the box when creation fails', async () => {
     currentSnapshot = { ...snapshot, workspace: null }
     drawNewSessionDraft()
     type('Keep this task')
     act(() => send().click())
     await act(async () => settle(false))
     drawNewSessionDraft()
-    restoreMessage('Keep this task')
+    expect(textarea().value).toBe('Keep this task')
   })
 
   it('offers a refused first message only when back in its project', async () => {
@@ -791,7 +791,7 @@ describe('folderless drafts (#1727)', () => {
     restoreMessage('Start with the parser')
   })
 
-  it('keeps a task in its project if the composer changes projects while preparing its first send', async () => {
+  it('sends a task from the project it was sent in if the composer changes projects while it is prepared', async () => {
     currentSnapshot = { ...snapshot, contributions: [{
       kind: 'context', id: contributionId('issue-picker'), owner: pluginInstanceId('fixture'), revision: 0, scope: { kind: 'global' },
       form: 'resource', label: 'Issues', chip: { icon: 'issue', prompt: 'Find a reference', suggests: true },
@@ -810,12 +810,15 @@ describe('folderless drafts (#1727)', () => {
     currentSnapshot = { ...currentSnapshot, workspace: { path: '/other', name: 'other', lastOpenedAt: 1 } }
     drawNewSessionDraft()
     await act(async () => finish({ text: 'Issue details', label: 'Issues' }))
-    expect(store.queue).not.toHaveBeenCalled()
+    // Where it starts was settled by the press (`pressStart`), so nothing more is asked of the person.
+    expect(store.queue).toHaveBeenCalledOnce()
+    expect(JSON.stringify(vi.mocked(store.queue).mock.calls[0]![0])).toContain('Issue details')
     expect(textarea().value).toBe('')
+    await act(async () => settle(true))
 
     currentSnapshot = { ...currentSnapshot, workspace: snapshot.workspace }
     drawNewSessionDraft()
-    expect(textarea().value).toBe('Use the reference from this project')
+    expect(textarea().value).toBe('')
   })
 })
 

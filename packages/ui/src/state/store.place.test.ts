@@ -205,7 +205,7 @@ describe('where a draft starts', () => {
     expect(calls('session/create').at(-1)).toMatchObject({ options: { cwd: TREE } })
   })
 
-  it.each(['handoff', 'runtime'])('does not dispatch submitted input to a changed %s while Git is loading', async (changed) => {
+  it.each(['handoff', 'runtime'])('starts as it stood at Send, not with a %s chosen while Git is loading', async (changed) => {
     Object.assign(store.getSnapshot(), { workspace: { ...REPO, git: undefined } })
     let finish!: (status: unknown) => void
     answers['git/status'] = () => new Promise(resolve => { finish = resolve })
@@ -217,8 +217,9 @@ describe('where a draft starts', () => {
       ? { draftHandoff: { cwd: '/other-source' } }
       : { activeRuntime: runtimeId('another-runtime') })
     finish({ branch: 'main', headSha: 'abc', files: [] })
-    expect(await sending).toBe(false)
-    expect(calls('session/create')).toHaveLength(0)
+    expect(await sending).toBe(true)
+    expect(calls('worktree/create')).toMatchObject([{ root: REPO.path }])
+    expect(calls('session/create')).toMatchObject([{ runtime: AGENT, options: { cwd: TREE } }])
   })
 
   it('gives a suggested independent task its own checkout instead of the sender’s', async () => {

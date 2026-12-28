@@ -450,3 +450,20 @@ it('keeps the model control refused while its agent cannot start', () => {
   draw(false, { health: { state: 'unavailable', reason: 'notInstalled', message: 'Not installed.' } } as Partial<AppSnapshot>)
   expect(container.querySelectorAll('button[title="The runtime has not reported its settings yet"]')).toHaveLength(2)
 })
+
+it('takes no pick while the chat’s message is on its way, and says why', () => {
+  const setOption = vi.fn(async () => {})
+  const model: ConfigOption = { id: 'model', label: 'Model', category: 'model', type: 'select', currentValue: 'large',
+    choices: [{ value: 'large', label: 'Large' }, { value: 'small', label: 'Small' }] }
+  const state: AppSnapshot = { ...snapshot(), sessions: new Map(), draftOptions: [model], draftsStarting: new Map([[0, { text: 'Fix the parser' }]]) }
+  const store = { subscribe: () => () => {}, getSnapshot: () => state, setOption } as unknown as AppStore
+  act(() => root.render(<StoreProvider store={store}><ModelControl /></StoreProvider>))
+  const trigger = container.querySelector<HTMLButtonElement>('[data-composer-track="model"] button')!
+  expect(trigger.textContent).toContain('Large')
+  act(() => trigger.click())
+  const menu = document.querySelector<HTMLElement>('[role="menu"]')!
+  expect(menu.textContent).toContain('This chat is starting. Its settings can be changed once it is open.')
+  const small = [...menu.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find((one) => one.textContent?.includes('Small'))
+  act(() => small?.click())
+  expect(setOption).not.toHaveBeenCalled()
+})

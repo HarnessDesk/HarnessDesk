@@ -2120,10 +2120,21 @@ Escape, Tab or a click outside leave it on the picker.
   its control at once, and no answer asked for before the pick takes it away.
   An effort picked right after a model is checked against that model. A pick
   the agent refuses goes back to what was there before it, and one notice says
-  which pick and why. **Send** waits for picks the agent has not answered yet
-  and starts on what the controls say; when one is refused, or the start's
-  folder does not take it, the message is not sent, stays in the composer, and
-  the notice says so.
+  which pick and why. A pick never waits for the answer to an older one, and
+  one the agent has not answered after a minute is taken back the same way.
+  When the model picked does not offer a setting chosen on the last one, such
+  as an effort, that setting goes to the model's own value. A notice says so
+  and names the model that keeps it; picking that model again brings it back.
+- **A first message starts with what stood on the page when Send was pressed**:
+  its project, folder or worktree, agent, access, model and settings. Moving to
+  another project or draft while it starts changes none of them. **Send** waits
+  for picks the agent has not answered yet and starts on what the controls say.
+  When any is refused, or the start's folder does not take one, the message is
+  not sent, and one notice names each. Until the chat is open its draft takes no
+  other pick, and the controls say why on hover. **Stop** or Escape ends the
+  start. A message that was not sent, stopped or refused, is back in the box
+  with its attachments; when newer words are there, they stay and the message
+  waits beside them under **Restore**.
   The Permissions chip names the choice the person moved off the adapter's
   `recommendedValue` (Codex's approvals rather than its sandbox, once changed),
   else the first permission option.
@@ -3094,7 +3105,10 @@ Inbox suppresses the same live occurrence, including after reopening the desk.
 If a first message cannot start its session after the person opens other work,
 it waits under **Needs you** in the Inbox. Open the row to review the message
 and attachments, retry the send, or discard the message. Retry uses the
-worktree already made for that message and leaves the current work in view.
+worktree already made for that message, and the model and settings it was sent
+with, and leaves the current work in view. A first message that was still on its
+way when the window reloaded waits there too, with its attachments; if its
+images were too large to keep, opening the row says so.
 The Inbox shows when a local copy is still waiting for the desk to save it.
 If the desk cannot confirm whether a retry was accepted, it opens the
 conversation so the person can check what arrived.
