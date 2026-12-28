@@ -1,6 +1,6 @@
 import { realpath } from 'node:fs/promises'
 import { isAbsolute, normalize, relative, sep } from 'node:path'
-import { isLeadMessageSource, leadMessageKey, splitContextContent, wrapContext, type LeadChatControl, type LeadChatControlList, type LeadChatControlProblem, type LeadChatHolder, type Turn } from '@harnessdesk/protocol'
+import { isLeadMessageSource, isNoticeTurn, leadMessageKey, splitContextContent, wrapContext, type LeadChatControl, type LeadChatControlList, type LeadChatControlProblem, type LeadChatHolder, type Turn } from '@harnessdesk/protocol'
 import { readBoundedJsonResult, writeAtomicJson } from './bounded-json.js'
 
 const MAX_CHATS = 64, MAX_KEYS = 32, MAX_BYTES = 256 * 1024
@@ -151,15 +151,20 @@ export class LeadChatControlStore {
   tookOver(id: string): boolean { return this.#heldByPerson(id) }
   /** The chats the Lead directs now, in every project. */
   directed(): readonly string[] { return [...new Set([...this.#projects.values()].flat().map(chat => chat.id))].filter(id => this.directs(id)) }
-  /** The newest of these turns that a message opened, or the newest of all when none says; and whether the desk recorded that message as one the Lead sent. */
+  /**
+   * The newest of these turns that a message opened, or the newest of all when none says; and whether it is the chat's
+   * newest turn and the desk recorded that message as one the Lead sent. A turn no message opened (a compaction, a
+   * review) says nothing about who the turn before it was for.
+   */
   opened(id: string, turns: readonly Turn[]): { readonly turn: string; readonly lead: boolean } | null {
+    const newest = turns.findLast(turn => !isNoticeTurn(turn))
     for (const turn of [...turns].reverse()) {
       const first = turn.items.find(item => item.type === 'userMessage')
       if (first?.type !== 'userMessage') continue
       const sent = new Set([...this.#projects.values()].flat().flatMap(chat => chat.id === id ? chat.sent : []))
       // An adapter that peels the desk's envelope off a runtime's history leaves the block in `context`.
       const blocks = [...splitContextContent(first.content).injections, ...first.context ?? []]
-      return { turn: String(turn.id), lead: blocks.some(block => isLeadMessageSource(block.label) && sent.has(leadMessageKey(id, wrapContext(block.label, block.text)))) }
+      return { turn: String(turn.id), lead: turn === newest && blocks.some(block => isLeadMessageSource(block.label) && sent.has(leadMessageKey(id, wrapContext(block.label, block.text)))) }
     }
     const last = turns.at(-1)
     return last ? { turn: String(last.id), lead: false } : null

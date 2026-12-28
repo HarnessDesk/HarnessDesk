@@ -6144,7 +6144,7 @@ export class Host {
       mayWake: () => this.#leadManager().mayWake(),
       onManagementStopped: reason => {
         if (reason === 'lead-host-shutdown') void this.#leadChats?.close()
-        else if (reason === 'lead-disabled' || reason === 'lead-request-cancelled') this.#leadChats?.incidents?.cancel()
+        else if (reason === 'lead-disabled' || reason === 'lead-request-cancelled') this.#leadChats?.incidents?.cancel(reason === 'lead-disabled')
       },
       ...(this.options.leadRuntimes ? { runtimes: this.options.leadRuntimes } : {}),
       target: async call => this.#leadChats ? this.#leadChats.target(call) : { project, call },

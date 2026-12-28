@@ -208,7 +208,7 @@ export class LeadDeskChats {
   readonly incidents = {
     waiting: (id: string): boolean => [...this.#rooms.values()].some(room => room.incidents?.waiting(id)),
     stop: async (id: string): Promise<boolean> => (await Promise.all([...this.#rooms.values()].map(room => room.incidents?.stop(id) ?? false))).some(Boolean),
-    cancel: (): void => { for (const room of this.#rooms.values()) room.incidents?.cancel() },
+    cancel: (heldToo = false): void => { for (const room of this.#rooms.values()) room.incidents?.cancel(heldToo) },
     idle: async (): Promise<void> => { await Promise.all([...this.#rooms.values()].map(room => room.incidents?.idle())) },
   }
   async idle(retries = true): Promise<void> { await this.#ready.catch(() => {}); await Promise.all([...this.#rooms.values()].map(room => room.idle(retries))) }

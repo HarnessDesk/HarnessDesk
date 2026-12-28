@@ -2463,6 +2463,18 @@ test('#2982: a person\'s stop holds until the person writes, resumes or approves
   assert.equal(resuming.journal.state.held, false, 'the person pressed Resume')
 })
 
+test('#2982: the desk\'s own yes is marked in the record only while a stop holds, so an earlier version reads every other thread', async () => {
+  const approved = async (stop: boolean) => {
+    const storage = memory(), journal = await open(storage)
+    await journal.setPolicy(policy); await initializeBudget(journal)
+    if (stop) { await journal.stop(async () => {}); await journal.beginGoal('goal-2', 200) }
+    await journal.offerCard(plan); await journal.decideCard(click, 200, undefined, undefined, undefined, true)
+    return (await storage.read() as any[]).findLast(event => event.type === 'card-decision')
+  }
+  assert.equal('automatic' in await approved(false), false)
+  assert.equal((await approved(true)).automatic, true)
+})
+
 test('#2982: a checkpoint from before the hold reads a thread somebody stopped as held, and any other as not', async () => {
   const storage = memory(), journal = await open(storage)
   await journal.setPolicy(policy); await initializeBudget(journal)

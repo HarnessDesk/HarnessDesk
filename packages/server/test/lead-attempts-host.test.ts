@@ -575,6 +575,18 @@ test('#2982: a message of the Lead\'s that was on its way as the stop landed is 
   chat.finish('Done.'); await leaves([], 'over')
 })
 
+test('#2982: a chat that had finished before the stop is no leftover when it tidies up after itself', async t => {
+  const r = await rig(t), { becomes, leaves, start, stop } = following(r)
+  await r.personWrites('Check the handbook')
+  const docs = await start('Review the handbook'), chat = session(r, docs)
+  chat.finish('Done.'); await becomes([], 'it had finished')
+  await stop()
+  // A turn no message opened, as a compaction or a review is.
+  r.runtime.emit({ type: 'turn/started', sessionId: chat.id, turn: { id: 'compaction-1' as never, items: [], status: 'inProgress', startedAt: Date.now() } })
+  await becomes([docs], 'it works again')
+  await leaves([], 'the stop left nothing at work in it')
+})
+
 test('#2982: a window that connects while the stop holds is not told of the chats the stop left, so no wake comes of it', async t => {
   const r = await rig(t), { becomes, start, stop } = following(r)
   const told = async () => (await r.host.leadChatActivities()).map(chat => chat.id).sort()

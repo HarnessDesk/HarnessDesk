@@ -11,6 +11,8 @@ interface StoredIncident extends LeadChatIncident {
   readonly nextAt: number | null
   readonly blocked?: number
   readonly personRevision?: number
+  /** It failed while somebody's stop held: nothing waits for it and nobody was asked, until they are back (`release`). */
+  readonly held?: true
   /** The turn an account ran out on. It stays while the chat has not worked since, whatever else goes wrong in it. */
   readonly ranOutAt?: string
   /** The account it goes on with after a limit, as carry-on keeps one (`CarryOnRecord.account`). */
@@ -36,6 +38,8 @@ interface Ports {
   readonly busy?: (id: string) => boolean
   readonly personRevision?: () => number
   readonly goalStartedSeq?: () => number
+  /** Whether somebody's stop holds: what fails then is kept for their return. */
+  readonly held?: () => boolean
   readonly problem?: (reason: string) => void
   readonly retry: (id: string, current: () => boolean, started: () => void) => Promise<void | 'not-started' | 'busy'>
   readonly publish: (incident: LeadChatIncident) => Promise<void>
@@ -45,6 +49,8 @@ const limited = (error: { readonly code?: string } | null | undefined): boolean 
 const wentWell = (turn: Turn): boolean => turn.status === 'completed' && !turn.error && !isNoticeTurn(turn)
 /** Whether an account ran out in this chat, so that a message into it is about who is signed in. An older version kept only the kind. */
 const ranOut = (record: Pick<StoredIncident, 'kind' | 'ranOutAt'>): boolean => record.ranOutAt !== undefined || record.kind === 'quota' || record.kind === 'credits'
+/** Kept for the person's return, and neither cleared, stopped nor moved since. */
+const keptBack = (record: StoredIncident | undefined): boolean => record?.held === true && (record.state === 'waiting-reset' || record.state === 'asked')
 const accountIsNow = 'The account signed in may not be the one that ran out. Nothing was sent.'
 /** What this record's digests are made with: the turn the account ran out on, which stays while they are compared. */
 const saltOf = (record: Pick<StoredIncident, 'chatId' | 'turnId' | 'ranOutAt'>): string => `${record.chatId}\0${record.ranOutAt ?? record.turnId}`
@@ -58,7 +64,7 @@ const valid = (v: any): v is StoredIncident => !! v && typeof v === 'object' && 
   (v.ranOutAt === undefined || typeof v.ranOutAt === 'string' && v.ranOutAt.length > 0 && v.ranOutAt.length <= 300) &&
   (v.personRevision === undefined || timestamp(v.personRevision)) && (v.account === undefined || accountOk(v.account)) &&
   (v.said === undefined || !!v.said && timestamp(v.said.revision) && (v.said.account === undefined || accountOk(v.said.account))) &&
-  (v.movedTo === undefined || typeof v.movedTo === 'string' && v.movedTo.length <= 300)
+  (v.held === undefined || v.held === true) && (v.movedTo === undefined || typeof v.movedTo === 'string' && v.movedTo.length <= 300)
 
 /** A durable timer ledger, with no model or allowance port. Claim before sending:
  * a crash after a claim asks the person rather than replaying an uncertain send.
@@ -83,7 +89,8 @@ export class LeadChatIncidents {
       ...(ports.problem ? { problem: ports.problem } : {}),
     })
   }
-  get(id: string): LeadChatIncident | undefined { return this.#records.get(id) }
+  /** One kept for the person's return is not told of: nobody was asked about it yet. */
+  get(id: string): LeadChatIncident | undefined { const record = this.#records.get(id); return keptBack(record) ? undefined : record }
   /**
    * The last look before a message goes into a chat that stopped on a limit, a retry or the Lead's own: carry-on's rule
    * (`mayLeave`), for the account it is meant for (`#meant`). Only a turn that went well ends it (`#worked`). A record that
@@ -132,7 +139,7 @@ export class LeadChatIncidents {
       await this.#save(next); this.#arm(next)
     })
   }
-  waiting(id: string): boolean { return ['waiting-reset', 'retrying'].includes(this.#records.get(id)?.state ?? '') }
+  waiting(id: string): boolean { return ['waiting-reset', 'retrying'].includes(this.get(id)?.state ?? '') }
   observationRevision(id: string): number { return this.#revisions.get(id)?.dispatch ?? 0 }
   #revision(id: string): { revoked: number; dispatch: number } {
     let revision = this.#revisions.get(id)
@@ -242,7 +249,37 @@ export class LeadChatIncidents {
       return asked
     }).then(async asked => {
       for (const record of asked) if (!this.#closed && await this.ports.allowed(record.chatId)) await this.ports.publish(record)
+    }).then(() => this.release())
+  }
+  /** When a failure's next try goes: just after its reset when that is still to come, else after the backoff. */
+  #nextAt(resetsAt: number | null, attempts: number): number {
+    const now = this.ports.now()
+    return resetsAt !== null && resetsAt > now ? afterReset(resetsAt) : now + BACKOFF_MS[attempts]!
+  }
+  /**
+   * The stop has let go: what failed under it goes on, or is asked about, as if it had failed now. A chat that works, that
+   * has had a turn since, or that is no longer the Lead's to go on with is let be.
+   */
+  release(): Promise<void> {
+    if (this.#closed || this.ports.held?.() || ![...this.#records.values()].some(keptBack)) return Promise.resolve()
+    const task = this.#queue(async () => {
+      const asked: StoredIncident[] = []
+      for (const record of [...this.#records.values()].filter(keptBack)) {
+        const { held: _held, ...freed } = record
+        const turns = this.ports.turns(record.chatId), at = turns.findLastIndex(turn => String(turn.id).slice(0, 300) === record.turnId)
+        const movedOn = this.ports.busy?.(record.chatId) || at >= 0 && turns.slice(at + 1).some(turn => !isNoticeTurn(turn))
+        const mine = !movedOn && await this.ports.allowed(record.chatId)
+        if (this.#closed || this.ports.held?.()) break
+        if (!mine) await this.#save({ ...freed, state: 'stopped', nextAt: null })
+        else if (record.state === 'asked') asked.push(await this.#ask(freed))
+        else { const next = { ...freed, nextAt: this.#nextAt(record.resetsAt, record.attempts) }; await this.#save(next); this.#arm(next) }
+      }
+      return asked
+    }).then(async asked => {
+      for (const record of asked) if (!this.#closed && this.#records.get(record.chatId) === record) await this.ports.publish(record)
     })
+    this.#effect(task)
+    return task
   }
   /** `ranOutOn` is who was signed in as the turn ended, asked by the caller in that moment. */
   ended(chatId: string, turnId: string, error: AgentError | null, limits?: RateLimits | null, current?: () => boolean, ranOutOn: AskWho = async () => UNTOLD): Promise<void> {
@@ -271,15 +308,17 @@ export class LeadChatIncidents {
       // Another failure on top of a limit says nothing about the account: the chat still belongs to the one that ran out.
       const still = !limit && previous && ranOut(previous) && !this.#worked(previous) ? previous : undefined
       const ranOutAt = limit ? turnId.slice(0, 300) : still && (still.ranOutAt ?? still.turnId), whose = still ? this.#meant(still) : account
-      const record: StoredIncident = { chatId, ...(ranOutAt ? { ranOutAt } : {}), ...(whose ? { account: whose } : {}), personRevision: this.ports.personRevision?.(), turnId: turnId.slice(0, 300), kind, attempts, firstAt: active?.firstAt ?? now, lastAt: now, resetsAt,
+      const held = this.ports.held?.() === true
+      const record: StoredIncident = { chatId, ...(held ? { held } : {}), ...(ranOutAt ? { ranOutAt } : {}), ...(whose ? { account: whose } : {}), personRevision: this.ports.personRevision?.(), turnId: turnId.slice(0, 300), kind, attempts, firstAt: active?.firstAt ?? now, lastAt: now, resetsAt,
         lastError: { code: error.code, message: scrub(error.message, 300) }, state: automatic ? 'waiting-reset' : 'asked',
-        nextAt: automatic ? resetsAt !== null && resetsAt > now ? afterReset(resetsAt) : now + BACKOFF_MS[attempts]! : null }
+        nextAt: automatic && !held ? this.#nextAt(resetsAt, attempts) : null }
       await this.#save(record)
-      if (automatic) this.#arm(record)
+      if (automatic || held) this.#arm(record)
       else return record
       return undefined
     }).then(async record => {
       if (record && !this.#closed && await this.ports.allowed(record.chatId)) await this.ports.publish(record)
+      await this.release() // The person may have come back while it was being kept.
     })
   }
   /** The journal revision this chat last asked at: what the person said after it can be an answer. */
@@ -343,11 +382,12 @@ export class LeadChatIncidents {
     }
     return false })
   }
-  cancel(): void {
+  /** A stop and a new goal end what was waited for or asked, and leave what is kept for the person's return, unless `heldToo`. */
+  cancel(heldToo = false): void {
     this.#generation++; this.#claims.clear()
     for (const cancel of this.#timers.values()) cancel()
     this.#timers.clear()
-    void this.#queue(async () => { await this.#load(); for (const record of this.#records.values()) if (this.waiting(record.chatId) || record.state === 'asked') await this.#save({ ...record, state: 'stopped', nextAt: null }) }).catch(() => {})
+    void this.#queue(async () => { await this.#load(); for (const record of this.#records.values()) if (['waiting-reset', 'retrying', 'asked'].includes(record.state) && (heldToo || !keptBack(record))) await this.#save({ ...record, state: 'stopped', nextAt: null }) }).catch(() => {})
   }
   close(): void { this.#closed = true; this.#generation++; this.#claims.clear(); for (const cancel of this.#timers.values()) cancel(); this.#timers.clear() }
 }

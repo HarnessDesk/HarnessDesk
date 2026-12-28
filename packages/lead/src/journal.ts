@@ -887,7 +887,8 @@ export class LeadJournal {
         }
         throw error
       }
-      await this.#append({ type: 'card-decision', decision, expiresAt, ...(automatic ? { automatic: true as const } : {}) }, committed)
+      // The mark says that this yes ends no stop. It is written only where one holds: an earlier version refuses a record that has it.
+      await this.#append({ type: 'card-decision', decision, expiresAt, ...(automatic && this.#state.held ? { automatic: true as const } : {}) }, committed)
     }, stopEffects)
   }
   /** Caller must await durable admission before sending a paid request or opening a round. `goal` is for a write that

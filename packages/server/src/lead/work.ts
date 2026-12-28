@@ -1301,7 +1301,8 @@ export class LeadWorkLedger {
   }
   /**
    * Whether what works in this chat is what the last stop left: the turn it was in then, or one the Lead's own message
-   * opened when the Lead has sent none since, which was on its way. A turn somebody else's message opened is theirs.
+   * opened when the Lead has sent none since, which was on its way. A turn somebody else's message opened is theirs, and
+   * one no message opened is nobody's.
    */
   #isLeft(id: string): boolean {
     const stop = this.#stopped ?? this.stored.stop
