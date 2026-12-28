@@ -117,15 +117,60 @@ export const accountsOnRuntime = (
   return Math.max(status?.accounts.length ?? 0, named.size)
 }
 
+/** The failures that say the account was refused: its sign-in, its credit or its rate. */
+const REFUSAL_CODES: ReadonlySet<string> = new Set(['auth', 'credits', 'rateLimit'])
+
+/** The latest turn to have ended on a runtime, in any conversation: completed or failed, and not the desk's own notice. */
+const latestEndedTurn = (sessions: ReadonlyMap<SessionKey, Session> | undefined, runtime: RuntimeId): Session['turns'][number] | null => {
+  let latest: { readonly at: number; readonly turn: Session['turns'][number] } | null = null
+  for (const session of sessions?.values() ?? []) {
+    if (session.runtime !== runtime) continue
+    for (const turn of session.turns) {
+      if ((turn.status !== 'completed' && turn.status !== 'failed') || isNoticeTurn(turn)) continue
+      const at = turn.completedAt ?? turn.startedAt ?? 0
+      if (!latest || at >= latest.at) latest = { at, turn }
+    }
+  }
+  return latest?.turn ?? null
+}
+
+/**
+ * Whether a runtime that is up has named the one account it is signed in as,
+ * and nothing it refused since says otherwise. That is the agent answering now,
+ * so an old plan reading does not take it back to "Not checked yet"
+ * (`staleReading`).
+ *
+ * The answer has to be a current one. One asked for before the agent started,
+ * or kept because a later read failed, is `lastKnown` (the store marks both),
+ * and a runtime that is not up may repeat what it saved on an earlier launch.
+ * It stands for one account only, as a turn does (`hasCompletedTurn`).
+ *
+ * A refusal outranks it: a usage read the service turned away for its sign-in,
+ * or a latest turn that failed for its sign-in, its credit or its rate. A limit
+ * that said when it ends stops counting once that time is over.
+ */
+export const namesItsAccount = (view: RuntimeReadinessView, runtime: RuntimeId, now = Date.now()): boolean => {
+  const account = view.accountsByRuntime[runtime]
+  if (view.healthByRuntime[runtime]?.state !== 'ready' || !account?.accounts.length || account.lastKnown) return false
+  if (accountsOnRuntime(account, view.usage, runtime) !== 1) return false
+  if (view.usage.some((report) => report.runtime === runtime && report.error?.needsSignIn)) return false
+  const last = latestEndedTurn(view.sessions, runtime)
+  const error = last?.status === 'failed' ? last.error : null
+  const code = error?.code ?? ''
+  if (!REFUSAL_CODES.has(code)) return true
+  return LIMIT_CODES.has(code) && error?.resetsAt !== undefined && error.resetsAt <= now
+}
+
 /**
  * What an agent reads as when its plan window was last read too long ago to
  * trust. The age of a reading says nothing about whether the agent works, so
- * an agent that has completed a turn stays `ready`. A limit read from it is
- * the other way round: nothing proves it is current, so it is never drawn as
- * one, proven or not.
+ * an agent `proven` to work stays `ready`: it has completed a turn, or has just
+ * named its account (`namesItsAccount`). A limit read from that reading is the
+ * other way round: nothing proves it is current, so it is never drawn as one,
+ * proven or not.
  */
-export const staleReading = (state: Readiness, stale: boolean, completedTurn: boolean): Readiness =>
-  stale && (state === 'limit' || state === 'ready' && !completedTurn) ? 'unknown' : state
+export const staleReading = (state: Readiness, stale: boolean, proven: boolean): Readiness =>
+  stale && (state === 'limit' || state === 'ready' && !proven) ? 'unknown' : state
 
 /**
  * What an agent the host cannot start reads as. The host already says why, so
@@ -213,16 +258,8 @@ export const statedLimitUntil = (
   if (!sessions || accounts > 1) return null
   const selected = workingAccount(usage.filter((report) => report.runtime === runtime))
   if (selected !== null && hasReading(selected)) return null
-  let latest: { readonly at: number; readonly turn: Session['turns'][number] } | null = null
-  for (const session of sessions.values()) {
-    if (session.runtime !== runtime) continue
-    for (const turn of session.turns) {
-      if ((turn.status !== 'completed' && turn.status !== 'failed') || isNoticeTurn(turn)) continue
-      const at = turn.completedAt ?? turn.startedAt ?? 0
-      if (!latest || at >= latest.at) latest = { at, turn }
-    }
-  }
-  const error = latest?.turn.status === 'failed' ? latest.turn.error : null
+  const last = latestEndedTurn(sessions, runtime)
+  const error = last?.status === 'failed' ? last.error : null
   if (!error?.code || !LIMIT_CODES.has(error.code) || error.resetsAt === undefined) return null
   return error.resetsAt > now ? error.resetsAt : null
 }
@@ -292,7 +329,7 @@ export const readinessOfRuntime = (info: Pick<RuntimeInfo, 'id' | 'capabilities'
     accounts: info.capabilities.account,
     usage,
     completedTurn,
-  }), selected !== null && !usageIsFresh(selected, now), completedTurn)
+  }), selected !== null && !usageIsFresh(selected, now), completedTurn || namesItsAccount(view, info.id, now))
 }
 
 /**

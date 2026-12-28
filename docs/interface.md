@@ -1213,6 +1213,8 @@ main checkout and says so.
 it to go on in it, typing in it, or a message sent to it. A window that comes
 back with it on screen, a Team that draws it as a member, a preview and Back or
 Forward read it where it is, and its worktree stays as the archive left it.
+Reloading the window or losing the connection does not list it again either,
+also when its agent is still at work.
 When its agent says it was archived in the agent's own window, the row moves to
 Archive here too.
 
@@ -1954,7 +1956,15 @@ signed out and not accountless: its conversation opens normally, its seat stays
 offered and it is listed as Ready, and Sign in keeps the ways in it declared
 below that line. A runtime that has completed a turn is past that: a reply
 came back, so it reads **Ready** everywhere, whether or not its account or plan
-reading has answered, and its account is not called Unverified. When only its
+reading has answered, and its account is not called Unverified. So does one that
+is running and has just named the one account it is signed in as, however old
+its usage figures are: some agents keep them in a file of their own that may
+be any age. That answer counts only when it was asked for since the agent
+started and has come back — one held from before, or kept because a later read
+failed, does not — and not once something has been refused: a usage read turned
+away for its sign-in, or a latest turn that failed for its sign-in, its credit
+or its rate limit. A limit that said when it resets stops counting once that
+time is over. When only the
 usage figures are old, the account row says **Usage not current** and shows no
 reset or limit from them, and its usage cards say **Not current**, not Unverified; a limit read from an old figure is never drawn as
 current. An agent the desk told to use a stored key is not unchecked

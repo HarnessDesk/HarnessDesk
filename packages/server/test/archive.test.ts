@@ -370,8 +370,8 @@ const until = async (check: () => boolean): Promise<void> => {
 }
 
 /** A conversation the agent has been prompted in, with that turn finished: quiet, and one a reopen can find. */
-const openWithATurn = async (rig: Rig) => {
-  const opened = await rig.client.call('session/create', { runtime: 'fake', options: { cwd: '/tmp' } }) as { id: string }
+const openWithATurn = async (rig: Rig, cwd = '/tmp') => {
+  const opened = await rig.client.call('session/create', { runtime: 'fake', options: { cwd } }) as { id: string }
   const params = { runtime: 'fake', sessionId: opened.id }
   await rig.client.call('turn/send', { ...params, input: [{ type: 'text', text: 'First' }] })
   const record = rig.host.registry.get(runtimeId('fake'), sessionId(opened.id))!
@@ -780,3 +780,135 @@ test('revoking a reopen during archive preparation prevents a later unarchive ef
   try { await began; current = false; release(); await refused; assert.equal(effects, 0) }
   finally { release(); await refused }
 })
+
+/** What a window that connects now is told is open: the whole of what a reload starts from. */
+const reloaded = async (rig: Rig): Promise<ReadonlyMap<string, Session>> => {
+  const window = await Client.connect(rig.server)
+  try {
+    const sync = () => window.notifications.find(message => 'method' in message && message.method === 'sync') as { params: { sessions: readonly Session[] } } | undefined
+    await window.until(() => sync() !== undefined, 5_000, 'what is open')
+    return new Map(sync()!.params.sessions.map(session => [String(session.id), session]))
+  } finally { window.close() }
+}
+
+for (const own of [true, false]) {
+  test(`a window that connects is told which open conversations are archived (${own ? 'the agent’s archive' : 'kept here'})`, async () => {
+    const rig = await start({ archiveHistory: own })
+    try {
+      const chats = []
+      for (let count = 0; count < 6; count++) chats.push(await openWithATurn(rig))
+      const kept = await openWithATurn(rig)
+      for (const { params } of chats) await rig.client.call('session/archive', { ...params, archived: true })
+
+      const shown = await reloaded(rig)
+      assert.deepEqual(chats.map(({ params }) => shown.get(params.sessionId)?.archived), chats.map(() => true))
+      assert.notEqual(shown.get(kept.params.sessionId)?.archived, true)
+
+      // Brought back, it is open again for the next window too, and listed once.
+      const [first] = chats
+      await rig.client.call('session/archive', { ...first!.params, archived: false })
+      const again = await reloaded(rig)
+      assert.notEqual(again.get(first!.params.sessionId)?.archived, true)
+      assert.equal(again.get(chats[1]!.params.sessionId)?.archived, true)
+      const listed = await rig.client.call('session/index', {}) as Page<SessionSummary>
+      assert.equal(listed.data.filter(row => String(row.id) === first!.params.sessionId).length, 1)
+    } finally { await rig.close() }
+  })
+}
+
+test('a conversation archived while it works stays archived as it is named, announced again and finished', async () => {
+  const rig = await start({ archiveHistory: false })
+  try {
+    const { params, record, live } = await openWithATurn(rig)
+    await rig.client.call('turn/send', { ...params, input: [{ type: 'text', text: 'Second' }] })
+    await until(() => record.running.size === 1)
+    await rig.client.call('session/archive', { ...params, archived: true })
+    assert.equal(record.live, live, 'its work goes on')
+    assert.equal((await reloaded(rig)).get(params.sessionId)?.archived, true, 'while it works')
+
+    // An agent announces a conversation again when one it already announced has changed.
+    const before = rig.client.events.length
+    await live.setTitle('A name from the agent')
+    rig.runtime.emit({ type: 'session/started', session: live.snapshot() })
+    const announced = () => rig.client.events.slice(before).find(event => event.type === 'session/started')
+    await rig.client.until(() => announced() !== undefined, 5_000, 'the announcement')
+    const event = announced()
+    assert.equal(event?.type === 'session/started' && event.session.archived, true, 'announced again')
+
+    live.finish('Done')
+    await until(() => record.running.size === 0)
+    assert.equal((await reloaded(rig)).get(params.sessionId)?.archived, true, 'once finished')
+    const listed = await rig.client.call('session/index', {}) as Page<SessionSummary>
+    assert.deepEqual(listed.data, [])
+  } finally { await rig.close() }
+})
+
+test('an archived conversation read after a restart still says it is archived', async () => {
+  const rig = await start({ archiveHistory: false })
+  let host: Host | undefined, server: RunningServer | undefined
+  try {
+    const { params } = await openWithATurn(rig)
+    await rig.client.call('session/archive', { ...params, archived: true })
+    rig.client.close()
+    await rig.server.close()
+    await rig.host.dispose()
+
+    host = new Host({ logger: silent, state: new StateStore(join(rig.stateDir, 'state.json')), version: '9.9.9' })
+    host.register(rig.runtime)
+    await host.start()
+    server = await serve({ host, logger: silent, port: 0 })
+    const client = await Client.connect(server)
+    try {
+      // A window that comes back with it on screen reads it where it is.
+      const shown = await client.call('session/read', params) as Session
+      assert.equal(shown.archived, true)
+      assert.equal((await reloaded({ ...rig, server })).get(params.sessionId)?.archived, true)
+    } finally { client.close() }
+  } finally {
+    await server?.close()
+    await host?.dispose()
+    await rig.close()
+  }
+})
+
+/** What the index last said to this window of a conversation it does not list. */
+const saidOf = (client: Client, id: string): boolean | undefined => client.notifications.flatMap(message =>
+  'method' in message && message.method === 'session/indexChanged' ? message.params.removed.filter(row => String(row.id) === id) : []).at(-1)?.archived
+
+for (const kind of ['a Goal’s conversation', 'one from the agent’s own history'] as const) {
+  test(`${kind} restored from the archive is no longer archived in a window that connected meanwhile`, async () => {
+    const rig = await start({ archiveHistory: false })
+    let window: Client | undefined
+    try {
+      let params: { runtime: string; sessionId: string }
+      if (kind === 'a Goal’s conversation') {
+        const work = join(rig.stateDir, 'work')
+        await mkdir(work)
+        await rig.client.call('workspace/open', { path: work })
+        const { goal } = await rig.client.call('goal/create', { root: work, sentence: 'Check the export' }) as { goal: { id: string } }
+        const card = await rig.client.call('team/add', { room: goal.id, title: 'Check it' }) as { id: number }
+        params = (await openWithATurn(rig, work)).params
+        await rig.client.call('goal/assign', { goal: goal.id, card: card.id, session: params })
+      } else {
+        const external = await rig.runtime.createSession({ cwd: '/tmp' })
+        params = { runtime: 'fake', sessionId: String(external.id) }
+        await rig.client.call('session/read', params)
+      }
+      await rig.client.call('session/archive', { ...params, archived: true })
+      window = await Client.connect(rig.server)
+      assert.equal((await window.call('session/read', params) as Session).archived, true)
+
+      await rig.client.call('session/archive', { ...params, archived: false })
+      assert.equal((await window.call('session/read', params) as Session).archived, false)
+      // And without a read: every window hears both as they happen.
+      const told = window
+      await told.until(() => saidOf(told, params.sessionId) === false, 2_000, 'word that it was restored')
+      await rig.client.call('session/archive', { ...params, archived: true })
+      await told.until(() => saidOf(told, params.sessionId) === true, 2_000, 'word that it was archived')
+      await rig.client.call('session/archive', { ...params, archived: false })
+      assert.equal((await reloaded(rig)).get(params.sessionId)?.archived, false)
+      // It belongs to its Goal, or to the agent: neither is a row of the desk's own list.
+      assert.deepEqual((await window.call('session/index', {}) as Page<SessionSummary>).data, [])
+    } finally { window?.close(); await rig.close() }
+  })
+}

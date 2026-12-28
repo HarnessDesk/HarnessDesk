@@ -628,6 +628,7 @@ export interface Session {
   readonly partialHistory?: boolean
   /** Set when this session was forked from another. */
   readonly forkedFrom?: SessionId | null
+  /** Filled in by the host from its index as a conversation goes out, true or false; absent where the index does not know. */
   readonly archived?: boolean
 }
 

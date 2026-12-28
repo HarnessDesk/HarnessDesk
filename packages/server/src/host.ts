@@ -16259,8 +16259,17 @@ export class Host {
     return title != null && title !== session.title ? { ...session, title } : session
   }
 
+  /**
+   * Only the index knows what is archived: an open body never learns it, and a client lists an open conversation that
+   * does not say so. "Not archived" is said too: a client reads silence as no change, and may hold it as archived.
+   */
+  #withArchivedFact<T extends Session | SessionSummary>(session: T): T {
+    const archived = this.#sessionIndex.archived(session.runtime, session.id)
+    return archived === null || archived === session.archived ? session : { ...session, archived }
+  }
+
   #conversationProjection<T extends Session | SessionSummary>(native: T): T {
-    native = this.#withQuietFact(this.#withTestCommit(native))
+    native = this.#withArchivedFact(this.#withQuietFact(this.#withTestCommit(native)))
     const conversation = this.#sessionIndex.conversations.read({ runtime: native.runtime, sessionId: native.id })
     if (!conversation) {
       native = this.#withIndexedTitle(native)
@@ -18718,6 +18727,9 @@ export class Host {
     else if ((health.state === 'ready' || (health.state === 'idle' && this.#discoveryOnlyRuntimes.has(id)) ||
       (health.state === 'unavailable' && health.reason === 'crashed')) &&
       this.#runtimeCache.get(id).wouldNotStart) this.#runtimeCache.update(id, { wouldNotStart: undefined })
+    // An account read begun before the agent was up answers for it as it was then. Whoever waits on it, and whoever
+    // asks from now on, is answered by a read begun now.
+    if (health.state === 'ready') this.#accountReads.get(id)?.invalidate()
     const authority = this.#runtimes.get(runtime)
     if (health.state === 'ready' && authority && !authority.info.capabilities.archiveHistory && !this.#indexFolderBackfills.has(runtime)) {
       // A ready signal may arrive while the guarded idle read is settling.
@@ -20204,7 +20216,7 @@ export class Host {
       const { runtime, event } = notification.params
       if (event.type === 'approval/requested' || event.type === 'approval/resolved') this.#noteQuietActivity(runtime, event)
       if (event.type === 'session/started') {
-        const session = this.#withQuietFact(this.#withIndexedTitle(event.session))
+        const session = this.#withArchivedFact(this.#withQuietFact(this.#withIndexedTitle(event.session)))
         if (session !== event.session) notification = { ...notification, params: { ...notification.params, event: { ...event, session } } }
       }
     }

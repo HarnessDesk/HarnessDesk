@@ -2447,6 +2447,25 @@ it('opens a bare bracketed IPv6 address in a reply in the owning conversation br
 })
 
 describe('the first-run welcome (#2346)', () => {
+  it('reads Ready once the runtime has named its account, however old its usage reading is', async () => {
+    const runtimes = [
+      { id: 'beta', name: 'Beta', presentation: { name: 'Beta' }, capabilities: { account: true } },
+    ]
+    const { store } = rig(null, new Map(), {
+      historyLoaded: true, deskWorked: false, runtimes: runtimes as never, activeRuntime: runtimeId('beta'),
+      healthByRuntime: { [runtimeId('beta')]: { state: 'ready' } },
+      accountsByRuntime: { [runtimeId('beta')]: { accounts: [{ kind: 'agent', label: 'dev@example.com' }], signInMethods: [] } },
+      usage: [{
+        runtime: runtimeId('beta'), account: 'dev@example.com', plan: null, lanes: [], credits: null, reached: null,
+        source: { kind: 'local', label: 'from its own files' }, fetchedAt: Date.now() - 600_000, staleAfterMs: 120_000, error: null,
+      }],
+    } as unknown as Partial<AppSnapshot>)
+    render(store, null)
+    await act(async () => {})
+    const row = [...container.querySelectorAll<HTMLElement>('[aria-label="Runtimes"] [data-slot="row"]')].find(one => one.textContent?.includes('Beta'))!
+    expect(row.querySelector('[data-slot="chip"]')?.textContent).toBe('Ready')
+  })
+
   const welcome = () => container.querySelector('[data-first-run="welcome"]')
   const worked = { id: sessionId('done'), runtime: runtimeId('codex'), cwd: '/repo', status: { type: 'idle' }, createdAt: 1, updatedAt: 2, lastCompletedAt: 2 }
 

@@ -1231,6 +1231,20 @@ starts there. When an agent refuses to open a conversation because it is in the
 agent's archive, the index records that, so its row moves instead of offering a
 conversation that cannot open.
 
+The host still holds an archived conversation it had open, and a window lists
+every open conversation that is not marked archived. The mark is in the index,
+not in the open body, so a window that connected again listed them all until the
+host put it on each conversation it sends: when a client connects, when an agent
+announces one again, and in the answer to a read. It belongs there and not in
+the window, which has one page of the index and cannot tell an archived
+conversation from one further down. It says "not archived" as plainly, because a
+window reads a missing mark as no change. A Team's member and imported history
+have no row in the list, so an index change names them as removed; it carries
+their mark beside that, and a restore reaches every open window at once.
+The mark is the list's and no part of a body: a window that unloads messages to
+save memory, and proves them against the host's copy, leaves it out of the proof
+and keeps its own when the messages come back.
+
 ## Removing a worktree reads what it holds within a deadline, and holds ignored files to names, sizes and modes
 
 "Remove this worktree…" confirms against an inventory of everything the removal
@@ -12086,3 +12100,14 @@ pages whose servers had gone with their conversations.
   packages takes about twenty seconds, nineteen took seven minutes, all of it
   under a dialog with nothing to decide. Rejected: moving the folders aside and
   deleting them later, which would report as gone what still fills the disk.
+
+## A current account answer keeps a runtime Ready when its usage figures are old — 2026-12-27
+
+On a fresh desk, pressing Use beside a signed-in runtime ran "Checking…", "Starting", then stayed on "Not checked yet", with its models listed and its account answered. Its only usage reading came from a file the agent keeps, ten minutes old against a two-minute life, and no turn had run, so `staleReading` took `ready` back to `unknown`. The age of a plan reading says nothing about whether a runtime works; a completed turn was the only thing allowed to say it did.
+
+- **The account answer is proof too.** `namesItsAccount` is true when the runtime is up (health `ready`) and names the account it is signed in as, and `staleReading` takes it where it takes a completed turn: the first screen, the Runtimes list and account pages, the seat menu and New Team. "Not checked yet" is left for a runtime nobody has asked, or whose answer is not current. Its account is not called Unverified either.
+- **Only a current answer: asked for since the runtime last started, and come back.** A runtime that is not up may repeat what it saved on an earlier launch, so health must be `ready`, and `ready` alone is not enough: the saved answer was still held when health turned, for over a minute while the slow reads beside the new one held it back. The store marks what it holds `lastKnown` when a runtime starts or a connection is made again, takes an answer to an earlier read the same way, and applies the account answer as it arrives, not after the models. The host ends an account read begun before the runtime was up, so a later request is not answered by it. A read that fails keeps the last answer on screen (#1021), marked the same way.
+- **A refusal outranks it.** A usage report whose error needs a sign-in, or a latest turn that failed for `auth`, `credits` or `rateLimit`, leaves the old reading's `unknown` in place. No stated reset is needed: without a current reading nothing says the refusal is over, and a later completed turn does. A limit that did state its reset stops counting once that time is over, as it does for `statedLimitUntil` (#2317).
+- **One account, as for a turn (#2490).** With several accounts or usage identities, each keeps its own state.
+- **What it does not change.** A limit read from an old figure is still `unknown`, never drawn as current. Signed out, unavailable and starting are answered before the reading's age is looked at. A runtime that does no accounts through the desk has no answer to stand on and reads as before.
+- **Rejected:** dropping the `ready` half of `staleReading` altogether, which would also call Ready a runtime whose account read failed or whose answer is from an earlier launch.

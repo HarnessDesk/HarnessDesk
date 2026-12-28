@@ -4472,7 +4472,8 @@ export type WireNotification =
       readonly method: 'session/indexChanged'
       readonly params: {
         readonly upserted: readonly SessionSummary[]
-        readonly removed: readonly { readonly runtime: RuntimeId; readonly id: SessionId }[]
+        /** No row of the list. `archived` where the index still keeps one, as for a Team's member, and knows it. */
+        readonly removed: readonly { readonly runtime: RuntimeId; readonly id: SessionId; readonly archived?: boolean }[]
         /** Ordered host-owned pins shared by every window and phone. */
         readonly pinnedSessions?: readonly string[]
         /** Continues the current first page while an upgrade fills an initially empty index. */

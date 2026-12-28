@@ -37,7 +37,7 @@ import { replaceTeamPayload } from './workbench'
 import { settleConversationTool, conversationToolContext, fixedToolRefusal, forgetFrameSubject, supportsFixedTool, admitFixedTool, chooseSubjectTool, addSubjectToolTab, closeWorkToolTab as closeToolTab, selectWorkToolTab as selectToolTab, toolOf, revealFixedTool, type WorkTool } from './frame-tools'
 import { activeView, fixedSubject, isolateSessionBrowserProfiles, normalizeFixedWorkbench, withoutSessionBrowser } from './workbench'
 import { readTeamsPrefs, teamListRow } from '../lib/teams-list'
-import { transcriptFingerprint, transcriptSessionFingerprint } from './transcript-fingerprint'
+import { transcriptBodyFingerprint, transcriptFingerprint, transcriptSessionFingerprint, withArchiveOf } from './transcript-fingerprint'
 import { teamsInput } from '../lib/teams-snapshot'
 import { roomFoldersGone } from '../lib/room-folders'
 import {
@@ -382,6 +382,9 @@ const AGENT_NOTICE_LIMIT = 6
 /** What one account read came back with: a refusal is `failed`, never an empty answer. */
 type AccountAnswer = { readonly failed: boolean; readonly status: AccountStatus | null }
 type AccountReadOptions = { readonly background?: boolean }
+/** An answer kept to be shown, and no proof of who is signed in now. One that lists nobody has nothing to mark. */
+const asLastKnown = (status: AccountStatus): AccountStatus =>
+  status.accounts.length > 0 && !status.lastKnown ? { ...status, lastKnown: true } : status
 
 /** A failed account read is asked again this soon, then twice as long each time, up to the last. */
 const ACCOUNT_RETRY_FIRST_MS = 2_000
@@ -1227,7 +1230,7 @@ export class AppStore {
   // Only an unbroken, verified-cursor invalidation chain may be re-proved.
   readonly #transcriptReproof = new Map<SessionKey, { watermark: TranscriptWatermark; change: number; connection: number; removal: number; draftRevision: number; body: WeakRef<Session>; fingerprint: string; owners: Set<symbol> }>()
   readonly #transcriptOrphans = new Set<PendingTranscript>()
-  readonly #releasedTranscripts = new Map<SessionKey, { identity: string; turnCount: number; watermark: TranscriptWatermark; connection: number; removal: number; metadata: string; hostMetadata: string; owner: object; pending: PendingTranscript; itemTypes: Map<string, Map<string, AgentItem['type']>>; awaitedItems: Map<string, Map<string, Set<AgentItem['type']>>>; changed: boolean; eligible: boolean; dirty: boolean; invalidation?: TranscriptWatermark; observed?: TranscriptWatermark; quarantinedLast?: { fence: TranscriptWatermark; fingerprint: string }; inFlight?: Promise<boolean>; flightConnection?: number }>()
+  readonly #releasedTranscripts = new Map<SessionKey, { identity: string; turnCount: number; watermark: TranscriptWatermark; connection: number; removal: number; metadata: string; owner: object; pending: PendingTranscript; itemTypes: Map<string, Map<string, AgentItem['type']>>; awaitedItems: Map<string, Map<string, Set<AgentItem['type']>>>; changed: boolean; eligible: boolean; dirty: boolean; invalidation?: TranscriptWatermark; observed?: TranscriptWatermark; quarantinedLast?: { fence: TranscriptWatermark; fingerprint: string }; inFlight?: Promise<boolean>; flightConnection?: number }>()
   readonly #releasedOrphans: { identity: string; watermark: TranscriptWatermark; pending: PendingTranscript }[] = []
   readonly #transcriptPending = new Map<SessionKey, { owner: object; capture: PendingTranscript; base: TranscriptWatermark; connection: number; removal: number; inFlight: boolean; dirty: boolean; eligible: boolean }>()
   readonly #transcriptReceipts = new Map<SessionKey, { authority: { watermark: TranscriptWatermark; lastFingerprint: string | null; sessionFingerprint: string }; change: number; planningChange: number; draftRevision: number }>()
@@ -1532,12 +1535,12 @@ export class AppStore {
     this.#transcriptSnapshotRequests.set(key, request)
     try {
       const sessionFingerprint = transcriptSessionFingerprint(before)
-      const hostComparable = transcriptSessionFingerprint({ ...before, archived: before.archived === undefined ? false : before.archived })
+      const bodyFingerprint = transcriptBodyFingerprint(before)
       const local = canonicalTranscriptBody(before.turns).canonical
       const snapshot = await this.transport.request('session/cache-snapshot', { runtime, sessionId: id })
       if (!snapshot || snapshot.session.runtime !== runtime || snapshot.session.id !== id || !snapshot.session.itemsLoaded ||
           this.#transcriptProtected(key, snapshot.session) || !this.#validTranscriptFence(snapshot.watermark) || !/^[a-f0-9]{64}$/.test(snapshot.identity)) return false
-      if (hostComparable !== transcriptSessionFingerprint({ ...snapshot.session, archived: snapshot.session.archived === undefined ? false : snapshot.session.archived })) return false
+      if (bodyFingerprint !== transcriptBodyFingerprint(snapshot.session)) return false
       if (local !== canonicalTranscriptBody(snapshot.session.turns).canonical) return false
       const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(local))
       const identity = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('')
@@ -1602,10 +1605,9 @@ export class AppStore {
         receipt.draftRevision !== this.drafts.revision || this.#transcriptProtected(key, session) || this.#transcriptRecoveryBlocked.has(key) ||
         this.#transcriptPending.has(key) || !session.itemsLoaded || transcriptSessionFingerprint(session) !== authority.sessionFingerprint) return false
     const identity = transcriptFingerprint(canonicalTranscriptBody(session.turns).canonical)
-    const owner = {}, metadata = transcriptSessionFingerprint({ ...session, turns: [], itemsLoaded: false })
-    const hostMetadata = transcriptSessionFingerprint({ ...session, archived: session.archived === undefined ? false : session.archived, turns: [], itemsLoaded: false })
+    const owner = {}, metadata = transcriptBodyFingerprint({ ...session, turns: [], itemsLoaded: false })
     this.#releasedTranscripts.set(key, { identity, turnCount: session.turns.length, watermark: authority.watermark, connection: this.#chatConnectionGeneration,
-      removal: this.#sessionRemovalRevisions.get(key) ?? 0, metadata, hostMetadata, owner, pending: new PendingTranscript({ runtime, sessionId: id, owner }), itemTypes: new Map(), awaitedItems: new Map(), changed: false, eligible: true, dirty: false })
+      removal: this.#sessionRemovalRevisions.get(key) ?? 0, metadata, owner, pending: new PendingTranscript({ runtime, sessionId: id, owner }), itemTypes: new Map(), awaitedItems: new Map(), changed: false, eligible: true, dirty: false })
     const sessions = new Map(this.#snapshot.sessions)
     sessions.set(key, { ...session, turns: [], itemsLoaded: false })
     this.#transcriptReceipts.delete(key)
@@ -1637,13 +1639,13 @@ export class AppStore {
         if (!snapshot || !held || this.#releasedTranscripts.get(key) !== descriptor || !descriptor.eligible || captured?.unresolved ||
             operationConnection !== this.#chatConnectionGeneration || descriptor.removal !== (this.#sessionRemovalRevisions.get(key) ?? 0) ||
             this.#transcriptRestoreChange() !== change || this.drafts.revision !== draftRevision || held.itemsLoaded ||
-            transcriptSessionFingerprint(held) !== descriptor.metadata || snapshot.session.runtime !== runtime || snapshot.session.id !== id ||
+            transcriptBodyFingerprint(held) !== descriptor.metadata || snapshot.session.runtime !== runtime || snapshot.session.id !== id ||
             !snapshot.session.itemsLoaded || snapshot.session.partialHistory || !this.#validTranscriptFence(snapshot.watermark) ||
             (!rebind && (snapshot.watermark.epoch !== descriptor.watermark.epoch || snapshot.watermark.generation !== descriptor.watermark.generation ||
               snapshot.watermark.sequence < descriptor.watermark.sequence || snapshot.watermark.revision < descriptor.watermark.revision)) ||
             !/^[a-f0-9]{64}$/.test(snapshot.identity) || transcriptFingerprint(canonicalTranscriptBody(snapshot.session.turns).canonical) !== snapshot.identity ||
             (descriptor.invalidation && (!sameIncarnation || snapshot.watermark.sequence < descriptor.invalidation.sequence || snapshot.watermark.revision < descriptor.invalidation.revision)) ||
-            (!descriptor.changed && !advancedWithoutLocalData && transcriptSessionFingerprint({ ...snapshot.session, archived: snapshot.session.archived === undefined ? false : snapshot.session.archived, turns: [], itemsLoaded: false }) !== descriptor.hostMetadata)) return false
+            (!descriptor.changed && !advancedWithoutLocalData && transcriptBodyFingerprint({ ...snapshot.session, turns: [], itemsLoaded: false }) !== descriptor.metadata)) return false
         if (!descriptor.changed && !advancedWithoutLocalData && snapshot.identity !== descriptor.identity) return false
         if (captured) {
           // Rich deltas are not independently materialized here. Only their
@@ -1675,6 +1677,8 @@ export class AppStore {
             // Later observed typed field replacements supersede this replay.
             if (Object.hasOwn(captured.sessionFields, field)) continue
             const actual = snapshot.session[field as keyof Session]
+            // The list's, not the body's: the snapshot leaves it out.
+            if (field === 'archived') continue
             // A runtime may fill a previously absent sidebar preview from its
             // stored opening while a newly observed turn is being recorded.
             // The checks below still prove the old body and every new turn.
@@ -1761,7 +1765,7 @@ export class AppStore {
           if (!descriptor.pending.retire({ ...snapshot.watermark, full: true, identityValid: true }, descriptor.owner, true)) return false
         }
         const sessions = new Map(this.#snapshot.sessions)
-        sessions.set(key, snapshot.session)
+        sessions.set(key, withArchiveOf(snapshot.session, held))
         this.#patch({ sessions })
         this.#releasedTranscripts.delete(key)
         this.#transcriptRecoveryBlocked.delete(key)
@@ -1807,7 +1811,7 @@ export class AppStore {
       // This first recovery slice accepts only an empty held transcript and
       // an actual snapshot containing every captured unseen assistant delta.
       // Nonempty or richer local material remains protected for reconciliation.
-      if (held.turns.length !== 0 || transcriptSessionFingerprint({ ...held, archived: held.archived === undefined ? false : held.archived, turns: [] }) !== transcriptSessionFingerprint({ ...snapshot.session, archived: snapshot.session.archived === undefined ? false : snapshot.session.archived, turns: [] })) return
+      if (held.turns.length !== 0 || transcriptBodyFingerprint({ ...held, turns: [] }) !== transcriptBodyFingerprint({ ...snapshot.session, turns: [] })) return
       for (const turn of captured.turns) for (const item of turn.items) {
         const text = item.delta.assistantText
         const found = snapshot.session.turns.find(value => value.id === turn.id)?.items.find(value => value.id === item.id)
@@ -1815,7 +1819,7 @@ export class AppStore {
       }
       if (!pending.capture.retire({ ...snapshot.watermark, full: true, identityValid: true }, pending.owner, true)) return
       const sessions = new Map(this.#snapshot.sessions)
-      sessions.set(key, snapshot.session)
+      sessions.set(key, withArchiveOf(snapshot.session, held))
       this.#patch({ sessions })
       this.#transcriptPending.delete(key)
       this.#transcriptCursors.set(key, { watermark: snapshot.watermark, lastFingerprint: null })
@@ -2138,8 +2142,9 @@ export class AppStore {
               const held = this.#snapshot.sessions.get(key)
               // A closed body's metadata is silent about the transcript this
               // window already shows. A full sync still replaces it outright.
+              // Whether it is archived is not the body's, and may have changed while this window was away.
               const synced = held && (this.#transcriptPending.has(key) || this.#releasedTranscripts.has(key))
-                ? held
+                ? withArchiveOf(held, session)
                 : !session.itemsLoaded && held
                   // Entire turns may have arrived while disconnected. Keep the
                   // displayed text until the visible pane reads the latest body.
@@ -2173,6 +2178,9 @@ export class AppStore {
           for (const id of new Set([...this.#snapshot.runtimes.map(runtime => runtime.id), ...runtimes.map(runtime => runtime.id)])) {
             this.#accountOwners.set(id, (this.#accountOwners.get(id) ?? 0) + 1)
           }
+          // Anything already asked was asked over an earlier connection, maybe of a host that has since started
+          // its agents again.
+          const askedBefore = this.#accountReads.size > 0
           this.#patch({
             sessions,
             seatActivities: new Map(),
@@ -2188,6 +2196,12 @@ export class AppStore {
               this.#snapshot.defaultRuntime ?? this.#snapshot.activeRuntime ?? runtimes[0]?.id ?? null,
           })
           for (const runtime of runtimes) this.#historyRemovedRuntimes.delete(runtime.id)
+          if (askedBefore) {
+            const held = { ...this.#snapshot.accountsByRuntime }
+            for (const runtime of runtimes) this.#holdFromBefore(held, runtime.id)
+            this.#patch({ accountsByRuntime: held })
+            void this.loadAccounts({ background: true })
+          }
           if (this.#historyLoaded || this.#historyPageChanges) void this.loadHistory({ reset: true, reconcile: true })
           void this.refreshRuntime({ background: true })
           void this.#resumeVisible()
@@ -2964,16 +2978,20 @@ export class AppStore {
     if (!runtime) return
     const refresh = ++this.#activeRuntimeRefresh
     const healthChange = this.#activeHealthChange
-    const [polledHealth, [accountRead, accountAnswer], limits, models, runtimeOptions] = await Promise.all([
+    // Applied as it arrives: what is read beside it can take a minute, and who is signed in does not wait for it.
+    // The per-agent map is keyed by agent, so this read counts wherever the user has moved to — as one more
+    // numbered read, never over a newer one.
+    const account = this.#readAccount(runtime, background).then(([read, answer]) => {
+      this.#applyAccounts([[runtime, read, answer]])
+      if (this.#snapshot.activeRuntime === runtime) this.#patch({ account: this.#snapshot.accountsByRuntime[runtime] ?? null })
+    })
+    const [polledHealth, , limits, models, runtimeOptions] = await Promise.all([
       this.transport.request('runtime/health', { runtime }).catch(() => null),
-      this.#readAccount(runtime, background),
+      account,
       this.transport.request('runtime/limits', { runtime }).catch(() => null),
       this.transport.request('runtime/models', { runtime }).catch(() => [] as ModelInfo[]),
       this.transport.request('runtime/options', { runtime }).catch(() => [] as ConfigOption[]),
     ])
-    // The per-agent map is keyed by agent, so this read counts wherever the
-    // user has moved to — as one more numbered read, never over a newer one.
-    this.#applyAccounts([[runtime, accountRead, accountAnswer]])
     if (this.#snapshot.activeRuntime !== runtime) return
     // Discovery can report idle again while cached models are being read.
     // A health notification supersedes only the health sampled by this poll.
@@ -2986,6 +3004,7 @@ export class AppStore {
     // The per-runtime maps are what every seat, card and pane reads; a
     // poll that answered only the singular slots left them one step behind,
     // and a crash seen here alone was one the seat could not restart.
+    const startedBefore = this.#accountsBeforeStart.get(runtime)
     this.#patch({
       health,
       account: this.#snapshot.accountsByRuntime[runtime] ?? null,
@@ -2994,6 +3013,8 @@ export class AppStore {
       runtimeOptions,
       ...(health ? { healthByRuntime: { ...this.#snapshot.healthByRuntime, [runtime]: health } } : {}),
     })
+    // A start first heard of from this poll: the answer above was asked before it, so ask once more.
+    if (health?.state === 'ready' && this.#accountsBeforeStart.get(runtime) !== startedBefore) void this.#askAccounts([runtime], background)
     if (health?.state === 'ready') {
       void this.loadSkills()
       void this.loadDraftOptions()
@@ -4052,6 +4073,23 @@ export class AppStore {
   #accountReads = new Map<RuntimeId, number>()
 
   /**
+   * The number of the last account read asked before each agent's latest start.
+   * An answer to that read or an earlier one says who was signed in before it.
+   */
+  #accountsBeforeStart = new Map<RuntimeId, number>()
+
+  /**
+   * From the moment an agent starts, what it had said about who is signed in is
+   * from before: kept to be shown, marked `lastKnown`, until a read asked from
+   * now on answers.
+   */
+  #holdFromBefore(accounts: Partial<Record<RuntimeId, AccountStatus>>, id: RuntimeId): void {
+    this.#accountsBeforeStart.set(id, this.#accountReads.get(id) ?? 0)
+    const held = accounts[id]
+    if (held) accounts[id] = asLastKnown(held)
+  }
+
+  /**
    * The agents whose newest account read failed, and the one re-ask for them.
    *
    * A read that failed used to drop the agent's status and leave it there:
@@ -4117,8 +4155,8 @@ export class AppStore {
   }
 
   async #askAccounts(ids: readonly RuntimeId[], background = true): Promise<void> {
-    const entries = await Promise.all(ids.map(async (id) => [id, ...(await this.#readAccount(id, background))] as const))
-    this.#applyAccounts(entries)
+    // Each as it arrives: one slow agent holds nobody else's answer.
+    await Promise.all(ids.map(async (id) => this.#applyAccounts([[id, ...(await this.#readAccount(id, background))]])))
   }
 
   /** One agent's read, numbered as it is asked. A failure is the request refusing, never an answer. */
@@ -4164,11 +4202,16 @@ export class AppStore {
       if (answer.failed) {
         // A failed read says nothing new about who is signed in, so the
         // last answer stands rather than being thrown away for no answer.
+        // Marked as that: it is no proof of who is signed in now.
         this.#accountFailed.set(id, read)
+        const kept = accountsByRuntime[id]
+        if (kept) accountsByRuntime[id] = asLastKnown(kept)
         continue
       }
       this.#accountFailed.delete(id)
-      if (answer.status) accountsByRuntime[id] = answer.status
+      // Asked before the agent last started: it is shown, and proves nothing about the agent as it is now.
+      const current = read > (this.#accountsBeforeStart.get(id) ?? 0)
+      if (answer.status) accountsByRuntime[id] = current ? answer.status : asLastKnown(answer.status)
       else delete accountsByRuntime[id]
     }
     this.#patch({ accountsByRuntime })
@@ -4999,7 +5042,7 @@ export class AppStore {
   /** Applies an index change without disturbing a live search or its results. */
   #changeHistory(
     upserted: readonly SessionSummary[],
-    removed: readonly { runtime: RuntimeId; id: SessionId }[] = [],
+    removed: readonly { runtime: RuntimeId; id: SessionId; archived?: boolean }[] = [],
     firstPageCursor?: string | null,
   ): void {
     const changes = new Map<SessionKey, SessionSummary | null>()
@@ -5058,6 +5101,14 @@ export class AppStore {
       next.set(key, indexed)
       this.#observeSessionMetadata(key, live, indexed)
       sessions = next
+    }
+    // One the list leaves out, as a Team's member, can still be held here and has an archive of its own.
+    for (const { runtime, id, archived } of removed) {
+      const key = sessionKey(runtime, id), live = sessions.get(key)
+      if (!live || archived === undefined || live.archived === archived) continue
+      const indexed = { ...live, archived }
+      sessions = new Map(sessions).set(key, indexed)
+      this.#observeSessionMetadata(key, live, indexed)
     }
     const nextFoldersGone = measureSessionFolders(this.#snapshot, upserted)
     this.#patch({
@@ -5308,7 +5359,7 @@ export class AppStore {
             this.#transcriptPending.has(key) || this.#releasedTranscripts.has(key) || this.#transcriptOrphans.size > 0 || this.#releasedOrphans.length > 0) {
           throw new Error('The conversation changed without a covering snapshot. Retry to refresh it.')
         }
-        this.#setSession(preserveAdjacentLocal(changes.applyIndex(snapshot.session), held), true)
+        this.#setSession(preserveAdjacentLocal(changes.applyIndex(withArchiveOf(snapshot.session, held ?? session)), held), true)
         readOwner.collectingFences = false
       } else {
         this.#setAdjacentRead(session, changes)
@@ -14235,6 +14286,15 @@ export class AppStore {
       this.#routeRead++
       next.routes = []
       next.draftRouteId = null
+    }
+    // Every write of a runtime's health passes here, so this is where a start is seen.
+    if (next.healthByRuntime !== this.#snapshot.healthByRuntime) {
+      for (const [id, health] of Object.entries(next.healthByRuntime) as [RuntimeId, RuntimeHealth][]) {
+        if ((health.state !== 'starting' && health.state !== 'ready') || this.#snapshot.healthByRuntime[id]?.state === health.state) continue
+        const held = { ...next.accountsByRuntime }
+        this.#holdFromBefore(held, id)
+        next.accountsByRuntime = held
+      }
     }
     if (patch.agents) {
       // Folder-specific seats survive a fresh roster only for the very same definition.

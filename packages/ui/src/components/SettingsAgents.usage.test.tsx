@@ -187,6 +187,34 @@ describe('an account row in Settings', () => {
     expect(runtime?.textContent).toContain('Unverified')
   })
 
+  describe('an account the agent has just named, with an old usage reading and no turn yet', () => {
+    const named = (label: string, over: Record<string, unknown> = {}): Partial<AppSnapshot> => ({
+      accountsByRuntime: { [CLAUDE]: { ...status, accounts: [{ kind: 'oauth', label }], ...over } },
+    }) as unknown as Partial<AppSnapshot>
+    const old = () => {
+      const hostNow = Date.now()
+      return { ...report('olivia@acme.dev', [lane({ id: 'session', usedPercent: 12, resetsAt: hostNow + 139 * 60_000 })]), fetchedAt: hostNow - 700_000 }
+    }
+    const accountRow = () => [...container.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent?.includes('olivia@acme.dev'))
+
+    it('reads Ready, and calls only the usage old', async () => {
+      await mount([old()], null, named('olivia@acme.dev'))
+      expect(container.textContent).not.toContain('Not checked yet')
+      expect(accountRow()?.textContent).not.toContain('Unverified')
+      expect(accountRow()?.textContent).toContain('Usage not current')
+      expect(accountRow()?.textContent).not.toContain('resets')
+      await act(async () => accountRow()?.click())
+      expect(container.querySelector('[data-slot="toolbar"]')?.textContent).toContain('Ready')
+    })
+
+    it('stays unchecked when that answer is only the last one known', async () => {
+      await mount([old()], null, named('olivia@acme.dev', { lastKnown: true }))
+      expect(accountRow()?.textContent).toContain('Unverified')
+      await act(async () => accountRow()?.click())
+      expect(container.querySelector('[data-slot="toolbar"]')?.textContent).toContain('Not checked yet')
+    })
+  })
+
   describe('after the runtime has completed a turn (#2336)', () => {
     const ranATurn = (): Partial<AppSnapshot> => ({
       sessions: new Map([['claude:s1', { id: 's1', runtime: CLAUDE, turns: [{ id: 't1', items: [], status: 'completed' }] }]]),
@@ -256,7 +284,8 @@ describe('an account row in Settings', () => {
         await act(async () => root.render(<StoreProvider store={store}><RuntimesSection onSignIn={() => {}} /></StoreProvider>))
       }
       await render({ ...before, accountsByRuntime: { [CLAUDE]: { ...status, accounts: [] } } })
-      await render({ ...before, usage: [report(next, [])], accountsByRuntime: { [CLAUDE]: { ...status, accounts: [{ kind: 'oauth', label: next }] } } } as AppSnapshot)
+      // A last-known answer, so only a turn could prove the new account: its own current answer would (above).
+      await render({ ...before, usage: [report(next, [])], accountsByRuntime: { [CLAUDE]: { ...status, accounts: [{ kind: 'oauth', label: next }], lastKnown: true } } } as AppSnapshot)
       const row = [...container.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent?.includes(next))
       expect(row?.textContent).toContain('Unverified')
       expect(row?.textContent).not.toContain('Usage not current')
