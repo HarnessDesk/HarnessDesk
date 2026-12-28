@@ -1194,11 +1194,13 @@ app.on('window-all-closed', () => {
 // and runs when the answer is Quit.
 const quitConfirmation = attachQuitConfirmation(app, {
   working: () => host?.workingConversations() ?? 0,
+  starting: () => host?.startsInWindows() ?? 0,
+  startsKept: () => host?.startsAreKept() === true,
   env: process.env,
   ask: showMessage,
   installing: () => appUpdates?.installing() === true,
-  // With "Keep agents running after HarnessDesk quits" on, this quit stops
-  // nothing, so there is nothing to ask (`quitPlan` below decides the same way).
+  // With "Keep agents running after HarnessDesk quits" on, this quit stops no
+  // agent (`quitPlan` below decides the same way), only what a window is starting.
   finishesInBackground: async () => (await planQuit()) === 'finish',
 })
 

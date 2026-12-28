@@ -118,6 +118,7 @@ const fakeRuntime = (id: string, options: { processes?: boolean; ready?: boolean
   }) as unknown as AgentRuntime
 
 const contextWith = (overrides: object): HostContext => ({
+  state: { directory: tempDir('hd-methods-state-') },
   logger: { warn: () => {} }, conversations: { project: (session: unknown) => session }, grants: { view: () => null, hold: async () => {} },
   briefs: { readOnly: () => false }, sessionWorktrees: { namesAt: async () => [], removedByHand: async () => {} }, ...overrides,
 }) as unknown as HostContext

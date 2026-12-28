@@ -11,8 +11,8 @@ import type { BackgroundTask, FindingPage, FlowStoppedVia, FindingView, FindingD
 import type { LeadAutonomyView, LeadChatControl, LeadInbox, LeadWorkBoard, LeadWorkCard, PhoneLeadMemory, UserContent, ModelInfo, PhoneAgentChoice, PhoneModelChoice, PhonePermissionControl, PhoneRunNeed, PhoneTeamRunLight, PhoneSessionPermission, PhoneStartDefaults, PhoneTeamRun, PhoneWorkItem, SessionQueue } from '@harnessdesk/protocol'
 import { LEAD_MEMORY_LIMITS, LEAD_RULE_LIMITS } from '@harnessdesk/protocol'
 import {
-  findOption, leadTeamKey, leadWorkWaiting, recommendedOptionValues, refuseOptionValue, runtimeId, sessionId as makeSessionId, wireCodeOf, type ConfigOption, type OptionValue, type Approval, type HostParams, type HostResult, type PhoneActProblem, type PhoneApprovalState, type PhoneDeviceKind, type PhoneWorkCapabilities, type PhoneWorkSnapshot,
-  type PhoneWorkThread, type RuntimeId, type Session, type SessionId, type SessionSummary,
+  findOption, leadTeamKey, leadWorkWaiting, recommendedOptionValues, refuseOptionValue, runtimeId, sessionId as makeSessionId, sessionKey, wireCodeOf, type ConfigOption, type OptionValue, type Approval, type HostParams, type HostResult, type PhoneActProblem, type PhoneApprovalState, type PhoneDeviceKind, type PhoneWorkCapabilities, type PhoneWorkSnapshot,
+  type PhoneWorkThread, type RuntimeId, type Session, type SessionId, type SessionKey, type SessionSummary,
 } from '@harnessdesk/protocol'
 import { assessApproval, buildThread, checkoutChanges, questionCard, phoneApprovalId, phoneQueue, type Assessment, type PhoneApprovalTurn, type ThreadContext } from './phone-thread.js'
 import { fallbackValue } from './option-fallback.js'
@@ -380,6 +380,15 @@ export const NOTICE_REFUSAL = 'Open HarnessDesk to answer this request.'
  */
 const answerableAsLowRisk = (assessed: Assessment): boolean =>
   !assessed.turn.highRisk && !assessed.turn.caution && assessed.readable && !!assessed.options.once
+
+/** What a start for a phone or a browser is held to, and who hears how far it got. */
+interface PhoneStartFrom {
+  readonly careful?: boolean
+  readonly effectStarted?: EffectStarted
+  readonly firstMessage?: EffectStarted
+  readonly opened?: (runtime: RuntimeId, session: SessionId) => void
+  readonly refused?: () => void
+}
 
 type PhoneStartChoices = Pick<HostParams<'workspace/session/start'>, 'model' | 'effort' | 'permissions'>
 
@@ -1674,8 +1683,20 @@ export class PhoneWork {
     return 'id' in answer ? answer : { id: '', ...answer }
   }
 
+  readonly #starting = new Set<{ session?: SessionKey }>()
+  /** The chat of each start on its way for a phone or a browser, undefined for one that has none yet: a quit cuts them off. */
+  startsUnderWay(): readonly (SessionKey | undefined)[] { return [...this.#starting].map(start => start.session) }
+
+  async #sessionStart(params: HostParams<'workspace/session/start'>, mark: boolean, from: PhoneStartFrom): Promise<HostResult<'workspace/session/start'>> {
+    const start: { session?: SessionKey } = {}
+    this.#starting.add(start)
+    try {
+      return await this.#startSession(params, mark, { ...from, opened: (runtime, session) => { start.session = sessionKey(runtime, session); from.opened?.(runtime, session) } })
+    } finally { this.#starting.delete(start) }
+  }
+
   /** `mark`: listed as started from a phone. `careful`: from a browser, whose permission picks never widen. */
-  async #sessionStart(params: HostParams<'workspace/session/start'>, mark: boolean, from: { readonly careful?: boolean; readonly effectStarted?: EffectStarted; readonly firstMessage?: EffectStarted; readonly opened?: (runtime: RuntimeId, session: SessionId) => void; readonly refused?: () => void } = {}): Promise<HostResult<'workspace/session/start'>> {
+  async #startSession(params: HostParams<'workspace/session/start'>, mark: boolean, from: PhoneStartFrom): Promise<HostResult<'workspace/session/start'>> {
     let cwd: string | undefined
     if (params.project !== undefined) {
       const matches = this.#projectNames().get(params.project) ?? []

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { FailedStart } from '@harnessdesk/protocol'
-import { Button, Dialog, Text } from '../design'
+import { Button, ConfirmDialog, Dialog, Text } from '../design'
 import { homeRelativeText, shortPath } from '../lib/paths'
 import { folderName } from '../lib/projects'
 import { usePlaceName } from '../lib/session-branches'
@@ -15,7 +15,9 @@ export const FailedStartDialog = ({ start, onClose }: { start: FailedStart; onCl
   const pending = pendingFailedStarts.get(start.id)
   const needs = unconfirmed ? null : startNeeds(start)
   const why = needs === 'place' ? `${start.needs ? `${start.detail} ` : ''}Choose where it starts in the message box.`
+    : needs === 'chat' ? `${start.detail} Send it in a new chat from the message box.`
     : needs === 'content' ? 'There is nothing in this message to send.' : start.detail
+  const [discarding, setDiscarding] = useState(false)
   const [busy, setBusy] = useState<'open' | 'retry' | 'discard' | null>(null)
   const act = async (action: 'open' | 'retry' | 'discard') => {
     setBusy(action)
@@ -48,10 +50,14 @@ export const FailedStartDialog = ({ start, onClose }: { start: FailedStart; onCl
         : <Button disabled={busy !== null} onClick={() => void act('retry')}>{unconfirmed ? 'Open conversation' : busy === 'retry' ? 'Retrying…' : 'Retry send'}</Button>}
       <Button variant="secondary" onClick={onClose}>Cancel</Button>
     </>}
-    footerAside={<Button variant="quiet" disabled={busy !== null} onClick={() => void act('discard')}>Discard message</Button>}>
+    footerAside={<Button variant="quiet" disabled={busy !== null} onClick={() => setDiscarding(true)}>Discard message</Button>}>
     {pending && <Text as="p">{pending === 'local' ? 'A local copy is waiting to save on the desk.' : 'This message is kept only while this window is open.'}</Text>}
     {start.text && <Text as="p" role="prose" className="whitespace-pre-wrap break-words">{start.text}</Text>}
     {attachments.length > 0 && <Text as="p" className="break-words">Attached {attachments.join(', ')}</Text>}
     <Text as="p" title={folder ? shortPath(folder, home) : undefined}>{location} {folder ? placeName({ path: folder }) ?? folderName(folder) : 'Chats'}</Text>
+    {discarding && <ConfirmDialog title="Discard this message?" confirmLabel="Discard message" tone="destructive"
+      onCancel={() => setDiscarding(false)} onConfirm={() => { setDiscarding(false); void act('discard') }}>
+      {unconfirmed ? 'If it did not arrive, its words and attachments are kept nowhere else.' : 'It was not sent. Its words and attachments are kept nowhere else.'}
+    </ConfirmDialog>}
   </Dialog>
 }

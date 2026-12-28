@@ -1,7 +1,8 @@
 import type { DispatchAdmission, EffectStarted } from '../dispatch-admission.js'
-import { isDueQueued, recordDeskInput, approvalId as makeApprovalId, sessionId as makeSessionId } from '@harnessdesk/protocol'
+import { isDueQueued, recordDeskInput, approvalId as makeApprovalId, sessionId as makeSessionId, sessionKey } from '@harnessdesk/protocol'
 
 import type { AgentSession, HostParams, HostResult, TurnId } from '@harnessdesk/protocol'
+import { sendFirst } from '../failed-starts.js'
 import type { HostContext, MethodsUnder } from './context.js'
 import { leaveArchiveToSend } from './sessions.js'
 
@@ -135,8 +136,12 @@ export const turnMethods = {
   },
 
   'turn/queue': async (ctx, params) => {
-    await leaveArchiveToSend(ctx, { runtime: params.runtime, sessionId: makeSessionId(params.sessionId) })
-    return queueTurn(ctx, params, undefined, undefined, true)
+    const id = makeSessionId(params.sessionId)
+    const send = async (began?: () => void) => {
+      await leaveArchiveToSend(ctx, { runtime: params.runtime, sessionId: id })
+      return queueTurn(ctx, params, began, undefined, true)
+    }
+    return params.start === undefined ? send() : sendFirst(ctx.state.directory, params.start, sessionKey(params.runtime, id), ctx.clientSignal, send)
   },
 
   'turn/queue/cancel': (ctx, params) => {

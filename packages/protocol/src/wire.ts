@@ -2216,19 +2216,26 @@ export interface HostMethods {
   }
   /** With no cwd, the host creates a fresh directory inside its configured chats folder. */
   'session/create': {
-    params: { readonly mode?: 'test'; readonly commit?: string; readonly runtime: RuntimeId; readonly options: Omit<SessionOptions, 'cwd'> & { readonly cwd?: string }; readonly expectedFolder?: WorkspaceFolderBinding }
+    params: { readonly mode?: 'test'; readonly commit?: string; readonly runtime: RuntimeId; readonly options: Omit<SessionOptions, 'cwd'> & { readonly cwd?: string }; readonly expectedFolder?: WorkspaceFolderBinding; readonly start?: FirstMessageId }
     result: Session
   }
-  /** Unsent first messages waiting for the person on the desk. */
+  /** Unsent first messages waiting for the person on the desk: none that is on its way for the first time. */
   'session/startRecovery/list': { params: Record<string, never>; result: readonly import('./failed-start.js').FailedStart[] }
+  /**
+   * Send was pressed in a new chat. From here the desk keeps the message, and counts it as work, for as long as the
+   * asking window is connected or until it is handed over, saved or removed. It is shown to nobody meanwhile. The
+   * requests made for it name it (`FirstMessageId`), and the desk notes what each of them made before it answers.
+   */
+  'session/startRecovery/begin': { params: import('./failed-start.js').FailedStart; result: null }
+  /** The message did not start: it waits for the person, in every window. */
   'session/startRecovery/save': { params: import('./failed-start.js').FailedStart; result: null }
   'session/startRecovery/send': {
     params: { readonly id: string; readonly runtime: RuntimeId; readonly sessionId: SessionId }
     result: import('./failed-start.js').FailedStartDelivery
   }
   'session/startRecovery/remove': { params: { readonly id: string }; result: null }
-  /** Asked before a window makes anything for a saved message. `window` names the asking window, also after its reload. */
-  'session/startRecovery/claim': { params: { readonly id: string; readonly window: string }; result: import('./failed-start.js').FailedStartClaim }
+  /** Asked before a window makes anything for a saved message, which is that window's while it is connected. */
+  'session/startRecovery/claim': { params: { readonly id: string }; result: import('./failed-start.js').FailedStartClaim }
   /** Takes away what a stopped start made, and nothing that anybody else has used since: checked and removed in one go. */
   'session/startRecovery/takeBack': { params: import('./failed-start.js').StartMade; result: import('./failed-start.js').StartTakenBack }
   /**
@@ -2469,6 +2476,7 @@ export interface HostMethods {
       readonly input: readonly UserContent[]
       readonly sendAt?: number
       readonly afterDeny?: true
+      readonly start?: FirstMessageId
     }
     result: { readonly queuedId: string | null; readonly sent: boolean }
   }
@@ -2832,7 +2840,7 @@ export interface HostMethods {
   'worktree/list': { params: { readonly root: string; readonly expectedFolder?: WorkspaceFolderBinding }; result: readonly Worktree[] }
   'worktree/create': {
     /** `base` wins; otherwise `fromDefault` uses the known default branch, or HEAD for a local repository without one. */
-    params: { readonly root: string; readonly name: string; readonly base?: string; readonly fromDefault?: boolean; readonly expectedFolder?: WorkspaceFolderBinding }
+    params: { readonly root: string; readonly name: string; readonly base?: string; readonly fromDefault?: boolean; readonly expectedFolder?: WorkspaceFolderBinding; readonly start?: FirstMessageId }
     result: Worktree
   }
   /**
@@ -4323,7 +4331,12 @@ export interface ChatRootsSnapshot {
   readonly roots: readonly string[]
 }
 
+/** The first message a request is made for (`session/startRecovery/begin` or `claim`). */
+export type FirstMessageId = string
+
 export type WireNotification =
+  /** The window that was sending a first message has gone: the message waits for the person now. */
+  | { readonly method: 'session/startRecovery/changed'; readonly params: Record<string, never> }
   | { readonly method: 'app/features/changed'; readonly params: DeskFeatureState }
   | { readonly method: 'chats/rootsChanged'; readonly params: ChatRootsSnapshot }
   | { readonly method: 'app/approvals/changed'; readonly params: ApprovalsFoldersSnapshot }
