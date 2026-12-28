@@ -37,7 +37,7 @@ import { replaceTeamPayload } from './workbench'
 import { settleConversationTool, conversationToolContext, fixedToolRefusal, forgetFrameSubject, supportsFixedTool, admitFixedTool, chooseSubjectTool, addSubjectToolTab, closeWorkToolTab as closeToolTab, selectWorkToolTab as selectToolTab, toolOf, revealFixedTool, type WorkTool } from './frame-tools'
 import { activeView, fixedSubject, isolateSessionBrowserProfiles, normalizeFixedWorkbench } from './workbench'
 import { readTeamsPrefs, teamListRow } from '../lib/teams-list'
-import { transcriptBodyFingerprint, transcriptFingerprint, transcriptSessionFingerprint, withArchiveOf } from './transcript-fingerprint'
+import { transcriptBodyFingerprint, transcriptFingerprint, transcriptSessionFingerprint, withListFactsOf } from './transcript-fingerprint'
 import { teamsInput } from '../lib/teams-snapshot'
 import { roomFoldersGone } from '../lib/room-folders'
 import {
@@ -1219,7 +1219,7 @@ export class AppStore {
   #pendingInboxWork: (() => void)[] = []
   // This authority is preparatory only: no body is evicted until the Host's
   // complete notification and durable-receipt guarantees are enabled.
-  readonly #transcriptAuthority = new Map<SessionKey, { watermark: TranscriptWatermark; lastFingerprint: string | null; sessionFingerprint: string }>()
+  readonly #transcriptAuthority = new Map<SessionKey, { watermark: TranscriptWatermark; lastFingerprint: string | null; sessionFingerprint: string; hostTitle: string | null }>()
   readonly #transcriptCursors = new Map<SessionKey, { watermark: TranscriptWatermark; lastFingerprint: string | null }>()
   readonly #transcriptOwners = new Map<SessionKey, Set<symbol>>()
   readonly #transcriptSnapshotRequests = new Map<SessionKey, symbol>()
@@ -1229,10 +1229,10 @@ export class AppStore {
   // Only an unbroken, verified-cursor invalidation chain may be re-proved.
   readonly #transcriptReproof = new Map<SessionKey, { watermark: TranscriptWatermark; change: number; connection: number; removal: number; draftRevision: number; body: WeakRef<Session>; fingerprint: string; owners: Set<symbol> }>()
   readonly #transcriptOrphans = new Set<PendingTranscript>()
-  readonly #releasedTranscripts = new Map<SessionKey, { identity: string; turnCount: number; watermark: TranscriptWatermark; connection: number; removal: number; metadata: string; owner: object; pending: PendingTranscript; itemTypes: Map<string, Map<string, AgentItem['type']>>; awaitedItems: Map<string, Map<string, Set<AgentItem['type']>>>; changed: boolean; eligible: boolean; dirty: boolean; invalidation?: TranscriptWatermark; observed?: TranscriptWatermark; quarantinedLast?: { fence: TranscriptWatermark; fingerprint: string }; inFlight?: Promise<boolean>; flightConnection?: number }>()
+  readonly #releasedTranscripts = new Map<SessionKey, { identity: string; turnCount: number; watermark: TranscriptWatermark; connection: number; removal: number; metadata: string; hostTitle: string | null; owner: object; pending: PendingTranscript; itemTypes: Map<string, Map<string, AgentItem['type']>>; awaitedItems: Map<string, Map<string, Set<AgentItem['type']>>>; changed: boolean; eligible: boolean; dirty: boolean; invalidation?: TranscriptWatermark; observed?: TranscriptWatermark; quarantinedLast?: { fence: TranscriptWatermark; fingerprint: string }; inFlight?: Promise<boolean>; flightConnection?: number }>()
   readonly #releasedOrphans: { identity: string; watermark: TranscriptWatermark; pending: PendingTranscript }[] = []
   readonly #transcriptPending = new Map<SessionKey, { owner: object; capture: PendingTranscript; base: TranscriptWatermark; connection: number; removal: number; inFlight: boolean; dirty: boolean; eligible: boolean }>()
-  readonly #transcriptReceipts = new Map<SessionKey, { authority: { watermark: TranscriptWatermark; lastFingerprint: string | null; sessionFingerprint: string }; change: number; planningChange: number; draftRevision: number }>()
+  readonly #transcriptReceipts = new Map<SessionKey, { authority: { watermark: TranscriptWatermark; lastFingerprint: string | null; sessionFingerprint: string; hostTitle: string | null }; change: number; planningChange: number; draftRevision: number }>()
   readonly #transcriptTouches = new Map<SessionKey, number>()
   #transcriptClock = 0
   #transcriptPressureTail: Promise<void> = Promise.resolve()
@@ -1563,7 +1563,7 @@ export class AppStore {
         this.#transcriptReproof.delete(key)
       }
       this.#transcriptReproof.delete(key)
-      this.#transcriptAuthority.set(key, { watermark: snapshot.watermark, lastFingerprint: null, sessionFingerprint })
+      this.#transcriptAuthority.set(key, { watermark: snapshot.watermark, lastFingerprint: null, sessionFingerprint, hostTitle: snapshot.session.title ?? null })
       this.#transcriptCursors.set(key, { watermark: snapshot.watermark, lastFingerprint: null })
       return true
     } catch { return false } finally {
@@ -1606,7 +1606,7 @@ export class AppStore {
     const identity = transcriptFingerprint(canonicalTranscriptBody(session.turns).canonical)
     const owner = {}, metadata = transcriptBodyFingerprint({ ...session, turns: [], itemsLoaded: false })
     this.#releasedTranscripts.set(key, { identity, turnCount: session.turns.length, watermark: authority.watermark, connection: this.#chatConnectionGeneration,
-      removal: this.#sessionRemovalRevisions.get(key) ?? 0, metadata, owner, pending: new PendingTranscript({ runtime, sessionId: id, owner }), itemTypes: new Map(), awaitedItems: new Map(), changed: false, eligible: true, dirty: false })
+      removal: this.#sessionRemovalRevisions.get(key) ?? 0, metadata, hostTitle: authority.hostTitle, owner, pending: new PendingTranscript({ runtime, sessionId: id, owner }), itemTypes: new Map(), awaitedItems: new Map(), changed: false, eligible: true, dirty: false })
     const sessions = new Map(this.#snapshot.sessions)
     sessions.set(key, { ...session, turns: [], itemsLoaded: false })
     this.#transcriptReceipts.delete(key)
@@ -1676,8 +1676,8 @@ export class AppStore {
             // Later observed typed field replacements supersede this replay.
             if (Object.hasOwn(captured.sessionFields, field)) continue
             const actual = snapshot.session[field as keyof Session]
-            // The list's, not the body's: the snapshot leaves it out.
-            if (field === 'archived') continue
+            // The list's, not the body's: the snapshot may leave them out.
+            if (field === 'title' || field === 'archived' || field === 'quietSince') continue
             // A runtime may fill a previously absent sidebar preview from its
             // stored opening while a newly observed turn is being recorded.
             // The checks below still prove the old body and every new turn.
@@ -1764,7 +1764,9 @@ export class AppStore {
           if (!descriptor.pending.retire({ ...snapshot.watermark, full: true, identityValid: true }, descriptor.owner, true)) return false
         }
         const sessions = new Map(this.#snapshot.sessions)
-        sessions.set(key, withArchiveOf(snapshot.session, held))
+        // A window still showing the name the host's copy had was told no other: a newer one on that copy is news to it.
+        const { title, ...known } = held
+        sessions.set(key, withListFactsOf(snapshot.session, (title ?? null) === descriptor.hostTitle ? known : held))
         this.#patch({ sessions })
         this.#releasedTranscripts.delete(key)
         this.#transcriptRecoveryBlocked.delete(key)
@@ -1818,7 +1820,7 @@ export class AppStore {
       }
       if (!pending.capture.retire({ ...snapshot.watermark, full: true, identityValid: true }, pending.owner, true)) return
       const sessions = new Map(this.#snapshot.sessions)
-      sessions.set(key, withArchiveOf(snapshot.session, held))
+      sessions.set(key, withListFactsOf(snapshot.session, held))
       this.#patch({ sessions })
       this.#transcriptPending.delete(key)
       this.#transcriptCursors.set(key, { watermark: snapshot.watermark, lastFingerprint: null })
@@ -1985,7 +1987,7 @@ export class AppStore {
     if (next && fingerprint && current && entry && !this.#transcriptProtected(key, current)) {
       // A later receipt must re-verify the whole session. Keep only the cursor
       // and last-event fingerprint here; do not serialize a body per delta.
-      this.#transcriptAuthority.set(key, { watermark: next, lastFingerprint: fingerprint, sessionFingerprint: entry!.sessionFingerprint })
+      this.#transcriptAuthority.set(key, { watermark: next, lastFingerprint: fingerprint, sessionFingerprint: entry!.sessionFingerprint, hostTitle: entry!.hostTitle })
     }
   }
 
@@ -2141,9 +2143,9 @@ export class AppStore {
               const held = this.#snapshot.sessions.get(key)
               // A closed body's metadata is silent about the transcript this
               // window already shows. A full sync still replaces it outright.
-              // Whether it is archived is not the body's, and may have changed while this window was away.
+              // What the list says of it is not the body's, and may have changed while this window was away.
               const synced = held && (this.#transcriptPending.has(key) || this.#releasedTranscripts.has(key))
-                ? withArchiveOf(held, session)
+                ? withListFactsOf(held, session)
                 : !session.itemsLoaded && held
                   // Entire turns may have arrived while disconnected. Keep the
                   // displayed text until the visible pane reads the latest body.
@@ -5236,7 +5238,9 @@ export class AppStore {
             this.#transcriptPending.has(key) || this.#releasedTranscripts.has(key) || this.#transcriptOrphans.size > 0 || this.#releasedOrphans.length > 0) {
           throw new Error('The conversation changed without a covering snapshot. Retry to refresh it.')
         }
-        this.#setSession(preserveAdjacentLocal(changes.applyIndex(withArchiveOf(snapshot.session, held ?? session)), held), true)
+        // Not held yet, a name given since the read was heard by nothing here: the snapshot is the later of the two.
+        const known = held ?? { ...session, title: snapshot.session.title ?? session.title ?? null }
+        this.#setSession(preserveAdjacentLocal(changes.applyIndex(withListFactsOf(snapshot.session, known)), held), true)
         readOwner.collectingFences = false
       } else {
         this.#setAdjacentRead(session, changes)
