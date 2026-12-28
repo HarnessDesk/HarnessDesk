@@ -3144,7 +3144,9 @@ to it says so, with the file and what to do. One that cannot be opened is also i
 the Inbox once after a start ("Conversation names could not be read."), and
 triggers paused for that reason say so there with the reason. For a damaged list of
 saved keys the row adds that a key deleted later stays in the copy until the person
-moves it to the Trash. The Library opens
+moves it to the Trash. For a file of conversations that was found empty it names the
+daily copies in the same folder, with their dates; those stay as long as the damaged
+file does. The Library opens
 without its own list of what it installed, and a phone can always be removed.
 
 A Team step waiting for the person also appears in the Inbox, with the Team

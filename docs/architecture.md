@@ -815,7 +815,8 @@ State lives in `~/.harnessdesk/` (overridable by `HARNESSDESK_HOME`):
 `state.json` (workspaces and UI preferences), `agents.json` (the ACP registry
 and fallback commands), `credentials.json`, `usage.sqlite` (the spend ledger),
 `sessions.sqlite` (the conversation index, turn metadata, items, search and paused replies),
-`sessions-YYYY-MM-DD.sqlite` (the newest three daily snapshots),
+`sessions-YYYY-MM-DD.sqlite` (the newest three daily snapshots, and those from
+before a damaged `sessions.sqlite` as long as its copy is there),
 `transcripts/` (legacy files retained after the list-only seed),
 `plugins/`, `plugin-store/` (the values each plugin keeps for each project), `worktrees/`, `chats/` (the default location for fresh per-conversation
 folders when no project is chosen), `logs/` (`host.ndjson`, set aside at 10 MB as `host.1.ndjson` and `host.2.ndjson`),

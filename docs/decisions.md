@@ -1651,6 +1651,14 @@ migrates that file. The transcript store never reads,
 writes or removes them. Backups retain their existing transcript-entry format;
 a daily database snapshot runs on a worker and keeps the newest three copies.
 
+A `sessions.sqlite` of 0 bytes is damaged (2026-12-28). SQLite opens it as a new
+one and says nothing, and three days later the copies of the empty one had pushed
+out every good one. It is now put aside like any saved file, with its `-wal` file,
+and the Inbox names the daily copies there are with their dates. While the present
+database holds no conversation, no copy of it takes the place of another. The
+copies from before the damage stay as long as the damaged file does: a few new
+conversations would otherwise push them out. Nothing restores one by itself yet.
+
 Search covers typed messages and answers by default, and tool output only
 when asked (owner, 2026-10-08). Tool output is capped at 3,000 characters in
 the index, with its complete payload retained for recovery. Reasoning and

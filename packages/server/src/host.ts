@@ -421,6 +421,7 @@ import { transcriptSessionFacts, TranscriptSaveRefusedError, TranscriptStore } f
 import { conflictsWithRunningPrompt, reconcileProseReplay, replayDifferences } from './reconcile-prose.js'
 import { adoptNativeReplay, replayCoversPeople } from './adopt-replay.js'
 import { HistoryImport } from './history-import.js'
+import { sessionSnapshots } from './session-snapshots.js'
 import { SESSION_REMOVE_UNDO_MS, SessionIndex, type SessionWorktreeRecord } from './session-index.js'
 import { SessionIndexRepos } from './session-index-repos.js'
 import { InsightPlane } from './insight/plane.js'
@@ -5236,8 +5237,19 @@ export class Host {
     }
   }
 
-  #tellFileSetAside(one: FileSetAside): Promise<void> {
-    return this.#keepFileNotice('set-aside', one.kept, one.at, `${one.what}: the file was damaged, so a new one was started.`, `The damaged file is kept as ${one.kept}.${basename(one.file) === 'credentials.json' ? ' A key you delete now stays in that copy until you move it to the Trash.' : ''}`)
+  async #tellFileSetAside(one: FileSetAside): Promise<void> {
+    const name = basename(one.file)
+    const more = name === 'credentials.json' ? ' A key you delete now stays in that copy until you move it to the Trash.'
+      : name === 'sessions.sqlite' ? await this.#dailyCopies() : ''
+    await this.#keepFileNotice('set-aside', one.kept, one.at, `${one.what}: the file was damaged, so a new one was started.`, `The damaged file is kept as ${one.kept}.${more}`)
+  }
+
+  /** Which daily copies of the conversations there are, by name and date. */
+  async #dailyCopies(): Promise<string> {
+    const names = await sessionSnapshots(this.#state.directory).catch((): string[] => [])
+    if (names.length === 0) return ' There is no daily copy of your conversations.'
+    const dated = names.map(name => `${name} (${new Date(name.slice(9, 19)).toLocaleDateString('en-US', { dateStyle: 'long', timeZone: 'UTC' })})`)
+    return ` The daily copies in the same folder stay as long as that file does: ${dated.join(', ')}.`
   }
 
   async #tellTriggersPaused(why: string): Promise<void> {

@@ -101,6 +101,7 @@ export function readHomeFileSync(file: string): string | undefined {
 const SAVED: Readonly<Record<string, string>> = {
   'credentials.json': 'Saved keys',
   'state.json': 'Settings and the list of projects',
+  'sessions.sqlite': 'Conversations',
   'accounts.json': 'The list of accounts',
   'names.json': 'Conversation names',
   'archive.json': 'Archived marks',
@@ -173,7 +174,8 @@ export async function filesSetAside(home: string): Promise<FileSetAside[]> {
 
 /** Every saved file of this home that is there and cannot be read, and since when: `since` moves when it happens anew. */
 export async function filesUnreadable(home: string): Promise<{ readonly what: string; readonly file: string; readonly since: number; readonly error: HomeFileReadError }[]> {
-  const found = await Promise.all(Object.entries(SAVED).map(async ([name, what]) => {
+  // A database is not read whole for this: one that cannot be opened stops the start itself.
+  const found = await Promise.all(Object.entries(SAVED).filter(([name]) => !name.endsWith('.sqlite')).map(async ([name, what]) => {
     const file = join(home, name)
     try { await readHomeFile(file); return null }
     catch (error) {
@@ -212,8 +214,8 @@ export async function clearHalfSaves(home: string): Promise<void> {
   }
 }
 
-/** Moves a damaged file to a dated name of its own beside it. Throws, with the file untouched, when it cannot. */
-export function setFileAside(file: string): void {
+/** Moves a damaged file to a dated name of its own beside it, and says which. Throws, with the file untouched, when it cannot. */
+export function setFileAside(file: string): string | undefined {
   const at = new Date(), dated = `${file}.damaged-${stamp(at)}`
   // The name keeps no more than the second, and it is what a later start reads.
   at.setMilliseconds(0)
@@ -223,11 +225,12 @@ export function setFileAside(file: string): void {
     renameSync(file, kept)
   } catch (error) {
     // Another read of the same damage moved it a moment ago.
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
     throw new HomeFileReadError(file, error, `is damaged and could not be put aside, so it was left as it is. ${wayOut(error)}`)
   }
   const one: FileSetAside = { what: whatIsIn(file) ?? basename(file), file, kept, at: at.getTime() }
   for (const listener of [...listeners]) listener(one)
+  return kept
 }
 
 /** `parse` throws for a damaged file, or a `HomeFileReadError` for one that must stay where it is. */

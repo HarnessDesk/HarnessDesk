@@ -208,3 +208,31 @@ test('the word about a damaged list of keys says a key deleted later stays in th
   assert.match(keys.body, /A key you delete now stays in that copy until you move it to the Trash\.$/)
   assert.doesNotMatch(told.find(row => row !== keys)!.body, /Trash/)
 })
+
+test('an empty file of conversations is damaged: said once, with the daily copies there are, which stay', async t => {
+  const dir = home(), good = ['sessions-2026-10-06.sqlite', 'sessions-2026-10-07.sqlite']
+  await new StateStore(join(dir, 'state.json')).load()
+  await writeFile(join(dir, 'sessions.sqlite'), '')
+  await writeFile(join(dir, 'sessions.sqlite-wal'), 'what was not written back yet')
+  for (const name of good) await writeFile(join(dir, name), name)
+  const first = desk(t, dir)
+  await first.start()
+  const told = await settled(first, 1)
+  assert.deepEqual(told.map(row => row.title), ['Conversations: the file was damaged, so a new one was started.'])
+  const [kept] = await asides(join(dir, 'sessions.sqlite'))
+  assert.ok(kept && told[0]!.body.includes(join(dir, kept)))
+  assert.match(told[0]!.body, /daily copies.*sessions-2026-10-06\.sqlite \(October 6, 2026\), sessions-2026-10-07\.sqlite \(October 7, 2026\)/)
+  assert.equal(await readFile(join(dir, `${kept}-wal`), 'utf8'), 'what was not written back yet', 'it goes with the file it belongs to')
+  await first.dispose()
+  assert.deepEqual((await readdir(dir)).filter(name => /^sessions-.*\.sqlite$/.test(name)).sort(), good)
+  const second = desk(t, dir)
+  await second.start()
+  assert.equal((await settled(second, 1)).length, 1, 'the new file is not empty, and nothing is said twice')
+})
+
+test('a first start makes its file of conversations and says nothing', async t => {
+  const dir = home(), host = desk(t, dir)
+  await host.start()
+  assert.deepEqual(await settled(host, 0), [])
+  assert.deepEqual(await asides(join(dir, 'sessions.sqlite')), [])
+})
