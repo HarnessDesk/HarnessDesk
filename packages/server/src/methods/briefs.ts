@@ -9,7 +9,7 @@ import { projectHolding, type AssistantStart } from '../assistant-door.js'
 import { holdsSecret, settingsFile } from '../assistant-screen.js'
 import { keepAsSettled, sendAsSettled, settledWith } from '../careful-start.js'
 import { setAndReadBack } from '../ceilings/hold.js'
-import { agentCalled, called, signInFirst, standsWide, within } from '../client-agents.js'
+import { agentCalled, called, signInFirst, standsWide, switchesKept, within } from '../client-agents.js'
 import { leadContainsSecret } from '../lead/secrets.js'
 import { sameCanonicalPath } from '../path-identity.js'
 import { checkoutChanges } from '../phone-thread.js'
@@ -77,11 +77,15 @@ async function start(ctx: HostContext, params: HostParams<'brief/start'>, assist
   const settings = ordinary ? [] : controls(ctx.runtimes.infoOf(agent), mode)
   const run = `brief-${randomUUID()}`
   const holds = (live: AgentSession) => settings.every(({ option, value }) => findOption(live.options(), option)?.currentValue === value)
+  let kept: ReadonlySet<string> = new Set()
   function verify(live: AgentSession) {
     if (!holds(live)) refused(`This conversation no longer holds --mode ${mode}. Start a new run.`)
     if (ordinary && previous && standsWide(live.options())) refused('The person gave this conversation more access, so they continue it in HarnessDesk.')
     if (params.seat) {
-      const mismatch = openedOtherwise(params.seat, runningOf(live.options(), live.settings()))
+      const running = runningOf(live.options(), live.settings())
+      // Thinking the agent's own settings show on was asked for by them.
+      const asked = params.seat.thinking === undefined && kept.has('thinking') ? { ...params.seat, thinking: running.thinking } : params.seat
+      const mismatch = openedOtherwise(asked, running)
       if (mismatch) refused(mismatch)
     }
   }
@@ -108,7 +112,7 @@ async function start(ctx: HostContext, params: HostParams<'brief/start'>, assist
     const picks = [...(seat?.effort ? [{ option: 'effort', value: seat.effort }] : []), ...(seat?.thinking !== undefined ? [{ option: 'thinking', value: seat.thinking }] : [])]
     const defaults = await phoneSessionValues(runtime, cwd, preferences,
       async query => runtimeMethods['runtime/sessionDefaults'](ctx, { ...query, fresh: true }), seat?.model ? { model: seat.model } : {}, true,
-      options => { if (ordinary) settled = settledWith(options, picks) })
+      options => { kept = switchesKept(options); if (ordinary) settled = settledWith(options, picks) })
     if (settled && standsWide(settled)) refused('This agent would start with more access than an assistant may give it. The person can start it in HarnessDesk.')
     const model = typeof defaults['model'] === 'string' ? defaults['model'] : undefined
     const options = { ...defaults, ...Object.fromEntries([...picks, ...settings].map(setting => [setting.option, setting.value])) }
@@ -116,7 +120,7 @@ async function start(ctx: HostContext, params: HostParams<'brief/start'>, assist
       runtime, ...(folder ? { expectedFolder: folder } : {}), ...(params.commit ? { mode: 'test', commit: params.commit } : {}),
       options: { cwd, model, options, ...(mode === 'read' ? { requestedCeiling: 'read', workspaceRoots: [] } : {}) },
     }, assistant?.stillAllowed, undefined, async live => {
-      if (seat) await ctx.seats.applyPicks(live, seat)
+      if (seat) await ctx.seats.applyPicks(live, seat, kept)
       if (model && runningOf(live.options(), live.settings()).model !== model)
         refused('The agent could not open the selected model.')
       if (!holds(live)) {

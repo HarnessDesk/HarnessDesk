@@ -125,6 +125,15 @@ const optionOf = (options: readonly ConfigOption[], option: ConfigOption): Clien
   return { ...shown, ...(why ? { refused: why, choices: choices.map(({ refused: _, ...choice }) => choice) } : { choices }) }
 }
 
+/**
+ * The switches a task keeps on because the agent's settings show them on: how
+ * well and how fast it works, and nothing about what it may do. One of a kind
+ * nobody can place is not among them.
+ */
+export const switchesKept = (options: readonly ConfigOption[]): ReadonlySet<string> => new Set(options.filter(option =>
+  option.type === 'boolean' && option.currentValue &&
+  (SETTABLE.has(option.category ?? '') || !option.category && ['thinking', 'fast'].includes(option.id))).map(option => option.id))
+
 /** Whether any control stands on a choice that lets the agent do more than it ordinarily may. */
 export const standsWide = (options: readonly ConfigOption[]): boolean => options.some(option => option.type === 'boolean'
   ? option.category === '_permissions' && option.currentValue

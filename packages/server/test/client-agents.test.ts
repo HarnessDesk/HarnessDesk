@@ -273,6 +273,58 @@ test('a task from an assistant starts carefully, counts against the day, and is 
 
 
 // A name that reaches Codex as the first turn begins can be refused, and the list then shows the whole brief (2026-12-25).
+/** Switches an agent starts with on, unless it is told otherwise. */
+const switches = (values: Values): readonly ConfigOption[] => {
+  const on = (id: string) => values[id] !== false
+  const confirm = { title: 'Sure?', body: 'It costs more.', action: 'Turn on' }
+  return [
+    { id: 'thinking', type: 'boolean', category: 'thought_level', label: 'Thinking', currentValue: on('thinking') },
+    { id: 'widest', type: 'boolean', category: '_speed', label: 'Widest window', currentValue: on('widest'), confirm },
+    { id: 'unplaced', type: 'boolean', category: 'other', label: 'Unplaced', currentValue: on('unplaced'), confirm },
+  ]
+}
+const pace = ['model', 'effort', 'fast', 'thinking', 'widest']
+
+test('a task starts with the settings the agent is shown with, whether or not it names the agent', async t => {
+  const { host, agent, peer, assistant, work } = await rig(t)
+  agent.more = switches
+  await host.call('workspace/open', { path: work })
+  await host.call('app/state/set', { patch: { activeRuntime: 'tuned', draftValues: { tuned: { model: 'large', fast: true } } } })
+  const helper = await assistant({ start: true }), terminal = await peer()
+  await terminal.hello()
+  const read = (options: readonly { id: string; value?: unknown; currentValue?: unknown }[]) =>
+    Object.fromEntries(options.filter(one => pace.includes(one.id)).map(one => [one.id, one.value ?? one.currentValue]))
+  const shown = read(ok(await helper.call('client/agent', { runtime: 'tuned' })).options)
+  assert.deepEqual(shown, { model: 'large', effort: 'medium', fast: true, thinking: true, widest: true })
+  const started = async (client: Peer, more: object) => {
+    ok(await client.call('brief/start', { brief: 'Fix it', cwd: work, ...(client === terminal ? { mode: 'read' } : {}), ...more }))
+    return agent.opened.at(-1)!.session.options()
+  }
+  for (const client of [helper, terminal]) {
+    assert.deepEqual(read(await started(client, {})), shown, 'with no agent named')
+    const named = await started(client, { seat: { runtime: 'tuned' } })
+    assert.deepEqual(read(named), shown, 'with the agent named')
+    assert.equal(named.find(one => one.id === 'unplaced')!.currentValue, false, 'a switch nobody can place is not carried over')
+    assert.deepEqual(read(await started(client, { seat: { runtime: 'tuned', model: 'small', effort: 'high' } })), { ...shown, model: 'small', effort: 'high' })
+    assert.deepEqual(read(await started(client, { mode: 'read', seat: { runtime: 'tuned' } })), shown, 'and read only')
+  }
+  assert.equal(read(await started(terminal, { seat: { runtime: 'tuned', thinking: false } }))['thinking'], false, 'what the start says itself goes first')
+})
+
+test('a Team seat starts with the switches nobody asked for off', async t => {
+  const { host, agent, work } = await rig(t)
+  agent.more = switches
+  execFileSync('git', ['init', '-q'], { cwd: work })
+  await host.call('workspace/open', { path: work })
+  await host.call('app/state/set', { patch: { draftValues: { tuned: { fast: true } } } })
+  await mkdir(join(work, '.harnessdesk', 'agents', 'fixer'), { recursive: true })
+  await writeFile(join(work, '.harnessdesk', 'agents', 'fixer', 'AGENT.md'), '---\nname: Fixer\nceiling: read\nprefer: [tuned]\n---\nFix the thing.\n')
+  const goal = await host.call('goal/create', { root: work, sentence: 'Fix it' })
+  await host.call('goal/seat', { goal: goal.goal.id, agent: 'fixer' })
+  const now = Object.fromEntries(agent.opened.at(-1)!.session.options().map(one => [one.id, one.currentValue]))
+  assert.deepEqual([now['fast'], now['thinking'], now['widest'], now['unplaced']], [false, false, false, false])
+})
+
 test('a task from an assistant has its name before its work begins, and one with no name of its own takes its first line', async t => {
   const { host, agent, assistant, work } = await rig(t)
   await host.call('workspace/open', { path: work })

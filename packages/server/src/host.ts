@@ -9396,7 +9396,7 @@ export class Host {
         },
       },
       seats: {
-        applyPicks: (live, seat) => this.#applySeatPicks(live, seat),
+        applyPicks: (live, seat, kept) => this.#applySeatPicks(live, seat, kept),
         open: (seat, where) => this.#openSeat(seat, where),
         order: async (runtime, sessionId, text) => { await this.#orderSeat(runtime, sessionId, text, 'agentBrief') },
         hold: (runtime, sessionId, level) => this.#holdSeat(runtime, sessionId, level),
@@ -16111,10 +16111,13 @@ export class Host {
    * A switch nobody asked for is turned *off*, not inherited. Picks persist
    * per agent on a desk, so the last seat's thinking switch is the next one's
    * default: twice the price of every round trip, under a line nobody wrote.
+   * `kept` names the ones that stay on: a task takes the settings its agent is
+   * shown with, and a Team's seat names none.
    */
   async #applySeatPicks(
     live: Awaited<ReturnType<AgentRuntime['createSession']>>,
     seat: { runtime: string; model?: string | null; effort?: string | null; thinking?: boolean },
+    kept?: ReadonlySet<string>,
   ): Promise<void> {
     for (const [id, value] of Object.entries({
       ...(seat.model ? { model: seat.model } : {}),
@@ -16134,6 +16137,7 @@ export class Host {
     }
     for (const option of live.options()) {
       if (option.id === 'thinking' && seat.thinking !== undefined) continue
+      if (kept?.has(option.id)) continue
       // A confirmation declares a switch that needs an explicit decision;
       // an inherited value is not the new seat's consent.
       if (option.type !== 'boolean' || !(option.confirm || ['thinking', 'fast'].includes(option.id))) continue
