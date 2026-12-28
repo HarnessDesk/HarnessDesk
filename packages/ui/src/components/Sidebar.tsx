@@ -56,7 +56,7 @@ import { accountsOnRuntime, hasCompletedTurn, READINESS_LABEL, readinessOf, stal
 import { useStatedLimitClock } from '../lib/use-stated-limit-clock'
 import { HarnessMark } from './BrandIcons'
 import { RuntimeMark } from './RuntimeBrandIcons'
-import { HarnessDeskSignInPending, HarnessDeskSignOut, useHarnessDeskAccountAction } from './HarnessDeskAccount'
+import { HarnessDeskSignInPending, HarnessDeskSignOut, useHarnessDeskAccountAction, useHarnessDeskSignOutConfirmation } from './HarnessDeskAccount'
 import { Clipped, EmptyState } from '../design'
 import type { Section } from './Settings'
 import { describeHostReport, formatMoney, reportNeedsYou, todaySpendTitle, workingAccount } from '../lib/usage'
@@ -443,9 +443,9 @@ export const AccountFooter = ({
   const runtime = snapshot.runtimes.find((entry) => entry.id === defaultId) ?? inUse
   const quotaWarning = useAccountQuotaWarning()
   const accountRef = useRef<HTMLDivElement>(null)
-  const [deskSignOut, setDeskSignOut] = useState(false)
   const deskAction = useHarnessDeskAccountAction()
   const deskAccount = snapshot.harnessDeskAccount
+  const deskSignOut = useHarnessDeskSignOutConfirmation(deskAccount)
   const deskSignedIn = deskAccount?.status === 'signedIn'
   // Settings › Account keeps the whole reason, so this can be put away: one a keystore will go on giving stays away
   // after a restart, and one the desk is still retrying is said again the next time it happens.
@@ -635,7 +635,7 @@ export const AccountFooter = ({
             <MenuItem icon={<UserIcon size={16} />} label={linkedTitle(deskAccount.phones)} value={String(deskAccount.phones.length)} onSelect={() => onOpenSettings('profile')} />
             <MenuItem icon={<SettingsIcon size={16} />} label="Account settings" onSelect={() => onOpenSettings('profile')} />
             <MenuSeparator />
-            <MenuItem icon={<SignOutIcon size={16} />} label="Sign out…" danger onSelect={() => setDeskSignOut(true)} />
+            <MenuItem icon={<SignOutIcon size={16} />} label="Sign out…" danger onSelect={deskSignOut.show} />
           </Submenu> : <MenuItem icon={<SignInIcon size={16} />} label="Sign in to HarnessDesk…"
             disabled={deskAction.busy || deskAccount?.status === 'pending'} onSelect={() => { void deskAction.run(() => store.signInToHarnessDesk()) }} />}
 
@@ -690,7 +690,7 @@ export const AccountFooter = ({
         )}
       </Popover>
     </div>} />
-    {deskSignOut && <HarnessDeskSignOut onClose={() => setDeskSignOut(false)} />}
+    {deskSignOut.open && <HarnessDeskSignOut onClose={deskSignOut.close} />}
     </>
   )
 }

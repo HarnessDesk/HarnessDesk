@@ -323,11 +323,15 @@ sample.
   or unreadable storage is preserved and blocks replacement sign-in.
   Cancellation and startup use the saved key to revoke approved but
   unfinished sign-ins, best effort; neither cleanup signs the renderer in.
-  `account/delete` deletes the cloud account with the desk session, then clears
-  this origin's sealed identity through the same path as sign-out and emits
-  `account/changed`. A 401 on deletion or session renewal clears the identity
-  too, allowing a retry after a lost success response. Other failures keep the
-  local identity; there is no local-only account deletion.
+  `account/delete` checks the confirmed sign-in generation and any supplied
+  account ID before and after obtaining the desk session. A stale confirmation
+  prompts the window to read the current account status. On acceptance, the host
+  deletes that cloud account, clears this origin's sealed identity through the
+  same path as sign-out, and emits `account/changed`. A 401 on deletion or
+  session renewal clears the identity too, allowing a retry after a lost
+  success response. Other failures keep the local identity. If local cleanup
+  fails, the displayed sign-in keeps its generation so the confirmation can
+  be retried. There is no local-only account deletion.
   Account pictures are bounded host-fetched raster data from public HTTPS
   addresses; the renderer retains its self/data/blob image policy. Desk name
   and the phone-access preference live in ordinary preferences.

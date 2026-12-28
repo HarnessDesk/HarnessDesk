@@ -1568,7 +1568,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'account/recoverStorage': shape({}),
   'account/openSignIn': shape({}),
   'account/cancel': shape({}),
-  'account/delete': shape({}),
+  'account/delete': shape({ accountId: optional(atMost(256, isFilled)), signInGeneration: atMost(200, isFilled) }),
   'account/signOut': shape({ localOnly: optional(isBoolean) }),
   'account/unlinkPhone': shape({ deviceId: (value, path = '') => {
     const id = isString(value, path)

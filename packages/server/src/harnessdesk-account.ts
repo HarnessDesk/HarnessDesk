@@ -12,7 +12,7 @@ import {
   webDeskLinkProofMessage, webDeskProofMessage, type SigningIdentity,
 } from '@harnessdesk/crypto'
 import { RelayUnavailableError } from '@harnessdesk/phone-link'
-import { accountUserActor, type HarnessDeskAccountStatus } from '@harnessdesk/protocol'
+import { accountUserActor, type HarnessDeskAccountStatus, type HostParams } from '@harnessdesk/protocol'
 import { accountCloudUrl, accountRecordFile, accountSecretsFile } from './cloud-origin.js'
 import type { CredentialCipher } from './credentials.js'
 import type { StateStore } from './state.js'
@@ -99,6 +99,10 @@ class CloudUnreachableError extends Error {
    * offline, which it tries again soon, from an account that is not answering, which it leaves alone for longer.
    */
   constructor(message = 'HarnessDesk could not reach your account. Try again.', readonly neverReached = false) { super(message) }
+}
+class AccountConfirmationStaleError extends Error {
+  readonly wireCode = 'accountConfirmationStale'
+  constructor() { super('The signed-in account changed, so open Delete account again.') }
 }
 /** What a request fails with before any of it can have reached a server: no name, no route, nobody listening, no connection in time. */
 const BEFORE_ANY_SERVER = new Set(['ENOTFOUND', 'EAI_AGAIN', 'ENETUNREACH', 'ENETDOWN', 'EHOSTUNREACH', 'EHOSTDOWN', 'ECONNREFUSED', 'EADDRNOTAVAIL', 'UND_ERR_CONNECT_TIMEOUT'])
@@ -614,7 +618,9 @@ export class HarnessDeskAccount {
   }
   /** The status this desk shows for what the account answered, now or when it was last read. */
   #signedIn({ account, phones, assistants }: NonNullable<Secrets['cached']>): HarnessDeskAccountStatus {
-    return { status: 'signedIn', account: this.#withPicture(account), desk: this.#desk(), phones, ...(assistants ? { assistants } : {}) }
+    // Keep the confirmation current while this sign-in is displayed, including after a failed local cleanup.
+    const signInGeneration = this.#snapshot.signInGeneration ?? randomUUID()
+    return { status: 'signedIn', account: this.#withPicture(account), signInGeneration, desk: this.#desk(), phones, ...(assistants ? { assistants } : {}) }
   }
   async #refresh(generation: number) {
     try {
@@ -999,11 +1005,22 @@ export class HarnessDeskAccount {
     this.#record = undefined
   }
   /** Remove this desk's identity after deletion or a cloud rejection of its revoked credentials. */
-  deleteAccount() { return this.#serialize(async () => {
+  deleteAccount({ accountId, signInGeneration }: HostParams<'account/delete'>) { return this.#serialize(async () => {
+    const generation = this.#generation
+    const assertConfirmed = () => {
+      if (!this.#current(generation) || this.#snapshot.status !== 'signedIn' || !this.#secrets?.session ||
+          signInGeneration !== this.#snapshot.signInGeneration || (accountId !== undefined && accountId !== this.#snapshot.account?.id)) {
+        throw new AccountConfirmationStaleError()
+      }
+    }
+    assertConfirmed()
     try {
-      const { token } = await this.#authorized()
-      this.#parse(Ok, await this.#request('/account/delete', {}, token))
+      const session = await this.#session(generation)
+      assertConfirmed()
+      if (!session) throw new Error('Sign in to HarnessDesk first.')
+      this.#parse(Ok, await this.#request('/account/delete', {}, session.token))
     } catch (error) {
+      assertConfirmed()
       // The first delete may have committed even when its response never reached this desk.
       if (error instanceof CloudError && error.status === 401) { await this.#forgetRecord(); return this.#clearLocal() }
       if (error instanceof CloudError && error.status === 429) throw new Error('Too many attempts. Try again in a few minutes.')

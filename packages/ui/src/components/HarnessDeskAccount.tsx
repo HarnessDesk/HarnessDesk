@@ -1,5 +1,5 @@
 import { useState, useSyncExternalStore, type ReactNode } from 'react'
-import type { PhoneRelayState } from '@harnessdesk/protocol'
+import type { HarnessDeskAccountStatus, HostParams, PhoneRelayState } from '@harnessdesk/protocol'
 import { ActionError, Banner, BannerAction, Button, Chip, CodeText, ConfirmDialog, CopyButton, Dialog, PersonFace, Input, Note, NoticeHost, Row, RowAction, Rows, RowValue, Section, SectionHead, Spinner, Switch } from '../design'
 import { useSnapshot, useStore } from '../state/context'
 import { shownDeskName } from '../lib/accounts'
@@ -64,6 +64,18 @@ export const HarnessDeskSignInPending = () => {
   </Banner></NoticeHost>
 }
 
+export const useHarnessDeskSignOutConfirmation = (status: HarnessDeskAccountStatus | null) => {
+  const owner = status?.status === 'signedIn'
+    ? status.signInGeneration ?? JSON.stringify(status.account?.id ?? status.account?.email ?? status.account?.name ?? null) : null
+  const [asked, setAsked] = useState<string | null>(null)
+  if (asked !== null && asked !== owner) setAsked(null)
+  return {
+    open: asked !== null && asked === owner,
+    show: () => setAsked(owner),
+    close: () => setAsked(current => current === asked ? null : current),
+  }
+}
+
 export const HarnessDeskSignOut = ({ onClose }: { onClose: () => void }) => {
   const store = useStore()
   const { harnessDeskAccount: status } = useSnapshot()
@@ -78,12 +90,12 @@ export const HarnessDeskSignOut = ({ onClose }: { onClose: () => void }) => {
   </ConfirmDialog>
 }
 
-const HarnessDeskDeleteAccount = ({ onClose }: { onClose: () => void }) => {
+const HarnessDeskDeleteAccount = ({ expected, name, onClose }: { expected: HostParams<'account/delete'>; name: string | null; onClose: () => void }) => {
   const store = useStore()
   const { busy, error, run } = useHarnessDeskAccountAction()
   return <ConfirmDialog title="Delete your HarnessDesk account?" confirmLabel="Delete account" cancelLabel="Keep account" tone="destructive"
-    busy={busy} onCancel={() => { if (!busy) onClose() }} onConfirm={() => void run(() => store.deleteHarnessDeskAccount()).then(done => { if (done) onClose() })}>
-    This removes the account and unlinks every desk and phone. Agents and local work on this Mac are not affected. This cannot be undone.
+    busy={busy} onCancel={() => { if (!busy) onClose() }} onConfirm={() => void run(() => store.deleteHarnessDeskAccount(expected)).then(done => { if (done) onClose() })}>
+    This removes the account{name ? <> for <span className="wrap-anywhere">{name}</span></> : null} and unlinks every desk and phone. Agents and local work on this Mac are not affected. This cannot be undone.
     {error && <ActionError>{error}</ActionError>}
   </ConfirmDialog>
 }
@@ -107,14 +119,20 @@ export const HarnessDeskAccountSection = () => {
   const store = useStore()
   const { harnessDeskAccount: status, sidebarCollapsed, hideAccountAddresses: hide } = useSnapshot()
   const { busy, error, run } = useHarnessDeskAccountAction()
-  const [signOut, setSignOut] = useState(false)
+  const signOut = useHarnessDeskSignOutConfirmation(status)
   const [recovering, setRecovering] = useState(false)
-  const [deleting, setDeleting] = useState(false)
+  const [deleting, setDeleting] = useState<HostParams<'account/delete'> | null>(null)
   const [editing, setEditing] = useState<string | null>(null)
   const owner = status?.status === 'signedIn' ? status.account?.id ?? status.account?.email ?? status.account?.name ?? 'signed-in-account' : null
   if (editing !== null && editing !== owner) setEditing(null)
   const signedIn = status?.status === 'signedIn'
   const account = status?.account
+  const accountId = account?.id
+  const signInGeneration = status?.signInGeneration
+  const deleteTarget = signedIn && signInGeneration
+    ? { signInGeneration, ...(accountId && accountId.trim() ? { accountId } : {}) } : null
+  const stillConfirmed = deleting !== null && deleteTarget !== null && deleting.signInGeneration === deleteTarget.signInGeneration
+  if (deleting !== null && !stillConfirmed) setDeleting(null)
   // An account with no name is shown by its address, once: the address is the title, not the title and its line too,
   // and Display name says no name is set rather than repeating the address as one.
   const shown = shownDeskName(account, hide)
@@ -122,7 +140,7 @@ export const HarnessDeskAccountSection = () => {
   return <>
     <Rows><Row kind="record" face={<PersonFace pictureDataUrl={signedIn ? account?.pictureDataUrl : null} />} title={signedIn ? shown || 'HarnessDesk account' : 'Sign in to HarnessDesk'}
       desc={signedIn ? (hide || shown === account?.email ? undefined : account?.email) : 'Open this desk from your phone.'} control={signedIn
-        ? <Button variant="outline" onClick={() => setSignOut(true)}>Sign out…</Button>
+        ? <Button variant="outline" onClick={signOut.show}>Sign out…</Button>
         : status?.recoverableStorage ? undefined : <Button disabled={busy || status?.status === 'pending'} onClick={() => void run(() => store.signInToHarnessDesk())}>Sign in…</Button>} /></Rows>
     {sidebarCollapsed && <HarnessDeskSignInPending />}
     {(error || (status?.status !== 'pending' && status?.error)) && <ActionError>{error || status?.error}</ActionError>}
@@ -132,9 +150,12 @@ export const HarnessDeskAccountSection = () => {
     <Section title="Mobile"><Rows><Row mark={<MobileIcon size={16} />} title="Connect your phone" control={<Button variant="outline"
       onClick={() => store.openDestination({ kind: 'settings', route: { kind: 'section', section: 'phone', focus: null } })}>Mobile settings</Button>} /></Rows></Section>
     {signedIn && <><SectionHead level="label" name="HarnessDesk account" />
-      <Rows><Row title="Delete account" control={<Button variant="destructive" disabled={busy} onClick={() => setDeleting(true)}>Delete account…</Button>} /></Rows></>}
-    {signOut && <HarnessDeskSignOut onClose={() => setSignOut(false)} />}
-    {deleting && <HarnessDeskDeleteAccount onClose={() => setDeleting(false)} />}
+      <Rows><Row title="Delete account" tooltip={deleteTarget ? undefined : 'HarnessDesk could not identify this sign-in.'}
+        control={<Button variant="destructive" disabled={busy || !deleteTarget}
+          onClick={() => setDeleting(deleteTarget)}>Delete account…</Button>} /></Rows></>}
+    {signOut.open && <HarnessDeskSignOut onClose={signOut.close} />}
+    {stillConfirmed && <HarnessDeskDeleteAccount expected={deleting.accountId === undefined ? deleteTarget : deleting} name={hide ? shown : account?.email ?? shown}
+      onClose={() => setDeleting(current => current === deleting ? null : current)} />}
     {editing !== null && editing === owner && signedIn && <AccountNameEditor key={account?.id ?? account?.email} onClose={() => setEditing(current => current === owner ? null : current)} />}
 
 

@@ -2674,8 +2674,14 @@ export class AppStore {
   async signOutOfHarnessDesk(localOnly?: boolean): Promise<void> {
     await this.#updateHarnessDeskAccount(() => this.transport.request('account/signOut', localOnly ? { localOnly: true } : {}))
   }
-  async deleteHarnessDeskAccount(): Promise<void> {
-    await this.#updateHarnessDeskAccount(() => this.transport.request('account/delete', {}))
+  async deleteHarnessDeskAccount(expected: HostParams<'account/delete'>): Promise<void> {
+    try {
+      await this.#updateHarnessDeskAccount(() => this.transport.request('account/delete', expected))
+    } catch (error) {
+      // The deletion superseded any status read already waiting on the connection.
+      if ((error as { code?: unknown } | null)?.code === 'accountConfirmationStale') void this.loadHarnessDeskAccount()
+      throw error
+    }
   }
   async updateHarnessDeskProfile(nickname: string | null): Promise<void> {
     await this.#updateHarnessDeskAccount(() => this.transport.request('account/updateProfile', { nickname }))

@@ -964,7 +964,8 @@ at once. Dismissing any strip above a scrolled view scrolls that view by the
 height it gained, so what was on screen stays where it was.
 
 **Settings › Account** shows the HarnessDesk identity and a separate sign-out
-action. **Display name** shows the account nickname or original provider name.
+action. The sign-out confirmation closes when the sign-in changes.
+**Display name** shows the account nickname or original provider name.
 **Edit** opens a dialog with **Save** and **Cancel**; an empty name restores the
 original provider name. The email remains separate. Failed saves keep the draft
 and previous identity; switching accounts closes an old edit. Missing or broken
@@ -978,14 +979,17 @@ Account status comes from the host, independently of runtime accounts; credentia
 raster data supplied by the host; the renderer never loads the account’s
 remote picture URL, and the app’s image content policy stays unchanged.
 
-While signed in, the bottom of Account offers **Delete account…**. Its
-**Delete your HarnessDesk account?** confirmation explains that deletion removes
-the account and unlinks every desk and phone, leaves agents and local work on
-this Mac unaffected, and cannot be undone. **Keep account** cancels;
-**Delete account** asks the host to delete the cloud account. The page follows
-the host's signed-out state after success. A failure stays in the confirmation;
-offline deletion says **Can't reach HarnessDesk. Try again when you're online.**
-and offers no local-only deletion.
+While signed in, the bottom of Account offers **Delete account…** when the host
+can identify the sign-in. Its **Delete your HarnessDesk account?**
+confirmation names the account when a label is available. It explains that
+deletion removes the account and unlinks every desk and phone, leaves agents
+and local work on this Mac unaffected, and cannot be undone. **Keep account** cancels;
+**Delete account** asks the host to delete the confirmed cloud account. A change
+of sign-in closes the confirmation, and a stale confirmation refreshes the page's
+account status. The page follows the host's signed-out state after success.
+Other failures stay in the confirmation. Offline deletion says
+**Can't reach HarnessDesk. Try again when you're online.** and offers no
+local-only deletion.
 
 **Settings › Mobile** is always in Preferences, after Notifications. Search
 finds it by phone words (iPhone, connect a phone, use apps), and ⌘K offers

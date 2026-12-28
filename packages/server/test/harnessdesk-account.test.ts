@@ -4,10 +4,12 @@ import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
 import { b64u, fromB64u, idFromPub, relayDeskProofMessage, verifyEd25519, webDeskLinkProofMessage, webDeskProofMessage } from '@harnessdesk/crypto'
+import { parseClientMessage, type HarnessDeskAccountStatus, type HostParams } from '@harnessdesk/protocol'
 import { Client, start, stop } from './fixtures/harness.js'
 import { StateStore } from '../src/state.js'
 import { RelayUnavailableError } from '@harnessdesk/phone-link'
 import { HarnessDeskAccount, accountRefusalStatus, relayOrigin } from '../src/harnessdesk-account.js'
+import { harnessDeskAccountMethods } from '../src/methods/account.js'
 import { accountRecordFile, accountSecretsFile } from '../src/cloud-origin.js'
 
 const directories: string[] = []
@@ -45,6 +47,7 @@ async function rig(options: { deskName?: string; approved?: boolean; verifyUrl?:
   let cloudRevoked = false
   let nickname: string | null = null
   let profileOwner = 'account-jane'
+  let accountId: string | undefined
   let approved = options.approved ?? false; let denied = false; let name = 'Studio Mac'; let deskId = ''; let revoked = false
   /** The record the fake account approved: the key's own id unless a test says it reused another (`reuseRecord`). */
   const recordId = () => pollDeskId ?? deskId
@@ -85,7 +88,7 @@ async function rig(options: { deskName?: string; approved?: boolean; verifyUrl?:
     assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer fake-desk-session')
     if (refuse) return Response.json({ error: { code: 'unauthorized' } }, { status: 401 })
     if (url.pathname === '/v1/account/profile') { nickname = body.nickname ?? null; return Response.json({ ...account, id: profileOwner, nickname }) }
-    if (url.pathname === '/v1/desk/account') return Response.json({ account: { ...account, ...(nickname ? { id: 'account-jane', nickname } : {}), pictureUrl: options.pictureUrl ?? null }, desk: { deskId: recordId(), name }, phones: revoked ? [] : [{ deviceId, name: 'Phone', lastSeenAt: null }], ...(options.assistants === undefined ? {} : { assistants: options.assistants }) })
+    if (url.pathname === '/v1/desk/account') return Response.json({ account: { ...account, id: accountId ?? (nickname ? 'account-jane' : undefined), ...(nickname ? { nickname } : {}), pictureUrl: options.pictureUrl ?? null }, desk: { deskId: recordId(), name }, phones: revoked ? [] : [{ deviceId, name: 'Phone', lastSeenAt: null }], ...(options.assistants === undefined ? {} : { assistants: options.assistants }) })
     if (url.pathname === '/v1/invites') {
       // The account takes an invite with nothing in it, as a phone's has always been asked, or one that says it is a
       // browser's and no more, or an assistant's where it said that it makes those. Anything else it refuses, as the service does a body it does not know.
@@ -128,7 +131,7 @@ async function rig(options: { deskName?: string; approved?: boolean; verifyUrl?:
     now = end
   }
   if (options.watchPhones !== false) service.watchPhones(true)
-  return { service, faultOnce: (path: string, status: number) => { faults.set('/v1' + path, status); oneFault.add('/v1' + path) }, setProfileOwner: (id: string) => { profileOwner = id }, setRemoteNickname: (value: string | null) => { nickname = value }, clearFault: (path: string) => { faults.delete('/v1' + path); faultHeaders.delete('/v1' + path) }, loseDeleteReply: (failure: 'offline' | 500) => { lostDeleteReply = failure }, fault: (path: string, status: number | 'offline' | Error, headers?: Record<string, string>) => { faults.set('/v1' + path, status); if (headers) faultHeaders.set('/v1' + path, headers); else faultHeaders.delete('/v1' + path) }, wrongDesk: () => { pollDeskId = 'B'.repeat(21) + 'A' }, reuseRecord: (id: string | undefined) => { pollDeskId = id }, unrevoke: () => { cloudRevoked = false }, setPictureUrl: (url: string | undefined) => { options.pictureUrl = url }, setNow: (value: number) => { now = value }, advance, scheduled, state, request, cipher, opened, changes, calls, dir, timers, holdRequest: (path: string) => { waitPath = path; requestWait = new Promise<void>(r => { releasePath = r }); return () => releasePath!() }, noBrowser: (value: boolean) => { noBrowser = value }, holdOpens: (list: Array<{ url: string, resolve: () => void, reject: (error: Error) => void }>) => { heldOpens = list }, approve: () => { approved = true }, deny: () => { denied = true }, refuse: () => { refuse = true }, holdPoll: () => { pollWait = new Promise<void>(r => { deferPoll = r }); return () => deferPoll!() } }
+  return { service, setAccountId: (id: string) => { accountId = id }, faultOnce: (path: string, status: number) => { faults.set('/v1' + path, status); oneFault.add('/v1' + path) }, setProfileOwner: (id: string) => { profileOwner = id }, setRemoteNickname: (value: string | null) => { nickname = value }, clearFault: (path: string) => { faults.delete('/v1' + path); faultHeaders.delete('/v1' + path) }, loseDeleteReply: (failure: 'offline' | 500) => { lostDeleteReply = failure }, fault: (path: string, status: number | 'offline' | Error, headers?: Record<string, string>) => { faults.set('/v1' + path, status); if (headers) faultHeaders.set('/v1' + path, headers); else faultHeaders.delete('/v1' + path) }, wrongDesk: () => { pollDeskId = 'B'.repeat(21) + 'A' }, reuseRecord: (id: string | undefined) => { pollDeskId = id }, unrevoke: () => { cloudRevoked = false }, setPictureUrl: (url: string | undefined) => { options.pictureUrl = url }, setNow: (value: number) => { now = value }, advance, scheduled, state, request, cipher, opened, changes, calls, dir, timers, holdRequest: (path: string) => { waitPath = path; requestWait = new Promise<void>(r => { releasePath = r }); return () => releasePath!() }, noBrowser: (value: boolean) => { noBrowser = value }, holdOpens: (list: Array<{ url: string, resolve: () => void, reject: (error: Error) => void }>) => { heldOpens = list }, approve: () => { approved = true }, deny: () => { denied = true }, refuse: () => { refuse = true }, holdPoll: () => { pollWait = new Promise<void>(r => { deferPoll = r }); return () => deferPoll!() } }
 }
 
 test('browser sign-in shows matching code, proves key, polls, and persists only encrypted secrets', async () => {
@@ -907,10 +910,95 @@ test('startup cleans an approved legacy key even when no pending record survived
   assert.equal(r.calls.filter(c => c.path === '/v1/desks/revoke').length, 1)
 })
 
+const deletionConfirmation = ({ account, signInGeneration }: HarnessDeskAccountStatus): HostParams<'account/delete'> => {
+  assert.ok(account?.id && signInGeneration)
+  return { accountId: account.id, signInGeneration }
+}
+
+const signInForDeletion = async (r: Awaited<ReturnType<typeof rig>>, id = 'account-jane') => {
+  r.setAccountId(id)
+  await r.service.signIn(); r.approve(); await r.timers.shift()!()
+  return deletionConfirmation(await r.service.status())
+}
+
+for (const nextId of ['account-other', 'account-jane']) test(`keeps the signed-in account when a deletion was confirmed before signing in again (${nextId})`, async t => {
+  const r = await rig({ watchPhones: false })
+  t.after(() => r.service.close())
+  const expected = await signInForDeletion(r)
+
+  assert.equal((await r.service.signOut(true)).status, 'signedOut')
+  assert.equal((await signInForDeletion(r, nextId)).accountId, nextId)
+
+  const handleDelete = harnessDeskAccountMethods['account/delete']
+  const ctx = { harnessDeskAccount: r.service, accountForWindow: async (status: HarnessDeskAccountStatus) => status } as Parameters<typeof handleDelete>[0]
+  const request = parseClientMessage({ id: 1, method: 'account/delete', params: expected })
+  assert.ok(request.method === 'account/delete')
+  await assert.rejects(handleDelete(ctx, request.params as HostParams<'account/delete'>), /The signed-in account changed/)
+  assert.equal(r.calls.filter(c => c.path === '/v1/account/delete').length, 0, 'the old confirmation must not delete the current account')
+  assert.equal((await r.service.status()).account?.id, nextId)
+})
+
+test('keeps the account when the deletion question came from before the host restarted', async t => {
+  const r = await rig({ watchPhones: false })
+  await signInForDeletion(r)
+  r.service.close()
+  const restore = () => new HarnessDeskAccount({ state: r.state, cipher: r.cipher, cloudUrl: 'https://cloud.example.com', now: () => 1_000_000, fetch: r.request, changed: () => {} })
+  const first = restore(); t.after(() => first.close())
+  const expected = deletionConfirmation(await first.status())
+  first.close()
+  const second = restore(); t.after(() => second.close())
+  assert.equal((await second.status()).account?.id, expected.accountId)
+  await assert.rejects(second.deleteAccount(expected), /The signed-in account changed/)
+  assert.equal(r.calls.some(c => c.path === '/v1/account/delete'), false)
+})
+
+test('keeps the signed-in account when the question has the right sign-in and wrong account ID', async t => {
+  const r = await rig({ watchPhones: false })
+  t.after(() => r.service.close())
+  const expected = await signInForDeletion(r)
+  await assert.rejects(r.service.deleteAccount({ ...expected, accountId: 'account-other' }), {
+    wireCode: 'accountConfirmationStale', message: 'The signed-in account changed, so open Delete account again.',
+  })
+  assert.equal(r.calls.some(c => c.path === '/v1/account/delete'), false)
+})
+
+test('deletes the confirmed sign-in when no account ID is available', async t => {
+  const r = await rig({ watchPhones: false })
+  t.after(() => r.service.close())
+  await r.service.signIn(); r.approve(); await r.timers.shift()!()
+  const { account, signInGeneration } = await r.service.status()
+  assert.ok(account && signInGeneration)
+  assert.equal(account.id, undefined)
+  assert.equal((await r.service.deleteAccount({ signInGeneration })).status, 'signedOut')
+  assert.equal(r.calls.filter(c => c.path === '/v1/account/delete').length, 1)
+})
+
+test('keeps the account when the desk closes during session renewal for deletion', async () => {
+  const r = await rig({ watchPhones: false })
+  const expected = await signInForDeletion(r)
+  r.setNow(100_000_000)
+  const release = r.holdRequest('/v1/desk/session')
+  const count = () => r.calls.filter(c => c.path === '/v1/desk/session').length
+  const before = count()
+  const deleting = r.service.deleteAccount(expected)
+  const refused = assert.rejects(deleting, /The signed-in account changed/)
+  try {
+    await until(() => count() > before)
+    r.fault('/desk/session', 401)
+  } finally {
+    r.service.close()
+    release()
+  }
+  await refused
+  assert.equal(r.calls.some(c => c.path === '/v1/account/delete'), false)
+  assert.ok((await readdir(r.dir)).some(file => file.endsWith('.sealed')))
+})
+
 test('account deletion clears this origin identity and notifies signed out only after cloud success', async () => {
-  const r = await rig(); await r.service.signIn(); r.approve(); await r.timers.shift()!()
+  const r = await rig(); const expected = await signInForDeletion(r)
+  r.setNow(100_000_000)
   const release = r.holdRequest('/v1/account/delete')
-  const deleting = r.service.deleteAccount()
+  const deleting = r.service.deleteAccount(expected)
   await until(() => r.calls.some(c => c.path === '/v1/account/delete'))
   assert.equal((await r.service.status()).status, 'signedIn')
   assert.equal((await readdir(r.dir)).filter(file => file.endsWith('.sealed')).length, 1)
@@ -918,37 +1006,61 @@ test('account deletion clears this origin identity and notifies signed out only 
   assert.equal((await r.service.status()).status, 'signedOut')
   assert.deepEqual(r.changes.at(-1), await r.service.status())
   assert.deepEqual((await readdir(r.dir)).filter(file => file.endsWith('.sealed')), [])
-  assert.deepEqual(r.calls.find(c => c.path === '/v1/account/delete')!.body, {})
+  assert.equal(r.calls.filter(c => c.path === '/v1/desk/session').length, 2)
+  assert.deepEqual(r.calls.filter(c => c.path === '/v1/account/delete').map(c => c.body), [{}])
   r.service.close()
   const again = new HarnessDeskAccount({ state: r.state, cipher, cloudUrl: 'https://cloud.example.com', fetch: r.request, changed: () => {} })
   assert.equal((await again.status()).status, 'signedOut'); again.close()
 })
 for (const failure of ['offline', 404, 500] as const) test(`failed account deletion (${failure}) keeps the local identity`, async () => {
-  const r = await rig(); await r.service.signIn(); r.approve(); await r.timers.shift()!()
+  const r = await rig(); const expected = await signInForDeletion(r)
   const file = (await readdir(r.dir)).find(file => file.endsWith('.sealed'))!
   const saved = await readFile(join(r.dir, file)); const before = r.changes.length
   r.fault('/account/delete', failure)
-  await assert.rejects(r.service.deleteAccount(), failure === 'offline' || failure === 500 ? { message: "Can't reach HarnessDesk. Try again when you're online." } : /HarnessDesk/)
+  await assert.rejects(r.service.deleteAccount(expected), failure === 'offline' || failure === 500 ? { message: "Can't reach HarnessDesk. Try again when you're online." } : /HarnessDesk/)
   assert.equal((await r.service.status()).status, 'signedIn')
   assert.deepEqual(await readFile(join(r.dir, file)), saved)
   assert.equal(r.changes.length, before); r.service.close()
 })
 test('account deletion requires a signed-in account and never creates a new identity', async () => {
   const r = await rig()
-  await assert.rejects(r.service.deleteAccount(), /Sign in to HarnessDesk first/)
+  await assert.rejects(r.service.deleteAccount({ accountId: 'account-jane', signInGeneration: 'past-sign-in' }), /The signed-in account changed/)
   assert.equal(r.calls.length, 0)
   assert.deepEqual((await readdir(r.dir)).filter(file => file.endsWith('.sealed')), []); r.service.close()
 })
 
+for (const lostReply of [false, true]) test(`finishes deleting after a local cleanup failure (${lostReply ? 'lost service answer' : 'service success'})`, async t => {
+  const r = await rig({ watchPhones: false })
+  t.after(() => r.service.close())
+  const expected = await signInForDeletion(r)
+  if (lostReply) {
+    r.loseDeleteReply('offline')
+    await assert.rejects(r.service.deleteAccount(expected), /Can't reach HarnessDesk/)
+  }
+  const setPreferences = r.state.setPreferences.bind(r.state)
+  const failure = new Error('Could not save account preferences.')
+  let failCleanup = true
+  t.mock.method(r.state, 'setPreferences', async (patch: Parameters<typeof setPreferences>[0]) => {
+    if (failCleanup && 'accountLegacyIgnoredOrigins' in patch) { failCleanup = false; throw failure }
+    return setPreferences(patch)
+  })
+
+  await assert.rejects(r.service.deleteAccount(expected), failure)
+  assert.deepEqual(deletionConfirmation(await r.service.status()), expected)
+  assert.equal((await r.service.deleteAccount(expected)).status, 'signedOut')
+  assert.equal(r.calls.filter(c => c.path === '/v1/account/delete').length, lostReply ? 3 : 2)
+  assert.deepEqual((await readdir(r.dir)).filter(file => file.endsWith('.sealed')), [])
+})
+
 for (const lostReply of ['offline', 500] as const) for (const retryPath of ['delete', 'session'] as const) {
   test(`delete retry clears local identity after committed deletion lost as ${lostReply} and ${retryPath} returns 401`, async () => {
-    const r = await rig(); await r.service.signIn(); r.approve(); await r.timers.shift()!()
+    const r = await rig(); const expected = await signInForDeletion(r)
     r.loseDeleteReply(lostReply)
-    await assert.rejects(r.service.deleteAccount(), { message: "Can't reach HarnessDesk. Try again when you're online." })
+    await assert.rejects(r.service.deleteAccount(expected), { message: "Can't reach HarnessDesk. Try again when you're online." })
     assert.equal((await r.service.status()).status, 'signedIn')
     assert.equal((await readdir(r.dir)).filter(file => file.endsWith('.sealed')).length, 1)
     if (retryPath === 'session') r.setNow(100_000_000)
-    assert.equal((await r.service.deleteAccount()).status, 'signedOut')
+    assert.equal((await r.service.deleteAccount(expected)).status, 'signedOut')
     assert.deepEqual(r.changes.at(-1), await r.service.status())
     assert.deepEqual((await readdir(r.dir)).filter(file => file.endsWith('.sealed')), [])
     assert.equal(r.calls.filter(c => c.path === '/v1/account/delete').length, retryPath === 'delete' ? 2 : 1)
@@ -956,24 +1068,24 @@ for (const lostReply of ['offline', 500] as const) for (const retryPath of ['del
   })
 }
 test('delete rate limiting has a distinct retry message and preserves the sealed identity', async () => {
-  const r = await rig(); await r.service.signIn(); r.approve(); await r.timers.shift()!()
+  const r = await rig(); const expected = await signInForDeletion(r)
   const file = (await readdir(r.dir)).find(file => file.endsWith('.sealed'))!
   const before = await readFile(join(r.dir, file)); const changes = r.changes.length
   r.fault('/account/delete', 429)
-  await assert.rejects(r.service.deleteAccount(), { message: 'Too many attempts. Try again in a few minutes.' })
+  await assert.rejects(r.service.deleteAccount(expected), { message: 'Too many attempts. Try again in a few minutes.' })
   assert.equal((await r.service.status()).status, 'signedIn')
   assert.deepEqual(await readFile(join(r.dir, file)), before)
   assert.equal(r.changes.length, changes); r.service.close()
 })
 for (const failure of ['offline', 500] as const) test(`delete ${failure} carries the preview's real error code over the renderer wire`, async t => {
   const r = await rig(); t.after(() => r.service.close())
-  await r.service.signIn(); r.approve(); await r.timers.shift()!(); r.fault('/account/delete', failure)
+  const expected = await signInForDeletion(r); r.fault('/account/delete', failure)
   const wireDir = join(r.dir, 'wire-host'); await mkdir(wireDir)
   const harness = await start({}, wireDir); t.after(() => stop(harness))
   const call = harness.host.call.bind(harness.host)
-  harness.host.call = ((method, params) => method === 'account/delete' ? r.service.deleteAccount() : call(method, params)) as typeof harness.host.call
+  harness.host.call = ((method, params) => method === 'account/delete' ? r.service.deleteAccount(params as HostParams<'account/delete'>) : call(method, params)) as typeof harness.host.call
   const client = await Client.connect(harness.server); t.after(() => client.close())
-  await assert.rejects(client.call('account/delete', {}), { code: 'accountCloudUnreachable', message: "Can't reach HarnessDesk. Try again when you're online." })
+  await assert.rejects(client.call('account/delete', expected), { code: 'accountCloudUnreachable', message: "Can't reach HarnessDesk. Try again when you're online." })
 })
 
 test('the relay gets its own token and a proof only while signed in and reachable, and the proof signs only its challenge', async () => {
@@ -1344,7 +1456,7 @@ test('a sign-in that quit after its approval reused the record leaves that recor
 
 test('deleting the account forgets the computer’s record; signing out keeps it for the next sign-in', async () => {
   const r = await rig()
-  await r.service.signIn(); r.approve(); await r.timers.shift()!()
+  await signInForDeletion(r)
   const firstId = await idFromPub(fromB64u(r.calls.find(c => c.path === '/v1/desk-link/start')!.body.deskPub!))
   await r.service.signOut()
   assert.equal(await recordedId(r.dir), firstId)
@@ -1353,7 +1465,7 @@ test('deleting the account forgets the computer’s record; signing out keeps it
   assert.equal(r.calls.find(c => c.path === '/v1/desk-link/start')!.body.replaces, firstId)
   await r.timers.shift()!()
   assert.equal((await r.service.status()).status, 'signedIn')
-  await r.service.deleteAccount()
+  await r.service.deleteAccount(deletionConfirmation(await r.service.status()))
   assert.equal(await recordOf(r.dir), undefined)
   r.service.close()
 })

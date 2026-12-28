@@ -3,7 +3,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { HarnessDeskAccountStatus, PhoneRelayState } from '@harnessdesk/protocol'
 import { StoreProvider } from '../state/context'
-import { emptySnapshot, type AppStore } from '../state/store'
+import { AppStore, emptySnapshot } from '../state/store'
 import { HarnessDeskAccountSection, HarnessDeskMobileSection } from './HarnessDeskAccount'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -12,11 +12,11 @@ let root: Root
 beforeEach(() => { container = document.createElement('div'); document.body.append(container); root = createRoot(container) })
 afterEach(() => { act(() => root.unmount()); container.remove() })
 const account: HarnessDeskAccountStatus = {
-  status: 'signedIn', account: { name: 'Jane Doe', email: 'jane@example.com', pictureUrl: null },
+  status: 'signedIn', signInGeneration: 'first-sign-in', account: { id: 'account-jane', name: 'Jane Doe', email: 'jane@example.com', pictureUrl: null },
   desk: { name: 'Jane’s MacBook Pro', reachable: true },
   phones: [{ deviceId: 'AAAAAAAAAAAAAAAAAAAAAA', name: 'iPhone', kind: 'phone', lastSeenAt: null }],
 }
-const mount = (status = account, sidebarCollapsed = false, phoneLink = false, relay: PhoneRelayState = 'off', mobile = false) => {
+const mount = (status = account, sidebarCollapsed = false, phoneLink = false, relay: PhoneRelayState = 'off', mobile = false, hideAccountAddresses = false) => {
   const openDestination = vi.fn()
   const setHarnessDeskReachable = vi.fn(async () => {})
   const unlinkHarnessDeskPhone = vi.fn(async () => {})
@@ -24,7 +24,7 @@ const mount = (status = account, sidebarCollapsed = false, phoneLink = false, re
   const signInToHarnessDesk = vi.fn(async () => {})
   const recoverHarnessDeskStorage = vi.fn(async () => {})
   const signOutOfHarnessDesk = vi.fn(async () => {})
-  let snapshot = { ...emptySnapshot(), harnessDeskAccount: status, sidebarCollapsed, phoneLink }
+  let snapshot = { ...emptySnapshot(), harnessDeskAccount: status, sidebarCollapsed, phoneLink, hideAccountAddresses }
   const listeners = new Set<() => void>()
   const deleteHarnessDeskAccount = vi.fn(async () => {
     snapshot = { ...snapshot, harnessDeskAccount: { status: 'signedOut', desk: { ...status.desk, reachable: false }, phones: [] } }
@@ -38,6 +38,16 @@ const mount = (status = account, sidebarCollapsed = false, phoneLink = false, re
   return { setHarnessDeskReachable, unlinkHarnessDeskPhone, renameHarnessDesk, signInToHarnessDesk, recoverHarnessDeskStorage, signOutOfHarnessDesk, deleteHarnessDeskAccount, openDestination, store }
 }
 const button = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === name)!
+const publishAccountStatuses = async (store: AppStore, ...statuses: HarnessDeskAccountStatus[]) => {
+  const { handlers } = store.transport as unknown as { handlers: { onNotification: (value: unknown) => void } }
+  await act(async () => {
+    const updated = new Promise<void>(resolve => {
+      const unsubscribe = store.subscribe(() => { unsubscribe(); resolve() })
+    })
+    for (const status of statuses) handlers.onNotification({ method: 'account/changed', params: { status } })
+    await updated
+  })
+}
 it('keeps Account identity and desk lifecycle with one always available Mobile link', () => {
   mount()
   expect(container.textContent).toContain('jane@example.com')
@@ -138,7 +148,7 @@ it('explains account deletion and keeps the account when cancelled', () => {
   act(() => button('Delete account…').click())
   const dialog = document.querySelector('[role="alertdialog"]')!
   expect(dialog.textContent).toContain('Delete your HarnessDesk account?')
-  expect(dialog.textContent).toContain('This removes the account and unlinks every desk and phone. Agents and local work on this Mac are not affected. This cannot be undone.')
+  expect(dialog.textContent).toContain('This removes the account for jane@example.com and unlinks every desk and phone. Agents and local work on this Mac are not affected. This cannot be undone.')
   expect(deleteHarnessDeskAccount).not.toHaveBeenCalled()
   act(() => button('Keep account').click())
   expect(document.querySelector('[role="alertdialog"]')).toBeNull()
@@ -150,13 +160,87 @@ it('confirms deletion through the host and follows the signed-out account state'
   const { deleteHarnessDeskAccount, store } = mount()
   act(() => button('Delete account…').click())
   await act(async () => button('Delete account').click())
-  expect(deleteHarnessDeskAccount).toHaveBeenCalledExactlyOnceWith()
+  expect(deleteHarnessDeskAccount).toHaveBeenCalledExactlyOnceWith({ accountId: 'account-jane', signInGeneration: 'first-sign-in' })
   expect(store.getSnapshot().harnessDeskAccount?.status).toBe('signedOut')
   expect(document.querySelector('[role="alertdialog"]')).toBeNull()
   expect(button('Sign in…')).toBeDefined()
   expect(button('Delete account…')).toBeUndefined()
   expect(container.textContent).not.toContain('jane@example.com')
   expect(container.textContent).not.toContain('iPhone')
+})
+
+it('names the account in the deletion question without showing a hidden address', () => {
+  mount(account, false, false, 'off', false, true)
+  act(() => button('Delete account…').click())
+  const dialog = document.querySelector('[role="alertdialog"]')!
+  expect(dialog.textContent).toContain('the account for Jane Doe')
+  expect(dialog.textContent).not.toContain('jane@example.com')
+})
+
+it('keeps deletion unavailable when the host has no sign-in generation', () => {
+  mount({ ...account, signInGeneration: undefined })
+  expect(button('Delete account…').disabled).toBe(true)
+})
+
+it('asks once and deletes the confirmed sign-in without an account ID', async () => {
+  const { deleteHarnessDeskAccount } = mount({ ...account, account: { ...account.account!, id: undefined } })
+  expect(button('Delete account…').disabled).toBe(false)
+  act(() => button('Delete account…').click())
+  await act(async () => button('Delete account').click())
+  expect(deleteHarnessDeskAccount).toHaveBeenCalledExactlyOnceWith({ signInGeneration: 'first-sign-in' })
+  expect(document.querySelector('[role="alertdialog"]')).toBeNull()
+})
+
+it.each(['Delete account', 'Sign out'])('keeps the %s question open when the same sign-in gains an account ID', async action => {
+  const store = new AppStore('ws://localhost:0/')
+  const before = { ...account, account: { ...account.account!, id: undefined } }
+  const signedOut = { status: 'signedOut', desk: account.desk, phones: [] }
+  const request = vi.spyOn(store.transport, 'request').mockResolvedValueOnce(before as never).mockResolvedValueOnce(signedOut as never)
+  await store.loadHarnessDeskAccount()
+  act(() => root.render(<StoreProvider store={store}><HarnessDeskAccountSection /></StoreProvider>))
+  expect(button(`${action}…`).disabled).toBe(false)
+  act(() => button(`${action}…`).click())
+  const dialog = document.querySelector('[role="alertdialog"]')
+  expect(dialog).not.toBeNull()
+
+  await publishAccountStatuses(store, account)
+  expect(document.querySelector('[role="alertdialog"]')).toBe(dialog)
+  await act(async () => button(action).click())
+  if (action === 'Delete account') {
+    expect(request).toHaveBeenLastCalledWith('account/delete', { accountId: 'account-jane', signInGeneration: 'first-sign-in' })
+  } else {
+    expect(request).toHaveBeenLastCalledWith('account/signOut', {})
+  }
+})
+
+it.each(['account-other', 'account-jane'])('puts away the deletion question after signing in again as %s', async accountId => {
+  const first = { ...account, account: account.account! }
+  const store = new AppStore('ws://localhost:0/')
+  const request = vi.spyOn(store.transport, 'request').mockResolvedValue(first as never)
+  await store.loadHarnessDeskAccount()
+  act(() => root.render(<StoreProvider store={store}><HarnessDeskAccountSection /></StoreProvider>))
+  act(() => button('Delete account…').click())
+  expect(document.querySelector('[role="alertdialog"]')).not.toBeNull()
+
+  await publishAccountStatuses(store, { status: 'signedOut', desk: account.desk, phones: [] },
+    { ...first, account: { ...first.account, id: accountId }, signInGeneration: 'next-sign-in' })
+  await act(async () => button('Delete account')?.click())
+  expect(request.mock.calls).toEqual([['account/status', {}]])
+  expect(document.querySelector('[role="alertdialog"]')).toBeNull()
+  act(() => button('Delete account…').click())
+  expect(document.querySelector('[role="alertdialog"]')).not.toBeNull()
+})
+
+it('puts away the sign-out question after the same account signs in again', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  const request = vi.spyOn(store.transport, 'request').mockResolvedValue(account as never)
+  await store.loadHarnessDeskAccount()
+  act(() => root.render(<StoreProvider store={store}><HarnessDeskAccountSection /></StoreProvider>))
+  act(() => button('Sign out…').click())
+  expect(document.querySelector('[role="alertdialog"]')).not.toBeNull()
+  await publishAccountStatuses(store, { ...account, signInGeneration: 'next-sign-in' })
+  expect(document.querySelector('[role="alertdialog"]')).toBeNull()
+  expect(request.mock.calls).toEqual([['account/status', {}]])
 })
 
 it.each([

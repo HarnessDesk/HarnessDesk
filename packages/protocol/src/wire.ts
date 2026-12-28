@@ -1001,6 +1001,8 @@ export interface HarnessDeskPhone {
 export interface HarnessDeskAccountStatus {
   readonly status: 'signedOut' | 'pending' | 'signedIn'
   readonly account?: { readonly id?: string; readonly nickname?: string | null; readonly name: string | null; readonly email: string | null; readonly pictureUrl: string | null; readonly pictureDataUrl?: string }
+  /** On signed-in status. Changes across sign-ins and host restarts. Older hosts omit it. */
+  readonly signInGeneration?: string
   readonly desk: { readonly name: string; readonly reachable: boolean }
   /** `openFailed`: the desk could not open the page in a browser, so the page has to be opened another way (its link, on another device). */
   readonly pending?: { readonly userCode: string; readonly verifyUrl: string; readonly expiresAt: number; readonly openFailed?: boolean }
@@ -1125,7 +1127,7 @@ export interface HostMethods {
   'account/recoverStorage': { params: Record<string, never>; result: HarnessDeskAccountStatus }
   'account/openSignIn': { params: Record<string, never>; result: HarnessDeskAccountStatus }
   'account/cancel': { params: Record<string, never>; result: HarnessDeskAccountStatus }
-  'account/delete': { params: Record<string, never>; result: HarnessDeskAccountStatus }
+  'account/delete': { params: { readonly accountId?: string; readonly signInGeneration: string }; result: HarnessDeskAccountStatus }
   'account/signOut': { params: { readonly localOnly?: boolean }; result: HarnessDeskAccountStatus }
   'account/unlinkPhone': { params: { readonly deviceId: string }; result: HarnessDeskAccountStatus }
   'account/updateProfile': { params: { readonly nickname: string | null }; result: HarnessDeskAccountStatus }
