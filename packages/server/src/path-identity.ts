@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { realpathSync, statSync } from 'node:fs'
-import { isAbsolute, relative, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 import { errnoOf, NOTHING_HERE } from './errno.js'
 
@@ -55,6 +55,13 @@ export const canonicalPath = (path: string): string => {
   }
   paths?.set(path, canonical)
   return canonical
+}
+
+/** The same for a folder that may be gone or moved aside for a moment: what is left of its path is resolved. */
+export const canonicalPlace = (path: string): string => {
+  const whole = resolve(path), up = dirname(whole)
+  if (up === whole) return whole
+  try { return realpathSync.native(whole) } catch { return join(canonicalPlace(up), basename(whole)) }
 }
 
 export const sameCanonicalPath = (left: string, right: string): boolean =>

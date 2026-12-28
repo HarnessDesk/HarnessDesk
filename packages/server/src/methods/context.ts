@@ -530,6 +530,8 @@ export interface HostContext {
 
   readonly sessions: {
     interrupt(runtime: RuntimeId, live: AgentSession): Promise<void>
+    /** Takes back every approval and question a conversation still waits on. Its agent is told, and nobody waits for it. */
+    withdrawQuestions(runtime: RuntimeId, id: SessionId, reason: string): Promise<void>
     archive(params: HostParams<'session/archive'>): Promise<HostResult<'session/archive'>>
     delete(params: HostParams<'session/delete'>): Promise<HostResult<'session/delete'>>
     terminalFolder(runtime: RuntimeId, id: SessionId, cwd: string, expected?: WorkspaceFolderBinding): Promise<WorkspaceFolderBinding>

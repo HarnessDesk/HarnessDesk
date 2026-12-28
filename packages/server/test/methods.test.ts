@@ -837,7 +837,8 @@ test('removal keeps a document saved in one submodule while rechecking another',
   const lstat = fsPromises.lstat
   let markerReads = 0
   t.mock.method(fsPromises, 'lstat', (async (...args: Parameters<typeof lstat>) => {
-    if (args[0] === marker && ++markerReads === 2) await fsPromises.writeFile(document, 'saved during review\n')
+    // The inventory's own reads of it, one for each look; Git's view of the module reads the same file for itself.
+    if (args[0] === marker && (args[1] as { bigint?: boolean } | undefined)?.bigint && ++markerReads === 2) await fsPromises.writeFile(document, 'saved during review\n')
     return lstat(...args)
   }) as typeof lstat)
   syncBuiltinESMExports()
@@ -848,7 +849,7 @@ test('removal keeps a document saved in one submodule while rechecking another',
     t.mock.restoreAll()
     syncBuiltinESMExports()
   }
-  assert.ok(markerReads >= 2, String(markerReads))
+  assert.equal(markerReads, 2)
   assert.ok(existsSync(document), 'removal deleted the document saved in the first submodule')
   assert.equal((outcome as { wireCode?: string }).wireCode, 'worktreeChanged')
 })

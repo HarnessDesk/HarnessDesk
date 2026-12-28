@@ -16,7 +16,7 @@ import { assertGitWouldRemove, assertHead, assertWorktreeInPlace, changes, mainE
 
 import { gitReason } from './git-reason.js'
 import { worktreeEntryOf, type Checkout } from './worktree-entry.js'
-import { prepareRemoval } from './worktree-removal.js'
+import { prepareRemoval, whileRemoving } from './worktree-removal.js'
 import { parsePorcelain } from './porcelain.js'
 import { isWithinPath } from './path-confinement.js'
 import { holdRoots, isMissingWorkspaceFileError, rootHeld } from './workspace.js'
@@ -948,7 +948,7 @@ const removeInRepository = async (
   assertWorktreeInPlace(path, target)
   try {
     // Nor can what is cut off be finished, so Git is given all the time it needs: killed, it leaves half.
-    await personGit(root, ['worktree', 'remove', ...(force ? ['--force'] : []), target], 0)
+    await whileRemoving(target, () => personGit(root, ['worktree', 'remove', ...(force ? ['--force'] : []), target], 0))
   } catch (error) {
     fail('Could not remove the worktree', error)
   }

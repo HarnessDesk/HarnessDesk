@@ -295,10 +295,17 @@ const stopRunning = async (ctx: HostContext, runtime: RuntimeId, id: SessionId):
   // The agent answers a stop when it has taken it, and ends its work a moment later.
   const ends = Date.now() + STOP_WAIT_MS
   const over = async (goesOn: () => boolean): Promise<void> => { while (goesOn() && Date.now() < ends) await new Promise(resolve => setTimeout(resolve, 50)) }
-  if (ctx.stillRunning.works(runtime, id)) {
-    await stopAsPerson(ctx, { runtime, sessionId: id })
-    await over(() => ctx.stillRunning.works(runtime, id))
+  // A question nobody will answer now must not hold up the stop, nor stay behind when its turn is over.
+  const withdraw = (): Promise<void> => ctx.sessions.withdrawQuestions(runtime, id, 'It was stopped in the archive.')
+  await withdraw()
+  // One that is only starting has nothing to interrupt yet.
+  await over(() => ctx.stillRunning.turn(runtime, id) === 'starting')
+  if (ctx.stillRunning.turn(runtime, id) === 'running') {
+    // It can end by itself in the same moment.
+    await stopAsPerson(ctx, { runtime, sessionId: id }).catch((error: unknown) => { if (ctx.stillRunning.turn(runtime, id)) throw error })
+    await over(() => ctx.stillRunning.turn(runtime, id) !== null)
   }
+  await withdraw()
   await Promise.all(ctx.stillRunning.tasks(runtime, id).map(task => stopTask(ctx, { runtime, sessionId: id, taskId: task.id })))
   await over(() => ctx.stillRunning.tasks(runtime, id).length > 0)
   const { terminals } = await stillRunning(ctx, runtime, id)
@@ -316,13 +323,13 @@ const settleArchived = async (ctx: HostContext, runtime: RuntimeId, id: SessionI
   // What archiving does with the worktree is the person's setting
   // (Settings › Archive); removing it, branch kept, is the default.
   const mode = archiveWorktreeOf(ctx.state.state.preferences)
-  const { terminals, running } = await stillRunning(ctx, runtime, id)
+  const { terminals, running, runs } = await stillRunning(ctx, runtime, id)
   if (running) {
     let left = leftRunning.get(ctx)
     if (!left) leftRunning.set(ctx, left = new Map())
     left.set(sessionKey(runtime, id), { runtime, sessionId: id })
     const stays = mode !== 'keep' && await ctx.sessionWorktrees.holdRunning(runtime, id)
-    return { running, ...(stays ? { warning: 'Its worktree stays.' } : {}) }
+    return { running, runs: runs!, ...(stays ? { warning: 'Its worktree stays.' } : {}) }
   }
   if (mode === 'keep') {
     await ctx.sessionWorktrees.reconcile(runtime, id)
@@ -340,8 +347,8 @@ const archivedRunning = async (ctx: HostContext): Promise<HostResult<'session/ar
   // One can begin again in the archive too: a message set for later goes out.
   const asked = new Map([...left ?? [], ...ctx.stillRunning.conversations().map(at => [sessionKey(at.runtime, at.sessionId), at] as const)])
   for (const [key, at] of asked) {
-    const { running, detail } = ctx.sessionIndex.archived(at.runtime, at.sessionId) ? await stillRunning(ctx, at.runtime, at.sessionId) : {} as Partial<RunsFor>
-    if (running) found.push({ ...at, title: ctx.sessionIndex.title(at.runtime, at.sessionId), running, ...(detail ? { detail } : {}) })
+    const { running, runs, detail } = ctx.sessionIndex.archived(at.runtime, at.sessionId) ? await stillRunning(ctx, at.runtime, at.sessionId) : {} as Partial<RunsFor>
+    if (running) found.push({ ...at, title: ctx.sessionIndex.title(at.runtime, at.sessionId), running, runs: runs!, ...(detail ? { detail } : {}) })
     else left?.delete(key)
   }
   return found
@@ -369,11 +376,18 @@ export const leaveArchiveToSend = async (ctx: HostContext, params: { runtime: Ru
 }
 
 /** Shared allocation path; the optional receipt is host-only and marks the runtime effect. */
-export async function createConversation(ctx: HostContext, params: HostParams<'session/create'>, effectStarted?: EffectStarted,
+export function createConversation(ctx: HostContext, params: HostParams<'session/create'>, effectStarted?: EffectStarted,
   /** The handle the creation attached, handed over the moment it is attached, before any later await. */
   attached?: (live: AgentSession) => void,
   /** Host-only proof of the opening choices before a brief becomes usable. */
   admit?: (live: AgentSession) => Promise<void>): Promise<HostResult<'session/create'>> {
+  const create = () => createIn(ctx, params, effectStarted, attached, admit)
+  // Until the desk holds it, only this says that the folder is in use.
+  return typeof params.options.cwd === 'string' ? ctx.stillRunning.starting(params.options.cwd, null, create) : create()
+}
+
+const createIn = async (ctx: HostContext, params: HostParams<'session/create'>, effectStarted: EffectStarted | undefined,
+  attached: ((live: AgentSession) => void) | undefined, admit: ((live: AgentSession) => Promise<void>) | undefined): Promise<HostResult<'session/create'>> => {
   // Before any runtime is handed it, here and in a reopen or a fork. The
   // adapters pass a cwd on as given, and an agent reads a relative one
   // against its own working directory, which it has from this process:
@@ -470,7 +484,13 @@ export async function createConversation(ctx: HostContext, params: HostParams<'s
 }
 
 /** The window and paired devices share the native fork and its inherited limits. */
-export async function forkConversation(ctx: HostContext, params: HostParams<'session/fork'>, effectStarted?: EffectStarted): Promise<Session> {
+export function forkConversation(ctx: HostContext, params: HostParams<'session/fork'>, effectStarted?: EffectStarted): Promise<Session> {
+  const fork = () => forkFrom(ctx, params, effectStarted)
+  const cwd = params.options?.cwd ?? ctx.registry.get(params.runtime, params.sessionId)?.session.cwd ?? ctx.sessionIndex.get(params.runtime, params.sessionId)?.cwd
+  return typeof cwd === 'string' ? ctx.stillRunning.starting(cwd, null, fork) : fork()
+}
+
+const forkFrom = async (ctx: HostContext, params: HostParams<'session/fork'>, effectStarted?: EffectStarted): Promise<Session> => {
   if (ctx.briefs.readOnly(params.runtime, params.sessionId)) throw new Error('Start a new conversation to work outside this read-only conversation.')
   assertAbsoluteCwd(params.options)
   const runtime = ctx.runtimes.resolve(params)

@@ -5,7 +5,7 @@ import { promisify } from 'node:util'
 
 import { automaticMutationConfig } from './git-hardening.js'
 import { gitSaid } from './git-reason.js'
-import { samePath } from './path-identity.js'
+import { samePath, worktreePathWithin } from './path-identity.js'
 import { existsSync, lstat, readdir, readFile, realpath, renameSync, rm, rmSync, writeFileSync } from './plain-fs.js'
 import { CHECKOUT_TIMEOUT_MS, gitLink, worktreeEntryOf, type Checkout } from './worktree-entry.js'
 
@@ -86,7 +86,7 @@ export const prepareRemoval = async (main: string, path: string, locked = false)
   const { entry } = await worktreeEntryOf(path)
   const args = ['worktree', 'remove', '--force', ...(locked ? ['--force'] : []), path]
   const command = ['-C', main, ...await automaticMutationConfig(main, args), ...args]
-  return (look, ready) => removePrepared({ path, entry, command, locked, look, ready })
+  return (look, ready) => whileRemoving(path, () => removePrepared({ path, entry, command, locked, look, ready }))
 }
 
 /**
@@ -104,6 +104,22 @@ const askGit = async (command: readonly string[], stands: () => Promise<boolean>
       await new Promise(resolve => setTimeout(resolve, 50))
     }
   }
+}
+
+/** The removals at work, by the path of the worktree each takes away. */
+const going = new Map<string, Promise<void>>()
+/** For a removal: whoever wants to begin something in the folder meanwhile waits for its end (`removalAt`). */
+export const whileRemoving = async <T>(path: string, work: () => Promise<T>): Promise<T> => {
+  let over = (): void => {}
+  going.set(path, new Promise(resolve => { over = resolve }))
+  try { return await work() } finally { going.delete(path); over() }
+}
+/** Whether any removal is at work. Nothing has to be asked of the disk to know that. */
+export const removesNow = (): boolean => going.size > 0
+/** The removal at work on the worktree a folder is in, or null. `folder` is resolved, as far as it is there. */
+export const removalAt = (folder: string): Promise<void> | null => {
+  for (const [path, work] of going) if (worktreePathWithin(path, folder)) return work
+  return null
 }
 
 const removePrepared = async ({ path, entry, command, locked, look, ready }: {

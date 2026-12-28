@@ -67,6 +67,7 @@ const removeWorktree = async (ctx: HostContext, path: string, { root, branch, he
       ...ctx.registry.snapshot().filter(session => pathWithin(path, canonicalPath(session.cwd))).map(session => ({ name: nameOf(session.runtime, session.id), listed: true })),
     ]
     if (there.some(({ name, listed }) => name !== own && (listed || !before.has(name)))) throw new Kept('another chat was started in it')
+    if (ctx.stillRunning.in(path).some(({ kind }) => kind !== 'terminal')) throw new Kept('something is running in it')
   }
   const entry = (await ctx.worktrees.list(root)).find(tree => canonicalPath(tree.path) === path)
   if (!entry) return

@@ -1,6 +1,6 @@
 import type { DatabaseSync, StatementSync } from 'node:sqlite'
 
-import { sameWorkspaceFolderIdentity, browserProfileStorageName, sessionBrowserProfile, sessionIndexCursorOf, type HistoryImportState, type HistorySummary, type HostParams, type HostResult, type Page, type RepoInfo, type RuntimeId, type SessionId, type SessionSummary, type WorkspaceFolderBinding, type WorktreeChat } from '@harnessdesk/protocol'
+import { sameWorkspaceFolderIdentity, browserProfileStorageName, sessionBrowserProfile, sessionIndexCursorOf, sessionLabel, type HistoryImportState, type HistorySummary, type HostParams, type HostResult, type Page, type RepoInfo, type RuntimeId, type SessionId, type SessionSummary, type WorkspaceFolderBinding, type WorktreeChat } from '@harnessdesk/protocol'
 import { arrayOf, isBoolean, isNumber, isString, literalUnion, optional, optionalNullable, shape, tryParse, userContentValidator, type SessionQueue } from '@harnessdesk/protocol'
 
 import { dropSessionBody, openSessionDatabase } from './session-database.js'
@@ -81,6 +81,7 @@ export interface SessionWorktreeRecord {
 }
 
 interface StorageWorktreeOwner { runtime: RuntimeId; id: SessionId; updatedAt: number | null; pinned: number }
+const nameOf = ({ title, preview }: { readonly title: string | null; readonly preview: string | null }): string | null => sessionLabel(title, preview, '') || null
 export type IndexedWorktree = SessionWorktreeRecord & StorageWorktreeOwner & { title: string | null; hidden: boolean }
 const windowsPaths = process.platform === 'win32'
 
@@ -930,6 +931,12 @@ export class SessionIndex {
     return row ? summaryOf(row) : null
   }
 
+  /** What the list calls a conversation: its title, or its first message. Null when it has neither. */
+  called(runtime: RuntimeId, id: SessionId): string | null {
+    const row = this.#row(runtime, id)
+    return row ? nameOf(row) : null
+  }
+
   turnReverted(runtime: RuntimeId, id: SessionId, turn: string): boolean {
     return this.#db.prepare('SELECT 1 FROM reverted_turns WHERE runtime=? AND id=? AND turn=?').get(runtime, id, turn) !== undefined
   }
@@ -987,11 +994,12 @@ export class SessionIndex {
 
   storageWorktrees(path?: string): readonly IndexedWorktree[] {
     const indexedPath = windowsPaths ? 'worktree_path_key(w.path)' : 'w.path'
-    return this.#db.prepare(`SELECT w.runtime,w.id,w.path,w.branch,w.root,w.state,COALESCE(s.title,w.title) AS title,
+    const rows = this.#db.prepare(`SELECT w.runtime,w.id,w.path,w.branch,w.root,w.state,COALESCE(s.title,w.title) AS title,s.preview,
       COALESCE(s.updated_at,w.updated_at) AS updatedAt,(s.id IS NULL OR s.removed_at IS NOT NULL) AS hidden,(p.id IS NOT NULL) AS pinned
       FROM session_worktrees w LEFT JOIN sessions s USING(runtime,id) LEFT JOIN session_pins p ON p.runtime=w.runtime AND p.id=w.id
       ${path === undefined ? '' : `WHERE ${indexedPath}=?`}`)
-      .all(...(path === undefined ? [] : [worktreePathKey(path)])) as unknown as IndexedWorktree[]
+      .all(...(path === undefined ? [] : [worktreePathKey(path)])) as unknown as (IndexedWorktree & { preview: string | null })[]
+    return rows.map(({ preview, ...row }) => ({ ...row, title: nameOf({ title: row.title, preview }) }))
   }
 
   storageCache(): { count: number; bytes: number } {

@@ -90,7 +90,7 @@ test('a worktree listed in the history stays while something runs in it, also wh
   const ours = await createDetached(repo, { name: 'draft', at: (await git(repo, 'rev-parse', 'HEAD')).trim(), stateDir: state })
   const own = join(beside, 'own')
   await git(repo, 'worktree', 'add', '-q', '-b', 'own', own)
-  for (const path of [ours, own]) for (const kind of ['task', 'turn'] as const) for (const late of [false, true]) {
+  for (const path of [ours, own]) for (const kind of ['task', 'working'] as const) for (const late of [false, true]) {
     let asked = 0
     class Runs extends StillRunning {
       override in(): readonly RunsHere[] { return late && asked++ === 0 ? [] : [{ kind, chat: null }] }

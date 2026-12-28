@@ -171,9 +171,9 @@ export class Terminals {
   }
 
   /** The open terminals of a conversation and, when nobody else uses it, of its worktree. One at its prompt runs nothing. */
-  async activity(owner: string, folder: string | null): Promise<TerminalActivity> {
+  async activity(owner: string | null, folder: string | null): Promise<TerminalActivity> {
     const open = this.#open()
-    const mine = open.filter(record => record.owner === owner || folder !== null && pathWithin(folder, canonicalPath(record.cwd)))
+    const mine = open.filter(record => owner !== null && record.owner === owner || folder !== null && pathWithin(folder, canonicalPath(record.cwd)))
     const ids = mine.map(record => record.id), names = new Set<string>()
     let untold = 0, busy = 0
     for (const { command } of mine) if (command !== null) { busy++; names.add(command.length > 60 ? `${command.slice(0, 59)}…` : command) }
