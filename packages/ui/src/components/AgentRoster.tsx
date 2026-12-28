@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 
-import type { AgentEntry, AgentOrigin, AuthoringPending, WorkspaceEntry } from '@harnessdesk/protocol'
+import { workspaceFolderIdentityKey, type AgentEntry, type AgentOrigin, type AuthoringPending, type WorkspaceEntry } from '@harnessdesk/protocol'
 
 import {
   agentCheckoutRoot,
@@ -110,7 +110,7 @@ export const AgentsRosterSection = ({
     </>
     return (
       <AgentPage
-        key={JSON.stringify([snapshot.agentsProject, snapshot.workspace?.realPath, snapshot.workspace?.folderIdentity, checkout, opened.path])}
+        key={JSON.stringify([snapshot.agentsProject, snapshot.workspace?.realPath, workspaceFolderIdentityKey(snapshot.workspace?.folderIdentity), checkout, opened.path])}
         entry={opened}
         onBack={() => {
           setOpen(null)

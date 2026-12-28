@@ -109,6 +109,24 @@ test('a folder moved to another known place is found by its recorded identity', 
   assert.equal(where?.state === 'missing' && where.found, after)
 })
 
+test('a moved folder is offered over a copy of its disk, and neither is offered when the two cannot be told apart', async () => {
+  const gone = '/work/app', moved = '/work/app-renamed', copy = '/Volumes/copy/app'
+  const disk = (numbers: Record<string, number>) => async (path: string) => {
+    if (numbers[path] === undefined) throw Object.assign(new Error('gone'), { code: 'ENOENT' })
+    return { path, identity: `${numbers[path]}:42:1700000000000000000` }
+  }
+  const look = async (numbers: Record<string, number>) => {
+    const [where] = await locateFolders([gone], {
+      home: '/Users/dev', reader: disk(numbers),
+      known: [{ path: gone, identity: '16777233:42:1700000000000000000', name: 'app' }, { path: copy, name: 'app' }, { path: moved, name: 'app' }],
+    })
+    return where && 'found' in where ? where.found : undefined
+  }
+  assert.equal(await look({ [copy]: 16777240, [moved]: 16777233 }), moved)
+  assert.equal(await look({ [copy]: 16777240, [moved]: 16777234 }), null)
+  assert.equal(await look({ [moved]: 16777234 }), moved)
+})
+
 test('folderAbsence reads only the disk failures that mean gone or not ours', () => {
   assert.equal(folderAbsence(Object.assign(new Error('x'), { code: 'ENOENT' })), 'missing')
   assert.equal(folderAbsence(Object.assign(new Error('x'), { code: 'ENOTDIR' })), 'missing')

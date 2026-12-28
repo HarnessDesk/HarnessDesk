@@ -1,5 +1,6 @@
 import {
   effortWord,
+  sameWorkspaceFolderIdentity,
   isCeilingLevel,
   type AgentEntry,
   type AgentEntryIdentity,
@@ -83,7 +84,7 @@ export const agentCheckoutRoot = (workspace: WorkspaceEntry | null): string | nu
   !workspace || workspace.requiresOpen ? null : workspace.checkoutRoot ?? workspace.realPath ?? workspace.path
 
 export const sameAgentsWorkspace = (a: WorkspaceEntry | null, b: WorkspaceEntry | null): boolean =>
-  a?.path === b?.path && a?.realPath === b?.realPath && a?.folderIdentity === b?.folderIdentity &&
+  a?.path === b?.path && a?.realPath === b?.realPath && sameWorkspaceFolderIdentity(a?.folderIdentity, b?.folderIdentity) &&
   a?.requiresOpen === b?.requiresOpen && (a?.checkoutRoot ?? null) === (b?.checkoutRoot ?? null)
 
 /** An Agent's name, or its folder's when its file names none or will not parse. */

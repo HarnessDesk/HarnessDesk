@@ -5,7 +5,7 @@ import { FolderOpenIcon, TrashIcon } from './Icons'
 import { DestinationBar } from '../panels/destination-page'
 import { useEffect, useState } from 'react'
 
-import type { AgentEntry, GoalId, GoalView, WorkspaceFolderBinding } from '@harnessdesk/protocol'
+import { sameWorkspaceFolderIdentity, type AgentEntry, type GoalId, type GoalView, type WorkspaceFolderBinding } from '@harnessdesk/protocol'
 
 import { agentName, ceilingWords, projectName } from '../lib/agents'
 import { shortPath } from '../lib/paths'
@@ -54,7 +54,7 @@ export const ProjectPage = ({ root, onBack }: { readonly root: string; readonly 
   const bound = projectActionFolder(snapshot, root)
   const path = bound?.path, identity = bound?.identity
   const opened = snapshot.workspace
-  const current = Boolean(bound && opened?.realPath === path && (!identity || opened?.folderIdentity === identity))
+  const current = Boolean(bound && opened?.realPath === path && (!identity || sameWorkspaceFolderIdentity(opened?.folderIdentity, identity)))
   const selected = current ? opened : listed
   const repo = selected?.realPath === path ? selected?.repo : null
   const active = useDestinationActive()
@@ -68,7 +68,7 @@ export const ProjectPage = ({ root, onBack }: { readonly root: string; readonly 
     }, () => { if (live) setChecked({ folder, available: false }) })
     return () => { live = false }
   }, [active, store, path, identity, listed?.folderIdentity, snapshot.unavailableWorkspaceFolder])
-  const available = checked?.folder.path === path && checked?.folder.identity === identity ? checked?.available : undefined
+  const available = checked?.folder.path === path && sameWorkspaceFolderIdentity(checked?.folder.identity, identity) ? checked?.available : undefined
   // A folder that is gone is said as gone, with the way back; nothing below asks Git about it.
   const located = useFolderWhereabouts([root])(root)
   const absent = absentFolder(located)

@@ -1,4 +1,4 @@
-import { sessionKey, type SessionSummary } from '@harnessdesk/protocol'
+import { sessionKey, sameWorkspaceFolderIdentity, workspaceFolderIdentityKey, type SessionSummary } from '@harnessdesk/protocol'
 
 import type { AppSnapshot } from '../state/snapshot'
 
@@ -10,7 +10,7 @@ export const measuredSessionFolder = (row: Folder): string => row.folderBinding?
 
 /** Two different directories can occupy the same pathname over a conversation's lifetime. */
 export const sameSessionFolder = (a: Folder, b: Folder): boolean =>
-  measuredSessionFolder(a) === measuredSessionFolder(b) && a.folderBinding?.identity === b.folderBinding?.identity
+  measuredSessionFolder(a) === measuredSessionFolder(b) && sameWorkspaceFolderIdentity(a.folderBinding?.identity, b.folderBinding?.identity)
 
 /** A runtime's live body can omit the folder retained in its own indexed row. */
 export function sessionFolderRecord(snapshot: History, row: SessionSummary): SessionSummary {
@@ -28,7 +28,7 @@ const unavailable = (path: string): string => `This conversation's original fold
 
 export function missingSessionFolder(row: Folder & Pick<SessionSummary, 'runtime' | 'id'>, snapshot: Availability & Pick<AppSnapshot, 'retainedFolderSessions'>): string | null {
   if (snapshot.retainedFolderSessions.has(sessionKey(row.runtime, row.id))) return null
-  const path = measuredSessionFolder(row), identity = row.folderBinding?.identity
+  const path = measuredSessionFolder(row), identity = workspaceFolderIdentityKey(row.folderBinding?.identity)
   if (identity) {
     const observed = snapshot.boundFolderStates.get(path)?.get(identity)
     if (observed !== undefined) return observed
@@ -45,7 +45,7 @@ export function measureSessionFolders(snapshot: Availability, rows: readonly Fol
   for (const row of rows) {
     const path = measuredSessionFolder(row)
     if (!path || (row.folderBinding && row.folderGone === undefined)) continue
-    const gone = row.folderGone === true, identity = row.folderBinding?.identity
+    const gone = row.folderGone === true, identity = workspaceFolderIdentityKey(row.folderBinding?.identity)
     if (identity) {
       const states = changed.get(path) ?? snapshot.boundFolderStates.get(path)
       const before = states?.get(identity)
