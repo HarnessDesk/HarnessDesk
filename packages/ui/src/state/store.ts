@@ -3780,7 +3780,6 @@ export class AppStore {
         if (outcome?.warning) kept++
         this.#changeHistory([{ ...summary, archived: true }])
         const key = sessionKey(summary.runtime, summary.id)
-        lineNotes.clear(key)
         // At once: by the end of a long list the person may be somewhere else.
         if (this.#closeArchived(key)) this.newProjectDraft()
         done.push(summary)
@@ -5062,7 +5061,6 @@ export class AppStore {
 
   #archiveHistory(runtime: RuntimeId, id: SessionId): void {
     const key = sessionKey(runtime, id)
-    lineNotes.clear(key)
     const live = this.#snapshot.sessions.get(key)
     const row = this.#snapshot.historyIdentity.find(one => sessionKey(one.runtime, one.id) === key)
       ?? (live ? summaryOfSession(live) : null)
@@ -6825,8 +6823,8 @@ export class AppStore {
    * again for a conversation it never showed.
    */
   #dropRemoved(key: SessionKey, deleted: boolean): void {
-    // Notes written on its diff were for its agent, which is gone.
-    lineNotes.clear(key)
+    // Notes on its diff wait in this window: Undo and Archive can bring the conversation back.
+    if (deleted) lineNotes.clear(key)
     if (this.#snapshot.adjacentSession?.key === key) this.closeAdjacentSession()
     const released = this.#releasedTranscripts.get(key)
     const removal = this.#sessionRemovalRevisions.get(key) ?? 0
