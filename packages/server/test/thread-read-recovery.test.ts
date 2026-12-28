@@ -275,6 +275,11 @@ for (const saveFails of [false, true]) test(`a genuine replay conflict stays rea
   assert.deepEqual(db.read(created.runtime, created.id), durable, 'the conflict never writes over the durable body')
   assert.match(JSON.stringify(logs), /replay-conflict/)
   assert.doesNotMatch(JSON.stringify(logs), /new unsaved answer|conflicting answer/)
+  const conflictLog = logs.find(entry => JSON.stringify(entry).includes('replay-conflict'))
+  assert.deepEqual(conflictLog, ['Conversation history pending', {
+    reason: 'replay-conflict', runtime: created.runtime, sessionId: created.id, kept: 'desk',
+    differences: { deskTurns: 1, replayTurns: 1, deskItems: { assistantMessage: 1 }, replayItems: { assistantMessage: 1 } },
+  }])
   runtime.emit({ type: 'item/delta', sessionId: created.id, turnId: turn.id, itemId: itemId('answer'),
     delta: { kind: 'assistantText', text: ' with later activity' } })
   // The runtime replays the body, without the host's read-projection mark.

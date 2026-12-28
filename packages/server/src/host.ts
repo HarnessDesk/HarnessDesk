@@ -415,7 +415,7 @@ import { acquireDeskWriter } from './goals/writer-lease.js'
 import { carryCardWork } from './card-claims.js'
 import { declinedRequest, Team, type TeamPeer, type TeamSender, type TeamTurnFailure } from './team.js'
 import { transcriptSessionFacts, TranscriptSaveRefusedError, TranscriptStore } from './transcripts.js'
-import { conflictsWithRunningPrompt, reconcileProseReplay } from './reconcile-prose.js'
+import { conflictsWithRunningPrompt, reconcileProseReplay, replayDifferences } from './reconcile-prose.js'
 import { adoptNativeReplay, replayCoversPeople } from './adopt-replay.js'
 import { HistoryImport } from './history-import.js'
 import { SESSION_REMOVE_UNDO_MS, SessionIndex } from './session-index.js'
@@ -16647,7 +16647,7 @@ export class Host {
   }
 
   /** Keep the retained body and all pending observations until a replay is proven safe. */
-  #quarantineTranscriptReplay(held: SessionRecord, runtime: RuntimeId): { runtime: RuntimeId; id: SessionId; owner: object; capture: PendingTranscript } {
+  #quarantineTranscriptReplay(held: SessionRecord, runtime: RuntimeId, replay?: Session): { runtime: RuntimeId; id: SessionId; owner: object; capture: PendingTranscript } {
     const key = `${held.bodyGeneration}\u0000${held.bodyAuthorityEpoch}`
     const owner = {}, capture = new PendingTranscript({ runtime: String(runtime), sessionId: String(held.session.id), owner })
     if (!capture.retainLocal(held.session, owner)) throw new Error('Cannot protect the current conversation body')
@@ -16657,7 +16657,9 @@ export class Host {
     const conflict = { runtime, id: held.session.id, owner, capture }
     this.#conflictingTranscripts.set(key, conflict)
     held.transcriptIncomplete = true
-    this.#logger.warn('Conversation history pending', { reason: 'replay-conflict', runtime, sessionId: held.session.id })
+    if (replay) this.#logger.warn('Conversation history pending', {
+      reason: 'replay-conflict', runtime, sessionId: held.session.id, kept: 'desk', differences: replayDifferences(held.session.turns, replay.turns),
+    })
     this.#transcripts.protectPending(runtime, held.session.id, held.bodyGeneration, held.bodyAuthorityEpoch)
     this.#invalidateTranscriptCache(held)
     return conflict
@@ -16726,48 +16728,54 @@ export class Host {
     if (held) {
       const key = `${held.bodyGeneration}\u0000${held.bodyAuthorityEpoch}`
       let conflict = this.#conflictingTranscripts.get(key)
-      // A complete replay from the agent's own record releases a quarantine
-      // too, by becoming the body (decisions, 2026-12-12). Never mid-turn.
-      if (conflict && event.type === 'session/started' && held.running.size === 0 &&
+      if (conflict && event.type === 'session/started' &&
           ![...this.#conflictingTranscripts.keys()].some(entry => entry !== key && entry.startsWith(`${held.bodyGeneration}\u0000`))) {
-        const adopted = this.#adoptableReplay(held, runtime, event.session, conflict.capture)
-        if (adopted) {
-          const previous = held.session
+        const replay = event.session, previous = held.session
+        const quiet = held.running.size === 0
+        const full = replay.runtime === runtime && replay.itemsLoaded && !replay.partialHistory && previous.itemsLoaded
+        const exact = full && isDeepStrictEqual(replay.turns, previous.turns)
+        const candidate = full && !exact && quiet ? reconcileProseReplay(replay, previous) : undefined
+        const agrees = exact || (candidate?.kind === 'reconciled' &&
+          canonicalTranscriptBody(candidate.session.turns).canonical === canonicalTranscriptBody(previous.turns).canonical)
+        // Release an agreeing replay only when the store can also account for
+        // the local activity captured at this epoch. Keep the retained turns.
+        if (agrees) {
           const { historyPending: _pending, ...complete } = previous
-          held.session = { ...complete, turns: adopted.turns }
+          held.session = complete
           held.transcriptIncomplete = false
-          if (this.#transcripts.adoptReplay(held.session, held.bodyGeneration, held.bodyAuthorityEpoch)) {
+          if (this.#transcripts.resumeAfterReplay(complete, held.bodyGeneration, held.bodyAuthorityEpoch, conflict.capture)) {
             this.#conflictingTranscripts.delete(key)
             conflict = undefined
             this.#invalidateTranscriptCache(held)
-            event = { ...event, session: adopted }; replaceReplayTurns = true; adoptedReplay = true
+            event = { ...event, session: { ...replay, turns: complete.turns } }
           } else {
             held.session = previous
             held.transcriptIncomplete = true
           }
-        }
-      }
-      // Only a full replay of this epoch's retained view can release
-      // quarantine, after the original captured items are covered too.
-      if (conflict && event.type === 'session/started' && event.session.itemsLoaded && !event.session.partialHistory &&
-          held.session.itemsLoaded && isDeepStrictEqual(event.session.turns, held.session.turns) &&
-          ![...this.#conflictingTranscripts.keys()].some(entry => entry !== key && entry.startsWith(`${held.bodyGeneration}\u0000`))) {
-        held.transcriptIncomplete = false
-        const { historyPending: _pending, ...complete } = held.session
-        held.session = complete
-        if (this.#transcripts.resumeAfterReplay(held.session, held.bodyGeneration, held.bodyAuthorityEpoch, conflict.capture)) {
-          this.#conflictingTranscripts.delete(key)
-          conflict = undefined
-          this.#invalidateTranscriptCache(held)
-        } else {
-          held.transcriptIncomplete = true
+        } else if (quiet) {
+          // A complete replay can settle a real disagreement (decisions, 2026-12-12).
+          const adopted = this.#adoptableReplay(held, runtime, replay, conflict.capture)
+          if (adopted) {
+            const { historyPending: _pending, ...complete } = previous
+            held.session = { ...complete, turns: adopted.turns }
+            held.transcriptIncomplete = false
+            if (this.#transcripts.adoptReplay(held.session, held.bodyGeneration, held.bodyAuthorityEpoch)) {
+              this.#conflictingTranscripts.delete(key)
+              conflict = undefined
+              this.#invalidateTranscriptCache(held)
+              event = { ...event, session: adopted }; replaceReplayTurns = true; adoptedReplay = true
+            } else {
+              held.session = previous
+              held.transcriptIncomplete = true
+            }
+          }
         }
       }
       const hasOldConflict = [...this.#conflictingTranscripts.keys()].some(entry => entry.startsWith(`${held.bodyGeneration}\u0000`))
       if (!conflict && ((event.type === 'session/started' && !held.transcriptIncomplete && !adoptedReplay &&
           (ambiguousProse || this.#transcripts.pendingReplayConflict(event.session, held.bodyGeneration, held.bodyAuthorityEpoch, held.session))) ||
           (held.transcriptIncomplete && hasOldConflict))) {
-        conflict = this.#quarantineTranscriptReplay(held, runtime)
+        conflict = this.#quarantineTranscriptReplay(held, runtime, !hasOldConflict && event.type === 'session/started' ? event.session : undefined)
       }
       if (conflict) {
         if (event.type === 'session/started') conflict.capture.quarantine(event, conflict.owner)
@@ -16822,7 +16830,7 @@ export class Host {
         // wins, and is saved, so a restart shows it (decisions, 2026-12-12).
         event = { ...event, session: adopted }; replaceReplayTurns = true; adoptedReplay = true
       } else if (candidate.kind === 'ambiguous') {
-        const conflict = this.#quarantineTranscriptReplay(held, runtime)
+        const conflict = this.#quarantineTranscriptReplay(held, runtime, event.session)
         conflict.capture.quarantine(event, conflict.owner)
         event = { ...event, session: { ...held.session, historyPending: true } }
       }

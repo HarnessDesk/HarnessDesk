@@ -23,7 +23,7 @@ import { DailySessionSnapshots } from './session-snapshots.js'
 import { publicationsIn, withPublications } from './publications.js'
 import { mergeReplayItem } from './replay-item.js'
 import { cutTurn, isCutOff } from './cut-turn.js'
-import { reconcileProseReplay } from './reconcile-prose.js'
+import { isReplayOfNotice, reconcileProseReplay } from './reconcile-prose.js'
 
 const SEARCH_TIME = 3000
 const SEARCH_SLICE = 10
@@ -371,8 +371,7 @@ export class TranscriptStore {
         const matches = held[0]!.items.filter(candidate => candidate.id === item.id)
         if (matches.length !== 1) return item
         const previous = matches[0]!
-        const notice = previous.type === 'notice' && item.type === 'userMessage' && item.content.length === 1 &&
-          item.content[0]?.type === 'text' && item.content[0].text === previous.text
+        const notice = isReplayOfNotice(previous, item)
           ? preserveNoticeItems([item], [previous], true)[0] ?? item : item
         const classified = preserveDeskContext([notice], [previous])[0] ?? notice
         return classified.startedAt === undefined && previous.startedAt !== undefined
