@@ -1421,7 +1421,7 @@ export const offerOf = async (
         : {}),
       signedIn,
       spent: report ? isBlocked(report) : false,
-      spentModels: report ? spentScopesOf(report) : [],
+      spentModels: report ? spentModelIdsOf(report, catalogue) : [],
       holds: Object.keys(ctx.runtimes.infoOf(runtime).ceilings ?? {}).filter(isCeilingLevel),
     },
     catalogue,
@@ -1429,17 +1429,18 @@ export const offerOf = async (
 }
 
 /**
- * The scopes of the report's own spent lanes, for the chooser to match against
- * a candidate's model. With no account-wide lane a spent scope no longer
- * spends the runtime (`bindingLane`), so a candidate asking for the very model
- * that is out has to be told here. Only the agent's own lanes: another
- * sign-in's figures (`unverified`) never decide a seat.
+ * Resolve the report's own spent scopes to candidate model ids. A runtime
+ * can report the scope by id or by a display name shared by aliases. Without
+ * a catalogue, keep the scope for an exact id match. Another sign-in's
+ * figures (`unverified`) never decide a seat.
  */
-const spentScopesOf = (report: UsageReport): readonly string[] =>
+const spentModelIdsOf = (report: UsageReport, catalogue: readonly ModelInfo[] | null): readonly string[] =>
   report.lanes.flatMap((lane) => {
-    if (!lane.scope || lane.placeholder === true) return []
-    const left = remainingOf(lane)
-    return left !== null && left <= 0 ? [lane.scope] : []
+    const scope = lane.scope
+    if (!scope || lane.placeholder === true) return []
+    if (remainingOf(lane) !== 0) return []
+    if (catalogue === null || catalogue.some((model) => model.id === scope)) return [scope]
+    return catalogue.filter((model) => model.displayName === scope).map((model) => model.id)
   })
 
 /**
