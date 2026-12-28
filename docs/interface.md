@@ -1565,10 +1565,13 @@ made, so a merge that would conflict never touches the main checkout — the
 person may have edits open there. It merges main into the worktree instead and
 stops there, where **Let the agent resolve it** hands the agent the files and
 merges once its turn ends, **Resolve myself** opens Changes, and **Abort
-merge** puts the worktree back. Merged: **Push main** or **Remove the
+merge** puts the worktree back. Merged: **Done** (the filled button, because
+nobody asked to send anything out), **Push main**, or **Remove the
 worktree…**, which is the removal dialog. **Not now** keeps the notice away
 until there is new work. It waits while a conversation in the worktree is
-working. The Git pane's conflict bar also offers **Abort merge**. When the main
+working, and while anything this chat started still runs after its turn (a
+background task, a server, sub-agents): neither the offer to merge nor a merge
+already asked for goes ahead until that ends. The Git pane's conflict bar also offers **Abort merge**. When the main
 checkout has moved to another branch, the merge leaves it there: the start
 branch only fast-forwards (main is merged into the worktree first when it has
 moved on), **Push** is not offered from a checkout on another branch, and a
@@ -2144,8 +2147,10 @@ Escape, Tab or a click outside leave it on the picker.
   cards, **Continue earlier work**, the sidebar's **Existing worktrees**,
   Settings, History's worktree list, the review dialog and **Remove worktree**
   all say the title of the chat the worktree was made for. A chat that came to
-  it later, as a reviewer does, never names it; archiving the chat keeps the
-  name, and renaming it renames the worktree. A chat with no title is said by
+  it later, as a reviewer does, never names it, nor does a Team that sat a seat
+  there; archiving the chat keeps the name, and renaming it renames the
+  worktree. Two rows that would read the same say their agent behind the name
+  where that differs, else the short id of each; no other row carries either. A chat with no title is said by
   its day and first words (**Dec 12 · why is the cart count wrong**). The
   folder and the branch are on hover, and the card's branch row says the branch
   itself. In the composer the folder chip then says the project.

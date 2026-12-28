@@ -34,7 +34,7 @@ const OWN_SHOWN = 20
 
 /** What became of a conversation's worktree, in sentences for a notice. */
 export interface WorktreeCleanup { readonly warning?: string; readonly went?: string; /** Where its folder stands, when it could not be put back. */ readonly aside?: string }
-const kept = (why: string): WorktreeCleanup => ({ warning: `The session’s separate copy of the project was kept, because ${why}.` })
+const kept = (why: string): WorktreeCleanup => ({ warning: `The session’s worktree was kept, because ${why}.` })
 
 const isClean = ({ modified, untracked, ignoredCount, commits, commitsUnread }: WorktreeChanges): boolean =>
   !modified && !untracked && !ignoredCount && !commits?.length && commitsUnread === undefined
@@ -320,7 +320,7 @@ export class SessionWorktrees {
         if (error instanceof WorktreeAsideError) return this.#aside(record.path, error)
         this.index.worktreeState(record.path, 'kept')
         const because = error instanceof WorktreeHeldError ? `, because ${whyKept(error.contents)}` : ''
-        return { warning: `The session’s separate copy of the project was kept${because}. Check it in Archive on the computer before deleting it.` }
+        return { warning: `The session’s worktree was kept${because}. Check it in Archive on the computer before deleting it.` }
       }
     }).finally(() => {
       if (this.index.isDeleted(runtime, id)) this.index.forgetTest(runtime, id)

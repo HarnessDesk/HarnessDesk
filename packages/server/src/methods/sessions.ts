@@ -220,7 +220,7 @@ export const removeConversation = async (ctx: HostContext, { runtime, sessionId 
   if (unused?.() === false) return null
   const result = ctx.sessionIndex.setRemoved(runtime, sessionId, true)
   ctx.push({ method: 'session/removed', params: { runtime, sessionId, deleted: false } })
-  return { ...result, ...(!remembered ? { warning: 'The session’s separate copy of the project was kept, because the computer could not check what is in it.' } : {}) }
+  return { ...result, ...(!remembered ? { warning: 'The session’s worktree was kept, because the computer could not check what is in it.' } : {}) }
 }
 
 /** The empty folder the desk made for a conversation that named none, by the conversation it was made for. */

@@ -110,7 +110,7 @@
 --hd-column = 736px
 --hd-composer-clearance = 0px
 --hd-composer-line = 20px
---hd-composer-max = 320px
+--hd-composer-max = 302px
 --hd-composer-min = 44px
 --hd-composer-notices-max-height = 60dvh
 --hd-composer-radius = 22px
@@ -745,7 +745,7 @@
 --hd-column = 736px
 --hd-composer-clearance = 0px
 --hd-composer-line = 20px
---hd-composer-max = 320px
+--hd-composer-max = 302px
 --hd-composer-min = 44px
 --hd-composer-notices-max-height = 60dvh
 --hd-composer-radius = 22px
@@ -1380,7 +1380,7 @@
 --hd-column = 736px
 --hd-composer-clearance = 0px
 --hd-composer-line = 20px
---hd-composer-max = 320px
+--hd-composer-max = 302px
 --hd-composer-min = 44px
 --hd-composer-notices-max-height = 60dvh
 --hd-composer-radius = 22px
@@ -2020,7 +2020,7 @@
 --hd-column = 736px
 --hd-composer-clearance = 0px
 --hd-composer-line = 20px
---hd-composer-max = 320px
+--hd-composer-max = 302px
 --hd-composer-min = 44px
 --hd-composer-notices-max-height = 60dvh
 --hd-composer-radius = 22px

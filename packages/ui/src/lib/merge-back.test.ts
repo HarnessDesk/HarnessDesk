@@ -38,8 +38,8 @@ describe('mergeBackView', () => {
 
   it('offers the push only for a merge that made a commit', () => {
     const merged = { kind: 'merged', base: 'main', commit: 'abcdef123', root: '/code/repo', summary: '' } as const
-    expect(mergeBackView(STATE, { ...merged, upToDate: false })?.choices.map((choice) => choice.id)).toEqual(['push', 'remove', 'done'])
-    expect(mergeBackView(STATE, { ...merged, upToDate: true })?.choices.map((choice) => choice.id)).toEqual(['remove', 'done'])
+    expect(mergeBackView(STATE, { ...merged, upToDate: false })?.choices.map((choice) => choice.id)).toEqual(['done', 'push', 'remove'])
+    expect(mergeBackView(STATE, { ...merged, upToDate: true })?.choices.map((choice) => choice.id)).toEqual(['done', 'remove'])
   })
 
   it('says beside a merge that landed where the person’s own edits are', () => {
@@ -51,7 +51,7 @@ describe('mergeBackView', () => {
 
   it('offers no push for a branch the main checkout does not have checked out', () => {
     const merged = { kind: 'merged', base: 'main', commit: 'abcdef123', root: '/code/repo', summary: '', upToDate: false, pushable: false } as const
-    expect(mergeBackView(STATE, merged)?.choices.map((choice) => choice.id)).toEqual(['remove', 'done'])
+    expect(mergeBackView(STATE, merged)?.choices.map((choice) => choice.id)).toEqual(['done', 'remove'])
   })
 })
 
