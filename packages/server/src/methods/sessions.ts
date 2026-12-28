@@ -504,7 +504,7 @@ export const sessionMethods = {
     const read = historyPending ? { ...record.session, historyPending: true } : record.session
     if (!record.live) await ctx.sessions.releaseBody({ runtime: read.runtime, sessionId: read.id })
     const shown = grantedSession(ctx.conversations.project(read), ctx.grants.view)
-    // About this answer only: the index, not the session, holds the mark.
+    // About this answer only: the index, not the record, holds the mark.
     return ctx.sessionIndex.archived(params.runtime, makeSessionId(params.sessionId)) ? { ...shown, keptArchived: true as const } : shown
   },
 

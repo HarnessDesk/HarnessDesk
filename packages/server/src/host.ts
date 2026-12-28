@@ -16199,8 +16199,17 @@ export class Host {
     return title != null && title !== session.title ? { ...session, title } : session
   }
 
+  /**
+   * Only the index knows what is archived: an open body never learns it, and a client lists an open conversation that
+   * does not say so. "Not archived" is said too: a client reads silence as no change, and may hold it as archived.
+   */
+  #withArchivedFact<T extends Session | SessionSummary>(session: T): T {
+    const archived = this.#sessionIndex.archived(session.runtime, session.id)
+    return archived === null || archived === session.archived ? session : { ...session, archived }
+  }
+
   #conversationProjection<T extends Session | SessionSummary>(native: T): T {
-    native = this.#withQuietFact(this.#withTestCommit(native))
+    native = this.#withArchivedFact(this.#withQuietFact(this.#withTestCommit(native)))
     const conversation = this.#sessionIndex.conversations.read({ runtime: native.runtime, sessionId: native.id })
     if (!conversation) {
       native = this.#withIndexedTitle(native)
@@ -20133,7 +20142,7 @@ export class Host {
       const { runtime, event } = notification.params
       if (event.type === 'approval/requested' || event.type === 'approval/resolved') this.#noteQuietActivity(runtime, event)
       if (event.type === 'session/started') {
-        const session = this.#withQuietFact(this.#withIndexedTitle(event.session))
+        const session = this.#withArchivedFact(this.#withQuietFact(this.#withIndexedTitle(event.session)))
         if (session !== event.session) notification = { ...notification, params: { ...notification.params, event: { ...event, session } } }
       }
     }
