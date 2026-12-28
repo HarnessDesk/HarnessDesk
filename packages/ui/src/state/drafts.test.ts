@@ -305,7 +305,7 @@ it('a failed write costs no other draft, also when images of a starting message 
   expect(after.live(a)?.text).toBe('words of another chat')
   expect(after.live(b)?.text).toContain('and then the tests')
   const [large, small] = interruptedStarts().sort((one, two) => one.id.localeCompare(two.id))
-  expect(large).toMatchObject({ text: 'Fix the parser', input: [{ type: 'text' }], detail: 'It was cut short. Too large to keep: Parser output.' })
+  expect(large).toMatchObject({ text: 'Fix the parser', input: [{ type: 'text' }], detail: 'It was cut short. Too large to keep: Parser output. Add it again to send this.', needs: 'picture' })
   expect(small!.input).toHaveLength(2)
   sessionStorage.clear(); localStorage.clear()
 })

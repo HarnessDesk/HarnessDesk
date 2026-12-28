@@ -3122,8 +3122,8 @@ with its attachments; images too large to keep are named. Closing the window or
 quitting loses it, as it loses unsent drafts.
 When Retry could not send the message as it was meant, the row offers **Open in
 message box** instead and says why: its folder is gone, the desk no longer knows
-where it was to start, or a picture has to be added again and nothing else is
-left of it. The words and attachments go into the box of a new chat in that
+where it was to start, or a picture that was too large to keep has to be added
+again. The words and attachments go into the box of a new chat in that
 project, or of the chat already made for them, and anything already in that box
 waits under **Restore**. Before Retry makes anything, the desk is asked whose
 the message is: when another window sent, discarded or is sending it, this one
