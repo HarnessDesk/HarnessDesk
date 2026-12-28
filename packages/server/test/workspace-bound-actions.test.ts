@@ -2,13 +2,15 @@ import assert from 'node:assert/strict'
 import { mkdir, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { sessionId, type SessionId, type SessionOptions, type SessionReopenFolder, type WorkspaceEntry } from '@harnessdesk/protocol'
-import { evidenceDesk, makeRepo } from './fixtures/evidence-desk.js'
+import { sessionId, type SessionId, type SessionOptions, type SessionReopenFolder, type SessionSummary, type WorkspaceEntry } from '@harnessdesk/protocol'
+import { evidenceDesk, makeRepo, until } from './fixtures/evidence-desk.js'
 import { Host, StateStore } from '../src/index.js'
 import { AgentWatch } from '../src/agent-watch.js'
 import { ProvenancePlane } from '../src/provenance/plane.js'
 import { readWorkspaceFolder, sameWorkspaceFolder } from '../src/workspace.js'
 import { SessionIndex } from '../src/session-index.js'
+import { SessionIndexRepos } from '../src/session-index-repos.js'
+import { create as createWorktree } from '../src/worktree.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
 import { tempDir } from './scratch.js'
 import { silent } from './fixtures/harness.js'
@@ -17,6 +19,106 @@ async function previousBootFolder(path: string) {
   const info = await stat(path, { bigint: true })
   return { path, identity: `${info.dev + 1n}:${info.ino}:${info.birthtimeNs}` }
 }
+
+class FolderReopeningRuntime extends FakeRuntime {
+  #folderFor?: (id: SessionId) => SessionReopenFolder | undefined
+  override echoesAtCreate = true
+
+  setReopenFolderResolver(resolve: (id: SessionId) => SessionReopenFolder | undefined) {
+    this.#folderFor = resolve
+  }
+
+  override async resumeSession(id: SessionId, options?: Partial<SessionOptions>) {
+    const folder = this.#folderFor?.(id)
+    assert.ok(folder)
+    await folder.verify()
+    return super.resumeSession(id, { ...options, cwd: folder.path, workspaceRoots: [] })
+  }
+}
+
+async function reopenAndSend(host: Host, runtime: FakeRuntime, id: SessionId, cwd: string) {
+  const address = { runtime: runtime.info.id, sessionId: id }
+  const resumed = await host.call('session/resume', address)
+  assert.equal(resumed.id, id)
+  assert.equal(resumed.cwd, cwd)
+  assert.notEqual(resumed.folderGone, true)
+  const input = [{ type: 'text' as const, text: 'Continue the saved conversation.' }]
+  await host.call('turn/send', { ...address, input })
+  await until(() => host.registry.get(runtime.info.id, id)?.session.turns.flatMap(turn => turn.items)
+    .find(item => item.type === 'userMessage' && item.content.some(part => part.type === 'text' && part.text === input[0]!.text)) ?? null,
+  'the original conversation to receive a new message')
+}
+
+test('a manually reopened project with two saved device numbers has one recent entry and takes messages in its old conversation', async t => {
+  const home = tempDir('hd-duplicate-project-restart-'), path = await realpath((await makeRepo()).dir)
+  const previous = await previousBootFolder(path), current = await readWorkspaceFolder(path)
+  const file = join(home, 'state.json')
+  await writeFile(file, JSON.stringify({ version: 1, installId: 'test-desk', preferences: {}, workspaces: [
+    { path, realPath: path, folderIdentity: current.identity, name: 'Project', id: 'new-project', lastOpenedAt: 2 },
+    { path, realPath: path, folderIdentity: previous.identity, name: 'Project', id: 'old-project', lastOpenedAt: 1 },
+  ] }))
+  const id = sessionId('existing-conversation'), runtime = new FolderReopeningRuntime()
+  const index = new SessionIndex(join(home, 'sessions.sqlite'))
+  index.upsert({ runtime: runtime.info.id, id, cwd: path, title: 'Existing conversation', createdAt: 1, updatedAt: 1,
+    status: { type: 'notLoaded' } }, { origin: 'desk', archived: false })
+  index.captureFolder(runtime.info.id, id, path, previous)
+  index.putRepo(path, { folder: current, repo: { root: path, worktree: false }, exists: true, checkedAt: 2 })
+  index.close()
+
+  const host = new Host({ state: new StateStore(file), libraryHome: home, logger: silent, catalogRefreshMs: 0 })
+  t.after(() => host.dispose())
+  host.register(runtime)
+  await host.start()
+  assert.deepEqual((await host.call('workspace/recent', {})).map(row => row.path), [path])
+  const { data } = await host.call('session/index', {})
+  assert.deepEqual(data.map(row => [row.id, row.repo?.root, row.folderGone]), [[id, path, false]])
+  await reopenAndSend(host, runtime, id, path)
+})
+
+for (const worktree of [false, true]) test(`a cached gone ${worktree ? 'worktree' : 'project'} recovers on the first sidebar refresh`, async t => {
+  const home = await realpath(tempDir('hd-gone-cache-restart-')), project = await realpath((await makeRepo()).dir)
+  const tree = worktree ? await createWorktree(project, { name: 'retained-branch', stateDir: home }) : null
+  const cwd = tree ? await realpath(tree.path) : project
+  const file = join(home, 'state.json'), state = new StateStore(file)
+  await state.load()
+  const savedProject = await previousBootFolder(project)
+  await state.touchWorkspace({ path: project, realPath: project, folderIdentity: savedProject.identity,
+    name: 'Project', lastOpenedAt: 1 })
+
+  const runtime = new FolderReopeningRuntime(), id = sessionId('marked-gone')
+  const index = new SessionIndex(join(home, 'sessions.sqlite'))
+  const repos = new SessionIndexRepos(index, { savedFolder: path => path === project ? savedProject : undefined })
+  repos.read(cwd)
+  await repos.flush()
+  await repos.close()
+  const cached = index.repo(cwd)
+  assert.ok(cached?.exists && cached.identity)
+  assert.equal(cached.repo?.root, project)
+  // The older desk has measured the checkout on the new volume number, but
+  // retained a negative availability answer for its saved conversation.
+  index.putRepo(cwd, { ...cached, exists: false, repo: null })
+  index.upsert({ runtime: runtime.info.id, id, cwd, title: 'Marked gone', createdAt: 1, updatedAt: 1,
+    status: { type: 'notLoaded' } }, { origin: 'desk', archived: false })
+  index.captureFolder(runtime.info.id, id, cwd, await previousBootFolder(cwd))
+  if (tree) index.rememberWorktree({ runtime: runtime.info.id, id, path: cwd, branch: tree.branch, root: project, state: 'present' })
+  assert.equal(index.get(runtime.info.id, id)?.folderGone, true)
+  index.close()
+
+  const host = new Host({ state: new StateStore(file), libraryHome: home, logger: silent, catalogRefreshMs: 0 })
+  t.after(() => host.dispose())
+  host.register(runtime)
+  let recovered: SessionSummary | undefined
+  host.addBroadcaster(event => {
+    if (event.method === 'session/indexChanged') recovered ??= event.params.upserted.find(row => row.id === id && row.folderGone === false)
+  })
+  await host.start()
+  assert.equal((await host.call('workspace/recent', {}))[0]?.realPath, project)
+  await host.call('session/index', {})
+  const row = await until(() => recovered ?? null, 'the sidebar to restore the saved folder without opening it')
+  assert.deepEqual(row.repo, { root: project, worktree })
+  if (tree) assert.deepEqual(row.worktree, { path: cwd, branch: tree.branch, state: 'present' })
+  await reopenAndSend(host, runtime, id, cwd)
+})
 
 test('a folder identity without birth time still requires the same device and inode', () => {
   const folder = { path: '/work/project', identity: '16777233:42:0' }
@@ -55,21 +157,7 @@ test('a saved conversation reopens after a device renumbering', async t => {
   const home = tempDir('hd-conversation-restart-')
   const cwd = await realpath(tempDir('hd-conversation-folder-'))
   const folder = await previousBootFolder(cwd), id = sessionId('saved-conversation')
-  const runtime = new class extends FakeRuntime {
-    #folderFor?: (id: SessionId) => SessionReopenFolder | undefined
-
-    setReopenFolderResolver(resolve: (id: SessionId) => SessionReopenFolder | undefined) {
-      this.#folderFor = resolve
-    }
-
-    override async resumeSession(id: SessionId, options?: Partial<SessionOptions>) {
-      const folder = this.#folderFor?.(id)
-      assert.ok(folder)
-      await folder.verify()
-      return super.resumeSession(id, { ...options, cwd: folder.path, workspaceRoots: [] })
-    }
-  }()
-  runtime.echoesAtCreate = true
+  const runtime = new FolderReopeningRuntime()
   const index = new SessionIndex(join(home, 'sessions.sqlite'))
   index.upsert({ runtime: runtime.info.id, id, cwd, createdAt: 1, updatedAt: 1, status: { type: 'idle' }, title: 'Saved conversation', preview: null }, { origin: 'desk', archived: false })
   index.captureFolder(runtime.info.id, id, cwd, folder)

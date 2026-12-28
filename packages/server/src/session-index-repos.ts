@@ -139,7 +139,9 @@ export class SessionIndexRepos {
             await readWorkspaceFolder(savedFolder, { path: savedFolder, identity: savedFolderIdentity }).catch(() => null)) {
           availableProjectFolder = savedFolder
         }
-        if (prior && cached?.folder?.path === physical?.path && sameWorkspaceFolderIdentity(cached?.folder?.identity, physical?.identity) &&
+        // A saved miss cannot vouch for a folder we just read successfully.
+        if (prior && cached?.exists === (physical !== undefined) &&
+          cached.folder?.path === physical?.path && sameWorkspaceFolderIdentity(cached.folder?.identity, physical?.identity) &&
           cached?.availableProjectFolder === availableProjectFolder &&
           await fingerprint(cwd, prior.paths.map(one => one.path), savedFolder, savedFolderIdentity) === cached?.identity) return
         const ancestors: string[] = []
