@@ -351,7 +351,7 @@ export class Worktrees {
   }
 
   remove(path: string, options: { readonly force?: boolean; readonly assertUnused?: (target: string) => void; readonly reviewedInventory?: (target: string) => Promise<GitWorktreeInventory> } = {}): Promise<{ readonly branch: string | null }> {
-    return remove(path, { ...options, stateDir: this.stateDir })
+    return remove(path, { ...options, manual: true, stateDir: this.stateDir })
   }
 
   bringHome(path: string): Promise<{ readonly branch: string; readonly from: string | null; readonly root: string; readonly warning?: string }> {
@@ -388,35 +388,113 @@ export const isManagedWorktree = (worktreePath: string, home: string): boolean =
 /** Canonical POSIX paths are exact; only Windows folds separators and casing. */
 export const samePath = (a: string, b: string): boolean => worktreePathKey(a) === worktreePathKey(b)
 
-export const parseWorktreeList = (porcelain: string, home: string, nul = false): Worktree[] => {
-  const worktrees: Worktree[] = []
-  let current: { path?: string; head?: string; branch?: string | null; detached?: boolean } = {}
-  const flush = (): void => {
-    if (!current.path) return
-    worktrees.push({
-      path: current.path,
-      branch: current.branch ?? null,
-      head: current.head ?? null,
-      // The first entry, which is git's own definition of the main worktree —
-      // not a path comparison against `main`. For a submodule the listing
-      // names that submodule's git directory while `main` is the folder it is
-      // checked out at, and the two would never meet.
-      isMain: worktrees.length === 0,
-      managed: isManagedWorktree(current.path, home),
-    })
-    current = {}
+/** One `worktree list --porcelain -z` record, before it is enriched. */
+interface ListedWorktree {
+  path: string
+  head: string | null
+  branch: string | null
+  bare: boolean
+  detached: boolean
+  locked: { reason: string } | null
+  prunable: { reason: string } | null
+}
+
+/**
+ * Parses `worktree list --porcelain -z`. NUL-separated because a checkout's
+ * path may contain a newline, and an empty field is the record boundary.
+ */
+const parseGitWorktreeList = (out: string, nul: boolean): ListedWorktree[] => {
+  const records: ListedWorktree[] = []
+  let current: ListedWorktree | null = null
+  for (const raw of out.split(nul ? '\0' : '\n')) {
+    const field = nul ? raw : raw.replace(/\r$/, '')
+    if (field.length === 0) {
+      if (current) records.push(current)
+      current = null
+      continue
+    }
+    if (field.startsWith('worktree ')) {
+      if (current) records.push(current)
+      current = {
+        path: field.slice('worktree '.length),
+        head: null,
+        branch: null,
+        bare: false,
+        detached: false,
+        locked: null,
+        prunable: null,
+      }
+      continue
+    }
+    if (!current) continue
+    if (field.startsWith('HEAD ')) current.head = field.slice('HEAD '.length)
+    else if (field.startsWith('branch ')) current.branch = field.slice('branch '.length).replace(/^refs\/heads\//, '')
+    else if (field === 'detached') current.detached = true
+    else if (field === 'bare') current.bare = true
+    // `locked` and `prunable` carry a reason when git has one, and stand
+    // alone when it does not — a hand-locked worktree usually has none.
+    else if (field === 'locked') current.locked = { reason: '' }
+    else if (field.startsWith('locked ')) current.locked = { reason: field.slice('locked '.length) }
+    else if (field === 'prunable') current.prunable = { reason: '' }
+    else if (field.startsWith('prunable ')) current.prunable = { reason: field.slice('prunable '.length) }
   }
-  for (const rawLine of porcelain.split(nul ? '\0' : '\n')) {
-    const line = nul ? rawLine : rawLine.replace(/\r$/, '')
-    if (line.startsWith('worktree ')) {
-      flush()
-      current = { path: line.slice('worktree '.length) }
-    } else if (line.startsWith('HEAD ')) current.head = line.slice('HEAD '.length)
-    else if (line.startsWith('branch ')) current.branch = line.slice('branch '.length).replace(/^refs\/heads\//, '')
-    else if (line === 'detached') current.branch = null
-  }
-  flush()
-  return worktrees
+  if (current) records.push(current)
+  return records
+}
+
+export const readGitWorktreeList = async (root: string): Promise<ListedWorktree[]> =>
+  parseGitWorktreeList(await git(root, ['worktree', 'list', '--porcelain', '-z']), true)
+
+export const parseWorktreeList = (porcelain: string, home: string, nul = false): Worktree[] =>
+  parseGitWorktreeList(porcelain, nul).map(({ path, branch, head }, index) => ({
+    path, branch, head,
+    // Git lists the main checkout first, even when it names a submodule's git directory.
+    isMain: index === 0,
+    managed: isManagedWorktree(path, home),
+  }))
+
+const detachedHead = (entry: Pick<Worktree, 'branch' | 'head'>): string[] =>
+  entry.branch === null && entry.head && !/^0+$/.test(entry.head) ? [entry.head] : []
+
+/** Test and Flow checkout paths are generated with a commit prefix and a random suffix. */
+const TEMPORARY_CHECKOUT = /^(?:test|check|flow-check)-[0-9a-f]{12}-[0-9a-f]{8}$/
+
+/** One revision walk for every detached HEAD under consideration. */
+export const unretainedWorktreeHeads = async (
+  root: string,
+  candidates: readonly ListedWorktree[],
+  remaining: readonly ListedWorktree[],
+  stateDir: string,
+): Promise<Set<string>> => {
+  const candidatesByHead = new Set(candidates.flatMap(detachedHead))
+  if (candidatesByHead.size === 0) return new Set()
+
+  const managedRoot = await canonical(join(stateDir, 'worktrees'))
+  const heads = (await Promise.all(remaining.map(async entry => {
+    const [head] = detachedHead(entry)
+    if (!head || entry.prunable) return undefined
+    if (samePath(dirname(dirname(entry.path)), managedRoot) && TEMPORARY_CHECKOUT.test(basename(entry.path))) {
+      return undefined
+    }
+    // A locked record can be absent without Git showing it as prunable.
+    return await stat(entry.path).then(info => info.isDirectory(), () => false) ? head : undefined
+  }))).filter((head): head is string => head !== undefined)
+  const lost = await git(root, [
+    '--no-replace-objects', 'rev-list', ...(candidatesByHead.size === 1 ? ['--max-count=1'] : []),
+    ...candidatesByHead, '--not', '--branches', '--tags', '--remotes', ...new Set(heads), '--',
+  ])
+  return new Set(lost.split('\n').filter(head => candidatesByHead.has(head)))
+}
+
+export const worktreeRemovalBlock = async (root: string, target: string, stateDir: string): Promise<string | undefined> => {
+  const entries = await readGitWorktreeList(root)
+  const paths = entries.some(entry => samePath(entry.path, target))
+    ? entries.map(entry => entry.path)
+    : await Promise.all(entries.map(entry => canonical(entry.path)))
+  const entry = entries[paths.findIndex(path => samePath(path, target))]
+  if (!entry) throw new Error('The checkout changed. Review it again before removing it.')
+  const lost = await unretainedWorktreeHeads(root, [entry], entries.filter(other => other !== entry), stateDir)
+  return lost.size > 0 ? `Create a branch at ${entry.head!.slice(0, 12)} to keep this worktree’s commits before removing it.` : undefined
 }
 
 export const list = async (repoRoot: string, stateDir: string): Promise<Worktree[]> => {
@@ -941,20 +1019,30 @@ export const confineToOpenRepository = async (path: string, roots: readonly stri
   if ((await openRepositoryRoot(path, roots)) === null) throw new Error(`${path} is not a git worktree.`)
 }
 
-/**
- * Removes a worktree. Refuses, with the list of what would be lost, unless
- * `force` is set. The branch stays. Only worktrees HarnessDesk created are
- * removable from here: the person's own checkouts are not this app's to
- * delete, force or no force.
- */
-export const remove = async (
-  path: string,
-  options: { readonly force?: boolean; readonly keepIgnored?: boolean; readonly keepDetached?: boolean; readonly testHash?: string;
-    readonly expectedInventory?: string; readonly assertUnused?: (target: string) => void;
-    readonly reviewedInventory?: (target: string) => Promise<GitWorktreeInventory>; readonly stateDir: string },
-): Promise<{ readonly branch: string | null }> => {
+interface RemoveOptions {
+  readonly force?: boolean
+  readonly keepIgnored?: boolean
+  readonly keepDetached?: boolean
+  readonly testHash?: string
+  readonly manual?: boolean
+  readonly expectedInventory?: string
+  readonly assertUnused?: (target: string) => void
+  readonly reviewedInventory?: (target: string) => Promise<GitWorktreeInventory>
+  readonly stateDir: string
+}
+
+/** Removes a managed worktree, keeping its branch and requiring force to discard uncommitted work. */
+export const remove = async (path: string, options: RemoveOptions): Promise<{ readonly branch: string | null }> => {
   const main = await repositoryRoot(path)
   if (!main) throw new Error(`${path} is not a git worktree.`)
+  // Manual removals share the main checkout's queue: two removals must not
+  // each rely on the other checkout to keep the same detached commit.
+  return options.manual
+    ? withGitMutation(main, () => removeInRepository(main, path, options))
+    : removeInRepository(main, path, options)
+}
+
+const removeInRepository = async (main: string, path: string, options: RemoveOptions): Promise<{ readonly branch: string | null }> => {
   const target = await canonical(path)
   const entry = (await list(main, options.stateDir)).find((candidate) => samePath(candidate.path, target))
   if (!entry) throw new Error(`${path} is not a worktree of ${main}.`)
@@ -977,6 +1065,10 @@ export const remove = async (
   }
   if (!options.force && pending && (pending.modified > 0 || pending.untracked > 0 || options.keepIgnored && pending.ignoredCount > 0)) {
     throw new WorktreeDirtyError(target, pending)
+  }
+  if (options.manual) {
+    const blocked = await worktreeRemovalBlock(main, target, options.stateDir)
+    if (blocked) throw new Error(blocked)
   }
   // Check the live owner after the final listing and spawn with no intervening
   // await. Writes that race Git's own removal command can still arrive.

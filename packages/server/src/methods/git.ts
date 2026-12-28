@@ -219,7 +219,8 @@ export const gitMethods = {
       ctx.state.directory,
     ),
 
-  'git/worktreePrune': async (ctx, params) => gitWorktree.prune(await ctx.workspaces.confineGitRoot(params.root)),
+  'git/worktreePrune': async (ctx, params) =>
+    gitWorktree.prune(await ctx.workspaces.confineGitRoot(params.root), ctx.state.directory),
 
   'git/worktreeLock': async (ctx, params) => {
     await gitWorktree.setLock(

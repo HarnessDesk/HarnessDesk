@@ -601,6 +601,8 @@ export interface GitWorktreeInventory {
   readonly changeCount: number
   readonly ignoredCount: number
   readonly stateId: string
+  /** Why this checkout cannot be removed, even after confirming its files. */
+  readonly removalBlocked?: string
 }
 
 /** What a new worktree checks out: a fresh branch, an existing one, or a commit. */
@@ -2791,13 +2793,14 @@ export interface HostMethods {
   }
   'worktree/changes': {
     params: { readonly path: string; readonly forRemoval?: boolean }
-    result: WorktreeChanges & { readonly stateId?: string }
+    result: WorktreeChanges & { readonly stateId?: string; readonly removalBlocked?: string }
   }
   /**
    * Send the removal preview's stateId as `expect`. Any changed inventory
    * calls for a fresh review, including after a clean preview. `force`
    * authorizes discarding tracked and untracked changes. Only for a worktree
-   * HarnessDesk made, of a repository opened here.
+   * HarnessDesk made, of a repository opened here. A detached commit must
+   * remain reachable after removal.
    */
   'worktree/remove': {
     params: { readonly path: string; readonly force?: boolean; readonly expect?: string }
@@ -3743,7 +3746,8 @@ export interface HostMethods {
   /**
    * Removes a worktree. Refuses the main checkout always, and one holding
    * uncommitted work unless `force` — the dialog names the files first. The
-   * branch is kept either way; a branch is cheap to keep, expensive to lose.
+   * branch is kept either way. A detached commit must remain reachable after
+   * removal.
    *
    * A worktree with anything to lose — uncommitted *or* ignored, since git
    * deletes both — must carry `expect`, the `stateId` of the inventory the
@@ -3763,7 +3767,7 @@ export interface HostMethods {
   /** Drops the administrative records of worktrees whose directories are gone. */
   'git/worktreePrune': {
     params: { readonly root: string }
-    result: { readonly summary: string; readonly removed: readonly string[] }
+    result: { readonly summary: string; readonly removed: readonly string[]; readonly warning?: string }
   }
   /** Locks a worktree against pruning, or unlocks it. */
   'git/worktreeLock': {

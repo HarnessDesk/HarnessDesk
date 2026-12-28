@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 
-import type { Worktree, WorktreeChanges } from '@harnessdesk/protocol'
+import type { HostResult, Worktree } from '@harnessdesk/protocol'
 import { isBusy } from '@harnessdesk/protocol'
 
 import { ConfirmDialog, MiddleTruncate, Text } from '../design'
@@ -44,11 +44,12 @@ export const RemoveWorktree = ({
 }) => {
   const store = useStore()
   const snapshot = useSnapshot()
-  const [preview, setPreview] = useState<{ path: string; changes: WorktreeChanges & { stateId: string } } | null>(null)
+  const [preview, setPreview] = useState<{ path: string; changes: HostResult<'worktree/changes'> & { stateId: string } } | null>(null)
   const [review, setReview] = useState(0)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const changes = preview?.path === worktree.path ? preview.changes : null
+  const blocked = changes?.removalBlocked
 
   useEffect(() => {
     let cancelled = false
@@ -75,7 +76,7 @@ export const RemoveWorktree = ({
   )
 
   const remove = async (): Promise<void> => {
-    if (!changes || busy || working) return
+    if (!changes || blocked || busy || working) return
     setBusy(true)
     try {
       const removed = await store.removeWorktree(worktree.path, dirty, changes.stateId)
@@ -100,7 +101,7 @@ export const RemoveWorktree = ({
       tone="destructive"
       busyLabel={dirty ? 'Discarding…' : 'Removing…'}
       busy={busy}
-      pending={changes === null || working}
+      pending={changes === null || working || Boolean(blocked)}
       focusCancel={review > 0}
       onConfirm={() => void remove()}
       onCancel={onClose}
@@ -117,34 +118,34 @@ export const RemoveWorktree = ({
           <MiddleTruncate>{worktree.path}</MiddleTruncate>
         </Text>
         <br />
-        The folder goes, with anything git ignores in it.
-        {worktree.branch && ` Its branch, ${worktree.branch}, is kept either way.`}
+        {blocked ?? 'The folder goes, with anything git ignores in it.'}
+        {!blocked && worktree.branch && ` Its branch, ${worktree.branch}, is kept either way.`}
       </p>
 
       {error && <WorktreeProblem className={RHYTHM}>{error}</WorktreeProblem>}
 
       {changes === null && !error && <p>Checking for unsaved work…</p>}
 
-      {working && (
+      {!blocked && working && (
         <p>
           A conversation in this worktree is still working. Remove it once its turn ends: the
           folder goes, and anything the turn writes after that goes with it.
         </p>
       )}
 
-      {changes !== null && !dirty && (
+      {!blocked && changes !== null && !dirty && (
         <p>
           Nothing uncommitted.
-          {changes.unpushedCommits > 0 &&
+          {worktree.branch && changes.unpushedCommits > 0 &&
             ` ${changes.unpushedCommits} commit${changes.unpushedCommits === 1 ? '' : 's'} on the branch ${
               changes.unpushedCommits === 1 ? 'has' : 'have'
             } not been pushed; the branch keeps ${changes.unpushedCommits === 1 ? 'it' : 'them'}.`}
         </p>
       )}
 
-      {changes && <IgnoredEntries className={RHYTHM} changes={changes} />}
+      {!blocked && changes && <IgnoredEntries className={RHYTHM} changes={changes} />}
 
-      {dirty && changes && (
+      {!blocked && dirty && changes && (
         <UncommittedFiles
           className={RHYTHM}
           changes={changes}

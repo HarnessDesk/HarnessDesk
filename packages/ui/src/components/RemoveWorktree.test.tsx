@@ -2,7 +2,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-import type { Worktree, WorktreeChanges } from '@harnessdesk/protocol'
+import type { HostResult, Worktree } from '@harnessdesk/protocol'
 
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
@@ -39,7 +39,7 @@ const TREE: Worktree = {
 }
 
 const rig = async (
-  changes: WorktreeChanges | Error,
+  changes: HostResult<'worktree/changes'> | Error,
   options: { sessions?: AppSnapshot['sessions']; tree?: Worktree } = {},
 ) => {
   const snapshot = {
@@ -82,6 +82,27 @@ it('removes a clean worktree without asking to discard anything', async () => {
 
   expect(store.removeWorktree).toHaveBeenCalledExactlyOnceWith(TREE.path, false, 'reviewed')
   expect(onClose).toHaveBeenCalled()
+})
+
+it('keeps a detached commit when its worktree is the only checkout holding it', async () => {
+  const removalBlocked = 'Create a branch at abcdef123456 to keep this worktree’s commits before removing it.'
+  const { store } = await rig({ modified: 0, untracked: 0, unpushedCommits: 1, files: [], ignored: [], ignoredCount: 0, removalBlocked },
+    { tree: { ...TREE, branch: null } })
+
+  const dialog = document.querySelector('[role="alertdialog"]')!
+  expect(dialog.textContent).toContain(removalBlocked)
+  expect(dialog.textContent).not.toContain('the branch keeps it')
+  expect(button('Remove worktree')?.disabled).toBe(true)
+  expect(store.removeWorktree).not.toHaveBeenCalled()
+})
+
+it('removes a detached checkout of a retained commit with one answer', async () => {
+  const { store, onClose } = await rig({ modified: 0, untracked: 0, unpushedCommits: 0, files: [], ignored: [], ignoredCount: 0 },
+    { tree: { ...TREE, branch: null } })
+
+  await act(async () => button('Remove worktree')!.click())
+  expect(store.removeWorktree).toHaveBeenCalledExactlyOnceWith(TREE.path, false, 'reviewed')
+  expect(onClose).toHaveBeenCalledOnce()
 })
 
 it('names every file a removal would discard before it offers to discard them', async () => {

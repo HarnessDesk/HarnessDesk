@@ -4,7 +4,7 @@ import { isBusy, type HostParams } from '@harnessdesk/protocol'
 
 import type { EffectStarted } from '../dispatch-admission.js'
 import { inventory, WorktreeInventoryChanged } from '../git-worktree.js'
-import { confineToOpenRepository, openRepositoryRoot, repositoryRoot } from '../worktree.js'
+import { confineToOpenRepository, openRepositoryRoot, repositoryRoot, worktreeRemovalBlock } from '../worktree.js'
 import { canonicalPath, pathWithin } from '../path-identity.js'
 import { assertAbsolute, confineWorkspaceAction, workspaceActionPath } from '../workspace.js'
 import type { HostContext, MethodsUnder } from './context.js'
@@ -65,7 +65,8 @@ export const worktreeMethods = {
     await confineToOpenRepository(params.path, await ctx.workspaces.openRoots(params.path, 'repository'))
     if (params.forRemoval) {
       const held = await inventory(params.path, { allChanges: true })
-      return { ...await ctx.worktrees.changes(params.path, held), stateId: held.stateId }
+      const removalBlocked = await worktreeRemovalBlock(params.path, canonicalPath(params.path), ctx.state.directory)
+      return { ...await ctx.worktrees.changes(params.path, held), stateId: held.stateId, removalBlocked }
     }
     return ctx.worktrees.changes(params.path)
   },

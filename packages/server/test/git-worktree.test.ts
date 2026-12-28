@@ -12,7 +12,10 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 
 import { add, inventory, inventoryOf, list, move, prune, remove, setLock } from '../src/git-worktree.js'
-import { list as sessionList, repositoryOf, Worktrees, worktreeHome } from '../src/worktree.js'
+import { createDetached, list as sessionList, removeCheckoutsLeftBehind, repositoryOf, Worktrees, worktreeHome } from '../src/worktree.js'
+import type { HostContext } from '../src/methods/context.js'
+import { gitMethods } from '../src/methods/git.js'
+import { worktreeMethods } from '../src/methods/worktrees.js'
 import { captureShellProject, shellProjectUnchanged } from '../src/shell-project.js'
 
 /**
@@ -30,9 +33,9 @@ const run = promisify(execFile)
 const env = {
   ...process.env,
   GIT_AUTHOR_NAME: 'Ada',
-  GIT_AUTHOR_EMAIL: 'ada@x',
+  GIT_AUTHOR_EMAIL: 'dev@example.com',
   GIT_COMMITTER_NAME: 'Ada',
-  GIT_COMMITTER_EMAIL: 'ada@x',
+  GIT_COMMITTER_EMAIL: 'dev@example.com',
 }
 const git = async (cwd: string, ...args: string[]): Promise<string> =>
   (await run('git', ['-C', cwd, ...args], { env })).stdout
@@ -79,6 +82,260 @@ const gone = async (path: string): Promise<boolean> => {
   } catch {
     return true
   }
+}
+
+for (const route of ['History', 'conversation'] as const) {
+  test(`${route} removal keeps the only checkout holding a detached commit`, async () => {
+    const { repo, state } = await seedRepo()
+    const base = (await git(repo, 'rev-parse', 'HEAD')).trim()
+    const path = await createDetached(repo, { name: 'draft', at: base, stateDir: state })
+    await writeFile(join(path, 'draft.txt'), 'Saved work\n')
+    await git(path, 'add', 'draft.txt')
+    await git(path, 'commit', '-qm', 'Save draft')
+    const head = (await git(path, 'rev-parse', 'HEAD')).trim()
+    assert.notEqual(head, base)
+    assert.equal(await git(path, 'status', '--porcelain'), '')
+    assert.equal(await git(path, 'for-each-ref', '--contains', head), '')
+
+    const ctx = {
+      state: { directory: state },
+      workspaces: { confineGitRoot: async () => repo, openRoots: async () => [repo] },
+      worktrees: new Worktrees(state),
+      registry: { snapshot: () => [] },
+    } as unknown as HostContext
+    const read = async () => {
+      const held = route === 'History'
+        ? await gitMethods['git/worktreeInventory'](ctx, { root: repo, path })
+        : await worktreeMethods['worktree/changes'](ctx, { path, forRemoval: true })
+      assert.ok('stateId' in held && held.stateId)
+      return held
+    }
+    const removeReviewed = (expect: string | undefined, force = false) => route === 'History'
+      ? gitMethods['git/worktreeRemove'](ctx, { root: repo, path, expect, force })
+      : worktreeMethods['worktree/remove'](ctx, { path, expect, force })
+
+    const looked = await read()
+    const removal = await removeReviewed(looked.stateId).catch((error: unknown) => error)
+    assert.equal(await gone(path), false, `the only checkout was removed: ${JSON.stringify(removal)}`)
+    assert.match(String(removal), /create a branch/i)
+    assert.ok('removalBlocked' in looked)
+    assert.match(String(looked.removalBlocked), /create a branch/i)
+    await assert.rejects(() => removeReviewed(looked.stateId, true), /create a branch/i)
+    assert.equal((await git(path, 'rev-parse', 'HEAD')).trim(), head)
+
+    await git(repo, 'branch', 'saved-draft', head)
+    const retained = await read()
+    assert.equal('removalBlocked' in retained ? retained.removalBlocked : undefined, undefined)
+    assert.deepEqual(await removeReviewed(retained.stateId), { branch: null })
+    assert.equal(await gone(path), true)
+    assert.equal((await git(repo, 'rev-parse', 'saved-draft')).trim(), head)
+  })
+}
+
+for (const verb of ['Removing', 'Pruning'] as const) {
+  test(`${verb} a missing checkout keeps its only detached commit`, async () => {
+    const { repo, state } = await seedRepo()
+    const { path } = await add(repo, 'draft', { kind: 'detach', at: 'HEAD' }, state)
+    await git(path, 'commit', '--allow-empty', '-qm', 'Save draft')
+    const head = (await git(path, 'rev-parse', 'HEAD')).trim()
+    // The folder has already gone; the registered HEAD still holds the commit.
+    await rm(path, { recursive: true })
+    await git(repo, 'config', 'gc.worktreePruneExpire', 'now')
+    const drop = () => verb === 'Removing' ? remove(repo, path, false, 'gone', state) : prune(repo, state)
+
+    if (verb === 'Removing') await assert.rejects(drop, /create a branch/i)
+    else assert.match(JSON.stringify(await drop()), /create branch here/i)
+    assert.equal(at(await list(repo, state), '/draft')?.head, head)
+
+    await git(repo, 'branch', 'saved-draft', head)
+    await drop()
+    assert.equal(at(await list(repo, state), '/draft'), undefined)
+  })
+}
+
+test('a missing or temporary checkout does not keep the live checkout’s commits', async () => {
+  const { repo, state } = await seedRepo()
+  const { path } = await add(repo, 'draft', { kind: 'detach', at: 'HEAD' }, state)
+  await git(path, 'commit', '--allow-empty', '-qm', 'Save draft')
+  const head = (await git(path, 'rev-parse', 'HEAD')).trim()
+  const { path: missing } = await add(repo, 'missing', { kind: 'detach', at: head }, state)
+  await rm(missing, { recursive: true })
+  // A locked record does not advertise itself as prunable even when it is missing.
+  await git(repo, 'worktree', 'lock', missing)
+  for (const kind of ['check', 'flow-check']) {
+    await createDetached(repo, { name: `${kind}-${head.slice(0, 12)}`, at: head, stateDir: state })
+  }
+  const held = await inventoryOf(repo, path, state)
+  await assert.rejects(remove(repo, path, false, held.stateId, state), /create a branch/i)
+  assert.equal((await git(path, 'rev-parse', 'HEAD')).trim(), head)
+})
+
+test('startup removes its interrupted check and keeps an unrelated missing checkout’s record', async () => {
+  const { repo, state } = await seedRepo()
+  const { path } = await add(repo, 'draft', { kind: 'detach', at: 'HEAD' }, state)
+  await git(path, 'commit', '--allow-empty', '-qm', 'Save draft')
+  const head = (await git(path, 'rev-parse', 'HEAD')).trim()
+  await rm(path, { recursive: true })
+  const base = (await git(repo, 'rev-parse', 'HEAD')).trim()
+  const check = await createDetached(repo, { name: `check-${base.slice(0, 12)}`, at: base, stateDir: state })
+
+  assert.deepEqual(await removeCheckoutsLeftBehind(await realpath(state)), [check])
+  assert.equal(await gone(check), true)
+  assert.equal(at(await list(repo, state), '/draft')?.head, head)
+})
+
+test('Prune drops safe records and names the missing checkout that holds unique commits', async () => {
+  const { repo, state } = await seedRepo()
+  const { path: safe } = await add(repo, 'safe', { kind: 'detach', at: 'HEAD' }, state)
+  const { path: draft } = await add(repo, 'draft', { kind: 'detach', at: 'HEAD' }, state)
+  await git(draft, 'commit', '--allow-empty', '-qm', 'Save draft')
+  const head = (await git(draft, 'rev-parse', 'HEAD')).trim()
+  await rm(safe, { recursive: true })
+  await rm(draft, { recursive: true })
+
+  const result = await prune(repo, state)
+  assert.equal(at(await list(repo, state), '/safe'), undefined)
+  assert.equal(at(await list(repo, state), '/draft')?.head, head)
+  assert.deepEqual(result.removed, ['safe'])
+  assert.match(result.warning ?? '', /Create branch here/)
+  assert.ok(result.warning?.includes(draft))
+  assert.ok(result.warning?.includes(head))
+})
+
+for (const route of ['History', 'conversation'] as const) {
+  for (const change of ['a new commit', 'a deleted tag'] as const) {
+    test(`${route} keeps a checkout when ${change} during inventory leaves its commits unretained`, async t => {
+      const { repo, state } = await seedRepo()
+      const base = (await git(repo, 'rev-parse', 'HEAD')).trim()
+      const path = await createDetached(repo, { name: 'draft', at: base, stateDir: state })
+      const ignored = join(path, 'local')
+      await writeFile(join(repo, '.git', 'info', 'exclude'), 'local\n')
+      await writeFile(ignored, 'local settings\n')
+      if (change === 'a deleted tag') {
+        await git(path, 'commit', '--allow-empty', '-qm', 'Save draft')
+        await git(path, 'tag', 'draft')
+      }
+      const held = await inventory(path, { allChanges: route === 'conversation' })
+      let changed = false
+      const read = fsPromises.lstat
+      t.mock.method(fsPromises, 'lstat', (async (...args: Parameters<typeof read>) => {
+        if (args[0] === ignored && !changed) {
+          changed = true
+          if (change === 'a new commit') await git(path, 'commit', '--allow-empty', '-qm', 'Save draft')
+          else await git(repo, 'tag', '-d', 'draft')
+        }
+        return read(...args)
+      }) as typeof read)
+      syncBuiltinESMExports()
+      let failure: unknown
+      try {
+        const drop = route === 'History'
+          ? remove(repo, path, true, held.stateId, state)
+          : new Worktrees(state).remove(path, { force: true, reviewedInventory: path => inventory(path, { allChanges: true }) })
+        failure = await drop.catch(error => error)
+      } finally {
+        t.mock.restoreAll()
+        syncBuiltinESMExports()
+      }
+      assert.equal(changed, true)
+      assert.equal(await gone(path), false)
+      assert.match(String(failure), /create a branch/i)
+      assert.notEqual((await git(path, 'rev-parse', 'HEAD')).trim(), base)
+    })
+  }
+}
+
+test('detached work can be removed once a tag, remote ref, or another checkout retains it', async () => {
+  const { repo, state } = await seedRepo()
+  for (const keeper of ['tag', 'remote ref', 'checkout'] as const) {
+    const { path } = await add(repo, 'draft', { kind: 'detach', at: 'HEAD' }, state)
+    await git(path, 'commit', '--allow-empty', '-qm', `Save draft for ${keeper}`)
+    const head = (await git(path, 'rev-parse', 'HEAD')).trim()
+    // Use a descendant to show that the surviving ref need not point directly at HEAD.
+    const { path: other } = await add(repo, 'copy', { kind: 'detach', at: head }, state)
+    await git(other, 'commit', '--allow-empty', '-qm', 'Continue draft')
+    const child = (await git(other, 'rev-parse', 'HEAD')).trim()
+    if (keeper === 'tag') await git(repo, 'tag', '-am', 'Keep draft', 'saved', child)
+    if (keeper === 'remote ref') await git(repo, 'update-ref', 'refs/remotes/origin/saved', child)
+    if (keeper !== 'checkout') await git(repo, 'worktree', 'remove', other)
+
+    const held = await inventoryOf(repo, path, state)
+    assert.equal(held.removalBlocked, undefined, keeper)
+    await remove(repo, path, false, held.stateId, state)
+    assert.equal(await gone(path), true, keeper)
+  }
+})
+
+test('losing the retaining branch after review cannot orphan the detached commit', async () => {
+  const { repo, state } = await seedRepo()
+  const { path } = await add(repo, 'draft', { kind: 'detach', at: 'HEAD' }, state)
+  await git(path, 'commit', '--allow-empty', '-qm', 'Save draft')
+  const head = (await git(path, 'rev-parse', 'HEAD')).trim()
+  await git(path, 'branch', 'saved-draft')
+  const held = await inventoryOf(repo, path, state)
+  assert.equal(held.removalBlocked, undefined)
+  await git(repo, 'branch', '-D', 'saved-draft')
+  // The stash and reflog still know the commit, but neither is a durable keeper.
+  await writeFile(join(path, 'a.txt'), 'Uncommitted draft\n')
+  await git(path, 'stash', 'push')
+  assert.equal(await confirmed(path), held.stateId)
+  await assert.rejects(() => remove(repo, path, false, held.stateId, state), /create a branch/i)
+  assert.equal((await git(path, 'rev-parse', 'HEAD')).trim(), head)
+})
+
+test('simultaneous removals keep one checkout holding a detached commit', async () => {
+  const { repo, state } = await seedRepo()
+  const base = (await git(repo, 'rev-parse', 'HEAD')).trim()
+  const first = await createDetached(repo, { name: 'draft', at: base, stateDir: state })
+  await git(first, 'commit', '--allow-empty', '-qm', 'Save draft')
+  const head = (await git(first, 'rev-parse', 'HEAD')).trim()
+  const { path: second } = await add(repo, 'copy', { kind: 'detach', at: head }, state)
+  const reviewedFirst = await inventoryOf(repo, first, state)
+  const reviewedSecond = await inventoryOf(repo, second, state)
+  assert.equal(reviewedFirst.removalBlocked, undefined)
+  assert.equal(reviewedSecond.removalBlocked, undefined)
+
+  const results = await Promise.allSettled([
+    new Worktrees(state).remove(first, { reviewedInventory: async path => {
+      const held = await inventory(path, { allChanges: true })
+      assert.equal(held.stateId, await confirmed(path))
+      return held
+    } }),
+    remove(repo, second, false, reviewedSecond.stateId, state),
+  ])
+  assert.equal(results.filter(result => result.status === 'fulfilled').length, 1)
+  const refused = results.find(result => result.status === 'rejected')
+  assert.match(String(refused?.reason), /create a branch/i)
+  const surviving = (await list(repo, state)).find(entry => !entry.isMain)
+  assert.ok(surviving)
+  assert.equal((await git(surviving.path, 'rev-parse', 'HEAD')).trim(), head)
+})
+
+for (const operation of ['rebase', 'bisect'] as const) {
+  test(`removal keeps commits made during a ${operation}`, async () => {
+    const { repo, state } = await seedRepo()
+    const { path } = await add(repo, 'draft', { kind: 'new', branch: 'draft' }, state)
+    const base = (await git(repo, 'rev-parse', 'HEAD')).trim()
+    await git(repo, 'commit', '--allow-empty', '-qm', 'First upstream change')
+    await git(repo, 'commit', '--allow-empty', '-qm', 'Second upstream change')
+    if (operation === 'rebase') {
+      await git(path, 'commit', '--allow-empty', '-qm', 'Save draft')
+      await assert.rejects(() => git(path, 'rebase', '--exec', 'false', 'main'), /execution failed/)
+    } else {
+      await git(path, 'bisect', 'start', 'main', base)
+      await git(path, 'commit', '--allow-empty', '-qm', 'Save draft')
+    }
+    const head = (await git(path, 'rev-parse', 'HEAD')).trim()
+    assert.equal((await git(path, 'rev-parse', '--abbrev-ref', 'HEAD')).trim(), 'HEAD')
+    assert.equal(await git(path, 'status', '--porcelain'), '')
+    // A rebase or bisect ref in this checkout disappears with the checkout.
+    await git(path, 'update-ref', operation === 'rebase' ? 'refs/rewritten/draft' : 'refs/bisect/draft', head)
+
+    const held = await inventoryOf(repo, path, state)
+    assert.match(String(held.removalBlocked), /create a branch/i)
+    await assert.rejects(() => remove(repo, path, true, held.stateId, state), /create a branch/i)
+    assert.equal((await git(path, 'rev-parse', 'HEAD')).trim(), head)
+  })
 }
 
 // -------------------------------------------------------------------- list

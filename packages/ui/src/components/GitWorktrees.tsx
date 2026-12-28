@@ -166,13 +166,15 @@ export const WorktreeDialog = ({
    */
   const look = useCallback(
     (path: string): void => {
-      setAsk({ path, ask: { kind: 'remove', held: null } })
+      const opening = { path, ask: { kind: 'remove', held: null } } as const
+      setError(null)
+      setAsk(opening)
       void store.transport
         .request('git/worktreeInventory', { root: base, path })
-        .then((held) => setAsk((current) => (current?.path === path ? { path, ask: { kind: 'remove', held } } : current)))
+        .then((held) => setAsk((current) => (current === opening ? { path, ask: { kind: 'remove', held } } : current)))
         .catch((raised: unknown) =>
           setAsk((current) =>
-            current?.path === path ? { path, ask: { kind: 'remove', held: null, failed: reason(raised) } } : current,
+            current === opening ? { path, ask: { kind: 'remove', held: null, failed: reason(raised) } } : current,
           ),
         )
     },
@@ -296,9 +298,11 @@ export const WorktreeDialog = ({
             size="sm"
             disabled={busy !== null}
             title="Drop git's records of the worktrees whose folders are gone"
-            onClick={() =>
-              act('prune', async () => (await store.transport.request('git/worktreePrune', { root: base })).summary)
-            }
+            onClick={() => act('prune', async () => {
+              const { summary, removed, warning } = await store.transport.request('git/worktreePrune', { root: base })
+              setError(warning ?? null)
+              return warning && removed.length === 0 ? null : summary
+            })}
           >
             <PruneIcon size={13} />
             {busy === 'prune' ? 'Pruning…' : `Prune ${stale} stale`}
@@ -331,7 +335,10 @@ export const WorktreeDialog = ({
                 anyBusy={busy !== null}
                 ask={ask?.path === entry.path ? ask.ask : null}
                 problem={ask?.path === entry.path ? error : null}
-                onAsk={(next) => setAsk(next ? { path: entry.path, ask: next } : null)}
+                onAsk={(next) => {
+                  setError(null)
+                  setAsk(next ? { path: entry.path, ask: next } : null)
+                }}
                 onLook={() => look(entry.path)}
                 onOpen={() => open(entry.path)}
                 onReveal={() => void store.revealWorkspace(entry.path)}
@@ -374,8 +381,8 @@ export const WorktreeDialog = ({
           </Rows>
         )}
 
-        {error && (
-          <ActionError>{error}</ActionError>
+        {error && ask?.ask.kind !== 'remove' && (
+          <ActionError className="whitespace-pre-line wrap-anywhere">{error}</ActionError>
         )}
       </div>
     </Dialog>
@@ -407,8 +414,14 @@ const RemoveAsk = ({
   onKeep: () => void
 }) => {
   const gone = entry.prunable !== null
+  const blocked = held?.removalBlocked
   const discards = (held?.changeCount ?? 0) > 0 || (held?.ignoredCount ?? 0) > 0
   const discardLabel = 'Remove and discard'
+  const consequence = held === null
+    ? 'Reading what is in it…'
+    : gone
+      ? 'The folder is already gone; this drops git’s record of it.'
+      : discards ? `${lost(held)} would be deleted.` : 'The folder goes, and there is nothing in it to lose.'
   return (
     <ConfirmDialog
       title="Remove worktree"
@@ -419,7 +432,7 @@ const RemoveAsk = ({
       reserveHeight
       busyLabel="Removing…"
       busy={busy}
-      pending={held === null && !gone}
+      pending={held === null || Boolean(blocked)}
       onConfirm={() => onRemove((held?.changeCount ?? 0) > 0, held?.stateId)}
       onCancel={onKeep}
     >
@@ -428,16 +441,10 @@ const RemoveAsk = ({
           <MiddleTruncate>{entry.path}</MiddleTruncate>
         </Text>
         <br />
-        {held === null && !gone
-          ? 'Reading what is in it…'
-          : gone
-            ? 'The folder is already gone; this drops git’s record of it.'
-            : held && held.changeCount === 0 && held.ignoredCount === 0
-              ? 'The folder goes, and there is nothing in it to lose.'
-              : held ? `${lost(held)} would be deleted.` : ''}
-        {entry.branch ? ` The branch ${entry.branch} is kept either way.` : ''}
+        {blocked ?? (held !== null || !failed ? consequence : '')}
+        {!blocked && held && entry.branch ? ` The branch ${entry.branch} is kept either way.` : ''}
       </p>
-      {held && held.ignoredCount > 0 && (
+      {!blocked && held && held.ignoredCount > 0 && (
         <Text as="p" role="meta" tone="danger" className={styles.dangerCode} title={held.ignored.join('\n')}>
           <CodeText>
             {held.ignored.slice(0, 4).join(', ')}

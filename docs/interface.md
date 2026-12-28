@@ -1468,6 +1468,11 @@ Past that the removal is refused
 with "Couldn't list what this worktree holds in time; nothing was removed", and
 nothing is taken.
 
+If only the detached checkout holds its commits, Remove asks you to create a
+branch at its current commit first. History prunes other stale records and
+names any record it kept to preserve a commit. Search History for the commit
+ID it shows and choose **Create branch here…** before pruning that record.
+
 The inventory includes paths inside submodules, including files saved in an
 uninitialized submodule directory. If the inventory changes
 before removal, the same dialog refreshes the list and asks you to confirm

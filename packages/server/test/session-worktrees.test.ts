@@ -12,6 +12,7 @@ import { Worktrees } from '../src/worktree.js'
 import { SessionWorktrees } from '../src/session-worktrees.js'
 import { SessionIndex } from '../src/session-index.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
+import { HoldFake } from './fixtures/hold-runtime.js'
 
 // On macOS /usr/bin/git launches the developer-tool shim for every probe.
 // Use the same installed Git directly in this isolated test process.
@@ -25,7 +26,7 @@ const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-C', cwd, 
     GIT_COMMITTER_NAME: 'Jane Doe', GIT_COMMITTER_EMAIL: 'dev@example.com' },
 }).trim()
 const exists = async (path: string) => access(path).then(() => true, () => false)
-async function fixture(t: { after(fn: () => Promise<void>): void }, detached = false, linkedHome = false) {
+async function fixture(t: { after(fn: () => Promise<void>): void }, detached = false, linkedHome = false, runtime = new FakeRuntime()) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'hd-session-trees-')))
   const repo = join(root, 'repo'), home = join(root, 'home')
   if (linkedHome) { await mkdir(join(root, 'data')); await symlink(join(root, 'data'), home, 'junction') }
@@ -35,7 +36,6 @@ async function fixture(t: { after(fn: () => Promise<void>): void }, detached = f
   git(repo, 'add', '.'); git(repo, 'commit', '-qm', 'Synthetic initial commit')
   const host = new Host({ state: new StateStore(join(home, 'state.json')), builtinAgents: join(home, 'agents'),
     libraryHome: join(home, 'library'), logger: new Logger('test', { level: 'error', console: false }) })
-  const runtime = new FakeRuntime()
   host.register(runtime)
   t.after(async () => { await host.dispose(); await rm(root, { recursive: true, force: true }) })
   await host.start()
@@ -46,6 +46,23 @@ async function fixture(t: { after(fn: () => Promise<void>): void }, detached = f
   const pointer = { runtime: runtime.info.id, sessionId: session.id }
   return { root, repo, home, host, runtime, worktrees, tree, session, pointer }
 }
+
+test('archiving a test conversation leaves the checkout that holds the tested commit', async t => {
+  const { host, repo, runtime, tree } = await fixture(t, true, false, new HoldFake())
+  const head = git(tree.path, 'rev-parse', 'HEAD')
+  await host.call('workspace/open', { path: repo })
+  const session = await host.call('session/create', {
+    runtime: runtime.info.id, mode: 'test', commit: head, options: { cwd: repo },
+  })
+  const held = await host.call('git/worktreeInventory', { root: repo, path: tree.path })
+  const removal = await host.call('git/worktreeRemove', { root: repo, path: tree.path, expect: held.stateId }).catch(error => error)
+  await host.call('session/archive', { runtime: runtime.info.id, sessionId: session.id, archived: true })
+
+  assert.equal(await exists(session.cwd), false)
+  assert.equal(await exists(tree.path), true)
+  assert.match(String(removal), /create a branch/i)
+  assert.equal(git(tree.path, 'rev-parse', 'HEAD'), head)
+})
 
 async function detachCommit(path: string) {
   git(path, 'checkout', '--detach')

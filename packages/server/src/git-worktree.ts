@@ -6,17 +6,18 @@ import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 
 import { HARDENED_GIT_CONFIG } from './git-hardening.js'
+import { withGitMutation } from './git-mutation.js'
 import { readGit } from './git-read.js'
 import { isRevisionName } from './git-revision.js'
 
 import type { GitWorktree, GitWorktreeCheckout, GitWorktreeInventory } from '@harnessdesk/protocol'
 
-import { changes, mainEntryFolder, repositoryRoot, worktreeHome, WorktreeDirtyError, samePath } from './worktree.js'
+import { changes, mainEntryFolder, readGitWorktreeList, repositoryRoot, unretainedWorktreeHeads, worktreeHome, WorktreeDirtyError, samePath, worktreeRemovalBlock } from './worktree.js'
 
 import { gitReason } from './git-reason.js'
 import { parsePorcelain } from './porcelain.js'
 import { isWithinPath } from './path-confinement.js'
-import { holdRoots, rootHeld } from './workspace.js'
+import { holdRoots, isMissingWorkspaceFileError, rootHeld } from './workspace.js'
 
 /**
  * Worktrees, as a git client manages them.
@@ -27,8 +28,7 @@ import { holdRoots, rootHeld } from './workspace.js'
  * every checkout, whoever made it, with the verbs a person expects from a git
  * client: add, remove, prune, lock, move.
  *
- * Two of the refusals here are ours rather than git's, and both are about the
- * socket being a boundary rather than a formality:
+ * The host checks what a worktree request may change:
  *
  * - **A new worktree lands beside the repository.** The destination resolves
  *   against the main checkout's parent directory and may not leave it. A path
@@ -37,10 +37,11 @@ import { holdRoots, rootHeld } from './workspace.js'
  *   suggests putting one anyway.
  * - **The main checkout is never removed.** Git already refuses it; saying so
  *   first means the person reads our sentence instead of git's.
+ * - **Detached commits stay reachable.** When the checkout holds the only
+ *   reference, removal and pruning keep its record so a branch can be made.
  *
- * Everything else is git's own judgement, reported in git's own words: a
- * branch already checked out elsewhere, a locked worktree that will not move,
- * a directory that is not empty.
+ * Git's own refusals also come through, including a branch already checked
+ * out elsewhere, a locked worktree that will not move, or a nonempty directory.
  */
 
 const run = promisify(execFile)
@@ -56,19 +57,6 @@ const personGit = async (cwd: string, args: readonly string[], timeout = 20_000)
 /** Read-only queries never run the repository's own programs. */
 const git = async (cwd: string, args: readonly string[], timeout = 20_000, signal?: AbortSignal): Promise<string> =>
   (await readGit(cwd, args, { timeout, maxBuffer: 16 * 1024 * 1024, ...(signal ? { signal, killSignal: 'SIGKILL' as const } : {}) })).stdout
-
-/**
- * Both streams, for the one verb that reports on the wrong one: `worktree
- * prune -v` names what it took on stderr, and reading only stdout would have
- * this module announce that it pruned nothing while git pruned three.
- */
-const gitSaid = async (cwd: string, args: readonly string[]): Promise<string> => {
-  const { stdout, stderr } = await run('git', ['-C', cwd, ...HARDENED_GIT_CONFIG, ...args], {
-    timeout: 20_000,
-    maxBuffer: 16 * 1024 * 1024,
-  })
-  return `${stdout}\n${stderr}`
-}
 
 const fail = (doing: string, error: unknown): never => {
   throw new Error(`${doing}: ${gitReason(error)}`)
@@ -107,59 +95,6 @@ const exists = async (path: string): Promise<boolean> => {
 }
 
 // -------------------------------------------------------------------- list
-
-/** One `worktree list --porcelain -z` record, before it is enriched. */
-interface Listed {
-  path: string
-  head: string | null
-  branch: string | null
-  bare: boolean
-  detached: boolean
-  locked: { reason: string } | null
-  prunable: { reason: string } | null
-}
-
-/**
- * Parses `worktree list --porcelain -z`. NUL-separated because a checkout's
- * path may contain a newline, and an empty field is the record boundary.
- */
-const parseList = (out: string): Listed[] => {
-  const records: Listed[] = []
-  let current: Listed | null = null
-  for (const field of out.split('\0')) {
-    if (field.length === 0) {
-      if (current) records.push(current)
-      current = null
-      continue
-    }
-    if (field.startsWith('worktree ')) {
-      if (current) records.push(current)
-      current = {
-        path: field.slice('worktree '.length),
-        head: null,
-        branch: null,
-        bare: false,
-        detached: false,
-        locked: null,
-        prunable: null,
-      }
-      continue
-    }
-    if (!current) continue
-    if (field.startsWith('HEAD ')) current.head = field.slice('HEAD '.length)
-    else if (field.startsWith('branch ')) current.branch = field.slice('branch '.length).replace(/^refs\/heads\//, '')
-    else if (field === 'detached') current.detached = true
-    else if (field === 'bare') current.bare = true
-    // `locked` and `prunable` carry a reason when git has one, and stand
-    // alone when it does not — a hand-locked worktree usually has none.
-    else if (field === 'locked') current.locked = { reason: '' }
-    else if (field.startsWith('locked ')) current.locked = { reason: field.slice('locked '.length) }
-    else if (field === 'prunable') current.prunable = { reason: '' }
-    else if (field.startsWith('prunable ')) current.prunable = { reason: field.slice('prunable '.length) }
-  }
-  if (current) records.push(current)
-  return records
-}
 
 /**
  * Everything removing this checkout would delete, and a digest of it.
@@ -615,7 +550,7 @@ const dirtyCount = async (path: string): Promise<number | null> => {
  * `.git/modules`, and read HarnessDesk's own as foreign.
  */
 export const list = async (root: string, stateDir: string): Promise<GitWorktree[]> => {
-  const records = parseList(await git(root, ['worktree', 'list', '--porcelain', '-z']))
+  const records = await readGitWorktreeList(root)
   if (records.length === 0) return []
   const here = await canonical(root)
   const listed = records[0]!.path
@@ -668,11 +603,12 @@ export const inventoryOf = async (
 ): Promise<GitWorktreeInventory> => {
   const entry = await find(await list(root, stateDir), path)
   if (!entry) throw new Error(`${path} is not a worktree of this repository.`)
-  // A folder git has already lost holds nothing to lose.
-  if (entry.prunable) {
-    return { changes: [], ignored: [], changeCount: 0, ignoredCount: 0, stateId: 'gone' }
-  }
-  return inventory(await canonical(entry.path))
+  const target = await canonical(entry.path)
+  const held = entry.prunable
+    ? { changes: [], ignored: [], changeCount: 0, ignoredCount: 0, stateId: 'gone' }
+    : await inventory(target)
+  const removalBlocked = entry.isMain ? undefined : await worktreeRemovalBlock(root, target, stateDir)
+  return { ...held, removalBlocked }
 }
 
 // ------------------------------------------------------------- destinations
@@ -850,6 +786,16 @@ export const remove = async (
   expect: string | undefined,
   stateDir: string,
   inventoryOptions: InventoryOptions = {},
+): Promise<{ branch: string | null }> => withGitMutation(await repositoryRoot(root) ?? root,
+  () => removeInRepository(root, path, force, expect, stateDir, inventoryOptions))
+
+const removeInRepository = async (
+  root: string,
+  path: string,
+  force: boolean,
+  expect: string | undefined,
+  stateDir: string,
+  inventoryOptions: InventoryOptions,
 ): Promise<{ branch: string | null }> => {
   const worktrees = await list(root, stateDir)
   const entry = await find(worktrees, path)
@@ -864,8 +810,6 @@ export const remove = async (
   }
 
   const target = await canonical(entry.path)
-  // A prunable entry has no directory left to read, so there is nothing to
-  // lose and nothing to ask about; git drops the record on its own.
   if (!entry.prunable) {
     const pending = await changes(target).catch(() => null)
     const held = await inventory(target, inventoryOptions)
@@ -892,6 +836,9 @@ export const remove = async (
       throw new WorktreeDirtyError(target, pending)
     }
   }
+  // Re-read HEAD and its retaining refs after inventory, even for a missing folder.
+  const blocked = await worktreeRemovalBlock(root, target, stateDir)
+  if (blocked) throw new Error(blocked)
   try {
     await personGit(root, ['worktree', 'remove', ...(force ? ['--force'] : []), target], SLOW)
   } catch (error) {
@@ -905,28 +852,43 @@ export const remove = async (
 
 // ------------------------------------------------------------------- prune
 
-/**
- * Drops the administrative records of worktrees whose directories are gone.
- * The dry run first is what lets the summary name them: `prune` itself is
- * silent about what it took unless asked, and "pruned 3" with no names is a
- * worse answer than the list.
- */
-export const prune = async (root: string): Promise<{ summary: string; removed: string[] }> => {
-  let removed: string[] = []
-  try {
-    const preview = await gitSaid(root, ['worktree', 'prune', '--dry-run', '-v'])
-    removed = preview
-      .split('\n')
-      .map((line) => /^Removing (?:worktrees\/)?(.+?):/.exec(line.trim())?.[1] ?? null)
-      .filter((name): name is string => name !== null)
-    if (removed.length === 0) return { summary: 'Nothing to prune — every worktree is where git left it.', removed }
-    await personGit(root, ['worktree', 'prune'])
-  } catch (error) {
-    fail('Could not prune', error)
+/** Removes the checked records individually. A missing folder can still have a valuable HEAD. */
+export const prune = async (root: string, stateDir: string): Promise<{ summary: string; removed: string[]; warning?: string }> =>
+  withGitMutation(await repositoryRoot(root) ?? root, () => pruneInRepository(root, stateDir))
+
+const pruneInRepository = async (root: string, stateDir: string): Promise<{ summary: string; removed: string[]; warning?: string }> => {
+  const records = await readGitWorktreeList(root).catch(error => fail('Could not check stale worktrees', error))
+  const stale = records.filter(record => record.prunable && !record.locked)
+  const lost = await unretainedWorktreeHeads(root, stale, records.filter(record => !record.prunable), stateDir)
+    .catch(error => fail('Could not check stale worktree commits', error))
+  const removed: string[] = []
+  const kept: string[] = []
+
+  for (const { path, head } of stale) {
+    if (head && lost.has(head)) {
+      kept.push(`Kept ${path}. To save its commits, search History by commit ID for ${head} and choose Create branch here…`)
+      continue
+    }
+    try {
+      const folderExists = await lstat(path).then(() => true, error => {
+        if (isMissingWorkspaceFileError(error)) return false
+        throw error
+      })
+      if (folderExists) {
+        kept.push(`Kept ${path} because its folder exists.`)
+        continue
+      }
+      await personGit(root, ['worktree', 'remove', '--', path], SLOW)
+      removed.push(basename(path))
+    } catch (error) {
+      kept.push(`Could not prune ${path}. ${gitReason(error)}`)
+    }
   }
+  const summary = removed.length > 0
+    ? `Pruned ${removed.length} stale worktree record${removed.length === 1 ? '' : 's'}: ${removed.join(', ')}.`
+    : stale.length > 0 ? 'No stale worktree records were pruned.' : 'Nothing to prune — every worktree is where git left it.'
   return {
-    summary: `Pruned ${removed.length} stale worktree record${removed.length === 1 ? '' : 's'}: ${removed.join(', ')}.`,
-    removed,
+    summary, removed, ...(kept.length > 0 ? { warning: kept.join('\n') } : {}),
   }
 }
 
