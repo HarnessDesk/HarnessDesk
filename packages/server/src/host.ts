@@ -88,7 +88,9 @@ import { createSessionWorktree } from './methods/worktrees.js'
 import { readProcessParents, startedByAgent } from './own-agents.js'
 import { AgentDownError, isRuntimeDown } from './reopen-again.js'
 import { readProcessTable, resourcesFromProcessTable } from './runtime-resources.js'
-import { retainRuntimeNotice } from './runtime-notices.js'
+import { changedAt, clearHalfSaves, filesSetAside, filesUnreadable, HomeFileReadError, onFileSetAside, type FileSetAside, type Missing } from './home-file.js'
+import type { RuntimeInboxEntry } from '@harnessdesk/protocol'
+import { isInboxRowKept, keepFileNotices, keepRuntimeInboxEntry, retainRuntimeNotice } from './runtime-notices.js'
 import { AccountReads } from './account-reads.js'
 import { resumeSeatSession } from './session-resume.js'
 import { SeatActivities, deriveSeatActivity } from './seat-activity.js'
@@ -97,7 +99,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { constants, realpathSync, statSync } from 'node:fs'
 import { access, readFile, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, dirname, isAbsolute, join, parse, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import type { BrowserAccess, BrowserIdentity, BrowserSettings } from '@harnessdesk/cordis-host'
@@ -255,6 +257,7 @@ import { AgentFileRoots } from './agent-file-roots.js'
 import { AgentWatch } from './agent-watch.js'
 import { Agents } from './agents.js'
 import { PluginFlows } from './plugin-flows.js'
+import { isForFirstMessage, startsAreKept, startsOnTheirWay } from './failed-starts.js'
 import { FlowCatalog } from './flow-catalog.js'
 import { LeadAdmission, leadPredecessorReadiness } from './lead/admission.js'
 import { LeadBudgets } from './lead/budgets.js'
@@ -419,10 +422,11 @@ import { transcriptSessionFacts, TranscriptSaveRefusedError, TranscriptStore } f
 import { conflictsWithRunningPrompt, reconcileProseReplay, replayDifferences } from './reconcile-prose.js'
 import { adoptNativeReplay, replayCoversPeople } from './adopt-replay.js'
 import { HistoryImport } from './history-import.js'
+import { sessionSnapshots } from './session-snapshots.js'
 import { SESSION_REMOVE_UNDO_MS, SessionIndex, type SessionWorktreeRecord } from './session-index.js'
 import { SessionIndexRepos } from './session-index-repos.js'
 import { InsightPlane } from './insight/plane.js'
-import { IntakePlane, type IntakeTimers } from './intake/plane.js'
+import { IntakePlane, PREFERENCES_FILE as TRIGGER_PREFERENCES_FILE, type IntakeTimers } from './intake/plane.js'
 import { observerAssessor } from './intake/assess.js'
 import { MentionObserverBudget } from './lead/mention-observer-budget.js'
 import type { MentionAssessor, WorkItemsPort } from './intake/mentions.js'
@@ -1152,16 +1156,18 @@ export class Host {
 
   /**
    * How many conversations and Lead runs still have work under way: a send,
-   * a turn, a queued message, a background task, or a run that is not finished. The
+   * a turn, a queued message, a background task, a run that is not finished, or
+   * a new chat this host is starting for a phone. The
    * shell asks when the person quits with "Keep agents running" on, and quits
    * for real once this reaches zero. A turn waiting on an approval counts.
-   * A queued message counts once it is due and the queue can drain.
+   * A queued message counts once it is due and the queue can drain. A new chat
+   * a window is starting does not: it ends with that window (`startsInWindows`).
    */
   workInProgress(): number {
     // `isStoppable`, not `isBusy`: a conversation whose own turn ended while its sub-agents work is still working.
     const conversations = this.registry.all().filter(record => this.#turnInFlight(record) || isStoppable(record.session) ||
       (record.queue.status !== 'paused' && hasDueQueued(record)) || record.queue.messages.some(message => message.state === 'sending') || record.tasks.some(task => task.state === 'running')).length
-    return conversations + this.#flows.underway()
+    return conversations + this.#flows.underway() + this.#withoutTurn(this.#phoneWork?.startsUnderWay())
   }
 
   readonly registry = new SessionRegistry()
@@ -1372,6 +1378,7 @@ export class Host {
   readonly #names: SessionNames
   /** What each conversation's last turn ran on, so a restart reopens it there (#2349). */
   readonly #lastPicks: SessionPicks
+  #unsubscribeFilesAside: () => void = () => {}
   /**
    * The team plane: the shared board and inter-agent messages. Held here for
    * the reason the editor plane is — it is the host that owns every session,
@@ -4224,6 +4231,9 @@ export class Host {
     }
     await this.#state.load()
     if (this.#disposed) return
+    // From here a row can be kept. What was put aside before now, by this start or by one that failed, is on the disk.
+    this.#unsubscribeFilesAside = onFileSetAside(this.#state.directory, one => { void this.#tellFileSetAside(one) })
+    void this.#tellSavedFiles().catch((error: unknown) => this.#logger.warn('the saved files could not be looked through', { error: String(error) }))
     const shellFolder = this.#state.state.workspaces[0]?.realPath ?? this.#state.state.workspaces[0]?.path
     // Restore the captured grant before a plugin can start a job in the open project.
     const shellIdentity = this.#state.state.workspaces[0]?.shellIdentity
@@ -4371,6 +4381,7 @@ export class Host {
     // Then triggers, with dispatch held: every journaled firing finished to its
     // held round before any runtime is asked for anything, and before any run resumes.
     await this.#intake.load()
+    if (this.#intake.pausedWhy !== null) await this.#tellTriggersPaused(this.#intake.pausedWhy)
     // Both room and flow recovery can change a Goal's activity. Seed the
     // in-memory comparison point only after they have settled, so the first
     // later change can cross the notification boundary normally.
@@ -5214,14 +5225,81 @@ export class Host {
     void this.#reconcileIndexArchive(runtime)
   }
 
-  /** How many conversations have a send or turn in flight, which a quit would cut off. */
+  /** How many conversations have a send or turn in flight, or a first message on its way, which a quit would cut off. */
   workingConversations(): number {
-    return this.registry.all().filter((record) => this.#turnInFlight(record)).length
+    return this.registry.all().filter((record) => this.#turnInFlight(record)).length + this.startsInWindows() + this.#withoutTurn(this.#phoneWork?.startsUnderWay())
+  }
+
+  /** How many new chats a window is starting: no agent gets their first message once that window has closed. */
+  startsInWindows(): number {
+    return this.#withoutTurn(startsOnTheirWay(this.#state.directory))
+  }
+
+  /** Whether those are saved, so that the Inbox has them after a quit. */
+  startsAreKept(): boolean { return startsAreKept(this.#state.directory) }
+
+  /** How many of these starts are not yet counted as a conversation with a turn in flight. */
+  #withoutTurn(starts: readonly (SessionKey | undefined)[] = []): number {
+    return starts.filter(key => {
+      if (!key) return true
+      const { runtime, id } = splitSessionKey(key), record = this.registry.get(runtime, id)
+      return !record || !this.#turnInFlight(record)
+    }).length
+  }
+
+  /** What this home's files say at a start: which were put aside and nobody was told of, and which cannot be read. */
+  async #tellSavedFiles(): Promise<void> {
+    await clearHalfSaves(this.#state.directory)
+    for (const one of await filesSetAside(this.#state.directory)) await this.#tellFileSetAside(one)
+    for (const { what, file, since, error } of await filesUnreadable(this.#state.directory)) {
+      // Triggers say it themselves, with what it means for them.
+      if (basename(file) !== TRIGGER_PREFERENCES_FILE) await this.#keepFileNotice('unreadable', file, since, `${what} could not be read.`, error.message)
+    }
+  }
+
+  async #tellFileSetAside(one: FileSetAside): Promise<void> {
+    const name = basename(one.file)
+    const more = name === 'credentials.json' ? ' A key you delete now stays in that copy until you move it to the Trash.'
+      : name === 'sessions.sqlite' ? await this.#dailyCopies() : ''
+    await this.#keepFileNotice('set-aside', one.kept, one.at, `${one.what}: the file was damaged, so a new one was started.`, `The damaged file is kept as ${one.kept}.${more}`)
+  }
+
+  /** Which daily copies of the conversations there are, by name and date. */
+  async #dailyCopies(): Promise<string> {
+    const names = await sessionSnapshots(this.#state.directory).catch((): string[] => [])
+    if (names.length === 0) return ' There is no daily copy of your conversations.'
+    const dated = names.map(name => `${name} (${new Date(name.slice(9, 19)).toLocaleDateString('en-US', { dateStyle: 'long', timeZone: 'UTC' })})`)
+    return ` The daily copies in the same folder stay as long as that file does: ${dated.join(', ')}.`
+  }
+
+  async #tellTriggersPaused(why: string): Promise<void> {
+    const file = join(this.#state.directory, TRIGGER_PREFERENCES_FILE)
+    await this.#keepFileNotice('unreadable', file, await changedAt(file), 'Triggers are paused: their settings could not be read.', why)
+  }
+
+  /**
+   * Says something about a saved file once, in the Inbox and to the windows that are open. The Inbox remembers what it
+   * was told, so each start can say all there is. A copy is known by its name alone: the time in it reads as another
+   * moment in another time zone. For a file that cannot be read `at` is part of it, so the same trouble later is told again.
+   */
+  async #keepFileNotice(kind: 'set-aside' | 'unreadable', file: string, at: number, title: string, body: string): Promise<void> {
+    if (this.#disposed) return
+    const id = `files:${relative(this.#state.directory, file)}${kind === 'set-aside' ? '' : `:${at}`}`
+    if (kind === 'set-aside' && isInboxRowKept(this.#state.state.preferences, `content:${id}`)) return
+    const entry: RuntimeInboxEntry = { id, contentKey: `content:${id}`, kind: `files:${kind}`, tone: 'warning', at: kind === 'set-aside' ? at : Date.now(), count: 1, title, body }
+    const patch = keepRuntimeInboxEntry(this.#state.state.preferences, entry)
+    if (!patch) return
+    this.#logger.warn(title, { file })
+    // Told to an open window also where the disk takes nothing. The next start then says it again, since nothing was kept.
+    const saved = this.#state.setPreferences(patch)
+    this.#push({ method: 'app/inbox/kept', params: { entry } })
+    await saved.catch((error: unknown) => this.#logger.warn('the Inbox could not keep a word about a saved file', { file, error: String(error) }))
   }
 
   dispose(): Promise<void> {
     if (this.#shutdown) return this.#shutdown
     this.#disposed = true
+    this.#unsubscribeFilesAside()
     this.#sendLater.clear()
     this.#quietRuns.dispose()
     this.#shutdown = this.#finishShutdown()
@@ -6993,7 +7071,7 @@ export class Host {
     if (assistant) return this.#call(method, params, {
       ...this.#context, ...(clientSignal ? { clientSignal } : {}), assistant: { ...assistant, projects: this.assistantGround.projects },
     })
-    if (method === 'brief/read' && clientSignal) return this.#call(method, params, { ...this.#context, clientSignal })
+    if (clientSignal && (method === 'brief/read' || isForFirstMessage(method, params))) return this.#call(method, params, { ...this.#context, clientSignal })
     if (method === 'turn/interrupt' || method === 'session/close' || method === 'session/delete') {
       const target = params as { runtime: RuntimeId; sessionId: SessionId }
       const conversation = JSON.stringify([String(target.runtime), String(target.sessionId)])
@@ -10249,14 +10327,14 @@ export class Host {
    * actually needs. Never a trust file, a staging directory, a gateway token
    * or a server process — none of those are reachable through it.
    */
-  #memoryBackupPort(): MemoryBackupPort {
+  #memoryBackupPort(missing?: Missing): MemoryBackupPort {
     return {
       documents: () => this.#goals.memoryDocuments(),
       readObject: (key) => this.#goals.readMemoryObject(key),
       writeObject: (snapshot) => this.#goals.writeMemoryObject(snapshot),
       registerRestoredMemory: (goal, index) => this.#goals.registerRestoredMemory(goal, index),
       isRegistered: (citation, archive) => this.#goals.memoryRegistered(citation, archive),
-      attachmentHistory: () => this.#attachments.attachmentHistory(),
+      attachmentHistory: () => this.#attachments.attachmentHistory(missing),
       appendAttachment: (record) => this.#attachments.appendRestored(record),
     }
   }
@@ -10269,22 +10347,44 @@ export class Host {
   async #backupExport(): Promise<BackupFile> {
     await this.#goalStore.flush()
     const limits = this.#limitsForBackup()
+    const missing: { what: string; why: string }[] = []
+    const left: Missing = (what, why) => { missing.push({ what, why }) }
+    /** What a store holds, or `none` with a word on what is missing: one unreadable file does not end the backup. */
+    const orMissing = async <T>(what: string, read: () => T | Promise<T>, none: T): Promise<T> => {
+      try { return await read() } catch (error) {
+        if (!(error instanceof HomeFileReadError)) throw error
+        missing.push({ what, why: error.shortMessage })
+        return none
+      }
+    }
+    const agents = await orMissing('Runtime configurations', () => this.options.agents?.entries(true) ?? [], [])
+    const names = await orMissing('Conversation names', () => this.#names.entries(), [])
+    const seating = await orMissing('Seat choices', () => this.#machineSeating.raw(true), null)
+    const partial = new Map<string, string[]>()
+    const agentFolders = await exportAgentFolders(join(this.#state.directory, 'agents'), (message, details) => {
+      this.#logger.warn(message, details)
+      const { id, path } = details as { id: string; path?: string }
+      partial.set(id, [...partial.get(id) ?? [], path ?? 'its folder'])
+    })
+    for (const [id, paths] of partial) {
+      const whole = !agentFolders.some(copy => copy.id === id)
+      missing.push({ what: whole ? `Your Agent ${id}` : `Part of your Agent ${id}`,
+        why: whole ? 'HarnessDesk could not read its AGENT.md or its folder.' : `HarnessDesk could not read ${paths.join(', ')}.` })
+    }
     const backup: BackupFile = {
       kind: 'harnessdesk-backup',
       version: 1,
       exportedAt: Date.now(),
       hostVersion: this.options.version ?? '0.1.0',
-      agents: this.options.agents?.entries() ?? [],
+      agents,
       // Allow proposed APIs, Reload from the command line and the plugin index are choices about this machine, and never travel.
       preferences: Object.fromEntries(Object.entries(this.#state.state.preferences).filter(([key]) => !MACHINE_PREFERENCES.has(key))),
       transcripts: await this.#transcripts.exportAll(),
       ...(limits.length === 0 ? {} : { limits }),
-      agentFolders: await exportAgentFolders(join(this.#state.directory, 'agents'), (message, details) =>
-        this.#logger.warn(message, details),
-      ),
-      seating: await this.#machineSeating.raw(),
-      evidence: await this.#evidence.backup(),
-      provenance: await this.#provenance.backup(),
+      agentFolders,
+      seating,
+      evidence: await this.#evidence.backup(left),
+      provenance: await this.#provenance.backup(left),
       goals: {
         version: 1,
         documents: this.#goalStore.list().map(({ retiredWork: _local, ...history }) => history),
@@ -10293,13 +10393,14 @@ export class Host {
         // authority yet, so its portable Goal history has no lanes to export.
         lanes: this.#laneStore.loaded ? this.#lanes.list() : [],
       },
-      memory: await exportMemory(this.#memoryBackupPort()),
-      names: await this.#names.entries(),
+      memory: await exportMemory(this.#memoryBackupPort(left)),
+      names,
       projects: this.#state.portableWorkspaces(),
     }
     // Read the acknowledged snapshot last: other export stores may have awaited a live transition.
     const choices = this.#features.choices()
-    return { ...backup, ...(choices === null ? {} : { features: { version: 1, choices } }) }
+    if (choices === null && this.#features.read().problem) missing.push({ what: 'Whether the Lead and Mobile are on', why: 'Repair that setting in Settings, then try again.' })
+    return { ...backup, ...(choices === null ? {} : { features: { version: 1, choices } }), ...(missing.length ? { missing } : {}) }
   }
 
   /** Accept a piece through the window socket's own upload buffer. */
@@ -10359,6 +10460,11 @@ export class Host {
         laneIds.add(lane.id)
       }
     }
+
+    // A file this restore adds to and cannot read stops it here, before anything is changed.
+    if (Array.isArray(file.names) && file.names.length > 0) await this.#names.entries()
+    if (Array.isArray(file.agents) && file.agents.length > 0) this.options.agents?.entries(true)
+    if (typeof file.seating === 'object' && file.seating !== null && Object.keys(file.seating).length > 0) await this.#machineSeating.raw(true)
 
     // The list of access limits is read before anything is written too, and no desk holds more than this: one entry for each conversation
     // it keeps limits for. Anything that is not a list is no limits at all, and is left as that, as it always was.
@@ -10425,6 +10531,8 @@ export class Host {
     ).filter(([key]) => !MACHINE_PREFERENCES.has(key) && !(headless && REACH_PREFERENCES.has(key))))
     if (Object.keys(patch).length > 0) {
       const previous = this.#state.state.preferences
+      // What was said about saved files is about this computer's own, so it stays, and another's does not arrive.
+      Object.assign(patch, keepFileNotices(previous, patch))
       await this.#state.setPreferences(patch)
       if ('browserPrefs' in patch) this.#applyBrowserSettings()
       if ('pluginSettings' in patch || 'teamSettings' in patch) {
@@ -10573,7 +10681,8 @@ export class Host {
     }
     const memory = await importMemory(this.#memoryBackupPort(), file.memory)
     this.#logger.info('backup restored', { agents, preferences, transcripts, agentFolders, seating, evidence, provenance, goals, memory, names, projects, limits })
-    return { agents, preferences, transcripts, agentFolders, seating, evidence, provenance, memory, names, projects, ...(goals ? { goals } : {}) }
+    const missing = missingIn(file.missing)
+    return { agents, preferences, transcripts, agentFolders, seating, evidence, provenance, memory, names, projects, ...(goals ? { goals } : {}), ...(missing.length ? { missing } : {}) }
   }
 
   /**
@@ -15680,7 +15789,11 @@ export class Host {
       await live.setTitle(where.title).catch(() => {})
       // A consult is never named: a name is a row somewhere.
       if (!where.consult) {
-        await this.#names.set(runtime.info.id, live.id, where.title)
+        // Without its saved name the Seat still opens, under the title the index keeps.
+        await this.#names.set(runtime.info.id, live.id, where.title).catch((error: unknown) => {
+          if (!(error instanceof HomeFileReadError)) throw error
+          this.#logger.warn('a Seat was opened without its saved name', { error: error.message })
+        })
         this.#sessionIndex.setTitle(runtime.info.id, live.id, where.title)
       }
       await this.#applySeatPicks(live, seat)
@@ -20543,6 +20656,15 @@ const hasDueQueued = (record: SessionRecord, now = Date.now()): boolean =>
 
 const describeError = (error: unknown): string =>
   error instanceof Error ? error.message : String(error)
+
+/** What a backup says it was made without: a stranger's file, so only sentences, short, and no more than a person reads. */
+const missingIn = (value: unknown): { what: string; why: string }[] => {
+  const short = (text: string): string => text.length > 500 ? `${text.slice(0, 499)}…` : text
+  return (Array.isArray(value) ? value as unknown[] : []).slice(0, 50).flatMap(one => {
+    const { what, why } = (typeof one === 'object' && one !== null ? one : {}) as { what?: unknown; why?: unknown }
+    return typeof what === 'string' && typeof why === 'string' ? [{ what: short(what), why: short(why) }] : []
+  })
+}
 
 /** A backup's own `id` field, whatever shape it turns out to be — never trusted to be the string it claims. */
 const backupCopyId = (copy: unknown): unknown =>

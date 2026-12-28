@@ -148,11 +148,13 @@ test('entries refused for an oversized project leave the restore budget for late
   assert.equal((await healthy.read()).entries.length, 1)
 })
 
-test('backup and restore propagate changed-journal errors without classifying them as size refusals', async () => {
+test('a changed journal is named as left out of a backup and stops a restore, and is no size refusal', async () => {
   const error = new ProvenanceJournalChangedError()
   const journal = refusedJournal(error)
   const port = { projects: async () => ['/work/project'], journal: () => journal }
-  await assert.rejects(exportProvenance(port), cause => cause === error)
+  const missing: string[] = []
+  assert.deepEqual(await exportProvenance(port, what => { missing.push(what) }), { version: 1, projects: [] })
+  assert.deepEqual(missing, ['Commit provenance for project'])
   await assert.rejects(importProvenance(port, { version: 1, projects: [{
     project: '/work/project', entries: [historicalEntry('history')],
   }] }), cause => cause === error)
@@ -254,4 +256,17 @@ for (const failure of ['limit', 'changed']) test(`restore stops retrying a proje
   assert.deepEqual(report, { restored: 1, duplicate: 0, refused: 50000 })
   assert.equal(attempts, 1, 'a journal-wide refusal skips the remaining project records')
   assert.equal((await healthy.read()).entries.length, 1)
+})
+
+test('a damaged journal costs one project its place in a backup, never the others', async () => {
+  const damaged = new ProvenanceJournal('unused.ndjson')
+  damaged.read = async () => ({ entries: [], broken: true, generation: 0 })
+  const healthy = journalWithEntries([historicalEntry('healthy')])
+  const missing: [string, string][] = []
+  const backup = await exportProvenance({
+    projects: async () => ['/work/damaged', '/work/healthy'],
+    journal: project => project === '/work/damaged' ? damaged : healthy,
+  }, (what, why) => { missing.push([what, why]) })
+  assert.deepEqual(backup.projects.map(one => one.project), ['/work/healthy'])
+  assert.deepEqual(missing, [['Commit provenance for damaged', 'Its journal is damaged or could not be read.']])
 })

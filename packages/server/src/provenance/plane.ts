@@ -1,3 +1,4 @@
+import type { Missing } from '../home-file.js'
 import { mkdir, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
@@ -511,11 +512,11 @@ export class ProvenancePlane {
     return { seat, session: seat.session, unavailable: null }
   }
 
-  backup() {
+  backup(missing?: Missing) {
     return this.#queue(() => exportProvenance({
       projects: async () => [...new Set([...await this.#port.evidence.store.projects(), ...this.#journals.keys()])],
       journal: (project) => this.#journal(project),
-    }))
+    }, missing))
   }
 
   restore(raw: unknown) {

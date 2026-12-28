@@ -646,7 +646,7 @@ test('an unreadable ledger is moved aside, and one that cannot be read right now
   const r = await rig(t)
   const broken = await seed(r, '{"version":1,"items":[')
   assert.deepEqual((await broken.board()).items, [])
-  const aside = (await readdir(join(r.home, 'lead'))).filter(name => name.startsWith('work.json.corrupt-'))
+  const aside = (await readdir(join(r.home, 'lead'))).filter(name => name.startsWith('work.json.damaged-'))
   assert.equal(aside.length, 1)
   assert.equal(await readFile(join(r.home, 'lead', aside[0]!), 'utf8'), '{"version":1,"items":[')
   assert.match(r.notes.join('\n'), /could not be read.*set aside/)

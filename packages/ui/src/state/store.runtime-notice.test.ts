@@ -286,3 +286,14 @@ it('even a cached replay receives authoritative clear and mute memory', async ()
   await vi.waitFor(() => expect(store.getSnapshot().inbox).toEqual([]))
   expect(store.getSnapshot().noticePolicy.muted).toContain('runtime:config')
 })
+
+it('a damaged file put aside while the app is open is said once on screen and kept in the Inbox', () => {
+  const entry = { id: 'files:names.json.damaged-2026-01-02-030405', contentKey: 'content:files:names.json.damaged-2026-01-02-030405', kind: 'files:set-aside',
+    title: 'Conversation names: the file was damaged, so a new one was started.', body: 'The damaged file is kept as /repo/home/names.json.damaged-2026-01-02-030405.', tone: 'warning', at: 5, count: 1 }
+  const tell = () => (store.transport as unknown as { handlers: { onNotification(value: unknown): void } }).handlers.onNotification({ method: 'app/inbox/kept', params: { entry } })
+  tell()
+  expect(store.getSnapshot().inbox).toEqual([expect.objectContaining({ id: entry.id, title: entry.title, body: entry.body, tone: 'warning', read: false })])
+  expect(store.getSnapshot().notices.map(one => [one.level, one.message])).toEqual([['warning', `${entry.title} ${entry.body}`]])
+  store.clearInbox()
+  expect(store.getSnapshot().inbox).toEqual([])
+})

@@ -128,6 +128,7 @@ import {
   type InstallInfo,
   type InstallationCheck,
   type RuntimeId,
+  type RuntimeInboxEntry,
   type Session,
   type Turn,
   type SessionQueue,
@@ -470,7 +471,7 @@ export type {
 } from './snapshot'
 import { Drafts, newSessionDraftKey, UNSCOPED_RECOVERY_KEY, type NewRecoverableDraft, type RecoverableDraft } from './drafts'
 import type { DraftStartPlace, FailedStart, StartMade } from '@harnessdesk/protocol'
-import { cacheFailedStart, clearCachedFailedStart, dropStart, interruptedStarts, keepStart, pendingFailedStarts, windowName } from './failed-start-cache'
+import { cacheFailedStart, clearCachedFailedStart, pendingFailedStarts } from './failed-start-cache'
 import { FirstStart, SettingsRefused, STARTING_PICK, startNeeds, StartStopped, type DraftPick } from './first-start'
 export type { RecoverableDraft } from './drafts'
 export { defaultRuntimeOf, emptySnapshot } from './snapshot'
@@ -1966,7 +1967,6 @@ export class AppStore {
     this.#snapshot = { ...this.#snapshot, recoverableDrafts: this.drafts.recoverableSnapshot() }
     this.drafts.onRecoverableChange(() => this.#patch({ recoverableDrafts: this.drafts.recoverableSnapshot() }))
     const pending = pendingFailedStarts()
-    for (const start of interruptedStarts()) pending.set(start.id, start)
     for (const [id, start] of pending) this.#failedStartChanges.set(id, start)
     this.#snapshot = { ...this.#snapshot,
       failedStarts: [...pending.values()].filter((start): start is FailedStart => start !== null),
@@ -2030,6 +2030,7 @@ export class AppStore {
         }
         if (notification.method === 'chats/rootsChanged') this.#applyChatRoots(notification.params)
         if (notification.method === 'app/approvals/changed') this.#applyApprovals(notification.params)
+        if (notification.method === 'app/inbox/kept') this.#keptByHost(notification.params.entry)
         if (notification.method === 'command/questionClosed') {
           const { ask } = notification.params
           const commandWithdrawals = new Set([...this.#snapshot.commandWithdrawals, ask].slice(-64))
@@ -2406,6 +2407,7 @@ export class AppStore {
           this.#carryOnChanged(incident, key, undefined, resolvedByReply)
         }
         if (notification.method === 'session/worktreeKept') this.resultNotice('info', notification.params.message)
+        if (notification.method === 'session/startRecovery/changed') void this.#restoreFailedStarts()
         if (notification.method === 'person/notice') {
           this.#personNotice(notification.params.notice)
         }
@@ -5921,6 +5923,8 @@ export class AppStore {
       readonly values?: Readonly<Record<string, OptionValue>>
       /** The first message this start is for, which holds the page it was sent from. */
       readonly start?: FirstStart
+      /** The saved message this start is for. */
+      readonly saved?: string
       /**
        * The draft this start was sent from: its pane, its id there, and its
        * first message. The conversation opens in that pane while the pane
@@ -5935,6 +5939,8 @@ export class AppStore {
     const start = options.start
     // Every wait below is a step of the start, where there is one: after Stop nothing further down runs.
     const step: FirstStart['step'] = start ? (work, made) => start.step(work, made) : (work) => work()
+    // The desk writes down with the message what each request made for it.
+    const message = options.saved ?? start?.record?.id, named = message ? { start: message } : {}
     const candidate = (options.draft && findPane(this.#snapshot.layout, options.draft.pane)) || focusedPane(this.#snapshot.layout)
     const draftPane = options.reveal !== false && options.split === undefined && (!options.area || options.area === 'main')
       && candidate.view.kind === 'conversation' && candidate.view.session === null ? candidate : null
@@ -5970,6 +5976,7 @@ export class AppStore {
           name: worktree!,
           ...(options.base ? { base: options.base } : {}),
           ...(fromDefault ? { fromDefault: true } : {}),
+          ...named,
         }), (tree) => ({ worktree: tree.path })).catch((error: unknown) => {
           // Failed allocation made no usable checkout. Restore only this
           // automatic choice; a newer or explicitly armed place belongs to
@@ -6008,6 +6015,7 @@ export class AppStore {
         runtime,
         ...(options.testCommit ? { mode: 'test', commit: options.testCommit } : {}),
         ...(expectedFolder && cwd === expectedFolder.path ? { expectedFolder } : {}),
+        ...named,
         options: {
           ...(cwd ? { cwd } : {}),
           ...(Object.keys(values).length > 0 ? { options: values } : {}),
@@ -6017,7 +6025,7 @@ export class AppStore {
       if (!cwd && !this.#chatRootsVersion) this.#patch({ chatsFolderRoots: [...new Set([...this.#snapshot.chatsFolderRoots, session.cwd])] })
       this.#setSession(session)
       const key = sessionKey(runtime, session.id)
-      if (start) this.#keepStart(start, { session: key, delivery: 'ready' })
+      start?.note({ session: key, delivery: 'ready' })
       // A fresh draft shown in the pane since the send means the person
       // moved on — read again after every wait below, because the window's
       // move to the conversation's folder takes time too.
@@ -6553,37 +6561,56 @@ export class AppStore {
     })
   }
 
-  /** A press is over, whatever came of it: its draft may send again, and nothing is kept for a reload. */
-  endStart(start: FirstStart): void {
-    if (start.record) dropStart(start.record.id)
+  /**
+   * A press is over, whatever came of it: its draft may send again. The desk forgets the message, which is back with
+   * the person, unless it `knows` already what became of it: its agent has it, or it waits in the Inbox.
+   */
+  endStart(start: FirstStart, knows = false): void {
+    const { record } = start
     start.record = null
+    if (record) {
+      this.#sendingFirst.delete(record.id)
+      if (!knows) {
+        cacheFailedStart(record.id, null)
+        this.#failedStartChanges.set(record.id, null)
+        void this.#flushFailedStarts()
+      } else if (!this.#failedStartChanges.has(record.id)) clearCachedFailedStart(record.id)
+    }
     if (this.#starts.get(start.page.id) !== start) return
     this.#starts.delete(start.page.id)
     const draftsStarting = new Map(this.#snapshot.draftsStarting)
     if (draftsStarting.delete(start.page.id)) this.#patch({ draftsStarting })
   }
 
-  #keepStart(start: FirstStart, change: Partial<FailedStart>): void {
-    if (!start.record) return
-    start.record = { ...start.record, ...change }
-    keepStart(start.record)
-  }
+  /** The first messages this window is sending. However the desk lists them, they are no cards here. */
+  readonly #sendingFirst = new Set<string>()
+  #saidNotKept = false
 
-  #saidNoRoom = false
-  /** The first copy of a message on its way. Without one a reload loses it, which is said once and not at every message. */
-  #keepNewStart(start: FirstStart, record: FailedStart): void {
+  /** Gives the message to the desk before anything is made for it. A desk that cannot keep it says so once, and it goes all the same. */
+  async #beginStart(start: FirstStart, record: FailedStart): Promise<void> {
     start.record = record
-    if (keepStart(record) || this.#saidNoRoom) return
-    this.#saidNoRoom = true
-    this.resultNotice('warning', 'This window has no room to keep your message while its chat starts. A reload before it is sent would lose it.')
+    this.#sendingFirst.add(record.id)
+    // Until the link is back only this window has it, as with every other change the desk has not heard of.
+    if (this.transport.status !== 'open') cacheFailedStart(record.id, record)
+    try {
+      await start.step(() => this.transport.request('session/startRecovery/begin', record))
+      clearCachedFailedStart(record.id)
+    } catch (error) {
+      if (error instanceof StartStopped) throw error
+      if ((error as { unanswered?: unknown } | null)?.unanswered === true) return
+      clearCachedFailedStart(record.id)
+      if (this.#saidNotKept) return
+      this.#saidNotKept = true
+      this.resultNotice('warning', 'Your message could not be saved while its chat starts. Closing or reloading HarnessDesk before it is sent would lose it.')
+    }
   }
 
   /**
    * Makes the draft's conversation for its first message. Until it exists the
    * draft shows that message as starting, so the send reads as taken — a
    * worktree, an agent and a folder switch can take seconds — and a second
-   * one is held rather than cutting a second conversation. The message is
-   * kept for a reload until `endStart`.
+   * one is held rather than cutting a second conversation. The desk keeps the
+   * message until `endStart`.
    */
   async #startDraft(start: FirstStart, input: readonly UserContent[], sendAt?: number, onStartSaved?: () => void): Promise<SessionKey | null> {
     const { pane, id, draftKey, runtime, routeId, approvals, carried, values, picks } = start.page
@@ -6597,14 +6624,14 @@ export class AppStore {
     const attached = input.filter((part) => part.type !== 'text')
     const mine: FirstSend = { text: messageText(input), ...(attached.length > 0 ? { attached } : {}) }
     const settings = { ...(approvals ? { approvals } : {}), ...(carried ? { carried } : {}), values }
-    this.#keepNewStart(start, { id: crypto.randomUUID(), text: mine.text, input, place: this.#chosenPlace(start.page, mine.text),
-      ...(runtime ? { runtime } : {}), routeId, ...settings, ...(sendAt === undefined ? {} : { sendAt }),
-      detail: 'HarnessDesk was reloaded before this message was sent.',
-      // Kept from the start on in the project it was written in, where the box is if it comes back.
-      ...(start.page.place.workspace ? { project: start.page.place.workspace.path } : {}) })
     this.#patch({ draftsStarting: new Map(this.#snapshot.draftsStarting).set(id, mine) })
-    let key: SessionKey | null = null
+    let key: SessionKey | null = null, saved = false
     try {
+      await this.#beginStart(start, { id: crypto.randomUUID(), text: mine.text, input, place: this.#chosenPlace(start.page, mine.text),
+        ...(runtime ? { runtime } : {}), routeId, ...settings, ...(sendAt === undefined ? {} : { sendAt }),
+        detail: 'HarnessDesk was closed or reloaded before this message was sent.',
+        // The project it was written in, where the box is if it comes back.
+        ...(start.page.place.workspace ? { project: start.page.place.workspace.path } : {}) })
       // The button names the picks from the moment they are made, so the start waits until the agent took them.
       if (picks.length > 0) await start.step(() => Promise.all(picks.map((pick) => pick.answered)))
       const refusals = picks.flatMap((pick) => pick.refusal === undefined ? [] : [ended(pick.refusal)])
@@ -6618,10 +6645,10 @@ export class AppStore {
       }
       const place = await this.#settledPlace(start, start.record!.place, mine.text)
       if (!place) return null
-      this.#keepStart(start, { place })
+      start.note({ place })
       key = await this.newSession({ ...start.record!.place, ...settings, start, ...(runtime ? { runtime } : {}), routeId,
         draft: { pane, id, text: mine.text, key: draftKey },
-        onCheckout: tree => this.#keepStart(start, { place: { cwd: tree.path, whole: true } }),
+        onCheckout: tree => start.note({ place: { cwd: tree.path, whole: true } }),
         onFailure: (message, error) => {
           detail = message
           if (error instanceof SettingsRefused) taken = error.taken
@@ -6636,11 +6663,13 @@ export class AppStore {
       return null
     } finally {
       if (!key && !start.stopped && start.record && left()) {
-        const saved = this.#offered({ ...start.record, detail }, taken)
-        const saving = this.#saveFailedStart(saved)
+        const waits = this.#offered({ ...start.record, detail }, taken)
+        this.#sendingFirst.delete(waits.id)
+        saved = true
+        const saving = this.#saveFailedStart(waits)
         onStartSaved?.()
         void saving.then(() => {
-          if (!this.#failedStartChanges.has(saved.id) && this.#snapshot.failedStarts.some(start => start.id === saved.id)) {
+          if (!this.#failedStartChanges.has(waits.id) && this.#snapshot.failedStarts.some(start => start.id === waits.id)) {
             this.resultNotice('info', 'First message saved in the Inbox.')
           }
         })
@@ -6651,7 +6680,7 @@ export class AppStore {
       const draftsStarting = new Map(this.#snapshot.draftsStarting)
       draftsStarting.delete(id)
       this.#patch({ draftsStarting, ...(key ? { firstSends: new Map(this.#snapshot.firstSends).set(key, mine) } : {}) })
-      if (!key) this.endStart(start)
+      if (!key) this.endStart(start, saved)
     }
   }
 
@@ -6671,7 +6700,7 @@ export class AppStore {
       if (!Array.isArray(saved)) return
       if (this.#failedStartRevision !== revision) return this.#restoreFailedStarts()
       const local = this.#snapshot.failedStarts.filter(start => this.#failedStartChanges.has(start.id))
-      this.#patch({ failedStarts: [...local, ...saved.filter(start => !this.#failedStartChanges.has(start.id))] })
+      this.#patch({ failedStarts: [...local, ...saved.filter(start => !this.#failedStartChanges.has(start.id) && !this.#sendingFirst.has(start.id))] })
     } catch {
       // A lost connection will read again when it comes back.
       if (this.transport.status === 'open') this.infoNotice('warning', 'Could not read saved first messages.', 'app:failed-starts')
@@ -6681,19 +6710,29 @@ export class AppStore {
   #flushFailedStarts(): Promise<void> {
     this.#failedStartWrite = this.#failedStartWrite.then(async () => {
       for (const [id, start] of this.#failedStartChanges) {
+        const over = (): void => {
+          if (this.#failedStartChanges.get(id) !== start) return
+          this.#failedStartChanges.delete(id)
+          clearCachedFailedStart(id)
+          const pending = new Map(this.#snapshot.pendingFailedStarts)
+          pending.delete(id)
+          this.#patch({ pendingFailedStarts: pending })
+        }
         try {
           if (start) await this.transport.request('session/startRecovery/save', start)
           else await this.transport.request('session/startRecovery/remove', { id })
-          if (this.#failedStartChanges.get(id) === start) {
-            this.#failedStartChanges.delete(id)
-            clearCachedFailedStart(id)
-            dropStart(id)
-            const pending = new Map(this.#snapshot.pendingFailedStarts)
-            pending.delete(id)
-            this.#patch({ pendingFailedStarts: pending })
+          over()
+        } catch (error) {
+          // Only what the desk answers has a code. A Discard it refused is over, and its card is back: done later, it would
+          // throw away what another window has sent, or given back, since.
+          if (!start && typeof (error as { code?: unknown } | null)?.code === 'string') {
+            if (this.#snapshot.pendingFailedStarts.has(id)) this.resultNotice('warning', describe(error))
+            over()
+            void this.#restoreFailedStarts()
+            continue
           }
-        } catch {
-          this.infoNotice('warning', 'The desk could not confirm a change to a first message. Check the Inbox.', 'app:failed-starts')
+          // Of a message that was never a card, and is back in its box, there is nothing to look for in the Inbox.
+          if (this.#snapshot.pendingFailedStarts.has(id)) this.infoNotice('warning', 'The desk could not confirm a change to a first message. Check the Inbox.', 'app:failed-starts')
         }
       }
     })
@@ -6719,6 +6758,15 @@ export class AppStore {
     return this.#changeFailedStart(start.id, start)
   }
 
+  /** The saved messages this window was given to act on, as the desk had them, until it does. */
+  readonly #claimedStarts = new Map<string, FailedStart>()
+
+  /** Nothing is sent after all: the message is as it was, and no longer in this window's hands. */
+  async #giveBackStart(id: string): Promise<void> {
+    const start = this.#claimedStarts.get(id)
+    if (start && this.#claimedStarts.delete(id)) await this.transport.request('session/startRecovery/save', start).catch(() => {})
+  }
+
   async discardFailedStart(id: string): Promise<void> {
     if (this.#retryingStarts.has(id)) return
     await this.#changeFailedStart(id, null)
@@ -6733,7 +6781,7 @@ export class AppStore {
     if (this.#failedStartChanges.has(id)) await this.#flushFailedStarts()
     const card = this.#snapshot.failedStarts.find(one => one.id === id)
     if (!card || this.#failedStartChanges.has(id)) return null
-    const claim = await this.transport.request('session/startRecovery/claim', { id, window: windowName() })
+    const claim = await this.transport.request('session/startRecovery/claim', { id })
       .catch((error: unknown) => { this.resultNotice('warning', describe(error)); return null })
     switch (claim?.outcome) {
       case 'sent': {
@@ -6751,6 +6799,7 @@ export class AppStore {
         return null
       case 'yours': {
         let start = claim.start ?? card
+        this.#claimedStarts.set(id, start)
         if (claim.folderGone) {
           start = { ...start, needs: 'place', detail: start.session ? 'The folder of this chat is no longer there.' : 'The folder this chat would start in is no longer there.' }
         } else if (startNeeds(start) === 'place') start = { ...start, needs: 'place', detail: 'HarnessDesk no longer knows where this chat was to start.' }
@@ -6792,9 +6841,11 @@ export class AppStore {
       // A box already on screen holds its own copy.
       void handOverToComposer({ ...draft, ...(chat ? { replace: true, sessionKey: chat } : { newDraft: true }), paneId: this.#snapshot.layout.focused },
         { live: () => (this.#snapshot.activeSessionKey ?? newSessionDraftKey(this.#snapshot)) === key })
+      this.#claimedStarts.delete(id)
       await this.#changeFailedStart(id, null)
       return true
     } finally {
+      await this.#giveBackStart(id)
       this.#retryingStarts.delete(id)
     }
   }
@@ -6823,45 +6874,51 @@ export class AppStore {
         this.#inspectFirstSend(start.session)
         return
       }
+      // From here it ends sent or saved.
+      this.#claimedStarts.delete(id)
       let detail = start.detail
       let taken: Readonly<Record<string, OptionValue>> | undefined
       const key = start.session ?? await this.newSession({ ...start.place, runtime: start.runtime, routeId: start.routeId,
-        approvals: start.approvals, carried: start.carried, values: start.values, reveal: false,
-        onCheckout: async tree => {
-          start = { ...start, place: { cwd: tree.path, whole: true } }
-          await this.#saveFailedStart(start)
-        },
+        approvals: start.approvals, carried: start.carried, values: start.values, reveal: false, saved: id,
+        onCheckout: tree => { start = { ...start, place: { cwd: tree.path, whole: true } } },
         onFailure: (message, error) => { detail = message; if (error instanceof SettingsRefused) taken = error.taken; return true },
       })
       if (!key) {
         await this.#saveFailedStart(this.#offered({ ...start, detail }, taken))
         return
       }
-      // The next try goes on with this chat instead of making another.
-      if (!start.session) {
-        start = { ...start, session: key, delivery: 'ready' }
-        await this.#saveFailedStart(start)
-      }
-      if (this.#failedStartChanges.has(id)) return
-      let sent = false
-      const outcome = await this.#withTranscriptOwner(key, () => this.transport.request('session/startRecovery/send',
-        { id, ...address(key) }, { onSend: () => { sent = true } }))
-        .catch(error => sent ? { outcome: 'unconfirmed' as const, session: key }
-          : { outcome: 'refused' as const, detail: describe(error) })
+      // The next try goes on with this chat, which the desk wrote down as it made it.
+      start = { ...start, session: key, delivery: 'ready' }
+      let desk = true
+      const outcome = await this.#withTranscriptOwner(key, () => this.transport.request('session/startRecovery/send', { id, ...address(key) }))
+        .catch((error: unknown) => {
+          // Only without an answer is there a doubt. Anything else came before the agent was asked, in this window or on the desk.
+          if ((error as { unanswered?: unknown } | null)?.unanswered === true) return { outcome: 'unconfirmed' as const, session: key }
+          desk = false
+          return { outcome: 'refused' as const, detail: describe(error) }
+        })
       if (outcome.outcome === 'unconfirmed') {
         const session = outcome.session ?? key
         this.#showFailedStart(id, { ...start, session, delivery: 'unconfirmed' })
         this.#inspectFirstSend(session)
         return
       }
+      if (outcome.outcome === 'closed') {
+        this.#showFailedStart(id, outcome.start)
+        return
+      }
       if (outcome.outcome === 'refused') {
-        this.#showFailedStart(id, { ...start, session: key, delivery: 'ready', detail: outcome.detail })
+        const waits = { ...start, detail: outcome.detail }
+        // A refusal of the desk's own is noted there. Any other is given to it, which ends this Retry there too.
+        if (desk) this.#showFailedStart(id, waits)
+        else await this.#saveFailedStart(waits)
         return
       }
       this.#showFailedStart(id, null)
       const { runtime, id: session } = splitSessionKey(outcome.session)
       this.resultNotice('info', 'Your saved message was sent', { label: 'Open', run: () => void this.openSession(session, { runtime }) })
     } finally {
+      await this.#giveBackStart(id)
       this.#retryingStarts.delete(id)
     }
   }
@@ -6941,14 +6998,17 @@ export class AppStore {
       if (start) this.endStart(start)
       return
     }
+    let sent = false
     try {
-      if (start) this.#keepStart(start, { delivery: 'unconfirmed' })
-      await this.#withTranscriptOwner(key, () => this.transport.request('turn/send', { ...address(key!), input }))
+      // A first message goes by the one door that knows it (`queue`).
+      await this.#withTranscriptOwner(key, (): Promise<unknown> => start?.record ? this.transport.request('turn/queue', { ...address(key!), input, start: start.record.id })
+        : this.transport.request('turn/send', { ...address(key!), input }))
+      sent = true
     } catch (error) {
       this.#dropFirstSend(key)
       this.resultNotice('error', describe(error))
     } finally {
-      if (start) this.endStart(start)
+      if (start) this.endStart(start, sent)
     }
   }
 
@@ -12165,10 +12225,11 @@ export class AppStore {
       onRefusal?.('The conversation changed before the message could be sent.')
       return false
     }
+    let sent = false
     try {
-      // From here the agent may have it, so after a reload it is looked for in its conversation rather than sent again.
-      if (start) this.#keepStart(start, { delivery: 'unconfirmed' })
-      await this.#withTranscriptOwner(key, () => this.transport.request('turn/queue', { ...address(key!), input, ...(sendAt === undefined ? {} : { sendAt }) }))
+      // From here the agent may have it. The desk writes that down first, so it is looked for in its conversation rather than sent again.
+      await this.#withTranscriptOwner(key, () => this.transport.request('turn/queue', { ...address(key!), input, ...(sendAt === undefined ? {} : { sendAt }), ...(start?.record ? { start: start.record.id } : {}) }))
+      sent = true
       return true
     } catch (error) {
       this.#dropFirstSend(key)
@@ -12185,7 +12246,7 @@ export class AppStore {
       else this.resultNotice('error', message, copy ? { label: 'Continue in a copy', run: copy } : undefined, undefined, subject)
       return false
     } finally {
-      if (start) this.endStart(start)
+      if (start) this.endStart(start, sent)
     }
   }
 
@@ -14029,6 +14090,14 @@ export class AppStore {
     const { read: _read, ...entry } = inbox[0]!
     const revision = ++this.#noticeRevision
     void this.transport.request('app/inbox/keepInfo', { entry: { ...entry, tone, contentKey: key, kind, count: event.count ?? entry.count ?? 1 } }).then(preferences => this.#applyNoticePreferences(preferences, revision)).catch(() => {})
+  }
+
+  /** The host saved this row itself; it is painted here, and said once since something of the person's was moved. */
+  #keptByHost(entry: RuntimeInboxEntry): void {
+    if (this.#snapshot.inbox.some(one => one.id === entry.id)) return
+    this.#patch({ inbox: keptInInbox(this.#snapshot.inbox, entry), noticePolicy: withKept(this.#snapshot.noticePolicy, entry.contentKey) })
+    this.resultNotice(entry.tone === 'danger' ? 'error' : entry.tone === 'warning' ? 'warning' : 'info',
+      homeRelativeText([entry.title, entry.body].filter(Boolean).join(' '), this.#snapshot.home))
   }
 
   dismissNotice(id: string): void {

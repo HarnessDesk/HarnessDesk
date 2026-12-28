@@ -1,8 +1,9 @@
 import { mkdir, writeFile } from 'node:fs/promises'
-import { isAbsolute, join, normalize } from 'node:path'
+import { basename, isAbsolute, join, normalize } from 'node:path'
 
 import type { ProvenanceBackup } from '@harnessdesk/protocol'
 
+import type { Missing } from '../home-file.js'
 import { digest, JOURNAL_LIMIT, object, ProvenanceJournal, ProvenanceJournalChangedError, ProvenanceJournalLimitError, validValue, type JournalKind } from './journal.js'
 
 export interface BackupPort {
@@ -20,16 +21,19 @@ const historical = new Set<JournalKind>(['ref', 'commit', 'range', 'link', 'gap'
 const projectPath = (value: unknown): value is string => typeof value === 'string' &&
   value.length > 0 && value.length <= 4096 && isAbsolute(value) && normalize(value) === value && !value.includes('\0')
 
-export const exportProvenance = async (port: BackupPort): Promise<ProvenanceBackup> => {
+/** Each project whose journal cannot be read, or is damaged, is told to `missing` and left out; the others are carried. */
+export const exportProvenance = async (port: BackupPort, missing: Missing = () => {}): Promise<ProvenanceBackup> => {
   const projects: { project: string; entries: unknown[] }[] = []
   const omittedProjects: { project: string; reason: 'journal-limit-exceeded' }[] = []
+  const lost = (project: string): void =>
+    missing(`Commit provenance for ${basename(project)}`, 'Its journal is damaged or could not be read.')
   let count = 0
   // The fixed wrapper includes both project-array brackets; each item is measured once.
   let bytes = '{"version":1,"projects":[]}'.length
   for (const project of await port.projects()) {
     let read
     try { read = await port.journal(project).read() } catch (error) {
-      if (!(error instanceof ProvenanceJournalLimitError)) throw error
+      if (!(error instanceof ProvenanceJournalLimitError)) { lost(project); continue }
       const omitted = { project, reason: 'journal-limit-exceeded' as const }
       omittedProjects.push(omitted)
       if (projects.length + omittedProjects.length > 100) throw new Error('provenance-backup-limit')
@@ -38,7 +42,7 @@ export const exportProvenance = async (port: BackupPort): Promise<ProvenanceBack
       if (bytes > BYTES) throw new Error('provenance-backup-limit')
       continue
     }
-    if (read.broken) throw new Error('provenance-journal-damaged')
+    if (read.broken) { lost(project); continue }
     const entries = read.entries.filter((entry) => historical.has(entry.kind))
       .map(({ kind, value }) => ({ kind, value }))
     if (!entries.length) continue
@@ -153,8 +157,8 @@ export class ProvenanceBackups {
     return next
   }
 
-  backup(): Promise<ProvenanceBackup> {
-    return this.#queue(() => exportProvenance(this.#port()))
+  backup(missing?: Missing): Promise<ProvenanceBackup> {
+    return this.#queue(() => exportProvenance(this.#port(), missing))
   }
 
   restore(raw: unknown): Promise<ProvenanceRestoreReport> {

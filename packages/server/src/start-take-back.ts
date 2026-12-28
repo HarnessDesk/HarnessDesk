@@ -24,13 +24,16 @@ interface Made {
 
 const nameOf = (runtime: string, id: string): string => JSON.stringify([runtime, id])
 
-/** The worktrees made for a start since the desk was opened, by path. Only these can be taken back. */
-const made = new WeakMap<HostContext, Map<string, Made>>()
+/**
+ * The worktrees made for a start since the desk was opened, by path. Only these can be taken back.
+ * By the registry, which is one for the desk: a window's request can have a context of its own.
+ */
+const made = new WeakMap<HostContext['registry'], Map<string, Made>>()
 
 export const noteMadeWorktree = (ctx: HostContext, root: string, tree: Worktree): Worktree => {
   if (!tree.branch || !tree.head) return tree
-  const all = made.get(ctx) ?? new Map<string, Made>()
-  made.set(ctx, all)
+  const all = made.get(ctx.registry) ?? new Map<string, Made>()
+  made.set(ctx.registry, all)
   const path = canonicalPath(tree.path)
   all.set(path, { root, branch: tree.branch, head: tree.head, before: new Set(ctx.sessionIndex.everIn(path).map(row => nameOf(row.runtime, row.id))) })
   return tree
@@ -94,7 +97,7 @@ export async function takeBackStart(ctx: HostContext, { chat, worktree }: HostPa
     await ctx.sessionWorktrees.leave(chat.runtime, chat.sessionId)
   }
   if (!worktree) return { chatGone: chat !== undefined, kept: null }
-  const path = canonicalPath(worktree), tree = made.get(ctx)?.get(path)
+  const path = canonicalPath(worktree), tree = made.get(ctx.registry)?.get(path)
   try {
     if (!tree) throw new Kept('HarnessDesk was opened again since it was made')
     await removeWorktree(ctx, path, tree, chat ? nameOf(chat.runtime, chat.sessionId) : null)
@@ -102,7 +105,7 @@ export async function takeBackStart(ctx: HostContext, { chat, worktree }: HostPa
     const why = error instanceof Kept ? `, because ${error.message}.` : `. ${error instanceof Error ? error.message : String(error)}`
     return { chatGone: chat !== undefined, kept: `The worktree this start made was kept at ${worktree}${why}` }
   }
-  made.get(ctx)?.delete(path)
+  made.get(ctx.registry)?.delete(path)
   // Only while it still ends at the commit it was cut from: what somebody has committed since is theirs.
   await deleteSessionBranch(tree.root, { name: tree.branch, tip: tree.head }, { force: true, stateDir: ctx.state.directory, isSession: name => name === tree.branch }).catch(() => {})
   const left = await branchExists(tree.root, tree.branch).catch(() => false)

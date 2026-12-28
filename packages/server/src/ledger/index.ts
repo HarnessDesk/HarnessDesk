@@ -903,7 +903,9 @@ export class Ledger {
               return owner !== null && gone.has(owner) ? null : owner
             },
           })
+          // A call another file still holds (a fork read first, a longer older copy) stays counted there, not here.
           const counted = new Set(again.events)
+          for (const [path, ids] of again.elsewhere ?? []) if (!gone.has(path)) for (const id of ids) counted.add(id)
           if (superseded.some(([, ids]) => ids.some((id) => !counted.has(id)))) {
             throw new Error('The usage source changed while counting its restored events.')
           }

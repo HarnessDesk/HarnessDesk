@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -569,6 +569,24 @@ test('a record that cannot be read is kept aside, and nothing in its folder is s
   await reopened.cleanup()
   assert.equal(await readFile(join(folder, 'blobs', sha), 'utf8'), 'the only copy of a build')
   assert.deepEqual(reopened.list({ project: '/p' }).map((facts) => facts.name), ['last.mp4'])
+})
+
+test('a record of jobs or artifacts that can be neither read nor copied is not written over', async (t) => {
+  const directory = await temporary(t, 'hd-unkept-')
+  const jobs = join(directory, 'jobs.json'), folder = join(directory, ArtifactStore.projectKey('/p')), artifacts = join(folder, 'artifacts.json')
+  await mkdir(folder, { recursive: true })
+  for (const file of [jobs, artifacts]) { await writeFile(file, '{"saved":true}'); await chmod(file, 0) }
+  const reported: string[] = []
+  const board = new JobBoard({ directory, onError: (message) => reported.push(message) })
+  await board.load()
+  board.setRunner(async () => null)
+  await board.settled(board.start({ plugin: 'acme.render', kind: 'render', title: 'Render', startedBy: 'person' }).id)
+  await board.dispose()
+  const store = new ArtifactStore({ directory })
+  await assert.rejects(store.put({ plugin: 'acme.render', project: '/p', name: 'next.mp4', source: { bytes: Buffer.from('next') } }), /could not be read or copied.*artifacts\.json, then start HarnessDesk again/)
+  for (const file of [jobs, artifacts]) { await chmod(file, 0o600); assert.equal(await readFile(file, 'utf8'), '{"saved":true}') }
+  assert.equal(reported.length, 1, 'said once')
+  assert.match(reported[0]!, /left as it is.*jobs\.json/)
 })
 
 // ------------------------------------------------------- the policy between

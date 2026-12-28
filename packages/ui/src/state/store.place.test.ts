@@ -217,6 +217,7 @@ describe('where a draft starts', () => {
     Object.assign(store.getSnapshot(), changed === 'handoff'
       ? { draftHandoff: { cwd: '/other-source' } }
       : { activeRuntime: runtimeId('another-runtime') })
+    await vi.waitFor(() => expect(finish).toBeTypeOf('function'))
     finish({ branch: 'main', headSha: 'abc', files: [] })
     expect(await sending).toBe(true)
     expect(calls('worktree/create')).toMatchObject([{ root: REPO.path }])
@@ -255,6 +256,7 @@ describe('where a draft starts', () => {
     answers['session/create'] = conversation('overlap', TREE)
     store.newDraft()
     const sending = store.queue([{ type: 'text', text: 'Fix this bug' }])
+    await vi.waitFor(() => expect(finish).toHaveLength(1))
     const newer = store.refreshWorkspaceGit(REPO.path)
     const status = { branch: 'main', headSha: 'abc', files: [] }
     if (order === 'older first') {
@@ -430,8 +432,8 @@ describe('where a draft starts', () => {
     answers['worktree/create'] = () => new Promise((_resolve, reject) => { fail = reject })
     store.newDraft()
     const sending = store.queue([{ type: 'text', text: 'Fix a bug' }])
-    // First send awaits draft preparation before allocating.
-    await Promise.resolve()
+    // The desk has the message, and the draft is prepared, before anything is allocated.
+    await vi.waitFor(() => expect(fail).toBeTypeOf('function'))
     store.startDraftIn(null)
     const selected = store.getSnapshot().draftPlace
     fail(new Error('Disk unavailable'))
@@ -489,10 +491,8 @@ describe('where a draft starts', () => {
     const saved = store.getSnapshot().failedStarts[0]!
     const opens = vi.spyOn(store, 'openSession').mockResolvedValue(undefined as never)
     const detail = 'The connection to HarnessDesk was lost.'
-    answers['session/startRecovery/send'] = (_params: unknown, options?: { onSend?: () => void }) => {
-      if (sent) options?.onSend?.()
-      throw new Error(detail)
-    }
+    // As the transport says it: a request that went out may have been done, though its answer never came.
+    answers['session/startRecovery/send'] = () => { throw Object.assign(new Error(detail), sent ? { unanswered: true } : {}) }
 
     await store.retryFailedStart(saved.id)
     const key = sessionKey(AGENT, sessionId('retried'))
@@ -570,7 +570,7 @@ describe('where a draft starts', () => {
 
     await store.send([{ type: 'text', text: 'Fix the parser' }])
 
-    expect(calls('worktree/create')).toEqual([{ root: REPO.path, name: 'parser fix', base: 'main' }])
+    expect(calls('worktree/create')).toEqual([{ root: REPO.path, name: 'parser fix', base: 'main', start: expect.any(String) }])
     expect(calls('session/create')[0]).toMatchObject({ runtime: AGENT, options: { cwd: TREE } })
     // The session holds the fact now, and the header says it.
     expect(store.getSnapshot().draftPlace).toBeNull()

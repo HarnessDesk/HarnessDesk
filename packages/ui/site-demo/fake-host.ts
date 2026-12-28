@@ -261,6 +261,12 @@ export class FakeHostSocket {
       return
     }
 
+    // The demo has no desk to come back to, so a first message only has to be taken.
+    if (method === 'session/startRecovery/begin' || method === 'session/startRecovery/remove') {
+      this.#reply(id, { ok: true, result: null })
+      return
+    }
+
     if (method === 'session/create' && this.#room) {
       // Adding an agent to the staged room would first start a real one; the
       // dialog then says what it says on a desk with no agent to start.

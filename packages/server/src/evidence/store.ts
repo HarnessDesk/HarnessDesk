@@ -232,8 +232,11 @@ export class EvidenceStore {
     return this.#readNow(project, file)
   }
 
-  /** Every project this store holds records for, as each folder names it. */
-  async projects(): Promise<string[]> {
+  /**
+   * Every project this store holds records for, as each folder names it. `unnamed` hears of a folder that has a name
+   * file which cannot be read or is damaged (no error then), by its project's own folder name.
+   */
+  async projects(unnamed: (label: string, error: unknown) => void = () => {}): Promise<string[]> {
     let names: string[]
     try {
       names = await readdir(this.#dir)
@@ -248,8 +251,9 @@ export class EvidenceStore {
         if (typeof said.root === 'string' && said.root !== '' && this.folderOf(said.root) === join(this.#dir, name)) {
           out.push(said.root)
         }
-      } catch {
+      } catch (error) {
         // A folder that does not say which project it is, or says one whose hash is not its name, is not read.
+        if (!NOTHING_YET.has(errnoOf(error))) unnamed(name.replace(/-[0-9a-f]{10}$/, ''), errnoOf(error) ? error : undefined)
       }
     }
     return out

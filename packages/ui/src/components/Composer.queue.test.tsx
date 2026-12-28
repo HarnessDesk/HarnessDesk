@@ -635,8 +635,8 @@ describe('the composer while a turn is running', () => {
       expect(create).toHaveBeenCalledTimes(2)
       expect(store.getSnapshot().activeSessionKey).toBe(sessionKey(agent.id, second.id))
       expect(send.mock.calls.map(([params]) => params)).toEqual([
-        { runtime: agent.id, sessionId: first.id, input: [{ type: 'text', text: firstWords }] },
-        { runtime: agent.id, sessionId: second.id, input: [{ type: 'text', text: secondWords }] },
+        { runtime: agent.id, sessionId: first.id, input: [{ type: 'text', text: firstWords }], start: expect.any(String) },
+        { runtime: agent.id, sessionId: second.id, input: [{ type: 'text', text: secondWords }], start: expect.any(String) },
       ])
       for (const text of [freshDraft, container.textContent]) {
         expect.soft(text).not.toContain('Message not sent')

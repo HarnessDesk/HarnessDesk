@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import fs, { cpSync, mkdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import fs, { cpSync, mkdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
@@ -593,6 +593,54 @@ const legacyDatabaseUsage = (dir: string, path: string): void => {
     VALUES (?, ?, 'opencode', 'model-c', '/tmp/project', 700, 1, 7, 1)`).run(path, updatedDay)
   old.close()
 }
+
+/** Scans four times, the last one whole, as a desk does over a day: the totals after each, and what could not be read. */
+const scansOf = async (dir: string, corpus: CorpusSpec): Promise<{ totals: { requests: number; tokens: number }[]; failed: string[] }> => {
+  const failed: string[] = []
+  const ledger = new Ledger({ stateDir: dir, databasePath: join(dir, 'usage.sqlite'), corpora: [corpus], turnRuntimes: new Set(['claude-code']) as never,
+    now: () => NOON, log: (message, details) => { failed.push(`${message}: ${String((details as { error?: unknown } | undefined)?.error)}`) } })
+  const totals: { requests: number; tokens: number }[] = []
+  try {
+    for (const full of [false, false, false, true]) {
+      await ledger.scan({ full })
+      const report = ledger.query({ days: 1, groupBy: 'runtime' })
+      totals.push({ requests: report.totals!.requests, tokens: report.totalTokens ?? 0 })
+    }
+  } finally { ledger.close() }
+  return { totals, failed }
+}
+
+for (const first of ['the fork', 'the original'] as const) {
+  test(`history moved to a new home counts once beside a fork with the same calls, with ${first} read first`, async () => {
+    const dir = tempDir('hd-ledger-moved-fork-')
+    const corpus = legacyTranscript(dir, [{ model: 'model-a', requests: 2, input: 200, output: 30, cacheRead: 0 }],
+      [{ minute: 1, requests: 2, tokens: 230 }], ['msg_a', 'msg_b'])
+    const shared = smallCall('msg_a', 1, 10) + smallCall('msg_b', 2, 20)
+    // Both went on after the fork. The newest file is read first.
+    const original = write(join(corpus.root, 'session-0001.jsonl'), shared + smallCall('msg_c', 3, 30))
+    const fork = write(join(corpus.root, 'session-0002.jsonl'), shared + smallCall('msg_d', 4, 40))
+    const newer = NOON / 1000, older = newer - 600
+    utimesSync(original, first === 'the original' ? newer : older, first === 'the original' ? newer : older)
+    utimesSync(fork, first === 'the fork' ? newer : older, first === 'the fork' ? newer : older)
+    // 110 + 120 shared, 130 more in the original, 140 more in the fork.
+    assert.deepEqual(await scansOf(dir, corpus), { totals: Array(4).fill({ requests: 4, tokens: 500 }), failed: [] })
+  })
+}
+
+test('a shorter restored transcript that goes on counts its new call beside two older copies', async () => {
+  const dir = tempDir('hd-ledger-two-older-')
+  const corpus = legacyTranscript(dir, [{ model: 'model-a', requests: 3, input: 300, output: 60, cacheRead: 0 }],
+    [{ minute: 1, requests: 3, tokens: 360 }], ['msg_a', 'msg_b', 'msg_c'])
+  const shorter = join(claudeRoot(join(dir, 'home-c')), 'session-0001.jsonl')
+  const db = new DatabaseSync(join(dir, 'usage.sqlite'))
+  db.prepare('INSERT INTO files VALUES (?, 100, ?, 100, ?, ?)').run(shorter, NOON, JSON.stringify(['msg_a', 'msg_b']), NOON)
+  db.prepare(`INSERT INTO usage (file, day, runtime, model, project, input, output, requests)
+    VALUES (?, ?, 'claude-code', 'model-a', '/tmp/project', 200, 30, 2)`).run(shorter, day)
+  db.close()
+  write(join(corpus.root, 'session-0001.jsonl'), smallCall('msg_a', 1, 10) + smallCall('msg_b', 2, 20) + smallCall('msg_d', 4, 40))
+  // The longer older copy keeps its 360 (it alone has msg_c); the shorter one, all of it in the longer, counts no more; msg_d adds 140.
+  assert.deepEqual(await scansOf(dir, corpus), { totals: Array(4).fill({ requests: 4, tokens: 500 }), failed: [] })
+})
 
 test('historical spend survives an upgrade when a different database has the same name', async () => {
   const dir = tempDir('hd-ledger-copies-')
