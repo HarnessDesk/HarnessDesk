@@ -1124,6 +1124,48 @@ describe('conversation-owned worktrees', { concurrency: 4 }, () => {
   })
 })
 
+test('Bring back asks again whether a conversation works there, after its wait and right before the removal', async t => {
+  await t.test('a turn that starts while it waits for another worktree', async t => {
+    const { root, host, home, repo, runtime, pointer, tree } = await fixture(t)
+    const other = await new Worktrees(home).create(repo, { name: 'Slow task' })
+    const slow = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: other.path } })
+    const shim = join(root, 'git-shim'), waiting = join(root, 'waiting'), go = join(root, 'go')
+    const gitBinary = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
+    await mkdir(shim)
+    await writeFile(join(shim, 'git'), `#!${process.execPath}
+const { spawnSync } = require('node:child_process'), fs = require('node:fs')
+const args = process.argv.slice(2)
+if (args.includes('remove') && args.at(-1) === ${JSON.stringify(other.path)}) {
+  fs.writeFileSync(${JSON.stringify(waiting)}, '')
+  while (!fs.existsSync(${JSON.stringify(go)})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20)
+}
+process.exit(spawnSync(${JSON.stringify(gitBinary)}, args, { stdio: 'inherit' }).status ?? 1)
+`, { mode: 0o755 })
+    const originalPath = process.env.PATH
+    process.env.PATH = `${shim}${delimiter}${originalPath}`
+    try {
+      const archived = host.call('session/archive', { runtime: runtime.info.id, sessionId: slow.id, archived: true })
+      while (!await exists(waiting)) await new Promise(resolve => setTimeout(resolve, 20))
+      const brought = host.call('worktree/bringHome', { path: tree.path }).then(() => 'moved', (error: Error) => error.message)
+      // Its first look, at a conversation that is idle, is over before the turn starts.
+      await new Promise(resolve => setTimeout(resolve, 500))
+      await host.call('turn/send', { ...pointer, input: [{ type: 'text', text: 'Keep working' }] })
+      await writeFile(go, '')
+      await archived
+      assert.match(await brought, /still working\. Bring it back once its turn ends/)
+      assert.equal(await readFile(join(tree.path, 'tracked.txt'), 'utf8'), 'original\n')
+    } finally { process.env.PATH = originalPath; await writeFile(go, '') }
+  })
+  await t.test('a turn that starts during its own checks', async t => {
+    const { worktrees, repo } = await fixture(t)
+    const tree = await worktrees.create(repo, { name: 'Unopened' })
+    let asked = 0
+    await assert.rejects(worktrees.bringHome(tree.path, [], () => { if (++asked > 1) throw new Error('A conversation is still working.') }), /nothing moved\. A conversation is still working/)
+    assert.equal(await readFile(join(tree.path, 'tracked.txt'), 'utf8'), 'original\n')
+    assert.equal(git(tree.path, 'status', '--porcelain'), '')
+  })
+})
+
 test('batch discard checks the inventory after Git prepares the removal', async t => {
   const { root, host, pointer, tree } = await fixture(t)
   const file = join(tree.path, '.env')

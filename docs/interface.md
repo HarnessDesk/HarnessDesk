@@ -1479,7 +1479,7 @@ is yours to move. The folder goes, and anything git ignores in it goes with
 it — the dialog **names those entries**, because `git status` counts none of
 them and a category ("such as an `.env`") is not something a person can copy
 out; a file git never had is said apart from a folder that can be built again.
-It waits while a conversation in the worktree is still working. Uncommitted work stops it: the dialog lists the files and offers to ask the agent to commit them.
+It waits while a conversation in the worktree is still working, asked again right before the folder goes. Uncommitted work stops it: the dialog lists the files and offers to ask the agent to commit them.
 If the incoming branch would overwrite an ignored file in the main checkout,
 the dialog names the file and leaves both checkouts in place. Both checkouts
 also stay in place if Git cannot finish checking the incoming paths.

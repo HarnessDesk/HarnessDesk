@@ -1182,7 +1182,7 @@ test('a worktree is not brought home while a conversation in it is working', asy
   const ctx = (sessions: readonly unknown[]): HostContext =>
     contextWith({
       workspaces: { openRoots: () => [repo] },
-      registry: { snapshot: () => sessions },
+      registry: { snapshot: () => sessions, get: () => undefined },
       worktrees: {
         bringHome: async () => {
           asked += 1

@@ -442,8 +442,8 @@ export class Worktrees {
     return remove(path, { ...options, manual: true, stateDir: this.stateDir })
   }
 
-  bringHome(path: string, names: readonly string[] = []): Promise<{ readonly branch: string; readonly from: string | null; readonly root: string; readonly warning?: string }> {
-    return bringHome(path, { stateDir: this.stateDir, names })
+  bringHome(path: string, names: readonly string[] = [], assertUnused?: (target: string) => void): Promise<{ readonly branch: string; readonly from: string | null; readonly root: string; readonly warning?: string }> {
+    return bringHome(path, { stateDir: this.stateDir, names, ...(assertUnused ? { assertUnused } : {}) })
   }
 
   mergeState(path: string): Promise<WorktreeMergeState> {
@@ -1234,19 +1234,27 @@ export const assertGitWouldRemove = async (target: string): Promise<void> => {
  */
 export const bringHome = async (
   path: string,
-  options: { readonly stateDir: string; readonly names?: readonly string[] },
+  options: BringHomeOptions,
 ): Promise<{ readonly branch: string; readonly from: string | null; readonly root: string; readonly warning?: string }> => {
   const main = await repositoryRoot(path)
   if (!main) throw new Error(`${path} is not a git worktree.`)
   return withGitMutation(main, () => bringHomeInCheckout(path, main, options))
 }
 
+interface BringHomeOptions {
+  readonly stateDir: string
+  readonly names?: readonly string[]
+  /** Throws while a conversation works in the folder: asked when its turn in the queue comes, and again with nothing between it and the removal. */
+  readonly assertUnused?: (target: string) => void
+}
+
 const bringHomeInCheckout = async (
   path: string,
   main: string,
-  options: { readonly stateDir: string; readonly names?: readonly string[] },
+  options: BringHomeOptions,
 ): Promise<{ readonly branch: string; readonly from: string | null; readonly root: string; readonly warning?: string }> => {
   const target = await canonical(path)
+  options.assertUnused?.(target)
   const entry = (await list(main, options.stateDir)).find((candidate) => samePath(candidate.path, target))
   if (!entry) throw new Error(`${path} is not a worktree of ${main}.`)
   if (entry.isMain) throw new Error(`${path} is the main checkout; it is already home.`)
@@ -1287,7 +1295,10 @@ const bringHomeInCheckout = async (
   const mark = await worktreeMark(path)
   // The first thing this changes, and it can be refused — a locked worktree,
   // a submodule, a file written in between — before anything has moved.
-  await removeFolder(() => assertWorktreeInPlace(path, target)).catch(nothingMoved)
+  await removeFolder(() => {
+    options.assertUnused?.(target)
+    assertWorktreeInPlace(path, target)
+  }).catch(nothingMoved)
   let warning: string | undefined
   try {
     await personGit(main, ['checkout', '--no-overwrite-ignore', entry.branch], CHECKOUT_TIMEOUT_MS)

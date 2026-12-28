@@ -19,6 +19,11 @@ export const createSessionWorktree = async (ctx: HostContext, params: HostParams
   })
 }
 
+/** Whether a conversation has a turn running in this folder. `path` is resolved. */
+const workingIn = (ctx: HostContext, path: string): boolean => ctx.registry.snapshot().some(session =>
+  (isBusy(session) || (ctx.registry.get(session.runtime, session.id)?.running.size ?? 0) > 0) &&
+  pathWithin(path, canonicalPath(session.cwd)))
+
 /**
  * The managed worktrees a conversation can run in — the session plane's
  * worktrees, kept in the state directory. The git client's own worktree verbs
@@ -81,10 +86,7 @@ export const worktreeMethods = {
     const assertUnused = (path: string): void => {
       // `target` is already resolved, so the path the person was shown is checked here.
       assertWorktreeInPlace(params.path, target)
-      const working = ctx.registry.snapshot().some(session =>
-        (isBusy(session) || (ctx.registry.get(session.runtime, session.id)?.running.size ?? 0) > 0) &&
-        pathWithin(path, canonicalPath(session.cwd)))
-      if (working) throw new Error(`A conversation in ${params.path} is still working. Remove it once its turn ends.`)
+      if (workingIn(ctx, path)) throw new Error(`A conversation in ${params.path} is still working. Remove it once its turn ends.`)
     }
     assertUnused(target)
     const removed = await ctx.worktrees.remove(target, {
@@ -109,16 +111,15 @@ export const worktreeMethods = {
   'worktree/bringHome': async (ctx, params) => {
     await confineToOpenRepository(params.path, await ctx.workspaces.openRoots(params.path, 'repository'))
     // The dialog holds the move while a conversation in the worktree is
-    // working, but a turn can start between the dialog and this request. The
-    // registry is the host's own record of every live session, so the move
-    // is held here as well; a turn that starts after this is what it cannot see.
-    const target = resolve(params.path)
-    const working = ctx.registry.snapshot().find((session) => {
-      const cwd = resolve(session.cwd)
-      return (cwd === target || cwd.startsWith(target + sep)) && isBusy(session)
-    })
-    if (working) throw new Error(`A conversation in ${params.path} is still working. Bring it back once its turn ends.`)
-    return ctx.worktrees.bringHome(params.path, await ctx.sessionWorktrees.namesAt(canonicalPath(params.path)))
+    // working, but a turn can start after it, also while this waits behind
+    // another worktree's removal. So the host asks its own record of every
+    // live session now, and again right before the folder goes.
+    const assertUnused = (path: string): void => {
+      if (workingIn(ctx, path)) throw new Error(`A conversation in ${params.path} is still working. Bring it back once its turn ends.`)
+    }
+    const target = canonicalPath(params.path)
+    assertUnused(target)
+    return ctx.worktrees.bringHome(params.path, await ctx.sessionWorktrees.namesAt(target), assertUnused)
   },
 
   'worktree/mergeState': async (ctx, params) => {
