@@ -2096,7 +2096,7 @@ export interface HostMethods {
   }
   /** The desk's sidebar metadata, without starting or consulting an agent. */
   'session/index': {
-    params: { readonly cursor?: string; readonly pageSize?: number; readonly archived?: 'exclude' | 'only'; readonly runtimes?: readonly RuntimeId[] }
+    params: { readonly cursor?: string; readonly pageSize?: number; readonly archived?: 'exclude' | 'only'; readonly runtimes?: readonly RuntimeId[]; readonly includeTeamSeats?: boolean }
     result: Page<SessionSummary>
   }
   /**

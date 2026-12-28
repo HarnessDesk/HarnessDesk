@@ -1,13 +1,13 @@
 import type { ScanProgress } from '@harnessdesk/protocol'
 import type { BrowserPageSize } from '@harnessdesk/protocol'
 import type { DeskFeature, DeskFeatureState } from '@harnessdesk/protocol'
-import { activeSegmentKey, canSwitchConversation, conversationHistory, conversationPanels, segmentKey } from './conversation'
+import { activeSegmentKey, canSwitchConversation, conversationHistory, conversationPanels, conversationRows, rowSegmentKey, segmentKey } from './conversation'
 import type { ConversationLineage } from '@harnessdesk/protocol'
 import type { Intent } from '@harnessdesk/protocol'
 import { sessionVisible } from './session-visible'
 import { AdjacentReadChanges, preserveAdjacentLocal, reconcileAdjacentRead } from './adjacent-read'
 import { isChatFolder, projectActionFolder, readChatsPreferences, recentWorkspace, requiresWorkspaceOpen, workspaceFolderAt, workspaceForActions } from '../lib/chats'
-import { newSessionRootOf } from '../lib/projects'
+import { groupByProject, newSessionRootOf, seatProjectsOf, type ProjectGroup } from '../lib/projects'
 import { isRuntimeNotRegistered, RUNTIME_NOT_ADDED } from '../lib/session-unavailable'
 import { browserRunUrl, decodeTerminalChunk, firstLocalUrl, lastPrintedLine, refusedServerListen } from '../lib/conversation-servers'
 import { cacheTextSize, cachedTextSize, isTextSize, stepTextSize, type TextSize } from '../lib/text-size'
@@ -3757,14 +3757,92 @@ export class AppStore {
     }
   }
 
+  /** Reads the project independently of the sidebar's page, search and agent filter. */
+  async readProjectSessions(group: ProjectGroup, signal?: AbortSignal): Promise<readonly SessionSummary[]> {
+    const rows = new Map<SessionKey, SessionSummary>()
+    const pendingProjectFolder = (row: SessionSummary): boolean =>
+      row.folderPending === true && row.folderBinding !== null &&
+      group.folders.some(folder => isPathInside(row.folderBinding?.path ?? row.cwd, folder))
+    const readPage = (cursor: string | undefined, pageSignal?: AbortSignal) =>
+      this.transport.request('session/index', {
+        pageSize: 500, includeTeamSeats: true, ...(cursor ? { cursor } : {}),
+      }, { signal: pageSignal })
+    const deadline = new AbortController()
+    const readSignal = signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal
+    let timeout: ReturnType<typeof setTimeout> | undefined
+    try {
+      let cursor: string | undefined
+      while (true) {
+        let page = await readPage(cursor, signal)
+        while (!readSignal.aborted && page.data.some(pendingProjectFolder)) {
+          // Only this project's pending folders get a chance to refine the
+          // count. Keep the last page if that background measurement stalls.
+          timeout ??= setTimeout(() => deadline.abort(), 1_500)
+          await new Promise<void>(resolve => setTimeout(resolve, 100))
+          if (readSignal.aborted) break
+          const refreshed = await readPage(cursor, readSignal).catch(() => null)
+          if (!refreshed) break
+          page = refreshed
+        }
+        signal?.throwIfAborted()
+        for (const row of page.data) rows.set(sessionKey(row.runtime, row.id), row)
+        if (!page.nextCursor) break
+        cursor = page.nextCursor
+      }
+    } finally { clearTimeout(timeout) }
+
+    const snapshot = this.#snapshot
+    const shown = [...group.sessions, ...(group.hiddenSessions ?? [])].filter(row => !row.archived)
+    // Search can show a conversation the desk index does not hold.
+    for (const row of shown) {
+      const key = sessionKey(row.runtime, row.id)
+      if (!rows.has(key)) rows.set(key, row)
+    }
+    // An open conversation can reach the window before the index records it.
+    for (const [key, session] of snapshot.sessions) {
+      if (session.archived || snapshot.previewSessions.has(key) || this.#historyExcluded.has(key)) continue
+      if (!rows.has(key)) rows.set(key, summaryOfSession(session))
+    }
+
+    // Full pages can reveal a switched conversation the window has never held.
+    const lineages = new Map(snapshot.conversationLineages)
+    for (const row of [...shown, ...rows.values()]) {
+      const lineage = row.conversation
+      const first = lineage?.segments[0]
+      if (!first || !lineage || (lineages.get(segmentKey(first))?.segments.length ?? 0) > lineage.segments.length) continue
+      for (const segment of lineage.segments) lineages.set(segmentKey(segment), lineage)
+    }
+    const listed = conversationRows([...rows.values()], snapshot.historyIdentity, lineages)
+      .filter(row => !isChatFolder(row.cwd, snapshot.chatsFolderRoots))
+    const projects = groupByProject(listed, snapshot.workspaces, snapshot.workspace,
+      { seatProjects: seatProjectsOf(snapshot.goals), goneFolders: new Set(snapshot.foldersGone.keys()) })
+    // More history can supply a different home for this repository. The rows
+    // already shown under the menu's project still belong in its question.
+    const home = projects.find(project => project.root === group.root) ??
+      projects.find(project => project.folders.includes(group.root))
+    const keys = new Set(shown.map(row => rowSegmentKey(lineages, sessionKey(row.runtime, row.id))))
+    for (const project of projects) {
+      if (project.root !== home?.root) continue
+      // A folder and its repository can produce the same home independently.
+      // A reused alias with no verified binding supplies no new membership.
+      for (const row of project.sessions) {
+        if (row.folderBinding !== null) keys.add(sessionKey(row.runtime, row.id))
+      }
+    }
+    return listed.filter(row => keys.has(sessionKey(row.runtime, row.id)) || pendingProjectFolder(row))
+  }
+
   /**
-   * Archives every session in a project, each on the runtime that owns it,
-   * applying each successful archive to the index rows.
+   * Archives the confirmed sessions on their owning runtimes. Reports whether
+   * every requested session was archived, so a partial removal keeps its folder.
    */
-  async archiveSessions(sessions: readonly SessionSummary[]): Promise<void> {
+  async archiveSessions(
+    sessions: readonly SessionSummary[], canArchive: (row: SessionSummary) => boolean = () => true,
+  ): Promise<boolean> {
     const done: SessionSummary[] = []
     let kept = 0
     const one = async (summary: SessionSummary): Promise<void> => {
+      if (!canArchive(summary)) return
       try {
         const outcome = await this.transport.request('session/archive', {
           runtime: summary.runtime,
@@ -3788,7 +3866,7 @@ export class AppStore {
     const failed = sessions.length - done.length
     if (done.length === 0) {
       if (failed > 0) this.resultNotice('error', failed === 1 ? 'The session could not be archived.' : `None of the ${failed} sessions could be archived.`)
-      return
+      return failed === 0
     }
     this.resultNotice(failed > 0 ? 'warning' : 'info', [`Archived ${done.length} session${done.length === 1 ? '' : 's'}.`,
       failed > 0 && `${failed} could not be archived.`,
@@ -3796,6 +3874,7 @@ export class AppStore {
       label: 'Undo',
       run: () => void (async () => { for (const { id, runtime } of done) await this.unarchiveSession(id, runtime) })(),
     }, this.#inArchive(done.length))
+    return failed === 0
   }
 
   /** Closes an archived conversation's pane, and says whether that left a new-session page in its worktree. */
@@ -3823,6 +3902,7 @@ export class AppStore {
   async forgetWorkspace(path: string): Promise<void> {
     try {
       await this.transport.request('workspace/forget', { path })
+      if (this.#snapshot.workspace?.path === path) this.clearDraftFolder()
       // Removing the project forgets its Approvals choice; the host did the same.
       if (this.#snapshot.approvalsAllowFolders.has(path)) {
         this.#patch({ approvalsAllowFolders: new Set([...this.#snapshot.approvalsAllowFolders].filter((one) => one !== path)) })

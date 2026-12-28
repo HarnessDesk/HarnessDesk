@@ -41,6 +41,7 @@ interface Row {
   worktree_state: SessionWorktreeRecord['state'] | null
   status: string
   git: string | null
+  folder_pending: number
   cached_root: string | null
   worktree: number | null
   origin_url: string | null
@@ -114,6 +115,7 @@ const SELECT = `SELECT s.*,
     FROM simulator_claims c LEFT JOIN created_simulators m ON m.udid=c.udid
     WHERE c.runtime=s.runtime AND c.id=s.id ORDER BY m.udid IS NULL,c.rowid LIMIT 1) AS simulator,
   EXISTS(SELECT 1 FROM phone_sessions m WHERE m.runtime=s.runtime AND m.id=s.id) AS from_phone, r.repo_root AS cached_root, r.worktree, r.origin_url,
+  CASE WHEN f.path IS NULL THEN raw.cwd IS NULL ELSE measured.cwd IS NULL END AS folder_pending,
   CASE WHEN f.path IS NULL THEN raw."exists"
     WHEN measured."exists"=0 THEN 0
     WHEN measured.physical_path IS NOT NULL THEN r.cwd IS NOT NULL END AS "exists",
@@ -504,10 +506,10 @@ export class SessionIndex {
       AND (archived = 1 OR team_id IS NULL) AND last_completed_at IS NOT NULL LIMIT 1`).get() !== undefined
   }
 
-  list(options: { cursor?: string; pageSize?: number; archived?: 'exclude' | 'only'; runtimes?: readonly RuntimeId[] } = {}): Page<SessionSummary> {
+  list(options: HostParams<'session/index'> = {}): HostResult<'session/index'> {
     const pageSize = Math.min(500, Math.max(1, Math.floor(options.pageSize ?? 50)))
     const archived = options.archived === 'only' ? 1 : 0
-    const params: (string | number)[] = [archived, archived]
+    const params: (string | number)[] = [archived || Number(options.includeTeamSeats === true), archived]
     let after = ''
     if (options.cursor) {
       let cursor: unknown
@@ -527,8 +529,15 @@ export class SessionIndex {
       AND s.archived = ?${after} ORDER BY s.updated_at DESC,s.runtime,s.id LIMIT ?`).all(...params, pageSize + 1) as unknown as Row[]
     const data = rows.slice(0, pageSize)
     const last = data.at(-1)
-    return { data: data.map(summaryOf), nextCursor: rows.length > pageSize && last
-      ? sessionIndexCursorOf({ updatedAt: last.updated_at, runtime: last.runtime, id: last.id }, options.archived) : null }
+    return {
+      data: data.map(row => ({
+        ...summaryOf(row),
+        ...(options.includeTeamSeats && row.team_id ? { teamId: row.team_id } : {}),
+        ...(options.includeTeamSeats && (row.folder_path || row.cwd) && row.folder_pending ? { folderPending: true } : {}),
+      })),
+      nextCursor: rows.length > pageSize && last
+        ? sessionIndexCursorOf({ updatedAt: last.updated_at, runtime: last.runtime, id: last.id }, options.archived) : null,
+    }
   }
 
   /**

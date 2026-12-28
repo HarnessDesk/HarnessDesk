@@ -104,8 +104,28 @@ test('keyset pages tied timestamps without duplicates and filters imported, Team
       cursor = page.nextCursor ?? undefined
     } while (cursor)
     assert.deepEqual(keys, ['fake:a', 'fake:b', 'fake:c', 'other:a'])
+    const projectPage = index.list({ pageSize: 3, includeTeamSeats: true })
+    const lastPage = index.list({ cursor: projectPage.nextCursor!, includeTeamSeats: true })
+    assert.deepEqual(lastPage.data.map(({ id, teamId }) => [id, teamId]), [['team', 'team-one'], ['a', undefined]])
     assert.deepEqual(index.list({ archived: 'only' }).data.map((item) => item.id), ['archived'])
     assert.throws(() => index.list({ cursor: 'broken' }), /cursor/i)
+  } finally { index.close() }
+})
+
+test('project pages mark only the rows whose folders have not been measured', () => {
+  const index = new SessionIndex(':memory:')
+  try {
+    const project = '/demo/project', nested = project + '/nested'
+    index.upsert(row('root', 2, project))
+    index.upsert(row('nested', 1, nested))
+    index.putRepo(project, { repo: null, exists: true, checkedAt: 1 })
+    const projectRows = () => index.list({ includeTeamSeats: true }).data
+    const pending = () => projectRows().filter(row => row.folderPending).map(row => row.id)
+    assert.deepEqual(pending(), ['nested'])
+    assert.ok(index.list().data.every(row => !row.folderPending))
+    index.putRepo(nested, { repo: { root: project, worktree: false }, exists: true, checkedAt: 2 })
+    assert.deepEqual(pending(), [])
+    assert.equal(projectRows().find(row => row.id === 'nested')?.repo?.root, project)
   } finally { index.close() }
 })
 

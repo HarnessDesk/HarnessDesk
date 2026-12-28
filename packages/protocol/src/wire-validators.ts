@@ -1884,6 +1884,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   }),
   'session/deskWorked': shape({}),
   'session/index': shape({
+    includeTeamSeats: optional(isBoolean),
     runtimes: optional(arrayOf(isString)),
     cursor: optional(isString),
     pageSize: optional((value, path) => {
