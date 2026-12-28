@@ -315,6 +315,46 @@ or it cannot be told, and why.
 **The rule: only what is shown to be packages or build output goes without a
 question. When it is unclear, the folder stays and says why.**
 
+## A worktree is renamed before it is deleted — 2026-12-28
+
+Git deletes a worktree's files one by one, and the desk ended that after thirty
+seconds. On a busy computer a folder of five thousand files was left with 1,937
+of them. From then on the desk read its own deletions as the person's
+uncommitted changes and kept the folder for good. A quit in the middle did the
+same. Putting a worktree back ran into the same limit and showed six thousand
+characters of Git's progress.
+
+- **One way for every removal** (`worktree-removal.ts`): Archive, the batch,
+  Discard, Remove, Storage, Bring back and a check's own checkout. After the last
+  check the folder is renamed, in one step, to a name of ours beside it. Git then
+  drops its entry, which it does for a folder that is not there. Only then are
+  the files deleted, without a limit, one folder at a time. The person's answer
+  comes before that last part.
+- **It goes back when Git refuses**, and the message says so. When the rename
+  itself fails (a folder in use on Windows), nothing was touched.
+- **What was cut off is finished at the next start**, before anything looks at
+  these folders. A renamed folder whose entry is gone is deleted. One whose entry
+  still names the old path gets its old name back. Only names of ours, directly in
+  our own worktrees folder, never a link. While the project is away, or something
+  else stands at the old path, it stays.
+- **No Git command runs in the renamed folder.** Some versions of Git write the
+  folder they are run in into their entry. If that happened, the start puts it
+  right.
+- **A folder that is half gone is the person's**, unless our own record in Git's
+  entry says a removal had begun. Folders left half gone before this change have
+  no such record, so they stay and are listed.
+- **A checkout made by the person** is not renamed. Git removes it where it is
+  and is given all the time it needs.
+- **Putting back has the limit that creating has**, three minutes. One that is cut
+  off leaves nothing and can be tried again, and the person reads one sentence.
+
+This changes one choice of 2026-12-27, which rejected moving folders aside
+because it reports as gone what still fills the disk. The files are already being
+deleted when the answer comes, and a folder that is whole or gone is worth more
+than a number that is right a minute sooner.
+
+**The rule: a worktree is whole or gone. Nothing may leave one half there.**
+
 ## A worktree merges back into the branch it started from — 2026-12-15
 
 A desk tester's new-worktree draft said **From main · 2702078**, and after the turn the merge offered **line-tally-since**, the feature branch the project's checkout was on, at the same commit. The worktree was cut from the default branch by the 2026-10-19 rule, so independent sessions do not carry each other's work; the merge went wherever the main checkout happened to be.
@@ -12192,8 +12232,9 @@ pages whose servers had gone with their conversations.
   opens neither again.
 - **Discarding a batch does not hold the window.** One folder of installed
   packages takes about twenty seconds, nineteen took seven minutes, all of it
-  under a dialog with nothing to decide. Rejected: moving the folders aside and
-  deleting them later, which would report as gone what still fills the disk.
+  under a dialog with nothing to decide. Moving the folders aside and deleting
+  them later was rejected here and chosen a day later: see "A worktree is renamed
+  before it is deleted".
 
 ## A current account answer keeps a runtime Ready when its usage figures are old — 2026-12-27
 

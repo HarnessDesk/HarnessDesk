@@ -1215,7 +1215,14 @@ folder makes no difference. If it cannot be shown, nothing is deleted and the
 message points to Remove in History's worktree list; after the project folder
 was moved, it points to Git's worktree repair, which joins the two again.
 Returning to the conversation puts the worktree back from its branch; if the
-branch is gone, it opens in the main checkout and says so.
+branch is gone, it opens in the main checkout and says so. A return that is cut
+off leaves nothing half there, says why in one sentence and can be tried again.
+
+**A worktree is whole or gone.** A removal answers as soon as the folder is out
+of the way and Git has let go of it; its files are deleted after that, however
+long it takes. When Git refuses, the folder is put back and the message says so.
+Closing HarnessDesk in the middle is safe: the next start finishes the removal
+or puts the folder back.
 
 **Only a person takes a conversation out of the archive**: Unarchive, choosing
 it to go on in it, typing in it, or a message sent to it. A window that comes

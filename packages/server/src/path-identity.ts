@@ -69,6 +69,9 @@ export const pathWithin = (root: string, path: string): boolean => {
 export const worktreePathKey = (path: string): string =>
   process.platform === 'win32' ? path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase() : path
 
+/** Canonical POSIX paths are exact; only Windows folds separators and casing. */
+export const samePath = (a: string, b: string): boolean => worktreePathKey(a) === worktreePathKey(b)
+
 /** Whether `path` is `root` or inside it, compared as worktree metadata is: separators and case on Windows. */
 export const worktreePathWithin = (root: string, path: string): boolean => {
   const base = worktreePathKey(root)

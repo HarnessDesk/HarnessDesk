@@ -333,6 +333,7 @@ import { canonicalDestination } from './git-worktree.js'
 import { canonicalPath, pathWithin, withCanonicalPaths, worktreePathKey, worktreePathWithin } from './path-identity.js'
 import { extraRoots, openProjectLinks, projectRootsFor, projectRootsWith, readLinkedRepository, rememberedSpellings, requestedRoots, withoutGifts, type ProjectRoot } from './project-repositories.js'
 import { dropFlowBase, fetchFlowBase } from './flow-base.js'
+import { finishRemovals, removalsSettled } from './worktree-removal.js'
 import { samePath, shellCheckoutIdentity, Worktrees, createDetached, hasRegisteredCheckout, managedWorktreePath, worktreeHomePath, openRepositoryRoot, remove as removeWorktree, removeCheckoutsLeftBehind, removeRunCheckCheckout, repositoryOf } from './worktree.js'
 import { commitCardWork } from './card-commit.js'
 import type { InventoryAgent } from '@harnessdesk/agent-inventory'
@@ -4288,6 +4289,13 @@ export class Host {
         error: error instanceof Error ? error.message : String(error),
       })
     })
+    // Before anything looks at these folders: one set aside is put back under its name, or is no worktree any more.
+    await finishRemovals(this.#state.directory).then(async ({ removed, restored }) => {
+      if (removed.length || restored.length) this.#logger.info('worktree removals that were cut off were finished', { removed: removed.length, restored: restored.length })
+      for (const path of removed) await this.#sessionWorktrees.removalFinished(path)
+    }).catch((error: unknown) => {
+      this.#logger.warn('a worktree removal that was cut off could not be finished', { error: error instanceof Error ? error.message : String(error) })
+    })
     // Recover registered `run_check` checkouts before this launch starts any checks (#1082).
     await removeCheckoutsLeftBehind(this.#state.directory).catch((error: unknown) => {
       this.#logger.warn('a run_check checkout left behind could not be removed', {
@@ -5409,6 +5417,8 @@ export class Host {
     await this.#sessionIndexRepos.close()
     await this.#storage.close()
     await this.#sessionWorktrees.settled()
+    // A quit does not wait for files to be deleted; the next start goes on with them.
+    await Promise.race([removalsSettled(), new Promise(resolve => { setTimeout(resolve, 1_000).unref() })])
     await this.#walkthroughs.settled()
     await assistantsClosed
     this.#sessionIndex.close()

@@ -6,6 +6,7 @@ import { readGit, streamGitFields } from './git-read.js'
 import { lstat, readdir, readFile } from './plain-fs.js'
 import { parsePorcelain } from './porcelain.js'
 import { holdRoots, rootHeld } from './workspace.js'
+import { REMOVING } from './worktree-removal.js'
 
 /**
  * What a worktree holds, for a removal nobody is asked about.
@@ -104,9 +105,14 @@ const readContents = async (root: string, disk: Disk, signal: AbortSignal): Prom
   ])
   own.push(...unseen.own)
   repository ||= unseen.repository
-  for (const entry of parsePorcelain(status.stdout)) {
-    if (entry.index !== '!') { changed.push(entry.path); continue }
-    const found = await ignoredEntry(root, entry.path.replace(/\/$/, ''), disk)
+  const entries = parsePorcelain(status.stdout), edits = entries.filter(entry => entry.index !== '!')
+  // Files only missing, where a removal of ours had begun, are its work. Without that record they are the person's.
+  const cutOff = edits.length > 0 && edits.every(entry => entry.index === ' ' && entry.worktree === 'D') && await kindAt(unseen.removing, disk) === 'file'
+  if (!cutOff) changed.push(...edits.map(entry => entry.path))
+  const missing = new Set(cutOff ? edits.map(entry => entry.path) : [])
+  for (const entry of entries) {
+    if (entry.index !== '!') continue
+    const found = await ignoredEntry(root, entry.path.replace(/\/$/, ''), disk, missing)
     if (found === null) own.push(entry.path)
     else if (found.own.length) { own.push(...found.own); repository ||= found.repository }
     else output.push(entry.path)
@@ -119,7 +125,7 @@ const readContents = async (root: string, disk: Disk, signal: AbortSignal): Prom
  * submodule's folder with files in it or its data in Git's own entry, and an
  * edited file Git was told not to look at.
  */
-const unreported = async (root: string, disk: Disk, limits: { readonly signal: AbortSignal; readonly timeout: number }): Promise<{ readonly own: string[]; readonly repository: boolean }> => {
+const unreported = async (root: string, disk: Disk, limits: { readonly signal: AbortSignal; readonly timeout: number }): Promise<{ readonly own: string[]; readonly repository: boolean; readonly removing: string }> => {
   const folders = new Set<string>(), links: string[] = [], own: string[] = [], skipped: string[] = []
   await streamGitFields(root, ['ls-files', '-v', '--stage', '-z'], record => {
     const tab = record.indexOf('\t'), path = record.slice(tab + 1), tag = record[0]!
@@ -148,16 +154,16 @@ const unreported = async (root: string, disk: Disk, limits: { readonly signal: A
   const modules = (await readGit(root, ['rev-parse', '--path-format=absolute', '--git-path', 'modules'], limits)).stdout.replace(/\r?\n$/, '')
   const kept = !repository && await kindAt(modules, disk) === 'folder' ? await disk(() => readdir(modules)) : []
   if (kept.length) { own.push(...kept.map(name => `${name}/`)); repository = true }
-  return { own, repository }
+  return { own, repository, removing: join(dirname(modules), REMOVING) }
 }
 
 /** An entry Git ignores: null when it is the person's own, otherwise what of theirs is inside. */
-const ignoredEntry = async (root: string, path: string, disk: Disk): Promise<{ readonly own: readonly string[]; readonly repository: boolean } | null> => {
+const ignoredEntry = async (root: string, path: string, disk: Disk, missing: ReadonlySet<string>): Promise<{ readonly own: readonly string[]; readonly repository: boolean } | null> => {
   const name = basename(path), kind = await kindAt(join(root, path), disk), nothing = { own: [], repository: false }
   if (kind === 'file') return name === '.DS_Store' || name.endsWith('.tsbuildinfo') ? nothing : null
   if (kind !== 'folder' && kind !== 'link') return null
   const maker = Object.hasOwn(MADE_BY, name) ? join(dirname(path), MADE_BY[name]!) : name === ENVIRONMENT && kind === 'folder' ? join(path, ENVIRONMENT_FILE) : null
-  if (!maker || await kindAt(join(root, maker), disk) !== 'file') return null
+  if (!maker || !missing.has(maker.replaceAll('\\', '/')) && await kindAt(join(root, maker), disk) !== 'file') return null
   if (kind === 'link') return nothing // Only the link goes.
   return name === 'node_modules' ? ownOnTop(root, path, disk) : ownWithin(root, path, disk)
 }

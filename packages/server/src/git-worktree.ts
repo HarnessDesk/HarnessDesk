@@ -12,9 +12,10 @@ import { isRevisionName } from './git-revision.js'
 
 import type { GitWorktree, GitWorktreeCheckout, GitWorktreeInventory } from '@harnessdesk/protocol'
 
-import { assertWorktreeInPlace, changes, mainEntryFolder, readGitWorktreeList, repositoryRoot, unretainedWorktreeHeads, worktreeHome, WorktreeDirtyError, samePath, worktreeRemovalBlock } from './worktree.js'
+import { assertGitWouldRemove, assertWorktreeInPlace, changes, mainEntryFolder, readGitWorktreeList, repositoryRoot, unretainedWorktreeHeads, worktreeHome, WorktreeDirtyError, samePath, worktreeRemovalBlock } from './worktree.js'
 
 import { gitReason } from './git-reason.js'
+import { prepareRemoval } from './worktree-removal.js'
 import { parsePorcelain } from './porcelain.js'
 import { isWithinPath } from './path-confinement.js'
 import { holdRoots, isMissingWorkspaceFileError, rootHeld } from './workspace.js'
@@ -842,6 +843,7 @@ const removeInRepository = async (
   }
 
   const target = await canonical(entry.path)
+  const removeFolder = entry.managed && !entry.prunable ? await prepareRemoval(worktrees.find(tree => tree.isMain)?.path ?? root, target) : null
   if (!entry.prunable) {
     const pending = await changes(target).catch(() => null)
     const held = await inventory(target, inventoryOptions)
@@ -868,12 +870,18 @@ const removeInRepository = async (
       throw new WorktreeDirtyError(target, pending)
     }
   }
+  if (removeFolder && !force) await assertGitWouldRemove(target)
   // Re-read HEAD and its retaining refs after inventory, even for a missing folder.
   const blocked = await worktreeRemovalBlock(root, target, stateDir)
   if (blocked) throw new Error(blocked)
+  if (removeFolder) {
+    await removeFolder(() => assertWorktreeInPlace(path, target))
+    return { branch: entry.branch }
+  }
   assertWorktreeInPlace(path, target)
   try {
-    await personGit(root, ['worktree', 'remove', ...(force ? ['--force'] : []), target], SLOW)
+    // In a folder of the person's own nothing is renamed, so Git is given all the time it needs: killed, it leaves half.
+    await personGit(root, ['worktree', 'remove', ...(force ? ['--force'] : []), target], 0)
   } catch (error) {
     fail('Could not remove the worktree', error)
   }

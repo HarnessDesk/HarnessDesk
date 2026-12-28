@@ -3,7 +3,7 @@ import { join, resolve, relative, sep } from 'node:path'
 import { findOption, SessionFolderGoneError, type AgentSession, type CeilingControl } from '@harnessdesk/protocol'
 import type { HostParams, HostResult, RuntimeId, SessionBranches, SessionId, SessionReopenFolder, StorageCandidate, StorageKeptWorktree, Worktree } from '@harnessdesk/protocol'
 import { SessionIndex, type TestCheckout, type IndexedWorktree, type SessionWorktreeRecord } from './session-index.js'
-import { assertOwnWorktree, createDetached, testCommitOf, changes, list, remove, restore, repositoryRoot, samePath, shellCheckoutIdentity, worktreeEntryPath, worktreeInventoryKey, worktreeMark, markWorktree, WorktreeDirtyError, branchExists, deleteSessionBranch, sessionBranchFacts, type WorktreeClaim } from './worktree.js'
+import { assertOwnWorktree, clearHalfRestored, createDetached, testCommitOf, changes, list, remove, restore, repositoryRoot, samePath, shellCheckoutIdentity, worktreeEntryPath, worktreeInventoryKey, worktreeMark, markWorktree, WorktreeDirtyError, branchExists, deleteSessionBranch, sessionBranchFacts, type WorktreeClaim } from './worktree.js'
 import { holdCeiling } from './ceilings/hold.js'
 import { diskBytes } from './storage-walk.js'
 import { inventory } from './git-worktree.js'
@@ -167,6 +167,16 @@ export class SessionWorktrees {
   removedByHand(path: string): Promise<void> {
     return this.#serial(async () => {
       for (const row of this.index.worktreesAt(path)) if (row.state === 'kept') this.index.rememberWorktree({ ...row, state: 'removed' })
+    })
+  }
+
+  /** A removal that was cut off was finished at this start. A conversation still in the list keeps its record, as after a removal by hand. */
+  removalFinished(path: string): Promise<void> {
+    return this.#serial(async () => {
+      for (const row of this.index.storageWorktrees(path)) {
+        const record = row.hidden ? this.index.worktree(row.runtime, row.id) : null
+        if (record && record.state !== 'removed') this.index.rememberWorktree({ ...record, state: 'removed' })
+      }
     })
   }
 
@@ -476,9 +486,9 @@ export class SessionWorktrees {
 
   /** Recreates a removed managed worktree from its retained branch; shared by every return path. */
   async #putBack(runtime: RuntimeId, id: SessionId, record: SessionWorktreeRecord, check: () => void): Promise<{ cwd?: string; warning?: string }> {
-    const exists = await access(record.path).then(() => true, () => false)
-    check()
     const test = this.test(runtime, id)
+    const exists = await access(record.path).then(() => true, () => false) && (!!test || !await clearHalfRestored(record.root, record.path))
+    check()
     if (exists) {
       if (test) await this.verifyTest(test, record.path)
       const matches = await this.#hasManagedCheckout(record, record.branch)
