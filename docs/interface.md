@@ -2121,8 +2121,10 @@ Escape, Tab or a click outside leave it on the picker.
   cards, **Continue earlier work**, the sidebar's **Existing worktrees**,
   Settings, History's worktree list, the review dialog and **Remove worktree**
   all say the title of the chat the worktree was made for. A chat that came to
-  it later, as a reviewer does, never names it; archiving the chat keeps the
-  name, and renaming it renames the worktree. A chat with no title is said by
+  it later, as a reviewer does, never names it, nor does a Team that sat a seat
+  there; archiving the chat keeps the name, and renaming it renames the
+  worktree. Two rows that would read the same say their agent behind the name
+  where that differs, else the short id of each; no other row carries either. A chat with no title is said by
   its day and first words (**Dec 12 · why is the cart count wrong**). The
   folder and the branch are on hover, and the card's branch row says the branch
   itself. In the composer the folder chip then says the project.

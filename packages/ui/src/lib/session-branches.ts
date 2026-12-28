@@ -5,7 +5,7 @@ import { useMemo } from 'react'
 import { useSnapshot } from '../state/context'
 import type { AppSnapshot } from '../state/snapshot'
 import { shortLabel } from './sessions'
-import { dayOf, shortWhen } from './when'
+import { dayOf } from './when'
 
 /** What names a worktree or a branch that a conversation ran in. */
 export interface SessionBranches {
@@ -115,10 +115,10 @@ export const sessionBranches = (
  * several agents, each in its own worktree, so a list named by conversation
  * showed the same wrapped title three times. Each row whose label another row
  * shares gets one word for its own line: the agent, when that differs among
- * them, else the branch's last segment, else `when` for a branch only an id
+ * them, else the branch's last segment, and nothing for a branch only an id
  * names. A row with a label of its own needs nothing, and gets nothing.
  */
-export const tellApart = <Row extends { readonly label: string; readonly agent: string | null; readonly branch: string | null; readonly when?: string }>(
+export const tellApart = <Row extends { readonly label: string; readonly agent: string | null; readonly branch: string | null }>(
   rows: readonly Row[],
 ): Map<Row, string> => {
   const told = new Map<Row, string>()
@@ -129,7 +129,7 @@ export const tellApart = <Row extends { readonly label: string; readonly agent: 
     const agents = new Set(group.map((row) => row.agent))
     const byAgent = agents.size === group.length && !agents.has(null)
     for (const row of group) {
-      const word = byAgent ? row.agent : namedById(row.branch) ? row.when ?? null : row.branch?.split('/').filter(Boolean).at(-1) ?? null
+      const word = byAgent ? row.agent : namedById(row.branch) ? null : row.branch?.split('/').filter(Boolean).at(-1) ?? null
       if (word) told.set(row, word)
     }
   }
@@ -154,14 +154,26 @@ export interface LaneName {
  * Reading only the second left every finished race as ids again, because a finished card has released its claim
  * (UX round 12-15, sam-0374). A round of competitors calls each lane by its attempt, as the run does ("Attempt A"),
  * and any other card by the seat's name. Keyed by the worktree's path and by its branch, which a list may hold either of.
+ *
+ * A Team names only what it made. A folder whose first chat (`made`, by path) is none of the Team's keeps that
+ * chat's name, though a seat of the Team sat there later, to read the work.
  */
 export const laneNames = (
   history: readonly SessionSummary[],
   teams: ReadonlyMap<string, Pick<TeamState, 'name' | 'intents' | 'nicknames'>>,
   executions: ReadonlyMap<string, Pick<FlowExecution, 'goal' | 'rounds' | 'document'> & Partial<Pick<FlowExecution, 'operations'>>>,
   goals: ReadonlyMap<string, Pick<GoalView, 'members' | 'pastMembers'>> = new Map(),
+  made: ReadonlyMap<string, string> = new Map(),
 ): Map<string, LaneName> => {
   const named = new Map<string, LaneName>()
+  const seatsOf = (room: string): readonly string[] => {
+    const goal = goals.get(room)
+    return goal ? [...goal.members, ...(goal.pastMembers ?? [])].map(seat => sessionKey(seat.session.runtime as RuntimeId, seat.session.sessionId as SessionId)) : []
+  }
+  const elses = (path: string, own: ReadonlySet<string>): boolean => {
+    const first = made.get(path)
+    return first !== undefined && !own.has(first)
+  }
   const attemptOf = (room: string, card: number): string | null => {
     for (const execution of executions.values()) {
       if (execution.goal !== room) continue
@@ -176,12 +188,13 @@ export const laneNames = (
   for (const [room, goal] of goals) {
     const team = teams.get(room)
     if (!team) continue
+    const own = new Set(seatsOf(room))
     // The seat that opened a lane names it; one that came to read the work later does not rename it.
     for (const seat of [...goal.members, ...(goal.pastMembers ?? [])].sort((a, b) => a.openedAt - b.openedAt)) {
       // A seat with no recorded place names no lane; a missing label is not worth the composer.
       if (!seat.checkout) continue
       const { cwd, branch, project } = seat.checkout
-      if (cwd === project || named.has(cwd)) continue
+      if (cwd === project || named.has(cwd) || elses(cwd, own)) continue
       const card = [...executions.values()].find(one => one.goal === room && one.operations?.some(each => each.seat === seat.id))
         ?.operations?.find(one => one.seat === seat.id && one.kind === 'seat')?.card ?? null
       const key = sessionKey(seat.session.runtime as RuntimeId, seat.session.sessionId as SessionId)
@@ -194,11 +207,13 @@ export const laneNames = (
   }
   const where = new Map(history.map(row => [sessionKey(row.runtime, row.id), row.cwd] as const))
   for (const [room, team] of teams) {
+    const own = new Set([...seatsOf(room), ...Object.keys(team.nicknames ?? {}),
+      ...team.intents.flatMap(card => card.claim ? [sessionKey(card.claim.runtime, card.claim.sessionId)] : [])])
     for (const card of team.intents) {
       if (!card.claim) continue
       const key = sessionKey(card.claim.runtime, card.claim.sessionId)
       const cwd = where.get(key)
-      if (!cwd || named.has(cwd)) continue
+      if (!cwd || named.has(cwd) || elses(cwd, own)) continue
       const attempt = attemptOf(room, card.id)
       const seat = team.nicknames?.[key]
       named.set(cwd, { label: attempt ? `${attempt} · ${team.name}` : seat ? `${team.name} · ${seat}` : team.name, agent: card.claim.runtime, model: null })
@@ -235,26 +250,34 @@ export interface WorktreeRowNames {
 
 type NamingFacts = Pick<AppSnapshot, 'history' | 'activeSessionKey' | 'worktrees' | 'teams' | 'flowExecutions' | 'goals' | 'runtimes' | 'models'>
 
+/** The first chat made in each worktree, by its path, where the desk says which that was. */
+const firstChats = (history: readonly SessionSummary[], worktrees: readonly Worktree[]): ReadonlyMap<string, string> => new Map([
+  ...history.flatMap((row) => row.worktree?.madeFor ? [[row.worktree.path, sessionKey(row.worktree.madeFor.runtime, row.worktree.madeFor.sessionId)] as const] : []),
+  ...worktrees.flatMap(({ path, chat }) => chat ? [[path, sessionKey(chat.runtime, chat.sessionId)] as const] : []),
+])
+
+/** What tells one folder from another in a word: the head of its id, else the end of the name a person gave it. */
+const shortId = ({ path, branch }: Placed): string => {
+  for (const name of [path, branch]) {
+    const id = /(?:^|[\\/])(?:session|lane)-([0-9a-f]{8})[0-9a-f-]*$/i.exec(name ?? '')?.[1]
+    if (id) return id
+  }
+  return (branch ?? path).split(/[\\/]/).filter(Boolean).at(-1) ?? ''
+}
+
 /**
  * The names for a list of worktrees, the same in the composer and the sidebar. A Team's lane is named for its Team
- * and attempt, any other for the chat it was made for. A race's worktrees share one title, so each says what tells it
- * apart: its agent, else its branch, else when its chat started, else its place among them.
+ * and attempt, any other for the first chat made there. Two that would read the same get a word behind the name:
+ * the agent where that differs among them (one prompt raced on several), else their short id. No other row gets one.
  */
 export const worktreeRowNames = (snapshot: NamingFacts, entries: readonly Placed[]): WorktreeRowNames => {
   const sessions = sessionBranches(snapshot.history, snapshot.activeSessionKey, snapshot.worktrees)
-  const lanes = laneNames(snapshot.history, snapshot.teams, snapshot.flowExecutions, snapshot.goals)
+  const lanes = laneNames(snapshot.history, snapshot.teams, snapshot.flowExecutions, snapshot.goals, firstChats(snapshot.history, snapshot.worktrees))
   const lane = (entry: Placed): LaneName | undefined => lanes.get(entry.path) ?? (entry.branch ? lanes.get(entry.branch) : undefined)
   const label = (entry: Placed): string => lane(entry)?.label ?? sessions.place(entry) ?? entry.branch ?? '(detached)'
   const agentName = (id: RuntimeId | null | undefined): string | null =>
     id ? snapshot.runtimes.find((runtime) => runtime.id === id)?.presentation.name ?? null : null
-  const apart = new Map([...tellApart(entries.map((entry) => {
-    const started = snapshot.worktrees.find((one) => one.path === entry.path)?.chat?.createdAt
-    return {
-      path: entry.path, label: label(entry), branch: entry.branch,
-      agent: agentName(lane(entry)?.agent ?? sessions.agent(entry.path, entry.branch)),
-      ...(started ? { when: shortWhen(started, Date.now()) } : {}),
-    }
-  }))].map(([row, word]) => [row.path, word] as const))
+  const apart = new Map<string, string>()
   // A lane says what works in it: its model, as the attempt is named where one is chosen, else its agent.
   for (const entry of entries) {
     const held = lane(entry)
@@ -262,17 +285,20 @@ export const worktreeRowNames = (snapshot: NamingFacts, entries: readonly Placed
     const maker = (held.model ? snapshot.models.find((one) => one.id === held.model)?.displayName ?? held.model : null) ?? agentName(held.agent)
     if (maker) apart.set(entry.path, maker)
   }
-  // Two may still read the same, as chats deleted without a title do.
   const alike = new Map<string, Placed[]>()
   for (const entry of entries) {
-    if (!lane(entry) && sessions.place(entry) === null) continue
-    const read = JSON.stringify([label(entry), apart.get(entry.path)])
+    const read = JSON.stringify([label(entry), lane(entry) ? apart.get(entry.path) : null])
     alike.set(read, [...(alike.get(read) ?? []), entry])
   }
-  for (const group of alike.values()) if (group.length > 1) group.forEach((entry, index) => {
-    const place = `${index + 1} of ${group.length}`
-    apart.set(entry.path, lane(entry) && apart.has(entry.path) ? `${apart.get(entry.path)} · ${place}` : place)
-  })
+  for (const group of alike.values()) {
+    if (group.length < 2) continue
+    const agents = group.map((entry) => lane(entry) ? null : agentName(sessions.agent(entry.path, entry.branch)))
+    const byAgent = new Set(agents).size === group.length && !agents.includes(null)
+    group.forEach((entry, index) => {
+      const word = byAgent ? agents[index]! : shortId(entry)
+      apart.set(entry.path, lane(entry) && apart.has(entry.path) ? `${apart.get(entry.path)} · ${word}` : word)
+    })
+  }
   return { label, lane, apart }
 }
 
@@ -281,7 +307,7 @@ export const usePlaceName = (): (at: { readonly path: string; readonly branch?: 
   const { history, activeSessionKey, worktrees, teams, flowExecutions, goals } = useSnapshot()
   return useMemo(() => {
     const sessions = sessionBranches(history, activeSessionKey, worktrees)
-    const lanes = laneNames(history, teams, flowExecutions, goals)
+    const lanes = laneNames(history, teams, flowExecutions, goals, firstChats(history, worktrees))
     return (at) => (lanes.get(at.path) ?? (at.branch ? lanes.get(at.branch) : undefined))?.label ?? sessions.place(at)
   }, [history, activeSessionKey, worktrees, teams, flowExecutions, goals])
 }

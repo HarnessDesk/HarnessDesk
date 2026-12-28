@@ -137,7 +137,7 @@ it('tells two deleted chats without a title apart, and by no commit', () => {
     chat: { ...chat(name, null), createdAt: name === 'three' ? null : DECEMBER_12 } }))
   const names = worktreeRowNames({ history: [], activeSessionKey: null, worktrees: trees, teams: new Map(), flowExecutions: new Map(), goals: new Map(), runtimes: [], models: [] }, trees)
   const read = trees.map((entry) => [names.label(entry), names.apart.get(entry.path)].filter(Boolean).join(' / '))
-  expect(read).toEqual(['Chat from Dec 12, 2020 / 1 of 2', 'Chat from Dec 12, 2020 / 2 of 2', 'Untitled chat'])
+  expect(read).toEqual(['Chat from Dec 12, 2020 / b091c229', 'Chat from Dec 12, 2020 / b092c229', 'Untitled chat'])
   expect(read.join(' ')).not.toContain('aaaaaaa')
 })
 
@@ -147,13 +147,12 @@ it('leaves a worktree somebody named, and the main checkout, their own names', (
   expect(place({ path: '/w/app', branch: 'main' })).toBeNull()
 })
 
-it('never tells two rows apart by an id', () => {
+it('tells two chats apart by no id', () => {
   const rows = [
-    { label: 'Retry the payment', agent: 'Alpha', branch: `harnessdesk/${ID}`, when: '09:05' },
-    { label: 'Retry the payment', agent: 'Alpha', branch: 'harnessdesk/session-4e1fa7c0-8f0d-4b6a-a2d9-5b7f60c3e211', when: '11:20' },
+    { label: 'Retry the payment', agent: 'Alpha', branch: `harnessdesk/${ID}` },
+    { label: 'Retry the payment', agent: 'Alpha', branch: 'harnessdesk/session-4e1fa7c0-8f0d-4b6a-a2d9-5b7f60c3e211' },
   ]
-  expect([...tellApart(rows).values()]).toEqual(['09:05', '11:20'])
-  expect(tellApart(rows.map(({ when, ...one }) => one)).size).toBe(0)
+  expect(tellApart(rows).size).toBe(0)
 })
 
 it('names a Team’s lane worktrees for the Team and the attempt or seat working in each', () => {
@@ -204,4 +203,32 @@ it('still names the lanes of a finished race, whose cards hold no claim and whos
   expect(lanesAwaitingRuns(places, goals, new Map())).toEqual(['team-1'])
   expect(lanesAwaitingRuns(places, goals, new Map([['run-1', execution]]))).toEqual([])
   expect(lanesAwaitingRuns([{ path: '/elsewhere', branch: null }], goals, new Map())).toEqual([])
+})
+
+const facts = (over: Partial<Parameters<typeof worktreeRowNames>[0]>): Parameters<typeof worktreeRowNames>[0] =>
+  ({ history: [], activeSessionKey: null, worktrees: [], teams: new Map(), flowExecutions: new Map(), goals: new Map(), runtimes: [], models: [], ...over })
+
+it('keeps the first chat’s name on its worktree when a Team sat a reader there later', () => {
+  const made = tree({ chat: chat('maker', 'Retry the payment') })
+  const reader = {
+    id: 'seat-1', agent: { id: 'reviewer', name: 'Reviewer', origin: 'built-in' }, seat: { runtime: AGENT, model: 'model-r' }, openedAt: 5,
+    checkout: { cwd: made.path, project: '/code/app', branch: made.branch, head: null }, session: { runtime: AGENT, sessionId: 'reader' },
+  }
+  const goals = new Map([['team-1', { members: [reader], pastMembers: [] } as unknown as GoalView]])
+  const teams = new Map([['team-1', { name: 'Check the change', intents: [] } as unknown as TeamState]])
+  const names = worktreeRowNames(facts({ worktrees: [made], goals, teams }), [made])
+  expect(names.label(made)).toBe('Retry the payment')
+  expect(names.lane(made)).toBeUndefined()
+  // A folder the Team made for that seat is still the Team's: its first chat is the seat.
+  const lane = tree({ chat: chat('reader', 'Look it over') })
+  expect(worktreeRowNames(facts({ worktrees: [lane], goals, teams }), [lane]).label(lane)).toBe('Check the change · Reviewer')
+})
+
+it('puts the short id behind two names that read the same, and behind no other', () => {
+  const trees = ['b090c229', '4e1fa7c0', '9a1d0c33'].map((id, at) => tree({
+    path: `/w/session-${id}-53ea-4c1e`, branch: `harnessdesk/session-${id}-53ea-4c1e`,
+    chat: { ...chat(`c${at}`, at === 2 ? 'Add dark mode' : 'Retry the payment'), createdAt: DECEMBER_12 + at * 3_600_000 },
+  }))
+  const names = worktreeRowNames(facts({ worktrees: trees }), trees)
+  expect(trees.map((entry) => names.apart.get(entry.path))).toEqual(['b090c229', '4e1fa7c0', undefined])
 })
