@@ -17,11 +17,12 @@ const spent = (runtime: string): UsageReport => ({
   source: { kind: 'api', label: 'from the account' }, fetchedAt: Date.now(), staleAfterMs: 600_000,
 } as unknown as UsageReport)
 
-const connected = async (preferences: Record<string, unknown>) => {
+const connected = async (preferences: Record<string, unknown>, answers: Partial<Record<HostMethodName, unknown>> = {}) => {
   const store = new AppStore('ws://localhost:0/')
   vi.spyOn(store.transport, 'connect').mockImplementation(() => {})
   vi.spyOn(store.transport, 'status', 'get').mockReturnValue('open')
   const request = vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName) => {
+    if (method in answers) return answers[method]
     if (method === 'host/hello') return { runtimes: [agent('alpha', 'Alpha'), agent('beta', 'Beta')], home: '/fixture', stateDir: '/fixture' }
     if (method === 'app/state/get') return preferences
     if (method === 'usage/reports') return [spent('alpha')]
@@ -53,4 +54,32 @@ it('once the person picks a runtime, a reading never moves the draft off it', as
   await store.selectRuntime('alpha' as never)
   await store.loadUsage()
   expect(store.getSnapshot().activeRuntime).toBe('alpha')
+})
+
+const controls = [{ id: 'fast', label: 'Fast', type: 'boolean', currentValue: true }]
+const idle = { 'runtime/health': { state: 'idle' }, 'runtime/sessionDefaults': controls } as const
+/** Who was asked for draft controls, which is what starts an idle runtime. */
+const asked = (store: AppStore) => vi.mocked(store.transport.request).mock.calls
+  .filter(([method]) => method === 'runtime/sessionDefaults').map(([, params]) => (params as { runtime: string }).runtime)
+
+it.each([
+  ['with nothing picked on it before', {}],
+  ['with picks remembered for it', { draftValues: { beta: { fast: false } } }],
+])('a saved runtime that is idle is not started at launch, %s', async (_name, more) => {
+  const { store } = await connected({ activeRuntime: 'beta', ...more }, idle)
+  expect(asked(store)).toEqual([])
+  expect(store.getSnapshot().draftOptions).toBeNull()
+})
+
+it('its draft controls arrive once the person picks it, though the draft already shows it', async () => {
+  const { store } = await connected({ activeRuntime: 'beta' }, idle)
+  await store.selectRuntime('beta' as never)
+  await vi.waitFor(() => expect(store.getSnapshot().draftOptions).toEqual(controls))
+})
+
+it('the desk’s own first pick starts nothing', async () => {
+  const { store } = await connected({}, idle)
+  await vi.waitFor(() => expect(store.getSnapshot().activeRuntime).toBe('beta'))
+  await new Promise(resolve => setTimeout(resolve, 0))
+  expect(asked(store)).toEqual([])
 })

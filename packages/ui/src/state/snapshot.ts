@@ -447,6 +447,8 @@ export interface AppSnapshot {
    * model picker before any session exists. Null when the runtime cannot say.
    */
   readonly draftOptions: readonly ConfigOption[] | null
+  /** The runtimes whose draft controls are being read now: what a menu may call "Reading". */
+  readonly draftsBeingRead: ReadonlySet<RuntimeId>
   /** The user's picks for the next session; sent as start options on create. */
   readonly draftValues: Readonly<Record<string, OptionValue>>
   /** Rejected saved picks, retained until the person clears or replaces them. */
@@ -1147,6 +1149,7 @@ const EMPTY: AppSnapshot = {
   models: [],
   runtimeOptions: [],
   draftOptions: null,
+  draftsBeingRead: new Set(),
   draftValues: {},
   staleDraftDefaults: {},
   approvalsAllowFolders: new Set(),

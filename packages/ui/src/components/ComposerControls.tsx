@@ -506,15 +506,35 @@ const StaleDefaultRows = ({ stale }: { stale: readonly StaleDefault[] }) => {
   </>
 }
 
+/**
+ * A draft whose controls never arrived, for a menu that can ask for them: `ask` reads them unless that is under
+ * way. Asking is the person's, so it may start an idle agent.
+ */
+const useDraftControls = () => {
+  const store = useStore()
+  const { draftOptions, draftsBeingRead } = useSnapshot()
+  const runtime = useRuntime()?.id
+  const session = useActiveSession()
+  const missing = !session && !draftOptions
+  const reading = runtime !== undefined && draftsBeingRead.has(runtime)
+  return { missing, reading, ask: () => { if (missing && !reading) void store.loadDraftOptions({ fresh: true }) } }
+}
+
 /** A removed setting keeps its warning reachable in the existing track. */
 const MissingOptionControl = ({ stale, label, reason, narrow, tight, children }: {
   stale: readonly StaleDefault[]; label: string; reason: string; narrow: boolean; tight: boolean; children: ReactNode
-}) => stale.length > 0 ? (
-  <Popover fullWidth tightTrigger={tight} title={`${label} — stale saved default`} drop="up"
-    label={<>{!tight && children}<DefaultWarning />{!narrow && <Text role="row">{label}</Text>}{!tight && <Chevron />}</>}>
-    {(close) => <Menu close={close}><StaleDefaultRows stale={stale} /><MenuNote>{reason}</MenuNote></Menu>}
-  </Popover>
-) : <RefusedComposerControl label={label} reason={reason} narrow={narrow} tight={tight}>{children}</RefusedComposerControl>
+}) => {
+  const { missing, reading, ask } = useDraftControls()
+  return stale.length > 0 ? (
+    <Popover fullWidth tightTrigger={tight} title={`${label} — stale saved default`} drop="up"
+      label={<>{!tight && children}<DefaultWarning />{!narrow && <Text role="row">{label}</Text>}{!tight && <Chevron />}</>}>
+      {/* A row rather than a read on opening: the answer replaces this control, and would close the menu unasked. */}
+      {(close) => <Menu close={close}><StaleDefaultRows stale={stale} /><MenuNote>{reason}</MenuNote>
+        {missing && !reading && <MenuItem label="Read its settings" onSelect={ask} />}
+      </Menu>}
+    </Popover>
+  ) : <RefusedComposerControl label={label} reason={reason} narrow={narrow} tight={tight}>{children}</RefusedComposerControl>
+}
 
 const UnavailableChoice = ({ option }: { option: ConfigOption }) => option.type === 'select' && !selectedChoice(option)
   ? <MenuItem icon={<ModelIcon size={14} />} label={currentLabel(option)} value={<IssueMark message="This current value is no longer offered." />} disabled onSelect={() => undefined} /> : null
@@ -926,6 +946,7 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
   // (blind test round 26). The loaded menu is there the next time it opens.
   const [waitingOpen, setWaitingOpen] = useState(false)
   const where = `${runtime ?? ''}\n${snapshot.workspace?.path ?? ''}`
+  const draft = useDraftControls()
   const earlyPick = picked?.where === where ? picked.id : null
   const models = slots.model.filter((option) => option.category === 'model')
   const levels = slots.model.filter((option) => option.category === 'thought_level')
@@ -1001,9 +1022,11 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
         onSelect={() => { setEarlyPick({ where, id: one.value }); void store.setOption('model', one.value) }}
       />
     )
-    const waitingFor = noModels ? noModels : !snapshot.health || snapshot.health.state === 'starting'
+    const starting = !snapshot.health || snapshot.health.state === 'starting'
+    const waitingFor = noModels ? noModels : starting
       ? `${agentName ?? 'The runtime'} is starting. Its models appear here when it is ready.`
-      : `Reading the models ${agentName ?? 'the runtime'} offers…`
+      : draft.reading ? `Reading the models ${agentName ?? 'the runtime'} offers…`
+        : `${agentName ?? 'The runtime'} has not listed its models.`
     return (
       <OptionTrack name="model" folded={folded} tight={tight} contentSized={!folded && !tight} fitted={fitted}>
         <InToolbar refer={ref}>
@@ -1022,7 +1045,10 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
               </>
             }
             panelWidth="wide" icons="none"
-            onOpenChange={setWaitingOpen}>
+            onOpenChange={(open) => {
+              setWaitingOpen(open)
+              if (open) draft.ask()
+            }}>
             {(close) => (
               <Menu close={close}>
                 {early.length > 0 && <MenuNote>{DRAFT_MODEL_SCOPE}</MenuNote>}
@@ -1035,6 +1061,7 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
                   </Submenu>
                 )}
                 <MenuNote>{waitingFor}</MenuNote>
+                {draft.missing && !draft.reading && !starting && !noModels && <MenuItem label="Try again" keepOpen onSelect={draft.ask} />}
                 {runtime && (
                   <MenuItem
                     icon={<SlidersIcon size={14} />}
@@ -1491,10 +1518,7 @@ const InstalledOfferRows = () => {
             void installed.add(offer.key).then((added) => {
               if (!added || store.getSnapshot().activeRuntime === added) return
               // For this chat alone, as choosing it under Switch agent (#2421).
-              void store.selectRuntime(added, { thisChat: true }).then(() => {
-                // As choosing it under Switch agent: an idle agent loads its draft controls.
-                if (store.getSnapshot().activeRuntime === added && store.getSnapshot().health?.state === 'idle') void store.loadDraftOptions()
-              })
+              void store.selectRuntime(added, { thisChat: true })
             }).catch(() => {
               // The add says why it failed where adding an agent always does;
               // the row goes back to Add and the draft keeps its agent.
@@ -1780,10 +1804,8 @@ export const AgentControl = () => {
                       onSelect={() => {
                         warm(entry.id)
                         // For this chat alone: the default for new sessions stays (#2421).
-                        if (entry.id !== owner.id) void store.selectRuntime(entry.id, { thisChat: true }).then(() => {
-                          // A cheap idle agent stays idle; no ready event will load its cached draft controls.
-                          if (store.getSnapshot().activeRuntime === entry.id && store.getSnapshot().health?.state === 'idle') void store.loadDraftOptions()
-                        })
+                        // Picking the one already shown asks it too, if nothing has arrived from it.
+                        if (entry.id !== owner.id || !down) void store.selectRuntime(entry.id, { thisChat: true })
                       }}
                     />
                   )
