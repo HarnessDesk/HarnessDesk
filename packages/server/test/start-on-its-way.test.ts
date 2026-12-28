@@ -52,6 +52,7 @@ async function desk(t: TestContext) {
       call: <T = unknown>(method: string, params: unknown) => client.call(method as HostMethodName, params) as Promise<T>,
       list: () => client.call('session/startRecovery/list', {}) as Promise<FailedStart[]>,
       told: () => client.notifications.filter(one => 'method' in one && one.method as string === 'session/startRecovery/changed').length,
+      notices: () => client.notifications.flatMap(one => 'method' in one && one.method === 'person/notice' ? [one.params.notice.title] : []),
     }
   }
   const one = await window()
@@ -63,7 +64,7 @@ async function desk(t: TestContext) {
   /** The desk as the next launch finds it when this one ended at this moment, with no time to put anything in order. The agent keeps its own chats. */
   const afterKill = async () => {
     const at = tempDir('hd-first-message-after-')
-    await cp(h.stateDir, at, { recursive: true, filter: path => !/\.sock$|desk-writer\.lock/.test(path) })
+    await cp(h.stateDir, at, { recursive: true, filter: path => !/\.sock$|desk-writer\.lock|provenance-view-/.test(path) })
     return launch(at)
   }
   const afterQuit = async () => { up = false; await halt(h); return launch(h.stateDir) }
@@ -173,6 +174,30 @@ test('a stopped start leaves nothing, also when what it asked for comes later', 
   opening.open()
   await making
   assert.deepEqual([counts(h), await one.list(), await kept()], [NOTHING, [], []])
+})
+
+test('a start stopped while its chat is made takes its worktree away as well', async t => {
+  const { h, repo, one, message, chatIn } = await desk(t)
+  const first = message(), trees = () => git(repo, 'worktree', 'list', '--porcelain').toString().split('\n').filter(line => line.startsWith('worktree ')).length
+  await one.call('session/startRecovery/begin', first)
+  const tree = await one.call<Worktree>('worktree/create', { root: repo, name: 'parser fix', start: first.id })
+  const chat = await chatIn(one, first.id, tree.path)
+  await one.call('session/startRecovery/remove', { id: first.id })
+  assert.deepEqual(await one.call('session/startRecovery/takeBack', { chat: { runtime: FAKE_RUNTIME_ID, sessionId: chat.id }, worktree: tree.path }), { chatGone: true, kept: null })
+  await assert.rejects(access(tree.path))
+  assert.deepEqual([trees(), git(repo, 'branch', '--list', tree.branch!).toString(), h.host.registry.all().length], [1, '', 0])
+})
+
+test('that a folder has no board tools is said once, however many chats start in it', async t => {
+  const { runtime, repo, one, message, chatIn } = await desk(t)
+  Object.assign(runtime, { pluginToolsAvailableAt: async () => false, info: { ...runtime.info,
+    capabilities: { ...runtime.info.capabilities, pluginTools: true }, presentation: { ...runtime.info.presentation, pluginToolsUnavailable: 'This folder is not trusted.' } } })
+  for (const start of [message(), message()]) {
+    await one.call('session/startRecovery/begin', start)
+    await chatIn(one, start.id, repo)
+  }
+  await chatIn(one, undefined, repo)
+  assert.deepEqual(one.notices(), ['Board tools are unavailable in this folder'])
 })
 
 test('a refusal is answered in the agent\u2019s own words, and stops holding the quit when the message is back with the person', async t => {
@@ -339,6 +364,44 @@ test('Retry is asked about as well, and goes on with what was made for it', asyn
   assert.deepEqual(await one.call('session/startRecovery/send', { id: first.id, runtime: FAKE_RUNTIME_ID, sessionId: chat.id }), { outcome: 'accepted', session })
   assert.deepEqual(counts(h), { asks: 1, finishes: 1, needsItsWindow: 0 })
   assert.deepEqual(await two.call('session/startRecovery/claim', { id: first.id }), { outcome: 'sent', session })
+})
+
+test('a message another window is handing to the agent cannot be discarded, and that is answered at once', async t => {
+  const { runtime, repo, one, window, message, chatIn } = await desk(t)
+  const two = await window(), first = message({ place: { cwd: repo, whole: true } })
+  await one.call('session/startRecovery/save', first)
+  await one.call('session/startRecovery/claim', { id: first.id })
+  const chat = await chatIn(one, first.id, repo), accepting = gate(), live = runtime.sessions.get(chat.id)!, send = live.send.bind(live)
+  live.send = async (...args: Parameters<FakeSession['send']>) => { await accepting.wait(); return send(...args) }
+  const sending = one.call<{ outcome: string }>('session/startRecovery/send', { id: first.id, runtime: FAKE_RUNTIME_ID, sessionId: chat.id })
+  await until(() => accepting.reached)
+  const discard = two.call('session/startRecovery/remove', { id: first.id }).then(() => 'discarded', (error: Error) => error.message)
+  const answer = await Promise.race([discard, new Promise(resolve => setTimeout(resolve, 2_000, 'no answer'))])
+  accepting.open()
+  assert.equal((await sending).outcome, 'accepted')
+  assert.equal(answer, 'Another window is sending this message.')
+})
+
+test('an agent that never opens the chat again does not hold the message once the window that pressed Retry is gone', async t => {
+  const { repo, one, message, chatIn, afterKill } = await desk(t)
+  const first = message({ place: { cwd: repo, whole: true } })
+  await one.call('session/startRecovery/begin', first)
+  const chat = await chatIn(one, first.id, repo), { next, window, got } = await afterKill()
+  const opening = gate(), resume = next.runtime.resumeSession.bind(next.runtime)
+  next.runtime.resumeSession = async (...asked) => { await opening.wait(); return resume(...asked) }
+  const other = await Client.connect(next.server)
+  t.after(() => { opening.open(); other.close() })
+  await window.call('session/startRecovery/claim', { id: first.id })
+  window.call('session/startRecovery/send', { id: first.id, runtime: FAKE_RUNTIME_ID, sessionId: chat.id }).catch(() => {})
+  await until(() => opening.reached)
+  window.close()
+  const claim = await Promise.race([other.call('session/startRecovery/claim', { id: first.id }), new Promise(resolve => setTimeout(resolve, 3_000, 'no answer'))])
+  assert.deepEqual(claim, { outcome: 'yours', start: { ...first, session: sessionKey(FAKE_RUNTIME_ID, chat.id), delivery: 'ready' }, folderGone: false })
+  // The chat that opens after all is no reason to send what somebody else has now.
+  opening.open()
+  await until(() => next.runtime.sessions.size === 1)
+  await other.call('session/startRecovery/remove', { id: first.id })
+  assert.deepEqual([got, await other.call('session/startRecovery/list', {})], [[], []])
 })
 
 test('a desk that cannot write it down says so, still asks before a quit, and still sends it', async t => {

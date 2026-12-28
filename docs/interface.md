@@ -3153,7 +3153,8 @@ and attachments, retry the send, or discard the message. Retry starts where the
 message was sent to start, a new worktree or a commit to test included, or says
 why it cannot and starts nothing. It goes on with a worktree or chat already
 made for the message, opens that chat again if it has to, and leaves the
-current work in view. When the agent refused
+current work in view. An agent that has not opened that chat after a minute
+leaves the message in the row, with that reason. When the agent refused
 its settings, the row names the ones Retry uses instead: the last the agent
 took. A first message still on its way when its window is reloaded or closed, or
 when HarnessDesk quits, is ended or the computer restarts, waits there too, once
@@ -3170,7 +3171,8 @@ Before Retry makes anything, the desk is asked whose the message is: when
 another window sent, discarded or is sending it, this one says so and makes
 nothing.
 **Discard message** asks first, and says that the words and attachments are
-kept nowhere else.
+kept nowhere else. While another window is sending the message it is not
+discarded: the row comes back, and a notice says so.
 The Inbox shows when a local copy is still waiting for the desk to save it.
 If the desk cannot confirm whether a retry was accepted, it opens the
 conversation so the person can check what arrived.

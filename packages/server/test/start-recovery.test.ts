@@ -8,6 +8,7 @@ import { test, type TestContext } from 'node:test'
 
 import { sessionKey, type FailedStart, type Session } from '@harnessdesk/protocol'
 
+import { claimFailedStart, listFailedStarts, saveFailedStart, sendFailedStart } from '../src/failed-starts.js'
 import { Host } from '../src/host.js'
 import { Logger } from '../src/log.js'
 import { SessionIndex } from '../src/session-index.js'
@@ -182,6 +183,24 @@ test('nothing empty is ever sent', async (t) => {
     assert.deepEqual(await host.call('session/startRecovery/send', { id, ...chat }), { outcome: 'refused', detail: 'There is nothing in this message to send.' })
   }
   assert.equal(send.mock.callCount(), 0)
+})
+
+test('an agent that never opens the chat again has its time, and then the message waits for the person with the reason', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'hd-start-patience-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const session = sessionKey('test-agent' as never, 'chat-1' as never), mine = { window: new AbortController().signal, gone: () => {} }
+  const start: FailedStart = { id: randomUUID(), text: 'Fix the parser', input: WORDS, place: { cwd: home, whole: true }, runtime: 'test-agent' as never,
+    routeId: null, detail: 'Git was busy.', session, delivery: 'ready' }
+  await saveFailedStart(home, start, undefined)
+  await claimFailedStart(home, start.id, mine, async () => false)
+  let opened!: () => void, sent = 0
+  const how = { check: async () => null, open: () => new Promise<void>((resolve) => { opened = resolve }), send: async () => { sent++ }, within: 50 }
+  const detail = 'The agent did not open the chat in time.'
+  const answer = await Promise.race([sendFailedStart(home, start.id, session, mine.window, how), new Promise((resolve) => setTimeout(resolve, 2_000, 'no answer'))])
+  assert.deepEqual(answer, { outcome: 'refused', detail })
+  opened()
+  assert.equal((await claimFailedStart(home, start.id, { ...mine, window: undefined }, async () => false)).outcome, 'yours')
+  assert.deepEqual([sent, JSON.parse(JSON.stringify(await listFailedStarts(home)))], [0, [{ ...start, detail }]])
 })
 
 test('a window asks whose a saved message is before it makes anything for it', async (t) => {

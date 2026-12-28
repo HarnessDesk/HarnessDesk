@@ -211,8 +211,10 @@ async function settle(home: string, path: string, receipt: Receipt): Promise<voi
   attempts.delete(path)
 }
 
-export function removeFailedStart(home: string, id: string, window: AbortSignal | undefined): Promise<null> {
+export async function removeFailedStart(home: string, id: string, window: AbortSignal | undefined): Promise<null> {
   const path = file(home, id)
+  // Asked first as well: behind a send that is under way, the answer would come when the agent has the message.
+  assertMine(path, window)
   return change(path, async () => {
     assertMine(path, window)
     try {
@@ -271,9 +273,23 @@ export function sendFirst<T>(home: string, id: string, session: SessionKey, wind
   })
 }
 
+/** How long an agent has to open a chat again. */
+const OPEN_MS = 60_000
+
+/** Whether something was done while the window that asked was there, and within its time. What comes later is for nobody. */
+async function inTime(work: Promise<unknown>, window: AbortSignal | undefined, ms: number): Promise<boolean> {
+  let end!: () => void
+  const ended = new Promise<false>(resolve => { end = () => resolve(false) })
+  const timer = setTimeout(end, ms)
+  window?.addEventListener('abort', end, { once: true })
+  if (window?.aborted) end()
+  try { return await Promise.race([work.then(() => true), ended]) }
+  finally { clearTimeout(timer); window?.removeEventListener('abort', end) }
+}
+
 /** `open` opens its chat again, which was closed with the desk that made it. */
 export function sendFailedStart(home: string, id: string, session: SessionKey, window: AbortSignal | undefined,
-  { check, open, send }: { readonly check: (start: FailedStart) => Promise<string | null>; readonly open: () => Promise<unknown>; readonly send: (start: FailedStart, began: () => void) => Promise<unknown> }): Promise<FailedStartDelivery> {
+  { check, open, send, within = OPEN_MS }: { readonly check: (start: FailedStart) => Promise<string | null>; readonly open: () => Promise<unknown>; readonly send: (start: FailedStart, began: () => void) => Promise<unknown>; readonly within?: number }): Promise<FailedStartDelivery> {
   const path = file(home, id)
   return change<FailedStartDelivery>(path, async () => {
     assertMine(path, window)
@@ -287,8 +303,14 @@ export function sendFailedStart(home: string, id: string, session: SessionKey, w
       const refusal = await check(start)
       if (refusal) return { outcome: 'refused', detail: refusal }
       hasChat(path, session)
-      try { await open() }
-      catch (error) {
+      try {
+        if (!await inTime(open(), window, within)) {
+          // Nothing was sent, and the chat may still open: the message waits as it was, for whoever presses Retry next.
+          const waits: FailedStart = { ...start, detail: 'The agent did not open the chat in time.' }
+          if (!window?.aborted) await write(home, path, waits).catch(() => {})
+          return { outcome: 'refused', detail: waits.detail }
+        }
+      } catch (error) {
         // Its words are still the person's: they go into the box of a new chat, in the same place.
         const { session: _session, delivery: _delivery, ...words } = start
         const closed: FailedStart = { ...words, needs: 'chat', detail: `Its chat could not be opened again. ${said(error)}` }

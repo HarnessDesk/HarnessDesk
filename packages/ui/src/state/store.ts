@@ -6707,17 +6707,27 @@ export class AppStore {
   #flushFailedStarts(): Promise<void> {
     this.#failedStartWrite = this.#failedStartWrite.then(async () => {
       for (const [id, start] of this.#failedStartChanges) {
+        const over = (): void => {
+          if (this.#failedStartChanges.get(id) !== start) return
+          this.#failedStartChanges.delete(id)
+          clearCachedFailedStart(id)
+          const pending = new Map(this.#snapshot.pendingFailedStarts)
+          pending.delete(id)
+          this.#patch({ pendingFailedStarts: pending })
+        }
         try {
           if (start) await this.transport.request('session/startRecovery/save', start)
           else await this.transport.request('session/startRecovery/remove', { id })
-          if (this.#failedStartChanges.get(id) === start) {
-            this.#failedStartChanges.delete(id)
-            clearCachedFailedStart(id)
-            const pending = new Map(this.#snapshot.pendingFailedStarts)
-            pending.delete(id)
-            this.#patch({ pendingFailedStarts: pending })
+          over()
+        } catch (error) {
+          // Only what the desk answers has a code. A Discard it refused is over, and its card is back: done later, it would
+          // throw away what another window has sent, or given back, since.
+          if (!start && typeof (error as { code?: unknown } | null)?.code === 'string') {
+            if (this.#snapshot.pendingFailedStarts.has(id)) this.resultNotice('warning', describe(error))
+            over()
+            void this.#restoreFailedStarts()
+            continue
           }
-        } catch {
           // Of a message that was never a card, and is back in its box, there is nothing to look for in the Inbox.
           if (this.#snapshot.pendingFailedStarts.has(id)) this.infoNotice('warning', 'The desk could not confirm a change to a first message. Check the Inbox.', 'app:failed-starts')
         }

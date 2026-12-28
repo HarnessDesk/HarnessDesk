@@ -637,6 +637,53 @@ describe('a second window with an old card asks the desk first', () => {
   })
 })
 
+describe('a Discard', () => {
+  const REFUSED = 'Another window is sending this message.'
+  const kept = () => Object.keys(localStorage).filter((key) => key.includes('first-message'))
+  const refusedOnce = async () => {
+    const { desk, store } = await card(saved())
+    desk.hold = (call) => call.method === 'session/startRecovery/remove'
+    const discard = store.discardFailedStart(saved().id)
+    await settle()
+    // As the transport hands over what the desk answered.
+    desk.held[0]!.refuse(REFUSED, { code: 'failed' })
+    await discard
+    await settle()
+    desk.hold = null
+    return { desk, store }
+  }
+
+  it('the desk refused leaves the card, says why, and is not done later', async () => {
+    const { desk, store } = await refusedOnce()
+    expect(store.getSnapshot().failedStarts).toEqual([saved()])
+    expect(notices(store)).toEqual([REFUSED])
+    expect([store.getSnapshot().pendingFailedStarts.size, kept()]).toEqual([0, []])
+    // The other window is through with it, and it waits again.
+    expect(await told(store)).toEqual([saved()])
+    expect(desk.asked('session/startRecovery/remove')).toHaveLength(1)
+    expect((await reopen(desk)).store.getSnapshot().failedStarts).toEqual([saved()])
+  })
+
+  it('the desk refused can be pressed again', async () => {
+    const { desk, store } = await refusedOnce()
+    await store.discardFailedStart(saved().id)
+    expect([store.getSnapshot().failedStarts, desk.starts.get(saved().id)]).toEqual([[], 'discarded'])
+  })
+
+  it.each([['on the way', { unanswered: true }], ['before it went', {}]] as const)('whose link was lost %s is kept, and done once the desk is back', async (_when, mark) => {
+    const { desk, store } = await card(saved())
+    desk.hold = (call) => call.method === 'session/startRecovery/remove'
+    const discard = store.discardFailedStart(saved().id)
+    await settle()
+    desk.held[0]!.refuse('The connection to HarnessDesk was lost.', mark)
+    await discard
+    expect([store.getSnapshot().failedStarts, kept().length]).toEqual([[], 1])
+    desk.hold = null
+    expect(await told(store)).toEqual([])
+    expect([desk.starts.get(saved().id), kept()]).toEqual(['discarded', []])
+  })
+})
+
 describe('the desk has a first message from the press of Send', () => {
   const PICTURE = [{ type: 'image', url: `data:image/png;base64,${'A'.repeat(1_400_000)}`, name: 'screenshot.png' }] as const
 

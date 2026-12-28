@@ -97,7 +97,8 @@ const setOptionForCaller = (acquire: () => Promise<AgentSession>, optionId: stri
   })
 }
 
-const unavailableNoticeFolders = new WeakMap<HostContext, Set<string>>()
+// What is kept for the desk hangs on its registry, never on the context: a window's request can have one of its own.
+const unavailableNoticeFolders = new WeakMap<HostContext['registry'], Set<string>>()
 
 /** The names on their way to an agent for one conversation, and the newest it has taken. Gone once none is on its way. */
 interface Renames { asked: number; open: number; taken: { readonly order: number; readonly title: string } }
@@ -163,10 +164,10 @@ const announceUnavailableToolsOnce = async (ctx: HostContext, runtime: AgentRunt
   check()
   if (!body) return
   const folder = folderKey(session.cwd)
-  let announced = unavailableNoticeFolders.get(ctx)
+  let announced = unavailableNoticeFolders.get(ctx.registry)
   if (!announced) {
     announced = new Set()
-    unavailableNoticeFolders.set(ctx, announced)
+    unavailableNoticeFolders.set(ctx.registry, announced)
   }
   if (announced.has(folder)) return
   announced.add(folder)
@@ -273,12 +274,12 @@ export const archiveConversation = async (ctx: HostContext, params: { runtime: R
   return warning ? { warning } : null
 }
 
-const leavingArchive = new WeakMap<HostContext, Map<string, Promise<void>>>()
+const leavingArchive = new WeakMap<HostContext['registry'], Map<string, Promise<void>>>()
 /** Somebody opens it or is about to work in it. An agent that keeps its own archive refuses to open what is in it. */
 export const leaveArchive = async (ctx: HostContext, runtime: RuntimeId, sessionId: SessionId, check?: () => void): Promise<void> => {
   if (!ctx.sessionIndex.archived(runtime, sessionId)) return
-  let leaving = leavingArchive.get(ctx)
-  if (!leaving) leavingArchive.set(ctx, leaving = new Map())
+  let leaving = leavingArchive.get(ctx.registry)
+  if (!leaving) leavingArchive.set(ctx.registry, leaving = new Map())
   const held = leaving, key = sessionKey(runtime, sessionId)
   // Opening, typing and Enter ask for it a moment apart, and it leaves once. One that gave up leaves the next to try.
   for (let pending = held.get(key); pending; pending = held.get(key)) await pending.catch(() => {})
