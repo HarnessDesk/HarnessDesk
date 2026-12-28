@@ -700,7 +700,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
       run: () => {
         close()
         void store.selectRuntime(runtime.id)
-        store.newDraft()
+        store.newProjectDraft()
       },
     }))
 

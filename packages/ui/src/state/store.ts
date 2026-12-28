@@ -236,7 +236,7 @@ import { applyProfile, readAppIcon, readProfile, sameProfile, storedProfile, typ
 import { coalesce } from '../lib/coalesce'
 import { acceptedFindingEvidence, emptyFindingsState, type FindingFilter, type FindingsListState } from '../lib/findings'
 import { openExternal, setDockIcon, type PromptLink } from '../lib/desktop'
-import { handOverToComposer } from '../lib/compose'
+import { handOverToComposer, joinBlock } from '../lib/compose'
 import { matchPromptLinkProject, promptLinkContext, promptLinkRepoText } from '../lib/prompt-link'
 import { splitContext, wrapContext } from '../lib/context-envelope'
 import {
@@ -3413,8 +3413,9 @@ export class AppStore {
         const after = leaveSettingsDestination(history)
         if (!after) {
           if (history.current.kind === 'settings') {
-            if (skipped) this.newDraft()
-            else this.returnToWork()
+            if (!skipped) this.returnToWork()
+            // The project first. Where it cannot be opened, the folder open now: one press still leaves Settings.
+            else if (!await this.newProjectDraft() && this.#snapshot.workbench.navigation.current === history.current) this.newDraft()
           }
           return
         }
@@ -3602,29 +3603,54 @@ export class AppStore {
    * silently in the last conversation's worktree. A worktree is still one
    * choice away under "Work in".
    */
-  newProjectDraft(options?: OpenDraftOptions): void {
+  newProjectDraft(options?: OpenDraftOptions): Promise<boolean> {
     const workspace = this.#snapshot.workspace
     const here = workspace?.realPath ?? workspace?.path ?? null
     const root = here ? newSessionRootOf(workspace, here) : null
     if (root && root !== here && !requiresWorkspaceOpen(this.#snapshot, root)) {
-      if (options) void this.startSessionIn(root, options)
-      else void this.startSessionIn(root)
-      return
+      return options ? this.startSessionIn(root, options) : this.startSessionIn(root)
     }
     this.newDraft(options)
+    return Promise.resolve(true)
   }
 
-  /** One click on a workspace group's +: that folder, a fresh draft. */
-  async startSessionIn(path: string, options?: OpenDraftOptions): Promise<void> {
-    if (!this.#canUseProjectFolder(path)) return
+  /**
+   * "New session" from a form that names a project, such as New Team. It goes
+   * to that project by the shell's rule — out of a linked worktree, to the
+   * checkout it was cut from — and takes the words already written to the new
+   * session's message box, after any draft waiting there. Answers whether the
+   * session opened: until it has, the words are still the form's to hold.
+   */
+  async newSessionWith(folder: string, words: string): Promise<boolean> {
+    const entry = [this.#snapshot.workspace, ...this.#snapshot.workspaces]
+      .find(one => one && (one.path === folder || one.realPath === folder))
+    const root = newSessionRootOf(entry, folder)
+    if (!await this.startSessionIn(requiresWorkspaceOpen(this.#snapshot, root) ? folder : root)) return false
+    const added = words.trim()
+    if (!added) return true
+    const key = newSessionDraftKey(this.#snapshot)
+    const held = this.drafts.live(key)
+    const waiting = held?.text ?? ''
+    const there = waiting.trim() === added || waiting.trimEnd().endsWith(`\n\n${added}`)
+    const text = there ? waiting : waiting.trim() ? joinBlock(waiting, added) : added
+    this.drafts.setLive(key, { ...held, text, attachments: held?.attachments ?? [] })
+    // A new-session page already on screen holds its own copy of the box.
+    void handOverToComposer({ text, replace: true, sessionKey: null, paneId: this.#snapshot.layout.focused },
+      { live: () => newSessionDraftKey(this.#snapshot) === key })
+    return true
+  }
+
+  /** One click on a workspace group's +: that folder, a fresh draft. Answers whether the draft opened. */
+  async startSessionIn(path: string, options?: OpenDraftOptions): Promise<boolean> {
+    if (!this.#canUseProjectFolder(path)) return false
     const bound = workspaceFolderAt(this.#snapshot.workspace, path)
     if (bound) {
       const selected = ++this.#navigationEpoch
       const available = await this.transport.request('workspace/verifyFolder', { folder: bound }).catch(() => null)
-      if (selected !== this.#navigationEpoch) return
+      if (selected !== this.#navigationEpoch) return false
       if (available !== true) {
         this.resultNotice('warning', 'The project folder could not be verified. Open the intended folder again.')
-        return
+        return false
       }
     } else if (this.#snapshot.workspace?.path === path) {
       // Choosing the open folder also retires an older switch that is still waiting.
@@ -3633,10 +3659,12 @@ export class AppStore {
       const picker = options?.contextPicker
       const selected = await this.#selectWorkspace(path, picker !== undefined,
         { expectedFolder: projectActionFolder(this.#snapshot, path) ?? { path } }, picker)
-      if (picker !== undefined) return
-      if (selected !== this.#navigationEpoch || this.#snapshot.workspace?.path !== path) return
+      // The picker's draft was opened along with the folder.
+      if (picker !== undefined) return selected !== null
+      if (selected !== this.#navigationEpoch || this.#snapshot.workspace?.path !== path) return false
     }
     this.newDraft(options)
+    return true
   }
 
   /** Pins a project to the top of the list, or unpins it. */
@@ -5919,11 +5947,15 @@ export class AppStore {
   /**
    * Closes `/race`'s dialog. A cancel gives the composer back the draft that ran the command, the command and
    * its task as typed: the composer had already cleared it, so cancelling left an empty box (UX round 12-15).
+   * A task changed in the dialog is the newer words: `words` goes back in the command's place.
    */
-  closeRaceStart(cancelled = false): void {
+  closeRaceStart(cancelled = false, words?: string): void {
     const draft = cancelled ? this.#snapshot.raceStart?.draft : undefined
     this.#patch({ raceStart: null })
-    if (draft) void handOverToComposer({ text: draft })
+    if (!draft) return
+    // To the conversation in front now: a box still drawn for the one just left must not take it.
+    const view = focusedPane(this.#snapshot.layout).view
+    void handOverToComposer({ text: words ?? draft, ...(view.kind === 'conversation' ? { sessionKey: view.session } : {}) })
   }
 
   /**

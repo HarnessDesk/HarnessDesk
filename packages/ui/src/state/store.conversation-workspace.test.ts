@@ -512,6 +512,32 @@ it('"New session" with no folder chosen opens the no-folder draft, not a picker'
   expect(store.getSnapshot().draftPlace).toBeNull()
 })
 
+it('lands in the project, not the worktree, when leaving Settings finds its conversation gone', async () => {
+  const project: WorkspaceEntry = { path: '/work/storefront', name: 'storefront', lastOpenedAt: 3 }
+  open = path => path === project.path ? project : { ...TREE, path }
+  read = () => { throw new Error('No stored conversation.') }
+  const view = { kind: 'conversation' as const, session: sessionKey(AGENT, 'gone') }
+  // Settings, with nothing behind it but that conversation.
+  const navigation = { current: { kind: 'settings' as const, route: { kind: 'section' as const, section: 'general' as const } }, back: [destinationOf(view)], forward: [] }
+  Object.assign(store.getSnapshot(), { workspace: TREE, workspaces: [TREE, project], workbench: { ...store.getSnapshot().workbench, navigation } })
+  await store.leaveSettings()
+  await vi.waitFor(() => expect(store.getSnapshot().workspace?.path).toBe(project.path))
+  expect(focusedPane(store.getSnapshot().layout)?.view).toEqual({ kind: 'conversation', session: null })
+})
+
+it('leaves Settings at the first press when the gone conversation’s project cannot be opened', async () => {
+  const project: WorkspaceEntry = { path: '/work/storefront', name: 'storefront', lastOpenedAt: 3 }
+  open = () => { throw new Error('This project no longer exists.') }
+  read = () => { throw new Error('No stored conversation.') }
+  const view = { kind: 'conversation' as const, session: sessionKey(AGENT, 'gone') }
+  const navigation = { current: { kind: 'settings' as const, route: { kind: 'section' as const, section: 'general' as const } }, back: [destinationOf(view)], forward: [] }
+  Object.assign(store.getSnapshot(), { workspace: TREE, workspaces: [TREE, project], workbench: { ...store.getSnapshot().workbench, navigation } })
+  await store.leaveSettings()
+  expect(calls('workspace/open').map(([, params]) => params)).toEqual([{ path: project.path, expectedFolder: { path: project.path } }])
+  expect(store.getSnapshot().workbench.navigation.current.kind).toBe('work')
+  expect(focusedPane(store.getSnapshot().layout)?.view).toEqual({ kind: 'conversation', session: null })
+})
+
 it('lands in the project, not the worktree, after archiving the conversation in front', async () => {
   const project: WorkspaceEntry = { path: '/work/storefront', name: 'storefront', lastOpenedAt: 3 }
   open = path => path === project.path ? project : { ...TREE, path }

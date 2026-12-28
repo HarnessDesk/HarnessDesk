@@ -78,13 +78,13 @@ const PLANS = new Map<string, SeatPlan>([
 
 const mount = async (over: Partial<AppSnapshot> = {}): Promise<{
   selectRuntime: ReturnType<typeof vi.fn>
-  newDraft: ReturnType<typeof vi.fn>
+  newProjectDraft: ReturnType<typeof vi.fn>
   store: AppStore
   openAgents: ReturnType<typeof vi.fn>
   openFrontDoor: ReturnType<typeof vi.fn>
 }> => {
   const selectRuntime = vi.fn(async () => {})
-  const newDraft = vi.fn()
+  const newProjectDraft = vi.fn()
   const snapshot: AppSnapshot = {
     ...emptySnapshot(),
     status: 'open',
@@ -100,7 +100,7 @@ const mount = async (over: Partial<AppSnapshot> = {}): Promise<{
     getSnapshot: () => snapshot,
     transport: { request: vi.fn(async () => ({ data: [], nextCursor: null })) },
     selectRuntime,
-    newDraft,
+    newProjectDraft,
     askNewWorktree: vi.fn(),
     loadAgents: vi.fn(async () => {}),
     startAsAgent: vi.fn(async () => null),
@@ -115,7 +115,7 @@ const mount = async (over: Partial<AppSnapshot> = {}): Promise<{
       </StoreProvider>,
     )
   })
-  return { selectRuntime, newDraft, store, openAgents, openFrontDoor }
+  return { selectRuntime, newProjectDraft, store, openAgents, openFrontDoor }
 }
 
 const type = (value: string): void => {
@@ -136,28 +136,28 @@ const row = (label: string): HTMLButtonElement => {
   return found
 }
 
-it('starting with another agent chooses it and opens a draft', async () => {
-  const { selectRuntime, newDraft } = await mount()
+it('starting with another agent chooses it and opens a draft the way New session does', async () => {
+  const { selectRuntime, newProjectDraft } = await mount()
   type('start with claude')
   act(() => row('Start with Claude Code').click())
   expect(selectRuntime).toHaveBeenCalledWith(CLAUDE)
-  expect(newDraft).toHaveBeenCalledOnce()
+  expect(newProjectDraft).toHaveBeenCalledOnce()
 })
 
 it('starting with the agent already chosen opens the draft, and still puts the pick through the store', async () => {
   // The store makes a same-agent pick a no-op — unless that agent has
   // crashed, in which case the pick is the restart its health asks for. The
   // palette therefore never decides for itself that the pick is redundant.
-  const { selectRuntime, newDraft } = await mount()
+  const { selectRuntime, newProjectDraft } = await mount()
   type('start with codex')
   const current = row('Start with OpenAI Codex')
   expect(current.textContent).toContain('current')
   act(() => current.click())
   expect(selectRuntime).toHaveBeenCalledWith(CODEX)
-  expect(newDraft).toHaveBeenCalledOnce()
+  expect(newProjectDraft).toHaveBeenCalledOnce()
   // The draft is opened after the pick, in the same tick: `selectRuntime`
   // patches the default before its first await, so the draft reads it.
-  expect(selectRuntime.mock.invocationCallOrder[0]).toBeLessThan(newDraft.mock.invocationCallOrder[0]!)
+  expect(selectRuntime.mock.invocationCallOrder[0]).toBeLessThan(newProjectDraft.mock.invocationCallOrder[0]!)
 })
 
 it('Start as <Agent> starts a conversation as it, and says where it would sit', async () => {
