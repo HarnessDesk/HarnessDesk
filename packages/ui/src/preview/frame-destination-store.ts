@@ -288,7 +288,7 @@ export const frameDestinationStore = (fixture: AppStore, { workspaceOutsideGit =
     }
     const reading = await fixtureRequest(method, params as never)
     if (reading !== null && reading !== undefined) return reading
-    if (method === 'storage/usage') return {database:{bytes:148*1024**2,computing:false},snapshots:{count:3,bytes:420*1024**2,computing:false},cachedPreviews:{count:18,bytes:86*1024**2},worktrees:{count:24,bytes:8.6*1024**3,kept:0,computing:false}}
+    if (method === 'storage/usage') return {database:{bytes:148*1024**2},snapshots:{count:3,bytes:420*1024**2,files:['2026-10-09','2026-10-08','2026-10-07'].map(day=>({name:`sessions-${day}.sqlite`,bytes:140*1024**2}))},cachedPreviews:{count:18,bytes:86*1024**2},worktrees:{count:24,bytes:8.6*1024**3,kept:0,computing:false,unmeasured:0,sizes:[]}}
     if (method === 'storage/kept') return []
     if (method === 'terminal/write' || method === 'terminal/resize' || method === 'terminal/close') return null
     throw new Error(`Synthetic page fixture has no answer for ${method}`)

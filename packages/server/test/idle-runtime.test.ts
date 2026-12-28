@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -1132,7 +1132,9 @@ for (const corruption of ['json', 'null', 'root', 'seat', 'cards', 'card'] as co
     await host.start()
     await pause(150)
     assert.equal(runtime.health().state, 'ready', 'a partially valid file cannot prove the Seat finished')
-    assert.equal(await readFile(file, 'utf8'), text, 'startup leaves the malformed history intact')
+    const aside = (await readdir(d.stateDir)).filter(name => name.startsWith('seat-held-cards.json.damaged-'))
+    assert.equal(aside.length, 1)
+    assert.equal(await readFile(join(d.stateDir, aside[0]!), 'utf8'), text, 'startup keeps the malformed history, under a dated name')
     assert.equal((await host.call('goal/read', { goal: d.goal.id }) as GoalView).members[0]?.closed, null)
   })
 }

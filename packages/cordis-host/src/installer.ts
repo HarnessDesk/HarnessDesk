@@ -508,7 +508,7 @@ export const rollback = async (id: string, expect: string, fs: SwapFs = LIVE_FS)
   if (!(await exists(kept))) throw new InstallError(`There is no earlier copy of ${id} to go back to.`)
   const digest = manifestDigest(await readManifestBytes(kept))
   if (digest !== expect) {
-    throw new InstallError(`The earlier copy of ${id} is no longer the one you agreed to, so it was not put back.`)
+    throw new InstallError(`The kept copy of ${id} is no longer the one you agreed to, so it was not put back.`)
   }
   await assertSelfContained(kept)
   const aside = join(root, '.staging', `${id}.rollback-${randomUUID()}`)

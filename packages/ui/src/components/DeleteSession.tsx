@@ -22,7 +22,7 @@ export const DeleteSession = ({ summary, onClose }: { summary: SessionSummary; o
     setError(null)
     try {
       const outcome = await store.deleteSession(summary.id, summary.runtime)
-      store.notice('info', ['Moved to the Trash', outcome?.warning].filter(Boolean).join('. '))
+      store.notice('info', ['Moved to the Trash', outcome?.warning, outcome?.went].filter(Boolean).join('. '))
       onClose()
     } catch (thrown) {
       setError(thrown instanceof Error ? thrown.message : String(thrown))

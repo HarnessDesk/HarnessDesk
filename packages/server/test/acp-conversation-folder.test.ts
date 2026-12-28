@@ -160,10 +160,11 @@ test('a provider-owned folder with no local binding still reopens through its ru
   t.after(() => host.dispose())
   await host.start()
   const runtime = agent.info.id
-  const session = await host.call('session/create', { runtime, options: { cwd: join(root, 'provider-only') } })
-  assert.equal(session.folderBinding, undefined)
-  await host.call('session/close', { runtime, sessionId: session.id })
+  // Made by the agent itself: the desk starts nothing in a folder that is not there.
+  const session = await agent.createSession({ cwd: join(root, 'provider-only') })
+  await session.close()
   const reopened = await host.call('session/resume', { runtime, sessionId: session.id })
   assert.equal(reopened.id, session.id)
+  assert.equal(reopened.folderBinding, undefined)
   await host.call('turn/send', { runtime, sessionId: session.id, input: [{ type: 'text', text: 'Continue' }] })
 })

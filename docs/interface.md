@@ -1223,25 +1223,69 @@ the confirmation shows the error and HarnessDesk keeps its copy for retry.
 If the files are on another disk, the confirmation points to Archive as a
 way to hide the conversation.
 
-**Worktrees follow the conversation.** Archive removes its clean managed
-worktree; Remove waits until Undo ends, and Delete everywhere removes it after
-the runtime accepts. A branch always stays. Uncommitted work, ignored content,
-a detached checkout or another active conversation keeps the checkout.
+**Worktrees follow the conversation.** Archive removes its managed worktree when
+there is nothing in it but what Git has, installed packages and build output,
+and it is known where each file comes from;
+Remove waits until Undo ends, and Delete everywhere removes it after the runtime
+accepts. A branch always stays. When packages went too, the notice says "Its
+worktree was removed with its packages and build output; the branch stays", and
+Undo brings the worktree back without them. Delete everywhere says the same, and
+so does Remove once its Undo has ended, with the conversation's name. Uncommitted work, a file Git ignores
+that is not packages or build output (an `.env`, a log, a folder of pictures), a
+key or settings file inside build output, a
+detached checkout or another active conversation keeps the checkout, and the
+notice names the files. What cannot be read keeps it too, with the reason.
+
+**Archiving a conversation that is not finished says what it does**: "It is still working.",
+"It waits for your answer.", "It has a message set for later. Sends tomorrow, 9:00 AM.",
+"A background task still runs: npm run dev." or
+"Its terminal still runs python3.", with **Stop** beside Undo. Its worktree stays,
+also once that has ended by itself, and is listed under **Kept worktrees**. Stop
+ends what runs, takes back a question that waits, and then does what Archive does. Messages that wait behind the turn
+are held first, so none begins where nobody sees it. The notice says "Stopping…" at
+once and then how it ended, with **Restore** to take the conversation out of the
+archive. When a Stop fails, it says why, with **Stop again** beside Restore. A question
+that stays is not offered Stop again.
+Several archived together get one notice, which names what stopped; its Stop leaves
+alone what was restored since, and Restore brings all of them back, also when one could
+not be stopped. For as long as it goes on, the Inbox lists
+each under **Archived, not finished** with what it does ("Still running", "Waits for your
+answer", "Sends tomorrow, 9:00 AM"). A row opens to **Open the conversation** and
+**Stop**; one alone is open at once. Restoring the conversation takes its notice away.
+A terminal at its prompt ends with the worktree.
 A test checkout is the exception when it is still at the exact commit you
 chose. Archive stops its servers and removes a clean copy unless you chose
 to keep worktrees. Returning restores that commit. Output such as screenshots
 and logs stays in the kept checkout. **Kept worktrees** lists the folders in
-Archive, with their Git state and sizes as they finish loading. The batch button
-counts the folders already reviewed and shows their total size. It keeps the
-branches, including their local commits. A folder with uncommitted changes, a
-detached checkout or another repository requires an individual review.
-Folders in use stay. Archive checks each folder again before discarding it and
-names any it could not discard. Any write to an ignored file since the review
-keeps the folder, a cache included: nobody works in a kept worktree.
-The button counts them as they go, and nobody has to wait there: the batch goes
-on in any other page, and says at the end how many went. Archiving a
+Archive, with their Git state as it is read and the sizes known from before at
+once. A folder several
+conversations used is one row with all their names. A row shows the files that are
+only there, an `.env`, a key or a database before the rest, also from inside a new
+folder, and always how many
+more there are. Its name comes first, and what does not fit beside it goes below. Each
+row answers as soon as its folder has been looked into. The
+batch button says "Checking 5 of 40…" until then. One check that hangs holds it for
+five seconds; the others can go then, and the page says which one is left out. Then
+it counts the folders that hold only packages and what a build writes,
+and shows their total size, "at least 28 GB" while some are not measured. It keeps the branches, including their local
+commits. Beside it the page says how many stay and why, the three most common reasons
+first, "10 stay: 5 with an .env, 3
+with uncommitted work, 2 in use"; pressing that shows only those. Each of them
+requires an individual review. A folder in use says by which conversation and what that
+one does, with **Open**, and **Stop** when it is archived. A conversation without a title
+goes by its first message, as in the sidebar. A folder with only a terminal at its prompt
+says **Terminal open**, with **Close terminal and discard**, or **Close terminal** when the
+folder would stay. A row is looked into again when a
+turn in its conversation has ended.
+A review holds until something in the folder changes, however long the question
+stays open. Archive looks into each folder again before discarding it, and names any it could
+not discard with the reason. One that another window discarded first counts as discarded. "Discarding 12 of 32…" counts them as they go, and
+**Stop** ends the batch after the folders in hand. Nobody has to wait there: the
+batch goes on in any other page, and says at the end how many went. The keyboard
+stays on that one button from Discard to Stop and back. Archiving a
 conversation also closes the browser it worked in.
-**Review** opens the individual confirmation, which names what will be lost
+**Review** opens the individual confirmation, which names what will be lost, commits
+that are on no branch included,
 and asks again if that inventory changes, files inside submodules included. A kept detached checkout stays
 even after confirmation: create or check out a branch at its current commit
 before discarding its folder. Archive, Discard, Storage and "Bring it back" act
@@ -1254,7 +1298,28 @@ folder makes no difference. If it cannot be shown, nothing is deleted and the
 message points to Remove in History's worktree list; after the project folder
 was moved, it points to Git's worktree repair, which joins the two again.
 Returning to the conversation puts the worktree back from its branch; if the
-branch is gone, it opens in the main checkout and says so.
+branch is gone, it opens in the main checkout and says so. A return that is cut
+off leaves nothing half there, says why in one sentence and can be tried again.
+When the computer went down in the middle, the next return clears what was left
+first. If somebody has put something in that folder since, it stays, and the
+message names what is in it.
+
+**A worktree is whole or gone.** For the last look its folder is moved aside, so
+nothing can be saved there unseen; with anything of yours in it, it is back at
+its place a moment later and the message names what was found. A removal answers as soon as the folder is out
+of the way and Git has let go of it; its files are deleted after that, however
+long it takes. When Git refuses, the folder is put back and the message says so.
+Closing HarnessDesk in the middle is safe: the next start finishes the removal
+or puts the folder back.
+When something else has taken its place meanwhile, such as a folder a program
+made again, the notice names where the folder with your files is, with **Open
+folder**. Its row in Archive and in Storage says **Could not be put back** and
+opens it too, and so does a notice after the next start. Restore is refused with
+the same words until the place is free, and then puts the folder back first.
+
+A file that Git calls clean is still named when a checkout would write it another
+way, such as a notebook whose results a filter keeps out of the commits. So is a
+commit that no branch, tag or remote has, as "commit" and the start of its number.
 
 **Only a person takes a conversation out of the archive**: Unarchive, choosing
 it to go on in it, typing in it, or a message sent to it. A window that comes
@@ -1266,7 +1331,9 @@ When its agent says it was archived in the agent's own window, the row moves to
 Archive here too.
 
 Archiving several at once, from a selection or from a project's menu, answers
-with one notice: how many, how many worktrees stayed for review, Undo for all
+with one notice: how many, how many still run, wait for your answer or have a message set
+for later (with Stop for those), how
+many worktrees stayed for review, Undo for all
 of them, and the way to Settings › Archive. The question a project's menu asks
 names the number that goes and keeps it while the rows leave the list. A
 Team's conversations stay until it is wrapped, and so does one that is still
@@ -1511,7 +1578,7 @@ is yours to move. The folder goes, and anything git ignores in it goes with
 it — the dialog **names those entries**, because `git status` counts none of
 them and a category ("such as an `.env`") is not something a person can copy
 out; a file git never had is said apart from a folder that can be built again.
-It waits while a conversation in the worktree is still working. Uncommitted work stops it: the dialog lists the files and offers to ask the agent to commit them.
+It waits while a conversation in the worktree is still working, asked again right before the folder goes. Uncommitted work stops it: the dialog lists the files and offers to ask the agent to commit them.
 If the incoming branch would overwrite a file Git does not track in the main checkout,
 the dialog names the file and leaves both checkouts in place. Both checkouts
 also stay in place if Git cannot finish checking the incoming paths.
@@ -2479,12 +2546,21 @@ The title and pin belong to the original sidebar entry. Archive, Remove and
 Delete are unavailable for linked chats. **Hand off to** creates a separate
 draft with its own lifecycle.
 
-**Conversations › Storage** shows the database, snapshots, cached previews and
-managed worktrees as single-line rows with counts and sizes. Worktree sizes say
-**Measuring…** until the background read finishes. Kept worktrees of removed or
+**The archive keeps its place.** Its rows stay while it is read again, which
+happens on every change of the index: the page does not jump and an open menu
+stays open. "Reading the archive…" is only for the first time. History and the
+Git page do the same, and the Git page keeps the commits already scrolled to.
+
+**Conversations › Storage** shows the database, cached previews and managed
+worktrees as single-line rows with counts and sizes, and lists the daily database
+copies by name with their size. Counts and the sizes known from before are there
+at once. The others are measured one after the other, and the row says "at least"
+until all are known; **Measuring…** is only for when no size is known. **Show in Archive**
+beside the number of kept worktrees opens Settings › Archive at **Kept
+worktrees**. Kept worktrees of removed or
 deleted conversations are listed in path order and stay reachable here through
 **Discard worktree…**, with change counts on hover and the same inventory
-confirmation as Archive.
+confirmation as Archive. One whose folder could not be put back is listed as well.
 
 **Clean up inactive conversations** offers 30, 60 or 90 days and **Review…**.
 The review lists clean checkouts and their space, and lists unsaved or ignored
@@ -2493,6 +2569,8 @@ discard choice reveals their inventory. The confirm names how many worktrees go.
 Conversations and branches stay; reopening recreates the checkout. Open, pinned and running
 conversations and their shared worktrees stay. A toast counts removals and space
 freed; refused checkouts and their reasons remain in path order in the review dialog.
+What goes is what was shown: a file edited, staged or added since the review keeps
+its checkout, which can be reviewed again.
 **Clear cached previews** asks first and explains that previews are read again
 from the runtime next time. Live and full conversation bodies remain.
 
@@ -3218,6 +3296,11 @@ discarded: the row comes back, and a notice says so.
 The Inbox shows when a local copy is still waiting for the desk to save it.
 If the desk cannot confirm whether a retry was accepted, it opens the
 conversation so the person can check what arrived.
+
+**Archived, still running** lists archived conversations that still work, or whose
+background task or terminal still runs something, with a Stop for each. A row says
+more only when there is more to say: what runs, or that it waits for your approval. The rows leave
+when that ends or the conversation is restored; they are never read or cleared.
 
 Conversation warnings, context compaction and model changes stay as quiet
 transcript lines outside the work fold. Errors keep one inline explanation and

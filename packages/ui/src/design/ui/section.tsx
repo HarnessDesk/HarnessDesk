@@ -54,9 +54,10 @@ const sectionVariants = cva('flex flex-col', {
          column sets), so a long one scrolls inside itself instead of taking
          the column's list away. */
       panel: 'max-h-(--panel-max,none) gap-(--hd-card-gap) border-t border-(--hd-border) p-(--hd-inset-row) data-[inline-folded]:py-(--hd-space-0)',
-      /* A section of a page, with its label outside and over its card. Drawn
+      /* A section of a page, with its label outside and over its card. Brought
+         into view it leaves room above for the focus ring of its action. Drawn
          only through `title` (below), which is what gives it its head. */
-      page: 'mt-(--hd-space-8) min-w-0 gap-(--hd-card-gap) first:mt-0 *:my-0! [&>[data-section-head]]:mt-(--hd-space-3)! [&>button]:self-start',
+      page: 'mt-(--hd-space-8) scroll-mt-(--hd-space-2) min-w-0 gap-(--hd-card-gap) first:mt-0 *:my-0! [&>[data-section-head]]:mt-(--hd-space-3)! [&>button]:self-start',
       /* A file or definition, with its tools in a compact ruled header. */
       document: 'min-w-0 rounded-(--hd-panel-card-radius) border border-(--hd-border-strong) bg-(--hd-background)',
     },

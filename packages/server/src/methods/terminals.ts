@@ -1,6 +1,7 @@
 import { sessionId as makeSessionId, type HostParams } from '@harnessdesk/protocol'
 
 import { within } from '../seat-reads.js'
+import { terminalOwner } from '../terminals.js'
 import { confine, workspaceActionPath } from '../workspace.js'
 import type { HostContext, MethodsUnder } from './context.js'
 
@@ -79,18 +80,20 @@ export const terminalMethods = {
       throw new Error('Browser Run needs a project command.')
     }
     const provider = await terminalProvider(ctx, params)
-    const cwd = await terminalDirectory(ctx, params)
-    const terminalId = await ctx.terminals.open({
+    const owner = params.sessionId ? { runtime: ctx.runtimes.resolve(params).info.id, sessionId: makeSessionId(params.sessionId) } : null
+    // The folder it is about to open in counts as in use from before it is looked at.
+    const terminalId = await ctx.stillRunning.starting(params.cwd, owner, async () => ctx.terminals.open({
       runtime: provider.runtime,
       processes: provider.processes,
-      cwd,
+      cwd: await terminalDirectory(ctx, params),
       size: params.size,
       // Pressing Run authorizes this process alone. The renderer door does
       // not grant permission to server_start or change the session profile.
       ...(browserRun ? { outsideSandbox: true } : params.sessionId && provider.own ? { sessionId: makeSessionId(params.sessionId) } : {}),
       // Shell text stays text until the terminal host selects its platform's shell.
       ...(params.command !== undefined ? { command: params.command } : {}),
-    })
+      ...(owner ? { owner: terminalOwner(owner.runtime, owner.sessionId) } : {}),
+    }), 'terminal')
     return { terminalId, runtime: provider.runtime }
   },
 

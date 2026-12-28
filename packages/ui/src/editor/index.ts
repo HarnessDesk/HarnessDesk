@@ -48,6 +48,7 @@ export {
   type WholeFile,
 } from './diff'
 
+export { quoteDiffLines } from './quote'
 export { FileView, type FileSaveHandle, type FileViewProps, type FileViewMode, type FileBase, type FileDocumentState, type FileLiveDocumentState, type FileTransfer } from './FileView'
 export {
   emptyEditorConversation, editorConversation, updateEditorConversation, effectiveWindowMode, effectiveExplorerFilter,

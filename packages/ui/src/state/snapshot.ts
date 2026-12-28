@@ -34,6 +34,7 @@ import type {
   RuntimeHealth,
   RuntimeId,
   RuntimeInfo,
+  RunsUnseen,
   SeatCandidate,
   SeatFix,
   SeatPlan,
@@ -222,6 +223,8 @@ export interface Notice {
    * toast expires.
    */
   readonly action?: NoticeAction
+  /** Ends what the message says still runs, beside the action: the one second button a toast may have. */
+  readonly stop?: NoticeAction
   /** Where what it reports went: a sentence, then a link to that place, after the message. */
   readonly place?: { readonly text: string; readonly label: string; readonly run: () => void }
   /**
@@ -229,6 +232,21 @@ export interface Notice {
    * screen rather than stacking beside it (archive, Undo, archive again leaves one toast, not two).
    */
   readonly subject?: string
+  /** Under way: it stays on screen until a second notice about the same subject says how it ended. */
+  readonly working?: true
+}
+
+/** An archived conversation that works, waits for an answer or has a message set for later. `stopping`: Stop was pressed in this window. */
+export interface ArchivedRunning {
+  readonly runtime: RuntimeId
+  readonly sessionId: SessionId
+  readonly title: string | null
+  /** The desk's sentence about what runs. */
+  readonly running: string
+  readonly runs: RunsUnseen
+  /** What there is to say of it besides its kind. */
+  readonly detail?: string
+  readonly stopping?: boolean
 }
 
 export interface NoticeAction {
@@ -556,6 +574,7 @@ export interface AppSnapshot {
   /** Drafts the host refused, kept by conversation and for this window's lifetime. */
   readonly recoverableDrafts: ReadonlyMap<SessionKey, readonly RecoverableDraft[]>
   readonly failedStarts: readonly FailedStart[]
+  readonly archivedRunning: readonly ArchivedRunning[]
   readonly pendingFailedStarts: ReadonlyMap<string, 'local' | 'window'>
   /**
    * What each conversation has running in the background, keyed like the
@@ -1183,6 +1202,7 @@ const EMPTY: AppSnapshot = {
   queues: new Map(),
   recoverableDrafts: new Map(),
   failedStarts: [],
+  archivedRunning: [],
   pendingFailedStarts: new Map(),
   tasks: new Map(),
   flowCatalogEpoch: 0,
@@ -1349,6 +1369,7 @@ export const emptySnapshot = (): AppSnapshot => ({
   queues: new Map(),
   recoverableDrafts: new Map(),
   failedStarts: [],
+  archivedRunning: [],
   pendingFailedStarts: new Map(),
   tasks: new Map(),
   pluginJobs: null,

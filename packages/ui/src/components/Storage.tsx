@@ -9,6 +9,7 @@ import { mountedViews } from '../state/workbench'
 import { sessionLabel } from '../lib/sessions'
 import { storageSize as bytes } from '../lib/storage-size'
 import { DiscardWorktree } from './DiscardWorktree'
+import { LostCommits } from './WorktreeAlerts'
 
 const countOf = (count: number): string => `${count} ${count === 1 ? 'worktree' : 'worktrees'}`
 const inventoryTitle = (row: StorageKeptWorktree): string => row.reason ?? (row.changes
@@ -20,7 +21,8 @@ export const StorageSection = () => {
   const store = useStore(), snapshot = useSnapshot()
   const usageRevision = useRef(0)
   const [usage, setUsage] = useState<StorageUsage | null>(null)
-  const [kept, setKept] = useState<readonly StorageKeptWorktree[]>([])
+  /** Null until it was read. */
+  const [kept, setKept] = useState<readonly StorageKeptWorktree[] | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [age, setAge] = useState<30 | 60 | 90>(30)
   const [preview, setPreview] = useState<StorageCleanupPreview | null>(null)
@@ -39,17 +41,21 @@ export const StorageSection = () => {
   const read = useCallback(async (owner=lifetime.current) => {
     if (!activeRead.current || owner!==lifetime.current) return
     const revision = usageRevision.current
-    const [usage, kept] = await Promise.all([store.transport.request('storage/usage', {}), store.transport.request('storage/kept', {})])
-    if (activeRead.current && owner===lifetime.current) {if (revision === usageRevision.current) setUsage(usage);setKept(kept)}
+    const live = (): boolean => activeRead.current && owner===lifetime.current
+    await Promise.all([
+      store.transport.request('storage/usage', {}).then(usage => { if (live() && revision === usageRevision.current) setUsage(usage) }),
+      store.transport.request('storage/kept', {}).then(kept => { if (live()) setKept(kept) }),
+    ])
   }, [store])
   useEffect(() => {
     if (!destinationActive) return
 
     let live = true, observed = false
     const off = store.subscribeStorageUsage(usage => { observed = true; usageRevision.current++; if (live) setUsage(usage) })
-    void Promise.all([store.transport.request('storage/usage', {}), store.transport.request('storage/kept', {})])
-      .then(([usage, kept]) => { if (live) { if (!observed) setUsage(usage); setKept(kept) } })
-      .catch(error => { if (live) setProblem(String(error)) })
+    const failed = (error: unknown): void => { if (live) setProblem(String(error)) }
+    // The figures are there at once. The kept worktrees are looked into one by one, and nothing waits for that.
+    void store.transport.request('storage/usage', {}).then(usage => { if (live && !observed) setUsage(usage) }).catch(failed)
+    void store.transport.request('storage/kept', {}).then(kept => { if (live) setKept(kept) }).catch(failed)
     return () => { live = false; off() }
   }, [destinationActive, store, snapshot.status])
 
@@ -85,11 +91,16 @@ export const StorageSection = () => {
     catch (error) { setProblem(String(error)) }
     finally { setBusy(false) }
   }
-  const readingValue = (reading: { bytes: number; computing: boolean; count?: number; error?: string } | undefined, countUnit: 'files' | 'worktrees' = 'files') => {
+  const readingValue = (reading: { bytes: number; count?: number; error?: string } | undefined) => {
     const count = reading?.count
-    const countLabel = count === undefined ? '' : `${count.toLocaleString()} ${count === 1 ? countUnit.slice(0, -1) : countUnit} · `
-    const label = !reading || reading.computing ? 'Measuring…' : reading.error ? 'Unavailable' : `${countLabel}${bytes(reading.bytes)}`
-    return <span title={reading?.error}>{label}</span>
+    const countLabel = count === undefined ? '' : `${count.toLocaleString()} ${count === 1 ? 'file' : 'files'} · `
+    return <span title={reading?.error}>{!reading ? 'Reading…' : reading.error ? 'Unavailable' : `${countLabel}${bytes(reading.bytes)}`}</span>
+  }
+  const worktreesValue = () => {
+    const trees = usage?.worktrees
+    if (!trees || trees.error) return readingValue(trees)
+    const size = !trees.unmeasured ? bytes(trees.bytes) : trees.unmeasured < trees.count ? `at least ${bytes(trees.bytes)}` : trees.computing ? 'Measuring…' : 'Unavailable'
+    return <span title={trees.unmeasured ? `Not measured yet: ${countOf(trees.unmeasured)}` : undefined}>{countOf(trees.count)} · {size}</span>
   }
   const clearReason = !usage ? 'Measuring cached previews…' : busy ? 'A storage action is in progress.'
     : undefined
@@ -100,13 +111,14 @@ export const StorageSection = () => {
       <RowValue>{snapshot.runtimes.find(info => info.id === row.runtime)?.presentation.name ?? 'Unavailable runtime'}</RowValue>
       <RowValue>{bytes(row.bytes)}</RowValue>
     </>} />
-    {inventory && <Alert tone="warning"><AlertContent><AlertTitle>
+    {inventory && row.changes.modified + row.changes.untracked + row.changes.ignoredCount > 0 && <Alert tone="warning"><AlertContent><AlertTitle>
       {row.changes.modified} modified · {row.changes.untracked} untracked · {row.changes.ignoredCount} ignored
       </AlertTitle><NoteList>
         {row.changes.files.map(file => <li key={file}>{file}</li>)}
         {row.changes.ignored.map(file => <li key={file}><span>{file}</span> <Chip size="sm" tone="warning">Ignored</Chip></li>)}
         {row.changes.ignoredCount > row.changes.ignored.length && <li>and {row.changes.ignoredCount - row.changes.ignored.length} more ignored entries</li>}
       </NoteList></AlertContent></Alert>}
+    {inventory && <LostCommits changes={row.changes} />}
   </Fragment>
   useEffect(() => { if (!destinationActive) { setReviewing(false); setClearing(false); setDiscarding(null) } }, [destinationActive])
 
@@ -115,21 +127,27 @@ export const StorageSection = () => {
     {problem && !reviewing && <Note tone="bad">{problem}</Note>}
     <Rows>
       <Row title="Conversation database" reading={readingValue(usage?.database)} />
-      <Row title="Snapshots" reading={readingValue(usage?.snapshots)} />
-      <Row title="Cached previews" reading={readingValue(usage ? { ...usage.cachedPreviews, computing: false } : undefined)} control={usage && usage.cachedPreviews.count > 0 ? (
+      <Row title="Cached previews" reading={readingValue(usage?.cachedPreviews)} control={usage && usage.cachedPreviews.count > 0 ? (
         <span title={clearReason}>
           <Button variant="secondary" size="sm" disabled={clearReason !== undefined} aria-description={clearReason}
             onClick={() => setClearing(true)}>Clear</Button>
         </span>
       ) : undefined} />
-      <Row title="Worktrees" titleChip={usage?.worktrees.kept ? <Chip size="sm" tone="warning">{usage.worktrees.kept} kept</Chip> : undefined} reading={readingValue(usage?.worktrees, 'worktrees')} />
+      <Row title="Worktrees" titleChip={usage?.worktrees.kept ? <Chip size="sm" tone="warning">{usage.worktrees.kept} kept</Chip> : undefined} reading={worktreesValue()}
+        control={usage && kept && usage.worktrees.kept > kept.length ? <Button variant="outline" size="sm"
+          onClick={() => store.openDestination({ kind: 'settings', route: { kind: 'section', section: 'archive', focus: 'kept-worktrees' } })}>Show in Archive</Button> : undefined} />
     </Rows>
-    {!!kept.length && <>
+    {!!kept?.length && <>
       <SectionHead level="label" name="Kept worktrees" />
-      <Rows>{kept.map(row => <Row key={row.path} title={<span title={inventoryTitle(row)}>{sessionLabel(row.title, null)}</span>} control={<>
-        <RowValue><span title={row.path}><MiddleTruncate>{row.path}</MiddleTruncate></span></RowValue>
-        <Button variant="outline" size="sm" title={row.reason ?? 'Review the inventory before discarding this worktree'} onClick={() => setDiscarding(row)}>Discard worktree…</Button>
+      <Rows>{kept.map(row => <Row key={row.path} title={<span title={inventoryTitle(row)}>{sessionLabel(row.title, null)}</span>} titleChip={row.aside ? <Chip size="sm" tone="warning" title={row.reason}>Could not be put back</Chip> : undefined} control={<>
+        <RowValue><span title={row.aside ?? row.path}><MiddleTruncate>{row.aside ?? row.path}</MiddleTruncate></span></RowValue>
+        {row.aside ? <Button variant="outline" size="sm" onClick={() => void store.revealWorktree(row.runtime, row.sessionId)}>Open folder</Button>
+          : <Button variant="outline" size="sm" title={row.reason ?? 'Review the inventory before discarding this worktree'} onClick={() => setDiscarding(row)}>Discard worktree…</Button>}
       </>} />)}</Rows>
+    </>}
+    {usage && (usage.snapshots.count > 0 || usage.snapshots.error) && <>
+      <SectionHead level="label" name="Daily database copies" action={<RowValue>{readingValue(usage.snapshots)}</RowValue>} />
+      {usage.snapshots.files.length > 0 && <Rows>{usage.snapshots.files.map(file => <Row key={file.name} title={file.name} control={<RowValue numeric>{bytes(file.bytes)}</RowValue>} />)}</Rows>}
     </>}
     <SectionHead level="label" name="Clean up inactive conversations" />
     <Rows><Row title="Inactive for" control={<>
@@ -139,7 +157,7 @@ export const StorageSection = () => {
       <Button variant="outline" size="sm" disabled={busy} onClick={() => void review()}>Review…</Button>
     </>} /></Rows>
     {destinationActive && reviewing && <Dialog title="Clean up inactive conversations" size="lg" onClose={() => { if (!busy) { setReviewing(false); setProblem(null) } }}
-      description={includeDirty ? 'Unsaved and ignored content goes with the folders. Conversations and branches stay. There is no undo.' : 'Conversations and branches stay. Reopening a conversation recreates its worktree.'}
+      description={includeDirty ? `Unsaved and ignored content ${dirty.some(row => row.changes.commits?.length) ? 'and commits that are on no branch go' : 'goes'} with the folders. Conversations and branches stay. There is no undo.` : 'Conversations and branches stay. Reopening a conversation recreates its worktree.'}
       footer={<>
         {result || !preview ? <Button variant="default" disabled={busy} onClick={() => void review()}>Review again</Button> : <Button variant={includeDirty ? 'danger' : 'default'} disabled={busy || !selected.length} onClick={() => void cleanup()}>{busy ? 'Removing…' : `Remove ${countOf(selected.length)}`}</Button>}
         <Button variant="secondary" disabled={busy} onClick={() => { setReviewing(false); setProblem(null) }}>Close</Button>
@@ -150,9 +168,9 @@ export const StorageSection = () => {
         <SectionHead level="label" name="Clean worktrees" action={<RowValue>{bytes(preview.cleanBytes)}</RowValue>} />
         <Rows>{clean.map(row => candidate(row))}{!clean.length && <Row title="No clean worktrees to remove" />}</Rows>
         {!!dirty.length && <>
-          <SectionHead level="label" name="Worktrees with unsaved or ignored content" />
+          <SectionHead level="label" name="Worktrees with content of their own" />
           <Rows>
-            <Row title="Also discard unsaved and ignored content" control={<Switch aria-label="Also discard unsaved and ignored content" checked={includeDirty} disabled={busy} onCheckedChange={setIncludeDirty} />} />
+            <Row title="Also discard what only they have" control={<Switch aria-label="Also discard what only they have" checked={includeDirty} disabled={busy} onCheckedChange={setIncludeDirty} />} />
             {dirty.map(row => candidate(row, includeDirty))}
           </Rows>
         </>}

@@ -213,12 +213,16 @@ export const gitMethods = {
 
   'git/worktreeRemove': async (ctx, params) => {
     const target = canonicalPath(params.path)
+    const root = await ctx.workspaces.confineGitRoot(params.root)
+    const assertUnused = (path: string): void => ctx.stillRunning.assertQuiet(path, params.path, 'Remove it')
+    assertUnused(target)
     const removed = await gitWorktree.remove(
-      await ctx.workspaces.confineGitRoot(params.root),
+      root,
       params.path,
       params.force === true,
       params.expect,
       ctx.state.directory,
+      { assertUnused },
     )
     await ctx.sessionWorktrees.removedByHand(target)
     return removed

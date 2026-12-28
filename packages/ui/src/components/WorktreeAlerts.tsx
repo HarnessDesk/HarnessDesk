@@ -114,26 +114,38 @@ export const IgnoredEntries = ({
   )
 }
 
+/** The commits only the worktree's own history names, by what they say: the branch that stays does not have them. */
+export const LostCommits = ({ changes }: { changes: WorktreeChanges }) => {
+  const { commits = [], commitsUnread } = changes, one = commits.length === 1
+  if (!commits.length && commitsUnread === undefined) return null
+  return commits.length
+    ? <Listed title={`This also deletes ${one ? '1 commit that is' : `${commits.length} commits that are`} on no branch`} entries={commits}>
+      Put a branch on {one ? 'it' : 'them'} first to keep {one ? 'it' : 'them'}.
+    </Listed>
+    : <Listed title="There may be commits here that are on no branch" entries={[]}>They could not be looked for, because {commitsUnread}.</Listed>
+}
+
 export const UncommittedFiles = ({
   changes,
-  title,
-  className,
-  children,
+  ...rest
 }: {
   changes: WorktreeChanges
   title: string
   className?: string
   children: ReactNode
-}) => (
+}) => <Listed entries={changes.files} {...rest} />
+
+/** What would go, by name, and what the person can do about it. */
+const Listed = ({ entries, title, className, children }: { entries: readonly string[]; title: string; className?: string; children: ReactNode }) => (
   <Alert tone="warning" className={className}>
     <AlertIcon />
     <AlertContent>
       <AlertTitle>{title}</AlertTitle>
-      <NoteList className="my-1 break-all">
-        {changes.files.map((file) => (
-          <li key={file}>{file}</li>
+      {entries.length > 0 && <NoteList className="my-1 break-all">
+        {entries.map((entry) => (
+          <li key={entry}>{entry}</li>
         ))}
-      </NoteList>
+      </NoteList>}
       <AlertDescription>{children}</AlertDescription>
     </AlertContent>
   </Alert>

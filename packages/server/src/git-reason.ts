@@ -69,3 +69,24 @@ export const gitReason = (error: unknown): string => {
   const advice = kept.map(adviceFor).find((sentence): sentence is string => sentence !== null)
   return advice ? `${kept.join(' ')} ${advice}` : kept.join(' ')
 }
+
+/** `Updating files:  66% (4461/6762)`: what Git draws while it works, never why it stopped. */
+const PROGRESS = /\b\d{1,3}% \(\d+\/\d+\)/
+
+/**
+ * What git actually said, rather than "Command failed: git -C /long/path …".
+ *
+ * A verb that draws progress overwrites its own line, so the reason arrives
+ * after a carriage return; splitting on both terminators is the only way to
+ * reach it. See the same trap in `git-actions.ts`. The progress itself is left
+ * out: one long checkout draws thousands of characters of it.
+ */
+export const gitSaid = (error: unknown): string => {
+  const { stderr, stdout, killed, code } = (error ?? {}) as { stderr?: string; stdout?: string; killed?: boolean; code?: unknown }
+  if (killed && code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return 'git took too long.'
+  const said = `${stderr ?? ''}\n${stdout ?? ''}`
+    .split(/[\n\r]+/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !/^hint:/i.test(line) && !PROGRESS.test(line) && !/^Preparing worktree \(/.test(line))
+  return said.length > 0 ? said.join(' ') : stderr ? 'git did not say why.' : error instanceof Error ? error.message : String(error)
+}

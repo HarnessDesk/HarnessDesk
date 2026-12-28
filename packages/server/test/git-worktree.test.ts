@@ -16,6 +16,7 @@ import { createDetached, list as sessionList, removeCheckoutsLeftBehind, reposit
 import type { HostContext } from '../src/methods/context.js'
 import { gitMethods } from '../src/methods/git.js'
 import { worktreeMethods } from '../src/methods/worktrees.js'
+import { StillRunning, type RunsHere } from '../src/still-running.js'
 import { captureShellProject, shellProjectUnchanged } from '../src/shell-project.js'
 
 /**
@@ -84,6 +85,27 @@ const gone = async (path: string): Promise<boolean> => {
   }
 }
 
+test('a worktree listed in the history stays while something runs in it, also when that starts during the look', async () => {
+  const { repo, beside, state } = await seedRepo()
+  const ours = await createDetached(repo, { name: 'draft', at: (await git(repo, 'rev-parse', 'HEAD')).trim(), stateDir: state })
+  const own = join(beside, 'own')
+  await git(repo, 'worktree', 'add', '-q', '-b', 'own', own)
+  for (const path of [ours, own]) for (const kind of ['task', 'working'] as const) for (const late of [false, true]) {
+    let asked = 0
+    class Runs extends StillRunning {
+      override in(): readonly RunsHere[] { return late && asked++ === 0 ? [] : [{ kind, chat: null }] }
+    }
+    const ctx = {
+      state: { directory: state }, workspaces: { confineGitRoot: async () => repo }, sessionWorktrees: { removedByHand: async () => {} },
+      stillRunning: new Runs(() => [], { openedIn: () => [], activity: async () => ({ ids: [] }) }),
+    } as unknown as HostContext
+    const refused = await gitMethods['git/worktreeRemove'](ctx, { root: repo, path }).catch((error: unknown) => error)
+    assert.equal(await gone(path), false, `${kind}, late: ${late}`)
+    assert.match(String(refused), kind === 'task' ? /A background task still runs in .* Remove it once it is stopped\./ : /is still working\. Remove it once its turn ends\./)
+    assert.equal(await git(path, 'status', '--porcelain'), '')
+  }
+})
+
 for (const route of ['History', 'conversation'] as const) {
   test(`${route} removal keeps the only checkout holding a detached commit`, async () => {
     const { repo, state } = await seedRepo()
@@ -103,6 +125,7 @@ for (const route of ['History', 'conversation'] as const) {
       worktrees: new Worktrees(state),
       registry: { snapshot: () => [] },
       sessionWorktrees: { removedByHand: async () => {} },
+      stillRunning: new StillRunning(() => [], { openedIn: () => [], activity: async () => ({ ids: [] }) }),
     } as unknown as HostContext
     const read = async () => {
       const held = route === 'History'
@@ -232,7 +255,7 @@ for (const route of ['History', 'conversation'] as const) {
       try {
         const drop = route === 'History'
           ? remove(repo, path, true, held.stateId, state)
-          : new Worktrees(state).remove(path, { force: true, reviewedInventory: path => inventory(path, { allChanges: true }) })
+          : new Worktrees(state).remove(path, { force: true, reviewedInventory: at => inventory(at.folder, { allChanges: true, entry: at.entry }) })
         failure = await drop.catch(error => error)
       } finally {
         t.mock.restoreAll()
@@ -245,6 +268,41 @@ for (const route of ['History', 'conversation'] as const) {
     })
   }
 }
+
+/** Runs `work` with a `git` that saves a file at the given listing of worktrees, which is how the commits are checked. */
+const savedAtListing = async (base: string, at: number, file: string, work: () => Promise<unknown>) => {
+  const bin = join(base, 'shim'), path = process.env['PATH'], count = join(bin, 'count')
+  const real = (await run('/bin/sh', ['-c', 'command -v git'])).stdout.trim()
+  await mkdir(bin)
+  await writeFile(count, '')
+  await writeFile(join(bin, 'git'), `#!/bin/sh
+case "$*" in *"worktree list"*) echo >> '${count}'; if [ "$(($(wc -l < '${count}')))" = ${at} ]; then { echo 'my work' > '${file}'; } 2>/dev/null && : > '${bin}/saved'; fi;; esac
+exec '${real}' "$@"
+`, { mode: 0o755 })
+  process.env['PATH'] = `${bin}:${path}`
+  const failure = await work().then(() => null, error => error as Error).finally(() => { process.env['PATH'] = path })
+  return { failure, saved: !await gone(join(bin, 'saved')), listings: (await readFile(count, 'utf8')).length }
+}
+
+test('Remove, not forced, takes nothing that was saved while it checks', { skip: process.platform === 'win32' }, async t => {
+  for (const [whose, name] of [['HarnessDesk’s', 'notes.md'], ['the person’s', '.env']] as const) await t.test(`${whose} worktree, ${name}`, async () => {
+    let saved = 0
+    // The first round only counts how often a removal that goes through asks.
+    for (let at = 0, last = 0; at <= last; at++) {
+      const { repo, beside, state } = await seedRepo()
+      await writeFile(join(repo, '.git', 'info', 'exclude'), '.env\n')
+      const path = whose === 'the person’s' ? (await add(repo, 'copy', { kind: 'new', branch: 'copy' }, state)).path : (await new Worktrees(state).create(repo, { name: 'Task' })).path
+      const { failure, ...did } = await savedAtListing(beside, at, join(path, name), () => remove(repo, path, false, undefined, state))
+      last = Math.max(last, did.listings)
+      // Where the folder has already been moved aside, saving fails, and the person's program says so.
+      if (!did.saved) { assert.equal(failure, null); continue }
+      saved++
+      assert.ok(failure, `saved at listing ${at} of ${did.listings}`)
+      assert.equal(await readFile(join(path, name), 'utf8'), 'my work\n')
+    }
+    assert.ok(saved > 0)
+  })
+})
 
 test('detached work can be removed once a tag, remote ref, or another checkout retains it', async () => {
   const { repo, state } = await seedRepo()
@@ -296,10 +354,11 @@ test('simultaneous removals keep one checkout holding a detached commit', async 
   assert.equal(reviewedFirst.removalBlocked, undefined)
   assert.equal(reviewedSecond.removalBlocked, undefined)
 
+  const shown = await confirmed(first)
   const results = await Promise.allSettled([
-    new Worktrees(state).remove(first, { reviewedInventory: async path => {
-      const held = await inventory(path, { allChanges: true })
-      assert.equal(held.stateId, await confirmed(path))
+    new Worktrees(state).remove(first, { reviewedInventory: async ({ folder, entry }) => {
+      const held = await inventory(folder, { allChanges: true, entry })
+      assert.equal(held.stateId, shown)
       return held
     } }),
     remove(repo, second, false, reviewedSecond.stateId, state),

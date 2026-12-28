@@ -53,6 +53,7 @@ const laneContext = (supported: boolean) => {
   }
   const ctx = {
     state: { directory: WORK },
+    stillRunning: { starting: (_folder: string, _chat: unknown, work: () => Promise<unknown>) => work() },
     conversations: { project: (session: Session) => session },
     grants: { view: () => ({ grant: null, source: 'none', editable: true, pending: false, dims: {} }), carry: () => {}, hold: async () => {} },
     loadouts: { observe: () => {} },

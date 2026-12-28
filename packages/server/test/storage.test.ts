@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { access, mkdtemp, realpath, rm, writeFile, mkdir, symlink, lstat } from 'node:fs/promises'
+import { access, readFile, mkdtemp, realpath, rm, writeFile, mkdir, symlink, lstat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { delimiter, dirname, join } from 'node:path'
+import { basename, delimiter, dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { DatabaseSync } from 'node:sqlite'
 import { Host } from '../src/host.js'
@@ -138,7 +138,7 @@ test('storage usage returns computing immediately then emits measured database, 
   await writeFile(join(home, 'sessions-2026-10-08.sqlite'), 'snapshot')
   db.prepare("INSERT INTO sessions(runtime,id,origin,cwd,created_at,updated_at,body,body_bytes) VALUES('alpha','cached','imported','',0,0,'cached',123)").run()
   const event = new Promise<{ worktrees: { computing: boolean; bytes: number; count: number }; database: { bytes: number }; snapshots: { bytes: number; count: number }; cachedPreviews: { count: number; bytes: number } }>(resolve => {
-    const off = host.addBroadcaster(n => { if ((n as { method: string }).method === 'storage/usageChanged') { off(); resolve((n as unknown as { params: Awaited<typeof event> }).params) } })
+    const off = host.addBroadcaster(n => { const { method, params } = n as unknown as { method: string; params: Awaited<typeof event> }; if (method === 'storage/usageChanged' && !params.worktrees.computing) { off(); resolve(params) } })
   })
   const initial = await call<{ worktrees: { computing: boolean } }>(host, 'storage/usage')
   assert.equal(initial.worktrees.computing, true)
@@ -237,7 +237,7 @@ test('the removal spy sees force only after Discard or confirmed dirty cleanup; 
   const { remove } = await import('../src/worktree.js')
   const index = new SessionIndex(join(home, 'sessions.sqlite')); t.after(() => index.close())
   const calls: Parameters<typeof remove>[1][] = []
-  const manager = new SessionWorktrees(index, home, () => false, () => false, (path, options) => { calls.push(options); return remove(path, options) })
+  const manager = new SessionWorktrees(index, home, () => [], () => false, (path, options) => { calls.push(options); return remove(path, options) })
   const clean = await create('Automatic')
   db.prepare('UPDATE sessions SET archived=1 WHERE id=?').run(clean.session.id)
   await manager.cleanup(clean.pointer.runtime, clean.pointer.sessionId)
@@ -261,7 +261,7 @@ test('the removal spy sees force only after Discard or confirmed dirty cleanup; 
   const confirmed = await manager.cleanupPreview(params)
   await manager.cleanupInactive({ ...params, includeDirty: true, inventoryToken: confirmed.inventoryToken })
   assert.equal(calls.at(-1)?.force, true)
-  assert.ok(calls.at(-1)?.expectedInventory)
+  assert.ok(calls.at(-1)?.verifyRemoval)
   const own = join(home, 'person-checkout')
   git(repo, 'worktree', 'add', '-b', 'person-branch', own)
   index.rememberWorktree({ runtime: dirty.pointer.runtime, id: dirty.pointer.sessionId, root: repo, path: own, branch: 'person-branch', state: 'present' })
@@ -270,6 +270,63 @@ test('the removal spy sees force only after Discard or confirmed dirty cleanup; 
   const refused = await manager.cleanupInactive({ ...params, includeDirty: true, inventoryToken: unmanaged.inventoryToken })
   assert.match(refused.refused[0]?.reason ?? '', /not created by HarnessDesk/)
   assert.equal(await exists(own), true)
+})
+
+test('a file edited again after the review keeps its worktree, whatever kind of file it is', async t => {
+  const { create, preview, cleanup, repo } = await fixture(t)
+  await writeFile(join(repo, '.git', 'info', 'exclude'), 'output/\nnode_modules/\n')
+  const edits = { 'tracked.txt': 'changed!\n', 'draft.txt': 'a draft', 'notes/deep/page.txt': 'a page', '.env': 'KEY=one', 'output/run.log': 'line one' }
+  const trees = new Map<string, string>()
+  for (const [file, text] of Object.entries(edits)) {
+    const { tree } = await create(`Edits ${file.replace(/\W+/g, ' ')}`)
+    await mkdir(dirname(join(tree.path, file)), { recursive: true })
+    await writeFile(join(tree.path, file), text)
+    trees.set(file, tree.path)
+  }
+  const { tree: staged } = await create('Staged twice')
+  await writeFile(join(staged.path, 'tracked.txt'), 'staged 1\n'); git(staged.path, 'add', '-A')
+  const { tree: same } = await create('Left alone')
+  await writeFile(join(same.path, 'draft.txt'), 'a draft')
+  await mkdir(join(same.path, 'node_modules', 'some'), { recursive: true }); await writeFile(join(same.path, 'package.json'), '{}')
+  await writeFile(join(same.path, 'node_modules', 'some', 'cache.js'), 'one')
+
+  const shown = await preview()
+  assert.equal(shown.candidates.length, 7)
+  // The same name, state and length: only what is in it is new.
+  for (const [file, text] of Object.entries(edits)) await writeFile(join(trees.get(file)!, file), text.replace(/.$/m, '#'))
+  const blob = execFileSync('git', ['-C', staged.path, 'hash-object', '-w', '--stdin'], { input: 'staged 2\n', encoding: 'utf8' }).trim()
+  git(staged.path, 'update-index', '--cacheinfo', `100644,${blob},tracked.txt`)
+  await writeFile(join(same.path, 'node_modules', 'some', 'cache.js'), 'two')
+
+  const result = await cleanup(shown, true)
+  for (const [file, path] of trees) assert.equal(await exists(join(path, file)), true, `${file} was edited again`)
+  assert.equal(await exists(staged.path), true, 'what is staged is new')
+  assert.equal(await exists(same.path), false, 'a package rewritten by a tool is not the person’s edit')
+  assert.equal(result.removed, 1)
+  assert.deepEqual(result.refused.map(row => row.path).sort(), [...trees.values(), staged.path].sort())
+  for (const row of result.refused) assert.match(row.reason, /changed since you looked/)
+  // Shown again, it goes.
+  assert.equal((await cleanup(await preview(), true)).removed, 6)
+})
+
+test('a file put in the build output after the review keeps the worktree', async t => {
+  const { create, preview, cleanup, repo } = await fixture(t)
+  await writeFile(join(repo, '.git', 'info', 'exclude'), 'dist/\n')
+  const paths = new Map<string, string>()
+  for (const what of ['new', 'edited', 'left alone']) {
+    const { tree } = await create(`Output ${what}`)
+    await writeFile(join(tree.path, 'package.json'), '{}')
+    await mkdir(join(tree.path, 'dist', 'deep'), { recursive: true }); await writeFile(join(tree.path, 'dist', 'deep', 'index.js'), 'one')
+    paths.set(what, tree.path)
+  }
+  const shown = await preview()
+  await writeFile(join(paths.get('new')!, 'dist', 'deep', 'report.md'), 'mine')
+  await writeFile(join(paths.get('edited')!, 'dist', 'deep', 'index.js'), 'two')
+  const result = await cleanup(shown, true)
+  assert.deepEqual([await exists(paths.get('new')!), await exists(paths.get('edited')!), await exists(paths.get('left alone')!)], [true, true, false])
+  assert.equal(await readFile(join(paths.get('new')!, 'dist', 'deep', 'report.md'), 'utf8'), 'mine')
+  assert.equal(result.removed, 1)
+  for (const row of result.refused) assert.match(row.reason, /changed since you looked/)
 })
 
 test('a shown non-clean checkout is not selected without discard even if it becomes clean', async t => {
@@ -301,7 +358,7 @@ test('cleanup checks current pins for the target at the point of removal', async
   t.after(() => index.close())
   const inventory = t.mock.method(index, 'storageWorktrees')
   const candidate = await create('Pinned while removal was preparing')
-  const manager = new SessionWorktrees(index, home, () => false, () => false, (path, options) => {
+  const manager = new SessionWorktrees(index, home, () => [], () => false, (path, options) => {
     index.setPinned(candidate.pointer.runtime, candidate.pointer.sessionId, true)
     return remove(path, options)
   })
@@ -316,7 +373,36 @@ test('cleanup checks current pins for the target at the point of removal', async
   assert.deepEqual(inventory.mock.calls.map(call => call.arguments[0]), [undefined, undefined, candidate.tree.path])
 })
 
-test('usage sums all database sidecars and snapshots, caches the walk and never follows a symlink', async t => {
+type Usage = import('@harnessdesk/protocol').StorageUsage
+/** A home with worktrees and a scripted walk: each folder's size arrives when the test says so. */
+const measured = async (t: import('node:test').TestContext, trees: readonly string[], kept: readonly string[] = []) => {
+  const { Storage } = await import('../src/storage.js')
+  const { runtimeId, sessionId } = await import('@harnessdesk/protocol')
+  const home = await realpath(await mkdtemp(join(tmpdir(), 'hd-storage-sizes-')))
+  const index = new SessionIndex(join(home, 'sessions.sqlite'))
+  const pathOf = (name: string) => join(home, 'worktrees', 'repo', name)
+  for (const name of trees) await mkdir(pathOf(name), { recursive: true })
+  for (const name of kept) {
+    index.upsert({ runtime: runtimeId('alpha'), id: sessionId(name), title: name, cwd: pathOf(name), createdAt: 1, updatedAt: 1, status: { type: 'notLoaded' } })
+    index.rememberWorktree({ runtime: runtimeId('alpha'), id: sessionId(name), path: pathOf(name), branch: name, root: home, state: 'kept' })
+  }
+  const walks: { readonly name: string; readonly end: (bytes: number) => void; readonly fail: (error: Error) => void }[] = []
+  const shown: Usage[] = [], open: InstanceType<typeof Storage>[] = []
+  const start = () => {
+    const storage = new Storage(index, home, usage => { shown.push(usage) }, path => new Promise<number>((end, fail) => { walks.push({ name: basename(path), end, fail }) }))
+    open.push(storage)
+    return storage
+  }
+  t.after(async () => {
+    const closing = open.map(storage => storage.close())
+    for (const walk of walks) walk.end(0)
+    await Promise.all(closing); index.close(); await rm(home, { recursive: true, force: true })
+  })
+  const until = async (done: () => boolean) => { for (let i = 0; i < 400 && !done(); i++) await new Promise(resolve => setTimeout(resolve, 5)); assert.ok(done()) }
+  return { home, index, pathOf, walks, shown, start, until }
+}
+
+test('usage answers with the database, every daily copy by name and the count of worktrees, and never follows a symlink', async t => {
   const { SessionIndex } = await import('../src/session-index.js')
   const { Storage } = await import('../src/storage.js')
   const { runtimeId, sessionId } = await import('@harnessdesk/protocol')
@@ -330,65 +416,90 @@ test('usage sums all database sidecars and snapshots, caches the walk and never 
   await writeFile(outside, 'content outside the worktree must not be followed')
   await symlink(outside, join(path, 'link'))
   await writeFile(join(home, 'sessions-2026-10-08.sqlite'), 'snapshot')
+  await writeFile(join(home, 'sessions-2026-10-09.sqlite'), 'one more copy')
   index.upsert({ runtime, id, title: 'Synthetic', cwd: path, createdAt: 1, updatedAt: 1, status: { type: 'notLoaded' } })
   index.rememberWorktree({ runtime, id, path, branch: 'synthetic', root: home, state: 'kept' })
-  let deliver!: (usage: import('@harnessdesk/protocol').StorageUsage) => void, events = 0
-  const reading = new Promise<import('@harnessdesk/protocol').StorageUsage>(resolve => { deliver = resolve })
-  const storage = new Storage(index, home, usage => { events++; deliver(usage) })
+  let deliver!: (usage: Usage) => void
+  const reading = new Promise<Usage>(resolve => { deliver = resolve })
+  const storage = new Storage(index, home, usage => { if (!usage.worktrees.computing) deliver(usage) })
   t.after(async () => { await storage.close(); index.close(); await rm(home, { recursive: true, force: true }) })
-  assert.equal(storage.usage().database.computing, true)
-  assert.equal(storage.usage().worktrees.computing, true)
-  const result = await reading
   let databaseBytes = 0
   for (const suffix of ['', '-wal', '-shm']) databaseBytes += await lstat(join(home, `sessions.sqlite${suffix}`)).then(stat => stat.size, () => 0)
-  assert.equal(result.database.bytes, databaseBytes)
-  assert.deepEqual(result.snapshots, { count: 1, bytes: 8, computing: false })
-  assert.deepEqual(result.worktrees, { count: 1, bytes: 7 + (await lstat(join(path, 'link'))).size, kept: 1, computing: false })
-  await writeFile(join(path, 'new.txt'), 'new bytes')
-  assert.equal(storage.usage().worktrees.bytes, result.worktrees.bytes)
-  assert.equal(events, 1)
-  const refreshed = new Promise<import('@harnessdesk/protocol').StorageUsage>(resolve => { deliver = resolve })
-  storage.refresh()
-  assert.equal((await refreshed).worktrees.bytes, result.worktrees.bytes + 9)
+  const first = await storage.usage()
+  assert.equal(first.database.bytes, databaseBytes)
+  assert.deepEqual(first.snapshots, { count: 2, bytes: 21, files: [{ name: 'sessions-2026-10-09.sqlite', bytes: 13 }, { name: 'sessions-2026-10-08.sqlite', bytes: 8 }] })
+  assert.deepEqual(first.worktrees, { count: 1, kept: 1, bytes: 0, computing: true, unmeasured: 1, sizes: [] })
+  const bytes = 7 + (await lstat(join(path, 'link'))).size
+  assert.deepEqual((await reading).worktrees, { count: 1, kept: 1, bytes, computing: false, unmeasured: 0, sizes: [{ path, bytes }] })
 })
 
-test('a removal is answered while the disk is still being measured, and the figure that follows counts it', async t => {
-  const { Storage } = await import('../src/storage.js')
-  const home = await realpath(await mkdtemp(join(tmpdir(), 'hd-storage-slow-')))
-  const index = new SessionIndex(join(home, 'sessions.sqlite'))
-  await mkdir(join(home, 'worktrees', 'repo', 'one'), { recursive: true })
-  const walks: ((bytes: number) => void)[] = [], shown: number[] = []
-  const storage = new Storage(index, home, usage => { shown.push(usage.worktrees.bytes) },
-    () => new Promise<number>(resolve => { walks.push(resolve) }))
-  t.after(async () => { for (const end of walks) end(0); await storage.close(); index.close(); await rm(home, { recursive: true, force: true }) })
-  const until = async (done: () => boolean) => { for (let i = 0; i < 200 && !done(); i++) await new Promise(resolve => setTimeout(resolve, 5)); assert.ok(done()) }
-  storage.usage()
+test('sizes known from before are there at once, and a new one does not hide them', async t => {
+  const { walks, start, until, shown, pathOf } = await measured(t, ['one', 'two'], ['one', 'two'])
+  const before = start()
+  assert.deepEqual((await before.usage()).worktrees, { count: 2, kept: 2, bytes: 0, computing: true, unmeasured: 2, sizes: [] })
   await until(() => walks.length === 1)
-  // Two removals during one walk: neither waits for it, and one more walk covers both.
-  storage.refresh()
-  storage.refresh()
-  assert.equal(walks.length, 1)
-  walks[0]!(41)
-  await until(() => walks.length === 2)
-  assert.deepEqual(shown, [], 'the figure from before the removal is not shown')
-  assert.equal(storage.usage().worktrees.computing, true)
-  walks[1]!(29)
-  await until(() => shown.length === 1)
-  assert.deepEqual(shown, [29])
-  assert.equal(walks.length, 2)
+  walks[0]!.end(40)
+  // One after the other, and each is shown when it is ready.
+  await until(() => shown.length === 1 && walks.length === 2)
+  assert.deepEqual(shown[0]!.worktrees, { count: 2, kept: 2, bytes: 40, computing: true, unmeasured: 1, sizes: [{ path: pathOf('one'), bytes: 40 }] })
+  walks[1]!.end(2)
+  await until(() => shown.at(-1)?.worktrees.computing === false)
+  await before.close()
+
+  await mkdir(pathOf('three'))
+  const after = start()
+  const first = (await after.usage()).worktrees
+  assert.deepEqual([first.count, first.bytes, first.unmeasured, first.sizes.length], [3, 42, 1, 2])
+  await until(() => walks.length === 3)
+  assert.equal(walks[2]!.name, 'three', 'only the new one is measured')
 })
 
-test('closing during a walk that is out of date starts no other', async t => {
+test('one worktree that cannot be measured does not hold up the others', async t => {
+  const { walks, start, until, shown } = await measured(t, ['one', 'two'])
+  const storage = start()
+  await storage.usage()
+  await until(() => walks.length === 1)
+  walks[0]!.fail(new Error('synthetic refusal'))
+  await until(() => walks.length === 2)
+  walks[1]!.end(5)
+  await until(() => shown.at(-1)?.worktrees.computing === false)
+  assert.deepEqual([shown.at(-1)!.worktrees.bytes, shown.at(-1)!.worktrees.unmeasured], [5, 1])
+})
+
+test('a removal is answered while sizes are still being measured, and measures nothing again', async t => {
+  const { walks, start, until, shown, pathOf } = await measured(t, ['one', 'two'])
+  const storage = start()
+  await storage.usage()
+  await until(() => walks.length === 1)
+  walks[0]!.end(41)
+  await until(() => walks.length === 2)
+  await rm(pathOf('one'), { recursive: true })
+  storage.refresh()
+  await until(() => shown.at(-1)?.worktrees.count === 1)
+  assert.equal(shown.at(-1)!.worktrees.bytes, 0, 'what went is not counted')
+  walks[1]!.end(29)
+  await until(() => shown.at(-1)?.worktrees.computing === false)
+  assert.equal(shown.at(-1)!.worktrees.bytes, 29)
+  assert.equal(walks.length, 2)
+  // Another folder at the old path is another folder: the old size is not its size.
+  await mkdir(pathOf('one'))
+  const next = (await storage.usage()).worktrees
+  assert.deepEqual([next.bytes, next.unmeasured], [29, 1])
+})
+
+test('closing during a walk starts no other and shows nothing more', async t => {
   const { Storage } = await import('../src/storage.js')
   const home = await realpath(await mkdtemp(join(tmpdir(), 'hd-storage-close-')))
   const index = new SessionIndex(join(home, 'sessions.sqlite'))
   t.after(async () => { index.close(); await rm(home, { recursive: true, force: true }) })
   const walks: ((bytes: number) => void)[] = []
   const storage = new Storage(index, home, () => assert.fail('a closed desk shows no figure'), () => new Promise<number>(resolve => { walks.push(resolve) }))
-  storage.usage()
+  await mkdir(join(home, 'worktrees', 'repo', 'one'), { recursive: true })
+  await mkdir(join(home, 'worktrees', 'repo', 'two'), { recursive: true })
+  await storage.usage()
   for (let i = 0; i < 200 && !walks.length; i++) await new Promise(resolve => setTimeout(resolve, 5))
-  storage.refresh()
   const closing = storage.close()
+  storage.refresh()
   walks[0]!(1)
   await closing
   await new Promise(resolve => setTimeout(resolve, 20))

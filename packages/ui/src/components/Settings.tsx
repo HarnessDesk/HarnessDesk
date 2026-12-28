@@ -1590,7 +1590,7 @@ export const Settings = ({ route, onRoute, onSignIn }: {
     {section === 'shortcuts' && <ShortcutsSection />}
     {section === 'workspaces' && <WorkspacesSection focus={focus} project={route.kind === 'project' ? route.root : null}
       onProject={root => root ? onRoute({ kind: 'project', root }) : sectionRoute('workspaces')} />}
-    {section === 'archive' && <ArchiveSection />}
+    {section === 'archive' && <ArchiveSection focus={focus} />}
     {section === 'storage' && <StorageSection />}
     {section === 'history' && <HistorySection focus={focus} onOpen={() => store.returnToWork()}
       onOpenAgent={id => onRoute({ kind: 'runtime', runtime: id as RuntimeId })} />}

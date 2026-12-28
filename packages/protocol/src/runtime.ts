@@ -873,6 +873,8 @@ export type ArchiveFilter = 'exclude' | 'only'
  */
 export interface SessionDeletion {
   readonly warning?: string
+  /** The desk's sentence about what went with its worktree besides the files Git has. */
+  readonly went?: string
   readonly disposition: 'trash' | 'removed'
   /** How many files or folders moved, when the runtime counted them. */
   readonly removed?: number

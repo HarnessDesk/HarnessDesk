@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { lstat, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { promisify } from 'node:util'
@@ -24,6 +24,7 @@ import { concluding, gitlinkPaths, mergeAttempt } from './git.js'
 import { withGitMutation } from './git-mutation.js'
 import { gitReason } from './git-reason.js'
 import { isRevisionName, isSha } from './git-revision.js'
+import { lstat, readdir, realpath, stat } from './plain-fs.js'
 import { parsePorcelain } from './porcelain.js'
 
 /**

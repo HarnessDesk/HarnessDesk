@@ -90,6 +90,72 @@ person who missed it would not know that the old file exists.
 
 ---
 
+## A removed account leaves the way to its conversations — 2026-12-28
+
+An added Codex account is a folder of links to Codex's own home. Codex writes
+down where each conversation's file is by the path it was opened through, so for
+an added account that path leads through its folder. Removing the account
+deleted the folder. The files were safe, but Codex answered "missing source
+rollout" or "no rollout found" for good, in its own app too, and still listed
+them. Measured on 0.173.0: with only the links `sessions` and
+`archived_sessions` back, they are read, opened and archived again. An archived
+conversation is recorded through the second link, so both are needed.
+
+- **Nothing but conversations stays.** What stays is a short list: the two links;
+  a real `sessions` or `archived_sessions` folder, which an account makes when
+  Codex's home has none yet; and a real database (`*.sqlite` with its `-wal` and
+  `-shm`), which a newer Codex can make there. Each may be the only copy.
+  Everything else goes, whatever its name, settings included.
+- **What is left is not an account.** Accounts are the rows of `accounts.json`,
+  never the folders on disk. A new account never takes a folder that exists.
+- **A start never replaces a conversations folder.** Making the links again
+  replaced a real `archived_sessions` as soon as Codex's home had one. It now
+  stays, and both folders are made and shared when the account is added.
+- **A start shares the database wherever it shares `sessions`.** An account makes
+  a database of its own when Codex's home has none yet: a new home, or an update
+  that brings a new one. The latest turns, names and archives are in there, so an
+  account that kept its own showed shared conversations without them. The start
+  sets it aside in the account's folder as `set-aside-<name>`, with its `-wal` and
+  `-shm`, and links the shared one. It is not deleted, since it may hold the only
+  copy of a turn. The older one stays and a newer one gets a number, up to three;
+  then the account keeps what it has and the log says so. Beside a real `sessions`
+  folder the account's own database stays in place, and never gets a link to
+  another one's `-wal` beside it.
+- **Conversations archived into an account's own real folder can be read, not
+  taken out of the archive.** Codex 0.173.0 refuses that, with the account there
+  as well as after it is removed. HarnessDesk does not move the files into Codex's
+  home: the way out is Codex's to give.
+- **A removal that was cut off is finished at the next start.** The folder is
+  marked before the row leaves the list, and the mark goes with the clearing. An
+  entry that cannot be deleted holds up no other, and the mark stays for it. A
+  marked folder with no row is cleared before anything reads it. One with a row is
+  still an account, and only loses the mark. A list that cannot be read clears
+  nothing.
+- **Folders an older version deleted are made again**, and one that was made only
+  half-way is finished. At the start, beside everything else, a reader looks in
+  Codex's state database for paths under this desk's own accounts folder. It reads
+  a copy when Codex has the file open, and never writes to it. Another table or
+  column, another desk's folder, or a name this desk does not give an account:
+  nothing is made. A desk that never had a second account does not look.
+- **It looks again only when something changed.** `account-links.json` keeps the
+  size and time of the database and its log from the last finished look. A look
+  that failed says why in the log and is made at the next start. The copy has a
+  name of its own in the desk's folder, so one that a quit left is taken away.
+- **An account whose owner could not be read keeps its whole folder**, as before.
+  It is not marked, so a later start does not clear it either.
+
+Rejected: writing the right path into Codex's database, which is Codex's own;
+moving real files into Codex's home, which can meet a file of the same name; and
+clearing kept folders once Codex no longer names them, since two links cost
+nothing and a wrong guess costs a conversation. Antigravity's extra accounts have
+real folders and conversations of their own, so nothing links through them. Their
+folder goes to the Trash, and the question before it now says that.
+
+**The rule:** the adapter names the entries whose paths its agent writes down
+(`AgentLinks`), and a link to one of them outlives the account.
+
+---
+
 ## A worktree is called by the chat it was made for — 2026-12-28
 
 The desk names a chat's worktree and branch by an id, which is right on disk
@@ -485,6 +551,246 @@ says whose. When neither the mark nor, without one, the name can show it,
 nothing is deleted.**
 
 ---
+
+## What a worktree holds decides whether it goes without a question — 2026-12-28
+
+A worktree somebody is done with almost always holds installed packages and
+build output, and Git ignores both. Archive took any ignored file for a reason
+to keep the folder, so a desk filled with kept worktrees. The batch in Archive
+took any ignored file for something that could go, so one press could take an
+`.env`. Both now ask one helper (`worktree-contents.ts`), and it has three
+answers: only packages and build output, something of the person's own, by name,
+or it cannot be told, and why.
+
+- **What counts as packages and build output.** What Git ignores as a whole
+  folder, when the file that makes it stands beside it: `node_modules`, `dist`
+  and `build` beside `package.json`, `.build` beside `Package.swift`, `target`
+  beside `Cargo.toml`, `.venv` with its `pyvenv.cfg`. Also the files
+  `*.tsbuildinfo` and `.DS_Store`. The list is in our code and a project cannot
+  add to it, because an agent can write in the project. **Not on it, for now:** Python
+  caches, `.next`, coverage reports and the like. They can be made again, and still
+  the folder stays and names them: each new entry is one more thing to be wrong about,
+  and a question now and then costs less than a file.
+- **Everything else is the person's own**, and is named: `.env`, logs, a folder
+  of pictures, any name we do not know.
+- **Build output is read through, and only what a build writes goes**
+  (`worktree-output.ts`). That is a kind of file that compilers and bundlers write
+  (code and its maps, styles, fonts, compiled code), a list with a name only builds
+  give (`package.json`, a manifest), a page when Git tracks a page or a page's template
+  of that name (code called `index.ts` says nothing about an `index.html`), a
+  file in a place only the tool writes in (Swift's
+  index and intermediates, Cargo's fingerprints), an empty file, or a file whose
+  content is that of one Git tracks. Everything else in there is named: notes, a table of
+  results, a screenshot, a script, settings, a database, an archive, a repository.
+  Pictures and JSON used to go by their ending or by a hash in the name. A person's
+  own picture can have such a name, so now it takes the same content as a tracked file.
+  Of 40 worktrees of this project with build output, one more stays for it, over a
+  copied test file whose source has changed since. A build that clears its old copies
+  would bring that to none; the rule is not loosened for it.
+  It was the other way round at first, a list of names that keep a folder, and
+  `passwords.txt`, `.npmrc` and `service-account.json` were not on it.
+- **A name that says secret is not output because of its ending.** With env, secret,
+  password, token, credential, key or account in its name or its folder's, a file
+  goes only when it is code and a source of the same name is tracked: `token.js`
+  beside a tracked `token.ts` goes, `secrets.js` without one is named. The name alone
+  used to decide that `token.js` is code. Asked of 269 real worktrees of this project,
+  the rule kept one for its build output, over a file Apple's tools had left there.
+- `node_modules` is looked at on top only, for a repository, a patch being written
+  (`.pnpm_patches`) and files put there.
+- **In `.venv` the installers' own records decide.** Every installed package lists its
+  files. What is on such a list goes when its content is what the list says; one listed
+  without its content is named. So does what making the environment writes. People put
+  their keys in the `activate` files, so one goes only when it is, to the letter, what
+  Python's `venv` or uv writes for this folder and this prompt (`worktree-activate.ts`
+  has the digests of those texts). One of a version not listed there is named, and so is
+  everything else at the top or between the packages. The time of a file decided this at
+  first, and a key put in with the same command as the environment was made went unseen.
+- **Clean is what a checkout would write again** (`worktree-written.ts`), and not what
+  Git calls clean. Git compares what it would commit. A filter that strips the results
+  from a notebook makes six hours of them invisible, and an Undo brings the notebook
+  back without them. Line ends, an expanded id and another encoding are the same
+  question. So files written since the checkout are compared with what a checkout
+  writes, converted as Git does it and without starting a program. Where only the
+  filter's program could tell, the answer is that it cannot be told. When a checkout
+  of ours ends, the time is noted in Git's entry, so what nobody has touched since is
+  not compared. A time of change cannot be set back, unlike the time in the file.
+- **Its own commits count.** One made without a branch and left again is named only by
+  the worktree's own history, which goes with it. Such a commit keeps the folder and is
+  named. The other way was a ref of ours that Undo would bring back: more to keep, more
+  to clean up, and commits nobody asked for in every list of the project. The history of
+  the branch stays with the branch, so a commit made again with better words does not
+  keep anything, and Git is asked only when something is left after that. When the merged
+  branch is to go as well, its history counts for nothing: a commit only it names keeps
+  both. Taking back a stopped start deletes the branch too, and is held to the same. What a reset or a rebase left, changes Git set aside and refs of the worktree's own
+  count like its history.
+- **A history that cannot be read keeps the folder.** The log can be missing, or the
+  repository can keep it in Git's newer form (reftable), which we do not read. Support
+  for that form was left out: such a folder stays, and the message says why.
+- **A new folder does not hide what is in it.** Git names `config/` and not the `.env`
+  inside. Settings, keys and databases in there are named first.
+- **What tells an edit from no edit is ours to set**, and not the repository's: times and
+  the letters of a name count in full. Reads leave the repository's own commands alone.
+- **What Git keeps quiet about is asked for**: a repository inside a tracked
+  folder, files in a submodule's folder, a file Git was told not to look at.
+- **Not known means own.** A read that fails, a list cut short, a warning from
+  Git, or twenty seconds gone: the folder stays and says why. Of a folder it may
+  not open Git only warns, leaves it out and reports success. Links are never followed. A
+  linked `node_modules` or `dist` is only a link, and only the link goes.
+- **Why it is quick.** Git answers folder by folder (`status --ignored`), so the
+  files of `node_modules` are not listed. That list, and a size for every file
+  in it, was the wait of ten seconds and more.
+
+- **Asked again when the folder has been moved aside** (the next section). An
+  answer given to a list or a question is only for showing.
+- **Git is told what to read**: this folder, and its own entry for it. It finds
+  neither itself, so no setting (`core.worktree`) can have another folder judged
+  in its place.
+- **What still runs keeps the folder.** A turn at work, a background task, a
+  terminal that runs something, or a message set for later is said in the archive's
+  notice with Stop beside Undo, because the
+  row and the pane are gone and nothing else shows it. A terminal at its prompt
+  ends with the folder. This is the one second button a toast may have.
+- **What is only starting runs already.** A message just handed over, a conversation that
+  has no id yet and a terminal that is opening showed nowhere, and the folder could go
+  under them. Each is now written down before its first wait. A removal asks again right
+  before it moves the folder, and is written down itself while it goes on: whoever starts
+  something there meanwhile waits for its end, and hears that the worktree is gone. So
+  neither can pass the other, whichever came first.
+- **Only what works is said to work.** There are three kinds: it still runs, it waits for
+  your answer, it has a message set for later, with the time. "Still running" over a
+  question made people wait for something that waited for them. A terminal at its prompt
+  is none of these. It gets a button that closes it, which says when the folder goes too.
+- **Stop takes a question back.** Nobody can answer it in the archive, and a Stop that
+  left it there offered Stop again for ever. If one stays all the same, the notice offers
+  Restore and not Stop.
+- **One question for all that runs** (`StillRunning`). Whether a folder may go, which
+  conversation the row names, what Stop ends and what the Inbox lists were four
+  questions, and three of them did not know background tasks: a server lost its
+  folder and nothing on the screen said that it ran. A kind of work that is added
+  there is known to all four. Removing or bringing back a worktree by hand, in the
+  sidebar or in History, asks it too and waits for turns and tasks. So does taking back a
+  stopped start: a terminal that runs something or a background task keeps its worktree,
+  and the chat they belong to stays with it, where the person can still reach them.
+- **A folder and not a conversation.** Many old folders have no mark and were used
+  by several conversations, a writer and its reader, and the ownership rule
+  refuses those. Archive and the batch may take one when it holds only packages
+  and build output and every conversation recorded there is archived with none at
+  work. The list names them all. With anything of its own in it the refusal stands.
+- **A review holds for as long as nothing has changed, not for some minutes.** It
+  used to run out after five minutes, and with it every row of a long batch,
+  while asking again showed the old answer. Now asked again means looked again,
+  and the review carries a stamp made of what was seen: which folder, its branch
+  and commit, and every file in it but the inside of `node_modules`. The last look
+  makes that stamp again. The look protects, not the clock.
+- **Gone is done.** Two windows can run the same batch. A folder the other one
+  took is answered as discarded, unless something stands at its place again.
+- **Several at a time, up to half the processors and never more than six**, for
+  the looks and for the removals of a batch. Different folders do not wait for
+  each other, everything else that touches a worktree waits for all of them. The
+  time goes into starting Git, about ten programs for a look and sixteen for a
+  removal, so what is already known is not asked again: which
+  project a folder belongs to, a size measured for a review nothing has changed
+  since, and the second reading of the status when an answer is only shown. Git
+  dropping its entries once at the end was not worth it: that is one of the sixteen,
+  and a batch cut off in the middle would leave folders Git still lists.
+- **Stop only stops, and is there for as long as something runs.** A conversation
+  restored since is stopped and stays where it is; the Stop of a notice about
+  several leaves it alone. Stop holds the queue first, messages set for later
+  included: an agent can report the turn it stopped as one that ended by itself, and
+  the next message would begin unseen. The notice leaves after ten
+  seconds, so the Inbox lists what runs, asked again every five seconds while there
+  is any. A Stop can take ten seconds, so it is said at once that it was taken.
+- **One that fails takes nothing from the others.** After the Stop of several, Restore
+  and the way to the archive stay for all of them, with Stop again beside them.
+- **Every question names the commits it deletes**: Discard, and Storage's own clean-up. Asked
+  again when they changed, like the files.
+- **One look, then one question.** The batch button waits until every folder has
+  been looked into. It used to grow from 5 to 25 under the pointer. A check that
+  hangs may hold it for five seconds, and is then named as left out. Two folders are
+  looked into first and the others after the first answer: six at once share the
+  disk, and the first answer came as late as the sixth.
+- **Whoever takes packages says so**: Archive, Delete everywhere, and Remove when
+  its Undo has ended, which names the conversation, because by then nothing on the
+  screen does.
+- **The batch ends where the person says.** One folder that stays does not stop
+  the rest, Stop ends it after the folders in hand, and closing HarnessDesk leaves
+  each folder whole or gone.
+
+**The known limits:** an `.env` put deep inside `node_modules` is not seen, and
+neither is a change somebody made by hand to a file in an installed package. Both
+go with the packages. A change to keep belongs in a patch file in the project. Code and
+styles in a build folder go by their kind. What a
+terminal runs is read from the system's list of processes. Where that says
+nothing, on Windows for one, an open terminal counts as one that runs something.
+
+**The rule: a folder goes without a question only when it is known what everything in it
+is. What is not known is named, and the folder stays.**
+
+## A worktree is renamed before it is deleted — 2026-12-28
+
+Git deletes a worktree's files one by one, and the desk ended that after thirty
+seconds. On a busy computer a folder of five thousand files was left with 1,937
+of them. From then on the desk read its own deletions as the person's
+uncommitted changes and kept the folder for good. A quit in the middle did the
+same. Putting a worktree back ran into the same limit and showed six thousand
+characters of Git's progress.
+
+- **One way for every removal** (`worktree-removal.ts`): Archive, the batch,
+  Discard, Remove, Storage, Bring back, a put-back that was cut off and a check's
+  own checkout. The folder is renamed, in one step, to a name of ours beside it
+  (`.hd-checking-…`). Then comes the look that decides. With nothing of the
+  person's in it, it gets its second name (`.hd-removing-…`), and Git drops its
+  entry, which it does for a folder that is not there. Only then are the files
+  deleted, without a limit, one folder at a time. The person's answer comes
+  before that last part.
+- **Renamed first, looked at after.** The first version looked and then renamed,
+  and an edit saved in between went with the folder. Going through build output
+  can take seconds, so that happened in three of five tries. After the rename a
+  program that saves by the old path is told that it failed. One that still has
+  the file open, or works inside the folder, writes into it, and the look sees
+  that, because Git's status is its last step. What such a program writes after
+  the look goes, as it does with any deleted folder. The look is the same one
+  the list or the question had, not a smaller one. What would be refused
+  anyway is refused before the rename, so that a folder that stays does not move.
+- **It goes back when anything is found, or Git refuses**, and the message says so.
+  When the rename itself fails (a folder in use on Windows), nothing was touched.
+  Where a program has made the old folder again meanwhile, that one is left alone.
+- **When it cannot go back, everybody says where it is.** That same program can stand in
+  the way of a folder that stays. Then all the work is under our name for it, while
+  Archive said it was kept, the list called it no worktree of this conversation, and
+  Restore opened the program's empty folder and reported success. Now the notice, the row
+  in Archive, Storage and every start name the folder and open it, Restore refuses until
+  the place is free and then puts it back first, and Git's entry stays locked.
+- **What was cut off is settled at the next start**, before anything looks at
+  these folders. Only a folder with the second name was judged, so only that one
+  is ever deleted, and only when its entry is gone. Every other gets its own
+  name back, also when Git no longer knows it. Only names of ours, directly in
+  our own worktrees folder, never a link.
+- **Its entry is locked while it is looked at**, because `git worktree prune`,
+  which Git also runs itself, drops every entry whose folder is missing.
+- **No Git command finds the renamed folder itself.** Some versions of Git write
+  the folder they are run in into their entry. If that happened, the start puts it
+  right.
+- **A folder that is half gone is the person's.** For one day our own record in
+  Git's entry said that a removal had begun, and that missing files were our
+  work. Since the rename nothing of ours leaves a folder half gone, so the record
+  could only be wrong: killed right after writing it, the desk took the person's
+  later deletions for its own.
+- **A checkout made by the person** is not renamed. Git removes it where it is
+  and is given all the time it needs.
+- **Putting back has the limit that creating has**, three minutes. One that is cut
+  off leaves nothing and can be tried again, and the person reads one sentence.
+  What it left is only cleared away when it is proved to hold nothing else: files
+  as their commit has them, or the beginning of one. With anything more the
+  folder stays. Once the person has finished the checkout it is used as it is.
+
+This changes one choice of 2026-12-27, which rejected moving folders aside
+because it reports as gone what still fills the disk. The files are already being
+deleted when the answer comes, and a folder that is whole or gone is worth more
+than a number that is right a minute sooner.
+
+**The rule: a worktree is whole or gone, and nothing goes that was not looked at
+after the last moment somebody could write there by its path.**
 
 ## A worktree merges back into the branch it started from — 2026-12-15
 
@@ -1387,9 +1693,14 @@ writer and check can work away from the project's open checkout.
 Settings › Conversations › Storage measures the conversation database and its
 WAL files, daily snapshots, cached preview bodies and managed checkout containers.
 A bounded asynchronous filesystem walk never follows symlinks. The first read
-answers with Measuring; a host notification supplies the cached result. Cleanup
-and confirmed Discard refresh that measurement. A failed measurement stays
-unavailable with its reason rather than becoming a zero.
+answers with every count, the files and the sizes known from before (2026-12-28;
+until then one slow folder hid all of them). Each worktree's size is kept in the
+index with the identity of its folder, and is measured again after an hour, or a
+day for a kept one, one folder at a time with a host notification for each.
+Cleanup and confirmed Discard take the folder out of the figures and measure
+nothing again. A folder that could not be measured is said to be missing from the
+total rather than counted as a zero. A review of a kept worktree never waits for
+its size.
 
 Cleanup previews inactive worktrees after 30, 60 or 90 days, across conversation
 states. Live, busy, open and pinned conversations are excluded, as is a shared
@@ -1405,7 +1716,7 @@ untracked and ignored inventory before including those checkouts. Confirmation
 is bound to a host-held token over the non-clean inventories. The host recomputes
 eligibility and inventory immediately before removal and checks ownership again
 at the existing Git mutation boundary. A newly dirty tree stays; an inventory
-changed since review is refused. A refusal on one checkout does not stop the rest,
+changed since review is refused, a file put in build output included. A refusal on one checkout does not stop the rest,
 and its reason stays in the result dialog. No worktree is removed in the background,
 no unmanaged checkout is removed, and no branch or conversation is deleted.
 
@@ -12458,8 +12769,9 @@ pages whose servers had gone with their conversations.
   opens neither again.
 - **Discarding a batch does not hold the window.** One folder of installed
   packages takes about twenty seconds, nineteen took seven minutes, all of it
-  under a dialog with nothing to decide. Rejected: moving the folders aside and
-  deleting them later, which would report as gone what still fills the disk.
+  under a dialog with nothing to decide. Moving the folders aside and deleting
+  them later was rejected here and chosen a day later: see "A worktree is renamed
+  before it is deleted".
 
 ## A current account answer keeps a runtime Ready when its usage figures are old — 2026-12-27
 

@@ -29,4 +29,7 @@ export const stat = ((...args: Parameters<typeof files.stat>) => files.stat(...a
 export const existsSync: typeof fs.existsSync = path => disk.existsSync(path)
 export const lstatSync = ((...args: Parameters<typeof fs.lstatSync>) => disk.lstatSync(...args)) as typeof fs.lstatSync
 export const readFileSync = ((...args: Parameters<typeof fs.readFileSync>) => disk.readFileSync(...args)) as typeof fs.readFileSync
+export const renameSync: typeof fs.renameSync = (...args) => disk.renameSync(...args)
+export const rmSync: typeof fs.rmSync = (...args) => disk.rmSync(...args)
+export const writeFileSync: typeof fs.writeFileSync = (...args) => disk.writeFileSync(...args)
 export const realpathNativeSync = (path: string): string => disk.realpathSync.native(path)
