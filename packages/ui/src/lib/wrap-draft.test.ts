@@ -136,6 +136,13 @@ it('takes a stopped Run’s cards as accepted once the Run that went on from it 
   const again = run('run-2', 2, [3, 4], { continues: 'run-1', state: 'stalled', end: null, reason: 'Stopped again.' })
   expect(wrapDraft(view, again, undefined, [stopped, again])).toMatchObject({ interrupted: 'Run needs attention', earlier: false })
   expect(resolutions(wrapDraft(view, again, undefined, [stopped, again]))).toEqual([null, null, null, null])
+  // Nor for an attempt in a worktree of its own, which the next one can leave behind.
+  const isolated = (one: FlowExecution, role = 'writer'): FlowExecution => ({ ...one, document: { format: 'agents', flow: { ...(one.document as { flow: object }).flow,
+    roles: roles.map(each => ({ ...each, grant: each.id === 'writer' ? 'edit' : 'read', isolate: each.id === role })) } } }) as unknown as FlowExecution
+  expect(resolutions(wrapDraft(view, isolated(wentOn), undefined, [isolated(stopped), isolated(wentOn)]))).toEqual([null, null, 'finished', 'finished'])
+  // A reviewer's worktree holds nobody's work.
+  expect(resolutions(wrapDraft(view, isolated(wentOn, 'reviewer'), undefined, [isolated(stopped, 'reviewer'), isolated(wentOn, 'reviewer')]))).toEqual(['finished', 'finished', 'finished', 'finished'])
+  expect(resolutions(wrapDraft({ ...view, goal: { ...view.goal, at: 'a'.repeat(40) } } as GoalView, wentOn, undefined, [stopped, wentOn]))).toEqual([null, null, 'finished', 'finished'])
   const declined = run('run-1', 1, [1, 2], { end: { kind: 'unrouted', card: 2, outcome: 'disagree' } })
   expect(resolutions(wrapDraft(view, wentOn, undefined, [declined, wentOn]))).toEqual([null, null, 'finished', 'finished'])
 })

@@ -19,8 +19,10 @@ export type WrapDraft = {
  *
  * A Run that went on from a stopped one and finished did accept its work: its
  * own end speaks for both, and nobody is asked about the earlier cards one by
- * one. An answer that ended the earlier Run is the exception: what went on
- * from a declined plan went on without it.
+ * one. That holds where both worked in the project's own checkout, so that the
+ * later work was made on the earlier. An attempt in a worktree of its own can
+ * be left behind by the next one, and what went on from a declined plan went
+ * on without it: those are asked about.
  */
 export const wrapDraft = (view: GoalView, execution: FlowExecution | null, evidence: BoardEvidence | undefined,
   runs: readonly FlowExecution[] = []): WrapDraft & { readonly notKept: ReadonlySet<number>; readonly interrupted: string | null; readonly earlier: boolean } => {
@@ -31,10 +33,17 @@ export const wrapDraft = (view: GoalView, execution: FlowExecution | null, evide
     return story.state === 'needs-you' || story.state === 'stopped' ? story.title : null
   }
   const all = [...runs.filter(one => one.id !== execution?.id && one.goal === (execution?.goal ?? one.goal)), ...(execution ? [execution] : [])]
+  // Every Seat of a Team pinned to a commit works in a worktree, whatever its Flow says.
+  const inProject = (run: FlowExecution): boolean => view.goal.at === undefined && run.document.format === 'agents' &&
+    run.base === undefined && run.document.flow.base === undefined && !run.document.flow.roles.some(role => role.kind === 'agent' && role.isolate && role.grant !== 'read')
   const wentOn = new Set<string>()
   if (execution && execution.state !== 'running' && !shortOf(execution)) {
     const byId = new Map(all.map(one => [one.id, one]))
-    for (let before = execution.continues; before && !wentOn.has(before); before = byId.get(before)?.continues) wentOn.add(before)
+    for (let run: FlowExecution | undefined = execution; run && inProject(run) && run.continues && !wentOn.has(run.continues);) {
+      const before: FlowExecution | undefined = byId.get(run.continues)
+      if (before && inProject(before)) wentOn.add(before.id)
+      run = before
+    }
   }
   const unaccepted = new Set<number>()
   let interrupted: string | null = null
