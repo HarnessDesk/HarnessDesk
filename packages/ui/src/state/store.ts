@@ -4399,11 +4399,11 @@ export class AppStore {
   recycleRuntime(runtime: RuntimeId) { return this.transport.request('runtime/recycle', { runtime }) }
 
   /**
-   * Re-asks the active runtime what it offers, now. The new list arrives by
-   * `catalog/changed`; the returned check says whether the binary changed.
+   * Re-asks the specified runtime (the active one by default) what it offers
+   * now. The new list arrives by `catalog/changed`; the returned check says
+   * whether the binary changed.
    */
-  async refreshCatalog(): Promise<InstallationCheck | null> {
-    const runtime = this.#snapshot.activeRuntime
+  async refreshCatalog(runtime = this.#snapshot.activeRuntime): Promise<InstallationCheck | null> {
     if (!runtime) return null
     this.#patch({ catalogRefreshing: true })
     try {
@@ -6115,7 +6115,7 @@ export class AppStore {
       }
       // Choosing a crashed default again is still the restart its health asks for.
       const health = this.#snapshot.healthByRuntime[runtime]
-      if (health?.state === 'unavailable' && health.reason === 'crashed') await this.refreshCatalog()
+      if (health?.state === 'unavailable' && health.reason === 'crashed') await this.refreshCatalog(runtime)
       return
     }
     this.#runtimePicked = true

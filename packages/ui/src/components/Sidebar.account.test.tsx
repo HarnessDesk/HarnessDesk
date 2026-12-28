@@ -3,14 +3,15 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-import { runtimeId, sessionId, sessionKey, type AccountStatus, type RuntimeId, type RuntimeInfo, type UsageLane, type UsageReport } from '@harnessdesk/protocol'
+import { runtimeId, sessionId, sessionKey, type AccountStatus, type HostMethodName, type RuntimeId, type RuntimeInfo, type Session, type UsageLane, type UsageReport, type WireNotification } from '@harnessdesk/protocol'
 
 import { accountKey } from '../lib/accounts'
 import { conditionFor } from '../lib/usage-alerts'
 import { emptyNoticePolicy, withMuted, afterDismiss } from '../lib/notice-policy'
+import { newSessionDraftKey } from '../state/drafts'
 import { emptyWorkbench } from '../state/workbench'
 import { StoreProvider } from '../state/context'
-import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
+import { AppStore, emptySnapshot, type AppSnapshot } from '../state/store'
 import { dismissOverlays } from '../design'
 import { AccountFooter } from './Sidebar'
 
@@ -1181,16 +1182,54 @@ it('keeps the root menu to four actions even with a large account roster', () =>
 })
 
 
-it.each(['ready', 'crashed'] as const)('delegates a %s current account selection so the store can recover a crash', state => {
-  const { selectRuntime } = mount({ healthByRuntime: { [CLAUDE]: state === 'ready' ? { state: 'ready' }
-    : { state: 'unavailable', reason: 'crashed', message: 'The agent exited.' } } })
+it.each(['ready', 'crashed'] as const)('keeps the hand-off draft when reselecting the %s default agent', async state => {
+  const store = new AppStore('ws://localhost:0/')
+  const source: Session = {
+    runtime: CLAUDE, id: sessionId('source'), cwd: '/project',
+    status: { type: 'idle' }, createdAt: 0, updatedAt: 0, itemsLoaded: true, turns: [],
+  }
+  const answers: Partial<Record<HostMethodName, unknown>> = {
+    'session/read': source,
+    'session/resume': source,
+    'runtime/health': { state: 'ready' },
+    'runtime/account': signedIn('dev@example.com'),
+    'runtime/sessionDefaults': [],
+    'runtime/refreshCatalog': { installation: null, refreshed: true, checkedAt: 1 },
+  }
+  const request = vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName) => answers[method] ?? null) as never)
+  const { handlers } = store.transport as unknown as { handlers: { onNotification: (one: WireNotification) => void } }
+  for (const info of [claude, codex]) handlers.onNotification({ method: 'runtime/added', params: { info } })
+  await store.selectRuntime(CLAUDE)
+  expect(await store.openSession(source.id, { runtime: CLAUDE })).toBe(true)
+  await store.handOff(CODEX)
+  if (state === 'crashed') handlers.onNotification({ method: 'runtime/healthChanged', params: {
+    runtime: CLAUDE, health: { state: 'unavailable', reason: 'crashed', message: 'The agent exited.' },
+  } })
+  const draft = store.getSnapshot()
+  expect(draft).toMatchObject({ defaultRuntime: CLAUDE, activeRuntime: CODEX, draftHandoff: { sessionId: source.id } })
+  const draftKey = newSessionDraftKey(draft)
+  const text = 'Keep this instruction for the hand-off.'
+  store.drafts.setLive(draftKey, { text, attachments: [] })
+  act(() => root.render(<StoreProvider store={store}>
+    <AccountFooter onOpenSettings={vi.fn()} onOpenUsage={vi.fn()} onSignIn={vi.fn()} />
+  </StoreProvider>))
+
   click(row())
   const parent = document.querySelector('[role="menuitem"][data-current]')!
   click(parent)
   const current = [...document.querySelectorAll('[role="menuitem"][data-current]')].find(item => item !== parent)!
-  click(current)
-  expect(selectRuntime).toHaveBeenCalledExactlyOnceWith(CLAUDE)
+  expect(document.body.textContent).toContain('Run new sessions as')
+  request.mockClear()
+  await act(async () => current.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+
+  expect(request.mock.calls).toEqual(state === 'crashed' ? [['runtime/refreshCatalog', { runtime: CLAUDE }]] : [])
   expect(document.querySelector('[role="menu"]')).toBeNull()
+  expect(document.querySelector('[role="alertdialog"]')).toBeNull()
+  const after = store.getSnapshot()
+  expect(after).toMatchObject({ defaultRuntime: CLAUDE, activeRuntime: CODEX })
+  expect(after.draftHandoff).toBe(draft.draftHandoff)
+  expect(after.draftIds).toBe(draft.draftIds)
+  expect(store.drafts.live(newSessionDraftKey(after))?.text).toBe(text)
 })
 
 it('keeps distinct reporting accounts recognizable in Usage without repeating full addresses', () => {
