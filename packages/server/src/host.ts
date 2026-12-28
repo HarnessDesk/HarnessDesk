@@ -5263,7 +5263,8 @@ export class Host {
     for (const one of await filesSetAside(this.#state.directory)) await this.#tellFileSetAside(one)
     for (const { what, file, since, error } of await filesUnreadable(this.#state.directory)) {
       // Triggers say it themselves, with what it means for them.
-      if (basename(file) !== TRIGGER_PREFERENCES_FILE) await this.#keepFileNotice('unreadable', file, since, `${what} could not be read.`, error.message)
+      const name = basename(file)
+      if (name !== TRIGGER_PREFERENCES_FILE) await this.#keepFileNotice('unreadable', file, since, `${what} could not be read.`, error.message)
     }
   }
 
@@ -12274,8 +12275,10 @@ export class Host {
   #worktreeTurn(record: SessionRecord, now: 'started' | 'ended'): void {
     const tree = this.#presentWorktree(record)
     if (now === 'started') { if (tree) this.#listedWorktrees.turnStarted(tree); return }
-    const shared = tree && this.registry.all().some(other => other !== record && isBusy(other.session) &&
-      this.#presentWorktree(other)?.path === tree.path)
+    const shared = tree && this.registry.all().some(other => {
+      const its = other !== record && isBusy(other.session) ? this.#presentWorktree(other) : null
+      return its !== null && samePath(its.path, tree.path)
+    })
     const root = tree?.root ?? this.#sessionIndex.get(record.runtime, record.session.id)?.repo?.root
     // The last conversation to end its turn in a worktree is the one that asks.
     const asked = tree && !shared ? this.#listedWorktrees.turnEnded(tree) : root ? this.#listedWorktrees.settled(root) : null

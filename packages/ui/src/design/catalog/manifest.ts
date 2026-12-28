@@ -70,6 +70,7 @@ const EXAMPLE_CONSUMER: Readonly<Record<string, string>> = {
 }
 
 const PRIMITIVE_CONSUMER: Readonly<Record<string, string>> = {
+  'name-truncate': 'packages/ui/src/components/Sidebar.tsx',
   'state-mark': 'packages/ui/src/components/TeamOverview.tsx',
   timeline: 'packages/ui/src/components/RunView.tsx',
   'timeline-cards': 'packages/ui/src/components/RunView.tsx',
@@ -129,6 +130,7 @@ const KEY_VALUE_CONSUMERS = [
 ] as const
 
 const MODULE_EXAMPLE_CONSUMER: Readonly<Record<string, string>> = {
+  'name-truncate': 'packages/ui/src/design/explorer/boards-compositions.tsx',
   timeline: 'packages/ui/src/design/explorer/boards-compositions.tsx',
   'timeline-cards': 'packages/ui/src/design/explorer/boards-compositions.tsx',
   'flow-step': 'packages/ui/src/preview/frames-flow-overlay.tsx',
@@ -167,7 +169,7 @@ const COMPOUND_COVERAGE_EXEMPTIONS = new Set([
   'BoardCard', 'TeamsBoard', 'alert-dialog', 'avatar', 'avatar-stack', 'bar', 'board',
   'breadcrumb', 'card', 'chart', 'checkbox', 'composer',
   'data-table', 'delta', 'dialog', 'disclosure-chevron', 'dropdown-menu', 'empty-state', 'field', 'group-label',
-  'hover-card', 'key-value', 'label', 'list-row', 'popover', 'progress',
+  'hover-card', 'key-value', 'label', 'list-row', 'name-truncate', 'popover', 'progress',
   'radio-group', 'resize-handle', 'scroll-area', 'select', 'separator', 'sortable-list',
   'spark', 'state-mark', 'stepper', 'timeline', 'timeline-cards', 'table', 'toast', 'tool-pane', 'tooltip',
   'Settings', 'ModalDialog', 'DialogForm', 'ApprovalDialog', 'ConfirmDialog', 'Lightbox', 'ImageAttachmentStrip', 'Menu',
@@ -246,6 +248,7 @@ const VARIANTS: Readonly<Record<string, readonly CatalogVariant[]>> = {
   'empty-state': ['panel', 'inline', 'row'],
   field: ['default'],
   'group-label': ['default'],
+  'name-truncate': ['default'],
   'hover-card': ['default'],
   'icon-tile': ['default', 'bare'],
   input: ['default', 'quiet', 'bare', 'filled', 'chrome', 'code'],
@@ -402,6 +405,7 @@ const STATES: Readonly<Record<string, readonly CatalogState[]>> = {
   'empty-state': ['empty', 'loading', 'error'],
   field: ['default', 'focus-visible', 'disabled', 'error'],
   'group-label': ['default'],
+  'name-truncate': ['default', 'long-title'],
   'hover-card': ['closed', 'open'],
   'icon-tile': ['default', 'hover', 'selected'],
   input: ['default', 'focus-visible', 'disabled', 'error'],
@@ -764,6 +768,7 @@ const UI_SYMBOLS: Readonly<Record<string, readonly string[]>> = {
   'menu-row': ['MenuListboxOption', 'MenuPresentation', 'MenuRowContent'],
   'native-select': ['NativeSelect'],
   'popover': ['Popover', 'PopoverPopup', 'PopoverPortal', 'PopoverPositioner', 'PopoverTrigger'],
+  'name-truncate': ['NameTruncate'],
   'progress': ['Progress', 'ProgressMark', 'ProgressStack'],
   'radio-group': ['RadioGroup', 'RadioGroupItem'],
   'resize-handle': ['ResizeHandle'],
@@ -1006,6 +1011,7 @@ export const CANONICAL_UI_MODULES = [
   ['message', 'message', 'Chat message part: row, alignment, content and footer'],
   ['native-select', 'control', 'Native finite-choice select'],
   ['popover', 'propagation', 'Base UI anchored popup parts'],
+  ['name-truncate', 'left-column', 'One line of a name, cut between its words, that keeps the part telling it from its neighbours'],
   ['progress', 'readings', 'Progress and usage meter'],
   ['radio-group', 'control', 'Single-choice radio behavior'],
   ['resize-handle', 'panels', 'Keyboard-accessible resize seam'],

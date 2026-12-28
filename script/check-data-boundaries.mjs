@@ -112,6 +112,7 @@ export const READERS = new Map([
 /** A sign-in file name that, in this one module, is not an agent's. */
 export const NOT_SIGN_IN = [
   { file: 'packages/server/src/host.ts', name: 'credentials.json', reason: "HarnessDesk's own sealed credential store in its state folder" },
+  { file: 'packages/server/src/home-file.ts', name: 'credentials.json', reason: "the same store of HarnessDesk's own, named to tell the person which of its files could not be read" },
 ]
 
 /** The clients that talk to the HarnessDesk account service and relay. */

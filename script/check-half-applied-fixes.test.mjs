@@ -200,3 +200,8 @@ export const isDirectory = async (path: string): Promise<boolean> => {
   assert.equal(issues[0].rule, 'unpinned-duplicate-helper')
 })
 
+test('two paths that were both made canonical may be compared, one alone may not', () => {
+  const code = (right) => `export const samePath = (left: string, right: string) => left === right || canonicalPath(left) === ${right}\n`
+  assert.deepEqual(checkRawPathComparisons(code('canonicalPath(right)'), 'packages/server/src/path-identity.ts'), [])
+  assert.equal(checkRawPathComparisons(code('rightPath'), 'packages/server/src/path-identity.ts').length, 1)
+})
