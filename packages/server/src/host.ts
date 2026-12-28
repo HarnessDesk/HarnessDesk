@@ -3907,6 +3907,7 @@ export class Host {
                 if (given) args[2] = given
               }
               const result = await Reflect.apply(member, target, args)
+              if (key === 'logout') accountReads.authCompleted()
               const creation = requested()
               if (branchOfRestricted || (creation && (creation.route || creation.ephemeral || creation.requestedCeiling || creation.attachments || creation.runtimeServers ||
                   creation.environment))) {
@@ -6367,8 +6368,6 @@ export class Host {
   async #mayGoOn(agent: string): Promise<boolean> {
     return await this.#personHere() || await this.#leadManager().mayWorkAlone(agent)
   }
-  /** Counts what each agent said about its sign-in changing, so a reading that ran across one is not taken for either side of it. */
-  readonly #signIns = new Map<string, number>()
   /**
    * Who is signed in to an agent, to tell its accounts apart after a limit (`carry-on/same-account.ts`); never kept as it
    * is. Null for an agent with no account to tell, empty for one that could not say.
@@ -6377,7 +6376,7 @@ export class Host {
    * the turn may have been either one's. `now` starts an agent at rest, which would answer with the account it last had.
    */
   async #signedInAs(id: string, when: 'turnEnds' | 'now'): Promise<CarryOnAccount | null> {
-    const at = this.#signIns.get(id), runtime = this.#runtimes.get(runtimeId(id))
+    const reads = this.#accountReads.get(id), at = reads?.revision, runtime = this.#runtimes.get(runtimeId(id))
     if (!runtime) return {}
     const none = () => !runtime.info.capabilities.account || !!this.#infoOf(runtime).slot?.gateway
     if (none()) return null
@@ -6396,14 +6395,14 @@ export class Host {
     }
     if (when === 'turnEnds') {
       const who = await within(look())
-      return who && this.#signIns.get(id) === at ? who : {}
+      return who && reads?.revision === at ? who : {}
     }
     await within(this.#ensureStarted(runtime))
     return await within((async () => {
       // An agent tells of its sign-in as it comes up, often while it is being asked: then it is asked once more.
       for (let tries = 0; tries < 3; tries++) {
-        const before = this.#signIns.get(id), who = await look()
-        if (this.#signIns.get(id) === before) return who
+        const before = reads?.revision, who = await look()
+        if (reads?.revision === before) return who
       }
       return {}
     })()) ?? {}
@@ -8487,6 +8486,7 @@ export class Host {
       runtimes: () => this.#inAccountOrder([...this.#runtimes.values()]).map(runtime => String(runtime.info.id)),
       mayGoOn: id => this.#mayGoOn(id),
       signedInAs: (id, when) => this.#signedInAs(id, when),
+      signInFence: id => this.#accountReads.get(id)?.signInFence() ?? (() => false),
       rank: id => { const report = this.#usageService.cached(runtimeId(id)); return paceRankOf(report ? [report] : [], Date.now()) },
       meter: async id => {
         let timer: ReturnType<typeof setTimeout> | undefined
@@ -16828,13 +16828,15 @@ export class Host {
     }
     if (event.type === 'account/changed') {
       this.#signInRequired.delete(runtime)
-      if (!event.background) this.#signIns.set(runtime, (this.#signIns.get(runtime) ?? 0) + 1)
-      if (!event.pendingReadsCurrent) this.#accountReads.get(runtime)?.invalidate()
+      const reads = this.#accountReads.get(runtime)
+      if (!event.background) reads?.notice(event.pendingReadsCurrent)
+      else if (!event.pendingReadsCurrent) reads?.invalidate()
       // The first observation can be a runtime's startup state, not a change of account.
       if (this.#usage?.asked(runtime)) void this.#usage.forgetHistory(runtime)
       // A sign-in change can lift the limit a card asks about; a background refresh of observations cannot (#2377).
       if (!event.background && !this.#disposed) void this.#carryOn.accountChanged(String(runtime)).catch(() => {})
     }
+    if (event.type === 'account/loginCompleted' && event.success) this.#accountReads.get(runtime)?.authCompleted()
     if (event.type === 'catalog/changed' || event.type === 'runtime/options') {
       const owner = this.#runtimeSources.get(String(runtime))
       if (owner?.observations && owner.health().state === 'ready') this.#recordObservations(owner, owner.observations())

@@ -136,6 +136,8 @@ export interface CarryOnPorts {
    * and could not say. `turnEnds` is asked in the moment a turn ends: a sign-in that changes before the answer makes it empty.
    */
   readonly signedInAs: (runtime: string, when: 'turnEnds' | 'now') => Promise<CarryOnAccount | null>
+  /** Whether the runtime's sign-in stays current from the moment this is called. */
+  readonly signInFence: (runtime: string) => () => boolean
   /** A fresh meter read of one account, null when it has none. */
   readonly meter: (runtime: string) => Promise<CarryOnMeter | null>
   readonly models: (runtime: string) => Promise<readonly ModelInfo[]>
@@ -211,6 +213,7 @@ interface Opened {
 }
 
 const PERSON_FIRST = 'You sent a message first.'
+const CONTINUE_ACCOUNT_UNKNOWN = 'The account signed in changed, or could not be checked'
 
 /** Whether a turn ended in a way carry-on may take: failed on a limit, or failed saying nothing, and not being retried. */
 export const carryOnMayTake = (turn: { readonly status: string; readonly error?: TurnError | null }): boolean => {
@@ -564,6 +567,13 @@ export class CarryOnService {
     return accountNow(record.incidentId, () => this.ports.signedInAs(record.runtime, 'now'))
   }
 
+  /** Null means a sign-in changed during this read, so opening the conversation cannot recover the answer. */
+  async #readContinueAccount(record: CarryOnRecord): Promise<CarryOnAccount | undefined | null> {
+    const stillSignedIn = this.ports.signInFence(record.runtime)
+    const account = await this.#who(record)
+    return stillSignedIn() ? account : null
+  }
+
   async #goOn(record: CarryOnRecord, fence: Fence, pressed = false): Promise<void> {
     // Someone is already using the conversation: their message is the continuation.
     if (this.ports.busy(record.runtime, record.sessionId)) await this.#settle(record, { state: 'cleared', nextAt: null })
@@ -914,7 +924,8 @@ export class CarryOnService {
   decide(decision: CarryOnDecision): Promise<CarryOnIncidentView> {
     // A yes is for the account signed in as it is said, not for whoever is by the time its turn comes.
     const about = decision.choice === 'continue' || decision.choice === 'wait' ? this.#incidents.byId(decision.incidentId) : undefined
-    const pressed = about?.state === 'asked' ? this.#who(about) : undefined
+    const pressed = decision.choice === 'continue' && about?.state === 'asked' ? this.#readContinueAccount(about) : undefined
+    const waiting = decision.choice === 'wait' && about?.state === 'asked' ? this.#who(about) : undefined
     return this.#incidents.serial(async () => {
       const record = this.#incidents.byId(decision.incidentId)
       const stale = (current: CarryOnRecord | undefined) => new CarryOnStaleError(
@@ -926,7 +937,9 @@ export class CarryOnService {
       if (decision.choice === 'continue') {
         if (!this.#back(record)) throw stale(record)
         this.#cancelTimer(carryOnKey(record.runtime, record.sessionId))
-        await this.#goOn({ ...record, account: await (pressed ?? this.#who(record)) }, fence, true)
+        const account = await (pressed ?? this.#readContinueAccount(record))
+        if (account === null) return this.#view(await this.#settle(record, { nextAt: null, agreed: undefined, note: CONTINUE_ACCOUNT_UNKNOWN }))
+        await this.#goOn({ ...record, account }, fence, true)
         return this.#view(this.#incidents.byId(record.incidentId) ?? record)
       }
       const { otherAgents } = this.ports.policy(record.agent)
@@ -942,7 +955,7 @@ export class CarryOnService {
       const action: CarryOnAction = input ? decide(input, this.#now()) : { kind: 'stop', phase: 'stopped', note: 'You stopped it' }
       const kind = action.kind === 'move' ? 'move' : action.kind === 'wait' ? 'wait' : action.kind === 'stop' ? 'stop' : undefined
       // Choosing to wait is the yes for this one reset, and is kept with it.
-      const who = action.kind === 'wait' ? await (pressed ?? this.#who(record)) : undefined
+      const who = action.kind === 'wait' ? await (waiting ?? this.#who(record)) : undefined
       const agreed: CarryOnRecord = action.kind === 'wait' ? { ...record, agreed: true, account: isTold(who) ? who : record.account ?? who } : record
       const reserved = kind ? await this.#reserve(agreed, kind === 'move' ? 2 : 1, kind) : record
       if (!reserved) return this.#view(record)
@@ -1165,7 +1178,7 @@ export class CarryOnService {
       }
       if (other && !admitted) {
         sending = await this.#cancelStaged(sending)
-        await this.#settleReserved(sending, { state: 'asked', nextAt: null, note: pressed ? 'The account signed in changed, or could not be checked' : 'The account signed in may not be the one that ran out' }); return
+        await this.#settleReserved(sending, { state: 'asked', nextAt: null, note: pressed ? CONTINUE_ACCOUNT_UNKNOWN : 'The account signed in may not be the one that ran out' }); return
       }
       // Before its marker is staged nothing can have been sent: the question stands, with every answer still open.
       if (sending.reservation?.stage === 'reserved') { await this.#settleReserved(sending, { state: 'asked', nextAt: null, note: 'It could not be opened again; nothing was sent' }); return }

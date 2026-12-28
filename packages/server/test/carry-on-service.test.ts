@@ -93,6 +93,7 @@ const rig = async (t: TestContext, options: {
     runtimes: () => available,
     mayGoOn: async () => !options.away,
     signedInAs: async () => state.signedInAs,
+    signInFence: () => () => true,
     rank: () => ({ tier: 1, resetsAt: null }),
     meter: async () => ({ reached: options.reached ?? true, blocked: options.reached ?? true, resetsAt: options.resetsAt === undefined ? null : options.resetsAt, known: true }),
     models: async (): Promise<readonly ModelInfo[]> => [],

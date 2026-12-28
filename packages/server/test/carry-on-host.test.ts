@@ -249,6 +249,81 @@ test('after a reset with nobody there the desk asks and sends nothing, and goes 
   await r.client.until(() => goneOn(r) === 1, 5_000, 'the conversation to go on')
 })
 
+for (const [during, changed] of [
+  ['a notice of a different account', true],
+  ['sign-in completion without an account notice', true],
+  ['sign-out completion without an account notice', true],
+  ['a startup notice of the same account', false],
+  ['an anonymous sign-in notice', true],
+  ['a notice after an unchecked account read', true],
+  ['a notice on the first account read', false],
+  ['no notice', false],
+] as const) {
+  test(`Continue ${changed ? 'asks again' : 'goes on'} after a slow account read with ${during}`, async t => {
+    const firstRead = during === 'a notice on the first account read'
+    const r = await rig(t, { account: !firstRead, sibling: false, hereMs: 1 })
+    const read = during === 'an anonymous sign-in notice'
+      ? async () => ({ accounts: [{ kind: 'agent' as const, label: 'Signed in', anonymous: true }], signInMethods: [] })
+      : r.primary.getAccount.bind(r.primary)
+    const previousRead = t.mock.method(r.primary, 'getAccount', during === 'a notice after an unchecked account read'
+      ? async () => ({ accounts: [], signInMethods: [], unchecked: true }) : read)
+    await prefer(r, 'ask')
+    await stuckFor(r, 1_000)
+    await r.client.until(() => changes(r).some(one => one?.choices.continue === true), 10_000, 'the reminder')
+    const { incidentId } = changes(r).findLast(one => one?.choices.continue === true)!
+    if (firstRead) {
+      assert.equal(previousRead.mock.callCount(), 0)
+      Object.assign(r.primary.info, { capabilities: { ...r.primary.info.capabilities, account: true } })
+    }
+    let release!: () => void
+    const held = new Promise<void>(resolve => { release = resolve })
+    let reads = 0, signedIn = false
+    r.primary.getAccount = async () => {
+      const attempt = ++reads
+      if (attempt === 1) await held
+      if (during === 'a notice after an unchecked account read' && attempt === 2) {
+        return { accounts: [], signInMethods: [], unchecked: true }
+      }
+      return signedIn ? { accounts: [{ kind: 'apiKey', label: 'dev@example.com' }], signInMethods: [] } : read()
+    }
+
+    const answer = r.client.call('carryOn/decide', { incidentId, choice: 'continue', always: false })
+    try {
+      await r.client.until(() => reads > 0, 5_000, 'the pending account read')
+      switch (during) {
+        case 'a notice of a different account':
+          signedIn = true
+          r.primary.emit({ type: 'account/changed', runtime: PRIMARY })
+          break
+        case 'sign-in completion without an account notice':
+          signedIn = true
+          r.primary.emit({ type: 'account/loginCompleted', runtime: PRIMARY, loginId: 'fake-login', success: true })
+          break
+        case 'sign-out completion without an account notice':
+          r.primary.logout = async () => { r.primary.loggedOut = true }
+          await r.client.call('runtime/logout', { runtime: PRIMARY })
+          break
+        case 'a startup notice of the same account':
+        case 'an anonymous sign-in notice':
+        case 'a notice after an unchecked account read':
+        case 'a notice on the first account read':
+          r.primary.emit({ type: 'account/changed', runtime: PRIMARY })
+          break
+      }
+    } finally { release() }
+    const { incident } = await answer as { incident: CarryOnIncidentView }
+    if (changed) {
+      assert.equal(goneOn(r), 0, 'the new account was never approved')
+      assert.equal(incident.state, 'asked')
+      assert.equal(incident.choices.continue, true)
+      assert.equal(incident.note, 'The account signed in changed, or could not be checked')
+      if (during === 'sign-out completion without an account notice') return
+      await r.client.call('carryOn/decide', { incidentId, ...(incident.question === undefined ? {} : { question: incident.question }), choice: 'continue', always: false })
+    }
+    assert.equal(goneOn(r), 1)
+  })
+}
+
 test('after a reset the desk goes on by itself for an agent let work while the person is away, with the Lead off', async t => {
   const r = await rig(t, { sibling: false, hereMs: 1 })
   await prefer(r, 'ask')
