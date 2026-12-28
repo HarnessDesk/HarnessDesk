@@ -2132,9 +2132,13 @@ Escape, Tab or a click outside leave it on the picker.
   When any is refused, or the start's folder does not take one, the message is
   not sent, and one notice names each. Until the chat is open its draft takes no
   other pick, and the controls say why on hover. **Stop** or Escape ends the
-  start. A message that was not sent, stopped or refused, is back in the box
-  with its attachments; when newer words are there, they stay and the message
-  waits beside them under **Restore**.
+  start at any wait before the message is handed over: the page is as it was
+  when Send was pressed, and the chat and worktree made for it are taken away. A
+  worktree that was there before is left alone. A message that was not sent,
+  stopped or refused, is back in the box with its attachments; when newer words
+  are there, they stay and the message waits beside them under **Restore**. The
+  reason, such as that it may have arrived, stays with the message until it is
+  sent or cleared, also after a reload.
   The Permissions chip names the choice the person moved off the adapter's
   `recommendedValue` (Codex's approvals rather than its sandbox, once changed),
   else the first permission option.
@@ -3104,11 +3108,14 @@ Inbox suppresses the same live occurrence, including after reopening the desk.
 
 If a first message cannot start its session after the person opens other work,
 it waits under **Needs you** in the Inbox. Open the row to review the message
-and attachments, retry the send, or discard the message. Retry uses the
-worktree already made for that message, and the model and settings it was sent
-with, and leaves the current work in view. A first message that was still on its
-way when the window reloaded waits there too, with its attachments; if its
-images were too large to keep, opening the row says so.
+and attachments, retry the send, or discard the message. Retry starts where the
+message was sent to start, a new worktree or a commit to test included, or says
+why it cannot and starts nothing. It goes on with a worktree or chat already
+made for the message and leaves the current work in view. When the agent refused
+its settings, the row names the ones Retry uses instead: the last the agent
+took. A first message still on its way when the window reloads waits there too,
+with its attachments; images too large to keep are named. Closing the window or
+quitting loses it, as it loses unsent drafts.
 The Inbox shows when a local copy is still waiting for the desk to save it.
 If the desk cannot confirm whether a retry was accepted, it opens the
 conversation so the person can check what arrived.

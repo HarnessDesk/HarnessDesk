@@ -26,7 +26,7 @@ export function cacheFailedStart(id: string, start: FailedStart | null): boolean
     localStorage.setItem(PREFIX + id, JSON.stringify(start))
     return true
   } catch {
-    clearCachedFailedStart(id)
+    // Full or unavailable. An older copy of the same message is still better than none.
     return false
   }
 }
@@ -37,17 +37,24 @@ export function clearCachedFailedStart(id: string): void {
 
 const STARTING = 'harnessdesk:starting-first-message:'
 
+/** The most every message on its way may take together with its images: this storage also holds the unsent drafts. */
+export const STARTING_ROOM = 1_000_000
+
 /**
  * Keeps a first message for a reload of this window while its chat is still being made. In this window's own storage:
- * another window must not take a message that is on its way for one that failed. A picture too big for that storage is
- * left out rather than the words with it.
+ * another window must not take a message that is on its way for one that failed. Images that would take the room of the
+ * drafts are left out, and named.
  */
 export function keepStart(start: FailedStart): void {
-  const input = start.input.filter(part => part.type !== 'image')
-  const smaller = { ...start, input, detail: `${start.detail} Its images were too large to keep.` }
-  for (const record of input.length < start.input.length ? [start, smaller] : [start]) {
-    try { sessionStorage.setItem(STARTING + start.id, JSON.stringify(record)); return } catch { /* Full or unavailable. */ }
-  }
+  const images = start.input.flatMap(part => part.type === 'image' ? [part.name ?? 'an image'] : [])
+  const words = { ...start, input: start.input.filter(part => part.type !== 'image'),
+    detail: `${start.detail} Too large to keep: ${images.join(', ')}.` }
+  try {
+    let used = 0
+    for (const key of Object.keys(sessionStorage)) if (key.startsWith(STARTING) && key !== STARTING + start.id) used += sessionStorage.getItem(key)?.length ?? 0
+    const whole = JSON.stringify(start)
+    sessionStorage.setItem(STARTING + start.id, images.length > 0 && used + whole.length > STARTING_ROOM ? JSON.stringify(words) : whole)
+  } catch { /* Full or unavailable: what is kept already stays. */ }
 }
 
 export function dropStart(id: string): void {

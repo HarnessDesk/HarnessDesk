@@ -32,7 +32,7 @@ export const FailedStartDialog = ({ start, onClose }: { start: FailedStart; onCl
     }
   })
   const folder = start.place.cwd
-  const location = start.session ? 'Folder' : start.place.worktree ? 'New worktree in' : 'Starts in'
+  const location = start.session ? 'Folder' : start.place.worktree ? 'New worktree in' : start.place.testCommit ? 'Tests a commit of' : 'Starts in'
   return <Dialog title={unconfirmed ? 'First message unconfirmed' : 'First message not sent'} size="md" onClose={onClose}
     description={unconfirmed ? 'Check the conversation before sending again.' : homeRelativeText(start.detail, home)} scrollDescription
     footer={<>

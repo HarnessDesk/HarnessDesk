@@ -449,7 +449,7 @@ it('takes away a conversation that arrives after its start was stopped', async (
   expect(await sent).toBe(false)
   made[0]!.resolve(MADE)
   await settle()
-  expect(asked('session/remove')).toEqual([{ runtime: AGENT, sessionId: 'new', removed: true }])
+  expect(asked('session/remove')).toEqual([{ runtime: AGENT, sessionId: 'new', removed: true, unsent: true }])
   expect(asked('turn/queue')).toEqual([])
   expect(store.getSnapshot().activeSessionKey).toBeNull()
 })
@@ -570,24 +570,6 @@ it('judges a pick for the next chat in that chat\u2019s folder, not in the folde
   expect(await sent).toBe(true)
 })
 
-it('uses the worktree a stopped start was still making when Send is pressed again', async () => {
-  const { store, load, answerAll, hold, asked, draft } = await rig()
-  await load()
-  await store.armWorktree(REPO.path, 'parser fix')
-  const trees = hold('worktree/create')
-  const first = store.queue(WORDS)
-  await vi.waitFor(() => expect(trees).toHaveLength(1))
-  store.stopStart(draft())
-  expect(await first).toBe(false)
-  const second = store.queue(WORDS)
-  await settle()
-  expect(trees, 'the same worktree is not asked for twice').toHaveLength(1)
-  trees[0]!.resolve({ path: '/trees/parser-fix', branch: 'parser-fix', head: 'abc', isMain: false, managed: true })
-  await answerAll()
-  expect(await second).toBe(true)
-  expect(asked('session/create')).toMatchObject([{ options: { cwd: '/trees/parser-fix' } }])
-})
-
 it('tries a message again from the Inbox on what its button said, whatever is picked since', async () => {
   const { store, load, answerAll, hold, created } = await rig({ model: 'small', effort: 'high' })
   await load()
@@ -607,14 +589,4 @@ it('tries a message again from the Inbox on what its button said, whatever is pi
   made[1]!.resolve(MADE)
   await again
   expect(created()).toEqual([{ model: 'small', effort: 'high' }, { model: 'small', effort: 'high' }])
-})
-
-it('never gives two chats that both start the same worktree', async () => {
-  const { store, load, hold } = await rig()
-  await load()
-  const trees = hold('worktree/create')
-  void store.newSession({ runtime: AGENT, cwd: REPO.path, worktree: 'parser fix' })
-  void store.newSession({ runtime: AGENT, cwd: REPO.path, worktree: 'parser fix' })
-  await settle()
-  expect(trees).toHaveLength(2)
 })

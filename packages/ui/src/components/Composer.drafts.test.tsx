@@ -6,6 +6,7 @@ import { contributionId, pluginInstanceId, deskContextContent, itemId, runtimeId
 
 import { PaneProvider, StoreProvider, useSnapshot } from '../state/context'
 import { draftsOf, newSessionDraftKey, UNSCOPED_RECOVERY_KEY } from '../state/drafts'
+import { FirstStart } from '../state/first-start'
 import { only, panes, sessionOf } from '../state/layout'
 import { emptyWorkbench, focusedMount } from '../state/workbench'
 import { AppStore, emptySnapshot, type AppSnapshot } from '../state/store'
@@ -801,6 +802,8 @@ describe('folderless drafts (#1727)', () => {
       attachments: [{ id: 'ref', name: 'Reference', path: 'reference', kind: 'context', contextId: 'issue-picker', ref: 'issue:1' }],
     })
     drawNewSessionDraft()
+    // As the store does it: the page is taken down as it is at the call.
+    Object.assign(store, { pressStart: () => new FirstStart({ place: { workspace: currentSnapshot.workspace } } as never), endStart: () => {} })
     let finish!: (context: { text: string; label: string }) => void
     const pending = new Promise(resolve => { finish = resolve })
     vi.mocked(store.transport.request).mockImplementationOnce(() => pending as never)
@@ -812,6 +815,8 @@ describe('folderless drafts (#1727)', () => {
     await act(async () => finish({ text: 'Issue details', label: 'Issues' }))
     // Where it starts was settled by the press (`pressStart`), so nothing more is asked of the person.
     expect(store.queue).toHaveBeenCalledOnce()
+    const start = vi.mocked(store.queue).mock.calls[0]![6]
+    expect(start?.page.place.workspace?.path, 'the project it was sent in').toBe(snapshot.workspace?.path)
     expect(JSON.stringify(vi.mocked(store.queue).mock.calls[0]![0])).toContain('Issue details')
     expect(textarea().value).toBe('')
     await act(async () => settle(true))

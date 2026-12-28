@@ -8,7 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { contributionId, pluginInstanceId, runtimeId, sessionId, sessionKey, type ConfigOption, type HostMethodName, type RuntimeInfo } from '@harnessdesk/protocol'
 import type { TransportEvents } from '../lib/transport'
 import { StoreProvider } from '../state/context'
-import { newSessionDraftKey } from '../state/drafts'
+import { Drafts, newSessionDraftKey } from '../state/drafts'
 import { AppStore } from '../state/store'
 import { Composer } from './Composer'
 
@@ -144,13 +144,20 @@ const withContext = async (resolve: () => unknown) => {
 
 it('starts where Send was pressed when the person leaves while the context is still being read', async () => {
   let read!: (value: unknown) => void
+  const git = { branch: 'main', sha: 'abc' }
+  answers['workspace/open'] = (params) => ({ ...(params['path'] === OTHER.path ? OTHER : REPO), git })
+  answers['worktree/create'] = (params) => ({ path: `/trees${String(params['root'])}`, branch: 'task', head: 'abc', isMain: false, managed: true })
+  await act(async () => { await store.openWorkspace(REPO.path) })
   await withContext(() => new Promise((resolve) => { read = resolve }))
+  await act(async () => { await store.armWorktree(REPO.path, 'task') })
   await press('Enter')
   await act(async () => { await store.openWorkspace(OTHER.path) })
   await act(async () => { await store.setOption('model', 'small') })
   await act(async () => read({ text: 'The drawer closes too soon.', label: 'Issues' }))
   await rest()
-  expect(asked('session/create')).toMatchObject([{ options: { cwd: REPO.path } }])
+  // The worktree is made of the project Send was pressed in.
+  expect(asked('worktree/create')).toMatchObject([{ root: REPO.path }])
+  expect(asked('session/create')).toMatchObject([{ options: { cwd: `/trees${REPO.path}` } }])
   expect(JSON.stringify(asked('session/create'))).not.toContain('small')
   expect(JSON.stringify(asked('turn/queue'))).toContain('The drawer closes too soon.')
   expect(store.getSnapshot().workspace?.path).toBe(OTHER.path)
@@ -168,4 +175,58 @@ it('can be stopped while the context is still being read, with the words where t
   // Send is Send again, not held behind the one that was stopped.
   await press('Enter')
   expect(asked('context/resolve')).toHaveLength(2)
+})
+
+const drawAgain = async () => {
+  act(() => root.unmount())
+  root = createRoot(container)
+  await act(async () => root.render(<StoreProvider store={store}><Composer onChooseProject={() => {}} /></StoreProvider>))
+  await rest()
+}
+
+it('warns that a message may have arrived for as long as it is in the box, also drawn again and after a reload', async () => {
+  answers['turn/queue'] = () => { throw Object.assign(new Error('The connection was lost.'), { unanswered: true }) }
+  await press('Enter')
+  await rest()
+  expect(container.textContent).toContain('may have arrived')
+  await drawAgain()
+  expect(box().value).toBe('Fix the parser')
+  expect(container.textContent).toContain('may have arrived')
+  // What a reload of the window reads.
+  act(() => { window.dispatchEvent(new Event('pagehide')) })
+  expect(new Drafts().live(sessionKey(AGENT, sessionId('first')))).toMatchObject({ text: 'Fix the parser', refusal: expect.stringContaining('may have arrived') })
+  // Sent again on purpose, it takes its warning along.
+  answers['turn/queue'] = () => ({ queuedId: null, sent: true })
+  await press('Enter')
+  await rest()
+  expect(box().value).toBe('')
+  expect(container.textContent).not.toContain('may have arrived')
+})
+
+it('drops the warning with the words, not with a word more', async () => {
+  store.drafts.setLive(newSessionDraftKey(store.getSnapshot()), { text: 'Fix the parser', attachments: [] })
+  await drawAgain()
+  answers['turn/queue'] = () => { throw Object.assign(new Error('The connection was lost.'), { unanswered: true }) }
+  await press('Enter')
+  await rest()
+  type('Fix the parser, please')
+  await rest()
+  expect(container.textContent).toContain('may have arrived')
+  type('')
+  await rest()
+  expect(container.textContent).not.toContain('may have arrived')
+})
+
+it('shows nothing of a chat whose start was stopped while the window was moving to its folder', async () => {
+  let open!: (value: unknown) => void
+  answers['session/create'] = () => ({ ...FIRST, cwd: '/trees/x' })
+  answers['workspace/open'] = (params) => params['path'] === REPO.path ? REPO : new Promise((resolve) => { open = resolve })
+  await press('Enter')
+  await rest()
+  await press('Escape')
+  await act(async () => open({ path: '/trees/x', name: 'x', lastOpenedAt: 0, git: null }))
+  await rest()
+  expect(store.getSnapshot().activeSessionKey).toBeNull()
+  expect(box().value).toBe('Fix the parser')
+  expect(asked('session/remove')).toHaveLength(1)
 })

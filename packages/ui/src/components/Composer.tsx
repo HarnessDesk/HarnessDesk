@@ -324,7 +324,9 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
   const first = key ? snapshot.conversationLineages.get(key)?.segments[0] : null
   const draftKey = first ? sessionKey(first.runtime, first.sessionId) : key ?? newSessionDraftKey(snapshot)
   const [text, setText] = useState(() => drafts.live(draftKey)?.text ?? '')
-  const [sendRefusal, setSendRefusal] = useState<{ key: typeof key; message: string; copy?: { draft: Draft; run: () => void } } | null>(null)
+  // Why the words in the box were not sent, or may have been: it is part of the draft, so it is there again wherever they are.
+  const [refusal, setRefusal] = useState(() => drafts.live(draftKey)?.refusal ?? null)
+  const [copyOffer, setCopyOffer] = useState<{ draft: Draft; run: () => void } | null>(null)
   const recalled = useRef<SentPrompt | null>(null)
   const [trigger, setTrigger] = useState<Trigger>({ kind: 'none' })
   const [attachments, setAttachments] = useState<Attachment[]>(() => [...(drafts.live(draftKey)?.attachments ?? [])])
@@ -353,9 +355,11 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
       imageReloadWarning || attachments.some((attachment) => attachment.kind === 'image')
     if (draftOf.current !== key || storedUnder.current !== draftKey || attachments.length || recalled.current?.text !== text) recalled.current = null
     if (draftOf.current === key && storedUnder.current === draftKey) {
-      drafts.setLive(draftKey, { text, attachments, imagesWillBeLostOnReload })
+      // The message is gone from the box, and what is typed next is another one.
+      if (refusal && text === '' && attachments.length === 0) setRefusal(null)
+      drafts.setLive(draftKey, { text, attachments, imagesWillBeLostOnReload, ...(refusal ? { refusal } : {}) })
     }
-  }, [drafts, key, draftKey, text, attachments, imageReloadWarning])
+  }, [drafts, key, draftKey, text, attachments, imageReloadWarning, refusal])
   useLayoutEffect(() => {
     if (draftOf.current === key && storedUnder.current === draftKey) return
     let held = drafts.live(draftKey)
@@ -376,6 +380,8 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
     setText(held?.text ?? '')
     setAttachments(held ? [...held.attachments] : [])
     setImageReloadWarning(held?.imagesWillBeLostOnReload === true)
+    setRefusal(held?.refusal ?? null)
+    setCopyOffer(null)
   }, [drafts, key, draftKey])
   const [preview, setPreview] = useState<number | null>(null)
   const [active, setActive] = useState(0)
@@ -746,6 +752,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
       text: draft.text,
       attachments: draft.attachments,
       detail: failure ?? 'Restore the refused message to the composer; your current draft stays available.',
+      ...(failure ? { refusal: failure } : {}),
       reason: 'refused',
     })
     else store.addRecoverableDraft(draftKey, {
@@ -765,7 +772,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
   const restoreStoredDraft = useCallback((ownerKey: ReturnType<typeof sessionKey>, id: number) => {
     const restored = store.restoreRecoverableDraft(ownerKey, id, {
       key: key ?? draftKey,
-      draft: { text, attachments, imagesWillBeLostOnReload: imageReloadWarning },
+      draft: { text, attachments, imagesWillBeLostOnReload: imageReloadWarning, ...(refusal ? { refusal } : {}) },
     })
     if (!restored) return
     recalled.current = null
@@ -774,7 +781,9 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
     setImageReloadWarning(
       restored.imagesWillBeLostOnReload === true || restored.attachments.some((attachment) => attachment.kind === 'image'),
     )
-  }, [store, key, draftKey, text, attachments, imageReloadWarning])
+    setRefusal(restored.refusal ?? null)
+    setCopyOffer(null)
+  }, [store, key, draftKey, text, attachments, imageReloadWarning, refusal])
 
   const deliver = useCallback(async (mode: 'auto' | 'now' = 'auto', hold: SendHold, release: () => void, sendAt?: number) => {
     // `/open src/a.ts` is a command with an argument, not a message that
@@ -790,8 +799,6 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
     }
 
     if (!canSend) return
-    // Another chat's reason stays with the words it is about.
-    setSendRefusal((current) => current && current.key !== key ? current : null)
     if (images.length > 0 && !acceptsImages) {
       store.notice(
         'warning',
@@ -804,13 +811,13 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
     // be in another project, on another agent or on another model by the time the message is put together.
     const start = key ? null : store.pressStart?.() ?? null
     hold.start = start
-    const ready = <T,>(work: Promise<T>): Promise<T> => start ? start.until(work) : work
+    const ready = <T,>(work: () => Promise<T>): Promise<T> => start ? start.step(work) : work()
 
     const content: UserContent[] = []
     // A handed-off conversation travels as its packet, first, so the
     // instruction below reads against it.
     if (handoff) {
-      const packet = await ready(store.handoffPacket(handoff))
+      const packet = await ready(() => store.handoffPacket(handoff))
       // Same rule as a context chip that will not resolve, and for a stronger
       // reason: a hand-off whose packet went missing starts the new agent on
       // an instruction that refers to work it has never heard of.
@@ -834,7 +841,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
         store.notice('warning', `${reference.name}: no runtime recorded for this conversation.`)
         return
       }
-      const summary = await ready(store.summariseSession(reference.path, reference.runtime))
+      const summary = await ready(() => store.summariseSession(reference.path, reference.runtime!))
       if (summary) content.push(deskContextContent(summary))
     }
 
@@ -852,7 +859,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
        to. */
     for (const chip of attachments.filter((entry) => entry.kind === 'context')) {
       try {
-        const resolved = await ready(store.transport.request('context/resolve', {
+        const resolved = await ready(() => store.transport.request('context/resolve', {
           id: chip.contextId ?? '',
           ...(chip.ref ? { ref: chip.ref } : {}),
           // The same scope the chip was offered under. Runtime and conversation
@@ -925,6 +932,8 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
         setAttachments([])
         // The image went with the message: nothing is left to lose on reload.
         setImageReloadWarning(false)
+        setRefusal(null)
+        setCopyOffer(null)
         setTrigger({ kind: 'none' })
       }
     }
@@ -962,21 +971,17 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
     const owner = key ?? started, drawn = draftOf.current === owner
     const box = started && !drawn ? started : storedUnder.current
     const here = mounted.current && (drawn || (started !== null && draftOf.current === null)) && (started !== null || box === draftKey) && !drafts.live(box)
-    if (here && !drawn && failure) {
-      drafts.setLive(box, draft)
-      setSendRefusal({ key: owner, message: failure })
-    } else if (here && !owner) {
-      drafts.setLive(box, draft)
+    if (here && (failure || (drawn && !owner))) {
+      drafts.setLive(box, { ...draft, ...(failure ? { refusal: failure } : {}) })
+      if (!drawn) return
       setText(draft.text)
       setAttachments([...draft.attachments])
-    } else if (here && owner && failure) {
-      drafts.setLive(box, draft)
-      setText(draft.text)
-      setAttachments([...draft.attachments])
+      setRefusal(failure ?? null)
       const copy = continueInCopy
-      if (copy) dismissToast(heldConversationNotice(owner))
-      const run = copy ? () => {
-        setSendRefusal(null)
+      if (copy && owner) dismissToast(heldConversationNotice(owner))
+      setCopyOffer(copy ? { draft, run: () => {
+        setRefusal(null)
+        setCopyOffer(null)
         copy(() => {
           if (!sameDraft(drafts.live(box), draft.text, draft.attachments)) return
           drafts.setLive(box, { text: '', attachments: [] })
@@ -987,8 +992,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
             setTrigger({ kind: 'none' })
           }
         })
-      } : undefined
-      setSendRefusal({ key: owner, message: failure, ...(run ? { copy: { draft, run } } : {}) })
+      } } : null)
     } else {
       recoverDraft(draft, owner, failure)
       if (owner && failure && continueInCopy) {
@@ -1298,14 +1302,14 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
           title: noModels,
           action: { label: 'Open Settings', onSelect: () => store.askSettings('runtimes', String(runtime.id)) },
         }} />}
-        {sendRefusal && sendRefusal.key === key && <ComposerNotice message={{
+        {refusal && <ComposerNotice message={{
           id: 'composer-send-refused',
           tone: 'warning',
           title: 'Message not sent.',
-          body: sendRefusal.message,
-          ...(sendRefusal.copy && sameDraft(sendRefusal.copy.draft, text, attachments)
-            ? { action: { label: 'Continue in a copy', onSelect: sendRefusal.copy.run } } : {}),
-        }} onDismiss={() => setSendRefusal(null)} />}
+          body: refusal,
+          ...(copyOffer && sameDraft(copyOffer.draft, text, attachments)
+            ? { action: { label: 'Continue in a copy', onSelect: copyOffer.run } } : {}),
+        }} onDismiss={() => setRefusal(null)} />}
         {storedRecoverable.map(({ key: ownerKey, item }) => (
           <ComposerNotice
             key={`stored-${ownerKey}-${item.id}`}

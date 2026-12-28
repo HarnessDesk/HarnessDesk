@@ -1,5 +1,5 @@
-import type { FailedStart, OptionValue, RuntimeId, SessionKey } from '@harnessdesk/protocol'
-import type { AppSnapshot } from './snapshot'
+import type { ConfigOption, FailedStart, OptionValue, RuntimeId, SessionKey } from '@harnessdesk/protocol'
+import type { AppSnapshot, DraftPlace } from './snapshot'
 
 /** One pick for the next session, from the moment it is made until the runtime has answered it. */
 export interface DraftPick {
@@ -18,6 +18,11 @@ export interface DraftPick {
 /** Why a draft whose message is on its way takes no pick: it was sent with what stood there, and becomes that chat. */
 export const STARTING_PICK = 'This chat is starting. Its settings can be changed once it is open.'
 
+/** The agent would not start on the settings asked for. `taken` are the ones it does take. */
+export class SettingsRefused extends Error {
+  constructor(message: string, readonly taken: Readonly<Record<string, OptionValue>>) { super(message) }
+}
+
 /** The person pressed Stop before the chat had started. */
 export class StartStopped extends Error {}
 
@@ -34,32 +39,66 @@ export interface StartPage {
   readonly place: Pick<AppSnapshot, 'draftPlace' | 'draftHandoff' | 'workspace'>
   /** What the controls said, picks still on their way included. */
   readonly values: Readonly<Record<string, OptionValue>>
+  /** The controls themselves, for the names of those values. */
+  readonly options: readonly ConfigOption[]
   readonly picks: readonly DraftPick[]
 }
 
 /**
  * One first message, from the press of Send until its agent has it. It owns
  * what it starts with: nothing chosen on the page after the press changes it.
+ *
+ * It is a short list of steps, and `step` is the only wait there is between
+ * them. Whatever else is waited for belongs in one: that is what makes Stop
+ * end it, and what makes Stop take away what it made.
  */
 export class FirstStart {
   readonly #stop = new AbortController()
+  readonly #back: (() => void)[] = []
+  readonly #made: (() => unknown)[] = []
+  #last: Promise<unknown> = Promise.resolve()
   /** The message as it is kept for a reload, once it has been put together. */
   record: FailedStart | null = null
+  /** The place this start put on the page: the worktree it is making, then the one it made. */
+  put: DraftPlace | null = null
 
   constructor(readonly page: StartPage) {}
 
   get stopped(): boolean { return this.#stop.signal.aborted }
 
-  stop(): void { this.#stop.abort() }
+  /** Puts something on the page back as it was, at the moment of Stop. */
+  onStop(back: () => void): void { this.#back.push(back) }
 
-  /** The work's own answer, or `StartStopped` the moment the person presses Stop. */
-  until<T>(work: Promise<T>): Promise<T> {
+  /**
+   * The page is as it was at once. What was made goes after the step that Stop
+   * came in, so that nothing is taken from under a request still being
+   * answered, and the newest goes first: a chat before the folder it is in.
+   */
+  stop(): void {
+    if (this.stopped) return
+    this.#stop.abort()
+    for (const back of this.#back.splice(0)) back()
+    void this.#last.then(async () => {
+      for (const takeAway of this.#made.splice(0).reverse()) {
+        try { await takeAway() } catch { /* The host kept it, and lists it. */ }
+      }
+    })
+  }
+
+  /**
+   * One wait. It is not begun after Stop, and ends with `StartStopped` the
+   * moment Stop is pressed. `takeAway` undoes what the wait made, also when
+   * that arrives after Stop.
+   */
+  step<T>(work: () => Promise<T>, takeAway?: (made: T) => unknown): Promise<T> {
+    if (this.stopped) return Promise.reject(new StartStopped())
+    const working = work()
+    this.#last = working.then((made) => { if (takeAway) this.#made.push(() => takeAway(made)) }, () => {})
     return new Promise<T>((resolve, reject) => {
       const { signal } = this.#stop
       const stop = (): void => reject(new StartStopped())
-      if (signal.aborted) stop()
-      else signal.addEventListener('abort', stop, { once: true })
-      void work.then(resolve, reject).finally(() => signal.removeEventListener('abort', stop))
+      signal.addEventListener('abort', stop, { once: true })
+      void working.then(resolve, reject).finally(() => signal.removeEventListener('abort', stop))
     })
   }
 }
