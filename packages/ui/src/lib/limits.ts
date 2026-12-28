@@ -105,6 +105,7 @@ const CLOCK_PARTS = {
 const clockFormatters = new Map<string, Intl.DateTimeFormat>()
 export const clockFormat = (kind: keyof typeof CLOCK_PARTS, date: Date): string => {
   const year = date.getFullYear()
+  if (Number.isNaN(year)) return date.toString()
   const zone = [date, new Date(year, 0, 1), new Date(year, 6, 1)].map(at => at.getTimezoneOffset()).join(',')
   const key = `${kind}:${zone}`
   let format = clockFormatters.get(key)

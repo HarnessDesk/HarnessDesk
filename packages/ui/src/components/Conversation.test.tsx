@@ -6,7 +6,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { sessionBrowserProfile, wrapContext, reduceSession, runtimeId, sessionId, sessionKey, turnId, itemId, type AgentEntry, type AgentTemplateInfo, type GoalView, type Session } from '@harnessdesk/protocol'
+import { sessionBrowserProfile, wrapContext, reduceSession, runtimeId, sessionId, sessionKey, turnId, itemId, type AgentEntry, type AgentEvent, type AgentTemplateInfo, type GoalView, type Session, type Turn } from '@harnessdesk/protocol'
 
 import { seatAgentKey } from '../lib/agents'
 import { KeyboardHereContext, PaneProvider, StoreProvider } from '../state/context'
@@ -194,6 +194,91 @@ const render = (store: AppStore, key: string | null = KEY, props: Partial<React.
     )
   })
 }
+
+it('keeps conversation times readable while a reply streams below a long history', async () => {
+  const today = new Date()
+  const past = new Date(2025, 6, 18, 12)
+  const settled = Array.from({ length: 1_500 }, (_, index): Turn => ({
+    id: turnId(`previous-${index}`),
+    status: 'completed',
+    // A few complete exchanges exercise the prompt and outline. Silent turns
+    // keep the rest of the timestamp-heavy fixture cheap to render in jsdom.
+    startedAt: index < 5 ? past.getTime() : undefined,
+    items: index < 5 ? [
+      { type: 'userMessage', id: itemId(`prompt-${index}`), content: [{ type: 'text', text: `Earlier request ${index}` }] },
+      { type: 'assistantMessage', id: itemId(`answer-${index}`), text: 'Earlier reply' },
+    ] : [],
+    completedAt: index === 1_499 ? today.getTime() : past.getTime() + (index + 1) * 60_000,
+  }))
+  // Older records can contain a finite stamp beyond the range of Date.
+  settled[5] = { ...settled[5]!, completedAt: 8_640_000_000_000_001 }
+  const replyId = itemId('live-reply')
+  const live: Turn = {
+    id: turnId('live'), status: 'inProgress', startedAt: today.getTime(), items: [
+      { type: 'userMessage', id: itemId('live-prompt'), content: [{ type: 'text', text: 'New request' }] },
+      { type: 'assistantMessage', id: replyId, text: 'The reply' },
+    ],
+  }
+  let current = session({ turns: [...settled, live] })
+  const { store } = rig(current)
+  let snapshot = store.getSnapshot()
+  const listeners = new Set<() => void>()
+  Object.assign(store, {
+    getSnapshot: () => snapshot,
+    subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener) },
+  })
+  const publish = (event: AgentEvent) => {
+    current = reduceSession(current, event)
+    snapshot = { ...snapshot, sessions: new Map([[KEY, current]]) }
+    for (const listener of listeners) listener()
+  }
+  const localTime = (date: Date) => date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+  const expectedTimes = settled.map(turn => localTime(new Date(turn.completedAt!)))
+  const olderPromptTime = `${past.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}, ${localTime(past)}`
+  const todayTime = localTime(today)
+  const expectedPrompts = [...Array<string>(5).fill(olderPromptTime), todayTime]
+  const times = () => [...container.querySelectorAll('[data-testid="turn-time"]')].map(node => node.textContent)
+  const promptTimes = () => [...container.querySelectorAll('[data-part="prompt"] [data-slot="message-footer"] > span:last-child')].map(node => node.textContent)
+  const outlineRows = () => [...document.querySelectorAll('[role="menuitem"]')].map(node => node.textContent)
+  await act(async () => render(store))
+  expect(times()).toEqual(expectedTimes)
+  expect(promptTimes()).toEqual(expectedPrompts)
+  expect(container.querySelector('[data-slot="dialog-content"], [role="alertdialog"]')).toBeNull()
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Your messages"]')!.click())
+  expect(outlineRows()).toHaveLength(expectedPrompts.length)
+  for (const [index, row] of outlineRows().entries()) expect(row).toContain(expectedPrompts[index])
+
+  // The locale methods create formatters internally, bypassing the JS constructor.
+  const timeCalls = vi.spyOn(Date.prototype, 'toLocaleTimeString')
+  const dateCalls = vi.spyOn(Date.prototype, 'toLocaleDateString')
+  const formatter = vi.spyOn(Intl, 'DateTimeFormat')
+  try {
+    let answer = 'The reply'
+    for (const text of [' is arriving', ' in pieces.']) {
+      await act(async () => publish({
+        type: 'item/delta', sessionId: current.id, turnId: live.id, itemId: replyId, delta: { kind: 'assistantText', text },
+      }))
+      answer += text
+      expect(container.querySelector('[data-turn="live"][data-part="answer"]')?.textContent).toContain(answer)
+      expect(times()).toEqual(expectedTimes)
+      expect(promptTimes()).toEqual(expectedPrompts)
+      expect(outlineRows()).toHaveLength(expectedPrompts.length)
+      for (const [index, row] of outlineRows().entries()) expect(row).toContain(expectedPrompts[index])
+    }
+    await act(async () => publish({
+      type: 'turn/completed', sessionId: current.id,
+      turn: { ...current.turns.at(-1)!, status: 'completed', completedAt: today.getTime() },
+    }))
+    expect(times()).toEqual([...expectedTimes, todayTime])
+    expect(container.querySelector('[data-slot="dialog-content"], [role="alertdialog"]')).toBeNull()
+    expect({ times: timeCalls.mock.calls.length, dates: dateCalls.mock.calls.length, formatters: formatter.mock.calls.length })
+      .toEqual({ times: 0, dates: 0, formatters: 0 })
+  } finally {
+    formatter.mockRestore()
+    dateCalls.mockRestore()
+    timeCalls.mockRestore()
+  }
+}, 20_000)
 
 const expectNoticeBelowEmptyState = () => {
   const transcript = container.querySelector('[data-live-transcript]')

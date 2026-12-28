@@ -6,6 +6,7 @@ import { continueStoppedTurnContent, sessionKey, stoppedTurnLine, type Session, 
 import { cacheHealthOf } from '../lib/cache-health'
 import { instant } from '../lib/clock'
 import { formatTokens } from '../lib/context-usage'
+import { clockFormat } from '../lib/limits'
 import { delegatedIn } from '../lib/turn-summary'
 import { isUsageWindowRefusal, promptOf, reportedUsageLimit, turnErrorAction, turnErrorResetLine } from '../lib/turn-error'
 import { homeRelativeText } from '../lib/paths'
@@ -178,7 +179,7 @@ export const TurnTail = ({
   const stamp = instant(turn.completedAt ?? turn.startedAt)
   const when = stamp === null
     ? null
-    : new Date(stamp).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+    : clockFormat('time', new Date(stamp))
   const figures = parts.map((part) => part.text).join(' · ')
   const details = parts.flatMap((part) => part.title ? [part.title] : [])
   if (!silent && !actions && when === null && !failure && !stopped) return null

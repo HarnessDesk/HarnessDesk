@@ -81,7 +81,7 @@ import {
 } from '../design'
 import { instant } from '../lib/clock'
 import { sanitizeText } from '../lib/sanitize'
-import { formatReset } from '../lib/limits'
+import { clockFormat, formatReset } from '../lib/limits'
 import { openExternal } from '../lib/desktop'
 import { formatTokensWithFloor } from '../lib/context-usage'
 import { countFileChange, wholeFileOf, DiffView } from '../editor'
@@ -406,13 +406,13 @@ const sentAt = (at: number | undefined): string | null => {
   const stamp = instant(at)
   if (stamp === null) return null
   const date = new Date(stamp)
-  const time = date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+  const time = clockFormat('time', date)
   const today = new Date()
   const sameDay =
     date.getFullYear() === today.getFullYear() &&
     date.getMonth() === today.getMonth() &&
     date.getDate() === today.getDate()
-  return sameDay ? time : `${date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}, ${time}`
+  return sameDay ? time : `${clockFormat('day', date)}, ${time}`
 }
 
 /**
