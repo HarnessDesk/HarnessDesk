@@ -1,6 +1,7 @@
 import type { ForgeSeat, HarnessContext, HarnessPlugin } from '@harnessdesk/cordis-host'
-import { DESK_POST_MARKER, GIT_READ_HARDENING_ARGS, isHarnessDeskRepository, isReleaseLanding, threadAnswerProblem, type ForgeReference, type ScopeQuery } from '@harnessdesk/protocol'
+import { DESK_POST_MARKER, isHarnessDeskRepository, isReleaseLanding, threadAnswerProblem, type ForgeReference, type ScopeQuery } from '@harnessdesk/protocol'
 import { assessCheckRuns, type RequiredCheck } from './check-runs.js'
+import { gitRead } from './git-read.js'
 
 /**
  * Git tools, available to every agent.
@@ -827,11 +828,7 @@ export const createPullRequest = async (port: PullRequestCreatePort, args: PullR
         // remote has moved from another checkout and its tip is unknown
         // locally. This writes no branch or FETCH_HEAD, never pushes,
         // and must not run repository-configured hooks or maintenance.
-        const fetched = await port.runGit([
-          ...GIT_READ_HARDENING_ARGS,
-          '-c', 'gc.auto=0', '-c', 'maintenance.auto=false',
-          'fetch', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head', remote, publishedHead,
-        ])
+        const fetched = await port.runGit(['fetch', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head', remote, publishedHead])
         if (fetched.exitCode !== 0) {
           throw new Error(`Couldn't compare ${branch} with ${remote}/${branch}: ${fetched.stderr.trim()}`)
         }
@@ -928,14 +925,10 @@ export const gitPlugin: HarnessPlugin = {
     name: 'git',
     inject: ['tools', 'context', 'shell', 'workspace', 'forge'],
     apply(ctx: HarnessContext, config: GitConfig) {
+      const runGit = (args: readonly string[]) => gitRead(ctx.shell, args)
       const git = async (args: readonly string[]): Promise<string> => {
         if (!ctx.workspace.root) throw new Error('No workspace is open.')
-        const [verb, ...rest] = args
-        const hardened = verb === 'diff' || verb === 'show'
-          ? [verb, '--no-ext-diff', '--no-textconv', ...rest]
-          : args
-        const command = [...GIT_READ_HARDENING_ARGS, ...hardened]
-        const result = await ctx.shell.run('git', command)
+        const result = await runGit(args)
         if (result.exitCode !== 0 && !result.stdout) {
           throw new Error(result.stderr.trim() || `git ${args[0]} failed`)
         }
@@ -1145,7 +1138,7 @@ export const gitPlugin: HarnessPlugin = {
       ctx.tools.register({
         name: 'git_status',
         title: 'Show Git status',
-        description: 'Show the working tree status of the open workspace.',
+        description: 'Show the working tree status of the open workspace. A submodule is listed only when its commit moved: changes inside it are not looked at.',
         inputSchema: { type: 'object', properties: {} },
         execute: async () => (await git(['status', '--short', '--branch'])) || 'clean',
       })
@@ -1153,7 +1146,7 @@ export const gitPlugin: HarnessPlugin = {
       ctx.tools.register({
         name: 'git_diff',
         title: 'Show changes',
-        description: 'Show uncommitted changes, optionally limited to one path.',
+        description: 'Show uncommitted changes, optionally limited to one path. A submodule shows only when its commit moved: changes inside it are not looked at.',
         inputSchema: {
           type: 'object',
           properties: {
@@ -1250,7 +1243,7 @@ export const gitPlugin: HarnessPlugin = {
 
           const seat = await seatFor(scope)
           const signed = signatureFor(seat, config?.signature, DEFAULT_SIGNATURE)
-          const pr = await createPullRequest({ git, runGit: args => ctx.shell.run('git', args), gh: pinnedGh, viewPullRequest: pinnedView,
+          const pr = await createPullRequest({ git, runGit, gh: pinnedGh, viewPullRequest: pinnedView,
             publicationAllowed: () => publicationAllowed(scope),
             published: async (branch, sha) => { const rows = await ctx.forge.record({ branch, limit: 1000 }, scope); const latest = rows.find(row => row.outcome === 'ok' && (row.op === 'push' || row.op === 'observed')); return latest?.op === 'push' && latest.sha === sha && latest.requester.kind !== 'outside' },
             create: async args => (await ctx.forge.pullRequest.create(args, scope)).output,

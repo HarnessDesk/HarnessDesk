@@ -315,7 +315,7 @@ Two are worth knowing about immediately:
 - **Web** starts with an empty host allowlist and does nothing until you add a
   host. That friction is deliberate.
 - **Checkpoints** records a recoverable snapshot before the agent first changes
-  files, using `git stash create` — nothing you can see changes, and `git restore
+  files, as a commit on no branch — nothing you can see changes, and `git restore
   --source <sha> -- .` puts it back.
 
 To write your own, see [extending.md](extending.md).
