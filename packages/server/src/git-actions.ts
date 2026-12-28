@@ -1,10 +1,10 @@
 import { execFile } from 'node:child_process'
-import { lstat, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { lstat, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { promisify } from 'node:util'
 
-import type { GitStoppedMerge } from '@harnessdesk/protocol'
+import type { GitStoppedMerge, LandedMerge } from '@harnessdesk/protocol'
 
 import { readGit } from './git-read.js'
 import {
@@ -160,7 +160,7 @@ export interface MergeOutcome {
   readonly summary: string
   /** Paths left conflicted in the working tree; empty when the verb concluded. */
   readonly conflicts: readonly string[]
-  readonly merged?: { readonly branch: string; readonly commit: string }
+  readonly merged?: LandedMerge
   /** A merge left stopped on its conflicts: what an abort of it names. */
   readonly stopped?: GitStoppedMerge
 }
@@ -183,7 +183,8 @@ const watchSetAside = async (root: string): Promise<() => Promise<string>> => {
   // Worktrees share one list of stashes: only one made on this checkout's own commit is this verb's.
   return async () => {
     const kept = (await automaticStashes(root)).find((stash) => !before.has(stash.commit) && stash.on === on)
-    return kept ? ` Your uncommitted changes did not go back cleanly. They are kept in ${kept.ref}.` : ''
+    // The number moves when another stash is made; the commit does not.
+    return kept ? ` Your own uncommitted changes conflicted on coming back. They are kept in ${kept.ref} (${kept.commit.slice(0, 7)}). Settle the conflicts in Changes, then apply that stash there if anything is missing.` : ''
   }
 }
 
@@ -201,13 +202,23 @@ const mergeStashes = async (root: string, branch: string | null): Promise<boolea
   return said ? said === '--autostash' : await settingOf(root, 'merge.autostash') === true
 }
 
-/** Whether the person's settings pick how a merge is made, which moves files other than Git's own way does. */
+/** Whether the person's settings pick how a merge is made, which moves files other than Git's own way (`ort`) does. */
 const otherStrategy = async (root: string, branch: string | null): Promise<boolean> => {
-  const words = [...branch ? await mergeOptions(root, branch) ?? [] : [], ...(await configValue(root, 'pull.twohead')).split(/\s+/).filter(Boolean)]
+  const options = branch ? await mergeOptions(root, branch) ?? [] : []
+  const words = [...options, ...(await configValue(root, 'pull.twohead')).split(/\s+/).filter(Boolean)]
   if (words.some((word) => word.includes('subtree'))) {
     throw new Error('This branch is set to merge as a subtree, and which files that writes cannot be told before it runs. Merge it in a terminal. No checkout files were changed.')
   }
-  return words.some((word) => !word.startsWith('-') || /^(?:-s|-X|--strategy)/.test(word))
+  return words.some((word, at) => {
+    const before = words[at - 1] ?? ''
+    // The value of the option before it, and the names in `pull.twohead`.
+    if (/^(?:-s|--strat[a-z]*)$/.test(before) || (at >= options.length && !word.startsWith('-'))) return word !== 'ort'
+    if (/^--strat[a-z]*-/.test(word)) return true
+    const named = /^(?:-s|--strat[a-z]*=)(.+)$/.exec(word)?.[1]
+    if (named !== undefined) return named !== 'ort'
+    // `-X`, and either letter among others behind one dash.
+    return /^-[^-]*[sX]/.test(word) && word !== '-s'
+  })
 }
 
 // ------------------------------------------------------------------- commit
@@ -836,7 +847,7 @@ const mergeWithin = async (root: string, ref: string, expectedBranch?: string, p
   return {
     summary: before === after ? `Already up to date with ${ref}.` : `Merged ${ref}.${kept}`,
     conflicts: kept ? await conflictedFiles(root).catch(() => []) : [],
-    ...(branch && after ? {merged:{branch, commit:after}} : {}),
+    ...(branch && after ? {merged:{branch, commit:after, ...(kept ? {note:kept.trim()} : {})}} : {}),
   }
 }
 
@@ -932,15 +943,24 @@ const verifyMergeWithin = async (root: string, revision: string, expectedBranch:
 /** Holds the destination lock through preparation, merge and reachability verification.
  * Preparation returns a synchronous live-state check, called immediately before Git writes.
  */
-export const mergeVerified = async (root: string, revision: string, expectedBranch: string, prepare: () => Promise<() => void>): Promise<{ branch: string; commit: string }> => withGitMutation(root, async () => {
+export const mergeVerified = async (root: string, revision: string, expectedBranch: string, prepare: () => Promise<() => void>): Promise<LandedMerge> => withGitMutation(root, async () => {
   const destination = await destinationOf(root, expectedBranch)
   if (!destination.checkedOut) {
     await fastForwardWithin(root, revision, destination.branch, prepare)
     return verifyMergeWithin(root, revision, expectedBranch)
   }
+  // Asked again after it landed, as when the answer could not be saved: Git would refuse over the conflicts its first time left.
+  const landed = await verifyMergeWithin(root, revision, expectedBranch).catch(() => null)
+  if (landed) {
+    const check = await prepare()
+    check()
+    return landed
+  }
   const outcome = await mergeWithin(root, revision, expectedBranch, prepare)
-  if (outcome.conflicts.length) throw new Error(outcome.summary)
-  return verifyMergeWithin(root, revision, expectedBranch)
+  // Once it landed, conflicts are those of the person's own edits coming back: a note, never a failure.
+  if (outcome.conflicts.length && !outcome.merged) throw new Error(outcome.summary)
+  const note = outcome.merged?.note
+  return { ...await verifyMergeWithin(root, revision, expectedBranch), ...(note ? { note } : {}) }
 })
 
 /**
@@ -978,21 +998,32 @@ const fastForwardWithin = async (root: string, revision: string, branch: string,
 /**
  * Rebases the current branch onto a revision — and aborts itself on
  * conflict. That nothing changed is said only once it is read back: the same
- * branch at the same commit, the same status, no rebase underway and no edits
- * left in a stash. See the module note: a paused rebase is a state this app
+ * branch at the same commit, the same status, the same ignored files, nothing
+ * new where the rebase writes, no rebase underway and no edits left in a stash.
+ * See the module note: a paused rebase is a state this app
  * has no surface for.
  */
 export const rebase = async (root: string, onto: string): Promise<{ summary: string }> => withGitMutation(root, async () => {
   const revision = await resolveCommitish(root, onto)
-  const place = async (): Promise<string> => [
-    await head(root), await currentBranch(root), await git(root, ['status', '--porcelain=v1', '-z']),
-  ].join('\0')
-  const before = await place()
   const setAside = await watchSetAside(root)
-  await assertRebaseKeepsFiles(root, revision, {
+  const writes = await assertRebaseKeepsFiles(root, revision, {
     stashes: await settingOf(root, 'rebase.autostash') === true,
     remakesMerges: !/^(?:|false|no|off|0)$/i.test(await configValue(root, 'rebase.rebaseMerges')),
   })
+  // After the look, which found nothing of the person's where the rebase writes: what stands there later was left behind.
+  const top = (await git(root, ['rev-parse', '--show-toplevel'])).replace(/\r?\n$/, '')
+  const place = async (): Promise<string> => {
+    const status = await git(top, ['status', '--porcelain=v1', '--ignored=matching', '-z'])
+    const tracked = new Set((await git(top, ['ls-files', '-z'])).split('\0'))
+    const own = parsePorcelain(status).filter(({ index }) => index === '?' || index === '!').map(({ path }) => path)
+    const found = await Promise.all([...new Set([...own, ...writes])].filter((path) => !tracked.has(path)).sort().map(async (path) => {
+      const file = join(top, path)
+      const now = await lstat(file).catch(() => null)
+      return [path, !now ? 'gone' : now.isDirectory() ? (await readdir(file)).sort().join('/') : [now.ino, now.size, now.mtimeMs].join(':')]
+    }))
+    return JSON.stringify([await head(root), await currentBranch(root), status, found])
+  }
+  const before = await place()
   try {
     await personGit(root, ['rebase', revision])
   } catch (error) {

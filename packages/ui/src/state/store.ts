@@ -6,6 +6,7 @@ import type { ConversationLineage } from '@harnessdesk/protocol'
 import type { Intent } from '@harnessdesk/protocol'
 import { sessionVisible } from './session-visible'
 import { AdjacentReadChanges, preserveAdjacentLocal, reconcileAdjacentRead } from './adjacent-read'
+import { comparisonMergeOf } from '../lib/comparison-merge'
 import { isChatFolder, projectActionFolder, readChatsPreferences, recentWorkspace, requiresWorkspaceOpen, workspaceFolderAt, workspaceForActions } from '../lib/chats'
 import { groupByProject, newSessionRootOf, seatProjectsOf, type ProjectGroup } from '../lib/projects'
 import { isRuntimeNotRegistered, RUNTIME_NOT_ADDED } from '../lib/session-unavailable'
@@ -10270,6 +10271,12 @@ export class AppStore {
     const flowExecutions = new Map(this.#snapshot.flowExecutions)
     flowExecutions.set(execution.id, execution)
     this.#patch({ flowExecutions })
+    // The question closes with the answer, so what the saved merge says of the person's own edits is said here too.
+    if (merge) {
+      const saved = await this.transport.request('team/state', { room: execution.goal }).catch(() => null)
+      const note = comparisonMergeOf(run, saved?.intents?.filter((one) => one.id === card) ?? [])?.note
+      if (note) this.notice('info', `Merged. ${note}`)
+    }
     return execution
   }
 

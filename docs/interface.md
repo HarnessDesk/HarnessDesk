@@ -197,14 +197,21 @@ does not track, ignored or not, the action stops and names it. The same check
 applies when applying or replaying changes, stashing, discarding, aborting a
 merge, and committing one whose automatic stash comes back; with
 `submodule.recurse` on it looks inside the submodules too. A file that already
-has the very content Git would write is no reason to stop. Only a hard reset
-can go on: its dialog names the files, lists them all when there are more than
-five, and its button becomes **Overwrite and reset**. That is a yes to those
-files as they were: one that is new or has changed is asked about again.
+has the very content Git would write is named like any other. Where a rebase
+cannot tell which files go into a folder renamed on the way, it names the
+folder. Only a hard reset can go on: its dialog names the files, lists them all
+when there are more than five, and its button becomes **Overwrite and reset**.
+That is a yes to those files as they were: one that is new or has changed is
+asked about again.
 
 When Git sets uncommitted changes aside by itself for a merge, pull or rebase
-and cannot put them back cleanly, the outcome says so and names the stash that
-has them. A rebase that stops says "nothing changed" only when that is so.
+and cannot put them back cleanly, the outcome says that they conflicted, names
+the stash that has them and says how to apply it. A merge that landed is a
+success all the same: a Team's merge is saved as one, and that sentence stands
+beside it, on the notice after a merge back, in the Run's answer and in the
+comparison's summary. Nothing drops the stash but the person. A rebase that
+stops says "nothing changed" only after the disk was read again, ignored files
+included.
 
 With `submodule.recurse` on, Pull also moves the submodules to the commits the
 project names, as `git pull` does, and says which it updated and which not.

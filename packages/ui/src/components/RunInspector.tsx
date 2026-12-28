@@ -221,6 +221,8 @@ export const RunInspector = ({ inspectionOnly = false, home, teamState, input, w
         // A step that was given up can take no answer any more.
         : card.state !== 'abandoned' && <Section title="Outcomes"><Words>{role?.kind === 'person' ? role.outcomes.map(one => wordOf(one === card.outcome ? shownOutcome(card, true) ?? one : one)).join(' · ') : 'Not recorded'}</Words></Section>}
       {card.outcome && <Section title="Answer"><Words>{wordOf(shownOutcome(card, true)!)}</Words>
+        {/* Beside a merge that landed: the person's own edits did not go back, and where they are. */}
+        {comparisonMergeOf(execution.id, [card])?.note && <Words>{comparisonMergeOf(execution.id, [card])!.note!}</Words>}
         {/* The note given with the answer, which the next step reads; a merge's receipt is not a note (sam-57). */}
         {card.handoff && !comparisonMergeOf(execution.id, [card]) && <Words fold>{`${card.outcome === 'revise' ? 'You asked for a revision' : 'Your note'}: ${card.handoff}`}</Words>}</Section>}
       {!(door && onAnswer && onPickAttempt) && abandon}

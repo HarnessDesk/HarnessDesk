@@ -5417,7 +5417,7 @@ it('shows where the finished work stays and merges only after confirmation', asy
   let merged = false
   const merge = vi.fn().mockRejectedValueOnce(new Error('The destination moved.')).mockImplementationOnce(async () => {
     merged = true
-    return { branch: 'main', commit: work.revision }
+    return { branch: 'main', commit: work.revision, note: 'Your own changes are in stash@{0}.' }
   })
   const request = vi.fn(async (method: string, params: unknown) => {
     if (method === 'flow/branch-work') return merged ? null : work
@@ -5442,7 +5442,7 @@ it('shows where the finished work stays and merges only after confirmation', asy
   expect(container.textContent).not.toContain('The Team’s revision is on main.')
   await click('Merge')
   expect(merge).toHaveBeenLastCalledWith({ run: execution.id, ...work })
-  expect(container.textContent).toContain('The Team’s revision is on main.')
+  expect(container.textContent).toContain('The Team’s revision is on main. Your own changes are in stash@{0}.')
   expect(container.textContent).not.toContain('Merge into main…')
 })
 

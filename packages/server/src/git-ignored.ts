@@ -23,6 +23,8 @@ import { lstat, readdir, readFile, readlink } from './plain-fs.js'
 export const MERGE_PREVIEW_FAILURE = 'Git could not preview the merge. No checkout files were changed.'
 const CHECK_FAILURE = 'Git could not check which files are in the way. No checkout files were changed.'
 
+const LEFT_OUT = 'This clone leaves out some of its contents, and without them Git could not check which files are in the way. Try again when the remote it came from can be reached. No checkout files were changed.'
+
 /** A stop in words of its own, said as it is. */
 class Stop extends Error {}
 
@@ -45,11 +47,19 @@ const unless1 = <T>(answer: T) => (error: unknown): T => {
 
 // ------------------------------------------------------ what Git will write
 
-/** What a path becomes. `GONE` is a path Git removes; an empty `oid` is a content not known here. */
+/** What a path becomes. `GONE` is a path Git removes; an empty `oid` is one not known here. */
 interface Write { readonly mode: string; readonly oid: string }
 type Writes = Map<string, Write>
 const GONE = '000000'
 const LINK = '160000'
+
+/** A path written more than once on the way: a file there matters more than a submodule, and that more than nothing. */
+const weight = ({ mode }: Write): number => mode === GONE ? 0 : mode === LINK ? 1 : 2
+const note = (to: Writes, path: string, write: Write): void => {
+  const before = to.get(path)
+  if (!before || weight(write) >= weight(before)) to.set(path, write)
+}
+const add = (to: Writes, from: Writes): void => { for (const [path, write] of from) note(to, path, write) }
 
 const RAW = ['--raw', '--no-abbrev', '--no-renames', '-z'] as const
 
@@ -62,25 +72,10 @@ const compared = async (root: string, args: readonly string[], side: 'old' | 'ne
     if (!entry) { if (field) entry = field.slice(1).split(' '); return }
     // A conflicted path is compared with nothing, so what it becomes is unknown.
     const unknown = entry[4] === 'U' && entry[at] === GONE
-    const now = unknown ? { mode: '100644', oid: '' } : { mode: entry[at]!, oid: entry[at + 2]! }
-    const before = writes.get(field)
-    // Several commits can name one path: that one of them removes it is kept.
-    writes.set(field, !before || (before.mode === now.mode && before.oid === now.oid)
-      ? now
-      : { mode: before.mode === GONE ? GONE : now.mode, oid: '' })
+    note(writes, field, unknown ? { mode: '100644', oid: '' } : { mode: entry[at]!, oid: entry[at + 2]! })
     entry = null
   })
   return writes
-}
-
-/** A path written twice on the way ends as neither content for certain. */
-const add = (to: Writes, from: Writes): void => {
-  for (const [path, write] of from) {
-    const before = to.get(path)
-    to.set(path, !before || (before.mode === write.mode && before.oid === write.oid)
-      ? write
-      : { mode: write.mode === GONE ? before.mode : write.mode, oid: '' })
-  }
 }
 
 const treeOf = async (root: string, tree: string, keep: (mode: string) => boolean = () => true): Promise<Writes> => {
@@ -116,6 +111,10 @@ const resetTo = async (root: string, tree: string, index: Index): Promise<Writes
 const ancestor = async (root: string, from: string, to: string): Promise<boolean> =>
   git(root, ['merge-base', '--is-ancestor', from, to]).then(() => true, unless1(false))
 
+/** Whether this is a clone made with `--filter`, which has some contents only at its remote. */
+const leavesOut = (root: string): Promise<boolean> =>
+  git(root, ['config', '--get-regexp', String.raw`^(extensions\.partialclone|remote\..*\.(promisor|partialclonefilter))$`]).then(() => true, () => false)
+
 const headOf = (root: string): Promise<string | null> =>
   git(root, ['rev-parse', '-q', '--verify', 'HEAD']).then(out => out.trim(), unless1(null))
 
@@ -123,17 +122,36 @@ const headOf = (root: string): Promise<string | null> =>
  * Merges tried in Git's object store alone, to learn every path the real one
  * writes: a file can land where this side renamed its folder to. No filter and
  * no merge driver is started; a file one of them would merge counts as
- * conflicting, which writes the same path. Null when this Git is too old, and
- * the change itself is then all there is to go by.
+ * conflicting, which writes the same path.
+ *
+ * Two things come out beside the paths. `besides` has each file that met a
+ * folder of its name, which Git moves to a name of its own making (`thing~` and
+ * words that differ from one verb to the next). And `unsure` says that a step
+ * could not be told: this Git is too old to preview, or the step comes after one
+ * that conflicted here and may not in earnest. `sides` are then the changes
+ * whose renamed folders a file may be moved into.
  */
 const previewer = async (root: string) => {
   const off = [...await gitFiltersOff(root), ...await gitMergeDriversOff(root), '-c', 'merge.renormalize=false']
   const [, major, minor] = /(\d+)\.(\d+)/.exec(await git(root, ['version'])) ?? []
   const takesTrees = Number(major) > 2 || (Number(major) === 2 && Number(minor) >= 45)
+  const besides = new Set<string>()
+  const sides: (readonly [from: string, to: string])[] = []
+  let unsure = false
+  let conflicted = false
+  /** Where the preview is no guide, every path of a change, and each folder above it, may be the one that met its like. */
+  const guess = (writes: Writes): void => {
+    unsure = true
+    for (const path of writes.keys()) {
+      for (let at = path; at !== '.' && !besides.has(at); at = dirname(at)) besides.add(at)
+    }
+  }
   /** A tree to go on from. Git before 2.45 previews only commits, so there it goes under one nothing refers to. */
   const commit = async (tree: string): Promise<string> => takesTrees ? tree :
     (await git(root, ['-c', 'user.name=HarnessDesk', '-c', 'user.email=preview@example.invalid', 'commit-tree', tree, '-m', 'preview'])).trim()
-  const merge = async (onto: string, to: string, base?: string): Promise<string | null> => {
+  /** The tree `to` merged onto `onto` leaves, and what that writes; null when this Git cannot say. */
+  const merge = async (onto: string, to: string, base?: string): Promise<{ readonly tree: string; readonly writes: Writes } | null> => {
+    if (conflicted) unsure = true
     let tree: string | undefined
     try {
       await listGit(root, [...off, 'merge-tree', '--write-tree', '--allow-unrelated-histories', '--name-only', '--no-messages', '-z',
@@ -142,18 +160,51 @@ const previewer = async (root: string) => {
       const failed = error as { code?: unknown; stderr?: string }
       if (failed.code === 129 && /unknown option [`'](?:write-tree|allow-unrelated-histories|merge-base|no-messages)['`]/.test(failed.stderr ?? '')) return null
       if (failed.code !== 1) throw new Stop(MERGE_PREVIEW_FAILURE, { cause: error })
+      conflicted = true
     }
     if (!tree || !isSha(tree)) throw new Stop(MERGE_PREVIEW_FAILURE)
-    return tree
+    const writes = await between(root, onto, tree)
+    // Git names the side by the words it was given, with each slash an underscore.
+    const labels = [onto, to].map(side => `~${side.replaceAll('/', '_')}`)
+    for (const path of writes.keys()) {
+      const plain = path.replace(/_\d+$/, '')
+      const label = labels.find(one => path.endsWith(one)) ?? labels.find(one => plain.endsWith(one))
+      if (label) besides.add((path.endsWith(label) ? path : plain).slice(0, -label.length))
+    }
+    if (unsure) guess(writes)
+    return { tree, writes }
   }
   /** One commit's change (`base` to `to`) brought onto `onto`: what that writes, and what it leaves. */
   const change = async (onto: string, to: string, base: string): Promise<{ writes: Writes; tip: string }> => {
-    const tree = await merge(onto, to, base)
-    return tree ? { writes: await between(root, onto, tree), tip: await commit(tree) } : { writes: await between(root, base, to), tip: onto }
+    sides.push([base, to])
+    const tried = await merge(onto, to, base)
+    if (tried) return { writes: tried.writes, tip: await commit(tried.tree) }
+    const writes = await between(root, base, to)
+    guess(writes)
+    return { writes, tip: onto }
   }
   const nothing = (like: string): Promise<string> =>
     commit(like.length === 64 ? '6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321' : '4b825dc642cb6eb9a060e54bf8d69288fbee4904')
-  return { merge, change, commit, nothing }
+  return { merge, change, commit, nothing, guess, besides, sides, unsure: () => unsure }
+}
+type Preview = Awaited<ReturnType<typeof previewer>>
+
+/** The folders a change renamed others to, the highest of each. A file added to the old one may be moved into the new. */
+const renamedTo = async (root: string, sides: Preview['sides']): Promise<Set<string>> => {
+  const folders = new Set<string>()
+  for (const [from, to] of sides) {
+    let entry: string[] = []
+    // Barely alike is enough, however many there are: what stands in the way of a file must not depend on it.
+    await listGit(root, ['diff-tree', '-r', '--no-commit-id', '--raw', '-z', '-M10%', '-l0', '--diff-filter=R', from, to, '--'], field => {
+      entry.push(field)
+      if (entry.length < 3) return
+      const [before, after] = [dirname(entry[1]!), dirname(entry[2]!)].map(folder => folder === '.' ? [] : folder.split('/')) as [string[], string[]]
+      entry = []
+      while (before.length > 0 && before.at(-1) === after.at(-1)) { before.pop(); after.pop() }
+      if (before.length > 0) folders.add(after.join('/'))
+    })
+  }
+  return folders
 }
 
 // ------------------------------------------------------ what is on the disk
@@ -199,7 +250,7 @@ const readIndex = async (root: string, edited?: Writes): Promise<Index> => {
   return { get: path => entries.get(path), at, assumed }
 }
 
-/** The largest file read to find that Git would write the very same. */
+/** The largest file read to find that it is still what the index has. */
 const COMPARED = 16 * 1024 * 1024
 const holds = async (file: string, found: Stats, { mode, oid }: Write): Promise<boolean> => {
   if (!oid || found.size > COMPARED || found.isSymbolicLink() !== (mode === '120000')) return false
@@ -235,14 +286,31 @@ async function* ownWithin(root: string, index: Index, folder: string): AsyncGene
   }
 }
 
+/** Stops when the preview could not tell every step and a renamed folder holds files of the person's. */
+const assertRenamesTold = async (root: string, preview: Preview, index: Index): Promise<void> => {
+  if (!preview.unsure()) return
+  for (const folder of await renamedTo(root, preview.sides)) {
+    if (!(await lstat(join(root, folder)).catch(absent))?.isDirectory()) continue
+    for await (const own of ownWithin(root, index, folder)) {
+      if (isGitFolder(own)) continue
+      const named = folder ? `${folder}/` : basename(root)
+      throw new Stop(`Git could not tell whether files of yours in ${named} would be overwritten: another folder was renamed to it on the way. Move your own files out of ${named} before trying again. No checkout files were changed.`)
+    }
+  }
+}
+
 const LOOKS_AT_ONCE = 32
 
 /**
  * The person's files standing where Git will write, named as the disk spells
  * them. `stashed` is the reset inside a stash, which has just put the file at
- * such a path in the stash, so only other files are lost.
+ * such a path in the stash, so only other files are lost. `besides` are names
+ * Git may add `~` and words of its own to: whatever begins that way is in the way.
  */
-const standing = async (root: string, writes: Writes, index: Index, how: { readonly stashed?: boolean } = {}): Promise<Set<string>> => {
+const standing = async (root: string, writes: Writes, index: Index, how: {
+  readonly stashed?: boolean
+  readonly besides?: ReadonlySet<string>
+} = {}): Promise<Set<string>> => {
   const names = new Set<string>()
   const looked = new Map<string, Promise<Stats | null>>()
   const look = (path: string): Promise<Stats | null> => {
@@ -251,11 +319,14 @@ const standing = async (root: string, writes: Writes, index: Index, how: { reado
     return found
   }
   const listed = new Map<string, Promise<ReadonlySet<string>>>()
+  const list = (folder: string): Promise<ReadonlySet<string>> => {
+    let all = listed.get(folder)
+    if (!all) listed.set(folder, all = readdir(join(root, folder)).then(names => new Set(names), error => new Set(absent(error) ?? [])))
+    return all
+  }
   const name = async (path: string): Promise<void> => {
     const [folder, last] = [dirname(path), basename(path)]
-    let names_ = listed.get(folder)
-    if (!names_) listed.set(folder, names_ = readdir(join(root, folder)).then(all => new Set(all)))
-    const all = await names_
+    const all = await list(folder)
     const spelled = all.has(last) ? last : [...all].find(one => fold(one) === fold(last)) ?? last
     names.add(folder === '.' ? spelled : `${folder}/${spelled}`)
   }
@@ -282,11 +353,25 @@ const standing = async (root: string, writes: Writes, index: Index, how: { reado
       if (write.mode === GONE) return
       if (how.stashed && write.mode !== LINK && !entry) return
     } else if (await holds(join(root, path), found, entry)) return
-    if (!await holds(join(root, path), found, write)) await name(path)
+    // Also when it holds the very content Git would write: Git takes it for its own then, and an undo removes it.
+    await name(path)
   }
   const all = [...writes]
   for (let from = 0; from < all.length; from += LOOKS_AT_ONCE) {
     await Promise.all(all.slice(from, from + LOOKS_AT_ONCE).map(([path, write]) => at(path, write)))
+  }
+  for (const path of how.besides ?? []) {
+    const [folder, start] = [dirname(path), fold(`${basename(path)}~`)]
+    for (const one of await list(folder)) {
+      if (!fold(one).startsWith(start) || fold(one) === start) continue
+      const beside = folder === '.' ? one : `${folder}/${one}`
+      const found = await look(beside)
+      if (found?.isDirectory()) for await (const own of ownWithin(root, index, beside)) names.add(own)
+      else if (found) {
+        const entry = await index.at(beside, found)
+        if (!entry || entry.hidden) names.add(beside)
+      }
+    }
   }
   return names
 }
@@ -360,6 +445,8 @@ const read = async (cwd: string, find: (root: string) => Promise<Iterable<string
     const root = await topOf(cwd)
     return { root, names: [...await find(root)].sort() }
   } catch (error) {
+    if (error instanceof Stop && error.message !== MERGE_PREVIEW_FAILURE) throw error
+    if (await leavesOut(cwd)) throw new Error(LEFT_OUT, { cause: error })
     throw error instanceof Stop ? error : new Error(CHECK_FAILURE, { cause: error })
   }
 }
@@ -395,18 +482,26 @@ const setAside = async (root: string): Promise<string | null> =>
     throw new Stop(`Git could not set your uncommitted changes aside: ${gitReason(error)}. No checkout files were changed.`)
   })
 
+const baseOf = async (root: string, one: string, other: string): Promise<string> =>
+  (await git(root, ['merge-base', one, other]).catch(unless1(''))).trim()
+
 /** The paths written when `stash` comes back onto each of `onto`. */
-const comingBack = async (root: string, preview: Awaited<ReturnType<typeof previewer>>, stash: string, onto: readonly string[]): Promise<Writes> => {
+const comingBack = async (preview: Preview, stash: string, onto: readonly string[]): Promise<Writes> => {
   const writes: Writes = new Map()
   for (const tip of onto) add(writes, (await preview.change(tip, stash, `${stash}^1`)).writes)
   return writes
 }
 
-/** The look for a verb that may set local edits aside first and bring them back last. */
-const afterSettingAside = async (root: string, head: string, aside: string | null, writes: Writes): Promise<Set<string>> => {
+/** The look at all that a preview found, after a reset that sets local edits aside first when `aside` holds them. */
+const inTheWayOf = async (root: string, preview: Preview, writes: Writes, head = '', aside: string | null = null): Promise<Set<string>> => {
   const index = await readIndex(root)
   const reset = aside ? await resetTo(root, head, index) : new Map() as Writes
-  return new Set([...await standing(root, reset, index, { stashed: true }), ...await standing(root, writes, index)])
+  const names = new Set([
+    ...await standing(root, reset, index, { stashed: true }),
+    ...await standing(root, writes, index, { besides: preview.besides }),
+  ])
+  if (names.size === 0) await assertRenamesTold(root, preview, index)
+  return names
 }
 
 /**
@@ -428,16 +523,22 @@ export const assertMergeKeepsFiles = (cwd: string, revisions: readonly string[],
   const results: string[] = []
   for (const revision of fresh) {
     const parted = head && fresh.length === 1 && !await ancestor(root, head, revision)
-    const tree = parted ? await preview.merge(head, revision) : null
-    add(writes, await between(root, head, tree ?? revision))
-    if (tree && how.otherStrategy) add(writes, await between(root, head, revision))
-    results.push(tree ? await preview.commit(tree) : revision)
+    const tried = parted ? await preview.merge(head, revision) : null
+    if (tried) add(writes, tried.writes)
+    if (!tried || how.otherStrategy) {
+      const plain = await between(root, head, revision)
+      add(writes, plain)
+      if (parted) preview.guess(plain)
+    }
+    const base = parted ? await baseOf(root, head, revision) : ''
+    if (base) preview.sides.push([base, head!], [base, revision])
+    results.push(tried ? await preview.commit(tried.tree) : revision)
   }
   const aside = how.stashes && head && fresh.length > 0 ? await setAside(root) : null
-  if (aside) add(writes, await comingBack(root, preview, aside, results))
+  if (aside) add(writes, await comingBack(preview, aside, results))
   const result = results[0] ?? head
   if (how.fetch && result) await bringCommits(root, result, how.fetch)
-  const names = await afterSettingAside(root, head ?? '', aside, writes)
+  const names = await inTheWayOf(root, preview, writes, head ?? '', aside)
   if (how.fetch && result) for (const name of await submodules(root, await linksOf(root, result), await readIndex(root))) names.add(name)
   return names
 })
@@ -448,39 +549,46 @@ export const assertSubmodulesKeepFiles = (cwd: string, fetch: FetchCommit): Prom
   return submodules(root, await linksOf(root, 'HEAD'), await readIndex(root))
 })
 
-/** Before a rebase onto `revision`: each commit is replayed in turn, for a step can write a path neither tip has. */
-export const assertRebaseKeepsFiles = (cwd: string, revision: string, how: { readonly stashes: boolean; readonly remakesMerges: boolean }): Promise<void> => stopFor(cwd, async root => {
-  const head = await headOf(root)
-  if (!head) return []
-  const preview = await previewer(root)
+/**
+ * Before a rebase onto `revision`: each commit is replayed in turn, for a step
+ * can write a path neither tip has. Answers with every place it may write.
+ */
+export const assertRebaseKeepsFiles = async (cwd: string, revision: string, how: { readonly stashes: boolean; readonly remakesMerges: boolean }): Promise<readonly string[]> => {
   const writes: Writes = new Map()
-  const merges = (await git(root, ['rev-list', '--merges', '-1', `${revision}..${head}`])).trim() !== ''
-  let tip = head
-  // A line of commits already on top of it stays exactly where it is.
-  if (merges || !await ancestor(root, revision, head)) {
-    if (merges && how.remakesMerges) {
-      throw new Stop('This branch has merges that rebase.rebaseMerges makes again, and which files that writes cannot be told before it runs. Rebase it in a terminal. No checkout files were changed.')
+  await stopFor(cwd, async root => {
+    const head = await headOf(root)
+    if (!head) return []
+    const preview = await previewer(root)
+    const merges = (await git(root, ['rev-list', '--merges', '-1', `${revision}..${head}`])).trim() !== ''
+    let tip = head
+    // A line of commits already on top of it stays exactly where it is.
+    if (merges || !await ancestor(root, revision, head)) {
+      if (merges && how.remakesMerges) {
+        throw new Stop('This branch has merges that rebase.rebaseMerges makes again, and which files that writes cannot be told before it runs. Rebase it in a terminal. No checkout files were changed.')
+      }
+      add(writes, await between(root, head, revision))
+      tip = revision
+      const base = await baseOf(root, revision, head)
+      if (base) preview.sides.push([base, revision])
+      // Leaving out what is upstream already compares contents, so these two may fetch what a clone left out.
+      const replayed = ['--no-show-signature', '--right-only', '--cherry-pick', '--no-merges', `${revision}...${head}`, '--']
+      const commits: string[] = []
+      await listGit(root, ['log', '--reverse', '--topo-order', '--format=%H %P', '-z', ...replayed], line => { if (line) commits.push(line) })
+      // The older way of a rebase (`rebase.backend`) follows no renamed folder: there each commit writes its own paths.
+      if (commits.length > 0) add(writes, await compared(root, ['log', '--root', '--format=', ...RAW, '--ignore-submodules=none', ...replayed], 'new'))
+      for (const line of commits) {
+        const [commit, parent] = line.split(' ')
+        const step = await preview.change(tip, commit!, parent || await preview.nothing(commit!))
+        add(writes, step.writes)
+        tip = step.tip
+      }
     }
-    add(writes, await between(root, head, revision))
-    tip = revision
-    const replayed = ['--right-only', '--cherry-pick', '--no-merges', `${revision}...${head}`]
-    const commits = (await git(root, ['rev-list', '--reverse', '--topo-order', '--parents', ...replayed])).split('\n').filter(Boolean)
-    // Where nothing was removed nothing was renamed, so each commit writes its own paths and one reading has them all.
-    const base = merges || how.stashes ? '' : (await git(root, ['merge-base', revision, head]).catch(unless1(''))).trim()
-    const own = base ? await compared(root, ['log', '--format=', ...RAW, '--ignore-submodules=none', ...replayed, '--'], 'new') : null
-    const renames = !own || [own, await between(root, base, revision)].some(one => [...one.values()].some(({ mode }) => mode === GONE))
-    if (!renames) add(writes, own)
-    else for (const line of commits) {
-      const [commit, parent] = line.split(' ')
-      const step = await preview.change(tip, commit!, parent ?? await preview.nothing(commit!))
-      add(writes, step.writes)
-      tip = step.tip
-    }
-  }
-  const aside = how.stashes ? await setAside(root) : null
-  if (aside) add(writes, await comingBack(root, preview, aside, [tip]))
-  return afterSettingAside(root, head, aside, writes)
-})
+    const aside = how.stashes ? await setAside(root) : null
+    if (aside) add(writes, await comingBack(preview, aside, [tip]))
+    return inTheWayOf(root, preview, writes, head, aside)
+  })
+  return [...writes.keys()]
+}
 
 /**
  * Before one change, `from` to `to`, is brought onto what is checked out: a
@@ -491,8 +599,9 @@ export const assertChangeKeepsFiles = (cwd: string, from: string | null, to: str
   // Staged work is part of what a stash is applied onto; Git refuses one over a conflict by itself.
   const staged = await git(root, ['write-tree']).then(out => preview.commit(out.trim()), () => 'HEAD')
   const { writes } = await preview.change(staged, to, from ?? await preview.nothing(to))
+  if (from) preview.sides.push([from, staged])
   if (untracked) add(writes, await treeOf(root, untracked))
-  return standing(root, writes, await readIndex(root))
+  return inTheWayOf(root, preview, writes)
 })
 
 /** Before the hard reset a stash ends in. What the stash itself takes, plain new files among it, is not lost. */
@@ -509,14 +618,14 @@ export const assertStashKeepsFiles = (cwd: string): Promise<void> => stopFor(cwd
 export const assertMergeEndKeepsFiles = (cwd: string, end: 'commit' | 'abort'): Promise<void> => stopFor(cwd, async root => {
   const stash = await git(root, ['rev-parse', '-q', '--verify', 'MERGE_AUTOSTASH']).then(out => out.trim(), unless1(null))
   const writes = end === 'abort' ? await switched(root, 'HEAD') : new Map() as Writes
+  const preview = await previewer(root)
   if (stash) {
-    const preview = await previewer(root)
     const onto = end === 'abort' ? 'HEAD' : await preview.commit((await git(root, ['write-tree'])).trim())
-    add(writes, await comingBack(root, preview, stash, [onto]))
+    add(writes, await comingBack(preview, stash, [onto]))
+    preview.sides.push([`${stash}^1`, onto])
   }
-  const index = await readIndex(root)
-  const names = await standing(root, writes, index)
-  if (end === 'abort' && await recursesSubmodules(root)) for (const name of await submodules(root, await linksOf(root, 'HEAD'), index)) names.add(name)
+  const names = await inTheWayOf(root, preview, writes)
+  if (end === 'abort' && await recursesSubmodules(root)) for (const name of await submodules(root, await linksOf(root, 'HEAD'), await readIndex(root))) names.add(name)
   return names
 })
 

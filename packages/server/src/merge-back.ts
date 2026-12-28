@@ -158,16 +158,15 @@ export const mergeBack = async (path: string, options: { readonly stateDir: stri
     // `merge` holds the main checkout's lock, pins the branch it resolved,
     // and refuses if the main checkout switched branch since it was read.
     const outcome = await merge(main, branch, base)
-    if (outcome.conflicts.length === 0) {
+    // It landed, whatever conflicts the main checkout's own edits met on coming back: a note beside the success.
+    if (outcome.merged || outcome.conflicts.length === 0) {
       const commit = outcome.merged?.commit ?? (await git(main, ['rev-parse', `refs/heads/${base}`])).trim()
-      return { kind: 'merged', base, commit, root: main, upToDate: false, summary: `Merged ${branch} into ${base} in ${folder}.` }
+      return { kind: 'merged', base, commit, root: main, upToDate: false, summary: `Merged ${branch} into ${base} in ${folder}.`, ...(outcome.merged?.note ? { note: outcome.merged.note } : {}) }
     }
     // The trial said clean and the merge did not agree: something moved
     // between the two. This call started that merge, so it takes it back out
     // of the main checkout, and the conflict goes where every other one goes.
     // This call started that merge, so the abort names it, as any abort does.
-    // It landed, and only the main checkout's own edits did not go back.
-    if (outcome.merged) throw new Error(outcome.summary)
     if (!outcome.stopped) throw new Error(`Merging back into ${base} stopped in ${folder} on a conflict. Conclude or abort it there.`)
     await mergeAbort(main, outcome.stopped)
   }

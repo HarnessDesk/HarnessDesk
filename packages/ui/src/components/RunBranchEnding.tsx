@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import type { FlowBranchWork } from '@harnessdesk/protocol'
+import type { FlowBranchWork, LandedMerge } from '@harnessdesk/protocol'
 
 import { ActionError, Banner, Button, ConfirmDialog, DiffRangeDialog } from '../design'
 import { shortSha } from '../lib/git-refs'
@@ -17,7 +17,7 @@ export const RunBranchEnding = ({ run, root, actions, fallback }: {
   const store = useStore()
   const [work, setWork] = useState<FlowBranchWork | null>(null)
   const [question, setQuestion] = useState<{ kind: 'merge' | 'diff'; work: FlowBranchWork } | null>(null)
-  const [landed, setLanded] = useState<string | null>(null)
+  const [landed, setLanded] = useState<LandedMerge | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const merging = useRef(false)
@@ -40,7 +40,7 @@ export const RunBranchEnding = ({ run, root, actions, fallback }: {
     setError(null)
     try {
       const result = await store.transport.request('flow/branch-work/merge', { run, ...approved })
-      setLanded(result.branch)
+      setLanded(result)
       setWork(null)
       setQuestion(null)
     } catch (failure) {
@@ -51,7 +51,7 @@ export const RunBranchEnding = ({ run, root, actions, fallback }: {
     }
   }
 
-  if (landed) return <Banner measure="container" actions={actions}>The Team’s revision is on {sanitizeText(landed)}.</Banner>
+  if (landed) return <Banner measure="container" actions={actions}>The Team’s revision is on {sanitizeText(landed.branch)}.{landed.note && ` ${sanitizeText(landed.note)}`}</Banner>
   if (!work) return fallback
   return <>
     <Banner measure="container" actions={<>

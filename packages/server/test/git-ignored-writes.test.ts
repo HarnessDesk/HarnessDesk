@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { cp, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, test } from 'node:test'
 import { promisify } from 'node:util'
 
-import { checkoutCommit, cherryPick, commitAll, discardFiles, merge, mergeAbort, mergeVerified, pull, rebase, reset, stashApply, stashSave } from '../src/git-actions.js'
+import { checkoutCommit, cherryPick, commitAll, discardFiles, merge, mergeAbort, mergeVerified, pull, rebase, reset, revertCommit, stashApply, stashSave, verifyMerge } from '../src/git-actions.js'
 import { assertIgnoredFilesPreserved } from '../src/git-ignored.js'
 import { checkout } from '../src/git-ops.js'
 
@@ -463,16 +463,51 @@ test('a link standing in for a folder is kept when a merge is aborted', async ()
   assert.equal(await read(dir, 'site/x'), '(gone)')
 })
 
-test('an ignored folder on both sides and a file with the very same content raise no question', async () => {
+test('an ignored folder on both sides in which Git writes nothing raises no question', async () => {
   for (const act of [(dir: string) => reset(dir, 'work', 'hard'), (dir: string) => merge(dir, 'work'), (dir: string) => rebase(dir, 'work')]) {
-    const dir = await incoming('site.key', 'the same\n')
-    await put(dir, 'site.key', 'the same\n')
+    const dir = await incoming('site.key', 'theirs\n')
     await put(dir, 'local/out.js', MINE)
     await act(dir)
-    assert.equal(await read(dir, 'site.key'), 'the same\n')
+    assert.equal(await read(dir, 'site.key'), 'theirs\n')
     assert.equal(await read(dir, 'local/out.js'), MINE)
   }
 })
+
+test('a file with the very content Git would write is named like any other', async () => {
+  for (const act of [
+    (dir: string) => reset(dir, 'work', 'hard'), (dir: string) => merge(dir, 'work'), (dir: string) => rebase(dir, 'work'),
+    (dir: string) => checkout(dir, 'work'), async (dir: string) => cherryPick(dir, await git(dir, 'rev-parse', 'work')),
+  ]) {
+    const dir = await incoming('site.key', MINE)
+    await put(dir, 'site.key', MINE)
+    assert.match((await refusalOf(act(dir))).message, /^Files in app would be overwritten: site\.key\./)
+    assert.equal(await read(dir, 'site.key'), MINE)
+  }
+})
+
+for (const [what, act] of [
+  ['a rebase that undoes itself', async dir => { await rebase(dir, 'work') }],
+  ['a merge that is aborted', async dir => { await mergeAbort(dir, (await merge(dir, 'work')).stopped!) }],
+  ['a pull that is aborted', async dir => {
+    await git(dir, 'config', 'branch.main.remote', '.')
+    await git(dir, 'config', 'branch.main.merge', 'refs/heads/work')
+    await pull(dir)
+    await mergeAbort(dir, { mergeHead: await git(dir, 'rev-parse', 'work') })
+  }],
+  ['a hard reset and the one back', async dir => {
+    const before = await git(dir, 'rev-parse', 'HEAD')
+    await reset(dir, 'work', 'hard')
+    await reset(dir, before, 'hard')
+  }],
+] satisfies [string, (dir: string) => Promise<void>][]) {
+  test(`${what} does not take the person’s file of the same content along`, async () => {
+    const dir = await seed()
+    await divergedOn(dir, async () => { await put(dir, '.env', MINE); await git(dir, 'add', '-f', '.env') })
+    await put(dir, '.env', MINE)
+    await act(dir).catch(() => {})
+    assert.equal(await read(dir, '.env'), MINE)
+  })
+}
 
 test('edits Git was told not to look for are named before a hard reset or a stash drops them', async () => {
   const dir = await seed()
@@ -525,6 +560,140 @@ test('a rebase stops for a file only a renamed folder leads to', async () => {
   assert.equal(await read(dir, 'new/notes'), MINE)
 })
 
+test('a rebase stops for a renamed folder when its first commit is upstream already', async () => {
+  const dir = await seed()
+  await git(dir, 'config', 'merge.directoryRenames', 'true')
+  await git(dir, 'branch', 'work')
+  for (const name of ['1', '2', '3']) await put(dir, `old/${name}`, `${`file ${name}\n`.repeat(9)}`)
+  const landed = await commit(dir, 'own files', 'old')
+  await put(dir, 'old/notes', 'committed\n')
+  await commit(dir, 'own notes', 'old/notes')
+  await git(dir, 'checkout', '-q', 'work')
+  await put(dir, 'b.txt', 'two\n')
+  await commit(dir, 'upstream', 'b.txt')
+  await git(dir, 'cherry-pick', landed)
+  await git(dir, 'mv', 'old', 'new')
+  await git(dir, 'commit', '-qm', 'rename')
+  await git(dir, 'checkout', '-q', 'main')
+  await put(dir, '.git/info/exclude', 'new/\n')
+  await put(dir, 'new/notes', MINE)
+  const said = await rebase(dir, 'work').then(() => 'went ahead', (error: Error) => error.message)
+  assert.equal(await read(dir, 'new/notes'), MINE)
+  assert.match(said, /overwritten: new\/notes\./)
+})
+
+test('a rebase names the renamed folder when a merge driver of the person’s decides where files go', async () => {
+  const dir = await seed()
+  await git(dir, 'config', 'merge.directoryRenames', 'true')
+  await git(dir, 'config', 'merge.theirs.driver', 'cp %B %A')
+  await put(dir, '.gitattributes', '*.gen merge=theirs\n')
+  await put(dir, 'old/1.gen', Array.from({ length: 30 }, (_, i) => `line ${i}\n`).join(''))
+  await commit(dir, 'generated')
+  await git(dir, 'branch', 'work')
+  await put(dir, 'old/1.gen', 'made again\nall of it\n')
+  await commit(dir, 'made again')
+  await put(dir, 'old/notes', 'committed\n')
+  await commit(dir, 'own notes', 'old/notes')
+  await git(dir, 'checkout', '-q', 'work')
+  await git(dir, 'mv', 'old', 'new')
+  await put(dir, 'new/1.gen', (await read(dir, 'new/1.gen')).replace('line 3\n', 'line three\n'))
+  await commit(dir, 'rename')
+  await git(dir, 'checkout', '-q', 'main')
+  await put(dir, '.git/info/exclude', 'new/\n')
+  await put(dir, 'new/notes', MINE)
+  const said = await rebase(dir, 'work').then(() => 'went ahead', (error: Error) => error.message)
+  assert.equal(await read(dir, 'new/notes'), MINE)
+  assert.match(said, /Git could not tell.*new\/.*Move/)
+})
+
+for (const verb of ['merge', 'rebase', 'cherry-pick', 'revert', 'stash', 'pull'] as const) {
+  test(`${verb} stops for a file named as Git would name one side of a file against a folder`, async () => {
+    const dir = await seed()
+    await put(dir, '.git/info/exclude', '*~*\n')
+    await git(dir, 'branch', 'work')
+    if (verb !== 'revert' && verb !== 'stash') await git(dir, 'checkout', '-q', 'work')
+    await put(dir, 'thing/x', 'x\n')
+    let theirs = await commit(dir, 'their thing', 'thing')
+    if (verb === 'stash') {
+      await git(dir, 'reset', '-q', '--soft', 'HEAD^')
+      await git(dir, 'stash', 'push', '-q')
+    } else if (verb === 'revert') {
+      await git(dir, 'rm', '-rq', 'thing')
+      await git(dir, 'commit', '-qm', 'drop it')
+      theirs = await git(dir, 'rev-parse', 'HEAD')
+    } else await git(dir, 'checkout', '-q', 'main')
+    await put(dir, 'thing', 'ours\n')
+    const ours = await commit(dir, 'our thing', 'thing')
+    const named = ['thing~HEAD', `thing~${ours.slice(0, 7)} (our thing)`, 'thing~Updated upstream']
+    for (const name of named) await put(dir, name, MINE)
+    if (verb === 'pull') {
+      await git(dir, 'config', 'branch.main.remote', '.')
+      await git(dir, 'config', 'branch.main.merge', 'refs/heads/work')
+    }
+    const acting: Promise<unknown> = verb === 'merge' ? merge(dir, 'work') : verb === 'rebase' ? rebase(dir, 'work')
+      : verb === 'cherry-pick' ? cherryPick(dir, theirs) : verb === 'revert' ? revertCommit(dir, theirs)
+      : verb === 'stash' ? stashApply(dir, 'stash@{0}') : pull(dir)
+    const said = await acting.then(() => 'went ahead', (error: Error) => error.message)
+    for (const name of named) assert.equal(await read(dir, name), MINE, name)
+    assert.match(said, /overwritten: thing~/)
+  })
+}
+
+test('an editor’s own copies beside a changed file raise no question', async () => {
+  const dir = await seed()
+  await put(dir, '.git/info/exclude', '*~\n')
+  await divergedOn(dir, async () => { await put(dir, 'conf', 'theirs\n') })
+  await put(dir, 'conf~', MINE)
+  await put(dir, 'a.txt~', MINE)
+  assert.deepEqual((await merge(dir, 'work')).conflicts, ['a.txt'])
+  assert.equal(await read(dir, 'conf~'), MINE)
+})
+
+test('a merge set to Git’s own way is no other strategy', async () => {
+  for (const [key, value, stops] of [
+    ['pull.twohead', 'ort', false], ['branch.main.mergeOptions', '-s ort', false], ['branch.main.mergeOptions', '--strategy=ort --no-ff', false],
+    ['branch.main.mergeOptions', '-s resolve', true],
+  ] as const) {
+    // The branch is from before `.env` was dropped here: only against this side does it seem to bring one.
+    const { dir, older } = await seedDropped()
+    await git(dir, 'branch', 'work', await git(dir, 'commit-tree', `${older}^{tree}`, '-p', older, '-m', 'their work'))
+    await git(dir, 'config', key, value)
+    const said = await merge(dir, 'work').then(({ summary }) => summary, (error: Error) => error.message)
+    assert.match(said, stops ? /overwritten: \.env/ : /^Merged work/, `${key} ${value}`)
+    assert.equal(await read(dir, '.env'), MINE)
+  }
+})
+
+/** A clone that leaves out contents, where both sides changed `a.txt`; `far` is what it is a clone of. */
+const leftOut = async (): Promise<{ dir: string; far: string }> => {
+  const far = await seed()
+  await put(far, 'a.txt', Array.from({ length: 30 }, (_, i) => `line ${i}\n`).join(''))
+  await commit(far, 'lines')
+  await git(far, 'config', 'uploadpack.allowFilter', 'true')
+  await git(far, 'config', 'uploadpack.allowAnySHA1InWant', 'true')
+  const dir = join(await tempDir(), 'app')
+  await run('git', ['clone', '-q', '--filter=blob:none', `file://${far}`, dir])
+  await put(far, 'a.txt', (await read(far, 'a.txt')).replace('line 3\n', 'theirs\n'))
+  await commit(far, 'their line')
+  await put(dir, 'a.txt', (await read(dir, 'a.txt')).replace('line 20\n', 'ours\n'))
+  await commit(dir, 'our line')
+  await git(dir, 'fetch', '-q')
+  return { dir, far }
+}
+
+test('a rebase in a clone that leaves out contents fetches what it needs, as git rebase does', async () => {
+  const { dir } = await leftOut()
+  await rebase(dir, 'origin/main')
+  assert.match(await read(dir, 'a.txt'), /theirs\n[\s\S]*ours\n/)
+})
+
+test('a rebase in a clone that leaves out contents says how to go on when they cannot be had', async () => {
+  const { dir, far } = await leftOut()
+  await rename(far, `${far}-away`)
+  const { message } = await refusalOf(rebase(dir, 'origin/main'))
+  assert.match(message, /leaves out some of its contents.*[Tt]ry again when.*No checkout files were changed\./)
+})
+
 test('a merge stops for a file its automatic stash would come back over', async () => {
   const dir = await seed()
   for (const n of [1, 2, 3, 4]) await put(dir, `old/${n}`, `a file of some length, number ${n}\n`)
@@ -567,7 +736,44 @@ test('a rebase that leaves something behind does not say that nothing changed', 
   assert.doesNotMatch(message, /nothing changed/)
 })
 
+test('a rebase that took an ignored file along does not say that nothing changed', async () => {
+  const dir = await seed()
+  await divergedOn(dir, async () => {})
+  await put(dir, '.env', MINE)
+  await put(dir, '.git/hooks/post-checkout', '#!/bin/sh\nrm -f .env\n')
+  await run('chmod', ['+x', join(dir, '.git/hooks/post-checkout')])
+  const { message } = await refusalOf(rebase(dir, 'work'))
+  assert.match(message, /would not apply cleanly/)
+  assert.doesNotMatch(message, /nothing changed/)
+})
+
+test('a rebase undone with ignored files left alone says that nothing changed', async () => {
+  const dir = await seed()
+  await divergedOn(dir, async () => { await put(dir, 'far/x', 'x\n'); await git(dir, 'add', 'far') })
+  await put(dir, '.env', MINE)
+  await put(dir, 'local/out.js', MINE)
+  assert.match((await refusalOf(rebase(dir, 'work'))).message, /nothing changed/)
+})
+
 // ------------------------------------------- an automatic stash that stays
+
+test('a Team merge that landed is a success, with where the edits are beside it', async () => {
+  const dir = await seed()
+  await git(dir, 'checkout', '-qb', 'work')
+  await put(dir, 'a.txt', 'theirs\n')
+  const picked = await commit(dir, 'their work')
+  await git(dir, 'checkout', '-q', 'main')
+  await git(dir, 'config', 'merge.autoStash', 'true')
+  await put(dir, 'a.txt', MINE)
+  const landed = await mergeVerified(dir, picked, 'main', async () => () => {})
+  assert.equal(landed.commit, picked)
+  assert.equal(landed.branch, 'main')
+  assert.match(landed.note ?? '', /^Your own uncommitted changes conflicted on coming back\. They are kept in stash@\{0\}.*apply that stash/)
+  assert.equal(await git(dir, 'show', 'stash@{0}:a.txt'), MINE.trim())
+  await verifyMerge(dir, picked, 'main')
+  assert.deepEqual(await mergeVerified(dir, picked, 'main', async () => () => {}), { branch: 'main', commit: picked })
+  assert.equal(await git(dir, 'show', 'stash@{0}:a.txt'), MINE.trim(), 'the stash stays until the person drops it')
+})
 
 for (const [verb, setting] of [['merge', 'merge.autoStash'], ['rebase', 'rebase.autoStash'], ['pull', 'pull.autoStash']] as const) {
   test(`${verb} says where the edits are that it could not put back`, async () => {
@@ -580,7 +786,7 @@ for (const [verb, setting] of [['merge', 'merge.autoStash'], ['rebase', 'rebase.
     await git(dir, 'config', setting, 'true')
     await put(dir, 'a.txt', 'mine\n')
     const said = verb === 'merge' ? await merge(dir, 'origin/main') : verb === 'rebase' ? await rebase(dir, 'origin/main') : await pull(dir)
-    assert.match(said.summary, /did not go back cleanly.*stash@\{0\}/)
+    assert.match(said.summary, /Your own uncommitted changes conflicted on coming back\. They are kept in stash@\{0\}.*apply that stash/)
     if (verb !== 'rebase') assert.deepEqual((said as { conflicts: readonly string[] }).conflicts, ['a.txt'])
     assert.equal(await git(dir, 'show', 'stash@{0}:a.txt'), 'mine')
   })
