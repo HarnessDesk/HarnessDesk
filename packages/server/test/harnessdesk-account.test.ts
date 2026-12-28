@@ -1423,7 +1423,7 @@ test('a signed-in desk still opens while its saved record is unreadable', async 
     assert.equal(status.account?.email, 'jane@example.com')
     assert.equal(await realRead(file, 'utf8'), original)
     r.calls.length = 0
-    await assert.rejects(reopened.deleteAccount(), { message: `HarnessDesk could not read ${file}.` })
+    await assert.rejects(reopened.deleteAccount({ accountId: status.account!.id, signInGeneration: status.signInGeneration! }), { message: `HarnessDesk could not read ${file}.` })
     assert.equal(r.calls.some(call => call.path === '/v1/account/delete'), false)
     assert.equal(await realRead(file, 'utf8'), original)
   } finally {
