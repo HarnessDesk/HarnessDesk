@@ -123,6 +123,8 @@ test('a folder identity without birth time still requires the same device and in
   assert.equal(sameWorkspaceFolder(folder, { ...folder }), true)
   assert.equal(sameWorkspaceFolder({ ...folder, identity: '16777234:42:0' }, folder), false)
   assert.equal(sameWorkspaceFolder({ ...folder, identity: '16777233:43:0' }, folder), false)
+  // A damaged state file can hold anything there: it is another folder, not a crash.
+  for (const identity of [42, {}, null]) assert.equal(sameWorkspaceFolder(folder, { ...folder, identity: identity as never }), false)
 })
 
 test('New session opens a saved project after a device renumbering and keeps its grants', async t => {

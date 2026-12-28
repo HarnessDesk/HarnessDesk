@@ -68,7 +68,10 @@ export const locateFolders = async (paths: readonly string[], options: LocateOpt
     const name = record?.name || basename(path) || path
     let found: string | null = null
     if (record?.identity) {
-      const moved = (await knownPresent()).find(folder => sameWorkspaceFolderIdentity(folder.identity, record.identity) && folder.path !== path)
+      const matches = (await knownPresent()).filter(folder => folder.path !== path && sameWorkspaceFolderIdentity(folder.identity, record.identity))
+      // A copy of the disk matches too. The recorded disk wins; between two others, neither is offered.
+      const moved = matches.find(folder => folder.identity === record.identity)
+        ?? (new Set(matches.map(folder => folder.identity)).size === 1 ? matches[0] : undefined)
       if (moved) found = moved.path
     }
     const samePlace = found ? null : samePlaceUnderHome(path, home)
