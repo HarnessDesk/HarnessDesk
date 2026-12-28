@@ -11,7 +11,7 @@ import { defaultStateDir } from './state.js'
 import { assertAbsolute } from './workspace.js'
 
 import { parsePorcelain } from './porcelain.js'
-import { HARDENED_GIT_CONFIG } from './git-hardening.js'
+import { automaticMutationConfig, HARDENED_GIT_CONFIG } from './git-hardening.js'
 import { automaticCheckout, readGit } from './git-read.js'
 import { commonDir } from './git-ops.js'
 import { withGitMutation } from './git-mutation.js'
@@ -951,7 +951,8 @@ export const confineToOpenRepository = async (path: string, roots: readonly stri
 export const remove = async (
   path: string,
   options: { readonly force?: boolean; readonly keepIgnored?: boolean; readonly keepDetached?: boolean; readonly testHash?: string;
-    readonly expectedInventory?: string; readonly assertUnused?: (target: string) => void; readonly stateDir: string },
+    readonly expectedInventory?: string; readonly verifyRemoval?: (entry: Worktree) => Promise<void>;
+    readonly assertUnused?: (target: string) => void; readonly stateDir: string },
 ): Promise<{ readonly branch: string | null }> => {
   const main = await repositoryRoot(path)
   if (!main) throw new Error(`${path} is not a git worktree.`)
@@ -968,14 +969,27 @@ export const remove = async (
   if (options.keepDetached && !options.testHash && !entry.branch) throw new Error('The detached worktree has no branch retaining its commits. Create or check out a branch at its current commit before discarding it.')
 
   const pending = await changes(target)
-  if (options.expectedInventory !== undefined && await worktreeInventoryKey(target) !== options.expectedInventory) throw new Error('The worktree changed. Review it again before discarding.')
   if (!options.force && (pending.modified > 0 || pending.untracked > 0 || options.keepIgnored && pending.ignoredCount > 0)) {
     throw new WorktreeDirtyError(target, pending)
+  }
+  const args = ['worktree', 'remove', ...(options.force ? ['--force'] : []), target]
+  const limits = { timeout: 30_000, maxBuffer: 8 * 1024 * 1024 }
+  const config = await automaticMutationConfig(main, args)
+  if (options.expectedInventory !== undefined && await worktreeInventoryKey(target) !== options.expectedInventory) throw new Error('The worktree changed. Review it again before discarding.')
+  if (options.verifyRemoval) {
+    // As with a single discard, a save after the scan has read that file can go unnoticed.
+    await options.verifyRemoval(entry)
+    if (entry.branch) {
+      const head = await git(target, ['rev-parse', 'HEAD', '--symbolic-full-name', 'HEAD']).catch(() => '')
+      if (head.trim().replace(/\r\n/g, '\n') !== `${entry.head}\nrefs/heads/${entry.branch}`) {
+        throw new Error('The worktree changed branches or commits. Review it again.')
+      }
+    }
   }
   // Admission can change during the asynchronous Git reads above. Check the
   // live owner at the mutation boundary, with no await before spawning Git.
   options.assertUnused?.(target)
-  await git(main, ['worktree', 'remove', ...(options.force ? ['--force'] : []), target]).catch((error: unknown) => {
+  await run('git', ['-C', main, ...config, ...args], limits).catch((error: unknown) => {
     throw new Error(`Git would not remove the worktree at ${target}. ${gitSaid(error)}`)
   })
   // Some Git versions leave an empty directory. If the path has already

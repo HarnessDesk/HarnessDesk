@@ -1064,8 +1064,10 @@ export class SessionIndex {
   }
 
   worktreeInUse(path: string): boolean {
-    return !!this.#db.prepare(`SELECT 1 FROM sessions WHERE (cwd=? OR substr(cwd,1,length(?)+1)=? || '/')
-      AND removed_at IS NULL AND (archived IS NULL OR archived=0) LIMIT 1`).get(path, path, path)
+    const cwd = windowsPaths ? 'worktree_path_key(cwd)' : 'cwd'
+    const key = worktreePathKey(path)
+    return !!this.#db.prepare(`SELECT 1 FROM sessions WHERE (${cwd}=? OR (${cwd}>=? AND ${cwd}<?))
+      AND removed_at IS NULL AND (archived IS NULL OR archived=0) LIMIT 1`).get(key, key + '/', key + '0')
   }
 
   managedCandidates(stateDir: string): readonly { runtime: RuntimeId; id: SessionId }[] {

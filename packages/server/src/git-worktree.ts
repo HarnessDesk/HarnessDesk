@@ -201,6 +201,8 @@ const INVENTORY_DEADLINE_MS = 20_000
 export interface InventoryOptions {
   /** How long the whole reading may take; a test shortens it. */
   readonly deadlineMs?: number
+  /** A batch review treats an ignored file edited after review as changed. */
+  readonly exactIgnored?: boolean
 }
 
 /** What a reading that ran out of time is refused with: the consequence, in the words a removal reports it. */
@@ -275,6 +277,7 @@ const kindOf = (info: BigIntStats): string =>
 
 /** Changed work: everything a write, a replacement or a chmod moves. */
 const EXACT: Holding = { entry: metadataText, folder: metadataText, skipsAbsent: false }
+const EXACT_IGNORED: Holding = { ...EXACT }
 
 /** Ignored files: what is there, its size and mode, never when something last touched it. */
 const IGNORED: Holding = {
@@ -315,11 +318,12 @@ const inventoryEntry = async (root: string, path: string, parents: ParentMetadat
 
 type InventoryDisk = <T>(read: () => Promise<T>) => Promise<T>
 
-const readInventory = async (path: string, signal: AbortSignal, disk: InventoryDisk): Promise<GitWorktreeInventory> => {
+const readInventory = async (path: string, signal: AbortSignal, disk: InventoryDisk, ignoredHolding: Holding): Promise<GitWorktreeInventory> => {
   const root = await disk(() => realpath(path))
   signal.throwIfAborted()
   const changes: { path: string; status: string }[] = []
   const ignored: string[] = []
+  let holdsRepository = false
 
   const out = await git(path, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], undefined, signal)
   for (const entry of parsePorcelain(out)) {
@@ -355,6 +359,15 @@ const readInventory = async (path: string, signal: AbortSignal, disk: InventoryD
   // paths requested. Ask for every ignored file separately for the digest.
   const fingerprint = async (file: string, parents: ParentMetadata, holding: Holding) => {
     const { info, text } = await inventoryEntry(root, file, parents, holding, disk)
+    if (!holdsRepository && holding === EXACT_IGNORED && info) {
+      if (/(?:^|\/)\.git(?:\/|$)/i.test(file)) holdsRepository = true
+      else if (file.endsWith('/HEAD') && !info.isDirectory()) {
+        // Bare repositories have no .git marker. Check for their object store
+        // without opening HEAD or following links in the ignored directory.
+        const objects = await inventoryEntry(root, `${file.slice(0, -4)}objects`, parents, holding, disk)
+        holdsRepository ||= objects.info?.isDirectory() === true || objects.info?.isSymbolicLink() === true
+      }
+    }
     // No contents need opening, including large, unreadable or replaced files:
     // what `holding` keeps of the metadata stands for them. For changed work
     // that includes ctime, which a write moves and setting mtime cannot restore.
@@ -415,7 +428,7 @@ const readInventory = async (path: string, signal: AbortSignal, disk: InventoryD
   // Bound metadata reads while retaining Git's record order in the digest.
   let batch: string[] = []
   const flush = async (): Promise<void> => {
-    for (const text of await readBatch(batch, IGNORED)) digest.update(text)
+    for (const text of await readBatch(batch, ignoredHolding)) digest.update(text)
     batch = []
   }
   for await (const file of inventoryGitFields(path, ['ls-files', '--others', '--ignored', '--exclude-standard', '-z'], signal)) {
@@ -423,12 +436,23 @@ const readInventory = async (path: string, signal: AbortSignal, disk: InventoryD
     if (batch.length === 64) await flush()
   }
   await flush()
+  if (!holdsRepository && ignoredHolding === EXACT_IGNORED) {
+    const parents: ParentMetadata = new Map()
+    for await (const field of inventoryGitFields(path, ['ls-files', '--stage', '-z'], signal)) {
+      const link = /^160000 [0-9a-f]+ [0-3]\t(.+)$/s.exec(field)
+      if (!link) continue
+      const marker = await inventoryEntry(root, `${link[1]}/.git`, parents, EXACT_IGNORED, disk)
+      holdsRepository ||= marker.info !== null
+    }
+  }
+  if (holdsRepository) digest.update('\0nested repository\0')
 
   return {
     changes: changes.slice(0, SHOWN),
     ignored: ignored.slice(0, SHOWN),
     changeCount: changes.length,
     ignoredCount: ignored.length,
+    ...(holdsRepository ? { holdsRepository } : {}),
     stateId: digest.digest('hex').slice(0, 32),
   }
 }
@@ -446,7 +470,7 @@ export const inventory = async (path: string, options: InventoryOptions = {}): P
   }
   const timer = setTimeout(() => deadline.abort(unfinished()), options.deadlineMs ?? INVENTORY_DEADLINE_MS)
   try {
-    const reading = readInventory(path, deadline.signal, disk)
+    const reading = readInventory(path, deadline.signal, disk, options.exactIgnored ? EXACT_IGNORED : IGNORED)
     // Once the deadline has answered, what the stopped work says on its way down has no one to hear it.
     reading.catch(() => {})
     return await Promise.race([reading, ended(deadline.signal)])

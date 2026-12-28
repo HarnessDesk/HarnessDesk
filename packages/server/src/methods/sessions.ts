@@ -665,6 +665,14 @@ export const sessionMethods = {
     return restored
   },
   'session/worktreePreview': (ctx, params) => ctx.sessionWorktrees.preview(params.runtime, makeSessionId(params.sessionId)),
+  'session/keptWorktreeReview': (ctx, params) => ctx.sessionWorktrees.reviewKept(params.runtime, makeSessionId(params.sessionId)),
+  'session/discardWorktreeStatus': (ctx, params) =>
+    ctx.sessionWorktrees.discardStatus(params.runtime, makeSessionId(params.sessionId), params.path),
+  'session/discardIgnoredWorktree': async (ctx, params) => {
+    await ctx.sessionWorktrees.discardIgnored(params.runtime, makeSessionId(params.sessionId), params.stamp)
+    void ctx.storage.refresh().catch(() => {})
+    return null
+  },
   'session/discardWorktree': async (ctx, params) => {
     const result = await ctx.sessionWorktrees.discard(params.runtime, makeSessionId(params.sessionId), params.stamp)
     if (result.discarded) await ctx.storage.refresh()

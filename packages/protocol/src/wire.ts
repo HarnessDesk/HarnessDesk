@@ -600,6 +600,8 @@ export interface GitWorktreeInventory {
   readonly ignored: readonly string[]
   readonly changeCount: number
   readonly ignoredCount: number
+  /** An initialized submodule or a repository in ignored content was found during an exact review. */
+  readonly holdsRepository?: boolean
   readonly stateId: string
 }
 
@@ -710,6 +712,12 @@ export interface WorktreeChanges {
    */
   readonly ignored: readonly string[]
   readonly ignoredCount: number
+}
+
+export interface SessionWorktreePreview {
+  readonly changes: WorktreeChanges
+  readonly stamp: string
+  readonly holdsRepository: boolean
 }
 
 /**
@@ -2235,7 +2243,29 @@ export interface HostMethods {
   }
   'session/worktreePreview': {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }
-    result: { readonly changes: WorktreeChanges; readonly stamp: string }
+    result: SessionWorktreePreview
+  }
+  'session/keptWorktreeReview': {
+    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }
+    result: {
+      readonly modified: boolean
+      readonly ignored: boolean
+      readonly holdsRepository: boolean
+      readonly detached: boolean
+      readonly inUse: boolean
+      readonly bytes: number | null
+      /** Present only when the folder is eligible for batch discard. */
+      readonly stamp: string | null
+    }
+  }
+  'session/discardIgnoredWorktree': {
+    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly stamp: string }
+    result: null
+  }
+  /** Read the outcome after the connection dropped during a discard. */
+  'session/discardWorktreeStatus': {
+    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly path: string }
+    result: 'removed' | 'kept' | 'unknown'
   }
   /**
    * Puts back a conversation's own worktree that was removed while the
@@ -2251,7 +2281,7 @@ export interface HostMethods {
   }
   'session/discardWorktree': {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly stamp: string }
-    result: { readonly discarded: boolean; readonly preview?: { readonly changes: WorktreeChanges; readonly stamp: string } }
+    result: { readonly discarded: boolean; readonly preview?: SessionWorktreePreview }
   }
   'session/delete': {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }

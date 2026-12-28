@@ -1,19 +1,24 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { access, realpath, stat } from 'node:fs/promises'
+import { access, lstat, realpath, stat } from 'node:fs/promises'
 import { join, resolve, relative, sep } from 'node:path'
 import { findOption, SessionFolderGoneError, type AgentSession, type CeilingControl } from '@harnessdesk/protocol'
-import type { HostParams, HostResult, RuntimeId, SessionBranches, SessionId, SessionReopenFolder, StorageCandidate, StorageKeptWorktree } from '@harnessdesk/protocol'
+import type { HostParams, HostResult, RuntimeId, SessionBranches, SessionId, SessionReopenFolder, StorageCandidate, StorageKeptWorktree, Worktree } from '@harnessdesk/protocol'
 import { SessionIndex, type TestCheckout, type IndexedWorktree, type SessionWorktreeRecord } from './session-index.js'
 import { createDetached, testCommitOf, changes, list, remove, restore, repositoryRoot, samePath, shellCheckoutIdentity, worktreeEntryPath, worktreeInventoryKey, WorktreeDirtyError, branchExists, deleteSessionBranch, sessionBranchFacts } from './worktree.js'
 import { holdCeiling } from './ceilings/hold.js'
 import { diskBytes } from './storage-walk.js'
+import { inventory } from './git-worktree.js'
 import { isMissingWorkspaceFileError, measureWorkspaceFolder, readWorkspaceFolder, sameWorkspaceFolder } from './workspace.js'
 import { canonicalPath, pathWithin, worktreePathKey } from './path-identity.js'
+
+type ArchiveReview = Omit<HostResult<'session/keptWorktreeReview'>, 'inUse'> & { readonly state: string }
+const ARCHIVE_REVIEW_MS = 5 * 60_000
 
 /** Conversation-owned inventory survives removal of the conversation's body or row. */
 export class SessionWorktrees {
   #tail: Promise<unknown> = Promise.resolve()
   readonly #previews = new Map<string, { path: string; inventory: string; stamp: string }>()
+  readonly #archiveReviews = new Map<string, { path: string; until: number; result: Promise<ArchiveReview> }>()
   readonly #cleanups = new Map<string, { days: number; at: number; inventories: Map<string, { key: string; clean: boolean }> }>()
   constructor(private readonly index: SessionIndex, private readonly stateDir: string,
     private readonly working: (path: string) => boolean,
@@ -450,18 +455,117 @@ export class SessionWorktrees {
   }
 
   #assertUnused(path: string): void {
-    if (this.index.worktreeInUse(path) || this.working(path)) throw new Error('A conversation still uses this worktree. Archive it before discarding.')
+    if (this.#inUse(path)) throw new Error('A conversation still uses this worktree. Archive it before discarding.')
+  }
+
+  #inUse(path: string): boolean {
+    return this.index.worktreeInUse(path) || this.working(path)
+  }
+
+  #archivedKept(runtime: RuntimeId, id: SessionId): SessionWorktreeRecord {
+    const record = this.index.worktree(runtime, id)
+    if (!record || record.state !== 'kept') throw new Error('That conversation has no kept worktree.')
+    if (this.index.get(runtime, id)?.archived !== true || this.index.isRemoved(runtime, id)) {
+      throw new Error('That conversation is no longer in the archive.')
+    }
+    return record
+  }
+
+  async #archiveEntry(record: SessionWorktreeRecord): Promise<Worktree> {
+    const target = await worktreeEntryPath(record.path)
+    const entry = (await list(record.root, this.stateDir)).find(tree =>
+      tree.managed && !tree.isMain && samePath(tree.path, target))
+    if (!entry?.head) throw new Error('The managed worktree could not be verified.')
+    return entry
+  }
+
+  async #archiveInventory(entry: Worktree) {
+    const identity = await lstat(entry.path, { bigint: true })
+    if (!identity.isDirectory()) throw new Error('The worktree folder changed. Review it again.')
+    const contents = await inventory(entry.path, { exactIgnored: true })
+    return {
+      state: JSON.stringify([entry.path, String(identity.dev), String(identity.ino), entry.head, entry.branch, contents.stateId]),
+      modified: contents.changeCount > 0,
+      ignored: contents.ignoredCount > 0,
+      holdsRepository: contents.holdsRepository === true,
+      detached: entry.branch === null,
+    }
+  }
+
+  async #measureArchiveWorktree(record: SessionWorktreeRecord): Promise<ArchiveReview> {
+    const entry = await this.#archiveEntry(record)
+    const facts = await this.#archiveInventory(entry)
+    const bytes = await diskBytes(entry.path).catch(() => null)
+    const stamp = !facts.modified && !facts.holdsRepository && !facts.detached && bytes !== null ? randomUUID() : null
+    return { ...facts, bytes, stamp }
+  }
+
+  async reviewKept(runtime: RuntimeId, id: SessionId): Promise<HostResult<'session/keptWorktreeReview'>> {
+    const record = this.#archivedKept(runtime, id)
+    const key = JSON.stringify([runtime, id])
+    const now = Date.now()
+    let review = this.#archiveReviews.get(key)
+    if (!review || review.until <= now || !samePath(review.path, record.path)) {
+      for (const [expired, cached] of this.#archiveReviews) if (cached.until <= now) this.#archiveReviews.delete(expired)
+      review = { path: record.path, until: now + ARCHIVE_REVIEW_MS, result: this.#measureArchiveWorktree(record) }
+      this.#archiveReviews.set(key, review)
+    }
+    const { state: _state, ...facts } = await review.result
+    if (!samePath(this.#archivedKept(runtime, id).path, record.path)) throw new Error('The worktree changed. Review it again.')
+    const inUse = this.#inUse(record.path)
+    return { ...facts, inUse, stamp: inUse ? null : facts.stamp }
+  }
+
+  discardIgnored(runtime: RuntimeId, id: SessionId, stamp: string): Promise<void> {
+    return this.#serial(async () => {
+      const record = this.#archivedKept(runtime, id)
+      this.#assertUnused(record.path)
+      const key = JSON.stringify([runtime, id])
+      const review = this.#archiveReviews.get(key)
+      const approved = await review?.result
+      if (!review || this.#archiveReviews.get(key) !== review || !approved?.stamp ||
+          approved.stamp !== stamp || !samePath(record.path, review.path)) {
+        throw new Error('Review the worktree again before discarding it.')
+      }
+      this.#archiveReviews.delete(key)
+      const removed = await this.removeWorktree(record.path, { stateDir: this.stateDir, keepDetached: true,
+        verifyRemoval: async entry => {
+          const observed = await this.#archiveEntry(record)
+          if (observed.branch !== entry.branch || observed.head !== entry.head) throw new Error('The worktree changed. Review it again.')
+          const current = await this.#archiveInventory(observed)
+          if (current.state !== approved.state || current.modified || current.holdsRepository || current.detached) {
+            throw new Error('The worktree changed. Review it again.')
+          }
+        },
+        assertUnused: () => {
+          if (!samePath(this.#archivedKept(runtime, id).path, record.path)) throw new Error('The worktree changed.')
+          this.#assertUnused(record.path)
+        },
+      })
+      this.index.worktreeState(record.path, 'removed', removed.branch)
+    })
+  }
+
+  discardStatus(runtime: RuntimeId, id: SessionId, path: string): Promise<HostResult<'session/discardWorktreeStatus'>> {
+    return this.#serial(async () => {
+      const record = this.index.worktree(runtime, id)
+      if (!record || !samePath(record.path, path)) return 'unknown'
+      if (record.state === 'removed') return 'removed'
+      return await access(record.path).then(() => 'kept', () => 'unknown')
+    })
   }
 
   async #preview(record: SessionWorktreeRecord): Promise<HostResult<'session/worktreePreview'>> {
-    const inventory = await worktreeInventoryKey(record.path)
+    const first = await inventory(record.path, { exactIgnored: true })
     const pending = await changes(record.path)
-    if (inventory !== await worktreeInventoryKey(record.path)) throw new Error('The worktree changed while reading it. Review it again.')
+    if (first.stateId !== (await inventory(record.path, { exactIgnored: true })).stateId) {
+      throw new Error('The worktree changed while reading it. Review it again.')
+    }
     const stamp = randomUUID()
-    const approved = { path: record.path, inventory, stamp }
+    const approved = { path: record.path, inventory: first.stateId, stamp }
     this.#previews.set(JSON.stringify([record.runtime, record.id]), approved)
     // Stamp is bound to the conversation as well as the full, uncapped inventory.
-    return { changes: pending, stamp }
+    return { changes: pending, stamp, holdsRepository: first.holdsRepository === true }
   }
 
   discard(runtime: RuntimeId, id: SessionId, stamp: string): Promise<HostResult<'session/discardWorktree'>> {
@@ -471,9 +575,15 @@ export class SessionWorktrees {
       const approved = this.#previews.get(key)
       if (!approved || approved.stamp !== stamp || !samePath(approved.path, record.path)) throw new Error('Review the worktree before discarding it.')
       this.#previews.delete(key)
-      if (approved.inventory !== await worktreeInventoryKey(record.path)) return { discarded: false, preview: await this.#preview(record) }
+      this.#archiveReviews.delete(key)
+      if (approved.inventory !== (await inventory(record.path, { exactIgnored: true })).stateId) {
+        return { discarded: false, preview: await this.#preview(record) }
+      }
       // Discard and confirmed dirty Storage cleanup are the two lifecycle paths that force removal.
-      const removed = await this.removeWorktree(record.path, { stateDir: this.stateDir, force: true, keepDetached: true, expectedInventory: approved.inventory,
+      const removed = await this.removeWorktree(record.path, { stateDir: this.stateDir, force: true, keepDetached: true,
+        verifyRemoval: async entry => {
+          if ((await inventory(entry.path, { exactIgnored: true })).stateId !== approved.inventory) throw new Error('The worktree changed. Review it again before discarding.')
+        },
         assertUnused: () => { this.#kept(runtime, id) } })
       this.index.worktreeState(record.path, 'removed', removed.branch)
       return { discarded: true }

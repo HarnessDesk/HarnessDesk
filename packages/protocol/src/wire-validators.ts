@@ -1935,6 +1935,9 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'session/fork': shape({ runtime: isString, sessionId: isString, options: optional(withoutHostOnly(isObject)) }),
   'session/worktreePreview': shape({ runtime: isString, sessionId: isString }),
   'session/restoreWorktree': shape({ runtime: isString, sessionId: isString }),
+  'session/keptWorktreeReview': shape({ runtime: isString, sessionId: isString }),
+  'session/discardIgnoredWorktree': shape({ runtime: isString, sessionId: isString, stamp: isString }),
+  'session/discardWorktreeStatus': shape({ runtime: isString, sessionId: isString, path: isString }),
   'session/discardWorktree': shape({ runtime: isString, sessionId: isString, stamp: isString }),
   'session/opened': shape({ runtime: isString, sessionId: isString }),
   'session/keepWaiting': shape({ runtime: isString, sessionId: isString, quietSince: (value, path = '') => {

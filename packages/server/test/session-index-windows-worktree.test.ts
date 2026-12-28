@@ -59,3 +59,32 @@ test('a removed Windows worktree keeps its conversation\'s project across separa
   const listed = index.history({ repoRoot: 'C:/work/repo' })
   assert.deepEqual(listed.data.map(row => row.id).sort(), cases.filter(one => one[3]).map(one => one[0]).sort())
 })
+
+test('Windows worktree ownership recognizes live folder aliases and their subfolders', async t => {
+  const { SessionIndex } = await loadUnderWindows()
+  const { SessionWorktrees } = await import('../src/session-worktrees.js')
+  const root = await mkdtemp(join(tmpdir(), 'hd-index-win-'))
+  const descriptor = Object.getOwnPropertyDescriptor(process, 'platform')!
+  Object.defineProperty(process, 'platform', { value: 'win32' })
+  const index = new SessionIndex(join(root, 'sessions.sqlite'))
+  t.after(async () => {
+    index.close()
+    Object.defineProperty(process, 'platform', descriptor)
+    await rm(root, { recursive: true, force: true })
+  })
+  const runtime = runtimeId('fake')
+  const id = sessionId('archived')
+  const path = 'C:/desk/x'
+  index.upsert(summary('archived', path), { origin: 'imported' })
+  index.setArchived(runtime, id, true)
+  index.rememberWorktree({ runtime, id, path, branch: 'hd/x', root: 'C:/desk/repo', state: 'kept' })
+  index.upsert(summary('sibling', 'C:\\desk\\x-other'), { origin: 'imported' })
+  assert.equal(index.worktreeInUse(path), false)
+  index.upsert(summary('open', 'c:\\Desk\\X'), { origin: 'imported' })
+  assert.equal(index.worktreeInUse(path), true)
+  await assert.rejects(new SessionWorktrees(index, root, () => false).preview(runtime, id), /A conversation still uses this worktree/)
+  index.setArchived(runtime, sessionId('open'), true)
+  assert.equal(index.worktreeInUse(path), false)
+  index.upsert(summary('subfolder', 'C:\\desk\\x\\src'), { origin: 'imported' })
+  assert.equal(index.worktreeInUse(path), true)
+})
