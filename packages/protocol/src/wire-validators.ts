@@ -1,4 +1,5 @@
 import { readFlowHostRole } from './flow-steps.js'
+import { BACKUP_CHUNK_CHARS } from './backup-transfer.js'
 import { WRITER_FEEDBACK_LIMIT } from './team.js'
 import { signInSite } from './browser-access.js'
 import { PLUGIN_SECRET_NAME, readPluginSecretValue, type PluginSecretValue } from './plugin-secrets.js'
@@ -1905,6 +1906,10 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'transcripts/searchPage': shape({ query: isString, includeTools: optional(isBoolean) }),
   'backup/export': isObject,
   'backup/import': shape({ backup: isObject }),
+  'backup/importChunk': shape({
+    upload: atMost(64, isFilled), offset: nonNegativeSafeInteger,
+    length: nonNegativeSafeInteger, text: atMost(BACKUP_CHUNK_CHARS),
+  }),
   'brief/start': goalShape({
     brief: isFilled, cwd: optional(isFilled), seat: optional(flowSeatValidator), mode: optional(literalUnion('read', 'write', 'full')),
     commit: optional(isFilled), title: optional(isFilled), continue: optional(isFilled),

@@ -16,10 +16,11 @@ import { Page, PageExplanation, PageControls, PageOptions, RowAction } from '../
 
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 
-import type {
-  ConfigOption,
-  RuntimeId,
-  Worktree,
+import {
+  sendBackupImport,
+  type ConfigOption,
+  type RuntimeId,
+  type Worktree,
 } from '@harnessdesk/protocol'
 
 import { withCount } from '../lib/with-count'
@@ -1392,7 +1393,7 @@ export const BackupRows = () => {
     setBusy('restore')
     try {
       const backup: unknown = JSON.parse(await file.text())
-      const report = await store.transport.request('backup/import', { backup })
+      const report = await sendBackupImport((method, params) => store.transport.request(method, params), backup)
       setOutcome(restoredSentence(report))
       // The host publishes no update for what a restore adds: the sidebar's
       // projects and the history's names are read again here (#2403).

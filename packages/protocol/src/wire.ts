@@ -2141,6 +2141,11 @@ export interface HostMethods {
     params: { readonly backup: unknown }
     result: BackupReport
   }
+  /** One ordered piece of a large backup. Only the last piece returns a restore report. */
+  'backup/importChunk': {
+    params: { readonly upload: string; readonly offset: number; readonly length: number; readonly text: string }
+    result: BackupReport | null
+  }
   'session/loadout': {
     params: { readonly session: string; readonly runtime?: RuntimeId }
     result: ConversationLoadouts

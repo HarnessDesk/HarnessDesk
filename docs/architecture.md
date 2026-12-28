@@ -767,7 +767,10 @@ The wire is a token-gated loopback WebSocket. `packages/protocol/src/wire.ts`
 declares every method with its params and result, `wire-validators.ts` checks
 every inbound frame before the host sees it, and one module under
 `packages/server/src/methods/` answers each method — `git.ts` for `git/*`,
-`team.ts` for `team/*`, and so on. The renderer reaches the host through this socket. Outside clients use a
+`team.ts` for `team/*`, and so on. The renderer reaches the host through this socket.
+Large backup restores send acknowledged pieces over that connection. The host
+discards an unfinished transfer when the connection closes and starts backup
+validation only after it receives the complete file. Outside clients use a
 second listener, a local unix socket in a user-owned `0700` directory with a
 `0600` socket and discovery pointer. It answers only `CLIENT_METHODS`,
 checks each method or action's tier before its params, and sends only subscribed topics

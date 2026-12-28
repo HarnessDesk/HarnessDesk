@@ -10239,6 +10239,16 @@ export class Host {
     return { ...backup, ...(choices === null ? {} : { features: { version: 1, choices } }) }
   }
 
+  /** Accept a piece through the window socket's own upload buffer. */
+  importBackupChunk(
+    params: HostParams<'backup/importChunk'>,
+    append: NonNullable<HostContext['backup']['append']>,
+  ): Promise<HostResult<'backup/importChunk'>> {
+    return this.#call('backup/importChunk', params, {
+      ...this.#context, backup: { ...this.#context.backup, append },
+    })
+  }
+
   /**
    * Restores a backup additively, and counts only what was read back and
    * matched. Agents already present and transcripts the local store holds a

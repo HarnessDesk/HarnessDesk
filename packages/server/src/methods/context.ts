@@ -855,6 +855,8 @@ export interface HostContext {
   readonly backup: {
     export(): Promise<BackupFile>
     import(raw: unknown): Promise<BackupReport>
+    /** Available only on the window socket that owns this upload. */
+    append?(params: HostParams<'backup/importChunk'>): string | null
   }
 
   diagnostics(): Promise<HostResult<'diagnostics/bundle'>>
