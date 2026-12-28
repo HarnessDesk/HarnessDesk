@@ -28,6 +28,7 @@ import { ComposerMountsProvider, NoticeStripFallback, NoticeStripOutlet } from '
 import { Approvals } from '../components/Approvals'
 import { Panes } from '../components/Panes'
 import { AdjacentTranscript } from '../components/AdjacentTranscript'
+import { MissingFromCopyStatus } from '../components/MissingFromCopy'
 import { splitSessionKey } from '@harnessdesk/protocol'
 import { terminalCwdForSnapshot } from '../lib/terminal-scope'
 import { terminalName, terminalPathTitle } from '../lib/terminal-labels'
@@ -536,6 +537,7 @@ const AdjacentPanel = () => {
       {target.loading && <p role="status">Loading conversation…</p>}
       {target.error && <div role="alert">{target.error} <Button variant="quiet" size="sm" onClick={() => void store.openAdjacentSession(id, runtime)}>Retry</Button></div>}
     </>}>
+      <MissingFromCopyStatus sessionKey={target.key} />
       {session && (session.itemsLoaded || session.turns.length > 0) && <KeyboardHereContext.Provider value={false}><PaneProvider scope={{ paneId: 'adjacent-reader', view: { kind: 'conversation', session: target.key }, sessionKey: target.key }}><AdjacentTranscript session={session} /></PaneProvider></KeyboardHereContext.Provider>}
   </FixedPanelBody>
 }

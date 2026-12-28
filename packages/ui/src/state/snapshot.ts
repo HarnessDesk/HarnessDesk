@@ -41,6 +41,7 @@ import type {
   SessionQueue,
   SkillInfo,
   SessionId,
+  TurnId,
   SessionKey,
   SessionSummary,
   TeamState,
@@ -495,6 +496,11 @@ export interface AppSnapshot {
 
   /** Every conversation the host told us about, keyed by `(runtime, id)`. */
   readonly conversationLineages: ReadonlyMap<SessionKey, ConversationLineage>
+  /**
+   * Chats shown as the host has them though part of what this window had is not in there. `words`: what was heard here
+   * of it, or nothing. `after`: the last turn there was when the chat was opened.
+   */
+  readonly missingFromCopy: ReadonlyMap<SessionKey, { readonly words: string; readonly after: TurnId }>
   readonly switchingConversations: ReadonlySet<SessionKey>
   readonly sessions: ReadonlyMap<SessionKey, Session>
   /** Import progress read on demand and kept current by host notifications. */
@@ -1165,6 +1171,7 @@ const EMPTY: AppSnapshot = {
   routes: [],
   draftRouteId: null,
   conversationLineages: new Map(),
+  missingFromCopy: new Map(),
   switchingConversations: new Set(),
   sessions: new Map(),
   queues: new Map(),
@@ -1328,6 +1335,7 @@ export const emptySnapshot = (): AppSnapshot => ({
   triggerRevisions: {},
   triggerAttention: {},
   conversationLineages: new Map(),
+  missingFromCopy: new Map(),
   switchingConversations: new Set(),
   sessions: new Map(),
   queues: new Map(),

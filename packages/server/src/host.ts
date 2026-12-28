@@ -15997,6 +15997,8 @@ export class Host {
       session = structuredClone({ ...record.session, turns, itemsLoaded: true })
     }
     const identity = createHash('sha256').update(canonicalTranscriptBody(session.turns).canonical).digest('hex')
+    // The limits a person set are the host's to say, here as in every other telling of a conversation.
+    session = grantedSession(session, (at) => this.#grantViewOf(String(at.runtime), String(at.sessionId)))
     return { session, identity, watermark: { epoch: this.#transcriptEpoch, generation: record.bodyGeneration,
       revision: record.bodyRevision, sequence: this.#transcriptSequences.get(record) ?? 0 } }
   }

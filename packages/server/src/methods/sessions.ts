@@ -382,9 +382,11 @@ export async function createConversation(ctx: HostContext, params: HostParams<'s
   if (allocated) await rememberChatFolder(ctx.state, allocated)
   const attaching = ctx.sessions.attach(runtime, live.id, live)
   attached?.(live)
-  const session = await attaching
+  const opened = await attaching
   if (test) await ctx.sessionWorktrees.remember(runtime.info.id, live.id)
-  await announceUnavailableTools(ctx, runtime, session)
+  await announceUnavailableTools(ctx, runtime, opened)
+  // Taken last: an agent can write before it is asked, and the window already has what it wrote during the checks.
+  const session = ctx.registry.get(runtime.info.id, live.id)?.session ?? opened
   // What attaching hands back is the registry's own copy, which keeps whatever grant the agent echoed in its settings: a
   // window is given the grant the host holds, as everywhere a conversation is read.
   const created = grantedSession(test ? ctx.conversations.project({ ...session, options: live.options() }) : session, ctx.grants.view)
@@ -548,13 +550,15 @@ export const sessionMethods = {
       }, async (live, authority) => {
         const check = () => { if (!authority.current()) throw new OpenUnavailableError() }
         check()
-        const resumed = ctx.registry.get(runtime.info.id, live.id)?.session
-        if (!resumed) throw new OpenUnavailableError()
-        const folderGone = await ctx.sessionIndex.refreshMissingFolder(resumed.cwd, params.runtime, makeSessionId(params.sessionId))
+        const record = ctx.registry.get(runtime.info.id, live.id)
+        if (!record) throw new OpenUnavailableError()
+        const folderGone = await ctx.sessionIndex.refreshMissingFolder(record.session.cwd, params.runtime, makeSessionId(params.sessionId))
         check()
-        ctx.loadouts.observe(runtime, live.id, resumed.cwd)
-        await announceUnavailableTools(ctx, runtime, resumed, check)
+        ctx.loadouts.observe(runtime, live.id, record.session.cwd)
+        await announceUnavailableTools(ctx, runtime, record.session, check)
         check()
+        // Taken last: what the agent wrote during the checks has already reached the window, which takes this body's words over its own.
+        const resumed = record.session
         return ctx.conversations.project(folderGone === undefined ? resumed : { ...resumed, folderGone })
       }), ctx.grants.view)
     }
@@ -633,14 +637,15 @@ export const sessionMethods = {
       ctx.sessionIndex.record(resumedRecord.session)
       // The limits it stores are held again on this handle, so what is handed back says how: an earlier handle's controls prove nothing of it.
       await ctx.grants.hold({ runtime: runtime.info.id, sessionId: live.id })
-      // The hold moves the controls and the agent reports each, to the record: what is handed back is what it holds now, read after the hold.
-      const resumed = resumedRecord.session
       // A prior index miss is only retired by a new filesystem measurement.
-      const folderGone = await ctx.sessionIndex.refreshMissingFolder(resumed.cwd, params.runtime, makeSessionId(params.sessionId))
+      const folderGone = await ctx.sessionIndex.refreshMissingFolder(resumedRecord.session.cwd, params.runtime, makeSessionId(params.sessionId))
       // Ordinary history resumes register directly above rather than through
       // create/fork's attach; observe that handle without changing admission.
-      ctx.loadouts.observe(runtime, live.id, resumed.cwd)
-      await announceUnavailableTools(ctx, runtime, resumed)
+      ctx.loadouts.observe(runtime, live.id, resumedRecord.session.cwd)
+      await announceUnavailableTools(ctx, runtime, resumedRecord.session)
+      // Taken last. The hold moves the controls and the agent reports each, to the record; and what the agent wrote during the
+      // checks has already reached the window, which takes this body's words over its own.
+      const resumed = resumedRecord.session
       return grantedSession(ctx.conversations.project(folderGone === undefined ? resumed : { ...resumed, folderGone }), ctx.grants.view)
     } finally { release?.() }
   },
