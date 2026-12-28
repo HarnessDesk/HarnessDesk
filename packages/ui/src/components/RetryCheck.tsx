@@ -82,6 +82,7 @@ const RetryCheckDialog = ({ run, card, onClose, refusal = null }: RetryCheckProp
         This runs the same command in the card’s checkout as it is now. Its previous output is kept;
         running it again is your explicit consent.
       </Note>
+      {renewal && !problem && (!preview || preview.token) && <Note tone="warn" role="status">{renewal.reason}</Note>}
       {command && (
         <div className="flex flex-col gap-(--hd-space-2)">
           <CodeText as="code">{`${command.run} — in ${command.cwd}, ${command.timeout}s`}</CodeText>
@@ -89,7 +90,6 @@ const RetryCheckDialog = ({ run, card, onClose, refusal = null }: RetryCheckProp
       )}
       {preview?.problems.map((one, index) => <Note key={index}>{one.text}</Note>)}
       {problem && <Banner tone="danger" title="This cannot be run again">{problem}</Banner>}
-      {renewal && !problem && (!preview || preview.token) && <Note tone="warn" role="status">{renewal.reason}</Note>}
       {!preview && !problem && <Note>Checking whether this can still be run…</Note>}
     </ConfirmDialog>
   )
