@@ -53,8 +53,6 @@ export interface ApprovalScope {
   readonly project: string
   /** Its repository's identity on disk (`incarnationOf`). */
   readonly incarnation: string
-  /** The old digest computed using the device as measured now. */
-  readonly legacyIncarnation?: string
   /** The checks file's committed blob id: the generation the person was shown. */
   readonly digest: string
 }
@@ -105,11 +103,10 @@ const run = promisify(execFile)
 /**
  * A project's incarnation: its repository's git directory — or, outside a
  * repository, the folder itself — named by where it is and what it is on disk
- * (inode and when it was made). If birth time is unavailable, the device is
- * still needed. A repository deleted and cloned again at the same path is a
- * new incarnation.
+ * (device, inode, and when it was made). A repository deleted and cloned again
+ * at the same path is a new directory, so it is a new incarnation.
  */
-export const incarnationsOf = async (project: string): Promise<Pick<ApprovalScope, 'incarnation' | 'legacyIncarnation'>> => {
+export const incarnationOf = async (project: string): Promise<string> => {
   let target = project
   try {
     const { stdout } = await run('git', ['-C', project, ...HARDENED_GIT_CONFIG, 'rev-parse', '--path-format=absolute', '--git-common-dir'], {
@@ -122,14 +119,11 @@ export const incarnationsOf = async (project: string): Promise<Pick<ApprovalScop
   }
   const real = await realpath(target)
   const info = await stat(real)
-  const digest = (parts: readonly unknown[]): string => createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 32)
-  const legacy = digest([real, info.dev, info.ino, info.birthtimeMs])
-  return info.ino > 0 && info.birthtimeMs > 0
-    ? { incarnation: digest([real, info.ino, info.birthtimeMs]), legacyIncarnation: legacy }
-    : { incarnation: legacy }
+  return createHash('sha256')
+    .update(JSON.stringify([real, info.dev, info.ino, info.birthtimeMs]))
+    .digest('hex')
+    .slice(0, 32)
 }
-
-export const incarnationOf = async (project: string): Promise<string> => (await incarnationsOf(project)).incarnation
 
 export class CommandsSeen {
   readonly #file: string
@@ -147,7 +141,8 @@ export class CommandsSeen {
 
   /** Whether this check, exactly as it is in this generation of this repository's file, is approved on this machine. */
   async approved(scope: ApprovalScope, check: { readonly name: string; readonly run: string }): Promise<boolean> {
-    const { seen, key } = await this.#readForScope(scope)
+    await this.#writes
+    const { seen, key } = await this.#read()
     return seen.approvals.some(
       (one) =>
         one.project === scope.project &&
@@ -161,7 +156,8 @@ export class CommandsSeen {
 
   /** The command approved under this name before it changed — what a question says ran before — or null. */
   async previous(scope: ApprovalScope, name: string, run: string): Promise<string | null> {
-    const { seen, key } = await this.#readForScope(scope)
+    await this.#writes
+    const { seen, key } = await this.#read()
     const same = (one: { project: string; incarnation: string; name: string }): boolean =>
       one.project === scope.project && one.incarnation === scope.incarnation && one.name === name
     const was =
@@ -179,12 +175,11 @@ export class CommandsSeen {
    * asks whether a command is approved. Writes only when something changed.
    */
   reconcile(scope: ApprovalScope, names: readonly string[]): Promise<void> {
-    return this.#change((original, key) => {
-      const seen = this.#upgrade(original, key, scope)
+    return this.#change((seen, key) => {
       const current = new Set(names)
       const approvals: Approval[] = []
       const before = seen.before.filter((one) => one.project !== scope.project || one.incarnation === scope.incarnation)
-      let changed = original !== seen || before.length !== seen.before.length
+      let changed = before.length !== seen.before.length
       for (const one of seen.approvals) {
         if (one.project !== scope.project) {
           approvals.push(one)
@@ -207,8 +202,7 @@ export class CommandsSeen {
 
   /** Records the person's answer, verbatim, now: the only approval this project and name then have. */
   approve(scope: ApprovalScope, check: { readonly name: string; readonly run: string }): Promise<void> {
-    return this.#change((original, key) => {
-      const seen = this.#upgrade(original, key, scope)
+    return this.#change((seen, key) => {
       const same = (one: { project: string; name: string }): boolean => one.project === scope.project && one.name === check.name
       const replaced = seen.approvals.find((one) => same(one) && this.#verify(key, one))
       const approval = this.#seal(key, {
@@ -228,30 +222,6 @@ export class CommandsSeen {
         before: this.#keepLast(before),
       }
     }, true)
-  }
-
-  #upgrade(seen: SeenFile, key: Buffer, scope: ApprovalScope): SeenFile {
-    const legacy = scope.legacyIncarnation
-    if (!legacy || legacy === scope.incarnation) return seen
-    let changed = false
-    const move = <T extends Approval | Before>(entry: T): T => {
-      if (entry.project !== scope.project || entry.incarnation !== legacy || !this.#verify(key, entry)) return entry
-      changed = true
-      return this.#seal(key, { ...entry, incarnation: scope.incarnation })
-    }
-    const approvals = seen.approvals.map(move), before = seen.before.map(move)
-    return changed ? { approvals, before } : seen
-  }
-
-  async #readForScope(scope: ApprovalScope) {
-    await this.#writes
-    const read = await this.#read()
-    if (!read.key || this.#upgrade(read.seen, read.key, scope) === read.seen) return read
-    await this.#change((seen, key) => {
-      const upgraded = this.#upgrade(seen, key, scope)
-      return upgraded === seen ? null : upgraded
-    }, false)
-    return this.#read()
   }
 
   /** Every change goes through here, one at a time, and writes aside and renames so a crash leaves one whole file. */

@@ -7,7 +7,7 @@ import { parseAgentDefinition } from '../agent-def.js'
 import { readAgentSource } from '../agent-files.js'
 import { attachmentFieldEdit } from '../attachments/edit.js'
 import { clearAgentNotes, readAgentNotes } from '../attachments/notes.js'
-import { incarnationsOf } from '../evidence/seen.js'
+import { incarnationOf } from '../evidence/seen.js'
 import {
   defaultSeatRuntime,
   found,
@@ -153,7 +153,7 @@ export const attachmentMethods = {
     // `root` names the project this Agent would actually be *seated* in —
     // never re-derived from the Agent's own origin, which for a `user`
     // Agent is a different folder entirely. `seatAgent` binds trust to
-    // `incarnationsOf(project ?? params.cwd)`, i.e. exactly this same
+    // `incarnationOf(project ?? params.cwd)`, i.e. exactly this same
     // project; reviewing against any other root would freeze an approval
     // the real Seat could never actually match.
     const root = await projectOf(ctx, params.root, params.expectedFolder)
@@ -174,7 +174,7 @@ export const attachmentMethods = {
       asEntry(params.id, params.origin, { path: at.path, digest: at.digest, definition: at.definition }),
       root,
     )
-    const incarnations = await incarnationsOf(root)
+    const incarnation = await incarnationOf(root)
     // The Agent's own ceiling — the most any Seat of it can run at. The
     // grant this records covers any Seat at or below it (`AttachmentTrust
     // .permits` compares with `reaches`), so a default `edit` seating of a
@@ -183,7 +183,7 @@ export const attachmentMethods = {
     return attachments.trust.preview(
       {
         project: root,
-        ...incarnations,
+        incarnation,
         agent: params.id,
         origin: params.origin,
         agentDigest: at.digest,

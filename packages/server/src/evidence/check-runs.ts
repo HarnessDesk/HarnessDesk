@@ -8,7 +8,7 @@ import { mintId } from './records.js'
 import { canonical, headMarkOf, headOf, projectOf, revisionAt, type HeadMark, type Revision } from './revision.js'
 import { runCommand, TAIL_LIMIT } from './run.js'
 import type { SeatBook } from './seats.js'
-import { incarnationsOf, type CommandsSeen } from './seen.js'
+import { incarnationOf, type CommandsSeen } from './seen.js'
 import type { EvidenceStore } from './store.js'
 
 /**
@@ -191,7 +191,7 @@ export class CheckRuns {
     }
 
     // 3. Approved on this machine, for this repository and this file — or asked, and nothing runs.
-    const scope = { project, ...await incarnationsOf(project), digest: read.digest }
+    const scope = { project, incarnation: await incarnationOf(project), digest: read.digest }
     await seen.reconcile(
       scope,
       read.checks.map((one) => one.name),

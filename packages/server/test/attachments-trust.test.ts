@@ -42,20 +42,6 @@ const identity = (overrides: Partial<AttachmentIdentity> = {}): AttachmentIdenti
 
 const resolvedOf = (id: AttachmentIdentity) => ({ identity: id, files: [], server: null })
 
-test('a legacy attachment grant upgrades on the same device and still covers a frozen Seat', async () => {
-  const file = join(tempDir('hd-attach-trust-upgrade-'), 'attachment-trust.json')
-  const old = subject({ incarnation: 'a'.repeat(32) }), id = identity()
-  const before = new AttachmentTrust(file)
-  await before.approve((await before.preview(old, [resolvedOf(id)])).token)
-  const current = subject({ incarnation: 'b'.repeat(32) })
-  const after = new AttachmentTrust(file)
-  assert.equal(await after.permits({ ...current, legacyIncarnation: old.incarnation }, id), true)
-  const reopened = new AttachmentTrust(file)
-  assert.equal(await reopened.permits(current, id), true)
-  assert.equal(await reopened.permits(old, id), true)
-  assert.equal(await reopened.permits(subject({ incarnation: 'c'.repeat(32) }), id), false)
-})
-
 test('cloning and restoring do not approve', async (t) => {
   const dir = tempDir('hd-attach-trust-clone-')
   const trust = new AttachmentTrust(join(dir, 'attachment-trust.json'))

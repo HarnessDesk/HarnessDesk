@@ -100,22 +100,6 @@ test('opened pushed redelivered restart selects one Goal', async () => {
   assert.equal(disk.runs[0]!.intake?.dispatchHeld, false)
 })
 
-test('upgrading an arm keeps an already delivered fact deduplicated', async () => {
-  const home = tempDir('hd-intake-upgrade-')
-  const d = await desk(home)
-  const fact = prFact(7, sha('a'), 'opened')
-  const first = await d.admission.offer(d.arm, fact)
-  assert.equal(first.outcome, 'fired')
-  await d.settle()
-
-  const upgraded = { ...d.arm, binding: { ...d.arm.binding, incarnation: 'new-clone-digest', legacyIncarnation: d.arm.binding.incarnation } }
-  const restarted = await desk(home)
-  const replay = await restarted.admission.offer(upgraded, fact, { binding: async () => upgraded.binding })
-  assert.equal(replay.outcome, 'duplicate')
-  assert.equal(replay.firing, first.firing)
-  assert.equal(replay.goal, first.goal)
-})
-
 test('the arm is read again and forks are refused before anything fires', async () => {
   const home = tempDir('hd-intake-admit-')
   let stands = true

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
-import { gitWritePreferences, HOST_APPROVALS_FOLDERS_PREFERENCE, lanePreferences, sameWorkspaceFolderIdentity, workspaceFolderIdentityKey, type ApprovalsFoldersSnapshot } from '@harnessdesk/protocol'
+import { gitWritePreferences, HOST_APPROVALS_FOLDERS_PREFERENCE, lanePreferences, sameWorkspaceFolderIdentity, type ApprovalsFoldersSnapshot } from '@harnessdesk/protocol'
 import { withoutAccountRules } from './carry-on/retired-rules.js'
 import { isManagedChatFolder } from './chats.js'
 
@@ -214,22 +214,13 @@ export class StateStore {
       }
       this.#installId = typeof parsed.installId === 'string' && parsed.installId !== '' ? parsed.installId : null
       const rawWorkspaces = Array.isArray(parsed.workspaces) ? parsed.workspaces : []
-      const seen = new Set<string>()
       const workspaces: WorkspaceRecord[] = rawWorkspaces.filter(
         (entry): entry is WorkspaceRecord =>
           typeof entry === 'object' &&
           entry !== null &&
           typeof (entry as { path?: unknown }).path === 'string' &&
           (entry as { path: string }).path !== '',
-      ).filter(entry => {
-        const folder = savedWorkspaceBinding(entry)
-        if (!folder || entry.fromBackup) return true
-        // Recents are newest first. Distinct opened spellings can keep their own layouts.
-        const key = JSON.stringify([entry.path, folder.path, workspaceFolderIdentityKey(folder.identity)])
-        if (seen.has(key)) return false
-        seen.add(key)
-        return true
-      })
+      )
       this.#state = {
         workspaces,
         preferences:

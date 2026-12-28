@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { access, appendFile, mkdir, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { access, appendFile, mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 
@@ -204,26 +204,6 @@ test('reflog cursors recover A to B to A and detect replacement and incomplete t
   assert.ok(replaced.gaps.includes('reflog-replaced'))
   await rm(log)
   assert.ok((await reader.reflogs(replaced.cursors, signal())).gaps.includes('reflog-missing'))
-})
-
-test('a reflog cursor from before a device renumbering reads only the appended moves', async t => {
-  const repo = await makeRepo()
-  const a = await repo.commitTree(null, { one: 'a\n' }, 'a')
-  const b = await repo.commitTree(a, { one: 'b\n' }, 'b')
-  await repo.git('update-ref', '--create-reflog', 'refs/heads/topic', a)
-  const reader = await readerFor(repo)
-  t.after(() => reader.close())
-  const first = await reader.reflogs(new Map(), signal())
-  const key = 'common:refs/heads/topic', cursor = first.cursors.get(key)!
-  const info = await stat(join(repo.dir, '.git/logs/refs/heads/topic'))
-  const saved = new Map(first.cursors).set(key, { ...cursor, fileId: `${info.dev + 1}:${info.ino}:${info.birthtimeMs}` })
-  await repo.git('update-ref', 'refs/heads/topic', b)
-
-  const after = await reader.reflogs(saved, signal())
-  assert.deepEqual(after.gaps, [])
-  assert.deepEqual(after.moves.map(move => [move.before, move.after]), [[a, b]])
-  assert.equal(after.cursors.get(key)?.fileId, saved.get(key)?.fileId)
-  assert.deepEqual((await reader.reflogs(after.cursors, signal())).moves, [])
 })
 
 test('metadata replacement after admission refuses before reading another object', async (t) => {

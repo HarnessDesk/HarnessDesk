@@ -6,7 +6,7 @@ import { LeadLifetime } from './lead/lifetime.js'
 import type { ComputerControl } from './computer-control.js'
 import type { ComputerApp, ComputerTier } from '@harnessdesk/protocol'
 import { assertScreenCommand, CommandConsent, commandTargetIn, pluginCallNow, toolWorkspaceFor, withToolCallSignal, type ComputerInvocation } from '@harnessdesk/cordis-host'
-import { askedByLine, sameWorkspaceFolderIdentity, workspaceFolderIdentityKey } from '@harnessdesk/protocol'
+import { askedByLine, sameWorkspaceFolderIdentity } from '@harnessdesk/protocol'
 import { DeskFeatures } from './features.js'
 import { startPhoneLink, type RunningPhoneLink, type PhoneLinkOptions } from './phone-link.js'
 import type { DispatchAdmission, EffectStarted } from './dispatch-admission.js'
@@ -362,7 +362,7 @@ import { resolveAttachmentDeclarations } from './attachments/catalog.js'
 import { ghInCheckout, type GhInCheckout } from './evidence/forge.js'
 import { checkoutMarkOf, projectOf, revisionOf, tipOf, upstreamTipOf } from './evidence/revision.js'
 import { consultUsageOf, type SeatOpening } from './evidence/records.js'
-import { incarnationsOf, SEEN_FILE } from './evidence/seen.js'
+import { incarnationOf, SEEN_FILE } from './evidence/seen.js'
 import { DevelopmentServers } from './servers.js'
 import { PluginJobs } from './plugin-jobs.js'
 import { RunRecord } from './run-record.js'
@@ -2318,9 +2318,8 @@ export class Host {
     this.#flowSteps = new FlowStepValidation(this.#pluginFlows, async root => {
       const folder = await readWorkspaceFolder(root)
       const identity = await this.#teamProjectIdentity(root)
-      if ((await readWorkspaceFolder(root, folder)).identity !== folder.identity) throw changedWorkspaceFolder()
-      const current = { ...folder, identity: workspaceFolderIdentityKey(folder.identity) }
-      return [JSON.stringify([current, identity]), JSON.stringify([folder, identity])] as const
+      await readWorkspaceFolder(root, folder)
+      return JSON.stringify([folder, identity])
     }, flowCatalogue, project => this.#consentPolicy.view(project))
     this.#pendingConsent = new PendingConsent({
       directory: join(this.#state.directory, 'consent', 'flows'),
@@ -2909,7 +2908,7 @@ export class Host {
       previewAgent: (entry, seats, grant, options) => previewAgent(this.#context, entry, seats, grant, options),
       preflightAttachments: async (root, entry, seat, ceiling) => this.#context.attachments!.preflight({
         project: root,
-        ...await incarnationsOf(root),
+        incarnation: await incarnationOf(root),
         agent: entry.id,
         origin: entry.origin,
         agentDigest: entry.digest!,

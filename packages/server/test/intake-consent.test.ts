@@ -1,15 +1,11 @@
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
-import { copyFile, lstat, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { copyFile, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
 import { plainCipher, type CredentialCipher } from '../src/credentials.js'
 import { consentMatches, TriggerConsent, type ArmBinding } from '../src/intake/consent.js'
-import { readTriggerSource } from '../src/intake/source.js'
-import { makeRepo } from './fixtures/evidence-desk.js'
 import { agent, reviewFlow, rig, TRIGGERS } from './fixtures/intake-consent.js'
-import { renumberDevice } from './fixtures/renumber-device.js'
 
 /*
  * A declaration in a clone does nothing until a person on this machine
@@ -27,39 +23,6 @@ const armed = async (r: ReturnType<typeof rig>, id = 'review'): Promise<void> =>
   const view = await r.consent.arm(r.world.project, id, preview.token!)
   assert.equal(view.state, 'armed')
 }
-
-test('old trigger consent migrates on the same device, keeping the original baseline and firing keys', async t => {
-  const project = await realpath((await makeRepo()).dir), git = join(project, '.git')
-  const [root, metadata] = await Promise.all([lstat(project, { bigint: true }), lstat(git, { bigint: true })])
-  const legacyIncarnation = createHash('sha256').update(JSON.stringify([
-    String(root.dev), String(root.ino), String(metadata.dev), String(metadata.ino), String(metadata.birthtimeNs),
-  ])).digest('hex')
-  const r = rig()
-  r.world.project = project
-  r.world.incarnation = legacyIncarnation
-  await armed(r)
-  const [old] = await r.consent.armed()
-  const port = { ...r.port, source: async () => {
-    const { incarnation, legacyIncarnation } = await readTriggerSource(project)
-    return { ...await r.port.source(project), incarnation, legacyIncarnation }
-  } }
-  const upgraded = new TriggerConsent(r.home, plainCipher, port)
-  const current = await upgraded.binding(project, 'review')
-  assert.ok(current)
-  assert.notEqual(current.incarnation, legacyIncarnation)
-  assert.equal(current.legacyIncarnation, legacyIncarnation)
-  assert.ok(consentMatches(old!.binding, current), 'an already queued firing still matches')
-  assert.deepEqual((await upgraded.armed())[0], { ...old, binding: current })
-  assert.equal(r.world.baselines, 1)
-
-  // A second arm still has just the old digest when the Mac restarts.
-  await armed(r, 'nightly')
-
-  renumberDevice(t, 'lstat', project, git)
-  const rebooted = new TriggerConsent(r.home, plainCipher, port)
-  assert.deepEqual(await rebooted.binding(project, 'review'), current)
-  assert.equal(await rebooted.binding(project, 'nightly'), null)
-})
 
 test('arm changes only after matching one-use preview', async () => {
   const r = rig()

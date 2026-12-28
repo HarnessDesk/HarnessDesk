@@ -236,7 +236,6 @@ export const mcpIdentityDigest = (spec: McpServerSpec): string => createHash('sh
 export interface AttachmentSubject {
   readonly project: string
   readonly incarnation: string
-  readonly legacyIncarnation?: string
   readonly agent: string
   readonly origin: AgentOrigin
   readonly agentDigest: string

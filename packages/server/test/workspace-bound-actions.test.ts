@@ -49,13 +49,12 @@ async function reopenAndSend(host: Host, runtime: FakeRuntime, id: SessionId, cw
   'the original conversation to receive a new message')
 }
 
-test('a manually reopened project with two saved device numbers has one recent entry and takes messages in its old conversation', async t => {
+test('a project opened again by hand after its device number changed takes messages in its old conversation', async t => {
   const home = tempDir('hd-duplicate-project-restart-'), path = await realpath((await makeRepo()).dir)
   const previous = await previousBootFolder(path), current = await readWorkspaceFolder(path)
   const file = join(home, 'state.json')
   await writeFile(file, JSON.stringify({ version: 1, installId: 'test-desk', preferences: {}, workspaces: [
     { path, realPath: path, folderIdentity: current.identity, name: 'Project', id: 'new-project', lastOpenedAt: 2 },
-    { path, realPath: path, folderIdentity: previous.identity, name: 'Project', id: 'old-project', lastOpenedAt: 1 },
   ] }))
   const id = sessionId('existing-conversation'), runtime = new FolderReopeningRuntime()
   const index = new SessionIndex(join(home, 'sessions.sqlite'))
@@ -69,7 +68,6 @@ test('a manually reopened project with two saved device numbers has one recent e
   t.after(() => host.dispose())
   host.register(runtime)
   await host.start()
-  assert.deepEqual((await host.call('workspace/recent', {})).map(row => row.path), [path])
   const { data } = await host.call('session/index', {})
   assert.deepEqual(data.map(row => [row.id, row.repo?.root, row.folderGone]), [[id, path, false]])
   await reopenAndSend(host, runtime, id, path)

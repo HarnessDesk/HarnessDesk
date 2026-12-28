@@ -3,8 +3,6 @@ import { createHash } from 'node:crypto'
 import { lstat } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { workspaceFolderIdentityKey } from '@harnessdesk/protocol'
-
 import { HARDENED_GIT_CONFIG } from '../git-hardening.js'
 
 import { ConfinedTree } from '../confined-tree.js'
@@ -42,8 +40,6 @@ export interface TriggerSourceFile {
   readonly project: string
   /** Which clone this is: a reclone at the same path is a different project. */
   readonly incarnation: string
-  /** The digest an older build would compute here, with today's device numbers. */
-  readonly legacyIncarnation?: string
   /** The commit read, or null before the first commit. */
   readonly revision: string | null
   /** SHA-256 of the committed bytes, or null when no file is committed. */
@@ -135,23 +131,20 @@ export function gitTransport(gitDir: string, options: { readonly command?: strin
 }
 
 /**
- * Which clone a main checkout is: its folder and its `.git` folder, by inode
- * and birth time. The device is needed only when a birth time is unavailable.
- * `.git` must be a real folder — a gitfile or a link
+ * Which clone a main checkout is: its folder and its `.git` folder, by device,
+ * inode and birth time. `.git` must be a real folder — a gitfile or a link
  * pointing anywhere else supplies no authority — so this reads only a
  * repository's own main checkout.
  */
-async function incarnationsOf(project: string): Promise<Pick<TriggerSourceFile, 'incarnation' | 'legacyIncarnation'>> {
+export async function incarnationOf(project: string): Promise<string> {
   const root = await lstat(project, { bigint: true })
   const metadata = await lstat(join(project, '.git'), { bigint: true }).catch(() => null)
   if (!root.isDirectory() || !metadata?.isDirectory()) {
     throw refusal('Triggers are read only from a repository’s own main checkout.')
   }
-  const digest = (parts: readonly unknown[]): string => createHash('sha256').update(JSON.stringify(parts)).digest('hex')
-  return {
-    incarnation: digest([root, metadata].map(info => workspaceFolderIdentityKey(`${info.dev}:${info.ino}:${info.birthtimeNs ?? 0n}`))),
-    legacyIncarnation: digest([String(root.dev), String(root.ino), String(metadata.dev), String(metadata.ino), String(metadata.birthtimeNs)]),
-  }
+  return createHash('sha256')
+    .update(JSON.stringify([String(root.dev), String(root.ino), String(metadata.dev), String(metadata.ino), String(metadata.birthtimeNs)]))
+    .digest('hex')
 }
 
 export interface TriggerSourceOptions {
@@ -178,7 +171,7 @@ const workingCopyOf = async (project: string, platform: NodeJS.Platform | undefi
  */
 export async function readTriggerSource(root: string, options: TriggerSourceOptions = {}): Promise<TriggerSourceFile> {
   const project = await projectOf(root)
-  const incarnations = await incarnationsOf(project)
+  const incarnation = await incarnationOf(project)
   const git = (options.git ?? gitTransport)(join(project, '.git'))
   const head = new TextDecoder().decode(await git.read(['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], 256).catch(() => new Uint8Array())).trim()
   const revision = OBJECT_ID.test(head) ? head : null
@@ -186,7 +179,7 @@ export async function readTriggerSource(root: string, options: TriggerSourceOpti
   const working = await workingCopyOf(project, options.platform)
   return {
     project,
-    ...incarnations,
+    incarnation,
     revision,
     sourceDigest: text === null ? null : createHash('sha256').update(text, 'utf8').digest('hex'),
     text,

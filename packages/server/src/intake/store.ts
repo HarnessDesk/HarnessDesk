@@ -247,9 +247,8 @@ export const factOf = (value: unknown): TriggerFact | null => {
 
 const bindingOf = (value: unknown): ArmBinding | null => {
   if (!isMap(value)) return null
-  const { project, incarnation, legacyIncarnation, source, closure, account, repository } = value
+  const { project, incarnation, source, closure, account, repository } = value
   return filled(project) && text(incarnation, 128) && text(source, 128) && text(closure, 128) && text(account, 128) &&
-    (legacyIncarnation === undefined || (typeof legacyIncarnation === 'string' && HEX.test(legacyIncarnation))) &&
     (repository === null || text(repository, 256)) ? value as unknown as ArmBinding : null
 }
 
