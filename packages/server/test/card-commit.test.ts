@@ -744,6 +744,23 @@ test('commit_work keeps existing co-author credit once using Git’s trailer for
   }
 })
 
+test('an agent that signed with another name at the same address is credited once', async (t) => {
+  const root = await repo(t)
+  const before = await snapshot(root)
+  await writeFile(join(root, 'notes.md'), 'x\n')
+  const done = await commitCardWork(root, before, 'Write the notes\n\nCo-Authored-By: HarnessDesk Agent Large <Agent@harnessdesk.app>')
+  assert.ok('commit' in done, JSON.stringify(done))
+  assert.equal((await git(root, 'log', '-1', '--format=%(trailers:key=Co-authored-by,valueonly)')).trim(), 'HarnessDesk Agent Large <Agent@harnessdesk.app>')
+  await writeFile(join(root, 'notes.md'), 'z\n')
+  const own = await commitCardWork(root, before, 'Write again\n\nCo-Authored-By: Agent Large 5 <agent@example.com>', { name: 'Agent', email: 'agent@example.com' })
+  assert.ok('commit' in own, JSON.stringify(own))
+  assert.equal((await git(root, 'log', '-1', '--format=%(trailers:key=Co-authored-by,valueonly)')).trim(), 'Agent Large 5 <agent@example.com>\nHarnessDesk Agent <agent@harnessdesk.app>')
+  await writeFile(join(root, 'notes.md'), 'y\n')
+  const other = await commitCardWork(root, before, 'Write more\n\nCo-Authored-By: Jane Doe <dev@example.com>')
+  assert.ok('commit' in other, JSON.stringify(other))
+  assert.equal((await git(root, 'log', '-1', '--format=%(trailers:key=Co-authored-by,valueonly)')).trim(), 'Jane Doe <dev@example.com>\nHarnessDesk Agent <agent@harnessdesk.app>')
+})
+
 test('mentioning the co-author text inside the body does not replace the trailer', async (t) => {
   const root = await repo(t)
   const before = await snapshot(root)

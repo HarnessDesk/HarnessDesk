@@ -72,12 +72,14 @@ const attributedMessage = async (
   // this checkout's scissors cutoff even with a global or system prefix.
   // The message is ended first: Git 2.43 puts the credit on the very next line
   // of one with no final newline, where it reads as part of the subject.
-  return gitWithInput(cwd, [
-    '--git-dir=/dev/null', ...comments, 'interpret-trailers',
-    '--where=end', '--if-exists=addIfDifferent', '--if-missing=add',
-    ...(credit ? ['--trailer', `Co-authored-by: ${credit.name} <${credit.email}>`] : []),
-    ...(deskCredit ? ['--trailer', deskCredit] : []),
-  ], message.endsWith('\n') ? message : `${message}\n`, isolatedEnv())
+  const input = message.endsWith('\n') ? message : `${message}\n`
+  const trailers = (...args: string[]): Promise<string> => gitWithInput(cwd, ['--git-dir=/dev/null', ...comments, 'interpret-trailers', ...args], input, isolatedEnv())
+  // An agent may sign with its model's name, at the address the desk would credit: that is the same author, once.
+  const address = (line: string): string | undefined => /^co-authored-by:.*<([^<>]+)>\s*$/i.exec(line)?.[1]?.toLowerCase()
+  const signed = new Set((await trailers('--parse')).split('\n').map(address))
+  const credits = [...(credit ? [`Co-authored-by: ${credit.name} <${credit.email}>`] : []), ...(deskCredit ? [deskCredit] : [])]
+    .filter((line) => { const at = address(line); return at === undefined || !signed.has(at) })
+  return trailers('--where=end', '--if-exists=addIfDifferent', '--if-missing=add', ...credits.flatMap((line) => ['--trailer', line]))
 }
 
 export type CardCommit =
