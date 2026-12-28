@@ -1,3 +1,4 @@
+import { statSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { canonicalTranscriptBody, typedUserText, type AgentItem, type RuntimeId, type SessionSource, type SessionId, type Turn, type TurnInsightContext } from '@harnessdesk/protocol'
@@ -308,4 +309,38 @@ export class TranscriptDatabase {
   }
 
   close(): void { this.#db?.close(); this.#db = undefined; this.#fingerprints.clear(); this.#dataVersion = -1 }
+}
+
+/**
+ * Reads a save back over a connection of its own, and can tell afterwards whether the file has been written since.
+ *
+ * SQLite's `data_version` moves when any other connection commits, and `total_changes()` when this one does. Both are
+ * read before the body is, so an equal pair later means the body that was read is still the one on disk. An open
+ * connection follows a file that is moved away, so which file the path names is compared as well. A file another
+ * program overwrites in place, past SQLite, is not noticed here, nor by any reader already open.
+ */
+export class DurableReadback {
+  #before: string | null = null
+  constructor(private readonly database: TranscriptDatabase) {}
+
+  observe(runtime: string, id: string): ReturnType<TranscriptDatabase['observe']> {
+    this.#before = this.#counters()
+    return this.database.observe(runtime, id)
+  }
+
+  /** False also when nothing was read yet or a counter cannot be read: then only another full read can say. */
+  untouched(): boolean {
+    return this.#before !== null && this.#counters() === this.#before
+  }
+
+  #counters(): string | null {
+    try {
+      const version = this.database.db.prepare('PRAGMA data_version').get()?.data_version
+      const changes = this.database.db.prepare('SELECT total_changes() AS changes').get()?.changes
+      const { dev, ino } = statSync(this.database.file, { bigint: true })
+      return Number.isSafeInteger(version) && Number.isSafeInteger(changes) ? `${version}:${changes}:${dev}:${ino}` : null
+    } catch { return null }
+  }
+
+  close(): void { this.database.close() }
 }
