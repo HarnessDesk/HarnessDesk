@@ -6,6 +6,7 @@ import type { AgentEntry, AgentEntrySelection, FlowEntry, FlowExecution, FlowPol
 
 import { ActionError, Banner, Button, Checkbox, Chip, Dialog, DisclosureChevron, DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, Field, Fieldset, FlowCard, FlowCardGrid, FormStack, Input, IssueMark, Note, Row, Rows, SectionHead, Search, SelectedFlow, SubRows, Text, Textarea } from '../design'
 import { folderName } from '../lib/projects'
+import { usePlaceName } from '../lib/session-branches'
 import { ANSWER_FIRST, firstUseDefaults, pickerSections, quickFlowChoices, readShapeStarts, recordShapeStart, refusalAtSeat, shapeSummary, sharedAttemptRuntime, startingModel, varySharedAttempts } from '../lib/team-start'
 import { agentName, inForce, matchesAgentDefinition, seatTaken } from '../lib/agents'
 import styles from './FrontDoor.module.css'
@@ -129,6 +130,7 @@ const sortShapes = (entries: readonly FlowEntry[]): readonly FlowEntry[] =>
 export const FrontDoor = ({ context, goal, initial, initialPlain = false, initialTask = '', conversationReview, initialSource, initialDone = '', onTaskChange, onDoneChange, projectProblem, startBlocked = null, onProjectOpened, reopenInPlace = false, projects, commandReturns = false, onClose, onStarted }: FrontDoorProps) => {
   const store = useStore()
   const snapshot = useSnapshot()
+  const placeName = usePlaceName()
   const root = context.root
   const pin = useRef<import('@harnessdesk/protocol').PluginFlowSource | undefined>(undefined)
   /* Who sits, for this Run, on a plugin's Flow: its text is pinned, so the choice travels beside it. */
@@ -800,7 +802,12 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
     }
     onClose()
   }
-  const project = folderName(root)
+  /* A worktree a chat was made in is of that chat; the project's own words stay the project's. Its chat's title is
+     already the review's first row when that chat is the one reviewed, so the chip then says the project. */
+  const named = (path: string): string => placeName({ path }) ?? folderName(path)
+  const place = placeName({ path: root })
+  const mainFolder = place === null ? root : snapshot.history.find(row => row.cwd === root)?.repo?.root ?? snapshot.worktrees.find(one => one.isMain)?.path
+  const project = mainFolder && mainFolder !== root ? folderName(mainFolder) : place ?? folderName(root)
   const openProject = async (): Promise<void> => {
     if (openingProject) return
     const mine = ++sequence.current
@@ -861,14 +868,14 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
   return (
     <Dialog title={conversationReview ? 'Request independent review' : 'New Team'} titleAside={projects && projects.roots.some(one => one !== root)
       ? <DropdownMenu icons="none">
-          <DropdownMenuTrigger render={<Button variant="outline" size="sm" disabled={locked} title={root} aria-label={`Project: ${project}`}>{project}<CaretIcon size={14} /></Button>} />
+          <DropdownMenuTrigger render={<Button variant="outline" size="sm" disabled={locked} title={root} aria-label={`Project: ${named(root)}`}>{named(root)}<CaretIcon size={14} /></Button>} />
           <DropdownMenuContent>
             <DropdownMenuRadioGroup value={root} onValueChange={(next: string) => { if (next !== root) projects.choose(next) }}>
-              {[...new Set([root, ...projects.roots])].map(one => <DropdownMenuRadioItem key={one} value={one} closeOnClick title={one}>{folderName(one)}</DropdownMenuRadioItem>)}
+              {[...new Set([root, ...projects.roots])].map(one => <DropdownMenuRadioItem key={one} value={one} closeOnClick title={one}>{named(one)}</DropdownMenuRadioItem>)}
             </DropdownMenuRadioGroup>
           </DropdownMenuContent>
         </DropdownMenu>
-      : <Chip tone="neutral">{project}</Chip>}
+      : <Chip tone="neutral" title={root}>{place !== null && place !== conversationReview?.title ? place : project}</Chip>}
       // A chosen Flow ends in its plan: let the dialog reach the window's
       // bound, so a short window still shows who does what (round 8). Its
       // question, cost line and agents arrive after the check, so the bound

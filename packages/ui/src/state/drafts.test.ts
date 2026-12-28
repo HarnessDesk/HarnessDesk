@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SessionKey } from '@harnessdesk/protocol'
 
 import { Drafts, draftsOf, LEAD_DRAFT_KEY, UNSCOPED_RECOVERY_KEY } from './drafts'
+import { interruptedStarts, keepStart } from './failed-start-cache'
 
 const a = 'codex\u0000a' as SessionKey
 const b = 'claude\u0000b' as SessionKey
@@ -197,12 +198,13 @@ describe('draft reload storage', () => {
     expect(afterReload.live(a)?.imagesWillBeLostOnReload).toBe(true)
   })
 
-  it('removes stale stored data and reports memory-only when storage still throws', () => {
-    const memory = new Map<string, string>([[storageKey, '{"stale":true}']])
+  it('keeps what was stored when a newer write does not fit, and says the new one is only in memory', () => {
+    const older = JSON.stringify({ [b]: { live: { text: 'older', attachments: [] }, recoverable: [] } })
+    const memory = new Map<string, string>([[storageKey, older]])
     const storage = {
       getItem: (key: string) => memory.get(key) ?? null,
       setItem: (key: string, value: string) => {
-        if (value.length > 40) throw new Error('quota')
+        if (value.length > older.length) throw new Error('quota')
         memory.set(key, value)
       },
       removeItem: (key: string) => { memory.delete(key) },
@@ -210,7 +212,8 @@ describe('draft reload storage', () => {
     const drafts = new Drafts(storage)
     drafts.addRecoverable(a, { text: 'a sufficiently large draft that cannot fit', attachments: [], detail: 'Restore it.' })
     window.dispatchEvent(new Event('pagehide'))
-    expect(memory.has(storageKey)).toBe(false)
+    expect(memory.get(storageKey)).toBe(older)
+    expect(new Drafts(storage).live(b)?.text).toBe('older')
     expect(drafts.recoverable(a)[0]?.detail).toContain('Not saved for a reload — it stays only while this window is open.')
   })
 
@@ -285,4 +288,40 @@ it('an empty flush still reports storage failure and advances the recoverable re
   expect(memoryOnly).toHaveBeenCalledOnce()
   expect(values.has('harnessdesk:drafts:v1')).toBe(false)
   expect(drafts.recoverable(a)[0]?.detail).toContain('Not saved for a reload')
+})
+
+it('a failed write costs no other draft, also when images of a starting message fill the storage', () => {
+  sessionStorage.clear()
+  const drafts = new Drafts()
+  drafts.setLive(a, { text: 'words of another chat', attachments: [] })
+  window.dispatchEvent(new Event('pagehide'))
+  const start = { id: '56f3096a-7ed6-4e92-9a29-960c25149567', text: 'Fix the parser', runtime: 'test-agent' as never, routeId: null, place: { cwd: '/project-a' }, detail: 'It was cut short.',
+    input: [{ type: 'text', text: 'Fix the parser' }, { type: 'image', name: 'Parser output', url: `data:image/png;base64,${'A'.repeat(4_900_000)}` }] } as const
+  keepStart(start)
+  keepStart({ ...start, id: '56f3096a-7ed6-4e92-9a29-960c25149568', input: [start.input[0], { type: 'image', name: 'Small one', url: 'data:image/png;base64,iVBORw0KGgo=' }] })
+  drafts.setLive(b, { text: 'and then the tests '.repeat(2_000), attachments: [] })
+  window.dispatchEvent(new Event('pagehide'))
+  const after = new Drafts()
+  expect(after.live(a)?.text).toBe('words of another chat')
+  expect(after.live(b)?.text).toContain('and then the tests')
+  const [large, small] = interruptedStarts().sort((one, two) => one.id.localeCompare(two.id))
+  expect(large).toMatchObject({ text: 'Fix the parser', input: [{ type: 'text' }], detail: 'It was cut short. Too large to keep: Parser output. Add it again to send this.', needs: 'picture' })
+  expect(small!.input).toHaveLength(2)
+  sessionStorage.clear(); localStorage.clear()
+})
+
+it('keeps the reason a message was not sent with it, through a reload, a move and Restore', () => {
+  sessionStorage.clear()
+  const drafts = new Drafts(), refusal = 'Your message may have arrived.'
+  drafts.setLive(a, { text: 'Fix the parser', attachments: [], refusal })
+  window.dispatchEvent(new Event('pagehide'))
+  const after = new Drafts()
+  expect(after.live(a)?.refusal).toBe(refusal)
+  after.moveLive(a, b)
+  expect(after.live(b)?.refusal).toBe(refusal)
+  after.addRecoverable(b, { text: 'Newer words', attachments: [], detail: 'Restore it.' })
+  expect(after.restore(b, after.recoverable(b)[0]!.id)?.refusal).toBeUndefined()
+  expect(after.recoverable(b)).toMatchObject([{ text: 'Fix the parser', detail: refusal }])
+  expect(after.restore(b, after.recoverable(b)[0]!.id)?.refusal).toBe(refusal)
+  sessionStorage.clear()
 })

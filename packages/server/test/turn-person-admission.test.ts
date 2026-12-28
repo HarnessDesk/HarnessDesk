@@ -29,7 +29,7 @@ for (const state of ['unopened', 'unheld'] as const) test(`a previously ${state}
   const record = { queue: { messages: [] } }
   let opened = false, captured: unknown
   const ctx = {
-    registry: { get: () => state === 'unheld' ? { live: null } : undefined },
+    registry: { get: () => state === 'unheld' ? { ...record, live: null } : undefined },
     sessions: {
       record: () => { assert.ok(opened, 'dispatch must reopen before reading the record'); return record },
       dispatch: async (_params: unknown, run: (live: object) => Promise<unknown>) => { opened = true; return run({}) },

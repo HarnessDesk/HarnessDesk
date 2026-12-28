@@ -1,10 +1,11 @@
 import { isSilenced, type NoticeIdentity } from '../lib/notice-policy'
 import { loopbackUrl } from '../lib/loopback-url'
 import { fileLink, filePathInRoot } from '../lib/file-link'
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
 import { editorConversation, QuoteReply } from '../editor'
 import { folderName } from '../lib/projects'
+import { namedById, usePlaceName } from '../lib/session-branches'
 import { sanitizeText } from '../lib/sanitize'
 import { useWriting } from '../lib/use-writing'
 import { selectOnFocus } from '../lib/select-on-focus'
@@ -102,6 +103,7 @@ import { TurnWork } from './TurnWork'
 import { GoalBar, JobsBar } from './SessionBars'
 import { ConversationMap } from './ConversationMap'
 import { MessageQueue } from './MessageQueue'
+import { MissingFromCopy, MissingFromCopyStatus } from './MissingFromCopy'
 import { RemoveWorktree } from './RemoveWorktree'
 import { BringHome } from './BringHome'
 import { measuredSessionFolder, missingSessionFolder, sessionFolderRecord } from '../lib/session-folders'
@@ -308,7 +310,7 @@ const ConversationEmpty = ({
   const starting = session
     ? (key ? snapshot.firstSends.get(key) : undefined)
     : snapshot.draftsStarting.get(draftIdOf(snapshot, pane?.paneId.split(':')[0]))
-  if (starting) return <FirstMessageStarting {...starting} />
+  if (starting && !starting.preparing) return <FirstMessageStarting {...starting} />
 
   // A new draft on a desk that has never finished a turn opens on the
   // welcome (#2346): it lists every runtime with its one next move, so it
@@ -389,7 +391,7 @@ const ConversationEmpty = ({
     <ConversationEmptyState height={height}>
       <EmptyTitle>What should we build?</EmptyTitle>
       <EmptyBody>
-        {session ? `Describe what you want done in ${folder}.` : 'Describe a task.'}
+        {session ? `Describe what you want done in ${namedById(folder) ? 'this worktree' : folder}.` : 'Describe a task.'}
       </EmptyBody>
       {/* This pane already knows its folder — the front door reads the same
           root. With none chosen yet there is no catalogue to read, so the
@@ -923,6 +925,7 @@ export const Conversation = ({
   return (
     <FindQueryContext.Provider value={find.query}>
     <ConversationShell dockInFlow>
+      <MissingFromCopyStatus sessionKey={key} />
       {renaming && <Dialog title="Rename conversation" onClose={() => setRenaming(false)} footer={<>
         <Button disabled={!rename.trim()} onClick={() => void renameSubject()}>Rename</Button>
         <Button variant="secondary" onClick={() => setRenaming(false)}>Cancel</Button>
@@ -983,7 +986,8 @@ export const Conversation = ({
               const streamingId =
                 busy && writing && turn.id === live?.id ? (turn.items[turn.items.length - 1]?.id ?? null) : null
               return (
-                <div key={turn.id} data-turn={turn.id} data-conversation-segment={key}>
+                <Fragment key={turn.id}>
+                <div data-turn={turn.id} data-conversation-segment={key}>
                   {/* A carry-on marker at the boundary is itself the rule. */}
                   {turnIndex > 0 && !carryOnAtBoundary(session.turns[turnIndex - 1], turn) && <Separator className={styles.turnDivider} />}
                   {/* The two halves are marked separately because the rail on the
@@ -1023,6 +1027,8 @@ export const Conversation = ({
                     <ItemView key={item.id} item={item} root={session.cwd} />
                   ))}
                 </div>
+                {key && <MissingFromCopy sessionKey={key} turn={turn.id} />}
+                </Fragment>
               )
             })}
             <ConversationFindings key={key} session={session} />
@@ -1116,6 +1122,7 @@ export const GitControl = ({
 } & ({ menu: true; menuClose: () => void; onCreateBranch: (root: string) => void } | { menu?: false; menuClose?: never; onCreateBranch?: (root: string) => void })) => {
   const store = useStore()
   const snapshot = useSnapshot()
+  const placeName = usePlaceName()
   const session = useActiveSession()
   // This control's own conversation — a room column's member, not whichever
   // one the window has focused — so a review is of the changes it names.
@@ -1198,7 +1205,7 @@ export const GitControl = ({
     : `${branch ?? folder}${linked ? ' · worktree' : ''} — ${cwd}`
 
   const menuBody = (close: () => void) => <>
-            <MenuLabel>{folder}</MenuLabel>
+            <MenuLabel><span title={cwd}>{placeName({ path: cwd, branch }) ?? folder}</span></MenuLabel>
             {session && (
               <MenuItem
                 icon={<DiffIcon size={16} />}

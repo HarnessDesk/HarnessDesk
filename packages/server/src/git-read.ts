@@ -44,6 +44,9 @@ const exec = (file: string, args: readonly string[], options: ReadOptions & { re
   return pending
 }
 
+/** What a read of our own leaves alone: it answers from what is on this disk, and asks nobody anything. */
+const LOCAL_ONLY = { GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0' } as const
+
 type Output = { readonly stdout: string; readonly stderr: string }
 type ChunkReader = (chunk: Buffer) => void | Promise<void>
 type Setting = { readonly key: string; readonly value: string | null }
@@ -330,7 +333,7 @@ const withView = async <T>(
     const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(options.env ?? process.env).filter(([key]) => !key.startsWith('GIT_')))
     Object.assign(env, {
       GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_OPTIONAL_LOCKS: '0',
-      GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0', GIT_PAGER: 'cat',
+      ...LOCAL_ONLY, GIT_PAGER: 'cat',
       ...(options.env?.GIT_INDEX_FILE ? { GIT_INDEX_FILE: options.env.GIT_INDEX_FILE } : {}),
     })
     const argv = (args: readonly string[]) => [
@@ -589,6 +592,9 @@ const statusInView = async (view: View, args: readonly string[], options: ReadOp
   return { ...output, stdout: serialize(entries, nul, !/^(false|no|off|0)$/i.test(valueOf(view.settings, 'core.quotepath') ?? 'true')) }
 }
 
+/** The reads a person asks for that need the contents of old files, which a partial clone may still have to fetch. */
+const FETCHING = new Set(['format-patch'])
+
 /** Automatic working-file reads consume a private config; requested writes keep their existing runners. */
 export const readGit = async (cwd: string, args: readonly string[], options: ReadOptions = {}): Promise<Output> => {
   const command = commandAt(args)
@@ -601,7 +607,7 @@ export const readGit = async (cwd: string, args: readonly string[], options: Rea
   })
   if (options.entry) return withView(cwd, options, view => view.run(args))
   return exec('git', ['-C', cwd, ...await automaticMutationConfig(cwd, args, options), ...args], {
-    ...options, timeout: options.timeout ?? 20_000, maxBuffer: options.maxBuffer ?? 32 * 1024 * 1024,
+    ...options, ...(FETCHING.has(args[command]!) ? {} : { env: { ...(options.env ?? process.env), ...LOCAL_ONLY } }), timeout: options.timeout ?? 20_000, maxBuffer: options.maxBuffer ?? 32 * 1024 * 1024,
   })
 }
 

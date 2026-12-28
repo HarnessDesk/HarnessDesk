@@ -13,7 +13,7 @@ import { SessionTree } from './SessionTree'
  * Round 17's blind test: a new conversation appeared at the top of its
  * project while the tester reached for a row, every row slid down one, and
  * the click opened the wrong conversation. Under the pointer the rows keep
- * their places; the new one waits at the end until the pointer leaves.
+ * their places; the new one waits until the pointer leaves.
  */
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -66,9 +66,9 @@ const heldList = async () => {
 }
 
 const REAL = ['session-new', 'session-second', 'session-first']
-const HELD = ['session-first', 'session-second', 'session-new']
+const HELD = ['session-first', 'session-second']
 
-it('keeps the rows in place under the pointer and puts a new conversation at the end until it leaves', async () => {
+it('keeps the rows in place under the pointer, and a new conversation waits until it leaves', async () => {
   const { tree, publish } = await heldList()
   // A conversation started elsewhere, and an older one moved: neither moves a row under the pointer.
   publish(stateWith(AFTER))
@@ -77,7 +77,7 @@ it('keeps the rows in place under the pointer and puts a new conversation at the
   expect(titles()).toEqual(REAL)
 })
 
-it('shows a conversation the person creates or opens in its real place at once, never parked at the end', async () => {
+it('shows a conversation the person creates or opens in its real place at once, never held back', async () => {
   const { publish } = await heldList()
   publish(stateWith(AFTER, { activeSessionKey: sessionKey(runtime, sessionId('new')) }))
   expect(titles()).toEqual(REAL)

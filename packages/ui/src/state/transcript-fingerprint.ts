@@ -24,3 +24,6 @@ export const withListFactsOf = ({ quietSince: _quiet, ...body }: Session, known:
   ...(known.archived === undefined ? {} : { archived: known.archived }),
   ...(known.quietSince === undefined ? {} : { quietSince: known.quietSince }),
 })
+
+/** What a conversation told without its messages says of it. How much of the body is there comes only with a body. */
+export const factsOf = ({ turns: _turns, itemsLoaded: _loaded, partialHistory: _partial, historyPending: _pending, ...facts }: Session): Omit<Session, 'turns' | 'itemsLoaded' | 'partialHistory' | 'historyPending'> => facts

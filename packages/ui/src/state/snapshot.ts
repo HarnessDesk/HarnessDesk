@@ -41,6 +41,7 @@ import type {
   SessionQueue,
   SkillInfo,
   SessionId,
+  TurnId,
   SessionKey,
   SessionSummary,
   TeamState,
@@ -321,6 +322,8 @@ export interface BrowserRunFailure {
 export interface FirstSend {
   readonly text: string
   readonly attached?: readonly UserContent[]
+  /** Sent, while what goes with it is still being read: the words are in the composer until then. */
+  readonly preparing?: true
 }
 
 export interface AppSnapshot {
@@ -507,6 +510,11 @@ export interface AppSnapshot {
 
   /** Every conversation the host told us about, keyed by `(runtime, id)`. */
   readonly conversationLineages: ReadonlyMap<SessionKey, ConversationLineage>
+  /**
+   * Chats shown as the host has them though part of what this window had is not in there. `words`: what was heard here
+   * of it, or nothing. `after`: the last turn there was when the chat was opened.
+   */
+  readonly missingFromCopy: ReadonlyMap<SessionKey, { readonly words: string; readonly after: TurnId }>
   readonly switchingConversations: ReadonlySet<SessionKey>
   readonly sessions: ReadonlyMap<SessionKey, Session>
   /** Import progress read on demand and kept current by host notifications. */
@@ -527,6 +535,8 @@ export interface AppSnapshot {
    */
   readonly deskWorked: boolean | null
   readonly historyCursor: string | null
+  /** How many times the person had the list read on: at the start, for older conversations, for one agent's. Not a reread on reconnect. */
+  readonly historyPages: number
   /**
    * Where everything is: the sidebar's stack, the split tree, the right and
    * bottom panels, and which area has been given the room. One model for every
@@ -607,6 +617,8 @@ export interface AppSnapshot {
   readonly boundFolderStates: ReadonlyMap<string, ReadonlyMap<string, string | null>>
   /** Worktrees of the open workspace's repository, refreshed with git status. */
   readonly worktrees: readonly Worktree[]
+  /** Conversations an Undo put back, until the list has opened what holds each one. */
+  readonly broughtBack: readonly SessionKey[]
   /**
    * Each room's team surface — the board and the channel — keyed by the
    * **room's own id**, not by the workspace root. It was keyed by root while a
@@ -967,6 +979,8 @@ export interface AppSnapshot {
      */
     readonly panelsCollapsed: readonly string[]
     readonly panelsExpanded: readonly string[]
+    /** Projects showing every conversation ("Show more"), until "Show less". Persisted for the same reason. */
+    readonly expandedProjects?: readonly string[]
     /** Whether the "Other projects" fold is open. */
     readonly othersOpen: boolean
     /**
@@ -1178,6 +1192,7 @@ const EMPTY: AppSnapshot = {
   routes: [],
   draftRouteId: null,
   conversationLineages: new Map(),
+  missingFromCopy: new Map(),
   switchingConversations: new Set(),
   sessions: new Map(),
   queues: new Map(),
@@ -1198,6 +1213,7 @@ const EMPTY: AppSnapshot = {
   historyLoaded: false,
   deskWorked: null,
   historyCursor: null,
+  historyPages: 0,
   usage: [],
   scan: null,
   scanRefresh: 0,
@@ -1216,6 +1232,7 @@ const EMPTY: AppSnapshot = {
   retainedFolderSessions: new Set(),
   browserRunFailures: new Map(),
   worktrees: [],
+  broughtBack: [],
   teams: new Map(),
   seatActivities: new Map(),
   goals: new Map(),
@@ -1342,6 +1359,7 @@ export const emptySnapshot = (): AppSnapshot => ({
   triggerRevisions: {},
   triggerAttention: {},
   conversationLineages: new Map(),
+  missingFromCopy: new Map(),
   switchingConversations: new Set(),
   sessions: new Map(),
   queues: new Map(),

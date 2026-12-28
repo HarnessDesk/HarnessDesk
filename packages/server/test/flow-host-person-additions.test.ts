@@ -125,6 +125,40 @@ test('a seat gets its card back when a message sent as its turn ends is refused'
   assert.match(orders[1]!, new RegExp(`^Card #${writer.id}`))
 })
 
+test('a seat gets its card back past a reply held behind a refused message, once the older one has gone', { timeout: 30_000 }, async (t) => {
+  const d = await desk(t)
+  const orders: string[] = [], said: string[] = []
+  for (const runtime of d.runtimes) runtime.onSend = (_session, text) => { (text.startsWith('Card #') ? orders : said).push(text) }
+  const run = await start(d, FLOW, {})
+  const [writer] = await claimed(d, run.goal, 'writer', 1)
+  assert.ok(writer)
+  const address = scopeOf(writer)
+  const scope = { ...address, sessionId: sessionId(address.sessionId) }
+  const session = d.runtimes.find((runtime) => runtime.info.id === scope.runtime)!.sessions.get(scope.sessionId)!
+  session.finish()
+  await whenChanged(d, () => orders.length === 1 && session.busy ? true : null, 'the card handed to the seat')
+  await d.host.call('turn/queue', { ...scope, input: [{ type: 'text', text: 'An older reply.' }] })
+  let refuse = (): void => {}
+  const asked = new Promise<void>((reached) => {
+    t.mock.method(session, 'send', () => new Promise((_done, fail) => {
+      refuse = () => fail(Object.assign(new Error('The agent would not take it.'), { rpcCode: -32600 }))
+      reached()
+    }), { times: 1 })
+  })
+  const direct = assert.rejects(d.host.call('turn/send', { ...scope, input: [{ type: 'text', text: 'Use the short name.' }] }), /would not take it/)
+  await asked
+  await d.host.call('turn/queue', { ...scope, input: [{ type: 'text', text: 'And behind it.' }] })
+  session.finish()
+  refuse()
+  await direct
+  await whenChanged(d, () => said.some((text) => text.includes('An older reply.')) && session.busy ? true : null, 'the older reply')
+  session.finish()
+  await whenChanged(d, () => orders.length === 2 ? true : null, 'the card handed back')
+  assert.match(orders[1]!, new RegExp(`^Card #${writer.id}`))
+  const { queue } = d.host.registry.get(scope.runtime, scope.sessionId)!
+  assert.deepEqual([queue.status, queue.reason, queue.messages.length], ['paused', 'The agent would not take it.', 1])
+})
+
 test('a seat gets its card back when the agent took the waiting reply and never began on it', { timeout: 30_000 }, async (t) => {
   const d = await desk(t, undefined, { sendAcceptDeadlineMs: 1_500 })
   const orders: string[] = []

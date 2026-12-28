@@ -1,34 +1,113 @@
-import { sessionKey, sessionLabel, type FlowExecution, type GoalView, type RuntimeId, type SessionId, type SessionSummary, type TeamState } from '@harnessdesk/protocol'
+import { sessionKey, sessionLabel, type FlowExecution, type GoalView, type RuntimeId, type SessionId, type SessionSummary, type TeamState, type Worktree } from '@harnessdesk/protocol'
+
+import { useMemo } from 'react'
 
 import { useSnapshot } from '../state/context'
+import type { AppSnapshot } from '../state/snapshot'
+import { shortLabel } from './sessions'
+import { dayOf, shortWhen } from './when'
 
-/**
- * A session's branch is named by an id (`harnessdesk/session-<uuid>`), which
- * tells two conversations apart to nobody. The conversation knows its own
- * branch (`SessionSummary.worktree`), so a list of branches can say whose each
- * is. The branch name stays the secondary fact, in the row's `title`.
- */
+/** What names a worktree or a branch that a conversation ran in. */
 export interface SessionBranches {
-  /** What a branch is called in a list: its conversation's title, else its own name. */
+  /** What a branch of the repository is called in a list: the title of the conversation it was made for, else its own name. */
   readonly label: (branch: string) => string
-  /** The branch of the conversation in front, or null when it has none. */
+  /**
+   * What a worktree is called: the conversation it was made for. Null where its own folder and branch say it already,
+   * the main checkout among them. Never an id.
+   */
+  readonly place: (at: { readonly path: string; readonly branch?: string | null }) => string | null
+  /** The branch of the conversation in front, or null when it has none in this repository. */
   readonly focused: string | null
-  /** The agent of the conversation a branch is for, or null when no conversation names it. */
-  readonly agent: (branch: string) => RuntimeId | null
+  /** The agent of the conversation a worktree was made for, or null when no conversation names it. */
+  readonly agent: (path: string, branch?: string | null) => RuntimeId | null
 }
 
-export const sessionBranches = (history: readonly SessionSummary[], activeKey: string | null): SessionBranches => {
-  const titles = new Map<string, string>()
-  const agents = new Map<string, RuntimeId>()
+/** A folder or branch the desk named by an id (`harnessdesk/session-<uuid>`), which says nothing to a person. */
+export const namedById = (name: string | null | undefined): boolean =>
+  /^(?:session|lane)-[0-9a-f-]{8,}$/i.test(name?.split(/[\\/]/).filter(Boolean).at(-1) ?? '')
+
+type Named = Pick<SessionSummary, 'title' | 'preview' | 'runtime'> & { readonly createdAt: number | null }
+
+/** A conversation's title; without one, the day it started and the first words asked of it. */
+const chatName = ({ title, preview, createdAt }: Named): string => {
+  const titled = sessionLabel(title, null, '')
+  if (titled) return titled
+  const words = shortLabel(sessionLabel(null, preview, ''))
+  const day = createdAt === null ? '' : dayOf(createdAt, Date.now())
+  if (words) return day ? `${day} · ${words}` : words
+  return day ? `Chat from ${day}` : 'Untitled chat'
+}
+
+/**
+ * A worktree is named by an id, which tells two apart to nobody, so a list says
+ * whose each is: the conversation it was made for. The host knows which that
+ * was, archived or not (`Worktree.chat`, and `SessionWorktree.madeFor` on the
+ * row of one that came later); the rows on screen carry a rename first. A
+ * conversation that came to the worktree later, as a reviewer does, never
+ * names it. The folder and the branch stay the secondary fact, in the row's
+ * `title`.
+ *
+ * A path is one worktree. A branch name is not one branch: another project can
+ * have the same, so branches are named only in the repository of `root`. A
+ * worktree that was moved is at no path a conversation knows, and is found by
+ * its branch in its own repository.
+ */
+export const sessionBranches = (
+  history: readonly SessionSummary[],
+  activeKey: string | null,
+  worktrees: readonly Worktree[] = [],
+  root: string | null = null,
+): SessionBranches => {
+  const main = worktrees.find((tree) => tree.isMain)?.path
+  // The folder asked about may itself be one of the repository's worktrees.
+  const home = root === null ? null : worktrees.some((tree) => tree.path === root) ? main
+    : history.find((row) => row.repo && (row.cwd === root || row.worktree?.path === root))?.repo?.root ?? root
+  const here = home ?? main ?? null
+  const paths = new Map<string, Named>(), branches = new Map<string, Named>(), ownBranches = new Map<string, Named>()
+  const rows = new Map<string, SessionSummary>()
   let focused: string | null = null
-  for (const row of history) {
-    const branch = row.worktree?.branch
-    if (!branch || row.worktree?.state === 'removed') continue
-    if (!titles.has(branch)) titles.set(branch, sessionLabel(row.title, row.preview, ''))
-    if (!agents.has(branch)) agents.set(branch, row.runtime)
-    if (activeKey !== null && sessionKey(row.runtime, row.id) === activeKey) focused = branch
+  const first = (names: Map<string, Named>, at: string, row: SessionSummary): void => {
+    const held = names.get(at)
+    if (!held || row.createdAt < held.createdAt!) names.set(at, row)
   }
-  return { label: (branch) => titles.get(branch) || branch, focused, agent: (branch) => agents.get(branch) ?? null }
+  for (const row of history) rows.set(sessionKey(row.runtime, row.id), row)
+  for (const row of history) {
+    // A worktree the desk keeps no record of is still somebody's when only an id names its folder.
+    if (!row.worktree && row.repo?.worktree && namedById(row.cwd)) first(paths, row.cwd, row)
+    if (!row.worktree || row.worktree.state === 'removed') continue
+    const { path, branch, madeFor } = row.worktree
+    const local = branch && (home === null || !row.repo || row.repo.root === home) ? branch : null
+    if (local && activeKey === sessionKey(row.runtime, row.id)) focused = local
+    const own = branch && here !== null && row.repo?.root === here ? branch : null
+    if (madeFor) {
+      const maker = rows.get(sessionKey(madeFor.runtime, madeFor.sessionId)) ?? madeFor
+      paths.set(path, maker)
+      if (local) branches.set(local, maker)
+      if (own) ownBranches.set(own, maker)
+      continue
+    }
+    first(paths, path, row)
+    if (local) first(branches, local, row)
+    if (own) first(ownBranches, own, row)
+  }
+  for (const { path, branch, chat } of worktrees) {
+    if (!chat) continue
+    const named = rows.get(sessionKey(chat.runtime, chat.sessionId)) ?? chat
+    paths.set(path, named)
+    if (branch && (home === null || main === home)) branches.set(branch, named)
+  }
+  const madeFor = (path: string, branch?: string | null): Named | undefined => paths.get(path)
+    ?? (branch && (root !== null || worktrees.some((tree) => tree.path === path)) ? ownBranches.get(branch) : undefined)
+  return {
+    label: (branch) => { const named = branches.get(branch); return named ? chatName(named) : branch },
+    place: ({ path, branch }) => {
+      const named = madeFor(path, branch)
+      if (named) return chatName(named)
+      return namedById(path) || namedById(branch) ? 'Worktree without a chat' : null
+    },
+    focused,
+    agent: (path, branch) => madeFor(path, branch)?.runtime ?? null,
+  }
 }
 
 /**
@@ -36,10 +115,10 @@ export const sessionBranches = (history: readonly SessionSummary[], activeKey: s
  * several agents, each in its own worktree, so a list named by conversation
  * showed the same wrapped title three times. Each row whose label another row
  * shares gets one word for its own line: the agent, when that differs among
- * them, else the branch's last segment. A row with a label of its own needs
- * nothing, and gets nothing.
+ * them, else the branch's last segment, else `when` for a branch only an id
+ * names. A row with a label of its own needs nothing, and gets nothing.
  */
-export const tellApart = <Row extends { readonly label: string; readonly agent: string | null; readonly branch: string | null }>(
+export const tellApart = <Row extends { readonly label: string; readonly agent: string | null; readonly branch: string | null; readonly when?: string }>(
   rows: readonly Row[],
 ): Map<Row, string> => {
   const told = new Map<Row, string>()
@@ -50,7 +129,7 @@ export const tellApart = <Row extends { readonly label: string; readonly agent: 
     const agents = new Set(group.map((row) => row.agent))
     const byAgent = agents.size === group.length && !agents.has(null)
     for (const row of group) {
-      const word = byAgent ? row.agent : row.branch?.split('/').filter(Boolean).at(-1) ?? null
+      const word = byAgent ? row.agent : namedById(row.branch) ? row.when ?? null : row.branch?.split('/').filter(Boolean).at(-1) ?? null
       if (word) told.set(row, word)
     }
   }
@@ -144,7 +223,71 @@ export const lanesAwaitingRuns = (
     .map(([room]) => room)
 }
 
-export const useSessionBranches = (): SessionBranches => {
+type Placed = { readonly path: string; readonly branch: string | null }
+
+/** What each worktree in a list is called, and the word that tells apart two called the same. */
+export interface WorktreeRowNames {
+  readonly label: (entry: Placed) => string
+  /** A Team's lane, whose name is its Team's and attempt's. */
+  readonly lane: (entry: Placed) => LaneName | undefined
+  readonly apart: ReadonlyMap<string, string>
+}
+
+type NamingFacts = Pick<AppSnapshot, 'history' | 'activeSessionKey' | 'worktrees' | 'teams' | 'flowExecutions' | 'goals' | 'runtimes' | 'models'>
+
+/**
+ * The names for a list of worktrees, the same in the composer and the sidebar. A Team's lane is named for its Team
+ * and attempt, any other for the chat it was made for. A race's worktrees share one title, so each says what tells it
+ * apart: its agent, else its branch, else when its chat started, else its place among them.
+ */
+export const worktreeRowNames = (snapshot: NamingFacts, entries: readonly Placed[]): WorktreeRowNames => {
+  const sessions = sessionBranches(snapshot.history, snapshot.activeSessionKey, snapshot.worktrees)
+  const lanes = laneNames(snapshot.history, snapshot.teams, snapshot.flowExecutions, snapshot.goals)
+  const lane = (entry: Placed): LaneName | undefined => lanes.get(entry.path) ?? (entry.branch ? lanes.get(entry.branch) : undefined)
+  const label = (entry: Placed): string => lane(entry)?.label ?? sessions.place(entry) ?? entry.branch ?? '(detached)'
+  const agentName = (id: RuntimeId | null | undefined): string | null =>
+    id ? snapshot.runtimes.find((runtime) => runtime.id === id)?.presentation.name ?? null : null
+  const apart = new Map([...tellApart(entries.map((entry) => {
+    const started = snapshot.worktrees.find((one) => one.path === entry.path)?.chat?.createdAt
+    return {
+      path: entry.path, label: label(entry), branch: entry.branch,
+      agent: agentName(lane(entry)?.agent ?? sessions.agent(entry.path, entry.branch)),
+      ...(started ? { when: shortWhen(started, Date.now()) } : {}),
+    }
+  }))].map(([row, word]) => [row.path, word] as const))
+  // A lane says what works in it: its model, as the attempt is named where one is chosen, else its agent.
+  for (const entry of entries) {
+    const held = lane(entry)
+    if (!held) continue
+    const maker = (held.model ? snapshot.models.find((one) => one.id === held.model)?.displayName ?? held.model : null) ?? agentName(held.agent)
+    if (maker) apart.set(entry.path, maker)
+  }
+  // Two may still read the same, as chats deleted without a title do.
+  const alike = new Map<string, Placed[]>()
+  for (const entry of entries) {
+    if (!lane(entry) && sessions.place(entry) === null) continue
+    const read = JSON.stringify([label(entry), apart.get(entry.path)])
+    alike.set(read, [...(alike.get(read) ?? []), entry])
+  }
+  for (const group of alike.values()) if (group.length > 1) group.forEach((entry, index) => {
+    const place = `${index + 1} of ${group.length}`
+    apart.set(entry.path, lane(entry) && apart.has(entry.path) ? `${apart.get(entry.path)} · ${place}` : place)
+  })
+  return { label, lane, apart }
+}
+
+/** What one folder is called where a person reads its name: its Team's attempt or its chat, else null for the folder's own name. */
+export const usePlaceName = (): (at: { readonly path: string; readonly branch?: string | null }) => string | null => {
+  const { history, activeSessionKey, worktrees, teams, flowExecutions, goals } = useSnapshot()
+  return useMemo(() => {
+    const sessions = sessionBranches(history, activeSessionKey, worktrees)
+    const lanes = laneNames(history, teams, flowExecutions, goals)
+    return (at) => (lanes.get(at.path) ?? (at.branch ? lanes.get(at.branch) : undefined))?.label ?? sessions.place(at)
+  }, [history, activeSessionKey, worktrees, teams, flowExecutions, goals])
+}
+
+/** The names in one repository, given by any folder of it. */
+export const useSessionBranches = (root: string | null): SessionBranches => {
   const snapshot = useSnapshot()
-  return sessionBranches(snapshot.history, snapshot.activeSessionKey)
+  return sessionBranches(snapshot.history, snapshot.activeSessionKey, snapshot.worktrees, root)
 }

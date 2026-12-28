@@ -146,6 +146,7 @@ import type {
   SessionQueue,
   SessionSettings,
   SessionSummary,
+  WorktreeChat,
 } from './session.js'
 import type { Intent, PersonNotice, Plan, TeamInbound, TeamPeerInfo, TeamState } from './team.js'
 import type { TriggerDecision, TriggerDecisionsPage, TriggerMode, TriggerUnconfirmedStop } from './intake.js'
@@ -656,6 +657,8 @@ export interface Worktree {
   readonly head: string | null
   readonly isMain: boolean
   readonly managed: boolean
+  /** The conversation it was made for, archived or not. Absent when none is recorded. */
+  readonly chat?: WorktreeChat
 }
 
 /** Storage reads never start an agent. Counts are logical bytes on disk. */
@@ -2238,6 +2241,10 @@ export interface HostMethods {
     result: import('./failed-start.js').FailedStartDelivery
   }
   'session/startRecovery/remove': { params: { readonly id: string }; result: null }
+  /** Asked before a window makes anything for a saved message. `window` names the asking window, also after its reload. */
+  'session/startRecovery/claim': { params: { readonly id: string; readonly window: string }; result: import('./failed-start.js').FailedStartClaim }
+  /** Takes away what a stopped start made, and nothing that anybody else has used since: checked and removed in one go. */
+  'session/startRecovery/takeBack': { params: import('./failed-start.js').StartMade; result: import('./failed-start.js').StartTakenBack }
   /**
    * `reading` says the conversation is opened to be read and nothing is asked
    * of its agent yet: a handle opened only for that is let go soon (`Host`'s

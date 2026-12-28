@@ -7,6 +7,134 @@ the rule is the last line of its section.
 
 ---
 
+## A worktree is called by the chat it was made for — 2026-12-28
+
+The desk names a chat's worktree and branch by an id, which is right on disk
+and says nothing to a person: seven of twelve rows under **Continue earlier
+work** were ids on two lines. The newest chat in a worktree used to name it,
+so a reviewer that came to read the work took its name over, and archiving the
+chat took the name away.
+
+The host knows who was first. The mark in Git's own entry for the worktree
+lists its conversations in the order they came, and the index keeps their
+titles when they are archived or deleted. `worktree/list` therefore says each
+worktree's `chat`, and the row of a conversation that came later says whose
+worktree it is in (`madeFor`), so a project that is not open has the names too.
+Every list and card uses that one answer through `lib/session-branches.ts`. The
+rows on screen are asked first, so a rename shows at once. A worktree is known
+by its path. A branch name is looked up only in its own repository, because two
+projects can each have a branch of the same name.
+
+A worktree that was moved is at a path no conversation knows. Its mark moves
+with it, so the host still says whose it is, and where no listing was read its
+branch says it. The conversation's own record is left alone: Archive decides by
+it which folder it may delete.
+
+The folder and the branch are kept where they are needed to find the work on
+disk: on hover, in the card's branch row, and in what copies a path. A chat
+nobody titled is said by its day and first words, and two that still read the
+same are numbered ("1 of 2"), never told apart by a commit. A worktree somebody named
+themselves, and no chat was started in, keeps its own name.
+
+**The rule:** an id is never the name of anything a person reads. Where one
+stands on disk, the screen says whose it is and keeps the id on hover.
+
+---
+
+## A name is cut between its words — 2026-12-28
+
+Two conversations whose names shared their first twenty characters were drawn
+from the end instead of the beginning, so that the part that differs showed.
+The browser did that cut, by turning the row's direction around, and it lands
+wherever the pixels run out: "…ser zoom and terminal find". It also gave up the
+beginning of a name even where the beginning already told the two apart.
+
+`NameTruncate` measures instead, as `MiddleTruncate` does for a path. It keeps
+the whole words that fit. `whereNamesDiffer` says where a name stops being like
+the one most like it in the list; only when a cut would hide that point do the
+shared words give way, and what room is left goes back to the beginning. The
+text in the row stays the whole name, with the cut drawn over it, so a search
+and a screen reader are not given half a title. The cut has the name's own
+direction, so a right-to-left name ends in its ellipsis on the left. No more
+than the first 300 characters are split or measured: no row shows more, and a
+pasted prompt can be a title.
+
+**The rule:** a cut falls between words, and never on what tells two names in
+one list apart.
+
+---
+
+## The list fills its room before it hides a conversation — 2026-12-28
+
+A project showed five rows and hid the rest under **Show more**, on a list that
+had half its column empty. Five was chosen so that one busy project does not
+push the others away. That is a reason to stop when the column is full, not
+before. The list now measures the column and gives the free rows out, topmost
+project first (`lib/row-room.ts`); five is what is left where there is no room.
+
+Rows are taken back only when the column itself gets shorter. Sharing the room
+out afresh each time a project opens would move rows the person did not touch,
+and a row that arrives under the pointer is the one that gets pressed by
+mistake, so while the pointer holds the list the same rows stay, whatever
+happens to their conversations or to the window. A new conversation, or a new
+project, waits as well: at the end of its list it would still push the lists
+below it down. It comes into view when the pointer leaves, as one that begins to
+wait for the person does. What the person asked for never waits: a search, older
+conversations, the conversation just started or opened. The row that has the
+keyboard is not taken back either.
+
+**Show more** is something a person decided about a project, so it is kept with
+the list's other settings and lasts until **Show less**.
+
+A conversation whose work is only in its worktree is not hidden, as one that
+works or waits is not: finding it again is how the work gets merged. It is
+hidden only when its work is known to be done (`SessionWorktree.done`):
+
+- when its last turn ended, nothing in the worktree was uncommitted. That is
+  asked once, of that one worktree, and kept with the index;
+- the branch the worktree was made from has its commits. That branch is recorded
+  when the worktree is made; what the main checkout is on now says nothing.
+
+Everything else is not known, and stays in view: a worktree no turn has ended in
+since this was recorded, one whose start is not recorded or is gone, and a
+squash merge, whose commits are on no other branch. Staying longer than needed
+hides nothing. The first version asked what merging each worktree would still
+change. That cost 275 git processes for forty worktrees, and was wrong once
+either side moved on after the merge.
+
+**The bound:** listing worktrees costs at most four git processes, however many
+there are: two for the list, and one `for-each-ref --merged` for each of at most
+two start branches, those with the most worktrees among the branches that still
+exist. It compares no contents and looks inside no worktree. Listings asked for
+while one runs share the next. The names are answered before any of it is asked,
+and the list of conversations lists no worktrees to be drawn: what is known is
+on its rows, and a turn's end or a merge updates them, in every project. The
+open project is listed once more when the person comes back to the window and
+when its whole list is opened, because that is when something done outside a
+turn matters.
+
+**What is not noticed:** changes made by hand after the last turn, and a stash or
+a side branch that a turn left behind, are not noticed until the next look at
+that worktree. Until then its conversation can count as done. It is then folded
+under **Show more**, not gone: folded is not hidden from search or from Archive.
+Noticing at once would mean looking inside every worktree, which is the cost
+this rule ended. A turn that starts makes its worktree's work unknown again, also
+when the conversation is so new that its worktree is not on record yet.
+
+Only one conversation speaks for a worktree while the one it was made for is
+listed, or every reviewer would be kept too.
+
+A project leaves the list with its last conversation. **Undo** brings the
+conversation back, and the project with it, and it could return folded or under a
+closed **Other projects**: a third project folds the far ones away again. Undo
+promises the person what they had on screen, so it opens what holds the
+conversation, once; folding it afterwards holds.
+
+**The rule:** nothing is hidden while there is room for it, and work in a
+worktree only when it is known to be done.
+
+---
+
 ## Going through conversations does not start their agents — 2026-12-22
 
 A conversation clicked in the sidebar, picked in the palette or stepped to
@@ -1194,7 +1322,9 @@ mark means "needs you":
   scale rather than another row's worth of space.
 - A project shows at most five rows, including Teams, with **Show more** and
   **Show less**. A selected row beyond the first five takes the fifth slot;
-  an expanded project stays expanded for the UI session. Pinned loose
+  an expanded project stays expanded for the UI session. (Changed by
+  [the 2026-12-28 decision](#the-list-fills-its-room-before-it-hides-a-conversation--2026-12-28):
+  five is the least it shows, and the expansion is remembered.) Pinned loose
   conversations remain uncapped above the projects.
 - The original attention/error-only trailing-mark rule is superseded by
   [the 2026-10-18 owner decision](#team-seats-nest-under-their-team-and-running-rows-spin--2026-10-18-owner),
@@ -1486,6 +1616,56 @@ when it is quiet are treated the same: the list can change either while the
 messages are away, and the host's copy may never learn it, as with an agent that
 keeps no names. Only a window still showing the name that copy had takes a newer
 one from it.
+
+Work done elsewhere while the messages are away is no reason to refuse the
+host's copy. What must never be lost is what a person would miss: text, output,
+attachments and the items themselves. The window keeps a fingerprint of each item
+it held and everything it has heard since, and takes a copy only when all of that
+is in it; a text may have grown, and a turn's end that tells an item more poorly
+than it was streamed does not stand in for it. Nothing else is compared. Status,
+settings, options, usage, a name and the times belong to whoever said them last:
+the copy when it has them, and otherwise the window's last word on them. A list
+of allowed differences came first, and each one missing from it, a warning or a
+rate limit during the turn, refused a sound chat for good. A copy older than the
+last thing heard is asked for again, three times at most and only when this chat
+moved meanwhile. When the host has no settled copy to give, because it doubts
+the saved history, a chat somebody opens or writes in is read as opening reads
+it, under the same comparison.
+
+Three things that look like a loss are none. One id is one item: a tool call
+that becomes a command or a file change once its input or its diff arrives is
+looked for as the kind told last, and what only an earlier kind said is let go,
+because a loaded window would have replaced it too. A turn the host took back is
+gone on purpose: an announcement of the whole chat that no longer names it says
+so, and after a gap in what this window heard, so does a newer copy from the
+same running host. A turn's changes and steps may be replaced, so a copy must
+have some where the window had some, and which ones is the host's to say.
+
+A copy that does lack something ends in one of two ways. The window alone leaves
+it: it keeps what it heard and asks again only once a turn has ended, because
+asking at every event had a long chat sent over a hundred times in one answer.
+When a person asks, the chat opens as the host has it, with one sentence, "Part
+of what this window showed earlier is not in the saved conversation", after the
+last turn there was when it was opened. The sentence goes when it is dismissed,
+or when a later copy holds everything.
+
+An empty page protected nothing: the missing words were not on it, showing a
+copy writes nothing to the host, and the words heard since the unload stay in
+the window as long as the sentence does. A button copies them, and the copied
+text holds commands' output as it was heard. Of what was held before the unload
+only fingerprints are left, so there the sentence comes without the button.
+
+A newer copy from the same host that lost a whole turn by a fault opens without
+the sentence, because the window cannot tell that from a turn taken back. A copy
+whose items are all there in another order opens without it too. Two copies are
+still refused whoever asks: one older than what was heard, because a newer one
+exists, and one without any turn while something is missing, because it is the
+empty page again.
+
+An answer can also be older than what the window already shows. Pressing a chat
+asks for it, and a message sent before that answer lands starts a turn the answer
+does not know. What was told while an answer was on its way therefore stays, the
+turn and its status included.
 
 ## Removing a worktree reads what it holds within a deadline, and holds ignored files to names, sizes and modes
 
@@ -2119,8 +2299,14 @@ the ones git's own status names, passed as literal pathspecs through a file,
 and the supplied message is written to a file and preserved, at most 8000
 characters before the desk's attribution is added. Work a filter would touch — an LFS-tracked file, say — is refused
 in one sentence and nothing is committed, because with every filter off it
-would go into history raw. A submodule is never looked into: it is its own
-repository. And the tool refuses while another open card whose Seat may
+would go into history raw. A submodule's own files are never committed: it is
+its own repository. The commit it moved to is recorded with the rest, as
+`git commit -a` would, unless the project says to ignore its changes, and when
+only its own files are left the tool says to commit those inside it. A folder that is a Git repository and no submodule of the project
+yet is refused by name: it would become a submodule that says nowhere where
+its files come from. A submodule the card itself added or moved, which
+`.gitmodules` does name, is refused as the person's to commit. Either one that
+somebody else has staged stays staged and holds up nothing. And the tool refuses while another open card whose Seat may
 commit works in the same checkout, since "changed since my claim" would then
 include that card's work too; isolating the role is the way through.
 
@@ -2160,6 +2346,17 @@ Status disables Git's implicit submodule content reads and reads initialized
 children through the same isolated runner, retaining their content, untracked,
 and commit-change reporting. Parent diffs use short gitlink summaries rather
 than starting child diff commands, and pass `--no-ext-diff --no-textconv`.
+The Git and checkpoint plugins' own reads are put together in one place
+(`gitRead` in `packages/plugins`) and do not read children at all:
+`git_status` and `git_diff` list a submodule when its commit moved, and a
+checkpoint of a project with submodules leaves them at the commit the project
+has. They keep to the same rule for filters: the person's own are used and one
+that only the project defines is not. A plugin can hand Git arguments and not
+another configuration, so its settings are asked for just before each read. A
+checkpoint writes files down, so it is refused, with the reason, when a changed
+file needs a filter that is not used. One test
+calls every tool the desk offers in a folder whose settings name programs
+(`desk-tools-start-nothing.test.ts`); a new tool needs its line there.
 Automatic checkouts inspect the target tree's attributes in a private index
 and refuse files whose filter the person has not defined, instead of writing
 them without conversion; the filters they have defined convert the files with
@@ -12354,3 +12551,35 @@ On a fresh desk, pressing Use beside a signed-in runtime ran "Checking…", "Sta
 - **One account, as for a turn (#2490).** With several accounts or usage identities, each keeps its own state.
 - **What it does not change.** A limit read from an old figure is still `unknown`, never drawn as current. Signed out, unavailable and starting are answered before the reading's age is looked at. A runtime that does no accounts through the desk has no answer to stand on and reads as before.
 - **Rejected:** dropping the `ready` half of `staleReading` altogether, which would also call Ready a runtime whose account read failed or whose answer is from an earlier launch.
+
+## A first message owns its start from the press of Send — 2026-12-28
+
+Once Send waited for the picks, it read where to start after the wait. A person who had moved to another project by then got the chat there. One pick the agent never answered also held every later pick and the message, with no way out, and a reload lost the words.
+
+- **One start is made at the press.** It holds the folder, the worktree choice, the agent, the access, the settings the controls showed, the picks still on their way, the words and the attachments, and nothing on the page is read again. The whole choice of place is kept with the message from that moment: when only the folder was kept, a retry put the agent in the person's own checkout. It ends when the agent has the message, or when the message is back with the person.
+- **The newest picks are asked about together, at once.** No pick waits for an older one. When the agent refuses the question itself, the picks are added one at a time to find which it was. A refused pick goes back to the last one the agent took for that control, so High, Medium, Max with Max refused ends on Medium.
+- **Every wait ends.** The agent has a minute to answer. Stop and Escape end a start at any moment before the message is handed over. A start is a short list of steps, and each wait is one of them (`FirstStart.step`), so Stop is looked at in one place. It puts the page back at once, then has what the start made taken away, even when it arrives later. The next Send makes its own: using the stopped one's worktree sent people to a folder the desk was about to remove. A worktree the person chose stays, and the desk refuses a new chat in one of its worktrees that is gone.
+- **What a start takes away is only its own, and the desk decides that in one question.** Two requests, one for the chat and one for its worktree, removed the folder under a chat that had been kept because it had a message, and under a second chat started there. `session/startRecovery/takeBack` checks and removes together. It keeps a chat with any turn. It takes only a worktree it noted making itself, still on its branch and commit, with nothing uncommitted or ignored in it, and where no other chat was ever recorded. The branch goes with it, compared with the commit it was made at, so the next one is not called -2. The note is in memory: after the desk is opened again it no longer knows the worktree as its own, keeps it and says so.
+- **What stays is said once, with its path.** The clearing away waits for a late answer. After ten seconds without one a notice names what is known, and it is still cleared when the answer comes. When the connection was lost and no answer can come, that is said instead.
+- **No pick can be made while the chat starts.** The other choice was to let it count and hold the message if it was refused. That makes a message already sent wait for something chosen after it, and nobody can tell which settings it went with. The controls are held for those seconds and say so on hover. A new draft beside it is free.
+- **A message that was not sent goes back in the box.** An empty box beside a Restore card looked like a loss, and the documents already said it stays. The card is now only for when newer words are in the box, or the person is elsewhere.
+- **A start is kept in the window's own storage until the agent has it.** After a reload it is a first message that did not start, in the Inbox, with the settings it was sent with. That storage also holds the unsent drafts, so large images are left out and named, and a write that does not fit leaves what was stored. Like the drafts, it ends with the window. Shared storage was refused: a second window would take a message on its way for one that failed. Sending it again by itself was refused too, because the agent may have had it.
+- **The kept copy goes at the hand-over, not after it.** Brought up to date afterwards, a copy that could not be written still said "never sent" about a message the agent had. When not even the first write fits, the window says that a reload would lose the words.
+- **A message card asks before it acts.** A second window's card can be older than what the first one did, and Retry made a worktree and a chat before the desk refused. The desk now answers first: sent, discarded, being sent by another window, or yours. "Yours" is held for two minutes, so a window that is closed does not keep it.
+- **What Retry cannot send as meant goes back in the box.** A folder that is gone, a record of the earlier version that holds a folder and not the choice made, and a message with a picture that was too large to keep each need the person. The box is where a place is chosen and a picture added, so the card opens it there instead of having a place picker of its own. Rejected: taking the recorded folder, which put the agent in the person's own checkout, and sending what is left, which was an empty message when the picture was all of it.
+- **The desk refuses to start a chat in any folder that is gone**, not only in one of its own worktrees, and a link that leads to nothing counts as gone. The question has a time limit, so a slow drive holds up neither the desk nor a chat: only a folder known to be missing is refused.
+- **A refused setting does not hold a message for good.** A retry that insisted on it could never be sent. It now offers the last settings the agent took, or the agent's own when it refuses those too, and names them before it starts.
+- **Why a message was not sent is part of the message.** Kept by the composer, the warning that it may have arrived was gone after a redraw, and the message was sent twice.
+- **Still open: a reload while the desk is making the worktree or the chat.** The window never hears what was made, so a retry makes another. The desk would have to know the start's id: `worktree/create` and `session/create` would carry it, the desk would record what it made under it before answering, and give that back when asked again.
+- **A setting belongs to the model it was chosen on.** Max on Large is not deleted by picking Small: it is kept for Large and comes back with it. The notice says what Small does not offer. It had said that Small has no Effort at all.
+
+## A pick for a new chat is the person's until the agent refuses it — 2026-12-28
+
+About one start in four lost or hid what the person had picked. An effort picked seconds after a model did not stick and nothing said so; the button kept naming the old model for as long as the pick took; and a chat started on High later said "Extra high".
+
+- **A pick is a record of its own until it is answered.** The second pick used to be sent with the accepted picks only, so it did not carry the first, still unanswered one, and then made that one's answer count as old. And a read that a pick had overtaken still painted its old list over the pick. Picks on their way are now kept by control and drawn over the last declared list, which has one place that draws it. They are asked in one question, the newest of each control with the model first, so an effort is judged against the model picked before it (asking them one at a time was the first form; the entry above says why it went). When the folder or the saved defaults change under a question, it is asked again about the new ones.
+- **A refused pick is taken back, with one sentence.** It goes back to what was there before it and is not saved. This replaces keeping it as a saved default marked out of date, which left the control and the saved value disagreeing. The mark stays for what it was made for: a default that was accepted once and that the agent no longer takes.
+- **Send waits, then starts on what the button says or does not start.** The button names a pick the moment it is made, so the start may not use anything else. When a pick is refused while a message waits for it, or the folder the chat starts in does not take a value the button showed, the message is not sent, its words stay in the composer, and the one notice says both.
+- **The effort a chat shows is the one it runs at.** The agent was given High; the label was wrong. The adapter underneath remembers a chosen effort only when its process started with it on a model that has levels, or when it was set through its own control. Otherwise every later list named the effort in the person's settings file. The bridge now sets the chat's own effort there whenever that list names another one: after a model change, after the first message, and when a chat is opened again.
+- **The file of efforts is replaced in one step.** Every bridge on the computer shares it. One that read it half written took it for empty and wrote that back, and a chat that lost its entry opened again without its effort.
+- **Rejected:** a "Saving…" word beside the button, which explains a wait the person need not notice; and starting at once on the last accepted values, which gives the job to a model the button did not name.

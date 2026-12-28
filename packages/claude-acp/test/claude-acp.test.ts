@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { closeSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -1180,6 +1180,62 @@ test('an effort chosen before the first turn is applied through the agent\'s own
   } finally {
     await runtime.dispose()
   }
+})
+
+/** The effort this session's control shows, and the one its process says it runs at, after one more turn. */
+const effortShownAndRun = async (runtime: AcpRuntime, session: AgentSession, text: string, tape: ReturnType<typeof record>) => {
+  const said = await ask(runtime, session, text, tape)
+  return { shown: effortOf(session.options())?.currentValue, ran: /effort=(\w+)/.exec(said)?.[1] }
+}
+
+// The person's own settings name another effort, which is what a control falls back to when nothing holds the chosen one.
+const settledOn = (settings: Record<string, unknown>) => {
+  const config = scratch('claude-effort-settings-')
+  writeFileSync(join(config, 'settings.json'), JSON.stringify({ effortLevel: 'xhigh', ...settings }))
+  return { CLAUDE_CONFIG_DIR: config, FAKE_CLAUDE_SONNET_LEVELS: 'low,medium,high,xhigh,max' }
+}
+
+test('a chat started on a model and an effort shows the effort it runs at, also when the default model has none', async t => {
+  const runtime = make(settledOn({ model: 'haiku' }))
+  t.after(() => runtime.dispose())
+  const tape = record(runtime)
+  await runtime.start()
+  // Haiku has no effort levels, so the effort only has a control once Sonnet is on.
+  const session = await runtime.createSession({ cwd: WORKDIR, options: { model: 'sonnet', effort: 'high' } })
+  assert.deepEqual(await effortShownAndRun(runtime, session, 'one', tape), { shown: 'high', ran: 'high' })
+  // Anything that makes the agent list its controls again used to bring the settings file's effort up.
+  await session.setOption('model', 'default')
+  assert.deepEqual(await effortShownAndRun(runtime, session, 'two', tape), { shown: 'high', ran: 'high' })
+})
+
+test('an effort chosen before the first message still shows after a later model change', async t => {
+  const runtime = make(settledOn({ model: 'sonnet' }))
+  t.after(() => runtime.dispose())
+  const tape = record(runtime)
+  await runtime.start()
+  const session = await runtime.createSession({ cwd: WORKDIR, options: { model: 'sonnet' } })
+  assert.equal(effortOf(session.options())?.currentValue, 'xhigh', 'nothing was chosen, so the settings file decides')
+  await session.setOption('effort', 'high')
+  assert.deepEqual(await effortShownAndRun(runtime, session, 'one', tape), { shown: 'high', ran: 'high' })
+  await session.setOption('model', 'default')
+  assert.deepEqual(await effortShownAndRun(runtime, session, 'two', tape), { shown: 'high', ran: 'high' })
+})
+
+test('the efforts chats run at are replaced on disk in one step, so another bridge never reads half a file', async t => {
+  const state = scratch('claude-acp-state-')
+  const runtime = make({ CLAUDE_ACP_STATE_DIR: state })
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  await runtime.createSession({ cwd: WORKDIR, options: { effort: 'high' } })
+  const path = join(state, 'options.json')
+  // A reader that opened the file before the next write keeps the whole earlier list.
+  const reader = openSync(path, 'r')
+  t.after(() => closeSync(reader))
+  const earlier = readFileSync(path, 'utf8')
+  await runtime.createSession({ cwd: WORKDIR, options: { effort: 'low' } })
+  assert.notEqual(readFileSync(path, 'utf8'), earlier)
+  assert.equal(readFileSync(reader, 'utf8'), earlier)
+  assert.deepEqual(readdirSync(state).filter(name => name.includes('.tmp')), [])
 })
 
 test('a model without effort levels has no effort control, and one with fewer drops an unsupported pick', async () => {

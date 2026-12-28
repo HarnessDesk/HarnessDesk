@@ -8,6 +8,7 @@ import { ceilingTitle } from '../lib/ceilings'
 import { shortSha } from '../lib/evidence'
 import { shortPath } from '../lib/paths'
 import { folderName } from '../lib/projects'
+import { namedById, usePlaceName } from '../lib/session-branches'
 import { fullWhen, shortWhen } from '../lib/when'
 import { useActiveSession, useSnapshot, useStore } from '../state/context'
 import { SeatAttachments } from './SeatAttachments'
@@ -72,6 +73,7 @@ export const orderWords = (standing: SeatRecord['standing']): string =>
 
 export const SeatRecordView = ({ seat, presentation = 'rail', besideConversation = false }: { readonly seat: SeatRecord; readonly presentation?: 'rail' | 'content'; readonly besideConversation?: boolean }) => {
   const snapshot = useSnapshot()
+  const placeName = usePlaceName()
   const now = Date.now()
   /* A moment is said short, with the whole date and time as its title. */
   const when = (at: number) => <span title={fullWhen(at)}>{shortWhen(at, now)}</span>
@@ -93,12 +95,12 @@ export const SeatRecordView = ({ seat, presentation = 'rail', besideConversation
         <KeyValueRow key={index} label="Passed over" note={passedReason(passed) ?? undefined}>{passed.label}</KeyValueRow>)}
       <KeyValueRow label="Told it may">{orderWords(seat.standing)}</KeyValueRow>
       {seat.ceiling && <KeyValueRow label="Ceiling">{seatCeilingWords(seat.ceiling)}</KeyValueRow>}
-      <KeyValueRow label="Checkout">
+      <KeyValueRow label="Checkout" title={seat.checkout.branch ?? undefined}>
         {seat.checkout.head
-          ? `${seat.checkout.branch ?? 'a detached HEAD'} at ${shortSha(seat.checkout.head)}`
+          ? `${namedById(seat.checkout.branch) ? 'its own branch' : seat.checkout.branch ?? 'a detached HEAD'} at ${shortSha(seat.checkout.head)}`
           : 'no commit yet'}
       </KeyValueRow>
-      <KeyValueRow label="Folder" title={shortPath(seat.checkout.cwd, snapshot.home)}>{folderName(seat.checkout.cwd)}</KeyValueRow>
+      <KeyValueRow label="Folder" title={shortPath(seat.checkout.cwd, snapshot.home)}>{placeName({ path: seat.checkout.cwd, branch: seat.checkout.branch }) ?? folderName(seat.checkout.cwd)}</KeyValueRow>
       {room && <KeyValueRow label="Board">{seat.role ? `${room} · as ${seat.role}` : room}</KeyValueRow>}
       <KeyValueRow label="Opened">{when(seat.openedAt)}</KeyValueRow>
       {seat.closed && (

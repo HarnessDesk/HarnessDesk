@@ -251,6 +251,23 @@ it('draws a named secondary transcript without replacing the main work', () => {
   expect(store.closeAdjacentSession).toHaveBeenCalledOnce()
 })
 
+it('says in the adjacent reader, after the turn it opened with, that part of the chat is missing, in a region that was there before', () => {
+  const runtime = runtimeId('secondary'), id = sessionId('b'), key = sessionKey(runtime, id)
+  const turn = (name: string) => ({ id: name, status: 'completed', items: [{ id: `${name}-answer`, type: 'assistantMessage', text: `Answer ${name}` }] })
+  const loading = { runtime, id, cwd: '/project', createdAt: 1, updatedAt: 2, status: { type: 'idle' }, itemsLoaded: false, turns: [] } as unknown as Session
+  const subject = fixedSubject(emptySnapshot().workbench.main)!, over = { adjacentSession: { key, subject, loading: false, error: null } }
+  render(rig(undefined, { ...over, sessions: new Map([[key, loading]]) }).store)
+  const status = container.querySelector('[data-missing-from-copy][role="status"]')
+  expect(status?.textContent).toBe('')
+  const loaded = { ...loading, itemsLoaded: true, turns: [turn('one'), turn('two')] } as unknown as Session
+  render(rig(undefined, { ...over, sessions: new Map([[key, loaded]]), missingFromCopy: new Map([[key, { words: '', after: 'one' as never }]]) }).store)
+  expect(container.querySelector('[data-missing-from-copy][role="status"]')).toBe(status)
+  expect(status?.textContent).toContain('is not in the saved conversation')
+  const text = container.querySelector('[data-transcript]')?.textContent ?? '', said = text.indexOf('Part of what')
+  expect(said).toBeGreaterThan(text.indexOf('Answer one'))
+  expect(said).toBeLessThan(text.indexOf('Answer two'))
+})
+
 it('names the adjacent conversation by its first ask when it has no title, never by its id (kenji-34)', () => {
   const runtime = runtimeId('secondary'), id = sessionId('0f3c9a2e-5b1d-4e8a-9c7f-2a6b8d4e1f00'), key = sessionKey(runtime, id)
   const session = { runtime, id, cwd: '/project', createdAt: 1, updatedAt: 2, status: { type: 'idle' }, itemsLoaded: true, turns: [] } as unknown as Session

@@ -5,6 +5,7 @@ import { isBusy } from '@harnessdesk/protocol'
 
 import { ConfirmDialog, MiddleTruncate, Text } from '../design'
 import { isPathInside } from '../lib/paths'
+import { usePlaceName } from '../lib/session-branches'
 import { useSnapshot, useStore } from '../state/context'
 import { BranchIcon } from './Icons'
 import { IgnoredEntries, UncommittedFiles, WorktreeProblem, describeUncommitted } from './WorktreeAlerts'
@@ -44,6 +45,7 @@ export const RemoveWorktree = ({
 }) => {
   const store = useStore()
   const snapshot = useSnapshot()
+  const name = usePlaceName()(worktree)
   const [preview, setPreview] = useState<{ path: string; changes: HostResult<'worktree/changes'> & { stateId: string } } | null>(null)
   const [review, setReview] = useState(0)
   const [error, setError] = useState<string | null>(null)
@@ -115,7 +117,7 @@ export const RemoveWorktree = ({
           it keep the body's rhythm. */}
       <p>
         <Text as="span" role="subject">
-          <MiddleTruncate>{worktree.path}</MiddleTruncate>
+          {name ? <span title={worktree.path}>{name}</span> : <MiddleTruncate>{worktree.path}</MiddleTruncate>}
         </Text>
         <br />
         {blocked ?? 'The folder goes, with anything git ignores in it.'}

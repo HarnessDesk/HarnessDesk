@@ -12,6 +12,7 @@ import type { AgentRuntime, RuntimeId, RuntimeInfo, WireNotification } from '@ha
 import { Host, Logger, StateStore } from '../src/index.js'
 import { UpdateChecker, isNewer, upgradeCommand } from '../src/updates.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
+import { WORK } from './fixtures/work-folder.js'
 
 /**
  * The update advisory: a registry dist-tag read, cached for a day, compared
@@ -372,7 +373,7 @@ test('an on-demand start after idle still announces the update advisory', async 
 
   move('0.152.0')
   runtime.setHealth({ state: 'idle' })
-  await desk.host.call('session/create', { runtime: runtime.info.id, options: { cwd: '/w' } })
+  await desk.host.call('session/create', { runtime: runtime.info.id, options: { cwd: WORK } })
 
   await until(
     () => desk.told()?.version === '0.152.0' && desk.told()?.update?.version === LATEST,

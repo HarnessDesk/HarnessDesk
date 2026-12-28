@@ -4,6 +4,7 @@ import { NoticeHost } from '../primitives/Banner'
 import { CaretIcon } from '../../components/Icons'
 import { createContext, useContext, useId, forwardRef, type ComponentProps, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import { MiddleTruncate } from '../ui/key-value'
+import { NameTruncate } from '../ui/name-truncate'
 import { Bar } from '../ui/bar'
 import { Button } from '../ui/button'
 import { SidebarMenu, SidebarMenuButton } from '../ui/sidebar'
@@ -42,7 +43,8 @@ export interface LeftColumnRowProps {
   readonly menu?: LeftColumnMenu
   readonly label: string
   readonly icon?: ReactNode
-  readonly keepLabelEnd?: boolean
+  /** Where the name stops being like another in its list (`whereNamesDiffer`), so a cut keeps what tells them apart. */
+  readonly differsAt?: number
   readonly title?: string
   readonly multiSelected?: boolean
   readonly selected?: boolean
@@ -90,7 +92,7 @@ export const LeftColumnRow = forwardRef<HTMLButtonElement, LeftColumnRowProps>((
           fit={props.tree.expanded !== undefined && props.label.length > 12 ? 'line' : undefined}
           title={props.title ?? props.label}>{props.label}</MiddleTruncate>
       </span></span> : props.disclosure ? <span data-left-fold-name className={styles.foldName}>{props.label}</span> : props.expanded === undefined ? (
-        props.keepLabelEnd ? <span className={styles.labelEnd}><bdi>{props.label}</bdi></span> : props.label
+        <NameTruncate differsAt={props.differsAt}>{props.label}</NameTruncate>
       ) : <><span data-left-fold-name className={styles.foldName}>{props.label}</span><DisclosureChevron open={props.expanded} size="xs" className={styles.disclosure} /></>}
       labelEnd={props.trailing?.kind === 'mark' && props.trailing.prefix || props.badge != null ? <>
         {props.trailing?.kind === 'mark' && props.trailing.prefix && <Text role="meta" numeric data-left-mark-prefix className={styles.markPrefix}>{props.trailing.prefix}</Text>}

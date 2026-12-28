@@ -15,9 +15,9 @@ const words = (value: string): string => {
 /** How many of a long list a row names before it says how many more. */
 const LISTED = 6
 
-const FolderMeta = ({ path }: { path: string }) => {
+const FolderMeta = ({ path, name }: { path: string; name: string | undefined }) => {
   const clean = sanitizeText(path)
-  return <ApprovalMeta label="in" kind="folder" title={clean}>{folderName(clean)}</ApprovalMeta>
+  return <ApprovalMeta label="in" kind="folder" title={clean}>{name ? sanitizeText(name) : folderName(clean)}</ApprovalMeta>
 }
 
 const Detail = ({ detail }: { detail: ApprovalDetail }) => (
@@ -30,7 +30,7 @@ const Detail = ({ detail }: { detail: ApprovalDetail }) => (
         <ApprovalCode>{sanitizeText(detail.inputTo.command)}</ApprovalCode>
       </div>
     )}
-    {detail.folder && <FolderMeta path={detail.folder} />}
+    {detail.folder && <FolderMeta path={detail.folder} name={detail.folderCalled} />}
     {detail.lists?.map((list) => (
       <Text key={list.label} role="meta" as="div" className="[overflow-wrap:anywhere]" title={sanitizeText(list.items.join('\n'))}>
         <Text role="meta" ink="secondary">{list.label}</Text>{' '}

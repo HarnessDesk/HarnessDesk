@@ -37,7 +37,8 @@ import { replaceTeamPayload } from './workbench'
 import { settleConversationTool, conversationToolContext, fixedToolRefusal, forgetFrameSubject, supportsFixedTool, admitFixedTool, chooseSubjectTool, addSubjectToolTab, closeWorkToolTab as closeToolTab, selectWorkToolTab as selectToolTab, toolOf, revealFixedTool, type WorkTool } from './frame-tools'
 import { activeView, fixedSubject, isolateSessionBrowserProfiles, normalizeFixedWorkbench, withoutSessionBrowser } from './workbench'
 import { readTeamsPrefs, teamListRow } from '../lib/teams-list'
-import { transcriptBodyFingerprint, transcriptFingerprint, transcriptSessionFingerprint, withListFactsOf } from './transcript-fingerprint'
+import { HeardTranscript, turnHolds } from './heard-transcript'
+import { factsOf, transcriptBodyFingerprint, transcriptFingerprint, transcriptSessionFingerprint, withListFactsOf } from './transcript-fingerprint'
 import { teamsInput } from '../lib/teams-snapshot'
 import { roomFoldersGone } from '../lib/room-folders'
 import {
@@ -237,6 +238,7 @@ import { coalesce } from '../lib/coalesce'
 import { acceptedFindingEvidence, emptyFindingsState, type FindingFilter, type FindingsListState } from '../lib/findings'
 import { openExternal, setDockIcon, type PromptLink } from '../lib/desktop'
 import { handOverToComposer, joinBlock } from '../lib/compose'
+import { describeQueued, queuedChips } from '../lib/queue'
 import { matchPromptLinkProject, promptLinkContext, promptLinkRepoText } from '../lib/prompt-link'
 import { splitContext, wrapContext } from '../lib/context-envelope'
 import {
@@ -253,7 +255,7 @@ import { goalRunOf } from '../lib/goal-run'
 import { hasConversation, teamSeats } from '../lib/team-seats'
 import { isStale } from '../lib/versions'
 import { atWindow } from '../lib/window-return'
-import { isPathInside } from '../lib/paths'
+import { homeRelativeText, isPathInside } from '../lib/paths'
 import { buildHandoff, type Carry } from '../lib/handoff'
 import { livePlanEdits, withPlanEdit, type PlanEdit } from '../lib/plan-edits'
 import type { Todo } from '../lib/todos'
@@ -468,8 +470,9 @@ export type {
   StoredCredential,
 } from './snapshot'
 import { Drafts, newSessionDraftKey, UNSCOPED_RECOVERY_KEY, type NewRecoverableDraft, type RecoverableDraft } from './drafts'
-import type { DraftStartPlace, FailedStart } from '@harnessdesk/protocol'
-import { cacheFailedStart, clearCachedFailedStart, pendingFailedStarts } from './failed-start-cache'
+import type { DraftStartPlace, FailedStart, StartMade } from '@harnessdesk/protocol'
+import { cacheFailedStart, clearCachedFailedStart, dropStart, interruptedStarts, keepStart, pendingFailedStarts, windowName } from './failed-start-cache'
+import { FirstStart, SettingsRefused, STARTING_PICK, startNeeds, StartStopped, type DraftPick } from './first-start'
 export type { RecoverableDraft } from './drafts'
 export { defaultRuntimeOf, emptySnapshot } from './snapshot'
 
@@ -531,6 +534,48 @@ const draftRecommendations = (options: readonly ConfigOption[], saved: Readonly<
     for (const option of options) if (option.category === 'model') delete values[option.id]
   }
   return values
+}
+
+const NOT_SENT = 'Your message was not sent.'
+
+/** How long the agent may take to answer a pick, or to say what a new chat would start with. */
+export const PICK_WAIT_MS = 60_000
+
+class NoAnswer extends Error { constructor() { super('The agent did not answer.') } }
+
+/** The answer, or `NoAnswer`: a question nobody answers may not hold up a chat for good. */
+const answered = <T,>(work: Promise<T>): Promise<T> => new Promise<T>((resolve, reject) => {
+  const timer = setTimeout(() => reject(new NoAnswer()), PICK_WAIT_MS)
+  void work.then(resolve, reject).finally(() => clearTimeout(timer))
+})
+
+/** A reason that ends as a sentence, so that another one can follow it. */
+const ended = (text: string): string => /[.!?…]$/.test(text) ? text : `${text}.`
+
+/** By agent, then by model: the settings kept for that model. */
+type ModelDrafts = Readonly<Record<string, Readonly<Record<string, Readonly<Record<string, OptionValue>>>>>>
+
+const pickWords = (label: string, value: OptionValue, name: string): string =>
+  typeof value === 'boolean' ? `turn ${value ? 'on' : 'off'} ${label}` : `set ${label} to ${name}`
+
+const modelOf = (options: readonly ConfigOption[]): ConfigOption | undefined =>
+  options.find((one) => one.category === 'model') ?? options.find((one) => one.id === 'model')
+
+/** The name a list gives a value, or the value itself where it has none. */
+const valueName = (option: ConfigOption | undefined, value: OptionValue): string =>
+  (option?.type === 'select' ? option.choices.find((one) => one.value === value)?.label : undefined) ?? String(value)
+
+/** Why a pick is not in the list the runtime answered with, to follow a colon. */
+const pickRefusal = (options: readonly ConfigOption[], id: string, value: OptionValue): string => {
+  const option = findOption(options, id), model = modelOf(options)
+  const on = model?.type === 'select' && model.id !== id ? model.choices.find((one) => one.value === model.currentValue)?.label : undefined
+  if (!option) return `${on ?? 'the agent'} does not have this setting.`
+  if (option.disabled) return option.disabled
+  if (option.type !== 'select') return 'the agent left it as it was.'
+  const choice = option.choices.find((one) => one.value === value)
+  if (!choice) return `${on ?? 'the agent'} does not offer it.`
+  if (choice.disabled) return choice.disabled
+  return `it stays on ${option.choices.find((one) => one.value === option.currentValue)?.label ?? option.currentValue}.`
 }
 
 export class AppStore {
@@ -1232,8 +1277,13 @@ export class AppStore {
   // Only an unbroken, verified-cursor invalidation chain may be re-proved.
   readonly #transcriptReproof = new Map<SessionKey, { watermark: TranscriptWatermark; change: number; connection: number; removal: number; draftRevision: number; body: WeakRef<Session>; fingerprint: string; owners: Set<symbol> }>()
   readonly #transcriptOrphans = new Set<PendingTranscript>()
-  readonly #releasedTranscripts = new Map<SessionKey, { identity: string; turnCount: number; watermark: TranscriptWatermark; connection: number; removal: number; metadata: string; hostTitle: string | null; owner: object; pending: PendingTranscript; itemTypes: Map<string, Map<string, AgentItem['type']>>; awaitedItems: Map<string, Map<string, Set<AgentItem['type']>>>; changed: boolean; eligible: boolean; dirty: boolean; invalidation?: TranscriptWatermark; observed?: TranscriptWatermark; quarantinedLast?: { fence: TranscriptWatermark; fingerprint: string }; inFlight?: Promise<boolean>; flightConnection?: number }>()
-  readonly #releasedOrphans: { identity: string; watermark: TranscriptWatermark; pending: PendingTranscript }[] = []
+  /** `watermark`: of the copy it was unloaded against. `latest`: the newest this window heard of the chat. `titled`: a name was told since.
+   * `ends`: how many turns ended since. `refused`: how many had when a copy was last refused. */
+  readonly #releasedTranscripts = new Map<SessionKey, { watermark: TranscriptWatermark; latest: TranscriptWatermark; connection: number; removal: number; hostTitle: string | null; titled: boolean; heard: HeardTranscript; changed: number; ends: number; refused?: number; lastEvent?: { fence: TranscriptWatermark; text: string }; asked: boolean; inFlight?: Promise<boolean>; flightConnection?: number }>()
+  /** What the chats in `missingFromCopy` lacked when they were opened, and still lack. */
+  readonly #missingFromCopy = new Map<SessionKey, { heard: HeardTranscript; newer: boolean; lost: ReadonlyMap<string, string> }[]>()
+  /** Released chats removed while it was unclear what they held. Nothing is unloaded over them. */
+  readonly #releasedOrphans: { watermark: TranscriptWatermark; heard: HeardTranscript }[] = []
   readonly #transcriptPending = new Map<SessionKey, { owner: object; capture: PendingTranscript; base: TranscriptWatermark; connection: number; removal: number; inFlight: boolean; dirty: boolean; eligible: boolean }>()
   readonly #transcriptReceipts = new Map<SessionKey, { authority: { watermark: TranscriptWatermark; lastFingerprint: string | null; sessionFingerprint: string; hostTitle: string | null }; change: number; planningChange: number; draftRevision: number }>()
   readonly #transcriptTouches = new Map<SessionKey, number>()
@@ -1246,10 +1296,6 @@ export class AppStore {
   #transcriptPressureDirty = false
   #pendingStartupLayouts = 0
   #transcriptChange = 0
-  #transcriptOwnerChanges = 0
-
-  /** Body restoration tolerates lease changes, but no other transcript fence changes. */
-  #transcriptRestoreChange(): number { return this.#transcriptChange - this.#transcriptOwnerChanges }
 
   /** Cursor presence alone is not an eviction receipt or a verified current body. */
   transcriptCacheVerified(runtime: RuntimeId, id: SessionId): boolean {
@@ -1265,7 +1311,6 @@ export class AppStore {
     this.#transcriptAuthority.delete(key)
     this.#transcriptReceipts.delete(key)
     this.#transcriptChange++
-    this.#transcriptOwnerChanges++
     let released = false
     return () => {
       if (released) return
@@ -1283,11 +1328,9 @@ export class AppStore {
       if (owners.size === 0 && this.#transcriptOwners.get(key) === owners) {
         this.#transcriptOwners.delete(key)
         this.#transcriptChange++
-        this.#transcriptOwnerChanges++
         this.#scheduleTranscriptPressure()
       } else {
         this.#transcriptChange++
-        this.#transcriptOwnerChanges++
       }
       if (advance && reproof && this.#transcriptReproof.get(key) === reproof) {
         reproof.owners.delete(token)
@@ -1542,7 +1585,8 @@ export class AppStore {
       const snapshot = await this.transport.request('session/cache-snapshot', { runtime, sessionId: id })
       if (!snapshot || snapshot.session.runtime !== runtime || snapshot.session.id !== id || !snapshot.session.itemsLoaded ||
           this.#transcriptProtected(key, snapshot.session) || !this.#validTranscriptFence(snapshot.watermark) || !/^[a-f0-9]{64}$/.test(snapshot.identity)) return false
-      if (bodyFingerprint !== transcriptBodyFingerprint(snapshot.session)) return false
+      // What the host's copy leaves out stays here when the messages go, so it is no difference.
+      if (bodyFingerprint !== transcriptBodyFingerprint({ ...before, ...snapshot.session })) return false
       if (local !== canonicalTranscriptBody(snapshot.session.turns).canonical) return false
       const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(local))
       const identity = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('')
@@ -1606,10 +1650,8 @@ export class AppStore {
     if (!session || !receipt || !authority || receipt.authority !== authority || receipt.change !== this.#transcriptChange ||
         receipt.draftRevision !== this.drafts.revision || this.#transcriptProtected(key, session) || this.#transcriptRecoveryBlocked.has(key) ||
         this.#transcriptPending.has(key) || !session.itemsLoaded || transcriptSessionFingerprint(session) !== authority.sessionFingerprint) return false
-    const identity = transcriptFingerprint(canonicalTranscriptBody(session.turns).canonical)
-    const owner = {}, metadata = transcriptBodyFingerprint({ ...session, turns: [], itemsLoaded: false })
-    this.#releasedTranscripts.set(key, { identity, turnCount: session.turns.length, watermark: authority.watermark, connection: this.#chatConnectionGeneration,
-      removal: this.#sessionRemovalRevisions.get(key) ?? 0, metadata, hostTitle: authority.hostTitle, owner, pending: new PendingTranscript({ runtime, sessionId: id, owner }), itemTypes: new Map(), awaitedItems: new Map(), changed: false, eligible: true, dirty: false })
+    this.#releasedTranscripts.set(key, { watermark: authority.watermark, latest: authority.watermark, connection: this.#chatConnectionGeneration,
+      removal: this.#sessionRemovalRevisions.get(key) ?? 0, hostTitle: authority.hostTitle, titled: false, heard: new HeardTranscript(session.turns), changed: 0, ends: 0, asked: false })
     const sessions = new Map(this.#snapshot.sessions)
     sessions.set(key, { ...session, turns: [], itemsLoaded: false })
     this.#transcriptReceipts.delete(key)
@@ -1619,172 +1661,119 @@ export class AppStore {
     return true
   }
 
-  /** Restore only the descriptor-matched Host snapshot; never reopen an agent. */
-  async restoreTranscript(runtime: RuntimeId, id: SessionId): Promise<boolean> {
-    const key = sessionKey(runtime, id), descriptor = this.#releasedTranscripts.get(key)
-    if (!descriptor) return true
-    const operationConnection = this.#chatConnectionGeneration
-    const rebind = descriptor.connection !== operationConnection
-    if (rebind && descriptor.changed) return false
-    if (descriptor.inFlight && descriptor.flightConnection === operationConnection) return descriptor.inFlight
+  /**
+   * Puts the messages of an unloaded chat back from the host's copy of them, which has to hold every word, output,
+   * attachment and item this window held and heard. A chat that moved on while it was asked for is asked for again.
+   * A chat somebody `asked` for is read as opening it reads it when the host has no settled copy to give, and shown as
+   * the host has it, with a sentence that says so, when part of what was here is not in there. Unasked, a refused copy
+   * is asked for again only once a turn has ended.
+   */
+  async restoreTranscript(runtime: RuntimeId, id: SessionId, asked = true): Promise<boolean> {
+    const key = sessionKey(runtime, id), released = this.#releasedTranscripts.get(key)
+    if (!released) return true
+    const connection = this.#chatConnectionGeneration
+    if (!asked && released.refused === released.ends) return false
+    released.asked ||= asked
+    if (released.inFlight && released.flightConnection === connection) return released.inFlight
     const release = this.retainTranscript(runtime, id)
-    const change = this.#transcriptRestoreChange(), draftRevision = this.drafts.revision
-    descriptor.dirty = false
+    let ends = released.ends
+    const attempt = async (): Promise<boolean | 'moved' | 'refused'> => {
+      const { latest, changed } = released
+      ends = released.ends
+      const snapshot = await this.transport.request('session/cache-snapshot', { runtime, sessionId: id })
+      if (!snapshot && !released.asked) return false
+      const { keptArchived: _kept, ...session } = snapshot ? { ...snapshot.session, keptArchived: undefined } : await this.transport.request('session/read', { runtime, sessionId: id })
+      const held = this.#snapshot.sessions.get(key)
+      if (!held || held.itemsLoaded || this.#releasedTranscripts.get(key) !== released || connection !== this.#chatConnectionGeneration ||
+          released.removal !== (this.#sessionRemovalRevisions.get(key) ?? 0) ||
+          session.runtime !== runtime || session.id !== id || !session.itemsLoaded || session.partialHistory) return false
+      const { heard } = released
+      let newer = false, advanced = false
+      if (snapshot) {
+        const { watermark, identity } = snapshot, newest = released.latest
+        if (!this.#validTranscriptFence(watermark) || !/^[a-f0-9]{64}$/.test(identity) ||
+            transcriptFingerprint(canonicalTranscriptBody(session.turns).canonical) !== identity) return 'refused'
+        const known = watermark.epoch === newest.epoch && watermark.generation === newest.generation
+        if (known && (watermark.sequence < newest.sequence || watermark.revision < newest.revision)) return newest !== latest ? 'moved' : 'refused'
+        newer = known && watermark.sequence > newest.sequence
+        // The host moved on from the copy this body was, and told nothing of the chat: what it has now is the chat.
+        advanced = newer && !released.changed
+      }
+      let missing: ReadonlyMap<string, string> | null = null
+      if (!advanced && !heard.heldBy(session.turns, newer)) {
+        if (!snapshot && released.changed !== changed) return 'moved'
+        // Nothing is written by showing it, and what it lacks is not on the screen either way. An empty copy shows nothing.
+        if (!released.asked || !session.turns.length) return 'refused'
+        missing = heard.missingFrom(session.turns, newer)
+      }
+      // The last thing said wins, whoever said it. What was told here stands in the held conversation, and only fills
+      // what the copy leaves out.
+      const { title, ...rest } = held, copy = { ...factsOf(held), ...session, turns: heard.fill(session.turns),
+        ...(snapshot || released.changed === changed ? {} : { status: held.status }) }
+      const sessions = new Map(this.#snapshot.sessions)
+      // A window still showing the name the host's copy had was told no other: a newer one on that copy is news to it.
+      sessions.set(key, withListFactsOf(copy, !released.titled && (title ?? null) === released.hostTitle ? rest : held))
+      this.#patch({ sessions })
+      if (missing) this.#missingFromCopy.set(key, [...this.#missingFromCopy.get(key) ?? [], { heard, newer, lost: missing }])
+      this.#settleMissing(key, copy.turns, held.turns, !!missing)
+      this.#releasedTranscripts.delete(key)
+      this.#transcriptRecoveryBlocked.delete(key)
+      if (snapshot) this.#transcriptCursors.set(key, { watermark: snapshot.watermark, lastFingerprint: null })
+      return true
+    }
     const run = (async (): Promise<boolean> => {
       try {
-        const snapshot = await this.transport.request('session/cache-snapshot', { runtime, sessionId: id })
-        const held = this.#snapshot.sessions.get(key)
-        const captured = descriptor.changed ? descriptor.pending.inspect() : null
-        const cursor = captured?.watermark
-        const sameIncarnation = snapshot && snapshot.watermark.epoch === descriptor.watermark.epoch && snapshot.watermark.generation === descriptor.watermark.generation
-        const advancedWithoutLocalData = !descriptor.changed && sameIncarnation && snapshot.watermark.sequence > descriptor.watermark.sequence && snapshot.watermark.revision >= descriptor.watermark.revision
-        if (!snapshot || !held || this.#releasedTranscripts.get(key) !== descriptor || !descriptor.eligible || captured?.unresolved ||
-            operationConnection !== this.#chatConnectionGeneration || descriptor.removal !== (this.#sessionRemovalRevisions.get(key) ?? 0) ||
-            this.#transcriptRestoreChange() !== change || this.drafts.revision !== draftRevision || held.itemsLoaded ||
-            transcriptBodyFingerprint(held) !== descriptor.metadata || snapshot.session.runtime !== runtime || snapshot.session.id !== id ||
-            !snapshot.session.itemsLoaded || snapshot.session.partialHistory || !this.#validTranscriptFence(snapshot.watermark) ||
-            (!rebind && (snapshot.watermark.epoch !== descriptor.watermark.epoch || snapshot.watermark.generation !== descriptor.watermark.generation ||
-              snapshot.watermark.sequence < descriptor.watermark.sequence || snapshot.watermark.revision < descriptor.watermark.revision)) ||
-            !/^[a-f0-9]{64}$/.test(snapshot.identity) || transcriptFingerprint(canonicalTranscriptBody(snapshot.session.turns).canonical) !== snapshot.identity ||
-            (descriptor.invalidation && (!sameIncarnation || snapshot.watermark.sequence < descriptor.invalidation.sequence || snapshot.watermark.revision < descriptor.invalidation.revision)) ||
-            (!descriptor.changed && !advancedWithoutLocalData && transcriptBodyFingerprint({ ...snapshot.session, turns: [], itemsLoaded: false }) !== descriptor.metadata)) return false
-        if (!descriptor.changed && !advancedWithoutLocalData && snapshot.identity !== descriptor.identity) return false
-        if (captured) {
-          // Rich deltas are not independently materialized here. Only their
-          // actual same-family item completion may supersede them.
-          if ([...descriptor.awaitedItems.values()].some(items => [...items.values()].some(types => [...types].some(type => type !== 'assistantMessage' && type !== 'command')))) return false
-          // Wire JSON has no undefined, non-finite numbers, cycles or exotic
-          // values. Compare complete objects canonically; array order matters.
-          const wireValue = (value: unknown, seen = new Set<object>()): unknown => {
-            if (value === null || typeof value === 'string' || typeof value === 'boolean') return value
-            if (typeof value === 'number' && Number.isFinite(value)) return value
-            if (typeof value !== 'object' || seen.has(value)) throw new Error('Invalid wire value')
-            seen.add(value)
-            try {
-              if (Array.isArray(value)) {
-                if (Object.keys(value).length !== value.length) throw new Error('Invalid wire array')
-                for (let index = 0; index < value.length; index++) if (!Object.hasOwn(value, index)) throw new Error('Invalid wire array')
-                return value.map(entry => wireValue(entry, seen))
-              }
-              if ((Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null) || Reflect.ownKeys(value).length !== Object.keys(value).length || Reflect.ownKeys(value).some(key => typeof key !== 'string')) throw new Error('Invalid wire object')
-              return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([key, entry]) => [key, wireValue(entry, seen)]))
-            } finally { seen.delete(value) }
-          }
-          const wireEqual = (left: unknown, right: unknown): boolean => {
-            try { return JSON.stringify(wireValue(left)) === JSON.stringify(wireValue(right)) } catch { return false }
-          }
-          if (!cursor || cursor.epoch !== descriptor.watermark.epoch || cursor.generation !== descriptor.watermark.generation ||
-              cursor.sequence <= descriptor.watermark.sequence || snapshot.watermark.sequence < cursor.sequence || snapshot.watermark.revision < cursor.revision) return false
-          if (captured.session) for (const [field, value] of Object.entries(captured.session)) {
-            // Later observed typed field replacements supersede this replay.
-            if (Object.hasOwn(captured.sessionFields, field)) continue
-            const actual = snapshot.session[field as keyof Session]
-            // The list's, not the body's: the snapshot may leave them out.
-            if (field === 'title' || field === 'archived' || field === 'quietSince') continue
-            // A runtime may fill a previously absent sidebar preview from its
-            // stored opening while a newly observed turn is being recorded.
-            // The checks below still prove the old body and every new turn.
-            if (field === 'preview' && value == null && typeof actual === 'string' && actual.length > 0 &&
-                snapshot.session.turns.slice(descriptor.turnCount).some(turn => captured.turns.some(observed => observed.id === turn.id))) continue
-            if (field === 'updatedAt' && typeof value === 'number' && typeof actual === 'number') {
-              if (actual < value) return false
-            } else if (!wireEqual(actual, value)) return false
-          }
-          for (const [field, value] of Object.entries(captured.sessionFields)) {
-            if (!wireEqual(snapshot.session[field as keyof Session], value)) return false
-          }
-          if (new Set(snapshot.session.turns.map(turn => turn.id)).size !== snapshot.session.turns.length) return false
-          let previousTurn = -1
-          for (const turn of captured.turns) {
-            const turnIndex = snapshot.session.turns.findIndex((value, index) => index > previousTurn && value.id === turn.id)
-            if (turnIndex < 0) return false
-            previousTurn = turnIndex
-            const found = snapshot.session.turns[turnIndex]!
-            if (new Set(found.items.map(item => item.id)).size !== found.items.length) return false
-            if (turn.metadata && Object.entries(turn.metadata).some(([field, value]) => {
-              if ((field === 'diff' && turn.diff !== undefined) || (field === 'plan' && turn.plan !== undefined)) return false
-              return !wireEqual(found[field as keyof typeof found], value)
-            })) return false
-            if ((turn.diff !== undefined && !wireEqual(found.diff, turn.diff)) || (turn.plan !== undefined && !wireEqual(found.plan, turn.plan))) return false
-            let previousItem = -1
-            for (const item of turn.items) {
-              const itemIndex = found.items.findIndex((value, index) => index > previousItem && value.id === item.id)
-              if (itemIndex < 0) return false
-              previousItem = itemIndex
-            }
-          }
-          // Prove the exact evicted baseline by reversing only captured
-          // append deltas on old turns. New turns must have been observed.
-          if (snapshot.session.turns.length < descriptor.turnCount) return false
-          const observedTurns = new Set(captured.turns.map(turn => turn.id))
-          if (snapshot.session.turns.slice(descriptor.turnCount).some(turn => !observedTurns.has(turn.id))) return false
-          const byTurn = new Map(captured.turns.map(turn => [turn.id, new Map(turn.items.map(item => [item.id, item.delta]))]))
-          let validSuffix = true
-          const previousTurns = snapshot.session.turns.slice(0, descriptor.turnCount).map(turn => ({ ...turn, items: turn.items.map(item => {
-            const delta = byTurn.get(turn.id)?.get(item.id)
-            if (!delta || (delta.assistantText === undefined && delta.commandOutput === undefined)) return item
-            if (item.type === 'assistantMessage' && delta.assistantText !== undefined && delta.commandOutput === undefined && item.text.endsWith(delta.assistantText)) return { ...item, text: item.text.slice(0, item.text.length - delta.assistantText.length) }
-            if (item.type === 'command' && delta.commandOutput !== undefined && delta.assistantText === undefined && typeof item.output === 'string' && item.output.endsWith(delta.commandOutput)) return { ...item, output: item.output.slice(0, item.output.length - delta.commandOutput.length) }
-            validSuffix = false
-            return item
-          }) }))
-          if (!validSuffix || transcriptFingerprint(canonicalTranscriptBody(previousTurns).canonical) !== descriptor.identity) return false
-          for (const turn of captured.turns) for (const item of turn.items) {
-            const foundIndex = snapshot.session.turns.findIndex(value => value.id === turn.id)
-            if (foundIndex >= descriptor.turnCount && !item.replacement && !item.candidates.length && (item.delta.assistantText !== undefined || item.delta.commandOutput !== undefined)) return false
-          }
-          // Only material with a concrete counterpart in this same full
-          // snapshot can leave the protected capture. In-progress text/output
-          // may extend, and an in-progress command may finish; other observed
-          // fields must still agree.
-          const representedItem = (observed: AgentItem, found: AgentItem): boolean => {
-            if (observed.type !== found.type || observed.id !== found.id) return false
-            if (observed.type !== 'userMessage' && observed.type !== 'assistantMessage' && observed.type !== 'command') return wireEqual(observed, found)
-            return Object.entries(observed).every(([field, value]) => {
-              const actual = found[field as keyof AgentItem]
-              if ((field === 'text' || field === 'output') && typeof value === 'string') return typeof actual === 'string' && actual.startsWith(value)
-              if (field === 'status' && value === 'inProgress' && observed.type === 'command' && found.type === 'command') return ['inProgress', 'completed', 'failed', 'declined'].includes(found.status)
-              return wireEqual(actual, value)
-            })
-          }
-          for (const turn of captured.turns) for (const item of turn.items) {
-            const found = snapshot.session.turns.find(value => value.id === turn.id)?.items.find(value => value.id === item.id)
-            if (!found || item.deltaCandidates.length || (item.replacement && !representedItem(item.replacement, found)) || item.candidates.some(value => !representedItem(value, found))) return false
-            const { assistantText, commandOutput, ...unsupported } = item.delta
-            if (Object.keys(unsupported).length) return false
-            if (assistantText !== undefined) {
-              if (found.type !== 'assistantMessage') return false
-              const prefixes = [item.replacement, ...item.candidates].filter((value): value is Extract<AgentItem, { type: 'assistantMessage' }> => value?.type === 'assistantMessage').map(value => value.text)
-              if (prefixes.length ? prefixes.some(prefix => !found.text.startsWith(prefix + assistantText)) : !found.text.endsWith(assistantText)) return false
-            }
-            if (commandOutput !== undefined) {
-              if (found.type !== 'command' || typeof found.output !== 'string') return false
-              const prefixes = [item.replacement, ...item.candidates].filter((value): value is Extract<AgentItem, { type: 'command' }> => value?.type === 'command').map(value => value.output ?? '')
-              if (prefixes.length ? prefixes.some(prefix => !found.output!.startsWith(prefix + commandOutput)) : !found.output.endsWith(commandOutput)) return false
-            }
-            if (!item.replacement && !item.candidates.length && assistantText === undefined && commandOutput === undefined) return false
-          }
-          if (!descriptor.pending.retire({ ...snapshot.watermark, full: true, identityValid: true }, descriptor.owner, true)) return false
-        }
-        const sessions = new Map(this.#snapshot.sessions)
-        // A window still showing the name the host's copy had was told no other: a newer one on that copy is news to it.
-        const { title, ...known } = held
-        sessions.set(key, withListFactsOf(snapshot.session, (title ?? null) === descriptor.hostTitle ? known : held))
-        this.#patch({ sessions })
-        this.#releasedTranscripts.delete(key)
-        this.#transcriptRecoveryBlocked.delete(key)
-        this.#transcriptCursors.set(key, { watermark: snapshot.watermark, lastFingerprint: null })
-        return true
+        let result = await attempt()
+        for (let again = 0; result === 'moved' && again < 2; again++) result = await attempt()
+        if (result === 'moved' || result === 'refused') released.refused = ends
+        return result === true
       } catch { return false }
       finally { release() }
     })()
-    descriptor.inFlight = run
-    descriptor.flightConnection = operationConnection
-    void run.then(() => {
-      if (descriptor.inFlight === run) { descriptor.inFlight = undefined; descriptor.flightConnection = undefined }
-      if (descriptor.dirty && descriptor.eligible && this.#releasedTranscripts.get(key) === descriptor) void this.restoreTranscript(runtime, id)
+    released.inFlight = run
+    released.flightConnection = connection
+    void run.then(opened => {
+      if (released.inFlight === run) { released.inFlight = undefined; released.flightConnection = undefined; released.asked = false }
+      // Its turn ended while the refused copy was on its way.
+      if (!opened && released.refused === ends && released.ends !== ends) void this.restoreTranscript(runtime, id, false)
     })
     return run
+  }
+
+  /**
+   * Says what a chat still lacks, now that it is as `turns` has it: less once a later copy brings some of it back, and
+   * nothing once all of it is there. Its place moves only with a new loss, or when its turn is gone or named otherwise.
+   */
+  #settleMissing(key: SessionKey, turns: readonly Turn[], before: readonly Turn[], found = false): void {
+    const told = this.#missingFromCopy.get(key), shown = this.#snapshot.missingFromCopy.get(key), last = turns[turns.length - 1]
+    if (!told || !last) return
+    const still = told.flatMap(entry => {
+      const now = entry.heard.missingFrom(turns, entry.newer), lost = new Map([...entry.lost].filter(([place]) => now?.has(place)))
+      return lost.size ? [{ ...entry, lost }] : []
+    })
+    if (!still.length) { this.dismissMissingFromCopy(key); return }
+    this.#missingFromCopy.set(key, still)
+    // A piece can be lost to two copies in turn.
+    const words = still.reduce<string[]>((all, { lost }) => [...all, ...[...lost.values()].filter(piece => piece && !all.includes(piece))], []).join('\n\n')
+    const after = found || !shown ? last.id : turns.some(turn => turn.id === shown.after) ? shown.after : (turns[before.findIndex(turn => turn.id === shown.after)] ?? last).id
+    if (shown?.words !== words || shown.after !== after) this.#patch({ missingFromCopy: new Map(this.#snapshot.missingFromCopy).set(key, { words, after }) })
+  }
+
+  /** The person has read that part of a chat is not in the saved conversation. */
+  dismissMissingFromCopy(key: SessionKey): void {
+    this.#missingFromCopy.delete(key)
+    if (!this.#snapshot.missingFromCopy.has(key)) return
+    const missingFromCopy = new Map(this.#snapshot.missingFromCopy)
+    missingFromCopy.delete(key)
+    this.#patch({ missingFromCopy })
+  }
+
+  /** Moves the newest this window heard of an unloaded chat to `fence`, and notes whether something was missed before it. */
+  #heardOfReleased(released: { latest: TranscriptWatermark; heard: HeardTranscript }, fence: unknown): void {
+    if (!this.#validTranscriptFence(fence)) { released.heard.missed(false); return }
+    const { latest } = released, same = fence.epoch === latest.epoch && fence.generation === latest.generation
+    if (!same || fence.sequence > latest.sequence) released.latest = fence
+    if (!same || fence.sequence !== latest.sequence + 1) released.heard.missed(same && fence.sequence > latest.sequence)
   }
 
   #validTranscriptFence(value: unknown): value is TranscriptWatermark {
@@ -1851,81 +1840,32 @@ export class AppStore {
     }
     const key = sessionKey(runtime, id), released = this.#releasedTranscripts.get(key)
     if (released) {
-      const expected = event.type === 'item/started' || event.type === 'item/completed'
-        ? released.awaitedItems.get(event.turnId)?.get(event.item.id) : undefined
-      const deltaType: AgentItem['type'] | undefined = event.type !== 'item/delta' ? undefined : event.delta.kind === 'assistantText' ? 'assistantMessage' : event.delta.kind === 'commandOutput' ? 'command' :
-        event.delta.kind === 'fileChangePatch' ? 'fileChange' : event.delta.kind === 'planText' ? 'plan' : event.delta.kind === 'toolProgress' ? 'toolCall' : 'reasoning'
-      const knownType = event.type === 'item/delta' ? released.itemTypes.get(event.turnId)?.get(event.itemId) : undefined
-      const incoming = event.type === 'session/started' ? event.session.turns.flatMap(turn => turn.items.map(item => ({ turnId: turn.id, item }))) :
-        event.type === 'turn/started' || event.type === 'turn/completed' ? event.turn.items.map(item => ({ turnId: event.turn.id, item })) :
-        event.type === 'item/started' || event.type === 'item/completed' ? [{ turnId: event.turnId, item: event.item }] : []
-      // Before ordered capture can replace prior material, compare every real
-      // item (including those nested in a full replay) with its known family.
-      const mismatch = (!!knownType && !!deltaType && knownType !== deltaType) || incoming.some(({ turnId, item }) => {
-        const known = released.itemTypes.get(turnId)?.get(item.id), awaited = released.awaitedItems.get(turnId)?.get(item.id)
-        return (!!known && known !== item.type) || (!!awaited && [...awaited].some(type => type !== item.type))
-      })
-      let conflictFingerprint: string | null = null
-      if (mismatch && this.#validTranscriptFence(fence)) {
-        try { conflictFingerprint = transcriptFingerprint(JSON.stringify(event)) } catch { /* Keep the event protected. */ }
-        const previous = released.quarantinedLast
-        if (conflictFingerprint && previous && previous.fingerprint === conflictFingerprint && previous.fence.epoch === fence.epoch &&
-            previous.fence.generation === fence.generation && previous.fence.sequence === fence.sequence && previous.fence.revision === fence.revision) return
-      }
-      const result = mismatch && (event.type === 'session/started' || event.type === 'turn/started' || event.type === 'turn/completed' || event.type === 'item/started' || event.type === 'item/completed' || event.type === 'item/delta')
-        ? (released.pending.quarantine(event, released.owner) ? 'unresolved' : 'ignored')
-        : released.pending.observe(event, fence, released.owner)
-      if (result === 'duplicate') return
-      if (mismatch && result === 'unresolved' && conflictFingerprint && this.#validTranscriptFence(fence)) released.quarantinedLast = { fence: { ...fence }, fingerprint: conflictFingerprint }
-      this.#notifyPublication(event)
+      const valid = this.#validTranscriptFence(fence), last = released.lastEvent, text = JSON.stringify(event)
+      if (valid && last?.text === text && last.fence.epoch === fence.epoch && last.fence.generation === fence.generation &&
+          last.fence.sequence === fence.sequence && last.fence.revision === fence.revision) return
+      released.lastEvent = valid ? { fence, text } : undefined
+      this.#heardOfReleased(released, fence)
+      released.changed++
+      if (event.type === 'turn/completed' || event.type === 'session/detached') released.ends++
       this.#transcriptChange++
-      released.changed = true
-      released.dirty = true
-      const invalidation = released.invalidation ?? released.watermark
-      const floor = released.observed && released.observed.sequence > invalidation.sequence ? released.observed : invalidation
-      // These families have no additional event owner and their captured
-      // material can be checked in the body. Notice items require exact wire
-      // equality during restoration; notice events remain protected.
-      const supportedItem = (item: AgentItem) => item.type === 'userMessage' || item.type === 'assistantMessage' || item.type === 'command' || item.type === 'reasoning' || item.type === 'fileChange' || item.type === 'plan' || item.type === 'toolCall' || item.type === 'publication' || item.type === 'carryOn' || item.type === 'notice'
-      const represented = (event.type === 'session/started' && event.session.itemsLoaded && !event.session.partialHistory &&
-          event.session.turns.every(turn => turn.items.every(supportedItem) && new Set(turn.items.map(item => item.id)).size === turn.items.length) &&
-          new Set(event.session.turns.map(turn => turn.id)).size === event.session.turns.length) ||
-        event.type === 'turn/diff' || event.type === 'turn/plan' || event.type === 'session/title' || event.type === 'session/status' || event.type === 'session/settings' || event.type === 'session/options' || event.type === 'session/memory' || event.type === 'session/goal' || event.type === 'usage/updated' || event.type === 'session/closed' ||
-        ((event.type === 'turn/started' || event.type === 'turn/completed') && event.turn.items.every(supportedItem) && new Set(event.turn.items.map(item => item.id)).size === event.turn.items.length) ||
-        ((event.type === 'item/started' || event.type === 'item/completed') && supportedItem(event.item)) ||
-        (event.type === 'item/delta' && ['assistantText', 'commandOutput', 'reasoningSummary', 'reasoningSummaryPart', 'reasoningText', 'fileChangePatch', 'planText', 'toolProgress'].includes(event.delta.kind)) ||
-        event.type === 'session/queue' || event.type === 'session/tasks' || event.type === 'approval/requested' || event.type === 'approval/resolved'
-      if (result !== 'accepted' || !this.#validTranscriptFence(fence) || fence.epoch !== floor.epoch ||
-          fence.generation !== floor.generation || fence.sequence !== floor.sequence + 1 || fence.revision < floor.revision || !represented) released.eligible = false
-      else {
-        released.observed = fence
-        const remember = (turnId: string, item: AgentItem) => {
-          let items = released.itemTypes.get(turnId)
-          if (!items) { items = new Map(); released.itemTypes.set(turnId, items) }
-          items.set(item.id, item.type)
-        }
-        if (event.type === 'session/started') for (const turn of event.session.turns) for (const item of turn.items) remember(turn.id, item)
-        if (event.type === 'turn/started' || event.type === 'turn/completed') for (const item of event.turn.items) remember(event.turn.id, item)
-        if (event.type === 'item/started' || event.type === 'item/completed') remember(event.turnId, event.item)
-        if (event.type === 'item/delta') {
-          const type = deltaType!
-          let items = released.awaitedItems.get(event.turnId)
-          if (!items) { items = new Map(); released.awaitedItems.set(event.turnId, items) }
-          let types = items.get(event.itemId)
-          if (!types) { types = new Set(); items.set(event.itemId, types) }
-          types.add(type)
-        }
-        if (event.type === 'item/completed' && expected) {
-          const items = released.awaitedItems.get(event.turnId)!
-          items.delete(event.item.id)
-          if (items.size === 0) released.awaitedItems.delete(event.turnId)
-        }
-      }
       this.#transcriptRecoveryBlocked.add(key)
       this.#transcriptCursors.delete(key)
-      // Existing non-transcript owners must still receive their events once.
-      if (event.type === 'session/queue' || event.type === 'session/tasks' || event.type === 'approval/requested' || event.type === 'approval/resolved') this.#onEvent(runtime, event)
-      if (released.eligible) void this.restoreTranscript(runtime, id)
+      const message = event.type.startsWith('turn/') || event.type.startsWith('item/') || event.type === 'notice' || event.type === 'error'
+      if (event.type === 'session/started') {
+        const { title, archived: _archived, quietSince: _quiet, ...facts } = factsOf(event.session), held = this.#snapshot.sessions.get(key)
+        // The name the host's copy had all along is no answer to one a person gave in the list.
+        const named = title != null && (released.titled || title !== released.hostTitle)
+        if (named) released.titled = true
+        if (held) this.#patch({ sessions: new Map(this.#snapshot.sessions).set(key, { ...held, ...facts, ...(named ? { title } : {}) }) })
+      } else if (!message) {
+        if (event.type === 'session/title') released.titled = true
+        this.#onEvent(runtime, event)
+      }
+      if (message || event.type === 'session/started') {
+        released.heard.hear(event)
+        this.#notifyPublication(event)
+      }
+      void this.restoreTranscript(runtime, id, false)
       return
     }
     const entry = this.#transcriptAuthority.get(key), cursorEntry = this.#transcriptCursors.get(key), previous = cursorEntry?.watermark
@@ -2027,6 +1967,7 @@ export class AppStore {
     this.#snapshot = { ...this.#snapshot, recoverableDrafts: this.drafts.recoverableSnapshot() }
     this.drafts.onRecoverableChange(() => this.#patch({ recoverableDrafts: this.drafts.recoverableSnapshot() }))
     const pending = pendingFailedStarts()
+    for (const start of interruptedStarts()) pending.set(start.id, start)
     for (const [id, start] of pending) this.#failedStartChanges.set(id, start)
     this.#snapshot = { ...this.#snapshot,
       failedStarts: [...pending.values()].filter((start): start is FailedStart => start !== null),
@@ -2079,13 +2020,8 @@ export class AppStore {
             } catch { this.#transcriptReproof.delete(key) }
           } else this.#transcriptReproof.delete(key)
           if (released) {
-            const watermark = notification.params.watermark
-            const invalidation = released.invalidation ?? released.watermark
-            const floor = released.observed && released.observed.sequence > invalidation.sequence ? released.observed : invalidation
-            if (!this.#validTranscriptFence(watermark) || watermark.epoch !== floor.epoch || watermark.generation !== floor.generation ||
-                watermark.sequence !== floor.sequence + 1 || watermark.revision < floor.revision) released.eligible = false
-            else { released.invalidation = watermark; released.dirty = true }
-            if (released.changed && released.eligible) void this.restoreTranscript(notification.params.runtime, notification.params.sessionId)
+            this.#heardOfReleased(released, notification.params.watermark)
+            if (released.changed) void this.restoreTranscript(notification.params.runtime, notification.params.sessionId, false)
             this.#transcriptRecoveryBlocked.add(key)
           }
           if (this.#transcriptCursors.has(key)) this.#transcriptRecoveryBlocked.add(key)
@@ -2116,7 +2052,7 @@ export class AppStore {
           this.#nextDraftRevision(runtime)
           this.#draftsByRuntime = { ...this.#draftsByRuntime, [runtime]: values }
           if (this.#snapshot.activeRuntime === runtime) {
-            this.#patch({ draftValues: values })
+            this.#patch({ draftValues: this.#pickedDraftValues(runtime) })
             void this.loadDraftOptions()
           } else void this.newSessionDefaultsFor(runtime).catch(() => {})
         }
@@ -2147,8 +2083,10 @@ export class AppStore {
               // A closed body's metadata is silent about the transcript this
               // window already shows. A full sync still replaces it outright.
               // What the list says of it is not the body's, and may have changed while this window was away.
-              const synced = held && (this.#transcriptPending.has(key) || this.#releasedTranscripts.has(key))
-                ? withListFactsOf(held, session)
+              const released = this.#releasedTranscripts.get(key)
+              released?.heard.missed(false)
+              const synced = held && (released || this.#transcriptPending.has(key))
+                ? withListFactsOf(released ? { ...held, ...factsOf(session) } : held, session)
                 : !session.itemsLoaded && held
                   // Entire turns may have arrived while disconnected. Keep the
                   // displayed text until the visible pane reads the latest body.
@@ -2968,13 +2906,14 @@ export class AppStore {
       health: this.#snapshot.healthByRuntime[runtime] ?? null,
       account: this.#snapshot.accountsByRuntime[runtime] ?? null,
       // The drafts a runtime was left with come back when it is selected again.
-      draftValues: this.#draftsByRuntime[runtime] ?? {},
+      draftValues: this.#pickedDraftValues(runtime),
       models: [],
       runtimeOptions: [],
       draftOptions: null,
       limits: null,
       skills: [],
     })
+    this.#draftListed = null
     // Remembered across launches; losing the user's runtime pick on every
     // restart made the shell feel like it had a favourite vendor.
     if (save) void this.#writePreference({ activeRuntime: runtime }, 'The runtime you picked')
@@ -3253,7 +3192,10 @@ export class AppStore {
     this.#countDraftRead(runtime, -1)
     if (!failed) this.#draftOptionsFailure.delete(runtime)
     if (this.#snapshot.activeRuntime !== runtime) return
-    this.#patch({ draftOptions: options.length > 0 ? options : null, draftValues: this.#draftsByRuntime[runtime] ?? {} })
+    // An accepted answer is on the controls already (`#rememberDraftDefaults`), and one that a pick or a newer
+    // read overtook must not go over what those put there: the button went back to the old model for as long as
+    // the pick took. What it does do is fill in controls that have nothing.
+    if (failed || (!this.#snapshot.draftOptions && !this.#draftPicks.get(runtime)?.length)) this.#listDraft(runtime, options)
   }
 
   // ------------------------------------------------------------------ sign-in
@@ -3821,6 +3763,12 @@ export class AppStore {
   }
 
   /** Whether the "Other projects" fold is open. */
+  /** Shows every conversation of a project, or its first few again. `folders` is the project under each of its names, its own first. */
+  setProjectExpanded(folders: readonly string[], expanded: boolean): void {
+    const rest = (this.#snapshot.listPrefs.expandedProjects ?? []).filter((entry) => !folders.includes(entry))
+    this.setListPrefs({ expandedProjects: expanded ? [...rest, folders[0]!] : rest })
+  }
+
   setOthersOpen(open: boolean): void {
     this.setListPrefs({ othersOpen: open })
   }
@@ -5051,6 +4999,7 @@ export class AppStore {
         else if (!row) identity.delete(key)
       }
       this.#historyRows = history
+      const asked = !options.reconcile || this.#historyAgent !== this.#snapshot.listPrefs.agent
       this.#historyAgent = this.#snapshot.listPrefs.agent
       const nextFoldersGone = measureSessionFolders(this.#snapshot, history)
       this.#historyCapacity = capacity
@@ -5071,6 +5020,7 @@ export class AppStore {
         historyIdentity: [...identity.values()].filter(row => !this.#historyRemovedRuntimes.has(row.runtime)),
         ...(!this.#historyQuery ? { history, historyCursor: this.#historyCursor } : {}),
         historyLoaded: true,
+        ...(asked ? { historyPages: this.#snapshot.historyPages + 1 } : {}),
         ...([...history, ...identity.values()].some(row => row.lastCompletedAt !== undefined) ? { deskWorked: true } : {}),
       })
     } catch (error) {
@@ -5113,6 +5063,12 @@ export class AppStore {
   ): void {
     const changes = new Map<SessionKey, SessionSummary | null>()
     this.#rememberConversations(upserted)
+    // A worktree keeps its chat's name when that chat leaves the list, so it follows a rename here.
+    const worktrees = this.#snapshot.worktrees.map(tree => {
+      const row = tree.chat && upserted.find(row => row.id === tree.chat!.sessionId && row.runtime === tree.chat!.runtime)
+      return !row || row.title === undefined || row.title === tree.chat!.title ? tree : { ...tree, chat: { ...tree.chat!, title: row.title } }
+    })
+    if (worktrees.some((tree, index) => tree !== this.#snapshot.worktrees[index])) this.#patch({ worktrees })
     for (const row of upserted.filter(row => !this.#historyRemovedRuntimes.has(row.runtime))) changes.set(sessionKey(row.runtime, row.id), row.archived ? null : row)
     for (const row of removed) changes.set(sessionKey(row.runtime, row.id), null)
     for (const [key, row] of changes) {
@@ -5686,7 +5642,7 @@ export class AppStore {
     try {
       if (this.#releasedTranscripts.has(key) && !await this.restoreTranscript(runtime, id)) throw new Error('The saved conversation could not be restored')
       const shown = options.restoring || options.preview || options.shown
-      const { keptArchived, ...session } = await this.transport.request('session/read', { runtime, sessionId: id, ...(shown ? {} : { reopen: true as const }) })
+      const { keptArchived, ...session } = await this.#answerAbout(key, () => this.transport.request('session/read', { runtime, sessionId: id, ...(shown ? {} : { reopen: true as const }) }))
       if (!stillHeld()) return false
       this.#rememberConversations([session], false)
       const redirected = openLatest()
@@ -5715,8 +5671,8 @@ export class AppStore {
         reading = stayed !== 'reached'
         if (!stillHeld()) return false
       }
-      const { folderGone, ...live } = await this.transport.request('session/resume', { runtime, sessionId: id,
-        ...(options.restoredCwd ? { options: { cwd: options.restoredCwd } } : {}), ...(reading ? { reading: true as const } : {}) })
+      const { folderGone, ...live } = await this.#answerAbout(key, () => this.transport.request('session/resume', { runtime, sessionId: id,
+        ...(options.restoredCwd ? { options: { cwd: options.restoredCwd } } : {}), ...(reading ? { reading: true as const } : {}) }))
       if (!stillHeld()) return false
       if (reading) this.#openToRead.add(key)
       else this.#openToRead.delete(key)
@@ -5951,7 +5907,7 @@ export class AppStore {
     if (this.#runtimeAbsent(runtime)) return
     const removal = this.#sessionRemovalRevisions.get(key) ?? 0
     // A refusal is told by what the person does next, which needs it too.
-    void this.transport.request('session/resume', { runtime, sessionId: id }).then(({ folderGone: _gone, ...live }) => {
+    void this.#answerAbout(key, () => this.transport.request('session/resume', { runtime, sessionId: id })).then(({ folderGone: _gone, ...live }) => {
       const held = this.#snapshot.sessions.get(key)
       if (!held || (this.#sessionRemovalRevisions.get(key) ?? 0) !== removal) return
       this.#setSession({ ...live, title: held.title, preview: held.preview })
@@ -5977,7 +5933,7 @@ export class AppStore {
       readonly isolated?: boolean
       readonly onCheckout?: (checkout: Worktree) => void | Promise<void>
       /** Return true when the caller presents this refusal. */
-      readonly onFailure?: (message: string) => boolean
+      readonly onFailure?: (message: string, error?: unknown) => boolean
       readonly split?: Split['direction']
       /** Start on this runtime instead of the active one. */
       readonly runtime?: RuntimeId
@@ -6006,6 +5962,10 @@ export class AppStore {
        * showed them for. Only a start from the composer carries them.
        */
       readonly carried?: { readonly runtime: RuntimeId; readonly values: Readonly<Record<string, string>> }
+      /** What the draft's controls said when this was sent. The start is refused rather than made on anything else. */
+      readonly values?: Readonly<Record<string, OptionValue>>
+      /** The first message this start is for, which holds the page it was sent from. */
+      readonly start?: FirstStart
       /**
        * The draft this start was sent from: its pane, its id there, and its
        * first message. The conversation opens in that pane while the pane
@@ -6016,20 +5976,24 @@ export class AppStore {
       readonly draft?: { readonly pane: string; readonly id: number; readonly text: string; readonly key: SessionKey }
     } = {},
   ): Promise<SessionKey | null> {
-    const navigation = this.#navigationEpoch
+    const navigation = options.start?.page.navigation ?? this.#navigationEpoch
+    const start = options.start
+    // Every wait below is a step of the start, where there is one: after Stop nothing further down runs.
+    const step: FirstStart['step'] = start ? (work, made) => start.step(work, made) : (work) => work()
     const candidate = (options.draft && findPane(this.#snapshot.layout, options.draft.pane)) || focusedPane(this.#snapshot.layout)
     const draftPane = options.reveal !== false && options.split === undefined && (!options.area || options.area === 'main')
       && candidate.view.kind === 'conversation' && candidate.view.session === null ? candidate : null
     const draftSubject = draftPane ? `draft:${draftPane.id}` : null
     const runtime = options.runtime ?? this.#snapshot.activeRuntime
-    const expectedFolder = workspaceFolderAt(this.#snapshot.workspace, options.cwd)
+    const expectedFolder = workspaceFolderAt(start ? start.page.place.workspace : this.#snapshot.workspace, options.cwd)
     const workspace = options.cwd === null ? undefined : expectedFolder?.path ?? options.cwd ?? this.#snapshot.workspace?.path
     /* A folder this app has proof is gone is never where a session starts.
        Without this, the open folder being the deleted one turned every way
        out of it — the copy a folder-gone conversation offers included — back
        into the same refused `session/create`. */
     if (!runtime || (workspace && this.#snapshot.foldersGone.has(workspace)) || (options.worktree !== undefined && !workspace)) {
-      const message = 'Choose a project folder before starting a session.'
+      const message = runtime && workspace && this.#snapshot.foldersGone.has(workspace) && options.onFailure
+        ? 'The folder this chat would start in is no longer there.' : 'Choose a project folder before starting a session.'
       if (!options.onFailure?.(message)) this.resultNotice('warning', message)
       return null
     }
@@ -6037,7 +6001,7 @@ export class AppStore {
       let cwd = workspace
       let worktree = options.worktree, fromDefault = options.fromDefault
       if (options.isolated && worktree === undefined && workspace) {
-        const status = await this.transport.request('git/status', { root: workspace })
+        const status = await step(() => this.transport.request('git/status', { root: workspace }))
         if (status?.headSha) {
           worktree = `session-${crypto.randomUUID()}`
           fromDefault = true
@@ -6045,13 +6009,13 @@ export class AppStore {
       }
       if (worktree !== undefined && workspace) {
         const attemptedPlace = this.#snapshot.draftPlace
-        const created = await this.transport.request('worktree/create', {
+        const created = await step(() => this.transport.request('worktree/create', {
           root: workspace,
           ...(expectedFolder ? { expectedFolder } : {}),
-          name: worktree,
+          name: worktree!,
           ...(options.base ? { base: options.base } : {}),
           ...(fromDefault ? { fromDefault: true } : {}),
-        }).catch((error: unknown) => {
+        }), (tree) => ({ worktree: tree.path })).catch((error: unknown) => {
           // Failed allocation made no usable checkout. Restore only this
           // automatic choice; a newer or explicitly armed place belongs to
           // the person. Successful allocations still survive runtime refusal.
@@ -6061,7 +6025,7 @@ export class AppStore {
           throw error
         })
         cwd = created.path
-        if (options.onCheckout) await options.onCheckout(created)
+        if (options.onCheckout) await step(async () => options.onCheckout!(created))
         void this.loadWorktrees()
         // The worktree exists now. When it is the draft's armed place, the
         // draft points at it: an agent that fails to start leaves the draft as
@@ -6070,7 +6034,9 @@ export class AppStore {
         const place = this.#snapshot.draftPlace
         if (options.reveal !== false && place === attemptedPlace && place?.kind === 'worktree' &&
           (place.root === workspace || place.root === options.cwd) && place.name === worktree) {
-          this.#patch({ draftPlace: { kind: 'existing', path: created.path, branch: created.branch } })
+          const made: DraftPlace = { kind: 'existing', path: created.path, branch: created.branch }
+          if (start) start.put = made
+          this.#patch({ draftPlace: made })
         }
       }
       // The picks that ride along belong to the runtime the session starts
@@ -6080,10 +6046,10 @@ export class AppStore {
       // never opens.
       // Validate saved picks at the creation boundary: declarations may have
       // changed since the draft last read them.
-      const values = await this.#newSessionValues(runtime, cwd ?? null, options.approvals?.runtime === runtime ? options.approvals.value : null,
-        options.carried?.runtime === runtime ? options.carried.values : null)
+      const values = await step(() => this.#newSessionValues(runtime, cwd ?? null, options.approvals?.runtime === runtime ? options.approvals.value : null,
+        options.carried?.runtime === runtime ? options.carried.values : null, options.values, start?.page.options))
       const routeId = options.routeId === undefined ? this.#snapshot.draftRouteId : options.routeId
-      const session = await this.transport.request('session/create', {
+      const session = await step(() => this.transport.request('session/create', {
         runtime,
         ...(options.testCommit ? { mode: 'test', commit: options.testCommit } : {}),
         ...(expectedFolder && cwd === expectedFolder.path ? { expectedFolder } : {}),
@@ -6092,10 +6058,11 @@ export class AppStore {
           ...(Object.keys(values).length > 0 ? { options: values } : {}),
           ...(routeId ? { routeId } : {}),
         } as never,
-      })
+      }), ({ id }) => ({ chat: { runtime, sessionId: id } }))
       if (!cwd && !this.#chatRootsVersion) this.#patch({ chatsFolderRoots: [...new Set([...this.#snapshot.chatsFolderRoots, session.cwd])] })
       this.#setSession(session)
       const key = sessionKey(runtime, session.id)
+      if (start) this.#keepStart(start, { session: key, delivery: 'ready' })
       // A fresh draft shown in the pane since the send means the person
       // moved on — read again after every wait below, because the window's
       // move to the conversation's folder takes time too.
@@ -6134,9 +6101,10 @@ export class AppStore {
         // shown where it started, as it always was; only a host-chosen one
         // waits for its folder.
         // New session pressed during the move keeps its draft and its folder.
+        start?.onStop(this.#wayBackFrom(session.cwd))
         const selected = navigation === this.#navigationEpoch
-          ? await this.#openWorkspace(session.cwd, () => navigation === this.#navigationEpoch && !left(),
-            undefined, undefined, cwd ? () => {} : undefined, { preserveLayout: draftPane !== null })
+          ? await step(() => this.#openWorkspace(session.cwd, () => navigation === this.#navigationEpoch && !left() && !start?.stopped,
+            undefined, undefined, cwd ? () => {} : undefined, { preserveLayout: draftPane !== null }))
           : null
         reveal = selected !== null ? selected === this.#navigationEpoch : Boolean(cwd)
         if (left()) {
@@ -6192,9 +6160,48 @@ export class AppStore {
       this.#ensureHistorySummary(session)
       return key
     } catch (error) {
+      if (error instanceof StartStopped) return null
       const message = describe(error)
-      if (!options.onFailure?.(message)) this.resultNotice('error', message)
+      if (!options.onFailure?.(message, error)) this.resultNotice('error', message)
       return null
+    }
+  }
+
+  /** What a stopped start made goes again, unless somebody has used it since: the host judges that, and says what it kept. */
+  async #takeStartBack(made: StartMade): Promise<void> {
+    try {
+      const { chatGone, kept } = await this.transport.request('session/startRecovery/takeBack', made)
+      if (made.chat && chatGone) this.#dropRemoved(sessionKey(made.chat.runtime, made.chat.sessionId), false)
+      if (kept) this.resultNotice('warning', homeRelativeText(kept, this.#snapshot.home))
+      if (made.worktree) await this.loadWorktrees()
+    } catch (error) {
+      this.resultNotice('warning', `What the stopped start made could not be taken away and is still ${made.worktree ? `at ${homeRelativeText(made.worktree, this.#snapshot.home)}` : 'in the sidebar'}: ${describe(error)}`)
+    }
+  }
+
+  /** The step a start was stopped in has no answer yet, or its answer was lost: what may be left is named rather than forgotten. */
+  #sayStopUnanswered({ worktree }: StartMade, lost: boolean): void {
+    const where = worktree && homeRelativeText(worktree, this.#snapshot.home)
+    const start = lost ? 'The connection was lost before the start you stopped answered' : 'The start you stopped has not answered yet'
+    this.resultNotice('warning', where ? `${start}, so the worktree it made is still at ${where}.`
+      : lost ? `${start}. If it made a chat or a worktree, it is in the sidebar or in History › Worktrees.` : `${start}. What it still makes is taken away when it does.`)
+  }
+
+  /** Undoes the window's move to a new chat's folder, with the panes and tools as they stood before it. */
+  #wayBackFrom(folder: string): () => void {
+    const { workspace, workbench, layout, draftIds, detailsTab } = this.#snapshot
+    const layouts = this.#layouts, cleared = this.#folderCleared
+    return () => {
+      const now = this.#snapshot.workspace
+      if (now === workspace || (now?.path !== folder && now?.realPath !== folder)) return
+      this.#layouts = layouts
+      this.#persistLayouts()
+      this.#folderCleared = cleared
+      // The host was told of the move, and is told of the folder again once that is through.
+      this.#workspaceReconcileNeeded = true
+      this.#patch({ workspace, workbench, layout, draftIds, detailsTab })
+      void this.loadWorktrees()
+      void this.loadDraftOptions()
     }
   }
 
@@ -6494,81 +6501,139 @@ export class AppStore {
   }
 
   /**
-   * Where a draft's session starts. The place chosen for it comes first —
-   * an existing worktree, or a new one the host cuts now, on the first
+   * Where a draft's session starts, as chosen on its page: the whole choice,
+   * so that it can be kept with the message. The place chosen for it comes
+   * first — an existing worktree, or a new one the host cuts now, on the first
    * message unless the person explicitly runs setup first. Then a draft carrying a hand-off,
    * which becomes a session in the source conversation's folder: the packet
    * names that folder as ground truth, and an agent dropped anywhere else
    * either wastes a trip finding it or, worse, answers about the folder it
    * is actually in.
    */
-  async #draftStart(text?: string): Promise<DraftStartPlace | null> {
+  #chosenPlace(page: FirstStart['page'], text: string): FailedStart['place'] {
+    return { ...this.#placeOn(page.place, text), whole: true }
+  }
+
+  #placeOn(page: FirstStart['page']['place'], text: string): FailedStart['place'] {
     // A place the person chose outranks the one the packet names: the
     // packet says where the work *was*, the choice says where it goes next.
     // The folder is read where the composer's Approvals value reads it
     // (`draftStartFolder`), so the conversation starts in the project it shows.
-    const place = this.#snapshot.draftPlace
-    const folder = draftStartFolder(this.#snapshot)
+    const { draftPlace: place, workspace } = page
+    const cwd = draftStartFolder(page)
     if (place?.kind === 'test') return { cwd: place.root, testCommit: place.commit }
-    if (place?.kind === 'worktree') {
-      // An armed place keeps its name: the default one was named for the
-      // first message when that send armed it, and renaming it on a retry
-      // could cut a second checkout beside one still being made.
-      return { cwd: place.root, worktree: place.name, ...(place.base ? { base: place.base } : {}), ...(place.fromDefault ? { fromDefault: true } : {}) }
-    }
-    if (place || this.#snapshot.draftHandoff?.cwd) return folder ? { cwd: folder } : {}
-    let workspace = this.#snapshot.workspace
-    if (workspace && keepsWorkspacePlace(workspace)) return {}
-    if (workspace && workspace.git == null) {
-      const root = workspace.path, navigation = this.#navigationEpoch
-      const runtime = this.#snapshot.activeRuntime, handoff = this.#snapshot.draftHandoff
-      const checked = await this.refreshWorkspaceGit(root)
-      if (navigation !== this.#navigationEpoch || this.#snapshot.workspace?.path !== root) return null
-      if (runtime !== this.#snapshot.activeRuntime || handoff !== this.#snapshot.draftHandoff) return null
-      // An explicit choice made while the read was pending wins.
-      if (this.#snapshot.draftPlace !== null) return this.#draftStart(text)
-      workspace = this.#snapshot.workspace
-      if (!checked || workspace.git === undefined) {
-        const pane = this.#snapshot.layout.focused
-        const draft = draftIdOf(this.#snapshot, pane)
-        this.resultNotice('error', 'Could not check this folder’s Git state. Try again, or choose Local.', {
+    // An armed place keeps its name: the default one was named for the
+    // first message when that send armed it, and renaming it on a retry
+    // could cut a second checkout beside one still being made.
+    if (place?.kind === 'worktree') return { cwd: place.root, worktree: place.name, ...(place.base ? { base: place.base } : {}), ...(place.fromDefault ? { fromDefault: true } : {}) }
+    if (place || page.draftHandoff?.cwd || !workspace || keepsWorkspacePlace(workspace)) return { cwd }
+    if (workspace.git == null) return { cwd, isolated: true }
+    return canIsolateDraft(workspace) ? { cwd, worktree: automaticWorktreeName(text), fromDefault: true } : { cwd }
+  }
+
+  /** Settles whether the folder's Git allows a worktree, where the page did not know yet. Null when it cannot be read, which is said. */
+  async #settledPlace(start: FirstStart, place: FailedStart['place'], text: string): Promise<FailedStart['place'] | null> {
+    const { pane, id, place: page } = start.page
+    const root = page.workspace?.path
+    const here = (): boolean => pane === this.#snapshot.layout.focused && id === draftIdOf(this.#snapshot, pane) &&
+      this.#snapshot.workspace?.path === root && this.#snapshot.draftPlace === null
+    let settled = place
+    if (place.isolated && root) {
+      const checked = await start.step(() => this.refreshWorkspaceGit(root))
+      const read = [this.#snapshot.workspace, ...this.#snapshot.workspaces].find((one) => one?.path === root)
+      const git = read ? read.git : this.#snapshot.workspaceGitFacts.get(root)
+      if (!checked || git === undefined) {
+        this.resultNotice('error', 'Could not check this folder’s Git state. Try again, or choose Local.', here() ? {
           label: 'Use Local',
-          run: () => {
-            if (navigation === this.#navigationEpoch && runtime === this.#snapshot.activeRuntime &&
-              pane === this.#snapshot.layout.focused && draft === draftIdOf(this.#snapshot, pane) &&
-              this.#snapshot.workspace?.path === root && this.#snapshot.draftPlace === null) {
-              this.startDraftIn(null, { remember: false })
-            }
-          },
-        }, undefined, `draft-git:${draft}`)
+          run: () => { if (here()) this.startDraftIn(null, { remember: false }) },
+        } : undefined, undefined, `draft-git:${id}`)
         return null
       }
+      settled = this.#chosenPlace({ ...start.page, place: { ...page, workspace: { ...page.workspace!, git } } }, text)
+      // Git has answered that there is none, or no commit yet: the folder itself is the place.
+      if (settled.isolated) settled = { cwd: place.cwd, whole: true }
     }
-    if (workspace && canIsolateDraft(workspace)) {
-      // Keep the choice before allocation so a failed runtime start retries
-      // in the checkout already made for this draft.
-      const place = this.#armAutomaticWorktree(workspace.path, text)
-      return { cwd: place.root, worktree: place.name, fromDefault: true }
+    // Keep the choice before allocation so a failed runtime start retries
+    // in the checkout already made for this draft.
+    if (root && settled.worktree && page.draftPlace === null && here()) {
+      start.put = { kind: 'worktree', root, name: settled.worktree, fromDefault: true }
+      this.#patch({ draftPlace: start.put })
     }
-    return {}
+    return settled
+  }
+
+  /** The first messages on their way, by the draft each was sent from. */
+  readonly #starts = new Map<number, FirstStart>()
+
+  /**
+   * Send was pressed on a draft: takes down everything its first message
+   * starts with, as it stands on the page now. Null while the draft's last
+   * message is still starting. Every press ends with `endStart`.
+   */
+  pressStart(): FirstStart | null {
+    const snapshot = this.#snapshot
+    const pane = snapshot.layout.focused, id = draftIdOf(snapshot, pane)
+    if (snapshot.draftsStarting.has(id)) return null
+    const runtime = snapshot.activeRuntime ?? undefined
+    const picks = (runtime && this.#draftPicks.get(runtime)) || []
+    const start = new FirstStart({ pane, id, draftKey: newSessionDraftKey(snapshot), navigation: this.#navigationEpoch, runtime,
+      routeId: snapshot.draftRouteId, ...this.#composerApprovals(),
+      place: { draftPlace: snapshot.draftPlace, draftHandoff: snapshot.draftHandoff, workspace: snapshot.workspace },
+      values: runtime ? this.#pickedDraftValues(runtime) : {}, options: snapshot.draftOptions ?? [], picks })
+    for (const pick of picks) pick.start = start
+    // The page goes back to the choice made on it, unless the person has made another since.
+    start.onStop(() => {
+      if (start.put && this.#snapshot.draftPlace === start.put && draftIdOf(this.#snapshot, pane) === id) this.#patch({ draftPlace: start.page.place.draftPlace })
+    })
+    this.#starts.set(id, start)
+    this.#patch({ draftsStarting: new Map(snapshot.draftsStarting).set(id, { text: '', preparing: true }) })
+    return start
+  }
+
+  /** The person no longer wants a draft's first message sent. It goes back to the composer; nothing more is said. */
+  stopStart(draft: number): void {
+    this.#starts.get(draft)?.stop({
+      takeAway: (made) => this.#takeStartBack(made),
+      unanswered: (made, lost) => this.#sayStopUnanswered(made, lost),
+    })
+  }
+
+  /** A press is over, whatever came of it: its draft may send again, and nothing is kept for a reload. */
+  endStart(start: FirstStart): void {
+    if (start.record) dropStart(start.record.id)
+    start.record = null
+    if (this.#starts.get(start.page.id) !== start) return
+    this.#starts.delete(start.page.id)
+    const draftsStarting = new Map(this.#snapshot.draftsStarting)
+    if (draftsStarting.delete(start.page.id)) this.#patch({ draftsStarting })
+  }
+
+  #keepStart(start: FirstStart, change: Partial<FailedStart>): void {
+    if (!start.record) return
+    start.record = { ...start.record, ...change }
+    keepStart(start.record)
+  }
+
+  #saidNoRoom = false
+  /** The first copy of a message on its way. Without one a reload loses it, which is said once and not at every message. */
+  #keepNewStart(start: FirstStart, record: FailedStart): void {
+    start.record = record
+    if (keepStart(record) || this.#saidNoRoom) return
+    this.#saidNoRoom = true
+    this.resultNotice('warning', 'This window has no room to keep your message while its chat starts. A reload before it is sent would lose it.')
   }
 
   /**
    * Makes the draft's conversation for its first message. Until it exists the
    * draft shows that message as starting, so the send reads as taken — a
    * worktree, an agent and a folder switch can take seconds — and a second
-   * one is held rather than cutting a second conversation.
+   * one is held rather than cutting a second conversation. The message is
+   * kept for a reload until `endStart`.
    */
-  async #startDraft(input: readonly UserContent[], sendAt?: number, onStartSaved?: () => void): Promise<SessionKey | null> {
-    const pane = this.#snapshot.layout.focused
-    const id = draftIdOf(this.#snapshot, pane)
-    if (this.#snapshot.draftsStarting.has(id)) return null
-    const draftKey = newSessionDraftKey(this.#snapshot)
-    const runtime = this.#snapshot.activeRuntime ?? undefined
-    const routeId = this.#snapshot.draftRouteId
-    const approvals = this.#composerApprovals()
-    let retryPlace: FailedStart['place'] = { cwd: draftStartFolder(this.#snapshot) }
+  async #startDraft(start: FirstStart, input: readonly UserContent[], sendAt?: number, onStartSaved?: () => void): Promise<SessionKey | null> {
+    const { pane, id, draftKey, runtime, routeId, approvals, carried, values, picks } = start.page
     let detail = 'The session could not start.'
+    let taken: Readonly<Record<string, OptionValue>> | undefined
     const left = () => {
       const current = findPane(this.#snapshot.layout, pane)?.view
       return this.#snapshot.layout.focused !== pane || current?.kind !== 'conversation' || current.session !== null ||
@@ -6576,28 +6641,47 @@ export class AppStore {
     }
     const attached = input.filter((part) => part.type !== 'text')
     const mine: FirstSend = { text: messageText(input), ...(attached.length > 0 ? { attached } : {}) }
+    const settings = { ...(approvals ? { approvals } : {}), ...(carried ? { carried } : {}), values }
+    this.#keepNewStart(start, { id: crypto.randomUUID(), text: mine.text, input, place: this.#chosenPlace(start.page, mine.text),
+      ...(runtime ? { runtime } : {}), routeId, ...settings, ...(sendAt === undefined ? {} : { sendAt }),
+      detail: 'HarnessDesk was reloaded before this message was sent.',
+      // Kept from the start on in the project it was written in, where the box is if it comes back.
+      ...(start.page.place.workspace ? { project: start.page.place.workspace.path } : {}) })
     this.#patch({ draftsStarting: new Map(this.#snapshot.draftsStarting).set(id, mine) })
     let key: SessionKey | null = null
     try {
-      const place = await this.#draftStart(mine.text)
+      // The button names the picks from the moment they are made, so the start waits until the agent took them.
+      if (picks.length > 0) await start.step(() => Promise.all(picks.map((pick) => pick.answered)))
+      const refusals = picks.flatMap((pick) => pick.refusal === undefined ? [] : [ended(pick.refusal)])
+      if (refusals.length > 0) {
+        detail = [NOT_SENT, ...refusals].join(' ')
+        const held = (runtime && this.#draftsByRuntime[runtime]) || {}
+        taken = Object.fromEntries(Object.entries(values).flatMap(([option, value]) =>
+          !picks.some((pick) => pick.refusal !== undefined && pick.id === option) ? [[option, value]] : option in held ? [[option, held[option]!]] : []))
+        if (!left()) this.resultNotice('warning', detail)
+        return null
+      }
+      const place = await this.#settledPlace(start, start.record!.place, mine.text)
       if (!place) return null
-      retryPlace = { ...place, cwd: place.cwd === undefined ? retryPlace.cwd : place.cwd }
-      key = await this.newSession({ ...retryPlace, ...approvals, runtime, routeId, draft: { pane, id, text: mine.text, key: draftKey },
-        onCheckout: tree => { retryPlace = { cwd: tree.path } },
-        onFailure: message => {
+      this.#keepStart(start, { place })
+      key = await this.newSession({ ...start.record!.place, ...settings, start, ...(runtime ? { runtime } : {}), routeId,
+        draft: { pane, id, text: mine.text, key: draftKey },
+        onCheckout: tree => this.#keepStart(start, { place: { cwd: tree.path, whole: true } }),
+        onFailure: (message, error) => {
           detail = message
+          if (error instanceof SettingsRefused) taken = error.taken
           return left()
         },
       })
       return key
     } catch (error) {
+      if (error instanceof StartStopped) return null
       detail = describe(error)
       if (!left()) this.resultNotice('error', detail)
       return null
     } finally {
-      if (!key && left()) {
-        const saved = { id: crypto.randomUUID(), text: mine.text, input, place: retryPlace, runtime,
-          routeId, ...approvals, sendAt, detail }
+      if (!key && !start.stopped && start.record && left()) {
+        const saved = this.#offered({ ...start.record, detail }, taken)
         const saving = this.#saveFailedStart(saved)
         onStartSaved?.()
         void saving.then(() => {
@@ -6608,12 +6692,11 @@ export class AppStore {
       }
       // One patch: the draft's "starting" hands over to the conversation's
       // first send, so the pane never shows the welcome in between.
-      const ours = this.#snapshot.draftsStarting.get(id) === mine
-      const draftsStarting = ours ? new Map(this.#snapshot.draftsStarting) : this.#snapshot.draftsStarting
-      if (ours) (draftsStarting as Map<number, FirstSend>).delete(id)
-      if (ours || key) {
-        this.#patch({ draftsStarting, ...(key ? { firstSends: new Map(this.#snapshot.firstSends).set(key, mine) } : {}) })
-      }
+      this.#starts.delete(id)
+      const draftsStarting = new Map(this.#snapshot.draftsStarting)
+      draftsStarting.delete(id)
+      this.#patch({ draftsStarting, ...(key ? { firstSends: new Map(this.#snapshot.firstSends).set(key, mine) } : {}) })
+      if (!key) this.endStart(start)
     }
   }
 
@@ -6649,6 +6732,7 @@ export class AppStore {
           if (this.#failedStartChanges.get(id) === start) {
             this.#failedStartChanges.delete(id)
             clearCachedFailedStart(id)
+            dropStart(id)
             const pending = new Map(this.#snapshot.pendingFailedStarts)
             pending.delete(id)
             this.#patch({ pendingFailedStarts: pending })
@@ -6685,30 +6769,123 @@ export class AppStore {
     await this.#changeFailedStart(id, null)
   }
 
+  /**
+   * Asks the desk whose a saved message is, before anything is made for it:
+   * this window's card can be older than what another one did. Null when there
+   * is nothing left to do here, which is said.
+   */
+  async #claimFailedStart(id: string): Promise<FailedStart | null> {
+    if (this.#failedStartChanges.has(id)) await this.#flushFailedStarts()
+    const card = this.#snapshot.failedStarts.find(one => one.id === id)
+    if (!card || this.#failedStartChanges.has(id)) return null
+    const claim = await this.transport.request('session/startRecovery/claim', { id, window: windowName() })
+      .catch((error: unknown) => { this.resultNotice('warning', describe(error)); return null })
+    switch (claim?.outcome) {
+      case 'sent': {
+        this.#showFailedStart(id, null)
+        const { runtime, id: session } = splitSessionKey(claim.session)
+        this.resultNotice('info', 'Your saved message was already sent', { label: 'Open', run: () => void this.openSession(session, { runtime }) })
+        return null
+      }
+      case 'discarded':
+        this.#showFailedStart(id, null)
+        this.resultNotice('info', 'This message was discarded in another window.')
+        return null
+      case 'busy':
+        this.resultNotice('info', 'Another window is sending this message.')
+        return null
+      case 'yours': {
+        let start = claim.start ?? card
+        if (claim.folderGone) {
+          start = { ...start, needs: 'place', detail: start.session ? 'The folder of this chat is no longer there.' : 'The folder this chat would start in is no longer there.' }
+        } else if (startNeeds(start) === 'place') start = { ...start, needs: 'place', detail: 'HarnessDesk no longer knows where this chat was to start.' }
+        if (start !== card) this.#showFailedStart(id, start)
+        // The desk was never given this one, so it takes it before anything is made for it.
+        if (!claim.start) await this.#saveFailedStart(start)
+        return this.#failedStartChanges.has(id) ? null : start
+      }
+      default: return null
+    }
+  }
+
+  /** Puts a saved message back into a message box: the one of its chat, or a new chat's in its project. Answers whether it is there. */
+  async openFailedStart(id: string): Promise<boolean> {
+    if (this.#retryingStarts.has(id)) return false
+    this.#retryingStarts.add(id)
+    try {
+      const start = await this.#claimFailedStart(id)
+      if (!start) return false
+      if (start.session && start.delivery !== 'ready') { this.#inspectFirstSend(start.session); return false }
+      const chosen = start.needs === 'place' ? null : start.place
+      const chat = chosen && start.session ? start.session : null
+      if (chat) {
+        const { runtime, id: session } = splitSessionKey(chat)
+        await this.openSession(session, { runtime })
+        if (this.#snapshot.activeSessionKey !== chat) return false
+      } else {
+        const project = start.project
+        if (!project || project === this.#snapshot.workspace?.path || !await this.startSessionIn(project)) this.newDraft()
+        const place = chosen && this.#draftPlaceOf(chosen)
+        if (place) this.startDraftIn(place, { remember: false })
+      }
+      const key = chat ?? newSessionDraftKey(this.#snapshot)
+      const view = describeQueued(start.input)
+      const draft = { text: view.text, attachments: queuedChips(view).map((chip, index) => ({ ...chip, id: `saved-${id}-${index}` })) }
+      const held = this.drafts.live(key)
+      if (held) this.addRecoverableDraft(key, { ...held, reason: 'saved', detail: 'Saved when a message from the Inbox took its place.' })
+      this.drafts.setLive(key, draft)
+      // A box already on screen holds its own copy.
+      void handOverToComposer({ ...draft, ...(chat ? { replace: true, sessionKey: chat } : { newDraft: true }), paneId: this.#snapshot.layout.focused },
+        { live: () => (this.#snapshot.activeSessionKey ?? newSessionDraftKey(this.#snapshot)) === key })
+      await this.#changeFailedStart(id, null)
+      return true
+    } finally {
+      this.#retryingStarts.delete(id)
+    }
+  }
+
+  /** A kept place as the page's own choice. */
+  #draftPlaceOf(place: FailedStart['place']): DraftPlace | null {
+    if (place.cwd === null) return { kind: 'chats' }
+    if (place.testCommit) return { kind: 'test', root: place.cwd, commit: place.testCommit }
+    if (place.worktree) return { kind: 'worktree', root: place.cwd, name: place.worktree, ...(place.base ? { base: place.base } : {}), ...(place.fromDefault ? { fromDefault: true } : {}) }
+    return place.isolated ? null : { kind: 'existing', path: place.cwd, branch: null }
+  }
+
   async retryFailedStart(id: string): Promise<void> {
     const saved = this.#snapshot.failedStarts.find(one => one.id === id)
     if (!saved || this.#retryingStarts.has(id)) return
-    let start = saved
     this.#retryingStarts.add(id)
     try {
+      if (saved.session && saved.delivery !== 'ready') {
+        this.#inspectFirstSend(saved.session)
+        return
+      }
+      const claimed = await this.#claimFailedStart(id)
+      if (!claimed || startNeeds(claimed)) return
+      let start = claimed
       if (start.session && start.delivery !== 'ready') {
         this.#inspectFirstSend(start.session)
         return
       }
-      if (this.#failedStartChanges.has(id)) await this.#flushFailedStarts()
-      if (this.#failedStartChanges.has(id)) return
       let detail = start.detail
+      let taken: Readonly<Record<string, OptionValue>> | undefined
       const key = start.session ?? await this.newSession({ ...start.place, runtime: start.runtime, routeId: start.routeId,
-        approvals: start.approvals, carried: start.carried, reveal: false,
+        approvals: start.approvals, carried: start.carried, values: start.values, reveal: false,
         onCheckout: async tree => {
-          start = { ...start, place: { cwd: tree.path } }
+          start = { ...start, place: { cwd: tree.path, whole: true } }
           await this.#saveFailedStart(start)
         },
-        onFailure: message => { detail = message; return true },
+        onFailure: (message, error) => { detail = message; if (error instanceof SettingsRefused) taken = error.taken; return true },
       })
       if (!key) {
-        await this.#saveFailedStart({ ...start, detail })
+        await this.#saveFailedStart(this.#offered({ ...start, detail }, taken))
         return
+      }
+      // The next try goes on with this chat instead of making another.
+      if (!start.session) {
+        start = { ...start, session: key, delivery: 'ready' }
+        await this.#saveFailedStart(start)
       }
       if (this.#failedStartChanges.has(id)) return
       let sent = false
@@ -6732,6 +6909,24 @@ export class AppStore {
     } finally {
       this.#retryingStarts.delete(id)
     }
+  }
+
+  /**
+   * A message whose settings its agent refused waits with the ones the agent
+   * does take, and says which those are before it is sent again. Insisting on
+   * a refused one left a message nobody could ever send.
+   */
+  #offered(start: FailedStart, taken: Readonly<Record<string, OptionValue>> | undefined): FailedStart {
+    const asked = start.values ?? {}
+    const changed = taken ? Object.keys(asked).filter((id) => asked[id] !== taken[id]) : []
+    if (!taken || changed.length === 0) return start
+    const options = (start.runtime && this.#draftOptionsByRuntime[start.runtime]) || []
+    const named = changed.flatMap((id) => {
+      const option = findOption(options, id), value = taken[id] ?? option?.currentValue
+      return !option || value === undefined || value === null ? [] : [`${option.label} ${typeof value === 'boolean' ? value ? 'on' : 'off' : valueName(option, value)}`]
+    })
+    const words = named.length > 0 ? `${named.slice(0, -1).join(', ')}${named.length > 1 ? ' and ' : ''}${named.at(-1)}` : 'the agent’s own settings'
+    return { ...start, values: taken, detail: `${ended(start.detail)} Retry sends it with ${words}.` }
   }
 
   #inspectFirstSend(key: SessionKey): void {
@@ -6780,19 +6975,25 @@ export class AppStore {
   async send(input: readonly UserContent[], key = this.#snapshot.activeSessionKey): Promise<void> {
     // Typing into an empty workspace is how a session starts: create it, then
     // send, so the first message is one gesture rather than two.
+    let start: FirstStart | null = null
     if (!key) {
-      key = await this.#startDraft(input)
+      start = this.pressStart()
+      key = start && await this.#startDraft(start, input)
       if (!key) return
     }
-    if (!key || this.#snapshot.switchingConversations.has(key) || activeSegmentKey(this.#snapshot.conversationLineages, key) !== key) {
-      if (key) this.#dropFirstSend(key)
+    if (this.#snapshot.switchingConversations.has(key) || activeSegmentKey(this.#snapshot.conversationLineages, key) !== key) {
+      this.#dropFirstSend(key)
+      if (start) this.endStart(start)
       return
     }
     try {
+      if (start) this.#keepStart(start, { delivery: 'unconfirmed' })
       await this.#withTranscriptOwner(key, () => this.transport.request('turn/send', { ...address(key!), input }))
     } catch (error) {
       this.#dropFirstSend(key)
       this.resultNotice('error', describe(error))
+    } finally {
+      if (start) this.endStart(start)
     }
   }
 
@@ -7036,7 +7237,7 @@ export class AppStore {
     this.#aboutArchived(subject, [one])
     this.resultNotice('info', [label ? `Archived "${label}".` : 'Archived.', result?.running, result?.warning, result?.went].filter(Boolean).join(' '), result?.aside ? this.#openFolder(owner, id) : {
       label: 'Undo',
-      run: () => void this.unarchiveSession(id, owner),
+      run: () => void this.#undoArchive(id, owner),
     }, this.#inArchive(), subject, result?.running ? { label: 'Stop', run: () => void this.#stopArchived([one], this.#stillArchived(subject)) } : undefined)
     if (result?.running) void this.#readArchivedRunning()
   }
@@ -7070,7 +7271,7 @@ export class AppStore {
 
   #undoArchived(subject: string): void {
     const rows = this.#stillArchived(subject)
-    void (async () => { for (const { id, runtime } of rows) await this.unarchiveSession(id, runtime) })()
+    void (async () => { for (const { id, runtime } of rows) await this.#undoArchive(id, runtime) })()
   }
 
   /** Stop, from the inbox. */
@@ -7134,6 +7335,21 @@ export class AppStore {
     if (this.#snapshot.archivedRunning.length) this.#archivedRunningTimer = setTimeout(() => void this.#readArchivedRunning(), 5_000)
   }
 
+  /** Undo puts the row back where it was seen: a project that left the list with it comes back open. */
+  async #undoArchive(id: SessionId, owner: RuntimeId): Promise<void> {
+    this.#bringBack(id, owner)
+    if (!await this.unarchiveSession(id, owner)) this.broughtBackShown([sessionKey(owner, id)])
+  }
+
+  #bringBack(id: SessionId, owner: RuntimeId): void {
+    this.#patch({ broughtBack: [...new Set([...this.#snapshot.broughtBack, sessionKey(owner, id)])] })
+  }
+
+  /** The list has opened what holds these: folding it again is the person's. */
+  broughtBackShown(keys: readonly SessionKey[]): void {
+    this.#patch({ broughtBack: this.#snapshot.broughtBack.filter((key) => !keys.includes(key)) })
+  }
+
   /** Puts one back in the index; the host pushes the restored summary. */
   async unarchiveSession(id: SessionId, owner: RuntimeId): Promise<boolean> {
     try {
@@ -7167,8 +7383,12 @@ export class AppStore {
   }
 
   async undoRemoveSession(id: SessionId, owner: RuntimeId): Promise<void> {
+    this.#bringBack(id, owner)
     try { await this.transport.request('session/remove', { runtime: owner, sessionId: id, removed: false }) }
-    catch (error) { this.resultNotice('error', describe(error)) }
+    catch (error) {
+      this.broughtBackShown([sessionKey(owner, id)])
+      this.resultNotice('error', describe(error))
+    }
   }
 
   /**
@@ -7224,7 +7444,7 @@ export class AppStore {
    */
   #dropRemoved(key: SessionKey, deleted: boolean): void {
     // Notes on its diff wait in this window: Undo and Archive can bring the conversation back.
-    if (deleted) lineNotes.clear(key)
+    if (deleted) { lineNotes.clear(key); this.dismissMissingFromCopy(key) }
     if (this.#snapshot.adjacentSession?.key === key) this.closeAdjacentSession()
     const released = this.#releasedTranscripts.get(key)
     const removal = this.#sessionRemovalRevisions.get(key) ?? 0
@@ -7237,7 +7457,8 @@ export class AppStore {
       return !observed.unresolved && observed.watermark?.epoch === base.epoch && observed.watermark.generation === base.generation
     }
     if (released) {
-      if (!currentOwner(released) || (released.changed && !matchingCapture(released.pending, released.watermark))) this.#releasedOrphans.push(released)
+      const { latest, watermark } = released
+      if (!currentOwner(released) || latest.epoch !== watermark.epoch || latest.generation !== watermark.generation) this.#releasedOrphans.push(released)
       this.#releasedTranscripts.delete(key)
     }
     const pending = this.#transcriptPending.get(key)
@@ -10949,7 +11170,10 @@ export class AppStore {
       .finally(() => this.#seatAgentReads.delete(key))
   }
 
+  #worktreeReads = 0
+
   async loadWorktrees(): Promise<void> {
+    const read = ++this.#worktreeReads
     const workspace = this.#snapshot.workspace
     const expectedFolder = workspaceFolderAt(workspace)
     const root = expectedFolder?.path ?? workspace?.path
@@ -10957,9 +11181,10 @@ export class AppStore {
       this.#patch({ worktrees: [] })
       return
     }
-    const worktrees = await this.transport.request('worktree/list', { root, ...(expectedFolder ? { expectedFolder } : {}) }).catch(() => [])
+    const worktrees = await this.transport.request('worktree/list', { root, ...(expectedFolder ? { expectedFolder } : {}) }).catch(() => []) ?? []
     const current = this.#snapshot.workspace
-    if (current?.path === workspace?.path && current?.realPath === workspace?.realPath && sameWorkspaceFolderIdentity(current?.folderIdentity, workspace?.folderIdentity)) {
+    // One asked later has the newer answer, whichever comes first.
+    if (read === this.#worktreeReads && current?.path === workspace?.path && current?.realPath === workspace?.realPath && sameWorkspaceFolderIdentity(current?.folderIdentity, workspace?.folderIdentity)) {
       this.#patch({ worktrees })
     }
   }
@@ -11229,6 +11454,8 @@ export class AppStore {
   async #setDraftOption(id: string, value: OptionValue): Promise<void> {
     const runtime = this.#snapshot.activeRuntime
     if (!runtime) return
+    // Its message left with what stood here at Send, and this page becomes that chat: a pick now could reach neither.
+    if (this.#snapshot.draftsStarting.has(draftIdOf(this.#snapshot))) { this.resultNotice('info', STARTING_PICK); return }
     // Approvals, where nothing saved for the agent names it, is the
     // project's choice rather than the agent's (`lib/folder-approvals`).
     if (id === HOST_APPROVALS_OPTION_ID && this.#snapshot.draftApprovals !== null && (value === 'ask' || value === 'allow')) {
@@ -11247,31 +11474,59 @@ export class AppStore {
 
   /** Capture validated start values without competing starts invalidating each other. */
   async #newSessionValues(runtime: RuntimeId, cwd: string | null, approvals: HostApprovals | null = null,
-    carried: Readonly<Record<string, string>> | null = null): Promise<Readonly<Record<string, OptionValue>>> {
+    carried: Readonly<Record<string, string>> | null = null, shown?: Readonly<Record<string, OptionValue>>, names?: readonly ConfigOption[]): Promise<Readonly<Record<string, OptionValue>>> {
+    const starting = (options: readonly ConfigOption[], saved: Readonly<Record<string, OptionValue>>) => {
+      const recommendations = draftRecommendations(options, saved)
+      // What the composer showed for Approvals, where the agent offers the
+      // host's control and nothing saved for the agent names it.
+      // The levels the composer showed as carried, where the fresh options
+      // still vouch for them and nothing saved for the agent names them.
+      return withStartingApprovals({ ...Object.fromEntries(options.filter(option => option.id in recommendations)
+        .map(option => [option.id, option.currentValue])), ...applicableLevels(carried ?? undefined, options, saved), ...saved }, options, saved, approvals)
+    }
+    // A first message brings its own values, so it neither waits for what is picked for other chats nor changes it.
+    if (shown) return starting(...await this.#shownValues(runtime, cwd, shown, names))
     const previous = this.#creationDefaults[runtime] ?? Promise.resolve({})
     const validation = previous.catch(() => ({})).then(async () => {
-      while (this.#pendingDraftSetters[runtime]) await this.#pendingDraftSetters[runtime]
       let revision: number
       do {
+        while (this.#pendingDraftSetters[runtime]) await this.#pendingDraftSetters[runtime]
         const checking = this.newSessionDefaultsFor(runtime, cwd, { starting: true })
         revision = this.#draftRevisions[runtime]!
         await checking
         // A refresh or a user pick may supersede a pending validation.
         // Its cached answer is not permission to send the old defaults.
       } while (this.#draftRevisions[runtime] !== revision)
-      const options = this.#draftOptionsByRuntime[runtime] ?? []
-      const recommendations = draftRecommendations(options, this.#draftsByRuntime[runtime] ?? {})
-      // What the composer showed for Approvals, where the agent offers the
-      // host's control and nothing saved for the agent names it.
-      // The levels the composer showed as carried, where the fresh options
-      // still vouch for them and nothing saved for the agent names them.
-      const saved = this.#draftsByRuntime[runtime] ?? {}
-      return withStartingApprovals({ ...Object.fromEntries(options.filter(option => option.id in recommendations)
-        .map(option => [option.id, option.currentValue])), ...applicableLevels(carried ?? undefined, options, saved), ...saved }, options, saved, approvals)
+      return starting(this.#draftOptionsByRuntime[runtime] ?? [], this.#draftsByRuntime[runtime] ?? {})
     })
     this.#creationDefaults[runtime] = validation
     try { return await validation }
     finally { if (this.#creationDefaults[runtime] === validation) delete this.#creationDefaults[runtime] }
+  }
+
+  /** Asks the agent about exactly what the controls said at Send. Whatever it will not start with is said, never replaced. */
+  async #shownValues(runtime: RuntimeId, cwd: string | null, shown: Readonly<Record<string, OptionValue>>,
+    names: readonly ConfigOption[] = this.#draftOptionsByRuntime[runtime] ?? []): Promise<[readonly ConfigOption[], Readonly<Record<string, OptionValue>>]> {
+    const options = await answered(this.newSessionDefaultsFor(runtime, cwd, { starting: true, values: shown }))
+      .catch(async (error: unknown) => {
+        if (error instanceof NoAnswer) throw new Error(`${NOT_SENT} ${error.message}`)
+        // The agent answers without these settings, so it is they that it refuses: then the last ones it took, or its own.
+        const answers = await answered(this.transport.request('runtime/sessionDefaults', { runtime, ...(cwd ? { cwd } : {}) })).then(() => true, () => false)
+        if (!answers || Object.keys(shown).length === 0) throw error
+        const last = this.#draftsByRuntime[runtime] ?? {}
+        throw new SettingsRefused(describe(error), sameWireValue(last, shown) ? {} : last)
+      })
+    const lost = staleDefaults(shown, options, names)
+    if (lost.length === 0) return [options, modelFirstValues(shown, options)]
+    // The same picks still stand on the page, so its controls learn it too, and the next Send starts on what they say then.
+    if (sameWireValue(this.#draftsByRuntime[runtime] ?? {}, shown)) {
+      this.#nextDraftRevision(runtime)
+      await this.#rememberDraftDefaults(runtime, shown, options)
+    }
+    // The others were judged against another model then, so only the model is said.
+    const said = lost.filter((one) => one.category === 'model')
+    throw new SettingsRefused([NOT_SENT, ...(said.length > 0 ? said : lost).map((one) =>
+      ended(`Couldn't ${pickWords(one.label, one.value, one.valueLabel)}: ${pickRefusal(options, one.id, one.value)}`))].join(' '), kept(shown, options, names))
   }
 
   /**
@@ -11290,62 +11545,72 @@ export class AppStore {
    */
 
   async newSessionDefaultsFor(runtime: RuntimeId, cwd: string | null | undefined = this.#snapshot.workspace?.path,
-    { fresh = false, starting = false }: { readonly fresh?: boolean; readonly starting?: boolean } = {}): Promise<readonly ConfigOption[]> {
+    { fresh = false, starting = false, values }: { readonly fresh?: boolean; readonly starting?: boolean
+      /** Asked about instead of the saved picks: a first message's own. Nothing is remembered of the answer. */
+      readonly values?: Readonly<Record<string, OptionValue>> } = {}): Promise<readonly ConfigOption[]> {
     // A read must not invalidate a user pick whose answer is still in flight.
-    while (this.#pendingDraftSetters[runtime]) await this.#pendingDraftSetters[runtime]
-    const revision = this.#nextDraftRevision(runtime)
-    const asked = this.#draftsByRuntime[runtime] ?? {}
-    const params = { runtime, ...(cwd ? { cwd } : {}) }
-    // Retry discovery through the same resolver; an unread or rejected list
-    // is never an accepted set of start values.
-    let declared: readonly ConfigOption[]
-    // `fresh` is a person's asking: the host starts an idle runtime for it, which an ordinary read may not.
-    // The reads that follow find it running.
-    const first = fresh ? { ...params, fresh } : params
-    // Somebody starting a conversation is why an agent that waits for a sign-in is asked again, and once is enough.
-    try { declared = await this.transport.request('runtime/sessionDefaults', starting ? { ...first, starting } : first) }
-    catch { declared = await this.transport.request('runtime/sessionDefaults', first) }
-    if (this.#draftRevisions[runtime] !== revision) return this.#draftOptionsByRuntime[runtime] ?? []
-    // Reasoning and other controls can depend on the selected model. Resolve
-    // a valid saved model (or profile that chooses one) before judging its
-    // dependent saved values against the agent's default declarations.
-    const selectors = Object.fromEntries(Object.entries({ ...draftRecommendations(declared, asked), ...asked }).filter(([id]) =>
-      declared.some((one) => one.id === id && (one.category === 'model' || one.category === '_profile'))))
-    const invalidSelectors = new Set(staleDefaults(selectors, declared)
-      .filter((one) => one.reason !== 'The runtime returned a different value.').map((one) => one.id))
-    const validSelectors = Object.fromEntries(Object.entries(selectors).filter(([id]) => !invalidSelectors.has(id)))
-    const fallbackSelectors = Object.fromEntries(Object.entries(draftRecommendations(declared,
-      Object.fromEntries(Object.entries(asked).filter(([id]) => !invalidSelectors.has(id)))))
-      .filter(([id]) => declared.some(one => one.id === id && (one.category === 'model' || one.category === '_profile'))))
-    const selectorValues = modelFirstValues({ ...fallbackSelectors, ...validSelectors }, declared)
-    if (Object.keys(selectorValues).length > 0 && Object.keys({ ...draftRecommendations(declared, asked), ...asked }).some((id) => !(id in selectors))) {
-      declared = await this.transport.request('runtime/sessionDefaults', { ...params, values: selectorValues })
-      if (this.#draftRevisions[runtime] !== revision) return this.#draftOptionsByRuntime[runtime] ?? []
-    }
-    const invalid = new Set(staleDefaults(asked, declared, this.#draftOptionsByRuntime[runtime])
-      .filter((one) => one.reason !== 'The runtime returned a different value.').map((one) => one.id))
-    const saved = Object.fromEntries(Object.entries(asked).filter(([id]) => !invalid.has(id)))
-    const applicable = modelFirstValues({ ...draftRecommendations(declared, saved), ...saved }, declared)
-    let options = Object.keys(applicable).length > 0
-      ? await this.transport.request('runtime/sessionDefaults', { ...params, values: applicable }) : declared
-    // A model's recommendation can reveal its own effort. Read it from the
-    // answer, without carrying the previous model's recommended effort.
-    const resolved = modelFirstValues({ ...draftRecommendations(options, saved), ...saved }, options)
-    if (JSON.stringify(resolved) !== JSON.stringify(applicable)) {
-      options = await this.transport.request('runtime/sessionDefaults', { ...params, values: resolved })
-    }
-    if (this.#draftRevisions[runtime] !== revision) return this.#draftOptionsByRuntime[runtime] ?? []
-    const accepted = kept(saved, options, this.#draftOptionsByRuntime[runtime])
-    for (const [id, value] of Object.entries(draftRecommendations(options, accepted))) {
-      // An effort the agent will not take as recommended falls back to the value it holds now: the start
-      // is still valid, and no setting the person could change would fix it (#2332).
-      if (!(id in accepted) && findOption(options, id)?.currentValue !== value && findOption(options, id)?.category !== 'thought_level') {
-        throw new Error(`The runtime did not accept its recommended ${findOption(options, id)?.label ?? id}. Choose a default in Settings and try again.`)
+    while (!values && this.#pendingDraftSetters[runtime]) await this.#pendingDraftSetters[runtime]
+    const revision = values ? this.#draftRevisions[runtime] : this.#nextDraftRevision(runtime)
+    const overtaken = (): boolean => !values && this.#draftRevisions[runtime] !== revision
+    try {
+      const asked = values ?? this.#draftsByRuntime[runtime] ?? {}
+      const params = { runtime, ...(cwd ? { cwd } : {}) }
+      // Retry discovery through the same resolver; an unread or rejected list
+      // is never an accepted set of start values.
+      let declared: readonly ConfigOption[]
+      // `fresh` is a person's asking: the host starts an idle runtime for it, which an ordinary read may not.
+      // The reads that follow find it running.
+      const first = fresh ? { ...params, fresh } : params
+      // Somebody starting a conversation is why an agent that waits for a sign-in is asked again, and once is enough.
+      try { declared = await this.transport.request('runtime/sessionDefaults', starting ? { ...first, starting } : first) }
+      catch { declared = await this.transport.request('runtime/sessionDefaults', first) }
+      if (overtaken()) return this.#draftOptionsByRuntime[runtime] ?? []
+      // Reasoning and other controls can depend on the selected model. Resolve
+      // a valid saved model (or profile that chooses one) before judging its
+      // dependent saved values against the agent's default declarations.
+      const selectors = Object.fromEntries(Object.entries({ ...draftRecommendations(declared, asked), ...asked }).filter(([id]) =>
+        declared.some((one) => one.id === id && (one.category === 'model' || one.category === '_profile'))))
+      const invalidSelectors = new Set(staleDefaults(selectors, declared)
+        .filter((one) => one.reason !== 'The runtime returned a different value.').map((one) => one.id))
+      const validSelectors = Object.fromEntries(Object.entries(selectors).filter(([id]) => !invalidSelectors.has(id)))
+      const fallbackSelectors = Object.fromEntries(Object.entries(draftRecommendations(declared,
+        Object.fromEntries(Object.entries(asked).filter(([id]) => !invalidSelectors.has(id)))))
+        .filter(([id]) => declared.some(one => one.id === id && (one.category === 'model' || one.category === '_profile'))))
+      const selectorValues = modelFirstValues({ ...fallbackSelectors, ...validSelectors }, declared)
+      if (Object.keys(selectorValues).length > 0 && Object.keys({ ...draftRecommendations(declared, asked), ...asked }).some((id) => !(id in selectors))) {
+        declared = await this.transport.request('runtime/sessionDefaults', { ...params, values: selectorValues })
+        if (overtaken()) return this.#draftOptionsByRuntime[runtime] ?? []
       }
+      const invalid = new Set(staleDefaults(asked, declared, this.#draftOptionsByRuntime[runtime])
+        .filter((one) => one.reason !== 'The runtime returned a different value.').map((one) => one.id))
+      const saved = Object.fromEntries(Object.entries(asked).filter(([id]) => !invalid.has(id)))
+      const applicable = modelFirstValues({ ...draftRecommendations(declared, saved), ...saved }, declared)
+      let options = Object.keys(applicable).length > 0
+        ? await this.transport.request('runtime/sessionDefaults', { ...params, values: applicable }) : declared
+      // A model's recommendation can reveal its own effort. Read it from the
+      // answer, without carrying the previous model's recommended effort.
+      const resolved = modelFirstValues({ ...draftRecommendations(options, saved), ...saved }, options)
+      if (JSON.stringify(resolved) !== JSON.stringify(applicable)) {
+        options = await this.transport.request('runtime/sessionDefaults', { ...params, values: resolved })
+      }
+      if (overtaken()) return this.#draftOptionsByRuntime[runtime] ?? []
+      const accepted = kept(saved, options, this.#draftOptionsByRuntime[runtime])
+      for (const [id, value] of Object.entries(draftRecommendations(options, accepted))) {
+        // An effort the agent will not take as recommended falls back to the value it holds now: the start
+        // is still valid, and no setting the person could change would fix it (#2332).
+        if (!(id in accepted) && findOption(options, id)?.currentValue !== value && findOption(options, id)?.category !== 'thought_level') {
+          throw new Error(`The runtime did not accept its recommended ${findOption(options, id)?.label ?? id}. Choose a default in Settings and try again.`)
+        }
+      }
+      if (values) return options
+      this.#rememberStartingModel(runtime, cwd, options)
+      await this.#rememberDraftDefaults(runtime, asked, options)
+      return options
+    } catch (error) {
+      // The failure of a read that something newer took over is nobody's news, and empties no control.
+      if (overtaken()) return this.#draftOptionsByRuntime[runtime] ?? []
+      throw error
     }
-    this.#rememberStartingModel(runtime, cwd, options)
-    await this.#rememberDraftDefaults(runtime, asked, options)
-    return options
   }
 
   /** Keeps the model an answer names for the window's project, so the next draft there can say it before the agent does. */
@@ -11370,30 +11635,34 @@ export class AppStore {
   }
 
   /** Keeps the rejected fact and the accepted start values as separate records. */
-  async #rememberDraftDefaults(runtime: RuntimeId, asked: Readonly<Record<string, OptionValue>>, options: readonly ConfigOption[], replaced?: string): Promise<void> {
+  async #rememberDraftDefaults(runtime: RuntimeId, asked: Readonly<Record<string, OptionValue>>, options: readonly ConfigOption[], replaced: readonly string[] = []): Promise<void> {
     const rejected = staleDefaults(asked, options, this.#draftOptionsByRuntime[runtime])
     const ids = new Set(rejected.map((one) => one.id))
     const previous = this.#snapshot.staleDraftDefaults[runtime] ?? []
-    const stale = [...previous.filter((one) => one.id !== replaced && !ids.has(one.id)), ...rejected]
+    const stale = [...previous.filter((one) => !replaced.includes(one.id) && !ids.has(one.id)), ...rejected]
     const values = kept(asked, options, this.#draftOptionsByRuntime[runtime])
     const changed = JSON.stringify(this.#draftsByRuntime[runtime] ?? {}) !== JSON.stringify(values)
       || JSON.stringify(previous) !== JSON.stringify(stale)
     this.#draftsByRuntime[runtime] = values
     this.#draftOptionsByRuntime[runtime] = options
     const staleDraftDefaults = { ...this.#snapshot.staleDraftDefaults, [runtime]: stale }
-    this.#patch({ staleDraftDefaults, ...(this.#snapshot.activeRuntime === runtime
-      ? { draftValues: values, draftOptions: options.length > 0 ? options : null } : {}) })
+    this.#patch({ staleDraftDefaults })
+    this.#listDraft(runtime, options)
     if (changed) await this.#saveDraftDefaults()
   }
 
   /** Deletes a saved pick without changing the agent's current selection. */
   async clearNewSessionDefault(runtime: RuntimeId, id: string): Promise<readonly ConfigOption[]> {
     this.#nextDraftRevision(runtime)
+    const picks = this.#draftPicks.get(runtime) ?? []
+    const waiting = picks.some((one) => one.id === id)
+    if (waiting) this.#endDraftPicks(runtime, picks.filter((one) => one.id === id))
     const { [id]: _removed, ...values } = this.#draftsByRuntime[runtime] ?? {}
     this.#draftsByRuntime[runtime] = values
     const staleDraftDefaults = { ...this.#snapshot.staleDraftDefaults,
       [runtime]: (this.#snapshot.staleDraftDefaults[runtime] ?? []).filter((one) => one.id !== id) }
-    this.#patch({ staleDraftDefaults, ...(this.#snapshot.activeRuntime === runtime ? { draftValues: values } : {}) })
+    this.#patch({ staleDraftDefaults, ...(this.#snapshot.activeRuntime === runtime ? { draftValues: this.#pickedDraftValues(runtime) } : {}) })
+    if (waiting) this.#showDraft(runtime)
     await this.#saveDraftDefaults()
     return this.newSessionDefaultsFor(runtime)
   }
@@ -11443,86 +11712,196 @@ export class AppStore {
     id: string,
     value: OptionValue,
   ): Promise<readonly ConfigOption[]> {
-    const pending = this.#setNewSessionDefault(runtime, id, value).finally(() => {
+    const picks = this.#draftPicks.get(runtime) ?? []
+    if (picks.length === 0 && this.#snapshot.activeRuntime === runtime) this.#draftListed = this.#snapshot.draftOptions
+    // A message on its way keeps the pick it was sent with; it no longer waits for an answer about this control.
+    for (const one of picks) if (one.id === id && one.start) one.end()
+    let end!: () => void
+    const answeredPick = new Promise<void>((resolve) => { end = resolve })
+    this.#draftPicks.set(runtime, [...picks, { id, value, words: this.#draftPickWords(runtime, id, value), answered: answeredPick, end }])
+    // An answer asked for before this pick no longer applies.
+    this.#nextDraftRevision(runtime)
+    // The pick shows on its control at once. The runtime's answer can take
+    // seconds — an agent that has only just started re-declares its whole
+    // list — and a control that still named the old choice read as a click
+    // that had not landed, so people clicked again.
+    this.#showDraft(runtime)
+    const pending = this.#settleDraftPicks(runtime).finally(() => {
       if (this.#pendingDraftSetters[runtime] === pending) delete this.#pendingDraftSetters[runtime]
     })
     this.#pendingDraftSetters[runtime] = pending
     return pending
   }
 
-  async #setNewSessionDefault(
-    runtime: RuntimeId,
-    id: string,
-    value: OptionValue,
-  ): Promise<readonly ConfigOption[]> {
-    const revision = this.#nextDraftRevision(runtime)
-    const asked = modelFirstValues({ ...(this.#draftsByRuntime[runtime] ?? {}), [id]: value }, this.#draftOptionsByRuntime[runtime] ?? [])
-    // The pick shows on its control at once. The runtime's answer can take
-    // seconds — an agent that has only just started re-declares its whole
-    // list — and a control that still named the old choice read as a click
-    // that had not landed, so people clicked again. What the runtime answers
-    // replaces this; a refusal puts the old value back.
-    this.#showDraftPick(runtime, id, value)
-    try {
-      const params = { runtime, ...(this.#snapshot.workspace?.path ? { cwd: this.#snapshot.workspace.path } : {}) }
-      let options = await this.transport.request('runtime/sessionDefaults', { ...params, values: asked })
-      const recommended = draftRecommendations(options, asked)
-      if (Object.keys(recommended).length > 0) {
-        options = await this.transport.request('runtime/sessionDefaults', {
-          ...params, values: modelFirstValues({ ...recommended, ...asked }, options),
-        })
-      }
-      if (this.#draftRevisions[runtime] !== revision) return this.#draftOptionsByRuntime[runtime] ?? []
-      const values = kept(asked, options, this.#draftOptionsByRuntime[runtime])
-      // What the runtime did with a pick is read off the list it answered
-      // with, not assumed from the call returning. A model with no thinking
-      // mode leaves the switch off and says why; keeping `thinking: true`
-      // stored anyway would send it again on the next question, and again
-      // after that.
-      for (const dropped of Object.keys(asked)) {
-        if (dropped in values || dropped === id || options.length === 0) continue
-        const option = findOption(options, dropped)
-        this.resultNotice(
-          'info',
-          option?.disabled ?? `This model has no ${option?.label ?? dropped} setting, so it was left alone.`,
-        )
-      }
-      const refused = findOption(options, id)
-      if (refused?.disabled && !(id in values)) this.resultNotice('info', refused.disabled)
-      this.#rememberStartingModel(runtime, params.cwd, options)
-      await this.#rememberDraftDefaults(runtime, asked, options, id)
-      return options
-    } catch (error) {
-      this.resultNotice('warning', describe(error))
+  /**
+   * The picks no runtime has answered yet, oldest first, drawn over what it
+   * last accepted. The newest of each control is the one shown; an older one
+   * under it is what the control goes back to if that is refused.
+   */
+  readonly #draftPicks = new Map<RuntimeId, readonly DraftPick[]>()
+  readonly #draftPickRuns = new Map<RuntimeId, number>()
+
+  #endDraftPicks(runtime: RuntimeId, done: readonly DraftPick[]): void {
+    const left = (this.#draftPicks.get(runtime) ?? []).filter((one) => !done.includes(one))
+    if (left.length > 0) this.#draftPicks.set(runtime, left)
+    else this.#draftPicks.delete(runtime)
+    for (const one of done) one.end()
+  }
+
+  /**
+   * Asks the runtime about every waiting pick in one question, the newest of
+   * each control, at once: a pick never waits for the answer to an older one,
+   * and an effort is judged against the model picked before it. When the
+   * runtime refuses the question itself, they are asked one more at a time to
+   * find which one it was.
+   */
+  async #settleDraftPicks(runtime: RuntimeId): Promise<readonly ConfigOption[]> {
+    const run = (this.#draftPickRuns.get(runtime) ?? 0) + 1
+    this.#draftPickRuns.set(runtime, run)
+    const known = () => this.#draftOptionsByRuntime[runtime] ?? []
+    const mine = () => this.#draftPickRuns.get(runtime) === run
+    let first = Infinity
+    for (;;) {
+      const list = this.#draftPicks.get(runtime), waiting = list ?? []
+      const held = this.#draftsByRuntime[runtime], base = held ?? {}
+      const newest = waiting.filter((one, at) => !waiting.slice(at + 1).some((later) => later.id === one.id))
+      // A message on its way is judged in the folder it was sent from, wherever the window is by now.
+      const folder = () => { const start = newest.find((one) => one.start && !one.start.stopped)?.start
+        return start ? start.page.place.workspace?.path : this.#snapshot.workspace?.path }
+      const cwd = folder()
+      // Another pick, defaults saved elsewhere or another folder came in under the question: it is asked again about those.
+      const stands = () => mine() && this.#draftPicks.get(runtime) === list && this.#draftsByRuntime[runtime] === held && folder() === cwd
+      const modelId = modelOf(known())?.id ?? 'model'
+      const top = [...newest.filter((one) => one.id === modelId), ...newest.filter((one) => one.id !== modelId)]
+      const tried = top.slice(0, first)
+      const picked = Object.fromEntries(tried.map((one) => [one.id, one.value]))
+      const from = base[modelId] ?? known().find((one) => one.id === modelId)?.currentValue
+      const switched = modelId in picked && picked[modelId] !== from
+      // What was chosen on this model before comes back with it.
+      const own = switched ? this.#draftsByModel[runtime]?.[String(picked[modelId])] ?? {} : {}
+      const asked = modelFirstValues({ ...base, ...own, ...picked }, known())
+      const params = { runtime, ...(cwd ? { cwd } : {}) }
+      let options: readonly ConfigOption[]
       try {
-        const options = await this.transport.request('runtime/sessionDefaults', {
-          runtime, ...(this.#snapshot.workspace?.path ? { cwd: this.#snapshot.workspace.path } : {}),
-          // Validate the accepted picks independently of the failed change.
-          values: this.#draftsByRuntime[runtime] ?? {},
-        })
-        if (this.#draftRevisions[runtime] !== revision) return this.#draftOptionsByRuntime[runtime] ?? []
-        await this.#rememberDraftDefaults(runtime, asked, options, id)
-        return options
-      } catch {
-        // Nothing answered at all: the control goes back to what was last known.
-        if (this.#draftRevisions[runtime] === revision && this.#snapshot.activeRuntime === runtime) {
-          const known = this.#draftOptionsByRuntime[runtime]
-          this.#patch({ draftOptions: known && known.length > 0 ? known : null })
+        options = await answered(this.transport.request('runtime/sessionDefaults', { ...params, values: asked }))
+        if (stands() && tried.length > 0) {
+          const recommended = draftRecommendations(options, asked)
+          if (Object.keys(recommended).length > 0) {
+            options = await answered(this.transport.request('runtime/sessionDefaults', {
+              ...params, values: modelFirstValues({ ...recommended, ...asked }, options),
+            }))
+          }
         }
-        return this.#draftOptionsByRuntime[runtime] ?? []
+      } catch (error) {
+        if (!mine() || tried.length === 0) return known()
+        if (!stands()) continue
+        // No answer is no answer for any of them: asking about each would only wait that many times longer.
+        if (error instanceof NoAnswer) { this.#refuseDraftPicks(runtime, top.map((one) => [one, error.message]), waiting); return known() }
+        if (tried.length > 1 && first === Infinity) { first = 1; continue }
+        this.#refuseDraftPicks(runtime, [[tried.at(-1)!, describe(error)]])
+        first = Infinity
+        continue
       }
+      if (!mine()) return known()
+      if (!stands()) continue
+      // What the runtime did with a pick is read off the list it answered
+      // with, not assumed from the call returning.
+      const values = kept(asked, options, known())
+      const refused = options.length > 0 ? tried.filter((one) => !(one.id in values)) : []
+      if (refused.length > 0) {
+        // A refused model leaves the others to be judged against the one that stays.
+        const model = refused.find((one) => one.id === modelId)
+        this.#refuseDraftPicks(runtime, (model ? [model] : refused).map((one) => [one, pickRefusal(options, one.id, one.value)]))
+        first = Infinity
+        continue
+      }
+      if (tried.length < top.length) { first = tried.length + 1; continue }
+      const setAside = switched && typeof from === 'string'
+        ? Object.entries(base).filter(([id, value]) => id !== modelId && values[id] !== value) : []
+      this.#keepForModel(runtime, switched ? String(picked[modelId]) : null, typeof from === 'string' ? from : null, Object.fromEntries(setAside))
+      // A message that waits says it itself: what its button showed is not what it would start on.
+      if (!newest.some((one) => one.start && !one.start.stopped)) {
+        for (const [id, value] of Object.entries(asked)) {
+          if (id in values || options.length === 0) continue
+          this.resultNotice('info', this.#leftOut(id, value, options, known(), setAside.some(([one]) => one === id) ? from : undefined))
+        }
+      }
+      this.#endDraftPicks(runtime, waiting)
+      if (tried.length > 0) this.#rememberStartingModel(runtime, cwd, options)
+      const saved = Object.fromEntries(Object.entries(asked).filter(([id]) => id in values || !setAside.some(([one]) => one === id)))
+      await this.#rememberDraftDefaults(runtime, saved, options, [...Object.keys(picked), ...setAside.map(([id]) => id)])
+      return options
     }
   }
 
-  /** A draft pick drawn on its control before the runtime has answered (`#setNewSessionDefault`). */
-  #showDraftPick(runtime: RuntimeId, id: string, value: OptionValue): void {
-    const shown = this.#snapshot.draftOptions
-    if (this.#snapshot.activeRuntime !== runtime || !shown) return
-    const option = shown.find((one) => one.id === id)
-    if (!option || option.disabled || option.currentValue === value) return
-    if (option.type === 'boolean' ? typeof value !== 'boolean'
-      : option.type !== 'select' || typeof value !== 'string' || !option.choices.some((choice) => choice.value === value && !choice.disabled)) return
-    this.#patch({ draftOptions: shown.map((one) => one === option ? { ...one, currentValue: value } as ConfigOption : one) })
+  /**
+   * A refused pick goes back to what was there before it, and one sentence
+   * says so. A Send that waits for the pick says it instead, with what became
+   * of the message (`#startDraft`).
+   */
+  #refuseDraftPicks(runtime: RuntimeId, refused: readonly (readonly [DraftPick, string])[], done: readonly DraftPick[] = refused.map(([pick]) => pick)): void {
+    for (const [pick, reason] of refused) pick.refusal = `Couldn't ${pick.words}: ${reason}`
+    this.#endDraftPicks(runtime, done)
+    this.#showDraft(runtime)
+    for (const [pick] of refused) if (!pick.start || pick.start.stopped) this.resultNotice('warning', pick.refusal!)
+  }
+
+  /** Settings the person chose on a model, set aside while the chosen model does not have them. */
+  #draftsByModel: ModelDrafts = {}
+
+  #keepForModel(runtime: RuntimeId, to: string | null, from: string | null, values: Readonly<Record<string, OptionValue>>): void {
+    if (to === null) return
+    const { [to]: _taken, ...others } = this.#draftsByModel[runtime] ?? {}
+    const models = from !== null && Object.keys(values).length > 0 ? { ...others, [from]: { ...others[from], ...values } } : others
+    this.#draftsByModel = { ...this.#draftsByModel, [runtime]: models }
+  }
+
+  /** What became of a saved setting that the list answered with does not have, and which model keeps it. */
+  #leftOut(id: string, value: OptionValue, options: readonly ConfigOption[], before: readonly ConfigOption[], keeper: OptionValue | undefined): string {
+    const option = findOption(options, id), earlier = findOption(before, id) ?? option
+    const model = modelOf(options)
+    const on = model ? valueName(model, model.currentValue) : 'The agent', label = earlier?.label ?? id
+    const name = typeof value === 'boolean' ? `${label} ${value ? 'on' : 'off'}` : valueName(earlier, value)
+    const said = option?.disabled ? ended(option.disabled) : !option ? `${on} has no ${label} setting.`
+      : `${on} does not offer ${name}, so ${label} is ${typeof option.currentValue === 'boolean' ? option.currentValue ? 'on' : 'off' : `on ${valueName(option, option.currentValue)}`}.`
+    return keeper === undefined ? said : `${said} ${valueName(modelOf(before), keeper)} keeps ${name}.`
+  }
+
+  /** What a pick asked for, in the words the person picked it by: a later list may no longer have them. */
+  #draftPickWords(runtime: RuntimeId, id: string, value: OptionValue): string {
+    const active = this.#snapshot.activeRuntime === runtime
+    const option = findOption((active ? this.#snapshot.draftOptions : null) ?? [], id) ?? findOption(this.#draftOptionsByRuntime[runtime] ?? [], id)
+    const label = option?.label ?? (id === 'model' ? 'Model' : id)
+    const listed = valueName(option, value)
+    return pickWords(label, value, listed !== value ? listed
+      : (active ? this.#snapshot.models.find((one) => one.id === value)?.displayName : undefined) ?? listed)
+  }
+
+  /** The draft's list as the runtime last declared it, kept while a waiting pick is drawn over it. */
+  #draftListed: readonly ConfigOption[] | null = null
+
+  /** Puts a declared list on the draft's controls, when the draft is this runtime's. */
+  #listDraft(runtime: RuntimeId, options: readonly ConfigOption[]): void {
+    if (this.#snapshot.activeRuntime !== runtime) return
+    this.#draftListed = options.length > 0 ? options : null
+    this.#showDraft(runtime)
+  }
+
+  /** What the runtime accepted, with the picks still waiting for its answer on top. */
+  #pickedDraftValues(runtime: RuntimeId): Readonly<Record<string, OptionValue>> {
+    const accepted = this.#draftsByRuntime[runtime] ?? {}, picks = this.#draftPicks.get(runtime)
+    return picks ? { ...accepted, ...Object.fromEntries(picks.map((one) => [one.id, one.value])) } : accepted
+  }
+
+  /** Draws the declared list and the waiting picks: the one place the draft's controls are drawn from. */
+  #showDraft(runtime: RuntimeId): void {
+    if (this.#snapshot.activeRuntime !== runtime) return
+    const picks = this.#draftPicks.get(runtime), listed = this.#draftListed
+    const draftOptions = picks && listed ? listed.map((option) => {
+      const pick = [...picks].reverse().find((one) => one.id === option.id)
+      return pick && refuseOptionValue(option, pick.value) === null ? { ...option, currentValue: pick.value } as ConfigOption : option
+    }) : listed
+    this.#patch({ draftOptions, draftValues: this.#pickedDraftValues(runtime) })
   }
 
   /**
@@ -11578,7 +11957,7 @@ export class AppStore {
         ...(one.type === 'select' ? { choices: one.choices.filter((choice) => choice.value === one.currentValue).map(({ value, label }) => ({ value, label })) } : {}),
       })),
     ]))
-    const patch = { draftValues: { ...this.#draftsByRuntime }, staleDraftDefaults: this.#snapshot.staleDraftDefaults, draftDefaultOptions }
+    const patch = { draftValues: { ...this.#draftsByRuntime }, draftModelValues: this.#draftsByModel, staleDraftDefaults: this.#snapshot.staleDraftDefaults, draftDefaultOptions }
     return this.#draftWrite = this.#draftWrite.then(() => this.#writePreference(patch, 'The draft options'))
   }
 
@@ -11910,19 +12289,27 @@ export class AppStore {
    *
    * `sendAt` times it: the host holds it until then, even on an idle
    * conversation (Send later).
+   *
+   * `start` is the press of Send this first message belongs to (`pressStart`).
+   * Without one, this call is the press.
    */
-  async queue(input: readonly UserContent[], key = this.#snapshot.activeSessionKey, sendAt?: number, onRefusal?: QueueRefusal, onStartSaved?: () => void, onStarted?: (key: SessionKey) => void): Promise<boolean> {
+  async queue(input: readonly UserContent[], key = this.#snapshot.activeSessionKey, sendAt?: number, onRefusal?: QueueRefusal, onStartSaved?: () => void, onStarted?: (key: SessionKey) => void, pressed?: FirstStart | null): Promise<boolean> {
+    let start: FirstStart | null = null
     if (!key) {
-      key = await this.#startDraft(input, sendAt, onStartSaved)
+      start = pressed ?? this.pressStart()
+      key = start && await this.#startDraft(start, input, sendAt, onStartSaved)
       if (!key) return false
       onStarted?.(key)
     }
-    if (!key || this.#snapshot.switchingConversations.has(key) || activeSegmentKey(this.#snapshot.conversationLineages, key) !== key) {
-      if (key) this.#dropFirstSend(key)
+    if (this.#snapshot.switchingConversations.has(key) || activeSegmentKey(this.#snapshot.conversationLineages, key) !== key) {
+      this.#dropFirstSend(key)
+      if (start) this.endStart(start)
       onRefusal?.('The conversation changed before the message could be sent.')
       return false
     }
     try {
+      // From here the agent may have it, so after a reload it is looked for in its conversation rather than sent again.
+      if (start) this.#keepStart(start, { delivery: 'unconfirmed' })
       await this.#withTranscriptOwner(key, () => this.transport.request('turn/queue', { ...address(key!), input, ...(sendAt === undefined ? {} : { sendAt }) }))
       return true
     } catch (error) {
@@ -11939,6 +12326,8 @@ export class AppStore {
       if (onRefusal) onRefusal(message, copy)
       else this.resultNotice('error', message, copy ? { label: 'Continue in a copy', run: copy } : undefined, undefined, subject)
       return false
+    } finally {
+      if (start) this.endStart(start)
     }
   }
 
@@ -12242,6 +12631,8 @@ export class AppStore {
         // Not asked here: that would start an idle agent at launch. The refresh that follows reads a running one.
         if (mine && Object.keys(mine).length > 0) this.#patch({ draftValues: mine })
       }
+      const byModel = preferences['draftModelValues']
+      if (typeof byModel === 'object' && byModel !== null && !Array.isArray(byModel)) this.#draftsByModel = byModel as ModelDrafts
       // The host's numbered list, read on every connect; a bare list only
       // from a host that sends none, and only until the host says more. A read
       // begun before a reconnect answers for the old host and is not taken.
@@ -12306,6 +12697,9 @@ export class AppStore {
           : [],
         panelsExpanded: Array.isArray(rawList?.panelsExpanded)
           ? rawList.panelsExpanded.filter((entry): entry is string => typeof entry === 'string')
+          : [],
+        expandedProjects: Array.isArray(rawList?.expandedProjects)
+          ? rawList.expandedProjects.filter((entry): entry is string => typeof entry === 'string')
           : [],
         othersOpen: rawList?.othersOpen === true,
         forgottenFolders: Array.isArray(rawList?.forgottenFolders)
@@ -14196,6 +14590,7 @@ export class AppStore {
     if (published.some(item => item.type === 'publication' && (item.reference.kind === 'branch' || item.reference.kind === 'pullRequest'))) for (const listener of this.#gitRecordListeners) listener()
   }
   #onEvent(runtime: RuntimeId, event: AgentEvent): void {
+    this.#noteTold(runtime, event)
     if (event.type === 'session/closed' || event.type === 'session/detached') this.#retainMovedFolderSession(sessionKey(runtime, event.sessionId), false)
     this.#notifyPublication(event)
     if (event.type === 'turn/completed' && sessionVisible(this.#snapshot, sessionKey(runtime, event.sessionId))) {
@@ -14363,7 +14758,7 @@ export class AppStore {
     // A streamed piece already sits in the one item it belongs to, and the rest
     // of the body is what this window held. Merging the two again walked the
     // whole history for every piece, so a long conversation answered slowly.
-    if (next !== existing) this.#setSession(next, event.type === 'item/delta' && existing.itemsLoaded)
+    if (next !== existing) this.#setSession(next, event.type === 'item/delta' && existing.itemsLoaded && 'piece')
     if (event.type === 'turn/completed') this.#noteModelOutcome(runtime, next, event.turn)
     if (event.type === 'session/options' && Object.keys(this.#draftsByRuntime[runtime] ?? {}).length > 0) {
       void this.newSessionDefaultsFor(runtime).catch(error => this.#tellDraftOptionsFailure(runtime, error, 'live'))
@@ -14426,8 +14821,44 @@ export class AppStore {
 
   readonly #pendingConversationNotices = new PendingConversationNotices()
 
-  /** `reconciled`: the body is already built on the held one, so it is put in place without the read merge. */
-  #setSession(session: Session, reconciled = false): void {
+  /** What was told of a conversation while an answer about it was on its way. `turns`: true for one that started since. */
+  readonly #toldMeanwhile = new Map<SessionKey, Set<{ readonly fields: Set<keyof Session>; readonly turns: Map<string, boolean> }>>()
+
+  #noteTold(runtime: RuntimeId, event: AgentEvent): void {
+    if (this.#toldMeanwhile.size === 0 || !('sessionId' in event) || !event.sessionId) return
+    const field: keyof Session | null = event.type === 'session/status' || event.type === 'session/closed' || event.type === 'session/detached' || event.type === 'error' ? 'status'
+      : event.type === 'usage/updated' ? 'usage' : event.type === 'session/title' ? 'title' : event.type === 'session/settings' ? 'settings'
+      : event.type === 'session/options' ? 'options' : event.type === 'session/memory' ? 'memory' : event.type === 'session/goal' ? 'goal' : null
+    const turn = 'turn' in event ? event.turn.id : 'turnId' in event ? event.turnId : null
+    for (const told of this.#toldMeanwhile.get(sessionKey(runtime, event.sessionId)) ?? []) {
+      if (field) told.fields.add(field)
+      if (turn) told.turns.set(turn, event.type === 'turn/started' || told.turns.get(turn) === true)
+    }
+  }
+
+  /**
+   * Asks for a conversation that may go on before the answer lands: a message sent while it is still opening. The answer
+   * can be older than what was told meanwhile, so that stays.
+   */
+  async #answerAbout<T extends Session>(key: SessionKey, ask: () => Promise<T>): Promise<T> {
+    const told = { fields: new Set<keyof Session>(), turns: new Map<string, boolean>() }, asking = this.#toldMeanwhile.get(key) ?? new Set()
+    this.#toldMeanwhile.set(key, asking.add(told))
+    try {
+      const answer = await ask(), held = this.#snapshot.sessions.get(key)
+      if (!held || (told.fields.size === 0 && told.turns.size === 0)) return answer
+      const next = { ...answer, ...Object.fromEntries([...told.fields].filter(field => held[field] !== undefined).map(field => [field, held[field]])) }
+      if (!answer.itemsLoaded) return next
+      const ours = new Map(held.turns.filter(turn => told.turns.has(turn.id)).map(turn => [turn.id, turn]))
+      const turns = answer.turns.map(turn => { const mine = ours.get(turn.id); return mine && turnHolds(mine, turn) ? mine : turn })
+      return { ...next, turns: [...turns, ...[...ours.values()].filter(turn => told.turns.get(turn.id) && !answer.turns.some(other => other.id === turn.id))] }
+    } finally {
+      asking.delete(told)
+      if (asking.size === 0) this.#toldMeanwhile.delete(key)
+    }
+  }
+
+  /** `reconciled`: the body is already built on the held one, so it is put in place without the read merge. A `piece` of an item is no new copy. */
+  #setSession(session: Session, reconciled: boolean | 'piece' = false): void {
     this.#transcriptChange++
     this.#transcriptAuthority.delete(sessionKey(session.runtime, session.id))
     this.#transcriptReceipts.delete(sessionKey(session.runtime, session.id))
@@ -14447,8 +14878,10 @@ export class AppStore {
     const read = existing?.archived !== undefined && session.archived === undefined
       ? { ...session, archived: existing.archived }
       : session
-    sessions.set(key, existing && !reconciled ? mergeRead(existing, read) : read)
+    const next = existing && !reconciled ? mergeRead(existing, read) : read
+    sessions.set(key, next)
     this.#patch({ sessions })
+    if (reconciled !== 'piece' && next.itemsLoaded && next.turns !== existing?.turns) this.#settleMissing(key, next.turns, existing?.turns ?? [])
   }
 
   /**

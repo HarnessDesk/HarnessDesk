@@ -44,7 +44,17 @@ afterEach(() => {
   container.remove()
 })
 
+/** Rows as wide as twenty-six letters, a letter being one pixel. */
+const narrowRows = () => {
+  const box = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    return { width: this.dataset.part === 'ruler' ? this.textContent!.length : this.dataset.slot === 'name-truncate' ? 26 : 0 } as DOMRect
+  })
+  onTestFinished(() => box.mockRestore())
+}
+const drawnName = (name: HTMLElement): string => name.dataset.cut ?? name.firstChild!.textContent!
+
 it('shows the beginning unless a displayed conversation in the same project shares it', async () => {
+  narrowRows()
   const store = new AppStore('ws://localhost:0/')
   const runtime = runtimeId('demo')
   const titles = [
@@ -55,6 +65,7 @@ it('shows the beginning unless a displayed conversation in the same project shar
     'Check the latest export',
     'Build the release for the store',
     'Write the migration notes for the library',
+    'Name the export after its day',
   ]
   const history = titles.map((title, index) => ({
     id: sessionId(`chat-${index}`), runtime, title, preview: null,
@@ -65,15 +76,21 @@ it('shows the beginning unless a displayed conversation in the same project shar
   await act(async () => root.render(<StoreProvider store={store}><SessionTree now={20} /></StoreProvider>))
   const row = (index: number) => [...container.querySelectorAll<HTMLButtonElement>('button[title]')]
     .find(button => button.title.startsWith(`${titles[index]} · `))
-  expect(row(0)?.querySelector('bdi')?.textContent).toBe(titles[0])
-  expect(row(1)?.querySelector('bdi')?.textContent).toBe(titles[1])
-  expect(row(2)?.querySelector('bdi')).toBeNull()
-  expect(row(3)?.querySelector('bdi')).toBeNull()
-  expect(row(6)?.querySelector('bdi')).toBeNull()
+  const names = () => new Map([...container.querySelectorAll<HTMLElement>('[data-slot="name-truncate"]')]
+    .map(name => [name.firstChild!.textContent, drawnName(name)]))
+  expect(names().get(titles[0]!)).toBe('Make a 12 … notes app')
+  expect(names().get(titles[1]!)).toBe('MAKE A 12 … calendar app')
+  // Its namesake is in another project, or not shown: the beginning is enough.
+  expect(names().get(titles[2]!)).toBe('Write the migration notes…')
+  expect(names().get(titles[3]!)).toBe('Build the release for the…')
   expect(row(5)).toBeUndefined()
-  act(() => [...container.querySelectorAll('button')].find(button => button.textContent === 'Show more')!.click())
-  expect(row(3)?.querySelector('bdi')?.textContent).toBe(titles[3])
-  expect(row(5)?.querySelector('bdi')?.textContent).toBe(titles[5])
+  await act(async () => {
+    [...container.querySelectorAll('button')].find(button => button.textContent === 'Show more')!.click()
+    // The store tells the screen once a frame.
+    await new Promise(done => setTimeout(done, 30))
+  })
+  expect(names().get(titles[3]!)).toBe('Build the release … demo')
+  expect(names().get(titles[5]!)).toBe('Build the release … store')
   expect(row(2)?.title).toContain(titles[2])
 })
 
@@ -348,13 +365,10 @@ it('uses the rendered room and indexed session names for virtual type-ahead', ()
     workspaces: [{ path: '/repo', name: 'repo', lastOpenedAt: 1 }], history: [renamed, ...rest],
     sessions: new Map([[sessionKey(renamed.runtime, renamed.id), { ...renamed, title: 'Stale runtime title' }]]),
     teams: new Map([[board.id, board]]), goals: new Map([[board.id, goal]]),
+    listPrefs: { ...emptySnapshot().listPrefs, expandedProjects: ['/repo'] },
   } as unknown as AppSnapshot
   const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
   act(() => root.render(<StoreProvider store={store}><SessionTree now={3} /></StoreProvider>))
-  for (let page = 0; page < 1; page += 1) {
-    const more = [...container.querySelectorAll<HTMLButtonElement>('[data-slot="sidebar-menu-button"]')].find((one) => /more$/.test(one.textContent?.trim() ?? ''))!
-    act(() => more.click())
-  }
   const project = container.querySelector<HTMLElement>('[data-virtual-project="true"][data-virtual-labels]')!
   const labels = JSON.parse(project.dataset.virtualLabels ?? '[]') as string[]
   expect(labels).toContain('Chosen conversation name')
@@ -385,9 +399,17 @@ it('moves into an unmounted windowed conversation and mounts it before focusing'
     id: `session-${index}`, runtime: runtime.id, title: `Session${index}`, preview: null, cwd: '/repo',
     status: { type: 'notLoaded' }, createdAt: 1, updatedAt: index, archived: false,
   }) as unknown as SessionSummary
-  const snapshot = { ...emptySnapshot(), status: 'open', activeRuntime: runtime.id,
+  let snapshot = { ...emptySnapshot(), status: 'open', activeRuntime: runtime.id,
     runtimes: [runtime], history: Array.from({ length: 60 }, (_, index) => summary(index)) } as unknown as AppSnapshot
-  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
+  const listeners = new Set<() => void>()
+  const store = {
+    subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener) }, getSnapshot: () => snapshot,
+    loadWorktrees: async () => {},
+    setProjectExpanded: (folders: readonly string[]) => {
+      snapshot = { ...snapshot, listPrefs: { ...snapshot.listPrefs, expandedProjects: folders } }
+      listeners.forEach((listener) => listener())
+    },
+  } as unknown as AppStore
   act(() => root.render(<StoreProvider store={store}><SessionTree now={3} /></StoreProvider>))
 
   const more = () => [...container.querySelectorAll<HTMLButtonElement>('[data-slot="sidebar-menu-button"]')]
@@ -689,6 +711,11 @@ const treeWith = (
     getSnapshot: () => snapshot,
     toggleCollapsed: vi.fn(),
     setOthersOpen: vi.fn(),
+    loadWorktrees: async () => {},
+    setProjectExpanded: (folders: readonly string[], expanded: boolean) => {
+      snapshot = { ...snapshot, listPrefs: { ...snapshot.listPrefs, expandedProjects: expanded ? [...folders] : [] } }
+      listeners.forEach((listener) => listener())
+    },
     openTeamRoom: vi.fn(),
     setTeamFramePage: vi.fn(),
     openSession: vi.fn(),
@@ -869,6 +896,7 @@ it('draws a pinned conversation once in Pinned, preserving pin order and hiding 
 })
 
 it('compares visible pinned and unpinned titles in their own project', () => {
+  narrowRows()
   const first = summary({ id: 'notes', title: 'Prepare the launch notes for the web app' })
   const second = summary({ id: 'desktop', title: 'Prepare the launch notes for the desktop app' })
   const unrelated = summary({ id: 'mobile', title: 'Prepare the launch notes for the mobile app', cwd: '/other' })
@@ -876,14 +904,15 @@ it('compares visible pinned and unpinned titles in their own project', () => {
   const pin = (...rows: SessionSummary[]) => update({
     listPrefs: { ...store.getSnapshot().listPrefs, pinnedSessions: rows.map(row => sessionKey(row.runtime, row.id)) },
   })
-  const endings = () => [...container.querySelectorAll('[data-region="session-row"] bdi')].map(row => row.textContent)
-  expect(endings()).toEqual([first.title, second.title])
+  const endings = () => [...container.querySelectorAll<HTMLElement>('[data-region="session-row"] [data-slot="name-truncate"]')].map(drawnName).filter(name => name.includes(' … '))
+  const web = 'Prepare the … web app', desktop = 'Prepare the … desktop app'
+  expect(endings()).toEqual([web, desktop])
   pin(first, unrelated)
   const pinned = container.querySelector('[data-sidebar-band="pinned"]')!
-  expect(pinned.querySelector('bdi')?.textContent).toBe(first.title)
-  expect(endings()).toEqual([first.title, second.title])
+  expect(drawnName(pinned.querySelector('[data-slot="name-truncate"]')!)).toBe(web)
+  expect(endings()).toEqual([web, desktop])
   pin(first, second, unrelated)
-  expect(endings()).toEqual([first.title, second.title])
+  expect(endings()).toEqual([web, desktop])
   update({ listPrefs: { ...store.getSnapshot().listPrefs, collapsed: ['/repo'], pinnedSessions: [sessionKey(first.runtime, first.id)] } })
   expect(endings()).toEqual([])
 })

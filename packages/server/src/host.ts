@@ -78,6 +78,7 @@ import { LoadoutStore, LoadoutRecorder } from './loadouts.js'
 import { readKeptTranscriptFile } from './kept-transcript.js'
 import { Storage } from './storage.js'
 import { SessionWorktrees } from './session-worktrees.js'
+import { WorktreesWithChats } from './worktree-chats.js'
 import { Walkthroughs } from './walkthrough.js'
 import { ReviewBase } from './review-base.js'
 import { queueTurn, sendTurn } from './methods/turns.js'
@@ -419,7 +420,7 @@ import { transcriptSessionFacts, TranscriptSaveRefusedError, TranscriptStore } f
 import { conflictsWithRunningPrompt, reconcileProseReplay, replayDifferences } from './reconcile-prose.js'
 import { adoptNativeReplay, replayCoversPeople } from './adopt-replay.js'
 import { HistoryImport } from './history-import.js'
-import { SESSION_REMOVE_UNDO_MS, SessionIndex } from './session-index.js'
+import { SESSION_REMOVE_UNDO_MS, SessionIndex, type SessionWorktreeRecord } from './session-index.js'
 import { SessionIndexRepos } from './session-index-repos.js'
 import { InsightPlane } from './insight/plane.js'
 import { IntakePlane, type IntakeTimers } from './intake/plane.js'
@@ -1240,6 +1241,8 @@ export class Host {
   readonly #proposedApi: ProposedApiSwitch
   readonly #pluginReload: PluginReloadSwitch
   readonly #worktrees: Worktrees
+  /** The same worktrees as a window lists them, with whose each is and what is known of its work. */
+  readonly #listedWorktrees: WorktreesWithChats
   readonly #laneStore: LaneStore
   readonly #lanes: LaneAllocator
   readonly #harnessDeskAccount: HarnessDeskAccount
@@ -1658,15 +1661,18 @@ export class Host {
       this.#rootsJudge.judge(record)
     })
     this.registry.onQueueChanged((record, previous) => {
-      if (this.#disposed || (record.queue.status !== 'paused' && previous.status !== 'paused')) return
+      const { byReplies: _, ...queue } = record.queue
+      if (this.#disposed || ![queue, previous].some(one => one.status === 'paused' || one.messages.some(message => message.held))) return
       // Dispatch admissions belong to the original process. Only replies from the person can be kept.
-      const messages = record.queue.messages.filter(message => message.person && message.state === 'queued' &&
+      const messages = queue.messages.filter(message => message.person && message.state === 'queued' &&
         !message.fixed && !this.registry.queuedAdmission(record, message.id))
       const held = messages.flatMap(({ id }) => {
         const hold = this.registry.queuedHold(record, id)
         return hold ? [{ id, ...(hold.sender === undefined ? {} : { sender: hold.sender }) }] : []
       })
-      try { this.#sessionIndex.savePausedReplies(record.runtime, record.session.id, { ...record.queue, messages }, held) }
+      // A held reply is kept while an older one still goes. After a restart they all wait for the person.
+      const reason = messages.find(message => message.held)?.held
+      try { this.#sessionIndex.savePausedReplies(record.runtime, record.session.id, { ...queue, messages, ...(queue.status === 'waiting' && reason ? { status: 'paused', reason } : {}) }, held) }
       catch { this.#logger.warn('a paused reply could not be saved') }
     })
     this.registry.onHandleRetired((record, hadTasks) => {
@@ -1722,7 +1728,7 @@ export class Host {
       this.#logger.warn('runtime observations could not be saved or read', { error: String(error) })
     })
     this.#goalStore = new GoalStore(this.#state.directory)
-    this.#worktrees = new Worktrees(this.#state.directory, tree => this.#sessionIndex.endWorktrees(tree))
+    this.#worktrees = new Worktrees(this.#state.directory)
     this.#laneStore = new LaneStore(this.#state.directory)
     this.#lanes = new LaneAllocator({
       list: () => this.#laneStore.list(),
@@ -1733,7 +1739,7 @@ export class Host {
         /* A Goal pinned to a commit cuts every lane from that commit, never from whatever the project has checked out;
            a card handed one predecessor's finished work cuts its lane from that work's commit instead (#1053). */
         const from = base ?? document.goal.at
-        const checkout = await this.#worktrees.create(document.goal.cwd, { name: `lane-${id}`, ...(from ? { base: from } : {}) })
+        const checkout = await this.#listedWorktrees.create(document.goal.cwd, { name: `lane-${id}`, ...(from ? { base: from } : {}) })
         if (!checkout.branch) throw new Error('The lane checkout has no branch. Its reservation was kept.')
         return { cwd: checkout.path, branch: checkout.branch }
       },
@@ -1853,6 +1859,7 @@ export class Host {
       if (change.resolveRepos !== false) this.#measureSessionFolders(firstPage.data)
       this.#push({ method: 'session/indexChanged', params: { pinnedSessions: this.#sessionIndex.pins(), upserted: change.upserted.filter(row => this.#runtimes.has(row.runtime)).map(row => this.#indexStatus(row)), removed: change.removed, firstPageCursor: firstPage.nextCursor ?? null } })
     })
+    this.#listedWorktrees = new WorktreesWithChats(this.#state.directory, this.#sessionIndex)
     this.#sessionWorktrees = new SessionWorktrees(this.#sessionIndex, this.#state.directory, path =>
       this.registry.all().some(({ session, running }) => (isBusy(session) || running.size > 0) &&
         worktreePathWithin(path, canonicalPath(session.cwd))),
@@ -8905,6 +8912,8 @@ export class Host {
       briefs: this.#sessionIndex,
       observe: listener => this.addBroadcaster(listener),
       sessionIndex: {
+        get: (runtime, id) => this.#sessionIndex.get(runtime, id),
+        everIn: (path) => this.#sessionIndex.everIn(path),
         simulatorStatus: udid => this.#sessionIndex.simulatorStatus(udid),
         removeSimulator: (udid, remove) => this.#sessionIndex.removeSimulator(udid, remove),
         turnReverted: (runtime, id, turn) => this.#sessionIndex.turnReverted(runtime, id, turn),
@@ -9063,7 +9072,7 @@ export class Host {
         this.#flushSessionIndex(runtime, id)
         return this.#sessionIndex.allowServers(runtime, id) && 'always'
       },
-      worktrees: this.#worktrees,
+      worktrees: this.#listedWorktrees,
       sessionWorktrees: this.#sessionWorktrees,
       reviewBase: this.#reviewBase,
       walkthroughs: this.#walkthroughs,
@@ -9491,7 +9500,7 @@ export class Host {
         nextId: () => this.#nextQueuedId(),
         retiredPersonSeat: (record) => this.#retiredPersonSeat(record),
         busy: (record) => this.#queueBusy(record),
-        sendNow: (record, input, held, effectStarted, admitLive, personSeat) => this.#sendNow(record, input, held, effectStarted, admitLive, personSeat),
+        sendNow: (record, input, held, effectStarted, admitLive, personSeat, older) => this.#sendNow(record, input, held, effectStarted, admitLive, personSeat, older),
         sendQueuedNow: (record, id, how) => this.#sendQueuedNow(record, id, how),
         goesNext: (record, id, how) => this.#refusalReasonNext(record, id, how.steer),
         stopHolds: (record) => this.#personStopHolds(record),
@@ -12128,6 +12137,35 @@ export class Host {
     }
     this.#runRecordWrite(write()
       .catch((error: unknown) => this.#logger.warn('a turn\'s changed files could not be added to the run record', { error: describeError(error) })))
+  }
+
+  /**
+   * The worktree a conversation works in. One sent to at once has no record of its own yet: the nearest worktree its
+   * folder is in, as another conversation there has it on record, is the same one.
+   */
+  #presentWorktree(record: SessionRecord): SessionWorktreeRecord | null {
+    const own = this.#sessionIndex.worktree(record.runtime, record.session.id)
+    if (own) return own.state === 'present' ? own : null
+    for (let at = record.session.cwd; isAbsolute(at); at = dirname(at)) {
+      const other = this.#sessionIndex.worktreesAt(at).find(one => one.state === 'present')
+      if (other || at === dirname(at)) return other ?? null
+    }
+    return null
+  }
+
+  /**
+   * What a turn does to what is known of the work in its worktree: nothing is while it runs, and it is looked at once
+   * when it ends. A turn anywhere in a project may have merged what another worktree holds, so that is asked as well.
+   */
+  #worktreeTurn(record: SessionRecord, now: 'started' | 'ended'): void {
+    const tree = this.#presentWorktree(record)
+    if (now === 'started') { if (tree) this.#listedWorktrees.turnStarted(tree); return }
+    const shared = tree && this.registry.all().some(other => other !== record && isBusy(other.session) &&
+      this.#presentWorktree(other)?.path === tree.path)
+    const root = tree?.root ?? this.#sessionIndex.get(record.runtime, record.session.id)?.repo?.root
+    // The last conversation to end its turn in a worktree is the one that asks.
+    const asked = tree && !shared ? this.#listedWorktrees.turnEnded(tree) : root ? this.#listedWorktrees.settled(root) : null
+    void asked?.catch((error: unknown) => this.#logger.warn('what a turn left in its worktree could not be read', { error: describeError(error) }))
   }
 
   /** A run record line on its way, held until it is written so the quit can wait for it. */
@@ -14772,7 +14810,11 @@ export class Host {
    * waiting time (`SendLaterAlarm`); it lives in memory with the queue, so a
    * timed message is sent only while the host is running.
    */
-  readonly #sendLater = new SendLaterAlarm(() => this.#sendLaterRang())
+  readonly #sendLater = new SendLaterAlarm(() => {
+    this.#sendLaterRang()
+    // A held reply whose time has come goes nowhere, and the windows are told that it waits for the person.
+    for (const record of this.registry.all()) if (record.queue.byReplies) this.#pushQueue(record)
+  })
 
   /** When the alarm rings next, or null while nothing is timed. For tests and diagnostics. */
   get sendLaterAt(): number | null { return this.#sendLater.at }
@@ -14826,8 +14868,14 @@ export class Host {
    */
   readonly #sendingNow = new Map<string, { readonly queued: boolean; turn?: TurnId }>()
 
+  /** Tells the message sent last that another has gone: a reply queued from now on is behind that one. */
+  readonly #nextSend = new WeakMap<SessionRecord, () => void>()
+
   #markSendPending(record: SessionRecord, queued: boolean) {
     const key = recordKey(record)
+    let waiting: ReadonlySet<string> | undefined
+    this.#nextSend.get(record)?.()
+    this.#nextSend.set(record, () => { waiting = new Set(record.queue.messages.map(message => message.id)) })
     // The mark is owned: only the send that set it may take it off. A send
     // whose deadline passed, and whose agent then answered after a later send
     // had marked the same conversation, must not clear the later one's mark.
@@ -14852,6 +14900,7 @@ export class Host {
     let deadline = queued ? undefined : backstop()
     return {
       release,
+      behind: (id: string) => waiting?.has(id) ?? true,
       accepted: (turn: TurnId) => {
         mark.turn = turn
         if (record.running.has(turn) || record.session.turns.some(one => one.id === turn && one.status !== 'inProgress')) release()
@@ -14874,10 +14923,10 @@ export class Host {
    * a second one asking the same question again.
    */
   async #sendNow(record: SessionRecord, input: readonly UserContent[], held?: AgentSession, effectStarted?: EffectStarted,
-    admitLive?: DispatchAdmission<AgentSession>, personSeat: string | null = null): Promise<TurnId> {
+    admitLive?: DispatchAdmission<AgentSession>, personSeat: string | null = null,
+    // Words already waiting when this message was sent wait for the turn before it, not for this one.
+    older: ReadonlySet<string> = new Set(record.queue.messages.map(message => message.id))): Promise<TurnId> {
     if (this.#sendingNow.get(recordKey(record))?.queued) throw new Error('A queued reply is still starting. Wait for it before sending.')
-    // Words already waiting wait for the turn before this message, not for this one.
-    const first = !hasDueQueued(record)
     const pending = this.#markSendPending(record, false)
     this.#nameByOpening(record, input)
     let sendStarted = false
@@ -14916,7 +14965,13 @@ export class Host {
     } catch (error) {
       pending.release()
       // Only a definite refusal: words that may have arrived can still start their turn.
-      if (!sendStarted || agentRefused(error)) this.#afterRefusedSend(record, sendStarted && first ? describeError(error) : null)
+      if (!sendStarted || agentRefused(error)) {
+        if (sendStarted && record.queue.messages.length > 0) {
+          this.registry.holdBehind(record, id => !older.has(id) && pending.behind(id), describeError(error))
+          this.#pushQueue(record)
+        }
+        this.#afterRefusedSend(record, null)
+      }
       if (sendStarted) await admitLive?.dispatchUnconfirmed?.().catch(() => this.#logger.warn('Lead chat recovery could not settle an unconfirmed send'))
       throw error
     }
@@ -15086,6 +15141,10 @@ export class Host {
       if (this.#turnInFlight(record)) {
         if (how.steer && !this.registry.queuedAdmission(record, id)) {
           await this.#steerQueued(record, id)
+          // The held replies follow. A stop of the whole queue still holds them.
+          record.queue = { ...record.queue, messages: record.queue.messages.map(one => one.held ? { ...one, held: null } : one) }
+          this.#pushQueue(record)
+          void this.#drain(record)
           return
         }
         await how.stop()
@@ -15190,6 +15249,7 @@ export class Host {
   async #drain(record: SessionRecord): Promise<void> {
     const key = recordKey(record)
     let cancelled = false
+    let reconsider = false
     let accepted: TurnId | undefined
     let explicitRefusal: string | null = null
     const stop = this.#queueStops.get(record)
@@ -15244,7 +15304,6 @@ export class Host {
       this.#pushQueue(record)
       let sendStarted = false
       let releaseSend: (() => void) | undefined
-      let reconsider = false
       let sendingAdmission: DispatchAdmission<AgentSession> | undefined
       try {
         await this.#dispatch({ runtime: record.runtime, sessionId: record.session.id }, async current => {
@@ -15282,7 +15341,7 @@ export class Host {
         })
         if (accepted && explicit && !stopped() && !record.queue.unconfirmedSend) {
           const ended = record.session.turns.find(turn => turn.id === accepted && turn.status !== 'inProgress')
-          if (!ended || ended.status === 'completed') this.registry.resumeQueue(record)
+          if (!ended || ended.status === 'completed') this.registry.resumeQueue(record, one => Boolean(one.held))
         }
         if (sendStarted || cancelled) this.registry.cancelQueued(record, sending.id)
         this.#pushQueue(record)
@@ -15351,7 +15410,7 @@ export class Host {
       if (!this.#disposed) void this.#carryOn.reachable(String(record.runtime), String(record.session.id)).catch(() => {})
       const ended = accepted && record.session.turns.some(turn => turn.id === accepted && turn.status !== 'inProgress')
       // After a message taken back, the rest waits while the agent still reports work: its idle signal drains then.
-      const next = (cancelled || stopped() || this.#priorityReply(record) !== undefined) && !this.#queueBusy(record)
+      const next = (cancelled || reconsider || stopped() || this.#priorityReply(record) !== undefined) && !this.#queueBusy(record)
       if (ended || (!accepted && next)) void this.#drain(record)
       else if (explicitRefusal !== null) this.#afterRefusedSend(record, explicitRefusal)
       // An accepted reply's own turn looks again when it ends.
@@ -15368,9 +15427,8 @@ export class Host {
   }
 
   /**
-   * A message sent straight out, and refused. What was queued behind it was waiting for its turn, and none is coming:
-   * after the agent's own `refusal` it is held with that reason, as behind a refused reply. Without one the refusal
-   * was that message's alone, and the next one goes.
+   * A message that went past the queue, and was refused: no turn of its own is coming. After a refused Send now the
+   * queue is held with the `refusal`. Without one the next reply goes, past those held behind a message sent straight out.
    */
   #afterRefusedSend(record: SessionRecord, refusal: string | null): void {
     if (this.#disposed) return
@@ -16007,6 +16065,8 @@ export class Host {
       session = structuredClone({ ...record.session, turns, itemsLoaded: true })
     }
     const identity = createHash('sha256').update(canonicalTranscriptBody(session.turns).canonical).digest('hex')
+    // The limits a person set are the host's to say, here as in every other telling of a conversation.
+    session = grantedSession(session, (at) => this.#grantViewOf(String(at.runtime), String(at.sessionId)))
     return { session, identity, watermark: { epoch: this.#transcriptEpoch, generation: record.bodyGeneration,
       revision: record.bodyRevision, sequence: this.#transcriptSequences.get(record) ?? 0 } }
   }
@@ -17451,6 +17511,7 @@ export class Host {
       // The opened row already owns its Team facts. Promotion publishes it immediately;
       // ordinary metadata follows the settle window without another dispatch lookup.
       this.#sessionIndex.promote(runtime, record.session.id)
+      this.#worktreeTurn(record, 'started')
       this.#openedToRead.delete(recordKey(record))
       this.#rememberPicks(record)
       const key = recordKey(record), pending = this.#sendingNow.get(key)
@@ -17506,7 +17567,10 @@ export class Host {
       this.#recordSessionIndex(record.session, event.type === 'turn/completed' || event.type === 'session/started' || event.type === 'session/title')
       // last_completed_turn makes replayed completion observations inert.
       if (event.type === 'turn/completed') this.#sessionIndex.completed(runtime, record.session.id, Date.now(), String(event.turn.id))
-      if (ranHere && event.type === 'turn/completed') this.#recordTurnFiles(record, String(event.turn.id))
+      if (ranHere && event.type === 'turn/completed') {
+        this.#recordTurnFiles(record, String(event.turn.id))
+        this.#worktreeTurn(record, 'ended')
+      }
     }
     // The numbers moved because a turn just spent some: re-read that agent
     // only, and only when someone could be looking. Cheaper and fresher than
@@ -20015,7 +20079,7 @@ export class Host {
           // asked about as it goes, and the person's own are the person's, whoever lets them go on.
           if (effectStarted?.whenDelivered) this.registry.answerForRestored(record, effectStarted.whenDelivered)
           else this.registry.releaseHolds(record)
-          this.registry.resumeQueue(record)
+          this.registry.resumeQueue(record, () => true)
           this.#pushQueue(record)
           if (!this.#queueBusy(record)) void this.#drain(record)
         }
@@ -20044,7 +20108,7 @@ export class Host {
           effectStarted?.()
           if (effectStarted?.whenDelivered) this.registry.answerForRestored(record, effectStarted.whenDelivered)
           else this.registry.releaseHolds(record)
-          this.registry.resumeQueue(record)
+          this.registry.resumeQueue(record, () => true)
           this.#pushQueue(record)
           // Mid-turn, the turn's end sends the head; idle, it goes now, as the desk's Send now on a held queue does.
           if (!this.#queueBusy(record)) void this.#drain(record)

@@ -107,7 +107,7 @@ const requestSpy = (store: AppStore, handlers: Partial<Record<HostMethodName, (p
   vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName, params: unknown) => {
     const handler = handlers[method]
     if (handler) return handler(params)
-    return null
+    return method === 'worktree/list' ? [] : null
   }) as never)
 
 const pointer = (target: EventTarget, type: string, pointerId = 3) => act(() => {
@@ -1265,7 +1265,7 @@ it('retires Start during a policy edit and ignores an older refused render', asy
 
 it('Just a Team starts through selected-project admission instead of generic Goal creation', async () => {
   const store = new AppStore('ws://localhost:0/')
-  const team = { goal: { id: 'team-1', revision: 0 }, board: { id: 'team-1', members: [], intents: [] } } as unknown as import('@harnessdesk/protocol').GoalView
+  const team = { goal: { id: 'team-1', revision: 0 }, members: [], board: { id: 'team-1', members: [], intents: [] } } as unknown as import('@harnessdesk/protocol').GoalView
   const spy = requestSpy(store, { 'flow/catalog': () => [], 'agent/list': () => [], 'goal/create': () => team, 'goal/start': () => team })
   vi.spyOn(store, 'loadAgents').mockResolvedValue(undefined)
   vi.spyOn(store, 'teamAdd').mockResolvedValue({ id: 1 } as never)
@@ -1295,7 +1295,7 @@ const plainSeats = async (entries: AgentEntry[], root = '/repo') => {
   })
   await store.openWorkspace(workspace.path)
   await store.loadAgents()
-  const start = vi.spyOn(store, 'startTeam').mockResolvedValue({ goal: { id: 'team' } } as import('@harnessdesk/protocol').GoalView)
+  const start = vi.spyOn(store, 'startTeam').mockResolvedValue({ goal: { id: 'team' }, members: [] } as unknown as import('@harnessdesk/protocol').GoalView)
   const add = vi.spyOn(store, 'teamAdd').mockResolvedValue({ id: 1 } as never)
   const seat = vi.spyOn(store, 'seatGoal').mockResolvedValue({} as never)
   vi.spyOn(store, 'openGoal').mockImplementation(() => {})
@@ -1434,7 +1434,7 @@ it('Just a Team can retry a refused seat as soon as the fresh roster arrives whi
       if (++attempts === 1) throw new Error('Seat is busy.')
       return { id: 'accepted', board: 'team' }
     },
-    'goal/read': () => ({ goal: { id: 'team', revision: 1 }, board: { id: 'team' } }),
+    'goal/read': () => ({ goal: { id: 'team', revision: 1 }, members: [], board: { id: 'team', intents: [] } }),
   })
   try {
     await act(async () => teamChoice('Reviewer')!.click())
@@ -1463,7 +1463,7 @@ it('Just a Team creates a flow-less Team with the typed completion sentence', as
   const store = new AppStore('ws://localhost:0/')
   const spy = requestSpy(store, { 'flow/catalog': () => [], 'agent/list': () => [] })
   vi.spyOn(store, 'loadAgents').mockResolvedValue(undefined)
-  const create = vi.spyOn(store, 'startTeam').mockResolvedValue({ goal: { id: 'team-1' } } as import('@harnessdesk/protocol').GoalView)
+  const create = vi.spyOn(store, 'startTeam').mockResolvedValue({ goal: { id: 'team-1' }, members: [] } as unknown as import('@harnessdesk/protocol').GoalView)
   const open = vi.spyOn(store, 'openGoal').mockImplementation(() => {})
   const add = vi.spyOn(store, 'teamAdd').mockResolvedValue({ id: 1 } as never)
   const { onClose } = render(store)
@@ -2171,7 +2171,7 @@ it('a form over another page reopens a folder that became a Git project without 
   vi.spyOn(store, 'loadAgents').mockResolvedValue(undefined)
   const start = vi.spyOn(store, 'startTeam').mockImplementation(async () => {
     if (!opened) throw new Error(refusal)
-    return { goal: { id: 'team-1' } } as import('@harnessdesk/protocol').GoalView
+    return { goal: { id: 'team-1' }, members: [] } as unknown as import('@harnessdesk/protocol').GoalView
   })
   const navigate = vi.spyOn(store, 'openWorkspace')
   vi.spyOn(store, 'teamAdd').mockResolvedValue({ id: 1 } as never)
@@ -2220,7 +2220,7 @@ it.each(['try', 'preview', 'folder'])('Just a Team reopens a changed checkout af
   vi.spyOn(store, 'loadAgents').mockResolvedValue(undefined)
   const start = vi.spyOn(store, 'startTeam').mockImplementation(async () => {
     if (!opened) throw new Error(refusal)
-    return { goal: { id: 'team-1' } } as import('@harnessdesk/protocol').GoalView
+    return { goal: { id: 'team-1' }, members: [] } as unknown as import('@harnessdesk/protocol').GoalView
   })
   const openWorkspace = vi.spyOn(store, 'openWorkspace')
   const add = vi.spyOn(store, 'teamAdd').mockResolvedValue({ id: 1 } as never)
@@ -2281,7 +2281,7 @@ it.each(['catalogue', 'create'])('Just a Team recovers a %s refusal and keeps th
   vi.spyOn(store, 'loadAgents').mockResolvedValue(undefined)
   const create = vi.spyOn(store, 'startTeam').mockImplementation(async () => {
     if (!opened) throw new Error(refusal)
-    return { goal: { id: 'team-1' } } as import('@harnessdesk/protocol').GoalView
+    return { goal: { id: 'team-1' }, members: [] } as unknown as import('@harnessdesk/protocol').GoalView
   })
   const add = vi.spyOn(store, 'teamAdd').mockResolvedValue({ id: 1 } as never)
   vi.spyOn(store, 'openGoal').mockImplementation(() => {})

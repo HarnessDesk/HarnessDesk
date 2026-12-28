@@ -216,6 +216,8 @@ export interface QueuedMessage {
    * usual. A timed message holds only itself; untimed ones behind it go past.
    */
   readonly sendAt?: number
+  /** Why it waits for the person: the agent refused the message it was behind. Null once the person has let it go. */
+  readonly held?: string | null
 }
 
 /** How far ahead a message can be timed: a week. */
@@ -251,6 +253,15 @@ export interface SessionQueue {
   readonly reason?: string | null
   /** A queued Lead message left without a receipt. This pause can outlast the last waiting reply. */
   readonly unconfirmedSend?: true
+  /** Paused only by its replies' own holds (`queueAt`): read from them each time, never kept. */
+  readonly byReplies?: true
+}
+
+/** The queue as it stands at `now`: also paused, with the agent's reason, while every reply that is due is held. */
+export const queueAt = (queue: SessionQueue, now: number): SessionQueue => {
+  if (queue.status === 'paused' || !queue.messages.some(message => message.held)) return queue
+  const due = queue.messages.filter(message => isDueQueued(message, now))
+  return due[0]?.held && due.every(message => message.held) ? { ...queue, status: 'paused', reason: due[0].held, byReplies: true } : queue
 }
 
 /** An empty queue — what every session starts with, and returns to. */
@@ -637,6 +648,20 @@ export interface SessionWorktree {
   readonly path: string
   readonly branch: string | null
   readonly state: 'present' | 'removed' | 'kept'
+  /** Known to hold nothing more to merge: committed, and in the branch it was made from. Absent also while that is not known. */
+  readonly done?: true
+  /** The conversation it was made for, when that is another one: this one came to it later. */
+  readonly madeFor?: WorktreeChat
+}
+
+/** Whose a worktree is, in what names it: a worktree's own folder and branch may be named by an id. */
+export interface WorktreeChat {
+  readonly runtime: RuntimeId
+  readonly sessionId: SessionId
+  readonly title: string | null
+  readonly preview: string | null
+  /** When it started; once it was deleted, when it was last used, or null where not even that is left. */
+  readonly createdAt: number | null
 }
 
 /** The lightweight row shown in the sidebar; never carries a transcript. */

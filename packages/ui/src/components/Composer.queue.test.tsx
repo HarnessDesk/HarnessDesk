@@ -547,7 +547,7 @@ describe('the composer while a turn is running', () => {
     expect(textarea().value).toBe('Keep these newer words here')
   })
 
-  it('restores path attachments when the first send is refused before a session exists', async () => {
+  it('keeps the words and path attachments in the box when the first send is refused before a session exists', async () => {
     calls.queue.mockImplementationOnce(async () => false)
     mount({ busy: false, key: null })
     const draftKey = newSessionDraftKey(mountedSnapshot)
@@ -563,17 +563,13 @@ describe('the composer while a turn is running', () => {
       await Promise.resolve()
     })
 
-    expect(textarea().value).toBe('')
-    const recovery = mountedSnapshot.recoverableDrafts.get(draftKey)?.[0]
-    expect(recovery).toMatchObject({
+    expect(textarea().value).toBe('first message with a file')
+    expect(container.textContent).toContain('spec.md')
+    expect(draftsOf(mountedStore).live(draftKey)).toMatchObject({
       text: 'first message with a file',
       attachments: [{ name: 'spec.md', kind: 'file' }],
     })
-    const restore = [...container.querySelectorAll('button')].find((button) => button.textContent?.includes('Restore'))
-    expect(restore).toBeDefined()
-    act(() => restore?.click())
-    expect(textarea().value).toBe('first message with a file')
-    expect(container.textContent).toContain('spec.md')
+    expect(mountedSnapshot.recoverableDrafts.get(draftKey) ?? []).toEqual([])
   })
 
   it('keeps a refused first send and its error with the conversation that refused it', async () => {
@@ -624,7 +620,8 @@ describe('the composer while a turn is running', () => {
       await act(async () => { enter() })
       await paint()
       expect(store.getSnapshot().activeSessionKey).toBe(sessionKey(agent.id, first.id))
-      expect(restoreButton()).toBeDefined()
+      expect(textarea().value).toBe(firstWords)
+      expect(restoreButton()).toBeUndefined()
       expect(container.textContent).toContain('Message not sent')
       expect(container.textContent).toContain(refusal)
 
@@ -651,8 +648,7 @@ describe('the composer while a turn is running', () => {
       expect(store.getSnapshot().activeSessionKey).toBe(sessionKey(agent.id, first.id))
       expect(container.textContent).toContain('Message not sent')
       expect(container.textContent).toContain(refusal)
-      expect(restoreButton()).toBeDefined()
-      act(() => restoreButton()!.click())
+      expect(restoreButton()).toBeUndefined()
       expect(textarea().value).toBe(firstWords)
     } finally {
       act(() => { toast.dismiss() })

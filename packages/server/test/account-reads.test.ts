@@ -9,6 +9,7 @@ import type { AccountStatus, AgentRuntime, RuntimeObservations, Session } from '
 
 import { Host, Logger, StateStore } from '../src/index.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
+import { WORK } from './fixtures/work-folder.js'
 import { tempDir } from './scratch.js'
 
 const flush = () => new Promise<void>((resolve) => setImmediate(resolve))
@@ -403,7 +404,7 @@ test('the account deadline includes waiting for a runtime start', async (t) => {
   let calls = 0
   runtime.getAccount = async () => { calls += 1; return status }
   t.after(release)
-  const starting = host.call('session/create', { runtime: runtime.info.id, options: { cwd: '/w' } })
+  const starting = host.call('session/create', { runtime: runtime.info.id, options: { cwd: WORK } })
   await entered
   let outcome: string | undefined
   const reading = host.call('runtime/account', { runtime: runtime.info.id }).then(

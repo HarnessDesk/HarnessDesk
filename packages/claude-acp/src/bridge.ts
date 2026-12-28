@@ -5,7 +5,7 @@ import { chmodSync, closeSync, fstatSync, openSync, readFileSync, readSync, writ
 import { homedir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { dirname, join, resolve } from 'node:path'
-import { mkdirSync, rmSync } from 'node:fs'
+import { mkdirSync, renameSync, rmSync } from 'node:fs'
 import {
   ndJsonStream,
   RequestError,
@@ -1828,10 +1828,33 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     // model, even after the replacement query is visible to upstream.
     return this.#serializeOptions(params.sessionId, () => this.#setOption(params))
   }
+  /**
+   * Gives the adapter underneath the effort this conversation was given, where
+   * its own list shows another one.
+   *
+   * It keeps a chosen effort only when the process was started with it on a
+   * model that has it, or when it was set through its own control. A
+   * conversation started on a model without levels, or whose effort waited for
+   * the first message, ran at the chosen effort while every later list named
+   * the one in the person's settings file: a chat started on High said "Extra
+   * high". Null when there is nothing to put right.
+   */
+  async #holdEffort(sessionId: string): Promise<SetSessionConfigOptionResponse | null> {
+    const effort = this.#controls.get(sessionId)?.values[EFFORT_OPTION_ID]
+    if (!effort || effort === DEFAULT) return null
+    const shown = this.sessions[sessionId]?.configOptions.find(option => option.id === EFFORT_OPTION_ID)
+    if (shown?.type !== 'select' || shown.currentValue === effort || !shown.options.some(choice => 'value' in choice && choice.value === effort)) return null
+    try { return await super.setSessionConfigOption({ sessionId, configId: EFFORT_OPTION_ID, value: effort }) }
+    catch (error) {
+      this.#log(`claude-acp: could not hold effort for ${sessionId}: ${String(error)}`)
+      return null
+    }
+  }
   async #setOption(params: SetSessionConfigOptionRequest): Promise<SetSessionConfigOptionResponse> {
     if (!CONTROL_IDS.includes(params.configId as typeof CONTROL_IDS[number])) {
-      const response = await super.setSessionConfigOption(params)
+      let response = await super.setSessionConfigOption(params)
       const stored = this.#controls.get(params.sessionId)
+      if (params.configId === 'model') response = await this.#holdEffort(params.sessionId) ?? response
       if (params.configId === 'model') await this.client.sessionUpdate({ sessionId: params.sessionId, update: { sessionUpdate: 'config_option_update', configOptions: response.configOptions } })
       return decorateSessionOptions(response, this.sessions[params.sessionId]?.modelInfos ?? [], stored)
     }
@@ -1885,6 +1908,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       }
       stored.spawned = { ...stored.values }
       stored.prompted = true
+      await this.#serializeOptions(params.sessionId, () => this.#holdEffort(params.sessionId))
     }
     let response: Awaited<ReturnType<ClaudeAcpAgent['prompt']>>
     try {
@@ -2127,6 +2151,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       if (resumedModel.options.some(choice => 'value' in choice && choice.value === picks.model)) {
         try { await super.setSessionConfigOption({ sessionId, configId: 'model', value: picks.model }) }
         catch (error) { this.#log(`claude-acp: could not restore model for ${sessionId}: ${String(error)}`) }
+        await this.#holdEffort(sessionId)
       }
       await this.client.sessionUpdate({ sessionId, update: { sessionUpdate: 'config_option_update', configOptions: resumed.configOptions } })
     }
@@ -2292,7 +2317,11 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       else all[sessionId] = values
       mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
       chmodSync(dirname(path), 0o700)
-      writeFileSync(path, JSON.stringify(all, null, 2))
+      // Every bridge on this computer shares the file. One that read it half
+      // written took it for empty, and wrote that back over every other chat's.
+      const next = `${path}.${process.pid}.tmp`
+      writeFileSync(next, JSON.stringify(all, null, 2))
+      renameSync(next, path)
       if (values.effort) writeFileSync(join(this.#stateDir, 'efforts.json'), JSON.stringify({ [sessionId]: { effort: values.effort } }, null, 2))
     } catch (error) { this.#log(`claude-acp: could not persist options: ${error instanceof Error ? error.message : String(error)}`) }
   }
