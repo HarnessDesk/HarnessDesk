@@ -7,6 +7,16 @@ import type { TestContext } from 'node:test'
 export const git = (cwd: string, ...args: string[]): string =>
   execFileSync('git', ['-C', cwd, '-c', 'user.name=Jane Doe', '-c', 'user.email=dev@example.com', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
 
+/** What the person has told Git for all their projects, until the test ends. A plugin's programs are not told of `GIT_CONFIG_GLOBAL`, only where home is. */
+export const personSettings = (t: TestContext, home: string, settings: string): void => {
+  mkdirSync(home)
+  writeFileSync(join(home, '.gitconfig'), settings)
+  const set = { HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: join(home, '.config'), GIT_CONFIG_GLOBAL: join(home, '.gitconfig') }
+  const before = Object.keys(set).map((name) => [name, process.env[name]] as const)
+  Object.assign(process.env, set)
+  t.after(() => { for (const [name, value] of before) if (value === undefined) delete process.env[name]; else process.env[name] = value })
+}
+
 /** A project with a repository inside it whose own settings name a program for everything Git can start one for. */
 export const innerRepository = (t: TestContext) => {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'hd-inner-')))

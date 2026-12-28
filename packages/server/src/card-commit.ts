@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { copyFile, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { copyFile, lstat, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -8,6 +8,7 @@ import { DEFAULT_COMMIT_COAUTHOR } from '@harnessdesk/plugins'
 import type { RuntimePresentation } from '@harnessdesk/protocol'
 
 import { HARDENED_GIT_CONFIG, gitFiltersOff } from './git-hardening.js'
+import { readGit } from './git-read.js'
 
 /**
  * The commit the host makes for an agent: `commit_work` (#1074).
@@ -20,10 +21,12 @@ import { HARDENED_GIT_CONFIG, gitFiltersOff } from './git-hardening.js'
  * repository says can run code (`HARDENED_GIT_CONFIG`, plus no system or
  * global configuration and every configured filter driver switched off).
  * Work that goes through a filter (LFS) is refused rather than committed raw,
- * and a submodule's changes are never looked at: it is its own repository.
+ * and a submodule's own files are never committed: it is its own repository.
+ * The commit it stands on is the project's to record, as `git commit -a` does.
  * A folder that is one and is no submodule of the project yet is refused:
  * committed, it would become a submodule that says nowhere where its files
- * come from, and the files would not be in the commit.
+ * come from, and the files would not be in the commit. A submodule the card
+ * added or moved, which `.gitmodules` does name, is left to the person.
  *
  * Only the card's own work: the paths dirty now that were not dirty when the
  * card was claimed (`IntentClaim.dirtyPaths`, read in the same
@@ -144,21 +147,23 @@ const gitWithInput = (cwd: string, args: readonly string[], input: string, env: 
     child.stdin?.end(input)
   })
 
+const isFolder = (path: string): Promise<boolean> => lstat(path).then((info) => info.isDirectory(), () => false)
+
 /**
  * Whether any file among `paths` has a filter attribute. A filter — LFS is
  * the common one — is a program that turns a file into what is stored, and
  * the commit runs with every filter off (no global configuration, where LFS
  * is set up, and the repository's own blanked), so committing such a file
  * would store it raw: a large file straight into history instead of its
- * pointer. Such work is refused rather than committed wrong. A folder git
- * lists as untracked is looked into, file by file. Attributes are read the way
+ * pointer. Such work is refused rather than committed wrong. A folder, new or
+ * where a file was, is looked into, file by file. Attributes are read the way
  * the person's own git reads them; reading them runs nothing.
  */
 const filteredAmong = async (top: string, paths: readonly string[]): Promise<boolean> => {
   const env = { ...readEnv(), GIT_LITERAL_PATHSPECS: '1' }
   const files: string[] = []
   for (const path of paths) {
-    if (!path.endsWith('/')) {
+    if (!path.endsWith('/') && !await isFolder(join(top, path))) {
       files.push(path)
       continue
     }
@@ -233,11 +238,43 @@ const repositoriesAdded = async (top: string, compare: readonly string[], env: N
   return fields.filter((_field, index) => index % 2 === 1 && /^:(?!160000)\d+ 160000 /.test(fields[index - 1]!))
 }
 
-const refusedRepositories = (paths: readonly string[]): CardCommit => ({
-  refused: paths.length === 1
-    ? `Refused: ${paths[0]} is a Git repository of its own, so nothing was committed. Move it out of the project, or delete the .git in it to commit its files.`
-    : `Refused: these folders are Git repositories of their own: ${paths.join(', ')}, so nothing was committed. Move them out of the project, or delete the .git in each to commit its files.`,
-})
+/** The paths `complete_claim` counts as uncommitted, from the same read (`revisionAt`), which honours what a project says to ignore of a submodule. */
+const countedPaths = async (top: string): Promise<readonly string[]> =>
+  zEntries((await readGit(top, ['status', '--porcelain=v1', '--untracked-files=normal', '-z'], { env: readEnv() })).stdout).map((entry) => entry.path)
+
+/** Nothing here is this card's to commit: say so, and name a submodule whose own files still hold the card up. */
+const nothingToCommit = async (top: string, seen: ReadonlySet<string>): Promise<CardCommit> => {
+  const inside: string[] = []
+  for (const path of await countedPaths(top).catch(() => [])) {
+    if (!path.endsWith('/') && !dirtyAtClaim(path, seen) && await isFolder(join(top, path))) inside.push(path)
+  }
+  if (inside.length === 0) return { refused: 'Nothing to commit: no file changed since this card was claimed is uncommitted.' }
+  const one = inside.length === 1
+  return {
+    refused: `Nothing to commit here: ${inside.join(', ')} ${one ? 'is a submodule' : 'are submodules'} with uncommitted changes of ${one ? 'its' : 'their'} own, which commit_work never commits. `
+      + `Commit them inside ${one ? 'it' : 'each'} with git and call commit_work again to record ${one ? 'its new commit' : 'the new commits'}, or undo them. If you cannot, ask the person to.`,
+  }
+}
+
+/** The folders the project's own `.gitmodules` names as submodules. */
+const namedSubmodules = async (top: string): Promise<ReadonlySet<string>> => {
+  const out = await git(top, ['config', '--file', join(top, '.gitmodules'), '--null', '--get-regexp', '^submodule\\..*\\.path$']).catch(() => '')
+  return new Set(out.split('\0').filter(Boolean).map((entry) => entry.slice(entry.indexOf('\n') + 1)))
+}
+
+/** A proper submodule is the person's to add or move; any other repository says nowhere where its files come from. */
+const refusedRepositories = async (top: string, paths: readonly string[]): Promise<CardCommit> => {
+  const named = await namedSubmodules(top)
+  const loose = paths.filter((path) => !named.has(path)), proper = paths.filter((path) => named.has(path))
+  const said: string[] = []
+  if (loose.length === 1) said.push(`Refused: ${loose[0]} is a Git repository of its own, so nothing was committed. Move it out of the project, or delete the .git in it to commit its files.`)
+  if (loose.length > 1) said.push(`Refused: these folders are Git repositories of their own: ${loose.join(', ')}, so nothing was committed. Move them out of the project, or delete the .git in each to commit its files.`)
+  if (proper.length) {
+    const which = proper.join(', ')
+    said.push(`Refused: ${which} ${proper.length === 1 ? 'is a submodule' : 'are submodules'} this card added or moved, so nothing was committed. commit_work does not commit that: ask the person to commit ${which} together with .gitmodules, then call commit_work again for the rest.`)
+  }
+  return { refused: said.join(' ') }
+}
 
 /**
  * Commits the paths in `cwd` that are dirty now and were not in `before`,
@@ -269,18 +306,21 @@ export const commitCardWork = async (
   }
   const filters = await gitFiltersOff(top, { env: readEnv() })
   const merging = await git(top, ['rev-parse', '--verify', '--quiet', 'MERGE_HEAD']).then(() => true, () => false)
-  // A submodule is its own repository: its changes are never this card's to commit from here.
-  // During a merge include staged gitlinks and their conflicts, without reading inside submodules.
-  const status = ['status', '--porcelain=v1', '--untracked-files=normal', merging ? '--ignore-submodules=dirty' : '--ignore-submodules=all']
+  // A submodule is its own repository: the commit it is on is listed, and its files are never looked at.
+  const status = ['status', '--porcelain=v1', '--untracked-files=normal', '--ignore-submodules=dirty']
   let shown: string[]
   let lines: string[]
   let entries: ReturnType<typeof zEntries>
+  let unmoved: ReadonlySet<string>
   try {
     const read = { config: filters, env: readEnv() }
-    const [plain, nul] = await Promise.all([git(top, status, read), git(top, [...status, '-z'], read)])
+    const [plain, nul, without] = await Promise.all([
+      git(top, status, read), git(top, [...status, '-z'], read), git(top, [...status, '--ignore-submodules=all', '-z'], read),
+    ])
     lines = plain.split('\n').filter((line) => line.trim() !== '')
     shown = lines.map(displayPath)
     entries = zEntries(nul)
+    unmoved = new Set(zEntries(without).map((entry) => entry.path))
   } catch (error) {
     return { refused: `Refused: the checkout could not be read (${firstLine(error)}), so nothing was committed.` }
   }
@@ -303,12 +343,29 @@ export const commitCardWork = async (
       return { refused: `Refused: these files were already dirty when this card was claimed and are staged: ${stagedBefore.join(', ')}, so the merge would commit the person’s own edits.` }
     }
   }
-  const own = entries.filter((entry, index) => merging
+  let own = entries.filter((entry, index) => merging
     ? entry.status[0] !== ' ' && entry.status[0] !== '?'
     : !seen.has(shown[index]!) && !dirtyAtClaim(entry.path, seen)
       && (entry.from === null || !dirtyAtClaim(entry.from, seen)))
-  if (!merging && own.length === 0) return { refused: 'Nothing to commit: no file changed since this card was claimed is uncommitted.' }
+  if (!merging && own.some((entry) => !unmoved.has(entry.path))) {
+    // A project may say to ignore a submodule that moved. Git then stages nothing for it, and complete_claim does not count it.
+    try {
+      const counted = new Set(await countedPaths(top))
+      own = own.filter((entry) => unmoved.has(entry.path) || counted.has(entry.path))
+    } catch (error) {
+      return { refused: `Refused: the checkout could not be read (${firstLine(error)}), so nothing was committed.` }
+    }
+  }
+  if (!merging && own.length === 0) return nothingToCommit(top, seen)
   const paths = [...new Set(own.flatMap((entry) => (entry.from ? [entry.path, entry.from] : [entry.path])))]
+  // What the card deleted or moved with git is staged already, and `git add` refuses such a path. One that is back as a new file is staged like any other.
+  const fresh = new Set(entries.filter((entry) => entry.status[0] === '?').map((entry) => entry.path.replace(/\/$/, '')))
+  const settled = new Set(own.flatMap((entry) => (entry.status[0] === 'D' ? [entry.path] : entry.status[0] === 'R' && entry.from ? [entry.from] : [])).filter((path) => !fresh.has(path)))
+  // Git commits by name only what the disk has by that name. Not a folder where a file was, nor a name that went while something is still found under it.
+  const replaced = !merging && (await Promise.all(paths.map((path) => settled.has(path)
+    ? lstat(join(top, path)).then(() => true, () => false)
+    : !path.endsWith('/') && unmoved.has(path) && isFolder(join(top, path))))).includes(true)
+  const toStage = paths.filter((path) => !settled.has(path))
   const filtered = await filteredAmong(top, paths).catch(() => null)
   if (filtered === null) return { refused: 'Refused: the checkout’s git attributes could not be read, so nothing was committed.' }
   if (filtered) {
@@ -327,6 +384,10 @@ export const commitCardWork = async (
     const pathspecs = join(scratch, 'paths')
     const text = join(scratch, 'message')
     await writeFile(pathspecs, paths.join('\0') + '\0')
+    const unstaged = join(scratch, 'unstaged')
+    await writeFile(unstaged, toStage.join('\0') + '\0')
+    const gone = join(scratch, 'gone')
+    await writeFile(gone, [...settled].join('\0') + '\0')
     await writeFile(text, await attributedMessage(top, message, credit, deskCredit))
     const env = isolatedEnv({
       GIT_AUTHOR_NAME: identity.name,
@@ -335,7 +396,9 @@ export const commitCardWork = async (
       GIT_COMMITTER_EMAIL: identity.email,
     })
     const config = [...filters, '-c', 'gc.auto=0', '-c', 'maintenance.auto=false']
-    const add = ['add', '--all', `--pathspec-from-file=${pathspecs}`, '--pathspec-file-nul']
+    const add = (from: string): string[] => ['add', '--all', `--pathspec-from-file=${from}`, '--pathspec-file-nul']
+    // With no path at all, `git add --all` takes the whole checkout.
+    const staging = !merging && toStage.length > 0
     const start = (await git(top, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], { env }).catch(() => '')).trim()
     const base = start || (await git(top, ['hash-object', '-t', 'tree', '/dev/null'], { env })).trim()
     try {
@@ -343,20 +406,29 @@ export const commitCardWork = async (
       const tried = isolatedEnv({ GIT_INDEX_FILE: join(scratch, 'index') })
       const index = (await git(top, ['rev-parse', '--path-format=absolute', '--git-path', 'index'], { env })).replace(/\n$/, '')
       await copyFile(index, tried['GIT_INDEX_FILE']!).catch((error: NodeJS.ErrnoException) => { if (error.code !== 'ENOENT') throw error })
-      if (!merging) await git(top, add, { config, env: tried })
+      if (staging) await git(top, add(unstaged), { config, env: tried })
       let inner = await repositoriesAdded(top, ['diff-index', '--cached', base], tried)
       // A merge may bring in a submodule the other side has.
       if (merging && inner.length) {
         const theirs = await repositoriesAdded(top, ['diff-index', '--cached', 'MERGE_HEAD'], tried)
         inner = inner.filter((path) => theirs.includes(path))
       }
-      if (inner.length) return refusedRepositories(inner)
-      if (!merging) await git(top, add, { config, env })
+      // The copy holds whatever is staged. What somebody else staged is not in this commit, and stays staged.
+      if (!merging) inner = inner.filter((path) => paths.some((one) => `${path}/`.startsWith(one.endsWith('/') ? one : `${one}/`)))
+      if (inner.length) return refusedRepositories(top, inner)
+      if (staging) await git(top, add(unstaged), { config, env })
+      // What Git makes of `commit <paths>` itself: the last commit with these paths over it, apart from whatever else is staged.
+      const apart = replaced ? { ...env, GIT_INDEX_FILE: join(scratch, 'apart') } : null
+      if (apart) {
+        await git(top, ['read-tree', base], { config, env: apart })
+        if (settled.size) await git(top, ['rm', '-q', '-f', '--cached', `--pathspec-from-file=${gone}`, '--pathspec-file-nul'], { config, env: apart })
+        if (staging) await git(top, add(unstaged), { config, env: apart })
+      }
       await git(
         top,
         ['commit', '--no-verify', '--no-gpg-sign', '--cleanup=verbatim', '--no-edit', `--file=${text}`,
-          ...(merging ? [] : [`--pathspec-from-file=${pathspecs}`, '--pathspec-file-nul'])],
-        { config, env },
+          ...(merging || apart ? [] : [`--pathspec-from-file=${pathspecs}`, '--pathspec-file-nul'])],
+        { config, env: apart ?? env },
       )
       const commit = (await git(top, ['rev-parse', '--verify', 'HEAD^{commit}'], { config, env })).trim()
       // `git commit <paths>` reads the files once more, and a folder may have become a repository since the look above.
@@ -364,7 +436,7 @@ export const commitCardWork = async (
       if (late.length) {
         await git(top, start ? ['update-ref', 'HEAD', start, commit] : ['update-ref', '-d', 'HEAD', commit], { config, env })
         await git(top, start ? ['reset', '-q', '--', ...late] : ['rm', '-q', '-f', '--cached', '--', ...late], { config, env })
-        return refusedRepositories(late)
+        return refusedRepositories(top, late)
       }
       return { commit, paths }
     } catch (error) {

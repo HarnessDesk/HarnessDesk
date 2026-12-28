@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
 import { ExtensionKernel, setForgeEngine, type ForgeEngine } from '@harnessdesk/cordis-host'
 
 import { checkpointPlugin, gitPlugin } from '../src/index.js'
-import { git, innerRepository } from './fixtures/inner-repository.js'
+import { git, innerRepository, personSettings } from './fixtures/inner-repository.js'
 
 /** A repository inside the project is its own: the desk's Git tools say which commit it is on, and look no further. */
 
@@ -30,11 +30,7 @@ const kernelFor = async (t: TestContext, root: string, plugin: typeof gitPlugin)
 test('the Git tools never look for changes inside a repository in the project', async (t) => {
   const w = innerRepository(t)
   // The person's own settings may ask Git to show what changed inside.
-  const settings = join(w.base, 'settings')
-  writeFileSync(settings, '[diff]\n\tsubmodule = diff\n[submodule]\n\trecurse = true\n[status]\n\tsubmoduleSummary = true\n')
-  const before = process.env['GIT_CONFIG_GLOBAL']
-  process.env['GIT_CONFIG_GLOBAL'] = settings
-  t.after(() => { if (before === undefined) delete process.env['GIT_CONFIG_GLOBAL']; else process.env['GIT_CONFIG_GLOBAL'] = before })
+  personSettings(t, join(w.base, 'home'), '[diff]\n\tsubmodule = diff\n[submodule]\n\trecurse = true\n[status]\n\tsubmoduleSummary = true\n')
   setForgeEngine({
     repository: async () => 'acme/widgets', publicationAllowed: async () => ({ ok: true }), seat: async () => null, record: async () => [],
   } as unknown as ForgeEngine)
@@ -116,4 +112,19 @@ test('a checkpoint holds the changes there are, or says that none was taken', as
   git(root, 'commit', '-qam', 'Theirs')
   assert.throws(() => git(root, 'merge', '-q', 'main'))
   assert.equal(await run('create_checkpoint'), '!No checkpoint was taken: this merge still has conflicts.')
+  // Also where the desk is opened in a folder of the project that has none itself.
+  mkdirSync(join(root, 'sub'), { recursive: true })
+  const below = await kernelFor(t, join(root, 'sub'), checkpointPlugin)
+  assert.equal(await below.run('create_checkpoint'), '!No checkpoint was taken: this merge still has conflicts.')
+
+  // Two at once share what they write to, and each is taken.
+  git(root, 'merge', '--abort')
+  writeFileSync(join(root, 'a.txt'), 'three\n')
+  for (const said of await Promise.all(Array.from({ length: 4 }, () => run('create_checkpoint')))) {
+    assert.equal(git(root, 'show', `${/Checkpoint ([0-9a-f]{12}) recorded/.exec(said)?.[1] ?? assert.fail(said)}:a.txt`), 'three')
+  }
+
+  // Another Git command holds what is staged. That is no conflict.
+  writeFileSync(join(root, '.git', 'index.lock'), '')
+  assert.match(await run('create_checkpoint'), /^!No checkpoint was taken: Git could not read what is staged\. Another Git command may be at work/)
 })

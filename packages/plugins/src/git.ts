@@ -1,6 +1,7 @@
 import type { ForgeSeat, HarnessContext, HarnessPlugin } from '@harnessdesk/cordis-host'
-import { DESK_POST_MARKER, gitReadCommand, isHarnessDeskRepository, isReleaseLanding, threadAnswerProblem, type ForgeReference, type ScopeQuery } from '@harnessdesk/protocol'
+import { DESK_POST_MARKER, isHarnessDeskRepository, isReleaseLanding, threadAnswerProblem, type ForgeReference, type ScopeQuery } from '@harnessdesk/protocol'
 import { assessCheckRuns, type RequiredCheck } from './check-runs.js'
+import { gitRead } from './git-read.js'
 
 /**
  * Git tools, available to every agent.
@@ -924,7 +925,7 @@ export const gitPlugin: HarnessPlugin = {
     name: 'git',
     inject: ['tools', 'context', 'shell', 'workspace', 'forge'],
     apply(ctx: HarnessContext, config: GitConfig) {
-      const runGit = (args: readonly string[]) => ctx.shell.run('git', gitReadCommand(args))
+      const runGit = (args: readonly string[]) => gitRead(ctx.shell, args)
       const git = async (args: readonly string[]): Promise<string> => {
         if (!ctx.workspace.root) throw new Error('No workspace is open.')
         const result = await runGit(args)
