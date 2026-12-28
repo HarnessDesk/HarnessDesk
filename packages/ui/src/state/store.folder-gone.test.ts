@@ -513,15 +513,15 @@ describe('opening a copy of a conversation whose folder is gone', () => {
 
   it('refuses rather than starting in the open folder when that is the gone one', async () => {
     // The folder deleted was the project the window has open, so "the open
-    // folder" is the same wall. Nothing is created; the person is asked for a
-    // folder instead, which is the one thing that can actually help.
+    // folder" is the same wall. Nothing is created; the person is asked for
+    // another place instead, which is the one thing that can actually help.
     await openGone(GONE)
     await store.openCopyElsewhere()
 
     await store.send([{ type: 'text', text: 'Pick this up here.' }])
 
     expect(created()).toHaveLength(0)
-    expect(store.getSnapshot().notices.at(-1)?.message).toContain('Choose a project folder')
+    expect(store.getSnapshot().notices.at(-1)?.message).toContain('Choose another place for it')
   })
 
   it('refuses a draft pointed at the gone folder by a place of its own', async () => {
@@ -547,7 +547,7 @@ describe('opening a copy of a conversation whose folder is gone', () => {
     await store.send([{ type: 'text', text: 'Carry on over there.' }])
 
     expect(created()).toHaveLength(0)
-    expect(store.getSnapshot().notices.at(-1)?.message).toContain('Choose a project folder')
+    expect(store.getSnapshot().notices.at(-1)?.message).toContain('Choose another place for it')
   })
 })
 
