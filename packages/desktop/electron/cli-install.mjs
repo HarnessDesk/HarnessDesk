@@ -13,13 +13,14 @@
  *
  * - **A folder the person owns, never an administrator's password.** The
  *   launcher goes in `~/.local/bin`, or `~/bin`, whichever is already on the
- *   PATH their login shell builds (asked of the shell, because an app opened
- *   from the Dock has launchd's PATH and not theirs). Not `/usr/local/bin`,
+ *   PATH their login shell builds (asked of the shell, started as a new
+ *   terminal would start it: see `terminalStartEnv`). Not `/usr/local/bin`,
  *   which needs an administrator; not a version manager's or a package
  *   manager's folder, which the manager rewrites and which moves under a
  *   version change. When neither is on PATH it is installed in `~/.local/bin`
  *   anyway, and the dialog says exactly where it is and the one line that puts
- *   that folder on PATH. No shell file is ever edited: those are the person's.
+ *   that folder on PATH; when the PATH is in doubt it says only where it is.
+ *   No shell file is ever edited: those are the person's.
  * - **Never overwrite a `harnessdesk` that is not ours.** Ours is recognised by
  *   a marker on the second line and by nothing else. A file, a folder or a link
  *   of anyone else's is left exactly as it is, in either candidate folder, and
@@ -605,6 +606,36 @@ export const removeLauncher = ({ home, hooks = {} }) => {
   return { status: 'absent' }
 }
 
+/** What the system gives a terminal before any profile runs: who and where the person is, and their session. */
+const TERMINAL_VARIABLE = /^(?:HOME|USER|LOGNAME|SHELL|TMPDIR|LANG|LC_\w+|XDG_\w+|SSH_AUTH_SOCK|DISPLAY|WAYLAND_DISPLAY|DBUS_SESSION_BUS_ADDRESS)$/
+
+/**
+ * The environment a new terminal begins with, or null when this app cannot know it.
+ *
+ * Never the app's own. It adds folders to its PATH so that agents are found,
+ * and one started from a terminal inherits that terminal's variables: a
+ * profile that runs once, guarded by a variable, then skips its lines, and the
+ * shell reports a PATH no new terminal has. So only what the system itself
+ * gives is carried over. A Mac terminal starts from the system's default PATH,
+ * however this app was started. Elsewhere it starts from the session's, which
+ * this app has only when the session started it: started from a terminal
+ * (which sets TERM), there is no telling, and nothing is said of the PATH.
+ */
+export const terminalStartEnv = ({ platform, env }) => {
+  const mac = platform === 'darwin'
+  if (!mac && env['TERM'] !== undefined) return null
+  const path = mac ? '/usr/bin:/bin:/usr/sbin:/sbin' : env['HARNESSDESK_LAUNCH_PATH']
+  if (!path) return null
+  const given = Object.entries(env).filter(([name, value]) => value !== undefined && TERMINAL_VARIABLE.test(name))
+  return { ...Object.fromEntries(given), TERM: 'xterm-256color', PATH: path }
+}
+
+/** The PATH of a new terminal, asked of the person's shell through `ask`; null when it is in doubt. */
+export const newTerminalPath = async ({ platform, env, ask }) => {
+  const startEnv = terminalStartEnv({ platform, env })
+  return startEnv ? ask({ startEnv }) : null
+}
+
 /**
  * The one line that puts a folder on PATH, in the person's own shell's words,
  * and the file it belongs in. Said to the person; never written for them.
@@ -629,44 +660,62 @@ const shadowedCommandAdvice = (path, loginPath) => {
   return `Run ${quoted(path)} in a terminal because ${COMMAND_NAME} starts ${first}.`
 }
 
-const installedDialog = (result, { home, shell }, loginPath) => {
-  const where = tildify(result.path, home)
-  if (result.onPath === true) {
-    const detail = shadowedCommandAdvice(result.path, loginPath) ?? `Run ${COMMAND_NAME} in a terminal to use it. It is at ${where}.`
-    return { request: dialog('The command-line tool is installed', detail) }
-  }
-  const advice = pathAdvice({ dir: result.dir, home, shell })
-  const how = advice.file
-    ? `add this line to ${advice.file} and open a new terminal window:`
-    : 'run this once in a terminal:'
-  const lead =
-    result.onPath === false
-      ? [`It is at ${where}, and that folder is not on your PATH.`, `To run it as ${COMMAND_NAME}, ${how}`]
-      : [
-          `It is at ${where}. HarnessDesk could not read your shell’s PATH to check whether that folder is on it.`,
-          `If ${COMMAND_NAME} is not found, ${how}`,
-        ]
-  return {
-    request: dialog(
-      result.onPath === false
-        ? 'The command-line tool is installed, but its folder is not on your PATH'
-        : 'The command-line tool is installed',
-      [...lead, '', advice.line].join('\n'),
-      ['OK', 'Copy Line'],
-    ),
-    copy: advice.line,
-  }
+/**
+ * The launcher's folder is not on the PATH: where the file is, what the name
+ * starts now if it starts anything, and the one line to add.
+ */
+const notOnPath = (path, { home, shell }, loginPath) => {
+  const { file, line } = pathAdvice({ dir: dirname(path), home, shell })
+  const how = file ? `add this line to ${file} and open a new terminal window:` : 'run this once in a terminal:'
+  const first = firstCommandOnPath(entriesOf(loginPath))
+  const lines = [
+    `It is at ${tildify(path, home)}, and that folder is not on your PATH.`,
+    ...(first && !samePath(first, path) ? [`${COMMAND_NAME} now starts ${first}.`] : []),
+    `To run it as ${COMMAND_NAME}, ${how}`,
+    '',
+    line,
+  ]
+  return { detail: lines.join('\n'), line }
 }
 
-const presentDialog = (path, home, loginPath) => {
+const installedDialog = (result, where, loginPath) => {
+  const shown = tildify(result.path, where.home)
+  if (result.onPath === true) {
+    const detail = shadowedCommandAdvice(result.path, loginPath) ?? `Run ${COMMAND_NAME} in a terminal to use it. It is at ${shown}.`
+    return { request: dialog('The command-line tool is installed', detail) }
+  }
+  if (result.onPath === false) {
+    const missing = notOnPath(result.path, where, loginPath)
+    return {
+      request: dialog('The command-line tool is installed, but its folder is not on your PATH', missing.detail, ['OK', 'Copy Line']),
+      copy: missing.line,
+    }
+  }
+  // The PATH is in doubt, so nothing is said of it: the file's own path runs wherever it is.
+  return { request: dialog('The command-line tool is installed', `It is at ${shown}. Run it by that path in a terminal.`) }
+}
+
+/** A second run: what is there and what runs, with the way out. */
+const presentDialog = (path, where, loginPath) => {
+  const { home } = where
+  const kept = 'HarnessDesk itself is not affected.'
+  if (typeof loginPath === 'string' && !isOnPath(dirname(path), entriesOf(loginPath))) {
+    const missing = notOnPath(path, where, loginPath)
+    return {
+      request: dialog(
+        'The command-line tool is already installed, but its folder is not on your PATH',
+        `${missing.detail}\n\nRemove it to delete the command-line tool. ${kept}`,
+        ['Done', 'Remove', 'Copy Line'],
+      ),
+      copy: missing.line,
+    }
+  }
   const advice = shadowedCommandAdvice(path, loginPath)
   const location = advice ?? `${COMMAND_NAME} is at ${tildify(path, home)}.`
   const removal = advice ? 'the command-line tool' : `${COMMAND_NAME} from a terminal`
-  return dialog(
-    'The command-line tool is already installed',
-    `${location}\n\nRemove it to stop using ${removal}. HarnessDesk itself is not affected.`,
-    ['Done', 'Remove'],
-  )
+  return {
+    request: dialog('The command-line tool is already installed', `${location}\n\nRemove it to stop using ${removal}. ${kept}`, ['Done', 'Remove']),
+  }
 }
 
 const removedDialog = (path, home) =>
@@ -803,7 +852,9 @@ export const createCommandLineTool = ({
           return { outcome: 'changed', path: error.path, ...(error.held ? { held: error.held } : {}) }
         }
       }
-      const choice = await ask(presentDialog(ours.path, home, await shellPath()))
+      const present = presentDialog(ours.path, where, await shellPath())
+      const choice = await ask(present.request)
+      if (present.copy && choice === 2) copyText(present.copy)
       if (choice !== 1) return { outcome: 'kept', path: ours.path, refreshed }
       let removal
       try {

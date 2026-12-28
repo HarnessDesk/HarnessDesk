@@ -1,11 +1,13 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash } from 'node:crypto'
-import { isAbsolute, normalize, join } from 'node:path'
+import { basename, isAbsolute, normalize, join } from 'node:path'
 
 import { CheckUnseenError, factsOfGoal, parseGrant, UNREADABLE_GRANT, type BackupFile, type BoardEvidence, type EvidenceRecord, type EvidenceView, type GoalReceiptEvidenceSeat, type Intent, type NamedCheck, type ProjectChecks, type TeamState, type TriggerFact, type WireNotification } from '@harnessdesk/protocol'
 
 import { repositoryRoot, testCommitOf } from '../worktree.js'
 import type { FlowSubject, ReviewAppendOutcome } from '../flow-evidence.js'
 import type { CredentialCipher } from '../credentials.js'
+import { HomeFileReadError, type Missing } from '../home-file.js'
 import type { SeatedAs } from '../registry.js'
 import { boardEvidence, freshnessReader, RunningChecks } from './board.js'
 import { assertCheckCleanup, recoverCheckProcesses } from './check-processes.js'
@@ -96,7 +98,20 @@ interface BoardProjectRead {
   readonly checks: ChecksFile
 }
 
+/** A read of a project's records, and how many writes the store had been asked for when it began. */
+interface HeldRead<T> {
+  readonly written: number
+  readonly value: Promise<T>
+}
+
+/** The records one refresh has read, by project. */
+interface RefreshReads {
+  readonly projects: Map<string, HeldRead<readonly EvidenceRecord[]>>
+  open: boolean
+}
+
 export class EvidencePlane {
+  readonly #refresh = new AsyncLocalStorage<RefreshReads>()
   readonly #gh: GhInCheckout | undefined
   readonly #settling = new Map<string, Set<Promise<void>>>()
   readonly #flowChecking = new Map<string, Set<Promise<unknown>>>()
@@ -254,22 +269,46 @@ export class EvidencePlane {
 
   /** A Team list holds one project read, including for rooms reached through different worktrees. */
   boardReader(): (room: string) => Promise<BoardEvidence> {
-    const projects = new Map<string, Promise<BoardProjectRead>>()
-    return room => this.#board(room, project => {
-      const held = projects.get(project)
-      if (held) return held
-      const reading = this.#readBoardProject(project)
-      projects.set(project, reading)
-      return reading
-    })
+    const projects = new Map<string, HeldRead<BoardProjectRead>>()
+    return room => this.#board(room, project => this.#kept(projects, project, () => this.#readBoardProject(project)))
+  }
+
+  /**
+   * One refresh of a list reads each project's records once, whoever in it asks: the Team rows, and what is said of
+   * each Team's Run. A refresh can wait a while on an agent, so a read is used again only while nothing has been
+   * written since it began, and nothing is held past `build`.
+   */
+  async withOneRead<T>(build: () => Promise<T>): Promise<T> {
+    const scope: RefreshReads = { projects: new Map(), open: true }
+    try {
+      return await this.#refresh.run(scope, build)
+    } finally {
+      scope.open = false
+      scope.projects.clear()
+    }
+  }
+
+  #records(project: string): Promise<readonly EvidenceRecord[]> {
+    const read = async () => (await this.store.read(project, 'evidence')).lines.flatMap((line) => (line.type === 'evidence' ? [line.record] : []))
+    const scope = this.#refresh.getStore()
+    // Work a refresh left running behind it reads for itself.
+    return scope?.open ? this.#kept(scope.projects, project, read) : read()
+  }
+
+  /** The read held for a project, unless anything has been written since that read began. */
+  #kept<T>(held: Map<string, HeldRead<T>>, project: string, read: () => Promise<T>): Promise<T> {
+    const written = this.store.generation
+    const one = held.get(project)
+    if (one?.written === written) return one.value
+    const value = read()
+    held.set(project, { written, value })
+    return value
   }
 
   async #readBoardProject(project: string): Promise<BoardProjectRead> {
-    const { lines } = await this.store.read(project, 'evidence')
     const rooms = new Map<string, RoomRecords>()
-    for (const line of lines) {
-      if (line.type !== 'evidence') continue
-      const record = line.record, card = record.card
+    for (const record of await this.#records(project)) {
+      const card = record.card
       if (!card) continue
       let room = rooms.get(card.board)
       if (!room) {
@@ -369,8 +408,7 @@ export class EvidencePlane {
     const board = this.#port.board(goal)
     if (!board) throw new Error(`There is no room ${goal} on this desk.`)
     const project = await projectOf(board.cwd ?? board.root, board.root)
-    const { lines } = await this.store.read(project, 'evidence')
-    return factsOfGoal(goal, this.seats.all(), lines.flatMap((line) => (line.type === 'evidence' ? [line.record] : [])))
+    return factsOfGoal(goal, this.seats.all(), await this.#records(project))
   }
 
   /**
@@ -943,19 +981,29 @@ export class EvidencePlane {
    * Every project's store, for a backup: each line this build can read, as it
    * is written, and how many it could not — left out, and counted, so an
    * export says it is not whole. Never the commands this machine approved
-   * (`seen.ts`), nor its key.
+   * (`seen.ts`), nor its key. A file that cannot be read is told to `missing`
+   * and left out: one project never costs the others their backup.
    */
-  async backup(): Promise<NonNullable<BackupFile['evidence']>> {
+  async backup(missing: Missing = () => {}): Promise<NonNullable<BackupFile['evidence']>> {
     const out: { project: string; seats: unknown[]; facts: unknown[]; unreadable: number }[] = []
-    for (const project of await this.store.projects()) {
+    const said = (file: string, error: unknown): string =>
+      error === undefined ? `${file} is damaged.` : new HomeFileReadError(file, error).shortMessage
+    const projects = await this.store.projects((label, error) =>
+      missing(`Records of seats and work evidence for ${label}`, said('project.json', error)))
+    for (const project of projects) {
       const written = (line: StoredLine): unknown => ({ v: LINE_VERSION, ...line })
-      const seats = await this.store.read(project, 'seats')
-      const facts = await this.store.read(project, 'evidence')
+      const read = async (file: 'seats' | 'evidence', what: string) => this.store.read(project, file).catch((error: unknown) => {
+        missing(`${what} for ${basename(project)}`, said(`${file}.ndjson`, error))
+        return null
+      })
+      const seats = await read('seats', 'Records of seats')
+      const facts = await read('evidence', 'Work evidence')
+      if (!seats && !facts) continue
       out.push({
         project,
-        seats: seats.lines.map(written),
-        facts: facts.lines.map(written),
-        unreadable: seats.skipped + facts.skipped,
+        seats: (seats?.lines ?? []).map(written),
+        facts: (facts?.lines ?? []).map(written),
+        unreadable: (seats?.skipped ?? 0) + (facts?.skipped ?? 0),
       })
     }
     return out

@@ -3,6 +3,7 @@ import { sessionVisible } from '../state/session-visible'
 import { isChatFolder, requiresWorkspaceOpen } from '../lib/chats'
 import { conversationOrder, type ConversationAttention } from '../lib/conversation-order'
 import { useHeldOrder } from '../lib/held-order'
+import { useRevealOpened } from '../lib/reveal-opened'
 import { onWindowReturn } from '../lib/window-return'
 import { useRowRoom, type FoldedList } from '../lib/row-room'
 import { selectOnFocus } from '../lib/select-on-focus'
@@ -302,16 +303,6 @@ const SessionRow = memo(({
   const traceShown = trace !== null && (ACTIVE_STATES.has(trace) || trace === 'waiting' || trace === 'failed')
   const worktree = isWorktreeSession(summary)
   const rowRef = useRef<HTMLButtonElement>(null)
-  /* Brought on screen when it becomes the active one. A list long enough to
-     hold a month of review rooms keeps the conversation being typed into
-     thousands of pixels below the fold, and a row nobody can see is a row
-     nobody can find. `nearest` moves nothing when it is already in view; a
-     row that is not rendered — a folded project — is not this effect's to
-     unfold. */
-  useEffect(() => {
-    if (active) rowRef.current?.scrollIntoView?.({ block: 'nearest' })
-  }, [active])
-
   /* The box starts with the name the row shows, selected, so typing replaces
      it and a small fix is an edit (#2352). A conversation with no title of
      its own is shown by its first message; that is the name a person sees and
@@ -778,7 +769,7 @@ const RoomRow = ({ room, state, news, now, open, onToggle, overview, historyByKe
         ? { kind: 'mark', label: stateLabel, title: row.state === 'needs-you' ? ROW_STATE_TITLE.needsYou : ROW_STATE_TITLE.new, icon: <SidebarMenuState label={stateLabel} title={row.state === 'needs-you' ? ROW_STATE_TITLE.needsYou : ROW_STATE_TITLE.new} tone={row.state === 'needs-you' ? 'warning' : 'info'} state={row.state === 'needs-you' ? 'limit' : 'new'} compact /> }
         : error ? { kind: 'mark', label: error, title: error === 'Failed' ? ROW_STATE_TITLE.failed : `Failed: ${error}`, icon: <Dot state="broken" variant="navigation" /> }
           : quiet ?? (working ? { kind: 'mark', label: 'Working', title: ROW_STATE_TITLE.working, prefix: row.card ? `#${row.card.id}` : undefined, icon: <Spinner size="sm" aria-hidden /> } : undefined)
-      return <li key={row.seat} data-region="seat-row"><LeftColumnRow nested label={label}
+      return <li key={row.seat} data-region="seat-row" data-seat-session={seat.key ? String(seat.key) : undefined}><LeftColumnRow nested label={label}
         icon={runtime ? <RuntimeMark runtime={runtime} size={16} /> : <AgentIcon size={16} />}
         title={[runtime?.presentation.name, (live ? sessionModel(live) : null) ?? record?.seat?.model, row.card?.title, stateLabel, canOpen ? null : 'Not open'].filter(Boolean).join(' · ')}
         selected={seat.key === snapshot.activeSessionKey && !suppressSelection} trailing={mark}
@@ -851,6 +842,7 @@ const WindowedProjectRows = ({
   rows,
   enabled,
   targetIndex,
+  reveal,
   navigation,
   finishNavigation,
   footer,
@@ -859,6 +851,8 @@ const WindowedProjectRows = ({
   rows: readonly ProjectRow[]
   enabled: boolean
   targetIndex: number
+  /** The opened conversation is still to be brought into view: draw its row, wherever the window is. */
+  reveal: boolean
   navigation: RowNavigation | null
   finishNavigation: (navigation: RowNavigation) => void
   footer?: ReactNode
@@ -868,7 +862,6 @@ const WindowedProjectRows = ({
   const [viewport, setViewport] = useState({ top: 0, height: 0, origin: 0 })
   const [heights, setHeights] = useState<ReadonlyMap<number, number>>(() => new Map())
   const scroller = useRef<HTMLElement | null>(null)
-  const lastTarget = useRef<number | null>(null)
   const keyIndexes = useRef(new Map<string, number>())
   const snapshot = useSnapshot()
   keyIndexes.current = new Map(rows.map((row, index) => [row.kind === 'room' ? `room:${row.room.id}` : `session:${row.summary.runtime}:${row.summary.id}`, index]))
@@ -917,7 +910,9 @@ const WindowedProjectRows = ({
       for (const entry of entries) {
         const key = (entry.target as HTMLElement).dataset.virtualKey
         const index = key === undefined ? NaN : keyIndexes.current.get(key) ?? NaN
-        if (!Number.isInteger(index)) continue
+        // A row that left the window, or a hidden list, reports no height: the row keeps the one it had,
+        // or the space above folds up and the list moves under the person.
+        if (!Number.isInteger(index) || entry.contentRect.height === 0) continue
         const row = entry.target as HTMLElement
         const gap = Number.parseFloat(getComputedStyle(row).marginTop) || 0
           const height = entry.contentRect.height + gap
@@ -965,21 +960,13 @@ const WindowedProjectRows = ({
   let throughHeight = beforeHeight
   const maxY = viewport.top + viewport.height - viewport.origin + 500
   while (end < rows.length && throughHeight < maxY) throughHeight += itemHeight(end++)
-  const keyboardOutsideWindow = navigationIndex !== null && (navigationIndex < start || navigationIndex >= end)
-  const renderStart = keyboardOutsideWindow ? Math.max(0, navigationIndex - 5) : start
-  const renderEnd = keyboardOutsideWindow ? Math.min(rows.length, navigationIndex + 20) : end
+  const soughtIndex = navigationIndex ?? (reveal && targetIndex >= 0 ? targetIndex : null)
+  const outsideWindow = soughtIndex !== null && (soughtIndex < start || soughtIndex >= end)
+  const keyboardOutsideWindow = navigationIndex !== null && outsideWindow
+  const renderStart = outsideWindow ? Math.max(0, soughtIndex - 5) : start
+  const renderEnd = outsideWindow ? Math.min(rows.length, soughtIndex + 20) : end
   const renderBeforeHeight = rows.slice(0, renderStart).reduce((total, _row, index) => total + itemHeight(index), 0)
   const renderAfterHeight = rows.slice(renderEnd).reduce((total, _row, index) => total + itemHeight(renderEnd + index), 0)
-
-  useEffect(() => {
-    if (!enabled || navigation || targetIndex < 0 || lastTarget.current === targetIndex) return
-    const scroll = scroller.current
-    if (!scroll) return
-    lastTarget.current = targetIndex
-    const offset = rows.slice(0, targetIndex).reduce((total, _row, index) => total + itemHeight(index), 0)
-    scroll.scrollTop = viewport.origin + offset
-    scroll.dispatchEvent(new Event('scroll'))
-  }, [enabled, targetIndex, navigation, rows, viewport.origin, heights])
 
   useEffect(() => {
     if (!navigation) return
@@ -1894,6 +1881,7 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
   const [over, setOver] = useState<DropTarget | null>(null)
   const [announcement, setAnnouncement] = useState('')
   const rowRoom = useRowRoom(treeRef, hold.held)
+  const opening = useRevealOpened(treeRef, activeKey)
 
   // A worktree's work keeps its conversation in sight until it is known to be done: the one it was made for, else those that came later.
   const listed = useMemo(() => new Set(groups.flatMap(group => group.sessions.map(one => sessionKey(one.runtime, one.id)))), [groups])
@@ -2058,6 +2046,7 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
             rows={rows}
             enabled={rows.length > 50}
             targetIndex={activeRowIndex}
+            reveal={opening !== null && group === activeGroup}
             navigation={navigationTarget?.root === group.root ? navigationTarget : null}
             finishNavigation={finishNavigation}
             footer={allRows.length > foldedRows.length ? <LeftColumnRow label={expanded ? 'Show less' : 'Show more'} title={expanded ? 'Show fewer rows' : overflowTitle}

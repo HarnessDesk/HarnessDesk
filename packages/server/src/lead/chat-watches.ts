@@ -1,6 +1,7 @@
 import { realpath } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
-import { readBoundedJsonResult, writeAtomicJson } from './bounded-json.js'
+import { setFileAside } from '../home-file.js'
+import { readSavedJson, writeSavedJson } from './bounded-json.js'
 
 /** What is read back is more than every project's list at every limit takes, so a list that was written is never too long to read. */
 const MAX_IDS = 64, MAX_PROJECTS = 256, MAX_BYTES = 48 * 1024 * 1024
@@ -18,8 +19,8 @@ export class LeadChatWatches {
    * read is left out and said in the desk's log; the others stand. A file that could not be read just now throws, so
    * nothing is written over it.
    */
-  async #all(): Promise<Map<string, readonly string[]>> {
-    const read = await readBoundedJsonResult(this.file, MAX_BYTES), all = new Map<string, readonly string[]>()
+  async #all(saving = false): Promise<Map<string, readonly string[]>> {
+    const read = await readSavedJson(this.file, MAX_BYTES, 2), all = new Map<string, readonly string[]>()
     if (read.kind === 'missing') return all
     if (read.kind === 'io') throw new Error(`The Lead's list of followed chats could not be read just now (${read.code}).`)
     const value = (read.kind === 'value' ? read.value : null) as Record<string, unknown> | null
@@ -31,6 +32,8 @@ export class LeadChatWatches {
       else all.set(project, ids)
     }
     if (lost) this.noted('Part of the Lead\'s list of followed chats could not be read and was left out.')
+    // About to be written over by what could be read, so the whole of it is kept beside the new one.
+    if (lost && saving) setFileAside(this.file)
     return all
   }
   async #read(project: string): Promise<readonly string[]> {
@@ -53,7 +56,7 @@ export class LeadChatWatches {
   watch(project: string, id: string): Promise<void> {
     const write = this.#tail.then(async () => {
       if (!validId(id) || project.length > 4096 || await realpath(project) !== project) throw new Error('Invalid Lead chat watch target.')
-      const all = await this.#all(), previous = all.get(project) ?? []
+      const all = await this.#all(true), previous = all.get(project) ?? []
       const ids = [...previous.filter(value => value !== id), id].slice(-MAX_IDS)
       if (JSON.stringify(previous) === JSON.stringify(ids)) return
       all.delete(project); all.set(project, ids)
@@ -61,7 +64,7 @@ export class LeadChatWatches {
         all.delete(all.keys().next().value!)
         this.noted(`The Lead follows chats in ${MAX_PROJECTS} projects at most, so the one used longest ago is not followed any more.`)
       }
-      await writeAtomicJson(this.file, { version: 2, projects: [...all].map(([project, ids]) => ({ project, ids })) }, async () => {
+      await writeSavedJson(this.file, { version: 2, projects: [...all].map(([project, ids]) => ({ project, ids })) }, async () => {
         if (await realpath(project) !== project) throw new Error('Lead chat project changed.')
       })
     })

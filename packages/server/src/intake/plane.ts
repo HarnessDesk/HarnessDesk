@@ -1,7 +1,7 @@
 import type { HostPullWatch } from './poll.js'
 import type { PollBatch } from './forge.js'
 import { createHash } from 'node:crypto'
-import { open, readFile } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 
 import {
@@ -17,6 +17,7 @@ import { projectOf } from '../evidence/revision.js'
 import type { GhApiRunner } from '../findings/forge.js'
 import { Serial } from '../goals/assignments.js'
 import { atomicJson } from '../goals/store.js'
+import { HomeFileReadError, readHomeFile, readSavedFile, savedAt, savedRecord } from '../home-file.js'
 import type { UsageSample } from '../ledger/insight.js'
 import type { PlanStanding } from '../usage/plan-standing.js'
 import { Admission, AGAIN_MISSING, PAUSED, SKIP_CHANGED, type AdmissionOptions, type GoalLifecycle, type OfferAnswer } from './admission.js'
@@ -63,7 +64,7 @@ import { IntakeStore, type IntakeFiring, type IntakeOperation } from './store.js
  * reaches everything to its right in host.ts's documented order.
  */
 
-const PREFERENCES_FILE = 'triggers-preferences.json'
+export const PREFERENCES_FILE = 'triggers-preferences.json'
 const DESK_POSTS_FILE = 'triggers-desk-posts.json'
 /** The comment ids the desk remembers posting, per repository: the newest, never more. */
 const DESK_POSTS_LIMIT = 5000
@@ -191,6 +192,14 @@ interface Preferences {
 
 const DEFAULT_PREFERENCES: Preferences = { revision: 0, paused: false, dailyUsd: DEFAULT_TRIGGER_DAILY_USD }
 
+/** Throws for anything but the whole file: nothing in it is guessed. */
+const parsePreferences = (text: string): Preferences => {
+  const { version, revision, paused, dailyUsd } = savedRecord(PREFERENCES_FILE, text)
+  if (version !== 1 || !Number.isSafeInteger(revision) || (revision as number) < 0 || typeof paused !== 'boolean' ||
+    typeof dailyUsd !== 'number' || !Number.isFinite(dailyUsd) || dailyUsd < 0 || dailyUsd > TRIGGER_DAILY_USD_MAX) throw new TypeError('Not the trigger settings')
+  return { revision: revision as number, paused, dailyUsd }
+}
+
 const isMap = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
@@ -229,6 +238,9 @@ export class IntakePlane {
   #mentionSwept: number | null = null
   readonly #prefsSerial = new Serial()
   #prefs: Preferences = DEFAULT_PREFERENCES
+  #pausedWhy: string | null = null
+  /** Why triggers were paused at the start without the person asking, or null when they were not. */
+  get pausedWhy(): string | null { return this.#pausedWhy }
   /** Why intake is off on this desk, or null. */
   #problem: string | null = null
   #loaded = false
@@ -1120,25 +1132,16 @@ export class IntakePlane {
   // ---------------------------------------------------------- preferences
 
   async #readPreferences(): Promise<Preferences> {
-    let handle
     try {
-      handle = await open(join(this.#port.home, PREFERENCES_FILE), 'r')
-    } catch {
-      return DEFAULT_PREFERENCES
-    }
-    try {
-      const info = await handle.stat()
-      if (!info.isFile() || info.size > 64 * 1024) throw new Error('unreadable')
-      const parsed = JSON.parse(await handle.readFile('utf8')) as unknown
-      if (!isMap(parsed) || parsed['version'] !== 1 || !Number.isSafeInteger(parsed['revision']) || (parsed['revision'] as number) < 0 ||
-        typeof parsed['paused'] !== 'boolean' || typeof parsed['dailyUsd'] !== 'number' || !Number.isFinite(parsed['dailyUsd']) ||
-        (parsed['dailyUsd'] as number) < 0 || (parsed['dailyUsd'] as number) > TRIGGER_DAILY_USD_MAX) throw new Error('unreadable')
-      return { revision: parsed['revision'] as number, paused: parsed['paused'] as boolean, dailyUsd: parsed['dailyUsd'] as number }
-    } catch {
-      // Fail closed: a controls file nobody can read pauses triggers rather than guessing a cap.
+      const raw = await readHomeFile(join(this.#port.home, PREFERENCES_FILE))
+      return raw === undefined ? DEFAULT_PREFERENCES : parsePreferences(raw)
+    } catch (error) {
+      // Fail closed: a controls file nobody can read pauses triggers rather than guessing a cap. It stays where it is
+      // until the person saves these again, so a restart does not take it for a new desk and start them.
+      this.#pausedWhy = error instanceof HomeFileReadError ? error.message
+        : `${PREFERENCES_FILE} is damaged. Set the pause and the daily cap again in Settings to go on; the damaged file is kept.`
+      this.#port.log('the pause and daily cap for triggers could not be read, so triggers are paused', { error: error instanceof HomeFileReadError ? error.message : 'damaged' })
       return { revision: 0, paused: true, dailyUsd: 0 }
-    } finally {
-      await handle.close()
     }
   }
 
@@ -1173,9 +1176,15 @@ export class IntakePlane {
     }
     const before = await this.#prefsSerial.run(async () => {
       if (revision !== this.#prefs.revision) throw coded('These trigger settings changed. Read them again before saving.', 'HD_TRIGGER_STALE')
+      const file = join(this.#port.home, PREFERENCES_FILE), saved = await readSavedFile(file, parsePreferences)
+      if (saved && saved.revision !== this.#prefs.revision) {
+        // The file could not be read before and can be now: what it holds is shown before it is changed.
+        this.#prefs = saved
+        throw coded('These trigger settings changed. Read them again before saving.', 'HD_TRIGGER_STALE')
+      }
       const was = this.#prefs
       const next: Preferences = { revision: Math.max(was.revision + 1, this.#port.now()), paused, dailyUsd }
-      await atomicJson(join(this.#port.home, PREFERENCES_FILE), { version: 1, ...next })
+      await atomicJson(await savedAt(file), { version: 1, ...next })
       this.#prefs = next
       return was
     })

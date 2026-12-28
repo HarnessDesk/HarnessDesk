@@ -8,6 +8,7 @@ import { test, type TestContext } from 'node:test'
 
 import { sessionKey, type FailedStart, type Session } from '@harnessdesk/protocol'
 
+import { claimFailedStart, listFailedStarts, saveFailedStart, sendFailedStart } from '../src/failed-starts.js'
 import { Host } from '../src/host.js'
 import { Logger } from '../src/log.js'
 import { SessionIndex } from '../src/session-index.js'
@@ -184,29 +185,52 @@ test('nothing empty is ever sent', async (t) => {
   assert.equal(send.mock.callCount(), 0)
 })
 
+test('an agent that never opens the chat again has its time, and then the message waits for the person with the reason', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'hd-start-patience-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const session = sessionKey('test-agent' as never, 'chat-1' as never), mine = { window: new AbortController().signal, gone: () => {} }
+  const start: FailedStart = { id: randomUUID(), text: 'Fix the parser', input: WORDS, place: { cwd: home, whole: true }, runtime: 'test-agent' as never,
+    routeId: null, detail: 'Git was busy.', session, delivery: 'ready' }
+  await saveFailedStart(home, start, undefined)
+  await claimFailedStart(home, start.id, mine, async () => false)
+  let opened!: () => void, sent = 0
+  const how = { check: async () => null, open: () => new Promise<void>((resolve) => { opened = resolve }), send: async () => { sent++ }, within: 50 }
+  const detail = 'The agent did not open the chat in time.'
+  const answer = await Promise.race([sendFailedStart(home, start.id, session, mine.window, how), new Promise((resolve) => setTimeout(resolve, 2_000, 'no answer'))])
+  assert.deepEqual(answer, { outcome: 'refused', detail })
+  opened()
+  assert.equal((await claimFailedStart(home, start.id, { ...mine, window: undefined }, async () => false)).outcome, 'yours')
+  assert.deepEqual([sent, JSON.parse(JSON.stringify(await listFailedStarts(home)))], [0, [{ ...start, detail }]])
+})
+
 test('a window asks whose a saved message is before it makes anything for it', async (t) => {
   const { root, repo, host, chatIn, save } = await desk(t)
   // As the window receives it.
-  const claim = async (id: string, window = 'one') => JSON.parse(JSON.stringify(await host.call('session/startRecovery/claim', { id, window })))
+  const windows = { one: new AbortController(), two: new AbortController(), 'one, reloaded': new AbortController() }
+  const claim = async (id: string, window: keyof typeof windows = 'one') => JSON.parse(JSON.stringify(await host.call('session/startRecovery/claim', { id }, windows[window].signal)))
   const chat = await chatIn(repo), session = sessionKey(chat.runtime, chat.sessionId)
 
   const mine = await save()
   assert.deepEqual(await claim(mine.id), { outcome: 'yours', start: mine, folderGone: false })
-  assert.deepEqual(await claim(mine.id), { outcome: 'yours', start: mine, folderGone: false }, 'the same window again, after a reload')
+  assert.deepEqual(await claim(mine.id), { outcome: 'yours', start: mine, folderGone: false }, 'the same window again')
+  assert.deepEqual(await claim(mine.id, 'two'), { outcome: 'busy' })
+  // A window that has gone, or was reloaded, holds nothing.
+  windows.one.abort()
+  assert.deepEqual(await claim(mine.id, 'one, reloaded'), { outcome: 'yours', start: mine, folderGone: false })
   assert.deepEqual(await claim(mine.id, 'two'), { outcome: 'busy' })
   // The first window made the chat, and is through with it.
-  await host.call('session/startRecovery/save', { ...mine, session, delivery: 'ready' })
+  await host.call('session/startRecovery/save', { ...mine, session, delivery: 'ready' }, windows['one, reloaded'].signal)
   assert.deepEqual(await claim(mine.id, 'two'), { outcome: 'yours', start: { ...mine, session, delivery: 'ready' }, folderGone: false })
-  await host.call('session/startRecovery/send', { id: mine.id, ...chat })
-  assert.deepEqual(await claim(mine.id, 'one'), { outcome: 'sent', session })
+  await host.call('session/startRecovery/send', { id: mine.id, ...chat }, windows.two.signal)
+  assert.deepEqual(await claim(mine.id), { outcome: 'sent', session })
 
   const thrown = await save()
   await host.call('session/startRecovery/remove', { id: thrown.id })
-  assert.deepEqual(await claim(thrown.id), { outcome: 'discarded' })
-  assert.deepEqual(await claim(randomUUID()), { outcome: 'yours', start: null, folderGone: false })
+  assert.deepEqual(await claim(thrown.id, 'two'), { outcome: 'discarded' })
+  assert.deepEqual(await claim(randomUUID(), 'two'), { outcome: 'yours', start: null, folderGone: false })
 
   const lost = await save({ place: { cwd: join(root, 'gone') } })
-  assert.equal((await claim(lost.id) as { folderGone?: boolean }).folderGone, true)
+  assert.equal((await claim(lost.id, 'two') as { folderGone?: boolean }).folderGone, true)
 })
 
 test('a worktree the person chose stays when only the chat is taken back, also after the removed chats are swept', async (t) => {

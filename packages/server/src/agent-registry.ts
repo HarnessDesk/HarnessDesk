@@ -382,9 +382,9 @@ export class AgentRegistryStore {
     try {
       parsed = JSON.parse(text) as typeof parsed
     } catch {
-      throw new Error(`${this.path} is not valid JSON; fix or remove it, then try again.`)
+      throw new HomeFileReadError(this.path, undefined, 'is not valid JSON; fix or remove it, then try again.')
     }
-    if (!Array.isArray(parsed?.agents)) throw new HomeFileReadError(this.path)
+    if (!Array.isArray(parsed?.agents)) throw new HomeFileReadError(this.path, undefined, 'does not hold a list of agents; fix or remove it, then try again.')
     return parsed.agents.filter(
       (entry): entry is Record<string, unknown> => typeof entry === 'object' && entry !== null,
     )
@@ -397,6 +397,7 @@ export class AgentRegistryStore {
       writeFileSync(tmp, `${JSON.stringify({ agents: entries }, null, 2)}\n`, {
         encoding: 'utf8',
         flag: 'wx',
+        flush: true,
       })
       renameSync(tmp, this.path)
     } finally {

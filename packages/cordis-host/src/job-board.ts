@@ -148,6 +148,8 @@ export class JobBoard {
   #writing: Promise<void> = Promise.resolve()
   #dirty: ReturnType<typeof setTimeout> | null = null
   #loaded = false
+  /** The record is there, and could neither be read nor copied. */
+  #unkept = false
   #associationsTrusted = false
   get associationsTrusted(): boolean { return this.#associationsTrusted }
   #disposed = false
@@ -205,7 +207,9 @@ export class JobBoard {
       // Kept aside before anything writes over it; and its logs are kept too, since nothing here can say whose they are.
       const saved = `${this.#file}.damaged-${this.#now}`
       keptAsIs = await copyFile(this.#file, saved).then(() => true, () => false)
-      this.#report(`the jobs record could not be read; it was copied to ${saved}`, damaged)
+      this.#unkept = !keptAsIs
+      this.#report(keptAsIs ? `the jobs record could not be read; it was copied to ${saved}`
+        : `the jobs record could not be read or copied, so it was left as it is and jobs are not recorded; give your user access to ${this.#file}, then start HarnessDesk again`, damaged)
     }
     // Once the record is kept as it was, what could be read is written back at
     // once, so the next start does not keep the same record aside again.
@@ -754,6 +758,8 @@ export class JobBoard {
   }
 
   async #write(): Promise<void> {
+    // Said once, when it was read: what the record holds is not written over while no copy of it could be made.
+    if (this.#unkept) return
     await mkdir(this.#options.directory, { recursive: true })
     const temporary = `${this.#file}.${process.pid}.tmp`
     await writeFile(temporary, JSON.stringify({ version: FILE_VERSION, jobs: [...this.#jobs.values()], untold: [...this.#untold] }), { flush: true })

@@ -7,6 +7,70 @@ the rule is the last line of its section.
 
 ---
 
+## A saved file is never replaced by a guess — 2026-12-28
+
+Keys, conversation names and other stores took a file they could not read for
+no file. The next save then wrote one entry over all the others. A cut-short
+`state.json` became an empty one the same way.
+
+One rule, in `home-file.ts`, answers for these files. Missing means new. There
+and not readable means nothing is written over it, and the action says which file
+and what to do; the next try reads it again. Damaged means it is moved to a dated
+name before anything new is written, and the Inbox says once where it is. Valid
+JSON that is not what the file holds, `{}` among it, is damaged too. A file from a
+newer HarnessDesk is left alone and nothing is written over it. A link to nowhere
+cannot be read: the disk it is on can come back. A save is a new file, flushed and
+renamed.
+
+- **Refused at the save, not at the start.** A desk that cannot read its names
+  still lists conversations under the agent's titles. Only `state.json` stops the
+  start: without it every screen would be a guess, and the first change would be
+  saved over it.
+- **The copy on the disk is the fact.** A word kept only in memory was lost with a
+  start that failed, a kill or a full disk. Each start looks for the dated copies
+  and tells of each one nobody was told of.
+- **What cannot be read is said at the start.** A missing name or archive mark
+  looks like something the desk forgot. The Inbox names the file once, and again
+  only when the file has changed since. Paused triggers say why there too.
+- **One bad file stops only what needs it.** The Library opens without its own
+  list. A phone is always removed, also when the list of phones to unlink cannot
+  be saved: a lost phone is a matter of safety, and the account is asked at once.
+- **A file written by hand stays where it is.** `agents.json`, `seating.json` and
+  `plans.json` hold a person's own typing. A missing comma is theirs to fix, and
+  moving the file away would hide it, so a save is refused until then.
+- **Deleting an account asks for more than signing in.** Signing in may put a
+  damaged computer record aside, since the worst case is a second row for the
+  computer. Deletion does not, because it must be sure whose account it is.
+- **What spends or allows stays off.** While the trigger settings cannot be read,
+  or are damaged, triggers are paused.
+- **A backup says what it lacks.** It is still made, since most of it is better
+  than none, and its first sentence is that it is not complete. One project's
+  unreadable records leave out that project and no other. A restore of such a
+  backup says the same, since that is when it matters. A restore checks each file
+  it adds to before it changes anything, and leaves this desk's own words about
+  its files in the Inbox.
+- **A row this desk cannot use is still saved.** After a desk folder is moved, its
+  accounts point at the old place. They are not used, and they stay in the list.
+- **The list of keys is what the disk holds.** A key that was not saved is not
+  listed, and one that was not deleted still is.
+- **What a killed save leaves is cleared at the next start, the keys' first.** It
+  can hold every key. A whole one stays while the file itself is missing or empty,
+  since it may be the only good one. A damaged copy is kept, so its notice says that a key
+  deleted later stays in it until the person moves it to the Trash.
+- **An account is added only when the list of accounts is saved.** It used to
+  appear and be gone after a restart.
+- **The text is never quoted.** A JSON parser puts part of the text in its error,
+  and here that can be a key, so a failed parse is never logged or passed on.
+
+Rejected: repairing a cut-short file, which guesses at what was cut; keeping only
+a copy and working on in the damaged file; and a switch for the notice, since a
+person who missed it would not know that the old file exists.
+
+**The rule:** a store reads through `readSavedFile` and saves through
+`writeHomeFile`. A `catch` that turns a failed read into an empty list is a bug.
+
+---
+
 ## A worktree is called by the chat it was made for — 2026-12-28
 
 The desk names a chat's worktree and branch by an id, which is right on disk
@@ -678,7 +742,7 @@ The ledger keeps its rows by the transcript file they came from, and keeps them 
 
 - **What counts as the same event is what the agent says it is.** The store remembers each event against the first file that counted it, and no other file counts it. Claude Code: the message id, or the request id. Qwen Code: the record uuid. Gemini CLI: the message id. OpenCode and Cline: the session id. Codex writes no id on a record, so its event is the exact line, whose millisecond time and the session's running total no distinct event shares. A turn is the turn of the call that answers it (Codex: its own `turn_context` line).
 - **No identity, no merging.** A record without one (an old line with neither id, a database without the id column) is always counted, and so are the remote and desk-transcript sources, which are not read from files at all. Merging events that merely look alike — same tokens, same minute — would drop real work, which is worse than the double count it prevents.
-- **The copy that is still here counts.** A gone file can be replaced when it has an identity for every recorded call and the present file counts all its events in the final read. The present file takes ownership of those events and replaces the old rows in one commit. Each earlier copy is checked against the whole read.
+- **The copy that is still here counts.** A gone file can be replaced when it has an identity for every recorded call and the present file counts all its events in the final read. The present file takes ownership of those events and replaces the old rows in one commit. Each earlier copy is checked against the whole read. A call that another file still holds, such as a fork read first or a second, longer older copy, is accounted for there: it stays with that file and does not hold the replacement back.
 - **Existing ledgers keep their history.** Before resetting the cursors, the upgrade saves a transcript's call IDs when the cursor has a distinct ID for every recorded call. The next scan reads each source still there from its start. A copy with the same session filename skips calls the missing transcript already counted. It replaces the older rows and discards the saved IDs in the same commit once it contains every saved call. Both histories stay when the IDs are missing or incomplete. Multi-session databases share a fixed filename across unrelated histories, so a missing database keeps its historical rows.
 
 Rejected: deciding two paths are one file by their tail or folder (Claude Code names the folder after the project's path, which is what moved); and keeping a row per event to deduplicate at query time (a long history is around a million calls, and every report would pay for it). The cost is one full read of the history after the upgrade, the same price the hour and turn migrations paid, and a 64-bit key per event in the store.
@@ -1827,6 +1891,14 @@ migrates that file. The transcript store never reads,
 writes or removes them. Backups retain their existing transcript-entry format;
 a daily database snapshot runs on a worker and keeps the newest three copies.
 
+A `sessions.sqlite` of 0 bytes is damaged (2026-12-28). SQLite opens it as a new
+one and says nothing, and three days later the copies of the empty one had pushed
+out every good one. It is now put aside like any saved file, with its `-wal` file,
+and the Inbox names the daily copies there are with their dates. While the present
+database holds no conversation, no copy of it takes the place of another. The
+copies from before the damage stay as long as the damaged file does: a few new
+conversations would otherwise push them out. Nothing restores one by itself yet.
+
 Search covers typed messages and answers by default, and tool output only
 when asked (owner, 2026-10-08). Tool output is capped at 3,000 characters in
 the index, with its complete payload retained for recovery. Reasoning and
@@ -2053,10 +2125,26 @@ administrator, so the item never asks for a password; and it never writes into a
 package manager's or a version manager's folder, which the manager rewrites and
 which moves under a version change. When neither folder is on PATH it installs
 in `~/.local/bin` anyway, and the dialog says where the file is and gives the
-one line that puts that folder on PATH, in the person's own shell's words. If
-the folder is on PATH and `harnessdesk` resolves to another executable, the
-dialog names it and gives the full path to run the launcher. No shell file is
-edited: those are the person's.
+one line that puts that folder on PATH, in the person's own shell's words, on
+the first run and on every later one. If `harnessdesk` resolves to another
+executable, the dialog names it, and where the launcher's folder is on PATH it
+gives the full path to run the launcher instead. No shell file is edited: those
+are the person's.
+
+The shell is asked with the environment a new terminal begins with, not the
+app's. The app has folders added to its PATH so that agents are found, and one
+started from a terminal inherits that terminal's variables. Asked with those,
+the shell reported a folder the terminal did not have, left `~/.local/bin`
+behind another `harnessdesk`, or skipped a profile that runs once by a variable
+(as Home Manager's does). So only what the system itself gives is carried over:
+who and where the person is, their language and their session. On macOS the
+PATH starts from the system's default, which the profile files build on;
+elsewhere from the one the session gave the app.
+
+When in doubt the dialog says nothing about the PATH, only where the file is:
+the shell did not answer, or, off macOS, the app was started from a terminal and
+so does not know the session's PATH. Rejected: saying the folder may be missing
+and offering the line anyway, which is a claim the app cannot back.
 
 The launcher is a POSIX script that runs the command line bundled in the app on
 the app's own runtime with `ELECTRON_RUN_AS_NODE=1`, so no separate Node install
@@ -7302,7 +7390,7 @@ An MCP server that does not work shows up today as an agent that silently has fe
 - **A project's server asks first.** A server a project's own file declares (a `.mcp.json` in the repository, for one) was chosen by whoever wrote the repository, so the host answers `confirm` with the exact command and folder, the variables that decide what starts or what it loads first (`PATH`, `NODE_OPTIONS`, `LD_*`, `PYTHON*` and the like) with their values and every other variable by name, or the address and header names, and runs only when the call returns the digest of what was shown; a file changed in between asks again. The dialog spells a character that draws nothing or reorders text as its code point, and cuts a long value with a count of what it left out. A server in the person's own settings runs on the click, in the project folder when one is open, as the agents run it; the confirmation is the window's gate on a repository's choice, not a boundary against the window itself. Rejected: asking every time (the person wrote those) and trusting a flag from the window (the host would run what it never showed).
 - **Values stay out of confirmation.** Header values and resolved reference values are never sent to the window as confirmation data; literal launch variables remain the stated exception. Untrusted server output is masked before shortening: configured variable and header values and URL credentials from four characters, arguments and URL/query values from eight, and actual desk environment values from four. Defaults are ordinary declaration values, and host-authored status sentences are not passed through this mask. Output is cut to 4 KB and sanitised like a transcript. A proxy inherited from the desk goes without its URL user name and password.
 - **A test never signs in.** A 401 answers Needs sign-in and points to the agent's own server sign-in where the agent has one. Rejected: running OAuth from the test (the credential would belong to HarnessDesk, not the agent that uses the server).
-- **Bounded, and nothing left running.** The exchange has a fifteen-second deadline, followed by bounded cleanup. A project's local server runs in the project folder, with declared variables on top of the shared infrastructure environment (tools, locale, proxy, certificate locations and system folders). Explicit references and pass-through names may also read the desk's environment. On macOS and Linux, a local server runs in its own process group. At the end the group is sent SIGTERM and, after half a second, SIGKILL if any processes remain. When the desk stops, every group still running is killed at once. On Windows, finishing, timing out or quitting the desk waits for process-tree termination while the server still holds the tree together. A remote server is asked with no redirect followed, and a session it opened is ended. Attachments use a separate transport for their long-lived connections.
+- **Bounded, and nothing left running.** The exchange has a fifteen-second deadline, followed by bounded cleanup. A project's local server runs in the project folder, with declared variables on top of the shared infrastructure environment (tools, locale, proxy, certificate locations and system folders). Explicit references and pass-through names may also read the desk's environment. On macOS and Linux, a local server runs in its own process group. At the end the group is sent SIGTERM and, after half a second, SIGKILL if any processes remain. When the desk stops, every group still running is killed at once. On Windows, finishing, timing out or quitting the desk waits for process-tree termination while the server still holds the tree together. A server that ended by itself, or whose tree could not be ended, leaves nothing to reach its helpers through: a failed test then says that programs it started may still be running. A remote server is asked with no redirect followed, and a session it opened is ended. Attachments use a separate transport for their long-lived connections.
 - **Expansion has an explicit scope.** The trusted location table identifies the reader. Only command, args, env, url and headers carried by the inventory are considered: Claude JSON expands `${VAR}` and `${VAR:-default}`; its documented empty-but-set behavior suppresses a default. Cursor JSON expands `${env:NAME}` for ordinary environment names, `${userHome}`, `${workspaceFolder}`, `${workspaceFolderBasename}`, `${pathSeparator}` and `${/}`. Project placeholders use the selected copy's project folder and stay literal with no project; unknown placeholders stay literal. Gemini also expands bare `$NAME` and, on Windows, `%NAME%`. Codex TOML strings stay literal and `env_vars` forwards named variables; unset names are omitted. Nested defaults remain literal, and replacement text is never recursively expanded. Missing JSON references without defaults refuse the probe, deliberately stricter than an agent that warns and leaves the placeholder. Remote-agent credential filtering and other fields outside the inventory are not reproduced.
 - **The person sees every environment read.** The confirmation says Reads from this desk followed by the sorted names inspected, including references inside headers and names absent when a default was selected. It shows original references, never resolved values. The digest binds the resolved declaration, folder and name set using an HMAC keyed randomly once per process; exposing it does not give the renderer an offline dictionary of short credentials. Original configured secrets and desk-sourced values of at least four characters are masked in server output; defaults and host-authored status text remain readable. Literal launch variables retain their existing confirmation above.
 - Servers kept per project inside a user settings file are not listed by the Library and so cannot be tested.
@@ -8199,8 +8287,10 @@ how a turn ended wins over a replay that says "completed": a recorded cut stands
 turn the host saw start and never end (a crash) reads as cut at the last save,
 and a stopped turn stays stopped. The cut notice offers Continue on the last
 turn, which sends the conversation on as the next message would. The desktop
-asks before a quit that would stop a message being sent or a running turn
-(how many conversations, Quit or Cancel). It does not ask when a signal
+asks before a quit that would stop a message being sent, a new chat's first one
+included, or a running turn
+(how many conversations, Quit or Cancel). It says that the first message of a
+new chat will be in the Inbox, when the desk has saved it. It does not ask when a signal
 (SIGTERM, SIGINT) asks to quit, when
 `HARNESSDESK_QUIT_WITHOUT_ASKING=1` is set for automation, when an update install is under
 way (the person already chose Install and restart), or when the last window closing
@@ -12610,18 +12700,29 @@ Once Send waited for the picks, it read where to start after the wait. A person 
 - **One start is made at the press.** It holds the folder, the worktree choice, the agent, the access, the settings the controls showed, the picks still on their way, the words and the attachments, and nothing on the page is read again. The whole choice of place is kept with the message from that moment: when only the folder was kept, a retry put the agent in the person's own checkout. It ends when the agent has the message, or when the message is back with the person.
 - **The newest picks are asked about together, at once.** No pick waits for an older one. When the agent refuses the question itself, the picks are added one at a time to find which it was. A refused pick goes back to the last one the agent took for that control, so High, Medium, Max with Max refused ends on Medium.
 - **Every wait ends.** The agent has a minute to answer. Stop and Escape end a start at any moment before the message is handed over. A start is a short list of steps, and each wait is one of them (`FirstStart.step`), so Stop is looked at in one place. It puts the page back at once, then has what the start made taken away, even when it arrives later. The next Send makes its own: using the stopped one's worktree sent people to a folder the desk was about to remove. A worktree the person chose stays, and the desk refuses a new chat in one of its worktrees that is gone.
-- **What a start takes away is only its own, and the desk decides that in one question.** Two requests, one for the chat and one for its worktree, removed the folder under a chat that had been kept because it had a message, and under a second chat started there. `session/startRecovery/takeBack` checks and removes together. It keeps a chat with any turn. It takes only a worktree it noted making itself, still on its branch and commit, with nothing uncommitted or ignored in it, and where no other chat was ever recorded. The branch goes with it, compared with the commit it was made at, so the next one is not called -2. The note is in memory: after the desk is opened again it no longer knows the worktree as its own, keeps it and says so.
+- **What a start takes away is only its own, and the desk decides that in one question.** Two requests, one for the chat and one for its worktree, removed the folder under a chat that had been kept because it had a message, and under a second chat started there. `session/startRecovery/takeBack` checks and removes together. It keeps a chat with any turn. It takes only a worktree it noted making itself, still on its branch and commit, with nothing uncommitted or ignored in it, and where no other chat was ever recorded. The branch goes with it, compared with the commit it was made at, so the next one is not called -2. The note is in memory: after the desk is opened again it no longer knows the worktree as its own, keeps it and says so. It belongs to the desk and not to the request's context, of which a window's request for a first message gets a copy: kept there, the note was empty at every Stop.
 - **What stays is said once, with its path.** The clearing away waits for a late answer. After ten seconds without one a notice names what is known, and it is still cleared when the answer comes. When the connection was lost and no answer can come, that is said instead.
 - **No pick can be made while the chat starts.** The other choice was to let it count and hold the message if it was refused. That makes a message already sent wait for something chosen after it, and nobody can tell which settings it went with. The controls are held for those seconds and say so on hover. A new draft beside it is free.
 - **A message that was not sent goes back in the box.** An empty box beside a Restore card looked like a loss, and the documents already said it stays. The card is now only for when newer words are in the box, or the person is elsewhere.
-- **A start is kept in the window's own storage until the agent has it.** After a reload it is a first message that did not start, in the Inbox, with the settings it was sent with. That storage also holds the unsent drafts, so large images are left out and named, and a write that does not fit leaves what was stored. Like the drafts, it ends with the window. Shared storage was refused: a second window would take a message on its way for one that failed. Sending it again by itself was refused too, because the agent may have had it.
-- **The kept copy goes at the hand-over, not after it.** Brought up to date afterwards, a copy that could not be written still said "never sent" about a message the agent had. When not even the first write fits, the window says that a reload would lose the words.
-- **A message card asks before it acts.** A second window's card can be older than what the first one did, and Retry made a worktree and a chat before the desk refused. The desk now answers first: sent, discarded, being sent by another window, or yours. "Yours" is held for two minutes, so a window that is closed does not keep it.
-- **What Retry cannot send as meant goes back in the box.** A folder that is gone, a record of the earlier version that holds a folder and not the choice made, and a message with a picture that was too large to keep each need the person. The box is where a place is chosen and a picture added, so the card opens it there instead of having a place picker of its own. Rejected: taking the recorded folder, which put the agent in the person's own checkout, and sending what is left, which was an empty message when the picture was all of it.
+- **The desk is told of a start as it begins, and keeps it until the agent has it.** It was first kept in the window's own storage. That ends with a quit, and the desk knew nothing of the message until its chat had a turn, so Quit asked nothing and the words were gone. Now `session/startRecovery/begin` writes it to `failed-starts/`, where a message that did not start already waits, before anything is made. That one record answers all three: what a quit asks about, what a reload shows, and what the next start finds after a quit, a crash or a restart. The window keeps no copy, and the desk has room for its images. Rejected: a second store on the desk beside `failed-starts/`, and counting without keeping, which asks but still loses the words when the app is ended.
+- **It is on its way for as long as its window is connected.** Only the desk's memory says so, so whatever ends the desk leaves a message that did not start. No other window lists it meanwhile, and when its window goes the others are told. The same holds a saved message during Retry; it replaced a claim of two minutes, which was too short for a slow start and too long for a closed window. A Retry that sends nothing gives the message back at once.
+- **The desk writes down what it made, and the doubt, itself.** `worktree/create`, `session/create` and `turn/queue` name the message they are for. The worktree and the chat are noted before the request is answered, so a retry goes on with them though the window never heard. That it may have arrived is written before the agent is asked; written afterwards, the record said "never sent" about a message the agent had. A message that arrived, or is back in its box, leaves nothing. A receipt is kept only for one that some window had a card for.
+- **With agents kept running, Quit still asks about a new chat a window is starting.** The window makes the worktree and the chat, and that quit closes it, so waiting in the menu bar would wait for nothing. The question counts those chats alone. A phone's or paired browser's new chat is started by the desk, so it is waited for. Its words are the device's: the desk keeps the key of the request and never the words (`docs/phone-actions.md`), and a second copy in the Inbox could be sent twice. Installing an update, a signal and closing the last window where that quits ask nothing, as for every other message; the message waits all the same.
+- **A desk that cannot write does not hold the message up.** It is counted and sent, and the window says once that closing or reloading would lose it.
+- **A message card asks before it acts.** A second window's card can be older than what the first one did, and Retry made a worktree and a chat before the desk refused. The desk now answers first: sent, discarded, being sent by another window, or yours. "Yours" holds while that window is connected, so a window that is closed does not keep it. Until then no other window can send, save or discard it. A Discard the desk refuses is over: the card comes back, with the reason. It was kept and done later, when it could throw away a message the other window had given back. Only one that got no answer, because the link was lost, is done once the link is back.
+- **Retry opens the chat again itself.** After a restart a chat that was made for the message is known and closed, and Retry was refused every time until the person had opened it. When the agent cannot open it any more, the card says why and offers the box of a new chat in the same place. An agent that does not answer at all has a minute, and only while the window that pressed Retry is there. Then the message waits as before, free for any window, and a chat that opens later sends nothing.
+- **What a start made is of use to that attempt only.** After a reload in the middle of a start, the first try and its Retry each made a chat, the late one was written down, and the window said the message might have been sent when it had not left. The desk now counts each time a window takes a message. An answer to an earlier one changes nothing, and the chat or worktree it brings is taken away unless somebody used it. While nobody has begun again, it is kept for the Retry. No identity goes over the wire for this: a request whose connection has ended has nobody waiting for it, and a restart ends them all.
+- **"May have been sent" is said only when no answer came.** An error the desk answered, or one in this window before it asked, came before the agent was asked. The message can be sent again, and the Retry is over for the quit as well.
+- **Discard says what goes.** The card may be the only place that has the words, so it asks first and says so.
+- **What Retry cannot send as meant goes back in the box.** A folder that is gone, a record of the earlier version that holds a folder and not the choice made, and a message of an earlier version whose picture was too large to keep each need the person. The box is where a place is chosen and a picture added, so the card opens it there instead of having a place picker of its own. Rejected: taking the recorded folder, which put the agent in the person's own checkout, and sending what is left, which was an empty message when the picture was all of it.
 - **The desk refuses to start a chat in any folder that is gone**, not only in one of its own worktrees, and a link that leads to nothing counts as gone. The question has a time limit, so a slow drive holds up neither the desk nor a chat: only a folder known to be missing is refused.
 - **A refused setting does not hold a message for good.** A retry that insisted on it could never be sent. It now offers the last settings the agent took, or the agent's own when it refuses those too, and names them before it starts.
 - **Why a message was not sent is part of the message.** Kept by the composer, the warning that it may have arrived was gone after a redraw, and the message was sent twice.
-- **Still open: a reload while the desk is making the worktree or the chat.** The window never hears what was made, so a retry makes another. The desk would have to know the start's id: `worktree/create` and `session/create` would carry it, the desk would record what it made under it before answering, and give that back when asked again.
+- **Still open: the app ended in the middle of making the worktree or the chat.** What was not finished is not written down, so a retry makes another and the unfinished one stays under History › Worktrees or in the sidebar. A message whose hand-off or context chips are still being read has not left its box yet, and is a draft until it has.
+- **Still open: three short moments around a first message.** They were left out to keep this change small.
+  - When the link is cut while a start is under way, the desk lets go of the message, and does not count it again when the link is back. A quit then does not ask about it. The start goes on, and the record is there.
+  - The record goes when the agent has accepted the message, not when the chat's own copy of it is on disk. Killed in the seconds between, the chat can come back without the words, and the Inbox does not have them either.
+  - Killed in the middle of writing a record, a temporary file that can hold the words stays in `failed-starts/` for good. It is neither read nor cleared at the next start.
 - **A setting belongs to the model it was chosen on.** Max on Large is not deleted by picking Small: it is kept for Large and comes back with it. The notice says what Small does not offer. It had said that Small has no Effort at all.
 
 ## A pick for a new chat is the person's until the agent refuses it — 2026-12-28
@@ -12634,3 +12735,11 @@ About one start in four lost or hid what the person had picked. An effort picked
 - **The effort a chat shows is the one it runs at.** The agent was given High; the label was wrong. The adapter underneath remembers a chosen effort only when its process started with it on a model that has levels, or when it was set through its own control. Otherwise every later list named the effort in the person's settings file. The bridge now sets the chat's own effort there whenever that list names another one: after a model change, after the first message, and when a chat is opened again.
 - **The file of efforts is replaced in one step.** Every bridge on the computer shares it. One that read it half written took it for empty and wrote that back, and a chat that lost its entry opened again without its effort.
 - **Rejected:** a "Saving…" word beside the button, which explains a wait the person need not notice; and starting at once on the last accepted values, which gives the job to a model the button did not name.
+
+## A Windows path is a link only where the chat's folder is on a drive — 2026-12-28
+
+Agents on Windows write a link the way the system writes the path: `C:\work\demo\a.ts:12`, or `src\main.ts`. To the sanitizer the first reads as an address with the scheme `c:` and the second as nothing it knows, so both were stripped, and `/C:/…` opened a browser page.
+
+- **The sanitizer is told the chat's folder, and only a drive folder changes anything.** A drive letter followed by one slash or backslash, or a relative path with backslashes, is read by the same rule as every other file link and rewritten: a drive path to a local `file:` URL, a relative one with slashes. No drive letter stays in the page as a scheme, and the click handlers need no second rule. A `file:` address is left as written and read as one, backslashes and all, and a result that would begin with a drive letter is refused. A link the sanitizer cannot read is stripped, never an error: it runs while a chat is drawn. `c:name`, `c://host`, a server path and a path from the drive's root stay stripped.
+- **Rejected:** allowing a one-letter scheme in the list of safe addresses, which lets through anything spelled like one on every platform; and teaching each click handler the Windows spellings, which leaves three places to keep in step.
+

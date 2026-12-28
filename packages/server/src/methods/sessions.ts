@@ -29,7 +29,7 @@ import {
 
 import type { EffectStarted } from '../dispatch-admission.js'
 import { createChatFolder, rememberChatFolder } from '../chats.js'
-import { claimFailedStart, listFailedStarts, removeFailedStart, saveFailedStart, sendFailedStart } from '../failed-starts.js'
+import { beginStart, claimFailedStart, listFailedStarts, makeForStart, removeFailedStart, saveFailedStart, sendFailedStart, type Asking } from '../failed-starts.js'
 import * as gitOps from '../git-ops.js'
 import { HomeFileReadError } from '../home-file.js'
 import { StartRefused } from '../phone-work.js'
@@ -98,7 +98,8 @@ const setOptionForCaller = (acquire: () => Promise<AgentSession>, optionId: stri
   })
 }
 
-const unavailableNoticeFolders = new WeakMap<HostContext, Set<string>>()
+// What is kept for the desk hangs on its registry, never on the context: a window's request can have one of its own.
+const unavailableNoticeFolders = new WeakMap<HostContext['registry'], Set<string>>()
 
 /** The names on their way to an agent for one conversation, and the newest it has taken. Gone once none is on its way. */
 interface Renames { asked: number; open: number; taken: { readonly order: number; readonly title: string } }
@@ -164,10 +165,10 @@ const announceUnavailableToolsOnce = async (ctx: HostContext, runtime: AgentRunt
   check()
   if (!body) return
   const folder = folderKey(session.cwd)
-  let announced = unavailableNoticeFolders.get(ctx)
+  let announced = unavailableNoticeFolders.get(ctx.registry)
   if (!announced) {
     announced = new Set()
-    unavailableNoticeFolders.set(ctx, announced)
+    unavailableNoticeFolders.set(ctx.registry, announced)
   }
   if (announced.has(folder)) return
   announced.add(folder)
@@ -325,8 +326,8 @@ const settleArchived = async (ctx: HostContext, runtime: RuntimeId, id: SessionI
   const mode = archiveWorktreeOf(ctx.state.state.preferences)
   const { terminals, running, runs } = await stillRunning(ctx, runtime, id)
   if (running) {
-    let left = leftRunning.get(ctx)
-    if (!left) leftRunning.set(ctx, left = new Map())
+    let left = leftRunning.get(ctx.registry)
+    if (!left) leftRunning.set(ctx.registry, left = new Map())
     left.set(sessionKey(runtime, id), { runtime, sessionId: id })
     const stays = mode !== 'keep' && await ctx.sessionWorktrees.holdRunning(runtime, id)
     return { running, runs: runs!, ...(stays ? { warning: 'Its worktree stays.' } : {}) }
@@ -341,9 +342,9 @@ const settleArchived = async (ctx: HostContext, runtime: RuntimeId, id: SessionI
 }
 
 /** Archived with something still running: where to look for terminals, not what is true by now. */
-const leftRunning = new WeakMap<HostContext, Map<string, { readonly runtime: RuntimeId; readonly sessionId: SessionId }>>()
+const leftRunning = new WeakMap<HostContext['registry'], Map<string, { readonly runtime: RuntimeId; readonly sessionId: SessionId }>>()
 const archivedRunning = async (ctx: HostContext): Promise<HostResult<'session/archivedRunning'>> => {
-  const left = leftRunning.get(ctx), found: HostResult<'session/archivedRunning'>[number][] = []
+  const left = leftRunning.get(ctx.registry), found: HostResult<'session/archivedRunning'>[number][] = []
   // One can begin again in the archive too: a message set for later goes out.
   const asked = new Map([...left ?? [], ...ctx.stillRunning.conversations().map(at => [sessionKey(at.runtime, at.sessionId), at] as const)])
   for (const [key, at] of asked) {
@@ -354,12 +355,12 @@ const archivedRunning = async (ctx: HostContext): Promise<HostResult<'session/ar
   return found
 }
 
-const leavingArchive = new WeakMap<HostContext, Map<string, Promise<void>>>()
+const leavingArchive = new WeakMap<HostContext['registry'], Map<string, Promise<void>>>()
 /** Somebody opens it or is about to work in it. An agent that keeps its own archive refuses to open what is in it. */
 export const leaveArchive = async (ctx: HostContext, runtime: RuntimeId, sessionId: SessionId, check?: () => void): Promise<void> => {
   if (!ctx.sessionIndex.archived(runtime, sessionId)) return
-  let leaving = leavingArchive.get(ctx)
-  if (!leaving) leavingArchive.set(ctx, leaving = new Map())
+  let leaving = leavingArchive.get(ctx.registry)
+  if (!leaving) leavingArchive.set(ctx.registry, leaving = new Map())
   const held = leaving, key = sessionKey(runtime, sessionId)
   // Opening, typing and Enter ask for it a moment apart, and it leaves once. One that gave up leaves the next to try.
   for (let pending = held.get(key); pending; pending = held.get(key)) await pending.catch(() => {})
@@ -373,6 +374,15 @@ export const leaveArchive = async (ctx: HostContext, runtime: RuntimeId, session
 export const leaveArchiveToSend = async (ctx: HostContext, params: { runtime: RuntimeId; sessionId: SessionId }): Promise<void> => {
   if (ctx.sessionIndex.archived(params.runtime, params.sessionId)) ctx.sessions.assertDispatchable(params)
   await leaveArchive(ctx, params.runtime, params.sessionId)
+}
+
+/** Whose hands a first message is in. When that window goes, the others are told that the message waits. */
+const asking = (ctx: HostContext): Asking => ({ window: ctx.clientSignal, gone: () => ctx.push({ method: 'session/startRecovery/changed', params: {} }) })
+
+/** What came for a start that is over goes, unless somebody has used it since. Nobody is there to be told what stays. */
+export const takeAwayLate = async (ctx: HostContext, made: HostParams<'session/startRecovery/takeBack'>): Promise<void> => {
+  const { kept } = await takeBackStart(ctx, made, removeUnsent).catch((error: unknown) => ({ kept: String(error) }))
+  if (kept) ctx.logger.warn('what a start made too late was kept', { kept })
 }
 
 /** Shared allocation path; the optional receipt is host-only and marks the runtime effect. */
@@ -607,18 +617,27 @@ export const sessionMethods = {
     return ctx.sessionIndex.archived(params.runtime, makeSessionId(params.sessionId)) ? { ...shown, keptArchived: true as const } : shown
   },
 
-  'session/create': (ctx, params) => createConversation(ctx, params),
+  'session/create': (ctx, params) => makeForStart(ctx.state.directory, params.start, ctx.clientSignal, () => createConversation(ctx, params),
+    session => ({ session: sessionKey(session.runtime, session.id), delivery: 'ready' }),
+    session => takeAwayLate(ctx, { chat: { runtime: session.runtime, sessionId: session.id } })),
   'session/startRecovery/list': ctx => listFailedStarts(ctx.state.directory),
-  'session/startRecovery/save': (ctx, params) => saveFailedStart(ctx.state.directory, params),
+  'session/startRecovery/begin': (ctx, params) => beginStart(ctx.state.directory, params, asking(ctx)),
+  'session/startRecovery/save': (ctx, params) => saveFailedStart(ctx.state.directory, params, ctx.clientSignal),
   'session/startRecovery/send': (ctx, { id, ...target }) =>
-    sendFailedStart(ctx.state.directory, id, sessionKey(target.runtime, target.sessionId), async (start, began) => {
-      if (start.runtime && start.runtime !== target.runtime) throw new Error('The saved message belongs to a different agent.')
-      if (await startFolderIsGone(ctx, { ...start, session: sessionKey(target.runtime, target.sessionId) })) throw new Error('The folder of this chat is no longer there.')
-      const sendAt = start.sendAt !== undefined && start.sendAt > Date.now() ? start.sendAt : undefined
-      return queueTurn(ctx, { ...target, input: start.input, sendAt }, began, undefined, true)
+    sendFailedStart(ctx.state.directory, id, sessionKey(target.runtime, target.sessionId), ctx.clientSignal, {
+      check: async start => start.runtime && start.runtime !== target.runtime ? 'The saved message belongs to a different agent.'
+        : await startFolderIsGone(ctx, { ...start, session: sessionKey(target.runtime, target.sessionId) }) ? 'The folder of this chat is no longer there.' : null,
+      open: async () => {
+        ctx.sessions.assertDispatchable(target)
+        await ctx.sessions.live(target)
+      },
+      send: (start, began) => {
+        const sendAt = start.sendAt !== undefined && start.sendAt > Date.now() ? start.sendAt : undefined
+        return queueTurn(ctx, { ...target, input: start.input, sendAt }, began, undefined, true)
+      },
     }),
-  'session/startRecovery/remove': (ctx, { id }) => removeFailedStart(ctx.state.directory, id),
-  'session/startRecovery/claim': (ctx, { id, window }) => claimFailedStart(ctx.state.directory, id, window, start => startFolderIsGone(ctx, start)),
+  'session/startRecovery/remove': (ctx, { id }) => removeFailedStart(ctx.state.directory, id, ctx.clientSignal),
+  'session/startRecovery/claim': (ctx, { id }) => claimFailedStart(ctx.state.directory, id, asking(ctx), start => startFolderIsGone(ctx, start)),
   'session/startRecovery/takeBack': (ctx, params) => takeBackStart(ctx, params, removeUnsent),
 
   'session/resume': async (ctx, params) => {
@@ -834,15 +853,16 @@ export const sessionMethods = {
     ctx.sessionIndex.deleted(runtime.info.id, id)
     await endIdleTerminals(ctx, runtime.info.id, id)
     const { warning: worktreeWarning, went } = await ctx.sessionWorktrees.cleanup(runtime.info.id, id, !remembered)
-    let archiveWarning: string | undefined
-    try { await ctx.archive.forget(runtime.info.id, id) }
-    catch (error) {
-      if (!(error instanceof HomeFileReadError)) throw error
-      archiveWarning = error.shortMessage
+    // The conversation is gone by now: a file that cannot be read is said, and the rest of the delete goes on.
+    const kept: string[] = []
+    for (const store of [ctx.archive, ctx.names, ctx.lastPicks]) {
+      try { await store.forget(runtime.info.id, id) }
+      catch (error) {
+        if (!(error instanceof HomeFileReadError)) throw error
+        kept.push(error.shortMessage)
+      }
     }
-    const warning = [worktreeWarning, archiveWarning].filter(Boolean).join(' ')
-    await ctx.names.forget(runtime.info.id, id)
-    await ctx.lastPicks.forget(runtime.info.id, id)
+    const warning = [worktreeWarning, ...kept].filter(Boolean).join(' ')
     const record = ctx.registry.get(runtime.info.id, id)
     if (record) {
       await record.live?.close().catch(() => {})

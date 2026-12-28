@@ -13,9 +13,10 @@ import type { HostContext } from '../src/methods/context.js'
 import { sessionMethods } from '../src/methods/sessions.js'
 import { SessionIndex } from '../src/session-index.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
+import { WORK } from './fixtures/work-folder.js'
 
 const lane: Lane = {
-  id: 'lane-1', goal: 'goal-1', seat: 'seat-1', cwd: '/work/lane-1', branch: 'lane-1',
+  id: 'lane-1', goal: 'goal-1', seat: 'seat-1', cwd: WORK, branch: 'lane-1',
   ports: { start: 30000, end: 30019 }, browserProfile: null, state: 'retained', createdAt: 1,
 }
 const id = sessionId('conversation-1')
@@ -51,6 +52,7 @@ const laneContext = (supported: boolean) => {
     id, runtime: runtime.info.id, cwd: lane.cwd, status: { type: 'idle' }, createdAt: 1, updatedAt: 1, turns: [], itemsLoaded: true,
   }
   const ctx = {
+    state: { directory: WORK },
     conversations: { project: (session: Session) => session },
     grants: { view: () => ({ grant: null, source: 'none', editable: true, pending: false, dims: {} }), carry: () => {}, hold: async () => {} },
     loadouts: { observe: () => {} },

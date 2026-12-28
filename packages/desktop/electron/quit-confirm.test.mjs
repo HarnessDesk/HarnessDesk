@@ -32,14 +32,29 @@ test('the quit prompt warns that a message still being sent may be lost', () => 
   assert.equal(quitChosen(1), false)
 })
 
+test('the quit prompt says where the first message of a new chat waits', () => {
+  assert.deepEqual([quitPrompt(1, 1).message, quitPrompt(1, 1).detail],
+    ['A new chat is still starting.', 'Quitting stops it. Its message will be in the Inbox when HarnessDesk opens again.'])
+  assert.deepEqual([quitPrompt(2, 2).message, quitPrompt(2, 2).detail],
+    ['2 new chats are still starting.', 'Quitting stops them. Their messages will be in the Inbox when HarnessDesk opens again.'])
+  assert.deepEqual([quitPrompt(3, 1).message, quitPrompt(3, 1).detail],
+    ['3 conversations are still working.', 'Quitting stops them. You can continue them when HarnessDesk opens again, but a message still being sent may be lost. The first message of a new chat will be in the Inbox.'])
+})
+
+test('it promises the Inbox only for a message the desk could save', () => {
+  assert.deepEqual([quitPrompt(1, 1, false).message, quitPrompt(1, 1, false).detail],
+    ['A new chat is still starting.', 'Quitting stops it, and its message may be lost.'])
+  assert.deepEqual(quitPrompt(3, 1, false).detail, quitPrompt(3).detail)
+})
+
 /** The handlers in main.mjs's order: the question, then disposal, then the signals. */
-const wire = ({ working = 2, answer = () => Promise.resolve(0), installing = () => false, finishesInBackground } = {}) => {
+const wire = ({ working = 2, starting = 0, answer = () => Promise.resolve(0), installing = () => false, finishesInBackground } = {}) => {
   const app = new EventEmitter(), signals = new EventEmitter()
   const log = { quits: 0, prompts: 0, disposals: 0 }
-  let busy = working
+  let busy = working, onTheirWay = starting
   const confirmation = attachQuitConfirmation(app, {
-    working: () => busy, env: {}, installing, ...(finishesInBackground ? { finishesInBackground } : {}),
-    ask: (prompt) => { log.prompts += 1; return answer(prompt) },
+    working: () => busy, starting: () => onTheirWay, env: {}, installing, ...(finishesInBackground ? { finishesInBackground } : {}),
+    ask: (prompt) => { log.prompts += 1; log.prompt = prompt; return answer(prompt) },
   })
   // Disposal, as main.mjs has it: stands down while the question is open,
   // otherwise takes the quit over with preventDefault and finishes later.
@@ -55,7 +70,7 @@ const wire = ({ working = 2, answer = () => Promise.resolve(0), installing = () 
   })
   attachQuitSignals(app, signals, { onSignal: () => confirmation.signalled(), held: () => confirmation.asking() })
   app.quit = () => { log.quits += 1; const event = { defaultPrevented: false, preventDefault() { this.defaultPrevented = true } }; app.emit('before-quit', event); return event }
-  return { app, signals, log, confirmation, setWorking: (count) => { busy = count }, settled: () => new Promise((resolve) => setTimeout(resolve, 30)) }
+  return { app, signals, log, confirmation, setWorking: (count) => { busy = count }, setStarting: (count) => { onTheirWay = count }, settled: () => new Promise((resolve) => setTimeout(resolve, 30)) }
 }
 
 test('a signal during disposal does not quit a second time', async () => {
@@ -104,6 +119,46 @@ test('a reply that settles while Quit is being decided needs no question', async
   const { app, log, setWorking, settled } = wire({ finishesInBackground: async () => false })
   app.quit()
   setWorking(0)
+  await settled()
+  assert.deepEqual([log.prompts, log.disposals], [0, 1])
+})
+
+test('Keep agents running still asks about a first message only its window can bring to the agent', async () => {
+  const { app, log, settled } = wire({ working: 3, starting: 1, finishesInBackground: async () => true })
+  app.quit()
+  await settled()
+  // The two others go on in the menu bar, so the question is not about them.
+  assert.deepEqual(log.prompt, quitPrompt(1, 1))
+  assert.deepEqual([log.prompts, log.disposals], [1, 1], 'Quit goes on after the answer')
+})
+
+test('Cancel keeps that message going, and a second Quit during the question does not ask twice', async () => {
+  let answer
+  const { app, log, settled } = wire({ working: 1, starting: 1, finishesInBackground: async () => true, answer: () => new Promise((resolve) => { answer = resolve }) })
+  app.quit()
+  await settled()
+  app.quit()
+  await settled()
+  assert.equal(log.prompts, 1)
+  answer(1)
+  await settled()
+  assert.equal(log.disposals, 0)
+  app.quit()
+  await settled()
+  assert.equal(log.prompts, 2, 'a later Quit asks again')
+})
+
+test('Keep agents running asks nothing once the message has reached its agent, and a signal is not asked either', async () => {
+  const arrived = wire({ working: 1, starting: 1, finishesInBackground: async () => { arrived.setStarting(0); return true } })
+  arrived.app.quit()
+  await arrived.settled()
+  assert.deepEqual([arrived.log.prompts, arrived.log.disposals], [0, 1])
+  let plan
+  const { app, signals, log, settled } = wire({ working: 1, starting: 1, finishesInBackground: () => new Promise((resolve) => { plan = resolve }) })
+  app.quit()
+  await settled()
+  signals.emit('SIGTERM')
+  plan(true)
   await settled()
   assert.deepEqual([log.prompts, log.disposals], [0, 1])
 })
