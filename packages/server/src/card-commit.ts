@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -21,6 +21,9 @@ import { HARDENED_GIT_CONFIG, gitFiltersOff } from './git-hardening.js'
  * global configuration and every configured filter driver switched off).
  * Work that goes through a filter (LFS) is refused rather than committed raw,
  * and a submodule's changes are never looked at: it is its own repository.
+ * A folder that is one and is no submodule of the project yet is refused:
+ * committed, it would become a submodule that says nowhere where its files
+ * come from, and the files would not be in the commit.
  *
  * Only the card's own work: the paths dirty now that were not dirty when the
  * card was claimed (`IntentClaim.dirtyPaths`, read in the same
@@ -223,6 +226,19 @@ const zEntries = (out: string): { readonly status: string; readonly path: string
   return entries
 }
 
+/** The folders one raw comparison (`-z --raw`) adds as repositories of their own: new there, or something else before. */
+const repositoriesAdded = async (top: string, compare: readonly string[], env: NodeJS.ProcessEnv): Promise<readonly string[]> => {
+  const [command = '', ...rest] = compare
+  const fields = (await git(top, [command, '-r', '-z', '--raw', '--no-renames', '--ignore-submodules=none', ...rest], { env })).split('\0')
+  return fields.filter((_field, index) => index % 2 === 1 && /^:(?!160000)\d+ 160000 /.test(fields[index - 1]!))
+}
+
+const refusedRepositories = (paths: readonly string[]): CardCommit => ({
+  refused: paths.length === 1
+    ? `Refused: ${paths[0]} is a Git repository of its own, so nothing was committed. Move it out of the project, or delete the .git in it to commit its files.`
+    : `Refused: these folders are Git repositories of their own: ${paths.join(', ')}, so nothing was committed. Move them out of the project, or delete the .git in each to commit its files.`,
+})
+
 /**
  * Commits the paths in `cwd` that are dirty now and were not in `before`,
  * with `message`, and answers the new commit — or one sentence saying why
@@ -319,8 +335,23 @@ export const commitCardWork = async (
       GIT_COMMITTER_EMAIL: identity.email,
     })
     const config = [...filters, '-c', 'gc.auto=0', '-c', 'maintenance.auto=false']
+    const add = ['add', '--all', `--pathspec-from-file=${pathspecs}`, '--pathspec-file-nul']
+    const start = (await git(top, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], { env }).catch(() => '')).trim()
+    const base = start || (await git(top, ['hash-object', '-t', 'tree', '/dev/null'], { env })).trim()
     try {
-      if (!merging) await git(top, ['add', '--all', `--pathspec-from-file=${pathspecs}`, '--pathspec-file-nul'], { config, env })
+      // Staged in a copy first: what Git would record is known before anything of the checkout's own changes.
+      const tried = isolatedEnv({ GIT_INDEX_FILE: join(scratch, 'index') })
+      const index = (await git(top, ['rev-parse', '--path-format=absolute', '--git-path', 'index'], { env })).replace(/\n$/, '')
+      await copyFile(index, tried['GIT_INDEX_FILE']!).catch((error: NodeJS.ErrnoException) => { if (error.code !== 'ENOENT') throw error })
+      if (!merging) await git(top, add, { config, env: tried })
+      let inner = await repositoriesAdded(top, ['diff-index', '--cached', base], tried)
+      // A merge may bring in a submodule the other side has.
+      if (merging && inner.length) {
+        const theirs = await repositoriesAdded(top, ['diff-index', '--cached', 'MERGE_HEAD'], tried)
+        inner = inner.filter((path) => theirs.includes(path))
+      }
+      if (inner.length) return refusedRepositories(inner)
+      if (!merging) await git(top, add, { config, env })
       await git(
         top,
         ['commit', '--no-verify', '--no-gpg-sign', '--cleanup=verbatim', '--no-edit', `--file=${text}`,
@@ -328,6 +359,13 @@ export const commitCardWork = async (
         { config, env },
       )
       const commit = (await git(top, ['rev-parse', '--verify', 'HEAD^{commit}'], { config, env })).trim()
+      // `git commit <paths>` reads the files once more, and a folder may have become a repository since the look above.
+      const late = merging ? [] : await repositoriesAdded(top, ['diff-tree', base, commit], env)
+      if (late.length) {
+        await git(top, start ? ['update-ref', 'HEAD', start, commit] : ['update-ref', '-d', 'HEAD', commit], { config, env })
+        await git(top, start ? ['reset', '-q', '--', ...late] : ['rm', '-q', '-f', '--cached', '--', ...late], { config, env })
+        return refusedRepositories(late)
+      }
       return { commit, paths }
     } catch (error) {
       return { refused: `Refused: git did not commit (${firstLine(error)}), so nothing was committed.` }
