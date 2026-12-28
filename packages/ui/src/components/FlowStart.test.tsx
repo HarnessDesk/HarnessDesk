@@ -276,17 +276,56 @@ it('names the agent’s starting model and marks its starting effort as the defa
     runtimes: [{ id: 'gamma', presentation: { name: 'Gamma' } } as never] })
   vi.mocked(theStore.modelsFor).mockResolvedValue([
     { id: 'sol-1', displayName: 'Sol 1', isDefault: true, hidden: false, reasoningLevels: [], supportsImages: false },
-    { id: 'sol-2', displayName: 'Sol 2', hidden: false, reasoningLevels: [], supportsImages: false },
+    { id: 'sol-2', displayName: 'Sol 2', hidden: false, reasoningLevels: [{ id: 'max', label: 'Max' }], supportsImages: false },
   ])
   const note = 'Your configuration names sol-2.'
-  Object.assign(theStore, { startModelFor: vi.fn().mockResolvedValue({ model: 'sol-2', effortLabel: 'Max', note }) })
+  Object.assign(theStore, { startModelFor: vi.fn().mockResolvedValue({ model: 'sol-2', effort: 'max', effortLabel: 'Max', note }) })
   await act(async () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" onChange={() => {}} team={{ flow: policy, template: policy,
     preview: { ...emptyPreview(), seats: [seat('writer', false)] }, roster: new Map(), vars: {}, onVar: () => {}, onReadingChange: () => {}, onPolicy: () => {},
   }} /></StoreProvider>))
   expect(theStore.startModelFor).toHaveBeenCalledWith('gamma', '/repo')
-  expect(container.querySelector('[aria-label="Configure Writes"]')?.textContent).toBe('Gamma · Sol 2 · Max (default)')
+  expect(container.querySelector('[aria-label="Configure Writes"]')?.textContent).toBe('Gamma · Sol 2 · Max')
   await openConfiguration('Writes')
   expect(document.querySelector('[aria-label="Writes configuration"]')?.textContent).toContain(note)
+  // Each picker names what its default is.
+  expect(document.querySelector('[aria-label="Model for Writes"]')?.textContent).toBe('Default · Sol 2')
+  expect(document.querySelector('[aria-label="Effort for Writes"]')?.textContent).toBe('Default · Max')
+})
+
+it('does not take an effort the agent calls Default for the level it starts with', async () => {
+  const policy = TEAM_START_POLICIES['fix-and-review']
+  const theStore = store({ entries: [], source: () => '', preview: emptyPreview,
+    runtimes: [{ id: 'gamma', presentation: { name: 'Gamma' } } as never] })
+  vi.mocked(theStore.modelsFor).mockResolvedValue([
+    { id: 'sol-2', displayName: 'Sol 2', hidden: false, reasoningLevels: [{ id: 'max', label: 'Max' }], supportsImages: false },
+  ])
+  Object.assign(theStore, { startModelFor: vi.fn().mockResolvedValue({ model: 'sol-2', effort: 'default', effortLabel: 'Default', note: null }) })
+  await act(async () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" onChange={() => {}} team={{ flow: policy, template: policy,
+    preview: { ...emptyPreview(), seats: [seat('writer', false)] }, roster: new Map(), vars: {}, onVar: () => {}, onReadingChange: () => {}, onPolicy: () => {},
+  }} /></StoreProvider>))
+  expect(container.querySelector('[aria-label="Configure Writes"]')?.textContent).toBe('Gamma · Sol 2')
+  await openConfiguration('Writes')
+  expect(document.querySelector('[aria-label="Effort for Writes"]')?.textContent).toBe('Default')
+})
+
+it('lists one row called Default for a seat saved with the effort its agent calls Default', async () => {
+  const base = TEAM_START_POLICIES['fix-and-review']
+  const policy: FlowPolicy = { ...base, roles: base.roles.map(role => role.id === 'writer' && role.kind === 'agent'
+    ? { ...role, seats: [{ runtime: 'gamma', effort: 'default' }] } : role) }
+  const theStore = store({ entries: [], source: () => '', preview: emptyPreview,
+    runtimes: [{ id: 'gamma', presentation: { name: 'Gamma' } } as never] })
+  vi.mocked(theStore.modelsFor).mockResolvedValue([
+    { id: 'sol-2', displayName: 'Sol 2', hidden: false, reasoningLevels: [{ id: 'default', label: 'Default' }, { id: 'max', label: 'Max' }], supportsImages: false },
+  ])
+  Object.assign(theStore, { startModelFor: vi.fn().mockResolvedValue({ model: 'sol-2', effort: 'max', effortLabel: 'Max', note: null }) })
+  await act(async () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" onChange={() => {}} team={{ flow: policy, template: policy,
+    preview: { ...emptyPreview(), seats: [seat('writer', false)] }, roster: new Map(), vars: {}, onVar: () => {}, onReadingChange: () => {}, onPolicy: () => {},
+  }} /></StoreProvider>))
+  await openConfiguration('Writes')
+  const effort = document.querySelector<HTMLButtonElement>('[aria-label="Effort for Writes"]')!
+  expect(effort.textContent).toBe('Default · Max')
+  await act(async () => effort.click())
+  expect([...document.querySelectorAll('[role="menuitemradio"]')].map(one => one.textContent)).toEqual(['Default · Max', 'Max'])
 })
 
 it('shows pinned model and effort from the automatic winner without making the role explicit', async () => {
@@ -330,7 +369,7 @@ it('keeps a saved effort available to clear after a model stops offering effort 
   expect(effort).not.toBeNull()
   expect(effort?.textContent).toBe('retired')
   await act(async () => effort!.click())
-  await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(one => one.textContent === 'Default effort')!.click())
+  await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(one => one.textContent === 'Default')!.click())
   expect(onPolicy.mock.lastCall?.[0].roles.find((role: FlowPolicy['roles'][number]) => role.id === 'writer')).toMatchObject({ seats: [{ runtime: 'gamma', model: 'plain', effort: undefined }] })
 })
 
@@ -364,10 +403,10 @@ it('keeps a seat\'s effort across a model change when the new model offers it, a
   await pick('Model', 'Flat')
   expect(fixer()).toMatchObject({ seats: [{ runtime: 'gamma', model: 'flat', effort: undefined }] })
   expect(document.querySelector('[aria-label="Writes configuration"]')?.textContent).toContain('Low is not offered by Flat')
-  // Default model runs what the agent starts with, unread here: an effort is not carried to it.
+  // The default model runs what the agent starts with, unread here: an effort is not carried to it.
   await pick('Model', 'Two')
   await pick('Effort', 'Low')
-  await pick('Model', 'Default model')
+  await pick('Model', 'Default')
   expect(fixer()).toMatchObject({ seats: [{ runtime: 'gamma', model: undefined, effort: undefined }] })
   expect(document.querySelector('[aria-label="Writes configuration"]')?.textContent).toContain('The default model may not offer Low')
 })

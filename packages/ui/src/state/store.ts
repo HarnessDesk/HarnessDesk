@@ -15,7 +15,8 @@ import { cacheTextSize, cachedTextSize, isTextSize, stepTextSize, type TextSize 
 import { applicableLevels, draftCarriedOf, readCarriedLevels, withCarriedLevel } from '../lib/carried-levels'
 import { readLastModels, startingModel, withLastModel } from '../lib/last-models'
 import { selectedChoice } from '../lib/options'
-import { approvalsProjectOf, draftApprovalsOf, draftApprovalsProject, draftStartFolder, hostApprovalsIn, withStartingApprovals, type HostApprovals } from '../lib/folder-approvals'
+import { defaultsFolder, startKey, withoutStartsOf, type StartModel } from '../lib/agent-default'
+import { draftApprovalsOf, draftApprovalsProject, draftStartFolder, hostApprovalsIn, sessionProjectOf, withStartingApprovals, type HostApprovals } from '../lib/folder-approvals'
 import { isGitNotInstalled } from '../lib/git-view'
 import { canIsolateDraft, keepsWorkspacePlace } from '../lib/draft-isolation'
 import { automaticWorktreeName, messageText } from '../lib/worktree-branch'
@@ -490,8 +491,6 @@ export const SCAN_REFRESH_MS = 5_000
 const FORGOTTEN_FOLDERS_KEPT = 2000
 
 export type UnheldCeilings = 'seat' | 'refuse'
-
-type StartModel = { readonly model: string; readonly note: string | null; readonly effortLabel: string | null }
 
 interface TerminalOpenOptions {
   readonly session?: SessionKey
@@ -2277,6 +2276,7 @@ export class AppStore {
           delete accountsByRuntime[runtime]
           const healthByRuntime = { ...this.#snapshot.healthByRuntime }
           delete healthByRuntime[runtime]
+          this.#forgetStartModels(runtime, { reads: true })
           this.#patch({
             runtimes,
             historyLoading: searchQuery ? restartSearch : this.#historyPageChanges !== null,
@@ -4136,6 +4136,7 @@ export class AppStore {
   }
 
   #accountChanged(runtime: RuntimeId, background = false): void {
+    if (!background) this.#forgetStartModels(runtime, { reads: true })
     // Siblings may share credentials. Only the runtime reporting an actual
     // sign-in change needs to bypass its normal polling interval.
     void this.#askAccounts(this.#snapshot.runtimes.filter(entry => entry.id !== runtime).map(entry => entry.id))
@@ -4589,16 +4590,45 @@ export class AppStore {
    * read from the agent's new-session defaults (no composer pick applied),
    * never from the catalogue's default, which that configuration can
    * override (#2323). The agent's note and current effort travel with it.
-   * Null when the agent cannot say.
+   * Null when the agent cannot say. Each call asks again, since that
+   * configuration can change; the last answer stays in `startModels`, for a
+   * menu or a page that must not ask only to show a word.
    */
   startModelFor(runtime: RuntimeId, cwd?: string): Promise<StartModel | null> {
     // Seats on the same agent and folder share one read while it is in flight (#2524).
-    const key = JSON.stringify([runtime, cwd ?? null])
+    const key = startKey(runtime, cwd)
     const pending = this.#startModelReads.get(key)
     if (pending) return pending
-    const read = this.#readStartModel(runtime, cwd).finally(() => { this.#startModelReads.delete(key) })
+    const read: Promise<StartModel | null> = this.#readStartModel(runtime, cwd).then(answer => {
+      // Dropped while it was read: it speaks for the account before the change.
+      if (answer !== undefined && this.#startModelReads.get(key) === read) this.#keepStartModel(key, answer)
+      return answer ?? null
+    }).finally(() => { if (this.#startModelReads.get(key) === read) this.#startModelReads.delete(key) })
     this.#startModelReads.set(key, read)
     return read
+  }
+
+  #keepStartModel(key: string, answer: StartModel | null): void {
+    const { startModels } = this.#snapshot
+    if (key in startModels && JSON.stringify(startModels[key]) === JSON.stringify(answer)) return
+    this.#patch({ startModels: { ...startModels, [key]: answer } })
+  }
+
+  /**
+   * What an agent starts with may be another model now: its catalogue or its
+   * account changed. `reads` drops the answers on their way too, which an
+   * account change makes another account's. A catalogue change does not:
+   * waking the agent for the read is what changes it, and the answer comes
+   * after the event on the same connection. What was forgotten is counted,
+   * so a menu that shows it can ask again (`useAskAgentStart`).
+   */
+  #forgetStartModels(runtime: RuntimeId, { reads = false }: { readonly reads?: boolean } = {}): void {
+    const dropped = reads ? [...this.#startModelReads.keys()].filter(key => (JSON.parse(key) as [string])[0] === runtime) : []
+    for (const key of dropped) this.#startModelReads.delete(key)
+    const { startModels: held, startModelsForgotten: forgotten } = this.#snapshot
+    const startModels = withoutStartsOf(held, runtime)
+    if (startModels === held && dropped.length === 0) return
+    this.#patch({ startModels, startModelsForgotten: { ...forgotten, [runtime]: (forgotten[runtime] ?? 0) + 1 } })
   }
 
   readonly #startModelReads = new Map<string, Promise<StartModel | null>>()
@@ -4609,18 +4639,19 @@ export class AppStore {
    */
   readonly keptTeamDrafts = new Map<string, unknown>()
 
-  async #readStartModel(runtime: RuntimeId, cwd?: string): Promise<StartModel | null> {
+  /** Undefined when the question failed, which is no answer. */
+  async #readStartModel(runtime: RuntimeId, cwd?: string): Promise<StartModel | null | undefined> {
     // `fresh`: a Composer or Settings pick already applied to the shared draft
     // is not what a bare Seat starts with, so it must not be read back here.
-    const options = await this.transport.request('runtime/sessionDefaults', { runtime, ...(cwd ? { cwd } : {}), fresh: true }).catch(() => null)
-    if (!options) return null
+    const options = await this.transport.request('runtime/sessionDefaults', { runtime, ...(cwd ? { cwd } : {}), fresh: true }).catch(() => undefined)
+    if (!options) return options
     const option = findOption(options, 'model')
     if (option?.type !== 'select' || typeof option.currentValue !== 'string' || !option.currentValue) return null
     // The note belongs to the selected choice; `description` describes the control.
     const effort = options.find(one => one.category === 'thought_level' && one.type === 'select')
-    const effortLabel = effort?.type === 'select' && effort.currentValue
-      ? selectedChoice(effort)?.label || effort.currentValue : null
-    return { model: option.currentValue, note: selectedChoice(option)?.description?.trim() || null, effortLabel }
+    const level = effort?.type === 'select' && effort.currentValue ? effort : null
+    return { model: option.currentValue, note: selectedChoice(option)?.description?.trim() || null,
+      effort: level?.currentValue ?? null, effortLabel: level ? selectedChoice(level)?.label || level.currentValue : null }
   }
 
   runtimeResources() { return this.transport.request('runtime/resources', {}) }
@@ -4635,7 +4666,11 @@ export class AppStore {
     if (!runtime) return null
     this.#patch({ catalogRefreshing: true })
     try {
+      const folder = defaultsFolder(this.#snapshot, null)
+      const known = startKey(runtime, folder) in this.#snapshot.startModels
       const result = await this.transport.request('runtime/refreshCatalog', { runtime })
+      // Asked for by a person, on a page that marks the default: it is read again with the rest.
+      if (known && result.refreshed) void this.startModelFor(runtime, folder)
       return result.installation
     } catch {
       return null
@@ -11460,9 +11495,7 @@ export class AppStore {
 
   /** The saved project a conversation's choices are kept for (`approvalsProjectOf`), or null. */
   #sessionProject(session: Session): string | null {
-    const summary = this.#snapshot.history.find((one) => one.runtime === session.runtime && one.id === session.id)
-    const repo = summary?.repo ?? (this.#snapshot.workspace?.path === session.cwd ? this.#snapshot.workspace.repo : undefined)
-    return approvalsProjectOf(session.cwd, repo, this.#snapshot.workspaces, this.#snapshot.chatsFolderRoots)
+    return sessionProjectOf(this.#snapshot, session)
   }
 
   /**
@@ -14793,6 +14826,7 @@ export class AppStore {
       return
     }
     if (event.type === 'catalog/changed') {
+      this.#forgetStartModels(event.runtime)
       // Live sessions re-declare through `session/options`; the draft is ours
       // to re-ask for, keeping whatever the user had picked where it still fits.
       // The settings catalogue is re-read too: an agent that declares its

@@ -19,7 +19,9 @@ import { withDraftApprovals } from '../lib/folder-approvals'
 import { type Brand, brandForRuntime } from '../lib/brands'
 import { brandOf } from '../lib/identity'
 import { draftLastModel } from '../lib/last-models'
-import { compactModelLabels, defaultValues, levelWorthNaming, riskTone, selectedChoice, withoutRepeatedNames, withoutSharedProvider } from '../lib/options'
+import { agentDefault, defaultsFolder, effortRows, isDefaultModel, modelMarks, startKey } from '../lib/agent-default'
+import { useAskAgentStart } from '../lib/use-agent-start'
+import { compactModelLabels, levelWorthNaming, riskTone, selectedChoice, withoutRepeatedNames, withoutSharedProvider } from '../lib/options'
 import { matchPreset, presetsFor } from '../state/presets'
 import { describeChecked, describeUpdate, describeVersion } from '../lib/versions'
 import { openExternal } from '../lib/desktop'
@@ -642,8 +644,8 @@ const ChoiceRows = ({
 }: {
   option: SelectOption
   choices?: readonly OptionChoice[]
-  /** The values the agent marks as its default row, chipped "Default". */
-  marked?: ReadonlySet<string>
+  /** The word beside a row, by value: "Default" or "Recommended" (`lib/agent-default`). */
+  marked?: ReadonlyMap<string, string>
   refused?: ReadonlySet<string>
 }) => {
   const store = useStore()
@@ -668,8 +670,8 @@ const ChoiceRows = ({
               selected={choice.value === option.currentValue}
               label={choiceLabel(option, choice)}
               name={option.category === 'model' ? choice.label : undefined}
-              badge={refused?.has(choice.value) ? 'Refused' : marked?.has(choice.value) ? 'Default'
-                : option.category === '_permissions' && choice.risk === 'high' ? RISKY : undefined}
+              badge={refused?.has(choice.value) ? 'Refused' : marked?.get(choice.value)
+                ?? (option.category === '_permissions' && choice.risk === 'high' ? RISKY : undefined)}
               /* What a choice means is the hover's to say, and the row's accessible
                  description: a menu is a list of names (rule 9). With every permission
                  level's sentence under it, the menu ran past the window (2026-12-20), so a
@@ -718,21 +720,26 @@ const OptionRows = ({ option }: { option: ConfigOption }) => {
   )
 }
 
-const ModelMenu = ({ option, close, children }: {
+const ModelMenu = ({ option, marked, refused, folder, close, children }: {
   option: SelectOption | null
+  marked?: ReadonlyMap<string, string>
+  refused?: ReadonlySet<string>
+  /** The project whose default the rows name: asked for when the menu opens, where it is not known. */
+  folder: string | undefined
   close: () => void
   children: ReactNode
 }) => {
   const store = useStore()
   const key = useSessionKey()
   const [query, setQuery] = useState('')
+  useAskAgentStart(useRuntime()?.id, folder)
   if (!option || option.choices.length < FOLD_FROM) return <Menu close={close}>{children}</Menu>
   const needle = query.trim().toLocaleLowerCase()
   const matches = needle ? option.choices.filter(choice =>
     choice.label.toLocaleLowerCase().includes(needle) || choice.value.toLocaleLowerCase().includes(needle),
   ) : option.choices
   const results = matches.length > 0
-    ? <ChoiceRows option={option} choices={matches} />
+    ? <ChoiceRows option={option} choices={matches} marked={marked} refused={refused} />
     : <MenuNote>Nothing matches “{query}”.</MenuNote>
   return <Menu close={close}>
     <MenuSearch label="Search models" autoFocus value={query} onChange={setQuery} onKeyDown={event => {
@@ -988,9 +995,14 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
   // One model, one row and one name: a runtime that offers it under two
   // values names both the same, and the trigger and the menu then agree.
   const model = offered?.type === 'select' ? withoutRepeatedNames(offered) : offered
-  // The agent's default, marked where the person picks: by the agent's own
-  // alias marker, on whichever row of the pair is listed.
-  const defaults = offered?.type === 'select' ? defaultValues(offered) : undefined
+  // What the agent starts with here when nobody chooses, and what its
+  // maker recommends: two facts, each with its own word. The first is
+  // not said before the agent has said it.
+  const folder = defaultsFolder(snapshot, session)
+  const byDefault = runtime ? agentDefault(snapshot.startModels?.[startKey(runtime, folder)], snapshot.models ?? []) : null
+  const marks = offered?.type === 'select' && model?.type === 'select' ? modelMarks(byDefault, offered.choices, model.choices) : undefined
+  // An effort belongs to its model, so the default one is named only beside the default model.
+  const effortDefault = offered?.type === 'select' && isDefaultModel(byDefault, offered.currentValue, offered.choices) ? byDefault : null
   // A new conversation's agent can take seconds to say what it offers — one
   // that has only just been picked is still starting. A greyed control read
   // as broken; this one opens, and says what it is waiting for. It names a
@@ -1109,6 +1121,7 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
   const levelSelects = levels.filter((option): option is SelectOption => option.type === 'select')
   const levelToggles = levels.filter((option) => option.type === 'boolean')
   const firstLevel = levelSelects[0]
+  const firstEfforts = effortRows(firstLevel?.choices ?? [], effortDefault)
 
   // Routes are a start-time decision: they appear before a session exists and
   // ride `session/create`; a live session keeps whatever it started on.
@@ -1164,7 +1177,7 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
           }
          panelWidth="wide" icons="none">
           {(close) => (
-            <ModelMenu close={close} option={model.type === 'select' ? model : null}>
+            <ModelMenu close={close} option={model.type === 'select' ? model : null} marked={marks} refused={refused} folder={folder}>
               <StaleDefaultRows stale={stale} />
               {statuses.length > 0 && <MenuLabel>{name} {statuses.map((status) =>
                 <Chip key={status} tone="neutral">{status}</Chip>)}</MenuLabel>}
@@ -1174,7 +1187,7 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
                   <UnavailableChoice option={model} />
                   <MenuGroup refusal={model.disabled}>
                     {provider && <MenuLabel>{provider}</MenuLabel>}
-                    <ChoiceRows option={model} choices={featured} marked={defaults} refused={refused} />
+                    <ChoiceRows option={model} choices={featured} marked={marks} refused={refused} />
                   </MenuGroup>
                 </>
               ) : (
@@ -1198,7 +1211,7 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
 
                  wide icons="none">
                   <UnavailableChoice option={option} />
-                  <ChoiceRows option={option} />
+                  {index === 0 ? <ChoiceRows option={option} choices={firstEfforts.choices} marked={firstEfforts.marks} /> : <ChoiceRows option={option} />}
                   {/* Switches about thinking ride with the first effort select. */}
                   {index === 0 && levelToggles.length > 0 && <MenuSeparator />}
                   {index === 0 &&
@@ -1261,7 +1274,7 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
                 <Submenu icon={<ModelIcon size={14} />} label="More models" value={`${rest.length}`}  wide icons="none">
                   <MenuGroup refusal={model.disabled}>
                     {provider && <MenuLabel>{provider}</MenuLabel>}
-                    <ChoiceRows option={model} choices={rest} marked={defaults} refused={refused} />
+                    <ChoiceRows option={model} choices={rest} marked={marks} refused={refused} />
                   </MenuGroup>
                 </Submenu>
               )}

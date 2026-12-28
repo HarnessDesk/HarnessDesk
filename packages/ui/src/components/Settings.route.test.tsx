@@ -12,6 +12,7 @@ import type { Library, RuntimeInfo } from '@harnessdesk/protocol'
 import { NO_CAPABILITIES } from '@harnessdesk/protocol'
 
 import { createAssistantsState } from '../state/assistants'
+import { startKey } from '../lib/agent-default'
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
 import type { Profile } from '../lib/profile'
@@ -419,14 +420,26 @@ it('keeps a stable Hooks nav label while its hover text names the runtime', asyn
   expect(page()).toBe('Hooks')
 })
 
-it('names the agent default separately from the concrete model and gives each switch its own label', async () => {
+it('says which model is recommended and which one is the default, and gives each switch its own label', async () => {
   const store = makeStore([runtime()])
-  Object.assign(store, { listCredentials: async () => [] })
+  const startModelFor = vi.fn(async () => null)
+  Object.assign(store, { listCredentials: async () => [], startModelFor })
   const concrete = { id: 'large', displayName: 'Large model', reasoningLevels: [], supportsImages: false, isDefault: true }
-  Object.assign(store.getSnapshot(), { models: [{ ...concrete, id: 'default', aliasOf: 'large', isDefault: false }, concrete] })
+  Object.assign(store.getSnapshot(), { models: [{ ...concrete, id: 'default', aliasOf: 'large', isDefault: false }, concrete, { ...concrete, id: 'small', displayName: 'Small model', isDefault: false }],
+    startModels: { [startKey(String(runtime().id), undefined)]: { model: 'small', note: null, effort: null, effortLabel: null } } })
   await act(async () => root.render(<StoreProvider store={store}><Settings section="models" onSignIn={() => {}} /></StoreProvider>))
   const titles = [...container.querySelectorAll('[data-slot="row-title"]')].map(row => row.textContent)
-  expect(titles).toContain('Agent default (now Large model)')
-  expect(titles).toContain('Large modelDefault')
-  expect(container.querySelector('[role="switch"][aria-label="Show Agent default (now Large model) in the composer"]')).toBeTruthy()
+  expect(titles).toEqual(expect.arrayContaining(['Recommended (now Large model)', 'Large model', 'Small modelDefault']))
+  expect(startModelFor).not.toHaveBeenCalled()
+  expect(container.querySelector('[role="switch"][aria-label="Show Recommended (now Large model) in the composer"]')).toBeTruthy()
+})
+
+it('marks no model as the default while the agent has not said what it starts with, and asks it once', async () => {
+  const store = makeStore([runtime()])
+  const startModelFor = vi.fn(async () => null)
+  Object.assign(store, { listCredentials: async () => [], startModelFor })
+  Object.assign(store.getSnapshot(), { models: [{ id: 'large', displayName: 'Large model', reasoningLevels: [], supportsImages: false, isDefault: true }] })
+  await act(async () => root.render(<StoreProvider store={store}><Settings section="models" onSignIn={() => {}} /></StoreProvider>))
+  expect([...container.querySelectorAll('[data-slot="row-title"]')].map(row => row.textContent)).toContain('Large model')
+  expect(startModelFor).toHaveBeenCalledTimes(1)
 })

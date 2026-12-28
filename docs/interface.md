@@ -2207,12 +2207,26 @@ Escape, Tab or a click outside leave it on the picker.
   a chip beside the model name in its menu. This status comes only from the
   runtime’s report; an effort level or model name never supplies it. Reports
   are observations and are left out of saved preset preferences.
-  An agent that offers its default as a row of its own beside the model that
-  row runs marks it as an alias (`aliasOf` on the choice), and the menu lists
-  the pair as one row with a **Default** chip. That row is whichever of the two
-  the conversation is on; on neither, it is the alias, so picking it follows the
-  agent's default when the agent changes it, not today's model. Rows that only
-  share a name are different models and are both listed.
+  **Default** beside a model or an effort always means one thing: what the agent
+  starts with in this project when nobody chooses. The agent says it itself
+  (`lib/agent-default`, from `runtime/sessionDefaults` with `fresh`), and the
+  model menu, Settings › Models, New Team and an Agent's seats all read that one
+  answer. It is asked for when the menu or the page opens and is not known yet,
+  once per agent and project, because asking can wake an idle agent; until it is
+  known no row is marked. An answer forgotten while the menu or page is open,
+  because the agent's models or account changed, is asked for once more. The default effort is marked only while the default
+  model is picked. Where the agent has an effort row of its own called
+  "Default", which sends no level, that row names the level it gives, **Default ·
+  *effort***, and no other row is marked; a list never has two rows called
+  Default. What the agent's maker recommends is another fact and is
+  called **Recommended**.
+  An agent that offers its recommended model as a row of its own beside the
+  model that row runs marks it as an alias (`aliasOf` on the choice), and the
+  menu lists the pair as one row, chipped **Recommended**, or **Default** when it
+  is also what the agent starts with. That row is whichever of the two the
+  conversation is on; on neither, it is the alias, so picking it follows the
+  recommendation when it changes, not today's model. Rows that only share a name
+  are different models and are both listed.
   A model's faster lane — a service tier, a fast mode, a wider window billed
   higher — is chosen in the model menu, below effort, because it belongs to the
   model it speeds up; adapters declare it with the `_speed` category. The model
@@ -2474,8 +2488,8 @@ cannot be overridden by a saved rule. Both themes have synthetic settings and
 approval specimens at `preview.html?computer-use&theme=light` and
 `preview.html?computer-use&theme=dark`.
 
-**General › New conversations** sets the default runtime, permission level,
-model and reasoning effort. Runtime names and choices come from the adapters.
+**General › New conversations** sets the default runtime and permission level,
+and the model and reasoning effort new conversations start on. Runtime names and choices come from the adapters.
 With no saved pick, the composer uses the adapter's workspace-editing access
 and recommended model and effort. **Recommended** clears a saved option so it
 follows the adapter again. Picks persist per runtime and are shared with the
@@ -3876,7 +3890,9 @@ Flow summary and **Change**. The required inputs and role graph stay visible,
 with each role's runtime, model, effort and instruction choices in **Configure**.
 A role that names no model shows the model the agent's own configuration starts
 it with in the project, read from the agent's new-session defaults, and the
-agent's note on that model under **Model** when it gives one.
+agent's note on that model under **Model** when it gives one. The two pickers
+name what choosing nothing gives, **Default · *model*** and **Default ·
+*effort***, and read just **Default** where that is not known.
 **Runtime** also lists each agent installed on this Mac but not yet added, as
 **Add …**: choosing one registers it the way Settings › Runtimes › Add a
 runtime does and seats the role on it, with the rest of the draft kept, so a
