@@ -235,3 +235,28 @@ it('titles a site question with the question itself', () => {
   expect(card.textContent).toContain('Allow once')
   expect(card.textContent).toContain("Don't allow")
 })
+
+it('takes no pointer press as the bar comes up over the page', async () => {
+  vi.useFakeTimers()
+  try {
+    const store = storeWith([])
+    act(() => {
+      root.render(
+        <StoreProvider store={store}>
+          <BrowserHandoffBar handoff={{ key: KEY, approval: handoff('Sign in to example.com, then return control.') }} />
+        </StoreProvider>,
+      )
+    })
+    const point = async () => {
+      const target = container.querySelector<HTMLButtonElement>('[role="status"] button')!
+      await act(async () => { for (const type of ['pointerdown', 'mousedown', 'click']) target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, detail: 1 })) })
+    }
+    await point()
+    expect(store.respondToApproval).not.toHaveBeenCalled()
+    act(() => { vi.advanceTimersByTime(700) })
+    await point()
+    expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'held-handoff', { type: 'option', optionId: BROWSER_RETURNED })
+  } finally {
+    vi.useRealTimers()
+  }
+})

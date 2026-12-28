@@ -1755,8 +1755,7 @@ A completed turn keeps its work summary in neutral ink even when a sub-step
 failed; the count remains visible and each step keeps its own result in details.
 Board tools use plain action labels (for example, **Pick up a task** and
 **Check who is editing these files**), with their tool identifiers inside the
-opened row. The messaging notice says **Agents cannot message each other.
-You still can.** An agent's own verdict, including “Committed”, stays verbatim.
+opened row. An agent's own verdict, including “Committed”, stays verbatim.
 
 Opening any step shows the command under a prompt mark, then what it printed;
 the sentence never has the command glued to it, because a sentence in monospace
@@ -2250,6 +2249,28 @@ Escape, Tab or a click outside leave it on the picker.
   carries its command and says nothing of the sandbox, escalation, permissions
   or full access); **Grant additional access?** is kept for a request that
   widens, or might widen, what the agent may do.
+- A request comes up by itself, and its answers can move, so **an answer takes no
+  press of the pointer until it has stood where it is for 0.6 seconds**, counted
+  from when it is on the screen. A press already on its way to what stood there,
+  the second half of a double press, or one that began before the answer did
+  answers nothing. The time starts over whenever the answers on a card are not
+  what they were a moment ago: the next request in the same place (one
+  conversation's card says how many wait, **1 of 2**), the reason field opened or
+  closed, an answer added, the row wrapped anew, a card above or below leaving or
+  coming, a scroll, and a dialog, tab or window over the card and gone again. An
+  answer that is only turned on or off starts its own time over and no other's, so
+  a second choice picked quickly is kept though the first turned **Send** on. A
+  menu that opens over the pointer (the usage limit's **Other agent…**) holds its
+  rows the same way. An answer that keeps moving takes no press until it holds
+  still. Nothing
+  is drawn differently or disabled; a press that is not taken moves no focus and
+  does not count as deliberate, so words still being typed answer nothing; the
+  next press works. The keyboard and a screen reader answer as before, and what
+  only opens something to read takes a press at once. The same holds for a
+  question's choices, Lead's decisions and waiting actions, a Flow step's answers,
+  the decision notices above the composer (usage limit, merge back, a removed
+  worktree), a comparison's answer, the Overview's answers and the browser
+  hand-off bar.
 - A tool confirmation reads **Run this tool?**, with the server, tool and
   arguments, and offers **Allow once** and **Decline**. A phone or browser
   can allow the call once when it can show the complete request. A tool
@@ -4056,7 +4077,7 @@ use the same compact identity and one trailing setting value, then open that
 member's existing option menu.
 Empty Board and Chat content keeps one quiet sentence in the reading column.
 The Board toolbar keeps **New job**; an empty Goal also offers **Start with a team** there.
-Board-only Chat keeps the consequence of its messaging mode on screen: agents cannot message each other, while claims and signals continue. Chat’s Send to menu changes the mode; refused messages are never queued for release.
+Board-only Chat marks its mode with a **Board-only** chip in the message box, whose title says agents cannot message each other. Chat’s Send to menu changes the mode, and its **Board-only** switch adds in its title that claims and signals continue. The person can always write there. No line stands above the box for it, in a split Chat or a plain one; refused messages are never queued for release.
 
 Work has no count; Chat's count reflects actual pending replies and held
 messages. Unchecked cards do not add to it. When done cards have no observed check,

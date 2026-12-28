@@ -303,6 +303,8 @@ const ReadyLine = ({ view, busy, onChoose }: { view: MergeBackView; busy: boolea
   const bring = busy ? undefined : view.choices.find((choice) => choice.id === 'bring')
   return (
     <ComposerNotice
+      // The line nobody asked for: it comes up when a turn ends.
+      {...(busy ? {} : { request: view.message })}
       message={{
         id: 'merge-back',
         tone: 'neutral',

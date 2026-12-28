@@ -162,6 +162,8 @@ test.describe('the approval dialog', () => {
       // Then trusted input at that point, which is what a person's hand is.
       // Both answers close the catalog's dialog, so a click that reached the
       // scrim instead leaves it open.
+      // An answer takes no press until it has stood where it is (`useAnswerPress`).
+      await page.waitForTimeout(900)
       await page.mouse.click(struck.x, struck.y)
       await expect(dialog, `a click on "${label}" left the dialog open`).toHaveCount(0)
     }
@@ -206,6 +208,8 @@ test.describe('a docked approval keeps its answers still', () => {
     const keys = card.locator('[data-slot="approval-choices"] kbd')
     await card.scrollIntoViewIfNeeded()
     await page.evaluate(() => document.fonts.ready)
+    // An answer takes no press, and no focus from one, until it has stood where it is (`useAnswerPress`).
+    await page.waitForTimeout(900)
     await expect(keys.first()).toBeHidden()
     const before = await boxesOf(answers)
     expect(before.length).toBeGreaterThan(1)

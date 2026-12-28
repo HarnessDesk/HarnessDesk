@@ -1,6 +1,6 @@
 import { useId, useState } from 'react'
 import { personAnswerWords } from '@harnessdesk/protocol'
-import { ActionError, Button, InlineParts, Text, Textarea } from '../design'
+import { ActionError, Button, InlineParts, Text, Textarea, useAnswerPress } from '../design'
 import { wordOf } from '../lib/agents'
 import { reviewDoorLabel, type StepAnswer as Answer, type StepDoor } from '../lib/needs-you'
 import { sanitizeText } from '../lib/sanitize'
@@ -32,6 +32,8 @@ export const StepAnswer = ({ door, waiting = false, onAnswer, onPickAttempt, onS
   onSendBack?: ((card: number, feedback: string) => Promise<void>) | undefined
 }) => {
   const effectId = useId()
+  // It comes up when the run reaches the person, and the host takes no second answer.
+  const press = useAnswerPress(door.kind === 'answer' ? `step ${door.card}` : undefined)
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
   const [refused, setRefused] = useState<ReadonlySet<string>>(new Set())
@@ -64,7 +66,7 @@ export const StepAnswer = ({ door, waiting = false, onAnswer, onPickAttempt, onS
     }
   }
   return (
-    <div data-slot="step-answer" data-kind="answer" className="flex min-w-0 flex-col gap-2">
+    <div data-slot="step-answer" data-kind="answer" ref={press.ref} {...press.guard} className="flex min-w-0 flex-col gap-2">
       {effects.length > 0 && (
         <div data-slot="step-effect" id={effectId}>
           <Text as="p" role="meta" className="[overflow-wrap:anywhere]">{sanitizeText(effects.join(' '))}</Text>
@@ -80,7 +82,7 @@ export const StepAnswer = ({ door, waiting = false, onAnswer, onPickAttempt, onS
         <div role="group" aria-label="Your answer" {...(effects.length > 0 ? { 'aria-describedby': effectId } : {})} className="flex flex-wrap items-center gap-2">
           {door.answers.map((answer) => (
             <Button
-              key={answer.outcome ?? ''} variant="outline" disabled={busy || waiting || refused.has(answer.outcome ?? '')}
+              key={answer.outcome ?? ''} data-answer="" variant="outline" disabled={busy || waiting || refused.has(answer.outcome ?? '')}
               {...(answer.effect === null ? {} : { title: sanitizeText(answer.effect) })}
               onClick={() => void give(answer)}
             >

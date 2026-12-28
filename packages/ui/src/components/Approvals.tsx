@@ -32,6 +32,7 @@ import {
   ImageAttachmentTiles,
   Input,
   Text,
+  pressRefused,
   type ApprovalDialogAction,
 } from '../design'
 import styles from './Approvals.module.css'
@@ -442,7 +443,11 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
   useEffect(() => {
     const node = scope.current
     if (!node) return
-    const deliberate = (): void => { typedThrough.current = 0 }
+    const deliberate = (event: Event): void => {
+      if (!pressRefused(event)) { typedThrough.current = 0; return }
+      // A press that was not taken is not deliberate: a sentence still running stays guarded.
+      if (Date.now() - lastTyped.current < 2 * TYPED_THROUGH_MS) typedThrough.current = Math.max(typedThrough.current, Date.now() + TYPED_THROUGH_MS)
+    }
     node.addEventListener('pointerdown', deliberate)
     return () => node.removeEventListener('pointerdown', deliberate)
   }, [docked, approval?.id])
@@ -619,7 +624,7 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
       icon={<AlertIcon />}
       queue={mine.length > 1 ? `1 of ${mine.length}` : undefined}
       focused={docked ? takeFocus : focused}
-      focusKey={approval.id}
+      focusKey={`${request.key} ${approval.id}`}
       actions={actions}
       placement={placement}
       beforeActions={reasoning && (

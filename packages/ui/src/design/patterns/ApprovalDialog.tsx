@@ -24,6 +24,8 @@ export type ApprovalDialogAction = {
   /** Absent for an action that has no number key, such as one that opens a field. */
   shortcut?: number
   placement: 'safe' | 'proceed'
+  /** It only opens something to read: not an answer, so it takes a press at once. */
+  opens?: boolean
   onSelect: () => void
 }
 
@@ -91,6 +93,10 @@ export const ApprovalChoiceHint = ({ className, ...props }: ComponentProps<'span
  * the safety policy explicit and keeps the portal inside its conversation.
  * The warning mark hangs in a gutter; title and body share one text column
  * in both placements.
+ *
+ * A request comes up by itself, so its answers take no press of the pointer
+ * until they have stood where they are for a moment (`useAnswerPress`);
+ * `focusKey` names the request. A screen has nothing to remember.
  *
  * The overlay leaves the conversation readable: its scrim tints without a
  * blur and takes no pointer, only the surface does, and its layer sits under
@@ -184,6 +190,7 @@ export const ApprovalDialog = forwardRef<HTMLDivElement, {
         aside={queue && <span className={styles.queue}>{queue}</span>}
         choicesSlot="approval-choices"
         beforeActions={beforeActions}
+        request={focusKey}
         actions={review ? actions.filter(action => action !== disclosedAction).map(render) : renderActions(render)}
         options={review && disclosedAction && <div className={styles.disclosure}>
           <Button variant="ghost" size="sm" aria-expanded={review.expanded} onClick={review.toggle}><DisclosureChevron open={review.expanded} />{review.disclosure}</Button>
@@ -235,6 +242,7 @@ export const ApprovalDialog = forwardRef<HTMLDivElement, {
                 mark={icon && <span className={styles.icon}>{icon}</span>}
                 aside={queue && <span className={styles.queue}>{queue}</span>}
                 beforeActions={beforeActions}
+                request={focusKey}
                 actions={renderActions(action => <Action key={action.id} action={action} variant={action.id === primaryProceed ? 'default' : 'secondary'} />)}>
                 {children}
               </DecisionCardContent>
@@ -261,6 +269,7 @@ const Action = ({ action, variant, size }: {
     aria-label={action.label}
     onClick={action.onSelect}
     title={action.description}
+    {...(action.opens ? { 'data-free': '' } : { 'data-answer': '' })}
   >
     {action.icon}
     {action.label}

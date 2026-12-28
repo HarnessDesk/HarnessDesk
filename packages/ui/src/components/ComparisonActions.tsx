@@ -109,6 +109,7 @@ export const ComparisonActions = ({ room, root, execution, cards, verdict, choic
       reason={accept || verdict.accepted ? <>{choice.label} made no changes.{reason && <> {reason}</>}</> : reason}
       primaryLabel={accept ? 'Accept' : `Merge ${label} into ${sanitizeText(refs?.branch ?? '…')}`}
       primaryRefusal={refusal}
+      primaryOpens={!accept}
       onPrimary={accept ? () => void acceptAnswer() : canMerge ? () => setDialog('merge') : undefined}
       onRefresh={canComplete ? refresh : undefined}
       refreshLabel={unchanged && !canMerge ? 'Refresh decision' : undefined}

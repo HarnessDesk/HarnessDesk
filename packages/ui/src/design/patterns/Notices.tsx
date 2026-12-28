@@ -8,6 +8,7 @@ import { inlineNoticeTitle } from '../primitives/Notice'
 import { NoticeHost, type BannerTone } from '../primitives/Banner'
 import { cn } from '@/lib/utils'
 import { Card } from '../ui/card'
+import { useAnswerPress } from '../ui/answer-press'
 import { DecisionActionGroup, DecisionCard } from './DecisionCard'
 import { Button } from '../ui/button'
 import { Checkbox } from '../ui/checkbox'
@@ -348,16 +349,22 @@ export const ComposerNotice = ({
   secondaryAction,
   onDismiss,
   onMute,
+  request,
 }: {
   message: NoticeMessage
   secondaryAction?: NoticeAct
   onDismiss?: () => void
   onMute?: (() => void) | undefined
-}) => (
-  <div className={styles.composerFrame}>
-    <ComposerNoticeRow message={message} secondaryAction={secondaryAction} onDismiss={onDismiss} onMute={onMute} />
-  </div>
-)
+  /** Names the question, for a line that comes up by itself and whose buttons act at once (`useAnswerPress`). */
+  request?: string
+}) => {
+  const press = useAnswerPress(request)
+  return (
+    <div ref={press.ref} {...press.guard} className={styles.composerFrame} {...(request === undefined ? {} : { 'data-answers': '' })}>
+      <ComposerNoticeRow message={message} secondaryAction={secondaryAction} onDismiss={onDismiss} onMute={onMute} />
+    </div>
+  )
+}
 
 const ComposerNoticeRow = ({ message, secondaryAction, onDismiss, onMute }: { message: NoticeMessage; secondaryAction?: NoticeAct | undefined; onDismiss?: () => void; onMute?: (() => void) | undefined }) => {
   const { messageRef, lineRef, actionRef, wrappedAttribute } = useMessageLine(message, secondaryAction?.label)
@@ -395,6 +402,8 @@ export interface DecisionChoice {
    * with no `hint` keeps it, for a reason the card's detail already says.
    */
   readonly title?: string
+  /** It only opens something to read or a question of its own, so it takes a press at once. */
+  readonly opens?: boolean
 }
 
 /** One more place the answer could go, listed behind the card's "other" link. */
@@ -488,6 +497,7 @@ export const DecisionNotice = ({
       disabled={busy || choice.disabled}
       title={choice.disabled ? choice.hint ?? choice.title : choice.title}
       {...(choice.disabled && choice.hint ? { 'aria-describedby': `${hintId}-${choice.id}` } : {})}
+      {...(choice.opens ? { 'data-free': '' } : {})}
       onClick={() => onChoose(choice.id, remember)}
     >
       {choice.label}
@@ -496,7 +506,9 @@ export const DecisionNotice = ({
   const pairSecondary = actions.length === 3 && choices.some(choice => choice.primary) && !alternatives?.items.length
   return (
     <div className={styles.composerFrame}>
+      {/* It comes up by itself, so its answers take no press until they have stood (`useAnswerPress`). */}
       <DecisionCard data-slot="decision-notice" data-surface="" data-tone={tone} role="group" aria-busy={busy || undefined}
+        request={typeof message === 'string' ? message : 'decision'}
         heading={<span data-part="notice-title">{message}</span>} mark={<Lead message={lead} />}
         choicesSlot="decision-choices" actions={<>
           {pairSecondary ? <>{actions[0]}<DecisionActionGroup>{actions.slice(1)}</DecisionActionGroup></> : actions}
@@ -508,6 +520,7 @@ export const DecisionNotice = ({
               disabled={busy}
               aria-haspopup="menu"
               aria-expanded={menuAt !== null}
+              data-free=""
               onClick={(event) => {
                 const rect = event.currentTarget.getBoundingClientRect()
                 setMenuAt({ x: rect.left, y: rect.bottom + 4 })
@@ -531,8 +544,9 @@ export const DecisionNotice = ({
         {detail && <Text as="p" role="muted" data-part="notice-detail">{detail}</Text>}
         {hints.map(choice => <Text as="p" role="meta" key={choice.id} id={`${hintId}-${choice.id}`}>{choice.label} · {choice.hint}</Text>)}
       </DecisionCard>
+        {/* It opens over the link that was pressed, and a row sends the work at once. */}
         {alternatives ? (
-          <ContextMenu at={menuAt} label={alternatives.label} onClose={() => setMenuAt(null)} icons={alternatives.items.some(item => item.mark) ? 'all' : 'none'}>
+          <ContextMenu at={menuAt} label={alternatives.label} request={alternatives.label} onClose={() => setMenuAt(null)} icons={alternatives.items.some(item => item.mark) ? 'all' : 'none'}>
             {groupsOf(alternatives.items).map(([group, items]) => {
               const rows = items.map(item => (
                 <MenuAccountRow

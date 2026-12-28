@@ -6,6 +6,7 @@ import { expect, test } from '@playwright/test'
 import { serve } from '../../packages/server/dist/src/index.js'
 import { releaseDesk } from '../../packages/server/dist/test/fixtures/release-desk.js'
 import { buildHostRenderer } from './host-renderer'
+import { pressAnswer } from './press-answer'
 
 let ui: string
 test.beforeAll(async () => {
@@ -58,7 +59,7 @@ for (const scenario of ['refuse', 'allow', 'timeout', 'failure', 'stop', 'crash'
         else {
           await expect(page.getByText(/Upload build “42” for testing/).first()).toBeVisible(wait)
           expect((await jobs()).map(row => row.kind)).toEqual(['archive'])
-          await page.getByRole('button', { name: scenario === 'allow' ? 'Allow once' : 'Refuse', exact: true }).click()
+          await pressAnswer(page.getByRole('button', { name: scenario === 'allow' ? 'Allow once' : 'Refuse', exact: true }))
         }
       } else if (scenario === 'restart') {
         await expect.poll(async () => (await jobs())[0]?.state, wait).toBe('running')

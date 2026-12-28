@@ -169,7 +169,7 @@ export const LeadCards = ({ releasedBranch, cards, personActions = [], onPerform
         onDecline={person || approval ? () => { void decide(card as ActionableLeadCard, 'decline') } : undefined}
         link={worker ? { label: 'Open approvals', run: () => onApprovals(card.runId) } : person ? { label: 'Open changes', run: onChanges } : undefined} />}
     </div>
-  })}{placement !== 'thread' && personActions.map(action => <DecisionCard key={action.id}
+  })}{placement !== 'thread' && personActions.map(action => <DecisionCard key={action.id} request={action.id}
     heading={action.kind === 'worker-approval' ? `The ${action.role} wants to ${sanitizeText(action.request)}` : `Run check ${sanitizeText(action.name)}`}
     actions={action.kind === 'worker-approval' ? <>
       {action.choices.includes('yes-once') && <Button size="sm" disabled={pending !== null || !onPerform} onClick={() => void perform(action, 'yes-once')}>Yes once</Button>}

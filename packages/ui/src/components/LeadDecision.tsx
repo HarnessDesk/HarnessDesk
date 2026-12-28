@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from 'react'
-import { ApprovalDialog, type ApprovalDialogAction } from '../design'
+import { ApprovalDialog, pressRefused, type ApprovalDialogAction } from '../design'
 import { AlertIcon, DiffIcon } from './Icons'
 import { useApprovalKeys } from './use-approval-keys'
 
@@ -17,7 +17,7 @@ export const LeadDecision = ({ id, type, title, pending, onApprove, onDecline, o
   const review = type === 'result' && Boolean(link)
   const [expanded, setExpanded] = useState(false)
   const actions: ApprovalDialogAction[] = [
-    ...(link ? [{ id: 'open', label: link.label, icon: review ? <DiffIcon /> : undefined, shortcut: 1, placement: 'safe' as const, onSelect: link.run }] : []),
+    ...(link ? [{ id: 'open', label: link.label, icon: review ? <DiffIcon /> : undefined, shortcut: 1, placement: 'safe' as const, opens: true, onSelect: link.run }] : []),
     ...(onApprove ? [{ id: 'approve', label: approveLabel, shortcut: link ? 3 : 2, placement: 'proceed' as const, disabled: pending, pending, onSelect: onApprove }] : []),
     ...(onDecline ? [{ id: 'decline', label: 'Decline', shortcut: link ? 2 : 1, placement: 'safe' as const, disabled: pending, pending, onSelect: onDecline }] : []),
     ...(onOpenPr ? [{ id: 'open-pr', label: 'Accept and open PR', shortcut: 4, placement: 'proceed' as const, disabled: pending, pending, onSelect: onOpenPr }] : []),
@@ -26,5 +26,5 @@ export const LeadDecision = ({ id, type, title, pending, onApprove, onDecline, o
   return <div onFocusCapture={event => {
     if ((event.target as HTMLElement).dataset.slot === 'approval-card' && Date.now() >= deliberateUntil.current) typedThrough.current = Date.now() + 500
     deliberateUntil.current = 0
-  }} onPointerDownCapture={() => { deliberateUntil.current = Date.now() + 500; typedThrough.current = 0 }} data-lead-decision={id} data-lead-decision-type={type}><ApprovalDialog ref={node => { scope.current = node; focusRef?.(node) }} title={title} icon={review ? null : <AlertIcon />} focused={false} focusKey={id} placement="docked" dockPrimaryAction={type === 'result' && link ? 'open' : undefined} review={review ? { disclosure: 'Publication options', actionId: 'open-pr', expanded, toggle: () => setExpanded(value => !value) } : undefined} actions={actions}>{evidence ?? detail ?? null}</ApprovalDialog></div>
+  }} onPointerDownCapture={event => { if (pressRefused(event.nativeEvent)) return; deliberateUntil.current = Date.now() + 500; typedThrough.current = 0 }} data-lead-decision={id} data-lead-decision-type={type}><ApprovalDialog ref={node => { scope.current = node; focusRef?.(node) }} title={title} icon={review ? null : <AlertIcon />} focused={false} focusKey={id} placement="docked" dockPrimaryAction={type === 'result' && link ? 'open' : undefined} review={review ? { disclosure: 'Publication options', actionId: 'open-pr', expanded, toggle: () => setExpanded(value => !value) } : undefined} actions={actions}>{evidence ?? detail ?? null}</ApprovalDialog></div>
 }
