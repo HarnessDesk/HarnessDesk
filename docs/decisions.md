@@ -16,24 +16,44 @@ of the chat (#2982).
 - **No goal, no word of one.** Before a plan is agreed or a pull request followed,
   the line reads "Dex was stopped.", by the name in the settings. The live line and
   the one kept in the thread come from one function, `leadStopLine`.
+- **One name for what is stopped.** The wait that offers Stop, its button, the
+  question and the thread's line all say "this goal" when there is one, and the
+  Lead's name when there is none.
 - **Stop leaves the chats, and says so.** The person may want them to finish. After
-  a stop the page names each chat still in a turn, with Open and Stop, and the stop
+  a stop the page names each chat still at work, with Open and Stop, and the stop
   question names them too. Rejected: stopping them with the Lead, which ends work
   nobody asked to end, and a choice in the question, since a reply stops with none.
+- **Every chat the Lead directs, started by it or only written to.** The chat control
+  record knows them; a work item holds only those it started. The words are "a chat
+  Dex directs", true of both.
 - **The conversation answers, not the work item.** An item can wait on the person,
   be closed or have a newer attempt while its chat still works. The host asks each
-  linked chat whether it is in a turn, so a second window, a page opened later and a
-  desk started again say the same.
+  chat whether its turn or its sub-agents run. Its Stop is the chat's own and reaches
+  both. An agent that died or let go of a chat ends it here too.
+- **What a stop left is marked until it ends.** The host notes the chats at work as
+  the stop lands, in the work ledger, so the notice outlives the person's next
+  message, a second window and a page opened later. A chat leaves the note when it
+  ends, when the person takes it over, or when the Lead writes to it again: it is
+  then in hand, not left over. Rejected: showing it only while the thread is stopped,
+  since the next message hid a chat that worked on.
 - **A chat the person took over is not listed.** It is theirs, and its Stop is in its
-  own composer. Handed back while it works, it is listed again.
-- **A chat that ends wakes nobody after a stop.** That was so already. The Lead's own
-  check-back was not held: it opened a new goal on a stopped thread. It now waits,
-  still set, until the thread is open again. What the person set themselves, a
-  reminder or a repeat, keeps its time. A thread that closed in any other way, or
-  stopped at an allowance, takes a check-back as before.
+  own composer.
+- **After a person's stop, the Lead's own waits for the person.** They come back by
+  writing, by Resume, or by a yes on a card in the thread. A reminder, a repeat, a
+  trigger or a schedule says its own piece and releases nothing, and the desk's yes to
+  a repeat approved earlier is not the person's. Until then no check-back goes and
+  the end of a chat the stop left wakes nobody. A held check-back reads "Waits for
+  you", since its time has passed.
+- **Released check-backs do not come in a burst.** Each is a model request, and they
+  ask about the same work. The latest goes, the others end as gone by.
+- **The desk asks no other agent by itself after a stop.** An opinion on finished work
+  spends the person's allowance. Files are still compared and approved checks still
+  run; the line says why nobody was asked, and Check it asks.
+- **A stop at an allowance is not a person's stop.** A thread stopped there, or closed
+  in any other way, takes a check-back as before.
 
-**Rule:** after Stop, the page names whatever still works, and nothing the Lead set
-for itself starts it again.
+**Rule:** after Stop, the page names whatever still works until it ends, and nothing
+the Lead set for itself starts it again until the person is back.
 
 ---
 

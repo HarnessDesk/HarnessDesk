@@ -12,7 +12,7 @@ export const rig = async (t: TestContext, prior?: { readonly stateDir: string; r
   const desk = await evidenceDesk(t, { leadEnabled: true, state }, prior ? { stateDir: prior.stateDir, repo: prior.repo } : undefined)
   const project = { id: 'project-demo', path: await realpath(desk.repo.dir) }
   const records: LeadJournalRecord[] = prior?.records ?? []
-  const journal = await createLeadJournal({ read: async () => [...records], append: async record => { records.push(record) } })
+  const journal = await createLeadJournal({ read: async () => [...records], append: async record => { records.push(record) } }, {}, () => Date.now())
   if (!prior) {
     await journal.setPolicy({ version: 1, revision: 1, mode: 'manage', rules: [] })
     await journal.updateBudget({ version: 1, type: 'initialize', logicalGoalId: 'ordinary-delegation', now: Date.now(), caps: { usdMicros: 100000, rounds: 3 }, freshnessMs: 60000 })

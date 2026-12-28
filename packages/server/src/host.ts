@@ -5705,6 +5705,9 @@ export class Host {
       project: () => folderName(project.path),
       chat: id => this.#leadChats?.workState(id) ?? null,
       working: id => chatControl.tookOver(id) ? null : this.#leadChats?.workingTitle(id) ?? null,
+      directed: () => chatControl.directed(),
+      stopped: () => journal.state.phase === 'stopped',
+      held: () => journal.state.held,
       handle: id => handles.of(id),
       version: async id => { const cwd = this.#leadTestFolder(id) ?? this.#leadChatFolder(id); return cwd ? leadWorkVersion(cwd) : null },
       place: id => this.#leadChatFolder(id),
@@ -5732,12 +5735,24 @@ export class Host {
       folder: async id => await this.#leadChats?.folderOf(id) ?? null, version: leadWorkVersion, files: leadWorkFiles,
       checks: async cwd => (await this.#evidence.chatChecks(cwd)).checks,
       run: (check, cwd, item, signal) => this.#evidence.runChatCheck(check, cwd, item, signal),
-      ask: (input, signal) => this.#leadOpinion(input, signal) })
+      ask: (input, signal) => this.#leadOpinion(input, signal),
+      mayAsk: () => !journal.state.held })
     this.#leadProof = proof
     this.#onLeadDispose(async () => { if (this.#leadProof === proof) this.#leadProof = null; await proof.close() })
+    /** The chats the Lead wrote to since it was last stopped. */
+    const sinceStop = new Set<string>()
     const chatEnds = new LeadProofGate<Extract<WireNotification, { method: 'lead/chat/changed' }>['params']>({
       settle: chat => { const item = work.proving(chat); return item ? proof.settle(item) : null },
-      push: params => { this.#push({ method: 'lead/chat/changed', params }) } })
+      // While somebody's stop holds, news of a chat wakes the Lead only when it has written to that chat since: a reminder or
+      // a schedule may have opened the thread, and what the stop left behind is not theirs.
+      push: params => { if (!journal.state.held || sinceStop.has(params.id)) this.#push({ method: 'lead/chat/changed', params }) } })
+    let stopped = journal.state.phase === 'stopped'
+    this.#onLeadDispose(journal.onChange(() => {
+      const now = journal.state.phase === 'stopped'
+      // Read at once, not a moment later: the person may write again right behind the stop.
+      if (now && !stopped) { sinceStop.clear(); const left = work.leave().catch(() => {}); void lifetime.run(() => left) }
+      stopped = now
+    }))
     this.#onLeadDispose(journal.validateRetryAsks((ask, id) => work.validateRetryAsk(ask, id)))
     this.#onLeadDispose(() => { if (this.#leadWork === work) this.#leadWork = null })
     // #2144: each reply the Lead writes says the reminders its turn's cards called owed, so they are marked said once,
@@ -5822,9 +5837,11 @@ export class Host {
       void lifetime.run(() => work.attach({ kind, ref: `goal:${goal}`, title: contract.goal }, { teams, prs, issues })).then(pokeWork, () => { goalLinks = '' })
     }
     this.#onLeadDispose(journal.onChange(() => { syncGoal(); pokeWork() }))
-    const WORK_EVENTS = new Set(['session/started', 'session/status', 'session/closed', 'turn/started', 'turn/completed', 'approval/requested', 'approval/resolved'])
+    const WORK_EVENTS = new Set(['session/started', 'session/status', 'session/closed', 'session/detached', 'turn/started', 'turn/completed', 'approval/requested', 'approval/resolved'])
     this.#onLeadDispose(this.addBroadcaster(notification => {
       if (notification.method === 'goal/changed' || notification.method === 'session/indexChanged' || notification.method === 'session/removed' ||
+        // An agent that died or went away ends its chats without a word from any of them.
+        notification.method === 'runtime/healthChanged' || notification.method === 'runtime/removed' ||
         (notification.method === 'event' && WORK_EVENTS.has(notification.params.event.type))) pokeWork()
     }))
     this.#leadChatCancellation = async (id, count) => { const handle = handles.of(id); await journal.appendReply(`Host notice: ${count} queued Lead message${count === 1 ? ' was' : 's were'} not delivered because the person took over chat ${handle ? `${handle} (${id})` : id}.`) }
@@ -5885,7 +5902,7 @@ export class Host {
       live: (runtime, id) => {
         const held = this.registry.get(runtime, id)
         const queuePaused = held?.queue.status === 'paused'
-        return { approvalWaiting: (held?.approvals.size ?? 0) > 0, failed: held?.session.status.type === 'error', queuePaused, unconfirmedSend: held?.queue.unconfirmedSend === true, queued: held !== undefined && hasDueQueued(held), running: (held?.running.size ?? 0) > 0, waiting: (held?.approvals.size ?? 0) > 0 || queuePaused,
+        return { approvalWaiting: (held?.approvals.size ?? 0) > 0, failed: held?.session.status.type === 'error', queuePaused, unconfirmedSend: held?.queue.unconfirmedSend === true, queued: held !== undefined && hasDueQueued(held), running: (held?.running.size ?? 0) > 0, subagents: held !== undefined && subagentsOutlastTurn(held.session), waiting: (held?.approvals.size ?? 0) > 0 || queuePaused,
           // A chat the host no longer holds, after a restart, keeps the stop its kept transcript ended on.
           stopped: held ? held.session.turns.at(-1)?.status === 'interrupted' : this.#transcripts.lastTurnStopped(runtime, id),
           // The latest turn, so the work ledger matches a stop to the turn it was for.
@@ -5899,6 +5916,7 @@ export class Host {
         holder: (project, id) => checkedControl(project, () => chatControl.holder(project, id)),
         noteSent: async (project, id, key) => {
           await checkedControl(project, () => chatControl.noteSent(project, id, key))
+          sinceStop.add(id); void work.wrote(id).catch(() => {})
           this.#push({ method: 'lead/chats/controlChanged', params: chatControl.desk(this.#leadChatProject?.path ?? project) })
         },
       },
@@ -6424,14 +6442,17 @@ export class Host {
       return reminding = lifetime.run(async () => {
         await previous.catch(() => {})
         if (!leadAvailable()) return
-        return wakeForLeadWork(work, {
+        await wakeForLeadWork(work, {
           available: leadAvailable,
           quiet: async () => leadQuietAt(await this.#leadPlanner().readSchedule(), new Date()),
           canBegin: () => canBeginLeadGoal(journal.state),
           offer: (key, text, _id, due) => controls.remind(key, text, wakeOf(due), true),
           remind: (key, text, due) => controls.remind(key, text, wakeOf(due)),
+          releasedAt: () => journal.state.heldUntil,
           gate: () => autonomy.gate('repeat'),
         })
+        // One that came due and was kept back says so on the board from now on.
+        if (journal.state.held) await work.touch()
       })
     }
     // A person's reminder counts as said only once the Lead's message is written; a silent wake is tried once more,
@@ -19475,7 +19496,7 @@ export class Host {
   }
 
   #chatControlStore(): LeadChatControlStore {
-    return this.#leadChatControl ??= new LeadChatControlStore(join(this.#state.directory, 'lead', 'chat-control.json'), id => this.#leadChatBusy(id))
+    return this.#leadChatControl ??= new LeadChatControlStore(join(this.#state.directory, 'lead', 'chat-control.json'), id => this.#leadChatBusy(id) || (this.#leadChats?.workingTitle(id) ?? null) !== null)
   }
 
   /** A passive read never builds the Lead or pins a new project. */

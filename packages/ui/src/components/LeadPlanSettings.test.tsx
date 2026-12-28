@@ -152,3 +152,12 @@ it("marks the Lead's own check-back as such, beside the person's reminders", () 
   expect(row.textContent).toContain('Check-back')
   expect(row.textContent).not.toContain('Reminder')
 })
+
+it('#2982: a check-back a stop holds says that it waits for the person here too', () => {
+  const empty: LeadSchedule = { version: 1, quiet: null, tasks: [] }
+  const reminders = [{ id: 'remind-3', text: 'Check on Fix the retry status list', for: 'lead' as const, item: 'work-2', dueAt: 1, createdAt: 1, state: 'set' as const, held: true as const }]
+  const box = mount(<LeadScheduleSettings label="Dex" schedule={empty} pending={false} save={vi.fn()} reminders={reminders} cancelReminder={vi.fn()} />)
+  const row = box.querySelector('[data-lead-reminder="remind-3"]')!
+  expect(row.textContent).toContain('Waits for you')
+  expect(row.textContent).not.toContain('Once, ')
+})

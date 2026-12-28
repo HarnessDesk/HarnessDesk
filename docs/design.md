@@ -2760,8 +2760,8 @@ controls, using the session's gap above the composer. Renewal's banner states
 only the earlier expiry time, once. An idle dock has
 no empty reading-measure or form-stack wrapper. Unavailable and unverifiable
 predecessor notices explain whether the previous result was not accepted or
-cannot be confirmed, and name the Lead to message to change the plan or stop
-the goal. Their action is Stop goal, opening ConfirmDialog with the consequence
+cannot be confirmed, and name the Lead to message to change the plan or stop.
+Their action is Stop goal, or Stop and the Lead's name with no goal agreed, opening ConfirmDialog with the consequence
 that files and worktrees are left as they are. Other active goal phases offer
 Stop in the composer's send track. The composer continues with the person's new instructions;
 once a goal is accepted, declined or stopped it accepts a new one. Both waits have synthetic preview scenes in both themes.
@@ -2775,9 +2775,10 @@ the journal. After the person's Stop, which makes no stopped card, the settled f
 "This goal was stopped."; a stop the person did not make names its reason in the same line
 ("…at its round allowance", "…because HarnessDesk could not verify that it could continue"). Before a plan
 is agreed or a pull request followed there is no goal, and the line names the Lead: "Dex was stopped."
-A chat the Lead started that still works after the stop is a Banner in ComposerNoticeStack, with Open and
+A chat the Lead directs that still works after the stop is a Banner in ComposerNoticeStack, with Open and
 Stop; several are one ToolSection that counts them and opens to a list. Neither has a dismiss: it goes
-when the last chat ends. Frames `stopped-chat` and `stopped-chats` show them. The line is absent while a plan, a result or a wait is for the
+when the last chat ends, also after the person has written again. Its Stop is busy until it has landed. Frames `stopped-chat`,
+`stopped-chats` and `stopped-left` show them. The line is absent while a plan, a result or a wait is for the
 person to answer, beside a card that already says the Lead stopped, and when the window
 cannot trust its projection. Frames `planning`, `running` and `stopped` show it in
 both themes. A plan card says what a step's seats do in role words ("write, then

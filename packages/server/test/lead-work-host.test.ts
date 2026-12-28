@@ -35,8 +35,9 @@ const workRig = async (t: TestContext, durable = false) => {
   let attempt = 0
   const execute = (call: LeadPermissionCall) => journal.execute({ id: `work-${++attempt}`, request: { ...call, project, runId: null, start: null }, context: context() },
     async parsed => ({ value: await desk.host.call(parsed.method, parsed.params as never), identity: null }))
+  let goals = 0
   const controls = (send: (messages: readonly MessagesTurn[], input: { readonly proactive?: boolean }) => Promise<{ status: 'completed'; text: string }>) => {
-    const made = new LeadControls({ journal, project, model: 'fixture-model', now: () => Date.now(), nextId: () => 'fresh-logical-goal',
+    const made = new LeadControls({ journal, project, model: 'fixture-model', now: () => Date.now(), nextId: () => goals++ ? `fresh-logical-goal-${goals}` : 'fresh-logical-goal',
       push() {}, decidePerson: async () => {}, decideResult: async () => {}, stopEffects: async () => {},
       readWorkContext: async () => leadWorkCards(await desk.host.call('lead/work/list', {}), Date.now()),
       service: { status: async () => ({ configured: true, protection: 'synthetic' }), assertPublic: async () => {}, setKey: async () => {}, deleteKey: async () => {},
@@ -572,4 +573,25 @@ test('#2982: a reminder the person asked for keeps its time after their Stop', a
   assert.equal(await controls.remind('wake-person', 'Reminder remind-2, which you set for the person, is due now.', { reminder: 'remind-2', text: 'send the notes', person: true }, true), true)
   await controls.idle()
   assert.equal(r.journal.state.messages.at(-1)?.text, 'Time to send the notes.')
+})
+
+test('#2982: a reminder that opens a stopped thread says its piece and leaves the Lead\'s own check-backs waiting for the person', async t => {
+  const r = await workRig(t)
+  let calls = 0
+  const controls = r.controls(async () => ({ status: 'completed', text: `Reply ${++calls}.` }))
+  const closed = () => ['stopped', 'accepted', 'declined'].includes(r.journal.state.phase)
+  const own = (n: number) => controls.remind(`wake-own-${n}`, 'Reminder you set for work work-1. Check on it.', { reminder: `remind-${n}`, text: 'Check on the release', person: false }, closed())
+  await controls.send({ idempotencyKey: 'person-1', text: 'Watch the release' }); await controls.idle()
+  await controls.stop({ expectedRevision: r.journal.state.seq })
+  assert.equal(r.journal.state.held, true)
+  assert.equal(await controls.remind('wake-person', 'Reminder remind-9, which you set for the person, is due now.', { reminder: 'remind-9', text: 'send the notes', person: true }, closed()), true)
+  await controls.idle()
+  assert.notEqual(r.journal.state.phase, 'stopped', 'the person\'s reminder opened the thread')
+  const spent = calls
+  assert.deepEqual([await own(1), await own(2), await own(3)], [false, false, false], 'the person has not written: none of them goes')
+  await controls.idle()
+  assert.equal(calls, spent, 'and no request was made for them')
+  await controls.send({ idempotencyKey: 'person-2', text: 'Go on' }); await controls.idle()
+  assert.equal(r.journal.state.held, false)
+  assert.equal(await own(3), true); await controls.idle()
 })

@@ -1279,6 +1279,8 @@ it('#2147: a door to a reminder cancelled since lands on the list of work, not n
 })
 
 const chatsRunning = (...titles: string[]) => ({ ...leadWorkFixture, running: titles.map((title, at) => ({ id: `fixture:job-${at + 1}`, title })) })
+/** The same board after a stop: the desk marks what the stop left at work, whatever the thread does next. */
+const chatsLeft = (...titles: string[]) => { const board = chatsRunning(...titles); return { ...board, running: board.running.map(chat => ({ ...chat, left: true as const })) } }
 /** The page reads the board itself, so the desk's answer is the same board its push carries. */
 const mountWork = async (projection: LeadWindowProjection, first: ReturnType<typeof chatsRunning>) => {
   const page = await mount(projection), answer = page.request.getMockImplementation()!
@@ -1304,7 +1306,7 @@ it('#2982: after Stop the page names the chat that still works, opens it, stops 
   const base = leadProjection(), stopped = { ...base.thread, state: 'stopped' as const, contract: null, messages: [goalMessage] }
   const { box, store, work, update } = await mountWork({ ...base, requestInFlight: true, thread: { ...stopped, state: 'planning' } }, chatsRunning('Fix the retry status list'))
   expect(stillRunning(box), 'the Lead at work has the Work list for this').toBeNull()
-  await update({ requestInFlight: false, thread: stopped })
+  await update({ requestInFlight: false, thread: stopped }); await work(chatsLeft('Fix the retry status list'))
   expect(stillRunning(box)?.textContent).toContain('Fix the retry status list')
   expect(stillRunning(box)?.textContent).toContain('still running')
   const open = vi.spyOn(store, 'openSession').mockResolvedValue(undefined as never), interrupt = vi.spyOn(store, 'interrupt').mockResolvedValue(undefined as never)
@@ -1318,7 +1320,7 @@ it('#2982: after Stop the page names the chat that still works, opens it, stops 
 
 it('#2982: several chats still at work are counted, with a list that opens', async () => {
   const base = leadProjection()
-  const { box, store, work } = await mountWork({ ...base, thread: { ...base.thread, state: 'stopped', contract: null, messages: [goalMessage] } }, chatsRunning('Fix the retry status list', 'Draft the release notes'))
+  const { box, store, work } = await mountWork({ ...base, thread: { ...base.thread, state: 'stopped', contract: null, messages: [goalMessage] } }, chatsLeft('Fix the retry status list', 'Draft the release notes'))
   const fold = stillRunning(box)!.querySelector<HTMLButtonElement>('button[aria-expanded]')!
   expect(fold.textContent).toContain('2 chats are still running')
   expect(fold.getAttribute('aria-expanded')).toBe('false')
@@ -1328,7 +1330,7 @@ it('#2982: several chats still at work are counted, with a list that opens', asy
   const interrupt = vi.spyOn(store, 'interrupt').mockResolvedValue(undefined as never)
   await act(async () => button('Stop Draft the release notes').click())
   expect(interrupt).toHaveBeenCalledTimes(1)
-  await work(chatsRunning('Fix the retry status list'))
+  await work(chatsLeft('Fix the retry status list'))
   expect(stillRunning(box)?.textContent).toContain('Fix the retry status list')
   expect(stillRunning(box)?.querySelector('button[aria-expanded]')).toBeNull()
 })
@@ -1338,10 +1340,62 @@ it('#2982: the stop question says which chat goes on, and says nothing of chats 
   const { box, work } = await mountWork({ ...base, thread: { ...base.thread, state: 'running', contract: leadPlan.contract, messages: [goalMessage] } }, chatsRunning('Fix the retry status list'))
   await act(async () => box.querySelector<HTMLButtonElement>('[data-slot="lead-run-strip"] button')!.click())
   const words = () => document.querySelector('[role="alertdialog"]')!.textContent
-  expect(words()).toContain('\u201cFix the retry status list\u201d, a chat Dex started, goes on working.')
+  expect(words()).toContain('\u201cFix the retry status list\u201d, a chat Dex directs, goes on working.')
   await work(chatsRunning('Fix the retry status list', 'Draft the release notes'))
-  expect(words()).toContain('2 chats Dex started go on working.')
+  expect(words()).toContain('2 chats Dex directs go on working.')
   await work(leadWorkFixture)
   expect(words()).toContain('Stops this goal and its running work.')
   expect(words()).not.toContain('chat')
+})
+
+it('#2982: the notice stays after the person writes again, for the chats the stop left and no other', async () => {
+  const base = leadProjection(), stopped = { ...base.thread, state: 'stopped' as const, contract: null, messages: [goalMessage] }
+  const { box, work, update } = await mountWork({ ...base, thread: stopped }, chatsLeft('Fix the retry status list'))
+  expect(stillRunning(box)?.textContent).toContain('\u201cFix the retry status list\u201d is still running.')
+  await update({ requestInFlight: true, thread: { ...stopped, state: 'draft' } })
+  expect(stillRunning(box)?.textContent).toContain('\u201cFix the retry status list\u201d is still running from before the stop.')
+  const both = chatsRunning('Fix the retry status list', 'Draft the release notes')
+  await work({ ...both, running: [{ ...both.running[0]!, left: true as const }, both.running[1]!] } as never)
+  expect(stillRunning(box)?.textContent).toContain('Fix the retry status list')
+  expect(stillRunning(box)?.textContent, 'one the Lead directs again is in the Work list').not.toContain('Draft the release notes')
+  await work(chatsRunning('Draft the release notes'))
+  expect(stillRunning(box)).toBeNull()
+})
+
+it('#2982: Stop in the notice is busy while it is on its way, and a second press sends nothing', async () => {
+  const base = leadProjection()
+  const { box, store, work } = await mountWork({ ...base, thread: { ...base.thread, state: 'stopped', contract: null, messages: [goalMessage] } }, chatsLeft('Fix the retry status list'))
+  let land!: (stopped: boolean) => void
+  const interrupt = vi.spyOn(store, 'interrupt').mockImplementation(() => new Promise(resolve => { land = resolve }))
+  await act(async () => { button('Stop Fix the retry status list').click(); button('Stop Fix the retry status list').click() })
+  const stop = () => button('Stop Fix the retry status list') as HTMLButtonElement
+  expect([stop().disabled, stop().getAttribute('aria-busy')]).toEqual([true, 'true'])
+  // Another chat joins the line, so it is drawn as a list: the press still on its way is still on its way.
+  await work(chatsLeft('Fix the retry status list', 'Draft the release notes'))
+  await act(async () => stillRunning(box)!.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click())
+  expect(stop().disabled).toBe(true)
+  expect((button('Stop Draft the release notes') as HTMLButtonElement).disabled).toBe(false)
+  await act(async () => stop().click())
+  expect(interrupt).toHaveBeenCalledTimes(1)
+  await act(async () => land(false))
+  expect(stop().disabled, 'a Stop that was refused may be pressed again').toBe(false)
+})
+
+it('#2982: with no agreed plan the question, its button and the thread name the same thing that is stopped', async () => {
+  const base = leadProjection(), waiting = { ...base.thread, state: 'waiting-for-user' as const, contract: null, messages: [goalMessage] }
+  const { box, update } = await mount({ ...base, waitReason: 'lead-predecessor-unavailable', thread: waiting })
+  expect(box.textContent).toContain('or stop Dex.')
+  expect(box.textContent).not.toContain('Stop goal')
+  await act(async () => button('Stop Dex').click())
+  const dialog = document.querySelector('[role="alertdialog"]')!
+  expect(dialog.textContent).toContain('Stop Dex?')
+  expect(dialog.textContent).toContain('Stops Dex.')
+  expect(dialog.textContent).not.toContain('goal')
+  await act(async () => button('Keep working').click())
+  await update({ waitReason: null, thread: { ...waiting, state: 'stopped' } })
+  expect(liveLine(box)?.textContent).toBe('Dex was stopped.')
+  await update({ waitReason: 'lead-predecessor-unavailable', thread: { ...waiting, contract: leadPlan.contract } })
+  expect(box.textContent).toContain('or stop this goal.')
+  await act(async () => button('Stop goal').click())
+  expect(document.querySelector('[role="alertdialog"]')!.textContent).toContain('Stop this goal?')
 })

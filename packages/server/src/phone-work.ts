@@ -718,7 +718,8 @@ export const phoneWorkBoard = (board: LeadWorkBoard): LeadWorkBoard => ({
   version: 1, more: board.more,
   items: board.items.map(phoneWorkCard),
   // Reminders ride the same board: what the phone lists with its due time and cancels through lead/reminder/cancel.
-  ...(board.reminders?.length ? { reminders: board.reminders.map(entry => ({ ...entry, text: scrub(entry.text, 200) || 'Reminder' })) } : {}),
+  // Whether a stop holds one is the window's to say; the phone's contract does not carry it.
+  ...(board.reminders?.length ? { reminders: board.reminders.map(({ held: _held, ...entry }) => ({ ...entry, text: scrub(entry.text, 200) || 'Reminder' })) } : {}),
 })
 
 /**

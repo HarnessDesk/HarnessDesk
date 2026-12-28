@@ -87,6 +87,12 @@ export interface LeadState {
   readonly managementAt: number | null
   /** When the thread last became stopped (epoch ms), from the record that stopped it; null when it carried no time. */
   readonly stoppedAt: number | null
+  /** Somebody stopped the Lead and has not come back since. Nothing it set for itself starts it while this stands,
+   * whatever else opened the thread: a reminder, a repeat, a trigger or a schedule is not the person. */
+  readonly held: boolean
+  /** When the person last came back from such a stop (epoch ms): they wrote, resumed or approved. What came due up to
+   * then came due during the stop. Null when there was none, or the record that ended it carried no time. */
+  readonly heldUntil: number | null
   readonly phase: 'draft' | 'planning' | 'awaiting-plan' | 'running' | 'waiting-for-user' | 'following' | 'accepted' | 'declined' | 'stopped'
   readonly policy: LeadPermissionPolicy | null
   readonly contract: LeadAcceptanceContract | null
@@ -131,7 +137,7 @@ export interface LeadContextState {
 }
 export const initialLeadContext = (): LeadContextState => ({ epoch: 0, failures: 0, pending: null, last: null })
 export const LEAD_CHECKPOINT_NOTICE = 'Earlier conversation summarised'
-export const initialLeadState = (): LeadState => ({ workerApprovals: [], workerAuditWait: false, orphanedWorkerDispatch: null, decisionRevision: 0, workerCompletions: [], wakes: [], secondLooks: [], origin: null, originKey: null, goalStartedSeq: 0, chatEffectsSinceReply: { started: 0, sent: 0, stopped: 0 }, handbacks: [], handbackLimit: false, ciPassed: [], completedBudgets: [], follow: { checks: true, reviews: true }, pr: null, publication: null, ownedPush: null, name: 'dex', nameChosen: false, decisionMessages: [], messages: [], olderMessages: 0, sends: [], seq: 0, phase: 'draft', managementReason: null, managementAt: null, stoppedAt: null, policy: null, contract: null, consent: null, budget: null, raisedFrom: null, spendLimit: null, autonomy: null, stopEffectsPending: null, mentionStopOneShot: false, personStopAfterMention: false, personStopProcessSeq: null, chatEffectsAcknowledged: false,
+export const initialLeadState = (): LeadState => ({ workerApprovals: [], workerAuditWait: false, orphanedWorkerDispatch: null, decisionRevision: 0, workerCompletions: [], wakes: [], secondLooks: [], origin: null, originKey: null, goalStartedSeq: 0, chatEffectsSinceReply: { started: 0, sent: 0, stopped: 0 }, handbacks: [], handbackLimit: false, ciPassed: [], completedBudgets: [], follow: { checks: true, reviews: true }, pr: null, publication: null, ownedPush: null, name: 'dex', nameChosen: false, decisionMessages: [], messages: [], olderMessages: 0, sends: [], seq: 0, phase: 'draft', managementReason: null, managementAt: null, stoppedAt: null, held: false, heldUntil: null, policy: null, contract: null, consent: null, budget: null, raisedFrom: null, spendLimit: null, autonomy: null, stopEffectsPending: null, mentionStopOneShot: false, personStopAfterMention: false, personStopProcessSeq: null, chatEffectsAcknowledged: false,
   cards: [], retryResult: null, decidedCards: [], steps: [], attempts: new Map(), recoveryBlocked: false, cardPositions: {}, cardRevisions: {}, runs: [], teams: [], acceptedTeams: [], context: initialLeadContext(), memory: initialLeadMemoryCore(), memoryEpoch: null, chatHandles: initialLeadChatHandles() })
 /** A figure the Lead drafted, before the person sees it: Off drafts at the portable ceiling (which still trips the
  * overflow stop) so the card never shows a cap the person turned off; a set limit caps it. Rounds are untouched. */
@@ -153,6 +159,11 @@ export const leadGoalSpendCap = (state: LeadState, usdMicros: number | null): nu
 export const leadDecisionRevisionMatches = (state: LeadState, expected: number): boolean =>
   Number.isSafeInteger(expected) && expected >= state.decisionRevision && expected <= state.seq
 
+/** The person is back: they wrote, resumed, or said yes to a card. A desk wake, a scheduled line and an approval the desk
+ * gives in the person's name on a repeat they approved earlier are none of those. */
+const personReturns = (event: LeadJournalRecord): boolean => event.type === 'resume' ||
+  event.type === 'message' && event.message.role === 'user' && !event.message.wake && (event.message.source === undefined || event.message.source === 'person') ||
+  event.type === 'card-decision' && !event.automatic && event.decision.choice !== 'decline'
 const ensure = (condition: unknown): void => { if (!condition) throw new Error('lead-journal-transition') }
 const cardKey = (card: { id: string; revision: number }) => `${card.id}:${card.revision}`
 
@@ -458,7 +469,7 @@ export const reduceLeadRecord = (previous: LeadState, value: unknown): LeadState
       const acceptedTeams = state.phase === 'accepted' ? [...state.acceptedTeams, ...leadGoalTeams(state)] : state.acceptedTeams
       state = { ...initialLeadState(), acceptedTeams: acceptedTeams.filter((one, index) => acceptedTeams.findLastIndex(other => other.team === one.team) === index).slice(-LEAD_ACCEPTED_TEAMS),
         seq: event.seq, goalStartedSeq: event.seq, name: state.name, nameChosen: state.nameChosen, wakes: state.wakes, follow: state.follow, policy: state.policy, spendLimit: state.spendLimit, autonomy: state.autonomy, budget,
-        completedBudgets: [...state.completedBudgets, state.budget!], messages: state.messages, olderMessages: state.olderMessages, sends: state.sends, context: state.context, memory: state.memory, memoryEpoch: state.memoryEpoch, chatHandles: state.chatHandles,
+        completedBudgets: [...state.completedBudgets, state.budget!], messages: state.messages, olderMessages: state.olderMessages, sends: state.sends, held: state.held, heldUntil: state.heldUntil, context: state.context, memory: state.memory, memoryEpoch: state.memoryEpoch, chatHandles: state.chatHandles,
         decisionMessages }
       break
     }
@@ -972,6 +983,8 @@ export const reduceLeadRecord = (previous: LeadState, value: unknown): LeadState
     state = { ...state, stopEffectsPending: event.seq }
   if (previous.phase === 'waiting-for-user' && state.phase !== 'waiting-for-user') state = { ...state, managementReason: null }
   if (state.phase === 'stopped' && previous.phase !== 'stopped') state = { ...state, stoppedAt: event.writtenAt ?? null }
+  if (['stop', 'mention-stop-once', 'person-stop-after-mention'].includes(event.type) && state.phase === 'stopped') state = { ...state, held: true, heldUntil: null }
+  else if (state.held && personReturns(event)) state = { ...state, held: false, heldUntil: event.writtenAt ?? null }
   // A stop latched by this record is dated by its write time; one latched by a record with none stays undated.
   if (state.budget?.stop && !previous.budget?.stop) {
     const { at: _guessed, ...stop } = state.budget.stop

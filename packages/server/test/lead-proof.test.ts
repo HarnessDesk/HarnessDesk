@@ -179,3 +179,17 @@ test('a line tried again that showed nothing keeps its mark, and why beside it',
   await r.desk.check({ id: 'work-7', line: 'line-3', asked: true })
   assert.deepEqual([r.states()[2], r.why('line-3')], ['opinion', 'No other agent is signed in.'])
 })
+
+test('#2982: after a stop the desk still reads files and runs approved checks, and asks no other agent until somebody wants it', async () => {
+  let stopped = true
+  const r = rig({ mayAsk: () => !stopped })
+  await r.desk.settle('work-7')
+  assert.deepEqual([r.states(), r.ran, r.asked.length], [['shown', 'shown', 'missing', 'missing'], ['npm test'], 0], 'asking another agent spends, so it waits')
+  assert.match(r.why('line-3')!, /stop/i, 'the line says why nobody was asked')
+  await r.desk.check({ id: 'work-7', line: 'line-3', asked: true })
+  assert.equal(r.asked.length, 1, 'the person may ask at any time')
+  // The desk asks again by itself once the person is back, and what the stop held back was not counted as asked.
+  stopped = false
+  for (let n = 1; n < 5; n++) { r.version(`bbbbbb${n}`); await r.desk.settle('work-7') }
+  assert.equal(r.asked.length, 4)
+})

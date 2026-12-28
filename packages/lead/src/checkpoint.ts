@@ -8,14 +8,14 @@ import { initialLeadChatHandles, parseLeadChatHandles } from './chat-handles.js'
 
 export interface LeadJournalCheckpoint {
   readonly type: 'checkpoint'; readonly version: 1; readonly seq: number; readonly head: string
-  readonly state: Omit<LeadState, 'attempts' | 'mentionStopOneShot' | 'personStopAfterMention' | 'personStopProcessSeq' | 'managementAt' | 'stoppedAt'> & { readonly mentionStopOneShot?: boolean; readonly personStopAfterMention?: boolean; readonly personStopProcessSeq?: number; readonly managementAt?: number; readonly stoppedAt?: number; readonly attempts: readonly (readonly [string, LeadAttemptState])[] }
+  readonly state: Omit<LeadState, 'attempts' | 'mentionStopOneShot' | 'personStopAfterMention' | 'personStopProcessSeq' | 'managementAt' | 'stoppedAt' | 'held' | 'heldUntil'> & { readonly mentionStopOneShot?: boolean; readonly personStopAfterMention?: boolean; readonly personStopProcessSeq?: number; readonly managementAt?: number; readonly stoppedAt?: number; readonly held?: boolean; readonly heldUntil?: number; readonly attempts: readonly (readonly [string, LeadAttemptState])[] }
 }
 export const leadCheckpoint = (state: LeadState, head: string): LeadJournalCheckpoint => {
-  const { mentionStopOneShot, personStopAfterMention, personStopProcessSeq, managementAt, stoppedAt, ...rest } = state
+  const { mentionStopOneShot, personStopAfterMention, personStopProcessSeq, managementAt, stoppedAt, heldUntil, ...rest } = state
   return { type: 'checkpoint', version: 1, seq: state.seq, head,
     state: { ...rest, ...(mentionStopOneShot ? { mentionStopOneShot: true } : {}), ...(personStopAfterMention ? { personStopAfterMention: true } : {}), ...(personStopProcessSeq !== null ? { personStopProcessSeq } : {}),
       // Times are written only when known, so a checkpoint with none reads as one from before them.
-      ...(managementAt !== null ? { managementAt } : {}), ...(stoppedAt !== null ? { stoppedAt } : {}), attempts: [...state.attempts] } }
+      ...(managementAt !== null ? { managementAt } : {}), ...(stoppedAt !== null ? { stoppedAt } : {}), ...(heldUntil !== null ? { heldUntil } : {}), attempts: [...state.attempts] } }
 }
 const assert = (condition: unknown): void => { if (!condition) throw new Error('lead-journal-checkpoint') }
 /** Checkpoints are host-owned, hash-anchored snapshots, never model-supplied records. */
@@ -53,7 +53,10 @@ export const parseLeadCheckpoint = (value: unknown): { checkpoint: LeadJournalCh
     personStopProcessSeq: Object.hasOwn(epoched, 'personStopProcessSeq') ? epoched.personStopProcessSeq : null,
     // Checkpoints before the field carry no time for the current wait: it stays unknown, never guessed.
     managementAt: Object.hasOwn(epoched, 'managementAt') ? epoched.managementAt : null,
-    stoppedAt: Object.hasOwn(epoched, 'stoppedAt') ? epoched.stoppedAt : null }
+    stoppedAt: Object.hasOwn(epoched, 'stoppedAt') ? epoched.stoppedAt : null,
+    // Checkpoints before the hold do not say: a thread somebody stopped, and no limit did, is still held.
+    held: Object.hasOwn(epoched, 'held') ? epoched.held : epoched.phase === 'stopped' && (epoched.budget?.stop?.reason ?? 'cancelled') === 'cancelled',
+    heldUntil: Object.hasOwn(epoched, 'heldUntil') ? epoched.heldUntil : null }
   assert(source && Object.keys(source).sort().join() === Object.keys(initialLeadState()).sort().join())
   assert(Array.isArray(source.workerCompletions))
   for (const notice of source.workerCompletions) parseLeadWorkerCompletion(notice)
@@ -97,6 +100,7 @@ export const parseLeadCheckpoint = (value: unknown): { checkpoint: LeadJournalCh
   parseLeadJournalRecord({ version: 1, seq: 1, type: 'management', phase: 'waiting-for-user', reason: source.managementReason })
   assert(source.managementAt === null || Number.isSafeInteger(source.managementAt) && source.managementAt! >= 0)
   assert(source.stoppedAt === null || Number.isSafeInteger(source.stoppedAt) && source.stoppedAt! >= 0)
+  assert(typeof source.held === 'boolean' && (source.heldUntil === null || Number.isSafeInteger(source.heldUntil) && source.heldUntil! >= 0))
   assert(Array.isArray(source.messages) && source.messages.length <= 256 && Number.isSafeInteger(source.olderMessages) && source.olderMessages >= 0)
   let messages = source.messages.map(message => parseLeadMessage(message))
   assert(new Set(messages.map(message => message.id)).size === messages.length && messages.every(message => message.revision <= source.seq))
@@ -242,7 +246,7 @@ export const parseLeadCheckpoint = (value: unknown): { checkpoint: LeadJournalCh
     if (consent.renewalCardRevision !== undefined) assert(Number.isSafeInteger(consent.renewalCardRevision) && cards.some(card => card.type === 'plan' && card.contractDigest === consent.contractDigest && card.revision === consent.renewalCardRevision))
     assert(Number.isSafeInteger(consent.expiresAt) && consent.expiresAt > 0)
   }
-  let state: LeadState = structuredClone({ ...source, managementAt: source.managementAt ?? null, stoppedAt: source.stoppedAt ?? null, mentionStopOneShot: source.mentionStopOneShot === true, personStopAfterMention: source.personStopAfterMention === true, personStopProcessSeq: source.personStopProcessSeq ?? null, workerApprovals, completedBudgets, policy, contract, budget, cards, runs, steps, attempts, messages })
+  let state: LeadState = structuredClone({ ...source, managementAt: source.managementAt ?? null, stoppedAt: source.stoppedAt ?? null, held: source.held === true, heldUntil: source.heldUntil ?? null, mentionStopOneShot: source.mentionStopOneShot === true, personStopAfterMention: source.personStopAfterMention === true, personStopProcessSeq: source.personStopProcessSeq ?? null, workerApprovals, completedBudgets, policy, contract, budget, cards, runs, steps, attempts, messages })
   if (state.phase === 'following') state = retireLeadWorkerApprovals(state)
   state = fenceLeadWorkerDispatch(state)
   return { checkpoint: structuredClone(checkpoint), state }

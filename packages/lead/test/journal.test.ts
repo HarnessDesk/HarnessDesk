@@ -2420,3 +2420,54 @@ test('a record whose time is not a whole non-negative count is refused', () => {
     assert.throws(() => lead.parseLeadJournalRecord({ ...record, at: bad }))
   }
 })
+
+test('#2982: a person\'s stop holds until the person writes, resumes or approves; nothing the desk starts itself lets go of it', async () => {
+  let now = 1_000
+  const make = (storage: unknown) => (lead.createLeadJournal as (...args: unknown[]) => Promise<any>)(storage, {}, () => now)
+  const stopped = async () => {
+    const storage = memory(), journal = await make(storage)
+    await journal.setPolicy(policy); await initializeBudget(journal)
+    assert.deepEqual([journal.state.held, journal.state.heldUntil], [false, null])
+    await journal.stop()
+    assert.equal(journal.state.held, true)
+    return { storage, journal }
+  }
+  const { storage, journal } = await stopped()
+  const settle = async (one: any) => { await one.runStopEffects(async () => {}) }
+  await settle(journal)
+  // A reminder opens a goal, a schedule writes its line, a plan approved ahead of time is approved again by the desk.
+  await journal.beginGoal('goal-2', 200)
+  await journal.appendMessage('wake-1', 'A reminder came due.', 'schedule', undefined, { kind: 'reminder', reminder: 'remind-1', text: 'send the notes' })
+  await journal.appendMessage('schedule-1', 'A scheduled task.', 'schedule')
+  await journal.offerCard(plan)
+  await journal.decideCard(click, 200, undefined, undefined, undefined, true)
+  assert.deepEqual([journal.state.phase, journal.state.held], ['running', true], 'the thread is open and the stop still holds')
+  assert.equal(lead.parseLeadCheckpoint(lead.leadCheckpoint(journal.state, 'a'.repeat(64))).state.held, true, 'a checkpoint keeps it')
+  assert.equal((await make(storage)).state.held, true, 'and so does a restart')
+  now = 5_000
+  await journal.appendMessage('person-1', 'Go on', 'person')
+  assert.deepEqual([journal.state.held, journal.state.heldUntil], [false, 5_000], 'the person wrote')
+  assert.equal((await make(storage)).state.heldUntil, 5_000)
+  assert.equal(lead.parseLeadCheckpoint(lead.leadCheckpoint(journal.state, 'a'.repeat(64))).state.heldUntil, 5_000)
+
+  const approving = await stopped(); await settle(approving.journal)
+  await approving.journal.beginGoal('goal-2', 200); await approving.journal.offerCard(plan)
+  await approving.journal.decideCard(click, 200)
+  assert.equal(approving.journal.state.held, false, 'the person approved a plan')
+
+  const resuming = await stopped(); await settle(resuming.journal)
+  await resuming.journal.beginGoal('goal-2', 200)
+  await resuming.journal.setManagementPhase('waiting-for-user', 'lead-request-failed')
+  assert.equal(resuming.journal.state.held, true)
+  await resuming.journal.resume()
+  assert.equal(resuming.journal.state.held, false, 'the person pressed Resume')
+})
+
+test('#2982: a checkpoint from before the hold reads a thread somebody stopped as held, and any other as not', async () => {
+  const storage = memory(), journal = await open(storage)
+  await journal.setPolicy(policy); await initializeBudget(journal)
+  const before = (state: any) => { const checkpoint: any = lead.leadCheckpoint(state, 'a'.repeat(64)); const { held: _held, heldUntil: _until, ...rest } = checkpoint.state; return lead.parseLeadCheckpoint({ ...checkpoint, state: rest }).state.held }
+  assert.equal(before(journal.state), false)
+  await journal.stop()
+  assert.equal(before(journal.state), true)
+})

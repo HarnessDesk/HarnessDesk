@@ -867,8 +867,9 @@ export class LeadControls {
       return true
     }
     if (this.#inFlight() || leadContainsSecret([text, wake?.text ?? ''])) return false
-    // Somebody stopped the Lead: its own check-back does not start it again. It waits, still set, for the next message.
-    if (wake && !wake.person && journal.state.phase === 'stopped' && (journal.state.budget?.stop?.reason ?? 'cancelled') === 'cancelled') return false
+    // Somebody stopped the Lead: its own check-back does not start it again. It waits, still set, until the person is
+    // back, also in a thread that a reminder of theirs or a schedule has opened since.
+    if (wake && !wake.person && journal.state.held) return false
     const marked = wake ? { kind: 'reminder' as const, reminder: wake.reminder, text: wake.text } : undefined
     if (wake?.person && leadWaitsOnPerson(journal.state)) {
       // Marked as the desk's line: no model wrote it, so it is not the Lead's reply to the chats it started before.
@@ -941,7 +942,7 @@ export class LeadControls {
     const recheck = await this.options.validateRepeat(original)
     if (recheck) { await journal.appendReply(`This run needs your approval: ${recheck}`); return { logicalGoalId, approved: false, reason: recheck } }
     await this.#commitRequest(committed => journal.decideCard({ version: 1, cardId: card.id, cardType: 'plan', expectedRevision: card.revision,
-      contractDigest: card.contractDigest, choice: 'approve' }, this.options.now() + LEAD_PLAN_CONSENT_MS, this.options.stopEffects, undefined, committed), false, null, false, false)
+      contractDigest: card.contractDigest, choice: 'approve' }, this.options.now() + LEAD_PLAN_CONSENT_MS, this.options.stopEffects, undefined, committed, true), false, null, false, false)
     return { logicalGoalId, approved: true }
   }) }
   updateSettings(value: LeadSettingsUpdate): Promise<LeadWindowProjection | LeadNameReceipt> { return this.#queue(async () => {

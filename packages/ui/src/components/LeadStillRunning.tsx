@@ -1,3 +1,4 @@
+import { useRef, useState } from 'react'
 import { sessionKey, type LeadWorkBoard, type LeadWorkChat } from '@harnessdesk/protocol'
 import { Button, Banner, ListRow, ListRows, Spinner, ToolSection } from '../design'
 import { sanitizeText } from '../lib/sanitize'
@@ -5,32 +6,46 @@ import { useStore } from '../state/context'
 import { chatKey } from './LeadWork'
 
 const NONE: readonly LeadWorkChat[] = []
-/** The chats the Lead started that are in a turn now, as the desk reads them from the conversations themselves. */
+/** The chats the Lead directs that work now, as the desk reads them from the conversations themselves. */
 export const leadRunningChats = (work: LeadWorkBoard | null | undefined): readonly LeadWorkChat[] => work?.running ?? NONE
 
-/** What a stop ends and what it leaves: a chat the Lead started is never stopped with it, so the question says so. */
+/** Those a stop left at work, which the desk marks: one the Lead directs again since is not among them. */
+export const leadLeftChats = (work: LeadWorkBoard | null | undefined): readonly LeadWorkChat[] => leadRunningChats(work).filter(chat => chat.left)
+
+/** What a stop ends and what it leaves: a chat the Lead directs is never stopped with it, so the question says so. */
 export const leadStopConsequence = (running: readonly LeadWorkChat[], label: string, goal: boolean): string => [
   !goal ? `Stops ${label}.` : running.length ? 'Stops this goal and its runs.' : 'Stops this goal and its running work.',
-  running.length === 1 ? `\u201c${sanitizeText(running[0]!.title)}\u201d, a chat ${label} started, goes on working.` : running.length ? `${running.length} chats ${label} started go on working.` : '',
+  running.length === 1 ? `\u201c${sanitizeText(running[0]!.title)}\u201d, a chat ${label} directs, goes on working.` : running.length ? `${running.length} chats ${label} directs go on working.` : '',
   `Files and worktrees are left as they are. You can send a new ${goal ? 'goal' : 'message'} afterward.`,
 ].filter(Boolean).join(' ')
 
-const Actions = ({ chat, size = 'sm' }: { readonly chat: LeadWorkChat; readonly size?: 'sm' | 'xs' }) => {
+interface Stops { readonly under: ReadonlySet<string>; readonly press: (chat: string, key: NonNullable<ReturnType<typeof chatKey>>) => void }
+const Actions = ({ chat, stops, size = 'sm' }: { readonly chat: LeadWorkChat; readonly stops: Stops; readonly size?: 'sm' | 'xs' }) => {
   const store = useStore(), key = chatKey(chat.id), title = sanitizeText(chat.title)
   if (!key) return null
   return <>
     <Button variant="ghost" size={size} aria-label={`Open ${title}`} onClick={() => { void store.openSession(key.session, { runtime: key.runtime }) }}>Open</Button>
-    <Button variant="outline" size={size} aria-label={`Stop ${title}`} title="Stop the chat's current turn" onClick={() => { void store.interrupt(sessionKey(key.runtime, key.session)) }}>Stop</Button>
+    <Button variant="outline" size={size} aria-label={`Stop ${title}`} title="Stop the chat's current turn" disabled={stops.under.has(chat.id)} aria-busy={stops.under.has(chat.id)} onClick={() => stops.press(chat.id, key)}>Stop</Button>
   </>
 }
 
 /**
- * After a stop, the chats the Lead started that go on: over the composer, where the person who pressed Stop still
- * looks. One is a line of its own; several are counted, with a list that opens. It goes when the last one ends.
+ * After a stop, the chats of the Lead's that go on: over the composer, where the person who pressed Stop still looks. One
+ * is a line of its own; several are counted, with a list that opens. It stays when the person writes again (`moved`) and
+ * goes when the last one ends.
  */
-export const LeadStillRunning = ({ chats }: { readonly chats: readonly LeadWorkChat[] }) => !chats.length ? null
-  : <div data-slot="lead-still-running">{chats.length === 1
-    ? <Banner role="status" mark={<Spinner size="sm" aria-hidden />} actions={<Actions chat={chats[0]!} />}>{`\u201c${sanitizeText(chats[0]!.title)}\u201d is still running.`}</Banner>
-    : <ToolSection label={`${chats.length} chats are still running`} fold defaultOpen={false}>
-      <ListRows surface="panel">{chats.map(chat => <ListRow key={chat.id} size="sm" data-still-running={chat.id} title={sanitizeText(chat.title)} wrapTitle trail={<Actions chat={chat} size="xs" />} />)}</ListRows>
+export const LeadStillRunning = ({ chats, moved = false }: { readonly chats: readonly LeadWorkChat[]; readonly moved?: boolean }) => {
+  const store = useStore(), sent = useRef(new Set<string>()), [under, setUnder] = useState<ReadonlySet<string>>(new Set())
+  // Kept here, not on the button: a second chat turns the line into a list while a Stop is still on its way.
+  const press: Stops['press'] = (chat, key) => {
+    if (sent.current.has(chat)) return
+    sent.current.add(chat); setUnder(new Set(sent.current))
+    void store.interrupt(sessionKey(key.runtime, key.session)).finally(() => { sent.current.delete(chat); setUnder(new Set(sent.current)) })
+  }
+  const stops = { under, press }, running = moved ? 'still running from before the stop' : 'still running'
+  return !chats.length ? null : <div data-slot="lead-still-running">{chats.length === 1
+    ? <Banner role="status" mark={<Spinner size="sm" aria-hidden />} actions={<Actions chat={chats[0]!} stops={stops} />}>{`\u201c${sanitizeText(chats[0]!.title)}\u201d is ${running}.`}</Banner>
+    : <ToolSection label={`${chats.length} chats are ${running}`} fold defaultOpen={false}>
+      <ListRows surface="panel">{chats.map(chat => <ListRow key={chat.id} size="sm" data-still-running={chat.id} title={sanitizeText(chat.title)} wrapTitle trail={<Actions chat={chat} stops={stops} size="xs" />} />)}</ListRows>
     </ToolSection>}</div>
+}

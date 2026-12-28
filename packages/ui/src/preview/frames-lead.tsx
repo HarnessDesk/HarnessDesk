@@ -48,7 +48,7 @@ export const createLeadFixtureStore = (scene: LeadScene) => {
   const shellRequest = store.transport.request.bind(store.transport)
   let current = leadSceneProjection(scene), schedule = leadSchedule, memory = leadMemory
   let memoryView = scene === 'memory-proposal-again' ? leadMemoryAgainView : scene === 'memory-proposal' || scene === 'settings-memory' ? leadMemoryView : { ...leadMemoryView, revision: 0, core: [], archive: [], inbox: [], history: [], coreBytes: 0 }
-  let work: LeadWorkBoard = isLeadAgentScene(scene) ? leadAgentWork(scene) : scene === 'work-ledger' ? leadWorkFixture : scene === 'stopped-chat' || scene === 'stopped-chats' ? leadStoppedWork(scene) : { version: 1, items: [], more: 0 }
+  let work: LeadWorkBoard = isLeadAgentScene(scene) ? leadAgentWork(scene) : scene === 'work-ledger' ? leadWorkFixture : scene === 'stopped-chat' || scene === 'stopped-chats' || scene === 'stopped-left' ? leadStoppedWork(scene) : { version: 1, items: [], more: 0 }
   let presence = scene === 'presence' || scene === 'away-digest' ? leadPresenceFixture() : { version: 1 as const, digest: null, brief: { enabled: false, at: '07:30' },
     // The desk's record: the first question answered, the newest still open after the person wrote about something else.
     asks: scene === 'ask-options' ? [{ id: 'ordinary-ask', status: 'answered' as const, answer: { option: 'Fix focus only', by: 'Desktop', at: Date.now() - 600_000 } }, { id: 'live-ask', status: 'open' as const }] : [] }

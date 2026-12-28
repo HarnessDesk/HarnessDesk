@@ -16,8 +16,14 @@ export interface LeadWorkPorts {
   readonly project: () => string | null
   /** A chat's host stage; null when the desk no longer holds it. */
   readonly chat: (id: string) => LeadWorkLinkState | null
-  /** The name of a chat that is in a turn now and that the person did not take over; null for any other. */
+  /** The name of a chat that works now, itself or its sub-agents, and that the person did not take over; null for any other. */
   readonly working?: (id: string) => string | null
+  /** The chats the Lead directs, by the control record: one it only wrote to is on no work item. */
+  readonly directed?: () => readonly string[]
+  /** Whether the Lead's thread is stopped now. */
+  readonly stopped?: () => boolean
+  /** Whether somebody's stop still holds what the Lead set for itself. */
+  readonly held?: () => boolean
   /** The handle the Lead knows a chat by, when it has one: what the ledger's refusals name a chat with. */
   readonly handle?: (id: string) => string | undefined
   /** Every Team the desk knows, by id; `done` once its result was accepted and it wrapped. */
@@ -63,6 +69,8 @@ export interface LeadWorkWake {
   readonly offer: (key: string, text: string, id: string, due: LeadWorkReminder) => Promise<boolean>
   /** A schedule-sourced desk wake in the open conversation. True once the Lead has it. */
   readonly remind: (key: string, text: string, due: LeadWorkReminder) => Promise<boolean>
+  /** When the person last came back from a stop. Of the Lead's own that came due up to then, only the latest goes. */
+  readonly releasedAt?: () => number | null
   /** The person's Off / Observe for repeated work: a reminder due while it is not Act is taken as seen and wakes nothing. */
   readonly gate?: () => Promise<'act' | 'off' | 'observed'>
 }
@@ -72,12 +80,17 @@ export interface LeadWorkWake {
  * only after the Lead has it; one that cannot be delivered now (a turn in flight, a stopped allowance) stays set and is
  * tried again on the next tick, and the ones after it are still offered. Quiet hours and the person's Off / Observe for
  * repeated work hold the Lead's own check-backs; a reminder the person asked for keeps the time the person chose. The
- * key is stable per reminder, so a retry after a crash is not a second wake.
+ * key is stable per reminder, so a retry after a crash is not a second wake. After a stop the Lead's own wait for the
+ * person, and never come in a burst: the latest one goes, and the others have gone by.
  */
 export const wakeForLeadWork = async (ledger: Pick<LeadWorkLedger, 'dueReminders' | 'reminded' | 'skipped'>, wake: LeadWorkWake): Promise<number> => {
   let woke = 0
-  for (const due of await ledger.dueReminders()) {
+  const all = await ledger.dueReminders(), back = wake.releasedAt?.() ?? null
+  const waited = back === null ? [] : all.filter(due => due.for === 'lead' && due.remindAt <= back).sort((a, b) => a.remindAt - b.remindAt)
+  const gone = new Set(waited.slice(0, -1).map(due => due.id))
+  for (const due of all) {
     if (wake.available?.() === false) break
+    if (gone.has(due.id)) { await ledger.skipped(due.id, due.remindAt, 'Came due during a stop; only the latest one went out'); continue }
     if (due.for === 'lead' && await wake.quiet()) continue
     if (wake.available?.() === false) break
     const gate = due.for === 'lead' ? await wake.gate?.() ?? 'act' : 'act'
@@ -223,7 +236,9 @@ type Reminder = { -readonly [K in keyof LeadReminder]: LeadReminder[K] } & {
   /** The person cleared it from the board: kept for its week, shown nowhere, owed to nobody. */
   clearedAt?: number
 }
-interface Stored { version: 1; next: number; items: Item[]; reminders?: Reminder[]; nextReminder?: number }
+interface Stored { version: 1; next: number; items: Item[]; reminders?: Reminder[]; nextReminder?: number
+  /** The chats a stop of the Lead left at work, until each ends, is taken over or is written to by the Lead again. */
+  left?: string[] }
 
 /** What the file is kept to while there is anything to leave out of it. */
 const KEPT_BYTES = 8 * 1024 * 1024
@@ -313,6 +328,8 @@ export class LeadWorkLedger {
   /** Chats whose mark a refresh used or let go; dropped once every item has looked. */
   #spent = new Set<string>()
   #again = false
+  /** Chats at work as a stop landed, read right then: a message sent at once must not come between. Kept by the next write. */
+  #leaving = new Set<string>()
   private stored: Stored = { version: 1, next: 1, items: [] }
   /** False until the file has been read: nothing is written over a ledger the host could not read. */
   #loaded = false
@@ -351,7 +368,8 @@ export class LeadWorkLedger {
     const reminders = (Array.isArray(value?.reminders) ? value.reminders : []).filter(isReminder)
     const nextReminder = Math.max(typeof value?.nextReminder === 'number' && Number.isSafeInteger(value.nextReminder) ? value.nextReminder : 1,
       ...reminders.map(entry => Number(entry.id.slice(7)) + 1))
-    this.stored = { version: 1, next, items, reminders, nextReminder }
+    const left = Array.isArray(value?.left) ? value.left.filter(id => typeof id === 'string') : []
+    this.stored = { version: 1, next, items, reminders, nextReminder, ...(left.length ? { left } : {}) }
     // A check-back an older ledger kept on its item becomes an entry the person can see and cancel.
     for (const item of items) if (item.remindAt !== undefined) {
       if (item.closedAt === undefined) this.#remind({ text: clip(`Check on ${item.title}`, LEAD_WORK_LIMITS.reminderChars), for: 'lead', kind: 'check-back', item: item.id, dueAt: item.remindAt }, item.updatedAt)
@@ -934,11 +952,11 @@ export class LeadWorkLedger {
       this.#fact(item, entry.for === 'lead' ? 'The reminder woke the Lead' : "The person's reminder fired")
     })
   }
-  /** A check-back that came due while repeated work was not set to Act: taken as seen, it never fired. */
-  skipped(id: string, remindAt: number): Promise<void> {
+  /** A check-back that went by: due while repeated work was not set to Act, or one of several a stop kept back. It never fired. */
+  skipped(id: string, remindAt: number, why = 'Came due while repeated work was not set to Act'): Promise<void> {
     return this.#write(() => {
       const entry = this.#set().find(found => found.id === id && found.dueAt === remindAt)
-      if (entry) this.#cancel(entry, 'Came due while repeated work was not set to Act')
+      if (entry) this.#cancel(entry, why)
     })
   }
 
@@ -1242,12 +1260,23 @@ export class LeadWorkLedger {
       ...(item.proof ? { proof: this.#proof(item.id, item.proof) } : {}),
     }
   }
-  /** Every linked chat still in a turn, asked of the desk each time: a closed item or a newer attempt ends no chat. */
+  /** Every chat the Lead directs that still works, asked of the desk each time: a closed item or a newer attempt ends no chat. */
   #running(): LeadWorkChat[] {
-    return [...new Set(this.stored.items.flatMap(item => item.links.chats))].flatMap(id => {
+    const stopped = this.ports.stopped?.() === true
+    return [...new Set([...this.stored.items.flatMap(item => item.links.chats), ...this.ports.directed?.() ?? []])].flatMap((id): LeadWorkChat[] => {
       const title = this.ports.working?.(id) ?? null
-      return title === null ? [] : [{ id, title }]
+      return title === null ? [] : [{ id, title, ...(stopped || this.#leaving.has(id) || this.stored.left?.includes(id) ? { left: true as const } : {}) }]
     }).slice(0, LEAD_WORK_LIMITS.items)
+  }
+  /** The Lead was stopped: what works at this moment is what the stop left. */
+  leave(): Promise<void> { for (const chat of this.#running()) this.#leaving.add(chat.id); return this.touch() }
+  /** The Lead wrote to a chat: it directs it again, so it is no longer what a stop left. */
+  wrote(id: string): Promise<void> { return this.#write(() => { if (this.stored.left?.includes(id)) this.stored.left = this.stored.left.filter(one => one !== id) }) }
+  /** What a stop left, as it is now: one that ended or was taken over is over for good. */
+  #keepLeft(): void {
+    const left = this.#running().filter(chat => chat.left).map(chat => chat.id)
+    this.#leaving.clear()
+    if (left.length) this.stored.left = left; else delete this.stored.left
   }
   #board(state: 'open' | 'all'): LeadWorkBoard {
     const now = this.ports.now()
@@ -1261,7 +1290,9 @@ export class LeadWorkLedger {
     const set = this.#set().sort((a, b) => a.dueAt - b.dueAt)
     const ended = this.#reminders().filter(entry => entry.state !== 'set' && entry.clearedAt === undefined && now - (entry.firedAt ?? entry.cancelledAt ?? 0) < LEAD_WORK_LIMITS.reminderShownMs)
       .sort((a, b) => (b.firedAt ?? b.cancelledAt ?? 0) - (a.firedAt ?? a.cancelledAt ?? 0)).slice(0, LEAD_WORK_LIMITS.remindersSet)
-    const reminders = [...set.slice(0, LEAD_WORK_LIMITS.remindersSet), ...ended].map(({ wakeKey: _key, retried: _retried, firedRevision: _fired, clearedAt: _cleared, ...entry }) => entry)
+    const waits = this.ports.held?.() === true
+    const reminders = [...set.slice(0, LEAD_WORK_LIMITS.remindersSet), ...ended].map(({ wakeKey: _key, retried: _retried, firedRevision: _fired, clearedAt: _cleared, ...entry }): LeadReminder =>
+      waits && entry.for === 'lead' && entry.state === 'set' && entry.dueAt <= now ? { ...entry, held: true } : entry)
     const running = this.#running()
     return { version: 1, items: [...open.slice(0, LEAD_WORK_LIMITS.items), ...shown].sort(order).map(item => this.#card(item)), more: closed.length - shown.length,
       ...(reminders.length ? { reminders } : {}), ...(running.length ? { running } : {}) }
@@ -1273,6 +1304,7 @@ export class LeadWorkLedger {
       if (!this.#loaded) throw unreadable()
       const before = JSON.stringify(this.stored)
       const result = change()
+      this.#keepLeft()
       this.#fit()
       if (JSON.stringify(this.stored) !== before) await writeSavedJson(this.ports.file, this.stored, async () => {})
       const board = this.#board('open'), text = JSON.stringify(board)

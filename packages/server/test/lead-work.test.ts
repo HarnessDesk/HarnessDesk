@@ -1351,3 +1351,35 @@ test('#2982: the board\'s running chats are read strictly, and an empty list is 
   for (const bad of [[{ id: 'fixture:one' }], [{ id: 'fixture:one', title: ' ' }], [{ ...running[0], path: '/workspace' }], 'fixture:one'])
     assert.throws(() => parseLeadWorkBoard({ ...board, running: bad }))
 })
+
+test('#2982: check-backs that came due during a stop wait for the person, and then only the latest goes', async t => {
+  const r = await rig(t), hold = { held: false, until: null as number | null }
+  const ledger = await LeadWorkLedger.open({ ...r.ports, held: () => hold.held })
+  const own = async (text: string, minutes: number) => (await ledger.setReminder({ text, inMinutes: minutes, cause: 'automatic' })).id
+  // Set out of order: the latest is the one that came due last, not the one set last.
+  const late = await own('Look at the pictures', 60), first = await own('Look at the docs', 20), second = await own('Look at the links', 40), ahead = await own('Look at the index', 600)
+  const mine = (await ledger.setReminder({ text: 'Send the notes', inMinutes: 30, cause: 'person' })).id
+  const { calls, wake } = wakes(), pass = () => wakeForLeadWork(ledger, { ...wake, releasedAt: () => hold.until, remind: async (key, text) => /for the person/.test(text) || !hold.held ? wake.remind(key, text) : false })
+  const state = async (id: string) => { const entry = (await ledger.board()).reminders!.find(one => one.id === id)!; return [entry.state, entry.held ?? false, entry.why ?? null] }
+  hold.held = true
+  r.tick(25 * 60_000)
+  assert.deepEqual([await state(first), await state(second)], [['set', true, null], ['set', false, null]], 'the one that is due says it waits; the others have their time')
+  r.tick(65 * 60_000)
+  assert.equal(await pass(), 1, 'the person\'s own reminder keeps its time')
+  assert.deepEqual([await state(mine), await state(first), await state(late)], [['fired', false, null], ['set', true, null], ['set', true, null]])
+  hold.held = false; hold.until = r.now()
+  r.tick(1_000); calls.length = 0
+  assert.equal(await pass(), 1)
+  assert.match(calls[0]!.text, /Look at the pictures/, 'the latest of them')
+  assert.equal(await pass(), 0, 'and no other after it')
+  const gone = 'Came due during a stop; only the latest one went out'
+  assert.deepEqual([await state(first), await state(second), await state(late), await state(ahead)], [['cancelled', false, gone], ['cancelled', false, gone], ['fired', false, null], ['set', false, null]])
+})
+
+test('#2982: the marks a stop leaves on the board are read strictly', () => {
+  const board = { version: 1, items: [], more: 0 }, chat = { id: 'fixture:one', title: 'Fix the retry status list' }
+  const reminder = { id: 'remind-1', text: 'Look', for: 'lead', dueAt: 1, createdAt: 1, state: 'set' }
+  assert.deepEqual(parseLeadWorkBoard({ ...board, running: [{ ...chat, left: true }], reminders: [{ ...reminder, held: true }] }), { ...board, running: [{ ...chat, left: true }], reminders: [{ ...reminder, held: true }] })
+  assert.throws(() => parseLeadWorkBoard({ ...board, running: [{ ...chat, left: false }] }))
+  assert.throws(() => parseLeadWorkBoard({ ...board, reminders: [{ ...reminder, held: 'yes' }] }))
+})

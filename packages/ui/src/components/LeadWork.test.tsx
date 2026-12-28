@@ -208,3 +208,15 @@ it('a Work row opens its Team or chat from the row itself, and its menu stays it
   await act(async () => { done.click(); await new Promise(resolve => setTimeout(resolve, 0)) })
   expect(opened).toEqual([])
 })
+
+it('#2982: a check-back a stop holds says that it waits for the person, not a time that has passed', async () => {
+  const { box, store } = await mount('work-ledger')
+  await act(async () => { store.lead.changed({ method: 'lead/work/changed', params: { ...leadWorkFixture, reminders: leadWorkFixture.reminders!.map(entry => entry.id === 'remind-3' ? { ...entry, held: true as const } : entry) } }) })
+  const row = box.querySelector<HTMLElement>('[data-work-reminder="remind-3"]')!
+  expect(row.textContent).toContain('Waits for you')
+  expect(row.textContent).not.toContain('Due ')
+  const why = [...row.querySelectorAll('[title]')].map(node => node.getAttribute('title')).find(title => /stopped/.test(title ?? ''))
+  expect(why).toBe('Dex was stopped, so this check-back waits until you write')
+  expect(row.innerHTML).not.toContain('quiet hours')
+  expect(box.querySelector('[data-work-reminder="remind-2"]')!.textContent).toContain('Due ')
+})

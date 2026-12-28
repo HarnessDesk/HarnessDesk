@@ -42,7 +42,7 @@ export interface LeadChatsPorts {
   readonly index: Pick<SessionIndex, 'list' | 'get' | 'isOwn'>
   /** Actual live/transcript cwd, without restoring archived or removed sessions. */
   readonly cwd: (runtime: RuntimeId, id: SessionId) => Promise<string | null>
-  readonly live: (runtime: RuntimeId, id: SessionId) => { readonly running: boolean; readonly waiting: boolean; readonly approvalWaiting?: boolean; readonly queued?: boolean; readonly failed?: boolean; readonly queuePaused?: boolean; readonly unconfirmedSend?: boolean; readonly stopped?: boolean; readonly turn?: string }
+  readonly live: (runtime: RuntimeId, id: SessionId) => { readonly running: boolean; /** Its own turn is over and its sub-agents still work. */ readonly subagents?: boolean; readonly waiting: boolean; readonly approvalWaiting?: boolean; readonly queued?: boolean; readonly failed?: boolean; readonly queuePaused?: boolean; readonly unconfirmedSend?: boolean; readonly stopped?: boolean; readonly turn?: string }
   /** Only the host holds this receipt; it is never exposed to the child. */
   readonly noteDispatchNotStarted: (id: string) => void
   readonly work: Pick<PhoneWork, 'threadRead' | 'startInProject' | 'sessionSend' | 'stop'>
@@ -733,12 +733,15 @@ export class LeadChats {
       failed: recovering ? false : live.failed ?? false, queuePaused: live.queuePaused ?? false, unconfirmedSend: live.unconfirmedSend === true, queued: live.queued ?? false, stopped: live.stopped ?? false })
     return live.turn ? { ...state, turn: live.turn } : state
   }
-  /** The name of a linked chat that is in a turn now, one that waits for an approval too; null when it is not. */
+  /** The name of a chat that works now: in a turn, one that waits for an approval too, or with sub-agents still at it
+   * after its turn. Null when it does not. */
   workingTitle(id: string): string | null {
     const at = id.indexOf(':')
     if (at <= 0) return null
     const runtime = runtimeId(id.slice(0, at)), session = sessionId(id.slice(at + 1)), summary = this.ports.index.get(runtime, session)
-    if (!summary || !this.ports.live(runtime, session).running) return null
+    if (!summary) return null
+    const live = this.ports.live(runtime, session)
+    if (!live.running && !live.subagents) return null
     return scrub(summary.title ?? summary.preview ?? '', LEAD_WORK_LIMITS.titleChars) || 'Conversation'
   }
   send(input: HostParams<'lead/chat/send'>, currentRetry?: () => boolean, retryStarted?: () => void, retryBusy?: () => void): Promise<HostResult<'lead/chat/send'>> {
