@@ -130,10 +130,11 @@ export class StillRunning {
       .map(record => ({ runtime: record.runtime, sessionId: record.session.id }))
   }
 
-  /** Whether the terminals in a folder are all at their prompt, with nothing running in them. `folder` is resolved. */
-  async terminalsIdle(folder: string): Promise<boolean> {
-    if ([...this.#starts].some(({ kind, folder: at }) => kind === 'terminal' && worktreePathWithin(folder, canonicalPlace(at)))) return false
-    return (await this.terminals.activity(null, folder)).running === undefined
+  /** The terminals in a folder while they are all at their prompt, with nothing running in them. Null when one runs something. `folder` is resolved. */
+  async idleTerminals(folder: string): Promise<readonly string[] | null> {
+    if ([...this.#starts].some(({ kind, folder: at }) => kind === 'terminal' && worktreePathWithin(folder, canonicalPlace(at)))) return null
+    const { ids, running } = await this.terminals.activity(null, folder)
+    return running === undefined ? ids : null
   }
 
   /** `folder`: its worktree, when nobody else is in it. The terminals there are its own then. */

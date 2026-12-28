@@ -155,9 +155,9 @@ const ownRefs = async (folder: string, disk: Disk): Promise<string[]> => {
   return (await Promise.all(entries.map(entry => entry.isDirectory() ? ownRefs(join(folder, entry.name), disk) : [join(folder, entry.name)]))).flat()
 }
 
-/** Of these commits, the ones no branch, tag or remote has, nor any of `kept`: the newest first. */
-const unnamedOf = async (git: CheckoutReader, commits: readonly string[], kept: readonly string[]): Promise<string[]> => commits.length
-  ? (await git.run(['rev-list', '--ignore-missing', `--max-count=${COMMITS_NAMED}`, '--not', '--branches', '--tags', '--remotes', '--not', '--stdin'],
+/** Of these commits, the ones no branch, tag or remote has, nor any of `kept`: the newest first. A branch that `goes` has nothing. */
+const unnamedOf = async (git: CheckoutReader, commits: readonly string[], kept: readonly string[], goes?: string): Promise<string[]> => commits.length
+  ? (await git.run(['rev-list', '--ignore-missing', `--max-count=${COMMITS_NAMED}`, '--not', ...(goes ? [`--exclude=${goes}`] : []), '--branches', '--tags', '--remotes', '--not', '--stdin'],
     [...commits, ...kept.map(id => `^${id}`)].map(id => `${id}\n`).join(''))).split('\n').filter(Boolean) : []
 
 /**
@@ -180,7 +180,7 @@ export const unnamedCommits = async (git: CheckoutReader, disk: Disk, branchGoes
     // One that is lost names nothing that would stay.
     else for (const id of await loggedIn(log, 'its branch', disk).catch((error: unknown) => { if (error instanceof HistoryUnread) return []; throw error })) kept.add(id)
   }
-  return unnamedOf(git, [...own].filter(id => !kept.has(id)), [...kept])
+  return unnamedOf(git, [...own].filter(id => !kept.has(id)), [...kept], branchGoes ? branch?.slice('refs/heads/'.length) : undefined)
 }
 
 /** The commits only a branch's own history names. `common` is the repository's own Git folder. */

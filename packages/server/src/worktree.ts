@@ -1162,6 +1162,10 @@ interface RemoveOptions {
   readonly keepDetached?: boolean
   /** The branch is deleted next, if it is merged. Then its history of commits goes as well, and counts with what the folder holds. */
   readonly dropsMerged?: boolean
+  /** The branch is deleted next, merged or not: a commit no other branch has counts, the one it is at included. */
+  readonly dropsBranch?: boolean
+  /** Hears which branch and commit it is on, and refuses by throwing. The last look holds it to these. */
+  readonly assertEntry?: (entry: Worktree) => void
   readonly testHash?: string
   readonly manual?: boolean
   /** Whose worktree it has to be, checked first and again at the end of the last look. */
@@ -1208,13 +1212,14 @@ const removeInRepository = async (main: string, path: string, options: RemoveOpt
   if (!entry.managed) {
     throw new Error(`${path} was not created by HarnessDesk; remove it with git worktree remove yourself.`)
   }
+  options.assertEntry?.(entry)
   // With no branch retaining HEAD, even a clean checkout may be the only
   // reference to committed work. Cleanup and confirmed Discard both keep it.
   if (options.testHash && (entry.branch !== null || entry.head !== options.testHash)) throw new Error('The tested checkout changed.')
   if (options.keepDetached && !options.testHash && !entry.branch) throw new Error('The detached worktree has no branch retaining its commits. Create or check out a branch at its current commit before discarding it.')
 
   const base = options.dropsMerged && entry.branch && entry.head ? await currentBranchOf(trees.find(tree => tree.isMain)?.path ?? main) : null
-  const branchGoes = base !== null && await containedIn(main, entry.head!, base)
+  const branchGoes = options.dropsBranch === true || base !== null && await containedIn(main, entry.head!, base)
   const removeFolder = await prepareRemoval(main, target)
   let packages = false
   /** All that decides. It is asked in the renamed folder, where nothing can be added by the old path any more. */
