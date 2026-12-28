@@ -602,7 +602,12 @@ const buildMenu = () => {
         { role: 'hideOthers' },
         { role: 'unhide' },
         { type: 'separator' },
-        { label: 'Quit HarnessDesk', accelerator: 'CmdOrCtrl+Q', click: () => void quitController.quitFromUser() },
+        {
+          label: 'Quit HarnessDesk',
+          // No key on Windows, which gives Quit none: Ctrl+Q there would quit at once when nothing runs.
+          ...(process.platform === 'win32' ? {} : { accelerator: 'CmdOrCtrl+Q' }),
+          click: () => void quitController.quitFromUser(),
+        },
       ],
     },
     {

@@ -2389,7 +2389,8 @@ can start shutdown without asking. With the switch off, Quit asks first if a
 message is being sent or a turn is running. If a single shutdown step runs for
 more than 30 seconds,
 Quit from the app menu, its keyboard shortcut or the menu bar asks whether to
-keep waiting or quit and lose unsaved work. **Keep Waiting** is the default.
+keep waiting or quit and lose unsaved work. The app menu's Quit is ⌘Q on macOS
+and Ctrl+Q on Linux; on Windows it has no key. **Keep Waiting** is the default.
 The question closes on its own when shutdown finishes. System shutdown, logout,
 updates and termination signals wait for cleanup.
 
