@@ -129,10 +129,11 @@ export const mergeBackMergingView = (base: string): MergeBackView => ({
  * from before that turn is out of date by then, so its offer is not shown
  * again beside a commit already made (M21).
  */
-export const mergeBackPendingView = (base: string): MergeBackView => ({
+export const mergeBackPendingView = (base: string, outlasting = false): MergeBackView => ({
   kind: 'pending',
   tone: 'neutral',
-  message: `Merging into ${base} when this turn ends.`,
+  // The turn may be over with something it started still running; the merge waits for that too.
+  message: outlasting ? `Merging into ${base} when the running work ends.` : `Merging into ${base} when this turn ends.`,
   choices: [],
 })
 

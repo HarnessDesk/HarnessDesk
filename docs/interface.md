@@ -1543,7 +1543,9 @@ merge** puts the worktree back. Merged: **Done** (the filled button, because
 nobody asked to send anything out), **Push main**, or **Remove the
 worktree…**, which is the removal dialog. **Not now** keeps the notice away
 until there is new work. It waits while a conversation in the worktree is
-working. The Git pane's conflict bar also offers **Abort merge**. When the main
+working, and while anything this chat started still runs after its turn (a
+background task, a server, sub-agents): neither the offer to merge nor a merge
+already asked for goes ahead until that ends. The Git pane's conflict bar also offers **Abort merge**. When the main
 checkout has moved to another branch, the merge leaves it there: the start
 branch only fast-forwards (main is merged into the worktree first when it has
 moved on), **Push** is not offered from a checkout on another branch, and a

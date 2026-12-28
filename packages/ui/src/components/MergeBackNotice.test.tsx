@@ -102,6 +102,17 @@ const rig = async ({ state = STATE, cwd = TREE.path, busy = false, armed = false
       </StoreProvider>,
     )
   })
+  /** A background task of this chat starts or ends, with no turn in it. */
+  const background = async (running: boolean) => {
+    snapshot = { ...snapshot, tasks: new Map([[KEY, [{ id: 'bg-1', label: 'Test run', kind: 'command', state: running ? 'running' : 'completed' }]]]) } as unknown as AppSnapshot
+    await act(async () => listeners.forEach((listener) => listener()))
+  }
+  /** The turn is over and the sub-agents it started are still working, or have finished. */
+  const subagents = async (running: boolean) => {
+    const session = { ...sessionAt(cwd), status: { type: 'idle', ...(running ? { subagentsRunning: true } : {}) } }
+    snapshot = { ...snapshot, sessions: new Map([[KEY, session]]) } as unknown as AppSnapshot
+    await act(async () => listeners.forEach((listener) => listener()))
+  }
   const settle = async (next: Partial<WorktreeMergeState>, turnBusy: boolean) => {
     current = { ...current, ...next }
     snapshot = { ...snapshot, sessions: new Map([[KEY, sessionAt(cwd, turnBusy)]]) } as unknown as AppSnapshot
@@ -133,7 +144,7 @@ const rig = async ({ state = STATE, cwd = TREE.path, busy = false, armed = false
     snapshot = { ...snapshot, sessions } as unknown as AppSnapshot
     await act(async () => listeners.forEach((listener) => listener()))
   }
-  return { store, settle, byHand, leaveAndReturn }
+  return { store, settle, background, subagents, byHand, leaveAndReturn }
 }
 
 const button = (text: string): HTMLButtonElement | undefined =>
@@ -417,4 +428,40 @@ it('keeps Done the filled answer after a merge, so Push is never the one pressed
   // ⌘K still reaches the push by its name, and offers no command called "Done".
   expect(mergeBackOffer(KEY as never)?.label).toBe('Push main')
   expect(store.transport.request).not.toHaveBeenCalled()
+})
+
+it('waits to offer the merge while a background task of this chat still runs', async () => {
+  const { background } = await rig({ state: { ...STATE, ahead: 0, uncommitted: ['src/parser.ts'] } })
+  await background(true)
+  expect(text()).not.toContain('This work is not in main yet.')
+  expect(button('Commit and merge to main')).toBeUndefined()
+  expect(mergeBackOffer(KEY as never)).toBeNull()
+
+  await background(false)
+  expect(text()).toContain('This work is not in main yet.')
+  expect(button('Commit and merge to main')).toBeDefined()
+})
+
+it('waits to offer committed work too, while sub-agents outlast the turn', async () => {
+  const { subagents } = await rig()
+  await subagents(true)
+  expect(button('Merge into main')).toBeUndefined()
+
+  await subagents(false)
+  expect(button('Merge into main')).toBeDefined()
+})
+
+it('does not run a merge already asked for until what the turn left running has ended', async () => {
+  const { store, settle, background } = await rig({ state: { ...STATE, ahead: 0, uncommitted: ['src/parser.ts'] } })
+  await act(async () => button('Commit and merge to main')!.click())
+  await settle({}, true)
+  // The agent committed and left its tests running.
+  await background(true)
+  await settle({ ahead: 1, uncommitted: [] }, false)
+  expect(store.mergeWorktreeBack).not.toHaveBeenCalled()
+  expect(text()).toContain('Merging into main when the running work ends.')
+
+  await background(false)
+  expect(store.mergeWorktreeBack).toHaveBeenCalledWith(TREE.path, 'main')
+  expect(text()).toContain('Merged into main.')
 })

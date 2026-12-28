@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { isBusy, type SessionKey, type WorktreeMergeBack, type WorktreeMergeState } from '@harnessdesk/protocol'
+import { isBusy, subagentsOutlastTurn, type SessionKey, type WorktreeMergeBack, type WorktreeMergeState } from '@harnessdesk/protocol'
 
 import { ActionError, ComposerNotice, DecisionNotice } from '../design'
 import { commitPrompt, mergeBackMark, mergeBackMergingView, mergeBackPendingView, mergeBackView, resolvePrompt, type MergeBackChoiceId, type MergeBackView } from '../lib/merge-back'
@@ -43,6 +43,9 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
   const session = snapshot.sessions.get(key)
   const worktree = session ? snapshot.worktrees.find((entry) => entry.managed && !entry.isMain && entry.path === session.cwd) : undefined
   const busy = session ? isBusy(session) : false
+  // The turn can end with work it started still going: a test run in the background, sub-agents. Merging then
+  // takes half-checked work, so neither the offer nor a merge already asked for goes ahead until that ends.
+  const running = session ? subagentsOutlastTurn(session) || (snapshot.tasks.get(key) ?? []).some((task) => task.state === 'running') : false
   // Coming back to the conversation shows what the notice last said — and why
   // the last step failed — at once, while the worktree list and the read
   // catch up, rather than nothing until they do (U12).
@@ -157,7 +160,7 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
         // The answer given before the turn: merge once the agent is done —
         // into the branch it was given for, never one the main checkout
         // switched to meanwhile, which asks again instead.
-        const armed = store.takeMergeBack(key)
+        const armed = running ? null : store.takeMergeBack(key)
         if (armed !== null && next.base === armed && mergeBackView(next)?.kind === 'ready') void act(() => merge(path, armed))
       },
       () => {
@@ -171,7 +174,7 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
     return () => {
       current = false
     }
-  }, [store, key, path, busy, act, merge])
+  }, [store, key, path, busy, running, act, merge])
 
   // The step on show, for ⌘K (`lib/merge-back-offer`): set below once there is one, and taken away otherwise.
   offered.current = null
@@ -180,11 +183,12 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
   // one progress line, through the turn and until its end has been read —
   // never the offer from before the turn beside the commit it already made.
   const armed = store.mergeBackArmedFor(key)
-  if (armed !== null && !merged) return <MergeBackCard view={mergeBackPendingView(armed)} busy onChoose={() => {}} />
+  if (armed !== null && !merged) return <MergeBackCard view={mergeBackPendingView(armed, running && !busy)} busy onChoose={() => {}} />
   if (mergingInto !== null && !merged) return <MergeBackCard view={mergeBackMergingView(mergingInto)} busy onChoose={() => {}} />
   if (busy) return null
   const view = mergeBackView(state, merged)
   if (!view || (dismissed && !merged)) return null
+  if (running && (view.kind === 'uncommitted' || view.kind === 'ready')) return null
 
   const choose = (id: MergeBackChoiceId): void => {
     const base = state.base ?? ''
