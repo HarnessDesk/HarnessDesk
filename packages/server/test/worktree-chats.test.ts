@@ -84,12 +84,12 @@ const commit = async (path: string, file: string, text = `${file}\n`): Promise<v
 }
 
 /** Every git started while `during` runs, as its arguments. */
-const gitStarted = async (t: TestContext, during: () => Promise<unknown>): Promise<readonly string[]> => {
+const gitStarted = async (t: TestContext, during: () => Promise<unknown>, line = '$*'): Promise<readonly string[]> => {
   const bin = await realpath(await tempDir('worktree-chats-bin-')), log = join(bin, 'log')
   const path = process.env['PATH'] ?? ''
   const real = (await run('/bin/sh', ['-c', 'command -v git'])).stdout.trim()
   await writeFile(log, '')
-  await writeFile(join(bin, 'git'), `#!/bin/sh\necho "$*" >> '${log}'\nexec '${real}' "$@"\n`, { mode: 0o755 })
+  await writeFile(join(bin, 'git'), `#!/bin/sh\necho "${line}" >> '${log}'\nexec '${real}' "$@"\n`, { mode: 0o755 })
   const restore = () => { process.env['PATH'] = path }
   t.after(restore)
   process.env['PATH'] = `${bin}${delimiter}${path}`
@@ -139,6 +139,22 @@ test('a listing answers with the names before anything is asked about the work',
   t.mock.method(worktrees, 'settled', () => { asked = true; return new Promise(() => {}) })
   assert.equal((await worktrees.list(repo)).find(one => one.path === tree.path)?.chat?.title, 'Chat maker')
   assert.equal(asked, true)
+})
+
+test('a listing and the look at a turn’s end read the repository the guarded way', posix, async (t) => {
+  const { repo, index, worktrees, chat } = await desk(t)
+  const tree = await worktrees.create(repo, { name: 'session-guarded', base: 'main' })
+  chat('maker', tree.path, tree.branch, 1)
+  const started = await gitStarted(t, async () => {
+    await worktrees.turnEnded({ path: tree.path, branch: tree.branch, root: repo })
+    await worktrees.list(repo)
+    await worktrees.settled(repo)
+  }, '${GIT_NO_LAZY_FETCH:-0} $*')
+  assert.equal(index.get(runtime, sessionId('maker'))?.worktree?.done, true)
+  // Settings and folder paths are read from files alone.
+  const read = started.filter(line => !/ config | --path-format=absolute /.test(line))
+  assert.ok(read.length >= 5, started.join('\n'))
+  assert.deepEqual(read.filter(line => !line.startsWith('1 ')), [])
 })
 
 test('a listing compares no contents, so it starts no merge driver a repository sets up', posix, async (t) => {

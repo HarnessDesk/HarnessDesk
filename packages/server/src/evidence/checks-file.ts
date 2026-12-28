@@ -111,7 +111,7 @@ const git = async (project: string, args: readonly string[]): Promise<Buffer | n
       encoding: 'buffer',
       timeout: 20_000,
       maxBuffer: CHECKS_FILE_LIMIT + 64 * 1024,
-      env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
+      env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1' },
     })
     return stdout
   } catch {
