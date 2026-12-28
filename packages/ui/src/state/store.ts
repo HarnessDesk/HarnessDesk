@@ -5947,7 +5947,7 @@ export class AppStore {
        into the same refused `session/create`. */
     if (!runtime || (workspace && this.#snapshot.foldersGone.has(workspace)) || (options.worktree !== undefined && !workspace)) {
       const message = runtime && workspace && this.#snapshot.foldersGone.has(workspace) && options.onFailure
-        ? 'The folder this chat would start in is no longer there.' : 'Choose a project folder before starting a session.'
+        ? 'The folder this chat would start in is no longer there. Choose another place for it.' : 'Choose a project folder before starting a session.'
       if (!options.onFailure?.(message)) this.resultNotice('warning', message)
       return null
     }
