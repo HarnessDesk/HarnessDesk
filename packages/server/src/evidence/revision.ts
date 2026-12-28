@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { realpath, stat } from 'node:fs/promises'
+import { lstat, realpath, stat } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 
 import type { Freshness, Sha } from '@harnessdesk/protocol'
@@ -180,10 +180,17 @@ const namesOfStatusLine = (line: string): { readonly name: string; readonly from
     : { name: unquoted(rest), from: null }
 }
 
-/** The paths with a deletion on their line, but for one that is back as a new file beside its staged deletion. */
-const goneIn = (lines: readonly string[]): readonly string[] => {
+/**
+ * The paths with a deletion on their line, but for one that is back: as a new file beside its staged deletion, or as a
+ * folder, whose files Git does not name while the deletion is unstaged.
+ */
+const goneIn = async (cwd: string, lines: readonly string[]): Promise<readonly string[]> => {
+  const deleted = lines.filter((line) => line.slice(0, 2).includes('D'))
+  if (deleted.length === 0) return []
   const there = new Set(lines.filter((line) => !line.slice(0, 2).includes('D')).map(pathOfStatusLine))
-  return lines.filter((line) => line.slice(0, 2).includes('D')).map(pathOfStatusLine).filter((path) => !there.has(path))
+  const top = (await gitOr(cwd, ['rev-parse', '--show-toplevel']))?.replace(/\n$/, '') ?? cwd
+  const folders = await Promise.all(deleted.map((line) => lstat(join(top, namesOfStatusLine(line).name)).then((at) => at.isDirectory(), () => false)))
+  return deleted.filter((_line, index) => !folders[index]).map(pathOfStatusLine).filter((path) => !there.has(path))
 }
 
 /**
@@ -273,7 +280,7 @@ export const revisionAt = async (cwd: string, head: Sha): Promise<Revision> => {
     dirtyNames: names && names.map(({ name }) => name),
     dirtyFrom: names && names.map(({ from }) => from),
     renames: names && lines!.filter((line) => line.slice(0, 2).includes('R')),
-    gonePaths: names && goneIn(lines!),
+    gonePaths: names && await goneIn(cwd, lines!),
     trackedDirty: lines === null || lines.some((line) => !line.startsWith('??')),
   }
 }

@@ -377,9 +377,12 @@ export const commitCardWork = async (
   const renames = renamesAtClaim(before)
   const seen = new Set([...before, ...renames.map(({ to }) => displayPath(`   ${to}`))])
   const left = new Set(renames.map(({ from }) => displayPath(`   ${from}`)))
-  // A rename staged before the claim, and unstaged since, is a deletion and a new file, both the person's. A file written at the old name since is not.
+  // A folder made at a renamed file's old name: Git names only the deletion while that is unstaged.
+  const folders = new Set((await Promise.all(entries.filter((entry) => entry.status.includes('D') && dirtyAtClaim(entry.path, left))
+    .map(async ({ path }) => await isFolder(join(top, path)) ? [path] : []))).flat())
+  // A rename staged before the claim, and unstaged since, is a deletion and a new file, both the person's. What is written at the old name since is not.
   const beside = (entry: { readonly status: string; readonly path: string; readonly from: string | null }, spelled: string): boolean =>
-    seen.has(spelled) || dirtyAtClaim(entry.path, seen) || (entry.status.includes('D') && dirtyAtClaim(entry.path, left))
+    seen.has(spelled) || dirtyAtClaim(entry.path, seen) || (entry.status.includes('D') && !folders.has(entry.path) && dirtyAtClaim(entry.path, left))
     || (entry.from !== null && (dirtyAtClaim(entry.from, seen) || dirtyAtClaim(entry.from, left)))
   if (merging) {
     const conflicts = shown.filter((_path, index) => /U|AA|DD/.test(entries[index]!.status))

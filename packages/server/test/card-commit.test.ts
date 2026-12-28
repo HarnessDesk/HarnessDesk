@@ -111,6 +111,23 @@ for (const unstaged of [false, true]) {
   })
 }
 
+for (const unstaged of [false, true]) {
+  test(`commit_work commits a folder the card makes at the old name of a rename staged before the claim${unstaged ? ', unstaged since' : ''}`, async (t) => {
+    const root = await repo(t)
+    await git(root, 'mv', 'a.txt', 'renamed.txt')
+    const before = await snapshot(root)
+    if (unstaged) await git(root, 'reset', '-q')
+    await mkdir(join(root, 'a.txt'))
+    await writeFile(join(root, 'a.txt', 'part.txt'), 'part\n')
+    const now = (await revisionOf(root))!
+    assert.equal(pathsAddedSince(now.dirtyPaths!, before, now.gonePaths).length, 1, 'a card cannot finish without it')
+    const done = await commitCardWork(root, before, 'Split the file')
+    assert.ok('commit' in done, JSON.stringify(done))
+    assert.equal((await git(root, 'ls-tree', '-r', '--name-only', 'HEAD', 'a.txt/')).trim(), 'a.txt/part.txt')
+    assert.equal(await git(root, 'status', '--porcelain=v1'), `${unstaged ? '??' : 'A '} renamed.txt\n`, 'the new name is still the person’s')
+  })
+}
+
 test('commit_work leaves out both halves of a rename whose names hold arrows, though it is unstaged since', async (t) => {
   const root = await repo(t)
   await writeFile(join(root, 'a -> b.md'), 'a person’s\n')
