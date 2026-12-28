@@ -317,7 +317,11 @@ to stop a turn nobody can see. The hover titles of **Review first** on the merge
 `path:12`, `path:12:4` and `path#L12` at line 12, a range (`path:12-20`,
 `path#L12-L20`) at its first line, and a bare `path` at the top of the file.
 Relative paths and local `file:` URLs resolve within the conversation's
-checkout, including Windows drive-letter paths.
+checkout, including Windows drive-letter paths. Where that folder is on a
+Windows drive, a link may also be written as the path itself
+(`C:\work\demo\a.ts:12`, `C:/…` or `/C:/…`) or as a relative path with
+backslashes (`src\main.ts`). A column is accepted and the file opens at the
+line. A file outside the conversation's folder is not opened.
 **Pop out** from the Changes tool's file view transfers the
 same file, chosen view and unsaved document into a kept editor tab.
 

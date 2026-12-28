@@ -1,4 +1,4 @@
-import { fileLink } from './file-link'
+import { fileLink, windowsFileHref } from './file-link'
 
 /**
  * HTML sanitisation for agent output.
@@ -55,7 +55,12 @@ const UNSAFE_STYLE = /(?:expression|javascript:|@import|behavior\s*:|url\s*\()/i
  */
 const MAX_DEPTH = 100
 
-export const sanitizeHtml = (html: string): string => {
+/**
+ * `chatFolder` is the folder of the chat the markup is read in. All it adds is
+ * that in a Windows one, a path with a drive letter or with backslashes names
+ * a file.
+ */
+export const sanitizeHtml = (html: string, chatFolder?: string): string => {
   const template = document.createElement('template')
   template.innerHTML = html
 
@@ -101,6 +106,11 @@ export const sanitizeHtml = (html: string): string => {
           continue
         }
         const value = attribute.value.trim()
+        const onDrive = name === 'href' ? windowsFileHref(value, chatFolder) : null
+        if (onDrive) {
+          child.setAttribute('href', onDrive)
+          continue
+        }
         if ((name === 'href' || name === 'src') && !SAFE_URL.test(value) && !(name === 'href' && fileLink(value))) {
           child.removeAttribute(attribute.name)
           continue

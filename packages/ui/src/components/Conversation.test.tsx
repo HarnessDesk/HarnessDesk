@@ -1481,7 +1481,17 @@ it('a transcript path:line targets its own conversation, while external and modi
   }
 })
 
-it.each(['src/main.ts:12', 'file:///C:/work/demo/src/main.ts#L12'])('opens line 12 from transcript link %s in a Windows checkout', async href => {
+it.each([
+  'src/main.ts:12',
+  'file:///C:/work/demo/src/main.ts#L12',
+  'C:/work/demo/src/main.ts:12',
+  'C:\\work\\demo\\src\\main.ts:12',
+  '<C:\\work\\demo\\src\\main.ts:12>',
+  'C:/work/demo/src/main.ts:12:4',
+  'src\\main.ts:12',
+  '.\\src\\main.ts#L12',
+  '/C:/work/demo/src/main.ts:12',
+])('opens line 12 from transcript link %s in a Windows checkout', async href => {
   const { store } = rig(session({ cwd: 'C:\\work\\demo', turns: [{
     id: turnId('windows-links'), status: 'completed', items: [
       { id: itemId('windows-main'), type: 'assistantMessage', text: `[main.ts](${href})` },
@@ -1498,7 +1508,14 @@ it.each(['src/main.ts:12', 'file:///C:/work/demo/src/main.ts#L12'])('opens line 
   expect(click.defaultPrevented).toBe(true)
 })
 
-it.each(['../demo-other/src/main.ts:12', 'file:///C:/work/demo-other/src/main.ts#L12'])('keeps the transcript in place when %s points into a sibling Windows checkout', async href => {
+it.each([
+  '../demo-other/src/main.ts:12',
+  'file:///C:/work/demo-other/src/main.ts#L12',
+  '..\\demo-other\\src\\main.ts:12',
+  'C:\\work\\demo.ts',
+  'D:/work/demo/src/main.ts:12',
+  '/C:/work/demo-other/src/main.ts:12',
+])('keeps the transcript in place when %s points into a sibling Windows checkout', async href => {
   const { store } = rig(session({ cwd: 'C:\\work\\demo', turns: [{
     id: turnId('outside-links'), status: 'completed', items: [
       { id: itemId('outside-main'), type: 'assistantMessage', text: `[main.ts](${href})` },

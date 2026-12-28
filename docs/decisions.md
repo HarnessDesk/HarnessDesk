@@ -12377,3 +12377,11 @@ About one start in four lost or hid what the person had picked. An effort picked
 - **The effort a chat shows is the one it runs at.** The agent was given High; the label was wrong. The adapter underneath remembers a chosen effort only when its process started with it on a model that has levels, or when it was set through its own control. Otherwise every later list named the effort in the person's settings file. The bridge now sets the chat's own effort there whenever that list names another one: after a model change, after the first message, and when a chat is opened again.
 - **The file of efforts is replaced in one step.** Every bridge on the computer shares it. One that read it half written took it for empty and wrote that back, and a chat that lost its entry opened again without its effort.
 - **Rejected:** a "Saving…" word beside the button, which explains a wait the person need not notice; and starting at once on the last accepted values, which gives the job to a model the button did not name.
+
+## A Windows path is a link only where the chat's folder is on a drive — 2026-12-28
+
+Agents on Windows write a link the way the system writes the path: `C:\work\demo\a.ts:12`, or `src\main.ts`. To the sanitizer the first reads as an address with the scheme `c:` and the second as nothing it knows, so both were stripped, and `/C:/…` opened a browser page.
+
+- **The sanitizer is told the chat's folder, and only a drive folder changes anything.** A drive letter followed by one slash or backslash, or a relative path with backslashes, is read by the same rule as every other file link and rewritten: a drive path to a local `file:` URL, a relative one with slashes. No drive letter stays in the page as a scheme, and the click handlers need no second rule. `c:name`, `c://host`, a server path and a path from the drive's root stay stripped.
+- **Rejected:** allowing a one-letter scheme in the list of safe addresses, which lets through anything spelled like one on every platform; and teaching each click handler the Windows spellings, which leaves three places to keep in step.
+
