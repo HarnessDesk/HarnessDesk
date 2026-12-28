@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { execFileSync, spawnSync } from 'node:child_process'
+import childProcess, { execFileSync, spawnSync } from 'node:child_process'
 import fs, { appendFileSync, chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync, writeSync, type Stats } from 'node:fs'
 import fsPromises from 'node:fs/promises'
 import { syncBuiltinESMExports } from 'node:module'
@@ -135,6 +135,8 @@ const gone = (state: string): string => {
   }
   return aside
 }
+/** The question for the system's list of mounts. */
+const isMounts = (file: string, args: readonly string[]): boolean => file === '/sbin/mount' || file === 'cat' && args[0] === '/proc/self/mountinfo'
 const STEPS = ['lstat', 'readdir', 'rename', 'rm', 'rmdir', 'stat', 'unlink'] as const
 
 test('whatever folder a program replaces by a link, and whenever, nothing at the other end of it goes', async t => {
@@ -255,6 +257,24 @@ test('the list of mounts is read as each system writes it', async () => {
   assert.deepEqual(await mountedIn('/work/a tree', 'linux', async () => linux), ['node_modules/my disk'])
   assert.deepEqual(await mountedIn('/work/another', 'linux', async () => linux), [])
   await assert.rejects(mountedIn('/work/a tree', 'linux', async () => { throw new Error('no answer') }))
+})
+
+test('an empty list of mounts is no answer, and keeps the worktree', async t => {
+  for (const platform of ['darwin', 'linux'] as const) for (const nothing of ['', '\n', ' \n\n']) {
+    await assert.rejects(mountedIn('/work/a tree', platform, async () => nothing), `${platform} ${JSON.stringify(nothing)}`)
+  }
+  if (process.platform !== 'darwin' && process.platform !== 'linux') return
+  const { state, tree, names, whole } = await fixture(t), real = childProcess.execFile
+  // The program that lists them ends well and says nothing.
+  const silent = t.mock.method(childProcess, 'execFile', ((file: string, args: readonly string[], ...rest: unknown[]) =>
+    (real as (...all: unknown[]) => unknown)(...isMounts(file, args) ? ['/bin/sh', ['-c', ':']] : [file, args], ...rest)) as never)
+  syncBuiltinESMExports()
+  try {
+    assert.equal((await worktreeContents(tree.path)).holds, 'unknown')
+    for (const options of [{ onlyOutput: true }, { force: true }]) await assert.rejects(remove(tree.path, { stateDir: state, ...options }))
+  } finally { silent.mock.restore(); syncBuiltinESMExports() }
+  assert.deepEqual(names(), ['task'])
+  whole()
 })
 
 test('a link in a folder that goes is taken away, and what it leads to stays', async t => {

@@ -837,7 +837,8 @@ characters of Git's progress.
   makes a deletion half as long again, and nobody waits for it.
 - **Another disk keeps the folder.** The system's list of mounts is asked at every look and
   once more right before the folder is moved, because a disk can come in between, and one
-  whose folder has moved cannot be taken out again. The deletion does not go into a folder of
+  whose folder has moved cannot be taken out again. An empty list is no answer, since the
+  disk the system runs from is always on it, and keeps the folder too. The deletion does not go into a folder of
   another disk either. Windows has no such list, so there only that second check holds.
 - **Renamed first, looked at after.** The first version looked and then renamed,
   and an edit saved in between went with the folder. Going through build output
