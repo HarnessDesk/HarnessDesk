@@ -1814,10 +1814,18 @@ administrator, so the item never asks for a password; and it never writes into a
 package manager's or a version manager's folder, which the manager rewrites and
 which moves under a version change. When neither folder is on PATH it installs
 in `~/.local/bin` anyway, and the dialog says where the file is and gives the
-one line that puts that folder on PATH, in the person's own shell's words. If
-the folder is on PATH and `harnessdesk` resolves to another executable, the
-dialog names it and gives the full path to run the launcher. No shell file is
-edited: those are the person's.
+one line that puts that folder on PATH, in the person's own shell's words, on
+the first run and on every later one. If `harnessdesk` resolves to another
+executable, the dialog names it, and where the launcher's folder is on PATH it
+gives the full path to run the launcher instead. No shell file is edited: those
+are the person's.
+
+The shell is asked from the PATH a new terminal starts from, not from the
+app's own, which has folders added so that agents are found. Asked with those,
+the shell reported a folder the terminal did not have, and a profile that adds
+`~/.local/bin` only when it is missing left it behind another `harnessdesk`.
+On macOS that start is the system's default, which the profile files build on;
+elsewhere it is the PATH the app was started with.
 
 The launcher is a POSIX script that runs the command line bundled in the app on
 the app's own runtime with `ELECTRON_RUN_AS_NODE=1`, so no separate Node install

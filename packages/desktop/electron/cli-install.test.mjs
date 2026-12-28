@@ -19,6 +19,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, test } from 'node:test'
 
+import { loginShellPath } from '@harnessdesk/server'
+
 import {
   BUNDLE_ID,
   LAUNCHER_MARKER,
@@ -33,6 +35,7 @@ import {
   removeLauncher,
   replaceLauncher,
   targetOf,
+  terminalStartPath,
 } from './cli-install.mjs'
 
 /**
@@ -903,6 +906,112 @@ test('people can still run harnessdesk after one dialog when the installed comma
     defaultId: 0,
     cancelId: 0,
   }])
+})
+
+const LINE = 'export PATH="$HOME/.local/bin:$PATH"'
+
+test('with its folder not on the PATH yet and another harnessdesk on it, the dialog says which one runs', async () => {
+  const home = makeHome()
+  const desktop = desktopCommand()
+  const { tool, dialogs } = rig({ home, loginPath: async () => `${dirname(desktop)}:/usr/bin` })
+
+  assert.equal((await tool.run()).outcome, 'installed')
+  assert.equal(
+    dialogs[0].detail,
+    [
+      'It is at ~/.local/bin/harnessdesk, and that folder is not on your PATH.',
+      `harnessdesk now starts ${desktop}.`,
+      'To run it as harnessdesk, add this line to ~/.zshrc and open a new terminal window:',
+      '',
+      LINE,
+    ].join('\n'),
+  )
+})
+
+test('a second run says the folder is not on the PATH yet, and gives the line', async () => {
+  const { home, tool, dialogs, copied } = rig({ loginPath: async () => '/usr/bin:/bin', answers: [0, 2, 1, 0] })
+  await tool.run()
+
+  assert.equal((await tool.run()).outcome, 'kept')
+  assert.deepEqual(dialogs[1], {
+    message: 'The command-line tool is already installed, but its folder is not on your PATH',
+    detail: [
+      'It is at ~/.local/bin/harnessdesk, and that folder is not on your PATH.',
+      'To run it as harnessdesk, add this line to ~/.zshrc and open a new terminal window:',
+      '',
+      LINE,
+      '',
+      'Remove it to delete the command-line tool. HarnessDesk itself is not affected.',
+    ].join('\n'),
+    buttons: ['Done', 'Remove', 'Copy Line'],
+    defaultId: 0,
+    cancelId: 0,
+  })
+  assert.deepEqual(copied, [LINE])
+  assert.equal(existsSync(COMMAND(home)), true)
+
+  assert.equal((await tool.run()).outcome, 'removed', 'Remove is still the second button')
+})
+
+/**
+ * The person's own zsh, asked while this process's PATH already names
+ * `~/.local/bin`, as the app's does once it has been padded for the agents.
+ */
+const askingZsh = async (profile) => {
+  const home = makeHome()
+  const tools = join(home, 'tools')
+  mkdirSync(tools)
+  writeFileSync(join(home, '.zshrc'), profile({ tools }))
+  const before = { HOME: process.env['HOME'], ZDOTDIR: process.env['ZDOTDIR'], PATH: process.env['PATH'] }
+  process.env['HOME'] = home
+  process.env['ZDOTDIR'] = home
+  process.env['PATH'] = `${home}/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin`
+  const ask = () => loginShellPath({ env: { SHELL: '/bin/zsh' }, startPath: '/usr/bin:/bin:/usr/sbin:/sbin', timeoutMs: 20_000 })
+  const restore = () => {
+    for (const [name, value] of Object.entries(before)) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+  }
+  return { home, tools, ask, restore }
+}
+
+const NO_ZSH = { skip: process.platform === 'win32' || !existsSync('/bin/zsh') }
+
+test('a PATH the app added for itself is not reported as the terminal’s', NO_ZSH, async (t) => {
+  const { home, ask, restore } = await askingZsh(() => '# nothing added to PATH\n')
+  t.after(restore)
+  const { tool, dialogs } = rig({ home, loginPath: ask })
+
+  assert.equal((await tool.run()).outcome, 'installed')
+  assert.equal(dialogs[0].message, 'The command-line tool is installed, but its folder is not on your PATH')
+})
+
+test('a profile that adds ~/.local/bin only when it is missing is read as a new terminal reads it', NO_ZSH, async (t) => {
+  const { home, tools, ask, restore } = await askingZsh(({ tools }) => [
+    `export PATH="${tools}:$PATH"`,
+    'case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH";; esac',
+    '',
+  ].join('\n'))
+  t.after(restore)
+  writeFileSync(join(tools, 'harnessdesk'), '#!/bin/sh\necho other\n', { mode: 0o755 })
+  const { tool, dialogs } = rig({ home, loginPath: ask })
+
+  assert.equal((await tool.run()).outcome, 'installed')
+  assert.equal(dialogs[0].detail, 'Run harnessdesk in a terminal to use it. It is at ~/.local/bin/harnessdesk.')
+})
+
+test('a new terminal starts from the system’s PATH on a Mac, and from the session’s elsewhere', () => {
+  assert.equal(terminalStartPath({ platform: 'darwin', launchPath: '/added:/usr/bin' }), '/usr/bin:/bin:/usr/sbin:/sbin')
+  assert.equal(terminalStartPath({ platform: 'linux', launchPath: '/session/bin:/usr/bin' }), '/session/bin:/usr/bin')
+  assert.equal(terminalStartPath({ platform: 'linux', launchPath: undefined }), undefined)
+})
+
+test('the shell asks for that PATH, remembered before anything adds to it and carried across a restart', () => {
+  const source = readFileSync(new URL('./main.mjs', import.meta.url), 'utf8')
+  assert.match(source, /loginShellPath\(\{ startPath: terminalStartPath\(\{ platform: process\.platform, launchPath: process\.env\['HARNESSDESK_LAUNCH_PATH'\] \}\) \}\)/)
+  const remembered = source.indexOf("process.env['HARNESSDESK_LAUNCH_PATH'] ??= process.env['PATH']")
+  assert.ok(remembered !== -1 && remembered < source.indexOf('createDefaultHost({'))
 })
 
 test('when the folder is not on PATH the dialog gives the one line, and Copy Line copies exactly it', async () => {

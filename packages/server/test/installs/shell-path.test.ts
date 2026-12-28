@@ -378,3 +378,18 @@ test('diskCache write does not follow preexisting pid temp symlink and overwrite
   }
 })
 
+test('the shell can be started with the PATH a new terminal has, not this process’s own', { skip: process.platform === 'win32' }, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'hd-start-path-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  // Stands in for a login shell that adds nothing: it prints the PATH it was started with.
+  const shell = join(dir, 'shell')
+  writeFileSync(shell, `#!/bin/sh\nprintf '%s%s%s' '${DELIM}' "$PATH" '${DELIM}'\n`, { mode: 0o755 })
+
+  await withPath('/added/by/the/app:/usr/bin:/bin', async () => {
+    const asked = await loginShellPath({ env: { SHELL: shell }, startPath: '/usr/bin:/bin', timeoutMs: 20_000 })
+    assert.equal(asked, '/usr/bin:/bin')
+    const unsaid = await loginShellPath({ env: { SHELL: shell }, timeoutMs: 20_000 })
+    assert.equal(unsaid, '/added/by/the/app:/usr/bin:/bin', 'without one the shell starts from this process’s PATH')
+  })
+})
+

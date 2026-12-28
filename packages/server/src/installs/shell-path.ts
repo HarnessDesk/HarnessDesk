@@ -46,12 +46,12 @@ import { runForOutput } from './run.js'
  * leave it. See `run.ts`, which owns the discipline.
  */
 const runShell =
-  (timeoutMs: number) =>
+  (timeoutMs: number, startPath?: string) =>
   async (shell: string, args: readonly string[]): Promise<string> => {
     const result = await runForOutput(shell, args, {
       timeoutMs,
       // A profile that waits on a terminal must not wait on this process.
-      env: { TERM: 'dumb', HARNESSDESK_SHELL_PROBE: '1' },
+      env: { TERM: 'dumb', HARNESSDESK_SHELL_PROBE: '1', ...(startPath === undefined ? {} : { PATH: startPath }) },
     })
     return result.stdout
   }
@@ -100,6 +100,8 @@ export interface ShellPathOptions {
   /** Lists a directory's entries, for version-manager trees like nvm's. */
   readonly list?: (path: string) => readonly string[]
   readonly timeoutMs?: number
+  /** The PATH the shell is started with, when it must not be this process's own. */
+  readonly startPath?: string
 }
 
 const DELIMITER = '__HARNESSDESK_PATH__'
@@ -164,7 +166,7 @@ const shellOf = (options: ShellPathOptions): string | null => {
 export const loginShellPath = async (options: ShellPathOptions = {}): Promise<string | null> => {
   const shell = shellOf(options)
   if (!shell) return null
-  const run = options.run ?? runShell(options.timeoutMs ?? 5_000)
+  const run = options.run ?? runShell(options.timeoutMs ?? 5_000, options.startPath)
   try {
     return pathFromProbe(await run(shell, shellArgs(shell)))
   } catch {
