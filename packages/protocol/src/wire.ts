@@ -2349,6 +2349,8 @@ export interface HostMethods {
       readonly ownCount: number
       /** Why it cannot be told what the folder holds. */
       readonly unread?: string
+      /** `unread`, because another disk is mounted in the folder. */
+      readonly otherDisk?: true
       /** Where the folder stands instead, when it could not be put back at its own path. */
       readonly aside?: string
       readonly holdsRepository: boolean

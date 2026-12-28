@@ -596,6 +596,13 @@ it('an idle terminal is not a reason of its own: the button closes it, and says 
   expect(stopArchived).toHaveBeenCalledWith({ runtime: 'fake', sessionId: 'idle', title: 'Conversation idle' }, true)
 })
 
+it('says that another disk is mounted in one, and leaves it out of the batch', async () => {
+  await mount([runtime('fake', 'Demo Agent')], { fake: keptRows('disk') }, {}, async () => ({ ...unread, unread: 'another disk is mounted in it, at node_modules', otherDisk: true }))
+  expect(keptSection().textContent).toContain('1 stays: with another disk in it')
+  expect(rowOf('Conversation disk').textContent).toContain('Another disk is mounted in it, at node_modules')
+  expect(keptSection().textContent).not.toContain('Discard')
+})
+
 it('says why one stays as soon as its row is read, while another check hangs', async () => {
   vi.useFakeTimers()
   try {

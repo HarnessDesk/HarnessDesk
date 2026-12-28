@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { appendFileSync, chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync, writeSync } from 'node:fs'
+import fs, { appendFileSync, chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync, writeSync, type Stats } from 'node:fs'
 import fsPromises from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { delimiter, dirname, join } from 'node:path'
 import { mock, test } from 'node:test'
 
 import { bringHome, clearHalfRestored, list, putBack, remove, restore, Worktrees } from '../src/worktree.js'
-import { finishRemovals, putBackAside, removalsSettled, setAsideOf, WorktreeAsideError } from '../src/worktree-removal.js'
+import { finishRemovals, putBackAside, removalsSettled, setAsideOf, whileLooking, WorktreeAsideError } from '../src/worktree-removal.js'
 import { worktreeContents } from '../src/worktree-contents.js'
 import { inventory } from '../src/git-worktree.js'
+import { mountedIn } from '../src/worktree-mounts.js'
 import { until } from './fixtures/tidy-desk.js'
 import { tempDir } from './scratch.js'
 
@@ -81,8 +83,8 @@ test('a folder that takes longer than any limit goes, and nobody waits for it', 
   // Git asked to delete the files itself gets half way and hangs, as on a busy Mac.
   const slow = shim(base, 'remove', `if (fs.existsSync(target)) { for (let at = 0; at < 200; at++) fs.rmSync(target + '/src/' + at + '.txt'); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 120000) }`)
   let let_go = (): void => {}
-  const rm = fsPromises.rm, held = new Promise<void>(resolve => { let_go = resolve })
-  t.mock.method(fsPromises, 'rm', async (path: string, options?: { recursive?: boolean }) => { if (options?.recursive && path.startsWith(dirname(tree.path))) await held; return rm(path, options) })
+  const rmdir = fsPromises.rmdir, held = new Promise<void>(resolve => { let_go = resolve })
+  t.mock.method(fsPromises, 'rmdir', async (path: string) => { if (path.startsWith(dirname(tree.path))) await held; return rmdir(path) })
   try {
     await withPath(slow, () => remove(tree.path, { stateDir: state }))
     assert.equal(existsSync(tree.path), false)
@@ -122,6 +124,137 @@ test('the files of what is gone wait while a worktree is looked at, also half-wa
     await removalsSettled()
     assert.deepEqual(names(), ['looked-at'])
   })
+})
+
+/** A folder whose removal is through, as a removal and the next start find it. */
+const gone = (state: string): string => {
+  const aside = join(state, 'worktrees', 'repo-1', '.hd-removing-0123456789abcdef-task')
+  for (const [folder, ...files] of [['node_modules/first', 'index.js'], ['node_modules/shared/deep', 'index.js', 'x.js'], ['node_modules/shared', 'index.js', 'x.js'], ['dist/assets', 'index.js', 'x.js'], ['dist', 'index.js', 'x.js']] as const) {
+    mkdirSync(join(aside, folder), { recursive: true })
+    for (const file of files) writeFileSync(join(aside, folder, file), 'made')
+  }
+  return aside
+}
+const STEPS = ['lstat', 'readdir', 'rename', 'rm', 'rmdir', 'stat', 'unlink'] as const
+
+test('whatever folder a program replaces by a link, and whenever, nothing at the other end of it goes', async t => {
+  // What the desk does not know works in there by the names it knows, as `npm link` does. Tried before every step of the deletion.
+  const names = ['node_modules', 'shared', 'deep', 'dist', 'assets', 'first']
+  let tried = 0
+  for (let at = 0, reached = true; reached; at++) {
+    const base = realpathSync(tempDir('hd-swap-')), state = join(base, 'state'), mine = join(base, 'mine')
+    for (const folder of ['', ...names]) { mkdirSync(join(mine, folder), { recursive: true }); for (const file of ['index.js', 'x.js']) writeFileSync(join(mine, folder, file), 'mine') }
+    const before = readdirSync(mine, { recursive: true }).sort(), aside = gone(state)
+    const program = (folder: string): void => {
+      for (const entry of readdirSync(folder, { withFileTypes: true })) {
+        if (!entry.isDirectory() || entry.name.startsWith('was-')) continue
+        const path = join(folder, entry.name)
+        program(path)
+        if (names.includes(entry.name)) { renameSync(path, join(folder, `was-${entry.name}`)); symlinkSync(mine, path) }
+      }
+    }
+    let step = 0
+    reached = false
+    const mocks = STEPS.map(name => {
+      const real = fsPromises[name] as (...args: unknown[]) => Promise<unknown>
+      return t.mock.method(fsPromises, name, async (...args: unknown[]) => {
+        if (String(args[0]).startsWith(aside) && step++ === at) { reached = true; program(aside) }
+        return real(...args)
+      })
+    })
+    try { await finishRemovals(state); await removalsSettled() } finally { for (const one of mocks) one.mock.restore() }
+    assert.deepEqual(readdirSync(mine, { recursive: true }).sort(), before, `replaced before step ${at}`)
+    // What the program left there goes as well, now or at the next start.
+    await finishRemovals(state); await removalsSettled()
+    assert.equal(existsSync(aside), false, `replaced before step ${at}`)
+    if (reached) tried++
+  }
+  assert.ok(tried > 20, String(tried))
+})
+
+test('not even one that knows the names we gave them, while the deletion stands still', async t => {
+  for (let at = 0, reached = true; reached; at++) {
+    const base = realpathSync(tempDir('hd-swap-')), state = join(base, 'state'), mine = join(base, 'mine'), aside = gone(state)
+    for (const folder of ['', 'shared', 'deep', 'assets']) { mkdirSync(join(mine, folder), { recursive: true }); for (const file of ['index.js', 'x.js']) writeFileSync(join(mine, folder, file), 'mine') }
+    const before = readdirSync(mine, { recursive: true }).sort()
+    const program = (folder: string): void => {
+      for (const entry of readdirSync(folder, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue
+        const path = join(folder, entry.name)
+        program(path)
+        renameSync(path, join(folder, `was-${entry.name}`)); symlinkSync(mine, path)
+      }
+    }
+    let step = 0, looking: Promise<void> | undefined
+    const mocks = STEPS.map(name => {
+      const real = fsPromises[name] as (...args: unknown[]) => Promise<unknown>
+      return t.mock.method(fsPromises, name, async (...args: unknown[]) => {
+        const found = await real(...args)
+        // What was asked for before the look has its answer by then.
+        if (String(args[0]).startsWith(aside) && step++ === at) looking = whileLooking(async () => { await new Promise(resolve => setTimeout(resolve, 10)); if (existsSync(aside)) program(aside) })
+        return found
+      })
+    })
+    try { await finishRemovals(state); await removalsSettled(); await looking } finally { for (const one of mocks) one.mock.restore() }
+    reached = !!looking
+    assert.deepEqual(readdirSync(mine, { recursive: true }).sort(), before, `replaced after step ${at}`)
+    await finishRemovals(state); await removalsSettled()
+    assert.equal(existsSync(aside), false, `replaced after step ${at}`)
+  }
+})
+
+test('a folder of another disk is not gone into, and the rest goes; without it, all goes', async t => {
+  for (const other of ['node_modules', 'node_modules/shared', 'dist/assets']) {
+    const state = realpathSync(tempDir('hd-disk-')), aside = gone(state), { ino } = lstatSync(join(aside, other))
+    const lstat = fs.lstatSync as (...args: unknown[]) => Stats, held = () => readdirSync(aside, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile()).length
+    const inside = readdirSync(join(aside, other), { recursive: true, withFileTypes: true }).filter(entry => entry.isFile()).length
+    const mounted = t.mock.method(fs, 'lstatSync', (...args: unknown[]) => { const info = lstat(...args); if (info.ino === ino) info.dev++; return info })
+    syncBuiltinESMExports()
+    await finishRemovals(state); await removalsSettled()
+    assert.equal(held(), inside, `${other}: its files, and no others`)
+    mounted.mock.restore(); syncBuiltinESMExports()
+    await finishRemovals(state); await removalsSettled()
+    assert.equal(existsSync(aside), false)
+  }
+})
+
+test('a worktree with another disk mounted in it is kept, says so, and nothing on the disk goes', { skip: process.platform !== 'darwin', timeout: 120_000 }, async t => {
+  const { base, state, tree, worktrees, names, whole } = await fixture(t), image = join(base, 'disk.dmg'), run = (program: string, ...args: string[]) => execFileSync(program, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+  run('/usr/bin/hdiutil', 'create', '-size', '1m', '-fs', 'HFS+', '-volname', 'hd-test', image)
+  for (const at of ['node_modules', 'node_modules/shared']) {
+    const folder = join(tree.path, at)
+    mkdirSync(folder, { recursive: true })
+    const device = /\/dev\/disk\d+/.exec(run('/usr/bin/hdiutil', 'attach', '-nobrowse', '-mountpoint', folder, image))![0]
+    try {
+      writeFileSync(join(folder, 'notes.md'), 'mine')
+      const reason = `another disk is mounted in it, at ${at}`, look = await worktreeContents(tree.path)
+      assert.deepEqual([look.holds, look.reason, look.otherDisk], ['unknown', reason, true])
+      // Also when the person said that everything in it may go.
+      for (const options of [{ onlyOutput: true }, { force: true }]) await assert.rejects(remove(tree.path, { stateDir: state, ...options }), { message: `The worktree was kept, because ${reason}.` })
+      await assert.rejects(worktrees.remove(tree.path, { force: true }), { message: `The worktree was kept, because ${reason}.` })
+      await removalsSettled()
+      assert.deepEqual(names(), ['task'])
+      assert.equal(readFileSync(join(folder, 'notes.md'), 'utf8'), 'mine')
+    } finally {
+      // It comes off only where it was mounted, so a folder that did move goes back first.
+      const moved = names().find(name => name.startsWith('.hd-'))
+      if (moved && !existsSync(tree.path)) renameSync(join(dirname(tree.path), moved), tree.path)
+      run('/usr/bin/hdiutil', 'detach', device, '-force')
+    }
+  }
+  whole()
+  await remove(tree.path, { stateDir: state, onlyOutput: true })
+  await removalsSettled()
+  assert.deepEqual(names(), [])
+})
+
+test('the list of mounts is read as each system writes it', async () => {
+  const mac = ['/dev/disk3s5 on /System/Volumes/Data (apfs, local, journaled)', '/dev/disk9s1 on /work/a tree/node_modules/my disk (1) (hfs, local, nobrowse)', '//guest@server/on /work on /work/a tree-2/x (smbfs)', ''].join('\n')
+  const linux = ['22 1 8:1 / / rw - ext4 /dev/sda1 rw', '40 22 8:1 /home/x /work/a\\040tree/node_modules/my\\040disk rw shared:5 - ext4 /dev/sda1 rw', '41 22 8:2 / /work/a\\040tree-2/x rw - ext4 /dev/sdb1 rw', ''].join('\n')
+  assert.deepEqual(await mountedIn('/work/a tree', 'darwin', async () => mac), ['node_modules/my disk (1)'])
+  assert.deepEqual(await mountedIn('/work/a tree', 'linux', async () => linux), ['node_modules/my disk'])
+  assert.deepEqual(await mountedIn('/work/another', 'linux', async () => linux), [])
+  await assert.rejects(mountedIn('/work/a tree', 'linux', async () => { throw new Error('no answer') }))
 })
 
 test('a link in a folder that goes is taken away, and what it leads to stays', async t => {
@@ -196,10 +329,10 @@ test('killed after Git’s part, or in the middle of the deletion: the rest goes
 
 test('a deletion the last start could not end is tried again at the next', async t => {
   const { state, tree, names } = await fixture(t)
-  const rm = fsPromises.rm
-  const mocked = t.mock.method(fsPromises, 'rm', async (path: string, options?: { recursive?: boolean }) => {
-    if (options?.recursive && path.startsWith(dirname(tree.path))) throw Object.assign(new Error('EBUSY: in use'), { code: 'EBUSY' })
-    return rm(path, options)
+  const rmdir = fsPromises.rmdir
+  const mocked = t.mock.method(fsPromises, 'rmdir', async (path: string) => {
+    if (path.startsWith(dirname(tree.path))) throw Object.assign(new Error('EBUSY: in use'), { code: 'EBUSY' })
+    return rmdir(path)
   })
   await remove(tree.path, { stateDir: state })
   await removalsSettled()
