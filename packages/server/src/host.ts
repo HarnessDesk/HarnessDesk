@@ -19545,7 +19545,8 @@ export class Host {
    * work there is uncommitted, and with several writing checkouts (a comparison).
    *
    * `brief` is for the snapshot, which asks this of several Teams at once and again whenever the desk moves: the git
-   * read and the evidence file are then taken from a read made in the last second or two. The page asks fresh.
+   * read is then taken from one made in the last second or two. The page asks fresh. The record is not kept that way:
+   * a snapshot reads it once per project (`withOneRead`), and reads it again when something has been written.
    */
   async #phoneTeamRun(team: string, brief = false): Promise<PhoneTeamRunSource | null> {
     // The Run first, from memory: a Team with none of the current format costs nothing more.
@@ -19572,7 +19573,7 @@ export class Host {
         subject = { commit: untouched || (revision.trackedDirty ?? revision.dirty) ? null : revision.head, branch: revision.branch ?? null, candidates: 1 }
       }
     }
-    const records = await this.#phoneBrief(`facts:${team}`, brief, () => this.#evidence.recordsForGoal(team).catch(() => []))
+    const records = await this.#evidence.recordsForGoal(team).catch(() => [])
     const labelOf = (seat: SeatRecord): import('@harnessdesk/protocol').PhoneAgentLabel => {
       const known = this.#runtimes.get(seat.session.runtime), name = known ? this.#infoOf(known).presentation.name : 'Agent'
       // "Agent · Model · Effort", read back when the Seat was kept: what follows the agent's name is what it runs. A

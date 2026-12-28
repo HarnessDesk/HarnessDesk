@@ -541,8 +541,12 @@ const runStdio = async (
     write({ jsonrpc: '2.0', method, params })
   }
 
+  let said: TestFailure | null = null
   try {
     return await converse(request, notify, phase, mask)
+  } catch (error) {
+    if (error instanceof TestFailure) said = error
+    throw error
   } finally {
     deadline.removeEventListener('abort', onDeadline)
     // Late replies and a late exit change nothing now.
@@ -555,10 +559,14 @@ const runStdio = async (
       if (windows) {
         // Windows walks the tree by parent PID. Keep stdin open until the
         // tree killer has run: EOF can make the server exit just like a kill.
+        let ended = false
         if (child.exitCode === null && child.signalCode === null) {
-          const ended = await endTree(child.pid, tree).catch(() => false)
+          ended = await endTree(child.pid, tree).catch(() => false)
           if (!ended) child.kill('SIGKILL')
         }
+        // A server that went by itself, or whose tree could not be ended, leaves what it
+        // started out of reach. The answer says so rather than promising it is gone.
+        if (!ended && said) said.message = `${said.message.trimEnd().replace(/(?<![.!?])$/, '.')} Programs it started may still be running.`
       } else {
         groupKill(child, 'SIGTERM')
         await Promise.race([exited(child), new Promise((resolve) => setTimeout(resolve, KILL_GRACE_MS))])
