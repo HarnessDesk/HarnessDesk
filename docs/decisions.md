@@ -76,6 +76,12 @@ behind and would keep a finished conversation in view for good. A branch merged
 on the remote counts before the main checkout has pulled it. Only one
 conversation speaks for a worktree, or every reviewer would be kept too.
 
+A project leaves the list with its last conversation. **Undo** brings the
+conversation back, and the project with it, and it could return folded or under a
+closed **Other projects**: a third project folds the far ones away again. Undo
+promises the person what they had on screen, so it opens what holds the
+conversation, once; folding it afterwards holds.
+
 **The rule:** nothing is hidden while there is room for it, and never work that
 is not merged.
 

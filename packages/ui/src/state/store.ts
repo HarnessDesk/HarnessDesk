@@ -3973,7 +3973,7 @@ export class AppStore {
       failed > 0 && `${failed} could not be archived.`,
       kept > 0 && `${kept} worktree${kept === 1 ? '' : 's'} stayed for review.`, archiveReadFailure].filter(Boolean).join(' '), {
       label: 'Undo',
-      run: () => void (async () => { for (const { id, runtime } of done) await this.unarchiveSession(id, runtime) })(),
+      run: () => void (async () => { for (const { id, runtime } of done) await this.#undoArchive(id, runtime) })(),
     }, this.#inArchive(done.length))
     return failed === 0
   }
@@ -6993,11 +6993,26 @@ export class AppStore {
       // where the conversation had gone (blind test round 19, G14).
       this.resultNotice('info', [label ? `Archived "${label}".` : 'Archived.', result?.warning].filter(Boolean).join(' '), {
         label: 'Undo',
-        run: () => void this.unarchiveSession(id, owner),
+        run: () => void this.#undoArchive(id, owner),
       }, this.#inArchive(), `archived:${key}`)
     } catch (error) {
       this.resultNotice('error', describe(error))
     }
+  }
+
+  /** Undo puts the row back where it was seen: a project that left the list with it comes back open. */
+  async #undoArchive(id: SessionId, owner: RuntimeId): Promise<void> {
+    this.#bringBack(id, owner)
+    if (!await this.unarchiveSession(id, owner)) this.broughtBackShown([sessionKey(owner, id)])
+  }
+
+  #bringBack(id: SessionId, owner: RuntimeId): void {
+    this.#patch({ broughtBack: [...new Set([...this.#snapshot.broughtBack, sessionKey(owner, id)])] })
+  }
+
+  /** The list has opened what holds these: folding it again is the person's. */
+  broughtBackShown(keys: readonly SessionKey[]): void {
+    this.#patch({ broughtBack: this.#snapshot.broughtBack.filter((key) => !keys.includes(key)) })
   }
 
   /** Puts one back in the index; the host pushes the restored summary. */
@@ -7031,8 +7046,12 @@ export class AppStore {
   }
 
   async undoRemoveSession(id: SessionId, owner: RuntimeId): Promise<void> {
+    this.#bringBack(id, owner)
     try { await this.transport.request('session/remove', { runtime: owner, sessionId: id, removed: false }) }
-    catch (error) { this.resultNotice('error', describe(error)) }
+    catch (error) {
+      this.broughtBackShown([sessionKey(owner, id)])
+      this.resultNotice('error', describe(error))
+    }
   }
 
   /**

@@ -200,3 +200,54 @@ it('knows the unmerged work of a project that is not the open one, and hears whe
   await step(() => {})
   expect(shown('/site')).toEqual(['site-1', 'site-2', 'site-3', 'site-4', 'site-5'])
 })
+
+/** Three projects; the last has one chat, and stands under "Other projects". */
+const threeProjects = () => {
+  const at = (root: string): Partial<SessionSummary> => ({ cwd: root, repo: { root, worktree: false } })
+  const lone = chat('lone', 5, at('/lone'))
+  const { store, request } = desk([...chats(2), chat('site', 9, at('/site')), lone])
+  request.mockImplementation((async (method: string, params: { archived?: boolean; removed?: boolean }) => {
+    if ((method === 'session/archive' && params.archived === false) || (method === 'session/remove' && params.removed === false)) listed(store, [{ ...lone, archived: false }])
+    return {}
+  }) as never)
+  return { store, lone }
+}
+const undo = (store: AppStore) => step(() => { store.getSnapshot().notices.at(-1)!.action!.run() })
+
+it.each([
+  ['archived', (store: AppStore, lone: SessionSummary) => store.archiveSession(lone.id, lone.runtime, 'lone')],
+  ['archived with others', (store: AppStore, lone: SessionSummary) => store.archiveSessions([lone])],
+  ['removed', (store: AppStore, lone: SessionSummary) => store.removeSession(lone.id, lone.runtime)],
+])('brings the only chat of a project back in sight after Undo when it was %s', async (_how, take) => {
+  const { store, lone } = threeProjects()
+  store.setOthersOpen(true)
+  await draw(store)
+  expect(shown('/lone')).toEqual(['lone'])
+  await step(() => { void take(store, lone) })
+  expect(shown('/lone')).toEqual([])
+  // Folded meanwhile, or closed by its project's return: either way the chat must not look lost.
+  await step(() => { store.setOthersOpen(false); store.setListPrefs({ collapsed: ['/lone'] }) })
+  await undo(store)
+  await step(() => {})
+  expect(shown('/lone')).toEqual(['lone'])
+
+  // It is opened once, for the Undo: folding it again holds.
+  await step(() => store.setListPrefs({ collapsed: ['/lone'] }))
+  await change(store, [{ ...lone, archived: false, updatedAt: 6 }])
+  expect(shown('/lone')).toEqual([])
+})
+
+it('brings the only chat without a project back in sight after Undo', async () => {
+  const lone = chat('lone', 5, { cwd: '', repo: null })
+  const { store, request } = desk([...chats(2), lone])
+  request.mockImplementation((async (method: string, params: { archived?: boolean }) => {
+    if (method === 'session/archive' && params.archived === false) listed(store, [{ ...lone, archived: false }])
+    return {}
+  }) as never)
+  const rows = () => [...host.querySelectorAll('[data-no-folder] [data-region="session-row"]')].length
+  await draw(store)
+  await step(() => { void store.archiveSession(lone.id, lone.runtime) })
+  await undo(store)
+  await step(() => {})
+  expect(rows()).toBe(1)
+})

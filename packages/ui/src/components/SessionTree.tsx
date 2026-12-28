@@ -1852,6 +1852,23 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
     }
   }, [activeGroup, activeKey, activeTeam, collapsed, far, liftedKeys, noFolderGroup, othersOpen, roomsByProject, snapshot.goals, snapshot.flowExecutions, store, toggle])
 
+  /* A project leaves the list with its last conversation. When an Undo puts
+     that one back, the project may return folded, or under a closed "Other
+     projects", and the conversation looks lost: what holds it opens, once. */
+  useEffect(() => {
+    if (snapshot.broughtBack.length === 0) return
+    const arrived = snapshot.broughtBack.flatMap(key => {
+      const group = [...groups, noFolderGroup].find(one => one.sessions.some(summary => sessionKey(summary.runtime, summary.id) === key))
+      return group ? [{ key, group }] : []
+    })
+    if (arrived.length === 0) return
+    const holders = [...new Set(arrived.map(({ group }) => group))]
+    if (holders.includes(noFolderGroup)) setNoFolderOpen(true)
+    for (const group of holders) if (group !== noFolderGroup && collapsed.has(group.root)) toggle(group.root)
+    if (!othersOpen && holders.some(group => far.includes(group))) store.setOthersOpen(true)
+    store.broughtBackShown(arrived.map(({ key }) => key))
+  }, [collapsed, far, groups, noFolderGroup, othersOpen, snapshot.broughtBack, store, toggle])
+
   const anyOpen = groups.some((group) => !collapsed.has(group.root))
   const toggleAll = useMemo(
     () => projectFoldAction(store, groups.flatMap(group => anyOpen ? [group.root] : group.folders), anyOpen),

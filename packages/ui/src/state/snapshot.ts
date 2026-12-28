@@ -594,6 +594,8 @@ export interface AppSnapshot {
   readonly worktrees: readonly Worktree[]
   /** The same for the other projects in the list that hide some of their conversations, by project. */
   readonly projectWorktrees: ReadonlyMap<string, readonly Worktree[]>
+  /** Conversations an Undo put back, until the list has opened what holds each one. */
+  readonly broughtBack: readonly SessionKey[]
   /**
    * Each room's team surface — the board and the channel — keyed by the
    * **room's own id**, not by the workspace root. It was keyed by root while a
@@ -1205,6 +1207,7 @@ const EMPTY: AppSnapshot = {
   browserRunFailures: new Map(),
   worktrees: [],
   projectWorktrees: new Map(),
+  broughtBack: [],
   teams: new Map(),
   seatActivities: new Map(),
   goals: new Map(),

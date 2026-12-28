@@ -726,7 +726,9 @@ view: the one it was made for, or the newest in it once that one is archived. It
 work counts as merged when the main checkout's branch or that branch's remote has
 it, squashed or not, and nothing in it is uncommitted. **Show more** expands the whole list
 and **Show less** folds it again; one row left over is shown instead of **Show more**.
-This expansion is remembered across a reload, as project group folds are. Pinned rows are
+This expansion is remembered across a reload, as project group folds are. A conversation
+that **Undo** puts back after it was archived or removed opens what holds it, once: its project,
+**Other projects** or **Chats**. Pinned rows are
 uncapped. Team conversations live under their Team's row and do not count toward the
 rows a project shows. A hidden Team hides its Seats too.
 
