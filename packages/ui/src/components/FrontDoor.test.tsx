@@ -7,6 +7,8 @@ import type { AgentEntry, FlowEntry, FlowExecution, FlowPreview, FrontDoorPrevie
 
 import { StoreProvider } from '../state/context'
 import { AppStore } from '../state/store'
+import { draftsOf, newSessionDraftKey } from '../state/drafts'
+import { focusedPane } from '../state/layout'
 import { askedPair, FrontDoor } from './FrontDoor'
 import { CONTEST_START_POLICY } from '../lib/contest-start-fixture'
 import { canvasDOM } from '../test/flow-canvas-dom'
@@ -1709,13 +1711,189 @@ it('keeps Change reachable and Every time with the Flow details', async () => {
 
 it('the picker footer opens a solo session directly', async () => {
   const store = new AppStore('ws://localhost:0/')
+  Object.assign(store.getSnapshot(), { workspace: { path: '/repo', name: 'repo', lastOpenedAt: 1 } })
   requestSpy(store, { 'flow/catalog': () => [], 'agent/list': () => [] })
   const draft = vi.spyOn(store, 'newDraft').mockImplementation(() => {})
   const { onClose } = render(store)
   await settle()
   act(() => button('New session ⌘N').click())
+  await settle()
   expect(draft).toHaveBeenCalledOnce()
   expect(onClose).toHaveBeenCalledOnce()
+})
+
+/* A window left in the worktree of another conversation, as opening that chat leaves it. */
+const PROJECT = { path: '/work/storefront', name: 'storefront', lastOpenedAt: 2 }
+const WORKTREE = { path: '/worktrees/storefront/fix', name: 'fix', lastOpenedAt: 3, repo: { root: PROJECT.path, origin: 'example.com/acme/storefront', worktree: true } }
+const OTHER = { path: '/work/docs', name: 'docs', lastOpenedAt: 1 }
+
+const fromWorktree = async (dialogRoot: string) => {
+  const store = new AppStore('ws://localhost:0/')
+  Object.assign(store.getSnapshot(), { workspace: WORKTREE, workspaces: [WORKTREE, PROJECT, OTHER] })
+  requestSpy(store, {
+    'flow/catalog': () => [], 'agent/list': () => [],
+    'workspace/open': params => [PROJECT, WORKTREE, OTHER].find(one => one.path === (params as { path: string }).path),
+  })
+  const doors = render(store, { kind: 'project', root: dialogRoot })
+  await settle()
+  const write = async (words: string) => {
+    const field = document.querySelector<HTMLTextAreaElement>('[aria-label="What should they do?"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, words)
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  }
+  const newSession = async () => { act(() => button('New session ⌘N').click()); await settle() }
+  const messageBox = () => draftsOf(store).live(newSessionDraftKey(store.getSnapshot()))
+  return { store, write, newSession, messageBox, ...doors }
+}
+
+it.each([
+  ['the project', PROJECT.path, PROJECT.path],
+  ['the project, when the dialog was opened from the worktree itself', WORKTREE.path, PROJECT.path],
+  ['another project the dialog names', OTHER.path, OTHER.path],
+])('New session starts in %s with the written task in its message box', async (_, dialogRoot, expected) => {
+  const { store, write, newSession, messageBox, onClose } = await fromWorktree(dialogRoot)
+  await write('Fix the cart')
+  await newSession()
+  expect(onClose).toHaveBeenCalledOnce()
+  expect(store.getSnapshot().workspace?.path).toBe(expected)
+  expect(focusedPane(store.getSnapshot().layout)?.view).toEqual({ kind: 'conversation', session: null })
+  expect(messageBox()?.text).toBe('Fix the cart')
+})
+
+it('New session adds the task after a draft already waiting in that message box', async () => {
+  const { store, write, newSession, messageBox } = await fromWorktree(PROJECT.path)
+  const note = { id: 'note-1', name: 'notes.md', path: '/work/storefront/notes.md', kind: 'file' as const }
+  draftsOf(store).setLive(newSessionDraftKey({ workspace: PROJECT, chatsFolderRoots: [] }), { text: 'Half a thought', attachments: [note] })
+  await write('Fix the cart')
+  await newSession()
+  expect(messageBox()).toMatchObject({ text: 'Half a thought\n\nFix the cart', attachments: [note] })
+})
+
+it('New session leaves the message box alone when no task was written', async () => {
+  const { store, newSession, messageBox } = await fromWorktree(PROJECT.path)
+  await newSession()
+  expect(store.getSnapshot().workspace?.path).toBe(PROJECT.path)
+  expect(messageBox()).toBeNull()
+})
+
+it('New session does not put a Flow’s own default task in the message box as if it were written', async () => {
+  const { store, newSession, messageBox } = await fromWorktree(PROJECT.path)
+  const base = emptyFlow('token')
+  const flow: FlowPreview = { ...base, compiled: { ...base.compiled, document: { format: 'agents', flow: {
+    ...(base.compiled.document.format === 'agents' ? base.compiled.document.flow : neverFlow()),
+    inputs: [{ id: 'task', label: 'Task', default: 'Review the change' }],
+  } } } }
+  requestSpy(store, {
+    'flow/catalog': () => [ENTRY('review', 'Review')], 'agent/list': () => [], 'flow/source': () => 'source',
+    'authoring/start/preview': params => previewOf(flow, { vars: (params as { vars: Record<string, string> }).vars }),
+    'workspace/open': () => PROJECT,
+  })
+  act(() => root.render(<></>))
+  render(store, { kind: 'project', root: PROJECT.path })
+  await settle()
+  act(() => rowFor('Review').click())
+  await settle()
+  expect(document.querySelector<HTMLTextAreaElement>('[aria-label="What should they do?"]')!.value).toBe('Review the change')
+  await newSession()
+  expect(store.getSnapshot().workspace?.path).toBe(PROJECT.path)
+  expect(messageBox()).toBeNull()
+})
+
+const reopen = async (store: AppStore) => {
+  act(() => root.render(<></>))
+  render(store, { kind: 'project', root: PROJECT.path })
+  await settle()
+}
+const field = (label: string) => document.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[aria-label="${label}"]`)!
+const fill = (label: string, words: string) => act(async () => {
+  const target = field(label)
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(target) as object, 'value')!.set!.call(target, words)
+  target.dispatchEvent(new Event('input', { bubbles: true }))
+})
+
+/* Done when sits under a chosen Flow. This one has a task of its own to fill in where none is written. */
+const offerReview = (store: AppStore) => {
+  const base = emptyFlow('token')
+  const flow: FlowPreview = { ...base, compiled: { ...base.compiled, document: { format: 'agents', flow: {
+    ...(base.compiled.document.format === 'agents' ? base.compiled.document.flow : neverFlow()),
+    inputs: [{ id: 'task', label: 'Task', default: 'Review the change' }],
+  } } } }
+  requestSpy(store, {
+    'flow/catalog': () => [ENTRY('review', 'Review')], 'agent/list': () => [], 'flow/source': () => 'source',
+    'authoring/start/preview': params => previewOf(flow, { vars: (params as { vars: Record<string, string> }).vars }),
+    'workspace/open': () => PROJECT,
+  })
+  return async () => { act(() => rowFor('Review').click()); await settle() }
+}
+
+it('New session lets New Team forget the task it carried, and keep Done when', async () => {
+  const { store, write, newSession, messageBox } = await fromWorktree(PROJECT.path)
+  const choose = offerReview(store)
+  await reopen(store)
+  await choose()
+  await write('Fix the cart')
+  await fill('Done when · optional', 'Cart tests pass')
+  await newSession()
+  await reopen(store)
+  expect(field('What should they do?').value).toBe('')
+  await choose()
+  expect(field('Done when · optional').value).toBe('Cart tests pass')
+  await write('Then the tax')
+  await newSession()
+  expect(messageBox()?.text).toBe('Fix the cart\n\nThen the tax')
+})
+
+it.each([
+  ['a branch’s', { kind: 'branch' as const, root: OTHER.path, branch: 'feature' }],
+  ['a pull request’s', { kind: 'pull-request' as const, root: OTHER.path, number: 1 }],
+])('New session keeps %s form open, words and all, when the project cannot be opened', async (_, context) => {
+  const { store, write } = await fromWorktree(PROJECT.path)
+  requestSpy(store, { 'flow/catalog': () => [], 'agent/list': () => [], 'workspace/open': () => { throw new Error('This folder is gone.') } })
+  act(() => root.render(<></>))
+  const { onClose } = render(store, context)
+  await settle()
+  await write('Look at the tax rounding')
+  act(() => button('New session ⌘N').click())
+  await settle()
+  expect(onClose).not.toHaveBeenCalled()
+  expect(field('What should they do?').value).toBe('Look at the tax rounding')
+  expect(store.getSnapshot().workspace?.path).toBe(WORKTREE.path)
+})
+
+it('New session does not count a Flow’s default task as written after only Done when was', async () => {
+  const { store, newSession, messageBox } = await fromWorktree(PROJECT.path)
+  const choose = offerReview(store)
+  await reopen(store)
+  await choose()
+  await fill('Done when · optional', 'Nothing is left open')
+  await reopen(store)
+  await choose()
+  expect(field('What should they do?').value).toBe('Review the change')
+  await newSession()
+  expect(messageBox()).toBeNull()
+})
+
+it('locks the form while the folder opens after New session, and gives it back if the folder cannot be opened', async () => {
+  const { store, write } = await fromWorktree(PROJECT.path)
+  let refuse!: (error: Error) => void
+  requestSpy(store, { 'flow/catalog': () => [], 'agent/list': () => [], 'workspace/open': () => new Promise((_, reject) => { refuse = reject }) })
+  act(() => root.render(<></>))
+  const { onClose } = render(store, { kind: 'project', root: OTHER.path })
+  await settle()
+  act(() => rowFor('Just a Team').click())
+  await write('Fix the cart')
+  const controls = () => [field('What should they do?'), button('Cancel'), button('Start Team'), button('New session ⌘N')]
+  expect(controls().map(one => one.disabled)).toEqual([false, false, false, false])
+  act(() => button('New session ⌘N').click())
+  // Still named for what it does: nothing here is starting a Team.
+  expect(controls().map(one => one.disabled)).toEqual([true, true, true, true])
+  await act(async () => refuse(new Error('This folder is gone.')))
+  await settle()
+  expect(onClose).not.toHaveBeenCalled()
+  expect(controls().map(one => one.disabled)).toEqual([false, false, false, false])
+  expect(field('What should they do?').value).toBe('Fix the cart')
 })
 
 it('names no internal path or layout key in its copy', async () => {
