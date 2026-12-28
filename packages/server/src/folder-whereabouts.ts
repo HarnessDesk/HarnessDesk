@@ -1,6 +1,6 @@
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 
-import type { FolderWhereabouts, WorkspaceFolderBinding } from '@harnessdesk/protocol'
+import { sameWorkspaceFolderIdentity, type FolderWhereabouts, type WorkspaceFolderBinding } from '@harnessdesk/protocol'
 
 import { folderAbsence, folderAbsentMessage } from './folder-absence.js'
 import { measureWorkspaceFolder, readWorkspaceFolder, WORKSPACE_FOLDER_TIMEOUT_MS } from './workspace.js'
@@ -68,7 +68,7 @@ export const locateFolders = async (paths: readonly string[], options: LocateOpt
     const name = record?.name || basename(path) || path
     let found: string | null = null
     if (record?.identity) {
-      const moved = (await knownPresent()).find(folder => folder.identity === record.identity && folder.path !== path)
+      const moved = (await knownPresent()).find(folder => sameWorkspaceFolderIdentity(folder.identity, record.identity) && folder.path !== path)
       if (moved) found = moved.path
     }
     const samePlace = found ? null : samePlaceUnderHome(path, home)

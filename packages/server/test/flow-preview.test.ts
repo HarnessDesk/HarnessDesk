@@ -1211,12 +1211,12 @@ const jobs: JobContribution[] = ['archive', 'upload'].map((name, index) => ({
   kind: 'job', id: contributionId(name), owner: plugin.instanceId, revision: 1, scope: GLOBAL_SCOPE, name, title: name, ...(index ? { flowAction: 'publish' } : {}),
   inputSchema: { type: 'object', properties: { [index ? 'build' : 'scheme']: { type: 'string' } }, required: [index ? 'build' : 'scheme'], additionalProperties: false },
 }))
-const setup = () => {
+const setup = (admission?: () => Promise<string | readonly [string, string]>) => {
   const plugins = new PluginFlows()
   plugins.refresh([plugin], [], jobs)
   const identity = { id: 'folder-1' }
   const reads: string[] = []
-  const flowSteps = new FlowStepValidation(plugins, async root => { reads.push(root); return identity.id })
+  const flowSteps = new FlowStepValidation(plugins, async root => { reads.push(root); return admission ? admission() : identity.id })
   const previews = new FlowPreviews({
     flowSteps, confine: async () => {}, now: () => 1,
     agents: async () => assert.fail('unexpected roster read'), previewAgent: async () => assert.fail('unexpected seating'),
@@ -1248,6 +1248,39 @@ test('preview uses only declarations and project reads, leaving ancestor data un
   await assert.rejects(flowSteps.validate('/other', providers, role, { build: '47' }))
   await assert.rejects(flowSteps.validate('/repo', providers, role, { build: 47 }))
   await assert.rejects(flowSteps.validate('/repo', providers, role, { build: '47', workspaceRoot: '/other' }))
+})
+
+test('Flow provider pins read the old digest on upgrade and keep the new digest through a device renumbering', async () => {
+  const project = '/repo'
+  let device = 16777233, legacyBuild = true
+  const { previews, flowSteps } = setup(async () => {
+    const legacy = `${device}:42:100`
+    return legacyBuild ? legacy : ['42:100', legacy] as const
+  })
+  const pin = async () => {
+    const { token } = await previews.preview(project, source)
+    assert.ok(token)
+    const opened = await previews.redeem(token, project, source, {})
+    assert.ok(opened?.compiled.document.format === 'agents')
+    return opened.compiled
+  }
+  const old = await pin()
+  legacyBuild = false
+  const validate = async (compiled: typeof old) => {
+    assert.ok(compiled.document.format === 'agents')
+    const role = compiled.document.flow.roles[0]!
+    assert.ok(role.kind === 'job')
+    const digest = compiled.providers?.['make']?.sourceDigest
+    assert.ok(digest)
+    await flowSteps.validateRun(project, compiled, digest)
+    await flowSteps.validate(project, compiled.providers, role, { scheme: 'App' })
+  }
+  await validate(old)
+  const current = await pin()
+  assert.notEqual(current.providers?.['make']?.digest, old.providers?.['make']?.digest)
+  device += 1
+  await validate(current)
+  await assert.rejects(validate(old))
 })
 
 test('removed kind, changed action, schema, same-version replacement or changed project invalidate redemption', async () => {

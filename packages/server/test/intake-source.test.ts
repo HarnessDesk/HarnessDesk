@@ -6,6 +6,7 @@ import { test } from 'node:test'
 import { promisify } from 'node:util'
 
 import { readTriggerBlob, readTriggerSource, type TriggerGit } from '../src/intake/source.js'
+import { renumberDevice } from './fixtures/renumber-device.js'
 import { tempDir } from './scratch.js'
 
 /*
@@ -35,6 +36,13 @@ const repo = async (): Promise<{ dir: string; git: (...args: string[]) => Promis
   await git('init', '-q', '-b', 'main')
   return { dir, git }
 }
+
+test('device renumbering keeps the clone identity used for trigger consent and deduplication', async t => {
+  const { dir } = await repo()
+  const before = await readTriggerSource(dir)
+  renumberDevice(t, 'lstat', dir, join(dir, '.git'))
+  assert.equal((await readTriggerSource(dir)).incarnation, before.incarnation)
+})
 
 test('reads one committed regular blob', async () => {
   const { dir, git } = await repo()

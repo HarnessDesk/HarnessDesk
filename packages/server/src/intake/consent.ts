@@ -61,6 +61,8 @@ const SIGNATURE = /^[a-f0-9]{64}$/
 export interface ArmBinding {
   readonly project: string
   readonly incarnation: string
+  /** The verified old incarnation still naming this arm's firings and Goals. */
+  readonly legacyIncarnation?: string
   readonly source: string
   readonly closure: string
   /** An opaque digest of the forge sign-in, or `none` for a source that reads no forge. */
@@ -71,7 +73,7 @@ export interface ArmBinding {
 
 export function consentMatches(saved: ArmBinding | null, current: ArmBinding): boolean {
   return saved !== null && saved.project === current.project &&
-    saved.incarnation === current.incarnation && saved.source === current.source &&
+    (saved.incarnation === current.incarnation || saved.incarnation === current.legacyIncarnation) && saved.source === current.source &&
     saved.closure === current.closure && saved.account === current.account &&
     saved.repository === current.repository
 }
@@ -313,10 +315,11 @@ const text = (value: unknown, limit = 4096): value is string => typeof value ===
 
 const bindingOf = (value: unknown): ArmBinding | null => {
   if (!isMap(value)) return null
-  const { project, incarnation, source, closure, account, repository } = value
+  const { project, incarnation, legacyIncarnation, source, closure, account, repository } = value
   if (!text(project) || !text(incarnation, 128) || !text(source, 128) || !text(closure, 128) || !text(account, 128) ||
+    (legacyIncarnation !== undefined && (!text(legacyIncarnation, 64) || !SIGNATURE.test(legacyIncarnation))) ||
     !(repository === null || text(repository, 256))) return null
-  return { project, incarnation, source, closure, account, repository }
+  return { project, incarnation, ...(legacyIncarnation ? { legacyIncarnation } : {}), source, closure, account, repository }
 }
 
 const armOf = (value: unknown): StoredArm | null => {
@@ -333,6 +336,7 @@ const signed = (arm: Omit<StoredArm, 'signature'>): string => JSON.stringify([
   'harnessdesk-trigger-arm', 1, arm.project, arm.id, arm.enabled,
   [arm.binding.project, arm.binding.incarnation, arm.binding.source, arm.binding.closure, arm.binding.account, arm.binding.repository],
   arm.definition, arm.baseline, arm.armedAt,
+  ...(arm.binding.legacyIncarnation ? [arm.binding.legacyIncarnation] : []),
 ])
 
 interface Current {
@@ -345,6 +349,13 @@ interface Current {
   readonly fix: string | null
   /** The forge repository it would bind, once read: what the arming review names. */
   readonly repository?: string | null
+}
+
+/** The old namespace belongs to this clone only when a signed binding can still name it. */
+function legacyIncarnationFor(saved: ArmBinding, current: Current): string | undefined {
+  if (saved.project !== current.binding?.project) return undefined
+  if (saved.incarnation === current.binding.incarnation) return saved.legacyIncarnation
+  return saved.incarnation === current.file.legacyIncarnation ? saved.incarnation : undefined
 }
 
 export class TriggerConsent {
@@ -427,13 +438,34 @@ export class TriggerConsent {
     return timingSafeEqual(expected, Buffer.from(arm.signature, 'hex'))
   }
 
-  /** The arm recorded for one trigger, and whether this machine can vouch for it. */
-  async #recorded(project: string, id: string): Promise<{ readonly arm: StoredArm | null; readonly verified: boolean; readonly unreadable: boolean }> {
+  async #readArm(project: string, id: string) {
     const document = await this.#load()
-    if (document.unreadable !== null) return { arm: null, verified: false, unreadable: true }
-    const arm = document.arms.find((one) => one.project === project && one.id === id) ?? null
-    if (!arm) return { arm: null, verified: false, unreadable: false }
-    return { arm, verified: this.#verify(arm, await this.#key()), unreadable: false }
+    const unreadable = document.unreadable !== null
+    const arm = unreadable ? null : document.arms.find((one) => one.project === project && one.id === id) ?? null
+    const key = arm ? await this.#key() : null
+    return { document, arm, key, verified: !!arm && this.#verify(arm, key), unreadable }
+  }
+
+  /** Upgrade only an authenticated old arm whose clone and full consent still match. */
+  async #recorded(project: string, id: string, current: Current) {
+    const upgrade = (arm: StoredArm | null, verified: boolean): ArmBinding | null => {
+      if (!arm?.enabled || !verified || !current.binding || arm.binding.incarnation === current.binding.incarnation) return null
+      const legacyIncarnation = legacyIncarnationFor(arm.binding, current)
+      if (!legacyIncarnation) return null
+      const binding = { ...current.binding, legacyIncarnation }
+      return consentMatches(arm.binding, binding) ? binding : null
+    }
+    const initial = await this.#readArm(project, id)
+    if (!upgrade(initial.arm, initial.verified)) return initial
+    return this.#serial.run(async () => {
+      const latest = await this.#readArm(project, id)
+      const binding = upgrade(latest.arm, latest.verified)
+      if (!binding || !latest.arm || !latest.key) return latest
+      const body = { ...latest.arm, binding }
+      const arm = { ...body, signature: createHmac('sha256', latest.key).update(signed(body)).digest('hex') }
+      await this.#save(latest.document, arm)
+      return { ...latest, arm }
+    })
   }
 
   // ------------------------------------------------------------- reads
@@ -547,8 +579,11 @@ export class TriggerConsent {
         await rename(join(this.#home, MACHINE_FILE), join(this.#home, UNREADABLE_ASIDE)).catch(() => {})
       }
       const key = await this.#ensureKey()
+      const prior = document.arms.find(one => one.project === held.project && one.id === id)
+      const legacyIncarnation = prior && this.#verify(prior, key) ? legacyIncarnationFor(prior.binding, again) : undefined
+      const binding = legacyIncarnation ? { ...held.binding, legacyIncarnation } : held.binding
       const body: Omit<StoredArm, 'signature'> = {
-        project: held.project, id, enabled: true, binding: held.binding, definition, baseline, armedAt: this.#port.now(),
+        project: held.project, id, enabled: true, binding, definition, baseline, armedAt: this.#port.now(),
       }
       const arm: StoredArm = { ...body, signature: createHmac('sha256', key).update(signed(body)).digest('hex') }
       await this.#save(document, arm)
@@ -564,8 +599,9 @@ export class TriggerConsent {
       const existing = document.unreadable === null ? document.arms.find((one) => one.project === project && one.id === id) : undefined
       if (!existing) return
       const key = await this.#ensureKey()
+      const { legacyIncarnation: _legacyIncarnation, ...binding } = existing.binding
       const body: Omit<StoredArm, 'signature'> = {
-        project: existing.project, id: existing.id, enabled: false, binding: existing.binding,
+        project: existing.project, id: existing.id, enabled: false, binding: this.#verify(existing, key) ? existing.binding : binding,
         definition: existing.definition, baseline: existing.baseline, armedAt: this.#port.now(),
       }
       await this.#save(document, { ...body, signature: createHmac('sha256', key).update(signed(body)).digest('hex') })
@@ -588,9 +624,9 @@ export class TriggerConsent {
   async binding(root: string, id: string): Promise<ArmBinding | null> {
     const current = await this.#current(root, id, 'offer')
     if (!current.binding) return null
-    const recorded = await this.#recorded(current.binding.project, id)
+    const recorded = await this.#recorded(current.binding.project, id, current)
     if (!recorded.arm || !recorded.verified || !recorded.arm.enabled) return null
-    return consentMatches(recorded.arm.binding, current.binding) ? current.binding : null
+    return consentMatches(recorded.arm.binding, current.binding) ? recorded.arm.binding : null
   }
 
   /**
@@ -610,7 +646,7 @@ export class TriggerConsent {
   async #view(root: string, id: string, known?: Current): Promise<TriggerView> {
     const current = known ?? await this.#current(root, id, 'view')
     const project = current.binding?.project ?? current.file.project
-    const recorded = await this.#recorded(project, id)
+    const recorded = await this.#recorded(project, id, current)
     const base = { id, definition: current.definition, last: null, openGoals: 0 }
     if (recorded.unreadable || (recorded.arm && !recorded.verified)) {
       return { ...base, armed: false, state: 'refused', reason: UNVERIFIED, fix: UNVERIFIED_FIX }
@@ -622,7 +658,7 @@ export class TriggerConsent {
     const saved = recorded.arm.binding
     const now = current.binding
     if (consentMatches(saved, now)) return { ...base, armed: true, state: 'armed', reason: null, fix: null }
-    const reason = saved.project !== now.project || saved.incarnation !== now.incarnation
+    const reason = saved.project !== now.project || (saved.incarnation !== now.incarnation && saved.incarnation !== current.file.legacyIncarnation)
       ? 'This project was replaced since the trigger was armed.'
       : saved.source !== now.source ? 'The triggers file changed since it was armed.'
         : saved.account !== now.account ? 'The forge sign-in changed since it was armed.'
@@ -631,7 +667,7 @@ export class TriggerConsent {
     return { ...base, armed: false, state: 'changed', reason, fix: REARM }
   }
 
-  /** A project's triggers file and how this machine stands on each trigger in it. Reads only. */
+  /** A project's triggers file and how this machine stands on each trigger in it. */
   async list(root: string): Promise<TriggerProjectView> {
     const canonical = await this.#port.confine(root)
     const document = await this.#load()

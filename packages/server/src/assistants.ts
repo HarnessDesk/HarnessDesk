@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from 'node:util'
 import {
   ASSISTANT_PERMISSIONS, assistantName,
   type Assistant, type AssistantAsk, type AssistantHelloAsk, type AssistantMay, type AssistantPage, type AssistantPageRequest, type AssistantPermission, type AssistantsState, type AssistantWhere, type WorkspaceFolderBinding,
+  workspaceFolderIdentityKey,
 } from '@harnessdesk/protocol'
 
 import { AccountAssistants, type AccountLink } from './account-assistants.js'
@@ -47,7 +48,7 @@ const inOrder = (permissions: Iterable<AssistantPermission>): AssistantPermissio
   const held = new Set(permissions)
   return ASSISTANT_PERMISSIONS.filter(one => held.has(one))
 }
-const folderKey = (folder: WorkspaceFolderBinding): string => JSON.stringify([folder.path, folder.identity ?? null])
+const folderKey = (folder: WorkspaceFolderBinding): string => JSON.stringify([folder.path, workspaceFolderIdentityKey(folder.identity) ?? null])
 const mayOf = (assistant: AssistantMay): AssistantMay => ({ look: assistant.look, start: assistant.start, settings: assistant.settings })
 
 export type AssistantEvent = 'asked' | 'allowed' | 'refused' | 'changed' | 'removed'

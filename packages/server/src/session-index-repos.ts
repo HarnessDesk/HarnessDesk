@@ -3,7 +3,7 @@ import { readFile, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
-import { repoKey, type RepoInfo, type WorkspaceFolderBinding } from '@harnessdesk/protocol'
+import { repoKey, sameWorkspaceFolderIdentity, type RepoInfo, type WorkspaceFolderBinding } from '@harnessdesk/protocol'
 import { readWorkspaceFolder } from './workspace.js'
 import { HARDENED_GIT_CONFIG } from './git-hardening.js'
 import type { CachedSessionRepo } from './session-index.js'
@@ -73,7 +73,7 @@ export class SessionIndexRepos {
     const current = this.#recoveries.get(cwd)
     if (current) return current
     const cached = this.#index.repo(cwd)
-    if (cached?.exists !== false && (!expected || (cached?.folder?.path === expected.path && cached?.folder?.identity === expected.identity))) return
+    if (cached?.exists !== false && (!expected || (cached?.folder?.path === expected.path && sameWorkspaceFolderIdentity(cached?.folder?.identity, expected.identity)))) return
     const recovery = (async () => {
       // A pending check may have observed the old folder before the reopen.
       while (!this.#closed && this.#pending.has(cwd)) await this.#waitForFolder(cwd)
@@ -139,7 +139,7 @@ export class SessionIndexRepos {
             await readWorkspaceFolder(savedFolder, { path: savedFolder, identity: savedFolderIdentity }).catch(() => null)) {
           availableProjectFolder = savedFolder
         }
-        if (prior && cached?.folder?.path === physical?.path && cached?.folder?.identity === physical?.identity &&
+        if (prior && cached?.folder?.path === physical?.path && sameWorkspaceFolderIdentity(cached?.folder?.identity, physical?.identity) &&
           cached?.availableProjectFolder === availableProjectFolder &&
           await fingerprint(cwd, prior.paths.map(one => one.path), savedFolder, savedFolderIdentity) === cached?.identity) return
         const ancestors: string[] = []

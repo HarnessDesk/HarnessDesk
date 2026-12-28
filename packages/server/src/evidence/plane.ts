@@ -18,7 +18,7 @@ import { idOfLine, LINE_LIMIT, lineOf, LINE_VERSION, mintId, type StoreFile, typ
 import { canonical, headMarkOf, headOf, projectOf, revisionOf } from './revision.js'
 import { runCommand, TAIL_LIMIT, type CommandRun } from './run.js'
 import { SeatBook } from './seats.js'
-import { CommandsSeen, incarnationOf } from './seen.js'
+import { CommandsSeen, incarnationsOf } from './seen.js'
 import { EvidenceMergeError, EvidenceStore, type Admit } from './store.js'
 
 /**
@@ -177,7 +177,7 @@ export class EvidencePlane {
     const read = await readChecks(project)
     const checks: ProjectChecks['checks'][number][] = []
     if (read.digest !== null) {
-      const scope = { project, incarnation: await incarnationOf(project), digest: read.digest }
+      const scope = { project, ...await incarnationsOf(project), digest: read.digest }
       await this.seen.reconcile(
         scope,
         read.checks.map((check) => check.name),
@@ -863,7 +863,7 @@ export class EvidencePlane {
     if (project === null || head === null) return { file: '', digest: null, checks: [] }
     const read = await readChecksAt(await canonical(cwd), head)
     if (read.digest === null) return { file: read.file, digest: null, checks: [] }
-    const scope = { project, incarnation: await incarnationOf(project), digest: read.digest }
+    const scope = { project, ...await incarnationsOf(project), digest: read.digest }
     // Only the project's own commit says which approvals still hold: reading another one (a test of an older commit, a
     // branch in a checkout of its own) drops none of them.
     if (await headOf(project) === head) await this.seen.reconcile(scope, read.checks.map(one => one.name))
@@ -875,7 +875,7 @@ export class EvidencePlane {
     const { file, digest, checks } = await this.chatChecks(cwd), check = checks.find(one => one.name === name)
     if (!check || digest === null) throw new Error(`This project has no check called “${name}”.`)
     if (check.approved) return
-    const project = (await repositoryRoot(cwd))!, scope = { project, incarnation: await incarnationOf(project), digest }
+    const project = (await repositoryRoot(cwd))!, scope = { project, ...await incarnationsOf(project), digest }
     const { approved: _approved, ...named } = check
     // Two projects can hold the same checks file: the answer is for the folder the question named.
     if (answer.seen !== check.run || answer.digest !== digest || answer.folder !== cwd) {

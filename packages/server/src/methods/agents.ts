@@ -40,7 +40,7 @@ import {
 import { receiptFrom, type AttachmentSubject, type PreparedAttachments } from '../attachments/plane.js'
 
 import { ceilingEdit, parseAgentDefinition } from '../agent-def.js'
-import { incarnationOf } from '../evidence/seen.js'
+import { incarnationsOf } from '../evidence/seen.js'
 import { grantedSession } from '../grants/settings.js'
 import type { SeatedAs } from '../registry.js'
 import {
@@ -614,7 +614,7 @@ export async function seatAgent(
   // and cloned again at the same path is a new incarnation and inherits
   // nothing. Only when this build is wired for attachments at all — an
   // unwired host has no trust store for the identity to matter to.
-  const incarnation = ctx.attachments ? await incarnationOf(project ?? params.cwd) : ''
+  const incarnations = ctx.attachments ? await incarnationsOf(project ?? params.cwd) : { incarnation: '' }
   const list = candidatesFor(definition, await ctx.seating.read(), params.seats)
   if ('refused' in list) throw new Error(`${definition.name} cannot be seated: ${list.refused}`)
   const candidates = list.seats
@@ -649,7 +649,7 @@ export async function seatAgent(
     const prepared: PreparedAttachments | undefined = ctx.attachments
       ? await prepareAttachments(ctx.attachments, {
           project: project ?? params.cwd,
-          incarnation,
+          ...incarnations,
           agent: definition.id,
           origin: entry.origin,
           agentDigest: digest,

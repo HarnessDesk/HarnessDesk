@@ -18,7 +18,7 @@ import { approvalsProjectOf, draftApprovalsOf, draftApprovalsProject, draftStart
 import { isGitNotInstalled } from '../lib/git-view'
 import { canIsolateDraft, keepsWorkspacePlace } from '../lib/draft-isolation'
 import { automaticWorktreeName, messageText } from '../lib/worktree-branch'
-import { browserProfileSession, namingOpeningOf, isBrowserProfile, sessionBrowserProfile, recommendedOptionValues, refuseOptionValue, sessionModel, supersededUsageNotices, USAGE_CROSSING_KIND } from '@harnessdesk/protocol'
+import { browserProfileSession, sameWorkspaceFolderIdentity, namingOpeningOf, isBrowserProfile, sessionBrowserProfile, recommendedOptionValues, refuseOptionValue, sessionModel, supersededUsageNotices, USAGE_CROSSING_KIND } from '@harnessdesk/protocol'
 import { createLeadState } from './lead'
 import { createAssistantsState } from './assistants'
 import { createPhoneState } from './phone'
@@ -3489,7 +3489,7 @@ export class AppStore {
     }
     const matches = () => {
       const opened = workspaceFolderAt(this.#snapshot.workspace)
-      return opened?.path === folder.path && (!folder.identity || opened.identity === folder.identity)
+      return opened?.path === folder.path && (!folder.identity || sameWorkspaceFolderIdentity(opened.identity, folder.identity))
     }
     if (matches()) {
       const available = await this.transport.request('workspace/verifyFolder', { folder }).catch(() => null)
@@ -5344,7 +5344,7 @@ export class AppStore {
       folderProblem = null
       const folder = sessionFolderRecord(this.#snapshot, session).folderBinding
       const currentFolder = workspaceFolderAt(this.#snapshot.workspace)
-      const matches = folder ? currentFolder?.path === folder.path && (!folder.identity || currentFolder.identity === folder.identity)
+      const matches = folder ? currentFolder?.path === folder.path && (!folder.identity || sameWorkspaceFolderIdentity(currentFolder.identity, folder.identity))
         : this.#snapshot.workspace?.path === session.cwd
       if (!matches) {
         const selected = await this.#openWorkspace(folder?.path ?? session.cwd, stillSelected, key, previous,
@@ -5427,7 +5427,7 @@ export class AppStore {
       this.#setSession(projected ? { ...live, title: projected.title, preview: projected.preview } : live)
       // Recreating a removed worktree may instead reopen its main checkout.
       if (folderProblem || session.cwd !== live.cwd || (live.folderBinding !== undefined &&
-          (live.folderBinding?.path !== session.folderBinding?.path || live.folderBinding?.identity !== session.folderBinding?.identity))) {
+          (live.folderBinding?.path !== session.folderBinding?.path || !sameWorkspaceFolderIdentity(live.folderBinding?.identity, session.folderBinding?.identity)))) {
         await followFolder(this.#snapshot.sessions.get(key) ?? live)
       }
       // Resume owns a missing-folder refusal and may recreate the checkout.
@@ -10555,7 +10555,7 @@ export class AppStore {
     }
     const worktrees = await this.transport.request('worktree/list', { root, ...(expectedFolder ? { expectedFolder } : {}) }).catch(() => [])
     const current = this.#snapshot.workspace
-    if (current?.path === workspace?.path && current?.realPath === workspace?.realPath && current?.folderIdentity === workspace?.folderIdentity) {
+    if (current?.path === workspace?.path && current?.realPath === workspace?.realPath && sameWorkspaceFolderIdentity(current?.folderIdentity, workspace?.folderIdentity)) {
       this.#patch({ worktrees })
     }
   }
@@ -12069,10 +12069,10 @@ export class AppStore {
         if (read.next) return read.next
         if (requiresWorkspaceOpen(this.#snapshot, root)) return false
         const current = this.#snapshot.workspace
-        if (folder && current?.realPath === target && current.folderIdentity !== folder.identity) return false
+        if (folder && current?.realPath === target && !sameWorkspaceFolderIdentity(current.folderIdentity, folder.identity)) return false
         const git = status ? { branch: status.branch, sha: status.headSha } : null
         const update = (entry: WorkspaceEntry): WorkspaceEntry =>
-          (folder ? entry.realPath === target && entry.folderIdentity === folder.identity : entry.path === root) ? { ...entry, git } : entry
+          (folder ? entry.realPath === target && sameWorkspaceFolderIdentity(entry.folderIdentity, folder.identity) : entry.path === root) ? { ...entry, git } : entry
         const facts = new Map(this.#snapshot.workspaceGitFacts).set(target, git)
         if (folder && workspaceFolderAt(this.#snapshot.workspace, root)?.path === target) facts.set(root, git)
         this.#patch({
@@ -12138,7 +12138,7 @@ export class AppStore {
       }
       if (!current && workspace) this.#startupWorkspace = { path: workspace.path, navigation: this.#navigationEpoch }
       const changed = workspace?.path !== this.#snapshot.workspace?.path
-      const checked = folder && workspace?.realPath === folder.path && workspace.folderIdentity === folder.identity ? folder : undefined
+      const checked = folder && workspace?.realPath === folder.path && sameWorkspaceFolderIdentity(workspace.folderIdentity, folder.identity) ? folder : undefined
       const unavailableWorkspaceFolder = checked && available === false ? checked.path
         : checked && available === null ? this.#snapshot.unavailableWorkspaceFolder : null
       const measured = checked?.identity && typeof available === 'boolean'

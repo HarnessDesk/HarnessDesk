@@ -399,8 +399,9 @@ export class Admission {
       const fault = this.#faults.get(arm.project)
       if (fault !== undefined) throw new Error(fault)
       const definition = arm.definition
-      const key = dedupeKey(arm.binding.incarnation, definition, fact)
-      const group = groupKey(arm.binding.incarnation, definition, fact)
+      const namespace = arm.binding.legacyIncarnation ?? arm.binding.incarnation
+      const key = dedupeKey(namespace, definition, fact)
+      const group = groupKey(namespace, definition, fact)
 
       // Dedupe precedes every limit and every recheck.
       const known = this.#store.read().firings[key]

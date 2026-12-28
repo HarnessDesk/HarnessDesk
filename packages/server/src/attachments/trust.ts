@@ -48,6 +48,8 @@ const REVIEW_TTL_MS = 5 * 60 * 1000
 
 interface Grant {
   readonly incarnation: string
+  /** The signed incarnation a previously frozen Seat can still name. */
+  readonly legacyIncarnation?: string
   readonly agentOrigin: AgentOrigin
   readonly agentId: string
   readonly kind: 'skill' | 'mcp'
@@ -71,12 +73,16 @@ const isGrant = (value: unknown): value is Grant => {
   return (
     typeof one === 'object' &&
     one !== null &&
+    (one.legacyIncarnation === undefined || (typeof one.legacyIncarnation === 'string' && /^[a-f0-9]{32}$/.test(one.legacyIncarnation))) &&
     [one.incarnation, one.agentOrigin, one.agentId, one.kind, one.name, one.digest, one.runtime, one.build, one.ceiling, one.mac].every(
       isString,
     ) &&
     Number.isFinite(one.at)
   )
 }
+
+const sameIncarnation = (grant: Grant, subject: AttachmentSubject): boolean =>
+  grant.incarnation === subject.incarnation || grant.legacyIncarnation === subject.incarnation
 
 /** One name still waiting on a person's answer: what `preview` showed, kept only until it expires or is used once. */
 interface PendingReview {
@@ -224,12 +230,19 @@ export class AttachmentTrust {
       throw new Error('This content changed; review it again.')
     }
     const at = this.#now()
-    await this.#change((file, key) => {
-      const fresh = pending.identities.map((identity) =>
-        this.#seal(key, {
-          incarnation: pending.subject.incarnation,
-          agentOrigin: pending.subject.origin,
-          agentId: pending.subject.agent,
+    await this.#change((original, key) => {
+      const subject = pending.subject
+      const file = this.#upgrade(original, key, subject)
+      const same = (grant: Grant, identity: AttachmentIdentity): boolean =>
+        sameIncarnation(grant, subject) && grant.agentOrigin === subject.origin && grant.agentId === subject.agent &&
+        grant.kind === identity.kind && grant.name === identity.name
+      const fresh = pending.identities.map(identity => {
+        const prior = file.grants.find(grant => same(grant, identity) && this.#verify(key, grant))
+        return this.#seal(key, {
+          incarnation: subject.incarnation,
+          ...(prior?.legacyIncarnation ? { legacyIncarnation: prior.legacyIncarnation } : {}),
+          agentOrigin: subject.origin,
+          agentId: subject.agent,
           kind: identity.kind as 'skill' | 'mcp',
           name: identity.name,
           digest: identity.digest,
@@ -237,15 +250,9 @@ export class AttachmentTrust {
           build: pending.subject.build,
           ceiling: pending.subject.ceiling,
           at,
-        }),
-      )
-      const same = (a: Grant, b: Grant): boolean =>
-        a.incarnation === b.incarnation &&
-        a.agentOrigin === b.agentOrigin &&
-        a.agentId === b.agentId &&
-        a.kind === b.kind &&
-        a.name === b.name
-      const kept = file.grants.filter((existing) => !fresh.some((one) => same(existing, one)))
+        })
+      })
+      const kept = file.grants.filter(existing => !pending.identities.some(identity => same(existing, identity)))
       return { grants: [...kept, ...fresh].slice(-GRANT_LIMIT) }
     }, pending.expectedFolder)
   }
@@ -258,11 +265,11 @@ export class AttachmentTrust {
    * nothing and permits nothing.
    */
   async permits(subject: AttachmentSubject, identity: AttachmentIdentity): Promise<boolean> {
-    const { file, key } = await this.#read()
+    const { file, key } = await this.#readForSubject(subject)
     if (!key) return false
     return file.grants.some(
       (grant) =>
-        grant.incarnation === subject.incarnation &&
+        sameIncarnation(grant, subject) &&
         grant.agentOrigin === subject.origin &&
         grant.agentId === subject.agent &&
         grant.kind === identity.kind &&
@@ -288,13 +295,13 @@ export class AttachmentTrust {
    * never a permission — `permits` alone is that.
    */
   async approvedOnOtherRuntimes(subject: AttachmentSubject, identity: AttachmentIdentity): Promise<readonly string[]> {
-    const { file, key } = await this.#read()
+    const { file, key } = await this.#readForSubject(subject)
     if (!key) return []
     const runtimes = new Set<string>()
     for (const grant of file.grants) {
       if (
         grant.runtime !== subject.runtime &&
-        grant.incarnation === subject.incarnation &&
+        sameIncarnation(grant, subject) &&
         grant.agentOrigin === subject.origin &&
         grant.agentId === subject.agent &&
         grant.kind === identity.kind &&
@@ -359,6 +366,7 @@ export class AttachmentTrust {
           grant.build,
           grant.ceiling,
           grant.at,
+          ...(grant.legacyIncarnation ? [grant.legacyIncarnation] : []),
         ]),
       )
       .digest('hex')
@@ -374,12 +382,37 @@ export class AttachmentTrust {
     return given.length === expected.length && timingSafeEqual(given, expected)
   }
 
-  async #change(next: (file: GrantFile, key: Buffer) => GrantFile, expectedFolder?: WorkspaceFolderBinding): Promise<void> {
+  #upgrade(file: GrantFile, key: Buffer, subject: AttachmentSubject): GrantFile {
+    const legacy = subject.legacyIncarnation
+    if (!legacy || legacy === subject.incarnation) return file
+    let changed = false
+    const grants = file.grants.map(grant => {
+      if (grant.incarnation !== legacy || !this.#verify(key, grant)) return grant
+      changed = true
+      return this.#seal(key, { ...grant, incarnation: subject.incarnation, legacyIncarnation: legacy })
+    })
+    return changed ? { grants } : file
+  }
+
+  async #readForSubject(subject: AttachmentSubject) {
+    await this.#writes
+    const read = await this.#read()
+    if (!read.key || this.#upgrade(read.file, read.key, subject) === read.file) return read
+    await this.#change((file, key) => {
+      const upgraded = this.#upgrade(file, key, subject)
+      return upgraded === file ? null : upgraded
+    }, undefined, false)
+    return this.#read()
+  }
+
+  async #change(next: (file: GrantFile, key: Buffer) => GrantFile | null, expectedFolder?: WorkspaceFolderBinding, mintKey = true): Promise<void> {
     const write = this.#writes.then(async () => {
       await verifyWorkspaceSelection(expectedFolder)
       const read = await this.#read()
-      const key = read.key ?? (await this.#mintKey())
+      const key = read.key ?? (mintKey ? await this.#mintKey() : null)
+      if (!key) return
       const changed = next(read.file, key)
+      if (!changed) return
       await verifyWorkspaceSelection(expectedFolder)
       await mkdir(dirname(this.#file), { recursive: true })
       const temp = `${this.#file}.${process.pid}.tmp`

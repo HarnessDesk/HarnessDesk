@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { copyFile, mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
 
 import type { CredentialCipher } from '../src/credentials.js'
-import { CommandsSeen, incarnationOf, type ApprovalScope } from '../src/evidence/seen.js'
+import { CommandsSeen, incarnationOf, incarnationsOf, type ApprovalScope } from '../src/evidence/seen.js'
 import { makeRepo } from './fixtures/evidence-desk.js'
+import { renumberDevice } from './fixtures/renumber-device.js'
 import { tempDir } from './scratch.js'
 
 /*
@@ -43,6 +45,38 @@ const scope = (digest: string, over: Partial<ApprovalScope> = {}): ApprovalScope
 })
 
 const VERIFY = { name: 'verify', run: 'pnpm verify' }
+
+test('a signed command approval survives a device renumbering', async t => {
+  const project = await realpath((await makeRepo()).dir)
+  const { file, seen } = seenAt()
+  await seen.approve(scope('d1', { project, incarnation: await incarnationOf(project) }), VERIFY)
+  renumberDevice(t, 'stat', join(project, '.git'))
+  const restarted = new CommandsSeen(file, { cipher: machine('here') })
+  const current = scope('d1', { project, incarnation: await incarnationOf(project) })
+  await restarted.reconcile(current, ['verify'])
+  assert.equal(await restarted.approved(current, VERIFY), true)
+})
+
+test('the old device digest migrates signed approvals and previous commands on the same device', async t => {
+  const project = await realpath((await makeRepo()).dir)
+  const git = join(project, '.git'), info = await stat(git)
+  const legacyIncarnation = createHash('sha256').update(JSON.stringify([git, info.dev, info.ino, info.birthtimeMs])).digest('hex').slice(0, 32)
+  const { file, seen } = seenAt()
+  await seen.approve(scope('d0', { project, incarnation: legacyIncarnation }), { name: 'lint', run: 'pnpm lint' })
+  await seen.reconcile(scope('d1', { project, incarnation: legacyIncarnation }), ['lint', VERIFY.name])
+  await seen.approve(scope('d1', { project, incarnation: legacyIncarnation }), VERIFY)
+  const current = scope('d1', { project, ...await incarnationsOf(project) })
+  assert.equal(current.legacyIncarnation, legacyIncarnation)
+  assert.notEqual(current.incarnation, legacyIncarnation)
+  const restarted = new CommandsSeen(file, { cipher: machine('here') })
+  await restarted.reconcile(current, ['lint', VERIFY.name])
+
+  renumberDevice(t, 'stat', git)
+  const after = scope('d1', { project, incarnation: await incarnationOf(project) })
+  const reopened = new CommandsSeen(file, { cipher: machine('here') })
+  assert.equal(await reopened.approved(after, VERIFY), true)
+  assert.equal(await reopened.previous(after, 'lint', 'pnpm lint --fix'), 'pnpm lint')
+})
 
 test('an approval is one command, under one name, in one project, as one generation of its file says it', async () => {
   const { seen } = seenAt()

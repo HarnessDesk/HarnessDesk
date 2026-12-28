@@ -854,15 +854,22 @@ export const gitReader = (handle: RepoHandle, options: ReaderOptions = {}): GitR
       try {
         const opened = await file.stat()
         if (opened.dev !== info.dev || opened.ino !== info.ino) fail('metadata-changed')
-        const fileId = `${info.dev}:${info.ino}:${info.birthtimeMs}`
-        let offset = previous.get(log.key)?.offset ?? 0
         const prior = previous.get(log.key)
+        const hasBirth = info.ino > 0 && info.birthtimeMs > 0
+        const stamp = `${info.ino}:${info.birthtimeMs}`
+        const observedId = hasBirth ? stamp : `${info.dev}:${stamp}`
+        const priorId = hasBirth ? prior?.fileId.replace(/^-?\d+:(?=\d+:)/, '') : prior?.fileId
+        const sameFile = priorId === observedId
+        // Older cursors used the device in move ids too. Reuse that namespace
+        // so a move persisted before its checkpoint still deduplicates.
+        const fileId = prior && sameFile ? prior.fileId : observedId
+        let offset = prior?.offset ?? 0
         const tail = async (at: number) => {
           const bytes = Buffer.alloc(Math.min(256, at))
           const read = await file.read(bytes, 0, bytes.length, at - bytes.length)
           return hash(bytes.subarray(0, read.bytesRead))
         }
-        if (prior && (prior.fileId !== fileId || offset > info.size || prior.tailHash !== await tail(offset))) {
+        if (prior && (!sameFile || offset > info.size || prior.tailHash !== await tail(offset))) {
           gaps.add('reflog-replaced')
           offset = 0
         }

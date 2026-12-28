@@ -790,6 +790,7 @@ export type WorktreeMergeBack =
 /** The physical working directory captured when a folder was selected. Older records carry only its path. */
 export interface WorkspaceFolderBinding {
   readonly path: string
+  /** Opaque folder identity. Readers also accept the older device-prefixed form. */
   readonly identity?: string
 }
 

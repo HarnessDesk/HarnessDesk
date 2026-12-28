@@ -982,13 +982,17 @@ const fail = (path: string, message: string): never => { throw new Error(`${path
 export class FlowStepValidation {
   constructor(
     private readonly plugins: Pick<PluginFlows, 'provider'>,
-    private readonly admission: (project: string) => Promise<string>,
+    private readonly admission: (project: string) => Promise<string | readonly [current: string, legacy: string]>,
     private readonly catalogue?: Pick<FlowCatalog, 'project' | 'locate'>,
     private readonly consentPolicy?: (project: string) => Promise<ConsentPolicyView>,
   ) {}
 
-  async #identity(project: string): Promise<string> {
-    return JSON.stringify([project, await this.admission(project)])
+  async #identities(project: string): Promise<readonly [string, ...string[]]> {
+    const admission = await this.admission(project)
+    const key = (identity: string): string => JSON.stringify([project, identity])
+    if (typeof admission === 'string') return [key(admission)]
+    const [current, legacy] = admission
+    return current === legacy ? [key(current)] : [key(current), key(legacy)]
   }
 
   async #checkSource(project: string, sourceDigest: string, selection: PluginFlowSource): Promise<void> {
@@ -1037,7 +1041,7 @@ export class FlowStepValidation {
     const problems: FlowProblem[] = []
     const hostSteps: FlowPreviewHostStep[] = []
     const providers: Record<string, FlowProviderPin> = Object.create(null)
-    const identity = roles.length || pluginSource ? await this.#identity(project) : ''
+    const identity = roles.length || pluginSource ? (await this.#identities(project))[0] : ''
     const sourceDigest = digest(source)
     if (pluginSource) await this.#checkSource(project, sourceDigest, pluginSource)
     const policy = roles.some(role => role.kind === 'consent') ? await this.consentPolicy?.(project) : undefined
@@ -1103,30 +1107,34 @@ export class FlowStepValidation {
 
   /** A restored run retains its history, never authority from a previous plugin process. */
   async validateRun(project: string, compiled: CompiledFlow, sourceDigest: string): Promise<void> {
-    const identity = await this.#identity(project)
-    if (compiled.pluginSource) {
-      await this.#checkSource(project, sourceDigest, compiled.pluginSource)
-      if (this.#sourceProjectDigest(identity, compiled.pluginSource) !== compiled.sourceProjectDigest) throw new Error(CHANGED_PREVIEW)
-    }
+    const identities = await this.#identities(project)
+    if (compiled.pluginSource) await this.#checkSource(project, sourceDigest, compiled.pluginSource)
     if (compiled.document.format !== 'agents') throw new Error(CHANGED_PREVIEW)
     const roles = compiled.document.flow.roles.filter(role => role.kind === 'job' || role.kind === 'consent')
-    for (const role of roles) {
-      const { pin, flowAction } = this.#read(role, identity, sourceDigest, compiled.pluginSource)
-      this.#checkGuard(role, roles, flowAction)
-      if (pin.digest !== compiled.providers?.[role.id]?.digest) throw new Error(CHANGED_PREVIEW)
-    }
+    const matches = identities.some(identity => {
+      if (compiled.pluginSource && this.#sourceProjectDigest(identity, compiled.pluginSource) !== compiled.sourceProjectDigest) return false
+      return roles.every(role => {
+        const { pin, flowAction } = this.#read(role, identity, sourceDigest, compiled.pluginSource)
+        this.#checkGuard(role, roles, flowAction)
+        return pin.digest === compiled.providers?.[role.id]?.digest
+      })
+    })
+    if (!matches) throw new Error(CHANGED_PREVIEW)
   }
 
   /** Re-read the host-owned operation's project and the role's declaration before dispatch and at dequeue. */
   async validate(project: string, pins: CompiledFlow['providers'], role: FlowHostRole, resolvedInput: FlowJson): Promise<FlowProviderPin> {
     const held = pins?.[role.id]
     if (!held?.sourceDigest) throw new Error('Missing Flow provider pin.')
-    const identity = await this.#identity(project)
+    const identities = await this.#identities(project)
     if (held.pluginSource) await this.#checkSource(project, held.sourceDigest, held.pluginSource)
-    const { pin, check } = this.#read(role, identity, held.sourceDigest, held.pluginSource)
-    if (held.digest !== pin.digest || held.plugin !== pin.plugin || held.version !== pin.version) throw new Error('Flow provider or project changed.')
-    checkFlowJson(resolvedInput, role.id, role.kind === 'consent', fail)
-    check(resolvedInput)
-    return pin
+    for (const identity of identities) {
+      const { pin, check } = this.#read(role, identity, held.sourceDigest, held.pluginSource)
+      if (held.digest !== pin.digest || held.plugin !== pin.plugin || held.version !== pin.version) continue
+      checkFlowJson(resolvedInput, role.id, role.kind === 'consent', fail)
+      check(resolvedInput)
+      return pin
+    }
+    throw new Error('Flow provider or project changed.')
   }
 }

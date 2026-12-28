@@ -14,7 +14,7 @@ import {
 
 import { agentIdOf } from './agent-files.js'
 import { AGENT_FILE_LIMIT, AGENT_TEMP_PREFIX, PROJECT_AGENT_DIR } from './agents.js'
-import { ConfinedTree, type TreeIdentity } from './confined-tree.js'
+import { ConfinedTree, isTreeIdentity, sameSavedTreeIdentity, type TreeIdentity } from './confined-tree.js'
 import { errnoOf } from './errno.js'
 import { legacyBrief } from './flow.js'
 import { FLOW_FILE_LIMIT, type FlowCatalog } from './flow-catalog.js'
@@ -206,12 +206,10 @@ export const confinedWrites = (tree: ConfinedTree, layout: ConfinedLayout): Conf
 const JOURNAL_LIMIT = 4 * 1024 * 1024
 const JOURNAL_AGENT = /^\.harnessdesk\/agents\/([a-z0-9][a-z0-9-]{0,47})\/AGENT\.md$/
 const JOURNAL_FLOW = /^\.harnessdesk\/flows\/([^/\\\0]+\.ya?ml)$/i
-const isIdentity = (value: unknown): value is TreeIdentity =>
-  !!value && typeof value === 'object' && typeof (value as TreeIdentity).dev === 'string' && typeof (value as TreeIdentity).ino === 'string'
 const journalIsSafe = (value: unknown, root: string, id: string): value is Journal => {
   if (!value || typeof value !== 'object') return false
   const journal = value as Partial<Journal>
-  if (journal.version !== 1 || journal.root !== root || journal.id !== id || typeof journal.source !== 'string' || !isIdentity(journal.rootIdentity)
+  if (journal.version !== 1 || journal.root !== root || journal.id !== id || typeof journal.source !== 'string' || !isTreeIdentity(journal.rootIdentity)
     || !Number.isSafeInteger(journal.created) || typeof journal.done !== 'boolean' || !Array.isArray(journal.edits)
     || journal.edits.length === 0 || !Array.isArray(journal.intended) || !Array.isArray(journal.written)) return false
   const edits = journal.edits as readonly Partial<FlowFileEdit>[]
@@ -388,7 +386,7 @@ export class FlowUpdates {
     const previous = await this.#load(project.root, id)
     if (previous && !previous.done) {
       const flow = previous.edits.at(-1)!
-      if (previous.rootIdentity.dev !== project.identity.dev || previous.rootIdentity.ino !== project.identity.ino) throw new Error(ROOT_CHANGED)
+      if (!sameSavedTreeIdentity(previous.rootIdentity, project.identity)) throw new Error(ROOT_CHANGED)
       const source = await project.read(flow.path, FLOW_FILE_LIMIT)
       if (source !== flow.before && source !== flow.after) throw new Error(CHANGED)
       // Only a file this journal meant to create, holding exactly its bytes, is adopted on resume.
@@ -397,7 +395,7 @@ export class FlowUpdates {
         const found = await project.read(edit.path, AGENT_FILE_LIMIT)
         if (found !== null && (!intended.has(edit.path) || found !== edit.after)) throw new Error(EXISTS)
       }
-      return { token: this.#mint(project.root, previous), resuming: true, edits: previous.edits, problems: [] }
+      return { token: this.#mint(project.root, { ...previous, rootIdentity: project.identity }), resuming: true, edits: previous.edits, problems: [] }
     }
     const found = await this.#catalogue.locate(project, id)
     if (found.entry.origin !== 'project') throw new Error('Customize this flow into the project before updating it.')
@@ -436,7 +434,7 @@ export class FlowUpdates {
     }
     if (held.root !== project.root) return expired
     const heldJournal = held.journal
-    if (heldJournal.rootIdentity.dev !== project.identity.dev || heldJournal.rootIdentity.ino !== project.identity.ino) {
+    if (heldJournal.rootIdentity.dev !== project.identity.dev || !sameSavedTreeIdentity(heldJournal.rootIdentity, project.identity)) {
       return { state: 'refused', written: [], message: ROOT_CHANGED }
     }
     if (!project.writable) return { state: 'refused', written: [], message: 'HarnessDesk cannot change project files on this system, so nothing was written.' }

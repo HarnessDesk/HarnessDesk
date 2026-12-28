@@ -45,6 +45,7 @@ import { AttachmentReceipts, attachmentSeatFileFor } from './receipts.js'
 export interface AttachmentSubject {
   readonly project: string
   readonly incarnation: string
+  readonly legacyIncarnation?: string
   readonly agent: string
   readonly origin: AgentOrigin
   readonly agentDigest: string
@@ -705,10 +706,13 @@ export class AttachmentsPlane {
       throw new Error('The frozen attachment filter is missing or changed since reapply.')
     }
     if (existing) return
+    // Only a fresh filesystem observation can upgrade a grant. The frozen
+    // filter carries the incarnation it was given, without that observation.
+    const { legacyIncarnation: _legacyIncarnation, ...subject } = prepared.subject
     const frozen: FrozenAttachments = {
       version: 1,
       seat,
-      subject: prepared.subject,
+      subject,
       skillsMode: prepared.input.skills === null ? 'runtime-defaults' : 'allowlist',
       mcpMode: prepared.input.mcp === null ? 'runtime-defaults' : 'allowlist',
       declarations: prepared.declarations,

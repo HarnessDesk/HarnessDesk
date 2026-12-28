@@ -6,7 +6,7 @@ import { LeadLifetime } from './lead/lifetime.js'
 import type { ComputerControl } from './computer-control.js'
 import type { ComputerApp, ComputerTier } from '@harnessdesk/protocol'
 import { assertScreenCommand, CommandConsent, commandTargetIn, pluginCallNow, toolWorkspaceFor, withToolCallSignal, type ComputerInvocation } from '@harnessdesk/cordis-host'
-import { askedByLine } from '@harnessdesk/protocol'
+import { askedByLine, sameWorkspaceFolderIdentity, workspaceFolderIdentityKey } from '@harnessdesk/protocol'
 import { DeskFeatures } from './features.js'
 import { startPhoneLink, type RunningPhoneLink, type PhoneLinkOptions } from './phone-link.js'
 import type { DispatchAdmission, EffectStarted } from './dispatch-admission.js'
@@ -362,7 +362,7 @@ import { resolveAttachmentDeclarations } from './attachments/catalog.js'
 import { ghInCheckout, type GhInCheckout } from './evidence/forge.js'
 import { checkoutMarkOf, projectOf, revisionOf, tipOf, upstreamTipOf } from './evidence/revision.js'
 import { consultUsageOf, type SeatOpening } from './evidence/records.js'
-import { incarnationOf, SEEN_FILE } from './evidence/seen.js'
+import { incarnationsOf, SEEN_FILE } from './evidence/seen.js'
 import { DevelopmentServers } from './servers.js'
 import { PluginJobs } from './plugin-jobs.js'
 import { RunRecord } from './run-record.js'
@@ -2318,8 +2318,9 @@ export class Host {
     this.#flowSteps = new FlowStepValidation(this.#pluginFlows, async root => {
       const folder = await readWorkspaceFolder(root)
       const identity = await this.#teamProjectIdentity(root)
-      await readWorkspaceFolder(root, folder)
-      return JSON.stringify([folder, identity])
+      if ((await readWorkspaceFolder(root, folder)).identity !== folder.identity) throw changedWorkspaceFolder()
+      const current = { ...folder, identity: workspaceFolderIdentityKey(folder.identity) }
+      return [JSON.stringify([current, identity]), JSON.stringify([folder, identity])] as const
     }, flowCatalogue, project => this.#consentPolicy.view(project))
     this.#pendingConsent = new PendingConsent({
       directory: join(this.#state.directory, 'consent', 'flows'),
@@ -2908,7 +2909,7 @@ export class Host {
       previewAgent: (entry, seats, grant, options) => previewAgent(this.#context, entry, seats, grant, options),
       preflightAttachments: async (root, entry, seat, ceiling) => this.#context.attachments!.preflight({
         project: root,
-        incarnation: await incarnationOf(root),
+        ...await incarnationsOf(root),
         agent: entry.id,
         origin: entry.origin,
         agentDigest: entry.digest!,
@@ -9873,7 +9874,7 @@ export class Host {
     let recorded: WorkspaceFolderBinding | undefined
     for (const folder of this.#folderRoots().captured) {
       if (!folder.identity || !samePath(folder.path, path)) continue
-      if (recorded && recorded.identity !== folder.identity) return undefined
+      if (recorded && !sameWorkspaceFolderIdentity(recorded.identity, folder.identity)) return undefined
       recorded = folder
     }
     return recorded
@@ -16530,8 +16531,7 @@ export class Host {
     const raw = record?.live?.settings().cwd || record?.session.cwd || this.#sessionIndex.get(runtime, id)?.cwd
     if (saved) {
       if ((!samePath(requested, saved.cwd) && !samePath(requested, saved.binding.path)) ||
-          (expected && (!samePath(expected.path, saved.binding.path) ||
-            (expected.identity !== undefined && expected.identity !== saved.binding.identity)))) {
+          (expected && !sameWorkspaceFolder(saved.binding, expected))) {
         throw new Error('The requested folder does not match this conversation.')
       }
       return saved.binding
@@ -16540,8 +16540,7 @@ export class Host {
     // still resolves through a link cannot prove where that conversation began.
     if (!raw || !samePath(raw, requested)) throw new Error('This conversation’s original folder could not be verified.')
     const observed = await readWorkspaceFolder(raw)
-    if (!samePath(raw, observed.path) || (expected && (!samePath(expected.path, observed.path) ||
-      (expected.identity !== undefined && expected.identity !== observed.identity)))) {
+    if (!samePath(raw, observed.path) || (expected && !sameWorkspaceFolder(observed, expected))) {
       throw new Error('This conversation’s original folder could not be verified. Open the intended project folder for a terminal.')
     }
     this.#sessionIndex.captureFolder(runtime, id, raw, observed)

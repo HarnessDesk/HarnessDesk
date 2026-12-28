@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 
-import { isBusy, sessionKey, type SessionSummary } from '@harnessdesk/protocol'
+import { isBusy, sessionKey, workspaceFolderIdentityKey, type SessionSummary } from '@harnessdesk/protocol'
 
 import { migratedRoots, newSessionRootOf, projectGroupRootOf, workspaceToReopen, type ProjectGroup } from '../lib/projects'
 import { projectMenuGit } from '../lib/project-menu-git'
@@ -140,7 +140,7 @@ const WorkspaceRows = ({
   const [asked, setAsked] = useState<readonly SessionSummary[]>([])
   const unresolved = requiresWorkspaceOpen(snapshot, actualRoot)
   const folder = projectActionFolder(snapshot, actualRoot)
-  const path = folder?.path, identity = folder?.identity
+  const path = folder?.path, identity = workspaceFolderIdentityKey(folder?.identity)
   const [failedRead, setFailedRead] = useState<{
     root: string; path?: string; identity?: string; folderAvailable: boolean
   } | null>(null)

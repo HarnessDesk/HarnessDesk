@@ -1,15 +1,107 @@
 import assert from 'node:assert/strict'
-import { mkdir, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import type { WorkspaceEntry } from '@harnessdesk/protocol'
+import { sessionId, type SessionId, type SessionOptions, type SessionReopenFolder, type WorkspaceEntry } from '@harnessdesk/protocol'
 import { evidenceDesk, makeRepo } from './fixtures/evidence-desk.js'
 import { Host, StateStore } from '../src/index.js'
 import { AgentWatch } from '../src/agent-watch.js'
 import { ProvenancePlane } from '../src/provenance/plane.js'
-import { readWorkspaceFolder } from '../src/workspace.js'
+import { readWorkspaceFolder, sameWorkspaceFolder } from '../src/workspace.js'
+import { SessionIndex } from '../src/session-index.js'
+import { FakeRuntime } from './fixtures/fake-runtime.js'
 import { tempDir } from './scratch.js'
 import { silent } from './fixtures/harness.js'
+
+async function previousBootFolder(path: string) {
+  const info = await stat(path, { bigint: true })
+  return { path, identity: `${info.dev + 1n}:${info.ino}:${info.birthtimeNs}` }
+}
+
+test('a folder identity without birth time still requires the same device and inode', () => {
+  const folder = { path: '/work/project', identity: '16777233:42:0' }
+  assert.equal(sameWorkspaceFolder(folder, { ...folder }), true)
+  assert.equal(sameWorkspaceFolder({ ...folder, identity: '16777234:42:0' }, folder), false)
+  assert.equal(sameWorkspaceFolder({ ...folder, identity: '16777233:43:0' }, folder), false)
+})
+
+test('New session opens a saved project after a device renumbering and keeps its grants', async t => {
+  const home = tempDir('hd-project-restart-')
+  const path = await realpath((await makeRepo()).dir)
+  const folder = await previousBootFolder(path)
+  const file = join(home, 'state.json'), seed = new StateStore(file)
+  await seed.load()
+  await seed.touchWorkspace({ path, realPath: path, folderIdentity: folder.identity, name: 'Project', lastOpenedAt: 1 })
+  const { id } = seed.state.workspaces[0]!
+  await seed.rememberApprovalsFolder(path, true)
+
+  const state = new StateStore(file), runtime = new FakeRuntime()
+  const host = new Host({ state, logger: silent, catalogRefreshMs: 0 })
+  host.register(runtime)
+  t.after(() => host.dispose())
+  await host.start()
+  const session = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: path }, expectedFolder: folder })
+  assert.equal(session.cwd, path)
+  const info = await stat(path, { bigint: true })
+  assert.equal(session.folderBinding?.identity, `${info.dev}:${info.ino}:${info.birthtimeNs}`)
+  assert.equal(await host.call('workspace/verifyFolder', { folder }), true)
+  // The window restores its saved binding and a later explicit open updates the recent entry.
+  await host.call('workspace/open', { path, expectedFolder: folder, restore: true })
+  assert.equal(state.state.workspaces[0]?.id, id)
+  assert.deepEqual(state.approvalsSnapshot().folders, [path])
+})
+
+test('a saved conversation reopens after a device renumbering', async t => {
+  const home = tempDir('hd-conversation-restart-')
+  const cwd = await realpath(tempDir('hd-conversation-folder-'))
+  const folder = await previousBootFolder(cwd), id = sessionId('saved-conversation')
+  const runtime = new class extends FakeRuntime {
+    #folderFor?: (id: SessionId) => SessionReopenFolder | undefined
+
+    setReopenFolderResolver(resolve: (id: SessionId) => SessionReopenFolder | undefined) {
+      this.#folderFor = resolve
+    }
+
+    override async resumeSession(id: SessionId, options?: Partial<SessionOptions>) {
+      const folder = this.#folderFor?.(id)
+      assert.ok(folder)
+      await folder.verify()
+      return super.resumeSession(id, { ...options, cwd: folder.path, workspaceRoots: [] })
+    }
+  }()
+  runtime.echoesAtCreate = true
+  const index = new SessionIndex(join(home, 'sessions.sqlite'))
+  index.upsert({ runtime: runtime.info.id, id, cwd, createdAt: 1, updatedAt: 1, status: { type: 'idle' }, title: 'Saved conversation', preview: null }, { origin: 'desk', archived: false })
+  index.captureFolder(runtime.info.id, id, cwd, folder)
+  index.close()
+
+  const host = new Host({ state: new StateStore(join(home, 'state.json')), logger: silent, catalogRefreshMs: 0 })
+  host.register(runtime)
+  t.after(() => host.dispose())
+  await host.start()
+  const resumed = await host.call('session/resume', { runtime: runtime.info.id, sessionId: id })
+  assert.equal(resumed.id, id)
+  assert.equal(resumed.cwd, cwd)
+  assert.notEqual(resumed.folderGone, true)
+})
+
+test('a saved binding still refuses a replacement folder and a retargeted link after a device renumbering', async t => {
+  const home = await realpath(tempDir('hd-replaced-after-restart-'))
+  const path = join(home, 'project'), alias = join(home, 'selected'), other = join(home, 'other')
+  await mkdir(path)
+  await mkdir(other)
+  await symlink(path, alias)
+  const folder = await previousBootFolder(path)
+  const host = new Host({ state: new StateStore(join(home, 'state.json')), logger: silent, catalogRefreshMs: 0 })
+  t.after(() => host.dispose())
+  await host.start()
+  await rm(alias)
+  await symlink(other, alias)
+  await assert.rejects(host.call('workspace/open', { path: alias, expectedFolder: folder }), /project folder changed/)
+  await rename(path, join(home, 'old'))
+  await mkdir(path)
+  await assert.rejects(host.call('workspace/open', { path, expectedFolder: folder }), /project folder changed/)
+})
 
 test('a project action verifies the exact opened package after the alias or its physical target changes', async t => {
   const { host, repo } = await evidenceDesk(t)
