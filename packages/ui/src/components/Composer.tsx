@@ -935,9 +935,13 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
     let startSaved = false
     // A first message can make its conversation and still be refused by it: that conversation is on screen, so it holds the words.
     let started: ReturnType<typeof sessionKey> | null = null
+    const onRefusal: NonNullable<Parameters<typeof store.queue>[3]> = (message, copy) => {
+      failure = message
+      continueInCopy = copy
+    }
     const delivered = key
-      ? await store.queue(content, key, sendAt, (message, copy) => { failure = message; continueInCopy = copy })
-      : await store.queue(content, null, sendAt, undefined, () => { startSaved = true }, (made) => { started = made })
+      ? await store.queue(content, key, sendAt, onRefusal)
+      : await store.queue(content, null, sendAt, onRefusal, () => { startSaved = true }, (made) => { started = made })
     if (delivered || startSaved) return
     if (failure && key && mounted.current && draftOf.current === key && storedUnder.current === draftKey && !drafts.live(draftKey)) {
       drafts.setLive(draftKey, draft)
@@ -960,9 +964,10 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
       } : undefined
       setSendRefusal({ key, message: failure, ...(run ? { copy: { draft, run } } : {}) })
     } else {
-      recoverDraft(draft, key ?? started, failure)
-      if (key && failure && continueInCopy) {
-        store.resultNotice('error', failure, { label: 'Continue in a copy', run: continueInCopy }, undefined, heldConversationNotice(key))
+      const owner = key ?? started
+      recoverDraft(draft, owner, failure)
+      if (owner && failure && continueInCopy) {
+        store.resultNotice('error', failure, { label: 'Continue in a copy', run: continueInCopy }, undefined, heldConversationNotice(owner))
       }
     }
   }, [
