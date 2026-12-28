@@ -19,11 +19,18 @@ import { useSnapshotSelector, useStore } from '../state/context'
  * timeline row and inspector, the board's *Run this check again…*,
  * and the stalled Run's *Review and run again…*.
  */
-export const RetryCheck = ({ run, card, onClose, refusal = null }: { readonly run: string; readonly card: number; readonly onClose: () => void; readonly refusal?: string | null }) => {
+type RetryCheckProps = { readonly run: string; readonly card: number; readonly onClose: () => void; readonly refusal?: string | null }
+
+export const RetryCheck = (props: RetryCheckProps) => (
+  <RetryCheckDialog key={JSON.stringify([props.run, props.card])} {...props} />
+)
+
+const RetryCheckDialog = ({ run, card, onClose, refusal = null }: RetryCheckProps) => {
   const store = useStore()
   const record = useSnapshotSelector(snapshot => isRecord(snapshot.goals.get(snapshot.flowExecutions.get(run)?.goal ?? '')))
   const [preview, setPreview] = useState<FlowPreview | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
+  const [renewal, setRenewal] = useState<{ readonly reason: string } | null>(null)
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
@@ -35,7 +42,7 @@ export const RetryCheck = ({ run, card, onClose, refusal = null }: { readonly ru
     return () => {
       live = false
     }
-  }, [store, run, card])
+  }, [store, run, card, renewal])
 
   const command = preview?.commands[0]
 
@@ -43,11 +50,18 @@ export const RetryCheck = ({ run, card, onClose, refusal = null }: { readonly ru
     const snapshot = store.getSnapshot()
     if (!preview?.token || busy || refusal !== null || isRecord(snapshot.goals.get(snapshot.flowExecutions.get(run)?.goal ?? ''))) return
     setBusy(true)
+    setProblem(null)
     try {
       await store.retryFlowCheck(run, card, preview.token)
       onClose()
     } catch (error) {
-      setProblem(error instanceof Error ? error.message : String(error))
+      const message = error instanceof Error ? error.message : String(error)
+      if ((error as { code?: unknown } | null)?.code === 'checkPreviewStale') {
+        setPreview(null)
+        setRenewal({ reason: message })
+      } else {
+        setProblem(message)
+      }
       setBusy(false)
     }
   }
@@ -59,7 +73,7 @@ export const RetryCheck = ({ run, card, onClose, refusal = null }: { readonly ru
       tone="default"
       busy={busy}
       pending={record || refusal !== null || !preview?.token}
-      focusCancel={record || refusal !== null}
+      focusCancel={record || refusal !== null || renewal !== null}
       onConfirm={() => void confirm()}
       onCancel={onClose}
     >
@@ -75,6 +89,7 @@ export const RetryCheck = ({ run, card, onClose, refusal = null }: { readonly ru
       )}
       {preview?.problems.map((one, index) => <Note key={index}>{one.text}</Note>)}
       {problem && <Banner tone="danger" title="This cannot be run again">{problem}</Banner>}
+      {renewal && !problem && (!preview || preview.token) && <Note tone="warn" role="status">{renewal.reason}</Note>}
       {!preview && !problem && <Note>Checking whether this can still be run…</Note>}
     </ConfirmDialog>
   )

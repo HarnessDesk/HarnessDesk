@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict'
+import { join } from 'node:path'
 import { test } from 'node:test'
 
 import type { CompiledFlow, FlowExecution, FlowPreview, GoalView } from '@harnessdesk/protocol'
 
+import { FlowPreviews } from '../src/flow-preview.js'
 import { flowMethods } from '../src/methods/flows.js'
 import type { HostContext } from '../src/methods/context.js'
+import { makeRepo } from './fixtures/evidence-desk.js'
+import { tempDir } from './scratch.js'
 
 /*
  * `methods/flows.ts` reaches the world only through `HostContext` — never a
@@ -23,6 +27,7 @@ const fakeCtx = (overrides: Partial<{
   updateCalls: unknown[]
   customizeCalls: unknown[]
   admissionCalls: string[]
+  root: string
 }> = {}): HostContext => {
   const previewCalls = overrides.previewCalls ?? []
   const redeemCalls = overrides.redeemCalls ?? []
@@ -75,7 +80,7 @@ const fakeCtx = (overrides: Partial<{
       },
     },
     goals: {
-      view: async (goal: string) => ({ goal: { id: goal, root: '/repo', cwd: '/repo' } } as unknown as GoalView),
+      view: async (goal: string) => ({ goal: { id: goal, root: overrides.root ?? '/repo', cwd: overrides.root ?? '/repo' } } as unknown as GoalView),
     },
     workspaces: {
       confineRoom: async () => {},
@@ -158,6 +163,45 @@ test('flow/check/retry validates the token is bound to this exact run and card b
   const execution = await flowMethods['flow/check/retry'](ctx, { run: 'flow-1', card: 3, token: 'retry-tok' })
   assert.equal(execution.id, 'flow-1')
   assert.equal(startCalls.length, 1)
+})
+
+test('a person can review an interrupted check again when the first confirmation has expired', async () => {
+  const repo = await makeRepo('hd-check-retry-')
+  const checkout = join(tempDir('hd-check-worktree-'), 'check')
+  await repo.git('worktree', 'add', '--detach', checkout, 'HEAD')
+  const startCalls: unknown[] = []
+  const fake = fakeCtx({ startCalls, root: repo.dir })
+  let now = 1
+  const flowPreviews = new FlowPreviews({
+    now: () => now,
+    confine: async root => assert.equal(root, repo.dir),
+    agents: async () => [],
+    previewAgent: async () => assert.fail('Reviewing a check does not seat an agent'),
+    storedRun: async run => ({ ...fake.flows.storedRun(run)!, compiled: emptyCompiled }),
+    previewCheck: async () => ({
+      command: { role: 'verify', run: 'git status --short', cwd: checkout, timeout: 30 },
+      at: await repo.git('-C', checkout, 'rev-parse', 'HEAD'),
+      stamp: 'interrupted-check',
+    }),
+  })
+  const ctx = { ...fake, flowPreviews }
+  const retry = { run: 'flow-1', card: 3 }
+  const preview = () => flowMethods['flow/preview'](ctx, { root: repo.dir, source: 'version: 2', retry })
+  const first = await preview()
+  assert.ok(first.token)
+  now += 10 * 60_000 + 1
+  await assert.rejects(
+    flowMethods['flow/check/retry'](ctx, { ...retry, token: first.token }),
+    { wireCode: 'checkPreviewStale', message: /check preview expired/i },
+  )
+  assert.deepEqual(startCalls, [])
+  const fresh = await preview()
+  assert.ok(fresh.token)
+  assert.notEqual(fresh.token, first.token)
+  assert.deepEqual(fresh.commands, [{ role: 'verify', run: 'git status --short', cwd: checkout, timeout: 30 }])
+  assert.deepEqual(startCalls, [])
+  await flowMethods['flow/check/retry'](ctx, { ...retry, token: fresh.token })
+  assert.deepEqual(startCalls, [{ retry }])
 })
 
 test('flow/update and flow/customize route to FlowUpdates, not each other', async () => {

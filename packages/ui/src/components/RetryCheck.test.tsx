@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import type { FlowPreview } from '@harnessdesk/protocol'
 
+import { rejectionFor } from '../lib/transport'
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppStore } from '../state/store'
 import { RetryCheck, RunAgain } from './RetryCheck'
@@ -70,7 +71,40 @@ it('shows the command verbatim, and starts that check with the consent token the
   expect(button('Run again')!.disabled).toBe(false)
   act(() => button('Run again')!.click())
   await settle()
+  expect(previewFlowRetry).toHaveBeenCalledTimes(1)
   expect(retryFlowCheck).toHaveBeenCalledWith('run-1', 3, 'consent-1')
+  expect(retryFlowCheck).toHaveBeenCalledTimes(1)
+  expect(onClose).toHaveBeenCalledTimes(1)
+})
+
+it('lets the person recover an interrupted check from the open dialog after consent expires', async () => {
+  const { store, previewFlowRetry, retryFlowCheck } = storeWith(CONSENT)
+  const onClose = vi.fn()
+  let finishPreview!: (preview: FlowPreview) => void
+  const freshPreview = new Promise<FlowPreview>((resolve) => { finishPreview = resolve })
+  previewFlowRetry.mockResolvedValueOnce(CONSENT).mockReturnValueOnce(freshPreview)
+  const reason = 'The check preview expired or the check changed. Review the command again before running it.'
+  retryFlowCheck.mockRejectedValueOnce(rejectionFor({ code: 'checkPreviewStale', message: reason }))
+
+  await render(store, <RetryCheck run="run-1" card={3} onClose={onClose} />)
+  act(() => button('Run again')!.click())
+  await settle()
+  act(() => button('Run again')!.click())
+  await settle()
+  expect(retryFlowCheck.mock.calls).toEqual([['run-1', 3, 'consent-1']])
+  expect(button('Run again')!.disabled).toBe(true)
+  expect(previewFlowRetry.mock.calls).toEqual([['run-1', 3], ['run-1', 3]])
+
+  finishPreview({ ...CONSENT, token: 'consent-2' })
+  await settle()
+  expect(document.body.textContent).toContain(reason)
+  expect(document.body.textContent).toContain('pnpm verify --filter "app" — in /repo, 600s')
+  expect(retryFlowCheck).toHaveBeenCalledTimes(1)
+  expect(onClose).not.toHaveBeenCalled()
+  expect(button('Run again')!.disabled).toBe(false)
+  act(() => button('Run again')!.click())
+  await settle()
+  expect(retryFlowCheck.mock.calls).toEqual([['run-1', 3, 'consent-1'], ['run-1', 3, 'consent-2']])
   expect(onClose).toHaveBeenCalledTimes(1)
 })
 

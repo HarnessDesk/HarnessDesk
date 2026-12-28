@@ -3994,7 +3994,9 @@ A check that finished, or that the desk interrupted, can be run again from its
 row or its inspector while the Run is running or stalled. It asks first and
 shows the command exactly as it will run; the earlier result and its output are
 kept, and every result the desk recorded is listed under the check, with its
-output in the inspector. A Run that has settled or stopped refuses, says so, and
+output in the inspector. If the check preview expires or the check changes,
+the same dialog refreshes the preview and asks you to confirm again.
+A Run that has settled or stopped refuses, says so, and
 points to starting a new Run, without a retry action that could never apply.
 A wrapped Team also keeps its reason without a check retry action.
 
