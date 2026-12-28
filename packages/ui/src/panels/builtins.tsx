@@ -3,7 +3,7 @@ import { WorkChangesView, WorkActivityView } from '../components/WorkToolContent
 import { RunDetailsView } from './run-dock'
 import { Approvals } from '../components/Approvals'
 import { BrowserPane } from '../components/BrowserPane'
-import { Conversation } from '../components/Conversation'
+import { HeldConversation } from '../components/HeldConversation'
 import { AgentsView, TrajectoryView } from '../components/Details'
 import { FilePane } from '../components/FilePane'
 import { GitPane } from '../components/GitPane'
@@ -32,7 +32,7 @@ import {
 import { offeredHere } from '../lib/contributions'
 import { useSnapshot, useSessionKey } from '../state/context'
 import { resolveComponent } from '../slots/registry'
-import { EmptyState, FaultBoundary } from '../design'
+import { EmptyState } from '../design'
 import { useMount } from './mount'
 import { registerView, useShell } from './views'
 
@@ -95,8 +95,7 @@ const ConversationView = () => {
   return (
     <>
       {/* Held apart from the request beside it: one that waits on the person stays when the chat cannot be drawn. */}
-      <FaultBoundary part="conversation" size="area" subject={key} content={session}>
-      <Conversation
+      <HeldConversation
         header={mount?.area !== 'right'}
         mainContent={editor && key ? <EditorMain key={key} subject={`session:${key}`} runtime={session.runtime} root={session.cwd} /> : undefined}
         onChooseProject={shell.chooseProject}
@@ -104,7 +103,6 @@ const ConversationView = () => {
         onOpenUsage={shell.openUsage}
         onOpenRuntimes={shell.openRuntimes}
       />
-      </FaultBoundary>
       {mount?.area !== 'right' && <Approvals />}
     </>
   )

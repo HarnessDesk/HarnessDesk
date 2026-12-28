@@ -23,6 +23,9 @@ const asked = { id: 'ask-1', sessionId: 's1', requestedAt: 1, type: 'fileChange'
   { id: 'yes', label: 'Allow', intent: 'approve' }, { id: 'no', label: 'Reject', intent: 'deny' },
 ] } as unknown as Approval
 
+/** The desk's own question, which stands over the composer. */
+const push = { ...asked, id: 'push-1', type: 'permission', gateway: true, summary: 'Push the branch' } as unknown as Approval
+
 /** The tool the `area` scene opens on the right. */
 const BROKEN_TOOL = { kind: 'changes', label: 'Changes', icon: () => null, mounts: ['right'], defaultMount: 'right', component: Undrawable } as const
 
@@ -31,20 +34,22 @@ const Theme = () => { useTheme(); return null }
 
 /**
  * The real window with one thing in it that cannot be drawn:
- * `?faults=item`, `approval`, `area`, `page`, `dialog` or `window`.
+ * `?faults=item`, `approval`, `composer`, `area`, `page`, `dialog` or `window`.
  * Each is data the app cannot draw, or a part that throws, never a drawing of the notice.
  */
 export const FaultFrames = () => {
   const params = new URLSearchParams(window.location.search)
   const scene = params.get('faults') || 'item'
   const store = useMemo(() => {
-    const own = previewStore({ theme: params.get('theme') === 'dark' ? 'dark' : 'light', approvals: scene === 'approval' ? [{ key: KEY, approval: asked }] : [] })
+    const waiting = scene === 'approval' || scene === 'composer'
+    const own = previewStore({ theme: params.get('theme') === 'dark' ? 'dark' : 'light', approvals: waiting ? [{ key: KEY, approval: scene === 'composer' ? push : asked }] : [] })
     const now = own.getSnapshot()
     const main = show(now.workbench.main, now.workbench.main.focused, { kind: 'conversation', session: KEY })
-    const turns = [{ id: turnId('t-1'), ...(scene === 'approval' ? { status: 'inProgress', startedAt: 1 } : { status: 'completed', startedAt: 1, completedAt: 2 }),
+    const turns = [{ id: turnId('t-1'), ...(waiting ? { status: 'inProgress', startedAt: 1 } : { status: 'completed', startedAt: 1, completedAt: 2 }),
       items: scene === 'item' ? [items[0], broken, items[1]] : items }]
     own.patch({
-      layout: main, sessions: new Map(now.sessions).set(KEY, { ...now.sessions.get(KEY)!, turns, ...(scene === 'approval' ? { status: { type: 'running' } } : {}) } as unknown as Session),
+      ...(scene === 'composer' ? { switchingConversations: null as never } : {}),
+      layout: main, sessions: new Map(now.sessions).set(KEY, { ...now.sessions.get(KEY)!, turns, ...(waiting ? { status: { type: 'running' } } : {}) } as unknown as Session),
       workbench: { ...now.workbench, main, ...(scene === 'page' ? { navigation: { ...now.workbench.navigation, current: { kind: 'settings', route: { kind: 'section', section: 'general', focus: null } } } } : {}) } as typeof now.workbench,
     })
     if (scene === 'page') MAIN_PAGE_ENTRIES.settings = () => <Undrawable />

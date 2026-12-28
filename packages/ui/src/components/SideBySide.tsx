@@ -18,7 +18,7 @@ import { Approvals } from './Approvals'
 import type { SeatCeilingShown } from '../lib/ceilings'
 import { BrandMark } from './BrandIcons'
 import { CeilingChip } from './CeilingChip'
-import { Conversation } from './Conversation'
+import { HeldConversation } from './HeldConversation'
 import { SeatBrowser } from './SeatBrowser'
 import { useHeldHeight } from '../lib/held-height'
 import {
@@ -88,7 +88,7 @@ export const sideBySideTileEntry = (
       ? { ended: 'stopped' as const }
       : {}),
 })
-type ConversationProps = ComponentProps<typeof Conversation>
+type ConversationProps = ComponentProps<typeof HeldConversation>
 
 export const SideBySide = ({
   state,
@@ -438,7 +438,7 @@ export const SideBySide = ({
                       <SeatBrowser paneId={paneId} session={key} onFocus={focus} />
                     ) : (
                       <>
-                        <Conversation {...conversationProps} header={false} composer={shown.shown.length < 2} />
+                        <HeldConversation {...conversationProps} header={false} composer={shown.shown.length < 2} />
                         <Approvals />
                       </>
                     )}

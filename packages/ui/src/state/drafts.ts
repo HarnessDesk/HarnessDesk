@@ -25,6 +25,8 @@ export interface Draft {
   readonly refusal?: string
   /** Who a Team's message is for, so words that come back are never sent to more people than they were written for. */
   readonly to?: readonly SessionKey[]
+  /** What each of them was called, for one who has left by the time the words come back. */
+  readonly names?: Readonly<Record<string, string>>
 }
 
 export type RecoverableAttachment = Omit<DraftAttachment, 'id'> & { readonly id?: string }
@@ -97,7 +99,7 @@ const copyDraft = (draft: Draft): Draft => ({
   attachments: [...draft.attachments],
   ...(draft.imagesWillBeLostOnReload ? { imagesWillBeLostOnReload: true } : {}),
   ...(draft.refusal ? { refusal: draft.refusal } : {}),
-  ...(draft.to?.length ? { to: [...draft.to] } : {}),
+  ...(draft.to?.length ? { to: [...draft.to], ...(draft.names ? { names: draft.names } : {}) } : {}),
 })
 
 const parseDraft = (value: unknown): Draft | null => {
@@ -115,6 +117,7 @@ const parseDraft = (value: unknown): Draft | null => {
     ...(candidate.imagesWillBeLostOnReload === true ? { imagesWillBeLostOnReload: true } : {}),
     ...(typeof candidate.refusal === 'string' ? { refusal: candidate.refusal } : {}),
     ...(Array.isArray(candidate.to) && candidate.to.length > 0 && candidate.to.every(one => typeof one === 'string') ? { to: candidate.to as unknown as readonly SessionKey[] } : {}),
+    ...(candidate.names && typeof candidate.names === 'object' ? { names: Object.fromEntries(Object.entries(candidate.names).filter(([, name]) => typeof name === 'string')) } : {}),
   }
 }
 
@@ -246,7 +249,7 @@ export class Drafts {
                 attachments,
                 ...(live.imagesWillBeLostOnReload || imageOmitted ? { imagesWillBeLostOnReload: true } : {}),
                 ...(live.refusal ? { refusal: live.refusal } : {}),
-                ...(live.to?.length ? { to: live.to } : {}),
+                ...(live.to?.length ? { to: live.to, ...(live.names ? { names: live.names } : {}) } : {}),
               },
             }
           : {}),

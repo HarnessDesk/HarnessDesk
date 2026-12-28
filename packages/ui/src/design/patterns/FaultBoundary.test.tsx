@@ -3,7 +3,7 @@ import { flushSync } from 'react-dom'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { ActionError, FaultBoundary, faultRootOptions } from '../index'
+import { ActionError, Button, Dialog, FaultBoundary, faultRootOptions } from '../index'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -85,6 +85,8 @@ describe('trying again', () => {
     show('the end', false)
     act(() => vi.advanceTimersByTime(60_000))
     expect(host.textContent).toBe('the end')
+    // It stands for a while, and then nothing is left running.
+    act(() => vi.advanceTimersByTime(5_000))
     expect(vi.getTimerCount()).toBe(0)
   })
 
@@ -112,6 +114,54 @@ describe('trying again', () => {
     for (let at = 1; at <= 500; at++) { show(at); act(() => vi.advanceTimersByTime(20)) }
     expect(mounts).toBeLessThanOrEqual(12)
     expect(host.textContent).toBe('This part couldn’t be shown.Try again')
+  })
+
+  /** Draws at first, and fails once what it reads has come. */
+  const Reads = ({ mounted }: { mounted: () => void }) => {
+    const [read, setRead] = useState(false)
+    useEffect(() => { mounted(); const timer = setTimeout(() => setRead(true), 300); return () => clearTimeout(timer) }, [])
+    if (read) throw new Error(SECRET)
+    return <p>Reading…</p>
+  }
+
+  it('waits longer each time for a part that fails just after it was drawn', () => {
+    vi.useFakeTimers()
+    const mounted = vi.fn()
+    // Two minutes of new content, ten times a second.
+    for (let at = 0; at < 1_200; at++) {
+      act(() => root.render(<FaultBoundary part="message" subject="a" content={at}><Reads mounted={mounted} /></FaultBoundary>))
+      act(() => vi.advanceTimersByTime(100))
+    }
+    // The first, then after 1, 2, 4, 8, 16 and 30 seconds.
+    expect(mounted.mock.calls.length).toBeGreaterThan(5)
+    expect(mounted.mock.calls.length).toBeLessThanOrEqual(9)
+  })
+
+  it('starts from a short wait again once the part has stood for a while', () => {
+    vi.useFakeTimers()
+    const show = (content: number, bad: boolean) => act(() => root.render(<FaultBoundary part="message" subject="a" content={content}><Part bad={bad} /></FaultBoundary>))
+    show(0, true)
+    for (let at = 1; at <= 20; at++) { show(at, true); act(() => vi.advanceTimersByTime(1_000)) }
+    show(21, false)
+    act(() => vi.advanceTimersByTime(60_000))
+    expect(host.textContent).toBe('drawn')
+    act(() => vi.advanceTimersByTime(5_000))
+    show(22, true)
+    show(23, false)
+    act(() => vi.advanceTimersByTime(1_000))
+    expect(host.textContent).toBe('drawn')
+  })
+
+  it('does not offer a dialog’s answer for the moment its content stands', () => {
+    vi.useFakeTimers()
+    let offered = 0
+    const show = () => act(() => root.render(<Dialog title="Notes" onClose={() => {}} footer={<Button>Apply</Button>}><Reads mounted={() => {}} /></Dialog>))
+    const apply = () => [...document.querySelectorAll('button')].some(one => one.textContent === 'Apply')
+    show()
+    act(() => vi.advanceTimersByTime(400))
+    expect(apply()).toBe(false)
+    for (let at = 0; at < 200; at++) { show(); act(() => vi.advanceTimersByTime(50)); if (apply()) offered++ }
+    expect(offered).toBe(0)
   })
 
   it('leaves the keyboard on the button through a try that fails, and in the pane after one that works', () => {
@@ -155,6 +205,7 @@ describe('the log', () => {
 })
 
 it('tells its owner when it holds a fault and when it is over, and draws the owner’s own notice', () => {
+  vi.useFakeTimers()
   const told = vi.fn()
   const show = (bad: boolean) => act(() => root.render(<FaultBoundary part="approval" onFault={told}
     fallback={({ label, again }) => <ActionError action={{ label, onSelect: again }}>Its own words.</ActionError>}><Part bad={bad} /></FaultBoundary>))
@@ -166,5 +217,8 @@ it('tells its owner when it holds a fault and when it is over, and draws the own
   show(false)
   press('Try again')
   expect(host.textContent).toBe('drawn')
+  // Over once it has stood for a while, not the moment it was drawn.
+  expect(told.mock.lastCall).toEqual([true])
+  act(() => vi.advanceTimersByTime(5_000))
   expect(told.mock.lastCall).toEqual([false])
 })

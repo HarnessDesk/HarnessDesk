@@ -9,9 +9,11 @@ import { AppStore } from '../state/store'
 import { SideBySide } from './SideBySide'
 import sheet from './SideBySide.module.css?raw'
 
+const undrawable = vi.hoisted(() => ({ key: '' }))
 vi.mock('./Conversation', () => ({
   Conversation: ({ header, composer }: { header?: boolean; composer?: boolean }) => {
     const pane = usePane()
+    if (undrawable.key && String(pane?.sessionKey) === undrawable.key) throw new TypeError('no')
     const here = useContext(KeyboardHereContext)
     return <div data-testid="conversation-body" data-pane-id={pane?.paneId} data-session-key={pane?.sessionKey} data-header={String(header ?? true)} data-keyboard-here={String(here)} data-composer={String(composer ?? true)}>
       <textarea aria-label="Message" />
@@ -177,6 +179,17 @@ it('renders one line with a tile badge, identity, state dot, globe and more menu
   click(text(document.body.querySelector('[role="menu"]')!, 'Take off the grid'))
   expect(container.querySelectorAll('[data-slot="side-by-side-tile"]')).toHaveLength(1)
   expect(text(container, 'Waiting')).toBeTruthy()
+})
+
+it('keeps a tile’s request, and every other tile, when one conversation cannot be drawn', () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  undrawable.key = String(keys[0])
+  try {
+    const { container } = mount()
+    expect([...container.querySelectorAll('[data-slot="fault"]')].map(one => one.textContent)).toEqual(['This part couldn’t be shown.Try again'])
+    expect(container.querySelectorAll('[data-testid="approvals"]').length).toBeGreaterThanOrEqual(2)
+    expect([...container.querySelectorAll('[data-testid="conversation-body"]')].map(one => one.getAttribute('data-session-key'))).toEqual([String(keys[1])])
+  } finally { undrawable.key = '' }
 })
 
 it('mounts the existing conversation and approvals in each tile scope', () => {

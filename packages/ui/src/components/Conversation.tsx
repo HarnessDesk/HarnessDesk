@@ -103,6 +103,7 @@ import { TurnWork } from './TurnWork'
 import { GoalBar, JobsBar } from './SessionBars'
 import { ConversationMap } from './ConversationMap'
 import { MessageQueue } from './MessageQueue'
+import { StopTurn } from './StopTurn'
 import { MissingFromCopy, MissingFromCopyStatus } from './MissingFromCopy'
 import { RemoveWorktree } from './RemoveWorktree'
 import { BringHome } from './BringHome'
@@ -1071,9 +1072,11 @@ export const Conversation = ({
             summoned from the ⋯ menu, and the header wears a chip while any
             are listed. */}
         <PaneColumn inset="bars" className={styles.bars}>
-          <JobsBar />
-          <GoalBar />
-          <MessageQueue />
+          <FaultBoundary part="bars" subject={key} content={session}>
+            <JobsBar />
+            <GoalBar />
+            <MessageQueue />
+          </FaultBoundary>
         </PaneColumn>
         <PaneColumn inset="docked"><ReadingMeasure><Approvals placement="docked" gatewayOnly /></ReadingMeasure></PaneColumn>
         {/* The composer, or the reason there is not one. A conversation whose
@@ -1087,7 +1090,10 @@ export const Conversation = ({
         ) : session?.continueFromCopy && key ? (
           <ConversationComposerFrame replacement={<Button onClick={() => void store.handOff(session.runtime, 'transcript', key)}>Continue in a new chat</Button>} />
         ) : sessionCannotRun ? ((items.length > 0 || lineage) && <ConversationComposerFrame replacement={<Text as="div" role="prose" ink="secondary">{unavailableSessionMessage}</Text>} />) : (
-          <Composer onChooseProject={onChooseProject} openModelRef={openModel} />
+          // The question and the bars above are not the composer's to take along, and Stop stays in its place.
+          <FaultBoundary part="composer" subject={key} content={session} frame={notice => <ConversationComposerFrame replacement={<>{notice}<StopTurn /></>} />}>
+            <Composer onChooseProject={onChooseProject} openModelRef={openModel} />
+          </FaultBoundary>
         )}
       </ConversationDock>}
       </>}

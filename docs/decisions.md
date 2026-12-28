@@ -27,11 +27,18 @@ error catches it. In its place stand one sentence and one button.
   answer changes many times a second. Trying at each change would draw and fail
   without end; never trying would leave a broken row after the answer was whole.
   The wait starts at a second and doubles to thirty, and the newest content always
-  gets its turn. Another conversation or page is tried at once.
+  gets its turn. Another conversation or page is tried at once. A part that failed
+  just after it was drawn counted as mended, so the wait never grew and its button
+  came and went. It counts as good when it has stood for three seconds.
 - **A request nobody can read is not answered.** It keeps its place in the queue
   and in Needs you, and offers neither Allow nor Reject: a yes or a no to unknown
   words is a guess. Stop is the one way on, so its card stands at the top of the
   pane. At the bottom, where a request belongs, it covered Stop in a narrow pane.
+- **A request never goes because something beside it failed.** The desk's question,
+  the bars and Stop lived inside what broke with the composer. They are apart from
+  it now, and a conversation that fails whole is replaced by a notice with its
+  question and Stop. A Team shows one request at a time, so one nobody can read
+  hid the next: it says who asks, and the next stands under it.
 - **A dialog closes as it always did, without its answers.** The cross stays and
   the buttons that answer go. For a question that comes as a dialog, the cross
   is its no.
@@ -41,8 +48,12 @@ error catches it. In its place stand one sentence and one button.
   line instead, and the log keeps no source for it.
 - **A Team's message is kept like a chat's.** It lived only in the pane, so a pane
   drawn again lost it. It now comes back with the members it was for, and Send
-  waits until the Team's members are known: sent earlier, words for one member
-  would have gone to all.
+  waits until the Team's members are known.
+- **A kept message never gets more readers.** A member who left was dropped from
+  the audience, and nobody chosen means everybody: words for one went to all. Who
+  has left stays named, and Send waits for the person. The same holds when one of
+  several has left. Sending to the rest at once would have been quicker, but the
+  words were written for them together, so the person takes the name off first.
 
 Rule: a new place where a person would see a whole thing missing gets
 `FaultBoundary`; no screen catches errors of its own.

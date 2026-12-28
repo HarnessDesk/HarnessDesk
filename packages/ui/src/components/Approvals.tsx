@@ -330,6 +330,8 @@ const unsentReasons = new WeakMap<AppSnapshot['approvals'][number], string>()
 
 interface ApprovalsProps {
   requester?: { name: string; mark?: ReactNode; open: () => void }
+  /** Told when the request in front cannot be drawn, and when it can again. */
+  onFault?: (held: boolean) => void
   /** Gateway questions are rendered in the conversation's existing dock. */
   gatewayOnly?: boolean
   placement?: 'overlay' | 'docked'
@@ -353,7 +355,7 @@ interface ApprovalsProps {
  * visible and leaves that false. For a caller replacing a focused composer,
  * a key already on its way from that sentence is not an answer (`TYPED_THROUGH_MS`).
  */
-export const Approvals = ({ placement = 'overlay', takeFocus = false, requester, gatewayOnly = false }: ApprovalsProps = {}) => {
+export const Approvals = ({ placement = 'overlay', takeFocus = false, requester, onFault, gatewayOnly = false }: ApprovalsProps = {}) => {
   const { approvals } = useSnapshot()
   const key = useSessionKey()
   /* The focused pane, or the main area's while a side panel holds the focus (#2382). */
@@ -396,7 +398,7 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
      the queue, and nothing on it answers. Since it cannot be refused either,
      the composer's Stop is the one way on, so the card keeps clear of it. */
   return (
-    <FaultBoundary part="approval" subject={request && `${key}:${request.approval.id}`} content={request} fallback={({ label, again }) => request && (
+    <FaultBoundary part="approval" subject={request && `${key}:${request.approval.id}`} content={request} onFault={onFault} fallback={({ label, again }) => request && (
       <ApprovalDialog
         title="This request couldn’t be shown."
         icon={<AlertIcon />}
@@ -406,12 +408,17 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
         actions={[{ id: 'again', label, placement: 'safe', onSelect: again }]}
         placement={placement}
         clearComposer
-      >{null}</ApprovalDialog>
+      >{requester && <Requester {...requester} />}</ApprovalDialog>
     )}>
       <ApprovalCard placement={placement} takeFocus={takeFocus} requester={requester} mine={mine} focused={focused} typedThrough={typedThrough} lastTyped={lastTyped} />
     </FaultBoundary>
   )
 }
+
+/** Who asks, where the card stands among several agents. */
+const Requester = ({ name, mark, open }: NonNullable<ApprovalsProps['requester']>) => (
+  <ApprovalMeta label={mark ? <>{mark}<span className="sr-only">From</span></> : 'From'} kind="person"><Text>{sanitizeText(name)}</Text><Button variant="link" size="inline-link" onClick={open}>Open conversation</Button></ApprovalMeta>
+)
 
 const ApprovalCard = ({ placement, takeFocus, requester, mine, focused, typedThrough, lastTyped }: Required<Pick<ApprovalsProps, 'placement' | 'takeFocus'>> & Pick<ApprovalsProps, 'requester'> & {
   readonly mine: AppSnapshot['approvals']
@@ -686,7 +693,7 @@ const ApprovalCard = ({ placement, takeFocus, requester, mine, focused, typedThr
       /* A grant of browser access has no default answer: every answer is drawn alike (blind test K13). */
       emphasis={approval.type === 'permission' && approval.browser && approval.browser.kind !== 'handoff' ? 'even' : 'primary'}
     >
-          {requester && <ApprovalMeta label={requester.mark ? <>{requester.mark}<span className="sr-only">From</span></> : 'From'} kind="person"><Text>{sanitizeText(requester.name)}</Text><Button variant="link" size="inline-link" onClick={requester.open}>Open conversation</Button></ApprovalMeta>}
+          {requester && <Requester {...requester} />}
           {approval.extraGrants?.map((fact, index) => <div key={`grant-${index}`}><ApprovalReason>{sanitizeText(fact.label)}</ApprovalReason><ApprovalCode>{sanitizeText(fact.value)}</ApprovalCode></div>)}
           {approval.type === 'command' && (
             <CommandBody

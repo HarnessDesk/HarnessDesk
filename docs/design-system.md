@@ -2049,12 +2049,15 @@ It tries again by itself when there is reason to. Another `subject` (another
 conversation, another page) is drawn at once. New `content` for the same
 subject gets a try too, but an answer that streams brings new content many
 times a second, so those tries wait, longer each time one fails; the newest
-content always gets its turn. With nothing new, nothing is tried.
+content always gets its turn. With nothing new, nothing is tried. A part that
+fails again just after it was drawn has not stood, so its wait goes on growing.
 
 `children` may be a function, so that what a caller works out while drawing
 is held as well. `fallback` is for a part that must keep its own shape, such
 as a request that stays a request; it is told the sentence and the button.
-`onFault` tells the owner, so an answer nobody could read is not offered.
+`frame` puts the notice itself among what must stay, such as Stop. `onFault`
+tells the owner, so an answer nobody could read is not offered; the fault is
+over for the owner when the part has stood for a while.
 
 ### `FileChangeChip`
 

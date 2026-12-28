@@ -7,6 +7,8 @@ import { ActionError } from './ActionError'
 /** How long new content waits for its try after a failed one. It doubles while the tries go on failing. */
 const FIRST_WAIT_MS = 1_000
 const LONGEST_WAIT_MS = 30_000
+/** How long a part has to stand, once drawn again, before its fault counts as over. */
+const STANDS_MS = 3_000
 
 /** `item`: one message or card. `area`: a sidebar, a pane, a page, a dialog's content. `window`: all of it. */
 export type FaultSize = 'item' | 'area' | 'window'
@@ -75,14 +77,17 @@ const Notice = ({ size, fault, box }: { readonly size: FaultSize; readonly fault
  * conversation, another page) is drawn at once. New `content` for the same
  * subject gets a try too, but an answer that streams brings new content many
  * times a second, so those tries wait, longer each time one fails; the newest
- * content always gets its turn. With nothing new, nothing is tried.
+ * content always gets its turn. With nothing new, nothing is tried. A part that
+ * fails again just after it was drawn has not stood, so its wait goes on growing.
  *
  * `children` may be a function, so that what a caller works out while drawing
  * is held as well. `fallback` is for a part that must keep its own shape, such
  * as a request that stays a request; it is told the sentence and the button.
- * `onFault` tells the owner, so an answer nobody could read is not offered.
+ * `frame` puts the notice itself among what must stay, such as Stop. `onFault`
+ * tells the owner, so an answer nobody could read is not offered; the fault is
+ * over for the owner when the part has stood for a while.
  */
-export const FaultBoundary = ({ part, size = 'item', subject, content, onFault, fallback, reload = () => window.location.reload(), children }: {
+export const FaultBoundary = ({ part, size = 'item', subject, content, onFault, fallback, frame, reload = () => window.location.reload(), children }: {
   /** Which part this is, for the log: a fixed word of ours, never something from the content. */
   readonly part: string
   readonly size?: FaultSize
@@ -90,6 +95,7 @@ export const FaultBoundary = ({ part, size = 'item', subject, content, onFault, 
   readonly content?: unknown
   readonly onFault?: (held: boolean) => void
   readonly fallback?: (fault: Fault) => ReactNode
+  readonly frame?: (notice: ReactNode) => ReactNode
   readonly reload?: () => void
   readonly children: ReactNode | (() => ReactNode)
 }) => {
@@ -101,6 +107,18 @@ export const FaultBoundary = ({ part, size = 'item', subject, content, onFault, 
   const wait = useRef(0)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const logged = useRef<string | null>(null)
+  /** Runs while a part drawn again has yet to stand, and `told` while the owner takes it for held. */
+  const stands = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const told = useRef<{ readonly subject: unknown } | null>(null)
+
+  const over = (): void => {
+    clearTimeout(stands.current)
+    stands.current = undefined
+    wait.current = 0
+    if (!told.current) return
+    told.current = null
+    onFault?.(false)
+  }
 
   const again = (): void => {
     clearTimeout(timer.current)
@@ -111,27 +129,34 @@ export const FaultBoundary = ({ part, size = 'item', subject, content, onFault, 
     setAttempt(was => was + 1)
   }
   const caught = (error: unknown): void => {
-    const first = failed.current === null
+    clearTimeout(stands.current)
+    stands.current = undefined
     failed.current = { attempt, at: Date.now(), subject, content }
     wait.current = Math.min(LONGEST_WAIT_MS, wait.current * 2 || FIRST_WAIT_MS)
     const kind = kindOf(error)
     if (logged.current !== kind) logFault(part, error)
     logged.current = kind
     setHeld({ load: loadFailed(error) })
-    if (first) onFault?.(true)
+    if (told.current && Object.is(told.current.subject, subject)) return
+    told.current = { subject }
+    onFault?.(true)
   }
   // A catch is told before this runs, so a try that did not fail is one that was drawn.
   useLayoutEffect(() => {
     if (!failed.current || failed.current.attempt === attempt) return
     failed.current = null
-    wait.current = 0
     if (box.current?.contains(document.activeElement)) box.current.parentElement?.closest<HTMLElement>('[tabindex]')?.focus({ preventScroll: true })
     setHeld(null)
-    onFault?.(false)
+    // Another subject has no failed try behind it, and so nothing to wait for.
+    if (wait.current === 0) over()
+    else stands.current = setTimeout(over, STANDS_MS)
   }, [attempt]) // eslint-disable-line react-hooks/exhaustive-deps
   useLayoutEffect(() => {
     const last = failed.current
-    if (!last) return
+    if (!last) {
+      if (told.current && !Object.is(told.current.subject, subject)) over()
+      return
+    }
     if (!Object.is(last.subject, subject)) {
       wait.current = 0
       logged.current = null
@@ -142,15 +167,16 @@ export const FaultBoundary = ({ part, size = 'item', subject, content, onFault, 
       else timer.current = setTimeout(again, left)
     }
   }, [subject, content]) // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => () => { clearTimeout(timer.current); timer.current = undefined }, [])
+  useEffect(() => () => { clearTimeout(timer.current); timer.current = undefined; clearTimeout(stands.current); stands.current = undefined }, [])
 
   const whole = size === 'window'
   const fault: Fault | null = held && {
     sentence: whole ? 'This window couldn’t be shown.' : 'This part couldn’t be shown.',
     ...(whole || held.load ? { label: 'Reload', again: reload } : { label: 'Try again', again }),
   }
+  const notice = fault && !fallback && <Notice size={size} fault={fault} box={box} />
   return <>
-    {fault && (fallback ? fallback(fault) : <Notice size={size} fault={fault} box={box} />)}
+    {fault && fallback ? fallback(fault) : notice && frame ? frame(notice) : notice}
     <Catcher key={attempt} onCatch={caught}>{typeof children === 'function' ? <Draw draw={children} /> : children}</Catcher>
   </>
 }

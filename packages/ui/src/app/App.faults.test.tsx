@@ -21,6 +21,18 @@ vi.mock('../components/Markdown', async original => {
   } }
 })
 vi.mock('../components/ConversationMap', () => ({ ConversationMap: () => { breaks('transcript'); return null } }))
+vi.mock('../components/Composer', async original => {
+  const own = await original<typeof import('../components/Composer')>()
+  return { ...own, Composer: (props: Parameters<typeof own.Composer>[0]) => { breaks('composer'); return <own.Composer {...props} /> } }
+})
+vi.mock('../components/SessionBars', async original => {
+  const own = await original<typeof import('../components/SessionBars')>()
+  return { ...own, JobsBar: () => { breaks('bars'); return <own.JobsBar /> } }
+})
+vi.mock('../components/use-conversation-top-bar', async original => {
+  const own = await original<typeof import('../components/use-conversation-top-bar')>()
+  return { ...own, useConversationTopBar: (...words: Parameters<typeof own.useConversationTopBar>) => { breaks('conversation'); return own.useConversationTopBar(...words) } }
+})
 vi.mock('../components/Sidebar', async original => {
   const own = await original<typeof import('../components/Sidebar')>()
   return { ...own, Sidebar: () => { breaks('sidebar'); return <nav>Every conversation</nav> } }
@@ -67,6 +79,10 @@ const type = (words: string) => act(() => {
   Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(message(), words)
   message().dispatchEvent(new Event('input', { bubbles: true }))
 })
+
+const asked0 = { sessionId: 's1', requestedAt: 1, actions: [], options: [
+  { id: 'yes', label: 'Allow', intent: 'approve' }, { id: 'no', label: 'Reject', intent: 'deny' },
+] }
 
 /** A chat still running, with one answer that cannot be drawn beside one that can. */
 const open = async (over: Parameters<typeof previewStore>[0] = {}) => {
@@ -147,6 +163,36 @@ it('leaves the window when a Settings page cannot be drawn, and another page tri
   expect(message().value).toBe('Half a sentence I')
 })
 
+/** The desk's own question, which stands in the dock over the composer. */
+const push = { ...asked0, id: 'gw', type: 'permission', gateway: true, summary: 'Push the branch' } as unknown as Approval
+
+for (const part of ['composer', 'bars', 'conversation']) it(`keeps the desk’s question and Stop when the ${part} cannot be drawn`, async () => {
+  const { store } = await open()
+  const respond = vi.fn(async () => undefined), interrupt = vi.fn(async () => undefined)
+  store.respondToApproval = respond as unknown as typeof store.respondToApproval
+  store.interrupt = interrupt as unknown as typeof store.interrupt
+  type('Half a sentence I')
+  await act(async () => store.patch({ approvals: [{ key: KEY, approval: push }] }))
+  broken.parts.add(part)
+  act(() => store.patch({}))
+  await settle()
+  expect(said()).toEqual(['This part couldn’t be shown.Try again'])
+  const cards = [...document.querySelectorAll<HTMLElement>('[data-slot="approval-card"]')]
+  expect(cards).toHaveLength(1)
+  expect(cards[0]!.textContent).toContain('Push the branch')
+  if (part !== 'conversation') expect(box.textContent).toContain('The build is green.')
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 700)) })
+  const stop = [...box.querySelectorAll<HTMLButtonElement>('[data-slot="workbench-main"] button')].filter(one => /^Stop/.test(one.getAttribute('aria-label') ?? one.textContent ?? ''))
+  expect(stop).toHaveLength(1)
+  await act(async () => stop[0]!.click())
+  expect(interrupt).toHaveBeenCalledWith(KEY)
+  await act(async () => [...cards[0]!.querySelectorAll('button')].find(one => one.textContent!.startsWith('Allow'))!.click())
+  expect(respond).toHaveBeenCalled()
+  broken.parts.clear()
+  act(() => button('Try again')!.click())
+  expect(message().value).toBe('Half a sentence I')
+})
+
 it('offers a reload for a page whose file is gone after an update', async () => {
   const { store } = await open()
   const own = MAIN_PAGE_ENTRIES.dashboard!
@@ -193,9 +239,7 @@ for (const part of ['dialog', 'dialog content']) it(`closes a ${part} that canno
 })
 
 /** The change list is missing, so the card's own body throws. */
-const asked = { id: 'ask-1', sessionId: 's1', requestedAt: 1, type: 'fileChange', changes: null, actions: [], options: [
-  { id: 'yes', label: 'Allow', intent: 'approve' }, { id: 'no', label: 'Reject', intent: 'deny' },
-] } as unknown as Approval
+const asked = { ...asked0, id: 'ask-1', type: 'fileChange', changes: null } as unknown as Approval
 
 it('keeps a request that cannot be drawn in its place, with no way to allow it, and Stop working', async () => {
   const { store } = await open()
