@@ -3,6 +3,7 @@ import { sessionVisible } from '../state/session-visible'
 import { isChatFolder, requiresWorkspaceOpen } from '../lib/chats'
 import { conversationOrder, type ConversationAttention } from '../lib/conversation-order'
 import { useHeldOrder } from '../lib/held-order'
+import { onWindowReturn } from '../lib/window-return'
 import { useRowRoom, type FoldedList } from '../lib/row-room'
 import { selectOnFocus } from '../lib/select-on-focus'
 import { teamsInput } from '../lib/teams-snapshot'
@@ -1898,6 +1899,18 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
   const unfinished = ({ worktree }: SessionSummary): boolean => worktree !== undefined && worktree.state !== 'removed' && !worktree.done
     && !(worktree.madeFor && listed.has(sessionKey(worktree.madeFor.runtime, worktree.madeFor.sessionId)))
 
+  /* What was merged outside a turn is heard of when somebody looks: at the
+     window again, or at the whole list. One listing of the open project says
+     it for every chat in it. */
+  useEffect(() => {
+    let asking = false
+    return onWindowReturn(() => {
+      if (asking) return
+      asking = true
+      void store.loadWorktrees().finally(() => { asking = false })
+    })
+  }, [store])
+
   const arrange = useArrangeProjects(groups, near, snapshot.listPrefs.pinned, snapshot.workspace, store, setAnnouncement)
   const drag = projectDragHandlers(dragging, over, near, arrange, setDragging, setOver)
 
@@ -2055,6 +2068,7 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
                   setNavigationTarget({ root: group.root, index: firstNewIndex, from: event.currentTarget, list })
                 }
                 store.setProjectExpanded([group.root, ...group.folders], !expanded)
+                if (!expanded && group === currentGroup) void store.loadWorktrees()
               }} /> : undefined}
             renderRow={(row, index) => {
               if (row.kind === 'session') return <SessionRow key={row.summary.id} summary={row.summary} now={now} onDelete={setDeleting} suppressSelection={suppressSelection} multiSelected={selection.size ? selection.has(String(sessionKey(row.summary.runtime, row.summary.id))) : undefined} onSelectionMenu={selection.size > 1 ? selectionMenu.open : undefined} onPick={pickSession} virtualKey={`session:${row.summary.runtime}:${row.summary.id}`} virtualIndex={index} virtualCount={rows.length} repeat={repeats.get(String(sessionKey(row.summary.runtime, row.summary.id)))} tell={tells.get(String(sessionKey(row.summary.runtime, row.summary.id)))}

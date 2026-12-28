@@ -404,6 +404,7 @@ it('moves into an unmounted windowed conversation and mounts it before focusing'
   const listeners = new Set<() => void>()
   const store = {
     subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener) }, getSnapshot: () => snapshot,
+    loadWorktrees: async () => {},
     setProjectExpanded: (folders: readonly string[]) => {
       snapshot = { ...snapshot, listPrefs: { ...snapshot.listPrefs, expandedProjects: folders } }
       listeners.forEach((listener) => listener())
@@ -710,6 +711,7 @@ const treeWith = (
     getSnapshot: () => snapshot,
     toggleCollapsed: vi.fn(),
     setOthersOpen: vi.fn(),
+    loadWorktrees: async () => {},
     setProjectExpanded: (folders: readonly string[], expanded: boolean) => {
       snapshot = { ...snapshot, listPrefs: { ...snapshot.listPrefs, expandedProjects: expanded ? [...folders] : [] } }
       listeners.forEach((listener) => listener())

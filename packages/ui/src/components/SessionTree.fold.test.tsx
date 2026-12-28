@@ -243,6 +243,27 @@ it('holds back nothing the person asked for: a search, older chats, another agen
   expect(shown()).toContain('older')
 })
 
+it('asks once about the open project’s worktrees when the window is back in front, and when its list is opened', async () => {
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+  const { store, request } = desk([...chats(9), ...chats(9, 'site', at('/site'))])
+  const asked = () => request.mock.calls.filter(([method]) => method === 'worktree/list').map(([, params]) => (params as { root: string }).root)
+  await draw(store)
+  expect(asked()).toEqual([])
+  // One return can be told twice.
+  await step(() => { document.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new Event('focus')) })
+  expect(asked()).toEqual(['/shop'])
+  await step(() => { window.dispatchEvent(new Event('focus')) })
+  expect(asked()).toEqual(['/shop', '/shop'])
+  request.mockClear()
+  const more = () => [...host.querySelectorAll<HTMLButtonElement>('button')].filter((one) => /^Show (more|less)$/.test(one.textContent?.trim() ?? ''))
+  await step(() => more()[0]!.click())
+  expect(asked()).toEqual(['/shop'])
+  // Not when it is closed again, and not for a project that is not open.
+  await step(() => more()[0]!.click())
+  await step(() => more()[1]!.click())
+  expect(asked()).toEqual(['/shop'])
+})
+
 it('changes no row under the pointer when the window changes height', async () => {
   rowsHigh = 10 + FURNITURE
   await draw(desk(chats(20)).store)
