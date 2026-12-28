@@ -7,11 +7,9 @@ import {
   AGENT_NAME_LIMIT,
   BriefNotHandedOverError,
   isCeilingLevel,
-  isBlocked,
   isNarrowed,
   OptionRefusedError,
   parseGrant,
-  remainingOf,
   SeatRefusedError,
   UNREADABLE_GRANT,
   type AgentDefinition,
@@ -58,6 +56,7 @@ import { isReservedId, reservedIdText } from '../agent-seating-file.js'
 import { HeldRefusal, keepHeldSeat } from '../ceilings/held-seat.js'
 import type { SeatHold } from '../ceilings/hold.js'
 import { unattendedPolicy, unheldPolicy } from '../ceilings/policy.js'
+import { modelLimitsOf } from '../usage/limit-reading.js'
 import {
   agentOrder,
   blockedPlan,
@@ -139,7 +138,7 @@ export const agentMethods = {
       const runtime = ctx.runtimes.get(id)
       if (runtime) await ctx.runtimes.prepareIntent?.(runtime).catch(() => {})
     }))
-    const desk = await readDesk(ctx, candidates, params.intent !== 'start')
+    const desk = await readDesk(ctx, candidates, { background: params.intent !== 'start' })
     const words = wordsFor(ctx, desk.catalogues, desk.registryNames)
     await verifyWorkspaceSelection(params.expectedFolder, params.intent === 'start' ? CONFINE_DEADLINE_MS : undefined)
     return weighed.map((one): SeatPlan => {
@@ -628,7 +627,7 @@ export async function seatAgent(
       await ctx.runtimes.prepareIntent?.(runtime).catch(() => {})
     }
   }))
-  const desk = await readDesk(ctx, candidates)
+  const desk = await readDesk(ctx, candidates, { unattended: context.unattended })
   const offers = nativeServerOffers(ctx, definition, desk.offers)
   const words = wordsFor(ctx, desk.catalogues, desk.registryNames)
   const said = (values: readonly PassedOver[]) => values.map((one) => candidateOf(one, words))
@@ -1210,6 +1209,11 @@ interface Desk {
   readonly registryNames: ReadonlyMap<string, string>
 }
 
+interface SeatReadOptions {
+  readonly background?: boolean
+  readonly unattended?: boolean
+}
+
 /**
  * What this desk can seat on each runtime the candidates name, read from the
  * desk itself — never assumed, and never a failed read passed off as an answer.
@@ -1228,8 +1232,8 @@ interface Desk {
  *   about the runtime is read, and it is not waited for past it.
  * - **Signed in** is the accounts plane: an account on it, or an agent that keeps
  *   its own credential where the desk cannot see it and so never asks for one.
- * - **Spent** is the usage the desk already reads, judged by the one rule every
- *   surface uses (`isBlocked`): an account-wide window, never one model's.
+ * - **Spent** is the runtime's binding window after known model stops are
+ *   set aside. An unplaced spent scope always holds unattended seating.
  * - **Models** is the runtime's own list, or null when it could not be read —
  *   never empty for unread, which the chooser would take for "offers none",
  *   and which is exactly what a picker's list says about an agent that never
@@ -1237,7 +1241,7 @@ interface Desk {
  * - **Efforts** are null: a runtime declares them per session, so they are held
  *   to account once the seat is open, not guessed at here.
  */
-export const readDesk = async (ctx: HostContext, candidates: readonly FlowSeat[], background = false): Promise<Desk> => {
+export const readDesk = async (ctx: HostContext, candidates: readonly FlowSeat[], options: SeatReadOptions = {}): Promise<Desk> => {
   const ids = [...new Set(candidates.map((one) => one.runtime))]
   const runtimes: AgentRuntime[] = []
   /*
@@ -1275,7 +1279,7 @@ export const readDesk = async (ctx: HostContext, candidates: readonly FlowSeat[]
   // once it actually needs `reports`, near the end of its own reads, so the
   // two run concurrently.
   const reports = usageWithin(ctx, runtimes, deadline)
-  const reads = runtimes.map((runtime) => offerOf(ctx, runtime, reports, deadline, background))
+  const reads = runtimes.map((runtime) => offerOf(ctx, runtime, reports, deadline, options))
   // Every read settles before anything is answered, a failure included.
   // `Promise.all` gives up at the first read that throws, and this call would
   // then return with the usage read, and every other runtime's reads, still
@@ -1352,7 +1356,7 @@ export const offerOf = async (
   runtime: AgentRuntime,
   reports: Promise<readonly UsageReport[]>,
   deadline: number,
-  background = false,
+  options: SeatReadOptions = {},
 ): Promise<{ readonly offer: SeatOffer; readonly catalogue: readonly ModelInfo[] | null }> => {
   const id = String(runtime.info.id)
   // Nothing else is read about a runtime that cannot open a conversation; the chooser stops at why.
@@ -1383,7 +1387,7 @@ export const offerOf = async (
   let signedIn = true
   // An agent that keeps its own credential is never asked to sign in here.
   if (ctx.runtimes.infoOf(runtime).capabilities.account !== false) {
-    const account = await within(() => readRuntimeAccount(runtime, background), deadline)
+    const account = await within(() => readRuntimeAccount(runtime, options.background ?? false), deadline)
     if (account.settled === 'late') return only({ runtime: id, silent: deadline, ...unread })
     if (account.settled === 'error') {
       return only({ runtime: id, unavailable: `its account could not be read — ${messageOf(account.error)}`, ...unread })
@@ -1395,6 +1399,7 @@ export const offerOf = async (
   const catalogue = await catalogueOf(runtime, deadline)
   const resolved = await reports
   const report = resolved.find((one) => one.runtime === runtime.info.id)
+  const limits = report ? modelLimitsOf(report, catalogue, options.unattended ?? false) : null
   return {
     offer: {
       runtime: id,
@@ -1420,28 +1425,14 @@ export const offerOf = async (
           }
         : {}),
       signedIn,
-      spent: report ? isBlocked(report) : false,
-      spentModels: report ? spentModelIdsOf(report, catalogue) : [],
+      spent: limits?.spent ?? false,
+      spentModels: limits?.spentModels ?? [],
+      ...(options.unattended ? { holdUnspecifiedModel: true as const } : {}),
       holds: Object.keys(ctx.runtimes.infoOf(runtime).ceilings ?? {}).filter(isCeilingLevel),
     },
     catalogue,
   }
 }
-
-/**
- * Resolve the report's own spent scopes to candidate model ids. A runtime
- * can report the scope by id or by a display name shared by aliases. Without
- * a catalogue, keep the scope for an exact id match. Another sign-in's
- * figures (`unverified`) never decide a seat.
- */
-const spentModelIdsOf = (report: UsageReport, catalogue: readonly ModelInfo[] | null): readonly string[] =>
-  report.lanes.flatMap((lane) => {
-    const scope = lane.scope
-    if (!scope || lane.placeholder === true) return []
-    if (remainingOf(lane) !== 0) return []
-    if (catalogue === null || catalogue.some((model) => model.id === scope)) return [scope]
-    return catalogue.filter((model) => model.displayName === scope).map((model) => model.id)
-  })
 
 /**
  * The models a runtime offers, or null when it could not say — failing, or
@@ -1501,7 +1492,7 @@ export const previewAgent = async (
     const runtime = ctx.runtimes.get(id)
     if (runtime) await ctx.runtimes.prepareIntent?.(runtime).catch(() => {})
   }))
-  const desk = await readDesk(ctx, [...list.seats, ...entry.definition.prefer])
+  const desk = await readDesk(ctx, [...list.seats, ...entry.definition.prefer], { unattended: options.unattended })
   const words = wordsFor(ctx, desk.catalogues, desk.registryNames)
   // A role's own explicit `seats:` reads like `prefer` here: `SeatPlan.from` tells
   // a person "the machine" or "the Agent" chose this list, and a role's own list is

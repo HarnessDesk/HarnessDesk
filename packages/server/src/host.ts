@@ -316,7 +316,7 @@ import {
   type RemoteEventsSource,
 } from './ledger/index.js'
 import type { UsageMeter } from './usage/meter.js'
-import { allowanceOfReport, limitReadingOf } from './usage/limit-reading.js'
+import { allowanceOfReport, limitReadingOf, type ModelSelection } from './usage/limit-reading.js'
 import { planReadAtOf, planStandingOf } from './usage/plan-standing.js'
 import { UsageService } from './usage/service.js'
 import { PlanStore } from './usage/plan-store.js'
@@ -3490,7 +3490,12 @@ export class Host {
       goalWrapped: (goal) => this.#goalStore.standing(goal)?.state === 'wrapped',
       interrupt: (goal) => this.#interruptGoal(goal),
       lane: (goal) => this.#allowanceOf(goal),
-      plan: (runtime) => planStandingOf(this.#usageService.cached(runtimeId(runtime)), Date.now()),
+      plan: (runtime, meter) => {
+        const id = runtimeId(runtime)
+        const seat = meter && this.#evidence.seats.byId(meter.seat)
+        const selection = meter && this.#usageModel(id, meter.sessionId, seat?.seat.model)
+        return planStandingOf(this.#usageService.cached(id), Date.now(), selection)
+      },
       planReadAt: (runtime) => planReadAtOf(this.#usageService.cached(runtimeId(runtime))),
       refreshLanes: (goals, runtimes) => this.#refreshAllowances(goals, runtimes),
       republish: (goal) => this.#publications.settleForWrap(goal),
@@ -8225,24 +8230,31 @@ export class Host {
     if (errors.length) throw new AggregateError(errors, 'Some Goal turns could not be interrupted.')
   }
 
-  /** The runtimes a Goal's open Seats spend from. */
-  #spendingRuntimes(goal: string): readonly RuntimeId[] {
-    return [...new Set(this.#evidence.seats.all()
-      .filter((seat) => seat.board === goal && seat.closed === null && !seat.restored)
-      .map((seat) => runtimeId(seat.session.runtime)))]
+  /** A Goal's open Seats that draw on this desk's accounts. */
+  #spendingSeats(goal: string): readonly SeatRecord[] {
+    return this.#evidence.seats.all().filter((seat) => seat.board === goal && seat.closed === null && !seat.restored)
+  }
+
+  #usageModel(runtime: RuntimeId, sessionId: string, fallback?: string | null): ModelSelection {
+    const record = this.registry.get(runtime, makeSessionId(sessionId))
+    return {
+      model: record ? sessionModel(record.session) : fallback ?? null,
+      catalogue: this.#runtimeCache.get(runtime).models ?? null,
+    }
   }
 
   /**
    * Whether a Goal's Seats still have allowance, as the usage service last
-   * read each of their runtimes: a limit reached is spent; no reading, a
-   * stale one, or one that failed with nothing to show is unknown — which
-   * refuses unattended dispatch rather than guessing.
+   * read each account. A reached account or model limit holds the Seats it
+   * applies to. A missing, stale, or unreadable allowance refuses dispatch.
    */
   #allowanceOf(goal: string): 'available' | 'spent' | 'unknown' {
     const now = Date.now()
     let unknown = false
-    for (const runtime of this.#spendingRuntimes(goal)) {
-      const allowance = allowanceOfReport(this.#usageService.cached(runtime), now)
+    for (const seat of this.#spendingSeats(goal)) {
+      const runtime = runtimeId(seat.session.runtime)
+      const selection = this.#usageModel(runtime, seat.session.sessionId, seat.seat.model)
+      const allowance = allowanceOfReport(this.#usageService.cached(runtime), now, selection)
       if (allowance === 'spent') return 'spent'
       if (allowance === 'unknown') unknown = true
     }
@@ -8254,7 +8266,7 @@ export class Host {
    * that does not answer in ten seconds keeps the reading it had, so one that hangs never holds up the meters of every Goal.
    */
   async #refreshAllowances(goals: readonly string[], also: readonly string[] = []): Promise<void> {
-    const runtimes = new Set([...goals.flatMap((goal) => this.#spendingRuntimes(goal)), ...also.map((id) => runtimeId(id))])
+    const runtimes = new Set([...goals.flatMap((goal) => this.#spendingSeats(goal).map((seat) => runtimeId(seat.session.runtime))), ...also.map((id) => runtimeId(id))])
     const now = Date.now()
     await Promise.all([...runtimes].map(async (runtime) => {
       const report = this.#usageService.cached(runtime)
@@ -11006,9 +11018,15 @@ export class Host {
       delegateOf: (runtime, sessionId) => this.#delegateOf(runtime, sessionId),
       seat: (id) => this.#evidence.seats.byId(id) ?? null,
       spendAsk: (run, seat, times) => this.#flows.spendAsk(run, seat, times),
-      beforeDispatch: async (goal) => {
+      beforeDispatch: async (goal, consult) => {
         const gate = await this.#intake.beforeDispatch(goal)
-        return gate.ok ? { ok: true as const } : { ok: false as const, detail: gate.detail }
+        if (gate.ok && consult) {
+          const runtime = runtimeId(consult.runtime)
+          if (allowanceOfReport(this.#usageService.cached(runtime), Date.now(), this.#usageModel(runtime, consult.sessionId)) === 'spent') {
+            return { ok: false, detail: 'The model being asked has no allowance left.' }
+          }
+        }
+        return gate
       },
       runtime: (id) => {
         const found = this.#runtimes.get(runtimeId(id))

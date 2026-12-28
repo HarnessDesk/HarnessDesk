@@ -64,7 +64,7 @@ import { Agents, PROJECT_AGENT_DIR } from '../src/agents.js'
 import { Host, type OpenedSeat } from '../src/host.js'
 import { knownAgent } from '../src/installs/known-agents.js'
 import { Logger } from '../src/log.js'
-import { agentMethods, offerOf, readDesk } from '../src/methods/agents.js'
+import { agentMethods, offerOf, readDesk, seatAgent } from '../src/methods/agents.js'
 import type { HostContext } from '../src/methods/context.js'
 import type { SeatOpeningInput } from '../src/evidence/seats.js'
 import type { SeatHold } from '../src/ceilings/hold.js'
@@ -1735,6 +1735,69 @@ test('seating reports a spent exact model id when the catalogue is unread', asyn
     },
   )
   untouched(seen)
+})
+
+test('a lone spent model window passes over a candidate that asks for that model', async () => {
+  const report = reportFor('claude', [{ usedPercent: 100, scope: 'Big Model' }])
+  const desk = { claude: { catalogue: [
+    { id: 'big', displayName: 'Big Model', isDefault: true, reasoningLevels: [], supportsImages: false },
+    { id: 'small', displayName: 'Small Model', reasoningLevels: [], supportsImages: false },
+  ] } }
+  const { ctx, created } = await rig('claude=big, claude=small', desk, { reports: [report] })
+  await agentMethods['agent/seat'](ctx, { id: 'reviewer', cwd: '/tmp/x' })
+  assert.deepEqual(created, [{ runtime: 'claude', model: 'small', cwd: '/tmp/x' }])
+
+  const barelyReached = reportFor('claude', [{ usedPercent: 98, scope: 'Small Model' }])
+  const { ctx: fallback, created: automatic } = await rig('claude=small, claude', desk, {
+    reports: [{ ...barelyReached, reached: barelyReached.lanes[0]!.id }],
+  })
+  await agentMethods['agent/seat'](fallback, { id: 'reviewer', cwd: '/tmp/x' })
+  assert.deepEqual(automatic, [{ runtime: 'claude', cwd: '/tmp/x' }])
+})
+
+test('only unattended seating holds a bare seat while one model is spent', async (t) => {
+  const reports = [reportFor('fake', [{ usedPercent: 25 }, { usedPercent: 100, scope: 'large' }])]
+  const desk = (defaultModel: string | null) => ({ fake: {
+    catalogue: ['large', 'small'].map(id => ({ id, displayName: id, isDefault: id === defaultModel, reasoningLevels: [], supportsImages: false })),
+    holds: ['read'] as const,
+  } })
+  await t.test('a person can open on the folder model when the catalogue default is spent', async () => {
+    const attended = await rig('fake', desk('large'), { reports, comesBackAs: () => ({ model: 'small' }) })
+    await agentMethods['agent/seat'](attended.ctx, { id: 'reviewer', cwd: '/tmp/x' })
+    assert.deepEqual(attended.created, [{ runtime: 'fake', cwd: '/tmp/x' }])
+  })
+
+  for (const declared of [null, 'small']) {
+    await t.test(declared ? 'unattended with a healthy declared default' : 'unattended without a declared default', async () => {
+      const unattended = await rig('fake', desk(declared), {
+        reports,
+        hold: (_runtime, level) => ({ ceiling: { level, hold: 'held' }, how: 'A sandbox', why: null }),
+      })
+      await assert.rejects(() => seatAgent(unattended.ctx, { id: 'reviewer', cwd: '/tmp/x' }, {
+        board: 'goal', role: 'reviewer', unattended: true, grant: { kind: 'ceiling', level: 'read' },
+      }), /fake's window is spent/)
+      assert.deepEqual(unattended.created, [])
+    })
+  }
+})
+
+test('an unrecognized spent scope holds unattended seating even beside a live account window', async () => {
+  const desk = { fake: { models: ['small'], holds: ['read'] as const } }
+  const reports = [reportFor('fake', [{ usedPercent: 25 }, { usedPercent: 100, scope: 'Small Models' }])]
+  const unattended = await rig('fake=small', desk, { reports })
+  await assert.rejects(() => seatAgent(unattended.ctx, { id: 'reviewer', cwd: '/tmp/x' }, {
+    board: 'goal', role: 'reviewer', unattended: true,
+  }), /fake's window is spent/)
+  assert.deepEqual(unattended.created, [])
+})
+
+test('an unrecognized model stop with no other reading holds attended seating', async () => {
+  const report = reportFor('fake', [{ usedPercent: 98, scope: 'Small Models' }])
+  const attended = await rig('fake=small', { fake: { models: ['small'] } }, {
+    reports: [{ ...report, reached: report.lanes[0]!.id }],
+  })
+  await assert.rejects(() => agentMethods['agent/seat'](attended.ctx, { id: 'reviewer', cwd: '/tmp/x' }), /fake's window is spent/)
+  assert.deepEqual(attended.created, [])
 })
 
 test("seats named for one seating override the Agent's own preference", async () => {

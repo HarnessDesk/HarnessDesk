@@ -31,12 +31,16 @@ const priceless = (session: string, project: string, at: number): UsageSample =>
 })
 
 /** One armed hourly schedule whose slot came due, with its Seat's cost read and never in dollars. */
-const sweep = async (t: TestContext, limits: RateLimits) => {
+const sweep = async (t: TestContext, limits: RateLimits, scopedStop?: { readonly prefer: string; readonly lane: UsageLane }) => {
   let runtime: FakeRuntime | null = null
   let project = ''
   const d = await intakeDesk({
     triggers: TRIGGERS,
-    usage: () => [...runtime?.sessions.keys() ?? []].map((id) => priceless(String(id), project, d.clocks.wall)),
+    ...(scopedStop ? { prefer: scopedStop.prefer } : {}),
+    usage: () => [...runtime?.sessions.keys() ?? []].map((id) => {
+      const sample = priceless(String(id), project, d.clocks.wall)
+      return scopedStop && !limits.billing ? { ...sample, usd: { value: 0, quality: 'exact' }, moneyBasis: 'vendorMetered' } : sample
+    }),
     before: (one) => { runtime = one; one.getRateLimits = async () => limits },
   })
   t.after(() => d.stop())
@@ -54,12 +58,39 @@ const sweep = async (t: TestContext, limits: RateLimits) => {
   }
   // The pass that admits a slot does not wait for its Seat, so the Seat is waited for here.
   await until(async () => (await read())?.rounds[0]?.seats.length === 1 || null, 'its Seat')
+  if (scopedStop) {
+    d.runtime.getRateLimits = async () => ({ ...limits, lanes: [...limits.lanes ?? [], scopedStop.lane], reached: scopedStop.lane.id })
+    await d.host.call('usage/refresh', { runtime: d.runtime.info.id })
+  }
   // Two more passes of the meters and the sweep, as the timers make while its first turn runs.
   for (let pass = 0; pass < 2; pass += 1) { d.clocks.advance(30_000); await d.host.intakePlane.tick() }
   const run = (await read())!
   const status = await d.host.call('trigger/goal', { goal }) as TriggerGoalStatus
   return { d, preview, run, status, goal }
 }
+
+test('a scheduled Seat keeps running when another model reaches its limit', E2E, async (t) => {
+  const s = await sweep(t, { lanes: [lane()] }, {
+    prefer: 'fake=fake-2', lane: lane({ id: 'weekly:fake-1', scope: 'Fake One', usedPercent: 100 }),
+  })
+  assert.deepEqual([s.run.state, s.run.reason, s.status.budget?.stop ?? null], ['running', null, null])
+
+  for (const scope of ['Fake Two', 'Unknown model', undefined]) {
+    const spent = lane({ id: 'weekly', usedPercent: 100, ...(scope ? { scope } : {}) })
+    s.d.runtime.getRateLimits = async () => ({ lanes: [lane(), spent], reached: spent.id })
+    await s.d.host.call('usage/refresh', { runtime: s.d.runtime.info.id })
+    const verdict = await s.d.host.intakePlane.beforeDispatch(s.goal)
+    assert.deepEqual(verdict, { ok: false, reason: 'out of budget', detail: 'Out of budget: this plan has no allowance left.' })
+  }
+})
+
+test('a scheduled Seat with no dollar reading can still use its plan when another model spends its own window', E2E, async (t) => {
+  const s = await sweep(t, { billing: { kinds: ['windows'] }, lanes: [lane()] }, {
+    prefer: 'fake', lane: lane({ id: 'weekly:fake-2', scope: 'Fake Two', usedPercent: 100 }),
+  })
+  assert.deepEqual([s.run.state, s.run.reason, s.status.budget?.stop ?? null], ['running', null, null])
+  assert.equal(s.status.budget?.spentMicros, null)
+})
 
 test('a scheduled run on a plan-billed Seat goes on while its plan has room, though its cost has no figure', E2E, async (t) => {
   const s = await sweep(t, { billing: { kinds: ['windows'] }, lanes: [lane()] })
