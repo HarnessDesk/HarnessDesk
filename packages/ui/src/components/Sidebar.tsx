@@ -52,7 +52,7 @@ import { anyBroken } from '../lib/agents'
 import { FlowIcon } from './Icons'
 import { Explorer, effectiveWindowMode } from '../editor'
 import { brandOf } from '../lib/identity'
-import { accountsOnRuntime, hasCompletedTurn, READINESS_LABEL, readinessOf, staleReading, statedLimitUntil, type Readiness } from '../lib/readiness'
+import { accountsOnRuntime, hasCompletedTurn, namesItsAccount, READINESS_LABEL, readinessOf, staleReading, statedLimitUntil, type Readiness } from '../lib/readiness'
 import { useStatedLimitClock } from '../lib/use-stated-limit-clock'
 import { HarnessMark } from './BrandIcons'
 import { RuntimeMark } from './RuntimeBrandIcons'
@@ -474,7 +474,7 @@ export const AccountFooter = ({
     })
     const selected = workingAccount(usage)
     // An empty report's age cannot qualify a limit taken from the latest turn.
-    const state = selected && stated === null ? staleReading(rawState, describeHostReport(selected, hostTime).stale, completedTurn) : rawState
+    const state = selected && stated === null ? staleReading(rawState, describeHostReport(selected, hostTime).stale, completedTurn || namesItsAccount(snapshot, info.id, now)) : rawState
     const accounts = status?.accounts ?? []
     const current = info.id === defaultId
     const answered = status !== null

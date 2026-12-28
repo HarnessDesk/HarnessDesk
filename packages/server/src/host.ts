@@ -18647,6 +18647,9 @@ export class Host {
     else if ((health.state === 'ready' || (health.state === 'idle' && this.#discoveryOnlyRuntimes.has(id)) ||
       (health.state === 'unavailable' && health.reason === 'crashed')) &&
       this.#runtimeCache.get(id).wouldNotStart) this.#runtimeCache.update(id, { wouldNotStart: undefined })
+    // An account read begun before the agent was up answers for it as it was then. Whoever waits on it, and whoever
+    // asks from now on, is answered by a read begun now.
+    if (health.state === 'ready') this.#accountReads.get(id)?.invalidate()
     const authority = this.#runtimes.get(runtime)
     if (health.state === 'ready' && authority && !authority.info.capabilities.archiveHistory && !this.#indexFolderBackfills.has(runtime)) {
       // A ready signal may arrive while the guarded idle read is settling.
