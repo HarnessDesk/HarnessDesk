@@ -252,7 +252,7 @@ describe('conversation-owned worktrees', { concurrency: 4 }, () => {
     const { host, runtime, pointer, tree, repo, root } = await fixture(t)
     git(tree.path, 'worktree', 'lock', tree.path)
     const outcome = await host.call('session/archive', { ...pointer, archived: true })
-    assert.match(outcome?.warning ?? '', /separate copy of the project was kept\. Check it in Archive on the computer/)
+    assert.match(outcome?.warning ?? '', /session’s worktree was kept\. Check it in Archive on the computer/)
     assert.equal(await exists(tree.path), true)
     assert.equal((await host.call('session/index', { archived: 'only' })).data[0]?.archived, true)
     const own = join(root, 'person-checkout')
@@ -408,7 +408,7 @@ describe('conversation-owned worktrees', { concurrency: 4 }, () => {
       const unrecorded = state === 'open and clean, before this one was recorded'
       await host.call('storage/kept', {}) // Both are recorded by now.
       if (unrecorded) saved(home, 'DELETE FROM session_worktrees WHERE id=?', pointer.sessionId)
-      assert.match((await archive())?.warning ?? '', /separate copy of the project was kept/)
+      assert.match((await archive())?.warning ?? '', /session’s worktree was kept/)
       assert.equal(recordOf(home, pointer.sessionId)['branch'], unrecorded ? undefined : tree.branch)
       const refused = await discard(host, pointer).then(() => null, (error: Error) => error)
       assert.equal(await exists(join(tree.path, state === 'archived with changes' ? 'unsaved.txt' : 'tracked.txt')), true)
@@ -727,7 +727,7 @@ describe('conversation-owned worktrees', { concurrency: 4 }, () => {
     await symlink(neighbour.tree.path, tree.path, 'junction')
     const outcome = await host.call('session/archive', { ...pointer, archived: true })
     await neighbour.survives()
-    assert.match(outcome?.warning ?? '', /separate copy of the project was kept/)
+    assert.match(outcome?.warning ?? '', /session’s worktree was kept/)
     await host.call('session/delete', pointer)
     // Its row in Storage says why, and never lists the other worktree's files.
     const kept = (await host.call('storage/kept', {})).find(row => row.sessionId === pointer.sessionId)
@@ -1292,7 +1292,7 @@ test('cleanup and Discard keep a checkout admitted while removal reads are pendi
     if (discard) await assert.rejects(host.call('session/discardWorktree', { ...pointer, stamp }), /still uses/)
     else {
       const result = await host.call('session/archive', { ...pointer, archived: true })
-      assert.match(result?.warning ?? '', /separate copy of the project was kept/)
+      assert.match(result?.warning ?? '', /session’s worktree was kept/)
     }
     assert.ok(admitted)
     const second = await admitted
