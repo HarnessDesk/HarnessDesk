@@ -320,7 +320,7 @@ Controls are one height so a row of them lines up without anyone counting pixels
 | `--hd-toast-bottom` | `16px` |
 | `--hd-toast-clearance` | `0px` |
 | `--hd-composer-min` | `44px` |
-| `--hd-composer-max` | `320px` |
+| `--hd-composer-max` | `302px` |
 | `--hd-composer-line` | `20px` |
 | `--hd-composer-radius` | `22px` |
 | `--hd-bubble-radius` | `22px` |

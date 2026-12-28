@@ -101,7 +101,7 @@ const ComposerShell = ({ className, reading = false, inline = false, ...props }:
       'transition-shadow focus-within:shadow-[var(--hd-composer-ring,0_0_0_0_transparent),var(--hd-composer-shell-shadow-focus)]',
       'focus-within:ring-(--hd-border-heavy)',
       reading && styles.reading,
-      inline && 'flex-row items-end [&>[data-slot=composer-text]]:min-h-0 [&>[data-slot=composer-text]]:min-w-0 [&>[data-slot=composer-text]]:flex-1 [&>[data-slot=composer-text]]:py-3 [&>[data-slot=composer-tools]]:items-center [&>[data-slot=composer-tools]]:py-2',
+      inline && 'flex-row items-end [&>[data-slot=composer-text]]:min-h-0 [&>[data-slot=composer-text]]:min-w-0 [&>[data-slot=composer-text]]:flex-1 [&>[data-slot=composer-text]]:border-y-(length:--hd-space-3) [&>[data-slot=composer-tools]]:items-center [&>[data-slot=composer-tools]]:py-2',
       className,
     )}
     {...props}
@@ -115,6 +115,11 @@ const ComposerShell = ({ className, reading = false, inline = false, ...props }:
  * answer, and the reason there is no resize observer here. `rows` sets the
  * floor. Bare of chrome because the shell wears it.
  *
+ * All of a visible line, always. The room above and below the text is a
+ * transparent border rather than padding: padding scrolls with the text, so a
+ * long message was cut through a line at both edges. The ceiling holds whole
+ * lines, and a scroll that stops part way through one comes to rest on it.
+ *
  * `focus-visible:outline-none` and not merely `outline-none`: `app.css` is
  * bundled last and carries a global `:focus-visible { outline: 2px solid }`,
  * which beats a plain `outline-none` on specificity and drew a bright accent
@@ -123,12 +128,24 @@ const ComposerShell = ({ className, reading = false, inline = false, ...props }:
  * module the app's own composer uses spells the same rule out for the same
  * reason.
  */
-const ComposerText = ({ className, rows = 1, ...props }: React.ComponentProps<'textarea'>) => (
+const restOnALine = (box: HTMLTextAreaElement) => {
+  const line = parseFloat(getComputedStyle(box).lineHeight)
+  // The end is already a whole line, and jsdom has no line to measure.
+  if (!line || box.scrollTop >= box.scrollHeight - box.clientHeight - 0.5) return
+  const rest = Math.round(box.scrollTop / line) * line
+  if (Math.abs(rest - box.scrollTop) >= 0.5) box.scrollTop = rest
+}
+
+const ComposerText = ({ className, rows = 1, onScrollEnd, ...props }: React.ComponentProps<'textarea'>) => (
   <textarea
     data-slot="composer-text"
     rows={rows}
+    onScrollEnd={(event) => {
+      restOnALine(event.currentTarget)
+      onScrollEnd?.(event)
+    }}
     className={cn(
-      'field-sizing-content max-h-(--hd-composer-max) min-h-(--hd-composer-min) w-full resize-none bg-transparent px-4 pt-4 pb-1.5 text-base leading-(--hd-composer-line) outline-none focus-visible:outline-none placeholder:text-(--hd-muted-foreground)',
+      'field-sizing-content max-h-(--hd-composer-max) min-h-(--hd-composer-min) w-full resize-none border-x-0 border-t-(length:--hd-space-4) border-b-(length:--hd-space-1-5) border-transparent bg-transparent px-4 py-0 text-base leading-(--hd-composer-line) outline-none focus-visible:outline-none placeholder:text-(--hd-muted-foreground)',
       className,
     )}
     {...props}
