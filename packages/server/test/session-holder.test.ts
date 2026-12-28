@@ -19,6 +19,7 @@ import { join } from 'node:path'
 
 import { FakeRuntime } from './fixtures/fake-runtime.js'
 import { Client, silent } from './fixtures/harness.js'
+import { WORK } from './fixtures/work-folder.js'
 
 /**
  * Two accounts of one agent, over one shelf of conversations.
@@ -90,14 +91,14 @@ const close = async (rig: TwoAccounts): Promise<void> => {
 const heldBySlot = async (rig: TwoAccounts, client: Client): Promise<Session> => {
   const session = (await client.call('session/create', {
     runtime: SLOT,
-    options: { cwd: '/w' },
+    options: { cwd: WORK },
   })) as Session
   rig.primary.history.push({
     id: session.id,
     runtime: PRIMARY,
     title: 'help me to perform code review',
     preview: 'code review',
-    cwd: '/w',
+    cwd: WORK,
     status: { type: 'idle' },
     createdAt: 0,
     updatedAt: 0,

@@ -2227,6 +2227,10 @@ export interface HostMethods {
     result: import('./failed-start.js').FailedStartDelivery
   }
   'session/startRecovery/remove': { params: { readonly id: string }; result: null }
+  /** Asked before a window makes anything for a saved message. `window` names the asking window, also after its reload. */
+  'session/startRecovery/claim': { params: { readonly id: string; readonly window: string }; result: import('./failed-start.js').FailedStartClaim }
+  /** Takes away what a stopped start made, and nothing that anybody else has used since: checked and removed in one go. */
+  'session/startRecovery/takeBack': { params: import('./failed-start.js').StartMade; result: import('./failed-start.js').StartTakenBack }
   /**
    * `reading` says the conversation is opened to be read and nothing is asked
    * of its agent yet: a handle opened only for that is let go soon (`Host`'s

@@ -198,7 +198,7 @@ export interface HostContext {
   /** Set while an assistant's request is answered: what it may still do, and the projects it may read. */
   readonly assistant?: import('../assistant-door.js').AssistantRequest
   observe(listener: (event: WireNotification) => void): () => void
-  readonly sessionIndex: Pick<import('../session-index.js').SessionIndex, 'simulatorStatus' | 'removeSimulator' | 'turnReverted' | 'setTurnReverted'> & {
+  readonly sessionIndex: Pick<import('../session-index.js').SessionIndex, 'simulatorStatus' | 'get' | 'everIn' | 'removeSimulator' | 'turnReverted' | 'setTurnReverted'> & {
     list(params: HostParams<'session/index'>): Page<SessionSummary>
     /** Whether any retained own conversation, on any runtime ever registered, has finished a turn. */
     worked(): boolean

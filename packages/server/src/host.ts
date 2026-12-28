@@ -8901,6 +8901,8 @@ export class Host {
       briefs: this.#sessionIndex,
       observe: listener => this.addBroadcaster(listener),
       sessionIndex: {
+        get: (runtime, id) => this.#sessionIndex.get(runtime, id),
+        everIn: (path) => this.#sessionIndex.everIn(path),
         simulatorStatus: udid => this.#sessionIndex.simulatorStatus(udid),
         removeSimulator: (udid, remove) => this.#sessionIndex.removeSimulator(udid, remove),
         turnReverted: (runtime, id, turn) => this.#sessionIndex.turnReverted(runtime, id, turn),

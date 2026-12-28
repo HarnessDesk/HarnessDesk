@@ -310,7 +310,7 @@ const ConversationEmpty = ({
   const starting = session
     ? (key ? snapshot.firstSends.get(key) : undefined)
     : snapshot.draftsStarting.get(draftIdOf(snapshot, pane?.paneId.split(':')[0]))
-  if (starting) return <FirstMessageStarting {...starting} />
+  if (starting && !starting.preparing) return <FirstMessageStarting {...starting} />
 
   // A new draft on a desk that has never finished a turn opens on the
   // welcome (#2346): it lists every runtime with its one next move, so it

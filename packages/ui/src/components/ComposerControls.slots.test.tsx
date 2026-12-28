@@ -342,7 +342,8 @@ it('says plainly that the agent has no models when it refused to open a conversa
 // Blind test round 18: reading a folder's list can take seconds, so the catalogue the desk holds is
 // offered meanwhile; a pick goes through the draft setter and names itself, with no default marked.
 it('offers the known models while the folder’s list is read, and a pick does not wait for it', async () => {
-  const setOption = vi.fn(async () => {})
+  // On its way for as long as this test looks.
+  const setOption = vi.fn(() => new Promise<void>(() => {}))
   const state = { ...snapshot(), health: { state: 'ready' }, draftsBeingRead: new Set([agent.id]), hiddenModels: { 'agent-one': ['hidden'] }, models: [
     { id: 'small', displayName: 'Small model', reasoningLevels: [], supportsImages: false },
     { id: 'large', displayName: 'Large model', reasoningLevels: [], supportsImages: false, isDefault: true },
@@ -360,6 +361,25 @@ it('offers the known models while the folder’s list is read, and a pick does n
   expect(container.querySelector('[data-composer-track="model"] button')!.textContent).toContain('Small model')
 })
 
+it('names a pick the agent refused no longer, and offers the models again', async () => {
+  let refuse!: () => void
+  const setOption = vi.fn(() => new Promise<void>((resolve) => { refuse = resolve }))
+  const state = { ...snapshot(), health: { state: 'ready' }, draftsBeingRead: new Set([agent.id]), models: [
+    { id: 'small', displayName: 'Small model', reasoningLevels: [], supportsImages: false },
+    { id: 'large', displayName: 'Large model', reasoningLevels: [], supportsImages: false },
+  ] } as unknown as AppSnapshot
+  const store = { subscribe: () => () => {}, getSnapshot: () => state, setOption } as unknown as AppStore
+  act(() => root.render(<StoreProvider store={store}><ModelControl /></StoreProvider>))
+  const trigger = () => container.querySelector<HTMLButtonElement>('[data-composer-track="model"] button')!
+  await act(async () => { trigger().click() })
+  await act(async () => { [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')][0]!.click() })
+  expect(trigger().textContent).toContain('Small model')
+  await act(async () => { refuse() })
+  expect(trigger().textContent).not.toContain('Small model')
+  await act(async () => { trigger().click() })
+  expect([...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].map((row) => row.textContent)).toEqual(['Small model', 'Large model', 'Manage models…'])
+})
+
 it('forgets an early pick when the folder changes, so another folder starts with nothing picked', async () => {
   const models = [
     { id: 'small', displayName: 'Small model', reasoningLevels: [], supportsImages: false },
@@ -367,7 +387,7 @@ it('forgets an early pick when the folder changes, so another folder starts with
   ]
   let state = { ...snapshot(), health: { state: 'ready' }, draftsBeingRead: new Set([agent.id]), workspace: { path: '/work/one' }, models } as unknown as AppSnapshot
   const listeners = new Set<() => void>()
-  const store = { subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener) }, getSnapshot: () => state, setOption: vi.fn(async () => {}) } as unknown as AppStore
+  const store = { subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener) }, getSnapshot: () => state, setOption: vi.fn(() => new Promise<void>(() => {})) } as unknown as AppStore
   act(() => root.render(<StoreProvider store={store}><ModelControl /></StoreProvider>))
   const trigger = () => container.querySelector<HTMLButtonElement>('[data-composer-track="model"] button')!
   await act(async () => { trigger().click() })
@@ -429,4 +449,21 @@ it('names a saved pick over the default while waiting', () => {
 it('keeps the model control refused while its agent cannot start', () => {
   draw(false, { health: { state: 'unavailable', reason: 'notInstalled', message: 'Not installed.' } } as Partial<AppSnapshot>)
   expect(container.querySelectorAll('button[title="The runtime has not reported its settings yet"]')).toHaveLength(2)
+})
+
+it('takes no pick while the chat’s message is on its way, and says why', () => {
+  const setOption = vi.fn(async () => {})
+  const model: ConfigOption = { id: 'model', label: 'Model', category: 'model', type: 'select', currentValue: 'large',
+    choices: [{ value: 'large', label: 'Large' }, { value: 'small', label: 'Small' }] }
+  const state: AppSnapshot = { ...snapshot(), sessions: new Map(), draftOptions: [model], draftsStarting: new Map([[0, { text: 'Fix the parser' }]]) }
+  const store = { subscribe: () => () => {}, getSnapshot: () => state, setOption } as unknown as AppStore
+  act(() => root.render(<StoreProvider store={store}><ModelControl /></StoreProvider>))
+  const trigger = container.querySelector<HTMLButtonElement>('[data-composer-track="model"] button')!
+  expect(trigger.textContent).toContain('Large')
+  act(() => trigger.click())
+  const menu = document.querySelector<HTMLElement>('[role="menu"]')!
+  expect(menu.textContent).toContain('This chat is starting. Its settings can be changed once it is open.')
+  const small = [...menu.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find((one) => one.textContent?.includes('Small'))
+  act(() => small?.click())
+  expect(setOption).not.toHaveBeenCalled()
 })

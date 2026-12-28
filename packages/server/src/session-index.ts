@@ -1010,6 +1010,16 @@ export class SessionIndex {
       .all(key, key + '/', key + '0') as unknown as StorageWorktreeOwner[]
   }
 
+  /** Every conversation ever recorded in a folder, also a removed one. `listed`: it is on the lists now. */
+  everIn(path: string): readonly { readonly runtime: RuntimeId; readonly id: SessionId; readonly listed: 0 | 1 }[] {
+    const cwd = windowsPaths ? 'worktree_path_key(cwd)' : 'cwd'
+    const key = worktreePathKey(path)
+    return this.#db.prepare(`SELECT runtime,id,(removed_at IS NULL AND (archived IS NULL OR archived=0)) AS listed FROM sessions
+        WHERE ${cwd}=? OR (${cwd}>=? AND ${cwd}<?)
+      UNION SELECT runtime,id,0 FROM session_worktrees WHERE path=?`)
+      .all(key, key + '/', key + '0', path) as unknown as { runtime: RuntimeId; id: SessionId; listed: 0 | 1 }[]
+  }
+
   /** The commit HEAD pointed at when the conversation's first message went out; kept once, never moved. */
   startCommit(runtime: RuntimeId, id: SessionId): string | null {
     const row = this.#db.prepare('SELECT value FROM meta WHERE key=?').get(startCommitKey(runtime, id))
@@ -1099,6 +1109,14 @@ export class SessionIndex {
         .run(record.path, record.branch, record.state, record.runtime, record.id)
     })
     this.#notify(record.runtime, record.id, false)
+  }
+
+  /** The conversation no longer counts as one of its worktree's: nothing that happens to it touches the folder. */
+  forgetWorktree(runtime: RuntimeId, id: SessionId): void {
+    this.#transaction(() => {
+      this.#db.prepare('DELETE FROM session_worktrees WHERE runtime=? AND id=?').run(runtime, id)
+      this.#db.prepare('UPDATE sessions SET worktree_path=NULL,worktree_branch=NULL,worktree_state=NULL WHERE runtime=? AND id=?').run(runtime, id)
+    })
   }
 
   /** Every conversation recorded at a worktree's path, also those whose own worktree there has ended. */

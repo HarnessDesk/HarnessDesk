@@ -641,7 +641,7 @@ describe('what a new session starts with', () => {
     await store.setNewSessionDefault(RUNTIME, 'model', 'gemini')
 
     expect(store.getSnapshot().notices.map((notice) => notice.message)).toContain(
-      'Gemini has no thinking mode.',
+      'Gemini has no thinking mode. Opus keeps Thinking on.',
     )
     // And the pick is gone, so the next question does not raise it again.
     await store.setNewSessionDefault(RUNTIME, 'model', 'gemini')

@@ -25,6 +25,7 @@ import { TranscriptStore } from '../src/transcripts.js'
 import { FAKE_RUNTIME_ID, FakeRuntime, type FakeSession } from './fixtures/fake-runtime.js'
 import { shippedAgentsCopy } from './fixtures/harness.js'
 import { makeRepo } from './fixtures/provenance-repo.js'
+import { WORK } from './fixtures/work-folder.js'
 
 /**
  * The quit reaches every runtime before a catalogue re-read can resume.
@@ -246,7 +247,7 @@ test('the quit waits out the writers, so what was recorded is on disk when it re
   // Two entries the log keeps: a session opening, and an approval answered.
   const session = (await host.call('session/create', {
     runtime: FAKE_RUNTIME_ID,
-    options: { cwd: '/w' },
+    options: { cwd: WORK },
   })) as Session
   const live = runtime.sessions.get(session.id) as FakeSession
   const asked = approvalId('ap-a')

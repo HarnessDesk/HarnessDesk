@@ -29,6 +29,7 @@ import { Host, StateStore, serve } from '../src/index.js'
 import { MOVE_TEXT_CHARS } from '../src/lead/chats.js'
 import { FakeRuntime, type FakeSession } from './fixtures/fake-runtime.js'
 import { Client, silent, until } from './fixtures/harness.js'
+import { WORK } from './fixtures/work-folder.js'
 
 /**
  * The design's §11.4, through the real host: a usage limit on one account
@@ -99,7 +100,7 @@ const prefer = async (r: Rig, onLimit: 'ask' | 'handoff', otherAgents = true): P
 
 /** A conversation on the primary whose one turn hits the account's limit. */
 const stuck = async (r: Rig, text = 'Fix the failing build on main.'): Promise<Session> => {
-  const session = (await r.client.call('session/create', { runtime: PRIMARY, options: { cwd: '/w' } })) as Session
+  const session = (await r.client.call('session/create', { runtime: PRIMARY, options: { cwd: WORK } })) as Session
   await r.client.call('turn/send', { runtime: PRIMARY, sessionId: session.id, input: [{ type: 'text', text }] })
   await r.client.until(() => r.sent.some(one => one.session === String(session.id)), 5_000, 'the first turn to start')
   r.primary.sessions.get(session.id)!.fail('You have hit your usage limit.', 'credits')
@@ -229,7 +230,7 @@ test('another agent is handed the conversation in one capped packet, with a link
 
 /** A conversation whose account ran out and has its allowance back `ms` after it did. */
 const stuckFor = async (r: Rig, ms: number): Promise<Session> => {
-  const session = (await r.client.call('session/create', { runtime: PRIMARY, options: { cwd: '/w' } })) as Session
+  const session = (await r.client.call('session/create', { runtime: PRIMARY, options: { cwd: WORK } })) as Session
   await r.client.call('turn/send', { runtime: PRIMARY, sessionId: session.id, input: [{ type: 'text', text: 'Fix the failing build on main.' }] })
   await r.client.until(() => r.sent.some(one => one.session === String(session.id)), 5_000, 'the first turn to start')
   const turn = r.host.registry.get(PRIMARY, session.id)!.session.turns.at(-1)!.id
@@ -264,7 +265,7 @@ for (const recovery of ['account change', 'Send now'] as const) test(`#2377 clea
   agent.onSend = () => { sent++ }
   await host.start()
   await host.call('app/state/set', { patch: { carryOn: { onLimit: 'ask', otherAgents: false } } })
-  const session = (await host.call('session/create', { runtime: PRIMARY, options: { cwd: '/w' } })) as Session
+  const session = (await host.call('session/create', { runtime: PRIMARY, options: { cwd: WORK } })) as Session
   const address = { runtime: PRIMARY, sessionId: session.id }
   await host.call('turn/send', { ...address, input: [{ type: 'text', text: 'Check the timeout path' }] })
   await until(() => sent === 1, 5_000, 'the first turn to start')
@@ -523,7 +524,7 @@ test('a malformed answer never reaches the host', async t => {
 
 /** A conversation on the primary that has started its first turn; the caller fails it. */
 const started = async (r: Rig, text = 'Fix the failing build on main.'): Promise<Session> => {
-  const session = (await r.client.call('session/create', { runtime: PRIMARY, options: { cwd: '/w' } })) as Session
+  const session = (await r.client.call('session/create', { runtime: PRIMARY, options: { cwd: WORK } })) as Session
   await r.client.call('turn/send', { runtime: PRIMARY, sessionId: session.id, input: [{ type: 'text', text }] })
   await r.client.until(() => r.sent.some(one => one.session === String(session.id)), 5_000, 'the first turn to start')
   return session
@@ -725,7 +726,7 @@ test('a detached pending resume cannot attach later or hold carry-on open', asyn
 
 for (const scopedFirst of [false, true]) test(`${scopedFirst ? 'scoped settings and ordinary resume' : 'ordinary resume and scoped settings'} share one open and publish once`, async t => {
   const r = await rig(t)
-  const session = await r.client.call('session/create', { runtime: PRIMARY, options: { cwd: '/w' } }) as Session
+  const session = await r.client.call('session/create', { runtime: PRIMARY, options: { cwd: WORK } }) as Session
   r.host.registry.detachAll(PRIMARY, session.id)
   const record = r.host.registry.get(PRIMARY, session.id)!, before = record.liveAttaches
   const resume = r.primary.resumeSession.bind(r.primary), originalCount = r.primary.resumes
@@ -751,7 +752,7 @@ for (const scopedFirst of [false, true]) test(`${scopedFirst ? 'scoped settings 
 test('detach during pre-open worktree preparation rejects and never starts the adapter', async t => {
   const { SessionWorktrees } = await import('../src/session-worktrees.js')
   const r = await rig(t)
-  const session = await r.client.call('session/create', { runtime: PRIMARY, options: { cwd: '/w' } }) as Session
+  const session = await r.client.call('session/create', { runtime: PRIMARY, options: { cwd: WORK } }) as Session
   const original = SessionWorktrees.prototype.prepare
   let entered!: () => void, release!: () => void
   const began = new Promise<void>(resolve => { entered = resolve }), gate = new Promise<void>(resolve => { release = resolve })
@@ -773,7 +774,7 @@ test('detach during pre-open worktree preparation rejects and never starts the a
 
 test('detached option restoration retains picks and does not write later picks', async t => {
   const r = await rig(t)
-  const session = await r.client.call('session/create', { runtime: PRIMARY, options: { cwd: '/w' } }) as Session
+  const session = await r.client.call('session/create', { runtime: PRIMARY, options: { cwd: WORK } }) as Session
   r.host.registry.detachAll(PRIMARY, session.id)
   const record = r.host.registry.get(PRIMARY, session.id)!
   record.restedOptions = { model: 'fake-2', tone: 'cheerful' }
@@ -869,7 +870,7 @@ test('a kept marker survives a failed ledger clear and host restart without dupl
     }
     return put.call(this, record, replaces, authority)
   })
-  const created = await host.call('session/create', { runtime: PRIMARY, options: { cwd: '/w' } }) as Session
+  const created = await host.call('session/create', { runtime: PRIMARY, options: { cwd: WORK } }) as Session
   assert.equal(created.id, id)
   await host.call('turn/send', { runtime: PRIMARY, sessionId: id, input: [{ type: 'text', text: 'Hello' }] })
   runtime.sessions.get(id)!.finish()
@@ -968,7 +969,7 @@ test('a real Host retains an anchored old-turn marker through a newer running tu
   await host.start()
   let disposed = false
   t.after(async () => { if (!disposed) await host.dispose(); await rm(stateDir, { recursive: true, force: true }) })
-  const created = await host.call('session/create', { runtime: PRIMARY, options: { cwd: '/w' } }) as Session
+  const created = await host.call('session/create', { runtime: PRIMARY, options: { cwd: WORK } }) as Session
   assert.equal(created.id, id)
   await host.call('turn/send', { runtime: PRIMARY, sessionId: id, input: [{ type: 'text', text: 'first' }] })
   runtime.sessions.get(id)!.finish()
@@ -1014,7 +1015,7 @@ test('a marker ID on another turn is a conflict, never a successful anchored ins
   const host = new Host({ logger: silent, state: new StateStore(join(stateDir, 'state.json')), version: '9.9.9' } as never)
   host.register(runtime); await host.start()
   t.after(async () => { await host.dispose(); await rm(stateDir, { recursive: true, force: true }) })
-  await host.call('session/create', { runtime: PRIMARY, options: { cwd: '/w' } })
+  await host.call('session/create', { runtime: PRIMARY, options: { cwd: WORK } })
   await host.call('turn/send', { runtime: PRIMARY, sessionId: id, input: [{ type: 'text', text: 'first' }] })
   runtime.sessions.get(id)!.finish()
   await host.call('turn/send', { runtime: PRIMARY, sessionId: id, input: [{ type: 'text', text: 'second' }] })
@@ -1045,7 +1046,7 @@ test('a marker ID with different content on the target turn remains a conflict',
   const host = new Host({ logger: silent, state: new StateStore(join(stateDir, 'state.json')), version: '9.9.9' } as never)
   host.register(runtime); await host.start()
   t.after(async () => { await host.dispose(); await rm(stateDir, { recursive: true, force: true }) })
-  await host.call('session/create', { runtime: PRIMARY, options: { cwd: '/w' } })
+  await host.call('session/create', { runtime: PRIMARY, options: { cwd: WORK } })
   await host.call('turn/send', { runtime: PRIMARY, sessionId: id, input: [{ type: 'text', text: 'first' }] })
   runtime.sessions.get(id)!.finish()
   await host.call('turn/send', { runtime: PRIMARY, sessionId: id, input: [{ type: 'text', text: 'second' }] })
@@ -1077,7 +1078,7 @@ test('a pending marker is retained until its exact-turn transcript write is dura
   let release!: () => void, entered!: () => void
   const gate = new Promise<void>(resolve => { release = resolve }), began = new Promise<'flush'>(resolve => { entered = () => resolve('flush') })
   t.after(async () => { release(); await host.dispose(); await rm(stateDir, { recursive: true, force: true }) })
-  await host.call('session/create', { runtime: PRIMARY, options: { cwd: '/w' } })
+  await host.call('session/create', { runtime: PRIMARY, options: { cwd: WORK } })
   await host.call('turn/send', { runtime: PRIMARY, sessionId: id, input: [{ type: 'text', text: 'first' }] })
   runtime.sessions.get(id)!.finish()
   assert.ok(owner)
@@ -1118,7 +1119,7 @@ test('Host shutdown waits for an in-flight marker write without clearing its pen
   const gate = new Promise<void>(resolve => { release = resolve }), began = new Promise<void>(resolve => { entered = resolve })
   let disposal: Promise<void> | undefined
   t.after(async () => { release(); if (disposal) await disposal; else await host.dispose(); await rm(stateDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }) })
-  await host.call('session/create', { runtime: PRIMARY, options: { cwd: '/w' } })
+  await host.call('session/create', { runtime: PRIMARY, options: { cwd: WORK } })
   await host.call('turn/send', { runtime: PRIMARY, sessionId: id, input: [{ type: 'text', text: 'first' }] })
   runtime.sessions.get(id)!.finish()
   assert.ok(owner)
@@ -1188,10 +1189,10 @@ test('a person send waits for an in-flight idle marker acknowledgment before the
   let release!: () => void, entered!: () => void, released = false, sentBeforeRelease = false
   const gate = new Promise<void>(resolve => { release = () => { released = true; resolve() } }), began = new Promise<void>(resolve => { entered = resolve })
   t.after(async () => { release(); await host.dispose(); await rm(stateDir, { recursive: true, force: true }) })
-  await host.call('session/create', { runtime: PRIMARY, options: { cwd: '/w' } })
+  await host.call('session/create', { runtime: PRIMARY, options: { cwd: WORK } })
   await host.call('turn/send', { runtime: PRIMARY, sessionId: id, input: [{ type: 'text', text: 'first' }] })
   runtime.sessions.get(id)!.finish()
-  const other = await host.call('session/create', { runtime: PRIMARY, options: { cwd: '/w' } }) as Session
+  const other = await host.call('session/create', { runtime: PRIMARY, options: { cwd: WORK } }) as Session
   assert.ok(owner)
   const flush = TranscriptStore.prototype.flushSession
   t.mock.method(TranscriptStore.prototype, 'flushSession', async function (this: TranscriptStore, ...args: Parameters<TranscriptStore['flushSession']>) {
@@ -1236,7 +1237,7 @@ test('shutdown prevents a person send waiting on an idle marker acknowledgment',
   const gate = new Promise<void>(resolve => { release = () => { released = true; resolve() } }), began = new Promise<void>(resolve => { entered = resolve })
   let disposal: Promise<void> | undefined
   t.after(async () => { release(); await (disposal ?? host.dispose()); await rm(stateDir, { recursive: true, force: true }) })
-  await host.call('session/create', { runtime: PRIMARY, options: { cwd: '/w' } })
+  await host.call('session/create', { runtime: PRIMARY, options: { cwd: WORK } })
   await host.call('turn/send', { runtime: PRIMARY, sessionId: id, input: [{ type: 'text', text: 'first' }] })
   runtime.sessions.get(id)!.finish()
   assert.ok(owner)
@@ -1275,7 +1276,7 @@ test('a paused queued delivery waits for an in-flight idle marker acknowledgment
   let release!: () => void, entered!: () => void, released = false, sentBeforeRelease = false
   const gate = new Promise<void>(resolve => { release = () => { released = true; resolve() } }), began = new Promise<void>(resolve => { entered = resolve })
   t.after(async () => { release(); await host.dispose(); await rm(stateDir, { recursive: true, force: true }) })
-  await host.call('session/create', { runtime: PRIMARY, options: { cwd: '/w' } })
+  await host.call('session/create', { runtime: PRIMARY, options: { cwd: WORK } })
   await host.call('turn/send', { runtime: PRIMARY, sessionId: id, input: [{ type: 'text', text: 'first' }] })
   await host.call('turn/queue', { runtime: PRIMARY, sessionId: id, input: [{ type: 'text', text: 'queued message' }] })
   await runtime.sessions.get(id)!.interrupt()
@@ -1322,7 +1323,7 @@ test('a reentrant title update before marker commit proof retains the protected 
   const host = new Host({ logger: silent, state: new StateStore(join(stateDir, 'state.json')), version: '9.9.9' } as never)
   host.register(runtime); await host.start()
   t.after(async () => { await host.dispose().catch(() => {}); await rm(stateDir, { recursive: true, force: true }) })
-  await host.call('session/create', { runtime: PRIMARY, options: { cwd: '/w' } })
+  await host.call('session/create', { runtime: PRIMARY, options: { cwd: WORK } })
   await host.call('turn/send', { runtime: PRIMARY, sessionId: id, input: [{ type: 'text', text: 'first' }] })
   runtime.sessions.get(id)!.finish()
   assert.ok(owner)
@@ -1359,7 +1360,7 @@ test('an asynchronous idle title update after marker commit leaves history writa
   const host = new Host({ logger: silent, state: new StateStore(join(stateDir, 'state.json')), version: '9.9.9' } as never)
   host.register(runtime); await host.start()
   t.after(async () => { await host.dispose().catch(() => {}); await rm(stateDir, { recursive: true, force: true }) })
-  await host.call('session/create', { runtime: PRIMARY, options: { cwd: '/w' } })
+  await host.call('session/create', { runtime: PRIMARY, options: { cwd: WORK } })
   await host.call('turn/send', { runtime: PRIMARY, sessionId: id, input: [{ type: 'text', text: 'first' }] })
   runtime.sessions.get(id)!.finish()
   assert.ok(owner)
@@ -1400,7 +1401,7 @@ for (const failure of ['read failure', 'wrong durable content'] as const) {
     const host = new Host({ logger: silent, state: new StateStore(join(stateDir, 'state.json')), version: '9.9.9' } as never)
     host.register(runtime); await host.start()
     t.after(async () => { await host.dispose().catch(() => {}); await rm(stateDir, { recursive: true, force: true }) })
-    await host.call('session/create', { runtime: PRIMARY, options: { cwd: '/w' } })
+    await host.call('session/create', { runtime: PRIMARY, options: { cwd: WORK } })
     await host.call('turn/send', { runtime: PRIMARY, sessionId: id, input: [{ type: 'text', text: 'first' }] })
     runtime.sessions.get(id)!.finish()
     assert.ok(owner)

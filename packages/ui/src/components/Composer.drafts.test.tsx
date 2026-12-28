@@ -6,6 +6,7 @@ import { contributionId, pluginInstanceId, deskContextContent, itemId, runtimeId
 
 import { PaneProvider, StoreProvider, useSnapshot } from '../state/context'
 import { draftsOf, newSessionDraftKey, UNSCOPED_RECOVERY_KEY } from '../state/drafts'
+import { FirstStart } from '../state/first-start'
 import { only, panes, sessionOf } from '../state/layout'
 import { emptyWorkbench, focusedMount } from '../state/workbench'
 import { AppStore, emptySnapshot, type AppSnapshot } from '../state/store'
@@ -753,14 +754,14 @@ describe('folderless drafts (#1727)', () => {
     drawNewSessionDraft()
     expect(textarea().value).toBe('Keep the next task')
   })
-  it('keeps the text recoverable when creation fails', async () => {
+  it('keeps the text in the box when creation fails', async () => {
     currentSnapshot = { ...snapshot, workspace: null }
     drawNewSessionDraft()
     type('Keep this task')
     act(() => send().click())
     await act(async () => settle(false))
     drawNewSessionDraft()
-    restoreMessage('Keep this task')
+    expect(textarea().value).toBe('Keep this task')
   })
 
   it('offers a refused first message only when back in its project', async () => {
@@ -791,7 +792,7 @@ describe('folderless drafts (#1727)', () => {
     restoreMessage('Start with the parser')
   })
 
-  it('keeps a task in its project if the composer changes projects while preparing its first send', async () => {
+  it('sends a task from the project it was sent in if the composer changes projects while it is prepared', async () => {
     currentSnapshot = { ...snapshot, contributions: [{
       kind: 'context', id: contributionId('issue-picker'), owner: pluginInstanceId('fixture'), revision: 0, scope: { kind: 'global' },
       form: 'resource', label: 'Issues', chip: { icon: 'issue', prompt: 'Find a reference', suggests: true },
@@ -801,6 +802,8 @@ describe('folderless drafts (#1727)', () => {
       attachments: [{ id: 'ref', name: 'Reference', path: 'reference', kind: 'context', contextId: 'issue-picker', ref: 'issue:1' }],
     })
     drawNewSessionDraft()
+    // As the store does it: the page is taken down as it is at the call.
+    Object.assign(store, { pressStart: () => new FirstStart({ place: { workspace: currentSnapshot.workspace } } as never), endStart: () => {} })
     let finish!: (context: { text: string; label: string }) => void
     const pending = new Promise(resolve => { finish = resolve })
     vi.mocked(store.transport.request).mockImplementationOnce(() => pending as never)
@@ -810,12 +813,17 @@ describe('folderless drafts (#1727)', () => {
     currentSnapshot = { ...currentSnapshot, workspace: { path: '/other', name: 'other', lastOpenedAt: 1 } }
     drawNewSessionDraft()
     await act(async () => finish({ text: 'Issue details', label: 'Issues' }))
-    expect(store.queue).not.toHaveBeenCalled()
+    // Where it starts was settled by the press (`pressStart`), so nothing more is asked of the person.
+    expect(store.queue).toHaveBeenCalledOnce()
+    const start = vi.mocked(store.queue).mock.calls[0]![6]
+    expect(start?.page.place.workspace?.path, 'the project it was sent in').toBe(snapshot.workspace?.path)
+    expect(JSON.stringify(vi.mocked(store.queue).mock.calls[0]![0])).toContain('Issue details')
     expect(textarea().value).toBe('')
+    await act(async () => settle(true))
 
     currentSnapshot = { ...currentSnapshot, workspace: snapshot.workspace }
     drawNewSessionDraft()
-    expect(textarea().value).toBe('Use the reference from this project')
+    expect(textarea().value).toBe('')
   })
 })
 

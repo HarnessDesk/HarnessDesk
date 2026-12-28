@@ -11,6 +11,7 @@ import { sessionId, type AgentEvent, type CommandApproval, type RuntimeId, type 
 
 import { QUEUE_LIMIT } from '../src/registry.js'
 import { Client, start, stop, type Harness } from './fixtures/harness.js'
+import { WORK } from './fixtures/work-folder.js'
 import { tempDir } from './scratch.js'
 
 /**
@@ -133,7 +134,7 @@ const queueOf = (client: Client, id: string): SessionQueue | null => {
 const busy = async (client: Client, shape: RuntimeShape): Promise<Session> => {
   const session = (await client.call('session/create', {
     runtime: shape.id,
-    options: { cwd: '/w' },
+    options: { cwd: WORK },
   })) as Session
   await client.call('turn/send', {
     runtime: shape.id,

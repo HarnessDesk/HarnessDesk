@@ -10,6 +10,7 @@ import { Host, Logger, StateStore, serve } from '../src/index.js'
 import { SessionNames } from '../src/names.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
 import { Client } from './fixtures/harness.js'
+import { WORK } from './fixtures/work-folder.js'
 
 /**
  * Naming a conversation, from the wire down.
@@ -34,7 +35,7 @@ const summary = (id: string): SessionSummary => ({
   runtime: runtimeId('fake'),
   title: `session ${id}`,
   preview: null,
-  cwd: '/w',
+  cwd: WORK,
   status: { type: 'idle' },
   createdAt: 1,
   updatedAt: 2,
@@ -131,7 +132,7 @@ test('an agent that keeps its own name is the one asked, and nothing is written 
     // Its own name lives on the session, so there has to be one open.
     const created = (await rig.client.call('session/create', {
       runtime: 'fake',
-      options: { cwd: '/w' },
+      options: { cwd: WORK },
     })) as { id: string }
     await rig.client.call('session/setTitle', {
       runtime: 'fake',
@@ -159,7 +160,7 @@ test('a title the agent announces live never overwrites a name the user gave the
   try {
     const created = (await rig.client.call('session/create', {
       runtime: 'fake',
-      options: { cwd: '/w' },
+      options: { cwd: WORK },
     })) as { id: string }
     // `session/list` reads a live session from `history`, the same as any
     // other row — pushed here so the sidebar precedence check below has a
@@ -197,7 +198,7 @@ test('a title the agent announces live reaches the window when nobody has named 
   try {
     const created = (await rig.client.call('session/create', {
       runtime: 'fake',
-      options: { cwd: '/w' },
+      options: { cwd: WORK },
     })) as { id: string }
     rig.client.events.length = 0
 
