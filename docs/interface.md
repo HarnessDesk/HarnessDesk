@@ -2027,6 +2027,16 @@ Escape, Tab or a click outside leave it on the picker.
   folder's name a second time. Once the conversation exists the control is
   gone; the header says where it runs, and the side panel's Workspace marks a
   conversation in a worktree with a **worktree** chip beside its folder.
+- **A chat's worktree is called by that chat.** The desk names the folder and
+  branch it cuts by an id, so the composer, the **Starts in** and **Workspace**
+  cards, **Continue earlier work**, the sidebar's **Existing worktrees**,
+  Settings, History's worktree list, the review dialog and **Remove worktree**
+  all say the title of the chat the worktree was made for. A chat that came to
+  it later, as a reviewer does, never names it; archiving the chat keeps the
+  name, and renaming it renames the worktree. A chat with no title is said by
+  its day and first words (**Dec 12 · why is the cart count wrong**). The
+  folder and the branch are on hover, and the card's branch row says the branch
+  itself. In the composer the folder chip then says the project.
 - **+** attaches images, adds files (@), opens slash commands (/), attaches
   plugin context providers, or changes the project folder.
 - **Issue or pull request** under **+** lists open items for the draft’s

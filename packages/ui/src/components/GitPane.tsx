@@ -2150,12 +2150,12 @@ const RefsRail = ({
               key={entry.path}
               type="button" variant="row" size="row" className={styles.railRow}
               {...(entry.isCurrent ? { 'data-current': '' } : {})}
-              title={`${entry.path} — click to find what it has checked out`}
+              title={`${entry.branch ? `${entry.branch} — ` : ''}${entry.path} — click to find what it has checked out`}
               onClick={() => entry.head && onJump(entry.head)}
               onContextMenu={(event) => onMenu({ kind: 'worktree', worktree: entry }, event)}
             >
               <WorktreeIcon size={12} />
-              <span className={styles.railName}>{entry.branch ?? folder}</span>
+              <span className={styles.railName}>{sessions.place(entry) ?? entry.branch ?? folder}</span>
               {entry.isCurrent && <Chip size="sm" tone="brand" emphasis>Here</Chip>}
               {entry.locked && <LockIcon size={10} />}
               {entry.prunable && <Text role="meta" className={styles.railTrack}>gone</Text>}

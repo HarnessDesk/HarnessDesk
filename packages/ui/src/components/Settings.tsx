@@ -24,6 +24,7 @@ import {
 } from '@harnessdesk/protocol'
 
 import { withCount } from '../lib/with-count'
+import { worktreeRowNames } from '../lib/session-branches'
 import { desktop, hasInlineBrowser, openExternal } from '../lib/desktop'
 import { useRuntime, useSnapshot, useStore } from '../state/context'
 
@@ -1480,6 +1481,7 @@ const WorktreeRows = () => {
   const snapshot = useSnapshot()
   const [removing, setRemoving] = useState<Worktree | null>(null)
   const managed = snapshot.worktrees.filter((entry) => entry.managed)
+  const names = worktreeRowNames(snapshot, managed)
   useEffect(() => { if (!destinationActive) { setRemoving(null) } }, [destinationActive])
 
   useEffect(() => {
@@ -1501,10 +1503,10 @@ const WorktreeRows = () => {
             key={worktree.path}
             kind="record"
             mark={<BranchIcon size={16} />}
-            title={worktree.branch ?? '(detached)'}
+            title={names.label(worktree)} tooltip={worktree.branch ?? undefined}
             desc={<MiddleTruncate fit="line" title={worktree.path}>{shortPath(worktree.path, snapshot.home)}</MiddleTruncate>} truncateDesc
             control={
-              <SettingsRowMenu name={worktree.branch ?? 'Worktree'} location={shortPath(worktree.path, snapshot.home)} onRemove={() => setRemoving(worktree)} />
+              <SettingsRowMenu name={names.label(worktree)} location={shortPath(worktree.path, snapshot.home)} onRemove={() => setRemoving(worktree)} />
             }
           />
         ))}

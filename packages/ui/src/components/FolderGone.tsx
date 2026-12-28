@@ -2,6 +2,7 @@ import { sessionKey, splitSessionKey, type WorkspaceFolderBinding } from '@harne
 
 import { sameSessionFolder, sessionFolderRecord } from '../lib/session-folders'
 import { indexedSessionLabel } from '../lib/sessions'
+import { namedById } from '../lib/session-branches'
 import { recreatableWorktree } from '../lib/session-worktree'
 import { useSessionKey, useSnapshot, useStore } from '../state/context'
 import { Banner, BannerAction, MiddleTruncate } from '../design'
@@ -25,7 +26,8 @@ export const FolderGone = ({ folder, said, binding }: { readonly folder: string;
   const store = useStore()
   const snapshot = useSnapshot()
   const key = useSessionKey()
-  const name = folder.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || folder
+  // A worktree the desk named by an id is said as what it was; its path stays on hover.
+  const name = namedById(folder) ? 'Its worktree' : folder.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || folder
   const folderName = <MiddleTruncate title={folder}>{name}</MiddleTruncate>
   const parts = said.split(folder)
   /* Every conversation this folder took, not only the one in front. A deleted

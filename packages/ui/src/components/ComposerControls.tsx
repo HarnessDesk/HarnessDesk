@@ -12,7 +12,7 @@ import { CARRY_OPTIONS, type Carry } from '../lib/handoff'
 import { folderName } from '../lib/projects'
 import { worktreeBranch } from '../lib/worktree-branch'
 import { startWords, useWorktreeStart } from '../lib/worktree-start'
-import { laneNames, lanesAwaitingRuns, sessionBranches, tellApart, type LaneName } from '../lib/session-branches'
+import { lanesAwaitingRuns, namedById, usePlaceName, worktreeRowNames } from '../lib/session-branches'
 import { isAutomaticWorktreeDraft, keepsWorkspacePlace } from '../lib/draft-isolation'
 import { withCarriedLevels } from '../lib/carried-levels'
 import { withDraftApprovals } from '../lib/folder-approvals'
@@ -1949,6 +1949,7 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
   const snapshot = useSnapshot()
   const session = useActiveSession()
   const { ref } = useNarrowToolbar('work-in')
+  const placeName = usePlaceName()
   /* A place picked here is a step on the way to sending, not a destination:
      the menu hands the keyboard back to the text, as Choose folder… and New
      worktree… do through their own dialogs, so Enter sends rather than
@@ -1981,7 +1982,13 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
     .map(project => [project.path, project] as const))
   const pickedFolder = carried ?? source
   const folderPath = pickedFolder ?? workspace?.path
-  const folderLabel = pickedFolder ? folderName(pickedFolder) : workspace?.name ?? 'No folder'
+  // A worktree named by an id is no folder a person knows: the chip says the project it is of, and the place chip beside it says whose it is.
+  const project = (path: string): string => {
+    if (!namedById(path)) return pickedFolder ? folderName(path) : workspace?.name ?? folderName(path)
+    const root = path === workspace?.path ? workspace.repo?.root : snapshot.history.find((row) => row.cwd === path)?.repo?.root
+    return folderName(root ?? snapshot.worktrees.find((entry) => entry.isMain)?.path ?? path)
+  }
+  const folderLabel = folderPath ? project(folderPath) : 'No folder'
   const folderPicker = <Popover title={folderPath ?? `Starts in ${snapshot.chatsFolder}`} aria-label={folderLabel} drop="up" align="left"
     label={<><FolderOpenIcon size={13} /><Text role="row" truncate data-composer-folder-name data-composer-yields className={sheet.word}>{folderLabel}</Text></>}>
     {close => <Menu close={close}>
@@ -2002,7 +2009,6 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
   }
 
   const place = snapshot.draftPlace
-  const sessions = sessionBranches(snapshot.history, snapshot.activeSessionKey)
   const checking = place === null && !carried && workspace.repo !== null && workspace.git == null && !keepsWorkspacePlace(workspace)
   const automatic = isAutomaticWorktreeDraft(snapshot)
   const folder = folderName(workspace.path)
@@ -2021,37 +2027,13 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
   // started in from here and from the sidebar alike. The folder already open
   // is the first row, not one of these.
   const others = snapshot.worktrees.filter((entry) => entry.managed && entry.path !== workspace.path)
-  // A race's worktrees share one title; each says what tells it apart, on its own label line.
-  // A Team's lane is named for its Team and attempt, not its `harnessdesk/lane-…` id.
-  const lanes = laneNames(snapshot.history, snapshot.teams, snapshot.flowExecutions, snapshot.goals)
-  const laneOf = (entry: { readonly path: string; readonly branch: string | null }): LaneName | undefined =>
-    lanes.get(entry.path) ?? (entry.branch ? lanes.get(entry.branch) : undefined)
+  // Each is named for its Team's attempt or for the chat it was made for, and two that read the same say what tells them apart.
+  const names = worktreeRowNames(snapshot, others)
   // A finished race's run is not read until something shows it, and it holds which lane was which attempt.
   const readLaneRuns = (): void => {
     const now = store.getSnapshot()
     const unread = lanesAwaitingRuns(now.worktrees.filter((entry) => entry.managed), now.goals, now.flowExecutions)
     if (unread.length > 0) void store.loadTeamRunsBatch(unread)
-  }
-  const worktreeLabel = (entry: { readonly path: string; readonly branch: string | null }): string =>
-    laneOf(entry)?.label ?? (entry.branch ? sessions.label(entry.branch) : '(detached)')
-  const worktreeAgent = (entry: { readonly path: string; readonly branch: string | null }): RuntimeId | null =>
-    laneOf(entry)?.agent ?? (entry.branch ? sessions.agent(entry.branch) : null)
-  const apart = new Map([...tellApart(others.map((entry) => {
-    const agent = worktreeAgent(entry)
-    return {
-      path: entry.path,
-      label: worktreeLabel(entry),
-      agent: agent ? snapshot.runtimes.find((runtime) => runtime.id === agent)?.presentation.name ?? null : null,
-      branch: entry.branch,
-    }
-  }))].map(([row, word]) => [row.path, word] as const))
-  // A lane says what works in it, on the label's own line: its model, as the attempt is named where one is chosen, else its agent.
-  for (const entry of others) {
-    const lane = laneOf(entry)
-    if (!lane) continue
-    const maker = (lane.model ? snapshot.models.find((one) => one.id === lane.model)?.displayName ?? lane.model : null)
-      ?? snapshot.runtimes.find((runtime) => runtime.id === lane.agent)?.presentation.name
-    if (maker) apart.set(entry.path, maker)
   }
   /**
    * The main checkout, offered only from a worktree of it.
@@ -2106,7 +2088,7 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
         : linked
           ? `Starts in this worktree${branch ? `, on ${branch}` : ''}`
           : `Starts in ${folder}${branch ? `, on ${branch}` : ''}`
-  // A branch by its last segment: the prefix is a namespace a person's
+  // A chat's worktree by its chat; any other branch by its last segment: the prefix is a namespace a person's
   // worktrees share (`claude/…`, `harnessdesk/…`) and the end is what tells
   // them apart. Written whole, a long one squeezed the agent and the model
   // off the row, and the ellipsis cut the very end that differs. The whole
@@ -2122,7 +2104,7 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
   const leaf = (name: string | null, fallback: string): string =>
     name?.split('/').filter(Boolean).at(-1) ?? fallback
   const word = testing ? `Test ${testing.commit}` : carried
-    ? carried.split('/').filter(Boolean).at(-1) ?? carried
+    ? placeName({ path: carried }) ?? folderName(carried)
     : checking
     ? 'Checking Git…'
     : armed || automatic
@@ -2134,9 +2116,9 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
       // says the place the menu calls it.
       ? onChooseProject ? 'Local' : folder
     : chosen
-      ? leaf(chosen.branch, chosenMain ? 'Local' : 'Worktree')
+      ? (chosenMain ? null : placeName(chosen)) ?? leaf(chosen.branch, chosenMain ? 'Local' : 'Worktree')
       : linked
-        ? leaf(branch, 'Worktree')
+        ? placeName({ path: workspace.path, branch }) ?? leaf(branch, 'Worktree')
         : folder
   // "Local" alone did not say it means the folder itself rather than a copy
   // of it (blind test round 21, G2). Said on hover, chip and row alike, so
@@ -2182,7 +2164,7 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
               <MenuItem
                 icon={linked ? <BranchIcon size={14} /> : <LocalIcon size={14} />}
                 label={linked ? 'This worktree' : 'Local'}
-                value={branch ?? undefined}
+                value={(linked ? placeName({ path: workspace.path, branch }) : null) ?? branch ?? undefined}
                 title={`${linked ? '' : `${LOCAL_ROW} — `}${branch ? `${branch} — ${workspace.path}` : workspace.path}`}
                 selected={!checking && !automatic && place === null && (!carried || carried === workspace.path) || chosen?.path === workspace.path}
                 onSelect={() => pickPlace(null)}
@@ -2223,13 +2205,13 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
               <>
                 <MenuLabel>Continue earlier work</MenuLabel>
                 {others.map((entry) => {
-                  const label = worktreeLabel(entry)
+                  const label = names.label(entry)
                   return <MenuItem
                     key={entry.path}
                     icon={<BranchIcon size={14} />}
                     label={label}
-                    {...(laneOf(entry) ? { name: label, truncateNameFrom: 'end' } : {})}
-                    {...(apart.get(entry.path) ? { badge: apart.get(entry.path) } : {})}
+                    {...(names.lane(entry) ? { name: label, truncateNameFrom: 'end' } : {})}
+                    {...(names.apart.get(entry.path) ? { badge: names.apart.get(entry.path) } : {})}
                     title={`${entry.branch ?? '(detached)'} — ${entry.path}`}
                     selected={chosen?.path === entry.path}
                     disabled={gone(entry.path)}

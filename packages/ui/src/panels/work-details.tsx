@@ -9,6 +9,7 @@ import { AgentIcon, BranchIcon, CheckIcon, CommitIcon, DiffIcon, FolderIcon, Pla
 import { countChanges, splitByFile } from '../editor'
 import { isAutomaticWorktreeDraft } from '../lib/draft-isolation'
 import { folderName, isWorktreePath } from '../lib/projects'
+import { usePlaceName } from '../lib/session-branches'
 import { useSnapshot, useRuntime, useStore } from '../state/context'
 import { useSeatAgent } from '../state/seat-agent'
 import { ceilingTitle, seatCeilingOf } from '../lib/ceilings'
@@ -93,6 +94,8 @@ export const ConversationDetails = ({ session, placeAction }: {
      cut from, and nothing else in the window said the work was in a separate
      checkout (blind test round 20, G3). Git's answer first — the history's
      repository facts, then the worktree list — and the path only without it. */
+  const placeName = usePlaceName()
+  const place = cwd ? placeName({ path: cwd, branch }) : null
   const inWorktree = Boolean(session && cwd && (indexed?.repo ? indexed.repo.worktree : checkout ? !checkout.isMain : isWorktreePath(cwd)))
   const reportedRuntime = snapshot.runtimes.find(one => one.id === session?.runtime)
   const agentName = seated?.name ?? (session ? reportedRuntime?.presentation.name ?? 'Not reported' : runtime.presentation.name)
@@ -123,7 +126,7 @@ export const ConversationDetails = ({ session, placeAction }: {
   return <ToolBody><ToolBodySections><ToolFooterSuppressed>
     {session && changes && <ToolSection label="Changes" value={changes.count === null ? 'Latest turn' : `Latest turn · ${changes.count} ${changes.count === 1 ? 'file' : 'files'}`}>
       <ListRows surface="panel"><ListRow as="button" interactive density="compact" aria-label="Open latest turn changes"
-        lead={branch ? <BranchIcon /> : <DiffIcon />} title={<Text role="prose" ink="primary">{branch ? <InlineName>{sanitizeText(branch)}</InlineName> : 'View patch'}</Text>}
+        lead={branch ? <BranchIcon /> : <DiffIcon />} title={<Text role="prose" ink="primary">{branch ? <InlineName>{sanitizeText(place ?? branch)}</InlineName> : 'View patch'}</Text>}
         trail={<ChangeStats added={changes.added} removed={changes.removed} />} onClick={() => {
           leave()
           store.openDetailsTab('changes')
@@ -150,7 +153,7 @@ export const ConversationDetails = ({ session, placeAction }: {
             where it will *not* run (the composer's chip said New worktree). */}
         <SummaryItem label="Folder" icon={<FolderIcon />} action={cwd ? placeAction : undefined} title={cwd ?? undefined}>
           {cwd ? <InlineName trail={automaticWorktree ? <Chip size="sm" tone="neutral" title={NEW_WORKTREE_TITLE}>new worktree</Chip>
-            : inWorktree ? <Chip size="sm" tone="neutral" title={WORKTREE_TITLE}>worktree</Chip> : undefined}>{folderName(cwd)}</InlineName> : 'Not chosen'}
+            : inWorktree ? <Chip size="sm" tone="neutral" title={WORKTREE_TITLE}>worktree</Chip> : undefined}>{place === null ? folderName(cwd) : sanitizeText(place)}</InlineName> : 'Not chosen'}
         </SummaryItem>
         {branch && <SummaryItem label="Branch" icon={<BranchIcon />} action={armed || automaticWorktree ? <Chip size="sm" tone="neutral">Planned</Chip> : undefined}
           title={automaticWorktree ? 'Named from the first message when it goes' : undefined}>{automaticWorktree ? 'New branch' : <InlineName>{sanitizeText(branch)}</InlineName>}</SummaryItem>}

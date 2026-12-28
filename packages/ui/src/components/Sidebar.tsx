@@ -48,6 +48,7 @@ import { accountForUsage, accountKey, accountName, accountIdentity, agentKey, pr
 import { workspaceForActions } from '../lib/chats'
 import { linkedTitle } from '../lib/linked-devices'
 import { folderName, projectRootOf } from '../lib/projects'
+import { worktreeRowNames } from '../lib/session-branches'
 import { anyBroken } from '../lib/agents'
 import { FlowIcon } from './Icons'
 import { Explorer, effectiveWindowMode } from '../editor'
@@ -287,6 +288,7 @@ const WorktreeItems = ({ onChoose, close, onBrowseFolders }: { readonly onChoose
   const isRepo = Boolean(workspace?.git?.branch)
   const active = snapshot.activeSessionKey ? snapshot.sessions.get(snapshot.activeSessionKey) : undefined
   const mine = snapshot.worktrees.filter((entry) => entry.managed)
+  const names = worktreeRowNames(snapshot, mine)
 
   return (
         <Menu close={close}>
@@ -314,8 +316,9 @@ const WorktreeItems = ({ onChoose, close, onBrowseFolders }: { readonly onChoose
                 <MenuItem
                   key={worktree.path}
                   icon={<BranchIcon size={14} />}
-                  label={worktree.branch ?? '(detached)'}
-                  title={worktree.path}
+                  label={names.label(worktree)}
+                  {...(names.apart.get(worktree.path) ? { badge: names.apart.get(worktree.path) } : {})}
+                  title={`${worktree.branch ?? '(detached)'} — ${worktree.path}`}
                   value={active?.cwd === worktree.path ? 'Current' : undefined}
                   onSelect={() =>
                     store.startDraftIn({ kind: 'existing', path: worktree.path, branch: worktree.branch ?? null })
