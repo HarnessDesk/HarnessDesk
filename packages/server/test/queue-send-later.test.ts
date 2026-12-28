@@ -469,7 +469,7 @@ test('replies let go on the phone while the message is on its way are not held b
 test('a quit while an older reply runs keeps the held reply and the agent’s reason', { timeout: 10_000 }, async (t) => {
   const first = await start()
   const client = await Client.connect(first.server)
-  const session = (await client.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: '/w' } })) as Session
+  const session = (await client.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: WORK } })) as Session
   const live = first.runtime.sessions.get(session.id) as FakeSession
   const queue = (line: string) => client.call('turn/queue', { ...at(session), input: words(line) })
   await queue('the first turn')
@@ -493,7 +493,7 @@ test('a quit while an older reply runs keeps the held reply and the agent’s re
 
 test('a queue saved by the version before opens held, and goes when the person lets it', { timeout: 10_000 }, async (t) => {
   const first = await start()
-  const session = await first.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: '/w' } }) as Session
+  const session = await first.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: WORK } }) as Session
   await halt(first)
   const saved = { status: 'paused', reason: 'The turn was stopped.', messages: [
     { id: 'q-old-1', input: words('saved first'), queuedAt: 1, state: 'queued', person: true },
