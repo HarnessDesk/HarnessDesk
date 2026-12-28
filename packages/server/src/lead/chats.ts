@@ -174,7 +174,9 @@ export class LeadChats {
   async close(): Promise<void> { this.incidents?.close(); await this.#changes; await this.incidents?.idle() }
   async #incidentAllowed(id: string, retry = false): Promise<boolean> {
     try {
-      if (this.ports.managementAvailable?.() === false || ['stopped', 'accepted', 'declined'].includes(this.ports.state().phase)) return false
+      // Somebody's stop holds until they are back, also in a thread a reminder or a schedule has opened since: until then
+      // the desk goes on with nothing in the Lead's name.
+      if (this.ports.managementAvailable?.() === false || this.ports.state().held || ['stopped', 'accepted', 'declined'].includes(this.ports.state().phase)) return false
       const tracked = this.ports.watches ? await this.ports.watches.read(this.ports.project.path) : [...this.#watched]
       if (!tracked.includes(id) || await this.ports.control?.holder(this.ports.project.path, id) !== 'lead') return false
       await this.#target(id, false); await this.#gate(retry ? { method: 'lead/chat/send', params: { id, text: 'Continue from where you stopped.' } } : { method: 'lead/chat/read', params: { id } })

@@ -465,6 +465,7 @@ const following = (r: Rig) => {
   const stop = () => r.host.call('lead/stop', { expectedRevision: r.journal.state.seq })
   return { running, becomes, leaves, start, stop }
 }
+const signal = () => { let resolve!: () => void; const promise = new Promise<void>(done => { resolve = done }); return { promise, resolve } }
 const outlast = (r: Rig, id: string) => r.runtime.emit({ type: 'session/status', sessionId: session(r, id).id, status: { type: 'idle', subagentsRunning: true } })
 
 test('#2982: a chat the Lead only wrote to is on the board while it works, though no work item holds it', async t => {
@@ -537,6 +538,58 @@ test('#2982: what a stop left at work stays marked after the person writes again
   await leaves([], 'and is no leftover')
 })
 
+test('#2982: only what worked as the stop landed is a leftover; a turn the person starts after it is theirs', async t => {
+  const r = await rig(t), { becomes, leaves, start, stop } = following(r)
+  const goesOn = (id: string) => r.host.call('turn/send', { runtime: r.runtime.info.id, sessionId: session(r, id).id, input: [{ type: 'text', text: 'And the index' }] } as never)
+  await r.personWrites('Check the handbook and the links')
+  const docs = await start('Review the handbook'), links = await start('Repair broken links')
+  session(r, docs).finish('Done.'); await becomes([links], 'one of them is over')
+  await stop()
+  await leaves([links], 'the stop left the other')
+  await goesOn(docs)
+  await becomes([docs, links], 'the person goes on in the finished one')
+  await leaves([links], 'that is theirs, though the Lead is still stopped')
+  // The other ends, and the person goes on there before the desk has looked again.
+  session(r, links).finish('Done.'); await goesOn(links)
+  await becomes([docs, links], 'both work')
+  await leaves([], 'a new turn is not the one the stop left')
+  await r.journal.beginGoal('goal-after-stop', Date.now()); await r.personWrites('Only the pictures now')
+  await new Promise(resolve => setTimeout(resolve, 400))
+  await leaves([], 'nor does the next message to the Lead make it one')
+})
+
+test('#2982: a message of the Lead\'s that was on its way as the stop landed is a leftover once it works', async t => {
+  const r = await rig(t), { becomes, leaves, start, stop } = following(r)
+  await r.personWrites('Check the handbook')
+  const docs = await start('Review the handbook'), chat = session(r, docs)
+  chat.finish('Done.'); await becomes([], 'it is idle')
+  // Handed to the agent, which has not taken it yet when the stop lands.
+  const send = chat.send.bind(chat), { promise: handed, resolve: hand } = signal(), { promise: taken, resolve: take } = signal()
+  chat.send = async (...args) => { hand(); await taken; return send(...args) }
+  const going = r.execute({ method: 'lead/chat/send', params: { id: docs, text: 'Check the index as well', cause: 'person' } })
+  await handed
+  await stop()
+  take(); await going.catch(() => {})
+  await becomes([docs], 'the message arrives after the stop')
+  await leaves([docs], 'and nobody but the Lead sent it')
+  chat.finish('Done.'); await leaves([], 'over')
+})
+
+test('#2982: a window that connects while the stop holds is not told of the chats the stop left, so no wake comes of it', async t => {
+  const r = await rig(t), { becomes, start, stop } = following(r)
+  const told = async () => (await r.host.leadChatActivities()).map(chat => chat.id).sort()
+  await r.personWrites('Check the handbook and the links')
+  const docs = await start('Review the handbook')
+  await becomes([docs], 'it works'); assert.deepEqual(await told(), [docs])
+  await stop()
+  await r.journal.beginGoal('goal-of-a-reminder', Date.now())
+  assert.deepEqual(await told(), [], 'a chat that waits for an answer now would wake the Lead that just started')
+  const fresh = await start('Draft a short summary')
+  assert.deepEqual(await told(), [fresh])
+  await r.personWrites('Go on')
+  assert.deepEqual(await told(), [docs, fresh].sort())
+})
+
 test('#2982: while the person\'s stop holds, the end of a chat it left wakes nobody, whatever else opened the thread', async t => {
   const r = await rig(t), { becomes, start, stop } = following(r), told: string[] = []
   t.after(r.host.addBroadcaster(note => { if (note.method === 'lead/chat/changed' && note.params.state === 'idle') told.push(note.params.id) }))
@@ -558,7 +611,7 @@ test('#2982: while the person\'s stop holds, the end of a chat it left wakes nob
   assert.deepEqual(told, [fresh, links], 'the person is back, and so is the Lead\'s look at its chats')
 })
 
-test('#2982: the desk keeps the Lead\'s due check-backs through a restart until the person writes, then lets all but the latest go by', async t => {
+test('#2982: the desk keeps the Lead\'s due check-backs through a restart until the person writes, and loses none of them', async t => {
   const r = await rig(t)
   await r.personWrites('Watch the release'); await following(r).stop(); await r.stop()
   const ago = (minutes: number) => Date.now() - minutes * 60_000
@@ -573,5 +626,5 @@ test('#2982: the desk keeps the Lead\'s due check-backs through a restart until 
   assert.ok(phone?.reminders?.every(entry => !('held' in entry)), 'the phone\'s board keeps the shape its contract has')
   await again.journal.beginGoal('goal-after-restart', Date.now()); await again.personWrites('Go on')
   await again.host.leadTick()
-  assert.deepEqual(await read(), [['remind-1', 'cancelled', false], ['remind-2', 'cancelled', false], ['remind-3', 'set', false]])
+  assert.deepEqual(await read(), [['remind-1', 'set', false], ['remind-2', 'set', false], ['remind-3', 'set', false]], 'no key here, so no wake can go: every one of them is still owed')
 })

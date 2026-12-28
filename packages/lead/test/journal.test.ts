@@ -2471,3 +2471,25 @@ test('#2982: a checkpoint from before the hold reads a thread somebody stopped a
   await journal.stop()
   assert.equal(before(journal.state), true)
 })
+
+test('#2982: a checkpoint names the hold only where a reader without it would take it wrong', async () => {
+  const storage = memory(), journal = await open(storage)
+  await journal.setPolicy(policy); await initializeBudget(journal)
+  const saved = () => lead.leadCheckpoint(journal.state, 'a'.repeat(64)) as any
+  const names = () => Object.keys(saved().state).filter(key => /^held/.test(key))
+  const read = () => lead.parseLeadCheckpoint(saved()).state.held
+  assert.deepEqual(names(), [], 'nobody pressed Stop: a version from before the field reads this thread')
+  await journal.stop(async () => {})
+  assert.deepEqual([names(), read()], [[], true], 'stopped by a person is what it takes a stopped thread for')
+  // The person is back while the thread still reads stopped.
+  await journal.appendMessage('person-1', 'Go on', 'person')
+  assert.deepEqual([journal.state.phase, journal.state.held, saved().state.held, read()], ['stopped', false, false, false])
+})
+
+test('#2982: a stop that still holds in a thread something else opened survives a checkpoint', async () => {
+  const storage = memory(), journal = await open(storage)
+  await journal.setPolicy(policy); await initializeBudget(journal)
+  await journal.stop(async () => {}); await journal.beginGoal('goal-2', 200)
+  const saved = lead.leadCheckpoint(journal.state, 'a'.repeat(64)) as any
+  assert.deepEqual([journal.state.phase, saved.state.held, lead.parseLeadCheckpoint(saved).state.held], ['draft', true, true])
+})

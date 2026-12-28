@@ -10,10 +10,13 @@ export interface LeadJournalCheckpoint {
   readonly type: 'checkpoint'; readonly version: 1; readonly seq: number; readonly head: string
   readonly state: Omit<LeadState, 'attempts' | 'mentionStopOneShot' | 'personStopAfterMention' | 'personStopProcessSeq' | 'managementAt' | 'stoppedAt' | 'held' | 'heldUntil'> & { readonly mentionStopOneShot?: boolean; readonly personStopAfterMention?: boolean; readonly personStopProcessSeq?: number; readonly managementAt?: number; readonly stoppedAt?: number; readonly held?: boolean; readonly heldUntil?: number; readonly attempts: readonly (readonly [string, LeadAttemptState])[] }
 }
+/** What a checkpoint that does not say is read as: a thread somebody stopped, and no limit did, is still held. */
+const heldUnsaid = (state: Pick<LeadState, 'phase' | 'budget'>): boolean => state.phase === 'stopped' && (state.budget?.stop?.reason ?? 'cancelled') === 'cancelled'
 export const leadCheckpoint = (state: LeadState, head: string): LeadJournalCheckpoint => {
-  const { mentionStopOneShot, personStopAfterMention, personStopProcessSeq, managementAt, stoppedAt, heldUntil, ...rest } = state
+  const { mentionStopOneShot, personStopAfterMention, personStopProcessSeq, managementAt, stoppedAt, held, heldUntil, ...rest } = state
   return { type: 'checkpoint', version: 1, seq: state.seq, head,
-    state: { ...rest, ...(mentionStopOneShot ? { mentionStopOneShot: true } : {}), ...(personStopAfterMention ? { personStopAfterMention: true } : {}), ...(personStopProcessSeq !== null ? { personStopProcessSeq } : {}),
+    // A version from before a field refuses a thread that has it, so each is written only when it says something.
+    state: { ...rest, ...(held !== heldUnsaid(state) ? { held } : {}), ...(mentionStopOneShot ? { mentionStopOneShot: true } : {}), ...(personStopAfterMention ? { personStopAfterMention: true } : {}), ...(personStopProcessSeq !== null ? { personStopProcessSeq } : {}),
       // Times are written only when known, so a checkpoint with none reads as one from before them.
       ...(managementAt !== null ? { managementAt } : {}), ...(stoppedAt !== null ? { stoppedAt } : {}), ...(heldUntil !== null ? { heldUntil } : {}), attempts: [...state.attempts] } }
 }
@@ -54,8 +57,7 @@ export const parseLeadCheckpoint = (value: unknown): { checkpoint: LeadJournalCh
     // Checkpoints before the field carry no time for the current wait: it stays unknown, never guessed.
     managementAt: Object.hasOwn(epoched, 'managementAt') ? epoched.managementAt : null,
     stoppedAt: Object.hasOwn(epoched, 'stoppedAt') ? epoched.stoppedAt : null,
-    // Checkpoints before the hold do not say: a thread somebody stopped, and no limit did, is still held.
-    held: Object.hasOwn(epoched, 'held') ? epoched.held : epoched.phase === 'stopped' && (epoched.budget?.stop?.reason ?? 'cancelled') === 'cancelled',
+    held: Object.hasOwn(epoched, 'held') ? epoched.held : heldUnsaid(epoched),
     heldUntil: Object.hasOwn(epoched, 'heldUntil') ? epoched.heldUntil : null }
   assert(source && Object.keys(source).sort().join() === Object.keys(initialLeadState()).sort().join())
   assert(Array.isArray(source.workerCompletions))

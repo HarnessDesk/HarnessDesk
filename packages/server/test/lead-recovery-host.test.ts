@@ -582,3 +582,25 @@ test('a stuck-chat retry the host schedules is refused once the goal\'s deadline
     assert.ok(records.some(record => record.type === 'result' && record.id === retries[0]!.id && record.outcome === 'failed'))
   } finally { await replay.close() }
 })
+
+for (const code of ['network', 'rateLimit'] as const) test(`#2982: while a stop holds, the desk does not send on a chat that ended on ${code}, whatever else opened the thread`, async t => {
+  const r = await rig(t)
+  const created = await r.start()
+  await r.journal.stop(async () => {})
+  // A reminder of the person's opens the thread again; the person has not been back.
+  await r.journal.beginGoal('goal-of-a-reminder', r.now())
+  assert.deepEqual([r.journal.state.phase, r.journal.state.held], ['draft', true])
+  if (code === 'rateLimit') r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id,
+    limits: { reached: 'weekly', windows: [{ label: 'Weekly', usedPercent: 100, windowMinutes: 10080, resetsAt: r.now() + 200 }] } })
+  r.fail(created.id, code)
+  // Long after both the wait between tries and the reset, looked at more than once.
+  for (let tries = 0; tries < 4; tries++) { await new Promise(resolve => setTimeout(resolve, 100)); await r.advance(24 * 60 * 60_000) }
+  assert.equal(r.prompts.length, 1, 'nothing was sent in the Lead\'s name')
+  assert.equal(r.incident().length, 0, 'and nothing woke it')
+  // Back again, the person has the desk look after their chats as before.
+  await r.journal.appendMessage('person-back', 'Go on', 'person')
+  await r.host.call('turn/send', { runtime: r.runtime.info.id, sessionId: created.id.slice(created.id.indexOf(':') + 1), input: [{ type: 'text', text: 'Go on' }] } as never)
+  r.fail(created.id, 'network'); await r.nextRetry()
+  await after(r, () => r.prompts.length === 3 ? true : null, 'the automatic retry works again')
+  assert.match(r.prompts[2]!, /Continue from where you stopped\./)
+})

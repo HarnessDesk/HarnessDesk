@@ -36,6 +36,10 @@ of the chat (#2982).
   ends, when the person takes it over, or when the Lead writes to it again: it is
   then in hand, not left over. Rejected: showing it only while the thread is stopped,
   since the next message hid a chat that worked on.
+- **The turn is what is left over, not the chat.** The host notes the turn each chat
+  was in as the stop landed. A message of the Lead's already on its way then counts
+  too, once it works. A turn somebody starts in that chat afterward is theirs, also
+  while the thread is still stopped.
 - **A chat the person took over is not listed.** It is theirs, and its Stop is in its
   own composer.
 - **After a person's stop, the Lead's own waits for the person.** They come back by
@@ -44,8 +48,14 @@ of the chat (#2982).
   a repeat approved earlier is not the person's. Until then no check-back goes and
   the end of a chat the stop left wakes nobody. A held check-back reads "Waits for
   you", since its time has passed.
-- **Released check-backs do not come in a burst.** Each is a model request, and they
-  ask about the same work. The latest goes, the others end as gone by.
+- **The desk sends no chat on in the Lead's name either.** After a failed connection
+  or a limit it would write "Continue from where you stopped." Asking only whether the
+  thread is stopped was not enough: a reminder or a schedule opens it, and the person
+  is still not back.
+- **Released check-backs come as one wake, and none is lost.** Each on its own is a
+  model request. One wake names them all, in the order they came due. Of several
+  check-backs on one item the latest stands for the others. Rejected: only the latest
+  of all, which dropped looks at other work, and a word for the person among them.
 - **The desk asks no other agent by itself after a stop.** An opinion on finished work
   spends the person's allowance. Files are still compared and approved checks still
   run; the line says why nobody was asked, and Check it asks.

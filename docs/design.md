@@ -2777,7 +2777,8 @@ the journal. After the person's Stop, which makes no stopped card, the settled f
 is agreed or a pull request followed there is no goal, and the line names the Lead: "Dex was stopped."
 A chat the Lead directs that still works after the stop is a Banner in ComposerNoticeStack, with Open and
 Stop; several are one ToolSection that counts them and opens to a list. Neither has a dismiss: it goes
-when the last chat ends, also after the person has written again. Its Stop is busy until it has landed. Frames `stopped-chat`,
+when the last chat ends, also after the person has written again. Its Stop is busy until the chat
+has left the list. Frames `stopped-chat`,
 `stopped-chats` and `stopped-left` show them. The line is absent while a plan, a result or a wait is for the
 person to answer, beside a card that already says the Lead stopped, and when the window
 cannot trust its projection. Frames `planning`, `running` and `stopped` show it in

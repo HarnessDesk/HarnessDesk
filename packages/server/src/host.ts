@@ -1293,6 +1293,8 @@ export class Host {
   /** The running Lead's journal, read for its name; null while no Lead runs. */
   #leadJournal: LeadServiceOptions['journal'] | null = null
   #leadChatCancellation: ((id: string, count: number) => Promise<void>) | null = null
+  /** Whether news of a chat may reach the Lead now; see where it is set. */
+  #leadTellsOf: ((id: string) => boolean) | null = null
   #leadChatLimits = new Map<string, RateLimits>()
   #leadChats: LeadDeskChats | null = null
   #leadChatsRestored = false
@@ -5706,7 +5708,7 @@ export class Host {
       chat: id => this.#leadChats?.workState(id) ?? null,
       working: id => chatControl.tookOver(id) ? null : this.#leadChats?.workingTitle(id) ?? null,
       directed: () => chatControl.directed(),
-      stopped: () => journal.state.phase === 'stopped',
+      opened: id => { const at = id.indexOf(':'); return chatControl.opened(id, this.registry.get(runtimeId(id.slice(0, at)), makeSessionId(id.slice(at + 1)))?.session.turns ?? []) },
       held: () => journal.state.held,
       handle: id => handles.of(id),
       version: async id => { const cwd = this.#leadTestFolder(id) ?? this.#leadChatFolder(id); return cwd ? leadWorkVersion(cwd) : null },
@@ -5741,16 +5743,20 @@ export class Host {
     this.#onLeadDispose(async () => { if (this.#leadProof === proof) this.#leadProof = null; await proof.close() })
     /** The chats the Lead wrote to since it was last stopped. */
     const sinceStop = new Set<string>()
+    // While somebody's stop holds, news of a chat wakes the Lead only when it has written to that chat since: a reminder or
+    // a schedule may have opened the thread, and what the stop left behind is not theirs. A Lead that starts then reads
+    // every chat's state as it connects, and one that waits for an answer would wake it, so the same goes for that.
+    const tellsOf = (id: string) => !journal.state.held || sinceStop.has(id)
+    this.#leadTellsOf = tellsOf
+    this.#onLeadDispose(() => { if (this.#leadTellsOf === tellsOf) this.#leadTellsOf = null })
     const chatEnds = new LeadProofGate<Extract<WireNotification, { method: 'lead/chat/changed' }>['params']>({
       settle: chat => { const item = work.proving(chat); return item ? proof.settle(item) : null },
-      // While somebody's stop holds, news of a chat wakes the Lead only when it has written to that chat since: a reminder or
-      // a schedule may have opened the thread, and what the stop left behind is not theirs.
-      push: params => { if (!journal.state.held || sinceStop.has(params.id)) this.#push({ method: 'lead/chat/changed', params }) } })
-    let stopped = journal.state.phase === 'stopped'
+      push: params => { if (tellsOf(params.id)) this.#push({ method: 'lead/chat/changed', params }) } })
+    let stopped = journal.state.phase === 'stopped', stops = 0
     this.#onLeadDispose(journal.onChange(() => {
       const now = journal.state.phase === 'stopped'
       // Read at once, not a moment later: the person may write again right behind the stop.
-      if (now && !stopped) { sinceStop.clear(); const left = work.leave().catch(() => {}); void lifetime.run(() => left) }
+      if (now && !stopped) { stops++; sinceStop.clear(); const left = work.leave().catch(() => {}); void lifetime.run(() => left) }
       stopped = now
     }))
     this.#onLeadDispose(journal.validateRetryAsks((ask, id) => work.validateRetryAsk(ask, id)))
@@ -5842,7 +5848,9 @@ export class Host {
       if (notification.method === 'goal/changed' || notification.method === 'session/indexChanged' || notification.method === 'session/removed' ||
         // An agent that died or went away ends its chats without a word from any of them.
         notification.method === 'runtime/healthChanged' || notification.method === 'runtime/removed' ||
-        (notification.method === 'event' && WORK_EVENTS.has(notification.params.event.type))) pokeWork()
+        // The message that opens a turn follows it, and says whose turn it is.
+        (notification.method === 'event' && (WORK_EVENTS.has(notification.params.event.type) ||
+          (notification.params.event.type === 'item/started' || notification.params.event.type === 'item/completed') && notification.params.event.item.type === 'userMessage'))) pokeWork()
     }))
     this.#leadChatCancellation = async (id, count) => { const handle = handles.of(id); await journal.appendReply(`Host notice: ${count} queued Lead message${count === 1 ? ' was' : 's were'} not delivered because the person took over chat ${handle ? `${handle} (${id})` : id}.`) }
     const pacing = pacingPort({
@@ -5915,8 +5923,10 @@ export class Host {
         assertCanStart: project => checkedControl(project, () => chatControl.assertCanStart(project)),
         holder: (project, id) => checkedControl(project, () => chatControl.holder(project, id)),
         noteSent: async (project, id, key) => {
+          const before = stops
           await checkedControl(project, () => chatControl.noteSent(project, id, key))
-          sinceStop.add(id); void work.wrote(id).catch(() => {})
+          // A stop that landed meanwhile comes after this message, and leaves it at work.
+          if (before === stops) { sinceStop.add(id); void work.wrote(id).catch(() => {}) }
           this.#push({ method: 'lead/chats/controlChanged', params: chatControl.desk(this.#leadChatProject?.path ?? project) })
         },
       },
@@ -19406,7 +19416,7 @@ export class Host {
     return !!held && (held.running.size > 0 || this.#queueBusy(held) || held.queue.messages.length > 0)
   }
   async leadChatActivities(): Promise<readonly import('./lead/chats.js').LeadChatActivity[]> {
-    return this.#leadChats?.activities() ?? []
+    return (await this.#leadChats?.activities() ?? []).filter(chat => this.#leadTellsOf?.(chat.id) ?? true)
   }
 
   /** The Lead's work ledger; refuses while no Lead runs here. */

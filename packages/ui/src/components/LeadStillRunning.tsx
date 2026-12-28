@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { sessionKey, type LeadWorkBoard, type LeadWorkChat } from '@harnessdesk/protocol'
 import { Button, Banner, ListRow, ListRows, Spinner, ToolSection } from '../design'
 import { sanitizeText } from '../lib/sanitize'
@@ -29,19 +29,33 @@ const Actions = ({ chat, stops, size = 'sm' }: { readonly chat: LeadWorkChat; re
   </>
 }
 
+/** How long a chat that took its Stop may still be listed before it can be pressed again. */
+const STOP_AGAIN_MS = 8_000
+
 /**
  * After a stop, the chats of the Lead's that go on: over the composer, where the person who pressed Stop still looks. One
  * is a line of its own; several are counted, with a list that opens. It stays when the person writes again (`moved`) and
  * goes when the last one ends.
  */
 export const LeadStillRunning = ({ chats, moved = false }: { readonly chats: readonly LeadWorkChat[]; readonly moved?: boolean }) => {
-  const store = useStore(), sent = useRef(new Set<string>()), [under, setUnder] = useState<ReadonlySet<string>>(new Set())
-  // Kept here, not on the button: a second chat turns the line into a list while a Stop is still on its way.
+  const store = useStore(), sent = useRef(new Map<string, { again?: ReturnType<typeof setTimeout> }>()), [under, setUnder] = useState<ReadonlySet<string>>(new Set())
+  const free = (chat: string, one = sent.current.get(chat)) => {
+    if (!one || sent.current.get(chat) !== one) return
+    clearTimeout(one.again); sent.current.delete(chat); setUnder(new Set(sent.current.keys()))
+  }
+  // Kept here, not on the button: a second chat turns the line into a list while a Stop is still on its way. A Stop that
+  // was taken has not stopped the chat yet, so it stays busy until the chat has left the list.
   const press: Stops['press'] = (chat, key) => {
     if (sent.current.has(chat)) return
-    sent.current.add(chat); setUnder(new Set(sent.current))
-    void store.interrupt(sessionKey(key.runtime, key.session)).finally(() => { sent.current.delete(chat); setUnder(new Set(sent.current)) })
+    const one: { again?: ReturnType<typeof setTimeout> } = {}
+    sent.current.set(chat, one); setUnder(new Set(sent.current.keys()))
+    void store.interrupt(sessionKey(key.runtime, key.session)).then(taken => {
+      if (!taken) free(chat, one)
+      else if (sent.current.get(chat) === one) one.again = setTimeout(() => free(chat, one), STOP_AGAIN_MS)
+    }, () => free(chat, one))
   }
+  useEffect(() => { for (const chat of [...sent.current.keys()]) if (!chats.some(one => one.id === chat)) free(chat) }, [chats])
+  useEffect(() => { const waits = sent.current; return () => { for (const one of waits.values()) clearTimeout(one.again); waits.clear() } }, [])
   const stops = { under, press }, running = moved ? 'still running from before the stop' : 'still running'
   return !chats.length ? null : <div data-slot="lead-still-running">{chats.length === 1
     ? <Banner role="status" mark={<Spinner size="sm" aria-hidden />} actions={<Actions chat={chats[0]!} stops={stops} />}>{`\u201c${sanitizeText(chats[0]!.title)}\u201d is ${running}.`}</Banner>

@@ -1362,7 +1362,7 @@ it('#2982: the notice stays after the person writes again, for the chats the sto
   expect(stillRunning(box)).toBeNull()
 })
 
-it('#2982: Stop in the notice is busy while it is on its way, and a second press sends nothing', async () => {
+it('#2982: Stop in the notice is busy until the chat has left it, and a second press sends nothing', async () => {
   const base = leadProjection()
   const { box, store, work } = await mountWork({ ...base, thread: { ...base.thread, state: 'stopped', contract: null, messages: [goalMessage] } }, chatsLeft('Fix the retry status list'))
   let land!: (stopped: boolean) => void
@@ -1375,10 +1375,34 @@ it('#2982: Stop in the notice is busy while it is on its way, and a second press
   await act(async () => stillRunning(box)!.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click())
   expect(stop().disabled).toBe(true)
   expect((button('Stop Draft the release notes') as HTMLButtonElement).disabled).toBe(false)
+  await act(async () => land(true))
+  expect([stop().disabled, stop().getAttribute('aria-busy')], 'the request was taken; the chat still works').toEqual([true, 'true'])
   await act(async () => stop().click())
   expect(interrupt).toHaveBeenCalledTimes(1)
-  await act(async () => land(false))
-  expect(stop().disabled, 'a Stop that was refused may be pressed again').toBe(false)
+  await work(chatsLeft())
+  expect(stillRunning(box)).toBeNull()
+  await work(chatsLeft('Fix the retry status list'))
+  expect(stop().disabled, 'the chat was gone, so this is another stop of the same chat').toBe(false)
+})
+
+it('#2982: Stop in the notice is free again after a refusal, and when the chat still works some seconds later', async () => {
+  const base = leadProjection()
+  const { store } = await mountWork({ ...base, thread: { ...base.thread, state: 'stopped', contract: null, messages: [goalMessage] } }, chatsLeft('Fix the retry status list'))
+  const interrupt = vi.spyOn(store, 'interrupt').mockResolvedValueOnce(false).mockRejectedValueOnce(new Error('gone')).mockResolvedValue(true)
+  const stop = () => button('Stop Fix the retry status list') as HTMLButtonElement
+  await act(async () => stop().click())
+  expect(stop().disabled, 'refused').toBe(false)
+  await act(async () => stop().click())
+  expect(stop().disabled, 'it could not be sent').toBe(false)
+  vi.useFakeTimers()
+  try {
+    await act(async () => stop().click())
+    await act(async () => { await vi.advanceTimersByTimeAsync(3_000) })
+    expect(stop().disabled).toBe(true)
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+    expect(stop().disabled, 'it took the Stop and works on').toBe(false)
+  } finally { vi.useRealTimers() }
+  expect(interrupt).toHaveBeenCalledTimes(3)
 })
 
 it('#2982: with no agreed plan the question, its button and the thread name the same thing that is stopped', async () => {
