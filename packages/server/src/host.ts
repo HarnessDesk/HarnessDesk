@@ -334,7 +334,7 @@ import { canonicalPath, pathWithin, withCanonicalPaths, worktreePathKey, worktre
 import { extraRoots, openProjectLinks, projectRootsFor, projectRootsWith, readLinkedRepository, rememberedSpellings, requestedRoots, withoutGifts, type ProjectRoot } from './project-repositories.js'
 import { dropFlowBase, fetchFlowBase } from './flow-base.js'
 import { samePath, shellCheckoutIdentity, Worktrees, createDetached, hasRegisteredCheckout, managedWorktreePath, worktreeHomePath, openRepositoryRoot, remove as removeWorktree, removeCheckoutsLeftBehind, repositoryOf } from './worktree.js'
-import { commitCardWork } from './card-commit.js'
+import { commitCardWork, type MadeCheckout } from './card-commit.js'
 import type { InventoryAgent } from '@harnessdesk/agent-inventory'
 import { LibrarySources, type LibrarySourcesOptions } from './library-sources.js'
 import { LibraryUpdates } from './library-updates.js'
@@ -2598,6 +2598,7 @@ export class Host {
       // The agent's native credit always; the desk's own line as Settings › Extensions › Git sets it.
       commitWork: (cwd, before, message, seat) => commitCardWork(
         cwd, before, message, this.#runtimes.get(seat.session.runtime)?.info.presentation.coAuthor ?? null, this.#commitCoAuthor(),
+        this.#madeCheckout(seat),
       ),
       runCheck: (command, where, card) => this.#evidence.runFlowCheck(command, where, card),
       checkResults: (goal, card) => this.#evidence.checkResults(goal, card),
@@ -15713,6 +15714,16 @@ export class Host {
       // The signal goes on into the send, which looks at it after its own waits.
       { recordAs: 'notice', ...(noticeKind ? { noticeKind } : {}), ...(signal ? { signal } : {}) },
     )
+  }
+
+  /** The checkout the desk gave a Seat, from the desk's own records: what the commit it makes for the Seat is held to. */
+  #madeCheckout(seat: SeatRecord): MadeCheckout {
+    const lane = this.#lanes.list().find((one) => one.cwd !== '' && samePath(one.cwd, seat.checkout.cwd))
+    return {
+      project: seat.checkout.project,
+      lane: lane !== undefined,
+      branches: lane ? [...new Set([lane.branch, seat.checkout.branch].filter((name): name is string => !!name))] : [],
+    }
   }
 
   /** Closes a conversation a seating opened and will not use, and lets it go — the seating's hold with it. */

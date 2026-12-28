@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
-import { copyFile, lstat, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { copyFile, lstat, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 
 import { DEFAULT_COMMIT_COAUTHOR } from '@harnessdesk/plugins'
@@ -9,6 +9,7 @@ import type { RuntimePresentation } from '@harnessdesk/protocol'
 
 import { HARDENED_GIT_CONFIG, gitFiltersOff } from './git-hardening.js'
 import { readGit } from './git-read.js'
+import { samePath, shellCheckoutIdentity } from './worktree.js'
 
 /**
  * The commit the host makes for an agent: `commit_work` (#1074).
@@ -231,6 +232,39 @@ const zEntries = (out: string): { readonly status: string; readonly path: string
   return entries
 }
 
+/** The checkout the desk gave a Seat, as the desk recorded it: what a commit is held to, whatever the folder says of itself now. */
+export interface MadeCheckout {
+  readonly project: string
+  /** The desk made this folder a worktree of the project, on a branch of its own. */
+  readonly lane: boolean
+  /** The branch it was made on; more than one where the desk recorded it twice. Empty for a folder that is not a lane. */
+  readonly branches: readonly string[]
+}
+
+/**
+ * Why `cwd` is not the checkout the desk made, or null when it is. A worktree is found through the one-line `.git` file in it, and an
+ * agent that can write the folder may be able to write that file: named to the main checkout, or to another worktree, the desk's own
+ * commit would move a branch nobody gave this Seat. So what the folder says of itself is compared with what the desk recorded, and
+ * with what the repository says of the worktree, which is kept outside the folder.
+ */
+const strayed = async (cwd: string, made: MadeCheckout): Promise<string | null> => {
+  const [here, project] = await Promise.all([shellCheckoutIdentity(cwd), shellCheckoutIdentity(made.project)])
+  const gone = made.lane ? 'this Seat’s folder is no longer the worktree the desk made for it' : 'this Seat’s folder is no longer the project the desk opened'
+  // Neither is a repository: the refusal below says that, in its own words.
+  if (!here && !project) return null
+  if (!here || !project || !samePath(here.gitCommonDir, project.gitCommonDir)) return gone
+  if (!made.lane) return null
+  const folder = await realpath(cwd).catch(() => null)
+  if (folder === null || !samePath(here.checkoutRoot, folder) || !samePath(dirname(dirname(here.gitDir)), here.gitCommonDir) || basename(dirname(here.gitDir)) !== 'worktrees') return gone
+  // The repository's own record of where this worktree is: another worktree's record names another folder.
+  const recorded = await readFile(join(here.gitDir, 'gitdir'), 'utf8').then((text) => realpath(dirname(text.trim())), () => null).catch(() => null)
+  if (recorded === null || !samePath(recorded, folder)) return gone
+  if (made.branches.length === 0) return null
+  const branch = (await git(folder, ['symbolic-ref', '--quiet', '--short', 'HEAD']).catch(() => '')).trim()
+  if (made.branches.includes(branch)) return null
+  return `this Seat’s worktree was made on ${made.branches[0]}: it is on ${branch || 'no branch'}, not ${made.branches[0]}`
+}
+
 /** The folders one raw comparison (`-z --raw`) adds as repositories of their own: new there, or something else before. */
 const repositoriesAdded = async (top: string, compare: readonly string[], env: NodeJS.ProcessEnv): Promise<readonly string[]> => {
   const [command = '', ...rest] = compare
@@ -285,6 +319,8 @@ const refusedRepositories = async (top: string, paths: readonly string[]): Promi
  * one. `deskCredit` is the desk's line, the attribution the checkout's
  * configured identity shares the commit with: one well-formed
  * `Co-authored-by:` line (`commitCoAuthorOf` makes it), or null for none.
+ * `made` is the checkout the desk gave the Seat: a folder that is no longer it
+ * is refused, before anything is read and again just before the commit.
  */
 export const commitCardWork = async (
   cwd: string,
@@ -292,12 +328,19 @@ export const commitCardWork = async (
   message: string,
   credit: RuntimePresentation['coAuthor'] = null,
   deskCredit: string | null = DEFAULT_COMMIT_COAUTHOR,
+  made: MadeCheckout | null = null,
 ): Promise<CardCommit> => {
   if (message.trim() === '') return { refused: 'Refused: a commit needs a message, so nothing was committed.' }
   if (message.length > COMMIT_MESSAGE_LIMIT) {
     return { refused: `Refused: the message is longer than ${COMMIT_MESSAGE_LIMIT} characters, so nothing was committed.` }
   }
   if (message.includes('\0')) return { refused: 'Refused: the message contains a NUL character, so nothing was committed.' }
+  const stray = async (): Promise<CardCommit | null> => {
+    const why = made && await strayed(cwd, made)
+    return why ? { refused: `Refused: ${why}, so nothing was committed. Put it back, or ask the person to.` } : null
+  }
+  const atFirst = await stray()
+  if (atFirst) return atFirst
   let top: string
   try {
     top = (await git(cwd, ['rev-parse', '--show-toplevel'], { env: readEnv() })).trim()
@@ -416,6 +459,9 @@ export const commitCardWork = async (
       // The copy holds whatever is staged. What somebody else staged is not in this commit, and stays staged.
       if (!merging) inner = inner.filter((path) => paths.some((one) => `${path}/`.startsWith(one.endsWith('/') ? one : `${one}/`)))
       if (inner.length) return refusedRepositories(top, inner)
+      // Reading the checkout took a while, and the agent may still be working in it.
+      const since = await stray()
+      if (since) return since
       if (staging) await git(top, add(unstaged), { config, env })
       // What Git makes of `commit <paths>` itself: the last commit with these paths over it, apart from whatever else is staged.
       const apart = replaced ? { ...env, GIT_INDEX_FILE: join(scratch, 'apart') } : null

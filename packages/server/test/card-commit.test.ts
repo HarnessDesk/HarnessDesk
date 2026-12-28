@@ -1096,6 +1096,65 @@ test('commit_work commits inside a worktree lane, on the lane’s branch', async
   assert.deepEqual((await git(lane, 'show', '--name-only', '--format=', 'HEAD')).trim(), 'docs/answer.md')
 })
 
+test('commit_work refuses a lane whose folder no longer is the worktree and branch the desk made for it', async (t) => {
+  const root = await repo(t)
+  const lane = join(root, '..', 'lane')
+  await git(root, 'worktree', 'add', '-q', '-b', 'lane', lane)
+  const pointer = await readFile(join(lane, '.git'), 'utf8')
+  const heads = async () => (await git(root, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads')).trim()
+  const made = { project: root, lane: true, branches: ['lane'] }
+  const before = await snapshot(lane)
+  await writeFile(join(lane, 'notes.md'), '# Notes\n')
+  const commit = () => commitCardWork(lane, before, 'Write the notes', null, null, made)
+
+  // The pointer named the main checkout's own repository: without the check the next commit moved `main`.
+  const was = await heads()
+  await writeFile(join(lane, '.git'), `gitdir: ${join(root, '.git')}\n`)
+  assert.match(JSON.stringify(await commit()), /no longer the worktree the desk made/)
+  assert.equal(await heads(), was, 'no branch moved')
+
+  // Another worktree of the same repository is not this one either.
+  const other = join(root, '..', 'other')
+  await git(root, 'worktree', 'add', '-q', '-b', 'other', other)
+  const then = await heads()
+  await writeFile(join(lane, '.git'), await readFile(join(other, '.git'), 'utf8'))
+  assert.match(JSON.stringify(await commit()), /no longer the worktree the desk made/)
+
+  // Nor is a repository of its own in the same folder.
+  await rm(join(lane, '.git'))
+  await run('git', ['init', '-q', '-b', 'lane', lane])
+  await git(lane, 'config', 'user.name', 'Jane Doe')
+  await git(lane, 'config', 'user.email', 'dev@example.com')
+  assert.match(JSON.stringify(await commit()), /no longer the worktree the desk made/)
+  await rm(join(lane, '.git'), { recursive: true })
+  await writeFile(join(lane, '.git'), pointer)
+
+  // The worktree is the desk's again, on another branch, then on none.
+  await git(lane, 'switch', '-q', '-c', 'elsewhere')
+  assert.match(JSON.stringify(await commit()), /it is on .{0,3}elsewhere.{0,3}, not .{0,3}lane/)
+  await git(lane, 'switch', '-q', '--detach')
+  assert.match(JSON.stringify(await commit()), /on no branch, not .{0,3}lane/)
+  await git(lane, 'switch', '-q', 'lane')
+  await git(root, 'branch', '-q', '-D', 'elsewhere')
+  assert.equal(await heads(), then, 'nothing was committed anywhere')
+
+  const done = await commit()
+  assert.ok('commit' in done, JSON.stringify(done))
+  assert.equal((await git(root, 'rev-parse', 'lane')).trim(), done.commit)
+})
+
+test('commit_work in the project’s own folder asks only that it is still that project, on whatever branch', async (t) => {
+  const root = await repo(t)
+  const stranger = await repo(t)
+  const before = await snapshot(root)
+  await writeFile(join(root, 'notes.md'), '# Notes\n')
+  await git(root, 'switch', '-q', '-c', 'topic')
+  assert.match(JSON.stringify(await commitCardWork(root, before, 'Notes', null, null, { project: stranger, lane: false, branches: [] })), /no longer the project the desk opened/)
+  const done = await commitCardWork(root, before, 'Notes', null, null, { project: root, lane: false, branches: [] })
+  assert.ok('commit' in done, JSON.stringify(done))
+  assert.equal((await git(root, 'rev-parse', 'topic')).trim(), done.commit)
+})
+
 test('commit_work refuses an empty or oversized message, and a checkout with no author', async (t) => {
   const root = await repo(t)
   const before = await snapshot(root)
