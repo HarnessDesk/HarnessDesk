@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
-import { rmdir } from 'node:fs/promises'
+import { rmdir, stat } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import {
   folderGoneOf,
@@ -40,6 +40,7 @@ import { OpenUnavailableError } from '../open-coordinator.js'
 import { laneEnvironmentFor } from '../goals/lane-environment.js'
 import type { TestCheckout } from '../session-index.js'
 import { grantedSession } from '../grants/settings.js'
+import { canonicalPath, pathWithin } from '../path-identity.js'
 import { assertAbsoluteCwd, CONFINE_DEADLINE_MS, workspaceActionPath } from '../workspace.js'
 import type { HostContext, MethodsUnder } from './context.js'
 import { checkOption } from './runtimes.js'
@@ -293,6 +294,8 @@ export const leaveArchiveToSend = async (ctx: HostContext, params: { runtime: Ru
   await leaveArchive(ctx, params.runtime, params.sessionId)
 }
 
+const isMissing = (path: string): Promise<boolean> => stat(path).then(() => false, (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT')
+
 /** Shared allocation path; the optional receipt is host-only and marks the runtime effect. */
 export async function createConversation(ctx: HostContext, params: HostParams<'session/create'>, effectStarted?: EffectStarted,
   /** The handle the creation attached, handed over the moment it is attached, before any later await. */
@@ -337,6 +340,10 @@ export async function createConversation(ctx: HostContext, params: HostParams<'s
       test = await ctx.sessionWorktrees.createTest(source, params.commit)
     }
     const cwd = test?.path ?? source
+    // The desk takes its own worktrees away once their chats are gone, and an agent handed such a folder starts all the same.
+    if (pathWithin(canonicalPath(join(ctx.state.directory, 'worktrees')), canonicalPath(cwd)) && await isMissing(cwd)) {
+      throw new Error('This worktree is no longer there. Choose another place for the chat to start.')
+    }
     // Asked only now that the runtime has started: one that is not up yet reports no capabilities.
     const derived = !test && runtime.info.capabilities.workspaceRoots ? await projectRootsWith(ctx.state, path => ctx.workspaces.realPath(path), cwd, rest.workspaceRoots) : undefined
     // A person's own chat is never offered the Flow seat's ask_agent tool.
@@ -685,6 +692,11 @@ export const sessionMethods = {
   'session/remove': async (ctx, params) => {
     const runtime = ctx.runtimes.resolve(params)
     const id = makeSessionId(params.sessionId)
+    if (params.removed && params.unsent) {
+      if (!await removeUnsent(ctx, { runtime: runtime.info.id, sessionId: id })) throw new Error('This chat is in use, so it was kept.')
+      await ctx.sessionWorktrees.leave(runtime.info.id, id)
+      return { undoUntil: null }
+    }
     if (params.removed) return (await removeConversation(ctx, { runtime: runtime.info.id, sessionId: id }))!
     const result = ctx.sessionIndex.setRemoved(runtime.info.id, id, false)
     await ctx.sessionWorktrees.prepare(runtime.info.id, id)

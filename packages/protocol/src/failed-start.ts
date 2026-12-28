@@ -8,6 +8,8 @@ export interface DraftStartPlace {
   readonly worktree?: string
   readonly base?: string
   readonly fromDefault?: boolean
+  /** A worktree of its own if the folder uses Git, which was not known yet when this was chosen. */
+  readonly isolated?: boolean
 }
 
 /** A first send with no conversation to own it yet. Kept on this desk until resolved. */

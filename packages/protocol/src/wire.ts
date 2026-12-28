@@ -2259,7 +2259,11 @@ export interface HostMethods {
   }
   /** Remove the desk's copy, or Undo during the body retention window. */
   'session/remove': {
-    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly removed: boolean }
+    /**
+     * `unsent`: a chat whose first message never left. What the host made for it goes with it, a worktree that was there
+     * before it stays, and it is refused once the chat is in use.
+     */
+    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly removed: boolean; readonly unsent?: true }
     result: { readonly undoUntil: number | null; readonly warning?: string }
   }
   'session/worktreePreview': {

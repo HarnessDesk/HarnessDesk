@@ -1073,6 +1073,14 @@ export class SessionIndex {
     this.#notify(record.runtime, record.id, false)
   }
 
+  /** The conversation no longer counts as one of its worktree's: nothing that happens to it touches the folder. */
+  forgetWorktree(runtime: RuntimeId, id: SessionId): void {
+    this.#transaction(() => {
+      this.#db.prepare('DELETE FROM session_worktrees WHERE runtime=? AND id=?').run(runtime, id)
+      this.#db.prepare('UPDATE sessions SET worktree_path=NULL,worktree_branch=NULL,worktree_state=NULL WHERE runtime=? AND id=?').run(runtime, id)
+    })
+  }
+
   /** Every conversation recorded at a worktree's path, also those whose own worktree there has ended. */
   worktreesAt(path: string): readonly SessionWorktreeRecord[] {
     return this.#db.prepare('SELECT * FROM session_worktrees WHERE path=?').all(path) as unknown as SessionWorktreeRecord[]
