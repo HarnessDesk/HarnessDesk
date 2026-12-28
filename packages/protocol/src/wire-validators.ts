@@ -293,7 +293,7 @@ export const failedStartValidator = shape({
   delivery: optional(literalUnion('ready', 'unconfirmed')),
   project: optional(isString),
   detail: isString,
-  needs: optional(literalUnion('picture', 'place')),
+  needs: optional(literalUnion('picture', 'place', 'chat')),
 }) as Validator<FailedStart>
 
 const nonEmptyUserContent: Validator<UserContent[]> = (value, path = '') => {
@@ -1937,12 +1937,13 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     return parsed
   },
   'session/read': shape({ runtime: isString, sessionId: isString, reopen: optional(onlyTrue) }),
-  'session/create': shape({ mode: optional(literalUnion('test')), commit: optional(atMost(512, isFilled)), runtime: isString, options: withoutHostOnly(shape({ cwd: optional(isString) })), expectedFolder: optional(workspaceFolderBinding) }),
+  'session/create': shape({ mode: optional(literalUnion('test')), commit: optional(atMost(512, isFilled)), runtime: isString, options: withoutHostOnly(shape({ cwd: optional(isString) })), expectedFolder: optional(workspaceFolderBinding), start: optional(failedStartId) }),
   'session/startRecovery/list': shape({}),
+  'session/startRecovery/begin': failedStartValidator,
   'session/startRecovery/save': failedStartValidator,
   'session/startRecovery/send': shape({ id: failedStartId, runtime: isString, sessionId: isString }),
   'session/startRecovery/remove': shape({ id: failedStartId }),
-  'session/startRecovery/claim': shape({ id: failedStartId, window: isString }),
+  'session/startRecovery/claim': shape({ id: failedStartId }),
   'session/startRecovery/takeBack': shape({ chat: optional(shape({ runtime: isString, sessionId: isString })), worktree: optional(isString) }),
   'session/resume': shape({ runtime: isString, sessionId: isString, options: optional(withoutHostOnly(isObject)), reading: optional(onlyTrue) }),
   'session/fork': shape({ runtime: isString, sessionId: isString, options: optional(withoutHostOnly(isObject)) }),
@@ -1996,7 +1997,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'turn/steer': shape({ runtime: isString, sessionId: isString, input: arrayOf(userContentValidator), relayed: optional(isBoolean) }),
   'turn/interrupt': shape({ runtime: isString, sessionId: isString }),
   'turn/queue': (value, path = '') => {
-    const params = shape({ runtime: isString, sessionId: isString, input: nonEmptyUserContent, sendAt: optional(queueSendAt), afterDeny: optional(onlyTrue) })(value, path)
+    const params = shape({ runtime: isString, sessionId: isString, input: nonEmptyUserContent, sendAt: optional(queueSendAt), afterDeny: optional(onlyTrue), start: optional(failedStartId) })(value, path)
     // A refusal's reason goes next; a time for later would contradict it.
     if (params.afterDeny && params.sendAt !== undefined) throw new ValidationError(`${path}.sendAt`, 'a reason for a refusal is sent next, never at a time')
     return params
@@ -2126,7 +2127,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'terminal/close': shape({ terminalId: isString }),
 
   'worktree/list': shape({ root: isString, expectedFolder: optional(workspaceFolderBinding) }),
-  'worktree/create': shape({ root: isString, name: isString, base: optional(isString), fromDefault: optional(isBoolean), expectedFolder: optional(workspaceFolderBinding) }),
+  'worktree/create': shape({ root: isString, name: isString, base: optional(isString), fromDefault: optional(isBoolean), expectedFolder: optional(workspaceFolderBinding), start: optional(failedStartId) }),
   'worktree/startingPoint': shape({ root: isString, base: optional(isString), fromDefault: optional(isBoolean) }),
   'worktree/changes': shape({ path: isString, forRemoval: optional(isBoolean) }),
   'worktree/remove': shape({ path: isString, force: optional(isBoolean), expect: optional(isString) }),

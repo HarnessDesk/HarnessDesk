@@ -2170,8 +2170,8 @@ Escape, Tab or a click outside leave it on the picker.
   stopped or refused, is back in the box with its attachments; when newer words
   are there, they stay and the message waits beside them under **Restore**. The
   reason, such as that it may have arrived, stays with the message until it is
-  sent or cleared, also after a reload. When the window has no room to keep the
-  message while its chat starts, a notice says that a reload would lose it.
+  sent or cleared, also after a reload. When the desk cannot save the message
+  while its chat starts, a notice says that closing or reloading would lose it.
   The Permissions chip names the choice the person moved off the adapter's
   `recommendedValue` (Codex's approvals rather than its sandbox, once changed),
   else the first permission option.
@@ -2384,13 +2384,18 @@ keeps the app in the menu bar until someone answers or chooses Quit Now.
 A paused reply stays with its conversation and, on its own, lets the app quit.
 Installing an update, a shutdown or logout, and SIGTERM or SIGINT stop the
 agents as Quit always did. With it on, a quit that will finish in the menu bar
-does not ask the Quit / Cancel question, because it stops nothing; Quit Now
-can start shutdown without asking. With the switch off, Quit asks first if a
-message is being sent or a turn is running. If a single shutdown step runs for
-more than 30 seconds,
-Quit from the app menu, its keyboard shortcut or the menu bar asks whether to
-keep waiting or quit and lose unsaved work. The app menu's Quit is ⌘Q on macOS
-and Ctrl+Q on Linux; on Windows it has no key. **Keep Waiting** is the default.
+does not ask the Quit / Cancel question, because it stops nothing; Quit Now can
+start shutdown without asking. The one thing it would stop is a new chat that a
+window is still starting, since the window closes: then it asks about those
+chats alone. A new chat started from a phone or a paired browser needs no
+window, so it is finished like any other work. With the switch off, Quit asks
+first if a message is being sent, a new chat's first one included, or a turn is
+running. For a new chat it says that the message will be in the Inbox, unless
+the desk could not save it. If a single shutdown step runs for more than 30
+seconds, Quit from the app menu, its keyboard shortcut or the menu bar asks
+whether to keep waiting or quit and lose unsaved work. The app menu's Quit is ⌘Q
+on macOS and Ctrl+Q on Linux; on Windows it has no key. **Keep Waiting** is the
+default.
 The question closes on its own when shutdown finishes. System shutdown, logout,
 updates and termination signals wait for cleanup.
 
@@ -3147,19 +3152,27 @@ it waits under **Needs you** in the Inbox. Open the row to review the message
 and attachments, retry the send, or discard the message. Retry starts where the
 message was sent to start, a new worktree or a commit to test included, or says
 why it cannot and starts nothing. It goes on with a worktree or chat already
-made for the message and leaves the current work in view. When the agent refused
+made for the message, opens that chat again if it has to, and leaves the
+current work in view. An agent that has not opened that chat after a minute
+leaves the message in the row, with that reason. When the agent refused
 its settings, the row names the ones Retry uses instead: the last the agent
-took. A first message still on its way when the window reloads waits there too,
-with its attachments; images too large to keep are named. Closing the window or
-quitting loses it, as it loses unsent drafts.
+took. A first message still on its way when its window is reloaded or closed, or
+when HarnessDesk quits, is ended or the computer restarts, waits there too, once
+and with all its attachments. It is never sent by itself. When its agent may
+have had it by then, the row says that the send could not be confirmed. While it
+is on its way no window lists it.
 When Retry could not send the message as it was meant, the row offers **Open in
 message box** instead and says why: its folder is gone, the desk no longer knows
-where it was to start, or a picture that was too large to keep has to be added
-again. The words and attachments go into the box of a new chat in that
-project, or of the chat already made for them, and anything already in that box
-waits under **Restore**. Before Retry makes anything, the desk is asked whose
-the message is: when another window sent, discarded or is sending it, this one
-says so and makes nothing.
+where it was to start, the agent cannot open the chat made for it any more, or a
+picture that an earlier version had no room for has to be added again. The words
+and attachments go into the box of a new chat in that project, or of the chat
+already made for them, and anything already in that box waits under **Restore**.
+Before Retry makes anything, the desk is asked whose the message is: when
+another window sent, discarded or is sending it, this one says so and makes
+nothing.
+**Discard message** asks first, and says that the words and attachments are
+kept nowhere else. While another window is sending the message it is not
+discarded: the row comes back, and a notice says so.
 The Inbox shows when a local copy is still waiting for the desk to save it.
 If the desk cannot confirm whether a retry was accepted, it opens the
 conversation so the person can check what arrived.

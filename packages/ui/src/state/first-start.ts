@@ -37,7 +37,7 @@ export interface ClearingUp {
 }
 
 /** What a saved message lacks before it can be sent. A record without its whole place is of a version that kept only the folder. */
-export const startNeeds = ({ needs, input, place, session }: FailedStart): 'picture' | 'place' | 'content' | null =>
+export const startNeeds = ({ needs, input, place, session }: FailedStart): 'picture' | 'place' | 'chat' | 'content' | null =>
   needs ?? (!hasContent(input) ? 'content'
     : session || place.whole || place.cwd === null || place.worktree || place.testCommit || place.isolated ? null : 'place')
 
@@ -73,7 +73,7 @@ export class FirstStart {
   #made: StartMade = {}
   /** The last step, answering whether what it made is not known because its answer was lost. */
   #last: Promise<boolean> = Promise.resolve(false)
-  /** The message as it is kept for a reload, once it has been put together. */
+  /** The message as the desk keeps it, once it has been put together, until this start is over. */
   record: FailedStart | null = null
   /** The place this start put on the page: the worktree it is making, then the one it made. */
   put: DraftPlace | null = null
@@ -81,6 +81,9 @@ export class FirstStart {
   constructor(readonly page: StartPage) {}
 
   get stopped(): boolean { return this.#stop.signal.aborted }
+
+  /** What this window has heard of its start, for a message that ends up waiting in the Inbox. */
+  note(change: Partial<FailedStart>): void { if (this.record) this.record = { ...this.record, ...change } }
 
   /** Puts something on the page back as it was, at the moment of Stop. */
   onStop(back: () => void): void { this.#back.push(back) }
