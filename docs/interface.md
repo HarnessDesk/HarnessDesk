@@ -506,6 +506,9 @@ the transcript, collapsed work and tool output included (a fold that holds a
 match opens while the bar does, and folds back when it closes), Enter and ⇧Enter
 walk them and Escape closes. A conversation chosen from ⌘K because of a word in
 it opens with that word already found. The Browser pane keeps ⌘F for its page.
+A focused terminal keeps it for its own output and scrollback, in a find bar in
+that pane; on Windows and Linux its key there is Ctrl+Shift+F, and Ctrl+F goes
+to the shell. Settings › Keyboard shortcuts lists it under In the terminal.
 
 **Your messages** is a list button in a conversation's tool area, shown once
 the person has sent six messages or more. It lists each message in order by its

@@ -56,3 +56,18 @@ it('opens on the command palette: Finding things is the first group (blind test 
   expect(first.querySelector('[data-slot="row-title"]')?.textContent).toBe('Command palette')
   expect([...first.querySelectorAll('kbd')].map(cap => cap.textContent)).toEqual(['⌘', 'K'])
 })
+
+it.each([
+  ['darwin', ['⌘', 'F']],
+  ['win32', ['Ctrl', '⇧', 'F']],
+  ['linux', ['Ctrl', '⇧', 'F']],
+])('lists the terminal’s find with the keys %s answers to', (platform, keys) => {
+  window.harnessdesk = { platform } as NonNullable<Window['harnessdesk']>
+  try {
+    const container = document.createElement('div')
+    container.innerHTML = renderToStaticMarkup(<ShortcutsSection />)
+    const row = [...container.querySelectorAll('[data-slot="row"]')].find(row => row.textContent?.startsWith('Find in terminal'))
+    expect(row).toBeDefined()
+    expect([...row!.querySelectorAll('kbd')].map(cap => cap.textContent)).toEqual(keys)
+  } finally { delete window.harnessdesk }
+})
