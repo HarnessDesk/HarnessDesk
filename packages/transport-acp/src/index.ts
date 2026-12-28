@@ -163,6 +163,8 @@ export const ACP_TASKS_CAPABILITY = 'backgroundTasks'
 export const ACP_SESSION_DELETE = '_harnessdesk/session/delete'
 /** The `_meta.harnessdesk` key an agent sets to declare it. */
 export const ACP_SESSION_DELETE_CAPABILITY = 'deleteSession'
+/** The close request and receipt key for confirming that a bridge's writer has exited. */
+export const ACP_SESSION_WRITER_STOPPED = 'harnessdesk/writerStopped'
 
 /**
  * Declared in `initialize`'s `_meta.harnessdesk` by a bridge that carries a
@@ -905,8 +907,8 @@ const groupAlive = (pid: number): boolean => {
   try {
     process.kill(-pid, 0)
     return true
-  } catch {
-    return false
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== 'ESRCH'
   }
 }
 
@@ -1037,6 +1039,7 @@ export class AcpConnection {
    * through it, which is the whole of the rule: one generation at a time.
    */
   readonly #reaping = new Set<Promise<void>>()
+  readonly #unreaped = new Set<ChildProcess>()
   /**
    * How many times a stop has been asked for. Read by a `start()` that had to
    * wait, so that it can tell whether it is still the most recent intention —
@@ -1287,6 +1290,17 @@ export class AcpConnection {
     return this.#settled()
   }
 
+  /** A bounded stop can return while a family is still leaving. Check it again on retry. */
+  async shutdownComplete(): Promise<boolean> {
+    await this.#settled()
+    for (const child of this.#unreaped) {
+      if (child.exitCode === null && child.signalCode === null) continue
+      if (process.platform !== 'win32' && child.pid !== undefined && groupAlive(child.pid)) continue
+      this.#unreaped.delete(child)
+    }
+    return this.#unreaped.size === 0
+  }
+
   /** Start seeing a family out, and record it while it is happening. */
   #reap(child: ChildProcess): void {
     const reaping = reapGroup(child)
@@ -1301,6 +1315,7 @@ export class AcpConnection {
            name and terminates outright, so nothing named SIGKILL was ever
            sent. Say what actually happened on the platform it happened on. */
         if (!gone) {
+          this.#unreaped.add(child)
           this.#options.onShutdownIncomplete?.(
             process.platform === 'win32'
               ? `the agent did not exit within ${KILL_MS}ms of being terminated; it is left to the OS`

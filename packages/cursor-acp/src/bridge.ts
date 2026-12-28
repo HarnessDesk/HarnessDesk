@@ -8,6 +8,8 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -26,11 +28,14 @@ import { laneEnvironmentOf, openingOf, withoutCompaction } from '@harnessdesk/pr
 import { childEnvironment, environmentAck, environmentIn } from './lane-environment.js'
 import {
   CHAT_ID,
+  absent,
   chatPath,
   cursorMeta,
   contextLabel,
+  duplicateChat,
   findChatWorkspace,
   firstLine,
+  hasStoredChats,
   readAllChats,
   readChatMode,
   readChatPreview,
@@ -1113,8 +1118,13 @@ export class CursorAcpBridge {
       }
       case 'session/load':
         return this.#loadSession(params)
-      case 'session/close':
-        return this.#closeSession(params)
+      case 'session/close': {
+        const result = await this.#closeSession(params)
+        const confirm = (params['_meta'] as Record<string, unknown> | undefined)?.['harnessdesk/writerStopped']
+        return confirm === true && !this.#sessions.has(String(params['sessionId']))
+          ? { ...result, _meta: { 'harnessdesk/writerStopped': true } }
+          : result
+      }
       case SESSION_DELETE:
         return this.#deleteSession(params)
       default:
@@ -1385,6 +1395,8 @@ export class CursorAcpBridge {
     additionalDirectories: readonly string[] = [],
   ): Promise<unknown> {
     const families = await this.#families()
+    const closing = this.#sessions.get(chatId)
+    if (closing?.closing && closing.turnDone) throw new Error('The conversation is still stopping. Try opening it again.')
     const session: Session = {
       chatId,
       cwd,
@@ -1574,7 +1586,23 @@ export class CursorAcpBridge {
     if (scratchDir.startsWith(root + '/') || scratchDir.startsWith(root + '\\')) {
       rmSync(scratchDir, { recursive: true, force: true })
     }
-    rmSync(configDir(id), { recursive: true, force: true })
+    const cfg = configDir(id)
+    const chats = join(cfg, 'chats')
+    try {
+      const store = lstatSync(chats, { throwIfNoEntry: false })
+      if (store?.isSymbolicLink()) {
+        // A dangling link might be the only record of the store's location.
+        realpathSync(chats)
+        if (resolve(cfg, readlinkSync(chats)) === resolve(cursorHome(), 'chats')) {
+          rmSync(cfg, { recursive: true, force: true })
+          return {}
+        }
+      }
+      // An older link or a local fallback can contain the only native copy.
+      if (!hasStoredChats(chats)) rmSync(cfg, { recursive: true, force: true })
+    } catch {
+      // Leave an unavailable store in place for Delete everywhere to inspect.
+    }
     return {}
   }
 
@@ -1604,40 +1632,74 @@ export class CursorAcpBridge {
    * error: a conversation that never took a turn was never written down, and
    * a delete that finds nothing to delete has still done what was asked.
    */
-  #deleteSession(params: Record<string, unknown>): { removed: string[]; disposition: 'trash' } {
+  async #deleteSession(params: Record<string, unknown>): Promise<{ removed: string[]; disposition: 'trash' }> {
     const chatId = String(params['sessionId'] ?? '')
     if (chatId === '') throw new Error('A session id is required.')
     if (!CHAT_ID.test(chatId)) throw new Error(`Invalid session id: ${chatId}`)
     const live = this.#sessions.get(chatId)
     if (live) {
-      live.cancelled = true
-      live.child?.kill('SIGTERM')
-      this.#sessions.delete(chatId)
+      live.closing = true
+      if (!live.cancelled) this.#cancel(params)
+      // The adapter's close request can time out while this turn still owns
+      // its process. A signal sent to it is no proof that it finished writing.
+      if (live.turnDone) {
+        let timer: ReturnType<typeof setTimeout> | undefined
+        const deadline = new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(() => reject(new Error('The conversation is still stopping. Try deleting it again.')), 5_000)
+        })
+        try { await Promise.race([live.turnDone, deadline]) } finally { clearTimeout(timer) }
+      }
+      const current = this.#sessions.get(chatId)
+      if (current && current !== live) throw new Error('The conversation reopened while it was stopping. Try deleting it again.')
     }
+    const cfg = configDir(chatId)
+    const home = homedir()
+    let removed: string[]
+    try {
+      const configuredHome = cursorHome()
+      if (resolve(configuredHome) !== join(home, '.cursor') && absent(configuredHome)) {
+        throw new Error('The configured conversation home is unavailable. Reconnect its disk or restore the folder, then retry.')
+      }
+      // The private config normally links to the native store. If linking failed,
+      // it can hold the only copy and must be checked before removing the config.
+      const roots = new Set([join(home, '.cursor', 'chats'), join(configuredHome, 'chats'), join(cfg, 'chats')])
+      let path: string | null = null
+      let canonical: string | null = null
+      for (const root of roots) {
+        const candidate = chatPath(chatId, home, root)
+        if (!candidate) continue
+        let resolved: string
+        try { resolved = realpathSync(candidate) } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === 'ENOENT' && absent(candidate)) continue
+          throw error
+        }
+        if (canonical && canonical !== resolved) throw duplicateChat(path!, candidate)
+        path ??= candidate
+        canonical = resolved
+      }
+      removed = path && trashChat(path, home) ? [path] : []
+    } catch (error) {
+      const detail = (error as NodeJS.ErrnoException).code === 'EXDEV'
+        ? 'Its files are on another disk. HarnessDesk kept its copy. Archive hides the conversation.'
+        : error instanceof Error ? error.message : String(error)
+      throw new Error(`Could not move the conversation to the Trash. ${detail}`, { cause: error })
+    }
+    this.#sessions.delete(chatId)
     this.#previews.delete(chatId)
     writeIndex(readIndex().filter((row) => row.sessionId !== chatId))
-    const path = chatPath(chatId)
-    let removed: string[] = []
     try {
-      removed = path !== null && trashChat(path) ? [path] : []
-    } finally {
-      try {
-        const root = resolve(tmpdir(), 'harnessdesk-cursor-acp')
-        const scratchDir = resolve(root, chatId)
-        if (scratchDir.startsWith(root + '/') || scratchDir.startsWith(root + '\\')) {
-          rmSync(scratchDir, { recursive: true, force: true })
-        }
-      } catch {
-        // Failing to remove scratch artifacts must not abort session deletion.
+      const root = resolve(tmpdir(), 'harnessdesk-cursor-acp')
+      const scratchDir = resolve(root, chatId)
+      if (scratchDir.startsWith(root + '/') || scratchDir.startsWith(root + '\\')) {
+        rmSync(scratchDir, { recursive: true, force: true })
       }
-      try {
-        const cfg = configDir(chatId)
-        if (existsSync(cfg)) {
-          rmSync(cfg, { recursive: true, force: true })
-        }
-      } catch {
-        // Failing to remove config directory must not abort session deletion.
-      }
+    } catch {
+      // Failing to remove scratch artifacts must not abort session deletion.
+    }
+    try {
+      rmSync(cfg, { recursive: true, force: true })
+    } catch {
+      // Failing to remove config directory must not abort session deletion.
     }
     return { removed, disposition: 'trash' }
   }

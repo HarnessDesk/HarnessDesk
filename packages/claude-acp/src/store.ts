@@ -1,6 +1,6 @@
-import { existsSync, mkdirSync, readdirSync, renameSync, statSync } from 'node:fs'
+import { lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, extname, join } from 'node:path'
+import { basename, dirname, extname, join, resolve } from 'node:path'
 
 /**
  * Claude Code's own conversation store, and the one thing this bridge writes
@@ -47,6 +47,7 @@ const SESSION_ID = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/
 export const sessionFiles = (
   sessionId: string,
   configDir = claudeConfigDir(),
+  bestEffort = false,
 ): readonly string[] => {
   // A traversal dressed as a session id must not reach outside the tree.
   if (!SESSION_ID.test(sessionId)) return []
@@ -54,16 +55,52 @@ export const sessionFiles = (
   let projects: readonly string[]
   try {
     projects = readdirSync(root)
-  } catch {
-    return []
+  } catch (error) {
+    if (bestEffort) return []
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT' && absent(root)) {
+      // The default home is created lazily. A missing custom location may
+      // be on a disconnected disk, even without a symlink to give it away.
+      if (resolve(configDir) !== join(homedir(), '.claude') && absent(configDir)) {
+        throw new Error('The configured conversation home is unavailable. Reconnect its disk or restore the folder, then retry.', { cause: error })
+      }
+      return []
+    }
+    throw error
   }
-  const found: string[] = []
-  for (const project of projects) {
-    for (const candidate of [join(root, project, `${sessionId}.jsonl`), join(root, project, sessionId)]) {
-      if (existsSync(candidate)) found.push(candidate)
+  const sidecars: string[] = []
+  const transcripts: string[] = []
+  for (const name of projects) {
+    const project = join(root, name)
+    try {
+      if (!statSync(project, { throwIfNoEntry: false })?.isDirectory()) {
+        if (!bestEffort) absent(project)
+        continue
+      }
+      const transcript = join(project, `${sessionId}.jsonl`)
+      if (bestEffort ? taken(transcript) : !absent(transcript)) transcripts.push(transcript)
+      if (bestEffort) continue
+      const sidecar = join(project, sessionId)
+      if (!absent(sidecar)) sidecars.push(sidecar)
+    } catch (error) {
+      if (!bestEffort) throw error
     }
   }
-  return found
+  // Keep the transcript in its project until all sidecars are in the Trash.
+  return [...sidecars, ...transcripts]
+}
+
+/** A missing entry through a broken link is evidence of an unavailable store. */
+const absent = (path: string): boolean => {
+  for (let current = path; ; current = dirname(current)) {
+    const entry = lstatSync(current, { throwIfNoEntry: false })
+    if (entry?.isSymbolicLink()) {
+      try { realpathSync(current) } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+        throw new Error(`The conversation store link at ${current} is unavailable. Restore the link or reconnect its disk, then retry.`, { cause: error })
+      }
+    }
+    if (entry || dirname(current) === current) return current !== path || entry === undefined
+  }
 }
 
 /**
@@ -77,22 +114,36 @@ export const sessionFiles = (
 export const trash = (paths: readonly string[], home = homedir()): readonly string[] => {
   if (paths.length === 0) return []
   const dir = join(home, '.Trash')
+  mkdirSync(dir, { recursive: true })
+  const moved: { source: string; destination: string }[] = []
   try {
-    mkdirSync(dir, { recursive: true })
-  } catch {
-    return []
-  }
-  const moved: string[] = []
-  for (const path of paths) {
-    try {
-      renameSync(path, freeName(dir, basename(path)))
-      moved.push(path)
-    } catch {
-      // A file already gone, or one the process cannot move, is reported by
-      // its absence from the answer rather than by taking the delete down.
+    for (const source of paths) {
+      const destination = freeName(dir, basename(source))
+      try {
+        renameSync(source, destination)
+      } catch (error) {
+        // ENOENT can also mean the Trash directory disappeared.
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT' && absent(source)) continue
+        throw error
+      }
+      moved.push({ source, destination })
     }
+  } catch (error) {
+    const stillInTrash: string[] = []
+    for (const { source, destination } of moved.reverse()) {
+      try {
+        if (taken(source)) throw new Error('The original path is occupied.')
+        renameSync(destination, source)
+      } catch {
+        stillInTrash.push(destination)
+      }
+    }
+    if (stillInTrash.length) {
+      throw new Error(`Some files stayed in the Trash: ${stillInTrash.join(', ')}. Retry to move the remaining files. ${String(error)}`, { cause: error })
+    }
+    throw error
   }
-  return moved
+  return moved.map(({ source }) => source)
 }
 
 const freeName = (dir: string, name: string): string => {
@@ -108,17 +159,12 @@ const freeName = (dir: string, name: string): string => {
 }
 
 const taken = (path: string): boolean => {
-  try {
-    statSync(path)
-    return true
-  } catch {
-    return false
-  }
+  return lstatSync(path, { throwIfNoEntry: false }) !== undefined
 }
 
 /** Metadata only; sidecar directories are not conversation bodies. */
 export const sourceOf = (id: string, configDir = claudeConfigDir()) => {
-  const path = sessionFiles(id, configDir).find(path => path.endsWith('.jsonl'))
+  const path = sessionFiles(id, configDir, true)[0]
   if (!path) return null
   try { const facts = statSync(path); return { path, mtimeMs: facts.mtimeMs, size: facts.size } }
   catch (error) {

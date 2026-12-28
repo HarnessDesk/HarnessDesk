@@ -1169,7 +1169,10 @@ Delete everywhere is a secondary, separated item. It is enabled only when the
 runtime can move its files to the Trash. The confirmation names the conversation,
 says it moves to the Trash and the runtime can no longer resume it, and offers
 Move to Trash and Keep. A running conversation's confirmation also says it
-will stop first. The result toast says Moved to the Trash.
+will stop first. The result toast says Moved to the Trash. If the move fails,
+the confirmation shows the error and HarnessDesk keeps its copy for retry.
+If the files are on another disk, the confirmation points to Archive as a
+way to hide the conversation.
 
 **Worktrees follow the conversation.** Archive removes its clean managed
 worktree; Remove waits until Undo ends, and Delete everywhere removes it after

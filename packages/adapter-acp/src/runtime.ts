@@ -139,6 +139,7 @@ import {
   ACP_SESSION_LOADOUT_CAPABILITY,
   ACP_SESSION_DELETE,
   ACP_SESSION_DELETE_CAPABILITY,
+  ACP_SESSION_WRITER_STOPPED,
   ACP_INSTRUCTIONS_CAPABILITY,
   ACP_ATTACHMENT_RECEIPT,
   type AcpAttachmentCapability,
@@ -1471,6 +1472,10 @@ export class AcpRuntime implements AgentRuntime {
 
   readonly #workers = new Set<AcpConnection>()
   readonly #sessionConnections = new Map<SessionId, AcpConnection>()
+  // Releasing a handle doesn't confirm writer exit. Keep the writer's
+  // connection until its process has exited or its delete has succeeded.
+  readonly #trashOwners = new Map<AcpConnection, Set<SessionId>>()
+  readonly #deleting = new Set<SessionId>()
   readonly #pendingForks = new Map<AcpConnection, number>()
   readonly #closing = new Map<SessionId, Promise<void>>()
   #sharedReleasePending = false
@@ -1514,7 +1519,7 @@ export class AcpRuntime implements AgentRuntime {
   async #eraseProbe(id: SessionId): Promise<void> {
     if (!this.#canDelete || !this.#storedProbeIds.has(id) || this.#sessions.has(id)) return
     try {
-      await this.#connection.request<AcpSessionDeleted>(ACP_SESSION_DELETE, { sessionId: String(id) })
+      await this.#deleteStoredSession(id)
       this.#retireProbe(id)
     } catch (error) {
       this.#config.logger?.warn?.('the agent would not delete a probe session', {
@@ -1547,13 +1552,18 @@ export class AcpRuntime implements AgentRuntime {
 
   readonly #releasingWorkers = new WeakMap<AcpConnection, AgentSession>()
 
+  async #stopConnection(connection: AcpConnection): Promise<void> {
+    await connection.stop()
+    if (await connection.shutdownComplete() && !connection.alive) this.#trashOwners.delete(connection)
+  }
+
   /** Retire only the owners held by this exact dedicated worker after it stops. */
   async #stopWorker(connection: AcpConnection, released?: AgentSession): Promise<void> {
     const owners = [...this.#resumeOwners.entries()].filter(([, owner]) => owner.track?.connection === connection)
     // The worker exit callback and the requested close can join the same stop.
     if (released) this.#releasingWorkers.set(connection, released)
     try {
-      await connection.stop()
+      await this.#stopConnection(connection)
       this.#workers.delete(connection)
       this.#forgetResumeOwners(connection, owners, this.#releasingWorkers.get(connection))
     } finally {
@@ -1570,7 +1580,7 @@ export class AcpRuntime implements AgentRuntime {
     this.#stoppingConnections ??= (async () => {
       this.#controlProcessGeneration++
       for (const session of this.#sessions.values()) this.#retireBridge(session)
-      await Promise.all([this.#connection, ...this.#workers].map(connection => connection.stop()))
+      await Promise.all([this.#connection, ...this.#workers].map(connection => this.#stopConnection(connection)))
       this.#workers.clear()
       this.#sessionConnections.clear()
     })()
@@ -1597,6 +1607,14 @@ export class AcpRuntime implements AgentRuntime {
 
   connectionFor(id: SessionId): AcpConnection {
     return this.#sessionConnections.get(id) ?? this.#connection
+  }
+
+  #bindSessionConnection(id: SessionId, connection: AcpConnection): void {
+    this.#sessionConnections.set(id, connection)
+    if (this.#canDelete !== 'trash') return
+    const sessions = this.#trashOwners.get(connection) ?? new Set<SessionId>()
+    sessions.add(id)
+    this.#trashOwners.set(connection, sessions)
   }
 
   get info(): RuntimeInfo {
@@ -3588,14 +3606,19 @@ export class AcpRuntime implements AgentRuntime {
     if (!this.#canDelete) {
       throw new Error(`${this.#name} cannot delete a stored conversation.`)
     }
-    const live = this.#sessions.get(id)
-    if (live) {
-      await live.close()
-      this.#sessions.delete(id)
+    if (this.#deleting.has(id)) throw new Error('This conversation is already being moved to the Trash.')
+    this.#deleting.add(id)
+    let result: AcpSessionDeleted
+    try {
+      const live = this.#sessions.get(id)
+      if (live) {
+        await live.close()
+        this.#sessions.delete(id)
+      }
+      result = await this.#deleteStoredSession(id)
+    } finally {
+      this.#deleting.delete(id)
     }
-    const result = await this.#connection.request<AcpSessionDeleted>(ACP_SESSION_DELETE, {
-      sessionId: String(id),
-    })
     this.#tasks?.forget(id)
     this.#dropTitleRetry(id)
     this.#titleAsked.delete(id)
@@ -3608,6 +3631,32 @@ export class AcpRuntime implements AgentRuntime {
     const removed = result?.removed?.length ?? 0
     this.#config.logger?.debug?.('session deleted', { session: String(id), removed, disposition })
     return { disposition, removed }
+  }
+
+  async #deleteStoredSession(id: SessionId): Promise<AcpSessionDeleted> {
+    const params = { sessionId: String(id) }
+    if (this.#canDelete !== 'trash') return this.#connection.request(ACP_SESSION_DELETE, params)
+    const owners = [...this.#trashOwners].filter(([, sessions]) => sessions.has(id)).map(([connection]) => connection)
+    const reachable = owners.filter(connection => connection.alive)
+    const reaped = await Promise.all(owners.map(connection => connection.shutdownComplete()))
+    const stillStopping = 'The conversation is still stopping. Try deleting it again.'
+    if (reaped.includes(false)) throw new Error(stillStopping)
+    const owner = reachable.pop() ?? this.#connection
+    // A reopen can put the conversation on another bridge while the earlier
+    // bridge still has a live fork. Every earlier writer must answer too.
+    await Promise.all(reachable.map(async connection => {
+      const closed = await connection.request<{ _meta?: Record<string, unknown> }>('session/close', {
+        ...params, _meta: { [ACP_SESSION_WRITER_STOPPED]: true },
+      }, 10_000)
+      if (closed?._meta?.[ACP_SESSION_WRITER_STOPPED] !== true) throw new Error(stillStopping)
+    }))
+    if (!await owner.shutdownComplete()) throw new Error(stillStopping)
+    const result = await owner.request<AcpSessionDeleted>(ACP_SESSION_DELETE, params)
+    for (const [connection, sessions] of this.#trashOwners) {
+      sessions.delete(id)
+      if (sessions.size === 0) this.#trashOwners.delete(connection)
+    }
+    return result
   }
 
   /** Whether the agent declared `ACP_SESSION_DELETE` in the handshake. */
@@ -4215,7 +4264,8 @@ export class AcpRuntime implements AgentRuntime {
     track?: ReopenTrack,
     folder?: SessionReopenFolder,
   ): Promise<T> {
-    const canOpen = () => !track?.abandoned && (track?.isCurrent?.() ?? true)
+    const existingId = typeof params['sessionId'] === 'string' ? makeSessionId(params['sessionId']) : undefined
+    const canOpen = () => !track?.abandoned && (track?.isCurrent?.() ?? true) && (!existingId || !this.#deleting.has(existingId))
     if (!canOpen()) throw new Error('The reopen was given up.')
     const caller = randomUUID()
     const steeringCaller = randomUUID()
@@ -4248,8 +4298,7 @@ export class AcpRuntime implements AgentRuntime {
       }
     }
     if (track) { track.connection = connection; this.#trackOwnedReplay(track) }
-    const existingId = params['sessionId']
-    if (method !== 'session/fork' && typeof existingId === 'string') this.#sessionConnections.set(makeSessionId(existingId), connection)
+    if (!forking && existingId) this.#bindSessionConnection(existingId, connection)
     let opened = false
     const servers = this.#toolServerRefused ? [] : mcpServersOf(this.#config, caller)
     // The token's runtime is known now; its session only once the open answers.
@@ -4265,7 +4314,7 @@ export class AcpRuntime implements AgentRuntime {
       }
       const sessionId = (result as { sessionId?: unknown }).sessionId ?? params['sessionId']
       if (steering && typeof sessionId === 'string') this.#config.onGitSession?.(steeringCaller, sessionId)
-      if (typeof sessionId === 'string') this.#sessionConnections.set(makeSessionId(sessionId), connection)
+      if (typeof sessionId === 'string') this.#bindSessionConnection(makeSessionId(sessionId), connection)
       opened = true
       if (acceptedTools && servers.length > 0) {
         this.#openedBridgeTokens.set(result, caller)
@@ -4281,10 +4330,8 @@ export class AcpRuntime implements AgentRuntime {
     }
     const request = async (mcpServers: typeof servers): Promise<T> => {
       // A worker can take time to initialize, and a peer may ask us to retry without tools.
-      if (folder) {
-        await folder.verify()
-        if (!canOpen()) throw new Error('The reopen was given up.')
-      }
+      if (folder) await folder.verify()
+      if (!canOpen()) throw new Error('The reopen was given up.')
       this.assertTransportCurrent()
       if (track) { track.effectStarted = true; track.refused = false }
       try {
@@ -4359,8 +4406,8 @@ export class AcpRuntime implements AgentRuntime {
         }
       }
       if (!opened && ownsWorker) {
-        if (method !== 'session/fork' && typeof existingId === 'string' && this.#sessionConnections.get(makeSessionId(existingId)) === connection) {
-          this.#sessionConnections.delete(makeSessionId(existingId))
+        if (!forking && existingId && this.#sessionConnections.get(existingId) === connection) {
+          this.#sessionConnections.delete(existingId)
         }
         // A worker whose folder failed verification never owned the session.
         // Stopping it must not retire the caller or replace its folder refusal.

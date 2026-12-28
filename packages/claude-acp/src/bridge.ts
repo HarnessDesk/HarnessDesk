@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { connect } from 'node:net'
 import { randomUUID } from 'node:crypto'
 import { chmodSync, closeSync, fstatSync, openSync, readFileSync, readSync, writeFileSync } from 'node:fs'
@@ -27,7 +27,7 @@ import {
   type SetSessionConfigOptionResponse,
 } from '@agentclientprotocol/sdk/unstable'
 import { resolveSettings } from '@anthropic-ai/claude-agent-sdk'
-import type { CanUseTool, ResolvedSettings, ResolveSettingsOptions } from '@anthropic-ai/claude-agent-sdk'
+import type { CanUseTool, ResolvedSettings, ResolveSettingsOptions, SpawnOptions } from '@anthropic-ai/claude-agent-sdk'
 import { ClaudeAcpAgent, nodeToWebReadable, nodeToWebWritable, v1AgentApp } from '@agentclientprotocol/claude-agent-acp'
 import { parseGitCommand, gitCommandDirectories, gitAliasResolver, testRunTool, DESK_TOOL_CEILINGS, isCompactionSummary, peelDeskContextPrefix, withoutCompaction } from '@harnessdesk/protocol'
 
@@ -1118,9 +1118,9 @@ const storedKindOf = (entry: Record<string, unknown>): StoredKind | undefined =>
 
 /** The stored transcript's entries, or none: only the `.jsonl` file is read, never a sidecar folder of the same id. */
 const storedEntries = (sessionId: string): readonly Record<string, unknown>[] => {
-  const path = sessionFiles(sessionId).find((candidate) => candidate.endsWith('.jsonl'))
-  if (!path) return []
   try {
+    const path = sessionFiles(sessionId, undefined, true)[0]
+    if (!path) return []
     return readFileSync(path, 'utf8').split('\n').filter(Boolean).flatMap((line) => {
       try { const value = JSON.parse(line) as Record<string, unknown>; return value.type ? [value] : [] } catch { return [] }
     })
@@ -1223,6 +1223,9 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
   readonly #saysOwnTurns: boolean
   readonly #outputPollers = new Map<string, ReturnType<typeof setTimeout>>()
   readonly #deletedSessions = new Set<string>()
+  readonly #deletingSessions = new Set<string>()
+  readonly #writersByController = new WeakMap<AbortController, { id?: string; active: Set<Promise<void>> }>()
+  readonly #sessionWriters = new Map<string, Set<Promise<void>>>()
   // Sessions whose stored history the adapter underneath is replaying inside a
   // load. Its replay is the history (thoughts, tool kinds, diffs and locations
   // are its own); the bridge only re-reads the person's side of it, and
@@ -1253,6 +1256,11 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     this.sessions = new Proxy(this.sessions, {
       set: (target, key, value) => {
         this.#watchInput(value)
+        const writers = this.#writersByController.get(value.abortController)
+        if (writers && typeof key === 'string') {
+          writers.id = key
+          for (const done of writers.active) this.#rememberWriter(key, done)
+        }
         return Reflect.set(target, key, value)
       },
     })
@@ -1499,31 +1507,82 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
   }
 
   override async closeSession(params: Parameters<ClaudeAcpAgent['closeSession']>[0]): ReturnType<ClaudeAcpAgent['closeSession']> {
+    let response: Awaited<ReturnType<ClaudeAcpAgent['closeSession']>>
     try {
-      return await super.closeSession(params)
+      response = await super.closeSession(params)
     } finally {
       const stored = this.#controls.get(params.sessionId)
       if (stored) delete stored.resumeBeforePrompt
       this.#rawToolResults.delete(params.sessionId)
       this.#suppliedMcpServers.delete(params.sessionId)
       this.#releaseAttachments(params.sessionId)
-      // A closed session's process is gone, so its running logs stop growing;
-      // a poller left behind would read them every second for good.
+      // Release this pane's poller even if its writer takes longer to exit.
       const poller = this.#outputPollers.get(params.sessionId)
       if (poller) clearTimeout(poller)
       this.#outputPollers.delete(params.sessionId)
     }
+    if (params._meta?.['harnessdesk/writerStopped'] === true) {
+      await Promise.all(this.#sessionWriters.get(params.sessionId) ?? [])
+      return { ...response, _meta: { 'harnessdesk/writerStopped': true } }
+    }
+    return response
   }
 
-  /** `withOptions` with this conversation's own abort controller, and the skill-shell guard bound to it. */
-  #withOptions(meta: Meta, values: Record<string, string>, cwd?: string): Record<string, unknown> {
-    const abort = new AbortController()
-    return withOptions(meta, values, abort, cwd, this.#skillShellGuarded ? this.#skillShellGuard(abort, values) : undefined)
+  /** The SDK closes its query before the child has necessarily exited. */
+  #trackWriters(options: Record<string, unknown>, abort: AbortController, id?: string): void {
+    const writers = { ...(id === undefined ? {} : { id }), active: new Set<Promise<void>>() }
+    this.#writersByController.set(abort, writers)
+    options['spawnClaudeCodeProcess'] = ({ command, args, cwd, env, signal }: SpawnOptions) => {
+      if (writers.id && this.#deletingSessions.has(writers.id)) {
+        throw new Error('The conversation is being moved to the Trash.')
+      }
+      const child = spawn(command, args, { cwd, env, signal, stdio: 'pipe', windowsHide: true })
+      const stderr = options['stderr']
+      child.stderr.on('data', (bytes: Buffer) => {
+        if (typeof stderr === 'function') stderr(bytes.toString())
+        else if (env['DEBUG_CLAUDE_AGENT_SDK']) this.#log(bytes.toString())
+      })
+      const done = new Promise<void>(resolve => {
+        child.once('exit', () => resolve())
+        child.on('error', () => { if (child.pid === undefined) resolve() })
+      })
+      writers.active.add(done)
+      if (writers.id) this.#rememberWriter(writers.id, done)
+      void done.then(() => writers.active.delete(done))
+      return child
+    }
+  }
+
+  #rememberWriter(id: string, done: Promise<void>): void {
+    const active = this.#sessionWriters.get(id) ?? new Set<Promise<void>>()
+    if (active.has(done)) return
+    active.add(done)
+    this.#sessionWriters.set(id, active)
+    void done.then(() => {
+      active.delete(done)
+      if (!active.size && this.#sessionWriters.get(id) === active) this.#sessionWriters.delete(id)
+    })
+  }
+
+  /** Close a live query and confirm child exit even if an earlier close already detached it. */
+  async #stopWritersForDelete(sessionId: string): Promise<void> {
+    const stopped = async () => {
+      if (this.sessions[sessionId]) await this.closeSession({ sessionId })
+      await Promise.all(this.#sessionWriters.get(sessionId) ?? [])
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const deadline = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => reject(new Error('The conversation is still stopping. Try deleting it again.')), 7_000)
+    })
+    try { await Promise.race([stopped(), deadline]) } finally { clearTimeout(timer) }
   }
 
   /** Everything a spawn carries: the controls and the skill-shell guard, then the thinking display. */
-  #spawnOptions(meta: Meta, values: Record<string, string>, cwd?: string): Promise<Record<string, unknown>> {
-    return withThinkingDisplay(this.#withOptions(meta, values, cwd), cwd)
+  #spawnOptions(meta: Meta, values: Record<string, string>, cwd?: string, id?: string): Promise<Record<string, unknown>> {
+    const abort = new AbortController()
+    const prepared = withOptions(meta, values, abort, cwd, this.#skillShellGuarded ? this.#skillShellGuard(abort, values) : undefined)
+    this.#trackWriters((prepared['claudeCode'] as { options: Record<string, unknown> }).options, abort, id)
+    return withThinkingDisplay(prepared, cwd)
   }
 
   /**
@@ -1659,7 +1718,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     this.#loading.set(request.sessionId, loading)
     let response: LoadSessionResponse
     try {
-      response = await super.loadSession({ ...params, _meta: await this.#spawnOptions(params._meta, remembered, params.cwd) })
+      response = await super.loadSession({ ...params, _meta: await this.#spawnOptions(params._meta, remembered, params.cwd, request.sessionId) })
     } finally {
       this.#loading.delete(request.sessionId)
     }
@@ -1688,17 +1747,16 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       // too — bound, like every other, to this conversation's own abort
       // controller, which is how the hook finds the conversation.
       const claudeCode = withSessionGuards(request._meta, request.cwd)
-      if (this.#skillShellGuarded) {
-        const abort = new AbortController()
-        claudeCode.options['abortController'] = abort
-        withSkillShellHook(claudeCode.options, this.#skillShellGuard(abort, remembered))
-      }
+      const abort = new AbortController()
+      claudeCode.options['abortController'] = abort
+      this.#trackWriters(claudeCode.options, abort, request.sessionId)
+      if (this.#skillShellGuarded) withSkillShellHook(claudeCode.options, this.#skillShellGuard(abort, remembered))
       // The list is not one of the stored controls, so a resume with none of those still carries it, and is guarded by it like any
       // other path: it is echoed below, and an echo is what the host takes as held.
       if (wanted && request.cwd) guardWrites(claudeCode.options, wanted, typeof claudeCode.options.settings === 'object' && claudeCode.options.settings !== null ? claudeCode.options.settings : { env: { ...SESSION_ENV } })
       meta = await withThinkingDisplay({ ...request._meta, claudeCode }, request.cwd)
     } else {
-      meta = await this.#spawnOptions(request._meta, remembered, request.cwd)
+      meta = await this.#spawnOptions(request._meta, remembered, request.cwd, request.sessionId)
     }
     const response = await super.resumeSession({ ...request, _meta: meta })
     try {
@@ -1882,6 +1940,20 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     if (method === SESSION_DELETE) {
       const sessionId = typeof params['sessionId'] === 'string' ? params['sessionId'] : ''
       if (!sessionId) throw RequestError.invalidParams('A session id is required.')
+      if (this.#deletingSessions.has(sessionId)) throw new RequestError(-32603, 'This conversation is already being moved to the Trash.')
+      this.#deletingSessions.add(sessionId)
+      let removed: readonly string[]
+      try {
+        await this.#stopWritersForDelete(sessionId)
+        removed = trash(sessionFiles(sessionId))
+      } catch (error) {
+        const detail = (error as NodeJS.ErrnoException).code === 'EXDEV'
+          ? 'Its files are on another disk. HarnessDesk kept its copy. Archive hides the conversation.'
+          : error instanceof Error ? error.message : String(error)
+        throw new RequestError(-32603, `Could not move the conversation to the Trash. ${detail}`)
+      } finally {
+        this.#deletingSessions.delete(sessionId)
+      }
       this.#deletedSessions.add(sessionId)
       this.#controls.delete(sessionId)
       this.#rawToolResults.delete(sessionId)
@@ -1893,7 +1965,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       if (poller) clearTimeout(poller)
       this.#outputPollers.delete(sessionId)
       this.#writeControls(sessionId, {})
-      return { removed: trash(sessionFiles(sessionId)), disposition: 'trash' }
+      return { removed, disposition: 'trash' }
     }
     if (method === TASKS_LIST) return { tasks: this.#tasks.get(String(params['sessionId']))?.list() ?? [] }
     if (method === DELEGATION_LIST) {
@@ -2082,7 +2154,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       sessionId,
       cwd: stored.cwd ?? creation?.cwd,
       ...(creation?.mcpServers ? { mcpServers: creation.mcpServers } : {}),
-      _meta: await this.#spawnOptions({ ...(stored.meta ?? {}), claudeCode: { ...frozenClaudeCode, options: { ...frozenOptions, resume: sessionId } } }, stored.values, stored.cwd),
+      _meta: await this.#spawnOptions({ ...(stored.meta ?? {}), claudeCode: { ...frozenClaudeCode, options: { ...frozenOptions, resume: sessionId } } }, stored.values, stored.cwd, sessionId),
     })
     await this.#restorePicks(sessionId, stored, picks)
     stored.spawned = { ...stored.values }
@@ -2108,7 +2180,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       sessionId,
       cwd: stored.cwd,
       ...(creation?.mcpServers ? { mcpServers: creation.mcpServers } : {}),
-      _meta: await this.#spawnOptions({ ...(stored.meta ?? {}), claudeCode: { ...frozenClaudeCode, options: { ...frozenOptions, resume: sessionId } } }, stored.values, stored.cwd),
+      _meta: await this.#spawnOptions({ ...(stored.meta ?? {}), claudeCode: { ...frozenClaudeCode, options: { ...frozenOptions, resume: sessionId } } }, stored.values, stored.cwd, sessionId),
     })
     await this.#restorePicks(sessionId, stored, picks)
     const current = this.#controls.get(sessionId)

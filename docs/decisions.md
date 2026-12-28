@@ -1371,8 +1371,10 @@ the shared reopen, then restores the queue and attaches the handle.
 
 Native deletion declares its destination before a click: `deleteHistory` is
 false, `trash` or `erase`. Both the host and the window admit Delete everywhere
-only for `trash`. The agent answers first; then one transaction drops the desk's
-index row and body. Agents that erase their own record keep the item greyed,
+only for `trash`. The desk checks with the worker that held the conversation
+and keeps its copy if a writer is still stopping or the configured store is
+unavailable. After the agent confirms the move, one transaction drops the
+desk's index row and body. Agents that erase their own record keep the item greyed,
 with that consequence on its tooltip. An explicit readable-history declaration
 and a retained-copy flag identify when the desk holds the only readable body.
 
