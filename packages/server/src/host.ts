@@ -17404,7 +17404,10 @@ export class Host {
     }
     if (event.type === 'account/loginCompleted') outgoing = this.#phoneSignIns.forOthers(runtime, event)
     const bodyEvent = event.type === 'session/started' || event.type.startsWith('turn/') || event.type.startsWith('item/') || event.type === 'notice' || event.type === 'error'
-    if (record?.transcriptIncomplete && bodyEvent) this.#invalidateTranscriptCache(record)
+    // A replay conflict keeps a loaded, faithful body. Its ordered events
+    // can still reach windows and phones while transcript writes are held.
+    // An unavailable base only has an overlay, so clients must read it.
+    if (record?.transcriptIncomplete && !record.session.itemsLoaded && bodyEvent) this.#invalidateTranscriptCache(record)
     else this.#push({ method: 'event', params: { runtime, event: outgoing, ...(record ? { transcriptFence: { epoch: this.#transcriptEpoch, generation: record.bodyGeneration, revision: record.bodyRevision } } : {}) } })
     if (record && !record.transcriptIncomplete && event.type !== 'item/delta') this.#saveRecoveredTranscript(record)
     if (event.type === 'account/loginCompleted' || event.type === 'account/loginAwaitsCode' || event.type === 'account/changed') this.#phoneSignIns.observe(runtime, event)
