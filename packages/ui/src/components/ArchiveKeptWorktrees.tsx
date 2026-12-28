@@ -2,18 +2,13 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { HostResult, SessionSummary } from '@harnessdesk/protocol'
 import { Button, Chip, ConfirmDialog, InlineParts, Note, NoteList, Row, Rows, RowValue, Section } from '../design'
 import { sessionLabel } from '../lib/sessions'
-import { sanitizeText } from '../lib/sanitize'
 import { storageSize } from '../lib/storage-size'
 import { useSnapshot, useStore } from '../state/context'
+import { countOf, discardKept, pointerOf, saidOf, setDiscardBatch, showDiscardBatch, useDiscardBatch, type DiscardProblem, type KeptWorktree } from '../state/kept-worktrees'
 
 type Review = HostResult<'session/keptWorktreeReview'>
-type Candidate = { summary: SessionSummary; path: string; stamp: string; bytes: number }
-type Problem = { candidate: Candidate; reason: string; outcome: 'checking' | 'kept' | 'unconfirmed' | 'not-sent' }
-type BatchResult = { discarded: number; total: number; problems: readonly Problem[] }
 const labelOf = (summary: SessionSummary) => sessionLabel(summary.title, summary.preview)
-const pointerOf = (summary: SessionSummary) => ({ runtime: summary.runtime, sessionId: summary.id })
-const countOf = (count: number) => `${count} ${count === 1 ? 'worktree' : 'worktrees'}`
-const totalOf = (rows: readonly Candidate[]) => storageSize(rows.reduce((sum, row) => sum + row.bytes, 0))
+const totalOf = (rows: readonly KeptWorktree[]) => storageSize(rows.reduce((sum, row) => sum + row.bytes, 0))
 
 export const ArchiveKeptWorktrees = ({ sessions, active, onReview, onDiscarded }: {
   sessions: readonly SessionSummary[]
@@ -31,42 +26,53 @@ export const ArchiveKeptWorktrees = ({ sessions, active, onReview, onDiscarded }
     return [...folders].map(([path, summary]) => ({ path, summary }))
   }, [sessions])
   const [reviews, setReviews] = useState<{ kept: typeof kept; byPath: ReadonlyMap<string, Review | null> }>()
-  const [confirmed, setConfirmed] = useState<readonly Candidate[] | null>(null)
-  const [result, setResult] = useState<BatchResult | null>(null)
-  const [progress, setProgress] = useState<number | null>(null)
-  const running = useRef(false)
+  const [confirmed, setConfirmed] = useState<readonly KeptWorktree[] | null>(null)
+  const batch = useDiscardBatch(store)
+  const running = batch?.running === true
+  const result = running ? null : batch
+  // What the batch still holds. Reading one of these again would only race its removal.
+  const held = useMemo(() => new Set(running ? batch.worktrees.map(one => one.path) : []), [running, batch?.worktrees])
+  const known = useRef<ReadonlyMap<string, Review | null>>(new Map())
+
+  useEffect(() => active ? showDiscardBatch(store) : undefined, [active, store])
 
   useEffect(() => {
-    if (!active || running.current || !kept.length) return
+    if (!active || !kept.length) return
     const readLifetime = new AbortController()
     let next = 0
-    const byPath = new Map<string, Review | null>()
-    setReviews({ kept, byPath: new Map() })
+    // A folder that goes changes the list. The others were just read, so they wait for the end of the batch.
+    const byPath = new Map<string, Review | null>(running ? known.current : [])
+    const unread = kept.filter(({ path }) => !byPath.has(path) && !held.has(path))
+    const say = () => { known.current = new Map(byPath); setReviews({ kept, byPath: known.current }) }
+    say()
     const read = async () => {
-      while (!readLifetime.signal.aborted && next < kept.length) {
-        const { path, summary } = kept[next++]!
+      while (!readLifetime.signal.aborted && next < unread.length) {
+        const { path, summary } = unread[next++]!
         const signal = AbortSignal.any([readLifetime.signal, AbortSignal.timeout(30_000)])
         const review = await store.transport.request('session/keptWorktreeReview', pointerOf(summary), { signal }).catch(() => null)
         if (readLifetime.signal.aborted) return
         byPath.set(path, review)
-        setReviews({ kept, byPath: new Map(byPath) })
+        say()
       }
     }
     void read()
     void read()
     return () => readLifetime.abort()
-  }, [active, kept, store])
+  }, [active, kept, store, running, held])
 
   useEffect(() => {
-    if (!active && !running.current) setConfirmed(null)
+    if (!active) setConfirmed(null)
   }, [active])
+
+  const discarded = batch?.discarded
+  useEffect(() => { if (discarded?.size) onDiscarded(discarded) }, [discarded, onDiscarded])
 
   useEffect(() => {
     if (connection !== 'open' || !result?.problems.some(problem => problem.outcome === 'checking')) return
     const lifetime = new AbortController()
     const reconcile = async () => {
       const removed = new Set<string>()
-      const problems: Problem[] = []
+      const problems: DiscardProblem[] = []
       for (const problem of result.problems) {
         if (problem.outcome !== 'checking') { problems.push(problem); continue }
         const { candidate } = problem
@@ -77,56 +83,30 @@ export const ArchiveKeptWorktrees = ({ sessions, active, onReview, onDiscarded }
         if (state === 'removed') removed.add(candidate.path)
         else problems.push({ ...problem, outcome: state === 'kept' ? 'kept' : 'unconfirmed' })
       }
-      setResult({ ...result, discarded: result.discarded + removed.size, problems })
-      if (removed.size) onDiscarded(removed)
+      setDiscardBatch(store, { ...result, discarded: removed.size ? new Set([...result.discarded, ...removed]) : result.discarded, problems })
     }
     void reconcile()
     return () => lifetime.abort()
-  }, [connection, onDiscarded, result, store])
+  }, [connection, result, store])
 
   const byPath = reviews?.kept === kept ? reviews.byPath : undefined
   const candidates = kept.flatMap(({ path, summary }) => {
     const review = byPath?.get(path)
     return review?.stamp && review.bytes !== null ? [{ path, summary, stamp: review.stamp, bytes: review.bytes }] : []
   })
-  const discard = async () => {
-    if (!confirmed || running.current) return
-    running.current = true
-    setProgress(0)
-    setResult(null)
-    const removed = new Set<string>()
-    const problems: Problem[] = []
-    for (const candidate of confirmed) {
-      if (store.getSnapshot().status !== 'open') {
-        problems.push({ candidate, outcome: 'not-sent', reason: 'The desk is disconnected.' })
-      } else {
-        try {
-          await store.transport.request('session/discardIgnoredWorktree', { ...pointerOf(candidate.summary), stamp: candidate.stamp })
-          removed.add(candidate.path)
-        } catch (error) {
-          problems.push({ candidate, outcome: (error as { unanswered?: boolean } | null)?.unanswered === true ? 'checking' : 'unconfirmed',
-            reason: sanitizeText(error instanceof Error ? error.message : String(error)) })
-        }
-      }
-      setProgress(removed.size + problems.length)
-    }
-    running.current = false
-    setProgress(null)
-    setConfirmed(null)
-    setResult({ discarded: removed.size, total: confirmed.length, problems })
-    onDiscarded(removed)
-  }
+  const done = batch ? batch.discarded.size + batch.problems.length : 0
 
-  if (!kept.length && !result && !confirmed) return null
+  if (!kept.length && !batch && !confirmed) return null
   return (
-    <Section title="Kept worktrees" action={kept.length > 0 &&
+    <Section title="Kept worktrees" action={(running || kept.length > 0) &&
       <Button variant="outline" size="sm"
-        disabled={!candidates.length || progress !== null || result?.problems.some(problem => problem.outcome === 'checking')}
+        disabled={!candidates.length || running || result?.problems.some(problem => problem.outcome === 'checking')}
         onClick={() => setConfirmed(candidates)}>
-        {candidates.length ? `Discard ${candidates.length} · ${totalOf(candidates)}…` : 'Discard'}
+        {running ? `Discarding ${Math.min(done + 1, batch.worktrees.length)} of ${batch.worktrees.length}…`
+          : candidates.length ? `Discard ${candidates.length} · ${totalOf(candidates)}…` : 'Discard'}
       </Button>}>
       {result && <Note tone={result.problems.length ? 'warn' : undefined} role="status">
-        {result.problems.length ? `${result.discarded} of ${countOf(result.total)} discarded` : `${countOf(result.discarded)} discarded`}
+        {saidOf(result)}
         {result.problems.length > 0 && <NoteList>
           {result.problems.map(({ candidate, reason, outcome }) => <li key={candidate.path} title={reason}>
             {labelOf(candidate.summary)} · {outcome === 'checking' ? 'Checking discard' : outcome === 'kept' ? 'Kept'
@@ -150,15 +130,14 @@ export const ArchiveKeptWorktrees = ({ sessions, active, onReview, onDiscarded }
               <RowValue numeric>{review?.bytes != null ? storageSize(review.bytes)
                 : <span title={review === undefined ? 'Measuring size' : 'Size unavailable'}>—</span>}</RowValue>
               <Button variant="outline" size="sm" aria-label={`Review ${labelOf(summary)} worktree`}
-                disabled={progress !== null || review?.inUse} onClick={() => onReview(summary)}>Review</Button>
+                disabled={held.has(path) || review?.inUse} onClick={() => onReview(summary)}>Review</Button>
             </>} />
         })}
       </Rows>
       {active && confirmed && <ConfirmDialog title={`Discard ${countOf(confirmed.length)}?`}
-        tone="destructive" confirmLabel={`Discard ${confirmed.length}`} busy={progress !== null} busyLabel="Discarding…"
-        onCancel={() => setConfirmed(null)} onConfirm={() => void discard()}>
+        tone="destructive" confirmLabel={`Discard ${confirmed.length}`}
+        onCancel={() => setConfirmed(null)} onConfirm={() => { setConfirmed(null); void discardKept(store, confirmed) }}>
         <p>The folders take about {totalOf(confirmed)}. Their branches are kept.</p>
-        {progress !== null && <p role="status">{progress} of {confirmed.length} checked</p>}
       </ConfirmDialog>}
     </Section>
   )
