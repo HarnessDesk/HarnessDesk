@@ -418,16 +418,25 @@ or it cannot be told, and why.
   and `build` beside `package.json`, `.build` beside `Package.swift`, `target`
   beside `Cargo.toml`, `.venv` with its `pyvenv.cfg`. Also the files
   `*.tsbuildinfo` and `.DS_Store`. The list is in our code and a project cannot
-  add to it, because an agent can write in the project.
+  add to it, because an agent can write in the project. **Not on it, for now:** Python
+  caches, `.next`, coverage reports and the like. They can be made again, and still
+  the folder stays and names them: each new entry is one more thing to be wrong about,
+  and a question now and then costs less than a file.
 - **Everything else is the person's own**, and is named: `.env`, logs, a folder
   of pictures, any name we do not know.
 - **Build output is read through, and only what a build writes goes**
   (`worktree-output.ts`). That is a kind of file that compilers and bundlers write
-  (code and its maps, styles, pages, JSON, fonts, compiled code), a picture with a
-  bundler's hash in its name, a file in a place only the tool writes in (Swift's
-  index and intermediates, Cargo's fingerprints), an empty file, or a file that is
-  byte for byte one Git has. Everything else in there is named: notes, a table of
+  (code and its maps, styles, fonts, compiled code), a list with a name only builds
+  give (`package.json`, a manifest), a page whose source of that name Git tracks, a
+  file in a place only the tool writes in (Swift's
+  index and intermediates, Cargo's fingerprints), an empty file, or a file whose
+  content is that of one Git tracks. Everything else in there is named: notes, a table of
   results, a screenshot, a script, settings, a database, an archive, a repository.
+  Pictures and JSON used to go by their ending or by a hash in the name. A person's
+  own picture can have such a name, so now it takes the same content as a tracked file.
+  Of 40 worktrees of this project with build output, one more stays for it, over a
+  copied test file whose source has changed since. A build that clears its old copies
+  would bring that to none; the rule is not loosened for it.
   It was the other way round at first, a list of names that keep a folder, and
   `passwords.txt`, `.npmrc` and `service-account.json` were not on it.
 - **A name that says secret is not output because of its ending.** With env, secret,
@@ -437,9 +446,12 @@ or it cannot be told, and why.
   used to decide that `token.js` is code. Asked of 269 real worktrees of this project,
   the rule kept one for its build output, over a file Apple's tools had left there.
 - `node_modules` is looked at on top only, for a repository, a patch being written
-  (`.pnpm_patches`) and files put there. `.venv` holds packages with files of any
-  kind, so there the names decide, and a file with such a name counts as a package's
-  when it is byte for byte the one the package's own record lists.
+  (`.pnpm_patches`) and files put there.
+- **In `.venv` the installers' own records decide.** Every installed package lists its
+  files. What is on such a list goes, and is read when it was written later than the
+  list or has a name that says secret. So does what making the environment writes. An
+  `activate` file changed afterwards, where people put their keys, is named, and so is
+  everything else at the top or between the packages.
 - **Clean is what a checkout would write again** (`worktree-written.ts`), and not what
   Git calls clean. Git compares what it would commit. A filter that strips the results
   from a notebook makes six hours of them invisible, and an Undo brings the notebook
@@ -454,7 +466,15 @@ or it cannot be told, and why.
   named. The other way was a ref of ours that Undo would bring back: more to keep, more
   to clean up, and commits nobody asked for in every list of the project. The history of
   the branch stays with the branch, so a commit made again with better words does not
-  keep anything, and Git is asked only when something is left after that.
+  keep anything, and Git is asked only when something is left after that. When the merged
+  branch is to go as well, its history counts for nothing: a commit only it names keeps
+  both. What a reset or a rebase left, changes Git set aside and refs of the worktree's own
+  count like its history.
+- **A history that cannot be read keeps the folder.** The log can be missing, or the
+  repository can keep it in Git's newer form (reftable), which we do not read. Support
+  for that form was left out: such a folder stays, and the message says why.
+- **A new folder does not hide what is in it.** Git names `config/` and not the `.env`
+  inside. Settings, keys and databases in there are named first.
 - **What tells an edit from no edit is ours to set**, and not the repository's: times and
   the letters of a name count in full. Reads leave the repository's own commands alone.
 - **What Git keeps quiet about is asked for**: a repository inside a tracked
@@ -477,6 +497,19 @@ or it cannot be told, and why.
   notice with Stop beside Undo, because the
   row and the pane are gone and nothing else shows it. A terminal at its prompt
   ends with the folder. This is the one second button a toast may have.
+- **What is only starting runs already.** A message just handed over, a conversation that
+  has no id yet and a terminal that is opening showed nowhere, and the folder could go
+  under them. Each is now written down before its first wait. A removal asks again right
+  before it moves the folder, and is written down itself while it goes on: whoever starts
+  something there meanwhile waits for its end, and hears that the worktree is gone. So
+  neither can pass the other, whichever came first.
+- **Only what works is said to work.** There are three kinds: it still runs, it waits for
+  your answer, it has a message set for later, with the time. "Still running" over a
+  question made people wait for something that waited for them. A terminal at its prompt
+  is none of these. It gets a button that closes it, which says when the folder goes too.
+- **Stop takes a question back.** Nobody can answer it in the archive, and a Stop that
+  left it there offered Stop again for ever. If one stays all the same, the notice offers
+  Restore and not Stop.
 - **One question for all that runs** (`StillRunning`). Whether a folder may go, which
   conversation the row names, what Stop ends and what the Inbox lists were four
   questions, and three of them did not know background tasks: a server lost its
@@ -512,6 +545,10 @@ or it cannot be told, and why.
   the next message would begin unseen. The notice leaves after ten
   seconds, so the Inbox lists what runs, asked again every five seconds while there
   is any. A Stop can take ten seconds, so it is said at once that it was taken.
+- **One that fails takes nothing from the others.** After the Stop of several, Restore
+  and the way to the archive stay for all of them, with Stop again beside them.
+- **Every question names the commits it deletes**: Discard, and Storage's own clean-up. Asked
+  again when they changed, like the files.
 - **One look, then one question.** The batch button waits until every folder has
   been looked into. It used to grow from 5 to 25 under the pointer. A check that
   hangs may hold it for five seconds, and is then named as left out. Two folders are
@@ -526,12 +563,13 @@ or it cannot be told, and why.
 
 **The known limits:** an `.env` put deep inside `node_modules` is not seen, and
 neither is a change somebody made by hand to a file in an installed package. Both
-go with the packages. A change to keep belongs in a patch file in the project. What a
+go with the packages. A change to keep belongs in a patch file in the project. Code and
+styles in a build folder go by their kind. What a
 terminal runs is read from the system's list of processes. Where that says
 nothing, on Windows for one, an open terminal counts as one that runs something.
 
-**The rule: only what is shown to be packages or build output goes without a
-question. When it is unclear, the folder stays and says why.**
+**The rule: a folder goes without a question only when it is known what everything in it
+is. What is not known is named, and the folder stays.**
 
 ## A worktree is renamed before it is deleted — 2026-12-28
 

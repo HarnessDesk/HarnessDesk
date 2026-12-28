@@ -1200,7 +1200,8 @@ If the files are on another disk, the confirmation points to Archive as a
 way to hide the conversation.
 
 **Worktrees follow the conversation.** Archive removes its managed worktree when
-there is nothing in it but what Git has, installed packages and build output;
+there is nothing in it but what Git has, installed packages and build output,
+and it is known where each file comes from;
 Remove waits until Undo ends, and Delete everywhere removes it after the runtime
 accepts. A branch always stays. When packages went too, the notice says "Its
 worktree was removed with its packages and build output; the branch stays", and
@@ -1211,20 +1212,23 @@ key or settings file inside build output, a
 detached checkout or another active conversation keeps the checkout, and the
 notice names the files. What cannot be read keeps it too, with the reason.
 
-**Archiving a conversation that is still busy says so**: "It is still working.",
-"It waits for your approval.", "A background task still runs: npm run dev." or
-"Its terminal still runs python3.", with **Stop** beside Undo. A message set for
-later counts too. Its worktree stays,
+**Archiving a conversation that is not finished says what it does**: "It is still working.",
+"It waits for your answer.", "It has a message set for later. Sends tomorrow, 9:00 AM.",
+"A background task still runs: npm run dev." or
+"Its terminal still runs python3.", with **Stop** beside Undo. Its worktree stays,
 also once that has ended by itself, and is listed under **Kept worktrees**. Stop
-ends what runs and then does what Archive does. Messages that wait behind the turn
+ends what runs, takes back a question that waits, and then does what Archive does. Messages that wait behind the turn
 are held first, so none begins where nobody sees it. The notice says "Stopping…" at
 once and then how it ended, with **Restore** to take the conversation out of the
-archive. When a Stop fails, it says why and the button is **Stop again**.
+archive. When a Stop fails, it says why, with **Stop again** beside Restore. A question
+that stays is not offered Stop again.
 Several archived together get one notice, which names what stopped; its Stop leaves
-alone what was restored since. As long as something runs, the Inbox lists
-it under **Archived, still running** with the same Stop, because nothing else
-shows it. Restoring the conversation takes its notice away. A terminal at its
-prompt ends with the worktree.
+alone what was restored since, and Restore brings all of them back, also when one could
+not be stopped. For as long as it goes on, the Inbox lists
+each under **Archived, not finished** with what it does ("Still running", "Waits for your
+answer", "Sends tomorrow, 9:00 AM"). A row opens to **Open the conversation** and
+**Stop**; one alone is open at once. Restoring the conversation takes its notice away.
+A terminal at its prompt ends with the worktree.
 A test checkout is the exception when it is still at the exact commit you
 chose. Archive stops its servers and removes a clean copy unless you chose
 to keep worktrees. Returning restores that commit. Output such as screenshots
@@ -1232,17 +1236,22 @@ and logs stays in the kept checkout. **Kept worktrees** lists the folders in
 Archive, with their Git state as it is read and the sizes known from before at
 once. A folder several
 conversations used is one row with all their names. A row shows the files that are
-only there, an `.env`, a key or a database before the rest, and always how many
+only there, an `.env`, a key or a database before the rest, also from inside a new
+folder, and always how many
 more there are. Its name comes first, and what does not fit beside it goes below. Each
 row answers as soon as its folder has been looked into. The
 batch button says "Checking 5 of 40…" until then. One check that hangs holds it for
 five seconds; the others can go then, and the page says which one is left out. Then
 it counts the folders that hold only packages and what a build writes,
 and shows their total size, "at least 28 GB" while some are not measured. It keeps the branches, including their local
-commits. Beside it the page says how many stay and why, "10 stay: 5 with an .env, 3
+commits. Beside it the page says how many stay and why, the three most common reasons
+first, "10 stay: 5 with an .env, 3
 with uncommitted work, 2 in use"; pressing that shows only those. Each of them
-requires an individual review. A folder in use says by which conversation, with
-**Open**, or **Stop** when that one is archived. A row is looked into again when a
+requires an individual review. A folder in use says by which conversation and what that
+one does, with **Open**, and **Stop** when it is archived. A conversation without a title
+goes by its first message, as in the sidebar. A folder with only a terminal at its prompt
+says **Terminal open**, with **Close terminal and discard**, or **Close terminal** when the
+folder would stay. A row is looked into again when a
 turn in its conversation has ended.
 A review holds until something in the folder changes, however long the question
 stays open. Archive looks into each folder again before discarding it, and names any it could
@@ -1251,7 +1260,8 @@ not discard with the reason. One that another window discarded first counts as d
 batch goes on in any other page, and says at the end how many went. The keyboard
 stays on that one button from Discard to Stop and back. Archiving a
 conversation also closes the browser it worked in.
-**Review** opens the individual confirmation, which names what will be lost
+**Review** opens the individual confirmation, which names what will be lost, commits
+that are on no branch included,
 and asks again if that inventory changes, files inside submodules included. A kept detached checkout stays
 even after confirmation: create or check out a branch at its current commit
 before discarding its folder. Archive, Discard, Storage and "Bring it back" act
@@ -1297,7 +1307,8 @@ When its agent says it was archived in the agent's own window, the row moves to
 Archive here too.
 
 Archiving several at once, from a selection or from a project's menu, answers
-with one notice: how many, how many are still running (with Stop for those), how
+with one notice: how many, how many still run, wait for your answer or have a message set
+for later (with Stop for those), how
 many worktrees stayed for review, Undo for all
 of them, and the way to Settings › Archive. The question a project's menu asks
 names the number that goes and keeps it while the rows leave the list. A
