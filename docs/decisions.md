@@ -7697,7 +7697,11 @@ or Cancel). It does not ask when a signal (SIGTERM, SIGINT) asks to quit, when
 `HARNESSDESK_QUIT_WITHOUT_ASKING=1` is set for automation, when an update install is under
 way (the person already chose Install and restart), or when the last window closing
 quits the app (Windows and Linux). A Cancel leaves no quit under way, so a signal after
-it still quits; a quit that disposal has taken over is not interrupted by a second one.
+it still quits. Each shutdown step has its own clock. After a step has run for
+more than 30 seconds, a Quit from the application menu, its shortcut or the
+tray offers to keep waiting or exit with unsaved work. App and system requests
+wait for cleanup. A confirmed early exit gives the host log up to one second
+to record the active step.
 Keeping runs alive across a quit needs a host that outlives the window and is
 a separate piece of work.
 

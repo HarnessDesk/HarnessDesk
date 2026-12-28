@@ -1,6 +1,6 @@
-import { app, autoUpdater as nativeUpdater, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, Notification, powerMonitor, safeStorage, screen, session, shell, Tray, webContents } from 'electron'
+import { app, autoUpdater as nativeUpdater, BaseWindow, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, Notification, powerMonitor, safeStorage, screen, session, shell, Tray, webContents } from 'electron'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { readdir, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, readdir, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -14,7 +14,7 @@ import { allowBrowserShortcuts } from './browser-input.mjs'
 import { downloadOutcome, holdDownload, remember, uniqueName } from './downloads.mjs'
 import { respondToCrash } from './crash-policy.mjs'
 import { attachQuitSignals } from './quit-signals.mjs'
-import { attachQuitConfirmation } from './quit-confirm.mjs'
+import { attachQuitConfirmation, confirmStalledQuit } from './quit-confirm.mjs'
 import { createFinisher, createQuitController, finishingMenuTemplate, finishingSummary, keepsAgentsRunning, quitPlan, windowsToClose } from './keep-running.mjs'
 import { attachAppUpdates, attachAppUpdateBridge } from './app-updates.mjs'
 import { createUpdateLine } from './update-lines.mjs'
@@ -147,7 +147,6 @@ let host = null
 const computerIndicator = createComputerControl({ BrowserWindow, globalShortcut, screen,
   stop: conversationId => { void host?.stopComputerUse(conversationId) },
 })
-app.once('will-quit', () => computerIndicator.dispose())
 let logger = null
 let extensions = null
 // A plugin's own screen (`app-pages.mjs`). Its scheme is registered before the
@@ -466,7 +465,7 @@ const buildTrayMenu = () =>
       openUsage: (id) => void showMainWindow().then(() => sendShortcut(id ? `open-usage:${id}` : 'open-usage')),
       signIn: (id) => void showMainWindow().then(() => sendShortcut(id ? `sign-in:${id}` : 'sign-in')),
       settings: () => void showMainWindow().then(() => sendShortcut('settings')),
-      quit: () => app.quit(),
+      quit: () => void quitController.quitFromUser(),
     },
   }))
 
@@ -489,11 +488,25 @@ const createTray = ({ force = false } = {}) => {
   if (image.isEmpty()) return
   image.setTemplateImage(true)
   tray = new Tray(image)
+  if (trayIsSaving()) return showSavingInTray()
   tray.setToolTip(traySummary.tooltip || 'HarnessDesk')
   tray.setTitle(traySummary.title)
   // A menu set this way is what macOS opens on either button, and it keeps the
   // status item highlighted while it is open — `popUpContextMenu` does neither.
   tray.setContextMenu(buildTrayMenu())
+}
+
+const trayIsSaving = () => ['closing', 'abandoning', 'exiting'].includes(quitController.state)
+
+const showSavingInTray = () => {
+  const status = 'Saving…'
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: status, enabled: false },
+    { type: 'separator' },
+    { label: 'Quit', click: () => void quitController.quitFromUser() },
+  ]))
+  tray.setTitle('')
+  tray.setToolTip(status)
 }
 
 /**
@@ -503,10 +516,26 @@ const createTray = ({ force = false } = {}) => {
  */
 const showMessage = async (request) => {
   const shown = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined
-  const result = shown
-    ? await dialog.showMessageBox(shown, { type: 'info', ...request })
-    : await dialog.showMessageBox({ type: 'info', ...request })
-  return result.response
+  // On macOS a parentless message box blocks and cannot be aborted. A tray
+  // quit may have no desk window, so use a transparent native sheet parent.
+  const owner = request.signal && process.platform === 'darwin' && (!shown?.isVisible() || shown.isMinimized())
+    ? new BaseWindow({
+      width: 1, height: 1, center: true, show: false, frame: false,
+      transparent: true, backgroundColor: '#00000000', hasShadow: false, skipTaskbar: true,
+    })
+    : null
+  try {
+    if (owner) {
+      app.focus({ steal: true })
+      owner.show()
+    }
+    const parent = owner ?? shown
+    const options = { type: 'info', ...request }
+    const result = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options)
+    return result.response
+  } finally {
+    if (owner && !owner.isDestroyed()) owner.destroy()
+  }
 }
 
 /**
@@ -565,7 +594,7 @@ const buildMenu = () => {
         { role: 'hideOthers' },
         { role: 'unhide' },
         { type: 'separator' },
-        { role: 'quit' },
+        { label: 'Quit HarnessDesk', accelerator: 'CmdOrCtrl+Q', click: () => void quitController.quitFromUser() },
       ],
     },
     {
@@ -826,6 +855,7 @@ const start = async () => {
   // Asked before the host, which reads stored credentials as it starts. On Linux this waits a few seconds at most
   // for a keyring that cannot answer, where the synchronous question would wait 20 to 28; see keystore.mjs.
   const keystore = await openKeystore({ safeStorage, platform: process.platform })
+  if (repairStopping) return
   const bootstrap = createDefaultHost({
     leadEnabled: leadEnabled(process.env),
     mobileEnabled: process.env['HARNESSDESK_PHONE_LINK'] === '1',
@@ -1094,7 +1124,7 @@ ipcMain.on('harnessdesk:set-theme', (_event, theme) => {
 // current agent's figure — the agent the next Send goes to — and the tooltip
 // names whose it is.
 ipcMain.on('harnessdesk:tray-summary', (_event, summary) => {
-  if (!summary || typeof summary !== 'object') return
+  if (trayIsSaving() || !summary || typeof summary !== 'object') return
   traySummary = {
     title: typeof summary.title === 'string' ? summary.title : '',
     tooltip: typeof summary.tooltip === 'string' ? summary.tooltip : '',
@@ -1117,6 +1147,7 @@ if (primaryInstance) app.whenReady().then(start).catch(async (error) => {
     logger?.error(title, { error: detail })
     if (newerSessions) await logger.flush()
   } catch { /* The box still opens. */ }
+  if (repairStopping) return
   process.stderr.write(`${title}: ${detail}\n`)
   dialog.showErrorBox(title, newerSessions
     ? 'A newer version of HarnessDesk saved these sessions. Nothing has to be deleted.\n\nOpen that version again or update this copy of HarnessDesk.'
@@ -1131,7 +1162,7 @@ app.on('activate', () => {
 // macOS convention: the app stays running with no windows. Quitting is explicit.
 app.on('window-all-closed', () => {
   // The windows are gone, so there is nothing to ask in front of.
-  if (process.platform !== 'darwin') { quitConfirmation.skip(); app.quit() }
+  if (process.platform !== 'darwin' && !repairStopping) { quitConfirmation.skip(); app.quit() }
 })
 
 // Quitting stops every agent turn in flight, so a quit over running work asks
@@ -1154,7 +1185,7 @@ const quitConfirmation = attachQuitConfirmation(app, {
  * has nothing left, then quits (`keep-running.mjs`). Otherwise, and for a
  * forced quit, the host is disposed as it always was.
  */
-const disposeAndQuit = async () => {
+const disposeForQuit = async (markStep) => {
   repairStopping = true
   finisher?.cancel()
   finisher = null
@@ -1169,20 +1200,33 @@ const disposeAndQuit = async () => {
   // Quit is a best-effort drain, never a crash/relaunch boundary. In
   // particular, refusing an unsafe transcript save must not skip extensions.
   const step = async (name, close) => {
-    try { await close() } catch (error) {
+    markStep(name)
+    try {
+      await close()
+      return true
+    } catch (error) {
       try { logger?.error(`Shutdown ${name} failed`, { error: String(error?.stack ?? error) }) }
       catch { /* A broken logger must not turn quitting into a crash either. */ }
+      return false
     }
   }
+  if (tray) await step('tray menu', showSavingInTray)
   await step('machines', () => machines.close())
   await step('client door', () => closingDoor?.close())
   await step('server', () => closing?.close())
   await step('host', () => closingHost?.dispose())
   await step('extensions', () => closingExtensions?.dispose())
-  await step('tray', () => tray?.destroy())
-  tray = null
   await step('log flush', () => logger?.flush())
-  app.quit()
+  const removedTray = await step('tray', () => tray?.destroy())
+  tray = null
+  if (!removedTray) await step('tray failure log flush', async () => {
+    // The tray stays up through the normal flush. Give an error from removing
+    // it one last chance to reach the log without holding up exit indefinitely.
+    let timer
+    const deadline = new Promise(resolve => { timer = setTimeout(resolve, 1_000) })
+    try { await Promise.race([logger?.flush(), deadline]) }
+    finally { clearTimeout(timer) }
+  })
 }
 
 /** Counts the host's work every few seconds once the windows have gone. */
@@ -1196,7 +1240,7 @@ const showFinishing = (working) => {
   tray.setToolTip(summary.tooltip)
   tray.setContextMenu(Menu.buildFromTemplate(finishingMenuTemplate(working, {
     open: () => void showMainWindow(),
-    quitNow: () => { quitController.force(); app.quit() },
+    quitNow: () => { quitController.force(); void quitController.quitFromUser() },
   })))
 }
 
@@ -1251,32 +1295,45 @@ const quitController = createQuitController({
   hasHost: () => !!(running || host),
   decide: planQuit,
   enterBackground,
-  dispose: disposeAndQuit,
+  dispose: disposeForQuit,
+  quit: () => app.quit(),
+  askToAbandon: signal => confirmStalledQuit(showMessage, signal),
   log: (message, error) => {
     try { logger?.error(message, { error: String(error?.stack ?? error) }) } catch { /* Quitting goes on. */ }
   },
+  logAbandoned: async (step) => {
+    // The normal log queue may itself be stalled. Write independently, within
+    // the controller's wait for the quit the person has already confirmed.
+    const file = logger?.file ?? join(stateDir, 'logs', 'host.ndjson')
+    await mkdir(dirname(file), { recursive: true })
+    await appendFile(file, `${JSON.stringify({
+      time: new Date().toISOString(), level: 'warn', scope: 'harnessdesk',
+      message: 'Quit stopped waiting for shutdown', details: { step },
+    })}\n`, { mode: 0o600 })
+  },
 })
 
-// The regular quit drains Machines before reaching this event. Also cover
-// quits during startup, when the desk has no local host to drain.
-app.once('will-quit', event => {
-  if (quitController.state === 'closing') return
-  event.preventDefault()
-  void machines.close().finally(() => app.quit())
+app.on('will-quit', (event) => {
+  quitController.willQuit(event)
+  if (!event.defaultPrevented) computerIndicator.dispose()
 })
 
+app.on('browser-window-created', (_event, window) => {
+  window.webContents.on('will-prevent-unload', (event) => {
+    // A shell window cannot cancel the final close after shutdown allows exit.
+    if (quitController.state === 'exiting') event.preventDefault()
+  })
+})
 
 app.on('before-quit', (event) => {
-  // Held for the person's answer to the quit question (`quit-confirm.mjs`).
-  if (event.defaultPrevented) return
-  if (!running && !host) repairStopping = true
-  quitController.beforeQuit(event)
+  // Native events have no source, including Quit from the system Dock menu.
+  // An explicit menu or tray click uses quitFromUser instead.
+  if (!event.defaultPrevented) quitController.beforeQuit(event)
 })
 
 // These quits stop the agents: installing an update, the Mac shutting down
 // or logging out, and a termination signal. Each marks the quit as forced
-// before asking for it; a second ask while one is being decided or carried
-// out changes nothing (`createQuitController`).
+// before requesting it. They wait for the drain to finish.
 if (process.platform === 'darwin') nativeUpdater.on('before-quit-for-update', () => quitController.force())
 app.whenReady().then(() => {
   // powerMonitor only exists once the app is ready. The system is shutting

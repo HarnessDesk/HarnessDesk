@@ -102,28 +102,70 @@ export const createFinisher = ({ working, quit, onCount, every = 2_000, timers =
 /**
  * The `before-quit` decision, kept out of `main.mjs` so it can be tested.
  *
- * Every quit with a host prevents the default and continues asynchronously,
- * as quitting already did to dispose the host. `decide` answers `quit` or
- * `finish`; `enterBackground` hides the app and starts the finisher;
- * `dispose` stops the host and ends with `app.quit()`, which this lets
- * through once `hasHost` is false. A forced quit never asks `decide`, and
- * one that arrives while finishing goes straight to `dispose`.
+ * `decide` answers `quit` or `finish`; `enterBackground` hides the app and
+ * starts the finisher. Native quit events wait for `dispose` to settle.
+ * Only a Quit from an app-owned control can ask to abandon a stalled step.
  */
-export const createQuitController = ({ hasHost, decide, enterBackground, dispose, log = () => {} }) => {
+export const createQuitController = ({
+  hasHost, decide, enterBackground, dispose, quit, askToAbandon,
+  now = () => performance.now(), timers = globalThis, log = () => {}, logAbandoned = () => {},
+}) => {
   let state = 'open'
   let forced = false
+  let activeStep
+  let question = null
+  const dismissQuestion = () => {
+    const pending = question
+    question = null
+    pending?.abort()
+  }
+  const exit = () => {
+    state = 'exiting'
+    quit()
+  }
   const close = async () => {
     state = 'closing'
-    await dispose()
+    try {
+      await dispose(name => {
+        activeStep = { name, startedAt: now() }
+        dismissQuestion()
+      })
+    } catch (error) { log('shutdown failed', error) }
+    if (state !== 'closing') return
+    dismissQuestion()
+    exit()
+  }
+  const quitFromUser = async () => {
+    if (state !== 'closing') {
+      if (state !== 'abandoning') quit()
+      return
+    }
+    const step = activeStep
+    if (question || !step || now() - step.startedAt <= 30_000) return
+    const prompt = new AbortController()
+    question = prompt
+    let confirmed = false
+    try { confirmed = await askToAbandon(prompt.signal) } catch (error) { log('the stalled shutdown question failed', error) }
+    if (question !== prompt) return
+    question = null
+    if (!confirmed) return
+
+    state = 'abandoning'
+    let timeout
+    try {
+      await Promise.race([
+        Promise.resolve().then(() => logAbandoned(step.name)),
+        new Promise(resolve => { timeout = timers.setTimeout(resolve, 1_000) }),
+      ])
+    } catch (error) { log('the interrupted shutdown could not be recorded', error) }
+    finally { timers.clearTimeout(timeout); exit() }
   }
   const run = async () => {
-    if (state === 'finishing') return close()
+    if (forced || !hasHost()) return close()
     state = 'deciding'
     let plan = 'quit'
-    if (!forced) {
-      try { plan = await decide() } catch (error) {
-        log('could not decide whether to keep agents running; quitting', error)
-      }
+    try { plan = await decide() } catch (error) {
+      log('could not decide whether to keep agents running; quitting', error)
     }
     if (plan === 'finish' && !forced && hasHost()) {
       state = 'finishing'
@@ -131,6 +173,13 @@ export const createQuitController = ({ hasHost, decide, enterBackground, dispose
       return
     }
     return close()
+  }
+  const holdQuit = (event) => {
+    if (state === 'exiting') return
+    event.preventDefault()
+    if (state === 'deciding' || state === 'closing' || state === 'abandoning') return
+    if (state === 'finishing' && !forced) return
+    void run().catch(error => log('quitting failed', error))
   }
   return {
     get state() { return state },
@@ -142,13 +191,12 @@ export const createQuitController = ({ hasHost, decide, enterBackground, dispose
     get ignoring() { return state === 'finishing' && !forced },
     /** The next quit, or the one being decided, stops the agents. */
     force() { forced = true },
-    /** The body of the app's `before-quit` listener. */
-    beforeQuit(event) {
-      if (!hasHost()) return
-      event.preventDefault()
-      if (state === 'deciding' || state === 'closing') return
-      if (state === 'finishing' && !forced) return
-      void run().catch(error => log('quitting failed', error))
+    quitFromUser,
+    beforeQuit: holdQuit,
+    /** If the windows are already gone, finish disposal before allowing exit. */
+    willQuit(event) {
+      forced = true
+      holdQuit(event)
     },
     /** A window came back while finishing: the app is open again. */
     reopen() {

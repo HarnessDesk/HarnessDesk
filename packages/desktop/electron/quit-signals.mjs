@@ -6,8 +6,7 @@ export const attachQuitSignals = (app, signals = process, { onSignal = () => {},
   // has already taken over with preventDefault().
   app.on('before-quit', () => { if (!held()) quitting = true })
   const quit = () => {
-    // A launcher may forward a signal the app has already received. A second
-    // app.quit() must not overtake the asynchronous before-quit disposal.
+    // Keep listening so a repeated signal cannot bypass the disposal already under way.
     if (quitting) return
     quitting = true
     onSignal()

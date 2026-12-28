@@ -2,10 +2,35 @@ import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 import { test } from 'node:test'
 import vm from 'node:vm'
+import { finishingMenuTemplate, finishingSummary } from './keep-running.mjs'
 import { trayMenuTemplate } from './tray-menu.mjs'
 
 const source = readFileSync(new URL('./main.mjs', import.meta.url), 'utf8')
 const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)))
+
+test('application and tray Quit controls send an explicit request from the person', () => {
+  const calls = []
+  const sandbox = {
+    process: { platform: 'darwin' }, menuBarVisible: true,
+    updateMenuItem: null, commandLineTool: { available: false },
+    Menu: { buildFromTemplate: value => value, setApplicationMenu: value => { sandbox.menu = value } },
+    trayMenuTemplate, traySummary: { agents: [] }, glyph: () => null,
+    quitController: { quitFromUser: () => calls.push('Quit'), force: () => calls.push('stop agents') },
+    finishingSummary, finishingMenuTemplate, createTray() {},
+    tray: { setTitle() {}, setToolTip() {}, setContextMenu: value => { sandbox.finishing = value } },
+  }
+  vm.runInNewContext(`${section('const buildMenu = () => {', '/**')}
+    ${section('const buildTrayMenu = () =>', 'const setMenuBarVisible =')}
+    ${section('const showFinishing =', 'const enterBackground =')}
+    buildMenu(); globalThis.statusMenu = buildTrayMenu(); showFinishing(1)`, sandbox)
+  const appQuit = sandbox.menu[0].submenu.find(item => item.label === 'Quit HarnessDesk')
+  assert.equal(appQuit.accelerator, 'CmdOrCtrl+Q')
+  assert.equal(appQuit.role, undefined, 'a native role would bypass our click handler')
+  appQuit.click()
+  sandbox.statusMenu.find(item => item.label === 'Quit HarnessDesk').click()
+  sandbox.finishing.find(item => item.label === 'Quit Now (stops the agents)').click()
+  assert.deepEqual(calls, ['Quit', 'Quit', 'stop agents', 'Quit'])
+})
 
 test('View restores the menu bar item without requiring the missing item itself', () => {
   const choices = []

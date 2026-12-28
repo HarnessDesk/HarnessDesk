@@ -84,6 +84,7 @@ const rig = (plan) => {
     decide: async () => { calls.push('decide'); return plan ?? decision },
     enterBackground: () => calls.push('background'),
     dispose: async () => { calls.push('dispose'); host = false },
+    quit: () => calls.push('quit'),
   })
   const quit = () => {
     let prevented = false
@@ -98,9 +99,9 @@ test('with nothing to finish, Quit disposes the host and then lets the app go', 
   const { calls, controller, quit } = rig('quit')
   assert.equal(quit(), true)
   await settle()
-  assert.deepEqual(calls, ['decide', 'dispose'])
-  assert.equal(controller.state, 'closing')
-  assert.equal(quit(), false, 'the quit dispose ends with goes through')
+  assert.deepEqual(calls, ['decide', 'dispose', 'quit'])
+  assert.equal(controller.state, 'exiting')
+  assert.equal(quit(), false, 'completed shutdown lets a quit through')
 })
 
 test('with work under way, Quit goes to the background, and a second Quit stays there', async () => {
@@ -112,7 +113,7 @@ test('with work under way, Quit goes to the background, and a second Quit stays 
   await settle()
   assert.deepEqual(calls, ['decide', 'background'])
   await controller.finished()
-  assert.deepEqual(calls, ['decide', 'background', 'dispose'])
+  assert.deepEqual(calls, ['decide', 'background', 'dispose', 'quit'])
 })
 
 test('Quit Now while finishing stops the agents without asking again', async () => {
@@ -122,7 +123,7 @@ test('Quit Now while finishing stops the agents without asking again', async () 
   controller.force()
   quit()
   await settle()
-  assert.deepEqual(calls, ['decide', 'background', 'dispose'])
+  assert.deepEqual(calls, ['decide', 'background', 'dispose', 'quit'])
 })
 
 test('a signal during the decision wins over keeping agents running', async () => {
@@ -132,7 +133,7 @@ test('a signal during the decision wins over keeping agents running', async () =
   quit()
   decided('finish')
   await settle()
-  assert.deepEqual(calls, ['decide', 'dispose'])
+  assert.deepEqual(calls, ['decide', 'dispose', 'quit'])
 })
 
 test('a second Quit while finishing is not a quit under way: a signal after it still stops the agents', async () => {
@@ -150,6 +151,7 @@ test('a second Quit while finishing is not a quit under way: a signal after it s
     decide: async () => 'finish',
     enterBackground: () => { calls.push('background'); quitSignals.rearm() },
     dispose: async () => { calls.push('dispose'); host = false },
+    quit: () => app.quit(),
   })
   app.quit = () => app.emit('before-quit', { preventDefault() {} })
   app.on('before-quit', (event) => controller.beforeQuit(event))
@@ -183,10 +185,11 @@ test('a decision that fails quits as before', async () => {
     decide: async () => { throw new Error('host gone') },
     enterBackground: () => calls.push('background'),
     dispose: async () => { calls.push('dispose'); host = false },
+    quit: () => calls.push('quit'),
   })
   controller.beforeQuit({ preventDefault() {} })
   await settle()
-  assert.deepEqual(calls, ['dispose'])
+  assert.deepEqual(calls, ['dispose', 'quit'])
 })
 
 test('finishing in the background closes the app windows and leaves an indicator to its lease', () => {

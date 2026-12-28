@@ -29,6 +29,17 @@ export const quitPrompt = (working) => ({
 /** Whether the pressed button was Quit. */
 export const quitChosen = (response) => response === 0
 
+/** The native question for an explicit Quit over a stalled shutdown step. */
+export const confirmStalledQuit = async (ask, signal) => quitChosen(await ask({
+  type: 'warning',
+  buttons: ['Quit Anyway', 'Keep Waiting'],
+  defaultId: 1,
+  cancelId: 1,
+  message: 'HarnessDesk is still saving. Quit anyway?',
+  detail: 'Unsaved work will be lost.',
+  signal,
+}))
+
 /**
  * The question as a before-quit listener. Register it ahead of the disposal
  * listener and the signal listener: it holds the quit while the question is

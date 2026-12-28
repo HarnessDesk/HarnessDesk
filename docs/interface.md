@@ -2283,14 +2283,19 @@ would stop the agent. The item reads
 **Finishing N agents…** with **Open HarnessDesk** and **Quit Now (stops the
 agents)**, and one notification says the same. The app quits by itself once
 nothing is under way; opening it before then brings the window back with the
-work still running. A turn waiting on an approval counts as under way, so it
+work still running. While the app saves before closing, the menu shows
+**Saving…** and **Quit**. A turn waiting on an approval counts as under way, so it
 keeps the app in the menu bar until someone answers or chooses Quit Now.
 A paused reply stays with its conversation and, on its own, lets the app quit.
 Installing an update, a shutdown or logout, and SIGTERM or SIGINT stop the
 agents as Quit always did. With it on, a quit that will finish in the menu bar
 does not ask the Quit / Cancel question, because it stops nothing; Quit Now
-does not ask either. With the switch off, or nothing under way, Quit is
-unchanged, and a quit over a working conversation asks first.
+can start shutdown without asking. With the switch off, a quit over a working
+conversation asks first. If a single shutdown step runs for more than 30 seconds,
+Quit from the app menu, its keyboard shortcut or the menu bar asks whether to
+keep waiting or quit and lose unsaved work. **Keep Waiting** is the default.
+The question closes on its own when shutdown finishes. System shutdown, logout,
+updates and termination signals wait for cleanup.
 
 Settings › General shows **Chats folder** with the host's current path, shortened
 in the middle when needed. **Change…** uses the existing folder picker and
