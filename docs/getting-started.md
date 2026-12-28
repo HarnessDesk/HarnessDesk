@@ -294,8 +294,10 @@ the other**), not by shortcut.
 The app ships a `harnessdesk` command for a terminal or a script: list Teams and
 runs, start a flow, watch it, stop it, and answer the cards it addressed to
 you. Choose **HarnessDesk › Install command-line tool…** in the app's menu to
-put it on your `PATH`; it needs no separate Node install and never asks for a
-password. [cli.md](cli.md) has every command, flag and exit code.
+install the launcher. If your `PATH` includes the launcher's folder but another
+`harnessdesk` comes first, the dialog gives you the launcher's full path. The
+tool needs no separate Node install and never asks for a password.
+[cli.md](cli.md) has every command, flag and exit code.
 
 ## Plugins
 

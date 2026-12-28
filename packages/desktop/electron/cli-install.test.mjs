@@ -811,7 +811,7 @@ const rig = ({
     home,
     shell,
     target: () => app,
-    loginPath: loginPath ?? (async () => `/usr/bin:${home}/.local/bin`),
+    loginPath: loginPath ?? (async () => `${home}/.local/bin`),
     showDialog: showDialog ?? (async (request) => {
       dialogs.push(request)
       return answers.shift() ?? 0
@@ -844,6 +844,65 @@ test('a first run installs and says where, in a dialog that names no agent', asy
   })
   assert.equal(readFileSync(COMMAND(home), 'utf8').startsWith('#!/bin/sh\n'), true)
   assert.doesNotMatch(JSON.stringify(dialogs), /codex|claude|cursor|gemini|deepseek/i)
+})
+
+const desktopCommand = () => {
+  const path = join(folder('system'), 'usr', 'bin', 'harnessdesk')
+  const runtime = join(folder('app'), 'harnessdesk')
+  writeFileSync(runtime, '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+  mkdirSync(dirname(path), { recursive: true })
+  symlinkSync(runtime, path)
+  return path
+}
+
+test('people get a working status command when the desktop executable comes first on PATH', async () => {
+  const home = folder('home with spaces')
+  const launcher = COMMAND(home)
+  const desktop = desktopCommand()
+  const PATH = `${dirname(desktop)}:${dirname(launcher)}`
+  const { tool, dialogs } = rig({ home, platform: 'linux', loginPath: async () => PATH })
+
+  assert.equal((await tool.run()).outcome, 'installed')
+  const resolved = launch('/bin/sh', ['-c', 'command -v harnessdesk'], { home, PATH })
+  assert.equal(resolved.status, 0, resolved.stderr)
+  assert.equal(resolved.stdout.trim(), desktop)
+  assert.equal(launch('/bin/sh', ['-c', 'harnessdesk status'], { home, PATH }).stdout, '')
+  const direct = launch('/bin/sh', ['-c', `${shellQuote(launcher)} status`], { home, PATH })
+  assert.equal(direct.status, 0, direct.stderr)
+  assert.deepEqual(asReported(direct).argv, ['status'])
+
+  assert.equal((await tool.run()).outcome, 'kept')
+  const advice = `Run ${shellQuote(launcher)} in a terminal because harnessdesk starts ${desktop}.`
+  assert.deepEqual(dialogs.map(({ detail, buttons }) => ({ detail, buttons })), [
+    { detail: advice, buttons: ['OK'] },
+    { detail: `${advice}\n\nRemove it to stop using the command-line tool. HarnessDesk itself is not affected.`, buttons: ['Done', 'Remove'] },
+  ])
+})
+
+test('people can still run harnessdesk after one dialog when the installed command comes first', async () => {
+  const home = makeHome()
+  const launcher = COMMAND(home)
+  const desktop = desktopCommand()
+  const unreadableAsCommand = folder('non-executable')
+  const directoryAsCommand = folder('directory')
+  const brokenLink = folder('broken-link')
+  writeFileSync(join(unreadableAsCommand, 'harnessdesk'), '#!/bin/sh\n', { mode: 0o644 })
+  mkdirSync(join(directoryAsCommand, 'harnessdesk'))
+  symlinkSync(join(brokenLink, 'missing'), join(brokenLink, 'harnessdesk'))
+  const PATH = [unreadableAsCommand, directoryAsCommand, brokenLink, dirname(launcher), dirname(desktop)].join(':')
+  const { tool, dialogs } = rig({ home, platform: 'linux', loginPath: async () => PATH })
+
+  assert.equal((await tool.run()).outcome, 'installed')
+  const run = launch('/bin/sh', ['-c', 'harnessdesk status'], { home, PATH })
+  assert.equal(run.status, 0, run.stderr)
+  assert.deepEqual(asReported(run).argv, ['status'])
+  assert.deepEqual(dialogs, [{
+    message: 'The command-line tool is installed',
+    detail: 'Run harnessdesk in a terminal to use it. It is at ~/.local/bin/harnessdesk.',
+    buttons: ['OK'],
+    defaultId: 0,
+    cancelId: 0,
+  }])
 })
 
 test('when the folder is not on PATH the dialog gives the one line, and Copy Line copies exactly it', async () => {

@@ -1566,8 +1566,10 @@ administrator, so the item never asks for a password; and it never writes into a
 package manager's or a version manager's folder, which the manager rewrites and
 which moves under a version change. When neither folder is on PATH it installs
 in `~/.local/bin` anyway, and the dialog says where the file is and gives the
-one line that puts that folder on PATH, in the person's own shell's words. No
-shell file is edited: those are the person's.
+one line that puts that folder on PATH, in the person's own shell's words. If
+the folder is on PATH and `harnessdesk` resolves to another executable, the
+dialog names it and gives the full path to run the launcher. No shell file is
+edited: those are the person's.
 
 The launcher is a POSIX script that runs the command line bundled in the app on
 the app's own runtime with `ELECTRON_RUN_AS_NODE=1`, so no separate Node install

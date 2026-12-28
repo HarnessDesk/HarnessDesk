@@ -302,7 +302,7 @@ const entriesOf = (loginPath) =>
     .filter((entry) => isAbsolute(entry))
     .map((entry) => resolve(entry))
 
-const sameFolder = (a, b) => {
+const samePath = (a, b) => {
   if (a === b) return true
   try {
     return realpathSync(a) === realpathSync(b)
@@ -311,7 +311,22 @@ const sameFolder = (a, b) => {
   }
 }
 
-const isOnPath = (dir, entries) => entries.some((entry) => sameFolder(entry, dir))
+const isOnPath = (dir, entries) => entries.some((entry) => samePath(entry, dir))
+
+/** The first regular file the shell can execute, following links. */
+const firstCommandOnPath = (entries) => {
+  for (const dir of entries) {
+    const candidate = join(dir, COMMAND_NAME)
+    try {
+      if (!statSync(candidate).isFile()) continue
+      accessSync(candidate, constants.X_OK)
+      return candidate
+    } catch {
+      // A missing or inaccessible command cannot win this PATH lookup.
+    }
+  }
+  return null
+}
 
 /** A folder this person can put a file in, made if it is not there yet. */
 const usableFolder = (dir) => {
@@ -605,10 +620,20 @@ export const pathAdvice = ({ dir, home, shell }) => {
 
 const dialog = (message, detail, buttons = ['OK']) => ({ message, detail, buttons, defaultId: 0, cancelId: 0 })
 
-const installedDialog = (result, { home, shell }) => {
+const shadowedCommandAdvice = (path, loginPath) => {
+  if (typeof loginPath !== 'string') return null
+  const entries = entriesOf(loginPath)
+  if (!isOnPath(dirname(path), entries)) return null
+  const first = firstCommandOnPath(entries)
+  if (!first || samePath(first, path)) return null
+  return `Run ${quoted(path)} in a terminal because ${COMMAND_NAME} starts ${first}.`
+}
+
+const installedDialog = (result, { home, shell }, loginPath) => {
   const where = tildify(result.path, home)
   if (result.onPath === true) {
-    return { request: dialog('The command-line tool is installed', `Run ${COMMAND_NAME} in a terminal to use it. It is at ${where}.`) }
+    const detail = shadowedCommandAdvice(result.path, loginPath) ?? `Run ${COMMAND_NAME} in a terminal to use it. It is at ${where}.`
+    return { request: dialog('The command-line tool is installed', detail) }
   }
   const advice = pathAdvice({ dir: result.dir, home, shell })
   const how = advice.file
@@ -633,12 +658,16 @@ const installedDialog = (result, { home, shell }) => {
   }
 }
 
-const presentDialog = (path, home) =>
-  dialog(
+const presentDialog = (path, home, loginPath) => {
+  const advice = shadowedCommandAdvice(path, loginPath)
+  const location = advice ?? `${COMMAND_NAME} is at ${tildify(path, home)}.`
+  const removal = advice ? 'the command-line tool' : `${COMMAND_NAME} from a terminal`
+  return dialog(
     'The command-line tool is already installed',
-    `${COMMAND_NAME} is at ${tildify(path, home)}.\n\nRemove it to stop using ${COMMAND_NAME} from a terminal. HarnessDesk itself is not affected.`,
+    `${location}\n\nRemove it to stop using ${removal}. HarnessDesk itself is not affected.`,
     ['Done', 'Remove'],
   )
+}
 
 const removedDialog = (path, home) =>
   dialog(
@@ -774,7 +803,7 @@ export const createCommandLineTool = ({
           return { outcome: 'changed', path: error.path, ...(error.held ? { held: error.held } : {}) }
         }
       }
-      const choice = await ask(presentDialog(ours.path, home))
+      const choice = await ask(presentDialog(ours.path, home, await shellPath()))
       if (choice !== 1) return { outcome: 'kept', path: ours.path, refreshed }
       let removal
       try {
@@ -818,7 +847,7 @@ export const createCommandLineTool = ({
       return { outcome: 'failed', error: String(error?.message ?? error) }
     }
     log('command-line tool installed', { path: result.path, onPath: result.onPath })
-    const shown = installedDialog(result, where)
+    const shown = installedDialog(result, where, login)
     const choice = await ask(shown.request)
     if (shown.copy && choice === 1) copyText(shown.copy)
     return { outcome: 'installed', path: result.path, onPath: result.onPath }
