@@ -316,6 +316,8 @@ to stop a turn nobody can see. The hover titles of **Review first** on the merge
 **Revise…** on a Changes row say where they lead. A transcript file link opens Source:
 `path:12`, `path:12:4` and `path#L12` at line 12, a range (`path:12-20`,
 `path#L12-L20`) at its first line, and a bare `path` at the top of the file.
+Relative paths and local `file:` URLs resolve within the conversation's
+checkout, including Windows drive-letter paths.
 **Pop out** from the Changes tool's file view transfers the
 same file, chosen view and unsaved document into a kept editor tab.
 

@@ -54,7 +54,7 @@ export const relativeTo = (path: string, root: string): string => {
 
   const isWin =
     (typeof process !== 'undefined' && process.platform === 'win32') ||
-    (/^[a-zA-Z]:\//.test(normRoot) && /^[a-zA-Z]:\//.test(normPath))
+    (/^[a-zA-Z]:\//.test(rawRoot) && /^[a-zA-Z]:\//.test(rawPath))
 
   const prefix = normRoot === '/' ? '/' : `${normRoot}/`
   const matches = isWin

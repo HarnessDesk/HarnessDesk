@@ -708,8 +708,15 @@ export const Conversation = ({
     const link = (event.target as HTMLElement).closest?.('a[href]')
     if (element && link && element.contains(link)) {
       setPinned(false)
-      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || !key || !sessionPresent) return
+      if (event.defaultPrevented) return
       const href = link.getAttribute('href') ?? ''
+      const target = fileLink(href)
+      const path = target && sessionCwd ? filePathInRoot(target.path, sessionCwd) : null
+      if (!path && (target || /^file:/i.test(href))) {
+        event.preventDefault()
+        return
+      }
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || !key || !sessionPresent) return
       const localUrl = loopbackUrl(href)
       if (localUrl) {
         event.preventDefault()
@@ -717,8 +724,6 @@ export const Conversation = ({
         store.openBrowser(localUrl, { profile: sessionBrowserProfile(owner.runtime, owner.id) })
         return
       }
-      const target = fileLink(href)
-      const path = target && filePathInRoot(target.path, sessionCwd!)
       if (path && target) {
         event.preventDefault()
         const top = element.scrollTop
@@ -946,6 +951,7 @@ export const Conversation = ({
             onPointerDownCapture={event => { if (event.target === event.currentTarget) markScrollIntent() }}
             onPointerMoveCapture={event => { if (event.buttons === 1) markScrollIntent() }}
             onClick={onScrollClick}
+            onAuxClick={onScrollClick}
             data-transcript
             data-live-transcript
             data-following-end={pinned ? '' : undefined}

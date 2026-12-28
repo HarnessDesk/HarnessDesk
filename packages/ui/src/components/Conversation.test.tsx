@@ -1327,6 +1327,43 @@ it('a transcript path:line targets its own conversation, while external and modi
   }
 })
 
+it.each(['src/main.ts:12', 'file:///C:/work/demo/src/main.ts#L12'])('opens line 12 from transcript link %s in a Windows checkout', async href => {
+  const { store } = rig(session({ cwd: 'C:\\work\\demo', turns: [{
+    id: turnId('windows-links'), status: 'completed', items: [
+      { id: itemId('windows-main'), type: 'assistantMessage', text: `[main.ts](${href})` },
+    ],
+  }] }))
+  const enter = vi.fn(() => true)
+  store.enterEditorFile = enter
+  render(store)
+  await act(async () => {})
+  const link = [...container.querySelectorAll('a')].find(a => a.textContent === 'main.ts')!
+  const click = new MouseEvent('click', { bubbles: true, cancelable: true })
+  act(() => link.dispatchEvent(click))
+  expect(enter).toHaveBeenCalledExactlyOnceWith(KEY, 'C:/work/demo/src/main.ts', { view: 'source', line: 12 })
+  expect(click.defaultPrevented).toBe(true)
+})
+
+it.each(['../demo-other/src/main.ts:12', 'file:///C:/work/demo-other/src/main.ts#L12'])('keeps the transcript in place when %s points into a sibling Windows checkout', async href => {
+  const { store } = rig(session({ cwd: 'C:\\work\\demo', turns: [{
+    id: turnId('outside-links'), status: 'completed', items: [
+      { id: itemId('outside-main'), type: 'assistantMessage', text: `[main.ts](${href})` },
+    ],
+  }] }))
+  const enter = vi.fn()
+  store.enterEditorFile = enter
+  render(store)
+  await act(async () => {})
+  const link = [...container.querySelectorAll('a')].find(a => a.textContent === 'main.ts')!
+  const click = new MouseEvent('click', { bubbles: true, cancelable: true })
+  act(() => link.dispatchEvent(click))
+  expect(click.defaultPrevented).toBe(true)
+  const auxiliary = new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 })
+  act(() => link.dispatchEvent(auxiliary))
+  expect(auxiliary.defaultPrevented).toBe(true)
+  expect(enter).not.toHaveBeenCalled()
+})
+
 it('a refused local file entry consumes the link instead of falling through to browser navigation', () => {
   const { store } = rig(transcriptSession()); store.enterEditorFile = vi.fn(() => false)
   render(store)

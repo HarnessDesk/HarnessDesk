@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from 'vitest'
-import type { HostMethodName } from '@harnessdesk/protocol'
+import { runtimeId, sessionId, sessionKey, type HostMethodName, type Session } from '@harnessdesk/protocol'
 import { AppStore } from './store'
 import { editorConversation, type FileDocumentState } from '../editor'
 
@@ -63,6 +63,35 @@ it('protects dirty tabs from preview replacement and close until explicitly disc
   expect(store.closeEditorFile('session:first', 'one.md', true)).toBe(true)
   expect(store.getSnapshot().editorDocuments.get('session:first')?.has('one.md')).toBeFalsy()
   expect(editorConversation(store.getSnapshot().editorState, 'session:first').active).toBe('two.ts')
+})
+
+it.each([
+  ['src/main.ts', 'C:/work/demo/src/main.ts'],
+  ['c:/WORK/Demo/src/main.ts', 'c:/WORK/Demo/src/main.ts'],
+  ['C:/work/demo-other/src/main.ts', null],
+  ['D:/work/demo/src/main.ts', null],
+  ['src\\..\\..\\other\\main.ts', null],
+  ['\\\\server\\share\\src\\main.ts', null],
+])('keeps a Windows editor entry for %s in its owning checkout', (path, expected) => {
+  const runtime = runtimeId('fixture')
+  const id = sessionId('windows')
+  const key = sessionKey(runtime, id)
+  const subject = `session:${key}`
+  const session: Session = {
+    id, runtime, cwd: 'C:\\work\\demo', status: { type: 'idle' },
+    createdAt: 1, updatedAt: 1, turns: [], itemsLoaded: true,
+  }
+  Object.assign(store.getSnapshot(), { sessions: new Map([[key, session]]) })
+  expect(store.enterEditorFile(key, path, { view: 'source', line: 12 })).toBe(expected !== null)
+  const snapshot = store.getSnapshot()
+  if (expected === null) {
+    expect(snapshot.windowMode).toBe('conversation')
+    expect(editorConversation(snapshot.editorState, subject).tabs).toHaveLength(0)
+  } else {
+    expect(snapshot.windowMode).toBe('editor')
+    expect(editorConversation(snapshot.editorState, subject).active).toBe(expected)
+    expect(snapshot.editorLineTargets.get(subject)?.get(expected)?.line).toBe(12)
+  }
 })
 
 it('clears saved document state without turning its kept tab back into preview', () => {

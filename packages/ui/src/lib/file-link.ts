@@ -1,3 +1,5 @@
+import { relativeTo, reportedAbsolutePath } from './paths'
+
 /**
  * A local file reference, with the line it starts at when it names one.
  *
@@ -29,21 +31,24 @@ const FILE_EXTENSIONS = /\.(?:md|mdx|markdown|txt|rst|adoc|json|jsonc|ya?ml|toml
  * `README.md` or `run_tests.sh`. `./main.rs` or `main.rs:1` still opens.
  */
 const DOMAIN_EXTENSIONS = /\.(?:md|rs|py|sh|cc|mm|fish)$/i
+const DRIVE_ABSOLUTE = /^[a-z]:[\\/]/i
 
 export const fileLink = (href: string): FileLink | null => {
+  const isFileUrl = /^file:/i.test(href)
   let value: string
   try {
-    if (/^file:/i.test(href)) {
+    if (isFileUrl) {
       const url = new URL(href)
       if (url.host && url.host !== 'localhost') return null
-      value = decodeURIComponent(url.pathname) + decodeURIComponent(url.hash)
+      value = decodeURIComponent(url.pathname).replace(/^\/(?=[a-z]:\/)/i, '') + decodeURIComponent(url.hash)
     } else value = decodeURIComponent(href)
   } catch { return null }
   const match = POSITION.exec(value)
   const path = match ? match[1]! : value
   const line = match ? Number(match[2] ?? match[3]) : undefined
   if (line !== undefined && !Number.isSafeInteger(line)) return null
-  if (!path || /[\u0000-\u001f<>\\?#:]/.test(path) || path.startsWith('//') || path.endsWith('/')) return null
+  const name = isFileUrl && DRIVE_ABSOLUTE.test(path) ? path.slice(2) : path
+  if (!path || /[\u0000-\u001f<>\\?#:]/.test(name) || path.startsWith('//') || path.endsWith('/')) return null
   const named = /[/.]/.test(path) || BARE_NAMES.test(path)
   if (!named) return null
   // A line-less name with no directory is a file only when its extension says so.
@@ -55,6 +60,13 @@ export const fileLink = (href: string): FileLink | null => {
 }
 /** A relative link follows the owning checkout, never the browser URL. */
 export const filePathInRoot = (path: string, root: string): string | null => {
+  if (DRIVE_ABSOLUTE.test(root)) {
+    const base = reportedAbsolutePath(root, null)
+    const absolute = base && reportedAbsolutePath(path, base)
+    return base && absolute && relativeTo(absolute, base) !== absolute ? absolute : null
+  }
+  if (!root.startsWith('/') || root.startsWith('//') || DRIVE_ABSOLUTE.test(path) || /^[\\/]{2}/.test(path)) return null
+  // On POSIX, a backslash in a filename is literal.
   const cleanRoot = root.replace(/\/$/, '')
   const parts: string[] = []
   for (const part of (path.startsWith('/') ? path : `${cleanRoot}/${path}`).split('/')) {

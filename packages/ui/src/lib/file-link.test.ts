@@ -35,6 +35,38 @@ it('decodes a file URL pathname exactly once after URL parsing', async () => {
     ['file:///work/literal%2520.ts:12', '/work/literal%20.ts'],
   ]) expect(fileLink(href!)).toEqual({ path, line: 12 })
 })
+
+it('finds a line in a Windows checkout from a relative transcript link', async () => {
+  const { filePathInRoot } = await import('./file-link')
+  expect(filePathInRoot('src/main.ts', 'C:\\work\\demo')).toBe('C:/work/demo/src/main.ts')
+})
+
+it('finds a line in a Windows checkout from a file URL', async () => {
+  const { fileLink, filePathInRoot } = await import('./file-link')
+  expect(fileLink('file:///C:/work/demo/src/main.ts#L12')).toEqual({ path: 'C:/work/demo/src/main.ts', line: 12 })
+  expect(fileLink('file://server/share/src/main.ts#L12')).toBeNull()
+  expect(filePathInRoot('C:/work/demo/src/main.ts', '/work/demo')).toBeNull()
+})
+
+it.each([
+  ['c:/WORK/Demo/src/main.ts', 'c:/WORK/Demo/src/main.ts'],
+  ['C:/work/demo-other/src/main.ts', null],
+  ['D:/work/demo/src/main.ts', null],
+  ['src/../../other/main.ts', null],
+  ['src\\..\\..\\other\\main.ts', null],
+  ['\\\\server\\share\\src\\main.ts', null],
+  ['//server/share/src/main.ts', null],
+  ['C:src/main.ts', null],
+  ['C:/work/demo/', null],
+])('resolves %s only when it names a file inside the Windows checkout', async (path, expected) => {
+  const { filePathInRoot } = await import('./file-link')
+  expect(filePathInRoot(path, 'C:\\work\\demo')).toBe(expected)
+})
+
+it('resolves a file link that spells the checkout drive with a different case', async () => {
+  const { filePathInRoot } = await import('./file-link')
+  expect(filePathInRoot('c:/src/main.ts', 'C:\\')).toBe('c:/src/main.ts')
+})
 it('normalizes every bare file href into a relative URL, including dotted filenames', () => {
   for (const name of ['README.md', 'zoom.us', 'Makefile']) {
     const host = document.createElement('div'); host.innerHTML = sanitizeHtml(`<a href="${name}:3">file</a>`)
