@@ -1011,6 +1011,21 @@ for (const [name, startedAt] of [['in the same second', 1_000_000_000], ['with n
   })
 }
 
+test('a limit whose turn the transcript does not have is not over for an answer given before it, in the same second', async t => {
+  const r = await rig(t, { choice: 'ask' })
+  const turns: Turn[] = [{ id: turnId('older'), status: 'completed', startedAt: r.clock + 100, completedAt: r.clock + 200,
+    items: [{ id: itemId('reply'), type: 'assistantMessage', text: 'The timeout is covered.' }] }]
+  const service = r.reopen({ turns: () => turns })
+  r.clock += 400
+  await service.ended('codex', 's1', LIMIT)
+  assert.equal(service.list()[0]?.state, 'asked')
+  // One from a later second is after it, wherever the transcript has it.
+  turns.push({ id: turnId('newer'), status: 'completed', startedAt: r.clock + 1000, completedAt: r.clock + 1500,
+    items: [{ id: itemId('later'), type: 'assistantMessage', text: 'And the retry.' }] })
+  await service.ended('codex', 's1', { id: 'newer', status: 'completed', observed: true })
+  assert.equal(service.list()[0]?.state, undefined)
+})
+
 test('a person’s message during the first meter read wins: the old failure opens nothing', async t => {
   const r = await rig(t)
   const meter = deferred<{ reached: boolean; blocked: boolean; resetsAt: number | null }>()

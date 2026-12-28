@@ -568,9 +568,14 @@ export async function phoneSessionValues(
   // the person's to make at the desk as well.
   if (cautious) for (const [id, value] of Object.entries(saved)) if (widens(base, id, value)) delete saved[id]
   if (choices.model !== undefined) {
-    for (const option of base) if (selector(option) || option.category === 'thought_level') delete saved[option.id]
     const model = base.find(option => option.category === 'model')
     if (!model || refuseOptionValue(model, choices.model)) return refuse('That model is not available on this desk.')
+    // Naming the model a start would take anyway changes nothing, so what was saved beside it stays. A profile brings a model of its own.
+    const recommended = recommendedOptionValues(base)
+    const profiled = base.some(option => option.category === '_profile' && !option.disabled && Boolean(saved[option.id] ?? recommended[option.id]))
+    if (profiled || (saved[model.id] ?? recommended[model.id] ?? model.currentValue) !== choices.model) {
+      for (const option of base) if (selector(option) || option.category === 'thought_level') delete saved[option.id]
+    }
     saved[model.id] = choices.model
   }
   if (choices.effort !== undefined) for (const option of base) if (option.category === 'thought_level') delete saved[option.id]

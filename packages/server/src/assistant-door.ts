@@ -1,4 +1,4 @@
-import { realpath } from 'node:fs/promises'
+import { realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, parse } from 'node:path'
 
@@ -59,7 +59,10 @@ const notOpen = (): Error => refusal('folderNotOpen',
 const notWork = (): Error => refusal('refused',
   'That conversation is the person’s own. An assistant reads only the conversations of tasks and Teams.')
 
-export const realFolder = async (path: string): Promise<string | null> => isAbsolute(path) ? await realpath(path).catch(() => null) : null
+export const realFolder = async (path: string): Promise<string | null> => {
+  const real = isAbsolute(path) ? await realpath(path).catch(() => null) : null
+  return real !== null && await stat(real).then(found => found.isDirectory(), () => false) ? real : null
+}
 
 /** The home folder, by whichever path the computer reaches it, and the whole disk. The folder is a real path. */
 export const cannotBeProject = async (folder: string): Promise<boolean> => folder === parse(folder).root || folder === await realpath(homedir())

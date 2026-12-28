@@ -794,7 +794,8 @@ export class CarryOnService {
 
   /**
    * Whether the agent has answered in this chat since the refusal, which proves the limit is over. The order of the
-   * turns decides. A start time only rules a turn out, compared by the second, because some agents report no finer.
+   * turns decides. A start time only rules a turn out, compared by the second, because some agents report no finer. A
+   * refusal the transcript does not have has no place in that order, so only a turn from a later second is after it.
    */
   #hasReplyAfter(runtime: string, sessionId: string, refusalId: string, observedAt: number, replyId?: string): boolean {
     const turns = this.ports.turns?.(runtime, sessionId) ?? []
@@ -803,7 +804,8 @@ export class CarryOnService {
     const refusedAt = turns[refusal]?.completedAt ?? observedAt
     return turns.slice(refusal + 1).some(turn => turn.id !== refusalId && (replyId === undefined || turn.id === replyId) &&
       turn.status === 'completed' && !turn.error &&
-      (turn.startedAt == null ? refusal >= 0 : second(turn.startedAt) >= second(refusedAt)) &&
+      (refusal < 0 ? turn.startedAt != null && second(turn.startedAt) > second(refusedAt)
+        : turn.startedAt == null || second(turn.startedAt) >= second(refusedAt)) &&
       turn.items.some(item => item.type === 'assistantMessage' && item.phase !== 'commentary' && item.text.trim() !== ''))
   }
 

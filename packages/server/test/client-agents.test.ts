@@ -309,6 +309,32 @@ test('a task starts with the settings the agent is shown with, whether or not it
     assert.deepEqual(read(await started(client, { mode: 'read', seat: { runtime: 'tuned' } })), shown, 'and read only')
   }
   assert.equal(read(await started(terminal, { seat: { runtime: 'tuned', thinking: false } }))['thinking'], false, 'what the start says itself goes first')
+  // Naming the model it is on changes nothing, so what the person saved for that model stays. Another model starts as its agent says.
+  await host.call('app/state/set', { patch: { draftValues: { tuned: { model: 'large', effort: 'high', fast: true, thinking: false } } } })
+  const saved = read(ok(await helper.call('client/agent', { runtime: 'tuned' })).options)
+  assert.deepEqual(saved, { model: 'large', effort: 'high', fast: true, thinking: false, widest: true })
+  for (const client of [helper, terminal]) {
+    assert.deepEqual(read(await started(client, { seat: { runtime: 'tuned', model: 'large' } })), saved, 'with its own model named')
+    assert.deepEqual(read(await started(client, { seat: { runtime: 'tuned', model: 'small' } })), { ...saved, model: 'small', effort: 'medium', thinking: true })
+  }
+})
+
+test('an assistant is shown an agent as it is in a project it may work in, never in one it may not', async t => {
+  const { host, agent, assistant, work } = await rig(t)
+  const own = join(work, '..', 'person'), home = process.env['HOME']
+  await mkdir(own); await writeFile(join(work, 'notes.txt'), 'notes')
+  await host.call('workspace/open', { path: work }); await host.call('workspace/open', { path: own })
+  process.env['HOME'] = own
+  t.after(() => { process.env['HOME'] = home })
+  const asked: (string | undefined)[] = [], read = agent.defaultSessionOptions.bind(agent)
+  agent.defaultSessionOptions = async (cwd?: string, values: Values = {}) => { asked.push(cwd); return read(cwd, values) }
+  const helper = await assistant({ settings: true })
+  assert.deepEqual(ok(await helper.call('client/projects', {})).map((one: any) => one.path), [work])
+  assert.equal(ok(await helper.call('client/agent', { runtime: 'tuned' })).folder, work)
+  assert.equal(ok(await helper.call('client/agent/set', { runtime: 'tuned', set: { effort: 'high' } })).folder, work)
+  assert.deepEqual([...new Set(asked)], [work], 'the other folder is not even read')
+  const file = await helper.call('client/agent', { runtime: 'tuned', cwd: join(work, 'notes.txt') })
+  assert.match(file.error?.message ?? '', /^That folder is not in a project open in HarnessDesk\./, 'a file is not a folder to work in')
 })
 
 test('an agent is shown as it is in the folder a task is for, and says when a task there would not start', async t => {

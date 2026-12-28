@@ -192,8 +192,14 @@ async function folderAsked(ctx: HostContext, path: string): Promise<string> {
     : refused(`That folder is not in a project open in HarnessDesk. ${called('projects', ctx.assistant !== undefined)} lists the ones that are.`)
 }
 
-/** Where an agent's settings are read when no folder is named: the first project open. */
-const usualFolder = (ctx: HostContext): string | undefined => deskPhoneProjectRoots(ctx.state)[0]
+/** Where an agent's settings are read when no folder is named: the first project open, for an assistant the first it can work in. */
+const usualFolder = (ctx: HostContext): string | undefined => {
+  const reached = ctx.assistant?.projects()
+  return deskPhoneProjectRoots(ctx.state).find(root => {
+    const opened = ctx.state.state.workspaces.find(workspace => workspace.path === root)
+    return !reached || reached.includes((opened && savedWorkspaceFolder(opened)) ?? root)
+  })
+}
 
 const defaultsReader = (ctx: HostContext, runtime: RuntimeId, cwd: string | undefined) => {
   return async (values: Readonly<Record<string, OptionValue>>): Promise<readonly ConfigOption[]> => runtimeMethods['runtime/sessionDefaults'](ctx, {
@@ -240,12 +246,8 @@ function inTurn<T>(ctx: HostContext, runtime: RuntimeId, work: () => Promise<T>)
 
 /** The settings as they are answered, with where they were read and what stands in the way of a task there. */
 async function detail(ctx: HostContext, runtime: AgentRuntime, options: readonly ConfigOption[], cwd: string | undefined): Promise<ClientAgentDetail> {
-  // A project an assistant cannot work in is not named to it.
-  const opened = ctx.state.state.workspaces.find(workspace => workspace.path === cwd)
-  const real = (opened && savedWorkspaceFolder(opened)) ?? cwd
-  const folder = cwd !== undefined && (!ctx.assistant || projectHolding(real!, ctx.assistant.projects()) !== null) ? cwd : null
   const startRefused = await savedRefusal(ctx, runtime.info.id, cwd)
-  return { ...await agentOf(ctx, runtime), options: options.map(option => optionOf(options, option)), folder, ...(startRefused ? { startRefused } : {}) }
+  return { ...await agentOf(ctx, runtime), options: options.map(option => optionOf(options, option)), folder: cwd ?? null, ...(startRefused ? { startRefused } : {}) }
 }
 
 /** Why a task would refuse the saved choices, worked out the way a start does. A read that fails is not a refusal. */
