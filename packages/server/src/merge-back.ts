@@ -8,6 +8,7 @@ import type { WorktreeMergeBack, WorktreeMergeState } from '@harnessdesk/protoco
 import { concluding } from './git.js'
 import { conflictedFiles, merge, mergeAbort, stoppedMerge } from './git-actions.js'
 import { HARDENED_GIT_CONFIG, gitFiltersOff, gitMergeDriversOff } from './git-hardening.js'
+import { MERGE_PREVIEW_FAILURE } from './git-ignored.js'
 import { readGit } from './git-read.js'
 import { changes, list, repositoryRoot, samePath, startBranchOf, WorktreeDirtyError } from './worktree.js'
 
@@ -113,7 +114,7 @@ export const trialMerge = async (main: string, base: string, branch: string): Pr
     if (failed.code === 129 || /unknown option|usage: git merge-tree/.test(said)) {
       throw new Error('Git could not try the merge before making it, so nothing changed. Merging back needs git 2.38 or newer.')
     }
-    throw new Error(`Git could not try the merge before making it, so nothing changed.${said ? ` ${said}` : ''}`)
+    throw new Error(MERGE_PREVIEW_FAILURE)
   }
 }
 

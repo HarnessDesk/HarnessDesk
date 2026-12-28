@@ -36,6 +36,7 @@ const exec = (file: string, args: readonly string[], options: ReadOptions & { re
 }
 
 type Output = { readonly stdout: string; readonly stderr: string }
+type ChunkReader = (chunk: Buffer) => void | Promise<void>
 type Setting = { readonly key: string; readonly value: string | null }
 /** Standard input comes from one place: bytes written once, or the output of another git command. */
 type StreamSource =
@@ -67,7 +68,7 @@ interface View {
    * returns to a caller, not what it reads to decide what to return: a status
    * has to look at every index entry however small its own answer is.
    */
-  stream(args: readonly string[], onData: (chunk: Buffer) => void, options?: StreamOptions): Promise<void>
+  stream(args: readonly string[], onData: ChunkReader, options?: StreamOptions): Promise<void>
 }
 
 const STDERR_KEPT = 64 * 1024
@@ -82,26 +83,30 @@ const launch = (
   argv: readonly string[],
   limits: { readonly env: NodeJS.ProcessEnv; readonly timeout: number; readonly signal?: AbortSignal; readonly killSignal?: NodeJS.Signals },
   stdin: { readonly mode: 'ignore' | 'pipe'; readonly input?: string | Buffer },
-  onData?: (chunk: Buffer) => void,
+  onData?: ChunkReader,
 ): { readonly child: ChildProcess; readonly closed: Promise<void> } => {
   const child: ChildProcess = spawn('git', argv, { ...limits, stdio: [stdin.mode, 'pipe', 'pipe'] })
   let failure: unknown
   let stderr = ''
   child.stderr!.setEncoding('utf8')
   child.stderr!.on('data', (text: string) => { if (stderr.length < STDERR_KEPT) stderr += text })
-  if (onData) {
-    child.stdout!.on('data', (chunk: Buffer) => {
-      if (failure !== undefined) return
-      try { onData(chunk) } catch (error) { failure = error; child.kill() }
-    })
-  }
-  const closed = new Promise<void>((resolve, reject) => {
+  const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(resolve => {
     child.on('error', (error) => { failure ??= error })
-    child.once('close', (code, signal) => {
-      if (failure !== undefined) reject(failure)
-      else if (code === 0) resolve()
-      else reject(Object.assign(new Error(`Command failed: git ${argv.join(' ')}\n${stderr}`), { code, signal, killed: child.killed, stderr }))
-    })
+    child.once('close', (code, signal) => resolve({ code, signal }))
+  })
+  const reading = onData && (async () => {
+    try {
+      for await (const chunk of child.stdout!) await onData(chunk)
+    } catch (error) {
+      failure ??= error
+      child.kill()
+    }
+  })()
+  const closed = Promise.all([exited, reading]).then(([{ code, signal }]) => {
+    if (failure !== undefined) throw failure
+    if (code !== 0) {
+      throw Object.assign(new Error(`Command failed: git ${argv.join(' ')}\n${stderr}`), { code, signal, killed: child.killed, stderr })
+    }
   })
   if (stdin.mode === 'pipe') {
     child.stdin!.on('error', () => {}) // the process result owns a refusal
@@ -400,7 +405,7 @@ const refuseLiteralDrivers = async (view: View, paths: readonly Buffer[], scratc
       input[at++] = 10
     }
     const answers: Buffer[] = []
-    await view.stream([...sentinels, 'cat-file', '--batch=ok', '--buffer', '--filters'], chunk => answers.push(chunk), {
+    await view.stream([...sentinels, 'cat-file', '--batch=ok', '--buffer', '--filters'], chunk => { answers.push(chunk) }, {
       input, env: { GIT_ALTERNATE_OBJECT_DIRECTORIES: store },
     })
     // One acknowledgement per path. A missing object prints a different line and still exits cleanly.
@@ -553,4 +558,32 @@ export const readGit = async (cwd: string, args: readonly string[], options: Rea
   return exec('git', ['-C', cwd, ...await automaticMutationConfig(cwd, args, options), ...args], {
     ...options, timeout: options.timeout ?? 20_000, maxBuffer: options.maxBuffer ?? 32 * 1024 * 1024,
   })
+}
+
+/** Read a NUL-delimited listing one field at a time. Status callers supply explicit submodule handling. */
+export const streamGitFields = async (
+  cwd: string, args: readonly string[], onField: (field: string) => void | Promise<void>, options: ReadOptions = {},
+): Promise<void> => {
+  const batch: Buffer[] = []
+  const fields = nulFields(field => { batch.push(field) })
+  const onData = async (chunk: Buffer): Promise<void> => {
+    fields.push(chunk)
+    for (const field of batch) {
+      const handled = onField(field.toString('utf8'))
+      if (handled) await handled
+    }
+    batch.length = 0
+  }
+  try {
+    if (args[commandAt(args)] === 'status') {
+      await withView(cwd, options, view => view.stream(args, onData))
+    } else {
+      const config = await automaticMutationConfig(cwd, args, options)
+      await launch(['-C', cwd, ...config, ...args], {
+        ...options, env: options.env ?? process.env, timeout: options.timeout ?? 20_000,
+      }, { mode: 'ignore' }, onData).closed
+    }
+  } finally {
+    if (!fields.ended()) throw new Error('Git ended its listing in the middle of a record.')
+  }
 }

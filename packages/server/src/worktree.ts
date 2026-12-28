@@ -12,6 +12,7 @@ import { assertAbsolute } from './workspace.js'
 
 import { parsePorcelain } from './porcelain.js'
 import { automaticMutationConfig, HARDENED_GIT_CONFIG } from './git-hardening.js'
+import { assertIgnoredFilesPreserved } from './git-ignored.js'
 import { automaticCheckout, readGit } from './git-read.js'
 import { commonDir } from './git-ops.js'
 import { withGitMutation } from './git-mutation.js'
@@ -1059,6 +1060,8 @@ const bringHomeInCheckout = async (
   // the folder. Named now, while the folder is still there, so a refusal can
   // say what putting the worktree back did not bring back.
   const ignored = await ignoredIn(target)
+  // Refuse before removal, while both checkouts still have their local files.
+  await assertIgnoredFilesPreserved(main, [`refs/heads/${entry.branch}`])
   await personGit(main, ['worktree', 'remove', target]).catch((error: unknown) => {
     // The first thing this changes, and git can refuse it — a locked worktree,
     // a submodule, a file written in between — before anything has moved.
@@ -1066,7 +1069,7 @@ const bringHomeInCheckout = async (
   })
   let warning: string | undefined
   try {
-    await personGit(main, ['checkout', entry.branch])
+    await personGit(main, ['checkout', '--no-overwrite-ignore', entry.branch])
   } catch (error) {
     // A post-checkout hook runs after the switch, and git returns its exit
     // status as checkout's own: a failing hook reads as a refusal that did

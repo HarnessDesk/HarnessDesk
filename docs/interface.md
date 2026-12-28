@@ -192,6 +192,9 @@ raises no lasting notice: the Git pane's conflict bar says it in git's words
 and goes on the next read once nothing is conflicted and no merge,
 cherry-pick or revert is waiting to be concluded; a merge started from the
 Merge dialog says its outcome once, as a passing line, and opens Changes.
+When a checkout, pull or merge finds an ignored local file it would
+overwrite, the action stops and names the path. The same check applies when
+applying or replaying changes.
 
 The bar follows the checkout, not the pane's own verbs: History opened on a
 checkout that is mid-merge — a merge run in a terminal, by an agent, or before
@@ -1425,6 +1428,8 @@ checkout has moved to another branch, the merge leaves it there: the start
 branch only fast-forwards (main is merged into the worktree first when it has
 moved on), **Push** is not offered from a checkout on another branch, and a
 start branch another worktree has checked out is merged there instead.
+If a merge would overwrite an ignored file, the refusal names the file and
+keeps the checkouts in place.
 
 **A worktree comes back as a branch.** "Bring it back to the main checkout"
 checks the worktree's branch out in the main checkout and removes the worktree
@@ -1434,9 +1439,12 @@ is yours to move. The folder goes, and anything git ignores in it goes with
 it — the dialog **names those entries**, because `git status` counts none of
 them and a category ("such as an `.env`") is not something a person can copy
 out; a file git never had is said apart from a folder that can be built again.
-It waits while a conversation in the worktree is still working. Uncommitted work stops it: the dialog lists the files and offers to ask the agent to commit them. If
-the main checkout will not take the switch, git's own sentence says why and the
-worktree is put back from its branch, the message naming what git ignored there
+It waits while a conversation in the worktree is still working. Uncommitted work stops it: the dialog lists the files and offers to ask the agent to commit them.
+If the incoming branch would overwrite an ignored file in the main checkout,
+the dialog names the file and leaves both checkouts in place. Both checkouts
+also stay in place if Git cannot finish checking the incoming paths.
+If Git refuses the switch after the worktree has been removed, its message says why. The
+worktree is put back from its branch, and the message names what git ignored there
 — and on the rare occasion git will not allow even that, the message says the
 folder is gone and the branch kept, and what lived in it closes. A switch git
 reports as failed after making it (a failing post-checkout hook) completes, and

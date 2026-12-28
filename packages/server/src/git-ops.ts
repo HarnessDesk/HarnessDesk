@@ -8,7 +8,8 @@ import type { FileChange, Turn } from '@harnessdesk/protocol'
 import { FolderAbsentError, folderAbsence } from './folder-absence.js'
 import { HARDENED_GIT_CONFIG } from './git-hardening.js'
 import { readGit } from './git-read.js'
-import { reviewBaseRef } from './git-revision.js'
+import { isSha, reviewBaseRef } from './git-revision.js'
+import { gitReason } from './git-reason.js'
 import { withGitMutation } from './git-mutation.js'
 import { ConfinedTree } from './confined-tree.js'
 import { canonicalTarget, isWithinPath } from './path-confinement.js'
@@ -421,14 +422,8 @@ export class DirtyTreeError extends Error {
   }
 }
 
-/**
- * Everything `checkout` refuses before it moves — a dirty tree, a name its
- * gate does not take — asked on its own. `git/createBranch` runs this
- * *before* creating a branch it was asked to switch to: a refusal after the
- * branch exists would leave half the request done, and the retry failing on
- * "already exists".
- */
-export const checkoutPreflight = async (root: string, branch: string): Promise<void> => {
+/** The dirty tree and branch-name checks common to creating and switching branches. */
+const checkoutPreflight = async (root: string, branch: string): Promise<void> => {
   await assertCleanTree(root)
   if (!/^[\w./-]+$/.test(branch) || branch.startsWith('-')) {
     throw new Error(`"${branch}" is not a usable branch name.`)
@@ -453,10 +448,16 @@ export const assertCleanTree = async (root: string): Promise<void> => {
 export const checkout = async (
   root: string,
   branch: string,
-  options: { readonly create?: boolean } = {},
+  options: { readonly create?: boolean; readonly at?: string } = {},
 ): Promise<void> => withGitMutation(root, async () => {
   await checkoutPreflight(root, branch)
-  await personGit(root, options.create ? ['checkout', '-b', branch] : ['checkout', branch])
+  if (options.at !== undefined && !isSha(options.at)) throw new Error(`"${options.at}" is not a commit id.`)
+  const target = options.create ? ['-b', branch, ...(options.at ? [options.at] : [])] : [branch]
+  try {
+    await personGit(root, ['checkout', '--no-overwrite-ignore', ...target])
+  } catch (error) {
+    throw new Error(`Could not check out ${branch}: ${gitReason(error)}`)
+  }
 })
 
 /** Where the repository root is, for a folder that may be inside one. */

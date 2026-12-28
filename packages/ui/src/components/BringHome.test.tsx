@@ -100,13 +100,25 @@ it('says which branch the main checkout leaves and which it takes, before anythi
   expect(button('Bring it back')).toBeDefined()
 })
 
-it('brings it back, and closes', async () => {
-  const { store, onClose } = await rig()
+it('brings it back with one confirmation when the main checkout has unrelated ignored files', async () => {
+  const { store, onClose } = await rig({ mainChanges: { ...CLEAN, ignored: ['.env'], ignoredCount: 1 } })
 
   await act(async () => button('Bring it back')!.click())
 
   expect(store.bringWorktreeHome).toHaveBeenCalledWith(TREE.path)
-  expect(onClose).toHaveBeenCalled()
+  expect(store.bringWorktreeHome).toHaveBeenCalledTimes(1)
+  expect(onClose).toHaveBeenCalledTimes(1)
+})
+
+it('keeps the question open and names an ignored file the main checkout would lose', async () => {
+  const said = 'Ignored files in repo would be overwritten: .env. Move them before trying again.'
+  const { onClose } = await rig({ refusal: said, mainChanges: { ...CLEAN, ignored: ['.env'], ignoredCount: 1 } })
+
+  await act(async () => button('Bring it back')!.click())
+
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe(said)
+  expect(button('Keep it there')).toBeDefined()
+  expect(onClose).not.toHaveBeenCalled()
 })
 
 it("stays open with git's own words when the main checkout will not take the switch", async () => {

@@ -85,15 +85,9 @@ export const gitMethods = {
 
   'git/createBranch': async (ctx, params) => {
     const root = await ctx.workspaces.confineGitRoot(params.root)
-    // Creating and switching is two git moves. Anything the switch would
-    // refuse — a dirty tree, a name its gate does not take — is asked
-    // first, so a refusal leaves no half-made branch behind for the retry
-    // to trip over.
-    if (params.checkout) await gitOps.checkoutPreflight(root, params.name)
-    await gitHistory.createBranch(root, params.name, params.at)
-    // Switching to it is the same move a branch row's checkout is, with
-    // the same dirty-tree refusal — the branch exists either way.
-    if (params.checkout) await gitOps.checkout(root, params.name)
+    // A refused checkout must leave the new branch name available for a retry.
+    if (params.checkout) await gitOps.checkout(root, params.name, { create: true, at: params.at })
+    else await gitHistory.createBranch(root, params.name, params.at)
     return { branch: params.name }
   },
 

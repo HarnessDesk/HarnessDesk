@@ -610,6 +610,111 @@ test('a worktree starts from the branch it was told to, not from HEAD', async (t
 
 // ------------------------------------------------------------- bringing home
 
+for (const operation of ['bringHome', 'mergeBack'] as const) {
+  test(`${operation} preserves private configuration in both checkouts when the branch tracks the main checkout's .env`, async (t) => {
+    const { repo, worktrees } = await fixture(t)
+    await writeFile(join(repo, '.gitignore'), '.env\n.env.local\n')
+    await git(repo, 'add', '.gitignore')
+    await git(repo, 'commit', '-qm', 'ignore local configuration')
+    const original = (await git(repo, 'rev-parse', 'HEAD')).trim()
+    const tree = await worktrees.create(repo, { name: 'configuration' })
+    await writeFile(join(repo, '.env'), 'private main settings\n')
+    await writeFile(join(tree.path, '.env.local'), 'private worktree settings\n')
+    await writeFile(join(tree.path, '.env'), 'branch settings\n')
+    await git(tree.path, 'add', '-f', '.env')
+    await git(tree.path, 'commit', '-qm', 'add branch configuration')
+    const incoming = (await git(tree.path, 'rev-parse', 'HEAD')).trim()
+
+    const result = worktrees[operation](tree.path).catch((error: unknown) => error)
+    const refusal = await result
+    assert.equal(await readFile(join(repo, '.env'), 'utf8'), 'private main settings\n')
+    assert.equal(await readFile(join(tree.path, '.env.local'), 'utf8'), 'private worktree settings\n')
+    assert.ok(refusal instanceof Error)
+    assert.match(refusal.message, /\.env\b/)
+    assert.equal((await git(repo, 'rev-parse', 'HEAD')).trim(), original)
+    assert.equal((await git(repo, 'branch', '--show-current')).trim(), 'main')
+    assert.equal((await git(tree.path, 'rev-parse', 'HEAD')).trim(), incoming)
+    assert.equal((await worktrees.list(repo)).find((entry) => entry.path === tree.path)?.branch, tree.branch)
+  })
+}
+
+test('bringing a worktree home keeps both checkouts when a mixed folder contains an ignored file', async (t) => {
+  const { repo, worktrees } = await fixture(t)
+  await writeFile(join(repo, '.gitignore'), '.env\n')
+  await git(repo, 'add', '.gitignore')
+  await git(repo, 'commit', '-qm', 'ignore local settings')
+  const tree = await worktrees.create(repo, { name: 'shared settings' })
+  await mkdir(join(repo, 'local'))
+  await writeFile(join(repo, 'local', '.env'), 'private main settings\n')
+  await writeFile(join(repo, 'local', 'notes.txt'), 'private notes\n')
+  await writeFile(join(tree.path, '.env'), 'private worktree settings\n')
+  await mkdir(join(tree.path, 'local'))
+  await writeFile(join(tree.path, 'local', '.env'), 'branch settings\n')
+  await git(tree.path, 'add', '-f', 'local/.env')
+  await git(tree.path, 'commit', '-qm', 'add shared settings')
+
+  await assert.rejects(worktrees.bringHome(tree.path), /local\/\.env/)
+  assert.equal(await readFile(join(repo, 'local', '.env'), 'utf8'), 'private main settings\n')
+  assert.equal(await readFile(join(repo, 'local', 'notes.txt'), 'utf8'), 'private notes\n')
+  assert.equal(await readFile(join(tree.path, '.env'), 'utf8'), 'private worktree settings\n')
+  assert.equal((await git(repo, 'branch', '--show-current')).trim(), 'main')
+  assert.equal((await git(tree.path, 'branch', '--show-current')).trim(), tree.branch)
+})
+
+test('bringing a worktree home keeps both checkouts when the incoming path list is incomplete',
+  { skip: process.platform === 'win32' }, async (t) => {
+    const { repo, worktrees } = await fixture(t)
+    await writeFile(join(repo, '.gitignore'), '.env\n.env.local\n')
+    await git(repo, 'add', '.gitignore')
+    await git(repo, 'commit', '-qm', 'ignore local settings')
+    const tree = await worktrees.create(repo, { name: 'shared settings' })
+    await writeFile(join(repo, '.env'), 'private main settings\n')
+    await writeFile(join(tree.path, '.env.local'), 'private worktree settings\n')
+    await writeFile(join(tree.path, '.env'), 'branch settings\n')
+    await git(tree.path, 'add', '-f', '.env')
+    await git(tree.path, 'commit', '-qm', 'add shared settings')
+
+    const realGit = (await run('which', ['git'])).stdout.trim()
+    const bin = join(repo, '..', 'bin')
+    await mkdir(bin)
+    await writeFile(join(bin, 'git'), `#!${process.execPath}
+const { spawnSync } = require('node:child_process')
+const args = process.argv.slice(2)
+if (args.includes('diff-tree')) process.stdout.write('.en')
+else process.exitCode = spawnSync(${JSON.stringify(realGit)}, args, { stdio: 'inherit' }).status ?? 1
+`, { mode: 0o755 })
+    const path = process.env.PATH
+    process.env.PATH = `${bin}:${path}`
+    const refusal = await worktrees.bringHome(tree.path).catch((error: unknown) => error)
+      .finally(() => { process.env.PATH = path })
+
+    assert.equal(await readFile(join(repo, '.env'), 'utf8'), 'private main settings\n')
+    assert.equal(await readFile(join(tree.path, '.env.local'), 'utf8'), 'private worktree settings\n')
+    assert.ok(refusal instanceof Error)
+    assert.match(refusal.message, /No checkout files were changed\./)
+    assert.equal((await git(repo, 'branch', '--show-current')).trim(), 'main')
+    assert.equal((await git(tree.path, 'branch', '--show-current')).trim(), tree.branch)
+  })
+
+test('bringing a worktree home keeps an ignored file in the way of an incoming directory', async (t) => {
+  const { repo, worktrees } = await fixture(t)
+  await writeFile(join(repo, '.gitignore'), '/private/\n')
+  await git(repo, 'add', '.gitignore')
+  await git(repo, 'commit', '-qm', 'ignore local configuration')
+  const tree = await worktrees.create(repo, { name: 'shared settings' })
+  await mkdir(join(repo, 'private'))
+  await writeFile(join(repo, 'private', 'settings'), 'private main settings\n')
+  await mkdir(join(tree.path, 'private', 'settings'), { recursive: true })
+  await writeFile(join(tree.path, 'private', 'settings', 'shared'), 'branch settings\n')
+  await git(tree.path, 'add', '-f', 'private/settings/shared')
+  await git(tree.path, 'commit', '-qm', 'add shared settings')
+  await writeFile(join(tree.path, 'private', 'local'), 'private worktree settings\n')
+
+  await assert.rejects(worktrees.bringHome(tree.path), /private\/settings/)
+  assert.equal(await readFile(join(repo, 'private', 'settings'), 'utf8'), 'private main settings\n')
+  assert.equal(await readFile(join(tree.path, 'private', 'local'), 'utf8'), 'private worktree settings\n')
+})
+
 /**
  * The ordinary hand-back: the branch ends up checked out in the main
  * checkout, the side checkout is gone, and every commit made out there is
@@ -619,9 +724,15 @@ test('a worktree starts from the branch it was told to, not from HEAD', async (t
  */
 test('bringing a worktree home checks its branch out in the main checkout', async (t) => {
   const { repo, worktrees } = await fixture(t)
+  await writeFile(join(repo, '.gitignore'), '/private/\n')
+  await git(repo, 'add', '.gitignore')
+  await git(repo, 'commit', '-qm', 'ignore local configuration')
+  await mkdir(join(repo, 'private'))
+  await writeFile(join(repo, 'private', '.env'), 'private main settings\n')
   const tree = await worktrees.create(repo, { name: 'Fix the parser' })
-  await writeFile(join(tree.path, 'parser.txt'), 'fixed\n')
-  await git(tree.path, 'add', '-A')
+  await mkdir(join(tree.path, 'private'))
+  await writeFile(join(tree.path, 'private', 'parser.txt'), 'fixed\n')
+  await git(tree.path, 'add', '-f', 'private/parser.txt')
   await git(tree.path, 'commit', '-q', '-m', 'fix the parser')
   const done = (await git(tree.path, 'rev-parse', 'HEAD')).trim()
 
@@ -632,7 +743,8 @@ test('bringing a worktree home checks its branch out in the main checkout', asyn
   assert.equal(home.root, repo)
   assert.equal((await git(repo, 'rev-parse', '--abbrev-ref', 'HEAD')).trim(), 'harnessdesk/fix-the-parser')
   assert.equal((await git(repo, 'rev-parse', 'HEAD')).trim(), done, 'the work is what is checked out')
-  assert.equal(await readFile(join(repo, 'parser.txt'), 'utf8'), 'fixed\n')
+  assert.equal(await readFile(join(repo, 'private', 'parser.txt'), 'utf8'), 'fixed\n')
+  assert.equal(await readFile(join(repo, 'private', '.env'), 'utf8'), 'private main settings\n')
   await assert.rejects(stat(tree.path), 'the side checkout is gone')
   assert.equal(
     (await worktrees.list(repo)).length,

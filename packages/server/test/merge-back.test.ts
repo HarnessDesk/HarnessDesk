@@ -279,7 +279,11 @@ const startedFromMain = async (t: { after(fn: () => Promise<void>): void }) => {
 test('a worktree cut from main merges into main while the main checkout is on another branch', async (t) => {
   const { repo, worktrees, tree } = await startedFromMain(t)
   const feature = (await git(repo, 'rev-parse', 'feature')).trim()
-  await commit(tree, 'tally.txt', 'tally\n', 'add tally')
+  await writeFile(join(repo, '.git', 'info', 'exclude'), '.env\n')
+  await writeFile(join(repo, '.env'), 'private feature settings\n')
+  await writeFile(join(tree, '.env'), 'main settings\n')
+  await git(tree, 'add', '-f', '.env')
+  await git(tree, 'commit', '-qm', 'add settings to main')
 
   const state = await worktrees.mergeState(tree)
   assert.equal(state.base, 'main')
@@ -296,6 +300,8 @@ test('a worktree cut from main merges into main while the main checkout is on an
   // The main checkout stays where the person put it, and its branch is untouched.
   assert.equal((await git(repo, 'branch', '--show-current')).trim(), 'feature')
   assert.equal((await git(repo, 'rev-parse', 'feature')).trim(), feature)
+  assert.equal(await readFile(join(repo, '.env'), 'utf8'), 'private feature settings\n')
+  assert.equal(await git(repo, 'show', 'main:.env'), 'main settings\n')
   assert.equal((await worktrees.mergeState(tree)).ahead, 0)
 })
 
