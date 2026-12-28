@@ -4,7 +4,7 @@ import { Fragment, useId, useCallback, useEffect, useRef, useState, type ReactNo
 import { runtimeId, ruleTitleWords, DEFAULT_FLOW_BUDGET, supportsWriteReviewCheck, writeReviewCheckOf, type AgentEntry, type CeilingLevel, type FlowAgentRole, type FlowEntry, type FlowPolicy, type FlowPreview, type FlowPreviewSeat, type FlowProblem, type FlowRunOptions, type FlowSeat, type ModelInfo, type SeatCandidate } from '@harnessdesk/protocol'
 
 import { FlowHostPreview, ActionError, Banner, Button, Chip, CodeText, DisclosureChevron, Field, Fieldset, FlowGraph, Input, NativeSelect, Menu, MenuItem, MenuNote, Popover, Note, NoteList, Rows, Row, SectionHead, Segmented, SubRows, Switch, Text, Textarea } from '../design'
-import { agentName, firstReason, fixWords, markFor, matchesAgentDefinition, reasonWords, seatNeeds, seatTaken, unheldChoice, ceilingUnknown } from '../lib/agents'
+import { agentName, firstReason, fixWords, markFor, matchesAgentDefinition, passedOver, reasonWords, seatNeeds, seatTaken, unheldChoice, ceilingUnknown } from '../lib/agents'
 import { boundInputValues } from '../lib/shapes'
 import { addInstalledTitle, useInstalledAgents } from '../lib/first-run'
 import { identicalAttempts, roleCeiling, seatLabel, startRefusal, startingModel, supportsAttemptCheck, supportsComparisonJudge, variedAttempt, withAttemptCheck, withComparisonJudge, withReviewHandoff, withTeamReviewCheck } from '../lib/team-start'
@@ -915,7 +915,7 @@ const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabl
     const alternative = alternativeFor(seat)
     // Taking the judge away is an edit to the steps.
     const optional = hasJudge && role.id === 'judge' && !editingDisabled
-    const controls = { label, root, optional, seat: configured, automaticSeat: automatic?.seat, automaticName, needs: seatNeeds(seat.plan) ?? roleCeiling(role, roster) }
+    const controls = { label, root, optional, seat: configured, automaticSeat: automatic?.seat, automaticName, needs: seatNeeds(seat.plan) ?? roleCeiling(role, roster), passed: passedOver(seat.plan, preview.seats.map(one => one.plan)) }
     const mark = picked ? <RuntimeMark runtime={snapshot.runtimes.find(one => one.id === picked.runtime) ?? { id: picked.runtime, presentation: { name: 'Selected runtime' } }} size={16} /> : <AgentIcon size={16} />
     // Whose instructions the seat reads, beside the step's name as the Judge row says it.
     const instructions = previewAgentName(preview, seat, roster)
@@ -1068,11 +1068,13 @@ const TeamSeatPicker = ({ label, title, value, choices, addChoices, disabled, on
   </Menu>}
 </Popover>
 
-export const TeamSeatControls = ({ flowRole, label, root, seat, automaticSeat, automaticName, instructions, disabled, optional, display, needs, manual, onChange }: {
+export const TeamSeatControls = ({ flowRole, label, root, seat, automaticSeat, automaticName, instructions, disabled, optional, display, needs, passed, manual, onChange }: {
   readonly flowRole?: string
   readonly label: string
   /** The access an unattended seat must hold before its runtime can be selected. */
   readonly needs?: CeilingLevel | null
+  /** The agents the desk's own check passed over, where it has run. */
+  readonly passed?: ReadonlyMap<string, SeatCandidate>
   readonly root?: string
   readonly seat?: FlowSeat
   readonly automaticSeat?: FlowSeat
@@ -1142,7 +1144,9 @@ export const TeamSeatControls = ({ flowRole, label, root, seat, automaticSeat, a
     // A runtime the host would refuse for this seat says why on its own row, rather than being taken and then
     // refused above the roles, in the role and in the footer at once (UX round 12-15).
     ...snapshot.runtimes.map(one => {
-      const refused = unheldChoice(one, needs)
+      // One that never started because it is not installed or is signed out says that, not that it could not be checked.
+      const known = ceilingUnknown(one) ? passed?.get(one.id)?.reason : null
+      const refused = unheldChoice(one, needs) ?? (known ? reasonWords(known, one.presentation.name) : null)
         ?? (needs && ceilingUnknown(one) ? checking.has(one.id) ? 'Checking…' : unverified : null)
       return { value: one.id, label: one.presentation.name, ...(refused ? { disabled: refused } : {}) }
     }),

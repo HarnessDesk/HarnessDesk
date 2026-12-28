@@ -3653,8 +3653,12 @@ The form reads the identical strict dry run before **Start Team**: every Seat mu
 *hold* its ceiling here, so a runtime that can only be asked shows its exact
 refusal and fix beside its row rather than starting under a weaker policy.
 Automatic skips preferences that cannot enforce the required access. An edit
-refusal explains that editing and local commits must be enforced without
-publishing, and asks you to choose another runtime. **See the problem below**
+refusal says that the agent can't write here because HarnessDesk can't keep its
+changes inside the project, and asks for another one. Where no agent on the desk
+can take a step, the line beside **Start Team** says so and which one to install
+or sign in to, or that one has to be added; **New session** beside it starts one
+agent alone.
+**See the problem below**
 points to the full explanation when Start is unavailable. A read-only refusal
 names the runtime and explains that it can be asked to stay read-only but cannot
 be held to it, then offers choosing another runtime or starting from **/race**.

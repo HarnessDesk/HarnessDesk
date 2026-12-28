@@ -1399,7 +1399,7 @@ it('explains an edit refusal next to Writes and offers a compatible runtime', as
     { id: 'alpha', presentation: { name: 'Runtime Alpha' }, ceilings: {} } as never,
     { id: 'beta', presentation: { name: 'Runtime Beta' }, ceilings: { edit: { settings: [], how: 'Workspace guard' } } } as never,
   ])
-  expect(container.textContent).toContain('Runtime Alpha cannot enforce local-only editing and commits. Choose another runtime that supports this access.')
+  expect(container.textContent).toContain('Runtime Alpha can’t write here, because HarnessDesk can’t keep its changes inside this project. Choose another agent, or add one.')
   expect(container.querySelector('button[aria-label="Configure Writes"]')).not.toBeNull()
   expect([...container.querySelectorAll('button')].some(one => one.textContent === 'Use Runtime Beta')).toBe(true)
 })
@@ -1493,10 +1493,12 @@ it('counts a seat on the default model as the model its agent starts with, and v
 
 it('marks in the Runtime menu an agent that cannot be held to the access its seat needs, with the reason, before it is picked', async () => {
   const policy = TEAM_START_POLICIES['fix-and-review']
-  const writer = { ...seat('writer', false), plan: { ...seat('writer', false).plan, ceiling: { level: 'edit', hold: 'held' } } as SeatPlan }
+  const passed = { seat: { runtime: 'epsilon' }, label: 'Epsilon', runtimeName: 'Epsilon', state: 'passed', reason: { kind: 'notInstalled', added: true }, fix: { kind: 'install', runtime: 'epsilon' } }
+  const writer = { ...seat('writer', false), plan: { ...seat('writer', false).plan, ceiling: { level: 'edit', hold: 'held' }, candidates: [...seat('writer', false).plan.candidates, passed] } as SeatPlan }
   const theStore = store({ entries: [], source: () => '', preview: emptyPreview, runtimes: [
     { id: 'gamma', presentation: { name: 'Gamma' }, ceilings: { read: {}, edit: {} } } as never,
     { id: 'delta', presentation: { name: 'Delta' }, ceilings: { read: {} } } as never,
+    { id: 'epsilon', presentation: { name: 'Epsilon' } } as never,
   ] })
   await act(async () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" onChange={() => {}} team={{
     flow: policy, template: policy, preview: { ...emptyPreview(), seats: [writer] },
@@ -1506,10 +1508,14 @@ it('marks in the Runtime menu an agent that cannot be held to the access its sea
   await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Runtime for Writes"]')!.click())
   const items = [...document.body.querySelectorAll('[role="menu"] [role="menuitem"], [role="menu"] [role="menuitemradio"]')]
   const delta = items.find(item => item.textContent?.includes('Delta'))!
-  expect(delta.textContent).toContain('Cannot enforce local-only editing and commits')
+  expect(delta.textContent).toContain('Can’t write here: HarnessDesk can’t keep its changes inside this project')
   expect(delta.getAttribute('aria-disabled') === 'true' || (delta as HTMLButtonElement).disabled).toBe(true)
   const gamma = items.find(item => item.textContent?.includes('Gamma') && !item.textContent.includes('Automatic'))!
-  expect(gamma.textContent).not.toContain('Cannot enforce')
+  expect(gamma.textContent).not.toContain('Can’t write here')
+  // Known not to be installed, so it says that rather than that its access could not be checked.
+  const epsilon = items.find(item => item.textContent?.includes('Epsilon'))!
+  expect(epsilon.textContent).toContain('Epsilon is not installed on this Mac')
+  expect(epsilon.textContent).not.toContain('could not be verified')
 })
 
 it.each([false, true])('keeps an unchecked runtime disabled until it declares the required access (declared: %s)', async declared => {
