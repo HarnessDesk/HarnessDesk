@@ -1,6 +1,16 @@
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 
 import { sanitizeHtml, sanitizeText } from './sanitize'
+
+/** The real link reader, but for one address that it fails on, as it might on text nobody has met yet. */
+vi.mock('./file-link', async load => {
+  const real = await load<typeof import('./file-link')>()
+  const failing = <T extends unknown[], R>(read: (href: string, ...rest: T) => R) => (href: string, ...rest: T): R => {
+    if (href.includes('cannot-judge')) throw new Error('unreadable')
+    return read(href, ...rest)
+  }
+  return { ...real, fileLink: failing(real.fileLink), windowsFileHref: failing(real.windowsFileHref) }
+})
 
 /**
  * Agent output is untrusted. A model can be told to emit HTML, and tool results
@@ -12,6 +22,20 @@ describe('sanitizeHtml', () => {
   test('keeps ordinary formatting', () => {
     const html = sanitizeHtml('<p>Hello <strong>world</strong> and <em>friends</em></p>')
     expect(html).toBe('<p>Hello <strong>world</strong> and <em>friends</em></p>')
+  })
+
+  test('strips a link it cannot judge and keeps everything else, and does not throw', () => {
+    for (const folder of [undefined, 'C:\\work\\demo']) {
+      const html = sanitizeHtml('<p>before <a href="cannot-judge">one</a> <a href="src/a.ts">two</a></p>', folder)
+      expect(html).toContain('before <a target="_blank" rel="noopener noreferrer">one</a>')
+      expect(html).toContain('href="src/a.ts"')
+    }
+  })
+
+  test('unwraps an element however many children it has', () => {
+    const html = sanitizeHtml(`<center>${'<br>'.repeat(200_000)}end</center>`)
+    expect(html.startsWith('<br><br>')).toBe(true)
+    expect(html.endsWith('end')).toBe(true)
   })
 
   test('removes script elements entirely, source included', () => {

@@ -1814,10 +1814,26 @@ administrator, so the item never asks for a password; and it never writes into a
 package manager's or a version manager's folder, which the manager rewrites and
 which moves under a version change. When neither folder is on PATH it installs
 in `~/.local/bin` anyway, and the dialog says where the file is and gives the
-one line that puts that folder on PATH, in the person's own shell's words. If
-the folder is on PATH and `harnessdesk` resolves to another executable, the
-dialog names it and gives the full path to run the launcher. No shell file is
-edited: those are the person's.
+one line that puts that folder on PATH, in the person's own shell's words, on
+the first run and on every later one. If `harnessdesk` resolves to another
+executable, the dialog names it, and where the launcher's folder is on PATH it
+gives the full path to run the launcher instead. No shell file is edited: those
+are the person's.
+
+The shell is asked with the environment a new terminal begins with, not the
+app's. The app has folders added to its PATH so that agents are found, and one
+started from a terminal inherits that terminal's variables. Asked with those,
+the shell reported a folder the terminal did not have, left `~/.local/bin`
+behind another `harnessdesk`, or skipped a profile that runs once by a variable
+(as Home Manager's does). So only what the system itself gives is carried over:
+who and where the person is, their language and their session. On macOS the
+PATH starts from the system's default, which the profile files build on;
+elsewhere from the one the session gave the app.
+
+When in doubt the dialog says nothing about the PATH, only where the file is:
+the shell did not answer, or, off macOS, the app was started from a terminal and
+so does not know the session's PATH. Rejected: saying the folder may be missing
+and offering the line anyway, which is a claim the app cannot back.
 
 The launcher is a POSIX script that runs the command line bundled in the app on
 the app's own runtime with `ELECTRON_RUN_AS_NODE=1`, so no separate Node install
@@ -7063,7 +7079,7 @@ An MCP server that does not work shows up today as an agent that silently has fe
 - **A project's server asks first.** A server a project's own file declares (a `.mcp.json` in the repository, for one) was chosen by whoever wrote the repository, so the host answers `confirm` with the exact command and folder, the variables that decide what starts or what it loads first (`PATH`, `NODE_OPTIONS`, `LD_*`, `PYTHON*` and the like) with their values and every other variable by name, or the address and header names, and runs only when the call returns the digest of what was shown; a file changed in between asks again. The dialog spells a character that draws nothing or reorders text as its code point, and cuts a long value with a count of what it left out. A server in the person's own settings runs on the click, in the project folder when one is open, as the agents run it; the confirmation is the window's gate on a repository's choice, not a boundary against the window itself. Rejected: asking every time (the person wrote those) and trusting a flag from the window (the host would run what it never showed).
 - **Values stay out of confirmation.** Header values and resolved reference values are never sent to the window as confirmation data; literal launch variables remain the stated exception. Untrusted server output is masked before shortening: configured variable and header values and URL credentials from four characters, arguments and URL/query values from eight, and actual desk environment values from four. Defaults are ordinary declaration values, and host-authored status sentences are not passed through this mask. Output is cut to 4 KB and sanitised like a transcript. A proxy inherited from the desk goes without its URL user name and password.
 - **A test never signs in.** A 401 answers Needs sign-in and points to the agent's own server sign-in where the agent has one. Rejected: running OAuth from the test (the credential would belong to HarnessDesk, not the agent that uses the server).
-- **Bounded, and nothing left running.** The exchange has a fifteen-second deadline, followed by bounded cleanup. A project's local server runs in the project folder, with declared variables on top of the shared infrastructure environment (tools, locale, proxy, certificate locations and system folders). Explicit references and pass-through names may also read the desk's environment. On macOS and Linux, a local server runs in its own process group. At the end the group is sent SIGTERM and, after half a second, SIGKILL if any processes remain. When the desk stops, every group still running is killed at once. On Windows, finishing, timing out or quitting the desk waits for process-tree termination while the server still holds the tree together. A remote server is asked with no redirect followed, and a session it opened is ended. Attachments use a separate transport for their long-lived connections.
+- **Bounded, and nothing left running.** The exchange has a fifteen-second deadline, followed by bounded cleanup. A project's local server runs in the project folder, with declared variables on top of the shared infrastructure environment (tools, locale, proxy, certificate locations and system folders). Explicit references and pass-through names may also read the desk's environment. On macOS and Linux, a local server runs in its own process group. At the end the group is sent SIGTERM and, after half a second, SIGKILL if any processes remain. When the desk stops, every group still running is killed at once. On Windows, finishing, timing out or quitting the desk waits for process-tree termination while the server still holds the tree together. A server that ended by itself, or whose tree could not be ended, leaves nothing to reach its helpers through: a failed test then says that programs it started may still be running. A remote server is asked with no redirect followed, and a session it opened is ended. Attachments use a separate transport for their long-lived connections.
 - **Expansion has an explicit scope.** The trusted location table identifies the reader. Only command, args, env, url and headers carried by the inventory are considered: Claude JSON expands `${VAR}` and `${VAR:-default}`; its documented empty-but-set behavior suppresses a default. Cursor JSON expands `${env:NAME}` for ordinary environment names, `${userHome}`, `${workspaceFolder}`, `${workspaceFolderBasename}`, `${pathSeparator}` and `${/}`. Project placeholders use the selected copy's project folder and stay literal with no project; unknown placeholders stay literal. Gemini also expands bare `$NAME` and, on Windows, `%NAME%`. Codex TOML strings stay literal and `env_vars` forwards named variables; unset names are omitted. Nested defaults remain literal, and replacement text is never recursively expanded. Missing JSON references without defaults refuse the probe, deliberately stricter than an agent that warns and leaves the placeholder. Remote-agent credential filtering and other fields outside the inventory are not reproduced.
 - **The person sees every environment read.** The confirmation says Reads from this desk followed by the sorted names inspected, including references inside headers and names absent when a default was selected. It shows original references, never resolved values. The digest binds the resolved declaration, folder and name set using an HMAC keyed randomly once per process; exposing it does not give the renderer an offline dictionary of short credentials. Original configured secrets and desk-sourced values of at least four characters are masked in server output; defaults and host-authored status text remain readable. Literal launch variables retain their existing confirmation above.
 - Servers kept per project inside a user settings file are not listed by the Library and so cannot be tested.
@@ -12394,3 +12410,11 @@ About one start in four lost or hid what the person had picked. An effort picked
 - **The effort a chat shows is the one it runs at.** The agent was given High; the label was wrong. The adapter underneath remembers a chosen effort only when its process started with it on a model that has levels, or when it was set through its own control. Otherwise every later list named the effort in the person's settings file. The bridge now sets the chat's own effort there whenever that list names another one: after a model change, after the first message, and when a chat is opened again.
 - **The file of efforts is replaced in one step.** Every bridge on the computer shares it. One that read it half written took it for empty and wrote that back, and a chat that lost its entry opened again without its effort.
 - **Rejected:** a "Saving…" word beside the button, which explains a wait the person need not notice; and starting at once on the last accepted values, which gives the job to a model the button did not name.
+
+## A Windows path is a link only where the chat's folder is on a drive — 2026-12-28
+
+Agents on Windows write a link the way the system writes the path: `C:\work\demo\a.ts:12`, or `src\main.ts`. To the sanitizer the first reads as an address with the scheme `c:` and the second as nothing it knows, so both were stripped, and `/C:/…` opened a browser page.
+
+- **The sanitizer is told the chat's folder, and only a drive folder changes anything.** A drive letter followed by one slash or backslash, or a relative path with backslashes, is read by the same rule as every other file link and rewritten: a drive path to a local `file:` URL, a relative one with slashes. No drive letter stays in the page as a scheme, and the click handlers need no second rule. A `file:` address is left as written and read as one, backslashes and all, and a result that would begin with a drive letter is refused. A link the sanitizer cannot read is stripped, never an error: it runs while a chat is drawn. `c:name`, `c://host`, a server path and a path from the drive's root stay stripped.
+- **Rejected:** allowing a one-letter scheme in the list of safe addresses, which lets through anything spelled like one on every platform; and teaching each click handler the Windows spellings, which leaves three places to keep in step.
+

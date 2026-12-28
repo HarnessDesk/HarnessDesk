@@ -317,7 +317,11 @@ to stop a turn nobody can see. The hover titles of **Review first** on the merge
 `path:12`, `path:12:4` and `path#L12` at line 12, a range (`path:12-20`,
 `path#L12-L20`) at its first line, and a bare `path` at the top of the file.
 Relative paths and local `file:` URLs resolve within the conversation's
-checkout, including Windows drive-letter paths.
+checkout, including Windows drive-letter paths. Where that folder is on a
+Windows drive, a link may also be written as the path itself
+(`C:\work\demo\a.ts:12`, `C:/…` or `/C:/…`) or as a relative path with
+backslashes (`src\main.ts`). A column is accepted and the file opens at the
+line. A file outside the conversation's folder is not opened.
 **Pop out** from the Changes tool's file view transfers the
 same file, chosen view and unsaved document into a kept editor tab.
 
@@ -2385,7 +2389,8 @@ can start shutdown without asking. With the switch off, Quit asks first if a
 message is being sent or a turn is running. If a single shutdown step runs for
 more than 30 seconds,
 Quit from the app menu, its keyboard shortcut or the menu bar asks whether to
-keep waiting or quit and lose unsaved work. **Keep Waiting** is the default.
+keep waiting or quit and lose unsaved work. The app menu's Quit is ⌘Q on macOS
+and Ctrl+Q on Linux; on Windows it has no key. **Keep Waiting** is the default.
 The question closes on its own when shutdown finishes. System shutdown, logout,
 updates and termination signals wait for cleanup.
 
@@ -2597,6 +2602,8 @@ server output, available by touch and keyboard. Missing variables say Variable
 not set. Empty copies have no test action. Detail and reading sheets keep the full reason, folded server output,
 and Needs sign-in action through an agent that reads the copy; without that
 agent's sign-in support they explain that its agent signs in to it.
+On Windows, when a failed test's server has already ended by itself, the reason
+adds that programs it started may still be running.
 A copy the project's own file declares asks before running. The host expands references in
 the fields the inventory carries: command, args, env, URL and headers. JSON
 braced references and defaults use the desk's environment; the Cursor format
