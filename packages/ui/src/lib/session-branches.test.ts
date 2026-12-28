@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { runtimeId, sessionId, sessionKey, type FlowExecution, type GoalView, type SessionSummary, type TeamState } from '@harnessdesk/protocol'
+import { runtimeId, sessionId, sessionKey, type FlowExecution, type GoalView, type SessionSummary, type TeamState, type Worktree } from '@harnessdesk/protocol'
 
 import { laneNames, lanesAwaitingRuns, sessionBranches, tellApart } from './session-branches'
 
@@ -56,6 +56,53 @@ it('tells apart rows that read the same: by agent, else by the branch’s end', 
   ]
   const byBranch = tellApart(sameAgent)
   expect([byBranch.get(sameAgent[0]!), byBranch.get(sameAgent[1]!)]).toEqual(['readme-1', 'readme-2'])
+})
+
+const ID = 'session-b090c229-53ea-4c1e-9a77-0c5e2f7d1a10'
+const tree = (over: Partial<Worktree> = {}): Worktree => ({ path: `/w/${ID}`, branch: `harnessdesk/${ID}`, head: 'a'.repeat(40), isMain: false, managed: true, ...over })
+const inTree = (id: string, title: string | null, createdAt: number, preview: string | null = null): SessionSummary => ({
+  ...row(id, title, `harnessdesk/${ID}`), preview, createdAt, cwd: `/w/${ID}`, worktree: { path: `/w/${ID}`, branch: `harnessdesk/${ID}`, state: 'present' },
+})
+const DECEMBER_12 = new Date(2020, 11, 12, 9, 5).getTime()
+const chat = (id: string, title: string | null, preview: string | null = null) => ({ runtime: AGENT, sessionId: sessionId(id), title, preview, createdAt: DECEMBER_12 })
+
+it('names a worktree for the chat it was made for, not the newest chat in it', () => {
+  // Newest first, as the list is: the reviewer came last and stands first.
+  const both = [inTree('review', 'Look it over', 20), inTree('maker', 'Retry the payment', 10)]
+  expect(sessionBranches(both, null).label(`harnessdesk/${ID}`)).toBe('Retry the payment')
+  expect(sessionBranches(both, null).place(tree())).toBe('Retry the payment')
+  // The host knows who was first where the dates do not say.
+  const { place, agent } = sessionBranches(both, null, [tree({ chat: { ...chat('review', 'Look it over'), runtime: runtimeId('other-agent') } })])
+  expect(place(tree())).toBe('Look it over')
+  expect(agent(`harnessdesk/${ID}`)).toBe('other-agent')
+})
+
+it('keeps the name when that chat is archived, and follows a rename', () => {
+  const trees = [tree({ chat: chat('maker', 'Retry the payment') })]
+  expect(sessionBranches([inTree('review', 'Look it over', 20)], null, trees).place(tree())).toBe('Retry the payment')
+  expect(sessionBranches([inTree('maker', 'Retry it twice', 10)], null, trees).place(tree())).toBe('Retry it twice')
+})
+
+it('says a date and the first words where no title is known, and never an id', () => {
+  const place = (known?: Worktree['chat']) => sessionBranches([], null, [tree(known ? { chat: known } : {})]).place(tree())
+  expect(place(chat('maker', null, 'why is the cart count wrong'))).toBe('Dec 12, 2020 · why is the cart count wrong')
+  expect(place(chat('maker', null))).toBe('Chat from Dec 12, 2020')
+  expect(place()).toBe('Worktree without a chat')
+})
+
+it('leaves a worktree somebody named, and the main checkout, their own names', () => {
+  const { place } = sessionBranches([], null, [])
+  expect(place({ path: '/w/checkout-retry', branch: 'harnessdesk/checkout-retry' })).toBeNull()
+  expect(place({ path: '/w/app', branch: 'main' })).toBeNull()
+})
+
+it('never tells two rows apart by an id', () => {
+  const rows = [
+    { label: 'Retry the payment', agent: 'Alpha', branch: `harnessdesk/${ID}`, when: '09:05' },
+    { label: 'Retry the payment', agent: 'Alpha', branch: 'harnessdesk/session-4e1fa7c0-8f0d-4b6a-a2d9-5b7f60c3e211', when: '11:20' },
+  ]
+  expect([...tellApart(rows).values()]).toEqual(['09:05', '11:20'])
+  expect(tellApart(rows.map(({ when, ...one }) => one)).size).toBe(0)
 })
 
 it('names a Team’s lane worktrees for the Team and the attempt or seat working in each', () => {

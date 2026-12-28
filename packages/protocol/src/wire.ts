@@ -656,6 +656,18 @@ export interface Worktree {
   readonly head: string | null
   readonly isMain: boolean
   readonly managed: boolean
+  /** The conversation it was made for, archived or not. Absent when none is recorded. */
+  readonly chat?: WorktreeChat
+}
+
+/** Whose a worktree is, in what names it: a worktree's own folder and branch may be named by an id. */
+export interface WorktreeChat {
+  readonly runtime: RuntimeId
+  readonly sessionId: SessionId
+  readonly title: string | null
+  readonly preview: string | null
+  /** Null once the conversation was deleted and only its worktree's record is left. */
+  readonly createdAt: number | null
 }
 
 /** Storage reads never start an agent. Counts are logical bytes on disk. */

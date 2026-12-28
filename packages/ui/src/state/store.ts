@@ -5067,6 +5067,12 @@ export class AppStore {
   ): void {
     const changes = new Map<SessionKey, SessionSummary | null>()
     this.#rememberConversations(upserted)
+    // A worktree keeps its chat's name when that chat leaves the list, so it follows a rename here.
+    const worktrees = this.#snapshot.worktrees.map(tree => {
+      const row = tree.chat && upserted.find(row => row.id === tree.chat!.sessionId && row.runtime === tree.chat!.runtime)
+      return !row || row.title === undefined || row.title === tree.chat!.title ? tree : { ...tree, chat: { ...tree.chat!, title: row.title } }
+    })
+    if (worktrees.some((tree, index) => tree !== this.#snapshot.worktrees[index])) this.#patch({ worktrees })
     for (const row of upserted.filter(row => !this.#historyRemovedRuntimes.has(row.runtime))) changes.set(sessionKey(row.runtime, row.id), row.archived ? null : row)
     for (const row of removed) changes.set(sessionKey(row.runtime, row.id), null)
     for (const [key, row] of changes) {

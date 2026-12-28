@@ -1,6 +1,6 @@
 import type { DatabaseSync, StatementSync } from 'node:sqlite'
 
-import { sameWorkspaceFolderIdentity, browserProfileStorageName, sessionBrowserProfile, sessionIndexCursorOf, type HistoryImportState, type HistorySummary, type HostParams, type HostResult, type Page, type RepoInfo, type RuntimeId, type SessionId, type SessionSummary, type WorkspaceFolderBinding } from '@harnessdesk/protocol'
+import { sameWorkspaceFolderIdentity, browserProfileStorageName, sessionBrowserProfile, sessionIndexCursorOf, type HistoryImportState, type HistorySummary, type HostParams, type HostResult, type Page, type RepoInfo, type RuntimeId, type SessionId, type SessionSummary, type WorkspaceFolderBinding, type WorktreeChat } from '@harnessdesk/protocol'
 import { arrayOf, isBoolean, isNumber, isString, literalUnion, optional, optionalNullable, shape, tryParse, userContentValidator, type SessionQueue } from '@harnessdesk/protocol'
 
 import { dropSessionBody, openSessionDatabase } from './session-database.js'
@@ -1076,6 +1076,20 @@ export class SessionIndex {
   /** Every conversation recorded at a worktree's path, also those whose own worktree there has ended. */
   worktreesAt(path: string): readonly SessionWorktreeRecord[] {
     return this.#db.prepare('SELECT * FROM session_worktrees WHERE path=?').all(path) as unknown as SessionWorktreeRecord[]
+  }
+
+  /**
+   * The conversation the worktree at a path was made for, archived or deleted
+   * ones too. `first` is the conversation its mark names first; without one,
+   * the oldest recorded there is taken for it.
+   */
+  worktreeChat(path: string, first?: string): WorktreeChat | undefined {
+    const indexedPath = windowsPaths ? 'worktree_path_key(w.path)' : 'w.path'
+    const rows = this.#db.prepare(`SELECT w.runtime,w.id AS sessionId,COALESCE(s.title,w.title) AS title,s.preview,s.created_at AS createdAt
+      FROM session_worktrees w LEFT JOIN sessions s USING(runtime,id) WHERE ${indexedPath}=? AND w.state<>'removed'
+      ORDER BY s.created_at IS NULL,s.created_at`).all(worktreePathKey(path)) as unknown as WorktreeChat[]
+    const found = rows.find(row => JSON.stringify([row.runtime, row.sessionId]) === first) ?? rows[0]
+    return found && { ...found }
   }
 
   /** Every conversation still in the worktree moves together. One whose worktree has ended is not in it, even at the same path. */

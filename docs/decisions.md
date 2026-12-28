@@ -7,6 +7,31 @@ the rule is the last line of its section.
 
 ---
 
+## A worktree is called by the chat it was made for — 2026-12-28
+
+The desk names a chat's worktree and branch by an id, which is right on disk
+and says nothing to a person: seven of twelve rows under **Continue earlier
+work** were ids on two lines. The newest chat in a worktree used to name it,
+so a reviewer that came to read the work took its name over, and archiving the
+chat took the name away.
+
+The host knows who was first. The mark in Git's own entry for the worktree
+lists its conversations in the order they came, and the index keeps their
+titles when they are archived or deleted. `worktree/list` therefore says each
+worktree's `chat`, and every list and card uses that one answer through
+`lib/session-branches.ts`. The rows on screen are asked first, so a rename
+shows at once.
+
+The folder and the branch are kept where they are needed to find the work on
+disk: on hover, in the card's branch row, and in what copies a path. A chat
+nobody titled is said by its day and first words. A worktree somebody named
+themselves, and no chat was started in, keeps its own name.
+
+**The rule:** an id is never the name of anything a person reads. Where one
+stands on disk, the screen says whose it is and keeps the id on hover.
+
+---
+
 ## Going through conversations does not start their agents — 2026-12-22
 
 A conversation clicked in the sidebar, picked in the palette or stepped to

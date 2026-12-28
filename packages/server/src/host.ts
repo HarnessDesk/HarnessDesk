@@ -78,6 +78,7 @@ import { LoadoutStore, LoadoutRecorder } from './loadouts.js'
 import { readKeptTranscriptFile } from './kept-transcript.js'
 import { Storage } from './storage.js'
 import { SessionWorktrees } from './session-worktrees.js'
+import { WorktreesWithChats } from './worktree-chats.js'
 import { Walkthroughs } from './walkthrough.js'
 import { ReviewBase } from './review-base.js'
 import { queueTurn, sendTurn } from './methods/turns.js'
@@ -9051,7 +9052,7 @@ export class Host {
         this.#flushSessionIndex(runtime, id)
         return this.#sessionIndex.allowServers(runtime, id) && 'always'
       },
-      worktrees: this.#worktrees,
+      worktrees: new WorktreesWithChats(this.#state.directory, this.#sessionIndex),
       sessionWorktrees: this.#sessionWorktrees,
       reviewBase: this.#reviewBase,
       walkthroughs: this.#walkthroughs,
