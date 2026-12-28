@@ -4350,7 +4350,8 @@ transient tool/config folders, and keeps its durable chat and the shared start
 gate. Neither close names a sibling.
 
 A peer with no close method normally gets a connection per live session, beside the
-account's session-free control connection. Close reaps that connection's process
+account's control connection, which holds no conversation (only a few probes: see
+"An agent nobody uses is left alone"). Close reaps that connection's process
 group. A failed worker detaches only its session; restarting or disposing the
 account reaps all workers.
 
@@ -4368,7 +4369,7 @@ remain in the peer until the last handle closes. This is a deliberate limit,
 not a claim that a shared peer can release one session while another works.
 
 Catalogue readers and nearby draft picks share a probe for five quiet seconds,
-then release it. Stored-history reads also retain their temporary handle for
+then release it, where the peer can close it and open it again. Stored-history reads also retain their temporary handle for
 five quiet seconds and return the transcript before resource teardown; an
 explicit resume takes ownership and cancels that release. Draft picks
 and model/command declarations remain cached, and fresh option reads do not
@@ -9505,6 +9506,10 @@ message (#2702). The phone now sends `reason` with a deny in
 `workspace/approval/decide`, and a desk that takes one says so with
 `capabilities.denyWithReason`.
 
+A request that offers only to cancel the turn takes a reason too: the turn ends, and the
+reason starts the next one. It is never added to the turn being cancelled, which would take
+the words with it. A device is told by `capabilities.cancelWithReason`.
+
 No runtime the desk drives takes words with a deny: the Codex app-server's
 v2 approval answer is a bare `decline`, and an ACP permission answer carries
 only the chosen option. So the reason is not squeezed into the decision. The host answers the request first and then queues the
@@ -12013,3 +12018,48 @@ came up on whatever it had last shown. `connect` now takes that folder.
   already opened is the person's to close.
 - **A hand-off waiting to be sent keeps its own folder.** It is the person's draft,
   and its folder is shown on it, as when they change project themselves.
+
+## An agent nobody uses is left alone — 2026-12-27
+
+An agent that somebody had selected once, and then never used, was started again
+and again, and each time it opened its sign-in page in the browser. Its own
+history had thousands of empty conversations. Counted with a scripted agent: the
+timer started it again on every tick, ten checks of a seat left ten
+conversations, and one new project left three. An agent with no way to close a
+conversation, and any agent in a Git project, was also started once more for each
+of them.
+
+- **Nobody asking, only an agent in use is asked.** The timer and a window that
+  comes back pass over an agent that rests or has nothing open. Rejected: a list
+  of agents a person "uses", which would be one more thing to keep right; an open
+  conversation or Seat already says it. The cost is that the model list of an
+  unused agent can be old until its menu is opened, which asks.
+- **A folder has one probe.** Where an agent cannot delete a conversation, its
+  probe is opened again and put back to what it was first given, so that it still
+  answers as a new conversation would. Each pick is taken back, newest first:
+  a control that only a pick shows keeps its own value out of sight. There is a second only where a draft and a
+  check ask at the same moment. The desk remembers it over a restart. A folder's
+  own settings can change that answer and nothing says so, so it is taken anew
+  once a day, on **Refresh models**, and for a new version of the agent.
+- **A probe has no process of its own.** It is never prompted, so it runs no Git
+  and can disturb nobody. An agent that cannot close one keeps up to four in its
+  shared process until that rests; more than that go to processes of their own, as
+  before, since each may hold helpers.
+- **A sign-in is asked for once.** After an agent says it needs one, its own
+  sentence answers every menu, folder and timer, over a restart of the desk too.
+  Sign in, **Refresh models**, a key given to it and the person's own message still
+  reach it, and nothing else is asked beside them. Only a refusal counts, never an
+  empty account: some agents open conversations with nobody signed in. Where a
+  command can say who is signed in, that is asked at launch as before: it shows
+  nobody a page.
+- **A sign-in made in a terminal is seen when the person says so.** The window
+  said it "updates on its own", which it did by asking the agent each time it came
+  back. Where an agent is signed in outside the app it now has a **Check again**
+  button. Rejected: asking on each return, which is the page that opened by itself.
+- **An answer that leaves something out is completed from the first one.** Some
+  agents say less when a conversation is opened again. A model they add shows after
+  a day, on **Refresh models** or with a new version. Rejected: a new conversation
+  for each process, which is the pile this ends.
+- **Nobody at the window, a new chat's options wait.** Another program can open
+  projects in a window nobody looks at, and each would have started the selected
+  agent. They are read when somebody comes back.

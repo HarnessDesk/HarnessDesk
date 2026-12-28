@@ -26,12 +26,12 @@ export const controls = (values: Values = {}): readonly ConfigOption[] => {
 }
 
 class TunedSession extends FakeSession {
-  constructor(host: TunedFake, id: FakeSession['id'], cwd: string, private readonly tuned: Record<string, OptionValue>) {
-    super(host, id, { cwd, model: String(tuned['model'] ?? 'small') }, { model: 'fake-1', tone: 'plain', uppercase: false })
+  constructor(private readonly tunedBy: TunedFake, id: FakeSession['id'], cwd: string, private readonly tuned: Record<string, OptionValue>) {
+    super(tunedBy, id, { cwd, model: String(tuned['model'] ?? 'small') }, { model: 'fake-1', tone: 'plain', uppercase: false })
   }
   /** Every message that reached the agent. */
   readonly sent: (readonly UserContent[])[] = []
-  override options(): readonly ConfigOption[] { return controls(this.tuned) }
+  override options(): readonly ConfigOption[] { return [...controls(this.tuned), ...this.tunedBy.more(this.tuned)] }
   override async send(input: readonly UserContent[], options?: Parameters<FakeSession['send']>[1]) { this.sent.push(input); return await super.send(input, options) }
   override async setOption(id: string, value: OptionValue): Promise<void> { this.tuned[id] = value }
 }
@@ -41,6 +41,8 @@ export class TunedFake extends FakeRuntime {
   account: AccountStatus | null = null
   /** Runs each time the agent is asked what new work would start with. */
   reading: ((values: Values) => Promise<void>) | null = null
+  /** Controls of one test's own, beside the usual ones. */
+  more: (values: Values) => readonly ConfigOption[] = () => []
   /** The process the desk would find this agent in. */
   running: readonly number[] = []
   constructor() {
@@ -56,7 +58,7 @@ export class TunedFake extends FakeRuntime {
   override async defaultSessionOptions(_cwd?: string, values: Values = {}) {
     await this.reading?.(values)
     if (values['model'] === 'withdrawn') throw new Error('No such model.')
-    return controls(values)
+    return [...controls(values), ...this.more(values)]
   }
   resourceProcessIds(): readonly number[] { return this.running }
   override async createSession(options: SessionOptions): Promise<TunedSession> {

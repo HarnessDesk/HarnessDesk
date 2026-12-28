@@ -78,6 +78,56 @@ test('all interaction tools offer shot, none skips capture, small scales and exp
   assert.deepEqual(events.filter(e => e.method === 'Input.dispatchTouchEvent').map(e => e.params.type), ['touchStart', 'touchEnd'])
 })
 
+test('a missing picture preserves the completed input result', async t => {
+  const { invoke, events } = await play(t, async method => {
+    if (method === 'Page.captureScreenshot') throw new Error('The page could not draw.')
+  })
+  for (const [name, args, note] of [
+    ['click', { x: 40, y: 80 }, 'Clicked (40, 80)'],
+    ['pointer', { action: 'hover', x: 40, y: 80 }, 'Hovered'],
+    ['key', { key: 'w', shot: 'small' }, 'Pressed w'],
+    ['type', { text: 'fixture' }, 'Typed'],
+  ] as const) {
+    const result = await invoke(name, args)
+    assert.deepEqual(result, { ok: true, text: `${note}\nThe screenshot could not be taken.`, images: [] })
+  }
+  assert.equal(events.filter(event => event.params.type === 'mousePressed').length, 1)
+  assert.equal(events.filter(event => event.method === 'Page.captureScreenshot').length, 4)
+})
+
+test('a missing picture after a step preserves its result and later steps', async t => {
+  const { invoke, events } = await play(t, async method => {
+    if (method === 'Page.captureScreenshot') throw new Error('The page could not draw.')
+  })
+  const result = await invoke('steps', { steps: [
+    { kind: 'click', x: 40, y: 80, shot: 'full' },
+    { kind: 'type', text: 'fixture' },
+  ] })
+  assert.deepEqual(result, {
+    ok: true,
+    text: '1. Clicked (40, 80)\nThe screenshot could not be taken.\n2. Typed\nThe screenshot could not be taken.',
+    images: [],
+  })
+  assert.deepEqual(events.filter(event => event.method.startsWith('Input.')).map(event => event.params.type ?? event.method),
+    ['mouseMoved', 'mousePressed', 'mouseReleased', 'Input.insertText'])
+  const explicit = await invoke('steps', { steps: [{ kind: 'screenshot' }, { kind: 'type', text: 'later' }] })
+  assert.equal(explicit.ok, false)
+  assert.match(explicit.text, /Step 1 failed\. The page could not draw\./)
+  assert.ok(!events.some(event => event.params.text === 'later'))
+})
+
+test('a missing picture after emulation preserves the applied size', async t => {
+  const { invoke, events } = await play(t, async (method, params) => {
+    if (method === 'Runtime.evaluate' && String(params?.expression).includes('width: innerWidth')) {
+      return { result: { value: { width: 916, height: 576 } } }
+    }
+    if (method === 'Page.captureScreenshot') throw new Error('The page could not draw.')
+  })
+  const result = await invoke('page', { action: 'emulate', width: 916, height: 576 })
+  assert.equal(events.filter(event => event.method === 'Emulation.setDeviceMetricsOverride').length, 1)
+  assert.deepEqual(result, { ok: true, text: 'The page is now 916 x 576.\nThe screenshot could not be taken.', images: [] })
+})
+
 test('a slow frame never delays release or invents capture times', async t => {
   let captures = 0
   const { invoke, events } = await play(t, async method => {

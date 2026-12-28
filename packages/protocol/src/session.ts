@@ -559,9 +559,9 @@ export interface Turn {
   readonly status: TurnStatus
   readonly error?: TurnError | null
   /**
-   * Steps a stop cut: still pending when replay was cut off (their failed
-   * status synthesized), or failed only because the person pressed Stop.
-   * Read as stopped, never as failures.
+   * Steps that were running when Stop was pressed or replay was cut off.
+   * A final result can still show that a step finished successfully.
+   * Use `stepWasStopped` to read the outcome.
    */
   readonly interruptedItems?: readonly string[]
   /** Of those, the commands that never started: they were still waiting for approval when the app quit. */
@@ -640,6 +640,8 @@ export interface SessionWorktree {
 
 /** The lightweight row shown in the sidebar; never carries a transcript. */
 export interface SessionSummary {
+  /** Recorded Team ownership when the index is asked to include Team seats. */
+  readonly teamId?: string
   readonly simulator?: { readonly managed: boolean; readonly name: string; readonly udid: string; readonly count: number }
   readonly fromPhone?: true
   /** Host-owned routing for a chat that has switched agents. */
@@ -657,6 +659,8 @@ export interface SessionSummary {
   readonly cwd: string
   /** Physical working directory captured at creation. Null marks an older alias whose destination is unproven. */
   readonly folderBinding?: WorkspaceFolderBinding | null
+  /** The project index read is still waiting for this row's first folder measurement. */
+  readonly folderPending?: true
   readonly status: SessionStatus
   readonly createdAt: number
   readonly updatedAt: number

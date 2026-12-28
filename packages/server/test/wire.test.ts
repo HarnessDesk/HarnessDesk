@@ -2541,6 +2541,7 @@ type FolderMethod = {
  */
 const RELATIVE_FOLDER_ASKS: { readonly [M in FolderMethod]: (cwd: string) => HostParams<M> } = {
   'brief/start': cwd => ({ cwd, brief: 'Check' }),
+  'client/agent': cwd => ({ runtime: FAKE_RUNTIME_ID, cwd }),
   'goal/create': (cwd) => ({ root: cwd, sentence: 'Finish the probe' }),
   'session/list': (cwd) => ({ runtime: FAKE_RUNTIME_ID, cwd }),
   'runtime/sessionDefaults': (cwd) => ({ runtime: FAKE_RUNTIME_ID, cwd }),
@@ -2564,6 +2565,7 @@ const RELATIVE_FOLDER_ASKS: { readonly [M in FolderMethod]: (cwd: string) => Hos
  */
 const EMPTY_CWD_SHAPE_REFUSALS: { readonly [M in FolderMethod]?: string } = {
   'brief/start': 'message.params.cwd: expected a non-empty string',
+  'client/agent': 'message.params.cwd: expected a non-empty string',
   'goal/create': 'message.params.root: expected a non-empty string',
   'agent/seat': 'message.params.cwd: expected a non-empty string',
 }

@@ -146,7 +146,7 @@ export interface IntakeHostPort {
   /** Whether the plan the Goal's Seats spend from has allowance left, as the usage service last read it. */
   lane(goal: string): 'available' | 'spent' | 'unknown'
   /** Whether this runtime's own plan pays for its work now, from the same reading. */
-  plan(runtime: string): PlanStanding
+  plan(runtime: string, seat?: Pick<SessionMeter, 'seat' | 'sessionId'>): PlanStanding
   /** When that was read, or null with nothing read or the last read failed. */
   planReadAt(runtime: string): number | null
   /** Drives a trigger Goal's postings again: what a pause or the cap held is sent once it lifts, never twice (`Publications.settleForWrap`). */
@@ -305,7 +305,7 @@ export class IntakePlane {
       paused: () => this.#prefs.paused,
       capMicros: () => usdMicros(this.#prefs.dailyUsd),
       lane: (goal) => port.lane(goal),
-      plan: (runtime) => port.plan(runtime),
+      plan: (runtime, seat) => port.plan(runtime, seat),
       planReadAt: (runtime) => port.planReadAt(runtime),
       run: (goal) => this.#runOf(goal),
       now: () => port.now(),

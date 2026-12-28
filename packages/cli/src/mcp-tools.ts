@@ -118,6 +118,10 @@ const SHAPES: Readonly<Record<string, { readonly drop: ReadonlySet<string>; read
       title: { type: 'string', minLength: 1, maxLength: 4096, description: 'What to call the task. Left out, the first line of task.' },
     },
   },
+  'agent show': {
+    drop: new Set(), required: [],
+    schemas: { cwd: { type: 'string', minLength: 1, maxLength: 4096, description: 'The folder the task is for, as a full path: a project that projects lists, or a folder inside one. The options are read as they are there. Left out, the first open project.' } },
+  },
   'plugin use': {
     drop: new Set(), required: [],
     schemas: { arguments: { type: 'object', description: 'What the tool takes, matching its inputSchema from plugin_tools. Leave it out for a tool that takes nothing.' } },

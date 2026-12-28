@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import type { AgentEntry, FlowSeat, InsightOrderPreview, InsightReport } from '@harnessdesk/protocol'
+import { workspaceFolderIdentityKey, type AgentEntry, type FlowSeat, type InsightOrderPreview, type InsightReport } from '@harnessdesk/protocol'
 
 import { workspaceForActions } from '../lib/chats'
 import { commonRowNote, metricWords } from '../lib/insight'
@@ -15,7 +15,7 @@ export const AgentSeatCosts = ({ entry }: { readonly entry: AgentEntry }) => {
   const workspace = workspaceForActions(snapshot)
   if (snapshot.workspace?.requiresOpen) return <Section level="heading" title="Historical seat costs"><Note>Reopen the project folder to view historical seat costs.</Note></Section>
   const root = workspace?.repo?.root ?? workspace?.path
-  const selection = JSON.stringify([root, workspace?.realPath, workspace?.folderIdentity, entry.path, entry.origin, entry.digest])
+  const selection = JSON.stringify([root, workspace?.realPath, workspaceFolderIdentityKey(workspace?.folderIdentity), entry.path, entry.origin, entry.digest])
   return <SeatHistory key={selection} root={root} entry={entry} />
 }
 

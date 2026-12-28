@@ -474,9 +474,9 @@ Re-verification against `cursor-agent` 2026.08.31 (Cursor 3.19.13) on
                  │    catalogue parse errors shown in description       │
                  └──────────────────────────────────────────────────────┘
                                              ▲
-   every 30 min ──────────────────────┤   Background catalogue refresh
+   every 30 min, if in use ───────────┤   Background catalogue refresh
    "Refresh models" in menu ──────────┤   ① Check binary on disk
-   window focus after 10+ min ────────┤      If binary changed and idle: restart
+   window focus, if in use ───────────┤      If binary changed and idle: restart
    account change or process restart ─┘   ② Query active models
                                              Update open sessions
 ```
@@ -487,7 +487,11 @@ Catalogue freshness is managed across runtimes:
   (`HARNESSDESK_CATALOG_REFRESH_MINUTES`, set to 0 to disable), on manual
   selection of *Refresh models* in the composer or **Settings › Models**,
   and when the application window regains focus after at least 10 minutes
-  away (`STALE_AFTER_MS = 10 * 60 * 1000`).
+  away (`STALE_AFTER_MS = 10 * 60 * 1000`). The schedule and the window ask
+  only an agent in use: one with a conversation or a Seat open. An agent that
+  rests, or runs with nothing open, is asked by its next start, by opening its
+  menu, or by *Refresh models*. One that waits for a sign-in is asked by the
+  person alone (`AgentRuntime.awaitsSignIn`).
 - **Binary checks:** Re-runs installation discovery. If a newer version or
   altered path is detected while no conversation turn is in flight, the
   runtime process restarts onto the new binary. Codex persists session state
@@ -495,7 +499,10 @@ Catalogue freshness is managed across runtimes:
 - **Catalogue re-reads:** Codex refreshes its model lists in place and
   updates open sessions. Because ACP defines no catalog refresh request,
   ACP adapters restart the process when only an idle probe session is open,
-  or defer updates until the next session. The `cursor-acp` model cache
+  or defer updates until the next session. A probe is deleted where the agent
+  offers that; any other agent keeps one for each folder, which is opened again
+  for later questions and replaced once a day, by *Refresh models*, or by a new
+  version of the agent (`kept-probes.ts`). The `cursor-acp` model cache
   expires after 10 minutes (`CURSOR_ACP_MODELS_TTL_MS`).
 - **Status timestamps:** Menu footers display the last check time (e.g.,
   "models checked 4:41 PM").

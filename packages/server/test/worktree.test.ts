@@ -121,6 +121,29 @@ test('a worktree that cannot be made says why, not the git command', async (t) =
   }
 })
 
+for (const base of ['feature/review', 'refs/topic']) {
+  test(`starting from the deleted branch ${base} names it`, async (t) => {
+    const { repo, worktrees } = await fixture(t)
+    await git(repo, 'branch', base)
+    const start = await worktrees.startingPoint(repo, { base })
+    assert.equal(start?.name, base)
+    await git(repo, 'branch', '-d', start.name)
+
+    await assert.rejects(worktrees.create(repo, { name: 'reviews', base: start.name }), {
+      message: `Could not make the worktree: The branch "${base}" no longer exists.`,
+    })
+  })
+}
+
+for (const base of ['HEAD~99', 'deadbeef']) {
+  test(`an unresolved revision ${base} keeps Git’s worktree error`, async (t) => {
+    const { repo, worktrees } = await fixture(t)
+    await assert.rejects(worktrees.create(repo, { name: 'reviews', base }), {
+      message: 'Could not make the worktree: Needed a single revision',
+    })
+  })
+}
+
 test('a start whose folder cannot be made leaves no branch to take the name from the next try', { skip: process.platform === 'win32' }, async (t) => {
   const { repo, stateDir, worktrees } = await fixture(t)
   const home = await worktreeHome(repo, stateDir)

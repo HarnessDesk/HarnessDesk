@@ -34,6 +34,19 @@ test('a used-up plan is past itself, whatever extra room pays for the rest', () 
   assert.equal(of(report(['windows'], [lane(), lane({ id: 'cap', beyondPlan: true, usedPercent: 100 })])), 'covered', 'a cap on extra spend is not a plan window')
 })
 
+test('a scoped window only proves plan coverage for the model it names', () => {
+  const catalogue = [
+    { id: 'large', displayName: 'Large', reasoningLevels: [], supportsImages: false },
+    { id: 'small', displayName: 'Small', reasoningLevels: [], supportsImages: false },
+  ]
+  const large = lane({ id: 'large', scope: 'Large' })
+  const small = lane({ id: 'small', scope: 'Small', usedPercent: 100 })
+  const standing = (lanes: UsageLane[]) => planStandingOf(report(['windows'], lanes), NOW, { model: 'large', catalogue })
+  assert.equal(standing([large, small]), 'covered')
+  assert.equal(standing([small]), 'unread')
+  assert.equal(standing([large, { ...small, scope: 'Unknown' }]), 'past')
+})
+
 test('an account not known to be billed by a plan is never read as one', () => {
   assert.equal(of(null), 'none')
   assert.equal(of(report(null, [lane()])), 'none', 'no declared shape is no answer')

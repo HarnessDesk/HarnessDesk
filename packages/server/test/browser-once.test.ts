@@ -179,9 +179,11 @@ test('a reason with a refusal is a message to the agent, so a browser needs Star
   assert.equal(refused('workspace/approval/decide', decline, ['read', 'answer']), null)
   assert.match(refused('workspace/approval/decide', withReason, ['read', 'answer']) ?? '', /Start work/)
   assert.equal(refused('workspace/approval/decide', withReason, ['read', 'run', 'answer']), null)
-  const snapshot = { capabilities: { startSession: true, attach: false, chooseModel: true, chooseAgent: true, choosePermissions: true, denyWithReason: true } }
-  for (const [tiers, may] of [[['read'], false], [['read', 'answer'], false], [['read', 'run'], false], [['read', 'run', 'answer'], true]] as const)
-    assert.equal(browserDeskSnapshot(snapshot, tiers).capabilities.denyWithReason, may, tiers.join())
+  const snapshot = { capabilities: { startSession: true, attach: false, chooseModel: true, chooseAgent: true, choosePermissions: true, denyWithReason: true, cancelWithReason: true } }
+  for (const [tiers, may] of [[['read'], false], [['read', 'answer'], false], [['read', 'run'], false], [['read', 'run', 'answer'], true]] as const) {
+    const { capabilities } = browserDeskSnapshot(snapshot, tiers)
+    assert.deepEqual([capabilities.denyWithReason, capabilities.cancelWithReason], [may, may], tiers.join())
+  }
   // Start work taken back while the refusal was being given: the refusal stands, and the words are not sent.
   const { work, state } = await rig(t)
   state.meanwhile = () => { state.may = false }

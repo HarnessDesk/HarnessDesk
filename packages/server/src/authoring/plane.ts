@@ -23,7 +23,7 @@ import { verifyAgentProject, verifyWorkspaceSelection } from '../workspace.js'
 import { topLevel } from '../git-ops.js'
 import { parseAgentDefinition } from '../agent-def.js'
 import { AGENT_FILE_LIMIT } from '../agents.js'
-import { ConfinedTree, type TreeIdentity } from '../confined-tree.js'
+import { ConfinedTree, isTreeIdentity, sameSavedTreeIdentity, type TreeIdentity } from '../confined-tree.js'
 import { errnoOf, NOTHING_HERE } from '../errno.js'
 import { FLOW_FILE_LIMIT, type FlowCatalog } from '../flow-catalog.js'
 import { parseFlowPolicy } from '../flow-policy.js'
@@ -206,7 +206,7 @@ const journalOf = (raw: unknown, id: string): SaveJournal | { readonly tombstone
   if ((scope !== 'project' && scope !== 'user') || typeof value.root !== 'string' || !value.root.startsWith('/')
     || typeof value.tx !== 'string' || !value.tx || !Number.isSafeInteger(value.created)
     || !(value.state === 'prepared' || value.state === 'done' || value.state === 'abandoned')
-    || !value.rootIdentity || typeof value.rootIdentity.dev !== 'string' || typeof value.rootIdentity.ino !== 'string'
+    || !isTreeIdentity(value.rootIdentity)
     || (value.expectedFolder !== undefined && (!value.expectedFolder || typeof value.expectedFolder.path !== 'string' ||
       !value.expectedFolder.path.startsWith('/') || (value.expectedFolder.identity !== undefined && typeof value.expectedFolder.identity !== 'string')))
     || (value.project !== null && typeof value.project !== 'string')
@@ -699,7 +699,7 @@ export class AuthoringPlane {
         await verifyWorkspaceSelection(held.expectedFolder)
       },
       prepare: async (edits) => {
-        journal = resumed ?? {
+        journal = resumed ? { ...resumed, rootIdentity: tree.identity } : {
           version: 1, id: held.id, tx: randomUUID(), scope: held.scope, root: tree.root, project: held.project,
           ...(held.expectedFolder ? { expectedFolder: held.expectedFolder } : {}),
           rootIdentity: tree.identity, edits, written: [], state: 'prepared', created: this.#now(),
@@ -809,7 +809,8 @@ export class AuthoringPlane {
       if (journal.scope === 'user' ? journal.project !== null || journal.root !== home : journal.project === null || journal.root !== journal.project) {
         return elsewhere()
       }
-      tree = await this.#open(journal.root, journal.rootIdentity)
+      tree = await this.#open(journal.root)
+      if (!sameSavedTreeIdentity(journal.rootIdentity, tree.identity)) throw new Error(CHANGED)
     } catch {
       return refuse('The folder this save was writing into changed.', 'Check the files by hand, then discard this record.', display)
     }
@@ -830,7 +831,7 @@ export class AuthoringPlane {
       expires: this.#now() + TOKEN_LIFE,
       scope: journal.scope,
       root: journal.root,
-      identity: journal.rootIdentity,
+      identity: tree.identity,
       ...(journal.expectedFolder ? { expectedFolder: journal.expectedFolder } : {}),
       project: journal.project,
       layout: journal.scope === 'project' ? PROJECT_LAYOUT : USER_LAYOUT,

@@ -470,6 +470,23 @@ test('a conversation archived in the agent’s own window leaves the list once o
   } finally { await rig.close() }
 })
 
+test('a conversation the desk holds is listed on one side only, the one it was archived to', async () => {
+  for (const archiveHistory of [true, false]) {
+    const rig = await start({ archiveHistory })
+    try {
+      const { params } = await openWithATurn(rig)
+      // One the agent does not list by itself: the desk adds it.
+      rig.runtime.history.length = 0
+      const both = async () => [(await list(rig.client)).data.map(row => String(row.id)), (await list(rig.client, 'only')).data.map(row => String(row.id))]
+      assert.deepEqual(await both(), [[params.sessionId], []])
+      await rig.client.call('session/archive', { ...params, archived: true })
+      assert.deepEqual(await both(), [[], [params.sessionId]])
+      await rig.client.call('session/archive', { ...params, archived: false })
+      assert.deepEqual(await both(), [[params.sessionId], []])
+    } finally { await rig.close() }
+  }
+})
+
 test('archiving a resumable conversation releases its handle and leaves a sibling open', async () => {
   const rig = await start({ archiveHistory: false })
   try {

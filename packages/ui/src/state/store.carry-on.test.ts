@@ -103,6 +103,16 @@ describe('carry-on in the store', () => {
     expect(store.getSnapshot().carryOnIncidents.has(KEY)).toBe(false)
   })
 
+  it('keeps the inbox copy unread when a successful reply clears the card', () => {
+    push(incident())
+    const transport = store.transport as unknown as { handlers: { onNotification(notification: WireNotification): void } }
+    transport.handlers.onNotification({ method: 'carryOn/changed', params: {
+      key: { runtime: RUNTIME, sessionId: SESSION }, incident: null, resolvedByReply: true,
+    } } as WireNotification)
+    expect(store.getSnapshot().carryOnIncidents.has(KEY)).toBe(false)
+    expect(store.getSnapshot().inbox).toMatchObject([{ id: 'carry-on:incident-1:asked', read: false }])
+  })
+
   it('a conversation that went on and ran out again asks anew: its question is kept beside the first', () => {
     push(incident())
     push(incident({ question: 1 }))

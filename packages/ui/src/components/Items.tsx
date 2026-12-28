@@ -1,5 +1,5 @@
 import { WALKTHROUGH_CONTEXT, WALKTHROUGH_REQUEST } from '@harnessdesk/protocol'
-import { QUEUED_SEND_UNCONFIRMED, SERVER_PERMISSION_ENDED, carryOnMarker, emptySearchResult, networkDestination, searchFoundNothing, splitSessionKey, transcriptToolTitle } from '@harnessdesk/protocol'
+import { QUEUED_SEND_UNCONFIRMED, SERVER_PERMISSION_ENDED, carryOnMarker, emptySearchResult, networkDestination, searchFoundNothing, splitSessionKey, stepWasStopped, transcriptToolTitle } from '@harnessdesk/protocol'
 import { deskToolOf } from '../lib/plugin-panels'
 import { ReadOnlyTranscriptContext } from '../lib/read-only-transcript'
 import { FindRevealContext, useFindReveal } from '../lib/transcript-find'
@@ -270,9 +270,7 @@ const formatDuration = (ms: number | undefined): string | null => {
  */
 const StoppedSteps = createContext<ReadonlySet<string>>(new Set())
 export const StoppedStepsScope = ({ turn, children }: { turn: Turn; children: ReactNode }) => {
-  const stopped = turn.status === 'interrupted' || (turn.status === 'failed' && turn.error?.code === 'interrupted')
-  const ids = turn.interruptedItems
-  const value = useMemo(() => new Set(stopped ? ids ?? [] : []), [stopped, ids])
+  const value = useMemo(() => new Set<string>(turn.items.filter(item => stepWasStopped(item, turn)).map(item => item.id)), [turn])
   return <StoppedSteps.Provider value={value}>{children}</StoppedSteps.Provider>
 }
 const useStopped = (id: string): boolean => useContext(StoppedSteps).has(id)
@@ -288,10 +286,10 @@ const StripNamed = createContext<((item: AgentItem) => boolean) | undefined>(und
 export const StripNamedScope = ({ named, children }: { named: ((item: AgentItem) => boolean) | undefined; children: ReactNode }) =>
   <StripNamed.Provider value={named}>{children}</StripNamed.Provider>
 
-const StatusMark = ({ status, stopped = false }: { status: ItemStatus; stopped?: boolean }) => {
-  if (stopped && status !== 'completed') return <Chip tone="neutral" size="sm">Stopped</Chip>
+const StatusMark = ({ status, stopped }: { status?: ItemStatus; stopped: boolean }) => {
+  if (stopped) return <Chip tone="neutral" size="sm">Stopped</Chip>
   if (status === 'inProgress') return <Spinner size="sm" tone="brand" />
-  if (status === 'completed') return null
+  if (!status || status === 'completed') return null
   if (status === 'failed') return <Text role="meta" tone="danger">failed</Text>
   return <Chip tone="neutral" size="sm">Declined</Chip>
 }
@@ -360,7 +358,7 @@ const Row = ({
         <Text role="prose" className={styles.rowTitle}>{title}</Text>
         <Text as="span" role="meta" numeric className={styles.rowMeta}>
           {meta}
-          {status && <StatusMark status={status} stopped={stopped} />}
+          <StatusMark status={status} stopped={stopped} />
         </Text>
         {collapsible && <DisclosureChevron open={open} size="lg" />}
       </Button>
@@ -917,16 +915,19 @@ const Command = ({ item, root }: { item: CommandItem; root?: string }) => {
   const stripNamed = useContext(StripNamed)
   const stripped = !waiting && (stripNamed?.(item) ?? false)
   // A command the person declined never ran, so it never reads "Ran …" (#2440).
-  const noMatches = searchFoundNothing(item)
-  const sentence = waiting ? `Waiting for approval · ${listing ? `List files in ${folder}` : shellCommandOf(item.command)}`
+  const stopped = useStopped(item.id)
+  const noMatches = !stopped && searchFoundNothing(item)
+  const status = effectiveItemStatus(item)
+  const sentence = stopped ? shellCommandOf(item.command)
+    : waiting ? `Waiting for approval · ${listing ? `List files in ${folder}` : shellCommandOf(item.command)}`
     : item.status === 'declined' ? `Declined ${listing ? `to list files in ${folder}` : shellCommandOf(item.command)}`
-    : listing ? `${item.status === 'completed' ? 'Listed' : item.status === 'failed' ? 'Could not list' : 'Listing'} files in ${folder}`
+    : listing ? `${status === 'completed' ? 'Listed' : status === 'failed' ? 'Could not list' : 'Listing'} files in ${folder}`
       : stripped ? 'Running a command'
       : item.status === 'inProgress' ? activityLabel(item) : described.sentence
   const output = item.output ? stripAnsi(item.output) : item.status === 'inProgress' ? '' : item.status === 'declined' ? '(not run)' : '(no output)'
   // The test runner prints its assertion details after the counts. Put that
   // section first on an open failure card and retain the whole report.
-  const failureHeading = !noMatches && item.status === 'failed' ? /^[✖ℹi]\uFE0F? failing tests:[ \t]*$/m.exec(output) : null
+  const failureHeading = !stopped && !noMatches && status === 'failed' ? /^[✖ℹi]\uFE0F? failing tests:[ \t]*$/m.exec(output) : null
   const report = failureHeading && output.slice(failureHeading.index + failureHeading[0].length).trim()
     ? `${output.slice(failureHeading.index).trimEnd()}\n\n${output.slice(0, failureHeading.index).trimEnd()}`.trimEnd()
     : null
@@ -943,16 +944,16 @@ const Command = ({ item, root }: { item: CommandItem; root?: string }) => {
           {formatDuration(item.durationMs)}
         </>
       }
-      status={waiting || noMatches || item.status === 'declined' ? undefined : effectiveItemStatus(item)}
-      stopped={useStopped(item.id)}
-      preview={item.status === 'inProgress' && !waiting ? commandPreview(command, output) : undefined}
+      status={waiting || noMatches || item.status === 'declined' ? undefined : status}
+      stopped={stopped}
+      preview={!stopped && item.status === 'inProgress' && !waiting ? commandPreview(command, output) : undefined}
       bareBody
     >
       <CodeBlock
         command={command}
         output={noMatches && !item.output ? 'No matches' : report ?? output}
         unfolded={report !== null}
-        exitCode={noMatches ? undefined : item.exitCode}
+        exitCode={stopped || noMatches ? undefined : item.exitCode}
         onCopyError={copyFailed}
       />
     </Row>
@@ -1317,7 +1318,7 @@ const ToolCall = ({ item, root }: { item: ToolCallItem; root?: string }) => {
       : item.status === 'declined' ? `Access to ${site} denied` : `Access ${site}`
     return <Row icon={<GlobeIcon size={14} />} title={title} status={waiting || item.status === 'declined' ? undefined : item.status} stopped={stopped} />
   }
-  const noMatches = searchFoundNothing(item)
+  const noMatches = !stopped && searchFoundNothing(item)
   const described = describedTitle(item)
   const verb = toolCallVerb(item)
   // Null when the adapter's "tool name" was already the sentence above.
@@ -1382,8 +1383,9 @@ const ToolCall = ({ item, root }: { item: ToolCallItem; root?: string }) => {
     }
   })()
   // A command still going, or still asking, has not run: the same words a command step uses.
-  const said = detail?.kind === 'command' && item.status === 'inProgress'
-    ? waiting ? detail.command : `Running ${detail.command}` : toolSentence(item.tool, sentences, detail)
+  const said = detail?.kind === 'command' && (stopped || item.status === 'inProgress')
+    ? stopped || waiting ? detail.command : `Running ${detail.command}`
+    : toolSentence(item.tool, sentences, detail)
   // An identifier that only repeats the sentence's own verb — an agent's
   // bare `read` under "Read README.md", its `bash` under the command, its
   // plan tool under "Updated the plan" — is dropped. Any other name stays,
@@ -1445,7 +1447,7 @@ const ToolCall = ({ item, root }: { item: ToolCallItem; root?: string }) => {
       stopped={stopped}
       // Plugin details and file inspection stay behind the row, including during a turn.
       defaultOpen={!pluginCall && (change ? change.kind.type !== 'add' : item.status === 'inProgress' && verb !== 'command' && !command && !commandRecord && !isInspectionVerb(verb))}
-      preview={item.status === 'inProgress' && !waiting && !item.error && (command || commandRecord)
+      preview={!stopped && item.status === 'inProgress' && !waiting && !item.error && (command || commandRecord)
         ? commandPreview(command ? shellCommandOf(command) : commandRecord?.command,
           commandOutput ?? (commandRecord?.output === undefined ? undefined : stripAnsi(commandRecord.output)))
         : undefined}

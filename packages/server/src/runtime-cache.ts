@@ -90,6 +90,7 @@ const display = (entry: CachedRuntime): CachedRuntime => ({
   ...(entry.commands ? { commands: commandsDisplay(entry.commands) } : {}),
   ...(entry.account ? { account: accountDisplay(entry.account) } : {}),
   ...(typeof entry.launchedVersion === 'string' ? { launchedVersion: entry.launchedVersion } : {}),
+  ...(entry.signInRefused === true ? { signInRefused: true } : {}),
   ...(entry.info ? { info: { version: entry.info.version, capabilities: Object.fromEntries(Object.entries(entry.info.capabilities).filter(([, value]) => typeof value === 'boolean')) as typeof entry.info.capabilities } } : {}),
   ...(entry.start ? { start: { readyMs: entry.start.readyMs, modelsMs: entry.start.modelsMs } } : {}),
   ...(typeof entry.wouldNotStart === 'string' && isProgramFailure(entry.wouldNotStart) ? { wouldNotStart: entry.wouldNotStart } : {}),

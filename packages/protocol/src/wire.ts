@@ -600,6 +600,8 @@ export interface GitWorktreeInventory {
   readonly ignored: readonly string[]
   readonly changeCount: number
   readonly ignoredCount: number
+  /** An initialized submodule or another repository was found inside, when discarding a kept worktree looked for one. */
+  readonly holdsRepository?: boolean
   readonly stateId: string
   /** Why this checkout cannot be removed, even after confirming its files. */
   readonly removalBlocked?: string
@@ -714,6 +716,12 @@ export interface WorktreeChanges {
   readonly ignoredCount: number
 }
 
+export interface SessionWorktreePreview {
+  readonly changes: WorktreeChanges
+  readonly stamp: string
+  readonly holdsRepository: boolean
+}
+
 /**
  * Where a worktree's work stands against the branch the main checkout is
  * on, which is where merging it back takes it. Read by the conversation's
@@ -792,6 +800,7 @@ export type WorktreeMergeBack =
 /** The physical working directory captured when a folder was selected. Older records carry only its path. */
 export interface WorkspaceFolderBinding {
   readonly path: string
+  /** Opaque folder identity. Readers also accept the older device-prefixed form. */
   readonly identity?: string
 }
 
@@ -1320,7 +1329,8 @@ export interface HostMethods {
   }
   /**
    * A phone's answer to one waiting approval. A deny may carry `reason`, which the desk sends after the refusal as the
-   * person's next message (`declinedWithReason`); `capabilities.denyWithReason` says a desk takes one. `unsentReason`
+   * person's next message (`declinedWithReason`); `capabilities.denyWithReason` says a desk takes one, and
+   * `cancelWithReason` that it takes one where the request can only be turned down by cancelling the turn. `unsentReason`
    * means the refusal went but the reason did not, so the phone keeps the words for the person to send (#2702).
    */
   'workspace/approval/decide': {
@@ -1413,7 +1423,7 @@ export interface HostMethods {
   /** The agents on this desk as another program may see them: never an account's address. */
   'client/agents': { params: Record<string, never>; result: readonly ClientAgent[] }
   /** One agent, with the options new work starts with and which of them an assistant may change. */
-  'client/agent': { params: { readonly runtime: RuntimeId }; result: ClientAgentDetail }
+  'client/agent': { params: { readonly runtime: RuntimeId; readonly cwd?: string }; result: ClientAgentDetail }
   /** What new work starts with. Refused whole when any part of it is the person's to choose. */
   'client/agent/set': { params: { readonly runtime: RuntimeId; readonly set: Readonly<Record<string, OptionValue>> }; result: ClientAgentDetail }
   'client/agent/signIn': { params: { readonly runtime: RuntimeId }; result: { readonly opened: true } }
@@ -1725,7 +1735,11 @@ export interface HostMethods {
    * arrive through `catalog/changed`, not in this result.
    */
   'runtime/refreshCatalog': {
-    params: { readonly runtime: RuntimeId }
+    params: {
+      readonly runtime: RuntimeId
+      /** Nobody pressed anything, as when a window comes back: only an agent in use is asked, and none is started. */
+      readonly background?: boolean
+    }
     result: {
       readonly checkedAt: number
       readonly installation: InstallationCheck | null
@@ -1763,6 +1777,12 @@ export interface HostMethods {
        * display of what a session started with no picks would begin with.
        */
       readonly fresh?: boolean
+      /**
+       * Read for a conversation the person is starting now. An agent that
+       * last said it needs a sign-in is asked again: they may have signed in
+       * somewhere else since.
+       */
+      readonly starting?: boolean
     }
     result: readonly ConfigOption[]
   }
@@ -2092,7 +2112,7 @@ export interface HostMethods {
   }
   /** The desk's sidebar metadata, without starting or consulting an agent. */
   'session/index': {
-    params: { readonly cursor?: string; readonly pageSize?: number; readonly archived?: 'exclude' | 'only'; readonly runtimes?: readonly RuntimeId[] }
+    params: { readonly cursor?: string; readonly pageSize?: number; readonly archived?: 'exclude' | 'only'; readonly runtimes?: readonly RuntimeId[]; readonly includeTeamSeats?: boolean }
     result: Page<SessionSummary>
   }
   /**
@@ -2244,7 +2264,29 @@ export interface HostMethods {
   }
   'session/worktreePreview': {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }
-    result: { readonly changes: WorktreeChanges; readonly stamp: string }
+    result: SessionWorktreePreview
+  }
+  'session/keptWorktreeReview': {
+    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }
+    result: {
+      readonly modified: boolean
+      readonly ignored: boolean
+      readonly holdsRepository: boolean
+      readonly detached: boolean
+      readonly inUse: boolean
+      readonly bytes: number | null
+      /** Present only when the folder is eligible for batch discard. */
+      readonly stamp: string | null
+    }
+  }
+  'session/discardIgnoredWorktree': {
+    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly stamp: string }
+    result: null
+  }
+  /** Read the outcome after the connection dropped during a discard. */
+  'session/discardWorktreeStatus': {
+    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly path: string }
+    result: 'removed' | 'kept' | 'unknown'
   }
   /**
    * Puts back a conversation's own worktree that was removed while the
@@ -2260,7 +2302,7 @@ export interface HostMethods {
   }
   'session/discardWorktree': {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly stamp: string }
-    result: { readonly discarded: boolean; readonly preview?: { readonly changes: WorktreeChanges; readonly stamp: string } }
+    result: { readonly discarded: boolean; readonly preview?: SessionWorktreePreview }
   }
   'session/delete': {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }
@@ -4484,9 +4526,10 @@ export type WireNotification =
       /**
        * One conversation's carry-on incident changed state. Sent whole on
        * every change; `incident: null` means it is over and its card goes.
+       * A reply can clear the card without acknowledging its inbox copy.
        */
       readonly method: 'carryOn/changed'
-      readonly params: { readonly incident: CarryOnIncidentView | null; readonly key: CarryOnKey }
+      readonly params: { readonly incident: CarryOnIncidentView | null; readonly key: CarryOnKey; readonly resolvedByReply?: true }
     }
   | {
       /**

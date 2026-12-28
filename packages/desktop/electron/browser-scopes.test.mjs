@@ -41,6 +41,15 @@ function rig(keep = true, storedPartitions = []) {
           if (payload.on) ipc.emit('harnessdesk:browser-painting', { sender: window.webContents }, { request: payload.request, moved: Boolean(wc.parked) })
         }
         if (channel === 'harnessdesk:browser-focus') {
+          const wc = contents.get(payload.webContentsId)
+          assert.equal(wc.profile, payload.profile)
+          if (wc.parked && payload.requiresVisible) {
+            ipc.emit('harnessdesk:browser-focused', { sender: window.webContents }, {
+              request: payload.request,
+              error: 'This conversation’s browser is out of view. Open its Browser pane and try again.',
+            })
+            return
+          }
           visible = payload.profile
           fronts.push(visible)
           ipc.emit(
@@ -204,6 +213,31 @@ test('concurrent senders stay bound to their own guest and wait for that profile
     shots.map((value) => value.toString()),
     ['lane-a', 'lane-b'],
   )
+})
+
+test('fronted clicks go only to the named guest and refuse an unavailable pane', async () => {
+  const { engine, contents, ipc, window } = rig()
+  const sender = await engine.ensure(identity('lane-a'))
+  const other = await engine.ensure(identity('lane-b'))
+  const calls = []
+  window.webContents.executeJavaScript = async () => {}
+  window.webContents.isDestroyed = () => false
+  contents.get(1).debugger.sendCommand = async (method) => {
+    if (method.startsWith('Input.')) calls.push(method)
+    return {}
+  }
+  const click = () => sender.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: 10, y: 20, button: 'left' })
+  await click()
+  assert.deepEqual(calls, ['Input.dispatchMouseEvent'])
+
+  await other.send('Runtime.evaluate')
+  contents.get(1).parked = true
+  await assert.rejects(click(), /out of view.*Open its Browser pane/)
+  ipc.emit('harnessdesk:browser-gone', { sender: window.webContents }, { profile: 'lane-a', webContentsId: 1 })
+  await assert.rejects(click(), /closed or changed.*Open this conversation’s Browser pane/)
+  window.isDestroyed = () => true
+  await assert.rejects(click(), /window is closed.*Reopen HarnessDesk/)
+  assert.deepEqual(calls, ['Input.dispatchMouseEvent'])
 })
 
 test('foreign renderer, foreign host and wrong partition cannot announce a driven guest', async () => {

@@ -146,8 +146,8 @@ export interface TriggerBudgetPort {
   capMicros(): number
   /** Whether the plan the Goal's Seats spend from has allowance left, as the usage service last read it; unknown refuses. */
   lane(goal: string): 'available' | 'spent' | 'unknown'
-  /** Whether this runtime's own plan pays for its work now, as the usage service last read it. */
-  plan(runtime: string): PlanStanding
+  /** Whether this Seat's own plan pays for its work now, as the usage service last read it. */
+  plan(runtime: string, seat: Pick<SessionMeter, 'seat' | 'sessionId'>): PlanStanding
   /** When that was read, or null with nothing read or the last read failed. */
   planReadAt(runtime: string): number | null
   /** The trigger run on a Goal, for its round and progress counters. */
@@ -207,7 +207,8 @@ export class TriggerBudgets {
     // A pause lifts on its own: it holds work, and a resume continues it — never a stop a resume would have to undo.
     if (refused === PAUSED_STOP) return { ok: false, reason: refused, transient: true }
     if (refused?.startsWith('Spend is unknown')) {
-      const why = spend.runtime === null ? 'What is left of the allowance could not be read.' : [spend.why, this.#planWhy(spend.runtime, spend.pastPlan === true)].filter(Boolean).join(' ')
+      const planWhy = PLAN_WHY[spend.plan] ?? (spend.pastPlan && spend.plan === 'covered' ? PAST_PLAN_WHY : undefined)
+      const why = spend.runtime === null ? 'What is left of the allowance could not be read.' : [spend.why, planWhy].filter(Boolean).join(' ')
       return { ok: false, reason: why ? `${refused} ${why}` : refused }
     }
     if (refused) return { ok: false, reason: refused }
@@ -221,8 +222,13 @@ export class TriggerBudgets {
    * The spend the dollar limit is held against: a Seat its plan pays for counts for what it reported. One that worked
    * past its plan spent money nobody has a figure for, and the plan refilling since does not say how much.
    */
-  #bound(budget: IntakeBudget, now: number): ReturnType<typeof boundSpend> {
-    return boundSpend(Object.values(budget.meters), now, (meter) => !meter.pastPlan && this.#port.plan(meter.runtime) === 'covered')
+  #bound(budget: IntakeBudget, now: number): ReturnType<typeof boundSpend> & { readonly plan: PlanStanding } {
+    let plan: PlanStanding = 'none'
+    const spend = boundSpend(Object.values(budget.meters), now, (meter) => {
+      plan = this.#port.plan(meter.runtime, meter)
+      return !meter.pastPlan && plan === 'covered'
+    })
+    return { ...spend, plan }
   }
 
   /**
@@ -239,11 +245,6 @@ export class TriggerBudgets {
     } catch {
       return []
     }
-  }
-
-  #planWhy(runtime: string, pastPlan: boolean): string | undefined {
-    const standing = this.#port.plan(runtime)
-    return PLAN_WHY[standing] ?? (pastPlan && standing === 'covered' ? PAST_PLAN_WHY : undefined)
   }
 
   /** The gate by Goal, for a dispatch outside a run's own queue (a publication, a check started elsewhere). */
@@ -361,7 +362,7 @@ export class TriggerBudgets {
       for (const [id, meter] of Object.entries(meters)) {
         const readAt = this.#port.planReadAt(meter.runtime)
         if (meter.pastPlan || meter.turnStartedAt === null && meter.turnEndedAt === null || readAt === null || planConfirmed(meter)) continue
-        const standing = this.#port.plan(meter.runtime)
+        const standing = this.#port.plan(meter.runtime, meter)
         if (standing === 'past' || standing === 'none') meters[id] = { ...meter, pastPlan: true }
         else if (standing === 'covered' && !meterInTurn(meter) && readAt >= (meter.turnEndedAt ?? 0)) meters[id] = { ...meter, planOkAt: readAt }
       }

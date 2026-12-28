@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import { itemId, sessionId, type AgentEvent } from '@harnessdesk/protocol'
+import { effectiveItemStatus, itemId, sessionId, type AgentEvent } from '@harnessdesk/protocol'
 import { AcpRuntime } from '../src/index.js'
 import { permissionChanges, permissionEditPaths, projectToolItem } from '../src/tool-items.js'
 
@@ -358,6 +358,18 @@ test('a refused background launch keeps the command failure', async t => {
   assert.ok(command?.type === 'command')
   assert.equal(command.startedInBackground, undefined)
   assert.equal(command.exitCode, 2)
+})
+
+test('a refused background launch stays failed when the agent includes exit zero', async t => {
+  const rawOutput = { isBackground: true, error: 'spawn failed', exitCode: 0 }
+  const { items } = await run(t, [
+    start({ toolCallId: 'shell', kind: 'execute', title: 'Terminal', rawInput: { command: 'node serve.mjs' } }),
+    finish({ toolCallId: 'shell', status: 'failed', rawOutput }),
+    start({ toolCallId: 'named', kind: 'execute', title: 'Start a local service', rawInput: { command: 'node serve.mjs' } }),
+    finish({ toolCallId: 'named', status: 'failed', rawOutput }),
+  ])
+  assert.deepEqual(items.map(item => item.type), ['command', 'toolCall'])
+  assert.deepEqual(items.map(effectiveItemStatus), ['failed', 'failed'])
 })
 
 test('flat background results distinguish a confirmed launch from errors and incomplete results', async t => {

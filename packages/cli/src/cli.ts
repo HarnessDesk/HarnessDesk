@@ -111,13 +111,13 @@ export const COMMANDS = [
     exits: { 0: 'Done.' },
   },
   {
-    name: 'agent show', tier: 'read', methods: ['client/agent'], flags: ['target'], execute: showAgent,
-    usage: 'agent show <agent>',
-    description: 'Shows one agent with the models and options new work on it starts with. It starts the agent when it is not running, because only the agent knows its own options.',
+    name: 'agent show', tier: 'read', methods: ['client/agent'], flags: ['target', 'cwd'], execute: showAgent,
+    usage: 'agent show <agent> [--cwd DIR]',
+    description: 'Shows one agent with the models and options new work on it starts with. It starts the agent when it is not running, because only the agent knows its own options. An agent can have other options in another project, so it says which folder they were read in.',
     arguments: [AGENT_ARGUMENT],
-    options: [],
-    json: 'The agent as `agents` lists it, with `options`. Each option has `id`, `label`, `type` (`select` or `boolean`), its `value` and, for a select, its `choices`. `refused` on an option or a choice says why an assistant cannot set it.',
-    exits: { 0: 'Done.', 4: 'There is no such agent on this desk.' },
+    options: [{ flag: '--cwd', value: 'DIR', description: 'Read the options as they are in this folder, which is in an open project. Left out, they are read in the first open project.' }],
+    json: 'The agent as `agents` lists it, with `options`. Each option has `id`, `label`, `type` (`select` or `boolean`), its `value` and, for a select, its `choices`. `refused` on an option or a choice says why an assistant cannot set it. `folder` is where the options were read, or null when that was in no project. `startRefused` is there only when a task in that folder would be refused for what is saved, and says why.',
+    exits: { 0: 'Done.', 4: 'There is no such agent on this desk, or the folder is in no open project.' },
   },
   {
     name: 'agent set', tier: 'settings', methods: ['client/agent/set'], flags: ['target', 'set'], execute: setAgent,
@@ -946,6 +946,8 @@ async function agents(args: Arguments, io: CommandIo): Promise<number> {
 function printAgent(args: Arguments, io: CommandIo, agent: ClientAgentDetail): void {
   output(io, args, agent, () => {
     agentLine(io, agent)
+    if (agent.folder) line(io, ['', 'read in', agent.folder])
+    if (agent.startRefused) line(io, ['', 'a task would not start', agent.startRefused])
     for (const option of agent.options) {
       line(io, [option.id, option.label, String(option.value)])
       for (const choice of option.choices ?? []) line(io, ['', choice.value, choice.label])
@@ -957,7 +959,11 @@ const agentId = (args: Arguments) => args.target as HostParams<'client/agent'>['
 
 async function showAgent(args: Arguments, io: CommandIo): Promise<number> {
   const client = await open(args, io)
-  try { printAgent(args, io, await client.call('client/agent', { runtime: agentId(args) })); return 0 }
+  try {
+    const cwd = args.cwd === undefined ? undefined : await canonicalProject(args.cwd)
+    printAgent(args, io, await client.call('client/agent', { runtime: agentId(args), ...(cwd === undefined ? {} : { cwd }) }))
+    return 0
+  }
   finally { client.close() }
 }
 

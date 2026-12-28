@@ -63,20 +63,27 @@ const mount = async (
   runtimes: readonly RuntimeInfo[],
   rows: Readonly<Record<string, readonly SessionSummary[]>>,
   more: Partial<AppSnapshot> = {},
-): Promise<{ request: ReturnType<typeof vi.fn>; store: AppStore }> => {
-  const request = vi.fn(async (_method: string, params: { runtimes?: string[]; runtime?: string }) => ({
+  reviewRequest?: (method: string, params: { sessionId: string }) => Promise<unknown>,
+): Promise<{ request: ReturnType<typeof vi.fn>; store: AppStore; connectAs: (status: AppSnapshot['status']) => void }> => {
+  const request = vi.fn(async (method: string, params: { runtimes?: string[]; runtime?: string; sessionId: string }) => method !== 'session/index' && reviewRequest
+    ? reviewRequest(method, params) : ({
     data: (params.runtimes ?? [params.runtime!]).flatMap(runtime => rows[runtime] ?? []),
     nextCursor: null,
   }))
-  const snapshot: AppSnapshot = {
+  let snapshot: AppSnapshot = {
     ...emptySnapshot(),
     status: 'open',
     activeRuntime: runtimes[0]?.id ?? null,
     runtimes: [...runtimes],
     ...more,
   } as AppSnapshot
+  const listeners = new Set<() => void>()
+  const connectAs = (status: AppSnapshot['status']) => {
+    snapshot = { ...snapshot, status }
+    listeners.forEach(notify => notify())
+  }
   const store = {
-    subscribe: () => () => {},
+    subscribe: (notify: () => void) => { listeners.add(notify); return () => listeners.delete(notify) },
     getSnapshot: () => snapshot,
     transport: { request },
     unarchiveSession: vi.fn(async () => {}),
@@ -89,11 +96,93 @@ const mount = async (
       </StoreProvider>,
     )
   })
-  return { request, store }
+  return { request, store, connectAs }
 }
 
 const button = (label: string): HTMLButtonElement | undefined =>
   [...document.body.querySelectorAll('button')].find((node) => node.textContent?.includes(label))
+const dialogButton = (label: string): HTMLButtonElement | undefined =>
+  [...document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')].find(node => node.textContent === label)
+
+it('lists kept worktrees together while their sizes are still loading', async () => {
+  const rows = ['one', 'two'].map(id => ({
+    ...summary(id, 'fake'),
+    worktree: { path: `/synthetic/worktrees/${id}`, branch: `harnessdesk/${id}`, state: 'kept' as const },
+  }))
+  await mount([runtime('fake', 'Demo Agent')], { fake: rows }, {}, () => new Promise(() => {}))
+  const list = container.querySelector('section[aria-label="Kept worktrees"]')
+  expect(list?.textContent ?? '').toContain('Conversation one')
+  expect(list?.textContent ?? '').toContain('Conversation two')
+  expect(button('Discard')?.disabled).toBe(true)
+})
+
+it('confirms one reviewed batch and names a changed folder among successful discards', async () => {
+  const rows = ['one', 'two', 'three', 'dirty', 'repository', 'in-use', 'detached'].map(id => ({
+    ...summary(id, 'fake'),
+    worktree: { path: `/synthetic/worktrees/${id}`, branch: `harnessdesk/${id}`, state: 'kept' as const },
+  }))
+  const { request } = await mount([runtime('fake', 'Demo Agent')], { fake: rows }, {}, async (method, { sessionId }) => {
+    if (method === 'session/discardIgnoredWorktree') {
+      if (sessionId === 'two') throw new Error('The worktree changed. Review it again.')
+      return null
+    }
+    const modified = sessionId === 'dirty'
+    const holdsRepository = sessionId === 'repository'
+    const inUse = sessionId === 'in-use'
+    const detached = sessionId === 'detached'
+    return { modified, ignored: true, holdsRepository, inUse, detached, bytes: 1024,
+      stamp: modified || holdsRepository || inUse || detached ? null : sessionId }
+  })
+  const shared = container.querySelector<HTMLButtonElement>('button[aria-label="Review Conversation in-use worktree"]')!
+  expect(shared.disabled).toBe(true)
+  expect(shared.closest('[data-slot="row"]')?.textContent).toContain('Only ignored filesIn use1 KBReview')
+  await act(async () => button('Discard 3 · 3 KB')!.click())
+  const dialog = document.querySelector('[role="alertdialog"]')
+  expect(dialog?.textContent).toContain('Discard 3 worktrees?')
+  expect(dialog?.textContent).toContain('3 KB')
+  expect(request.mock.calls.filter(([method]) => method === 'session/discardIgnoredWorktree')).toHaveLength(0)
+  await act(async () => dialogButton('Discard 3')!.click())
+  expect(request.mock.calls.filter(([method]) => method === 'session/discardIgnoredWorktree').map(([, params]) => params.sessionId))
+    .toEqual(['one', 'two', 'three'])
+  expect(document.body.textContent).toContain('2 of 3 worktrees discarded')
+  expect(document.body.textContent).toContain('Conversation two · Worktree changed')
+  expect(document.querySelector('[title="The worktree changed. Review it again."]')?.textContent).toContain('Conversation two')
+})
+
+it('offers the measured folders while other folders are still being checked', async () => {
+  const rows = ['first', 'waiting'].map(id => ({
+    ...summary(id, 'fake'),
+    worktree: { path: `/synthetic/worktrees/${id}`, branch: `harnessdesk/${id}`, state: 'kept' as const },
+  }))
+  await mount([runtime('fake', 'Demo Agent')], { fake: rows }, {}, async (_method, { sessionId }) => sessionId === 'waiting'
+    ? new Promise(() => {})
+    : { modified: false, ignored: true, detached: false, bytes: 1024, stamp: 'first' })
+  const action = container.querySelector<HTMLButtonElement>('section[aria-label="Kept worktrees"] [data-slot="section-head"] button')
+  expect(action?.disabled).toBe(false)
+  expect(action?.textContent).toBe('Discard 1 · 1 KB…')
+})
+
+it('checks whether the folder went after a discard reply was lost', async () => {
+  const row = { ...summary('lost-reply', 'fake'),
+    worktree: { path: '/synthetic/worktrees/lost-reply', branch: 'harnessdesk/lost-reply', state: 'kept' as const } }
+  const { request, connectAs } = await mount([runtime('fake', 'Demo Agent')], { fake: [row] }, {}, async method => {
+    if (method === 'session/discardIgnoredWorktree') {
+      connectAs('reconnecting')
+      throw Object.assign(new Error('The connection to HarnessDesk was lost.'), { unanswered: true })
+    }
+    if (method === 'session/discardWorktreeStatus') return 'removed'
+    return { modified: false, ignored: true, detached: false, bytes: 1024, stamp: 'lost-reply' }
+  })
+  const action = container.querySelector<HTMLButtonElement>('section[aria-label="Kept worktrees"] [data-slot="section-head"] button')
+  await act(async () => action!.click())
+  await act(async () => dialogButton('Discard 1')!.click())
+  expect(document.body.textContent).toContain('Checking discard')
+  expect(request.mock.calls.some(([method]) => method === 'session/discardWorktreeStatus')).toBe(false)
+  await act(async () => connectAs('open'))
+  expect(request).toHaveBeenCalledWith('session/discardWorktreeStatus',
+    { runtime: 'fake', sessionId: 'lost-reply', path: row.worktree.path }, expect.anything())
+  expect(document.body.textContent).toContain('1 worktree discarded')
+})
 
 const type = (value: string): void => {
   const field = document.body.querySelector('input')
@@ -237,7 +326,7 @@ it('names kept worktrees on the label line and confirms the inventory before dis
   const row = { ...summary('kept', 'fake'), worktree: { path: '/synthetic/worktrees/task', branch: 'harnessdesk/task', state: 'kept' as const } }
   const { request } = await mount([runtime('fake', 'Demo Agent')], { fake: [row] })
   expect(document.body.textContent).toContain('Worktree kept')
-  expect(request).toHaveBeenCalledWith('worktree/changes', { path: row.worktree.path })
+  expect(request).toHaveBeenCalledWith('session/keptWorktreeReview', { runtime: 'fake', sessionId: 'kept' }, { signal: expect.any(AbortSignal) })
   expect(request.mock.calls.some(([method]) => method === 'session/worktreePreview')).toBe(false)
   request.mockImplementation(async (method: string) => method === 'session/worktreePreview'
     ? { changes: { modified: 1, untracked: 0, unpushedCommits: 0, files: ['tracked.txt'], ignored: ['.env', 'ignored/'], ignoredCount: 2 }, stamp: 'preview-1' }

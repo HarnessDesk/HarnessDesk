@@ -528,18 +528,29 @@ export const App = () => {
   // A hand-off brings its page to the front, in the in-app pane only.
   useFrontBrowserHandoffs(snapshot.approvals, snapshot.browserPrefs.placement, store)
 
-  // The desktop shell prepares the agent's retained browser tab before a
-  // command and waits for a paint. The person's selected pane stays in place.
+  // The desktop shell prepares the named guest before fronted commands.
+  // Captures separately ask for the page to be laid out to draw.
   useEffect(() => {
     const bridge = desktop()
     const offShow = bridge?.onBrowserShow?.(({ url, profile }) =>
       store.openBrowser(url === 'about:blank' ? undefined : url, { profile, driven: true })) ?? (() => {})
     const offClose = bridge?.onBrowserClose?.(({ profile }) => store.closeBrowser(profile, { agent: true })) ?? (() => {})
-    const offFocus = bridge?.onBrowserFocus?.(({ profile, request }) => {
-      store.focusDrivenBrowserTab(profile)
-      afterPaint(() => bridge.browserFocused?.(request))
-    }) ?? (() => {})
     const painter = guestPainter()
+    const offFocus = bridge?.onBrowserFocus?.(({ profile, request, webContentsId, requiresVisible }) => {
+      const placement = painter.placement(webContentsId)
+      if (placement === 'closed') {
+        bridge.browserFocused?.(request, 'The browser page is closed. Open this conversation’s Browser pane and try again.')
+        return
+      }
+      if (placement === 'parked' && requiresVisible) {
+        bridge.browserFocused?.(request, 'This conversation’s browser is out of view. Select the conversation and open its Browser pane, then try again.')
+        return
+      }
+      store.focusDrivenBrowserTab(profile)
+      // The command targets the guest we just checked. A frame here would be
+      // of the desk, and can stop arriving while the guest still takes input.
+      bridge.browserFocused?.(request)
+    }) ?? (() => {})
     const offPaint = bridge?.onBrowserPaint?.(({ request, webContentsId, on }) => {
       const moved = painter.hold(webContentsId, on)
       if (!on) return
@@ -577,6 +588,7 @@ export const App = () => {
   useEffect(() => onWindowReturn(() => {
     void store.refreshCatalogIfStale()
     void store.lookAgainIfMissing()
+    void store.loadWaitingDraftOptions()
   }), [store])
 
   // The window title tracks the session so it is meaningful in Mission Control

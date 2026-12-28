@@ -91,6 +91,27 @@ test('a page opened where it can be seen comes back with a screenshot', async ()
   assert.match(parts[0]!.text ?? '', /Opened — A page/)
 })
 
+test('a missing picture after a page action still reports the action', async () => {
+  const tools = withBrowser({
+    open: async (url: string) => ({ url, title: 'A page' }),
+    fill: async () => ({ filled: true }),
+    history: async () => {},
+    upload: async () => {},
+    signIn: async () => ({ site: 'example.com', username: 'dev@example.com', filled: ['username'] }),
+    screenshot: async () => { throw new Error('The page could not draw.') },
+  })
+  for (const [name, args, note] of [
+    ['browser_open', { url: 'https://example.com/' }, 'Opened'],
+    ['browser_fill', { ref: 'ref_1', value: 'fixture' }, 'Filled ref_1 — {"filled":true}'],
+    ['browser_page', { action: 'reload' }, 'Reloaded'],
+    ['browser_page', { action: 'upload', ref: 'ref_1', files: ['/fixture'] }, 'Handed 1 file(s) to ref_1'],
+    ['browser_sign_in', { username: 'dev@example.com' }, 'Filled username on example.com as dev@example.com'],
+  ] as const) {
+    assert.deepEqual(await tools.get(name)!.execute(args), [{ type: 'text', text: `${note}\nThe screenshot could not be taken.` }])
+  }
+  await assert.rejects(tools.get('browser_screenshot')!.execute({}), /The page could not draw/)
+})
+
 test('page emulation exposes touch and density and describes the settled page size and fit', async () => {
   const calls: unknown[] = []
   const tools = withBrowser({
@@ -111,7 +132,7 @@ test('page emulation exposes touch and density and describes the settled page si
     { type: 'text', text: 'The page is now 916 x 576, shown at 43% in the pane. Screenshots and clicks use the full size.' },
     { type: 'image', url: 'data:image/png;base64,AAAA', mimeType: 'image/png' },
   ])
-  assert.deepEqual(await tool.execute({ action: 'emulate', reset: true }), [{ type: 'text', text: 'The page is now 768 x 1024.' }])
+  assert.deepEqual(await tool.execute({ action: 'emulate', reset: true, shot: 'none' }), [{ type: 'text', text: 'The page is now 768 x 1024.' }])
 })
 
 test('page emulation names the screenshot pixels a click is aimed in when they are not the page pixels', async () => {

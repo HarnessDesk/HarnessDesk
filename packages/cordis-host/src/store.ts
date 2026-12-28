@@ -29,6 +29,10 @@ import { canonicalScopeQuery, canonicalWorkspaceScope } from './workspace-scope.
 
 export type ToolExecutor = (args: unknown, scope: ScopeQuery) => Promise<ToolResult> | ToolResult
 
+/** Set by host dispatch for the resolved tool. The symbol stays in the parent process. */
+export const DESK_TOOL_INSPECTION = Symbol('deskToolInspection')
+export type DeskHookInvocation = HookInvocation & { readonly [DESK_TOOL_INSPECTION]?: boolean }
+
 export type HookHandler = (
   invocation: HookInvocation,
 ) => Promise<HookVerdictLike> | HookVerdictLike

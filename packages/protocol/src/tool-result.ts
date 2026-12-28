@@ -34,6 +34,14 @@ export type ToolResultReading =
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
+/** The exit code in a shell result, including the success envelope used by some agents. */
+export const shellResultExitCode = (value: unknown): number | undefined => {
+  if (!isRecord(value)) return undefined
+  const result = isRecord(value['success']) ? value['success'] : value
+  const code = result['exitCode'] ?? result['exit_code']
+  return typeof code === 'number' ? code : undefined
+}
+
 /**
  * The mark the ACP adapter leaves where it lifted an image's bytes out of a
  * raw result (`withoutImageBytes`): the picture is already drawn as its own
@@ -110,8 +118,8 @@ const commandOf = (value: unknown): ToolResultReading | null => {
   if (typeof command !== 'string') return null
   const output = value['combinedOutput'] ?? value['formatted_output']
   if (typeof output !== 'string') return null
-  const exitCode = value['exitCode'] ?? value['exit_code']
-  return typeof exitCode === 'number' ? { kind: 'command', command, output, exitCode } : { kind: 'command', command, output }
+  const exitCode = shellResultExitCode(value)
+  return { kind: 'command', command, output, ...(exitCode === undefined ? {} : { exitCode }) }
 }
 
 /** A bare `{output, isError}` pair, carried on every one of some runtimes' results. */
