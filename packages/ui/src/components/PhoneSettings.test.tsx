@@ -974,6 +974,12 @@ it('a browser has its own button: off until the computer can be reached through 
     expect(stopped.box.textContent).toContain(BROWSER_LINK_STOPPED)
     expect(stopped.box.textContent).not.toContain(BROWSER_LINK_NEEDS)
   }
+  // The account offers no connection: signing in and Reachable are done, and the row says what is wrong instead.
+  const unavailable = mount({ ...online, relay: 'unavailable' })
+  expect(buttonNamed(unavailable.box, 'Show link')?.disabled).toBe(true)
+  expect(unavailable.box.textContent).toContain('Your account offers no connection right now; turn Reachable from your phone off and on to ask again.')
+  expect(unavailable.box.textContent).not.toContain(BROWSER_LINK_NEEDS)
+  expect(unavailable.box.textContent).not.toContain(BROWSER_LINK_STOPPED)
   // Still connecting, or out of reach for the moment: the desk makes the link, so the button is on.
   for (const relay of ['connecting', 'unreachable'] as const) expect(buttonNamed(mount({ ...online, relay }).box, 'Show link')?.disabled).toBe(false)
   // Reachable: the button makes a browser's link, and only that.

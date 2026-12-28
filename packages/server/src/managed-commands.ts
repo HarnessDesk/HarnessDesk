@@ -108,6 +108,7 @@ const TIER_WORDS: Readonly<Record<PhoneTier, string>> = { read: 'read', run: 'ru
 const RELAY_WORDS: Readonly<Record<PhoneRelayState, string>> = {
   off: 'off', connecting: 'connecting', connected: 'connected', unreachable: 'the relay cannot be reached',
   replaced: 'another copy of this host took over', refused: 'the account no longer lets this host in',
+  unavailable: 'the account offers no connection right now',
 }
 /** A length, not a clock time: a server's clock is often set to another zone than the person's. */
 const minutesLeft = (at: number) => { const n = Math.max(1, Math.round((at - Date.now()) / 60_000)); return `${n} minute${n === 1 ? '' : 's'}` }

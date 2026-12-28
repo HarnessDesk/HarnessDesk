@@ -4,6 +4,7 @@ import type { PhoneLinkState, PhonePairing } from '@harnessdesk/protocol'
 
 import { Banner, Button, CopyButton, Dialog, Field, FormStack, InlineParts, Input, Row, Text } from '../design'
 import { useStore } from '../state/context'
+import { ACCOUNT_OFFERS_NO_CONNECTION } from './HarnessDeskAccount'
 import { expiresIn, SYSTEM_CLOCK, type PairingClock } from './PhoneSettings'
 import { useAction } from './use-action'
 
@@ -22,7 +23,8 @@ export const CONNECT_STOPPED = 'An assistant reaches this computer through your 
 const notReady = ({ enabled, relay }: PhoneLinkState, reachable: boolean): string | null =>
   !enabled ? (reachable ? CONNECT_NEEDS_MOBILE : CONNECT_NEEDS_BOTH)
     : !reachable ? CONNECT_NEEDS_REACHABLE
-      : relay === 'connecting' || relay === 'connected' || relay === 'unreachable' ? null : CONNECT_STOPPED
+      : relay === 'connecting' || relay === 'connected' || relay === 'unreachable' ? null
+        : relay === 'unavailable' ? ACCOUNT_OFFERS_NO_CONNECTION : CONNECT_STOPPED
 
 /** Whether the account service makes a code for an assistant, which it says itself. Until it does, nothing here names one. */
 export const useAssistantsElsewhere = (): boolean => {

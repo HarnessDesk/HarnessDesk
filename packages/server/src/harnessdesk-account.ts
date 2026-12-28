@@ -19,8 +19,8 @@ import type { CredentialCipher } from './credentials.js'
 import type { StateStore } from './state.js'
 
 /**
- * `relayUrl` and `relayToken` are absent from sessions saved before the relay was used; such a session is renewed when
- * the relay needs it. `relayToken` is the only credential the relay sees: `token` works on the account API.
+ * `relayUrl` and `relayToken` are absent from sessions saved before the relay was used; such a session, like one whose
+ * relay token cannot be used (`reachesRelay`), is renewed when the relay needs it. `relayToken` is the only credential the relay sees: `token` works on the account API.
  */
 interface Session { token: string; expiresAt: number; relayUrl?: string; relayToken?: string }
 
@@ -88,6 +88,13 @@ interface Options {
 }
 /** What a relay token may be: visible ASCII, so it fits an Authorization header as it is. */
 const RELAY_TOKEN = /^[\x21-\x7e]{1,4096}$/
+/**
+ * Whether a session can reach the relay: it names one, with a token that is plain header text (any other could never be
+ * sent) and is not the account token (which must never be). One test both asks the account again and refuses its
+ * answer, so a saved session is never kept for a relay it would be turned down for.
+ */
+const reachesRelay = (session: Session): session is Session & { relayUrl: string; relayToken: string } =>
+  !!session.relayUrl && !!session.relayToken && RELAY_TOKEN.test(session.relayToken) && session.relayToken !== session.token
 /** The wait before a failed background read of the account is tried again; each failure in a row doubles it, up to the cap. */
 const RETRY_SECONDS = 30
 const RETRY_MAX_SECONDS = 15 * 60
@@ -948,14 +955,11 @@ export class HarnessDeskAccount {
   async #relaySession(generation: number, fresh: boolean): Promise<Session & { relayUrl: string; relayToken: string }> {
     if (!this.#secrets?.session || this.#snapshot.status !== 'signedIn') throw new Error('Sign in to HarnessDesk first.')
     const saved = this.#secrets.session
-    const session = await this.#renew(generation, fresh || !saved.relayUrl || !saved.relayToken)
+    const session = await this.#renew(generation, fresh || !reachesRelay(saved))
     if (!session || !this.#current(generation)) throw new Error('This desk signed out.')
-    // A token that is not plain header text could never be sent, and one equal to the account token must never be.
-    if (!session.relayUrl || !session.relayToken || !RELAY_TOKEN.test(session.relayToken) || session.relayToken === session.token) {
-      throw new RelayUnavailableError('The account did not name a relay this desk can use.')
-    }
+    if (!reachesRelay(session)) throw new RelayUnavailableError('The account did not name a relay this desk can use.')
     if (session !== this.#secrets.session && this.#secrets) { this.#secrets = { ...this.#secrets, session }; await this.#persist() }
-    return session as Session & { relayUrl: string; relayToken: string }
+    return session
   }
 
   /**

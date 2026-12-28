@@ -1245,6 +1245,32 @@ test('a relay token that is the account token, or not header text, is no relay t
     r.service.close()
   }
 })
+test('a desk holding a relay token it cannot use asks the account again, after Reachable off and on and after a restart', async () => {
+  for (const [kind, bad] of [['missing', null], ['not header text', 'line\nbreak'], ['the account token', 'fake-desk-session']] as const) {
+    const options: { relayToken: string | null } = { relayToken: bad }
+    const r = await rig(options); await r.service.setReachable(true)
+    await r.service.signIn(); r.approve(); await r.timers.shift()!()
+    const asked = () => r.calls.filter(call => call.path === '/v1/desk/session').length
+    const toggle = async () => { await r.service.setReachable(false); await r.service.setReachable(true) }
+    await assert.rejects(r.service.relayAccess(), RelayUnavailableError, kind)
+    let before = asked()
+    await toggle()
+    await assert.rejects(r.service.relayAccess(), RelayUnavailableError, kind)
+    assert.equal(asked(), before + 1, `${kind}: the account is asked again while it still answers the same`)
+    r.service.close()
+    // A restart reads what sign-in saved, and the account now gives a good one.
+    const restarted = new HarnessDeskAccount({ state: r.state, cipher: r.cipher, cloudUrl: 'https://cloud.example.com', now: () => 1_000_000, fetch: r.request, changed: () => {} })
+    await restarted.status()
+    options.relayToken = 'fake-relay-session'
+    before = asked()
+    await restarted.setReachable(false); await restarted.setReachable(true)
+    assert.equal((await restarted.relayAccess()).token, 'fake-relay-session', kind)
+    assert.equal(asked(), before + 1, kind)
+    await restarted.relayAccess()
+    assert.equal(asked(), before + 1, `${kind}: a good one is kept and not asked for again`)
+    restarted.close()
+  }
+})
 test('a phone invite names the account service and the relay, and ends when the cloud says', async () => {
   const r = await rig(); await r.service.setReachable(true)
   await r.service.signIn(); r.approve(); await r.timers.shift()!()

@@ -678,14 +678,19 @@ describe('the relay link', () => {
     assert.equal(states.includes('off'), false)
   })
 
-  test('an account that names no relay leaves the link off instead of asking again and again', async () => {
+  test('an account that names no relay is said to be unavailable, not off, and is not asked again and again', async () => {
     let calls = 0
     startLink({ credentials: async () => { calls++; throw new RelayUnavailableError('no relay') }, maxBackoffMs: 20 })
-    await until(() => link!.state === 'off', 'off')
+    await until(() => states.length === 2, 'the link to stop trying')
     await new Promise(r => setTimeout(r, 100))
     assert.equal(calls, 1)
-    assert.deepEqual(states, ['connecting', 'off'])
+    assert.deepEqual(states, ['connecting', 'unavailable'])
     assert.equal(relay.desks.length, 0)
+    // Switched off reads as off again, and switched on asks the account again.
+    link!.stop()
+    link!.start()
+    await until(() => calls === 2 && link!.state === 'unavailable', 'the account to be asked again')
+    assert.deepEqual(states, ['connecting', 'unavailable', 'off', 'connecting', 'unavailable'])
   })
 
   test('a phone the relay names with something other than a device id is never attached', async () => {

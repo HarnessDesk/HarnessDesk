@@ -1,5 +1,5 @@
 import { FeatureSettings } from './FeatureSettings'
-import { HarnessDeskMobileSection } from './HarnessDeskAccount'
+import { ACCOUNT_OFFERS_NO_CONNECTION, HarnessDeskMobileSection } from './HarnessDeskAccount'
 import { PhoneAppRow } from './PhoneApp'
 import { useSnapshot } from '../state/context'
 import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
@@ -402,7 +402,7 @@ export const PhoneSettings = ({ state, pairing, error, busy, onPair, onRevoke, o
         browser says later changes it. It reads, and its link carries no address on this network. */}
     <Section title="Add a browser">
       <Rows>
-        <Row title="Browser link" desc={state.relay === 'off' ? BROWSER_LINK_NEEDS : !browserReady ? BROWSER_LINK_STOPPED : forBrowser && gone ? LINK_GONE[gone] : forBrowser && live ? <PairingCountdown pairing={live} clock={clock} /> : BROWSER_LINK_DESC}
+        <Row title="Browser link" desc={state.relay === 'off' ? BROWSER_LINK_NEEDS : state.relay === 'unavailable' ? ACCOUNT_OFFERS_NO_CONNECTION : !browserReady ? BROWSER_LINK_STOPPED : forBrowser && gone ? LINK_GONE[gone] : forBrowser && live ? <PairingCountdown pairing={live} clock={clock} /> : BROWSER_LINK_DESC}
           control={<Button variant="outline" disabled={busy || !browserReady} onClick={() => onPair('browser')}>{shown && forBrowser ? 'New link' : 'Show link'}</Button>} />
         {live && forBrowser && <Row title="Paste it on the HarnessDesk website" desc={<CodeText size="inherit"><span className="select-all break-all" data-slot="browser-link">{live.url}</span></CodeText>}
           control={<CopyButton text={live.url} label="Copy the browser link" caption="Copy link" onError={onCopyFailed} />} />}
