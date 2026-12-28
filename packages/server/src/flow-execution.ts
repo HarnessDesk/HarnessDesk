@@ -3165,22 +3165,20 @@ export class FlowExecutions {
     const own = run.rounds.findLast(round => round.role === reviewed.role && round.n <= reviewed.n && !round.cause.endsWith(`:${REVIEW_AGAIN_RULE}`)) ?? reviewed
     const words = this.#thenOf(run, own) ?? then
     if (!namesEvidence(words.title) && !namesEvidence(words.detail)) return { then: words, evidence: reviewed.evidence }
-    const filled = (ids: readonly string[]): string | null | undefined => {
-      const values = evidenceValues(facts.filter(view => ids.includes(view.record.id)).map(view => view.record))
-      try {
-        renderEvidence(words.title, values)
-        return words.detail ? renderEvidence(words.detail, values) : null
-      } catch { return undefined }
+    const said = [words.title, words.detail].filter(Boolean).join('\n\n')
+    const filled = (ids: readonly string[]): string | null => {
+      try { return renderEvidence(said, evidenceValues(facts.filter(view => ids.includes(view.record.id)).map(view => view.record))) }
+      catch { return null }
     }
     const cause = /^after:(\d+):(.+)$/.exec(own.cause)
     const before = cause && run.rounds.find(round => round.n === Number(cause[1]))
     const rule = before && policyOf(run).rules.find(one => one.id === cause[2] && one.on === before.role)
     const now = rule ? await this.#guard(run, before, rule) : null
-    if (now?.state === 'matched' && filled(now.evidence) !== undefined) return { then: words, evidence: now.evidence }
+    if (now?.state === 'matched' && filled(now.evidence) !== null) return { then: words, evidence: now.evidence }
     return { evidence: reviewed.evidence, then: { ...words, title: 'Review the change as it is now', detail: [
       `The branch has moved since ${approved.slice(0, 7)} was approved. Review the commit it is at now. A commit named below is an earlier one.`,
-      filled(own.evidence),
-    ].filter(Boolean).join('\n\n') } }
+      filled(own.evidence) ?? said.replace(/\{\{\s*evidence\.[^{}]*\}\}/g, '(no longer recorded)'),
+    ].join('\n\n') } }
   }
 
   /**
@@ -3258,7 +3256,7 @@ export class FlowExecutions {
     }
   }
 
-  /** A person authorizes one pass through its check, review and next decision. */
+  /** A person authorizes one pass through its checks and review to their next decision, whichever way the Flow takes there. */
   #personRequestOf(run: StoredFlowExecution, cause: string, role: string): number | undefined {
     const after = /^after:(\d+):(.+)$/.exec(cause)
     if (!after) return undefined
@@ -3270,8 +3268,14 @@ export class FlowExecutions {
     if (!origin || !request) return undefined
     const follow = request.follow ?? (request.revision ? [request.revision.reviewer] : [])
     const route = [request.then.role, ...follow, origin.role]
-    const index = route.indexOf(previous.role)
-    return index >= 0 && route[index + 1] === role ? origin.n : undefined
+    // The request ends where it was made. What follows that person's answer, and a new repair, are the Flow's own.
+    if (previous.role === origin.role) return undefined
+    if (policyOf(run).roles.some(one => one.id === role && one.kind === 'agent') && bindingsFor(run, role).some(writes)) return undefined
+    // The Flow may take another way than last time: a step further on, or one that was not on it. Such a step belongs to
+    // the request once, and so does the way back from it. Going round again is the Flow's own.
+    const next = route.indexOf(role)
+    if (next >= 0) return next > route.indexOf(previous.role) ? origin.n : undefined
+    return run.rounds.some(round => round.n > origin.n && round.personRequested === origin.n && round.role === role) ? undefined : origin.n
   }
 
   /** What opened a round: the seed, the rule its `after:` cause names, or an earlier "Review again". Null when none can be read. */

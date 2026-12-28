@@ -587,7 +587,7 @@ rules:
 budget: { rounds: 5, without-progress: 5 }
 `
 
-/** The check can bring a person instead of the reviewer, whose card names the commit that was checked. One step stands between the reviewer and the person. */
+/** The check can bring a person instead of the reviewer, whose card names the commit that was checked. One step stands between the reviewer and the person, and one more for a large change. */
 const NAMES_CHECK = `version: 2
 name: Check, review and measure
 roles:
@@ -596,6 +596,7 @@ roles:
   look: { kind: person, outcomes: [stop] }
   review: { kind: agent, uses: [code-reviewer], grant: read, independentOf: [write] }
   size: { kind: check, run: "test $(wc -c < attempt.txt) -lt 100", exits: { 0: pass }, otherwise: fail }
+  deep: { kind: check, run: "test -s attempt.txt", exits: { 0: pass }, otherwise: fail }
   merge: { kind: person, outcomes: [merged, dropped], review: true }
 complete: { merge: [merged, dropped], look: [stop] }
 seed: { role: write, title: Write the change }
@@ -606,6 +607,8 @@ rules:
   - { id: repair-work, on: review, when: { any: [request-changes] }, then: { role: write, title: Answer the review } }
   - { id: size-it, on: review, when: { every: [approve], evidence: [{ review: approve }] }, then: { role: size, title: Look at its size } }
   - { id: handoff, on: size, when: { every: [pass] }, then: { role: merge, title: Merge into main } }
+  - { id: larger, on: size, when: { any: [fail] }, then: { role: deep, title: Look at a large change } }
+  - { id: large-handoff, on: deep, when: { every: [pass] }, then: { role: merge, title: Merge into main } }
 budget: { rounds: 5, without-progress: 5 }
 `
 
@@ -647,16 +650,16 @@ test('Review again alone opens on the branch as it is now, and what follows belo
   await review(d, reader!, 'approve', approved)
   let asked = await gate()
   const checked = approved
-  for (const text of ['moved by hand', 'moved again']) {
+  for (const text of ['moved by hand', 'moved again '.repeat(12)]) {
     await writeFile(join(lane, 'attempt.txt'), `${text}\n`)
-    await git(lane, 'commit', '-qam', text)
+    await git(lane, 'commit', '-qam', 'move the branch')
     const moved = await git(lane, 'rev-parse', 'HEAD')
     await d.host.call('flow/review/again', { run: run.id, card: asked.id })
     const [again] = await claimed(d, run.goal, 'review', 1)
     assert.equal(again!.title, 'Review the change as it is now')
     assert.match(again!.detail ?? '', new RegExp(`has moved since ${approved.slice(0, 7)} was approved`))
     // What the card named stays true of the commit it was said of.
-    assert.match(again!.detail ?? '', new RegExp(`The check passed at ${checked}\\. Look at the error paths\\.`))
+    assert.match(again!.detail ?? '', new RegExp(`Review ${checked}\\n\\nThe check passed at ${checked}\\. Look at the error paths\\.`))
     await review(d, again!, 'approve', moved)
     asked = await gate()
     approved = moved
@@ -666,6 +669,6 @@ test('Review again alone opens on the branch as it is now, and what follows belo
   await d.host.call('flow/review/decide', { run: run.id, card: asked.id, candidate: attempt!.id, verdict: 'dropped' })
   assert.deepEqual((await settled(d, run.id)).rounds.map(round => [round.role, round.personRequested ?? null]), [
     ['write', null], ['lint', null], ['review', null], ['size', null], ['merge', 5],
-    ['review', 5], ['size', 5], ['merge', 5], ['review', 8], ['size', 8], ['merge', 8],
+    ['review', 5], ['size', 5], ['merge', 5], ['review', 8], ['size', 8], ['deep', 8], ['merge', 8],
   ])
 })

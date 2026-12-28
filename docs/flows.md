@@ -1382,7 +1382,8 @@ feedback. The writer receives those words on a card starting from the approved
 commit, and the same steps follow on the revised commit. A person who stands
 between the writer and this step is asked again there, by the Flow's own rules.
 The Run still pauses for pending findings before returning the next
-approval to you. The requested pass uses none of the automatic round budget.
+approval to you. The requested pass uses none of the automatic round budget,
+also when the Flow takes it past a step that the last pass did not need.
 Any further repair the Flow starts on its own uses its ordinary budget.
 The separate limits on unattended trigger work still apply.
 

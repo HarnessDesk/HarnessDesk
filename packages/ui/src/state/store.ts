@@ -3918,7 +3918,8 @@ export class AppStore {
     this.closeBrowser(profile)
     const here = this.#snapshot.workspace?.path
     const changed = Object.entries(this.#layouts ?? {}).flatMap(([path, raw]) => {
-      if (path === here) return []
+      // One saved with panels in places they no longer open in is moved over whole when its folder is opened, never half here.
+      if (path === here || strayPanels(raw).length || strayTerminals(raw).length) return []
       const saved = readWorkbench(raw)
       const next = saved && withoutSessionBrowser(saved, profile)
       return next && next !== saved ? [[path, next] as const] : []
@@ -11921,7 +11922,7 @@ export class AppStore {
           : {}
       this.#discardUnsavedStartupChat()
       if (this.#snapshot.workspace) this.#restoreLayout(this.#snapshot.workspace.path)
-      this.#tidyLayouts(this.#snapshot.workspaces)
+      this.#tidyLayouts()
       const savedOptions = preferences['draftDefaultOptions']
       if (typeof savedOptions === 'object' && savedOptions !== null && !Array.isArray(savedOptions)) {
         for (const [runtime, options] of Object.entries(savedOptions)) {
@@ -12222,16 +12223,17 @@ export class AppStore {
   #folderCleared = false
   #recentRead = 0
   #layoutsTidied = false
+  #workspacesRead = false
 
   /**
    * Once a start, when both lists are here: a layout is kept for a folder that is
    * still listed. Each conversation's own worktree saves one, and nothing took it
    * away with the worktree, so the file every pane change writes only grew.
    */
-  #tidyLayouts(workspaces: readonly { readonly path: string }[]): void {
-    if (this.#layoutsTidied || !this.#layouts || !workspaces.length) return
+  #tidyLayouts(): void {
+    if (this.#layoutsTidied || !this.#layouts || !this.#workspacesRead) return
     this.#layoutsTidied = true
-    const listed = new Set(workspaces.map(one => one.path)).add(this.#snapshot.workspace?.path ?? '')
+    const listed = new Set(this.#snapshot.workspaces.map(one => one.path)).add(this.#snapshot.workspace?.path ?? '')
     const kept = Object.entries(this.#layouts).filter(([path]) => listed.has(path))
     if (kept.length !== Object.keys(this.#layouts).length) {
       this.#layouts = Object.fromEntries(kept)
@@ -12253,7 +12255,6 @@ export class AppStore {
         if (owner) looking.add(sessionKey(owner.runtime, owner.sessionId))
       }
     }
-    for (const pane of panes(this.#snapshot.layout.root)) { const key = sessionOf(pane); if (key) looking.delete(key) }
     let cursor: string | undefined
     try {
       while (looking.size) {
@@ -12322,7 +12323,8 @@ export class AppStore {
         if (current?.realPath && workspace?.path === current.realPath) this.#keepWorkbench(this.#snapshot.workbench)
         else this.#restoreLayout(workspace?.path ?? null)
       }
-      this.#tidyLayouts(workspaces)
+      this.#workspacesRead = true
+      this.#tidyLayouts()
       void this.loadWorktrees()
     } catch (error) {
       if (read === this.#recentRead) this.infoNotice('warning', describe(error))
