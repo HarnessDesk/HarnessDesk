@@ -171,3 +171,20 @@ it.each(['C:/work/demo/a\ud800.ts', 'C:\\work\\demo\\\udc00.ts:12', 'src\\a\ud80
   expect(html).toContain('file')
   expect(html).toContain(' after')
 })
+
+it.each([
+  ['file:///C:\\work\\demo\\src\\main.ts:12', 'C:/work/demo/src/main.ts', 12],
+  ['file:///C:/work\\demo\\a.ts:12:4', 'C:/work/demo/a.ts', 12],
+  ['file:///C:/work/demo\\src\\a.ts', 'C:/work/demo/src/a.ts', undefined],
+  ['file:\\\\\\C:\\work\\demo\\a.ts', 'C:/work/demo/a.ts', undefined],
+  ['FILE:///c:\\work\\demo\\a.ts#L3', 'c:/work/demo/a.ts', 3],
+])('still opens %s, a file address written with backslashes', async (href, path, line) => {
+  const result = await opened(href, 'C:\\work\\demo')
+  expect(result.path).toBe(path)
+  expect(result.line).toBe(line)
+})
+
+it.each(['file:///j:\\example.com', 'file%3AC%3A\\a.ts', 'file%3AC:\\work\\demo\\a.ts', 'file:C:\\a.ts', 'file:///C:\\work\\demo\\a.ts', '%43%3A\\a.ts', 'c%3a/a.ts'])('leaves no drive letter as a scheme for %s', async href => {
+  const { kept } = await opened(href, 'C:\\work\\demo')
+  expect(kept ?? '').not.toMatch(/^[a-z]:/i)
+})

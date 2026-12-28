@@ -73,6 +73,8 @@ export const windowsFileHref = (href: string, folder: string | undefined): strin
   // Some text cannot be written into an address (half an emoji, say): decoding and encoding both throw on it.
   try {
     const value = decodeURIComponent(href)
+    // A file address says where it is by itself, and is read as one.
+    if (/^file:/i.test(value)) return null
     const drive = WRITTEN_DRIVE.exec(value)
     // Without a drive: relative only. A leading slash is the drive's root or a server.
     if (!drive && (!value.includes('\\') || /^[\\/]/.test(value))) return null
@@ -81,7 +83,9 @@ export const windowsFileHref = (href: string, folder: string | undefined): strin
     const link = fileLink(encodeURI(drive ? `./${spelled}` : spelled))
     if (!link || link.path.startsWith('/')) return null
     const path = encodeURI(drive ? link.path.slice(2) : link.path)
-    return `${drive ? `file:///${drive[1]}/` : ''}${path}${link.line === undefined ? '' : `:${link.line}`}`
+    const written = `${drive ? `file:///${drive[1]}/` : ''}${path}${link.line === undefined ? '' : `:${link.line}`}`
+    // A drive letter is never left as a scheme, however the reference was spelled.
+    return /^[a-z]:/i.test(written) ? null : written
   } catch { return null }
 }
 /** A relative link follows the owning checkout, never the browser URL. */
