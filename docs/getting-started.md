@@ -294,9 +294,10 @@ the other**), not by shortcut.
 The app ships a `harnessdesk` command for a terminal or a script: list Teams and
 runs, start a flow, watch it, stop it, and answer the cards it addressed to
 you. Choose **HarnessDesk › Install command-line tool…** in the app's menu to
-install the launcher. If your `PATH` includes the launcher's folder but another
-`harnessdesk` comes first, the dialog gives you the launcher's full path. The
-tool needs no separate Node install and never asks for a password.
+install the launcher. If its folder is not on your `PATH` yet, the dialog gives
+you the one line to add. If another `harnessdesk` comes first, the dialog names
+it. If the app cannot tell what your terminal's `PATH` is, it says only where the
+file is. The tool needs no separate Node install and never asks for a password.
 [cli.md](cli.md) has every command, flag and exit code.
 
 ## Plugins
@@ -315,7 +316,7 @@ Two are worth knowing about immediately:
 - **Web** starts with an empty host allowlist and does nothing until you add a
   host. That friction is deliberate.
 - **Checkpoints** records a recoverable snapshot before the agent first changes
-  files, using `git stash create` — nothing you can see changes, and `git restore
+  files, as a commit on no branch — nothing you can see changes, and `git restore
   --source <sha> -- .` puts it back.
 
 To write your own, see [extending.md](extending.md).

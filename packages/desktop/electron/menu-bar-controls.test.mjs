@@ -32,6 +32,24 @@ test('application and tray Quit controls send an explicit request from the perso
   assert.deepEqual(calls, ['Quit', 'Quit', 'stop agents', 'Quit'])
 })
 
+// Electron's own Quit item has no key on Windows, and a key there would quit at once when nothing runs.
+for (const [platform, key] of [['darwin', 'CmdOrCtrl+Q'], ['linux', 'CmdOrCtrl+Q'], ['win32', undefined]]) {
+  test(`the application menu's Quit ${key ? `answers ${key}` : 'has no key'} on ${platform}`, () => {
+    const calls = []
+    const sandbox = {
+      process: { platform }, menuBarVisible: false,
+      updateMenuItem: null, commandLineTool: { available: false },
+      Menu: { buildFromTemplate: value => value, setApplicationMenu: value => { sandbox.menu = value } },
+      quitController: { quitFromUser: () => calls.push('Quit') },
+    }
+    vm.runInNewContext(`${section('const buildMenu = () => {', '/**')}\nbuildMenu()`, sandbox)
+    const quit = sandbox.menu[0].submenu.find(item => item.label === 'Quit HarnessDesk')
+    assert.equal(quit.accelerator, key)
+    quit.click()
+    assert.deepEqual(calls, ['Quit'], 'the item itself still quits')
+  })
+}
+
 test('View restores the menu bar item without requiring the missing item itself', () => {
   const choices = []
   const sandbox = {

@@ -139,7 +139,7 @@ import { surfaceFor } from '../lib/notice-policy'
 import { useActiveSession, useSessionKey, useSnapshot, useStore } from '../state/context'
 import { LEAD_MESSAGE_PREFIX, isLeadMessageSource, leadMessageKey, leadMessageWords, isAgentMessageSource, splitContextContent, wrapContext } from '../lib/context-envelope'
 import { drawsAsImage, isRenderableImageUrl, unshownImage } from '../lib/images'
-import { Markdown } from './Markdown'
+import { Markdown, MarkdownFolder } from './Markdown'
 import { Publication } from './Publication'
 import styles from './Items.module.css'
 
@@ -1798,7 +1798,9 @@ export const ItemView = ({
   return (
     <ItemRegister.Provider value={register}>
       <FindRevealContext.Provider value={reveal}>
-        <TurnItem register={register} className={styles.item}>{body}</TurnItem>
+        <MarkdownFolder.Provider value={root}>
+          <TurnItem register={register} className={styles.item}>{body}</TurnItem>
+        </MarkdownFolder.Provider>
       </FindRevealContext.Provider>
     </ItemRegister.Provider>
   )
