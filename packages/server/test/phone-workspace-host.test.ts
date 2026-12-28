@@ -1161,7 +1161,11 @@ test('phone and browser can reply to a seated Team member while its Team stands'
   assert.deepEqual(said, ['Check the pause first', 'Then check resume'])
   // A second seat of the same Agent gets a name of its own on the phone, in the order the seats joined.
   const secondSeat = await host.call('goal/seat', { goal: goal.goal.id, agent: 'fixer' })
-  const team = (await phoneCall(host, 'workspace/read', {})).items.find((item: any) => item.kind === 'team' && item.id === goal.goal.id)
+  const teamNow = async () => (await phoneCall(host, 'workspace/read', {})).items.find((item: any) => item.kind === 'team' && item.id === goal.goal.id)
+  let team = await teamNow()
+  // The index records which Team a new seat is on a moment after it joins; until then no phone may open it.
+  for (let i = 0; i < 100 && !team.team.workers[1]?.session; i++) { await new Promise(resolve => setTimeout(resolve, 20)); team = await teamNow() }
+  assert.equal(team.team.workers[1]?.session, `${secondSeat.session.runtime}:${secondSeat.session.sessionId}`)
   assert.deepEqual(team.team.workers.map((worker: any) => worker.title), ['Fixer 1', 'Fixer 2'])
   // A seat record with no model of its own still names one, from its label's words after the agent.
   assert.ok(team.team.workers.every((worker: any) => typeof worker.seat.model === 'string' && worker.seat.model.length > 0), JSON.stringify(team.team.workers))
