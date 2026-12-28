@@ -53,7 +53,7 @@ it.each(['partial', 'different-body', 'different-metadata', 'old-watermark', 'ot
       if (failure === 'cross-owner') { const release = store.retainTranscript(runtime, id); release() }
       if (failure === 'later-invalidation') handlers.onNotification({ method: 'session/cache-invalidated', params: { runtime, sessionId: id, watermark: { ...newer, sequence: 4, revision: 4 } } })
     }
-    const snapshotBody = failure === 'partial' ? { ...body, partialHistory: true } : failure === 'different-body' ? { ...body, turns: [] } : failure === 'different-metadata' ? { ...body, title: 'Different' } : body
+    const snapshotBody = failure === 'partial' ? { ...body, partialHistory: true } : failure === 'different-body' ? { ...body, turns: [] } : failure === 'different-metadata' ? { ...body, preview: 'Different' } : body
     const watermark = failure === 'old-watermark' ? first : failure === 'other-generation' ? { ...newer, generation: 'other' } : newer
     finish({ session: snapshotBody, watermark, identity })
     expect(await task).toBe(false)

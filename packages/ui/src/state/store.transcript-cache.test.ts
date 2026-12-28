@@ -326,11 +326,11 @@ it.each(['owner', 'event', 'draft', 'pin-aba', 'remove', 'in-place'] as const)(
 it.each(['null', 'missing-sequence', 'wrong-key', 'wrong-identity', 'different-body', 'partial-host', 'active-host', 'richer-local-metadata'] as const)(
   '%s snapshot cannot authorize a transcript', async kind => {
     const runtime = runtimeId('example'), id = sessionId('one'), key = sessionKey(runtime, id)
-    const body: Session = { id, runtime, cwd: '/example', status: { type: 'idle' }, createdAt: 0, updatedAt: 0, itemsLoaded: true, turns: [], ...(kind === 'richer-local-metadata' ? { title: 'Synthetic local title' } : {}) }
+    const body: Session = { id, runtime, cwd: '/example', status: { type: 'idle' }, createdAt: 0, updatedAt: 0, itemsLoaded: true, turns: [], ...(kind === 'richer-local-metadata' ? { preview: 'Synthetic local opening' } : {}) }
     const watermark = { epoch: 'epoch', generation: 'generation', revision: 1, sequence: 1 }
     const identity = fixtureHash(canonicalTranscriptBody(body.turns).canonical)
     const other = { ...body, turns: [{ id: turnId('other'), status: 'completed' as const, items: [] }] }
-    const response = kind === 'null' ? null : { session: kind === 'wrong-key' ? { ...body, id: sessionId('other') } : kind === 'different-body' ? other : kind === 'partial-host' ? { ...body, partialHistory: true } : kind === 'active-host' ? { ...body, status: { type: 'active' } } : kind === 'richer-local-metadata' ? { ...body, title: undefined } : body,
+    const response = kind === 'null' ? null : { session: kind === 'wrong-key' ? { ...body, id: sessionId('other') } : kind === 'different-body' ? other : kind === 'partial-host' ? { ...body, partialHistory: true } : kind === 'active-host' ? { ...body, status: { type: 'active' } } : kind === 'richer-local-metadata' ? { ...body, preview: undefined } : body,
       watermark: kind === 'missing-sequence' ? { epoch: 'epoch', generation: 'generation', revision: 1 } : watermark,
       identity: kind === 'wrong-identity' ? '0'.repeat(64) : identity }
     const store = new AppStore('ws://localhost:0/')
@@ -1374,20 +1374,20 @@ it.each([[undefined, false], [false, undefined]] as const)('accepts archive defa
   expect(store.getSnapshot().sessions.get(key)?.turns).toEqual(base.turns)
 })
 
-/** One conversation of a window, its body held by a Host whose snapshot leaves the archive out, as the real one does. */
+/** One conversation of a window, its body held by a Host whose snapshot leaves the archive out, as the real one does, and a name the agent was not told. */
 const archivable = (mark?: boolean) => {
   const runtime = runtimeId('example'), id = sessionId('one'), key = sessionKey(runtime, id)
   const body: Session = { id, runtime, cwd: '/example', status: { type: 'idle' }, createdAt: 0, updatedAt: 0, itemsLoaded: true,
     turns: [{ id: turnId('turn'), status: 'completed', items: [{ id: itemId('item'), type: 'assistantMessage', text: 'Synthetic saved text' }] }] }
-  const watermark = { epoch: 'epoch', generation: 'generation', revision: 1, sequence: 1 }
+  const host = { session: body, watermark: { epoch: 'epoch', generation: 'generation', revision: 1, sequence: 1 } }
   const identity = fixtureHash(canonicalTranscriptBody(body.turns).canonical)
   const store = new AppStore('ws://localhost:0/')
-  vi.spyOn(store.transport, 'request').mockImplementation((async (method: string) => method === 'session/cache-snapshot' ? { session: body, watermark, identity }
-    : method === 'session/prepare-eviction' ? { ...watermark, identity } : method === 'session/index' ? { data: [], nextCursor: null } : null) as never)
+  vi.spyOn(store.transport, 'request').mockImplementation((async (method: string) => method === 'session/cache-snapshot' ? { ...host, identity }
+    : method === 'session/prepare-eviction' ? { ...host.watermark, identity } : method === 'session/index' ? { data: [], nextCursor: null } : null) as never)
   const handlers = (store.transport as unknown as { handlers: TransportEvents }).handlers
   handlers.onEvent(runtime, { type: 'session/started', session: mark === undefined ? body : { ...body, archived: mark } })
   const { turns: _turns, itemsLoaded: _loaded, ...row } = body
-  return { store, handlers, runtime, id, key, body, held: () => store.getSnapshot().sessions.get(key),
+  return { store, handlers, runtime, id, key, body, row, host, held: () => store.getSnapshot().sessions.get(key),
     /** The index names a row it lists in full, and any other as removed. */
     said: (kind: 'a listed chat' | 'a Team member', archived: boolean) => handlers.onNotification({ method: 'session/indexChanged', params: kind === 'a listed chat'
       ? { upserted: [{ ...row, archived }], removed: [] } : { upserted: [], removed: [{ runtime, id, archived }] } } as never) }
@@ -1421,6 +1421,75 @@ it('an unloaded conversation archived elsewhere while the window was away is arc
   expect(held()).toMatchObject({ archived: true, itemsLoaded: false })
   expect(await store.restoreTranscript(runtime, id)).toBe(true)
   expect(held()).toMatchObject({ archived: true, turns: body.turns })
+})
+
+it.each(['the person', 'another window', 'the agent'] as const)('opens the messages of a chat renamed by %s after they were unloaded', async who => {
+  const { store, handlers, runtime, id, key, body, row, held, host } = archivable()
+  expect(await store.unloadTranscript(runtime, id)).toBe(true)
+  if (who === 'the person') await store.renameSession('Renamed', key)
+  handlers.onNotification({ method: 'session/indexChanged', params: { upserted: [{ ...row, title: 'Renamed' }], removed: [] } } as never)
+  if (who === 'the agent') {
+    // It keeps its own names: the list says it first, and the host's copy of the body has it too.
+    host.session = { ...body, title: 'Renamed' }
+    host.watermark = { ...host.watermark, revision: 2, sequence: 2 }
+    handlers.onEvent(runtime, { type: 'session/title', sessionId: id, title: 'Renamed' }, host.watermark)
+  }
+  expect(await store.restoreTranscript(runtime, id)).toBe(true)
+  expect(held()).toMatchObject({ title: 'Renamed', itemsLoaded: true, turns: body.turns })
+  // And again: the host's copy may never learn the name.
+  expect(await store.unloadTranscript(runtime, id)).toBe(true)
+  expect(await store.restoreTranscript(runtime, id)).toBe(true)
+  expect(held()).toMatchObject({ title: 'Renamed', itemsLoaded: true, turns: body.turns })
+})
+
+it('keeps the name a person gave when the conversation is announced again while its messages are unloaded', async () => {
+  const { store, handlers, runtime, id, body, row, held, host } = archivable()
+  expect(await store.unloadTranscript(runtime, id)).toBe(true)
+  handlers.onNotification({ method: 'session/indexChanged', params: { upserted: [{ ...row, title: 'Renamed', quietSince: 5 }], removed: [] } } as never)
+  host.watermark = { ...host.watermark, revision: 2, sequence: 2 }
+  handlers.onEvent(runtime, { type: 'session/started', session: { ...body, title: 'Renamed', quietSince: 5 } }, host.watermark)
+  await vi.waitFor(() => expect(held()).toMatchObject({ title: 'Renamed', quietSince: 5, itemsLoaded: true, turns: body.turns }))
+})
+
+it('opens the messages of a chat that went quiet, or stopped being quiet, after they were unloaded', async () => {
+  const { store, handlers, runtime, id, body, held } = archivable()
+  for (const quietSince of [5, null]) {
+    expect(await store.unloadTranscript(runtime, id)).toBe(true)
+    handlers.onNotification({ method: 'session/quietChanged', params: { runtime, sessionId: id, quietSince } } as never)
+    expect(await store.restoreTranscript(runtime, id)).toBe(true)
+    expect(held()).toMatchObject({ itemsLoaded: true, turns: body.turns })
+    expect(held()?.quietSince).toBe(quietSince ?? undefined)
+  }
+})
+
+it('an unloaded chat renamed, and no longer quiet, while the window was away says so here and still opens', async () => {
+  const { store, handlers, runtime, id, body, held } = archivable()
+  handlers.onNotification({ method: 'session/quietChanged', params: { runtime, sessionId: id, quietSince: 5 } } as never)
+  expect(await store.unloadTranscript(runtime, id)).toBe(true)
+  handlers.onStatus('reconnecting')
+  handlers.onStatus('open')
+  handlers.onNotification({ method: 'sync', params: { runtimes: [], sessions: [{ ...body, title: 'Renamed', turns: [], itemsLoaded: false }] } } as never)
+  expect(held()).toMatchObject({ title: 'Renamed', itemsLoaded: false })
+  expect(held()?.quietSince).toBeUndefined()
+  expect(await store.restoreTranscript(runtime, id)).toBe(true)
+  expect(held()).toMatchObject({ title: 'Renamed', itemsLoaded: true, turns: body.turns })
+})
+
+it.each(['pin', 'preview', 'folder', 'settings', 'usage'] as const)('opens the messages of a chat whose %s changed after they were unloaded', async field => {
+  const { store, handlers, runtime, id, key, body, row, held, host } = archivable()
+  expect(await store.unloadTranscript(runtime, id)).toBe(true)
+  if (field === 'pin') store.toggleSessionPinned(key)
+  else if (field === 'preview' || field === 'folder') {
+    // The list's row has these too, but the held conversation does not take them from it.
+    handlers.onNotification({ method: 'session/indexChanged', params: { upserted: [{ ...row, ...(field === 'preview' ? { preview: 'Synthetic opening' } : { cwd: '/moved', folderBinding: { path: '/moved' } }) }], removed: [] } } as never)
+  } else {
+    host.watermark = { ...host.watermark, revision: 2, sequence: 2 }
+    const settings = { cwd: '/example', model: 'example-two' }, usage = { total: { totalTokens: 5 } }
+    host.session = { ...body, ...(field === 'settings' ? { settings } : { usage }) } as Session
+    handlers.onEvent(runtime, (field === 'settings' ? { type: 'session/settings', sessionId: id, settings } : { type: 'usage/updated', sessionId: id, usage }) as never, host.watermark)
+  }
+  expect(await store.restoreTranscript(runtime, id)).toBe(true)
+  expect(held()).toMatchObject({ itemsLoaded: true, turns: body.turns })
 })
 
 it('unloads a body whose Host snapshot differs only in the archive', async () => {
@@ -1618,11 +1687,11 @@ it.each(['cross-generation', 'stale-invalidation', 'missing-sequence', 'local-me
     if (cause === 'missing-sequence') handlers.onNotification({ method: 'session/cache-invalidated', params: { runtime, sessionId: id, watermark: { epoch: 'epoch', generation: 'generation', revision: 2 } } } as never)
     if (cause === 'pending-event') handlers.onEvent(runtime, { type: 'item/delta', sessionId: id, turnId: turnId('old'), itemId: itemId('item'), delta: { kind: 'assistantText', text: 'Synthetic unacknowledged' } }, undefined)
     const restoring = store.restoreTranscript(runtime, id)
-    if (cause === 'local-metadata') (store.getSnapshot().sessions.get(key)! as { title?: string | null }).title = 'Synthetic local edit'
+    if (cause === 'local-metadata') (store.getSnapshot().sessions.get(key)! as { preview?: string | null }).preview = 'Synthetic local edit'
     finish({ session: newer, watermark: cause === 'cross-generation' ? { ...next, generation: 'other' } : next, identity: digest(newer) })
     expect(await restoring).toBe(false)
     expect(store.getSnapshot().sessions.get(key)?.itemsLoaded).toBe(false)
-    if (cause === 'local-metadata') expect(store.getSnapshot().sessions.get(key)?.title).toBe('Synthetic local edit')
+    if (cause === 'local-metadata') expect(store.getSnapshot().sessions.get(key)?.preview).toBe('Synthetic local edit')
   },
 )
 
@@ -1729,13 +1798,13 @@ it.each(['invalidation', 'gap', 'removal', 'connection', 'metadata', 'draft-aba'
     if (cause === 'gap') handlers.onEvent(runtime, { type: 'session/title', sessionId: id, title: 'Synthetic newer' }, { ...watermark, revision: 3, sequence: 3 })
     if (cause === 'removal') handlers.onNotification({ method: 'session/removed', params: { runtime, sessionId: id, deleted: true } })
     if (cause === 'connection') handlers.onStatus('reconnecting')
-    if (cause === 'metadata') (store.getSnapshot().sessions.get(key)! as { title?: string }).title = 'Synthetic local edit'
+    if (cause === 'metadata') (store.getSnapshot().sessions.get(key)! as { preview?: string }).preview = 'Synthetic local edit'
     if (cause === 'draft-aba') { store.drafts.setLive(key, { text: 'Synthetic draft', attachments: [] }); store.drafts.setLive(key, { text: '', attachments: [] }) }
     release()
     finish({ session: body, watermark, identity })
     expect(await restoring).toBe(false)
     expect(store.getSnapshot().sessions.get(key)?.itemsLoaded).not.toBe(true)
-    if (cause === 'metadata') expect(store.getSnapshot().sessions.get(key)?.title).toBe('Synthetic local edit')
+    if (cause === 'metadata') expect(store.getSnapshot().sessions.get(key)?.preview).toBe('Synthetic local edit')
   },
 )
 
