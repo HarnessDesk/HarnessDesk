@@ -26,17 +26,28 @@ const starts = (name: string): readonly number[] => {
   return found
 }
 
+/** No row is wide enough for more of a name than this, so no more of one is split into words or measured. */
+const READ = 300
+
+/** The last of `count` steps that fits, each wider than the one before; -1 when none does. */
+const last = (count: number, fits: (step: number) => boolean): number => {
+  let low = -1, high = count
+  while (high - low > 1) {
+    const middle = (low + high) >> 1
+    if (fits(middle)) low = middle
+    else high = middle
+  }
+  return low
+}
+
 /** What is left before a cut, with nothing hanging in front of the ellipsis. */
 const trimmed = (text: string): string => text.replace(/[\s,;:.·–—-]+$/u, '')
 
 /** The longest beginning, a whole word at a time, that `fits`; null when not one word does. */
 const beginning = (text: string, fits: (part: string) => boolean): string | null => {
-  const ends = starts(text).slice(1)
-  for (let index = ends.length - 1; index >= 0; index -= 1) {
-    const part = trimmed(text.slice(0, ends[index]))
-    if (part && fits(part)) return part
-  }
-  return null
+  const read = text.slice(0, READ)
+  const parts = starts(read).slice(1).map((end) => trimmed(read.slice(0, end))).filter(Boolean)
+  return parts[last(parts.length, (step) => fits(parts[step]!))] ?? null
 }
 
 /**
@@ -45,11 +56,11 @@ const beginning = (text: string, fits: (part: string) => boolean): string | null
  */
 export const cutName = (name: string, width: number, measure: (text: string) => number, differs = 0): string => {
   const fits = (text: string): boolean => measure(text) <= width
-  if (fits(name)) return name
+  if (name.length <= READ && fits(name)) return name
   const plain = beginning(name, (part) => fits(`${part}…`))
   if (differs > 0 && (plain?.length ?? 0) <= differs) {
     const rest = name.slice(differs)
-    if (fits(`… ${rest}`)) {
+    if (rest.length <= READ && fits(`… ${rest}`)) {
       const head = beginning(name.slice(0, differs), (part) => fits(`${part} … ${rest}`))
       return head ? `${head} … ${rest}` : `… ${rest}`
     }
@@ -58,10 +69,9 @@ export const cutName = (name: string, width: number, measure: (text: string) => 
   }
   if (plain) return `${plain}…`
   // One word wider than the row: the only cut there is runs through it, between its letters.
-  const parts = letters ? Array.from(letters.segment(name), (part) => part.segment) : Array.from(name)
-  let kept = parts.length
-  while (kept > 0 && !fits(`${parts.slice(0, kept).join('')}…`)) kept -= 1
-  return `${parts.slice(0, kept).join('')}…`
+  const read = name.slice(0, READ)
+  const parts = letters ? Array.from(letters.segment(read), (part) => part.segment) : Array.from(read)
+  return `${parts.slice(0, last(parts.length, (step) => fits(`${parts.slice(0, step + 1).join('')}…`)) + 1).join('')}…`
 }
 
 /**
@@ -70,8 +80,8 @@ export const cutName = (name: string, width: number, measure: (text: string) => 
  * starts with the same word, and when there is nothing left to tell it by.
  */
 export const whereNamesDiffer = (names: readonly string[]): readonly number[] => {
-  const split = names.map((name, index) => {
-    const at = starts(name)
+  const split = names.map((whole, index) => {
+    const name = whole.slice(0, READ), at = starts(name)
     return { index, at, words: at.map((start, word) => name.slice(start, at[word + 1]).trim().toLocaleLowerCase()) }
   })
   const differs = names.map(() => 0)

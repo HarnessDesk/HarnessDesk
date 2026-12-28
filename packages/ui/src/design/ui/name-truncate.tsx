@@ -35,8 +35,9 @@ const NameTruncate = ({ children, differsAt = 0 }: { readonly children: string; 
     return () => { live = false; observer?.disconnect() }
   }, [children, differsAt])
   const drawn = cut?.name === children && cut.differsAt === differsAt && cut.drawn !== children ? cut.drawn : undefined
-  return <span ref={line} data-slot="name-truncate" data-cut={drawn}
-    className="relative block min-w-0 truncate data-cut:text-clip data-cut:[-webkit-text-fill-color:transparent] data-cut:after:absolute data-cut:after:inset-0 data-cut:after:content-[attr(data-cut)] data-cut:after:[-webkit-text-fill-color:currentcolor]">
+  // The name's own direction puts the ellipsis at its end; every row still starts where the list does.
+  return <span ref={line} dir="auto" data-slot="name-truncate" data-cut={drawn}
+    className="relative block min-w-0 truncate text-left data-cut:text-clip data-cut:[-webkit-text-fill-color:transparent] data-cut:after:absolute data-cut:after:inset-0 data-cut:after:content-[attr(data-cut)] data-cut:after:[-webkit-text-fill-color:currentcolor]">
     {children}
     <span ref={ruler} aria-hidden="true" data-part="ruler" className="pointer-events-none invisible absolute left-0 w-max whitespace-pre" />
   </span>

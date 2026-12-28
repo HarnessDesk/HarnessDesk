@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 
 import { cutName, whereNamesDiffer } from './name-cut'
 
@@ -47,4 +47,23 @@ it('cuts inside a word only when not one word fits, and never inside a letter', 
 
 it('ends a name written without spaces between its words', () => {
   expect(cut('发布前检查目录兼容性说明', 7)).toMatch(/^发布前检查?…$|^发布前检查目?录?…$/)
+})
+
+it('measures little of a name nobody could read whole', () => {
+  const long = Array.from({ length: 1500 }, (_, index) => `word${index}`).join(' ')
+  let measured = 0, letters = 0
+  const measure = (text: string) => { measured += 1; letters += text.length; return text.length }
+  expect(cutName(long, 30, measure)).toBe('word0 word1 word2 word3 word4…')
+  expect(cutName(`${long} one`, 30, measure, long.length + 1)).toBe('word0 word1 word2 word3 … one')
+  expect(cutName('x'.repeat(10_000), 30, measure)).toBe(`${'x'.repeat(29)}…`)
+  expect(measured).toBeLessThan(120)
+  expect(letters).toBeLessThan(20_000)
+})
+
+it('splits no more of a long name than it can show to find where two differ', () => {
+  const long = 'a word '.repeat(1500)
+  const split = vi.spyOn(Intl.Segmenter.prototype, 'segment')
+  expect(whereNamesDiffer([`${long}one`, `${long}two`])).toEqual([0, 0])
+  expect(split.mock.calls.every(([text]) => text.length <= 400)).toBe(true)
+  split.mockRestore()
 })

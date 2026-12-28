@@ -55,6 +55,8 @@ test('a name too long for the row is cut between words, and is still the whole n
     expect(row.querySelector('[data-cut]')?.getAttribute('data-cut')).toBe('Checkout summary on … upright')
     expect(row.textContent).toBe(name)
     expect(row.getAttribute('title')).toBe(`${name} · Draft`)
+    // The name's own direction, so a right-to-left one ends in its ellipsis on the left.
+    expect(row.querySelector('[data-cut]')?.getAttribute('dir')).toBe('auto')
     expect(button('Short name').querySelector('[data-cut]')).toBeNull()
     expect(container.querySelector('bdi')).toBeNull()
   } finally { box.mockRestore() }
