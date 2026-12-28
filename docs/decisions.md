@@ -12030,9 +12030,19 @@ of them.
   before, since each may hold helpers.
 - **A sign-in is asked for once.** After an agent says it needs one, its own
   sentence answers every menu, folder and timer, over a restart of the desk too.
-  Sign in, **Refresh models** and the person's own message still reach it. Where a
+  Sign in, **Refresh models**, a key given to it and the person's own message still
+  reach it, and nothing else is asked beside them. Only a refusal counts, never an
+  empty account: some agents open conversations with nobody signed in. Where a
   command can say who is signed in, that is asked at launch as before: it shows
   nobody a page.
+- **A sign-in made in a terminal is seen when the person says so.** The window
+  said it "updates on its own", which it did by asking the agent each time it came
+  back. Where an agent is signed in outside the app it now has a **Check again**
+  button. Rejected: asking on each return, which is the page that opened by itself.
+- **An answer that leaves something out is completed from the first one.** Some
+  agents say less when a conversation is opened again. A model they add shows after
+  a day, on **Refresh models** or with a new version. Rejected: a new conversation
+  for each process, which is the pile this ends.
 - **Nobody at the window, a new chat's options wait.** Another program can open
   projects in a window nobody looks at, and each would have started the selected
   agent. They are read when somebody comes back.

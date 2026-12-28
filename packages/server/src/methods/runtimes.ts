@@ -61,8 +61,8 @@ export const runtimeMethods = {
     assertAbsoluteCwd(params)
     const runtime = ctx.runtimes.resolve(params)
     if (!runtime.defaultSessionOptions) return []
-    return params.fresh
-      ? runtime.defaultSessionOptions(params.cwd, params.values, { fresh: true })
+    return params.fresh || params.starting
+      ? runtime.defaultSessionOptions(params.cwd, params.values, { ...(params.fresh ? { fresh: true } : {}), ...(params.starting ? { starting: true } : {}) })
       : runtime.defaultSessionOptions(params.cwd, params.values)
   },
 

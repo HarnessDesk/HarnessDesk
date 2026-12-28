@@ -4510,6 +4510,12 @@ export class AppStore {
     await this.transport.request('runtime/refreshCatalog', { runtime }).catch(() => null)
   }
 
+  /** The person says they signed in somewhere else: the agent is asked, and who is signed in is read again. */
+  async checkSignIn(runtime: RuntimeId): Promise<void> {
+    await this.readDeclarations(runtime)
+    await this.#askAccounts([runtime], false)
+  }
+
   /** The focus-return version: only when the last answer is old enough to doubt. */
   async refreshCatalogIfStale(): Promise<void> {
     const runtime = this.#snapshot.runtimes.find((entry) => entry.id === this.#snapshot.activeRuntime)
@@ -10942,7 +10948,7 @@ export class AppStore {
       while (this.#pendingDraftSetters[runtime]) await this.#pendingDraftSetters[runtime]
       let revision: number
       do {
-        const checking = this.newSessionDefaultsFor(runtime, cwd)
+        const checking = this.newSessionDefaultsFor(runtime, cwd, { starting: true })
         revision = this.#draftRevisions[runtime]!
         await checking
         // A refresh or a user pick may supersede a pending validation.
@@ -10978,7 +10984,8 @@ export class AppStore {
    * controls — Settings and the composer read one answer.
    */
 
-  async newSessionDefaultsFor(runtime: RuntimeId, cwd: string | null | undefined = this.#snapshot.workspace?.path): Promise<readonly ConfigOption[]> {
+  async newSessionDefaultsFor(runtime: RuntimeId, cwd: string | null | undefined = this.#snapshot.workspace?.path,
+    request: { readonly starting?: boolean } = {}): Promise<readonly ConfigOption[]> {
     // A read must not invalidate a user pick whose answer is still in flight.
     while (this.#pendingDraftSetters[runtime]) await this.#pendingDraftSetters[runtime]
     const revision = this.#nextDraftRevision(runtime)
@@ -10987,7 +10994,8 @@ export class AppStore {
     // Retry discovery through the same resolver; an unread or rejected list
     // is never an accepted set of start values.
     let declared: readonly ConfigOption[]
-    try { declared = await this.transport.request('runtime/sessionDefaults', params) }
+    // Somebody starting a conversation is why an agent that waits for a sign-in is asked again, and once is enough.
+    try { declared = await this.transport.request('runtime/sessionDefaults', { ...params, ...(request.starting ? { starting: true } : {}) }) }
     catch { declared = await this.transport.request('runtime/sessionDefaults', params) }
     if (this.#draftRevisions[runtime] !== revision) return this.#draftOptionsByRuntime[runtime] ?? []
     // Reasoning and other controls can depend on the selected model. Resolve

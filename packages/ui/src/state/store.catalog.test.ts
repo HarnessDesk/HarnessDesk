@@ -44,3 +44,20 @@ it('a window that comes back asks as nobody asking, so that no agent is started 
   await store.refreshCatalogIfStale()
   expect(request.mock.calls).toEqual([['runtime/refreshCatalog', { runtime: agent, background: true }]])
 })
+
+it('a first message has an agent that waits for a sign-in asked again, once, and a menu does not', async () => {
+  const agent = runtimeId('test-runtime')
+  const store = new AppStore('ws://localhost:0/')
+  Object.assign(store.getSnapshot(), { activeRuntime: agent })
+  const request = vi.spyOn(store.transport, 'request').mockImplementation(async method => {
+    if (method === 'runtime/sessionDefaults') throw new Error('Authentication required')
+    return null as never
+  })
+  const asked = () => request.mock.calls.filter(([method]) => method === 'runtime/sessionDefaults').map(([, params]) => (params as { starting?: boolean }).starting === true)
+  await expect(store.newSessionDefaultsFor(agent)).rejects.toThrow('Authentication required')
+  expect(asked()).toEqual([false, false])
+  request.mockClear()
+  expect(await store.newSession({ runtime: agent })).toBeNull()
+  expect(asked()).toEqual([true, false])
+  expect(request.mock.calls.some(([method]) => method === 'session/create')).toBe(false)
+})

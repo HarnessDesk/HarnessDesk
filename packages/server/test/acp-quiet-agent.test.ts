@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import { AcpRuntime } from '@harnessdesk/adapter-acp'
+import { AcpRuntime, type AcpAgentConfig } from '@harnessdesk/adapter-acp'
 import { findOption, runtimeId, type CatalogRefresh, type ConfigOption, type FlowSeat } from '@harnessdesk/protocol'
 import { seatOptionsProblem } from '../src/seat-options.js'
 import type { HostOptions } from '../src/host.js'
@@ -16,7 +16,8 @@ const PEER = fileURLToPath(new URL('../../../adapter-acp/dist/test/fixtures/fake
 const settle = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms))
 
 /** A desk with an agent that keeps every conversation it is given, offers no way to delete one, and counts its starts. */
-const desk = async (t: TestContext, options: Partial<HostOptions> = {}, env: Record<string, string> = {}, first = false, dir = tempDir('hd-quiet-agent-')) => {
+const desk = async (t: TestContext, options: Partial<HostOptions> = {}, env: Record<string, string> = {}, first = false, dir = tempDir('hd-quiet-agent-'),
+  config: Partial<ConstructorParameters<typeof AcpRuntime>[0]> = {}) => {
   const started = join(dir, 'started.ndjson'), opened = join(dir, 'opened.ndjson'), gate = join(dir, 'gate')
   mkdirSync(gate, { recursive: true })
   const lines = (file: string): any[] => { try { return readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line)) } catch { return [] } }
@@ -24,7 +25,7 @@ const desk = async (t: TestContext, options: Partial<HostOptions> = {}, env: Rec
     id: 'keeper', name: 'Keeper', command: process.execPath, args: [PEER], probeSessionsFile: join(dir, 'probes.jsonl'),
     env: { FAKE_ACP_STORE: join(dir, 'store.json'), FAKE_ACP_STORE_DRAFTS: '1', FAKE_ACP_AGENT_VERSION: '1.0.0', FAKE_ACP_OPENS: opened,
       FAKE_ACP_CONFIG_MODEL_ONLY: '1', FAKE_ACP_CONFIG_MODEL_EFFORT: '1',
-      FAKE_ACP_ASKED: join(dir, 'asked.ndjson'), FAKE_ACP_START_GATE: gate, FAKE_ACP_START_ENTERED: started, ...env },
+      FAKE_ACP_ASKED: join(dir, 'asked.ndjson'), FAKE_ACP_START_GATE: gate, FAKE_ACP_START_ENTERED: started, ...env }, ...config,
   })
   // Beside the agent the desk starts on, or as that one.
   const state = join(dir, 'state')
@@ -137,4 +138,85 @@ test('an agent that asked for a sign-in is left alone until the person does some
   // Refresh is the person asking.
   await again.client.call('runtime/refreshCatalog', { runtime: agent.info.id })
   assert.equal(again.starts(), 2)
+})
+
+/** What a message reads first in a new chat. */
+const starting = async (client: Client, cwd: string): Promise<unknown> => client.call('runtime/sessionDefaults', { runtime: 'keeper', cwd, starting: true })
+
+test('a message is taken to an agent that asked for a sign-in, running or resting, and a sign-in made outside the app is seen by it', async t => {
+  const dir = tempDir('hd-quiet-agent-'), auth = join(dir, 'auth')
+  writeFileSync(auth, 'out')
+  const first = await desk(t, {}, { FAKE_ACP_AUTH_MODE_FILE: auth }, true, dir)
+  const cwd = first.folder('work'), work = first.agent.info.id
+  await ready(first.agent)
+  await first.client.call('runtime/models', { runtime: work })
+  await until(() => first.agent.awaitsSignIn(), 5_000, 'the agent to ask for a sign-in')
+  const refusals = first.asked()
+  await assert.rejects(starting(first.client, cwd), /sign in|authentication/i)
+  assert.equal(first.asked(), refusals + 1, 'asked once more')
+  await first.close()
+
+  const resting = await desk(t, {}, { FAKE_ACP_AUTH_MODE_FILE: auth }, true, dir)
+  // Resting and never answered, it has nothing to read: the conversation itself is what asks.
+  assert.deepEqual(await starting(resting.client, cwd), [])
+  await assert.rejects(resting.client.call('session/create', { runtime: work, options: { cwd } }), /sign in|authentication/i)
+  assert.deepEqual([resting.starts(), resting.asked()], [2, refusals + 2], 'started for the message, and nothing asked beside it')
+  writeFileSync(auth, 'browser')
+  await assert.rejects(defaults(resting.client, cwd), /sign in|authentication/i, 'a menu still waits')
+  await starting(resting.client, cwd)
+  assert.equal(resting.agent.awaitsSignIn(), false)
+  assert.ok((await defaults(resting.client, cwd)).length > 0)
+})
+
+test('an agent that opens conversations with nobody signed in is not taken for one that refused', async t => {
+  const config = { identityIsStatus: true, resolveIdentityStatus: async () => null, resolveIdentity: async () => null }
+  const first = await desk(t, {}, { FAKE_ACP_AUTH_METHODS: '[]' }, true, undefined, config)
+  const cwd = first.folder('work')
+  await ready(first.agent)
+  await first.client.call('session/create', { runtime: first.agent.info.id, options: { cwd } })
+  assert.deepEqual((await first.client.call('runtime/account', { runtime: first.agent.info.id }) as { accounts: unknown[] }).accounts, [])
+  await first.close()
+  const again = await desk(t, {}, { FAKE_ACP_AUTH_METHODS: '[]' }, true, first.dir, config)
+  assert.equal(again.agent.awaitsSignIn(), false)
+  assert.ok((await defaults(again.client, cwd)).length > 0)
+})
+
+test('a key given to a resting agent is reason enough to ask it again, also after a restart of the desk', async t => {
+  let key: string | undefined
+  const config = { secrets: [{ env: 'HD_FAKE_KEY', label: 'Fake key', optional: true, acpMethod: 'api-key' }], resolveSecret: (name: string) => name === 'HD_FAKE_KEY' ? key : undefined }
+  const env = { FAKE_ACP_AUTH_METHODS: JSON.stringify([{ id: 'browser', name: 'Browser' }, { id: 'api-key', name: 'Key' }]), FAKE_ACP_AUTH_REQUIRED: '1' }
+  for (const restart of [false, true]) {
+    key = undefined
+    const first = await desk(t, { idleStopMs: 60 }, env, true, undefined, config)
+    const cwd = first.folder('work')
+    await ready(first.agent)
+    await assert.rejects(defaults(first.client, cwd), /sign in|authentication/i)
+    await until(() => first.agent.health().state === 'idle', 8_000, 'the agent to rest')
+    key = 'placeholder'
+    assert.deepEqual(await first.client.call('runtime/apiKey/store', { runtime: first.agent.info.id, methodId: 'apiKey:HD_FAKE_KEY', value: key }), { applied: 'deferred' })
+    if (restart) await first.close()
+    const now = restart ? await desk(t, {}, env, true, first.dir, config) : first
+    // What a menu does as it opens.
+    await defaults(now.client, cwd)
+    await now.client.call('runtime/warm', { runtime: now.agent.info.id })
+    await ready(now.agent)
+    assert.ok((await defaults(now.client, cwd)).length > 0)
+    await now.close()
+  }
+})
+
+test('pressing Sign in on a resting agent opens no conversation beside the sign-in', async t => {
+  const env = { FAKE_ACP_AUTH_REQUIRED: '1', FAKE_ACP_AUTH_METHODS: JSON.stringify([{ id: 'browser', name: 'Browser' }]), FAKE_ACP_AUTH_MS: '400' }
+  const first = await desk(t, {}, env, true)
+  await ready(first.agent)
+  await first.client.call('runtime/models', { runtime: first.agent.info.id })
+  await until(() => first.agent.awaitsSignIn(), 5_000, 'the agent to ask for a sign-in')
+  await first.close()
+  const again = await desk(t, {}, env, true, first.dir)
+  const before = again.asked()
+  await again.client.call('runtime/login', { runtime: again.agent.info.id, method: 'acp:browser' })
+  await settle(250)
+  assert.equal(again.asked(), before)
+  await settle(400)
+  assert.ok((await again.client.call('runtime/models', { runtime: again.agent.info.id }) as unknown[]).length > 0, 'signed in, it says what it offers')
 })

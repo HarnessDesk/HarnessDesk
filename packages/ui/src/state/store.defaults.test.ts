@@ -27,7 +27,7 @@ it('discovers folderless recommendations instead of the open project defaults fo
   expect(request.mock.calls.find(([method]) => method === 'session/create')?.[1])
     .toEqual({ runtime, options: { options: { model: 'current' } } })
   expect(request.mock.calls.filter(([method]) => method === 'runtime/sessionDefaults').map(([, params]) => params))
-    .toEqual([{ runtime }, { runtime, values: { model: 'current' } }])
+    .toEqual([{ runtime, starting: true }, { runtime, values: { model: 'current' } }])
 })
 
 it.each(['missing', 'different choices'] as const)('keeps saved reasoning for the saved model when discovery has %s', async (discovery) => {
@@ -428,7 +428,7 @@ it('validates saved picks again at session creation before sending any start opt
   await store.newSession({ runtime, cwd: '/workspace' })
   const create = request.mock.calls.find(([method]) => method === 'session/create')
   expect(create?.[1]).toEqual({ runtime, options: { cwd: '/workspace' } })
-  expect(request.mock.calls.filter(([method]) => method === 'runtime/sessionDefaults').at(-1)?.[1]).toEqual({ runtime, cwd: '/workspace' })
+  expect(request.mock.calls.filter(([method]) => method === 'runtime/sessionDefaults').at(-1)?.[1]).toEqual({ runtime, cwd: '/workspace', starting: true })
   expect(store.getSnapshot().staleDraftDefaults[runtime]).toMatchObject([{ id: 'model', value: 'old' }])
 })
 

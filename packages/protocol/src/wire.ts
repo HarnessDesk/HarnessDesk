@@ -1772,6 +1772,12 @@ export interface HostMethods {
        * display of what a session started with no picks would begin with.
        */
       readonly fresh?: boolean
+      /**
+       * Read for a conversation the person is starting now. An agent that
+       * last said it needs a sign-in is asked again: they may have signed in
+       * somewhere else since.
+       */
+      readonly starting?: boolean
     }
     result: readonly ConfigOption[]
   }

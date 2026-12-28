@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -43,4 +43,25 @@ test('a check the agent never answers holds up its folder for ten seconds and no
   t.mock.timers.tick(10_000)
   t.mock.timers.reset()
   assert.deepEqual(await next, { effort: 'low' })
+})
+
+test('the draft and a check that look for a kept probe at the same moment each get one of their own', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'hd-kept-probe-')), opens = join(dir, 'opens')
+  const start = async (env: Record<string, string> = {}): Promise<AcpRuntime> => {
+    const runtime = new AcpRuntime({ id: 'keeper', name: 'Keeper', command: process.execPath, probeSessionsFile: join(dir, 'probes'),
+      args: [fileURLToPath(new URL('./fixtures/fake-acp-agent.mjs', import.meta.url))],
+      env: { FAKE_ACP_STORE: join(dir, 'store'), FAKE_ACP_STORE_DRAFTS: '1', FAKE_ACP_AGENT_VERSION: '1.0.0', FAKE_ACP_OPENS: opens, FAKE_ACP_CONFIG_MODEL_ONLY: '1', ...env } })
+    t.after(() => runtime.dispose())
+    await runtime.start()
+    return runtime
+  }
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const first = await start()
+  const models = (await first.defaultSessionOptions(dir)).find(option => option.id === 'model')
+  assert.ok(models?.type === 'select')
+  await first.dispose()
+  const again = await start({ FAKE_ACP_LOAD_DELAY_MS: '100' })
+  await Promise.all([again.defaultSessionOptions(dir), again.defaultSessionOptions(dir, { model: models.choices[1]!.value }, { fresh: true })])
+  const opened = readFileSync(opens, 'utf8').trim().split('\n').map(line => JSON.parse(line).method)
+  assert.deepEqual(opened.filter(method => method !== 'session/new').length, 1, `opened again once: ${opened.join(', ')}`)
 })

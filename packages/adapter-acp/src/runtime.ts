@@ -1294,6 +1294,7 @@ export class AcpRuntime implements AgentRuntime {
     this.#restored = null
     this.#lastAccount = null
     this.#signIn = { state: 'unknown' }
+    this.#refused = false
     this.#initialized = null
     this.#historyCache = null
     this.#catalogKnown = false
@@ -1481,6 +1482,8 @@ export class AcpRuntime implements AgentRuntime {
   readonly #sessionConnections = new Map<SessionId, AcpConnection>()
   readonly #pendingForks = new Map<AcpConnection, number>()
   readonly #closing = new Map<SessionId, Promise<void>>()
+  /** Kept probes being opened again: taken, though no session stands for them yet. */
+  readonly #reopening = new Set<SessionId>()
   #sharedReleasePending = false
   #idleStopping: Promise<void> | null = null
   readonly #readRest = new Map<SessionId, ReturnType<typeof setTimeout>>()
@@ -1990,7 +1993,7 @@ export class AcpRuntime implements AgentRuntime {
    * tools and is only logged.
    */
   async #observeToolReach(): Promise<void> {
-    if (!this.#config.toolServer || this.#toolServerRefused || this.#startedSignedOut) return
+    if (!this.#config.toolServer || this.#toolServerRefused || this.#waitsForSignIn) return
     try {
       await this.#useProbe(undefined, async () => {})
     } catch (error) {
@@ -2349,6 +2352,8 @@ export class AcpRuntime implements AgentRuntime {
     // Whatever happens below, the next handshake is the one that hands the
     // changed key over, so that is when the agent is told to use it.
     if (this.#secrets.some((secret) => secret.acpMethod)) this.#keyAuthPending = true
+    // Nor does what it said without the key stand, whenever that is.
+    this.#forgetRefusal()
     if (this.#health.state !== 'ready' || this.#transportChanged) return 'deferred'
     const busy = [...this.#sessions.values()].some(
       (session) => !this.#isProbe(session.id) && session.busy,
@@ -2493,7 +2498,7 @@ export class AcpRuntime implements AgentRuntime {
     if (this.#health.state !== 'ready' && this.#restored?.models) return this.#restored.models
     // One just waited for in vain is not waited for again: a seat check asks every agent, twice a form. One that
     // refuses at once costs nothing to ask, and is asked every time.
-    if (!this.#catalogKnown && this.#health.state === 'ready') {
+    if (!this.#catalogKnown && this.#health.state === 'ready' && !this.#waitsForSignIn) {
       if (this.#catalogRefusedAt === null) await this.#probeCatalog()
       else if (Date.now() - this.#catalogRefusedAt >= NO_MODELS_FRESH_MS) {
         // Asked again behind the answer: `catalog/changed` says when it has one.
@@ -3020,6 +3025,8 @@ export class AcpRuntime implements AgentRuntime {
     // signed in.
     const signedOut: SignInObservation = { state: 'required', message: 'Signed out.', signedOut: true }
     this.#signIn = signedOut
+    const beforeRefused = this.#refused
+    this.#refused = !this.#config.identityIsStatus
     this.#rememberRecordIdentity(null, signedOut.message)
     const signedOutGeneration = ++this.#refusalGeneration
     const rollback: LogoutRollback = { before, beforeAccount, beforeSignedOutIdentity, beforeGeneration, beforeObservation }
@@ -3062,6 +3069,7 @@ export class AcpRuntime implements AgentRuntime {
       }
       if (this.#signIn === signedOut) {
         this.#signIn = rollback.before
+        this.#refused = beforeRefused
         this.#signedOutIdentity = rollback.beforeSignedOutIdentity
         this.#lastAccount = rollback.beforeAccount
       }
@@ -3648,10 +3656,12 @@ export class AcpRuntime implements AgentRuntime {
   async defaultSessionOptions(
     cwd?: string,
     values?: Readonly<Record<string, OptionValue>>,
-    request?: { readonly fresh: boolean },
+    request?: { readonly fresh?: boolean; readonly starting?: boolean },
   ): Promise<readonly ConfigOption[]> {
-    if (request?.fresh) return this.#freshSessionOptions(cwd, values)
-    return this.#sessionOptions(cwd, values)
+    if (request?.starting) this.#startsAsked++
+    try {
+      return await (request?.fresh ? this.#freshSessionOptions(cwd, values) : this.#sessionOptions(cwd, values))
+    } finally { if (request?.starting) this.#startsAsked-- }
   }
 
   #recommendOptions(options: readonly ConfigOption[], cwd?: string): readonly ConfigOption[] {
@@ -3744,7 +3754,9 @@ export class AcpRuntime implements AgentRuntime {
     const spare = this.#spareProbe(where)
     if (spare) {
       const kept = this.#keptProbes.get(spare)!
-      const opened = await this.#reopenSpareProbe(spare, where)
+      // The draft and a check can look for one at the same moment, and each needs a conversation of its own.
+      this.#reopening.add(spare)
+      const opened = await this.#reopenSpareProbe(spare, where).finally(() => this.#reopening.delete(spare))
       if (opened) {
         const probe = AcpSession.probe(this, opened, where)
         this.#sessions.set(probe.id, probe)
@@ -4004,7 +4016,7 @@ export class AcpRuntime implements AgentRuntime {
     if (!this.#keepsProbes || !capabilities?.loadSession && !capabilities?.sessionCapabilities?.resume) return null
     // Only under the folder it was opened in: the agent keeps that with the session.
     return [...this.#keptProbes].reverse().find(([id, kept]) =>
-      kept.cwd === cwd && this.#keptStands(kept) && !this.#sessions.has(id) && !this.#closing.has(id))?.[0] ?? null
+      kept.cwd === cwd && this.#keptStands(kept) && !this.#sessions.has(id) && !this.#closing.has(id) && !this.#reopening.has(id))?.[0] ?? null
   }
 
   /** Whether what a kept probe was first given is still what a new conversation starts with, as far as anyone can tell. */
@@ -4035,6 +4047,7 @@ export class AcpRuntime implements AgentRuntime {
 
   forgetNewSessionDefaults(): void {
     this.#readAgainSince = Date.now()
+    this.#forgetRefusal()
   }
 
   async #reopenSpareProbe(spare: SessionId, cwd: string): Promise<AcpNewSessionResult | null> {
@@ -4256,6 +4269,7 @@ export class AcpRuntime implements AgentRuntime {
       ...(this.#lastAccount ? { account: this.#lastAccount } : {}),
       ...(this.launchedVersion ? { launchedVersion: this.launchedVersion } : {}),
       info: { version: this.info.version, capabilities: this.info.capabilities },
+      signInRefused: this.#refused,
     }
   }
 
@@ -4276,28 +4290,51 @@ export class AcpRuntime implements AgentRuntime {
   restoreObservations(observations: RuntimeObservations): void {
     if (this.#health.state !== 'idle') return
     this.#restored = observations
+    this.#refused = observations.signInRefused === true
     this.#idleInfo = { ...this.info, ...observations.info }
   }
   /** The process that runs now was started while the agent's last answer was that it needs a sign-in. */
   #startedSignedOut = false
 
   /**
+   * Whether the agent's last answer about a sign-in was a refusal: the one thing kept across a restart of the desk. An
+   * empty account is no refusal, since some agents open conversations with nobody signed in.
+   */
+  #refused = false
+
+  /** How many reads now under way are for a conversation somebody is starting. */
+  #startsAsked = 0
+
+  /** Started for a sign-in or a message of the person's own, which has not been answered yet: nothing is asked beside it. */
+  get #waitsForSignIn(): boolean {
+    return this.#startedSignedOut && this.#signIn.state === 'unknown'
+  }
+
+  /**
    * `AgentRuntime.awaitsSignIn`. A refusal kept from before the desk restarted counts too, except where a command can say
    * who is signed in: that one is asked instead, and shows nobody a page.
    */
   awaitsSignIn(): boolean {
-    if (this.#signIn.state !== 'unknown') return this.#signIn.state === 'required'
-    if (this.#health.state === 'ready' || this.#health.state === 'starting' || this.#accountConfig?.status) return false
-    const saved: RuntimeObservations['account'] = this.#lastAccount ?? this.#restored?.account
-    return saved !== undefined && saved.accounts.length === 0 && !saved.unchecked && !saved.signInNotRequired &&
-      Boolean(saved.refusal || saved.signInMethods.length || saved.signInFlows?.length)
+    // Where a record says who is signed in, the desk's own sign-out is no refusal: the agent may open conversations still.
+    if (this.#signIn.state === 'required') return !(this.#signIn.signedOut && this.#config.identityIsStatus)
+    if (this.#signIn.state === 'observed' || this.#health.state === 'ready' || this.#health.state === 'starting' || this.#accountConfig?.status) return false
+    return this.#refused
   }
 
   /** A read nobody signed in for is answered with what the agent said last, not asked again. */
   #refuseWhileSignedOut(): void {
-    if (!this.awaitsSignIn()) return
+    if (this.#startsAsked > 0 || !this.awaitsSignIn()) return
     const said = this.#signIn.state === 'required' ? this.#signIn.message : (this.#lastAccount ?? this.#restored?.account)?.refusal
     throw asSignInRefusal(new AcpError(said ?? `${this.#name} needs you to sign in.`))
+  }
+
+  /** The person asked again, or gave it a key: what it refused before is asked anew. */
+  #forgetRefusal(): void {
+    this.#refused = false
+    if (this.#signIn.state === 'required') this.#signIn = { state: 'unknown' }
+    if (this.#lastAccount?.refusal === undefined) return
+    const { refusal: _said, ...account } = this.#lastAccount
+    this.#lastAccount = account
   }
 
   /** What the agent's answers showed about its sign-in; see `SignInObservation`. */
@@ -4628,6 +4665,7 @@ export class AcpRuntime implements AgentRuntime {
     const before = this.#signIn
     if (before.state === next.state && (next.state !== 'required' || before.state !== 'required' || before.message === next.message)) return
     this.#signIn = next
+    this.#refused = next.state === 'required'
     if (next.state === 'required') this.#rememberRecordIdentity(null, firstSentence(next.message))
     // `account` was false until the first observation, and a window may
     // already be drawn from that; and whoever holds the account surface

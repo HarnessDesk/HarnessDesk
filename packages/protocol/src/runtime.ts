@@ -1173,6 +1173,8 @@ export interface RuntimeObservations {
     readonly signInFlows?: readonly AuthMethod['flow'][]
   }
   readonly info?: Pick<RuntimeInfo, 'version' | 'capabilities'>
+  /** The agent's last answer about a sign-in was a refusal; see `AgentRuntime.awaitsSignIn`. */
+  readonly signInRefused?: boolean
   /**
    * The version of the agent process the host last launched. Read before the
    * agent has started again, so a page that depends on how this build behaves
@@ -1427,11 +1429,13 @@ export interface AgentRuntime {
    * `fresh` reads from new-session defaults without inheriting or changing a
    * retained composer draft. Stateful adapters use a separate silent probe;
    * stateless adapters already satisfy this and may ignore the request.
+   * `starting` reads for a conversation somebody is starting now, so an agent
+   * that waits for a sign-in is asked again (`awaitsSignIn`).
    */
   defaultSessionOptions?(
     cwd?: string,
     values?: Readonly<Record<string, OptionValue>>,
-    request?: { readonly fresh: boolean },
+    request?: { readonly fresh?: boolean; readonly starting?: boolean },
   ): Promise<readonly ConfigOption[]>
   getAccount(): Promise<AccountStatus>
   /** A passive read may reuse a recent account observation when refreshing the live source is costly. */

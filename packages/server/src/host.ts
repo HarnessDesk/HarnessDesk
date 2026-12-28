@@ -1618,7 +1618,7 @@ export class Host {
     const target = this.#runtimes.get(runtime)
     if (!target?.reloadSecrets) return 'unsupported'
     try {
-      return await target.reloadSecrets()
+      return await target.reloadSecrets().finally(() => this.#rememberRefusal(runtime))
     } catch (error) {
       this.#logger.warn('the agent could not be restarted for a changed secret', {
         runtime,
@@ -3261,7 +3261,7 @@ export class Host {
     this.#catalogs = new CatalogRefresher({
       ...(options.catalogRefreshMs !== undefined ? { intervalMs: options.catalogRefreshMs } : {}),
       log: (message, details) => this.#logger.warn(message, details),
-      automatic: id => !this.#runtimeIsIdle(id, false) && !this.#needsSignIn(id) && !this.#runtimes.get(id)?.awaitsSignIn?.(),
+      automatic: id => !this.#runtimeIsIdle(id, false) && !(this.#runtimes.get(id)?.awaitsSignIn?.() ?? this.#needsSignIn(id)),
       start: runtime => this.#withRuntimeActivity(runtime, () => this.#ensureStarted(runtime)),
       onChecked: (runtime, result) => {
         if (result.installation?.changed) {
@@ -3830,9 +3830,11 @@ export class Host {
             const starting = this.#startingRuntimes.get(String(target.info.id)) ?? this.#directRuntimeStarts.get(String(target.info.id))?.promise
             if (starting && !(this.#coldRuntimes.has(String(id)) && this.#hasObservation(id, key, args))) await starting
             // A fresh defaults read needs a live probe even when the ordinary folder read is cached.
-            const freshDefaults = key === 'defaultSessionOptions' && (args[2] as { readonly fresh?: boolean } | undefined)?.fresh === true
-            // Nor is one that waits for a sign-in started to say so again: its own last answer is given instead.
-            if (target.health().state === 'idle' && !target.awaitsSignIn?.() &&
+            const asked = key === 'defaultSessionOptions' ? args[2] as { readonly fresh?: boolean; readonly starting?: boolean } | undefined : undefined
+            const freshDefaults = asked?.fresh === true
+            // Nor is one that waits for a sign-in started to say so again: its own last answer is given instead, except to
+            // somebody who starts a conversation.
+            if (target.health().state === 'idle' && (asked?.starting === true || !target.awaitsSignIn?.()) &&
                 (key === 'defaultSessionOptions' || key === 'listSkills' || key === 'listSkillProblems') &&
                 (freshDefaults || target.canReadWhileIdle?.({ method: key, cwd: args[0] as string | undefined, ...(key === 'defaultSessionOptions' ? { values: args[1] as Readonly<Record<string, OptionValue>> | undefined } : {}) }) === false)) {
               await this.#ensureStarted(target)
@@ -4688,6 +4690,12 @@ export class Host {
     if (field && answer !== null) this.#recordObservations(runtime, { [field]: answer } as RuntimeObservations)
   }
 
+  /** Kept apart from the account, which is read later and only from an agent that runs. */
+  #rememberRefusal(id: RuntimeId): void {
+    const refused = this.#runtimeSources.get(String(id))?.observations?.().signInRefused
+    if (!this.#disposed && refused !== undefined) this.#runtimeCache.update(String(id), { signInRefused: refused })
+  }
+
   #recordObservations(runtime: AgentRuntime, observations: RuntimeObservations): void {
     const id = String(runtime.info.id)
     if (this.#disposed || this.#runtimeSources.get(id) !== runtime) return
@@ -4896,6 +4904,8 @@ export class Host {
       for (const record of this.registry.all()) {
         const session = record.session
         if (record.runtime !== id || rows.has(String(session.id)) || (cwd !== null && !samePath(cwd, canonicalPath(session.cwd)))) continue
+        // On the side it was archived to, as the agent's own rows are.
+        if ((this.#sessionIndex.get(id, session.id)?.archived === true) !== (query?.archived === 'only')) continue
         rows.set(String(session.id), {
           id: session.id,
           runtime: id,
@@ -16893,6 +16903,7 @@ export class Host {
       if (!event.background && !this.#disposed) void this.#carryOn.accountChanged(String(runtime)).catch(() => {})
     }
     if (event.type === 'account/loginCompleted' && event.success) this.#accountReads.get(runtime)?.authCompleted()
+    if (event.type === 'account/changed') this.#rememberRefusal(runtime)
     if (event.type === 'catalog/changed' || event.type === 'runtime/options') {
       const owner = this.#runtimeSources.get(String(runtime))
       if (owner?.observations && owner.health().state === 'ready') this.#recordObservations(owner, owner.observations())

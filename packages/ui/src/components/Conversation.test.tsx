@@ -1785,6 +1785,27 @@ it.each([
   expect(container.textContent).not.toContain('never stores')
 })
 
+it('checks a sign-in made outside the app when the person says so', async () => {
+  const info = harness.runtime('alpha', 'Alpha')
+  const { store } = rig(null, new Map(), {
+    runtimes: [{ ...info, capabilities: { ...info.capabilities, account: true } }],
+    activeRuntime: info.id,
+    accountsByRuntime: { [info.id]: { accounts: [], signInMethods: [{ id: 'cli', label: 'Sign in', flow: 'external' }] } },
+  })
+  let answer = () => {}
+  const checkSignIn = vi.fn(() => new Promise<void>(resolve => { answer = resolve }))
+  Object.assign(store, { checkSignIn })
+  render(store, null)
+  await act(async () => {})
+  const button = [...container.querySelectorAll('button')].find(one => one.textContent === 'Check again')
+  expect(container.textContent).not.toContain('updates on its own')
+  await act(async () => { button!.click() })
+  expect(checkSignIn).toHaveBeenCalledWith(info.id)
+  expect([button!.textContent, button!.disabled]).toEqual(['Checking…', true])
+  await act(async () => { answer() })
+  expect([button!.textContent, button!.disabled]).toEqual(['Check again', false])
+})
+
 it('offers installed alternatives even while the selected runtime needs sign-in', async () => {
   const info = harness.runtime('alpha', 'Alpha')
   const { store } = rig(null, new Map(), {
