@@ -70,17 +70,19 @@ const WRITTEN_DRIVE = /^\/?([a-z]:)[\\/](?![\\/])/i
  */
 export const windowsFileHref = (href: string, folder: string | undefined): string | null => {
   if (!folder || !DRIVE_ABSOLUTE.test(folder)) return null
-  let value: string
-  try { value = decodeURIComponent(href) } catch { return null }
-  const drive = WRITTEN_DRIVE.exec(value)
-  // Without a drive: relative only. A leading slash is the drive's root or a server.
-  if (!drive && (!value.includes('\\') || /^[\\/]/.test(value))) return null
-  const spelled = (drive ? value.slice(drive[0].length) : value).replace(/\\/g, '/')
-  // Read by the same rule as every other link: no scheme, query or control character gets by.
-  const link = fileLink(encodeURI(drive ? `./${spelled}` : spelled))
-  if (!link || link.path.startsWith('/')) return null
-  const path = encodeURI(drive ? link.path.slice(2) : link.path)
-  return `${drive ? `file:///${drive[1]}/` : ''}${path}${link.line === undefined ? '' : `:${link.line}`}`
+  // Some text cannot be written into an address (half an emoji, say): decoding and encoding both throw on it.
+  try {
+    const value = decodeURIComponent(href)
+    const drive = WRITTEN_DRIVE.exec(value)
+    // Without a drive: relative only. A leading slash is the drive's root or a server.
+    if (!drive && (!value.includes('\\') || /^[\\/]/.test(value))) return null
+    const spelled = (drive ? value.slice(drive[0].length) : value).replace(/\\/g, '/')
+    // Read by the same rule as every other link: no scheme, query or control character gets by.
+    const link = fileLink(encodeURI(drive ? `./${spelled}` : spelled))
+    if (!link || link.path.startsWith('/')) return null
+    const path = encodeURI(drive ? link.path.slice(2) : link.path)
+    return `${drive ? `file:///${drive[1]}/` : ''}${path}${link.line === undefined ? '' : `:${link.line}`}`
+  } catch { return null }
 }
 /** A relative link follows the owning checkout, never the browser URL. */
 export const filePathInRoot = (path: string, root: string): string | null => {

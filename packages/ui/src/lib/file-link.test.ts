@@ -158,3 +158,16 @@ it('never turns a Windows spelling into an image source', () => {
   const html = sanitizeHtml('<img src="C:/work/demo/a.png"><img src="src\\a.png">', 'C:\\work\\demo')
   expect(html).not.toContain('src=')
 })
+
+// Half of an emoji, as a cut-off piece of output can leave one. No address can be written from it.
+it.each(['C:/work/demo/a\ud800.ts', 'C:\\work\\demo\\\udc00.ts:12', 'src\\a\ud800.ts', '/C:/a\ud800.ts', '\ud800\\a', 'mailto:\\example.com\ud800'])('answers null for %j and strips nothing but its link', async href => {
+  const { windowsFileHref } = await import('./file-link')
+  expect(windowsFileHref(href, 'C:\\work\\demo')).toBeNull()
+  const written = document.createElement('a')
+  written.setAttribute('href', href)
+  written.textContent = 'file'
+  const html = sanitizeHtml(`<p>before ${written.outerHTML} after</p>`, 'C:\\work\\demo')
+  expect(html).toContain('before ')
+  expect(html).toContain('file')
+  expect(html).toContain(' after')
+})

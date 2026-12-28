@@ -93,8 +93,11 @@ export const sanitizeHtml = (html: string, chatFolder?: string): string => {
       walk(child, depth + 1)
 
       if (!ALLOWED_TAGS.has(tag)) {
-        // Keep the text, drop the element.
-        child.replaceWith(...child.childNodes)
+        // Keep the text, drop the element. Moved one at a time: a spread of
+        // every child as arguments overflows the stack when there are many.
+        const kept = document.createDocumentFragment()
+        while (child.firstChild) kept.append(child.firstChild)
+        child.replaceWith(kept)
         continue
       }
 
@@ -105,20 +108,26 @@ export const sanitizeHtml = (html: string, chatFolder?: string): string => {
           child.removeAttribute(attribute.name)
           continue
         }
-        const value = attribute.value.trim()
-        const onDrive = name === 'href' ? windowsFileHref(value, chatFolder) : null
-        if (onDrive) {
-          child.setAttribute('href', onDrive)
-          continue
-        }
-        if ((name === 'href' || name === 'src') && !SAFE_URL.test(value) && !(name === 'href' && fileLink(value))) {
-          child.removeAttribute(attribute.name)
-          continue
-        }
-        // A bare filename followed by a colon looks like a custom URL scheme.
-        // Preserve its local meaning even for an ordinary modified click.
-        if (name === 'href' && !SAFE_URL.test(value) && fileLink(value) && !fileLink(value)!.path.includes('/')) child.setAttribute('href', `./${value}`)
-        if (name === 'style' && UNSAFE_STYLE.test(value)) {
+        /* Judging a value must not take the window with it: whatever it says,
+           one that cannot be judged is taken off like one that is refused. */
+        try {
+          const value = attribute.value.trim()
+          const onDrive = name === 'href' ? windowsFileHref(value, chatFolder) : null
+          if (onDrive) {
+            child.setAttribute('href', onDrive)
+            continue
+          }
+          if ((name === 'href' || name === 'src') && !SAFE_URL.test(value) && !(name === 'href' && fileLink(value))) {
+            child.removeAttribute(attribute.name)
+            continue
+          }
+          // A bare filename followed by a colon looks like a custom URL scheme.
+          // Preserve its local meaning even for an ordinary modified click.
+          if (name === 'href' && !SAFE_URL.test(value) && fileLink(value) && !fileLink(value)!.path.includes('/')) child.setAttribute('href', `./${value}`)
+          if (name === 'style' && UNSAFE_STYLE.test(value)) {
+            child.removeAttribute(attribute.name)
+          }
+        } catch {
           child.removeAttribute(attribute.name)
         }
       }

@@ -1535,6 +1535,18 @@ it.each([
   expect(enter).not.toHaveBeenCalled()
 })
 
+it('a link with half an emoji in its address leaves the chat on screen, without the link', async () => {
+  const { store } = rig(session({ cwd: 'C:\\work\\demo', turns: [{
+    id: turnId('half'), status: 'completed', items: [
+      { id: itemId('half-link'), type: 'assistantMessage', text: 'before <a href="src\\a\ud800.ts">main.ts</a> after' },
+    ],
+  }] }))
+  render(store)
+  await act(async () => {})
+  expect(container.textContent).toContain('before main.ts after')
+  expect([...container.querySelectorAll('a')].find(a => a.textContent === 'main.ts')!.hasAttribute('href')).toBe(false)
+})
+
 it('a refused local file entry consumes the link instead of falling through to browser navigation', () => {
   const { store } = rig(transcriptSession()); store.enterEditorFile = vi.fn(() => false)
   render(store)
