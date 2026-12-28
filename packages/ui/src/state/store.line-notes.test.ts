@@ -1,8 +1,4 @@
-import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 
 import { runtimeId, sessionId, sessionKey, type HostMethodName, type SessionSummary } from '@harnessdesk/protocol'
 
@@ -16,36 +12,15 @@ const runtime = runtimeId('reviewer')
 const first = sessionId('review-notes')
 const second = sessionId('other-review-notes')
 const path = 'review.txt'
-let sandbox: string
-let worktree: string
-let quotes: [string, string]
-
-beforeAll(() => {
-  sandbox = mkdtempSync(join(tmpdir(), 'review-notes-'))
-  worktree = join(sandbox, 'review')
-  const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' })
-  git(sandbox, 'init', '-q')
-  writeFileSync(join(sandbox, path), 'before\n')
-  git(sandbox, 'add', path)
-  git(sandbox, '-c', 'user.name=Jane Doe', '-c', 'user.email=dev@example.com', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'Add review fixture')
-  git(sandbox, 'worktree', 'add', '-q', '--detach', worktree)
-  writeFileSync(join(worktree, path), 'first change\nsecond change\n')
-  const lines = parseDiff(git(worktree, 'diff', '--no-ext-diff', '--', path))
-    .filter((line): line is DiffLine & { kind: 'add' } => line.kind === 'add')
-  quotes = [quoteDiffLines(path, lines.slice(0, 1))!, quoteDiffLines(path, lines.slice(1, 2))!]
-  expect(quotes).toEqual([
-    'review.txt:1\n```diff\n+first change\n```\n',
-    'review.txt:2\n```diff\n+second change\n```\n',
-  ])
-})
+const worktree = '/project/review'
+const lines = parseDiff([
+  '--- a/review.txt', '+++ b/review.txt', '@@ -1 +1,2 @@', '-before', '+first change', '+second change',
+].join('\n')).filter((line): line is DiffLine & { kind: 'add' } => line.kind === 'add')
+const quotes = [quoteDiffLines(path, lines.slice(0, 1))!, quoteDiffLines(path, lines.slice(1, 2))!] as const
 
 afterEach(() => {
   lineNotes.clear(sessionKey(runtime, first))
   lineNotes.clear(sessionKey(runtime, second))
-})
-
-afterAll(() => {
-  if (sandbox) rmSync(sandbox, { recursive: true, force: true })
 })
 
 const row = (id = first): SessionSummary => ({ id, runtime, cwd: worktree, status: { type: 'notLoaded' }, createdAt: 0, updatedAt: 0 })
@@ -100,6 +75,7 @@ const undo = (store: AppStore, method: HostMethodName, count = 1) => {
 }
 
 it('keeps both unsent diff notes and their quoted lines after undoing Archive', async () => {
+  expect(quotes).toEqual(['review.txt:1\n```diff\n+first change\n```\n', 'review.txt:2\n```diff\n+second change\n```\n'])
   const { store } = desk()
   const notes = addNotes()
   await store.archiveSession(first, runtime)

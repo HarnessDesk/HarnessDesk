@@ -177,7 +177,7 @@ test('startup removes its interrupted check and keeps an unrelated missing check
   const head = (await git(path, 'rev-parse', 'HEAD')).trim()
   await rm(path, { recursive: true })
   const base = (await git(repo, 'rev-parse', 'HEAD')).trim()
-  const check = await createDetached(repo, { name: `check-${base.slice(0, 12)}`, at: base, stateDir: state })
+  const check = await createDetached(repo, { name: `check-${base.slice(0, 12)}`, at: base, stateDir: state, runCheck: true })
 
   assert.deepEqual(await removeCheckoutsLeftBehind(await realpath(state)), [check])
   assert.equal(await gone(check), true)
