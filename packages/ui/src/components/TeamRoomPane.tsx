@@ -5,7 +5,7 @@ import { readinessOfRuntime } from '../lib/readiness'
 import { strandedCards } from '../lib/stranded'
 import { stepDoor } from '../lib/needs-you'
 import { teamRunStory } from '../lib/run-story'
-import { InfoCard, NativeSelect, SubjectActionsMenu } from '../design'
+import { Banner, InfoCard, NativeSelect, SubjectActionsMenu } from '../design'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useId, type ReactNode, type RefObject } from 'react'
 
 import {
@@ -1527,7 +1527,7 @@ export const TeamRoomPane = ({
                 <span>{comparisonCosts?.summary ?? 'Cost not recorded'}</span>
                 <span>{new Date(mergeReceipt.at).toLocaleString(undefined, {dateStyle:'medium', timeStyle:'short'})}</span>
               </>}
-              attempts={<Rows>
+              attempts={<>{mergeReceipt.note && <Banner measure="container">{sanitizeText(mergeReceipt.note)}</Banner>}<Rows>
                 {comparisonTimeline?.rows.filter(one => one.attempt).map(one => {
                   const seat = allSeats.find(seat => seat.record.id === one.seat)
                   const peer = seat?.key ? memberOf(seat.key) : null
@@ -1546,7 +1546,7 @@ export const TeamRoomPane = ({
                     }}>{kept && !choseOnly ? 'View change' : 'Open it'}</Button>}
                   />
                 })}
-              </Rows>}
+              </Rows></>}
               checks={comparisonChecks?.length ? comparisonChecks.map(one => <Text key={one.id} role="meta" as="div">{one.on ? `${sanitizeText(one.on)}: ` : ''}{sanitizeText(one.title)} · {sanitizeText(one.status ?? 'Result not recorded')}</Text>) : null}
               judge={judgeReason ? <>
                 <Text role="prose" as="div">“{sanitizeText(judgeReason)}”</Text>

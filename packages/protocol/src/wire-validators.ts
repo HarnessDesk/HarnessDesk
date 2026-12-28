@@ -2403,7 +2403,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'git/deleteBranch': shape({ root: isString, name: isString, force: optional(isBoolean) }),
   'git/createTag': shape({ root: isString, name: isString, at: isString, message: optional(isString) }),
   'git/deleteTag': shape({ root: isString, name: isString }),
-  'git/reset': shape({ root: isString, to: isString, mode: literalUnion('soft', 'mixed', 'hard') }),
+  'git/reset': shape({ root: isString, to: isString, mode: literalUnion('soft', 'mixed', 'hard'), overwriteIgnored: optional(isString) }),
   'git/revert': shape({ root: isString, sha: isString }),
   'git/cherryPick': shape({ root: isString, sha: isString }),
   'git/stashSave': shape({ root: isString, message: optional(isString) }),

@@ -521,11 +521,19 @@ export interface FlowBranchWork {
   readonly base: string
 }
 
+/** A merge that is on its branch. */
+export interface LandedMerge {
+  readonly branch: string
+  readonly commit: string
+  /** Said beside the success: the person's own uncommitted changes did not go back, where they are kept, and how to get them. */
+  readonly note?: string
+}
+
 export interface GitMergeOutcome {
   readonly summary: string
   readonly conflicts: readonly string[]
   /** The destination and commit observed by the completed merge itself. */
-  readonly merged?: { readonly branch: string; readonly commit: string }
+  readonly merged?: LandedMerge
   /**
    * A merge that stopped on its conflicts, as it stopped: the branch it was
    * made on and its `MERGE_HEAD`. An abort names it, so a stale button cannot
@@ -830,6 +838,8 @@ export type WorktreeMergeBack =
       /** False when `base` is not the branch `root` has checked out, so pushing it from there is not offered. */
       readonly pushable?: boolean
       readonly summary: string
+      /** As in `LandedMerge`. */
+      readonly note?: string
     }
   | { readonly kind: 'conflicts'; readonly base: string; readonly conflicts: readonly string[]; readonly summary: string }
 
@@ -3218,7 +3228,7 @@ export interface HostMethods {
   /** The person confirmed the revision and destination shown on the finished Run. */
   'flow/branch-work/merge': {
     params: FlowBranchWork & { readonly run: string }
-    result: { readonly branch: string; readonly commit: string }
+    result: LandedMerge
   }
   /** The frozen outcomes and observed evidence that opened a person card. */
   'flow/person-card': {
@@ -3747,7 +3757,8 @@ export interface HostMethods {
    */
   'git/commitAll': {
     params: { readonly root: string; readonly message: string; readonly paths?: readonly string[] }
-    result: { readonly sha: string }
+    /** `note` says where edits are that Git set aside for the merge and could not put back. */
+    result: { readonly sha: string; readonly note?: string }
   }
   /** Stages the named files — a new file, an edit or a deletion — and nothing else. Paths are repository-relative. */
   'git/stage': { params: { readonly root: string; readonly paths: readonly string[] }; result: null }
@@ -3809,10 +3820,14 @@ export interface HostMethods {
   'git/deleteTag': { params: { readonly root: string; readonly name: string }; result: null }
   /**
    * Moves the current branch to a commit. `hard` erases uncommitted work;
-   * the dialog that sends it says so in red and asks again.
+   * the dialog that sends it says so in red and asks again. A hard reset that
+   * would replace files Git does not track is refused with
+   * `ignoredFilesInTheWay`: `data.files` names every one, and `data.seen` sent
+   * back as `overwriteIgnored` is the person's yes to exactly those as they
+   * were. One that is new or has changed asks again.
    */
   'git/reset': {
-    params: { readonly root: string; readonly to: string; readonly mode: GitResetMode }
+    params: { readonly root: string; readonly to: string; readonly mode: GitResetMode; readonly overwriteIgnored?: string }
     result: null
   }
   /** Reverts one commit (a merge against its first parent); conflicts stay, named. */
