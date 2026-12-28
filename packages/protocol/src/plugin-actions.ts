@@ -338,7 +338,9 @@ export const consentDetails = (values: unknown, order: readonly string[] = []): 
   const labels = new Set<string>()
   const out: ConsentDetail[] = []
   for (const key of keys.slice(0, room)) {
-    const plain = oneLine(key.replace(/[_-]+/g, ' '), PLUGIN_ACTION_LIMITS.detailLabelChars)
+    const words = key.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ')
+      .replace(/\s[A-Z][a-z]+\b/g, word => word.toLowerCase())
+    const plain = oneLine(words, PLUGIN_ACTION_LIMITS.detailLabelChars)
     let label = plain ? plain[0]!.toUpperCase() + plain.slice(1) : oneLine(JSON.stringify(key), PLUGIN_ACTION_LIMITS.detailLabelChars)
     // Two names that read the same are told apart by their own spelling, and failing that by their place.
     if (labels.has(label)) label = oneLine(JSON.stringify(key), PLUGIN_ACTION_LIMITS.detailLabelChars)

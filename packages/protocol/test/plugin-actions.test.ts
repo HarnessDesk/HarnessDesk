@@ -72,6 +72,14 @@ test('two names that read alike are two facts, told apart, and a long value says
   assert.match(long!.value, /\(\+\d+ more characters\)$/)
 })
 
+test('tool parameter labels separate camel case into words', () => {
+  assert.deepEqual(consentDetails({ saveAs: 'Review', deviceScaleFactor: 2, fullPage: false }), [
+    { key: 'deviceScaleFactor', label: 'Device scale factor', value: '2' },
+    { key: 'fullPage', label: 'Full page', value: 'false' },
+    { key: 'saveAs', label: 'Save as', value: 'Review' },
+  ])
+})
+
 test('past the limit, the last fact says how many more there are and shows them rather than leaving any off', () => {
   const values = Object.fromEntries(Array.from({ length: 15 }, (_, index) => [`k${String(index).padStart(2, '0')}`, index]))
   const details = consentDetails(values)
