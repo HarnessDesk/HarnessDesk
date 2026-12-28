@@ -285,10 +285,16 @@ it('takes a refused pick back and does not send it in the next defaults request'
 
 it('says so when the agent answers an offered pick with another value', async () => {
   const store = new AppStore('ws://localhost:0/')
-  vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName) => method === 'runtime/sessionDefaults' ? declared : {}) as never)
+  const request = vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName) => method === 'runtime/sessionDefaults' ? declared : {}) as never)
   await store.setNewSessionDefault(runtime, 'model', 'current')
   expect(store.getSnapshot().staleDraftDefaults[runtime] ?? []).toEqual([])
   expect(store.getSnapshot().notices.map((one) => one.message)).toEqual(["Couldn't set Model to current: it stays on Old model."])
+  // Not kept anywhere: not in the picks, not in what is saved, and not in the next question.
+  expect(store.savedNewSessionDefaults(runtime)).toEqual({})
+  const saved = request.mock.calls.filter(([method]) => method === 'app/state/set').map(([, params]) => (params as { patch: { draftValues?: Record<string, unknown> } }).patch)
+  expect(saved.filter((patch) => JSON.stringify(patch.draftValues?.[runtime] ?? {}) !== '{}')).toEqual([])
+  await store.newSessionDefaultsFor(runtime)
+  expect(request.mock.calls.filter(([method]) => method === 'runtime/sessionDefaults').at(-1)?.[1]).toEqual({ runtime })
 })
 
 it('treats a known list replaced by no controls as stale, while first discovery stays unknown', async () => {
@@ -339,7 +345,10 @@ it('orders preference writes so an older pending save cannot overwrite clearing'
   release()
   await Promise.all([picked, cleared])
   await Promise.resolve()
-  expect(preferences).toMatchObject({ staleDraftDefaults: { [runtime]: [] } })
+  await vi.waitFor(() => expect(writes).toBe(2))
+  // Exactly: an empty object inside `toMatchObject` matches anything.
+  expect(preferences['draftValues']).toEqual({ [runtime]: {} })
+  expect(preferences['staleDraftDefaults']).toEqual({ [runtime]: [] })
 })
 
 it('remembers the affected slot and original label when a saved option disappears after reload', async () => {
