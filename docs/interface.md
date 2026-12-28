@@ -2274,8 +2274,8 @@ first: it stops both features, keeps history and phone pairings, preserves the
 damaged files and acknowledges both as Off only after cleanup succeeds.
 
 On macOS, **General › Keep agents running after HarnessDesk quits** is off
-until the person turns it on. With it on, Quit while a turn, a sub-agent that
-outlasted its turn, a queued message, a background task, a Flow run or a Lead
+until the person turns it on. With it on, Quit while a send, a turn, a sub-agent
+that outlasted its turn, a queued message, a background task, a Flow run or a Lead
 run is under way closes the app's windows, hides the Dock
 icon and shows the status item even if it was hidden. An agent's "is using
 your computer" indicator stays up until that control ends, because closing it
@@ -2290,8 +2290,9 @@ A paused reply stays with its conversation and, on its own, lets the app quit.
 Installing an update, a shutdown or logout, and SIGTERM or SIGINT stop the
 agents as Quit always did. With it on, a quit that will finish in the menu bar
 does not ask the Quit / Cancel question, because it stops nothing; Quit Now
-can start shutdown without asking. With the switch off, a quit over a working
-conversation asks first. If a single shutdown step runs for more than 30 seconds,
+can start shutdown without asking. With the switch off, Quit asks first if a
+message is being sent or a turn is running. If a single shutdown step runs for
+more than 30 seconds,
 Quit from the app menu, its keyboard shortcut or the menu bar asks whether to
 keep waiting or quit and lose unsaved work. **Keep Waiting** is the default.
 The question closes on its own when shutdown finishes. System shutdown, logout,

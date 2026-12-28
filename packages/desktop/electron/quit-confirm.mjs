@@ -23,7 +23,9 @@ export const quitPrompt = (working) => ({
   defaultId: 1,
   cancelId: 1,
   message: working === 1 ? 'A conversation is still working.' : `${working} conversations are still working.`,
-  detail: 'Quitting stops them. Each stays in its conversation as stopped, and you can continue it when HarnessDesk opens again.',
+  detail: working === 1
+    ? 'Quitting stops it. You can continue it when HarnessDesk opens again, but a message still being sent may be lost.'
+    : 'Quitting stops them. You can continue them when HarnessDesk opens again, but a message still being sent may be lost.',
 })
 
 /** Whether the pressed button was Quit. */
@@ -70,7 +72,12 @@ export const attachQuitConfirmation = (app, { working, env = {}, ask, installing
         asking = false
         return
       }
-      const response = await ask(quitPrompt(working()))
+      const count = working()
+      if (count === 0) {
+        asking = false
+        return quit()
+      }
+      const response = await ask(quitPrompt(count))
       asking = false
       if (quitChosen(response)) quit()
     }).catch(() => { asking = false })

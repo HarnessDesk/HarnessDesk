@@ -1,10 +1,90 @@
 import assert from 'node:assert/strict'
+import { join } from 'node:path'
 import test from 'node:test'
 
 import { recordDeskInput, turnId } from '@harnessdesk/protocol'
 
+import { evidenceDesk } from './fixtures/evidence-desk.js'
 import { FakeRuntime, FAKE_RUNTIME_ID, type FakeSession } from './fixtures/fake-runtime.js'
 import { Client, halt, start, stop } from './fixtures/harness.js'
+import { tempDir } from './scratch.js'
+
+test('Quit lets a reply already being sent to an idle conversation finish', async t => {
+  const { host, runtime, repo } = await evidenceDesk(t)
+  const cwd = join(tempDir('hd-quit-reply-'), 'checkout')
+  await repo.git('worktree', 'add', '-q', '--detach', cwd)
+  const session = await host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd } })
+  const address = { runtime: FAKE_RUNTIME_ID, sessionId: session.id }
+  const live = runtime.sessions.get(session.id)!
+  runtime.onSend = () => {}
+  await host.call('turn/send', { ...address, input: [{ type: 'text', text: 'First message' }] })
+  live.finish()
+  await until(() => host.workInProgress() === 0)
+  assert.equal(host.workingConversations(), 0, 'an idle conversation needs no quit question')
+
+  let entered!: () => void
+  let ready!: () => void
+  const started = new Promise<void>(resolve => { entered = resolve })
+  const context = new Promise<void>(resolve => { ready = resolve })
+  const send = live.send.bind(live)
+  live.send = async (...args) => {
+    entered()
+    await context
+    return send(...args)
+  }
+  const input = [{ type: 'text' as const, text: 'Reply I want to keep' }]
+  const sending = host.call('turn/queue', { ...address, input })
+  try {
+    await Promise.race([started, sending])
+    const record = host.registry.get(FAKE_RUNTIME_ID, session.id)!
+    assert.deepEqual([record.running.size, record.queue.messages.length], [0, 0])
+    assert.deepEqual([host.workInProgress(), host.workingConversations()], [1, 1],
+      'Quit must see the message before the agent starts its turn')
+  } finally {
+    ready()
+    await sending
+  }
+  assert.deepEqual(await sending, { queuedId: null, sent: true })
+  assert.deepEqual([host.workInProgress(), host.workingConversations()], [1, 1],
+    'the turn still needs the host after the send completes')
+  live.finish()
+  await until(() => host.workInProgress() === 0)
+  assert.equal(host.workingConversations(), 0, 'Quit can exit after the reply finishes')
+  const record = host.registry.get(FAKE_RUNTIME_ID, session.id)!
+  assert.deepEqual(record.session.turns.at(-1)?.items.find(item => item.type === 'userMessage')?.content, recordDeskInput(input))
+})
+
+test('a reply that cannot reach the agent stops holding Quit', async t => {
+  const { host, runtime, repo } = await evidenceDesk(t)
+  const session = await host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: repo.dir } })
+  const address = { runtime: FAKE_RUNTIME_ID, sessionId: session.id }
+  const live = runtime.sessions.get(session.id)!
+  for (const failure of [new Error('The agent refused the reply.'), new DOMException('The send was cancelled.', 'AbortError')]) {
+    live.sendFailure = failure
+    await assert.rejects(host.call('turn/queue', { ...address, input: [{ type: 'text', text: 'My reply' }] }), { message: failure.message })
+    assert.deepEqual([host.workInProgress(), host.workingConversations()], [0, 0])
+  }
+})
+
+test('a reply still awaiting the agent cannot hold Quit beyond its send deadline', async t => {
+  const { host, runtime, repo } = await evidenceDesk(t, { sendAcceptDeadlineMs: 1_000 })
+  const session = await host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: repo.dir } })
+  const live = runtime.sessions.get(session.id)!
+  let refuse!: (reason: Error) => void
+  let entered!: () => void
+  const started = new Promise<void>(resolve => { entered = resolve })
+  live.send = () => new Promise((_resolve, reject) => { refuse = reject; entered() })
+  const sending = host.call('turn/queue', { runtime: FAKE_RUNTIME_ID, sessionId: session.id, input: [{ type: 'text', text: 'My reply' }] })
+  try {
+    await Promise.race([started, sending])
+    assert.deepEqual([host.workInProgress(), host.workingConversations()], [1, 1])
+    await until(() => host.workInProgress() === 0)
+    assert.equal(host.workingConversations(), 0, 'the original send is still unanswered')
+  } finally {
+    refuse?.(new Error('The agent shut down.'))
+    await assert.rejects(sending, /The agent shut down/)
+  }
+})
 
 /**
  * What "Keep agents running after HarnessDesk quits" waits on. The shell

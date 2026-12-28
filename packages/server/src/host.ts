@@ -1148,15 +1148,15 @@ export class Host {
   }
 
   /**
-   * How many conversations and Lead runs still have work under way: a turn,
-   * a queued message, a background task, or a run that is not finished. The
+   * How many conversations and Lead runs still have work under way: a send,
+   * a turn, a queued message, a background task, or a run that is not finished. The
    * shell asks when the person quits with "Keep agents running" on, and quits
    * for real once this reaches zero. A turn waiting on an approval counts.
    * A queued message counts once it is due and the queue can drain.
    */
   workInProgress(): number {
     // `isStoppable`, not `isBusy`: a conversation whose own turn ended while its sub-agents work is still working.
-    const conversations = this.registry.all().filter(record => record.running.size > 0 || isStoppable(record.session) ||
+    const conversations = this.registry.all().filter(record => this.#turnInFlight(record) || isStoppable(record.session) ||
       (record.queue.status !== 'paused' && hasDueQueued(record)) || record.queue.messages.some(message => message.state === 'sending') || record.tasks.some(task => task.state === 'running')).length
     return conversations + this.#flows.underway()
   }
@@ -5178,9 +5178,9 @@ export class Host {
     void this.#reconcileIndexArchive(runtime)
   }
 
-  /** How many conversations have a turn running, which a quit would cut off. */
+  /** How many conversations have a send or turn in flight, which a quit would cut off. */
   workingConversations(): number {
-    return this.registry.all().filter((record) => record.running.size > 0).length
+    return this.registry.all().filter((record) => this.#turnInFlight(record)).length
   }
 
   dispose(): Promise<void> {

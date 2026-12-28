@@ -7692,8 +7692,9 @@ how a turn ended wins over a replay that says "completed": a recorded cut stands
 turn the host saw start and never end (a crash) reads as cut at the last save,
 and a stopped turn stays stopped. The cut notice offers Continue on the last
 turn, which sends the conversation on as the next message would. The desktop
-asks before a quit that would stop running work (how many conversations, Quit
-or Cancel). It does not ask when a signal (SIGTERM, SIGINT) asks to quit, when
+asks before a quit that would stop a message being sent or a running turn
+(how many conversations, Quit or Cancel). It does not ask when a signal
+(SIGTERM, SIGINT) asks to quit, when
 `HARNESSDESK_QUIT_WITHOUT_ASKING=1` is set for automation, when an update install is under
 way (the person already chose Install and restart), or when the last window closing
 quits the app (Windows and Linux). A Cancel leaves no quit under way, so a signal after

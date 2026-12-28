@@ -21,10 +21,11 @@ test('an answered question, a signal and the automation switch quit without aski
   assert.equal(shouldConfirmQuit({ working: 3, env: {} }), true)
 })
 
-test('the prompt counts the conversations, says quitting stops them, and defaults to staying', () => {
+test('the quit prompt warns that a message still being sent may be lost', () => {
   assert.match(quitPrompt(1).message, /^A conversation is still working/)
   assert.match(quitPrompt(4).message, /^4 conversations are still working/)
-  assert.match(quitPrompt(2).detail, /Quitting stops them/)
+  assert.equal(quitPrompt(1).detail, 'Quitting stops it. You can continue it when HarnessDesk opens again, but a message still being sent may be lost.')
+  assert.equal(quitPrompt(2).detail, 'Quitting stops them. You can continue them when HarnessDesk opens again, but a message still being sent may be lost.')
   assert.deepEqual(quitPrompt(2).buttons, ['Quit', 'Cancel'])
   assert.equal(quitPrompt(2).defaultId, 1)
   assert.equal(quitChosen(0), true)
@@ -54,7 +55,7 @@ const wire = ({ working = 2, answer = () => Promise.resolve(0), installing = () 
   })
   attachQuitSignals(app, signals, { onSignal: () => confirmation.signalled(), held: () => confirmation.asking() })
   app.quit = () => { log.quits += 1; const event = { defaultPrevented: false, preventDefault() { this.defaultPrevented = true } }; app.emit('before-quit', event); return event }
-  return { app, signals, log, confirmation, settled: () => new Promise((resolve) => setTimeout(resolve, 30)) }
+  return { app, signals, log, confirmation, setWorking: (count) => { busy = count }, settled: () => new Promise((resolve) => setTimeout(resolve, 30)) }
 }
 
 test('a signal during disposal does not quit a second time', async () => {
@@ -97,6 +98,14 @@ test('Quit answers once and goes on to dispose', async () => {
   app.quit()
   await settled()
   assert.deepEqual([log.prompts, log.disposals], [1, 1])
+})
+
+test('a reply that settles while Quit is being decided needs no question', async () => {
+  const { app, log, setWorking, settled } = wire({ finishesInBackground: async () => false })
+  app.quit()
+  setWorking(0)
+  await settled()
+  assert.deepEqual([log.prompts, log.disposals], [0, 1])
 })
 
 test('an update install under way quits without asking', async () => {
