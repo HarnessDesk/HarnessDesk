@@ -201,8 +201,9 @@ has the very content Git would write is named like any other. Where a rebase
 cannot tell which files go into a folder renamed on the way, it names the
 folder. Only a hard reset can go on: its dialog names the files, lists them all
 when there are more than five, and its button becomes **Overwrite and reset**.
-That is a yes to those files as they were: one that is new or has changed is
-asked about again.
+A press within the first moments of that question is not taken, nor is a held
+key: a double click on the button before it is no answer. It is a yes to those
+files as they were: one that is new or has changed is asked about again.
 
 When Git sets uncommitted changes aside by itself for a merge, pull or rebase
 and cannot put them back cleanly, the outcome says that they conflicted, names

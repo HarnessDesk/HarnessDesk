@@ -33,6 +33,7 @@ import {
   TrashIcon,
 } from './Icons'
 import { shortSha } from '../lib/git-refs'
+import { useMeantPress } from '../lib/meant-press'
 import { TroubleNote } from './GitAskAgent'
 import type { GitTrouble } from '../lib/git-trouble'
 import styles from './GitDialogs.module.css'
@@ -603,6 +604,8 @@ export const ResetDialog = ({
   const [error, setError] = useState<string | null>(null)
   // The files the last refusal named: pressing again says yes to those.
   const [overwrite, setOverwrite] = useState<InTheWay | null>(null)
+  // It comes up on the button just pressed, so a double click or a held Enter is no yes to files nobody has read.
+  const { meant, onKeyDown } = useMeantPress(overwrite, { sameButton: true })
 
   const reset = async (): Promise<void> => {
     setBusy(true)
@@ -626,7 +629,7 @@ export const ResetDialog = ({
       onClose={() => onDone(false)}
       footer={
         <>
-          <Button variant={mode === 'hard' ? 'danger' : 'default'} onClick={() => void reset()} disabled={busy}>
+          <Button variant={mode === 'hard' ? 'danger' : 'default'} onKeyDown={onKeyDown} onClick={(event) => { if (!overwrite || meant(event)) void reset() }} disabled={busy}>
             {busy ? 'Resetting…' : overwrite ? 'Overwrite and reset' : mode === 'hard' ? 'Reset and discard' : 'Reset'}
           </Button>
           <Button variant="secondary" onClick={() => onDone(false)} disabled={busy}>

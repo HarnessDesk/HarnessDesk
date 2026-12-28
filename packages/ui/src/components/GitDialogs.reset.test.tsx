@@ -9,15 +9,21 @@ import { ResetDialog } from './GitDialogs'
 /**
  * A hard reset replaces files Git does not track, which no list of changes
  * ever showed. The host refuses the first ask and names them; the same dialog
- * then asks for those, and only a second press sends the person's yes.
+ * then asks for those, and only a second press sends the person's yes. That
+ * button stands where the first one was, so the press has to be meant for it.
  */
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 let container: HTMLDivElement
 let root: Root
+let now: number
+/** Time enough to have read the question. */
+const wait = (ms = 1000): void => { now += ms }
 
 beforeEach(() => {
+  now = 1_000_000
+  vi.spyOn(Date, 'now').mockImplementation(() => now)
   container = document.createElement('div')
   document.body.appendChild(container)
   root = createRoot(container)
@@ -26,6 +32,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   container.remove()
+  vi.restoreAllMocks()
 })
 
 const refusal = (names: string, seen: string, files = names.split(', ')): Error =>
@@ -52,7 +59,15 @@ const mount = (...answers: (Error | null)[]) => {
     if (!found) throw new Error(`no button reads "${label}"`)
     await act(async () => { found.click() })
   }
-  return { request, onDone, button, press }
+  /** Enter on a button as a browser has it: the key goes down, again and again while held, and each presses unless refused. */
+  const enter = async (label: string, repeat = false): Promise<void> => {
+    const found = button(label)
+    if (!found) throw new Error(`no button reads "${label}"`)
+    await act(async () => {
+      if (found.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, repeat }))) found.click()
+    })
+  }
+  return { request, onDone, button, press, enter }
 }
 
 it('names the files a hard reset would replace, and replaces them on a second yes', async () => {
@@ -64,15 +79,61 @@ it('names the files a hard reset would replace, and replaces them on a second ye
   expect(onDone).not.toHaveBeenCalled()
   expect(button('Reset and discard')).toBeUndefined()
 
+  wait()
   await press('Overwrite and reset')
   expect(request).toHaveBeenLastCalledWith('git/reset', { root: '/repo/app', to: 'aaaa1111111', mode: 'hard', overwriteIgnored: 'first' })
   expect(onDone).toHaveBeenCalledWith(true)
+})
+
+it('takes no yes from a press that came as the question did', async () => {
+  const { request, onDone, press, enter } = mount(refusal('.env', 'first'))
+  await press('Hard')
+  await press('Reset and discard')
+  await press('Overwrite and reset')
+  wait(400)
+  await press('Overwrite and reset')
+  await enter('Overwrite and reset')
+  expect(request).toHaveBeenCalledTimes(1)
+  expect(onDone).not.toHaveBeenCalled()
+
+  wait()
+  await press('Overwrite and reset')
+  expect(request).toHaveBeenCalledTimes(2)
+  expect(request).toHaveBeenLastCalledWith('git/reset', { root: '/repo/app', to: 'aaaa1111111', mode: 'hard', overwriteIgnored: 'first' })
+})
+
+it('takes no yes from a key held down since before the question', async () => {
+  const { request, press, enter } = mount(refusal('.env', 'first'))
+  await press('Hard')
+  await enter('Reset and discard')
+  wait()
+  await enter('Overwrite and reset', true)
+  wait()
+  await enter('Overwrite and reset', true)
+  expect(request).toHaveBeenCalledTimes(1)
+
+  await enter('Overwrite and reset')
+  expect(request).toHaveBeenLastCalledWith('git/reset', { root: '/repo/app', to: 'aaaa1111111', mode: 'hard', overwriteIgnored: 'first' })
+})
+
+it('starts the wait again when it asks about other files', async () => {
+  const { request, press } = mount(refusal('.env', 'first'), refusal('.env, site.key', 'second'))
+  await press('Hard')
+  await press('Reset and discard')
+  wait()
+  await press('Overwrite and reset')
+  await press('Overwrite and reset')
+  expect(request).toHaveBeenCalledTimes(2)
+  wait()
+  await press('Overwrite and reset')
+  expect(request).toHaveBeenLastCalledWith('git/reset', { root: '/repo/app', to: 'aaaa1111111', mode: 'hard', overwriteIgnored: 'second' })
 })
 
 it('asks again when the files changed, and forgets the question when another mode is picked', async () => {
   const { request, button, press } = mount(refusal('.env', 'first'), refusal('.env, site.key', 'second'))
   await press('Hard')
   await press('Reset and discard')
+  wait()
   await press('Overwrite and reset')
   expect(document.body.textContent).toContain('.env, site.key')
 
@@ -93,6 +154,7 @@ it('lists every file when there are more than the sentence names', async () => {
   expect(list?.value.split('\n')).toEqual(files)
   expect(list?.readOnly).toBe(true)
 
+  wait()
   await press('Overwrite and reset')
   expect(document.querySelector('textarea')).toBeNull()
 })
