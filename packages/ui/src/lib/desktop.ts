@@ -303,6 +303,16 @@ export const onPromptLink = (handler: (link: PromptLink) => void): (() => void) 
   desktop()?.onPromptLink?.(handler) ?? (() => {})
 
 /**
+ * Whether the keyboard in front of this window has a Command key, so that
+ * Control is left to whatever has focus. The desktop shell says which system
+ * it is on; a plain browser has only its own word for the machine.
+ */
+export const hasCommandKey = (): boolean => {
+  const shell = desktop()
+  return shell ? shell.platform === 'darwin' : /^(Mac|iP)/.test(navigator.platform)
+}
+
+/**
  * Whether the window's top-left is occupied by macOS traffic lights. The
  * desktop shell uses an inset title bar, so chrome on that row starts after
  * them; the browser build has none and starts at the edge.

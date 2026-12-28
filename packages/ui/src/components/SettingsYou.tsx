@@ -8,7 +8,7 @@ import { useSnapshot, useStore } from '../state/context'
 import { chordParts, SHORTCUTS, type Shortcut } from '../lib/shortcuts'
 import { emptyNoticePolicy, NOTICE_KINDS, NOTICE_USES, surfaceFor, SURFACE_LABEL, type NoticeSurface } from '../lib/notice-policy'
 import { unreadCount } from '../lib/inbox'
-import { desktop } from '../lib/desktop'
+import { desktop, hasCommandKey } from '../lib/desktop'
 import { SYSTEM_NOTIFICATION_KINDS, systemNotificationOn } from '../lib/system-notifications'
 import { FONT_SIZES, installedFaces, TAB_SIZES } from '../editor'
 import { formatAge } from '../lib/usage'
@@ -648,6 +648,11 @@ export const ShortcutsSection = () => (
       <Row title="New line" control={<ShortcutKeys keys={['⇧','↵']}/>} />
       <Row title="Commands" control={<ShortcutKeys keys={['/']} />} />
       <Row title="Mention a file" control={<ShortcutKeys keys={['@']} />} />
+    </Rows>
+
+    <SectionHead level="label" name="In the terminal" />
+    <Rows>
+      <Row title="Find in terminal" control={<ShortcutKeys keys={hasCommandKey() ? ['⌘','F'] : ['Ctrl','⇧','F']}/>} />
     </Rows>
 
     {/* A row's menu holds what its hover buttons do, so the key that opens it is listed (#2397). */}

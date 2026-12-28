@@ -260,7 +260,9 @@ const createWindow = async (url) => {
     // menu. Take zoom in the guest first, and let the renderer step its tab.
     guest.on('before-input-event', (event, input) => {
       if (!allowBrowserShortcuts(guest)) return
-      if (input.type !== 'keyDown' || !input.meta || input.control || input.alt || input.isComposing) return
+      // Command on macOS, where Control chords stay the page's; Control elsewhere.
+      const [main, other] = process.platform === 'darwin' ? [input.meta, input.control] : [input.control, input.meta]
+      if (input.type !== 'keyDown' || !main || other || input.alt || input.isComposing) return
       const action = input.key === '=' || input.key === '+' ? 'in'
         : input.key === '-' ? 'out'
         : input.key === '0' ? 'reset'
@@ -647,10 +649,10 @@ const buildMenu = () => {
         /* Zoom is Settings › Appearance › Text size, so it is remembered and
            the setting and the keys agree. Electron's zoomIn role answers only
            to ⌘+ (Shift held), so ⌘= did nothing; both are bound here. */
-        { label: 'Actual Size', accelerator: 'Cmd+0', click: () => zoomShortcut('zoom-reset') },
-        { label: 'Zoom In', accelerator: 'Cmd+=', click: () => zoomShortcut('zoom-in') },
-        { label: 'Zoom In', accelerator: 'Cmd+Plus', visible: false, acceleratorWorksWhenHidden: true, click: () => zoomShortcut('zoom-in') },
-        { label: 'Zoom Out', accelerator: 'Cmd+-', click: () => zoomShortcut('zoom-out') },
+        { label: 'Actual Size', accelerator: 'CmdOrCtrl+0', click: () => zoomShortcut('zoom-reset') },
+        { label: 'Zoom In', accelerator: 'CmdOrCtrl+=', click: () => zoomShortcut('zoom-in') },
+        { label: 'Zoom In', accelerator: 'CmdOrCtrl+Plus', visible: false, acceleratorWorksWhenHidden: true, click: () => zoomShortcut('zoom-in') },
+        { label: 'Zoom Out', accelerator: 'CmdOrCtrl+-', click: () => zoomShortcut('zoom-out') },
         { type: 'separator' },
         { role: 'togglefullscreen' },
       ],

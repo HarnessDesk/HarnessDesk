@@ -506,6 +506,9 @@ the transcript, collapsed work and tool output included (a fold that holds a
 match opens while the bar does, and folds back when it closes), Enter and ⇧Enter
 walk them and Escape closes. A conversation chosen from ⌘K because of a word in
 it opens with that word already found. The Browser pane keeps ⌘F for its page.
+A focused terminal keeps it for its own output and scrollback, in a find bar in
+that pane; on Windows and Linux its key there is Ctrl+Shift+F, and Ctrl+F goes
+to the shell. Settings › Keyboard shortcuts lists it under In the terminal.
 
 **Your messages** is a list button in a conversation's tool area, shown once
 the person has sent six messages or more. It lists each message in order by its
@@ -1130,8 +1133,8 @@ legacy profile data stays stored, without Local profile controls.
 
 **Appearance › Text size** is a select under Typography: 80%, 90%, Default,
 110%, 125% and 150%. It zooms the whole window and is remembered; ⌘=, ⌘− and
-⌘0 step the same setting from anywhere, except that a focused browser pane page
-zooms itself.
+⌘0 (Ctrl in place of ⌘ on Windows and Linux) step the same setting from
+anywhere, except that a focused browser pane page zooms itself.
 
 New local room entries carry a recorded account id and safe display name when
 known. Their recorded name stays with the message. Only an id matching the

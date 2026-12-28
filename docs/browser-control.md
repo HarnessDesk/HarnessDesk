@@ -510,6 +510,8 @@ on the floor — no dialog, no file, no word.
 
 **Keys, while the pane is the one you are in:** ⌘T, ⌘⇧T, ⌘W, ⌘L, ⌘F, ⌘R
 (⌘⇧R without caches), ⌘+, ⌘−, ⌘0, ⌘[ and ⌘], ⌘1–9.
+On Windows and Linux the three zoom keys are Ctrl with +, − and 0, inside the
+page too; on macOS Control with them is the page's.
 
 These are **application** preferences, stored beside `listPrefs` in `app/state`,
 not layout state: which pages are open belongs to a workspace, but whether this
