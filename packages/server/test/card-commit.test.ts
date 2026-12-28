@@ -335,6 +335,89 @@ test('commit_work refuses a filtered file in a folder that was a file', async (t
   assert.equal(await git(root, 'rev-parse', 'HEAD'), head)
 })
 
+/** A project, and a library beside it to add as a submodule. */
+const withLibrary = async (t: TestContext) => {
+  const root = await repo(t)
+  const library = join(root, '../library')
+  await run('git', ['init', '-q', '-b', 'main', library])
+  await git(library, '-c', 'user.name=Jane Doe', '-c', 'user.email=dev@example.com', 'commit', '-qm', 'Library', '--allow-empty')
+  return { root, add: () => git(root, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', library, 'libs/inner') }
+}
+
+test('commit_work leaves a submodule somebody added or moved and did not commit yet staged, and commits the card’s own files', async (t) => {
+  for (const [name, moves, staged] of [
+    ['added', false, 'A  .gitmodules\nA  libs/inner\n'],
+    ['moved', true, 'M  .gitmodules\nR  libs/inner -> moved\n'],
+  ] as const) {
+    await t.test(name, async (t) => {
+      const { root, add } = await withLibrary(t)
+      await add()
+      if (moves) {
+        await git(root, 'commit', '-qm', 'Add the submodule')
+        await git(root, 'mv', 'libs/inner', 'moved')
+      }
+      assert.equal(await git(root, 'status', '--porcelain=v1'), staged)
+      const before = await snapshot(root), index = await git(root, 'diff', '--cached', '--raw')
+      await writeFile(join(root, 'notes.md'), 'card notes\n')
+      const done = await commitCardWork(root, before, 'Write the notes')
+      assert.ok('commit' in done, JSON.stringify(done))
+      assert.deepEqual(done.paths, ['notes.md'])
+      assert.equal((await git(root, 'show', '--name-only', '--format=', 'HEAD')).trim(), 'notes.md')
+      assert.equal(await git(root, 'diff', '--cached', '--raw'), index, 'the submodule is still staged')
+      assert.deepEqual(await uncommitted(root, before), [])
+    })
+  }
+})
+
+test('commit_work leaves a submodule the card itself added or moved to the person, and does not say to take it apart', async (t) => {
+  const says = (path: string): string => `Refused: ${path} is a submodule this card added or moved, so nothing was committed. commit_work does not commit that: ask the person to commit ${path} together with .gitmodules, then call commit_work again for the rest.`
+  const { root, add } = await withLibrary(t)
+  const before = await snapshot(root)
+  await writeFile(join(root, 'notes.md'), 'card notes\n')
+  await add()
+  const head = await git(root, 'rev-parse', 'HEAD'), index = await git(root, 'diff', '--cached', '--raw')
+  assert.deepEqual(await commitCardWork(root, before, 'Add the library'), { refused: says('libs/inner') })
+  assert.equal(await git(root, 'rev-parse', 'HEAD'), head)
+  assert.equal(await git(root, 'diff', '--cached', '--raw'), index)
+
+  // A repository .gitmodules does not name, beside it, keeps its own advice.
+  await run('git', ['init', '-q', '-b', 'main', join(root, 'loose')])
+  await git(join(root, 'loose'), '-c', 'user.name=Jane Doe', '-c', 'user.email=dev@example.com', 'commit', '-qm', 'Loose', '--allow-empty')
+  assert.deepEqual(await commitCardWork(root, before, 'Add both'), {
+    refused: `Refused: loose is a Git repository of its own, so nothing was committed. Move it out of the project, or delete the .git in it to commit its files. ${says('libs/inner')}`,
+  })
+  await rm(join(root, 'loose'), { recursive: true, force: true })
+
+  // What the sentence says to do is what lets the card go on.
+  await git(root, 'commit', '-qm', 'Add the library', '--', '.gitmodules', 'libs/inner')
+  const done = await commitCardWork(root, before, 'Write the notes')
+  assert.ok('commit' in done, JSON.stringify(done))
+  assert.deepEqual(done.paths, ['notes.md'])
+
+  await git(root, 'mv', 'libs/inner', 'moved')
+  assert.deepEqual(await commitCardWork(root, before, 'Move the library'), { refused: says('moved') })
+})
+
+test('commit_work commits what the card itself deleted or moved with git', async (t) => {
+  for (const [name, args, others, files] of [
+    ['deleted', ['rm', '-q', 'a.txt'], false, 'shared.txt'],
+    ['moved', ['mv', 'a.txt', 'b.txt'], false, 'b.txt\nshared.txt'],
+    ['deleted beside a new file', ['rm', '-q', 'a.txt'], true, 'notes.md\nshared.txt'],
+  ] as const) {
+    await t.test(name, async (t) => {
+      const root = await repo(t)
+      await writeFile(join(root, 'person.txt'), 'not the card’s\n')
+      const before = await snapshot(root)
+      await git(root, ...args)
+      if (others) await writeFile(join(root, 'notes.md'), 'card notes\n')
+      const done = await commitCardWork(root, before, 'Tidy up')
+      assert.ok('commit' in done, JSON.stringify(done))
+      assert.equal((await git(root, 'ls-tree', '-r', '--name-only', 'HEAD')).trim(), files)
+      assert.equal(await git(root, 'status', '--porcelain=v1'), '?? person.txt\n')
+    })
+  }
+})
+
 const coauthor = 'Co-authored-by: HarnessDesk Agent <agent@harnessdesk.app>'
 
 /** Two divergent parents whose shared file will conflict when merged. */

@@ -1863,7 +1863,9 @@ its own repository. The commit it moved to is recorded with the rest, as
 `git commit -a` would, unless the project says to ignore its changes, and when
 only its own files are left the tool says to commit those inside it. A folder that is a Git repository and no submodule of the project
 yet is refused by name: it would become a submodule that says nowhere where
-its files come from. And the tool refuses while another open card whose Seat may
+its files come from. A submodule the card itself added or moved, which
+`.gitmodules` does name, is refused as the person's to commit. Either one that
+somebody else has staged stays staged and holds up nothing. And the tool refuses while another open card whose Seat may
 commit works in the same checkout, since "changed since my claim" would then
 include that card's work too; isolating the role is the way through.
 
