@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash } from 'node:crypto'
 import { isAbsolute, normalize, join } from 'node:path'
 
@@ -96,7 +97,14 @@ interface BoardProjectRead {
   readonly checks: ChecksFile
 }
 
+/** The records one refresh has read, by project. */
+interface RefreshReads {
+  readonly projects: Map<string, Promise<readonly EvidenceRecord[]>>
+  open: boolean
+}
+
 export class EvidencePlane {
+  readonly #refresh = new AsyncLocalStorage<RefreshReads>()
   readonly #gh: GhInCheckout | undefined
   readonly #settling = new Map<string, Set<Promise<void>>>()
   readonly #flowChecking = new Map<string, Set<Promise<unknown>>>()
@@ -264,12 +272,34 @@ export class EvidencePlane {
     })
   }
 
+  /**
+   * One refresh of a list reads each project's records once, whoever in it asks: the Team rows, and what is said of
+   * each Team's Run. Nothing is held past `build`, so the next refresh reads what was added since.
+   */
+  async withOneRead<T>(build: () => Promise<T>): Promise<T> {
+    const scope: RefreshReads = { projects: new Map(), open: true }
+    try {
+      return await this.#refresh.run(scope, build)
+    } finally {
+      scope.open = false
+      scope.projects.clear()
+    }
+  }
+
+  #records(project: string): Promise<readonly EvidenceRecord[]> {
+    const read = async () => (await this.store.read(project, 'evidence')).lines.flatMap((line) => (line.type === 'evidence' ? [line.record] : []))
+    const scope = this.#refresh.getStore()
+    // Work a refresh left running behind it reads for itself.
+    if (!scope?.open) return read()
+    let held = scope.projects.get(project)
+    if (!held) scope.projects.set(project, (held = read()))
+    return held
+  }
+
   async #readBoardProject(project: string): Promise<BoardProjectRead> {
-    const { lines } = await this.store.read(project, 'evidence')
     const rooms = new Map<string, RoomRecords>()
-    for (const line of lines) {
-      if (line.type !== 'evidence') continue
-      const record = line.record, card = record.card
+    for (const record of await this.#records(project)) {
+      const card = record.card
       if (!card) continue
       let room = rooms.get(card.board)
       if (!room) {
@@ -369,8 +399,7 @@ export class EvidencePlane {
     const board = this.#port.board(goal)
     if (!board) throw new Error(`There is no room ${goal} on this desk.`)
     const project = await projectOf(board.cwd ?? board.root, board.root)
-    const { lines } = await this.store.read(project, 'evidence')
-    return factsOfGoal(goal, this.seats.all(), lines.flatMap((line) => (line.type === 'evidence' ? [line.record] : [])))
+    return factsOfGoal(goal, this.seats.all(), await this.#records(project))
   }
 
   /**

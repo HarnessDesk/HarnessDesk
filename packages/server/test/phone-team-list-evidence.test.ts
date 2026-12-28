@@ -7,13 +7,15 @@ import type { EvidenceRecord } from '@harnessdesk/protocol'
 import { Observer } from '../src/evidence/observe.js'
 import { canonical } from '../src/evidence/revision.js'
 import { EvidenceStore } from '../src/evidence/store.js'
+import { Flows } from '../src/flows.js'
 import { GoalPlane } from '../src/goals/plane.js'
 import { GoalStore } from '../src/goals/store.js'
 import { evidenceDesk, makeRepo } from './fixtures/evidence-desk.js'
 import { goal, intent } from './fixtures/goals.js'
 import { tempDir } from './scratch.js'
 
-test('the phone keeps every Team’s check result visible as its Work list refreshes', async t => {
+// A Team with a Run has its facts asked for a second way, for what the phone says of the Run.
+for (const withRuns of [false, true]) test(`the phone keeps every Team’s check result visible as its Work list refreshes, ${withRuns ? 'each with a Run' : 'none with a Run'}`, async t => {
   const repo = await makeRepo()
   const project = await canonical(repo.dir)
   const stateDir = tempDir('hd-phone-team-list-')
@@ -43,6 +45,8 @@ test('the phone keeps every Team’s check result visible as its Work list refre
   // Isolate the list computation from background branch observations, as when those observations are throttled.
   t.mock.method(Observer.prototype, 'take', () => false)
   const { host } = await evidenceDesk(t, { libraryHome: join(stateDir, 'library') }, { stateDir, repo })
+  if (withRuns) t.mock.method(Flows.prototype, 'executionsFor', (goal: string) => [{ id: `run-${goal}`, goal, state: 'running', rounds: [], operations: [],
+    reason: null, startedAt: 1, document: { format: 'agents', flow: { name: 'Plan', roles: [], rounds: [] } } }])
 
   // Count the request's reads while startup work and background refreshes can still finish independently.
   const measuring = new AsyncLocalStorage<{ reads: number; cardVisits: number }>()
@@ -76,7 +80,8 @@ test('the phone keeps every Team’s check result visible as its Work list refre
   list.mock.restore()
   assert.equal(JSON.stringify(first.items), JSON.stringify(individual.items))
   assert.equal(firstCost.reads, 1, 'one ledger read for the Work list and its usage and Lead projections')
-  assert.ok(firstCost.cardVisits <= 5 * recordCount, `linear scan, visited ${firstCost.cardVisits} record card fields`)
+  // Each Run still picks its own facts out of the one copy that was read.
+  if (!withRuns) assert.ok(firstCost.cardVisits <= 5 * recordCount, `linear scan, visited ${firstCost.cardVisits} record card fields`)
 
   const desktopCost = { reads: 0, cardVisits: 0 }
   const desktop = await measuring.run(desktopCost, () => host.call('goal/list', {}))
@@ -90,5 +95,5 @@ test('the phone keeps every Team’s check result visible as its Work list refre
   assert.equal(row(next.items, 'team-1')?.phase, 'needsYou')
   assert.equal(row(next.items, 'team-3')?.phase, 'running')
   assert.equal(nextCost.reads, 1)
-  assert.ok(nextCost.cardVisits <= 5 * (recordCount + 1))
+  if (!withRuns) assert.ok(nextCost.cardVisits <= 5 * (recordCount + 1))
 })
