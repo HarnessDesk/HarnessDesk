@@ -2356,8 +2356,9 @@ refuses them and the dialog has to read the package again.
 **Rollback.** An update keeps the copy it replaced, and the plugin's row
 offers **Roll back to v1.2.0** in one click. The copy kept is put back only
 while its manifest is still the one you agreed to for it, and the copy it
-replaces is kept in turn, so a second rollback undoes the first. Uninstalling
-removes both.
+replaces is kept in turn, so a second rollback undoes the first; its button
+then reads **Return to v1.3.0**, and is left off the row while **Update**
+offers that same commit. Uninstalling removes both.
 
 **A failed install or update leaves nothing behind.** The new copy is made
 and checked in a staging folder, then moved into place by renames inside the
