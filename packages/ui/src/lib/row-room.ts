@@ -35,8 +35,8 @@ export const shareRows = (lists: readonly FoldedList[], spare: number): Readonly
  *
  * Rows are given while there is room and taken back only when the column itself
  * gets shorter: opening one list must not shuffle another. While the pointer
- * holds the list nothing is given either, for the same reason its order stands
- * still. Where nothing can be measured, every list keeps its own few.
+ * holds the list nothing is given or taken, for the same reason its order
+ * stands still. Where nothing can be measured, every list keeps its own few.
  */
 export const useRowRoom = (tree: RefObject<HTMLElement | null>, held: boolean) => {
   const [extra, setExtra] = useState<ReadonlyMap<string, number>>(() => new Map())
@@ -69,10 +69,10 @@ export const useRowRoom = (tree: RefObject<HTMLElement | null>, held: boolean) =
   useLayoutEffect(() => { if (!held) measure() })
   useEffect(() => {
     const body = tree.current?.closest<HTMLElement>('[data-region="sidebar-content"]')
-    if (!body || typeof ResizeObserver === 'undefined') return
+    if (held || !body || typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(measure)
     observer.observe(body)
     return () => observer.disconnect()
-  }, [measure, tree])
+  }, [held, measure, tree])
   return { extra, lists }
 }

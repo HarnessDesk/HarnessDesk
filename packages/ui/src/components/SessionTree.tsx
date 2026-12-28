@@ -1911,6 +1911,7 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
   }
   const differencesIn = new Map<ProjectGroup, ReadonlyMap<SessionKey, number>>()
   const foldedLists: FoldedList[] = []
+  const focusedRow = treeRef.current?.contains(document.activeElement) ? document.activeElement?.closest<HTMLElement>('[data-virtual-key]')?.dataset.virtualKey : undefined
   const renderGroup = (group: ProjectGroup, folderless = false) => {
     const open = folderless ? noFolderOpen : !collapsed.has(group.root)
     const allRooms = (folderless ? chatFolders : projectRoots(group))
@@ -1954,8 +1955,9 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
       return b.updatedAt - a.updatedAt
     })
     // Under the pointer, rows keep their places; a new one waits at the end.
-    const allRows = hold.order(folderless ? 'chats' : group.root, sortedRows,
-      (row) => row.kind === 'room' ? `room:${row.room.id}` : String(sessionKey(row.summary.runtime, row.summary.id)))
+    const scope = folderless ? 'chats' : group.root
+    const rowKey = (row: typeof sortedRows[number]): string => row.kind === 'room' ? `room:${row.room.id}` : `session:${row.summary.runtime}:${row.summary.id}`
+    const allRows = hold.order(scope, sortedRows, rowKey)
     const repeats = repeatedLabelNumbers(loose.map((summary) => {
       const key = sessionKey(summary.runtime, summary.id)
       const live = snapshot.sessions.get(key)
@@ -2001,14 +2003,13 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
     const extra = Math.min(rowRoom.extra.get(group.root) ?? 0, Math.max(0, allRows.length - few))
     // One left over takes the place of the row that would say so.
     let spare = (few + extra >= allRows.length - 1 ? allRows.length : few + extra) - kept.size
-    const foldedRows = allRows.filter(row => {
-      if (!kept.has(row)) {
-        if (spare <= 0) return false
-        spare -= 1
-      }
-      if (row.kind === 'session') quietRows.delete(row.summary)
-      return true
+    const foldedRows = hold.fold(scope, allRows, rowKey, row => {
+      if (kept.has(row)) return true
+      spare -= 1
+      // The row the keyboard is on stays under it.
+      return spare >= 0 || rowKey(row) === focusedRow
     })
+    for (const row of foldedRows) if (row.kind === 'session') quietRows.delete(row.summary)
     if (open && !expanded) foldedLists.push({ id: group.root, hidden: allRows.length - foldedRows.length, extra })
     const rows = expanded ? allRows : foldedRows
     // A lifted pin is still visible and belongs to this project.

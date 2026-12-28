@@ -191,6 +191,43 @@ it('hears of work in a project that is not open, and asks for no list of its wor
   expect(request.mock.calls.filter(([method]) => method === 'worktree/list')).toEqual([])
 })
 
+const pointer = (kind: 'pointerover' | 'pointerout') => step(() => {
+  host.querySelector('[data-region="session-tree"]')!.dispatchEvent(new PointerEvent(kind, { bubbles: true, ...(kind === 'pointerout' ? { relatedTarget: document.body } : {}) }))
+})
+
+it('puts no other chat under a resting pointer', async () => {
+  const { store } = desk([...chats(9), chat('working', 1, inTree('/trees/a'))])
+  await draw(store)
+  const before = ['chat-1', 'chat-2', 'chat-3', 'chat-4', 'working']
+  expect(shown()).toEqual(before)
+  await pointer('pointerover')
+  // One would leave the few that are shown, and another would come in above them.
+  await change(store, [chat('working', 1, inTree('/trees/a', { done: true })), chat('chat-7', 994, inTree('/trees/b'))])
+  expect(shown()).toEqual(before)
+  await pointer('pointerout')
+  expect(shown()).toEqual(['chat-1', 'chat-2', 'chat-3', 'chat-4', 'chat-7'])
+})
+
+it('changes no row under the pointer when the window changes height', async () => {
+  rowsHigh = 10 + FURNITURE
+  await draw(desk(chats(20)).store)
+  await pointer('pointerover')
+  await resize(7 + FURNITURE)
+  expect(shown()).toHaveLength(10)
+  await pointer('pointerout')
+  expect(shown()).toHaveLength(7)
+})
+
+it('keeps the row that has the keyboard when the window gets lower', async () => {
+  rowsHigh = 10 + FURNITURE
+  await draw(desk(chats(20)).store)
+  const row = [...host.querySelectorAll<HTMLElement>('[data-region="session-row"] [data-slot="sidebar-menu-button"]')][9]!
+  await step(() => row.focus())
+  await resize(7 + FURNITURE)
+  expect(document.activeElement).toBe(row)
+  expect(shown()).toEqual([...chats(7).map((one) => one.title), 'chat-10'])
+})
+
 /** Three projects; the last has one chat, and stands under "Other projects". */
 const threeProjects = () => {
   const at = (root: string): Partial<SessionSummary> => ({ cwd: root, repo: { root, worktree: false } })
