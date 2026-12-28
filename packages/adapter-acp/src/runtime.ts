@@ -9,6 +9,8 @@ import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 import {
   networkDestination,
+  shellResultExitCode,
+  toolCallVerb,
   type NetworkAccess,
   type ToolCallItem,
   approvalId,
@@ -7255,7 +7257,15 @@ class AcpSession implements AgentSession {
 
   /** The cancel, and nothing after it. */
   cancelOnly(): void {
-    if (this.busy && this.#currentTurn) this.#currentTurn.interruptRequested = true
+    const active = this.busy ? this.#currentTurn : null
+    if (active && !active.interruptRequested) {
+      active.interruptRequested = true
+      for (const item of active.items) {
+        const shell = item.type === 'command' || (item.type === 'toolCall' &&
+          (active.tools?.get(item.id)?.kind === 'execute' || toolCallVerb(item) === 'command'))
+        if (shell && item.status === 'inProgress') (active.stoppedSteps ??= new Set()).add(item.id)
+      }
+    }
     this.#host.connectionFor(this.id).notify('session/cancel', { sessionId: this.id })
     this.#cancelForms()
     this.#closePermissionAsks(null)
@@ -7634,7 +7644,9 @@ class AcpSession implements AgentSession {
         // doesn't want to proceed…"). The step is recorded as stopped
         // (`interruptedItems` on the turn) and that note is not kept as its
         // output (#2370). A call the person refused stays declined.
-        const cutByStop = update.status === 'failed' && status === 'failed' && turn.interruptRequested === true && !this.#replaying
+        const cutByStop = update.status === 'failed' && status === 'failed' && turn.interruptRequested === true &&
+          !this.#replaying && shellResultExitCode(update.rawOutput) !== 0 &&
+          (previous.status === 'inProgress' || turn.stoppedSteps?.has(previous.id) === true)
         if (cutByStop) (turn.stoppedSteps ??= new Set()).add(previous.id)
         // An agent that reports output only as text blocks in `content` —
         // DeepSeek Harness's own server sends no rawOutput at all — has that
@@ -8511,7 +8523,7 @@ interface MutableTurn {
   interruptRequested?: boolean
   /** The person declined one of this turn's requests (a refusal the agent was sent, never a stop). */
   declined?: true
-  /** Steps that failed after Stop was pressed: cut by it (`interruptedItems`). */
+  /** Commands running at Stop and other steps that reported cancellation (`interruptedItems`). */
   stoppedSteps?: Set<string>
   /**
    * Set while the turn is the agent's own doing and no prompt of ours will

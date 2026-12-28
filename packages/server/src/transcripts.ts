@@ -16,7 +16,7 @@ import type {
   AgentItem,
   TurnInsightContext,
 } from '@harnessdesk/protocol'
-import { PendingTranscript, canonicalTranscriptBody, isNoticeTurn, namingOpeningOf, preserveDeskContext, preserveNoticeItems, reduceSession, typedUserText } from '@harnessdesk/protocol'
+import { PendingTranscript, canonicalTranscriptBody, isNoticeTurn, namingOpeningOf, preserveDeskContext, preserveNoticeItems, reduceSession, stepWasStopped, typedUserText } from '@harnessdesk/protocol'
 
 import { decodeBody, durableStateIdentity, InvalidTranscriptBodyError, NewerTranscriptFormatError, readTranscriptFacts, TranscriptDatabase, TOOL_INDEX_CAP } from './transcript-database.js'
 import { DailySessionSnapshots } from './session-snapshots.js'
@@ -1322,7 +1322,7 @@ export class TranscriptStore {
             // A call is kept as a tool call (`result`) or, once projected, as
             // a command (`output`): either way the recorded output stands.
             const field = item.type === 'toolCall' ? 'result' : item.type === 'command' ? 'output' : null
-            if (!field || !stopped.has(String(item.id))) return item
+            if (!field || !stopped.has(String(item.id)) || !stepWasStopped(item, kept)) return item
             const saved = recordedResult(String(item.id)) as Record<string, unknown> | undefined
             const recorded = saved?.['type'] === item.type ? saved[field] : undefined
             const replayed = (item as unknown as Record<string, unknown>)[field]

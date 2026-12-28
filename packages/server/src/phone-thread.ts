@@ -1,5 +1,5 @@
 import { isWalkthroughPrompt, movedFrom, walkthroughChatText, carryOnMarkerLine, cutOffByStop, turnWasStopped, firstAsk, planOf, turnElapsedMs, effectiveItemStatus, turnWorkCounts, stoppedTurnLine, sessionLabel, isLeadMessageSource, LEAD_MESSAGE_PREFIX, leadMessageKey, leadMessageWords, splitContextContent, wrapContext, type LeadChatControl, type PhoneSessionPermission } from '@harnessdesk/protocol'
-import { QUEUED_SEND_UNCONFIRMED, SERVER_PERMISSION_ENDED, transcriptToolTitle } from '@harnessdesk/protocol'
+import { QUEUED_SEND_UNCONFIRMED, SERVER_PERMISSION_ENDED, stepWasStopped, transcriptToolTitle } from '@harnessdesk/protocol'
 import { basename, isAbsolute, relative, win32 } from 'node:path'
 import { createHash } from 'node:crypto'
 import type {
@@ -60,7 +60,6 @@ const FOLD_COMMAND_LIMIT = 600
 const NO_SECRET = (): boolean => false
 /** A step's whole command as an approval would show it, or null where it is not shown whole. */
 type CommandShown = (command: string, cwd: string) => string | null
-const NOTHING_SHOWN: CommandShown = () => null
 const CREDENTIAL_WORD = /pass(?:word|wd|phrase)?|secret|token|api[-_]?key|auth|bearer|credential|cookie|private[-_]?key/i
 
 export interface ThreadContext {
@@ -865,25 +864,16 @@ const commandOutputTail = (item: CommandItem, cwd: string, noteTruncated: () => 
   return tail
 }
 
-/**
- * A command a stop, or the desk or its agent going, cut before it finished: still marked in flight, or named by the
- * cut, and with no exit code. It may never have started (it was waiting on its approval) or have been killed partway,
- * so it is said to have stopped, as the desk's row says, and never "Ran …" (#2701).
- */
-const cutOffRun = (item: CommandItem, turn: Turn | undefined): boolean =>
-  turn !== undefined && turnWasStopped(turn) && typeof item.exitCode !== 'number' &&
-  (cutOffByStop(item, turn) || (turn.interruptedItems ?? []).some(id => String(id) === String(item.id)))
-
 /** The opening of a cut-off command's step, which the phone reads as a sentence rather than a command. */
 const CUT_OFF_RUN = 'Stopped before '
 
-const commandStep = (item: CommandItem, cwd: string, noteTruncated: () => void, shown: CommandShown = NOTHING_SHOWN, turn?: Turn): PhoneWorkStep => {
-  // Declined at its approval: it never ran, and it did not fail. Said as the desk's row says it, never "Ran …".
-  if (item.status === 'declined') return step(String(item.id), 'run', `Declined to run ${commandTitle(item.command)}`)
-  if (cutOffRun(item, turn)) {
-    if (turn?.unstartedItems?.some(id => String(id) === String(item.id))) return step(String(item.id), 'run', 'Not run · HarnessDesk quit', { detail: commandTitle(item.command) })
+const commandStep = (item: CommandItem, cwd: string, noteTruncated: () => void, shown: CommandShown, turn: Turn): PhoneWorkStep => {
+  if (stepWasStopped(item, turn)) {
+    if (turn.unstartedItems?.includes(item.id)) return step(String(item.id), 'run', 'Not run · HarnessDesk quit', { detail: commandTitle(item.command) })
     return step(String(item.id), 'run', `${CUT_OFF_RUN}${commandTitle(item.command)} finished`, { output: commandOutputTail(item, cwd, noteTruncated) })
   }
+  // Declined at its approval: it never ran. Said as the desk's row says it, never "Ran …".
+  if (item.status === 'declined') return step(String(item.id), 'run', `Declined to run ${commandTitle(item.command)}`)
   const action = item.actions[0]
   const failed = typeof item.exitCode === 'number' ? item.exitCode !== 0 : item.status === 'failed'
   const common: Partial<PhoneWorkStep> = {
@@ -935,9 +925,15 @@ const stepOf = (item: AgentItem, cwd: string, noteTruncated: () => void, waiting
         files: merged.map(file => file.path), added, removed, failed: item.status === 'failed', ...(seconds(item) !== undefined ? { seconds: seconds(item)! } : {}),
       })
     }
-    case 'toolCall': return waiting.has(id) ? null : step(phoneRowId(['tool', id]), 'run', toolTitle(item, hasSecret), {
-      failed: effectiveItemStatus(item) !== 'declined' && (effectiveItemStatus(item) === 'failed' || !!item.error), ...(seconds(item) !== undefined ? { seconds: seconds(item)! } : {}),
-    })
+    case 'toolCall': {
+      if (waiting.has(id)) return null
+      const row = phoneRowId(['tool', id])
+      const title = toolTitle(item, hasSecret)
+      if (stepWasStopped(item, turn)) return step(row, 'run', `Stopped · ${title}`)
+      return step(row, 'run', title, {
+        failed: effectiveItemStatus(item) !== 'declined' && (effectiveItemStatus(item) === 'failed' || !!item.error), ...(seconds(item) !== undefined ? { seconds: seconds(item)! } : {}),
+      })
+    }
     case 'subagent': {
       const title = { spawn: 'Started a helper agent', send: 'Messaged a helper agent', wait: 'Waited for a helper agent', cancel: 'Stopped a helper agent' }[item.action] ?? 'Worked with a helper agent'
       return step(id, 'agent', title, { failed: item.status === 'failed' })
@@ -1170,8 +1166,9 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
     const one = stepOf(item, cwd, noteTruncated, waiting, turn, shown, hasSecret)
     // The same rule that names the step Thinking.
     const silent = item.type === 'reasoning' && scrub(item.summary[0] ?? '', TEXT_STEP_TITLE) === ''
-    // A command the cut stopped is not counted as one the turn ran, as a step still running is not.
-    const counted = item.type === 'command' && cutOffRun(item, turn) ? undefined : item
+    // A stopped command or tool call has no completed work to count.
+    const stopped = (item.type === 'command' || item.type === 'toolCall') && stepWasStopped(item, turn)
+    const counted = stopped ? undefined : item
     if (one) into({ id: String(item.id), startedAt: item.startedAt, completedAt: item.completedAt, durationMs: item.durationMs }, one, silent, position, counted)
   }
   close()

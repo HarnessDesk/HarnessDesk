@@ -559,9 +559,9 @@ export interface Turn {
   readonly status: TurnStatus
   readonly error?: TurnError | null
   /**
-   * Steps a stop cut: still pending when replay was cut off (their failed
-   * status synthesized), or failed only because the person pressed Stop.
-   * Read as stopped, never as failures.
+   * Steps that were running when Stop was pressed or replay was cut off.
+   * A final result can still show that a step finished successfully.
+   * Use `stepWasStopped` to read the outcome.
    */
   readonly interruptedItems?: readonly string[]
   /** Of those, the commands that never started: they were still waiting for approval when the app quit. */

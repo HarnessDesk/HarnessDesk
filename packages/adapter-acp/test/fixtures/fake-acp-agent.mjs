@@ -879,8 +879,27 @@ const runPrompt = async (id, params) => {
     return reply(id, { stopReason: 'end_turn' })
   }
 
-  // A step running when Stop is pressed, failed the way Claude Code's agent
-  // fails it on a cancel: with its model-facing note that the user declined.
+  // A shell call that reports its result while the turn is being cancelled.
+  if (text.startsWith('runheld ')) {
+    const variant = text.split(' ').at(-1)
+    const title = variant.startsWith('named') ? 'Wait for the scripted process' : 'Terminal'
+    const rawInput = variant === 'terminal-only' ? undefined : { command: 'sleep 60' }
+    const failure = { sessionUpdate: 'tool_call_update', toolCallId: 'before-stop', status: 'failed', rawOutput: { exitCode: 1 } }
+    update(state.id, { sessionUpdate: 'tool_call', toolCallId: 'before-stop', kind: 'execute', title: 'Terminal', status: 'in_progress', rawInput: { command: 'false' } })
+    update(state.id, failure)
+    update(state.id, { sessionUpdate: 'tool_call', toolCallId: 'cut-command', kind: 'execute', title, status: 'in_progress', rawInput })
+    while (!cancelled.has(state.id)) await new Promise((resolve) => setTimeout(resolve, 10))
+    cancelled.delete(state.id)
+    update(state.id, failure)
+    const completed = variant.endsWith('completed') || variant === 'named-success'
+    const exitCode = variant === 'named-success' ? 0 : completed ? 130 : 137
+    update(state.id, { sessionUpdate: 'tool_call_update', toolCallId: 'cut-command',
+      status: completed ? 'completed' : 'failed', rawOutput: { success: { exit_code: exitCode } },
+    })
+    return reply(id, { stopReason: 'cancelled' })
+  }
+
+  // A cancellation can also carry a model-facing note that the user declined.
   if (text.includes('run a step until stopped')) {
     update(state.id, { sessionUpdate: 'tool_call', toolCallId: 'tc-cut', title: 'run_page_script', kind: 'other', status: 'in_progress', rawInput: { script: 'reload()' } })
     while (!cancelled.has(state.id)) await new Promise((resolve) => setTimeout(resolve, 10))

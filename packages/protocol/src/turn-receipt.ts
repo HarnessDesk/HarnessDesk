@@ -1,6 +1,6 @@
 import type { AgentItem, ItemStatus } from './items.js'
 import type { Turn } from './session.js'
-import { readToolResult } from './tool-result.js'
+import { readToolResult, shellResultExitCode } from './tool-result.js'
 import { unwrapGitCommand } from './git-steer.js'
 import { planOf } from './plan.js'
 import { editedPathOf, toolCallVerb } from './tool-activity.js'
@@ -98,6 +98,17 @@ export const effectiveItemStatus = (item: AgentItem): ItemStatus | undefined => 
   return status === 'failed' && declinedByPerson(item) ? 'declined' : status
 }
 
+const commandExitCode = (item: AgentItem): number | undefined => {
+  if (item.type === 'command') return item.exitCode ?? undefined
+  if (item.type === 'toolCall') {
+    for (const part of item.result ?? []) {
+      if (part.type !== 'json') continue
+      const code = shellResultExitCode(part.value)
+      if (code !== undefined) return code
+    }
+  }
+}
+
 const reportedStatus = (item: AgentItem): ItemStatus | undefined => {
   if (!('status' in item)) return undefined
   if (item.status !== 'completed') return item.status
@@ -105,8 +116,11 @@ const reportedStatus = (item: AgentItem): ItemStatus | undefined => {
   // A result that says so itself: a command record that exited non-zero, or
   // an output flagged as an error. Read the way the transcript draws it, so
   // an "Exit code 1" line never sits under a success mark.
+  if (item.type === 'command' || (item.type === 'toolCall' && toolCallVerb(item) === 'command')) {
+    const code = commandExitCode(item)
+    if (code !== undefined && code !== 0) return 'failed'
+  }
   if (item.type === 'toolCall' && item.result?.some((part) => part.type === 'json' && failedResult(part.value))) return 'failed'
-  if (item.type === 'command' && typeof item.exitCode === 'number' && item.exitCode !== 0) return 'failed'
   return item.status
 }
 
@@ -122,6 +136,17 @@ export const turnWasStopped = (turn: Turn): boolean =>
  */
 export const cutOffByStop = (item: AgentItem, turn: Turn): boolean =>
   'status' in item && item.status === 'inProgress' && item.completedAt === undefined && turnWasStopped(turn)
+
+/** A successful result can still arrive for work that was running when Stop was pressed. */
+export const stepWasStopped = (item: AgentItem, turn: Turn): boolean => {
+  if (!turnWasStopped(turn)) return false
+  if (turn.interruptedItems?.includes(item.id)) {
+    const code = commandExitCode(item)
+    return code === undefined ? effectiveItemStatus(item) !== 'completed' : code !== 0
+  }
+  return (item.type === 'command' && typeof item.exitCode !== 'number' ||
+    item.type === 'toolCall' && toolCallVerb(item) === 'command') && cutOffByStop(item, turn)
+}
 
 /** "39s", "1m 14s", "13m 42s", "1h 3m": how long a turn worked. */
 export const formatWorkDuration = (ms: number): string => {

@@ -1,4 +1,4 @@
-import { WALKTHROUGH_FENCE, isWalkthroughPrompt, walkthroughChatText, cutOffByStop, effectiveItemStatus, formatWorkDuration, shellCommandOf, toolSentence, transcriptToolTitle, turnElapsedMs, turnWorkCounts, unwrapGitCommand } from '@harnessdesk/protocol'
+import { WALKTHROUGH_FENCE, isWalkthroughPrompt, walkthroughChatText, cutOffByStop, effectiveItemStatus, formatWorkDuration, shellCommandOf, stepWasStopped, toolSentence, transcriptToolTitle, turnElapsedMs, turnWorkCounts, unwrapGitCommand } from '@harnessdesk/protocol'
 import type { AgentItem, BackgroundTask, FileChange, Turn } from '@harnessdesk/protocol'
 
 import { changeLines, countChanges, isBinaryDiff, splitByFile } from '../editor'
@@ -738,8 +738,7 @@ export const describeTurnWork = (
   const heading = { head, ...(headTitle ? { headTitle } : {}), ...(decline?.declinedTarget ? { declinedTarget: decline.declinedTarget } : {}) }
 
   // So is a step the person's Stop cut (#2370).
-  const interrupted = new Set(cutOff || turn.status === 'interrupted' ? turn.interruptedItems : [])
-  const hurt = troubles(work.filter((item) => !interrupted.has(item.id)))
+  const hurt = troubles(work.filter((item) => !stepWasStopped(item, turn)))
   const trouble = !running && turn.status !== 'completed' && (hurt.failed > 0 || hurt.declined > 0 || (!cutOff && turn.status === 'failed'))
   const said = work.map(describedTitle).filter((title): title is string => title !== null)
   const informative = said.length > 0

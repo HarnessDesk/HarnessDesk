@@ -112,6 +112,33 @@ it('draws a step the person\'s Stop cut as Stopped, never failed (#2370)', () =>
   expect(steps.length).toBeGreaterThanOrEqual(2)
 })
 
+it.each(['command', 'toolCall'] as const)('keeps a stopped %s quiet and counts only the earlier failure', kind => {
+  const failed: Extract<AgentItem, { type: 'command' }> = {
+    id: itemId('earlier'), type: 'command', command: 'false', cwd: '/work', origin: 'agent',
+    status: 'failed', exitCode: 1, actions: [],
+  }
+  const stopped: AgentItem = kind === 'command'
+    ? { ...failed, id: itemId('cut'), command: 'sleep 60', exitCode: 137, output: 'Partial output' }
+    : { id: itemId('cut'), type: 'toolCall', tool: 'Wait for the scripted process', source: { kind: 'builtin' },
+        status: 'failed', args: { command: 'sleep 60' } }
+  const items = [failed, stopped]
+  const turn: Turn = { id: turnId('stop'), items, status: 'interrupted', interruptedItems: [stopped.id] }
+  const snapshot = emptySnapshot()
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
+  act(() => root.render(<StoreProvider store={store}><TurnWork turn={turn} work={items} root="/work" /></StoreProvider>))
+
+  const fold = container.querySelector<HTMLButtonElement>('[data-testid="turn-work"] > button')!
+  if (fold.getAttribute('aria-expanded') === 'false') act(() => fold.click())
+  const cut = [...container.querySelectorAll('button')].find(button => button.textContent?.includes('sleep 60'))!
+  expect(cut.querySelector('[data-slot="chip"][data-tone="neutral"]')?.textContent).toBe('Stopped')
+  expect(cut.textContent).toMatch(/^sleep 60\s*Stopped$/)
+  act(() => cut.click())
+  if (kind === 'command') expect(container.textContent).toContain('Partial output')
+  expect(container.textContent).not.toContain('137')
+  act(() => fold.click())
+  expect(fold.textContent).toContain('· 1 failed')
+})
+
 it('keeps an expanded step surface-free in the light work register', () => {
   const command = {
     id: 'command-1',
