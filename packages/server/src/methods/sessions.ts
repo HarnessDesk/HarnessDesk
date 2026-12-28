@@ -29,8 +29,9 @@ import {
 
 import type { EffectStarted } from '../dispatch-admission.js'
 import { createChatFolder, rememberChatFolder } from '../chats.js'
-import { beginStart, claimFailedStart, listFailedStarts, makeForStart, removeFailedStart, saveFailedStart, sendFailedStart, type Asking } from '../failed-starts.js'
+import { beginStart, claimFailedStart, inTime, listFailedStarts, makeForStart, removeFailedStart, saveFailedStart, sendFailedStart, type Asking } from '../failed-starts.js'
 import * as gitOps from '../git-ops.js'
+import { canonicalPath, pathWithin } from '../path-identity.js'
 import { HomeFileReadError } from '../home-file.js'
 import { StartRefused } from '../phone-work.js'
 import { projectRootsWith } from '../project-repositories.js'
@@ -385,6 +386,9 @@ export const takeAwayLate = async (ctx: HostContext, made: HostParams<'session/s
   if (kept) ctx.logger.warn('what a start made too late was kept', { kept })
 }
 
+/** How long a new chat waits for its worktree to be saved as its own. Another worktree's removal can be in front of it. */
+const WORKTREE_SAVE_MS = 5_000
+
 /** Shared allocation path; the optional receipt is host-only and marks the runtime effect. */
 export function createConversation(ctx: HostContext, params: HostParams<'session/create'>, effectStarted?: EffectStarted,
   /** The handle the creation attached, handed over the moment it is attached, before any later await. */
@@ -482,6 +486,11 @@ const createIn = async (ctx: HostContext, params: HostParams<'session/create'>, 
   attached?.(live)
   const opened = await attaching
   if (test) await ctx.sessionWorktrees.remember(runtime.info.id, live.id)
+  // Known as the chat's own before anybody hears of the chat: after a kill in between, it would open with nobody looking at
+  // its worktree. The next start saves what is missing, so this never waits long, nor fails the chat.
+  else if (pathWithin(canonicalPath(join(ctx.state.directory, 'worktrees')), canonicalPath(opened.cwd))) {
+    await inTime(ctx.sessionWorktrees.remember(runtime.info.id, live.id), undefined, WORKTREE_SAVE_MS).catch(() => {})
+  }
   await announceUnavailableTools(ctx, runtime, opened)
   // Taken last: an agent can write before it is asked, and the window already has what it wrote during the checks.
   const session = ctx.registry.get(runtime.info.id, live.id)?.session ?? opened
