@@ -97,6 +97,21 @@ function walk({ types, lazy, read = file => fs.readFileSync(path.join(root, file
   return { reached, problems }
 }
 
+test('the app and gallery load the same cascade after their components', () => {
+  const cascade = `${ui}/styles/app-cascade.ts`
+  const imports = file => sourceEdges(file, fs.readFileSync(path.join(root, file), 'utf8'))
+    .filter(edge => !edge.type && !edge.lazy)
+    .map(edge => localTarget(file, edge.specifier))
+  for (const file of [`${ui}/main.tsx`, `${ui}/design/explorer/main.tsx`]) {
+    const ownImports = imports(file)
+    assert.equal(ownImports.at(-1), cascade, `${file} must load the shared cascade last`)
+    const globalStyles = ownImports.filter(target => target === cascade || (target?.endsWith('.css') && !target.endsWith('.module.css')))
+    assert.deepEqual(globalStyles, [cascade],
+      `${file} must load its global styles through the shared cascade`)
+  }
+  assert.deepEqual(imports(cascade), [`${ui}/styles/app.css`, `${ui}/design/foundation/tokens.reading.css`])
+})
+
 test('the web entry stays independent, including type and async imports', t => {
   const full = walk({ types: true, lazy: true })
   const runtime = walk({ types: false, lazy: true })
