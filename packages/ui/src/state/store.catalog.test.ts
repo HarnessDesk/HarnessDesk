@@ -15,3 +15,32 @@ it('preserves a catalogue read rejection so a failed refresh cannot masquerade a
   expect(request).toHaveBeenNthCalledWith(1, 'runtime/catalog', { runtime: runtimeId('test-runtime') })
   expect(request).toHaveBeenNthCalledWith(2, 'runtime/catalog', { runtime: runtimeId('test-runtime') })
 })
+
+it('asks a resting agent what a new chat starts with only while somebody is at the window', async () => {
+  const agent = runtimeId('test-runtime')
+  const store = new AppStore('ws://localhost:0/')
+  const request = vi.spyOn(store.transport, 'request').mockImplementation(async method => (method === 'runtime/health' ? { state: 'idle' } : []) as never)
+  const here = vi.spyOn(document, 'hasFocus').mockReturnValue(false)
+  try {
+    await store.selectRuntime(agent)
+    const asked = () => request.mock.calls.filter(([method]) => method === 'runtime/sessionDefaults').length
+    // A folder another program opens on this desk, with the window behind.
+    await store.loadDraftOptions()
+    expect(asked()).toBe(0)
+    here.mockReturnValue(true)
+    await store.loadWaitingDraftOptions()
+    expect(asked()).toBeGreaterThan(0)
+    request.mockClear()
+    await store.loadWaitingDraftOptions()
+    expect(asked()).toBe(0)
+  } finally { here.mockRestore() }
+})
+
+it('a window that comes back asks as nobody asking, so that no agent is started for it', async () => {
+  const agent = runtimeId('test-runtime')
+  const store = new AppStore('ws://localhost:0/')
+  Object.assign(store.getSnapshot(), { activeRuntime: agent, runtimes: [{ id: agent, catalogCheckedAt: 1 }] })
+  const request = vi.spyOn(store.transport, 'request').mockResolvedValue(null as never)
+  await store.refreshCatalogIfStale()
+  expect(request.mock.calls).toEqual([['runtime/refreshCatalog', { runtime: agent, background: true }]])
+})

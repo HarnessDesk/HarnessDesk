@@ -305,7 +305,7 @@ import { BrowserAccessGate, BrowserRefusal, browserQuestionWords, type BrowserCa
 /** An agent's browser call that no conversation owns: nobody can answer for it. */
 const BROWSER_NO_CONVERSATION =
   'Browser tools act only for an agent in a conversation, and this call does not belong to one, so it was not run.'
-import { CatalogRefresher } from './catalog-refresher.js'
+import { CatalogRefresher, DEFAULT_REFRESH_INTERVAL_MS } from './catalog-refresher.js'
 import { isProgramFailure, RuntimeCache, saysNeither, type CachedRuntime } from './runtime-cache.js'
 import {
   Ledger,
@@ -3261,6 +3261,8 @@ export class Host {
     this.#catalogs = new CatalogRefresher({
       ...(options.catalogRefreshMs !== undefined ? { intervalMs: options.catalogRefreshMs } : {}),
       log: (message, details) => this.#logger.warn(message, details),
+      automatic: id => !this.#runtimeIsIdle(id, false) && !this.#needsSignIn(id) && !this.#runtimes.get(id)?.awaitsSignIn?.(),
+      start: runtime => this.#withRuntimeActivity(runtime, () => this.#ensureStarted(runtime)),
       onChecked: (runtime, result) => {
         if (result.installation?.changed) {
           this.#logger.info('runtime build changed on disk', { runtime, ...result.installation })
@@ -3829,7 +3831,8 @@ export class Host {
             if (starting && !(this.#coldRuntimes.has(String(id)) && this.#hasObservation(id, key, args))) await starting
             // A fresh defaults read needs a live probe even when the ordinary folder read is cached.
             const freshDefaults = key === 'defaultSessionOptions' && (args[2] as { readonly fresh?: boolean } | undefined)?.fresh === true
-            if (target.health().state === 'idle' &&
+            // Nor is one that waits for a sign-in started to say so again: its own last answer is given instead.
+            if (target.health().state === 'idle' && !target.awaitsSignIn?.() &&
                 (key === 'defaultSessionOptions' || key === 'listSkills' || key === 'listSkillProblems') &&
                 (freshDefaults || target.canReadWhileIdle?.({ method: key, cwd: args[0] as string | undefined, ...(key === 'defaultSessionOptions' ? { values: args[1] as Readonly<Record<string, OptionValue>> | undefined } : {}) }) === false)) {
               await this.#ensureStarted(target)
@@ -4425,13 +4428,15 @@ export class Host {
     this.#scheduleRetries()
     const preferred = this.#state.state.preferences['activeRuntime']
     const defaultRuntime = (typeof preferred === 'string' ? this.#runtimes.get(preferred) : undefined) ?? this.#runtimes.values().next().value
-    if (defaultRuntime) void this.#startOne(defaultRuntime)
+    // One that asked for a sign-in last time waits for it: a start may open its sign-in page, with nobody there who asked.
+    const first = defaultRuntime?.awaitsSignIn?.() ? undefined : defaultRuntime
+    if (first) void this.#startOne(first)
     /* Every other agent waits to be asked, and an idle agent reads as ready.
        One whose program was missing, silent or too old last time is the
        exception: drawn idle, it read ready until somebody opened its page
        (#1774). Asked now, in the background, it reads as what it is. */
     for (const runtime of this.#runtimes.values()) {
-      if (runtime === defaultRuntime) continue
+      if (runtime === first) continue
       if (this.#runtimeCache.get(String(runtime.info.id)).wouldNotStart) void this.#startOne(runtime)
       // A fresh desk has nothing remembered. Discovery can already tell us
       // the program will not run, without launching an unused agent. Its
@@ -4656,9 +4661,11 @@ export class Host {
   }
 
   #warmRuntime(runtime: AgentRuntime): void {
-    if (this.#disposed || runtime.health().state === 'ready' || runtime.health().state === 'starting' || this.#startingRuntimes.has(String(runtime.info.id))) return
+    if (this.#disposed || runtime.awaitsSignIn?.() || runtime.health().state === 'ready' || runtime.health().state === 'starting' || this.#startingRuntimes.has(String(runtime.info.id))) return
     const cost = this.#runtimeCache.get(String(runtime.info.id)).start
-    if (cost && cost.modelsMs !== null && cost.readyMs + cost.modelsMs < 500) return
+    // Quick to start, it can wait for the message; but a menu that opens on an old answer has it asked again.
+    if (cost && cost.modelsMs !== null && cost.readyMs + cost.modelsMs < 500 &&
+      Date.now() - (this.#catalogs.lastChecked(runtime.info.id) ?? 0) < DEFAULT_REFRESH_INTERVAL_MS) return
     void this.#ensureStarted(runtime).catch(() => {})
   }
 
@@ -5176,6 +5183,7 @@ export class Host {
 
   #announceReady(runtime: AgentRuntime): void {
     this.#logger.info('runtime ready', { runtime: runtime.info.id, version: runtime.info.version })
+    this.#catalogs.noteStarted(runtime.info.id)
     void this.#checkForUpdate(this.#runtimes.get(runtime.info.id) ?? runtime)
     void this.#reconcileIndexArchive(runtime)
   }

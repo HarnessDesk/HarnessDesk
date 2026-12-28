@@ -1306,7 +1306,17 @@ export interface AgentRuntime {
    * re-read that never occurred: the same cached list came back, the skill
    * stayed unread, and nothing on screen said why.
    */
-  refreshCatalog?(): Promise<CatalogRefresh>
+  refreshCatalog?(request?: {
+    /** Nobody asked for this one: what is still good may be kept rather than asked for anew. */
+    readonly background?: boolean
+  }): Promise<CatalogRefresh>
+  /** A person asked again what is on offer: what was kept about new conversations is not used at the next start. */
+  forgetNewSessionDefaults?(): void
+  /**
+   * The agent's last answer was that it needs a sign-in. Until the person signs in, asks again or sends it something,
+   * the host neither starts it nor asks it anything: some agents open their sign-in page each time.
+   */
+  awaitsSignIn?(): boolean
   /**
    * Definitions this agent read and refused, with its reason for each.
    *

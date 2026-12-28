@@ -1,3 +1,4 @@
+import { KEPT_PROBE_MS, readKeptProbes, writeKeptProbes, type KeptProbe } from './kept-probes.js'
 import { ResumeEventFence } from './resume-event-fence.js'
 import { markAcpOptions, recommendAcpOptions } from './recommendations.js'
 import { randomUUID } from 'node:crypto'
@@ -547,6 +548,10 @@ const REOPEN_DEADLINE_MS = 15_000
  * Past it the next open or model read asks the agent again.
  */
 export const NO_MODELS_FRESH_MS = 60_000
+/** Probes that cannot be closed and opened again, left open in the agent's shared process: each may hold helpers of its own. */
+const HELD_PROBES_MAX = 4
+/** A check that takes longer lets the next one in its folder go on, on another probe. */
+const CHECK_TURN_MS = 10_000
 /** A catalogue read that fails after this long is one a person waited for. */
 const SLOW_REFUSAL_MS = 1_000
 
@@ -1390,6 +1395,7 @@ export class AcpRuntime implements AgentRuntime {
           if (typeof id !== 'string') throw new Error('Invalid option probe identity.')
           this.#storedProbeIds.add(makeSessionId(id))
         }
+        for (const [id, kept] of readKeptProbes(config.probeSessionsFile)) if (this.#storedProbeIds.has(id)) this.#keptProbes.set(id, kept)
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
       }
@@ -1486,17 +1492,16 @@ export class AcpRuntime implements AgentRuntime {
 
   #restReadLater(session: AcpSession): void {
     this.#cancelReadRest(session.id)
+    // Closed, it could not be opened again: a few stay until the process rests.
+    if (this.#keptProbes.has(session.id) && !this.#canReopenProbes &&
+      this.connectionFor(session.id) === this.#connection && this.#heldProbes <= HELD_PROBES_MAX) return
     const timer = setTimeout(() => {
       this.#readRest.delete(session.id)
       const id = session.id
       const probe = this.#isProbe(id)
-      // Registered before the close resolves its waiters, so a reader waiting
-      // on this close finds the spare instead of opening another session.
-      const draft = probe && this.#probe === session && this.#storedProbeIds.has(id)
-      if (draft) this.#spareProbes.set(id, session.settings().cwd)
       void session.close()
         .then(() => probe ? this.#eraseProbe(id) : undefined, (error) => {
-          this.#spareProbes.delete(id)
+          this.#keptProbes.delete(id)
           this.#config.logger?.warn?.('a read handle could not close', {
             agent: this.#config.id, error: describeAcp(error),
           })
@@ -1810,7 +1815,7 @@ export class AcpRuntime implements AgentRuntime {
     this.#probeOptionsAt = null
     this.#folderOptions.clear()
     this.#folderDefaultModels.clear()
-    this.#draftDefaultRead.clear()
+    this.#checkProbes.clear()
     this.#catalogKnown = false
     this.#catalogRefusedAt = null
     this.#catalogDefault = null
@@ -1827,9 +1832,13 @@ export class AcpRuntime implements AgentRuntime {
     // either. Refusing here also leaves a disposed runtime's health as it
     // was, rather than reporting a runtime that is gone as `starting`.
     if (this.#disposed) throw shutDown(this.#name)
+    const signedOut = this.awaitsSignIn()
     this.#setHealth({ state: 'starting' })
     // A fresh process is a fresh question: what the last one showed about
-    // its sign-in may be the very thing that changed between the two.
+    // its sign-in may be the very thing that changed between the two. The
+    // question is whoever started it to ask, though: a probe beside their own
+    // sign-in or message would put a second sign-in page in front of them.
+    this.#startedSignedOut = signedOut
     this.#signIn = { state: 'unknown' }
     if (!(await this.#decideLaunch())) {
       throw new Error(`${this.#name} will not start: ${(this.#health as { message?: string }).message ?? 'blocked'}`)
@@ -1981,7 +1990,7 @@ export class AcpRuntime implements AgentRuntime {
    * tools and is only logged.
    */
   async #observeToolReach(): Promise<void> {
-    if (!this.#config.toolServer || this.#toolServerRefused) return
+    if (!this.#config.toolServer || this.#toolServerRefused || this.#startedSignedOut) return
     try {
       await this.#useProbe(undefined, async () => {})
     } catch (error) {
@@ -2151,6 +2160,7 @@ export class AcpRuntime implements AgentRuntime {
     // Host callers then join start(), which waits for this stop to finish.
     const owners = [...this.#resumeOwners.entries()]
     const stopping = Promise.resolve().then(async () => {
+      await Promise.all([...this.#sessions.values()].map(session => this.#putAway(session)))
       await this.#stopConnections()
       this.#forgetResumeOwners(undefined, owners, released ?? 'idle')
       for (const session of this.#sessions.values()) session.released()
@@ -2172,13 +2182,13 @@ export class AcpRuntime implements AgentRuntime {
   /**
    * `AgentRuntime.refreshCatalog`, the ACP way. The protocol declares models
    * and modes in `session/new` and has no "list them again"; the only clean
-   * re-ask is a fresh process — opening probe sessions on a timer would leak
-   * one per tick into the agent. So: when nothing but the probe is open, the
+   * re-ask is a fresh process. So: when nothing but the probe is open, the
    * agent is stopped and started, which also re-resolves the CLI it drives;
    * with a session open, nothing happens and the next `session/new` declares
    * whatever the agent knows then.
    */
-  async refreshCatalog(): Promise<CatalogRefresh> {
+  async refreshCatalog(request?: { readonly background?: boolean }): Promise<CatalogRefresh> {
+    if (!request?.background) this.forgetNewSessionDefaults()
     if (this.#health.state === 'ready' && this.#config.accountDependsOnLaunch) {
       await this.#recheckLaunch()
       if (this.#transportChanged) return { refreshed: false, reason: TRANSPORT_RESTART }
@@ -3521,6 +3531,7 @@ export class AcpRuntime implements AgentRuntime {
       if (this.#titleRetries.has(session.id)) this.#titleAsked.delete(session.id)
       this.#dropTitleRetry(session.id)
       const connection = this.connectionFor(session.id)
+      if (this.#probePicks.get(session.id)?.length) await this.#putAway(session)
       try {
         const hasSiblings = [...this.#sessionConnections].some(([id, sibling]) => id !== session.id && sibling === connection)
         if (connection === this.#connection || hasSiblings || this.#pendingForks.has(connection)) {
@@ -3654,9 +3665,14 @@ export class AcpRuntime implements AgentRuntime {
     return own
   }
 
-  /** A one-off probe in `cwd`, applying only `values`; the shared draft is left as it is. */
+  /**
+   * What a new conversation in `cwd` would offer with only `values` picked; the shared draft is left as it is. An agent
+   * that deletes a probe is given one for the question. Any other would keep each for good, so its folder's own is asked.
+   */
   async #freshSessionOptions(cwd?: string, values?: Readonly<Record<string, OptionValue>>): Promise<readonly ConfigOption[]> {
+    this.#refuseWhileSignedOut()
     if (this.#health.state === 'idle') throw new Error(`${this.#name}'s session options cannot be read while idle.`)
+    if (this.#keepsProbes) return this.#checkedSessionOptions(cwd ?? homedir(), values)
     this.#optionReads++
     let probe: AcpSession | undefined
     try {
@@ -3681,6 +3697,118 @@ export class AcpRuntime implements AgentRuntime {
     }
   }
 
+  /** The same question put to the folder's kept probe, one at a time. */
+  async #checkedSessionOptions(where: string, values?: Readonly<Record<string, OptionValue>>): Promise<readonly ConfigOption[]> {
+    this.#optionReads++
+    const before = this.#checkTurns.get(where) ?? Promise.resolve()
+    const work = before.then(async () => {
+      const probe = await this.#openCheckProbe(where)
+      try {
+        return recommendAcpOptions(await this.#draftOptions(probe, values), this.#folderDefaultModels.get(where) ?? null)
+      } finally { this.#restReadLater(probe) }
+    })
+    const turn = before.then(() => settledWithin(work, CHECK_TURN_MS)).then(answered => {
+      if (!answered) this.#checkProbes.delete(where)
+      if (this.#checkTurns.get(where) === turn) this.#checkTurns.delete(where)
+    })
+    this.#checkTurns.set(where, turn)
+    try { return await work } finally {
+      this.#optionReads--
+      await this.#restSharedIfUnused()
+    }
+  }
+
+  /** The folder's probe with nothing picked on it, as a new conversation there starts. */
+  async #openCheckProbe(where: string): Promise<AcpSession> {
+    const open = this.#checkProbes.get(where)
+    if (open) {
+      this.#cancelReadRest(open.id)
+      await this.#closing.get(open.id)
+      const kept = this.#keptProbes.get(open.id)
+      if (this.#sessions.get(open.id) === open && kept && this.#keptStands(kept) && await this.#clearPicks(open, kept)) {
+        this.#folderDefaultModels.set(where, kept.model)
+        return open
+      }
+    }
+    const { probe } = await this.#openKeptProbe(where)
+    this.#sessions.set(probe.id, probe)
+    if (this.#keptProbes.has(probe.id)) this.#checkProbes.set(where, probe)
+    return probe
+  }
+
+  /**
+   * A probe in `where` that says what a new conversation there starts with: a kept one, opened again and put back to
+   * what it was first given, or else a new one. `opened` is what the agent declared; `isNew` is false for a kept one.
+   */
+  async #openKeptProbe(where: string): Promise<{ readonly probe: AcpSession; readonly opened: AcpNewSessionResult; readonly isNew: boolean }> {
+    const spare = this.#spareProbe(where)
+    if (spare) {
+      const kept = this.#keptProbes.get(spare)!
+      const opened = await this.#reopenSpareProbe(spare, where)
+      if (opened) {
+        const probe = AcpSession.probe(this, opened, where)
+        this.#sessions.set(probe.id, probe)
+        this.#optionProbeIds.add(probe.id)
+        if (await this.#clearPicks(probe, kept)) {
+          this.#folderDefaultModels.set(where, kept.model)
+          return { probe, opened, isNew: false }
+        }
+        this.#restReadLater(probe)
+      }
+    }
+    const opened = await this.#openWithTools<AcpNewSessionResult>('session/new', { cwd: where }, undefined, true)
+    const probe = AcpSession.probe(this, opened, where)
+    const model = this.#rememberDefaultModel(where, probe)
+    this.#declaredByProbe.set(probe.id, opened)
+    this.#rememberProbe(probe.id, { cwd: where, at: Date.now(), build: this.#build, model, values: Object.fromEntries(
+      probe.options().filter(option => !option.disabled).map(option => [option.id, option.currentValue])) })
+    return { probe, opened, isNew: true }
+  }
+
+  /** Puts a kept probe back to what it was first given. False when that cannot be done, and it is not used again. */
+  async #clearPicks(probe: AcpSession, kept: KeptProbe): Promise<boolean> {
+    const asGiven = (): boolean => Object.entries(kept.values).every(([id, value]) => findOption(probe.options(), id)?.currentValue === value)
+    try {
+      await this.#takePicksBack(probe)
+      if (asGiven()) return true
+      // Its process ended before its picks were taken back. A control still there that it was not given came with them.
+      await this.#draftOptions(probe, kept.values)
+      this.#probePicks.delete(probe.id)
+      if (asGiven() && probe.options().filter(option => !option.disabled).length === Object.keys(kept.values).length) return true
+      throw new Error('It no longer starts as it did.')
+    } catch (error) {
+      this.#dropKept(probe.id, error)
+      return false
+    }
+  }
+
+  /**
+   * Takes back what was picked on a kept probe, newest first. Setting each control to its first value would not do: a
+   * control that a pick has shown can be reached only while that pick stands, and keeps its own value out of sight.
+   */
+  async #takePicksBack(probe: AcpSession): Promise<void> {
+    const picks = this.#probePicks.get(probe.id) ?? []
+    for (let pick = picks.at(-1); pick; pick = picks.at(-1)) {
+      if (findOption(probe.options(), pick.id)?.currentValue !== pick.was) await probe.setOption(pick.id, pick.was)
+      probe.withdrawControls(pick.shown)
+      picks.pop()
+    }
+  }
+
+  /** Before a kept probe is closed, so that it is opened again as it was first given. */
+  async #putAway(probe: AcpSession): Promise<void> {
+    if (!this.#probePicks.get(probe.id)?.length) return
+    const work = this.#takePicksBack(probe)
+    work.catch(error => this.#dropKept(probe.id, error))
+    if (!await settledWithin(work, 3_000)) this.#dropKept(probe.id, new Error('It did not answer.'))
+  }
+
+  #dropKept(id: SessionId, error: unknown): void {
+    this.#config.logger?.debug?.('a kept probe could not be put back', { agent: this.#config.id, error: describeAcp(error) })
+    this.#probePicks.delete(id)
+    this.#keptProbes.delete(id)
+  }
+
   async #sessionOptions(cwd?: string, values?: Readonly<Record<string, OptionValue>>): Promise<readonly ConfigOption[]> {
     const where = cwd ?? homedir()
     // Another folder's answer is not this folder's: an agent reads its own
@@ -3694,6 +3822,7 @@ export class AcpRuntime implements AgentRuntime {
     if (idle && !cached && cwd !== undefined && (this.#probeOptions !== null || this.#restored?.sessionOptions)) {
       throw new Error(`${this.#name}'s session options for this folder cannot be read while idle.`)
     }
+    if (!cached) this.#refuseWhileSignedOut()
     if (idle || this.#health.state !== 'ready' && restored) {
       let options = [...(cached ?? [])]
       const entries = Object.entries(values ?? {}).sort(([a], [b]) => rankOptionId(a) - rankOptionId(b))
@@ -3768,7 +3897,15 @@ export class AcpRuntime implements AgentRuntime {
       // the caller reads what actually landed off the returned list.
       const refusal = option ? refuseOptionValue(option, value) : `no option named ${JSON.stringify(id)}`
       if (!refusal) {
-        if (option && option.currentValue !== value) await probe.setOption(id, value)
+        if (option && option.currentValue !== value) {
+          const had = new Set(probe.controlIds()), was = option.currentValue
+          await probe.setOption(id, value)
+          if (this.#keptProbes.has(probe.id)) {
+            const picks = this.#probePicks.get(probe.id) ?? []
+            picks.push({ id, was, shown: probe.controlIds().filter(one => !had.has(one)) })
+            this.#probePicks.set(probe.id, picks)
+          }
+        }
         continue
       }
       if (rankOptionId(id) < 2) {
@@ -3830,6 +3967,7 @@ export class AcpRuntime implements AgentRuntime {
     // home folder is the same however it was, and holds the agent's own
     // settings, which are what a conversation has before a folder is chosen.
     const where = cwd ?? homedir()
+    this.#refuseWhileSignedOut()
     // Retry closed probes left by a transient deletion failure, including ids
     // restored from disk. Deletion is idempotent; live handles are excluded.
     if (this.#canDelete) {
@@ -3837,22 +3975,9 @@ export class AcpRuntime implements AgentRuntime {
     }
     // Without deletion or a spare, nothing is awaited: an extra turn of the event
     // loop here would let a conversation opened on the same tick overtake the probe.
-    // A reopened spare says what its stored session runs, not what this
-    // process's configuration would choose for a new one. Until this process
-    // has read the folder's default from an untouched probe (a restart clears
-    // it), the probe is a new session; later rests reopen that one. A one-off
-    // fresh read fills the recommendation but is not that reading: the
-    // catalogue learns its default only from a draft probe.
-    const spare = this.#draftDefaultRead.has(where) ? this.#spareProbe(where) : null
-    const opened = (spare ? await this.#reopenSpareProbe(spare, where) : null) ??
-      await this.#openWithTools<AcpNewSessionResult>('session/new', { cwd: where }, undefined, true)
-    const probe = AcpSession.probe(this, opened, where)
-    if (spare === null) {
-      this.#rememberDefaultModel(where, probe)
-      this.#draftDefaultRead.add(where)
-    }
-    this.#declaredByProbe.set(probe.id, opened)
-    this.#rememberProbe(probe.id)
+    // A kept probe says what its stored session runs, so what a new one would
+    // start with is taken from the day it was new (`KeptProbe`).
+    const { probe, opened, isNew } = await this.#openKeptProbe(where)
     // Registered so the agent's follow-up notifications (an agent may
     // re-declare its options after set_model) reach it — but silent, and
     // hidden from every listing.
@@ -3861,7 +3986,8 @@ export class AcpRuntime implements AgentRuntime {
     this.#probeId = probe.id
     this.#probeOptions = probe.options()
     this.#probeOptionsAt = where
-    this.#learnCatalog(opened, where === homedir() && spare === null)
+    if (!isNew && where === homedir()) this.#catalogDefault ??= this.#folderDefaultModels.get(where) ?? null
+    this.#learnCatalog(opened, where === homedir() && isNew)
     return probe
   }
 
@@ -3874,12 +4000,41 @@ export class AcpRuntime implements AgentRuntime {
    * has forgotten the id simply gets a new session.
    */
   #spareProbe(cwd: string): SessionId | null {
-    if (this.#canDelete) return null
     const capabilities = this.#initialized?.agentCapabilities
-    if (!capabilities?.loadSession && !capabilities?.sessionCapabilities?.resume) return null
+    if (!this.#keepsProbes || !capabilities?.loadSession && !capabilities?.sessionCapabilities?.resume) return null
     // Only under the folder it was opened in: the agent keeps that with the session.
-    return [...this.#spareProbes].reverse().find(([id, where]) =>
-      where === cwd && this.#storedProbeIds.has(id) && !this.#sessions.has(id) && !this.#closing.has(id))?.[0] ?? null
+    return [...this.#keptProbes].reverse().find(([id, kept]) =>
+      kept.cwd === cwd && this.#keptStands(kept) && !this.#sessions.has(id) && !this.#closing.has(id))?.[0] ?? null
+  }
+
+  /** Whether what a kept probe was first given is still what a new conversation starts with, as far as anyone can tell. */
+  #keptStands(kept: KeptProbe): boolean {
+    return kept.build === this.#build && kept.at >= this.#readAgainSince && Date.now() - kept.at < KEPT_PROBE_MS
+  }
+
+  /** A probe cannot be thrown away: the agent stores it and offers no way to delete it, or cannot even close it. */
+  get #keepsProbes(): boolean {
+    return !this.#canDelete && (this.info.capabilities.resume || this.info.capabilities.listHistory ||
+      !this.#initialized?.agentCapabilities?.sessionCapabilities?.close)
+  }
+
+  /** Kept probes open in the agent's shared process now. */
+  get #heldProbes(): number {
+    return [...this.#sessions.keys()].filter(id => this.#keptProbes.has(id) && this.connectionFor(id) === this.#connection).length
+  }
+
+  /** A probe this process closed can be opened in it again. Without a close the process still has it, and may refuse. */
+  get #canReopenProbes(): boolean {
+    const capabilities = this.#initialized?.agentCapabilities
+    return Boolean(capabilities?.sessionCapabilities?.close && (capabilities.loadSession || capabilities.sessionCapabilities.resume))
+  }
+
+  get #build(): string | null {
+    return this.#initialized?.agentInfo?.version ?? null
+  }
+
+  forgetNewSessionDefaults(): void {
+    this.#readAgainSince = Date.now()
   }
 
   async #reopenSpareProbe(spare: SessionId, cwd: string): Promise<AcpNewSessionResult | null> {
@@ -3901,14 +4056,30 @@ export class AcpRuntime implements AgentRuntime {
   #probeId: SessionId | null = null
   /** Option probes in this helper generation, including agents with no stored history. */
   readonly #optionProbeIds = new Set<SessionId>()
-  /** Draft probes this process has closed, with the folder each was opened in, to reopen. */
-  readonly #spareProbes = new Map<SessionId, string>()
+  /**
+   * Probes an agent without deletion keeps for good, so each is opened again instead of opening one more: one for a
+   * folder, and a second where the draft and a check ask at the same moment. Kept over restarts of the desk too.
+   */
+  readonly #keptProbes = new Map<SessionId, KeptProbe>()
+  /** What was picked on a kept probe and not yet taken back, newest last: the value before, and the controls it showed. */
+  readonly #probePicks = new Map<SessionId, { readonly id: string; readonly was: OptionValue; readonly shown: readonly string[] }[]>()
+  /** Kept probes a check has open now, by folder. The draft's own is `#probe`. */
+  readonly #checkProbes = new Map<string, AcpSession>()
+  /** Checks of one folder take turns on its probe. */
+  readonly #checkTurns = new Map<string, Promise<unknown>>()
+  /** Nothing read before this moment says what a new conversation would start with. */
+  #readAgainSince = 0
   readonly #declaredByProbe = new Map<SessionId, AcpNewSessionResult>()
   /** Only agents that keep conversations can leave a probe in durable history. */
   readonly #storedProbeIds = new Set<SessionId>()
-  #rememberProbe(id: SessionId): void {
+  #rememberProbe(id: SessionId, kept?: KeptProbe): void {
     this.#optionProbeIds.add(id)
+    if (kept && this.#keepsProbes) {
+      for (const [old, one] of this.#keptProbes) if (one.cwd === kept.cwd && !this.#keptStands(one)) this.#keptProbes.delete(old)
+      this.#keptProbes.set(id, kept)
+    }
     if (!this.info.capabilities.resume && !this.info.capabilities.listHistory) return
+    if (this.#keptProbes.has(id)) this.#writeKeptProbes()
     if (this.#storedProbeIds.has(id)) return
     this.#storedProbeIds.add(id)
     const file = this.#config.probeSessionsFile
@@ -3921,8 +4092,9 @@ export class AcpRuntime implements AgentRuntime {
   }
   #retireProbe(id: SessionId): void {
     this.#optionProbeIds.delete(id)
-    this.#spareProbes.delete(id)
+    if (this.#keptProbes.delete(id)) this.#writeKeptProbes()
     this.#declaredByProbe.delete(id)
+    this.#probePicks.delete(id)
     if (this.#probeId === id) {
       this.#probe = null
       this.#probeId = null
@@ -3930,6 +4102,13 @@ export class AcpRuntime implements AgentRuntime {
     if (this.#storedProbeIds.delete(id) && this.#config.probeSessionsFile) {
       writeFileSync(this.#config.probeSessionsFile,
         [...this.#storedProbeIds].map((one) => `${JSON.stringify(String(one))}\n`).join(''), { mode: 0o600 })
+    }
+  }
+  /** The desk works without this record; it only asks an agent for a new probe it did not need. */
+  #writeKeptProbes(): void {
+    if (!this.#config.probeSessionsFile) return
+    try { writeKeptProbes(this.#config.probeSessionsFile, this.#keptProbes) } catch (error) {
+      this.#config.logger?.debug?.('the kept probes could not be written', { agent: this.#config.id, error: String(error) })
     }
   }
   #optionReads = 0
@@ -3952,8 +4131,6 @@ export class AcpRuntime implements AgentRuntime {
   #folderOptions = new Map<string, readonly ConfigOption[]>()
   /** Untouched session defaults, separate from the shared draft's changing picks. */
   readonly #folderDefaultModels = new Map<string, string | null>()
-  /** Folders whose draft probe this process opened new, so a spare there may be reopened. */
-  readonly #draftDefaultRead = new Set<string>()
   #draftValues: Readonly<Record<string, OptionValue>> = {}
   #idleInfo: RuntimeInfo | null = null
   #restored: RuntimeObservations | null = null
@@ -4101,6 +4278,28 @@ export class AcpRuntime implements AgentRuntime {
     this.#restored = observations
     this.#idleInfo = { ...this.info, ...observations.info }
   }
+  /** The process that runs now was started while the agent's last answer was that it needs a sign-in. */
+  #startedSignedOut = false
+
+  /**
+   * `AgentRuntime.awaitsSignIn`. A refusal kept from before the desk restarted counts too, except where a command can say
+   * who is signed in: that one is asked instead, and shows nobody a page.
+   */
+  awaitsSignIn(): boolean {
+    if (this.#signIn.state !== 'unknown') return this.#signIn.state === 'required'
+    if (this.#health.state === 'ready' || this.#health.state === 'starting' || this.#accountConfig?.status) return false
+    const saved: RuntimeObservations['account'] = this.#lastAccount ?? this.#restored?.account
+    return saved !== undefined && saved.accounts.length === 0 && !saved.unchecked && !saved.signInNotRequired &&
+      Boolean(saved.refusal || saved.signInMethods.length || saved.signInFlows?.length)
+  }
+
+  /** A read nobody signed in for is answered with what the agent said last, not asked again. */
+  #refuseWhileSignedOut(): void {
+    if (!this.awaitsSignIn()) return
+    const said = this.#signIn.state === 'required' ? this.#signIn.message : (this.#lastAccount ?? this.#restored?.account)?.refusal
+    throw asSignInRefusal(new AcpError(said ?? `${this.#name} needs you to sign in.`))
+  }
+
   /** What the agent's answers showed about its sign-in; see `SignInObservation`. */
   #signIn: SignInObservation = { state: 'unknown' }
   #logoutRollbacks = new Set<LogoutRollback>()
@@ -4203,7 +4402,7 @@ export class AcpRuntime implements AgentRuntime {
           throw new Error('The agent stopped or restarted before the conversation could open.')
         }
       }
-      return await this.#openSessionWithTools<T>(method, params, attachments, authGeneration, track, folder)
+      return await this.#openSessionWithTools<T>(method, params, attachments, authGeneration, track, folder, probe)
     } finally {
       if (!probe) this.#sessionOpens--
     }
@@ -4216,6 +4415,7 @@ export class AcpRuntime implements AgentRuntime {
     authGeneration = this.#authGeneration,
     track?: ReopenTrack,
     folder?: SessionReopenFolder,
+    probe = false,
   ): Promise<T> {
     const canOpen = () => !track?.abandoned && (track?.isCurrent?.() ?? true)
     if (!canOpen()) throw new Error('The reopen was given up.')
@@ -4224,12 +4424,16 @@ export class AcpRuntime implements AgentRuntime {
     // A fork refers to live state in its source's process. It inherits that
     // process environment; another worker need not know the source id.
     const forking = method === 'session/fork'
-    const steering = !forking && typeof params['cwd'] === 'string' ? await this.#config.gitEnvironment?.(params['cwd'], steeringCaller, this.#programEnvironment(this.#launch)['PATH']) : undefined
+    // A probe is never prompted, so it runs no git, and the agent already running answers it: a process of its own would
+    // be one more start of the agent for each question. Only a few that cannot be closed are left with that process.
+    const alone = !this.#initialized?.agentCapabilities?.sessionCapabilities?.close && !this.#config.sharedSessionProcess &&
+      !(probe && this.#keepsProbes && this.#heldProbes < HELD_PROBES_MAX)
+    const steering = !forking && !probe && typeof params['cwd'] === 'string' ? await this.#config.gitEnvironment?.(params['cwd'], steeringCaller, this.#programEnvironment(this.#launch)['PATH']) : undefined
     if (!canOpen()) throw new Error('The reopen was given up.')
     this.assertTransportCurrent()
     let connection = forking ? this.connectionFor(makeSessionId(params['sessionId'] as string)) : this.#connection
     let ownsWorker = false
-    if (!forking && (steering || !this.#initialized?.agentCapabilities?.sessionCapabilities?.close && !this.#config.sharedSessionProcess)) {
+    if (!forking && (steering || alone)) {
       ownsWorker = true
       if (this.#disposed) throw shutDown(this.#name)
       connection = this.#makeConnection(true)
@@ -6174,6 +6378,17 @@ const noticeOf = (update: Extract<AcpSessionUpdate, { sessionUpdate: 'user_messa
   return text.length > 0 ? text : null
 }
 
+/** Whether `work` settled, either way, before `ms` had passed. */
+const settledWithin = async (work: Promise<unknown>, ms: number): Promise<boolean> => {
+  let timer: NodeJS.Timeout | undefined
+  try {
+    return await Promise.race([
+      work.then(() => true, () => true),
+      new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), ms); timer.unref() }),
+    ])
+  } finally { clearTimeout(timer) }
+}
+
 /** Whether a replayed notice is what a turn the agent started itself opened with. */
 const opensOwnTurn = (update: Extract<AcpSessionUpdate, { sessionUpdate: 'user_message_chunk' }>): boolean =>
   (update._meta?.['harnessdesk'] as { ownTurn?: unknown } | null | undefined)?.ownTurn === true
@@ -6448,6 +6663,16 @@ class AcpSession implements AgentSession {
     const session = new AcpSession(host, opened, cwd)
     session.#replaying = true // never finished: the probe stays silent for life
     return session
+  }
+
+  /** The agent's own controls held now, by its names for them. */
+  controlIds(): readonly string[] {
+    return this.#configOptions.map(option => option.id)
+  }
+
+  /** Controls a pick had shown, once it is taken back: `overlaid` holds on to one an answer leaves out. */
+  withdrawControls(ids: readonly string[]): void {
+    if (ids.length > 0) this.#configOptions = this.#configOptions.filter(option => !ids.includes(option.id))
   }
 
   /**

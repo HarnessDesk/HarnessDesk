@@ -2,7 +2,7 @@ import { existsSync, renameSync, writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 
 // A controlled peer: effort reveals thinking, and a file can hold fresh
-// session/new requests unanswered without slowing or loading the machine.
+// session/new and set_config_option requests unanswered without slowing or loading the machine.
 const sessions = new Map()
 const prompts = new Map()
 let counter = 0
@@ -13,6 +13,15 @@ const optionsOf = (state) => [
   ...(state.effort === 'high' ? [{ id: 'thinking', name: 'Thinking', category: 'thought_level', type: 'boolean', currentValue: state.thinking }] : []),
 ]
 const models = { currentModelId: 'fam', availableModels: [{ modelId: 'fam', name: 'Fam' }] }
+const held = () => {
+  if (!process.env.OPTION_READ_BLOCK || !existsSync(process.env.OPTION_READ_BLOCK)) return false
+  if (process.env.OPTION_READ_ENTERED) {
+    const temporary = `${process.env.OPTION_READ_ENTERED}.${process.pid}`
+    writeFileSync(temporary, JSON.stringify({ pid: process.pid, counter }))
+    renameSync(temporary, process.env.OPTION_READ_ENTERED)
+  }
+  return true
+}
 createInterface({ input: process.stdin }).on('line', (line) => {
   const { id, method, params } = JSON.parse(line)
   if (method === 'initialize') reply(id, {
@@ -20,19 +29,13 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     agentCapabilities: { loadSession: true }, authMethods: [],
   })
   else if (method === 'session/new') {
-    if (process.env.OPTION_READ_BLOCK && existsSync(process.env.OPTION_READ_BLOCK)) {
-      if (process.env.OPTION_READ_ENTERED) {
-        const temporary = `${process.env.OPTION_READ_ENTERED}.${process.pid}`
-        writeFileSync(temporary, JSON.stringify({ pid: process.pid, counter }))
-        renameSync(temporary, process.env.OPTION_READ_ENTERED)
-      }
-      return
-    }
+    if (held()) return
     const sessionId = `controls-${process.pid}-${++counter}`
     const state = { effort: 'low', thinking: false }
     sessions.set(sessionId, state)
     reply(id, { sessionId, models, configOptions: optionsOf(state) })
   } else if (method === 'session/set_config_option') {
+    if (held()) return
     const state = sessions.get(params.sessionId)
     state[params.configId] = params.value
     reply(id, { configOptions: optionsOf(state) })

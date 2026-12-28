@@ -156,7 +156,7 @@ test('ACP preview accepts thinking revealed by effort, as opening does', async (
   assert.match((await seatOptionsProblem(runtime, { ...seat, effort: 'low' }, root))?.text ?? '', /has no thinking switch/)
 })
 
-/** Wait for the fake's actual blocked request, not just a deadline that may beat worker startup. */
+/** Wait for the fake's actual blocked request, not just a deadline that may beat it. */
 const blockedOpen = async (t: TestContext, entered: string): Promise<{ pid: number; counter: number }> => {
   const end = performance.now() + 5_000
   for (;;) {
@@ -212,8 +212,7 @@ test('ACP timed-out fresh option reads recover through explicit refresh and retr
   const problem = await read
   assert.equal(problem?.availability, true, `actual problem: ${JSON.stringify(problem)}`)
   assert.match(problem?.text ?? '', /within 20 ms/)
-  const request = await blockedOpen(t, entered)
-  assert.equal(request.counter, 0, 'the marker holds even a fresh worker’s first session')
+  await blockedOpen(t, entered)
   await rm(block)
   assert.deepEqual(await refreshAfterOwnedClose(runtime, releases), { refreshed: true }, 'refresh rejects the unanswered probe before restarting')
   assert.equal(await seatOptionsProblem(runtime, { runtime: 'claude-code', model: 'fam', effort: 'high' }, root), null)
@@ -234,8 +233,7 @@ test('ACP refresh of a timed-out option read never interrupts a real turn', asyn
   const problem = await read
   assert.equal(problem?.availability, true, `actual problem: ${JSON.stringify(problem)}`)
   assert.match(problem?.text ?? '', /within 20 ms/)
-  const request = await blockedOpen(t, entered)
-  assert.equal(request.counter, 0, 'the marker holds even a fresh worker’s first session')
+  await blockedOpen(t, entered)
   assert.deepEqual(await runtime.defaultSessionOptions!(root), cachedOptions, 'the non-fresh option cache remains available while the fresh read waits')
   assert.deepEqual(await refreshAfterOwnedClose(runtime, releases), { refreshed: false, reason: 'A turn is in flight; it will re-read once that finishes.' })
   assert.ok((await runtime.readSession(personal.id)).turns.some((turn) => turn.status === 'inProgress'))

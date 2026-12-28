@@ -19,7 +19,7 @@ export const runtimeMethods = {
 
   'runtime/refreshCatalog': async (ctx, params) => {
     const runtime = ctx.runtimes.resolve(params)
-    const result = await ctx.catalogs.refresh(runtime.info.id)
+    const result = await (params.background ? ctx.catalogs.refreshInUse(runtime.info.id) : ctx.catalogs.refresh(runtime.info.id))
     // `refreshed` and its reason travel: a caller that asked on somebody's
     // behalf has to be able to say whether it happened.
     return {

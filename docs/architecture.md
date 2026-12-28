@@ -376,7 +376,7 @@ sample.
   three at a time, without delaying an index page.
   The host keeps its own copy of each session so a reload rebuilds without
   asking the backend to replay. An agent restarting under an open conversation
-  — a catalogue refresh when the window regains focus, a stored key changing —
+  — a catalogue refresh of an agent in use, a stored key changing —
   drops the live handle but not the transcript, and the next thing said in that
   conversation reopens it (`resumeSession`, free of tokens). Only an agent that
   is *down*, one that keeps nothing to resume from, or one that cannot say

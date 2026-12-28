@@ -1730,7 +1730,11 @@ export interface HostMethods {
    * arrive through `catalog/changed`, not in this result.
    */
   'runtime/refreshCatalog': {
-    params: { readonly runtime: RuntimeId }
+    params: {
+      readonly runtime: RuntimeId
+      /** Nobody pressed anything, as when a window comes back: only an agent in use is asked, and none is started. */
+      readonly background?: boolean
+    }
     result: {
       readonly checkedAt: number
       readonly installation: InstallationCheck | null

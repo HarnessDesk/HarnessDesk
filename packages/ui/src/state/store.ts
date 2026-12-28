@@ -251,6 +251,7 @@ import { seatLabelsOf } from '../lib/seat-names'
 import { goalRunOf } from '../lib/goal-run'
 import { hasConversation, teamSeats } from '../lib/team-seats'
 import { isStale } from '../lib/versions'
+import { atWindow } from '../lib/window-return'
 import { isPathInside } from '../lib/paths'
 import { buildHandoff, type Carry } from '../lib/handoff'
 import { livePlanEdits, withPlanEdit, type PlanEdit } from '../lib/plan-edits'
@@ -3126,6 +3127,13 @@ export class AppStore {
     }
   }
 
+  #draftOptionsWait = false
+
+  /** Reads the new-session options that waited for somebody to be at the window. */
+  async loadWaitingDraftOptions(): Promise<void> {
+    if (this.#draftOptionsWait) await this.loadDraftOptions()
+  }
+
   /** The failure last told for each agent's new-session options, so the same one is told once. */
   readonly #draftOptionsFailure = new Map<RuntimeId, string>()
 
@@ -3168,6 +3176,9 @@ export class AppStore {
   async loadDraftOptions(): Promise<void> {
     const runtime = this.#snapshot.activeRuntime
     if (!runtime) return
+    // A resting agent would be started for this. With nobody at the window, it is asked when somebody comes back.
+    this.#draftOptionsWait = !atWindow() && this.#snapshot.healthByRuntime[runtime]?.state === 'idle'
+    if (this.#draftOptionsWait) return
     let failed = false
     const options = await this.newSessionDefaultsFor(runtime).catch(error => {
       failed = true
@@ -4503,7 +4514,7 @@ export class AppStore {
   async refreshCatalogIfStale(): Promise<void> {
     const runtime = this.#snapshot.runtimes.find((entry) => entry.id === this.#snapshot.activeRuntime)
     if (!runtime || !isStale(runtime)) return
-    await this.refreshCatalog()
+    await this.transport.request('runtime/refreshCatalog', { runtime: runtime.id, background: true }).catch(() => null)
   }
 
   #lookingAgain: Promise<void> | null = null

@@ -588,6 +588,7 @@ export const App = () => {
   useEffect(() => onWindowReturn(() => {
     void store.refreshCatalogIfStale()
     void store.lookAgainIfMissing()
+    void store.loadWaitingDraftOptions()
   }), [store])
 
   // The window title tracks the session so it is meaningful in Mission Control
