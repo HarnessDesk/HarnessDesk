@@ -820,7 +820,8 @@ before a damaged `sessions.sqlite` as long as its copy is there),
 `transcripts/` (legacy files retained after the list-only seed),
 `plugins/`, `plugin-store/` (the values each plugin keeps for each project), `worktrees/`, `chats/` (the default location for fresh per-conversation
 folders when no project is chosen), `logs/` (`host.ndjson`, set aside at 10 MB as `host.1.ndjson` and `host.2.ndjson`),
-`audit.ndjson`, `run/` (`tools.sock`), `accounts.json`, `archive.json`,
+`audit.ndjson`, `run/` (`tools.sock`), `accounts.json`, `account-links.json` (what the last look for conversations of removed accounts saw),
+`archive.json`,
 `names.json`, `session-picks.json` (the model and effort each conversation's
 last turn ran on), `team/`, `acp-registry.json`, `downloads/`,
 `attachment-trust.json` and `attachments/seats/` (a person's local approvals

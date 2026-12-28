@@ -307,6 +307,14 @@ it('reads a person’s sentence and declared outcomes as inert text', () => {
   const view = render({ input: fixture, selectedRow: 'person-4-4' })
   try { expect(view.container.textContent).toContain('Answer the review'); expect(view.container.textContent).toContain('Approved'); expect(view.container.querySelector('button:not([data-slot="tool-section-fold"])')).toBeNull() } finally { view.close() }
 })
+it('says beside a merged answer where the person’s own edits are', () => {
+  const fixture = runFixture('person')
+  const note = 'Your own uncommitted changes conflicted on coming back. They are kept in stash@{0}.'
+  const cards = fixture.cards.map(card => card.id === 4 ? { ...card, state: 'done' as const, outcome: 'merged',
+    handoff: JSON.stringify({ comparisonMerge: { version: 1, run: fixture.execution.id, card: 1, revision: 'a'.repeat(40), commit: 'a'.repeat(40), branch: 'main', at: 1, note } }) } : card)
+  const view = render({ input: { ...fixture, cards }, selectedRow: 'person-4-4' })
+  try { expect(view.container.textContent).toContain(note); expect(view.container.textContent).not.toContain('comparisonMerge') } finally { view.close() }
+})
 it('says approved where the person’s answer merged nothing, and merged where it did', () => {
   const drawn = runFixture('person')
   const flow = drawn.execution.document.flow

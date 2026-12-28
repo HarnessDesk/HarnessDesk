@@ -80,6 +80,8 @@ export interface RoomMember {
 export interface RoomComposerDraft {
   readonly text: string
   readonly to: readonly SessionKey[]
+  /** What each member in `to` was called when chosen: one who has left is in no roster any more. */
+  readonly names?: Readonly<Record<string, string>>
   readonly selection?: { readonly start: number; readonly end: number; readonly direction: 'forward' | 'backward' | 'none' }
 }
 const clampSelection = (selection: RoomComposerDraft['selection'], length: number): RoomComposerDraft['selection'] => selection
@@ -90,6 +92,7 @@ export interface RoomComposerDraftState {
   readonly onChange: Dispatch<SetStateAction<RoomComposerDraft>>
 }
 export const EMPTY_ROOM_DRAFT: RoomComposerDraft = { text: '', to: [] }
+const NOBODY: readonly { readonly key: SessionKey; readonly name: string }[] = []
 
 /**
  * What the room can ask of its composer from outside.
@@ -134,9 +137,8 @@ const nameList = (members: readonly RoomMember[]): ReactNode => {
 }
 
 /** The audience, named the way a person would say it. */
-const audienceLabel = (chosen: readonly RoomMember[]): string => {
-  if (chosen.length === 0) return 'Everyone'
-  const names = chosen.map((one) => one.displayName ?? one.peer.nickname)
+const audienceLabel = (names: readonly string[]): string => {
+  if (names.length === 0) return 'Everyone'
   if (names.length <= 2) return names.join(', ')
   return `${names.slice(0, 2).join(', ')} +${names.length - 2}`
 }
@@ -262,7 +264,7 @@ export const RoomComposer = ({
   const textarea = useRef<HTMLTextAreaElement>(null)
   const shell = useRef<HTMLDivElement>(null)
   const [localDraft, setLocalDraft] = useState<RoomComposerDraft>(EMPTY_ROOM_DRAFT)
-  const { text: draft, to, selection } = draftState?.value ?? localDraft
+  const { text: draft, to, names, selection } = draftState?.value ?? localDraft
   const wrappedWithDraft = record && draft.length > 0
   const wrapReasonId = useId()
   const keptSelection = useRef(selection)
@@ -286,10 +288,22 @@ export const RoomComposer = ({
         ? was : { ...was, selection }
     })
   }
+  /** The members as last drawn, for the setters below, which outlive a roster. */
+  const present = useRef<readonly RoomMember[] | null>(members)
+  present.current = members
   const setTo = useCallback((next: SetStateAction<readonly SessionKey[]>) => updateDraft((was) => {
     const to = typeof next === 'function' ? next(was.to) : next
-    return to === was.to ? was : { ...was, to }
+    if (to === was.to) return was
+    const names = Object.fromEntries(to.flatMap((key) => {
+      const one = present.current?.find((member) => member.key === key)
+      const name = one ? one.displayName ?? one.peer.nickname : was.names?.[key]
+      return name === undefined ? [] : [[key, name]]
+    }))
+    return { ...was, to, names }
   }), [updateDraft])
+  /** Adding somebody is choosing again, so it takes the place of whoever has left. */
+  const include = useCallback((key: SessionKey) => setTo((current) => current.includes(key) ? current
+    : [...current.filter((one) => !present.current || present.current.some((member) => member.key === one)), key]), [setTo])
   const [mention, setMention] = useState(() => detectMention(draft))
   const [active, setActive] = useState(0)
   const [stopping, setStopping] = useState(false)
@@ -313,38 +327,29 @@ export const RoomComposer = ({
       : TEAM_MESSAGE_CHARS
   }, [snapshot.plugins])
 
-  /* A conversation can leave while a message to it is being written. Dropping
-     it from the audience rather than sending to it is the same guard the
-     `<select>` kept, generalised to a set: the alternative is a post that
-     silently becomes a broadcast, or one addressed to somebody who has gone. */
-  useEffect(() => {
-    if (!known) return
-    setTo((current) => {
-      const live = current.filter((key) => roster.some((one) => one.key === key))
-      /* Length is enough, and only because `live` is a *filter* of `current`:
-         a subset of the same length is the same set, in the same order. It
-         would not be enough for a recomputed list — one member leaving while
-         another joins would come back the same length and a different set —
-         which is why this stays a filter rather than a rebuild. */
-      return live.length === current.length ? current : live
-    })
-  }, [known, roster])
-
+  /* A member can leave while a message to it is being written, or while its
+     words wait in a box nobody has open. It stays in the audience, by name:
+     dropping it left the message addressed to nobody, which means everybody.
+     The words wait until the person has chosen again, or that member is back. */
   const chosen = useMemo(
-    () =>
-      to
-        .map((key) => roster.find((one) => one.key === key))
-        .filter((one): one is RoomMember => one !== undefined),
+    () => to.flatMap((key) => roster.find((one) => one.key === key) ?? []),
     [to, roster],
   )
+  const missing = useMemo(
+    () => to.filter((key) => !roster.some((one) => one.key === key)).map((key) => ({ key, name: names?.[key] ?? 'One member' })),
+    [to, roster, names],
+  )
+  const gone = known ? missing : NOBODY
+  const broadcast = to.length === 0
   /** Who the message actually reaches: the chosen, or everybody. */
   const defaults = defaultAudience === undefined ? roster : defaultAudience.flatMap((key) => {
     const member = roster.find((one) => one.key === key)
     return member ? [member] : []
   })
-  const recipients = chosen.length > 0 ? chosen : defaults
+  const recipients = broadcast ? defaults : chosen
   const allTiles = defaults.length === 2 && recipients.length === 2 && defaults.every(one => recipients.some(recipient => recipient.key === one.key))
-  const tileAudience = chosen.length === 0 || allTiles ? defaults.length === 2 ? 'Both' : 'All' : chosen.map(one => tileLabels?.get(one.key) ?? one.displayName ?? one.peer.nickname).join(', ')
+  const tileAudience = broadcast || (allTiles && missing.length === 0) ? defaults.length === 2 ? 'Both' : 'All'
+    : [...missing.map(one => one.name), ...chosen.map(one => tileLabels?.get(one.key) ?? one.displayName ?? one.peer.nickname)].join(', ')
   const tilePrompt = tileLabels && defaults.length === 2 ? `Message both, or ${defaults.map(one => `@${tileLabels.get(one.key) ?? one.displayName ?? one.peer.nickname}`).join(' / ')}` : null
   const queued = recipients.filter((one) => one.busy)
   /* Members that cannot reach the plugin tools. They still *receive* this —
@@ -364,8 +369,9 @@ export const RoomComposer = ({
   /** Whether the whole message is held, rather than one copy of it. */
   const waits = queued.length > 0 && queued.length === recipients.length
   const over = draft.length > limit
-  const empty = known && recipients.length === 0
-  const canSend = !record && draft.trim().length > 0 && !over && !empty && (defaultAudience === undefined || known)
+  const empty = known && defaults.length === 0 && chosen.length === 0
+  // Words for somebody the roster has not answered for yet, or who has left, wait: they are not for everybody.
+  const canSend = !record && draft.trim().length > 0 && !over && !empty && gone.length === 0 && (known || (defaultAudience === undefined && broadcast))
 
   const channel = snapshot.teams.get(room)?.channel ?? []
   const lastPost = [...channel].reverse().find((one): one is TeamMessage => one.kind === 'message' && one.from.kind === 'user')
@@ -422,7 +428,7 @@ export const RoomComposer = ({
   }, [mention?.query, items.length])
 
   const address = useCallback((key: SessionKey): void => {
-    setTo((current) => (current.includes(key) ? current : [...current, key]))
+    include(key)
     setDraft((current) => {
       const left = stripMention(current)
       /* The space this pick just left, so the next keystroke can close it if
@@ -434,7 +440,7 @@ export const RoomComposer = ({
     setMention(null)
     textarea.current?.focus()
     // Only draft setters and the textarea ref are captured, never a roster.
-  }, [setDraft, setTo])
+  }, [include, setDraft])
 
   /* Published after `address` is defined, so the handle is the same act the
      menu performs rather than a second implementation of it. */
@@ -457,7 +463,7 @@ export const RoomComposer = ({
    * everyone it reached, where a loop of posts would be N of each.
    */
   const deliver = (text: string): Promise<{ readonly refused: number } | void> => {
-    if (chosen.length === 0 && defaultAudience === undefined) return store.teamPost(room, text)
+    if (broadcast && defaultAudience === undefined) return store.teamPost(room, text)
     if (recipients.length === 1) {
       return store.teamPost(room, text, {
         runtime: recipients[0]!.peer.runtime,
@@ -583,6 +589,10 @@ export const RoomComposer = ({
       tone: 'muted',
       text: stopped ? 'Every Seat in this Team has stopped. Add one from Seats in Details.' : 'No agents in this Team yet. Add one from Seats in Details.',
     },
+    gone.length > 0 && {
+      tone: 'warn',
+      text: `${gone.map((one) => one.name).join(', ')} ${gone.length === 1 ? 'has' : 'have'} left this Team. Choose who this message is for.`,
+    },
     recipients.some((one) => one.unavailable) && {
       tone: 'warn',
       text: recipients.filter((one) => one.unavailable).map((one) => `${one.displayName ?? one.peer.nickname}: ${one.unavailable}`).join(' '),
@@ -678,8 +688,15 @@ export const RoomComposer = ({
         />
       )}
 
-      {(chosen.length > 0 || !messaging) && (
+      {(to.length > 0 || !messaging) && (
         <ComposerChips>
+          {/* The only one it was for has no cross: without that name it would be for everybody. */}
+          {missing.map((one) => (
+            <ComposerChip key={one.key} removeLabel={`Remove ${one.name}`}
+              onRemove={known && to.length > 1 ? () => setTo((current) => current.filter((key) => key !== one.key)) : undefined}>
+              {known ? `${one.name} · left` : one.name}
+            </ComposerChip>
+          ))}
           {chosen.map((one) => (
             <ComposerChip
               key={one.key}
@@ -736,33 +753,34 @@ export const RoomComposer = ({
           /* The stable control name keeps the audience visible; the title
              describes exactly who receives the message. */
           title={
-            chosen.length === 0
+            gone.length > 0 ? 'Choose who this message is for'
+              : broadcast
               ? defaultAudience ? 'This message reaches everyone on the grid' : 'This message reaches everyone in the Team'
               : `This message reaches ${chosen.map(one => one.peer.nickname).join(', ')}`
           }
           label={
             <>
-              {chosen.length === 1 && chosen[0]!.brand ? (
-                <BrandMark brand={chosen[0]!.brand!} size={13} />
+              {to.length === 1 && chosen[0]?.brand ? (
+                <BrandMark brand={chosen[0].brand} size={13} />
               ) : (
                 <TeamIcon size={13} />
               )}
-              <span>{tileLabels ? `To: ${tileAudience}` : audienceLabel(chosen)}</span>
+              <span>{tileLabels ? `To: ${tileAudience}` : audienceLabel([...missing.map(one => one.name), ...chosen.map(one => one.displayName ?? one.peer.nickname)])}</span>
             </>
           }
          icons="none">
           {(close) => (
             <Menu close={close}>
               {tileLabels ? <>
-                <MenuItem label={defaults.length === 2 ? 'Both' : 'All'} selected={chosen.length === 0 || allTiles} onSelect={() => setTo([])} />
+                <MenuItem label={defaults.length === 2 ? 'Both' : 'All'} selected={broadcast || (allTiles && missing.length === 0)} onSelect={() => setTo([])} />
                 {defaults.map(one => <MenuItem key={one.key} label={tileLabels.get(one.key) ?? one.displayName ?? one.peer.nickname}
-                  title={one.peer.nickname} disabled={one.unavailable} selected={chosen.length === 1 && chosen[0]?.key === one.key}
+                  title={one.peer.nickname} disabled={one.unavailable} selected={to.length === 1 && to[0] === one.key}
                   onSelect={() => { setTo([one.key]); setMention(null) }} />)}
               </> : <>
               <MenuItem
                 icon={<TeamIcon />}
                 label={defaultAudience ? 'Everyone on the grid' : 'Everyone in the Team'}
-                selected={chosen.length === 0}
+                selected={broadcast}
                 onSelect={() => setTo([])}
               />
               <MenuSeparator />
@@ -786,15 +804,7 @@ export const RoomComposer = ({
                     ) : undefined
                   }
                   checked={to.includes(one.key)}
-                  onChange={(next) =>
-                    setTo((current) =>
-                      next
-                        ? current.includes(one.key)
-                          ? current
-                          : [...current, one.key]
-                        : current.filter((key) => key !== one.key),
-                    )
-                  }
+                  onChange={(next) => next ? include(one.key) : setTo((current) => current.filter((key) => key !== one.key))}
                 />
               ))}
               {roster.length === 0 && (

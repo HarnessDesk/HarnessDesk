@@ -652,7 +652,8 @@ describe('conversation-owned worktrees', { concurrency: 4 }, () => {
       if (what === 'signed') return assert.equal((await discard(host, own)).discarded, true)
       await assert.rejects(discard(host, own), { message: NOT_OURS })
       await host.call('session/delete', own)
-      assert.equal((await host.call('storage/kept', {})).find(row => row.sessionId === own.sessionId)?.reason, NOT_OURS)
+      assert.equal((await host.call('storage/kept', {})).some(row => row.sessionId === own.sessionId), true)
+      await assert.rejects(host.call('session/keptWorktreeReview', own), { message: NOT_OURS })
       assert.equal(await readFile(join(tree.path, '.env'), 'utf8'), 'own value')
       await removeInHistory(host, repo, tree.path)
       assert.deepEqual((await host.call('storage/kept', {})).filter(row => row.sessionId === own.sessionId), [])
@@ -729,9 +730,9 @@ describe('conversation-owned worktrees', { concurrency: 4 }, () => {
     await neighbour.survives()
     assert.match(outcome?.warning ?? '', /separate copy of the project was kept/)
     await host.call('session/delete', pointer)
-    // Its row in Storage says why, and never lists the other worktree's files.
-    const kept = (await host.call('storage/kept', {})).find(row => row.sessionId === pointer.sessionId)
-    assert.equal(kept?.reason, NOT_OURS)
+    // It is listed, and its review says why and never lists the other worktree's files.
+    assert.equal((await host.call('storage/kept', {})).some(row => row.sessionId === pointer.sessionId), true)
+    await assert.rejects(host.call('session/keptWorktreeReview', pointer), { message: NOT_OURS })
   })
 
   test('a shared worktree HarnessDesk recreated is still each conversation’s own', async t => {

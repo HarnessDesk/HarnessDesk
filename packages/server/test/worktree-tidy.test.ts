@@ -206,6 +206,96 @@ test('the same batch in two windows: what the other one discarded is done', asyn
   assert.equal(await exists(later.tree.path), true)
 })
 
+test('one that could not be read in time says so apart from every other reason, and goes when it is asked for again', async t => {
+  const { root, host, keep } = await fixture(t), { tree, chat } = await keep('Built', PACKAGES), shim = join(root, 'shim'), own = await keep('Own', { '.env': 'KEY=one' })
+  const stamp = (await host.call('session/keptWorktreeReview', chat)).stamp!
+  await put(shim, { git: `#!${process.execPath}
+const args = process.argv.slice(2)
+if (args.includes('status')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30000)
+process.exit(require('node:child_process').spawnSync(${JSON.stringify(real)}, args, { stdio: 'inherit' }).status ?? 1)
+` })
+  execFileSync('chmod', ['755', join(shim, 'git')])
+  const before = process.env['PATH'], timer = globalThis.setTimeout
+  process.env['PATH'] = `${shim}${delimiter}${before}`
+  const quick = t.mock.method(globalThis, 'setTimeout', ((work: () => void, ms?: number, ...rest: []) => timer(work, ms === 20_000 ? 1_000 : ms, ...rest)) as typeof setTimeout)
+  try {
+    await assert.rejects(host.call('session/discardIgnoredWorktree', { ...chat, stamp }), { message: 'The worktree was kept, because its files could not be read in time.', wireCode: 'worktreeLate' })
+  } finally { process.env['PATH'] = before; quick.mock.restore() }
+  assert.equal(await exists(join(tree.path, 'node_modules')), true)
+  await assert.rejects(host.call('session/discardIgnoredWorktree', { ...own.chat, stamp }), (error: Error) => /it holds \.env/.test(error.message) && !('wireCode' in error && error.wireCode))
+  await host.call('session/discardIgnoredWorktree', { ...chat, stamp })
+  assert.equal(await exists(tree.path), false)
+})
+
+test('every kept worktree that is counted is listed, reviewed and discarded the same way, whatever became of its conversation', async t => {
+  const { host, hosts, home, open, keep } = await fixture(t)
+  const kept = async () => (await host.call('storage/usage', {})).worktrees.kept
+  const archived = await keep('Archived', PACKAGES), gone = []
+  for (const [name, method] of [['Removed', 'session/remove'], ['Deleted', 'session/delete']] as const) {
+    const one = await open(name, { 'server.log': 'a line' })
+    await host.call('session/archive', { ...one.chat, archived: true })
+    if (method === 'session/remove') await host.call(method, { ...one.chat, removed: true }); else await host.call(method, one.chat)
+    await rm(join(one.tree.path, 'server.log')); await put(one.tree.path, PACKAGES)
+    gone.push(one)
+  }
+  const all = [archived, ...gone], paths = all.map(({ tree }) => tree.path).sort()
+  // What the clean-up of a removed conversation leaves, once its Undo has run out.
+  const db = new DatabaseSync(join(home, 'sessions.sqlite'))
+  try { db.prepare("UPDATE session_worktrees SET state='kept'").run() } finally { db.close() }
+  assert.equal(await kept(), 3)
+  assert.deepEqual((await host.call('storage/kept', {})).map(({ path }) => path), paths)
+  // The next start has no agent at all.
+  await host.dispose()
+  const next = new Host({ state: new StateStore(join(home, 'state.json')), builtinAgents: join(home, 'agents'), libraryHome: join(home, 'library'), logger: new Logger('test', { level: 'error', console: false }) })
+  hosts.push(next); await next.start()
+  const rows = await next.call('storage/kept', {})
+  assert.deepEqual(rows.map(({ path }) => path), paths)
+  for (const { runtime, sessionId } of rows) {
+    const { stamp } = await next.call('session/keptWorktreeReview', { runtime, sessionId })
+    assert.ok(stamp, sessionId)
+    await next.call('session/discardIgnoredWorktree', { runtime, sessionId, stamp })
+  }
+  for (const path of paths) assert.equal(await exists(path), false)
+  assert.deepEqual([await next.call('storage/kept', {}), (await next.call('storage/usage', {})).worktrees.kept], [[], 0])
+})
+
+test('the desk tells at once which kept worktrees are in use, by the rule of the review and also while others are being discarded', async t => {
+  const { host, keep, talk } = await fixture(t, new RealTerminals())
+  const chatted = await keep('Chatted', PACKAGES), typed = await keep('Typed', PACKAGES), free = await keep('Free', PACKAGES), going = await keep('Going', PACKAGES)
+  const inUse = async () => (await host.call('session/keptWorktreesInUse', {})).map(({ path, usedBy }) => [path, usedBy.map(({ sessionId, archived }) => [sessionId, archived])])
+  assert.deepEqual(await inUse(), [])
+  const stamp = (await host.call('session/keptWorktreeReview', going.chat)).stamp!
+  // Nothing else that touches a worktree is answered while this one is looked at.
+  let letGo = (): void => {}, begun = (): void => {}
+  const readdirNow = fsPromises.readdir as unknown as (...args: unknown[]) => Promise<unknown>, held = new Promise<void>(resolve => { letGo = resolve }), began = new Promise<void>(resolve => { begun = resolve })
+  const look = t.mock.method(fsPromises, 'readdir', async (...args: unknown[]) => { if (/\.hd-checking-/.test(String(args[0]))) { begun(); await held } return readdirNow(...args) })
+  const discarding = host.call('session/discardIgnoredWorktree', { ...going.chat, stamp })
+  await began
+  try {
+    const chat = await talk(chatted.tree.path)
+    const { terminalId } = await host.call('terminal/open', { ...typed.chat, cwd: typed.tree.path, size: { cols: 80, rows: 24 } } as never) as { terminalId: string }
+    assert.deepEqual(new Map(await inUse() as [string, unknown][]), new Map<string, unknown>([[chatted.tree.path, [[chat.sessionId, false]]], [typed.tree.path, [[typed.chat.sessionId, true]]]]))
+    await host.call('terminal/close', { terminalId })
+    await until('the terminal is closed', async () => (await inUse()).length === 1)
+  } finally { letGo(); look.mock.restore() }
+  await discarding
+  const review = await host.call('session/keptWorktreeReview', chatted.chat)
+  assert.deepEqual([review.stamp, review.usedBy], [null, (await host.call('session/keptWorktreesInUse', {}))[0]!.usedBy])
+  assert.ok((await host.call('session/keptWorktreeReview', free.chat)).stamp)
+})
+
+test('the desk tells how many folders are still to be deleted', async t => {
+  const { host, keep } = await fixture(t), { chat } = await keep('Built', PACKAGES)
+  let letGo = (): void => {}
+  const unlink = fsPromises.unlink, held = new Promise<void>(resolve => { letGo = resolve })
+  t.mock.method(fsPromises, 'unlink', async (path: string) => { if (path.includes('.hd-removing-')) await held; return unlink(path) })
+  assert.equal(await host.call('storage/deletionsWaiting', {}), 0)
+  await host.call('session/discardIgnoredWorktree', { ...chat, stamp: (await host.call('session/keptWorktreeReview', chat)).stamp! })
+  assert.equal(await host.call('storage/deletionsWaiting', {}), 1)
+  letGo(); await removalsSettled()
+  assert.equal(await host.call('storage/deletionsWaiting', {}), 0)
+})
+
 test('many are discarded side by side, each still looked at right before', async t => {
   const { root, host, keep, repo } = await fixture(t), many = [], shim = join(root, 'shim'), log = join(root, 'log')
   for (let at = 0; at < 8; at++) many.push(await keep(`Tree ${at}`, PACKAGES))
@@ -400,7 +490,7 @@ test('a worktree whose folder could not be put back is told where it stands, ope
   assert.deepEqual([review.aside, review.stamp, review.usedBy], [folder, null, []])
   assert.ok(review.unread!.includes('could not be put back'), review.unread!)
   const [row, ...more] = await host.call('storage/kept', {})
-  assert.deepEqual([more.length, row!.sessionId, row!.path, row!.aside], [0, chat.sessionId, tree.path, folder])
+  assert.deepEqual([more.length, row!.sessionId, row!.path], [0, chat.sessionId, tree.path])
   assert.deepEqual(await host.call('session/worktreesAside', {}), [{ ...chat, title: row!.title, path: tree.path, folder }])
   await assert.rejects(host.call('session/revealWorktree', chat), /needs the desktop app/)
 

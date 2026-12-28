@@ -1,7 +1,7 @@
 import { isSilenced, type NoticeIdentity } from '../lib/notice-policy'
 import { loopbackUrl } from '../lib/loopback-url'
 import { fileLink, filePathInRoot } from '../lib/file-link'
-import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
 import { editorConversation, QuoteReply } from '../editor'
 import { folderName } from '../lib/projects'
@@ -72,7 +72,7 @@ import {
   Banner,
   Button,
   Chip,
-  Dot, Dialog, Field, FormStack, Input, ActionError,
+  Dot, Dialog, FaultBoundary, Field, FormStack, Input, ActionError,
   ConfirmDialog,
   ConversationComposerFrame, ConversationShell, ConversationThread, ConversationDock,
   ConversationEmptyState, ConversationEmptyAside,
@@ -103,6 +103,7 @@ import { TurnWork } from './TurnWork'
 import { GoalBar, JobsBar } from './SessionBars'
 import { ConversationMap } from './ConversationMap'
 import { MessageQueue } from './MessageQueue'
+import { StopTurn } from './StopTurn'
 import { MissingFromCopy, MissingFromCopyStatus } from './MissingFromCopy'
 import { RemoveWorktree } from './RemoveWorktree'
 import { BringHome } from './BringHome'
@@ -939,6 +940,8 @@ export const Conversation = ({
       {mainContent ?? <>
       {find.bar}
       <div className={styles.body}>
+        {/* Only the transcript is held here, so the composer under it keeps its words and its Stop. */}
+        <FaultBoundary part="transcript" size="area" subject={key} content={session?.turns}>{() => <>
         {/* Beside the transcript, not in it: the rail is a picture of the
             scroller and must not scroll with what it pictures. */}
         {session && <ConversationMap turns={session.turns} scroll={scroll} onNavigate={markScrollIntent} />}
@@ -978,7 +981,7 @@ export const Conversation = ({
             {lineage && <ConversationHistory lineage={lineage} destination={find.destination} onRevealEarlier={() => setPinned(false)} />}
             {session.deskCopy && !removed && <ReadingMeasure><Text as="div" role="prose" ink="secondary">HarnessDesk’s copy — {runtimes.find(entry => entry.id === session.runtime)?.presentation.name ?? 'The runtime'}’s own record is unavailable.</Text></ReadingMeasure>}
             {session.historyPending && <ReadingMeasure><Text as="div" role="prose" ink="secondary">Recent activity is still being saved.</Text></ReadingMeasure>}
-            {session.turns.map((turn, turnIndex) => {
+            {session.turns.map((turn, turnIndex) => <FaultBoundary key={turn.id} part="turn" subject={turn.id} content={turn}>{() => {
               // The prompt, the work folded under how long it took, the
               // answer, then what changed on disk — the order a reader wants,
               // which is not the order the events arrived in.
@@ -986,7 +989,7 @@ export const Conversation = ({
               const streamingId =
                 busy && writing && turn.id === live?.id ? (turn.items[turn.items.length - 1]?.id ?? null) : null
               return (
-                <Fragment key={turn.id}>
+                <>
                 <div data-turn={turn.id} data-conversation-segment={key}>
                   {/* A carry-on marker at the boundary is itself the rule. */}
                   {turnIndex > 0 && !carryOnAtBoundary(session.turns[turnIndex - 1], turn) && <Separator className={styles.turnDivider} />}
@@ -1028,9 +1031,9 @@ export const Conversation = ({
                   ))}
                 </div>
                 {key && <MissingFromCopy sessionKey={key} turn={turn.id} />}
-                </Fragment>
+                </>
               )
-            })}
+            }}</FaultBoundary>)}
             <ConversationFindings key={key} session={session} />
             </Page></div>
             {pane && key && keyboardHere !== false && <QuoteReply transcript={scroll} paneId={pane.paneId} sessionKey={key} />}
@@ -1055,6 +1058,7 @@ export const Conversation = ({
             {emptyState}
           </ConversationThread>
         )}
+        </>}</FaultBoundary>
 
         {jumpShown && !docked && <span className={styles.jumpButton}>{jump}</span>}
       </div>
@@ -1068,9 +1072,11 @@ export const Conversation = ({
             summoned from the ⋯ menu, and the header wears a chip while any
             are listed. */}
         <PaneColumn inset="bars" className={styles.bars}>
-          <JobsBar />
-          <GoalBar />
-          <MessageQueue />
+          <FaultBoundary part="bars" subject={key} content={session}>
+            <JobsBar />
+            <GoalBar />
+            <MessageQueue />
+          </FaultBoundary>
         </PaneColumn>
         <PaneColumn inset="docked"><ReadingMeasure><Approvals placement="docked" gatewayOnly /></ReadingMeasure></PaneColumn>
         {/* The composer, or the reason there is not one. A conversation whose
@@ -1084,7 +1090,10 @@ export const Conversation = ({
         ) : session?.continueFromCopy && key ? (
           <ConversationComposerFrame replacement={<Button onClick={() => void store.handOff(session.runtime, 'transcript', key)}>Continue in a new chat</Button>} />
         ) : sessionCannotRun ? ((items.length > 0 || lineage) && <ConversationComposerFrame replacement={<Text as="div" role="prose" ink="secondary">{unavailableSessionMessage}</Text>} />) : (
-          <Composer onChooseProject={onChooseProject} openModelRef={openModel} />
+          // The question and the bars above are not the composer's to take along, and Stop stays in its place.
+          <FaultBoundary part="composer" subject={key} content={session} frame={notice => <ConversationComposerFrame replacement={<>{notice}<StopTurn /></>} />}>
+            <Composer onChooseProject={onChooseProject} openModelRef={openModel} />
+          </FaultBoundary>
         )}
       </ConversationDock>}
       </>}

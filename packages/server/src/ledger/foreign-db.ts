@@ -1,4 +1,4 @@
-import { closeSync, copyFileSync, existsSync, mkdtempSync, openSync, readSync, rmSync, statSync } from 'node:fs'
+import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -68,6 +68,8 @@ export interface ForeignReadOptions {
   readonly byteLimit?: number
   /** The fingerprinted size (database plus write-ahead log) a consistent read actually spent, once the read is known to match it — every snapshot copy it made along the way included. */
   readonly onSize?: (size: number) => void
+  /** A folder of the caller's own for the copy, so one that a quit left can be found by its name. A new one in the system's otherwise. */
+  readonly copy?: string
 }
 
 /** A snapshot is a copy: past this, reading it costs more than the figure is worth. */
@@ -186,7 +188,8 @@ const readSnapshot = <T>(path: string, read: (database: DatabaseSync) => T, opti
       throw new Error(`${path} is too large to read while its owner may have it open`)
     }
     if (overBudget(spent + sizeOf(before), options)) throw new InsightBudgetExceededError()
-    const dir = mkdtempSync(join(tmpdir(), 'hd-foreign-'))
+    const dir = options.copy ?? mkdtempSync(join(tmpdir(), 'hd-foreign-'))
+    if (options.copy !== undefined) mkdirSync(dir, { mode: 0o700 })
     try {
       /* What each copy actually read is what it wrote, counted as each one
          lands — never the size fingerprinted before it, and never lost when

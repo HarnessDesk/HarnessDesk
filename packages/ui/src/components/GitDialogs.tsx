@@ -33,6 +33,7 @@ import {
   TrashIcon,
 } from './Icons'
 import { shortSha } from '../lib/git-refs'
+import { useMeantPress } from '../lib/meant-press'
 import { TroubleNote } from './GitAskAgent'
 import type { GitTrouble } from '../lib/git-trouble'
 import styles from './GitDialogs.module.css'
@@ -53,6 +54,16 @@ export { MergeDialog, DiffRangeDialog } from '../design'
  */
 
 const reason = (error: unknown): string => (error instanceof Error ? error.message : String(error))
+
+/** Files a hard reset would replace, and what is sent back as the person's yes to exactly those. */
+type InTheWay = { readonly seen: string; readonly files: readonly string[] }
+/** What the host's refusal over them names; null for any other refusal. */
+const inTheWay = (error: unknown): InTheWay | null => {
+  const { code, data } = error as { code?: unknown; data?: Partial<InTheWay> | null }
+  return code === 'ignoredFilesInTheWay' && typeof data?.seen === 'string' ? { seen: data.seen, files: data.files ?? [] } : null
+}
+/** How many the refusal's own sentence names before it only counts. */
+const NAMED = 5
 
 /**
  * One row of the commit dialog: a path and what committing it records. Every
@@ -205,12 +216,12 @@ export const CommitDialog = ({ root, onDone }: { root: string; onDone: (done: bo
     setBusy(true)
     setError(null)
     try {
-      const { sha } = await store.transport.request('git/commitAll', {
+      const { sha, note } = await store.transport.request('git/commitAll', {
         root,
         message: message.trim(),
         ...(wholeTree ? {} : { paths: chosen.map((file) => file.path) }),
       })
-      store.notice('info', `Committed ${shortSha(sha)}.`)
+      store.notice('info', `Committed ${shortSha(sha)}.${note ? ` ${note}` : ''}`)
       onDone(true)
     } catch (raised) {
       busyRef.current = false
@@ -591,16 +602,21 @@ export const ResetDialog = ({
   const [mode, setMode] = useState<GitResetMode>('mixed')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // The files the last refusal named: pressing again says yes to those.
+  const [overwrite, setOverwrite] = useState<InTheWay | null>(null)
+  // It comes up on the button just pressed, so a double click or a held Enter is no yes to files nobody has read.
+  const { meant, onKeyDown } = useMeantPress(overwrite, { sameButton: true })
 
   const reset = async (): Promise<void> => {
     setBusy(true)
     setError(null)
     try {
-      await store.transport.request('git/reset', { root, to, mode })
+      await store.transport.request('git/reset', { root, to, mode, ...(overwrite ? { overwriteIgnored: overwrite.seen } : {}) })
       store.notice('info', `Reset ${branch} to ${shortSha(to)} (${mode}).`)
       onDone(true)
     } catch (raised) {
       setError(reason(raised))
+      setOverwrite(inTheWay(raised))
       setBusy(false)
     }
   }
@@ -613,8 +629,8 @@ export const ResetDialog = ({
       onClose={() => onDone(false)}
       footer={
         <>
-          <Button variant={mode === 'hard' ? 'danger' : 'default'} onClick={() => void reset()} disabled={busy}>
-            {busy ? 'Resetting…' : mode === 'hard' ? 'Reset and discard' : 'Reset'}
+          <Button variant={mode === 'hard' ? 'danger' : 'default'} onKeyDown={onKeyDown} onClick={(event) => { if (!overwrite || meant(event)) void reset() }} disabled={busy}>
+            {busy ? 'Resetting…' : overwrite ? 'Overwrite and reset' : mode === 'hard' ? 'Reset and discard' : 'Reset'}
           </Button>
           <Button variant="secondary" onClick={() => onDone(false)} disabled={busy}>
             Cancel
@@ -637,7 +653,11 @@ export const ResetDialog = ({
               variant="choice" size="row" className={styles.mode}
               {...(mode === choice.mode ? { 'data-on': '' } : {})}
               {...(choice.mode === 'hard' ? { 'data-hard': '' } : {})}
-              onClick={() => setMode(choice.mode)}
+              onClick={() => {
+                setMode(choice.mode)
+                setError(null)
+                setOverwrite(null)
+              }}
             >
               <Text role="row" {...(choice.mode === 'hard' ? { tone: 'danger' as const } : {})}>{choice.label}</Text>
               <Text role="muted">{choice.what}</Text>
@@ -646,6 +666,15 @@ export const ResetDialog = ({
         </div>
         {error && (
           <ActionError>{error}</ActionError>
+        )}
+        {overwrite && overwrite.files.length > NAMED && (
+          <Textarea
+            variant="editor" controlSize="compact"
+            readOnly
+            rows={6}
+            value={overwrite.files.join('\n')}
+            aria-label="Files that would be overwritten"
+          />
         )}
       </div>
     </Dialog>

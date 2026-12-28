@@ -42,6 +42,13 @@ describe('mergeBackView', () => {
     expect(mergeBackView(STATE, { ...merged, upToDate: true })?.choices.map((choice) => choice.id)).toEqual(['remove', 'done'])
   })
 
+  it('says beside a merge that landed where the person’s own edits are', () => {
+    const merged = { kind: 'merged', base: 'main', commit: 'abcdef123', root: '/code/repo', summary: '', upToDate: false, note: 'Your own changes are in stash@{0}.' } as const
+    const view = mergeBackView(STATE, merged)
+    expect(view?.tone).toBe('success')
+    expect(view?.detail).toBe('As abcdef1, not pushed. Your own changes are in stash@{0}.')
+  })
+
   it('offers no push for a branch the main checkout does not have checked out', () => {
     const merged = { kind: 'merged', base: 'main', commit: 'abcdef123', root: '/code/repo', summary: '', upToDate: false, pushable: false } as const
     expect(mergeBackView(STATE, merged)?.choices.map((choice) => choice.id)).toEqual(['remove', 'done'])

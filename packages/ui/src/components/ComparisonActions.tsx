@@ -76,7 +76,8 @@ export const ComparisonActions = ({ room, root, execution, cards, verdict, choic
   const merged = async (outcome: GitMergeOutcome) => {
     if (!choice.revision || !card) return
     if (!outcome.merged || outcome.merged.branch !== refs?.branch) throw new Error('The merge finished, but its commit could not be confirmed. Check Changes before recording the answer.')
-    const receipt: ComparisonMergeReceipt = {version:1, run:execution.id, card:choice.card, revision:choice.revision, commit:outcome.merged.commit, branch:outcome.merged.branch, at:Date.now()}
+    const receipt: ComparisonMergeReceipt = {version:1, run:execution.id, card:choice.card, revision:choice.revision, commit:outcome.merged.commit, branch:outcome.merged.branch, at:Date.now(),
+      ...(outcome.merged.note ? {note:outcome.merged.note} : {})}
     const handoff = encodeComparisonMerge(receipt)
     await store.teamIntent(room, card.id, 'done', undefined, 'merged', handoff)
     // The window's answer can resolve after the engine rolled a failed save

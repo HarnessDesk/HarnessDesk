@@ -41,6 +41,7 @@ import { appSchemePrivileges, kitFontIn } from './app-sandbox.mjs'
 import { readWindowState, writeWindowState } from './window-state.mjs'
 import { aboutWindowChrome, mainWindowChrome } from './window-chrome.mjs'
 import { isAppNavigation } from './navigation.mjs'
+import { rendererLogEntry } from './renderer-log.mjs'
 import { helpLinks } from './help-links.mjs'
 import { createBrowserOpener } from './open-in-browser.mjs'
 import { createMachines } from './machines.mjs'
@@ -309,13 +310,8 @@ const createWindow = async (url) => {
     logger?.error('renderer gone', { reason: details.reason, exitCode: details.exitCode })
   })
   window.webContents.on('console-message', (event) => {
-    if (event.level === 'warning' || event.level === 'error') {
-      logger?.warn('renderer console', {
-        message: String(event.message).slice(0, 500),
-        line: event.lineNumber,
-        source: event.sourceId,
-      })
-    }
+    const entry = rendererLogEntry(event)
+    if (entry) logger?.warn(...entry)
   })
 
   window.once('ready-to-show', () => {

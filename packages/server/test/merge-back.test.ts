@@ -79,6 +79,22 @@ test('a clean merge lands in the main checkout', async (t) => {
   assert.equal((await worktrees.mergeState(tree)).ahead, 0)
 })
 
+test('a merge back that landed is a success, with where the person’s own edits are beside it', async (t) => {
+  const { repo, worktrees, tree } = await fixture(t)
+  await commit(tree, 'shared.txt', 'one\ntwo\nretry\n', 'change the last line')
+  await git(repo, 'config', 'merge.autoStash', 'true')
+  await writeFile(join(repo, 'shared.txt'), 'one\ntwo\nmine\n')
+
+  const done = await worktrees.mergeBack(tree)
+
+  assert.equal(done.kind, 'merged')
+  if (done.kind !== 'merged') return
+  assert.equal(done.commit, (await git(repo, 'rev-parse', 'main')).trim())
+  assert.equal(done.commit, (await git(tree, 'rev-parse', 'HEAD')).trim())
+  assert.match(done.note ?? '', /conflicted on coming back.*stash@\{0\}.*apply that stash/)
+  assert.equal(await git(repo, 'show', 'stash@{0}:shared.txt'), 'one\ntwo\nmine\n')
+})
+
 test('a merge that would conflict leaves the main checkout alone and stops in the worktree', async (t) => {
   const { repo, worktrees, tree } = await fixture(t)
   await commit(tree, 'shared.txt', 'one\nTWO from the branch\nthree\n', 'branch edits')

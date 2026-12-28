@@ -16,7 +16,7 @@ import { assertGitWouldRemove, assertHead, assertWorktreeInPlace, changes, mainE
 
 import { gitReason } from './git-reason.js'
 import { worktreeEntryOf, type Checkout } from './worktree-entry.js'
-import { prepareRemoval, whileRemoving } from './worktree-removal.js'
+import { prepareRemoval, whileLooking, whileRemoving } from './worktree-removal.js'
 import { parsePorcelain } from './porcelain.js'
 import { isWithinPath } from './path-confinement.js'
 import { holdRoots, isMissingWorkspaceFileError, rootHeld } from './workspace.js'
@@ -564,7 +564,10 @@ const readInventory = async (path: string, signal: AbortSignal, disk: InventoryD
   return { ...held, changes: options.allChanges ? held.changes : held.changes.slice(0, SHOWN), ignored: held.ignored.slice(0, SHOWN) }
 }
 
-export const inventory = async (path: string, options: InventoryOptions = {}): Promise<GitWorktreeInventory> => {
+/** Our own deletions wait for it, as for every other look with a time limit. */
+export const inventory = (path: string, options: InventoryOptions = {}): Promise<GitWorktreeInventory> => whileLooking(() => inventoryNow(path, options))
+
+const inventoryNow = async (path: string, options: InventoryOptions): Promise<GitWorktreeInventory> => {
   if (rootHeld(path)) throw unfinished()
   const deadline = new AbortController()
   const pending = new Set<Promise<unknown>>()

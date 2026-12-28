@@ -1,19 +1,16 @@
 import { useDestinationActive } from '../panels/destination-page'
 
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
-import { splitSessionKey, type SessionKey, type StorageCandidate, type StorageCleanupPreview, type StorageCleanupResult, type StorageConversation, type StorageKeptWorktree, type StorageUsage } from '@harnessdesk/protocol'
+import { splitSessionKey, type SessionKey, type StorageCandidate, type StorageCleanupPreview, type StorageCleanupResult, type StorageConversation, type StorageUsage } from '@harnessdesk/protocol'
 import { Alert, AlertContent, AlertTitle, Button, Chip, ConfirmDialog, Dialog, MiddleTruncate, NativeSelect, Note, NoteList, PageExplanation, Row, Rows, RowValue, SectionHead, Switch, FormStack } from '../design'
 import { useSnapshot, useStore } from '../state/context'
 import { panes } from '../state/layout'
 import { mountedViews } from '../state/workbench'
 import { sessionLabel } from '../lib/sessions'
 import { storageSize as bytes } from '../lib/storage-size'
-import { DiscardWorktree } from './DiscardWorktree'
 import { LostCommits } from './WorktreeAlerts'
 
 const countOf = (count: number): string => `${count} ${count === 1 ? 'worktree' : 'worktrees'}`
-const inventoryTitle = (row: StorageKeptWorktree): string => row.reason ?? (row.changes
-  ? `${row.changes.modified} modified, ${row.changes.untracked} untracked, ${row.changes.ignoredCount} ignored entries` : 'Review the worktree before discarding it.')
 
 export const StorageSection = () => {
   const destinationActive = useDestinationActive()
@@ -21,8 +18,6 @@ export const StorageSection = () => {
   const store = useStore(), snapshot = useSnapshot()
   const usageRevision = useRef(0)
   const [usage, setUsage] = useState<StorageUsage | null>(null)
-  /** Null until it was read. */
-  const [kept, setKept] = useState<readonly StorageKeptWorktree[] | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [age, setAge] = useState<30 | 60 | 90>(30)
   const [preview, setPreview] = useState<StorageCleanupPreview | null>(null)
@@ -31,7 +26,6 @@ export const StorageSection = () => {
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<StorageCleanupResult | null>(null)
   const [clearing, setClearing] = useState(false)
-  const [discarding, setDiscarding] = useState<StorageKeptWorktree | null>(null)
   const activeRead=useRef(destinationActive)
   activeRead.current=destinationActive
   const lifetime=useRef(0),wasActive=useRef(destinationActive)
@@ -41,11 +35,8 @@ export const StorageSection = () => {
   const read = useCallback(async (owner=lifetime.current) => {
     if (!activeRead.current || owner!==lifetime.current) return
     const revision = usageRevision.current
-    const live = (): boolean => activeRead.current && owner===lifetime.current
-    await Promise.all([
-      store.transport.request('storage/usage', {}).then(usage => { if (live() && revision === usageRevision.current) setUsage(usage) }),
-      store.transport.request('storage/kept', {}).then(kept => { if (live()) setKept(kept) }),
-    ])
+    const usage = await store.transport.request('storage/usage', {})
+    if (activeRead.current && owner === lifetime.current && revision === usageRevision.current) setUsage(usage)
   }, [store])
   useEffect(() => {
     if (!destinationActive) return
@@ -53,9 +44,7 @@ export const StorageSection = () => {
     let live = true, observed = false
     const off = store.subscribeStorageUsage(usage => { observed = true; usageRevision.current++; if (live) setUsage(usage) })
     const failed = (error: unknown): void => { if (live) setProblem(String(error)) }
-    // The figures are there at once. The kept worktrees are looked into one by one, and nothing waits for that.
     void store.transport.request('storage/usage', {}).then(usage => { if (live && !observed) setUsage(usage) }).catch(failed)
-    void store.transport.request('storage/kept', {}).then(kept => { if (live) setKept(kept) }).catch(failed)
     return () => { live = false; off() }
   }, [destinationActive, store, snapshot.status])
 
@@ -120,7 +109,7 @@ export const StorageSection = () => {
       </NoteList></AlertContent></Alert>}
     {inventory && <LostCommits changes={row.changes} />}
   </Fragment>
-  useEffect(() => { if (!destinationActive) { setReviewing(false); setClearing(false); setDiscarding(null) } }, [destinationActive])
+  useEffect(() => { if (!destinationActive) { setReviewing(false); setClearing(false) } }, [destinationActive])
 
   return <>
     <PageExplanation>See what takes up space and clean up cached previews or inactive worktrees.</PageExplanation>
@@ -134,17 +123,9 @@ export const StorageSection = () => {
         </span>
       ) : undefined} />
       <Row title="Worktrees" titleChip={usage?.worktrees.kept ? <Chip size="sm" tone="warning">{usage.worktrees.kept} kept</Chip> : undefined} reading={worktreesValue()}
-        control={usage && kept && usage.worktrees.kept > kept.length ? <Button variant="outline" size="sm"
+        control={usage?.worktrees.kept ? <Button variant="outline" size="sm"
           onClick={() => store.openDestination({ kind: 'settings', route: { kind: 'section', section: 'archive', focus: 'kept-worktrees' } })}>Show in Archive</Button> : undefined} />
     </Rows>
-    {!!kept?.length && <>
-      <SectionHead level="label" name="Kept worktrees" />
-      <Rows>{kept.map(row => <Row key={row.path} title={<span title={inventoryTitle(row)}>{sessionLabel(row.title, null)}</span>} titleChip={row.aside ? <Chip size="sm" tone="warning" title={row.reason}>Could not be put back</Chip> : undefined} control={<>
-        <RowValue><span title={row.aside ?? row.path}><MiddleTruncate>{row.aside ?? row.path}</MiddleTruncate></span></RowValue>
-        {row.aside ? <Button variant="outline" size="sm" onClick={() => void store.revealWorktree(row.runtime, row.sessionId)}>Open folder</Button>
-          : <Button variant="outline" size="sm" title={row.reason ?? 'Review the inventory before discarding this worktree'} onClick={() => setDiscarding(row)}>Discard worktree…</Button>}
-      </>} />)}</Rows>
-    </>}
     {usage && (usage.snapshots.count > 0 || usage.snapshots.error) && <>
       <SectionHead level="label" name="Daily database copies" action={<RowValue>{readingValue(usage.snapshots)}</RowValue>} />
       {usage.snapshots.files.length > 0 && <Rows>{usage.snapshots.files.map(file => <Row key={file.name} title={file.name} control={<RowValue numeric>{bytes(file.bytes)}</RowValue>} />)}</Rows>}
@@ -182,8 +163,5 @@ export const StorageSection = () => {
       Previews are read again from the runtime next time. Conversations opened here and full conversation bodies stay.
       {problem && <Note tone="bad">{problem}</Note>}
     </ConfirmDialog>}
-    {destinationActive && discarding && <DiscardWorktree summary={{ runtime: discarding.runtime, id: discarding.sessionId, worktree: { path: discarding.path, branch: null, state: 'kept' } }} onClose={() => {
-      setDiscarding(null); void read(activation).catch(error => setProblem(String(error)))
-    }} />}
   </>
 }

@@ -2,7 +2,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-import type { RuntimeInfo, SessionSummary, StorageUsage } from '@harnessdesk/protocol'
+import type { HostResult, RuntimeInfo, SessionSummary, StorageUsage } from '@harnessdesk/protocol'
 
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
@@ -67,14 +67,14 @@ const mount = async (
   rows: Readonly<Record<string, readonly SessionSummary[]>>,
   more: Partial<AppSnapshot> = {},
   reviewRequest?: (method: string, params: { sessionId: string }) => Promise<unknown>,
-  { sizes, focus = null }: { readonly sizes?: Readonly<Record<string, number>>; readonly focus?: string | null } = {},
+  { sizes, focus = null, kept = [], inUse = [] }: { readonly inUse?: HostResult<'session/keptWorktreesInUse'>; readonly sizes?: Readonly<Record<string, number>>; readonly focus?: string | null; readonly kept?: HostResult<'storage/kept'> } = {},
 ): Promise<{ request: ReturnType<typeof vi.fn>; store: AppStore; connectAs: (status: AppSnapshot['status']) => void; change: (next: Partial<AppSnapshot>) => void; measured: (sizes: Readonly<Record<string, number>>) => void }> => {
   const keptPaths = [...new Set(Object.values(rows).flat().flatMap(row => row.worktree?.state === 'kept' ? [row.worktree.path] : []))]
   const usageOf = (known: Readonly<Record<string, number>>): StorageUsage => ({ database: { bytes: 0 }, snapshots: { count: 0, bytes: 0, files: [] }, cachedPreviews: { count: 0, bytes: 0 },
     worktrees: { count: keptPaths.length, kept: keptPaths.length, bytes: 0, unmeasured: keptPaths.length - Object.keys(known).length, computing: Object.keys(known).length < keptPaths.length,
       sizes: Object.entries(known).map(([path, bytes]) => ({ path, bytes })) } })
   const usageListeners = new Set<(usage: StorageUsage) => void>()
-  const request = vi.fn(async (method: string, params: { runtimes?: string[]; runtime?: string; sessionId: string }) => method === 'storage/usage'
+  const request = vi.fn(async (method: string, params: { runtimes?: string[]; runtime?: string; sessionId: string }) => method === 'storage/kept' ? [...kept] : method === 'session/keptWorktreesInUse' ? [...inUse] : method === 'storage/usage'
     ? usageOf(sizes ?? Object.fromEntries(keptPaths.map(path => [path, 1024]))) : method !== 'session/index' && reviewRequest
     ? reviewRequest(method, params).then(answer => method === 'session/keptWorktreeReview' && answer ? { own: [], ownCount: 0, usedBy: [], ...answer } : answer) : method === 'session/keptWorktreeReview' ? unread : ({
     data: (params.runtimes ?? [params.runtime!]).flatMap(runtime => rows[runtime] ?? []),
@@ -344,6 +344,161 @@ it('Stop ends a batch after the folders in hand; one that fails does not', async
   expect(keptSection().textContent).toContain('Stopped. 6 of 8 worktrees discarded')
   expect(keptSection().textContent).toContain('Conversation one · The worktree was kept, because it holds .env.')
   expect(keptSection().textContent).not.toContain('Conversation eight ·')
+})
+
+const LATE = 'The worktree was kept, because its files could not be read in time.'
+const lateError = () => Object.assign(new Error(LATE), { code: 'worktreeLate' })
+
+it('asks once more for one that was not read in time, after the others and once the desk has nothing left to delete', async () => {
+  vi.useFakeTimers()
+  try {
+    const names = ['one', 'two', 'three'], sent: string[] = []
+    let left = 2, letGo = (): void => {}
+    const { store } = await mount([runtime('fake', 'Demo Agent')], { fake: keptRows(...names) }, {}, async (method, params) => {
+      if (method === 'storage/deletionsWaiting') return left
+      if (method !== 'session/discardIgnoredWorktree') return onlyPackages(method, params)
+      sent.push(params.sessionId)
+      if (params.sessionId === 'three') return new Promise<null>(resolve => { letGo = () => resolve(null) })
+      if (sent.filter(id => id === params.sessionId).length === 1 || params.sessionId === 'two') throw lateError()
+      return null
+    })
+    Object.assign(store, { notice: vi.fn() })
+    await act(async () => button('Discard 3 · 3 KB')!.click())
+    await act(async () => dialogButton('Discard 3')!.click())
+    // The others go on, and the person is told nothing of it.
+    expect(sent).toEqual(names)
+    expect(keptSection().textContent).toContain('Discarding 1 of 3…')
+    await act(async () => letGo())
+    expect(keptSection().textContent).toContain('Discarding 2 of 3…')
+    expect(keptSection().textContent).not.toContain('in time')
+    await act(async () => { await vi.advanceTimersByTimeAsync(3_000) })
+    expect(sent).toEqual(names)
+    left = 0
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000) })
+    // Once more and no more. What fails again is said.
+    expect(sent).toEqual([...names, 'one', 'two'])
+    expect(keptSection().textContent).toContain('2 of 3 worktrees discarded')
+    expect(keptSection().querySelectorAll('li')).toHaveLength(1)
+    expect(keptSection().querySelector('li')?.textContent).toBe(`Conversation two · ${LATE}`)
+  } finally { vi.useRealTimers() }
+})
+
+it('Stop ends the wait for one that was not read in time, and leaves it as it is', async () => {
+  vi.useFakeTimers()
+  try {
+    const sent: string[] = []
+    await mount([runtime('fake', 'Demo Agent')], { fake: keptRows('one', 'two') }, {}, async (method, params) => {
+      if (method === 'storage/deletionsWaiting') return 1
+      if (method !== 'session/discardIgnoredWorktree') return onlyPackages(method, params)
+      sent.push(params.sessionId)
+      if (params.sessionId === 'one') throw lateError()
+      return null
+    })
+    await act(async () => button('Discard 2 · 2 KB')!.click())
+    await act(async () => dialogButton('Discard 2')!.click())
+    expect(keptSection().textContent).toContain('Discarding 2 of 2…')
+    await act(async () => button('Stop')!.click())
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000) })
+    expect(sent).toEqual(['one', 'two'])
+    expect(keptSection().textContent).toContain('Stopped. 1 of 2 worktrees discarded')
+    expect(keptSection().querySelector('li')).toBeNull()
+  } finally { vi.useRealTimers() }
+})
+
+it('lists every kept worktree that is counted, also of an agent that is not on the desk and of a conversation that is gone', async () => {
+  const here = keptRows('here'), kept = [
+    { runtime: here[0]!.runtime, sessionId: here[0]!.id, title: 'Conversation here', path: here[0]!.worktree.path },
+    { runtime: 'off' as never, sessionId: 'off' as never, title: 'Of an agent turned off', path: '/synthetic/worktrees/off' },
+    { runtime: 'fake' as never, sessionId: 'gone' as never, title: 'Deleted since', path: '/synthetic/worktrees/gone' }]
+  const { request } = await mount([runtime('fake', 'Demo Agent')], { fake: here }, {}, async (method, params) => {
+    if (method !== 'session/discardIgnoredWorktree') return onlyPackages(method, params)
+    kept.splice(kept.findIndex(row => row.sessionId === params.sessionId), 1)
+    if (params.sessionId === 'here') here.splice(0)
+    return null
+  }, { kept })
+  expect([...keptSection().querySelectorAll('[data-slot="row-title"]')].map(title => title.textContent)).toEqual(['Conversation here', 'Of an agent turned off', 'Deleted since'])
+  await act(async () => button('Discard 3')!.click())
+  await act(async () => dialogButton('Discard 3')!.click())
+  expect(request.mock.calls.filter(([method]) => method === 'session/discardIgnoredWorktree').map(([, params]) => [params.runtime, params.sessionId]))
+    .toEqual([['fake', 'here'], ['off', 'off'], ['fake', 'gone']])
+  expect(keptSection().textContent).toContain('3 worktrees discarded')
+  expect(keptSection().querySelectorAll('[data-slot="row"]')).toHaveLength(0)
+})
+
+it('does not say that nothing is archived over the kept worktrees of an agent that is off', async () => {
+  await mount([runtime('fake', 'Demo Agent')], {}, {}, onlyPackages, { focus: 'kept-worktrees', kept: [{ runtime: 'off' as never, sessionId: 'off' as never, title: 'Of an agent turned off', path: '/synthetic/worktrees/off' }] })
+  expect(container.textContent).toContain('Of an agent turned off')
+  expect(container.textContent).not.toContain('Nothing is archived')
+  await act(async () => button('Review')!.click())
+  expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain('/synthetic/worktrees/off')
+})
+
+it('counts only what may go right now: a folder that came into use leaves the button, the question and the batch', async () => {
+  vi.useFakeTimers()
+  try {
+    const inUse: { path: string; usedBy: { runtime: never; sessionId: never; title: string; archived: boolean }[] }[] = []
+    const use = (id: string) => { inUse.push({ path: `/synthetic/worktrees/${id}`, usedBy: [{ runtime: 'fake' as never, sessionId: 'new' as never, title: 'Started since', archived: false }] }) }
+    const usersOf = (id: string) => inUse.find(({ path }) => path.endsWith(`/${id}`))?.usedBy ?? []
+    const { request } = await mount([runtime('fake', 'Demo Agent')], { fake: keptRows('one', 'two', 'three', 'four') }, {}, async (method, params) => method === 'session/discardIgnoredWorktree' ? null
+      : { ...await onlyPackages(method, params), usedBy: usersOf(params.sessionId), stamp: usersOf(params.sessionId).length ? null : params.sessionId }, { inUse })
+    const soon = () => act(async () => { await vi.advanceTimersByTimeAsync(2_000) })
+    const question = () => document.querySelector('[role="alertdialog"]')?.textContent
+    expect(button('Discard 4 · 4 KB…')).toBeTruthy()
+    // No conversation of the archive changed. The desk is asked.
+    use('one'); await soon()
+    expect(button('Discard 3 · 3 KB…')).toBeTruthy()
+    expect(rowOf('Conversation one').textContent).toContain('In use by “Started since”')
+    expect(keptSection().textContent).toContain('1 stays: in use')
+    // It is asked at the press as well, and while the question is open.
+    use('two')
+    await act(async () => button('Discard 3 · 3 KB…')!.click())
+    expect(question()).toContain('Discard 2 worktrees?')
+    use('three'); await soon()
+    expect(question()).toContain('Discard 1 worktree?')
+    // What is free again is no part of a question that was asked without it.
+    inUse.splice(1, 1); await soon()
+    expect(question()).toContain('Discard 1 worktree?')
+    use('two')
+    await act(async () => dialogButton('Discard 1')!.click())
+    expect(request.mock.calls.filter(([method]) => method === 'session/discardIgnoredWorktree').map(([, params]) => params.sessionId)).toEqual(['four'])
+    expect(keptSection().textContent).toContain('1 worktree discarded')
+    // One that is let go counts again.
+    inUse.splice(0); await soon()
+    expect(rowOf('Conversation one').textContent).not.toContain('In use')
+  } finally { vi.useRealTimers() }
+})
+
+it('leaves out what came into use between the last look and the press on the question, and closes a question about nothing', async () => {
+  vi.useFakeTimers()
+  try {
+    const inUse: { path: string; usedBy: never[] }[] = []
+    const { request } = await mount([runtime('fake', 'Demo Agent')], { fake: keptRows('one', 'two') }, {}, async (method, params) => method === 'session/discardIgnoredWorktree' ? null : onlyPackages(method, params), { inUse })
+    const sent = () => request.mock.calls.filter(([method]) => method === 'session/discardIgnoredWorktree').map(([, params]) => params.sessionId)
+    await act(async () => button('Discard 2')!.click())
+    inUse.push({ path: '/synthetic/worktrees/one', usedBy: [] })
+    await act(async () => dialogButton('Discard 2')!.click())
+    expect(sent()).toEqual(['two'])
+    expect(keptSection().textContent).toContain('1 worktree discarded')
+    inUse.splice(0); await act(async () => { await vi.advanceTimersByTimeAsync(2_000) })
+    await act(async () => button('Discard 2')!.click())
+    inUse.push({ path: '/synthetic/worktrees/one', usedBy: [] }, { path: '/synthetic/worktrees/two', usedBy: [] })
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_000) })
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull()
+    expect(sent()).toEqual(['two'])
+  } finally { vi.useRealTimers() }
+})
+
+it('says a reason that many have once, with their names', async () => {
+  await mount([runtime('fake', 'Demo Agent')], { fake: keptRows('one', 'two', 'three', 'four') }, {}, async (method, params) => {
+    if (method !== 'session/discardIgnoredWorktree') return onlyPackages(method, params)
+    if (params.sessionId === 'four') return null
+    throw new Error(params.sessionId === 'two' ? 'The worktree was kept, because it holds .env.' : 'The worktree changed. Review it again.')
+  })
+  await act(async () => button('Discard 4 · 4 KB')!.click())
+  await act(async () => dialogButton('Discard 4')!.click())
+  expect([...keptSection().querySelectorAll('li')].map(line => line.textContent)).toEqual([
+    'Conversation one, Conversation three · The worktree changed. Review it again.',
+    'Conversation two · The worktree was kept, because it holds .env.'])
 })
 
 it('keeps the keyboard in the list from the question to Stop and to what is said at the end', async () => {
@@ -675,7 +830,7 @@ it('shows a read failure without claiming the archive is empty, then recovers on
   } as AppSnapshot
   const request = vi.fn()
     .mockRejectedValueOnce(new Error('not started'))
-    .mockResolvedValue({ data: [], nextCursor: null })
+    .mockImplementation(async (method: string) => method === 'storage/kept' ? [] : { data: [], nextCursor: null })
   const store = {
     subscribe: () => () => {},
     getSnapshot: () => snapshot,
@@ -694,7 +849,7 @@ it('shows a read failure without claiming the archive is empty, then recovers on
   expect(document.body.textContent).not.toContain('Nothing here matches')
 
   await act(async () => button('Try again')!.click())
-  expect(request).toHaveBeenCalledTimes(2)
+  expect(request.mock.calls.filter(([method]) => method === 'session/index')).toHaveLength(2)
   expect(document.body.textContent).not.toContain('could not be read')
   expect(document.body.textContent).toContain('Nothing is archived')
   expect(document.body.textContent).not.toContain('Nothing here matches')

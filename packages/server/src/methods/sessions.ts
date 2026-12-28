@@ -800,6 +800,7 @@ export const sessionMethods = {
     await ctx.options.revealPath(await ctx.sessionWorktrees.whereIs(params.runtime, makeSessionId(params.sessionId)))
     return null
   },
+  'session/keptWorktreesInUse': ctx => ctx.sessionWorktrees.keptInUse(),
   'session/keptWorktreeReview': (ctx, params) => ctx.sessionWorktrees.reviewKept(params.runtime, makeSessionId(params.sessionId)),
   'session/discardWorktreeStatus': (ctx, params) =>
     ctx.sessionWorktrees.discardStatus(params.runtime, makeSessionId(params.sessionId), params.path),

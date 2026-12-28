@@ -2,7 +2,7 @@ import { OutsideHeadBanner } from './GitRecord'
 import { useRef, useState, type MutableRefObject } from 'react'
 import type { LeadSavedApproval, LeadProactive, LeadAskState, LeadAcceptanceContract, LeadAction, LeadActionInput, LeadBudgetState, LeadCard, LeadCardDecision, LeadDecisionMessage, LeadPullRequest } from '@harnessdesk/protocol'
 import { formatLeadDollars, LEAD_LIMITS, leadNoSpendLimit, type LeadCaps } from '@harnessdesk/protocol'
-import { Banner, Button, Chip, CodeText, DecisionCard, Dialog, FormStack, Input, Row, Rows, LeadAskOptions, LeadContract, LeadPlanFlow, Text } from '../design'
+import { Banner, Button, Chip, CodeText, DecisionCard, Dialog, FaultBoundary, FormStack, Input, Row, Rows, LeadAskOptions, LeadContract, LeadPlanFlow, Text } from '../design'
 import { leadRepeatWords } from '../lib/lead-repeat'
 import { leadResultEvidence } from '../lib/lead-result-evidence'
 import { TodoDoneIcon } from './Icons'
@@ -104,12 +104,12 @@ export const LeadCards = ({ releasedBranch, cards, personActions = [], onPerform
   }
   const active = activeLeadDecision(cards, focusCard)
   const plans = new Map([...knownContracts.map(contract => [contract.digest, contract] as const), ...[...cards, ...decisions.map(({ card }) => card)].flatMap(card => card.type === 'plan' ? [[card.contractDigest, card.contract] as const] : [])])
-  return <>{placement !== 'dock' && waitReason && <LeadContract cardType="waiting" cardId={waitReason === 'lead-handback-limit' ? 'handback-limit' : 'repair-recovery-failed'} summary={waitReason === 'lead-handback-limit' ? LEAD_HANDBACK_LIMIT : LEAD_REPAIR_RECOVERY_FAILED} />}{[...cards.map(card => ({ card, choice: undefined as LeadCardDecision['choice'] | undefined })), ...decisions.map(({ card, choice }) => ({ card, choice }))].map(({ card, choice }) => {
-    if (card.type === 'second-look') return placement === 'dock' ? null : <LeadSecondLook key={card.id} card={card} />
+  return <>{placement !== 'dock' && waitReason && <LeadContract cardType="waiting" cardId={waitReason === 'lead-handback-limit' ? 'handback-limit' : 'repair-recovery-failed'} summary={waitReason === 'lead-handback-limit' ? LEAD_HANDBACK_LIMIT : LEAD_REPAIR_RECOVERY_FAILED} />}{[...cards.map(card => ({ card, choice: undefined as LeadCardDecision['choice'] | undefined })), ...decisions.map(({ card, choice }) => ({ card, choice }))].map(({ card, choice }) => <FaultBoundary key={`${card.id}:${card.revision}:${choice ?? 'pending'}`} part="lead-card" subject={card.id} content={card}>{() => {
+    if (card.type === 'second-look') return placement === 'dock' ? null : <LeadSecondLook card={card} />
     if (card.type === 'allowance-warning') {
       const current = card.logicalGoalId === budget?.logicalGoalId
       const historical = decisions.some(message => message.card.id === card.id)
-      return placement === 'dock' || leadNoSpendLimit((current ? budget?.caps ?? card.caps : card.caps).usdMicros) ? null : <LeadAllowanceWarning key={card.id} card={card} currentCaps={current ? budget?.caps : undefined} onRaise={current && !goalClosed && !historical ? onRaiseLimit : undefined} />
+      return placement === 'dock' || leadNoSpendLimit((current ? budget?.caps ?? card.caps : card.caps).usdMicros) ? null : <LeadAllowanceWarning card={card} currentCaps={current ? budget?.caps : undefined} onRaise={current && !goalClosed && !historical ? onRaiseLimit : undefined} />
     }
     const worker = card.type === 'waiting' && card.kind === 'worker-approval'
     const person = card.type === 'waiting' && !worker || card.type === 'result' && card.outcome === 'reviewed'
@@ -131,7 +131,7 @@ export const LeadCards = ({ releasedBranch, cards, personActions = [], onPerform
     const showsDecision = !state && (placement === 'thread' ? dockedDecisionId === card.id || inThreadReview
       : active === card && !personActions.some(action => action.id === card.id))
     const ref = (element: HTMLElement | null) => { if (element) focus.current.set(card.id, element); else focus.current.delete(card.id) }
-    return <div key={`${card.id}:${card.revision}:${choice ?? 'pending'}`}>
+    return <div>
       {card.type === 'branch-ownership' && !state && placement !== 'dock' && <OutsideHeadBanner branch={releasedBranch?.branch ?? `Branch for #${card.number}`} head={card.observedHead} previous={releasedBranch?.head} rewritten={releasedBranch?.branchChange === 'rewrite'} disabled={pending !== null} onReclaim={() => { void decide(card, 'reclaim-branch') }} />}
       {placement !== 'dock' && (card.type !== 'branch-ownership' || state) && <LeadContract cardId={card.id} cardType={card.type} summary={summary} state={state} focusRef={ref}>
         {card.type === 'plan' && <>
@@ -169,7 +169,7 @@ export const LeadCards = ({ releasedBranch, cards, personActions = [], onPerform
         onDecline={person || approval ? () => { void decide(card as ActionableLeadCard, 'decline') } : undefined}
         link={worker ? { label: 'Open approvals', run: () => onApprovals(card.runId) } : person ? { label: 'Open changes', run: onChanges } : undefined} />}
     </div>
-  })}{placement !== 'thread' && personActions.map(action => <DecisionCard key={action.id} request={action.id}
+  }}</FaultBoundary>)}{placement !== 'thread' && personActions.map(action => <FaultBoundary key={action.id} part="lead-card" subject={action.id} content={action}>{() => <DecisionCard request={action.id}
     heading={action.kind === 'worker-approval' ? `The ${action.role} wants to ${sanitizeText(action.request)}` : `Run check ${sanitizeText(action.name)}`}
     actions={action.kind === 'worker-approval' ? <>
       {action.choices.includes('yes-once') && <Button size="sm" disabled={pending !== null || !onPerform} onClick={() => void perform(action, 'yes-once')}>Yes once</Button>}
@@ -177,7 +177,7 @@ export const LeadCards = ({ releasedBranch, cards, personActions = [], onPerform
       {action.choices.includes('no') && <Button size="sm" variant="quiet" disabled={pending !== null || !onPerform} onClick={() => void perform(action, 'no')}>No</Button>}
     </> : <Button size="sm" disabled={pending !== null || !onPerform} onClick={() => void perform(action, 'run')}>{`Run check ${sanitizeText(action.name)}`}</Button>}>
     {action.kind === 'check' ? <CodeText block wrap>{sanitizeText(action.command)}</CodeText> : action.details && <CodeText block wrap>{sanitizeText(action.details)}</CodeText>}
-  </DecisionCard>)}
+  </DecisionCard>}</FaultBoundary>)}
     {placement !== 'dock' && approvalRows.length > 0 && <section aria-label="Saved approvals for this goal">
       <Text as="p" role="subject">Saved approvals for this goal</Text>
       <Rows>{approvalRows.map(rule => <Row key={rule.id} title={<>{sanitizeText(rule.target)}{rule.revoked ? <Chip variant="quiet" tone="neutral">Revoked</Chip> : rule.uncertain ? <Chip variant="quiet" tone="warning">Needs review</Chip> : null}</>} desc={`${rule.count} ${rule.count === 1 ? 'request' : 'requests'} answered`}

@@ -11,6 +11,7 @@ import { readGit } from './git-read.js'
 import { isSha, reviewBaseRef } from './git-revision.js'
 import { gitReason } from './git-reason.js'
 import { withGitMutation } from './git-mutation.js'
+import { assertIgnoredFilesPreserved } from './git-ignored.js'
 import { ConfinedTree } from './confined-tree.js'
 import { canonicalTarget, isWithinPath } from './path-confinement.js'
 
@@ -440,6 +441,19 @@ export const assertCleanTree = async (root: string): Promise<void> => {
   if (dirty.length > 0) throw new DirtyTreeError(dirty)
 }
 
+/** The commit `git checkout <branch>` goes to: the branch, another name for a commit, or the remote branch it would be made from. */
+const tipFor = async (root: string, branch: string): Promise<string | null> => {
+  for (const name of [`refs/heads/${branch}`, branch]) {
+    const tip = (await git(root, ['rev-parse', '-q', '--verify', `${name}^{commit}`]).catch(() => '')).trim()
+    if (tip) return tip
+  }
+  const remote = (await git(root, ['config', '--get', 'checkout.defaultRemote']).catch(() => '')).trim()
+  const found = (await git(root, ['for-each-ref', '--format=%(objectname) %(refname)', `refs/remotes/*/${branch}`]).catch(() => '')).split('\n').filter(Boolean)
+  // Several remotes have it: Git takes the one the person named for that, and else refuses.
+  const taken = found.find((line) => line.endsWith(` refs/remotes/${remote}/${branch}`)) ?? found[0]
+  return taken?.split(' ')[0] ?? null
+}
+
 /**
  * Checks a branch out, creating it from the current head when asked. Refuses
  * on a dirty tree: git would carry the changes over silently, and "where did
@@ -453,6 +467,9 @@ export const checkout = async (
   await checkoutPreflight(root, branch)
   if (options.at !== undefined && !isSha(options.at)) throw new Error(`"${options.at}" is not a commit id.`)
   const target = options.create ? ['-b', branch, ...(options.at ? [options.at] : [])] : [branch]
+  // A new branch at the current commit moves nothing.
+  const at = options.create ? options.at : await tipFor(root, branch)
+  if (at) await assertIgnoredFilesPreserved(root, [at])
   try {
     await personGit(root, ['checkout', '--no-overwrite-ignore', ...target])
   } catch (error) {

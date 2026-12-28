@@ -32,7 +32,7 @@ import { fixedSubject, rightPanelOverlays } from '../state/workbench'
 import { requestChangesFocus } from '../lib/changes-reveal'
 import { Workbench } from '../panels/Workbench'
 import { ShellProvider } from '../panels/views'
-import { Toaster } from '../design'
+import { DialogBoundary, FaultBoundary, Toaster } from '../design'
 import { Notices } from '../components/Notices'
 import { PluginReview } from '../components/PluginReview'
 import { conversationAttention, useConversationOrder } from '../components/SessionTree'
@@ -654,7 +654,7 @@ export const App = () => {
   const pageActive=current.kind!=='work' && isMainPage(current.kind, leadAvailable)
   const settingsSection:Section|null=current.kind!=='settings'?null:current.route.kind==='section'?current.route.section
     :current.route.kind==='project'?'workspaces':current.route.kind==='skill'?'skills':'runtimes'
-  const renderLeftColumn=()=><Sidebar active
+  const renderLeftColumn=()=><FaultBoundary part="sidebar" size="area" subject={settingsSection===null?'work':'settings'} content={snapshot.history}><Sidebar active
     listFilter={{value:leftFilter,onChange:setLeftFilter}} sessionsOwner
     onOpenSettings={section=>openSettingsAt(section??'runtimes',null)} onOpenLibrary={()=>openSettingsAt('library',null)}
     onOpenAgents={()=>openAgents()} onOpenTeams={openTeams} onOpenFlows={()=>openPage({kind:'flows',root:null,id:null,origin:null})} onOpenUsage={openUsage} onBrowseFolders={chooseFolder}
@@ -663,7 +663,28 @@ export const App = () => {
       :null}
     activeApp={pageActive && current.kind==='app'?current.id:null}
     settings={pageActive && settingsSection?{section:settingsSection,onSection:section=>openSettingsAt(section,null),
-      onBack:()=>{void store.leaveSettings()}}:undefined}/>
+      onBack:()=>{void store.leaveSettings()}}:undefined}/></FaultBoundary>
+  // One boundary for the dialogs the window opens: they come one at a time, and which are open says what it is about.
+  const dialogsOpen = JSON.stringify([foldersOpen, commitFor, newWorktreeFor, removingWorktree?.path, raceStart !== null, snapshot.pluginReview?.manifestDigest,
+    seatRefusal !== null, paletteOpen, frontDoorRoot, signInOpen, installAsked?.id])
+  const closeFolders = (chosen = false): void => {
+    setFoldersOpen(false)
+    folderChoice.current?.resolve(chosen)
+    folderChoice.current = null
+  }
+  const closeDialogs = (): void => {
+    closeFolders()
+    if (commitFor) store.askCommit(null)
+    if (newWorktreeFor) store.askNewWorktree(null)
+    if (removeWorktreeFor) store.askRemoveWorktree(null)
+    if (raceStart) store.closeRaceStart(true)
+    if (snapshot.pluginReview) store.closePluginReview()
+    if (seatRefusal) store.dismissSeatRefusal()
+    setPaletteOpen(false)
+    setFrontDoorRoot(null)
+    setSignInOpen(false)
+    setInstallAsked(null)
+  }
   const frameOwner=(pageActive?`destination:${current.kind}`:null)
   return (
     /* One shell, one set of actions — including retained main pages. A project page lives in Settings, and its Agent
@@ -695,19 +716,16 @@ export const App = () => {
           above the panes, the sidebar's foot — never floated over a pane. */}
       <Notices />
       {commandQuestion && commandQuestion.at === activeSessionKey && (
-        <CommandQuestion ask={commandQuestion.ask} label={commandQuestion.label} answer={yes => {
+        <DialogBoundary subject={commandQuestion.ask.ask} onClose={() => { void store.answerCommand(commandQuestion.ask.ask, false) }}><CommandQuestion ask={commandQuestion.ask} label={commandQuestion.label} answer={yes => {
           if (commandQuestion.at === store.getSnapshot().activeSessionKey) void store.answerCommand(commandQuestion.ask.ask, yes)
-        }} />
+        }} /></DialogBoundary>
       )}
       <PhoneAsk />
       <AssistantAsk />
       <AssistantProject />
       <Toaster theme={theme} />
-      {foldersOpen && <FolderPicker onChoose={path => store.openWorkspace(path, folderChoice.current?.options)} onClose={(chosen = false) => {
-        setFoldersOpen(false)
-        folderChoice.current?.resolve(chosen)
-        folderChoice.current = null
-      }} />}
+      <DialogBoundary subject={dialogsOpen} onClose={closeDialogs}>
+      {foldersOpen && <FolderPicker onChoose={path => store.openWorkspace(path, folderChoice.current?.options)} onClose={closeFolders} />}
       {/* One mount for a dialog three places raise: the sidebar's worktree
           menu, a project's context menu, and ⌘K. */}
       {commitFor && <CommitDialog root={commitFor} onDone={(done) => {
@@ -716,7 +734,7 @@ export const App = () => {
       }} />}
       {/* The first time a folder that holds several repositories opens: which of them make up the project. It asks about
           the folder that was opened, not about a repository found inside it. */}
-      <RepositoriesFound root={projectRootOf(workspace)} />
+      <DialogBoundary subject={projectRootOf(workspace)}><RepositoriesFound root={projectRootOf(workspace)} /></DialogBoundary>
       {newWorktreeFor && (
         <NewWorktree
           root={newWorktreeFor}
@@ -779,6 +797,7 @@ export const App = () => {
         />
       )}
       {installAsked && <InstallPlugin key={installAsked.id} suggested={installAsked.source} reason={ASSISTANT_INSTALL} onClose={() => setInstallAsked(null)} />}
+      </DialogBoundary>
       <ShellOutlets activeOwner={frameOwner} hostOwner={pageActive?'work':undefined} />
     </div></ShellHostsProvider></TopBarProvider>
     </ShellProvider>

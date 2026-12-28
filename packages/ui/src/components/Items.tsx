@@ -13,6 +13,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ComponentProps,
   type ReactNode,
 } from 'react'
 
@@ -61,6 +62,7 @@ import {
   CopyButton,
   DisclosureChevron,
   Dot,
+  FaultBoundary,
   KeyValue,
   KeyValueRow,
   MiddleTruncate,
@@ -1735,7 +1737,12 @@ const ImageRow = ({ item }: { item: ImageItem }) => (
   />
 )
 
-export const ItemView = ({
+/** One message or step of a transcript. One that cannot be drawn says so in its own place, and the rest stay. */
+export const ItemView = (props: ComponentProps<typeof ItemBody>) => (
+  <FaultBoundary part="message" subject={props.item.id} content={props.item}><ItemBody {...props} /></FaultBoundary>
+)
+
+const ItemBody = ({
   item,
   root,
   streaming = false,

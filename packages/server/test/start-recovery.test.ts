@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { access, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
@@ -15,6 +15,7 @@ import { SessionIndex } from '../src/session-index.js'
 import { SessionWorktrees } from '../src/session-worktrees.js'
 import { StateStore } from '../src/state.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
+import { RealTerminals, TASK, until } from './fixtures/tidy-desk.js'
 
 // On macOS /usr/bin/git launches the developer-tool shim for every probe.
 if (process.platform === 'darwin') {
@@ -28,14 +29,13 @@ const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-C', cwd, 
 const exists = (path: string) => access(path).then(() => true, () => false)
 const WORDS = [{ type: 'text' as const, text: 'Fix the parser' }]
 
-async function desk(t: TestContext) {
+async function desk(t: TestContext, runtime = new FakeRuntime()) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'hd-start-recovery-')))
   const repo = join(root, 'repo'), home = join(root, 'home')
   execFileSync('git', ['init', '-q', '-b', 'main', repo])
   await writeFile(join(repo, 'tracked.txt'), 'original\n')
   await writeFile(join(repo, '.gitignore'), '.env\n')
   git(repo, 'add', '.'); git(repo, 'commit', '-qm', 'Synthetic initial commit')
-  const runtime = new FakeRuntime()
   const host = new Host({ state: new StateStore(join(home, 'state.json')), builtinAgents: join(home, 'agents'),
     libraryHome: join(home, 'library'), logger: new Logger('test', { level: 'error', console: false }) })
   host.register(runtime)
@@ -116,8 +116,8 @@ test('a chat recorded in the worktree is found when the window never heard of it
 })
 
 for (const [what, name, reason] of [
-  ['files Git does not have', 'notes.txt', 'it holds files that are not committed'],
-  ['files Git ignores', '.env', 'it holds files Git ignores'],
+  ['files Git does not have', 'notes.txt', 'it has changes that are not committed: notes.txt'],
+  ['files Git ignores', '.env', 'it holds .env'],
 ] as const) {
   test(`a worktree that holds ${what} stays, and its branch, and that is said`, async (t) => {
     const { host, start, branches } = await desk(t)
@@ -135,6 +135,59 @@ test('a worktree with a commit of its own stays, and its branch', async (t) => {
   git(tree.path, 'commit', '-q', '--allow-empty', '-m', 'Work')
   assert.match((await host.call('session/startRecovery/takeBack', { chat, worktree: tree.path })).kept ?? '', /because it has commits of its own\.$/)
   assert.deepEqual([await exists(tree.path), branches()], [true, ['harnessdesk/parser-fix']])
+})
+
+for (const [what, forget] of [
+  ['the worktree', (cwd: string, was: string) => { git(cwd, 'checkout', '-q', '--detach'); git(cwd, 'commit', '-q', '--allow-empty', '-m', 'Work'); const id = git(cwd, 'rev-parse', 'HEAD'); git(cwd, 'checkout', '-q', was); return id }],
+  ['its branch', (cwd: string) => { git(cwd, 'commit', '-q', '--allow-empty', '-m', 'Work'); const id = git(cwd, 'rev-parse', 'HEAD'); git(cwd, 'reset', '-q', '--hard', 'HEAD~1'); return id }],
+] as const) {
+  test(`a commit that only the history of ${what} names keeps the worktree and its branch`, async (t) => {
+    const { host, start, branches } = await desk(t)
+    const { tree, chat } = await start()
+    const id = forget(tree.path, tree.branch!)
+    assert.deepEqual(await host.call('session/startRecovery/takeBack', { chat, worktree: tree.path }),
+      { chatGone: true, kept: `The worktree this start made was kept at ${tree.path}, because it holds commit ${id.slice(0, 10)}.` })
+    assert.deepEqual([await exists(tree.path), branches()], [true, ['harnessdesk/parser-fix']])
+    assert.match(git(tree.path, 'log', '--all', '--reflog', '--format=%H'), new RegExp(id))
+  })
+}
+
+test('the commit a start was cut from keeps it as well, once only its branch has that', async (t) => {
+  const { repo, host, start, branches } = await desk(t)
+  git(repo, 'commit', '-q', '--allow-empty', '-m', 'Synthetic second commit')
+  const { tree, chat } = await start(), id = git(repo, 'rev-parse', 'HEAD')
+  git(repo, 'reset', '-q', '--hard', 'HEAD~1')
+  assert.match((await host.call('session/startRecovery/takeBack', { chat, worktree: tree.path })).kept ?? '', new RegExp(`because it holds commit ${id.slice(0, 10)}`))
+  assert.deepEqual([await exists(tree.path), branches()], [true, ['harnessdesk/parser-fix']])
+})
+
+test('what runs in the worktree keeps it and the chat it runs for, and a terminal at its prompt ends with it', async (t) => {
+  const { host, runtime, start, branches } = await desk(t, new RealTerminals())
+  const kept = (path: string) => `The worktree this start made was kept at ${path}, because something is running in it.`
+  const { tree, chat } = await start()
+  const { terminalId } = await host.call('terminal/open', { ...chat, cwd: tree.path, size: { cols: 80, rows: 24 } })
+  const type = (words: string) => host.call('terminal/write', { terminalId, data: Buffer.from(words).toString('base64') })
+  const shows = (words: string) => until(words, async () => Buffer.from((await host.call('terminal/attach', { terminalId })).scrollback, 'base64').toString().includes(words))
+  await type('echo re""ady; sleep 60\n'); await shows('ready')
+  assert.deepEqual(await host.call('session/startRecovery/takeBack', { chat, worktree: tree.path }), { chatGone: false, kept: kept(tree.path) })
+  await type('\u0003'); await type('echo ov""er\n'); await shows('over')
+  runtime.tasks.put(chat.sessionId, [TASK])
+  assert.deepEqual(await host.call('session/startRecovery/takeBack', { chat, worktree: tree.path }), { chatGone: false, kept: kept(tree.path) })
+  runtime.tasks.put(chat.sessionId, [])
+  assert.deepEqual([await exists(tree.path), branches()], [true, ['harnessdesk/parser-fix']])
+  assert.deepEqual(await host.call('session/startRecovery/takeBack', { chat, worktree: tree.path }), { chatGone: true, kept: null })
+  assert.deepEqual([await exists(tree.path), branches()], [false, []])
+  await assert.rejects(host.call('terminal/attach', { terminalId }))
+})
+
+test('packages and build output go with a stopped start, as they do from the archive', async (t) => {
+  const { repo, host, start, branches } = await desk(t)
+  await writeFile(join(repo, 'package.json'), '{}'); await writeFile(join(repo, '.gitignore'), '.env\ndist\n')
+  git(repo, 'add', '.'); git(repo, 'commit', '-qm', 'Synthetic package')
+  const { tree, chat } = await start()
+  await mkdir(join(tree.path, 'dist')); await writeFile(join(tree.path, 'dist', 'app.js'), 'built')
+  assert.deepEqual(await host.call('session/startRecovery/takeBack', { chat, worktree: tree.path }), { chatGone: true, kept: null })
+  assert.deepEqual([await exists(tree.path), branches()], [false, []])
 })
 
 test('only a worktree this desk made can be taken back', async (t) => {

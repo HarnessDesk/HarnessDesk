@@ -8,6 +8,7 @@ import { lstat, readdir, readFile, rm } from './plain-fs.js'
 import { parsePorcelain } from './porcelain.js'
 import { holdRoots, rootHeld } from './workspace.js'
 import { HistoryUnread, worktreeEntryOf, type Checkout } from './worktree-entry.js'
+import { whileLooking } from './worktree-removal.js'
 import { each, isWorst, ownOnTop, ownWithin, Tracked, worstFirst, type Found } from './worktree-output.js'
 import { rewritten, shortCommit, trackedFile, unnamedCommits, type Disk, type TrackedFile } from './worktree-written.js'
 
@@ -46,6 +47,8 @@ export interface WorktreeContents {
   readonly reason?: string
   /** That reason is its history of commits. */
   readonly historyUnread?: true
+  /** That reason is the time it took. Asked again, it may well be told. */
+  readonly late?: true
 }
 
 /** At most three names, in words. */
@@ -62,7 +65,12 @@ export const whyKept = ({ changed, own, reason }: WorktreeContents): string => r
 
 /** Refuses a removal nobody was asked about: the folder holds something of the person's, or it cannot be told. */
 export class WorktreeHeldError extends Error {
-  constructor(readonly contents: WorktreeContents) { super(`The worktree was kept, because ${whyKept(contents)}.`) }
+  /** `worktreeLate`: a batch asks once more for one that was only not read in time. */
+  readonly wireCode: string | undefined
+  constructor(readonly contents: WorktreeContents) {
+    super(`The worktree was kept, because ${whyKept(contents)}.`)
+    this.wireCode = contents.late ? 'worktreeLate' : undefined
+  }
 }
 
 /** The folders that are made again, and the file beside each that says so. `.venv` carries its own. */
@@ -196,11 +204,14 @@ const isBeginning = async (git: CheckoutReader, path: string, disk: Disk): Promi
 
 const limitsOf = (signal: AbortSignal) => ({ signal, killSignal: 'SIGKILL' as const, timeout: 0 })
 
-const read = async (at: string | Checkout, options: { readonly deadlineMs?: number }, work: (git: CheckoutReader, disk: Disk, signal: AbortSignal) => Promise<WorktreeContents>): Promise<WorktreeContents> => {
+/** Every look goes through here, and our own deletions wait for it. */
+const read = (...look: Parameters<typeof readNow>): Promise<WorktreeContents> => whileLooking(() => readNow(...look))
+
+const readNow = async (at: string | Checkout, options: { readonly deadlineMs?: number }, work: (git: CheckoutReader, disk: Disk, signal: AbortSignal) => Promise<WorktreeContents>): Promise<WorktreeContents> => {
   const path = typeof at === 'string' ? at : at.folder
   const unknown = (reason: string): WorktreeContents => ({ holds: 'unknown', output: [], own: [], changed: [], repository: false, reason })
-  const late = 'its files could not be read in time'
-  if (rootHeld(path)) return unknown(late)
+  const late = 'its files could not be read in time', tooLate = (): WorktreeContents => ({ ...unknown(late), late: true })
+  if (rootHeld(path)) return tooLate()
   const deadline = new AbortController(), pending = new Set<Promise<unknown>>()
   const ended = new Promise<never>((_, reject) => deadline.signal.addEventListener('abort', () => reject(new Unreadable(late)), { once: true }))
   ended.catch(() => {})
@@ -222,7 +233,7 @@ const read = async (at: string | Checkout, options: { readonly deadlineMs?: numb
   } catch (error) {
     if (deadline.signal.aborted) {
       if (pending.size) holdRoots([resolve(path)], [...pending])
-      return unknown(late)
+      return tooLate()
     }
     if (error instanceof HistoryUnread) return { ...unknown(error.reason), historyUnread: true }
     const file = (error as NodeJS.ErrnoException).path
@@ -249,7 +260,7 @@ const readContents = async (git: CheckoutReader, disk: Disk, options: LookOption
   const tracked = new Tracked(git.root, unseen.files, disk)
   for (const entry of entries) {
     if (entry.index !== '!') continue
-    const found = await ignoredEntry(git.root, entry.path.replace(/\/$/, ''), tracked, disk, seen)
+    const found = await ignoredEntry(git, entry.path.replace(/\/$/, ''), tracked, disk, seen)
     if (found === null) own.push(entry.path)
     else if (found.own.length) { own.push(...found.own); repository ||= found.repository }
     else output.push(entry.path)
@@ -329,14 +340,14 @@ const worstWithin = async (root: string, folders: readonly string[], disk: Disk)
 }
 
 /** An entry Git ignores: null when it is the person's own, otherwise what of theirs is inside. */
-const ignoredEntry = async (root: string, path: string, tracked: Tracked, disk: Disk, seen?: (path: string) => void): Promise<Found | null> => {
+const ignoredEntry = async ({ root, gitDir }: CheckoutReader, path: string, tracked: Tracked, disk: Disk, seen?: (path: string) => void): Promise<Found | null> => {
   const name = basename(path), kind = await kindAt(join(root, path), disk), nothing = { own: [], repository: false }
   if (kind === 'file') return name === '.DS_Store' || name.endsWith('.tsbuildinfo') ? nothing : null
   if (kind !== 'folder' && kind !== 'link') return null
   const maker = Object.hasOwn(MADE_BY, name) ? join(dirname(path), MADE_BY[name]!) : name === ENVIRONMENT && kind === 'folder' ? join(path, ENVIRONMENT_FILE) : null
   if (!maker || await kindAt(join(root, maker), disk) !== 'file') return null
   if (kind === 'link') return nothing // Only the link goes.
-  return name === 'node_modules' ? ownOnTop(root, path, disk, seen) : ownWithin(root, path, tracked, disk, seen)
+  return name === 'node_modules' ? ownOnTop(root, path, disk, seen) : ownWithin(root, gitDir, path, tracked, disk, seen)
 }
 
 const absent = (error: NodeJS.ErrnoException): null => {

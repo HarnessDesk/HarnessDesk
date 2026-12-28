@@ -156,7 +156,7 @@ export const gitMethods = {
   },
 
   'git/reset': async (ctx, params) => {
-    await gitActions.reset(await ctx.workspaces.confineGitRoot(params.root), params.to, params.mode)
+    await gitActions.reset(await ctx.workspaces.confineGitRoot(params.root), params.to, params.mode, params.overwriteIgnored)
     return null
   },
 
