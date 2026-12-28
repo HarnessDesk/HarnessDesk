@@ -674,6 +674,14 @@ or it cannot be told, and why.
   since, and the second reading of the status when an answer is only shown. Git
   dropping its entries once at the end was not worth it: that is one of the sixteen,
   and a batch cut off in the middle would leave folders Git still lists.
+- **A look goes before a deletion.** The files of what went are deleted one folder at
+  a time, but Node was handed a whole folder at once, sixty thousand files, and every
+  read of the disk stood behind them. A look has twenty seconds, so of 24 folders of
+  real size 14 were kept because they could not be read in time. Now a folder is emptied
+  file by file and stands still while anything is looked at. Two folders at once were
+  not faster. One that still runs out of time is asked for once more when nothing is
+  left to delete, before the person hears of it. A reason that many have is said once,
+  with their names.
 - **Stop only stops, and is there for as long as something runs.** A conversation
   restored since is stopped and stays where it is; the Stop of a notice about
   several leaves it alone. Stop holds the queue first, messages set for later
@@ -722,8 +730,9 @@ characters of Git's progress.
   (`.hd-checking-…`). Then comes the look that decides. With nothing of the
   person's in it, it gets its second name (`.hd-removing-…`), and Git drops its
   entry, which it does for a folder that is not there. Only then are the files
-  deleted, without a limit, one folder at a time. The person's answer comes
-  before that last part.
+  deleted, without a limit, one folder at a time, and never while a worktree is
+  looked at. The person's answer comes before that last part, and neither a quit nor
+  a start waits for it.
 - **Renamed first, looked at after.** The first version looked and then renamed,
   and an edit saved in between went with the folder. Going through build output
   can take seconds, so that happened in three of five tries. After the rename a

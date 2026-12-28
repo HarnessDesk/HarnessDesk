@@ -2133,6 +2133,8 @@ export interface HostMethods {
   'history/removeImported': { params: { readonly runtime: RuntimeId }; result: { readonly removed: number } }
   'storage/usage': { params: Record<string, never>; result: StorageUsage }
   'storage/kept': { params: Record<string, never>; result: readonly StorageKeptWorktree[] }
+  /** How many folders of worktrees that are gone still have files to delete. */
+  'storage/deletionsWaiting': { params: Record<string, never>; result: number }
   'storage/cleanupPreview': { params: StorageCleanupParams; result: StorageCleanupPreview }
   'storage/cleanup': { params: StorageCleanupParams & { readonly includeDirty: boolean; readonly inventoryToken: string }; result: StorageCleanupResult }
   'history/clearCached': { params: Record<string, never>; result: { readonly count: number; readonly bytes: number } }

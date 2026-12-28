@@ -1259,7 +1259,7 @@ folder would stay. A row is looked into again when a
 turn in its conversation has ended.
 A review holds until something in the folder changes, however long the question
 stays open. Archive looks into each folder again before discarding it, and names any it could
-not discard with the reason. One that another window discarded first counts as discarded. "Discarding 12 of 32…" counts them as they go, and
+not discard with the reason, a reason that several share once. One that could not be read in time is tried once more at the end. One that another window discarded first counts as discarded. "Discarding 12 of 32…" counts them as they go, and
 **Stop** ends the batch after the folders in hand. Nobody has to wait there: the
 batch goes on in any other page, and says at the end how many went. The keyboard
 stays on that one button from Discard to Stop and back. Archiving a

@@ -6,7 +6,7 @@ import { promisify } from 'node:util'
 import { automaticMutationConfig } from './git-hardening.js'
 import { gitSaid } from './git-reason.js'
 import { samePath, worktreePathWithin } from './path-identity.js'
-import { existsSync, lstat, readdir, readFile, realpath, renameSync, rm, rmSync, writeFileSync } from './plain-fs.js'
+import { existsSync, lstat, readdir, readFile, realpath, renameSync, rm, rmdir, rmSync, unlink, writeFileSync } from './plain-fs.js'
 import { CHECKOUT_TIMEOUT_MS, gitLink, worktreeEntryOf, type Checkout } from './worktree-entry.js'
 
 /**
@@ -212,6 +212,36 @@ export const putBackAside = async (path: string): Promise<void> => {
   if (still) throw new WorktreeAsideError(path, still, why)
 }
 
+/** The looks at worktrees under way, and the end of the last of them. */
+let looks = 0, looked: Promise<void> = Promise.resolve(), lookedAll = (): void => {}
+/**
+ * For a look at a worktree: the deletions stand still until it is over. A
+ * worktree has tens of thousands of files, and a look that waits for the disk
+ * behind them runs out of time.
+ */
+export const whileLooking = async <T>(work: () => Promise<T>): Promise<T> => {
+  if (!looks++) looked = new Promise(resolve => { lookedAll = resolve })
+  try { return await work() } finally { if (!--looks) lookedAll() }
+}
+const nobodyLooks = async (): Promise<void> => { while (looks) await looked }
+
+/** Two at a time leave threads for whatever else the desk reads. */
+const FILES_AT_ONCE = 2
+/** Everything in a folder of ours, file by file, so that it can stand still anywhere. Links go, and are not followed. What does not go is left. */
+const empty = async (folder: string): Promise<void> => {
+  await nobodyLooks()
+  const files: string[] = []
+  for (const entry of await readdir(folder, { withFileTypes: true })) {
+    const path = join(folder, entry.name)
+    if (!entry.isDirectory()) files.push(path)
+    else await empty(path).then(() => rmdir(path)).catch(() => {})
+  }
+  const next = async (): Promise<void> => {
+    for (let file; (file = files.pop()) !== undefined;) { await nobodyLooks(); await unlink(file).catch(() => {}) }
+  }
+  await Promise.all(Array.from({ length: FILES_AT_ONCE }, next))
+}
+
 let deletions: Promise<void> = Promise.resolve()
 let waiting = 0
 /** One folder at a time, so that a batch leaves the disk to the person. What fails is tried again at the next start. */
@@ -220,6 +250,7 @@ const deleteLater = (aside: string): void => {
   deletions = deletions.then(async () => {
     // First what leads to Git's entry: a folder of ours without it is one whose removal is through.
     await rm(join(aside, '.git'), { force: true })
+    await empty(aside)
     await rm(aside, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 })
   }).catch(() => {}).finally(() => { waiting-- })
 }

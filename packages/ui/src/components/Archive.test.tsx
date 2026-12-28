@@ -346,6 +346,78 @@ it('Stop ends a batch after the folders in hand; one that fails does not', async
   expect(keptSection().textContent).not.toContain('Conversation eight ·')
 })
 
+const LATE = 'The worktree was kept, because its files could not be read in time.'
+const lateError = () => Object.assign(new Error(LATE), { code: 'worktreeLate' })
+
+it('asks once more for one that was not read in time, after the others and once the desk has nothing left to delete', async () => {
+  vi.useFakeTimers()
+  try {
+    const names = ['one', 'two', 'three'], sent: string[] = []
+    let left = 2, letGo = (): void => {}
+    const { store } = await mount([runtime('fake', 'Demo Agent')], { fake: keptRows(...names) }, {}, async (method, params) => {
+      if (method === 'storage/deletionsWaiting') return left
+      if (method !== 'session/discardIgnoredWorktree') return onlyPackages(method, params)
+      sent.push(params.sessionId)
+      if (params.sessionId === 'three') return new Promise<null>(resolve => { letGo = () => resolve(null) })
+      if (sent.filter(id => id === params.sessionId).length === 1 || params.sessionId === 'two') throw lateError()
+      return null
+    })
+    Object.assign(store, { notice: vi.fn() })
+    await act(async () => button('Discard 3 · 3 KB')!.click())
+    await act(async () => dialogButton('Discard 3')!.click())
+    // The others go on, and the person is told nothing of it.
+    expect(sent).toEqual(names)
+    expect(keptSection().textContent).toContain('Discarding 1 of 3…')
+    await act(async () => letGo())
+    expect(keptSection().textContent).toContain('Discarding 2 of 3…')
+    expect(keptSection().textContent).not.toContain('in time')
+    await act(async () => { await vi.advanceTimersByTimeAsync(3_000) })
+    expect(sent).toEqual(names)
+    left = 0
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000) })
+    // Once more and no more. What fails again is said.
+    expect(sent).toEqual([...names, 'one', 'two'])
+    expect(keptSection().textContent).toContain('2 of 3 worktrees discarded')
+    expect(keptSection().querySelectorAll('li')).toHaveLength(1)
+    expect(keptSection().querySelector('li')?.textContent).toBe(`Conversation two · ${LATE}`)
+  } finally { vi.useRealTimers() }
+})
+
+it('Stop ends the wait for one that was not read in time, and leaves it as it is', async () => {
+  vi.useFakeTimers()
+  try {
+    const sent: string[] = []
+    await mount([runtime('fake', 'Demo Agent')], { fake: keptRows('one', 'two') }, {}, async (method, params) => {
+      if (method === 'storage/deletionsWaiting') return 1
+      if (method !== 'session/discardIgnoredWorktree') return onlyPackages(method, params)
+      sent.push(params.sessionId)
+      if (params.sessionId === 'one') throw lateError()
+      return null
+    })
+    await act(async () => button('Discard 2 · 2 KB')!.click())
+    await act(async () => dialogButton('Discard 2')!.click())
+    expect(keptSection().textContent).toContain('Discarding 2 of 2…')
+    await act(async () => button('Stop')!.click())
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000) })
+    expect(sent).toEqual(['one', 'two'])
+    expect(keptSection().textContent).toContain('Stopped. 1 of 2 worktrees discarded')
+    expect(keptSection().querySelector('li')).toBeNull()
+  } finally { vi.useRealTimers() }
+})
+
+it('says a reason that many have once, with their names', async () => {
+  await mount([runtime('fake', 'Demo Agent')], { fake: keptRows('one', 'two', 'three', 'four') }, {}, async (method, params) => {
+    if (method !== 'session/discardIgnoredWorktree') return onlyPackages(method, params)
+    if (params.sessionId === 'four') return null
+    throw new Error(params.sessionId === 'two' ? 'The worktree was kept, because it holds .env.' : 'The worktree changed. Review it again.')
+  })
+  await act(async () => button('Discard 4 · 4 KB')!.click())
+  await act(async () => dialogButton('Discard 4')!.click())
+  expect([...keptSection().querySelectorAll('li')].map(line => line.textContent)).toEqual([
+    'Conversation one, Conversation three · The worktree changed. Review it again.',
+    'Conversation two · The worktree was kept, because it holds .env.'])
+})
+
 it('keeps the keyboard in the list from the question to Stop and to what is said at the end', async () => {
   const waiting: ((value: null) => void)[] = [], rows = keptRows('one', 'two')
   await mount([runtime('fake', 'Demo Agent')], { fake: rows }, {}, async (method, params) => method === 'session/discardIgnoredWorktree'

@@ -1876,6 +1876,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'history/removeImported': shape({ runtime: isString }),
   'storage/usage': shape({}),
   'storage/kept': shape({}),
+  'storage/deletionsWaiting': shape({}),
   'storage/cleanupPreview': shape({ olderThanDays: storageAge, exclude: arrayOf(shape({ runtime: isString, sessionId: isString })) }),
   'storage/cleanup': shape({ olderThanDays: storageAge, exclude: arrayOf(shape({ runtime: isString, sessionId: isString })), includeDirty: isBoolean, inventoryToken: isString }),
   'history/clearCached': shape({}),

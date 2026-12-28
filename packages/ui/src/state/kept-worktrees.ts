@@ -76,8 +76,9 @@ export const discardKept = async (store: AppStore, worktrees: readonly KeptWorkt
   const problem = (candidate: KeptWorktree, outcome: DiscardProblem['outcome'], reason: string): void =>
     put({ problems: [...batch.problems, { candidate, outcome, reason }] })
   put({ stopped: false })
-  const waiting = [...worktrees]
-  const work = async (): Promise<void> => {
+  /** Not read in time. Each is asked for once more at the end, and only what fails then is a problem. */
+  const late: KeptWorktree[] = []
+  const work = async (waiting: KeptWorktree[], again = false): Promise<void> => {
     const candidate = one.batch?.stopped ? undefined : waiting.shift()
     if (!candidate) return
     if (store.getSnapshot().status !== 'open') problem(candidate, 'not-sent', 'The desk is disconnected.')
@@ -85,12 +86,19 @@ export const discardKept = async (store: AppStore, worktrees: readonly KeptWorkt
       await store.transport.request('session/discardIgnoredWorktree', { ...pointerOf(candidate.summary), stamp: candidate.stamp })
       put({ discarded: new Set([...batch.discarded, candidate.path]) })
     } catch (error) {
-      problem(candidate, (error as { unanswered?: boolean } | null)?.unanswered === true ? 'checking' : 'refused',
+      if (!again && (error as { code?: unknown } | null)?.code === 'worktreeLate') late.push(candidate)
+      else problem(candidate, (error as { unanswered?: boolean } | null)?.unanswered === true ? 'checking' : 'refused',
         sanitizeText(error instanceof Error ? error.message : String(error)))
     }
-    return work()
+    return work(waiting, again)
   }
-  await Promise.all(Array.from({ length: AT_ONCE }, work))
+  const all = (waiting: KeptWorktree[], again?: boolean): Promise<unknown> => Promise.all(Array.from({ length: AT_ONCE }, () => work(waiting, again)))
+  await all([...worktrees])
+  if (late.length) {
+    // The desk still deletes the files of those that went. Without that beside it, a look has the disk to itself.
+    while (!one.batch?.stopped && await store.transport.request('storage/deletionsWaiting', {}).catch(() => 0)) await new Promise(resolve => setTimeout(resolve, 1_000))
+    await all(late, true)
+  }
   put({ running: false })
   if (one.pages) return
   // The desk may have finished one whose answer never came. The Archive page asks again; a notice can only say so.

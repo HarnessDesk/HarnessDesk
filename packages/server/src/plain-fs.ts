@@ -23,6 +23,7 @@ export const realpath = ((...args: Parameters<typeof files.realpath>) => files.r
 export const rm: typeof files.rm = (...args) => files.rm(...args)
 export const rmdir: typeof files.rmdir = (...args) => files.rmdir(...args)
 export const stat = ((...args: Parameters<typeof files.stat>) => files.stat(...args)) as typeof files.stat
+export const unlink: typeof files.unlink = (...args) => files.unlink(...args)
 
 // For a check with nothing between it and the removal it guards.
 export const existsSync: typeof fs.existsSync = path => disk.existsSync(path)

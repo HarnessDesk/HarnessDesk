@@ -29,6 +29,14 @@ const reasonsOf = (reviews: readonly (Review | null)[]): string => {
   const sorted = [...counts].sort((a, b) => b[1] - a[1]), others = sorted.slice(3).reduce((sum, [, count]) => sum + count, 0)
   return `${reviews.length} stay: ${[...sorted.slice(0, 3).map(([why, count]) => `${count} ${why}`), ...(others ? [`${others} for other reasons`] : [])].join(', ')}`
 }
+const whyOf = ({ outcome, reason }: DiscardProblem): string => outcome === 'refused' ? reason : outcome === 'checking' ? 'Checking discard' : outcome === 'kept' ? 'Kept'
+  : outcome === 'not-sent' ? 'Not sent' : 'Discard unconfirmed'
+/** A reason that many have is said once, with their names. */
+const byReason = (problems: readonly DiscardProblem[]): readonly (readonly [string, readonly DiscardProblem[]])[] => {
+  const groups = new Map<string, DiscardProblem[]>()
+  for (const problem of problems) groups.set(whyOf(problem), [...groups.get(whyOf(problem)) ?? [], problem])
+  return [...groups]
+}
 /** What they take together, as far as it is known. */
 const totalOf = (rows: readonly KeptWorktree[]): { readonly size: string; readonly all: boolean } | null => {
   const known = rows.flatMap(row => row.bytes === null ? [] : [row.bytes])
@@ -240,9 +248,8 @@ export const ArchiveKeptWorktrees = ({ sessions, active, arrive, onReview, onDis
       {result && <Note ref={ended} tabIndex={-1} tone={result.problems.length ? 'warn' : undefined} role="status">
         {saidOf(result)}
         {result.problems.length > 0 && <NoteList>
-          {result.problems.map(({ candidate, reason, outcome }) => <li key={candidate.path} title={outcome === 'refused' ? candidate.path : reason}>
-            {candidate.label} · {outcome === 'refused' ? reason : outcome === 'checking' ? 'Checking discard' : outcome === 'kept' ? 'Kept'
-              : outcome === 'not-sent' ? 'Not sent' : 'Discard unconfirmed'}
+          {byReason(result.problems).map(([why, problems]) => <li key={why} title={problems.map(({ candidate, outcome, reason }) => outcome === 'refused' ? candidate.path : reason).join('\n')}>
+            {problems.map(({ candidate }) => candidate.label).join(', ')} · {why}
           </li>)}
         </NoteList>}
       </Note>}

@@ -418,7 +418,7 @@ describe('what a worktree holds', { concurrency: 2 }, () => {
   test('a time limit reached, or no worktree there, is not an answer', async () => {
     const { base, path, put } = checkout()
     put('dist/index.js')
-    assert.deepEqual(await worktreeContents(path, { deadlineMs: 0 }), { holds: 'unknown', output: [], own: [], changed: [], repository: false, reason: 'its files could not be read in time' })
+    assert.deepEqual(await worktreeContents(path, { deadlineMs: 0 }), { holds: 'unknown', output: [], own: [], changed: [], repository: false, reason: 'its files could not be read in time', late: true })
     assert.equal((await worktreeContents(base)).holds, 'unknown')
   })
 

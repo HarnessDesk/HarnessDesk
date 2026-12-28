@@ -206,6 +206,39 @@ test('the same batch in two windows: what the other one discarded is done', asyn
   assert.equal(await exists(later.tree.path), true)
 })
 
+test('one that could not be read in time says so apart from every other reason, and goes when it is asked for again', async t => {
+  const { root, host, keep } = await fixture(t), { tree, chat } = await keep('Built', PACKAGES), shim = join(root, 'shim'), own = await keep('Own', { '.env': 'KEY=one' })
+  const stamp = (await host.call('session/keptWorktreeReview', chat)).stamp!
+  await put(shim, { git: `#!${process.execPath}
+const args = process.argv.slice(2)
+if (args.includes('status')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30000)
+process.exit(require('node:child_process').spawnSync(${JSON.stringify(real)}, args, { stdio: 'inherit' }).status ?? 1)
+` })
+  execFileSync('chmod', ['755', join(shim, 'git')])
+  const before = process.env['PATH'], timer = globalThis.setTimeout
+  process.env['PATH'] = `${shim}${delimiter}${before}`
+  const quick = t.mock.method(globalThis, 'setTimeout', ((work: () => void, ms?: number, ...rest: []) => timer(work, ms === 20_000 ? 1_000 : ms, ...rest)) as typeof setTimeout)
+  try {
+    await assert.rejects(host.call('session/discardIgnoredWorktree', { ...chat, stamp }), { message: 'The worktree was kept, because its files could not be read in time.', wireCode: 'worktreeLate' })
+  } finally { process.env['PATH'] = before; quick.mock.restore() }
+  assert.equal(await exists(join(tree.path, 'node_modules')), true)
+  await assert.rejects(host.call('session/discardIgnoredWorktree', { ...own.chat, stamp }), (error: Error) => /it holds \.env/.test(error.message) && !('wireCode' in error && error.wireCode))
+  await host.call('session/discardIgnoredWorktree', { ...chat, stamp })
+  assert.equal(await exists(tree.path), false)
+})
+
+test('the desk tells how many folders are still to be deleted', async t => {
+  const { host, keep } = await fixture(t), { chat } = await keep('Built', PACKAGES)
+  let letGo = (): void => {}
+  const unlink = fsPromises.unlink, held = new Promise<void>(resolve => { letGo = resolve })
+  t.mock.method(fsPromises, 'unlink', async (path: string) => { if (path.includes('.hd-removing-')) await held; return unlink(path) })
+  assert.equal(await host.call('storage/deletionsWaiting', {}), 0)
+  await host.call('session/discardIgnoredWorktree', { ...chat, stamp: (await host.call('session/keptWorktreeReview', chat)).stamp! })
+  assert.equal(await host.call('storage/deletionsWaiting', {}), 1)
+  letGo(); await removalsSettled()
+  assert.equal(await host.call('storage/deletionsWaiting', {}), 0)
+})
+
 test('many are discarded side by side, each still looked at right before', async t => {
   const { root, host, keep, repo } = await fixture(t), many = [], shim = join(root, 'shim'), log = join(root, 'log')
   for (let at = 0; at < 8; at++) many.push(await keep(`Tree ${at}`, PACKAGES))
