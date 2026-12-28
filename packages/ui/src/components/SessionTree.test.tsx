@@ -2617,9 +2617,13 @@ it('mounts the owning Team for an activated Seat beyond the virtual project wind
     const first = roomRow(view.container, 'Team 0')
     act(() => first.focus())
     first.blur()
+    const shown: Element[] = []
+    const scrolled = vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(function (this: HTMLElement) { shown.push(this) })
+    onTestFinished(() => scrolled.mockRestore())
     view.update({ activeSessionKey: sessionKey(seat.runtime, seat.id) })
     expect(roomRow(view.container, 'Last Team')).toBeTruthy()
     expect(view.container.querySelector('[data-nested="true"]')).not.toBeNull()
+    expect(shown.map(row => row.closest('[data-region="seat-row"]') !== null)).toEqual([true])
   } finally { rect.mockRestore() }
 })
 
