@@ -125,6 +125,115 @@ test('commit_work leaves staged children of pre-card directories out of ordinary
   }
 })
 
+test('commit_work does not record a folder that is a repository of its own, wherever in the work it lies', async (t) => {
+  for (const [name, place] of [
+    ['a new folder', 'inner'],
+    ['inside a new folder', 'vendor/lib/inner'],
+    ['where a file was', 'a.txt'],
+  ] as const) {
+    await t.test(name, async (t) => {
+      const root = await repo(t)
+      const before = await snapshot(root)
+      await writeFile(join(root, 'notes.md'), 'card notes\n')
+      const at = join(root, place)
+      await rm(at, { recursive: true, force: true })
+      await mkdir(at, { recursive: true })
+      await run('git', ['init', '-q', '-b', 'main', at])
+      await writeFile(join(at, 'f.txt'), 'inner\n')
+      await git(at, 'add', '-A')
+      await git(at, '-c', 'user.name=Jane Doe', '-c', 'user.email=dev@example.com', 'commit', '-qm', 'Inner')
+      const head = await git(root, 'rev-parse', 'HEAD'), staged = await git(root, 'diff', '--cached')
+
+      assert.deepEqual(await commitCardWork(root, before, 'Write the notes'), {
+        refused: `Refused: ${place} is a Git repository of its own, so nothing was committed. Move it out of the project, or delete the .git in it to commit its files.`,
+      })
+      assert.equal(await git(root, 'rev-parse', 'HEAD'), head)
+      assert.equal(await git(root, 'diff', '--cached'), staged, 'and nothing is left staged')
+
+      if (place === 'a.txt') return // Git itself commits no folder by name where a file was.
+      await rm(join(at, '.git'), { recursive: true, force: true })
+      const done = await commitCardWork(root, before, 'Write the notes')
+      assert.ok('commit' in done, JSON.stringify(done))
+      assert.equal((await git(root, 'show', `HEAD:${place}/f.txt`)).trim(), 'inner')
+    })
+  }
+})
+
+test('commit_work takes back a commit in which a file became a repository while it was being made', { skip: process.platform === 'win32' }, async (t) => {
+  for (const born of [true, false]) {
+    const root = await repo(t)
+    if (!born) await git(root, 'update-ref', '-d', 'HEAD')
+    const before = born ? await snapshot(root) : ['a.txt', 'shared.txt']
+    await writeFile(join(root, 'inner'), 'a file so far\n')
+    const made = join(root, '../made')
+    await run('git', ['init', '-q', '-b', 'main', made])
+    await git(made, '-c', 'user.name=Jane Doe', '-c', 'user.email=dev@example.com', 'commit', '-qm', 'Inner', '--allow-empty')
+    // Git's own program, with a file of the work made a repository between the last look and the commit.
+    const real = (await run('/bin/sh', ['-c', 'command -v git'])).stdout.trim()
+    const bin = join(root, '../bin')
+    await mkdir(bin)
+    await writeFile(join(bin, 'git'), `#!/bin/sh\ncase " $* " in *" commit --no-verify "*) rm '${root}/inner'; mv '${made}' '${root}/inner';; esac\nexec '${real}' "$@"\n`)
+    await chmod(join(bin, 'git'), 0o755)
+    const path = process.env['PATH']
+    process.env['PATH'] = `${bin}:${path}`
+    const head = await git(root, 'rev-parse', '--verify', '-q', 'HEAD').catch(() => '')
+    try {
+      const said = await commitCardWork(root, before, 'Write the notes')
+      assert.match('refused' in said ? said.refused : 'committed', /^Refused: inner is a Git repository of its own, so nothing was committed/)
+    } finally {
+      process.env['PATH'] = path
+    }
+    assert.equal(await git(root, 'rev-parse', '--verify', '-q', 'HEAD').catch(() => ''), head, 'the branch is where it was')
+    assert.doesNotMatch(await git(root, 'ls-files', '--stage'), /^160000/m)
+  }
+})
+
+test('commit_work commits a merge that brings in a submodule of the other side', async (t) => {
+  const root = await repo(t)
+  const at = join(root, 'inner')
+  await git(root, 'checkout', '-qb', 'other')
+  await run('git', ['init', '-q', '-b', 'main', at])
+  await git(at, '-c', 'user.name=Jane Doe', '-c', 'user.email=dev@example.com', 'commit', '-qm', 'Inner', '--allow-empty')
+  await git(root, '-c', 'advice.addEmbeddedRepo=false', 'add', 'inner')
+  await git(root, 'commit', '-qm', 'Add the submodule')
+  const pinned = await git(root, 'rev-parse', 'HEAD:inner')
+  await git(root, 'checkout', '-q', 'main')
+  await rm(at, { recursive: true, force: true })
+  await writeFile(join(root, 'shared.txt'), 'ours\n')
+  await git(root, 'commit', '-qam', 'Ours')
+  const before = await snapshot(root)
+  await git(root, 'merge', '-q', '--no-commit', 'other')
+  const done = await commitCardWork(root, before, 'Bring in the submodule')
+  assert.ok('commit' in done, JSON.stringify(done))
+  assert.equal(await git(root, 'rev-parse', 'HEAD:inner'), pinned)
+})
+
+test('commit_work goes on as before in a project that has a submodule', async (t) => {
+  const root = await repo(t)
+  const at = join(root, 'inner')
+  await run('git', ['init', '-q', '-b', 'main', at])
+  await writeFile(join(at, 'f.txt'), 'inner\n')
+  await git(at, 'add', '-A')
+  await git(at, '-c', 'user.name=Jane Doe', '-c', 'user.email=dev@example.com', 'commit', '-qm', 'Inner')
+  await git(root, '-c', 'advice.addEmbeddedRepo=false', 'add', 'inner')
+  await git(root, 'commit', '-qm', 'Add the submodule')
+  const before = await snapshot(root), pinned = await git(root, 'rev-parse', 'HEAD:inner')
+  await writeFile(join(at, 'f.txt'), 'other\n')
+  await git(at, '-c', 'user.name=Jane Doe', '-c', 'user.email=dev@example.com', 'commit', '-qam', 'Inner moved')
+  await writeFile(join(root, 'notes.md'), 'card notes\n')
+  // Its own settings name a program, which is only started by somebody who looks for changes in there.
+  const ran = join(root, '../ran')
+  await git(at, 'config', 'filter.own.clean', `sh -c 'echo ran >> "$1"; cat' - '${ran}'`)
+  await writeFile(join(at, '.gitattributes'), '*.txt filter=own\n')
+  await writeFile(join(at, 'f.txt'), 'third\n')
+
+  const done = await commitCardWork(root, before, 'Write the notes')
+  assert.ok('commit' in done, JSON.stringify(done))
+  assert.equal(await exists(ran), false)
+  assert.deepEqual(done.paths, ['notes.md'])
+  assert.equal(await git(root, 'rev-parse', 'HEAD:inner'), pinned)
+})
+
 const coauthor = 'Co-authored-by: HarnessDesk Agent <agent@harnessdesk.app>'
 
 /** Two divergent parents whose shared file will conflict when merged. */

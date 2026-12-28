@@ -2112,7 +2112,9 @@ and the supplied message is written to a file and preserved, at most 8000
 characters before the desk's attribution is added. Work a filter would touch — an LFS-tracked file, say — is refused
 in one sentence and nothing is committed, because with every filter off it
 would go into history raw. A submodule is never looked into: it is its own
-repository. And the tool refuses while another open card whose Seat may
+repository. A folder that is a Git repository and no submodule of the project
+yet is refused by name: it would become a submodule that says nowhere where
+its files come from. And the tool refuses while another open card whose Seat may
 commit works in the same checkout, since "changed since my claim" would then
 include that card's work too; isolating the role is the way through.
 
@@ -2152,6 +2154,12 @@ Status disables Git's implicit submodule content reads and reads initialized
 children through the same isolated runner, retaining their content, untracked,
 and commit-change reporting. Parent diffs use short gitlink summaries rather
 than starting child diff commands, and pass `--no-ext-diff --no-textconv`.
+The Git plugin's own commands are put together in one place
+(`gitReadCommand`) and do not read children at all: `git_status` and
+`git_diff` list a submodule when its commit moved, and a checkpoint of a
+project with submodules leaves them at the commit the project has. One test
+calls every tool the desk offers in a folder whose settings name programs
+(`desk-tools-start-nothing.test.ts`); a new tool needs its line there.
 Automatic checkouts inspect the target tree's attributes in a private index
 and refuse files whose filter the person has not defined, instead of writing
 them without conversion; the filters they have defined convert the files with
