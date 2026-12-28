@@ -71,6 +71,72 @@ person who missed it would not know that the old file exists.
 
 ---
 
+## A removed account leaves the way to its conversations — 2026-12-28
+
+An added Codex account is a folder of links to Codex's own home. Codex writes
+down where each conversation's file is by the path it was opened through, so for
+an added account that path leads through its folder. Removing the account
+deleted the folder. The files were safe, but Codex answered "missing source
+rollout" or "no rollout found" for good, in its own app too, and still listed
+them. Measured on 0.173.0: with only the links `sessions` and
+`archived_sessions` back, they are read, opened and archived again. An archived
+conversation is recorded through the second link, so both are needed.
+
+- **Nothing but conversations stays.** What stays is a short list: the two links;
+  a real `sessions` or `archived_sessions` folder, which an account makes when
+  Codex's home has none yet; and a real database (`*.sqlite` with its `-wal` and
+  `-shm`), which a newer Codex can make there. Each may be the only copy.
+  Everything else goes, whatever its name, settings included.
+- **What is left is not an account.** Accounts are the rows of `accounts.json`,
+  never the folders on disk. A new account never takes a folder that exists.
+- **A start never replaces a conversations folder.** Making the links again
+  replaced a real `archived_sessions` as soon as Codex's home had one. It now
+  stays, and both folders are made and shared when the account is added.
+- **A start shares the database wherever it shares `sessions`.** An account makes
+  a database of its own when Codex's home has none yet: a new home, or an update
+  that brings a new one. The latest turns, names and archives are in there, so an
+  account that kept its own showed shared conversations without them. The start
+  sets it aside in the account's folder as `set-aside-<name>`, with its `-wal` and
+  `-shm`, and links the shared one. It is not deleted, since it may hold the only
+  copy of a turn. The older one stays and a newer one gets a number, up to three;
+  then the account keeps what it has and the log says so. Beside a real `sessions`
+  folder the account's own database stays in place, and never gets a link to
+  another one's `-wal` beside it.
+- **Conversations archived into an account's own real folder can be read, not
+  taken out of the archive.** Codex 0.173.0 refuses that, with the account there
+  as well as after it is removed. HarnessDesk does not move the files into Codex's
+  home: the way out is Codex's to give.
+- **A removal that was cut off is finished at the next start.** The folder is
+  marked before the row leaves the list, and the mark goes with the clearing. An
+  entry that cannot be deleted holds up no other, and the mark stays for it. A
+  marked folder with no row is cleared before anything reads it. One with a row is
+  still an account, and only loses the mark. A list that cannot be read clears
+  nothing.
+- **Folders an older version deleted are made again**, and one that was made only
+  half-way is finished. At the start, beside everything else, a reader looks in
+  Codex's state database for paths under this desk's own accounts folder. It reads
+  a copy when Codex has the file open, and never writes to it. Another table or
+  column, another desk's folder, or a name this desk does not give an account:
+  nothing is made. A desk that never had a second account does not look.
+- **It looks again only when something changed.** `account-links.json` keeps the
+  size and time of the database and its log from the last finished look. A look
+  that failed says why in the log and is made at the next start. The copy has a
+  name of its own in the desk's folder, so one that a quit left is taken away.
+- **An account whose owner could not be read keeps its whole folder**, as before.
+  It is not marked, so a later start does not clear it either.
+
+Rejected: writing the right path into Codex's database, which is Codex's own;
+moving real files into Codex's home, which can meet a file of the same name; and
+clearing kept folders once Codex no longer names them, since two links cost
+nothing and a wrong guess costs a conversation. Antigravity's extra accounts have
+real folders and conversations of their own, so nothing links through them. Their
+folder goes to the Trash, and the question before it now says that.
+
+**The rule:** the adapter names the entries whose paths its agent writes down
+(`AgentLinks`), and a link to one of them outlives the account.
+
+---
+
 ## A worktree is called by the chat it was made for — 2026-12-28
 
 The desk names a chat's worktree and branch by an id, which is right on disk
