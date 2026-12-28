@@ -1,12 +1,13 @@
-import { act, useEffect, useState } from 'react'
+import { act, useEffect, useState, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { sessionKey, type Approval, type RuntimeId, type RuntimeInfo } from '@harnessdesk/protocol'
 
-import { PaneProvider, StoreProvider } from '../state/context'
+import { PaneProvider, StoreProvider, useSnapshot } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
 import { buttonNamed as button, fire, installLayout, layout, press, removeLayout, stood, wait } from '../test/press-layout'
+import { useAnswerDraft } from './answer-draft'
 import { Approvals } from './Approvals'
 
 /*
@@ -54,7 +55,14 @@ afterEach(() => {
   removeLayout()
 })
 
-const card = (approvals: readonly Approval[], props: Parameters<typeof Approvals>[0] = {}) => {
+/** A file already attached: until something is picked, Send is off. */
+const Attached = () => {
+  const [draft] = useAnswerDraft(useSnapshot().approvals[0])
+  useEffect(() => { draft.updateAttachments(() => [{ id: 'file-1', name: 'notes.txt', path: '/tmp/notes.txt', kind: 'file' }]) }, [draft])
+  return null
+}
+
+const card = (approvals: readonly Approval[], props: Parameters<typeof Approvals>[0] = {}, extra: ReactNode = null) => {
   const base = emptySnapshot()
   const snapshot: AppSnapshot = {
     ...base, status: 'open', activeRuntime: RUNTIME, runtimes: [info],
@@ -62,16 +70,17 @@ const card = (approvals: readonly Approval[], props: Parameters<typeof Approvals
     layout: { ...base.layout, focused: 'pane-1' as never },
     workbench: { ...base.workbench, main: { ...base.workbench.main, focused: 'pane-1' as never }, focus: null },
   }
-  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, respondToApproval: respond } as unknown as AppStore
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, respondToApproval: respond, queue: async () => true } as unknown as AppStore
   return (
     <StoreProvider store={store}>
       <PaneProvider scope={{ paneId: 'pane-1' as never, view: { kind: 'conversation', session: KEY }, sessionKey: KEY }}>
         <Approvals {...props} />
+        {extra}
       </PaneProvider>
     </StoreProvider>
   )
 }
-const show = (approvals: readonly Approval[], props: Parameters<typeof Approvals>[0] = {}) => act(() => root.render(card(approvals, props)))
+const show = (approvals: readonly Approval[], props: Parameters<typeof Approvals>[0] = {}, extra: ReactNode = null) => act(() => root.render(card(approvals, props, extra)))
 
 it.each(['overlay', 'docked'] as const)('takes no press of the pointer as a request comes up, and takes the next one (%s)', placement => {
   show([command('a')], { placement })
@@ -181,6 +190,24 @@ it('starts over when the reason field opens under an answer that stays where it 
   stood()
   press('No, and say what to do')
   expect(respond).toHaveBeenCalledOnce()
+})
+
+it.each([false, true])('keeps a quick second pick, though the first one turned Send on (choose several: %s)', several => {
+  const asked = { ...question, questions: [{ ...(question as Extract<Approval, { type: 'userInput' }>).questions[0]!, multiSelect: several }] } as unknown as Approval
+  show([asked], {}, <Attached />)
+  stood()
+  expect(button('Send').disabled).toBe(true)
+  press('Staging')
+  wait(150)
+  press('Live')
+  expect(button('Live').hasAttribute('data-selected')).toBe(true)
+  // Send has only just come on, so it has a moment of its own to stand.
+  wait(150)
+  press('Send')
+  expect(respond).not.toHaveBeenCalled()
+  stood()
+  press('Send')
+  expect(respond).toHaveBeenCalledWith(KEY, 'question-1', { type: 'answers', answers: { where: several ? ['staging', 'live'] : ['live'] } })
 })
 
 it('starts over when the answers stand elsewhere than a moment ago', () => {

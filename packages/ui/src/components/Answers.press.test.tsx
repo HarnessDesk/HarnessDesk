@@ -10,11 +10,12 @@ import { previewStore } from '../preview/harness'
 import { leadContract, leadPlan } from '../preview/lead-fixture'
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppStore } from '../state/store'
-import { installLayout, layout, press, removeLayout, stood } from '../test/press-layout'
+import { fire, installLayout, layout, press, removeLayout, stood, wait } from '../test/press-layout'
 import { CarryOnDecisionCard } from './CarryOnNotice'
 import { LeadCards } from './LeadCards'
 import { MergeBackCard } from './MergeBackNotice'
 import { StepAnswer } from './StepAnswer'
+import { WorktreeGoneCard } from './WorktreeGone'
 
 /*
  * The other answers that come up by themselves and act at once, and the ones
@@ -139,6 +140,39 @@ it('holds the usage limit’s Continue in … as it comes up', async () => {
   const label = [...document.querySelectorAll('[data-slot="decision-choices"] button')][0]!.textContent!
   expect(label).toContain('Beta')
   await act(async () => { heldThenTaken(label, () => decide.mock.calls.length) })
+})
+
+it('holds the rows of the usage limit’s other-agent menu until it has stood open', async () => {
+  const decide = vi.fn(async () => {})
+  const others: CarryOnIncidentView = { ...incident, others: [{ runtime: runtimeId('runtime-c'), name: 'Gamma', mode: 'handoff', tier: 1 }] }
+  await show(<StoreProvider store={bare}><CarryOnDecisionCard incident={others} decide={decide} /></StoreProvider>)
+  stood()
+  const open = async () => { await act(async () => press('Other agent…')) }
+  const row = () => [...document.querySelectorAll('[role^="menuitem"]')].find((one) => one.textContent!.includes('Gamma'))!
+  await open()
+  // The menu came up over the pointer: the second half of a double press lands on a row.
+  wait(150)
+  await act(async () => press(row(), 2))
+  expect(decide).not.toHaveBeenCalled()
+  expect(row(), 'the menu is still open').toBeTruthy()
+  stood()
+  await act(async () => press(row()))
+  expect(decide).toHaveBeenCalledOnce()
+  // Opened again, its rows wait again; a key answers at once.
+  await open()
+  await act(async () => press(row()))
+  expect(decide).toHaveBeenCalledOnce()
+  await act(async () => { fire(row(), 'click', 0) })
+  expect(decide).toHaveBeenCalledTimes(2)
+})
+
+it('leaves choosing another folder for a removed worktree free', () => {
+  const choose = vi.fn()
+  show(<WorktreeGoneCard branch="topic" onChoose={choose} />)
+  press('Recreate worktree')
+  expect(choose).not.toHaveBeenCalled()
+  press('Open a copy in another folder')
+  expect(choose).toHaveBeenCalledWith('copy')
 })
 
 const STATE: WorktreeMergeState = { base: 'main', branch: 'topic', ahead: 1, behind: 0, uncommitted: [], merging: false, mergeHead: null, conflicts: [] }

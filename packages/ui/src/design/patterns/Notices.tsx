@@ -544,8 +544,9 @@ export const DecisionNotice = ({
         {detail && <Text as="p" role="muted" data-part="notice-detail">{detail}</Text>}
         {hints.map(choice => <Text as="p" role="meta" key={choice.id} id={`${hintId}-${choice.id}`}>{choice.label} · {choice.hint}</Text>)}
       </DecisionCard>
+        {/* It opens over the link that was pressed, and a row sends the work at once. */}
         {alternatives ? (
-          <ContextMenu at={menuAt} label={alternatives.label} onClose={() => setMenuAt(null)} icons={alternatives.items.some(item => item.mark) ? 'all' : 'none'}>
+          <ContextMenu at={menuAt} label={alternatives.label} request={alternatives.label} onClose={() => setMenuAt(null)} icons={alternatives.items.some(item => item.mark) ? 'all' : 'none'}>
             {groupsOf(alternatives.items).map(([group, items]) => {
               const rows = items.map(item => (
                 <MenuAccountRow

@@ -2257,9 +2257,13 @@ Escape, Tab or a click outside leave it on the picker.
   answers nothing. The time starts over whenever the answers on a card are not
   what they were a moment ago: the next request in the same place (one
   conversation's card says how many wait, **1 of 2**), the reason field opened or
-  closed, an answer added or enabled, the row wrapped anew, a card above or below
-  leaving or coming, a scroll, and a dialog, tab or window over the card and gone
-  again. An answer that keeps moving takes no press until it holds still. Nothing
+  closed, an answer added, the row wrapped anew, a card above or below leaving or
+  coming, a scroll, and a dialog, tab or window over the card and gone again. An
+  answer that is only turned on or off starts its own time over and no other's, so
+  a second choice picked quickly is kept though the first turned **Send** on. A
+  menu that opens over the pointer (the usage limit's **Other agent…**) holds its
+  rows the same way. An answer that keeps moving takes no press until it holds
+  still. Nothing
   is drawn differently or disabled; a press that is not taken moves no focus and
   does not count as deliberate, so words still being typed answer nothing; the
   next press works. The keyboard and a screen reader answer as before, and what

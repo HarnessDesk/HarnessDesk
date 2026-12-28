@@ -6,7 +6,7 @@ export type WorktreeGoneChoice = 'recreate' | 'copy' | 'archive'
 
 const CHOICES: readonly DecisionChoice[] = [
   { id: 'recreate', label: 'Recreate worktree', primary: true },
-  { id: 'copy', label: 'Open a copy in another folder' },
+  { id: 'copy', label: 'Open a copy in another folder', opens: true },
   { id: 'archive', label: 'Archive' },
 ]
 

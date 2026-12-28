@@ -32,6 +32,7 @@ import {
 } from '../ui/dropdown-menu'
 import { cn } from '@/lib/utils'
 import { floatingMotion } from '../ui/motion'
+import { useAnswerPress } from '../ui/answer-press'
 import { MenuRowContent, menuRowAttributes, useMenuPresentation, type MenuIcons } from '../ui/menu-row'
 import { SwitchShape } from '../ui/switch'
 import { inkTone, type Tone } from '../ui/tone'
@@ -725,6 +726,7 @@ export const ContextMenu = ({
   at,
   label,
   onClose,
+  request,
   children,
 }: {
   icons?: MenuIcons
@@ -732,9 +734,18 @@ export const ContextMenu = ({
   at: MenuPoint | null
   label: string
   onClose: () => void
+  /** Names the question the rows answer, where one that acts at once opens under the pointer (`useAnswerPress`). */
+  request?: string
   children: ReactNode
 }) => {
   const panel = useRef<HTMLDivElement>(null)
+  // Only while it is open, so every opening has moments of its own.
+  const press = useAnswerPress(at === null ? undefined : request)
+  const holdPanel = press.ref
+  const setPanel = useCallback((node: HTMLDivElement | null) => {
+    panel.current = node
+    holdPanel?.(node)
+  }, [holdPanel])
   const positioner = useRef<HTMLDivElement>(null)
   const previous = useRef<HTMLElement | null>(null)
   const previousAt = useRef<MenuPoint | null>(null)
@@ -820,7 +831,9 @@ export const ContextMenu = ({
             }}
           >
             <DropdownMenuPopup
-              ref={panel}
+              ref={setPanel}
+              {...press.guard}
+              {...(request === undefined ? {} : { 'data-answers': '' })}
               className={cn(styles.surface, floatingMotion)}
               data-popup-kind={wide ? 'wide-menu' : 'menu'}
               data-menu-icons={icons}

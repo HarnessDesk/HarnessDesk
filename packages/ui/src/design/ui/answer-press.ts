@@ -12,8 +12,11 @@ import { useLayoutEffect, useRef, useState, type MouseEvent } from 'react'
  * it holds, what each says, where it stands, and whether a press there would
  * reach it. When any of that is not what it was, the card's time starts over,
  * from the first frame painted with it. That is another request, a row wrapped
- * anew, a field opened, an answer enabled, a card above or below leaving, a
- * scroll, a dialog or a tab over it and gone again.
+ * anew, a field opened, a card above or below leaving, a scroll, a dialog or a
+ * tab over it and gone again.
+ *
+ * An answer turned on or off moves nothing, so it starts over alone: picking
+ * one choice must not hold up the next because it turned Send on.
  *
  * A press with no place on the screen (the keyboard, a screen reader:
  * `detail === 0`) is taken at once. Nothing is disabled or drawn differently.
@@ -34,20 +37,39 @@ const STANDING = `${ANSWERS}, input, textarea`
 /* A card's own edge and padding are the card too. */
 const SURFACE = '[data-slot="approval-card"], [data-slot="dialog-popup"], [data-slot="decision-card"]'
 
-type Standing = { readonly element: Element; readonly what: string; readonly box: readonly number[] }
+/* `reached` is null for an answer that is off: it takes no pointer, so a hit test has nothing to say of it. */
+type Standing = { readonly element: Element; readonly says: string | null; readonly off: boolean; readonly reached: boolean | null; readonly box: readonly number[] }
 
 const standing = (card: Element): Standing[] => [...card.querySelectorAll(STANDING)].map((element) => {
   const { x, y, width, height } = element.getBoundingClientRect()
+  const off = (element as HTMLButtonElement).disabled === true || element.getAttribute('aria-disabled') === 'true'
   // Not under a dialog, scrolled away or behind another tab. A page without hit testing has nothing to ask.
-  const reached = !document.hidden && (typeof document.elementFromPoint !== 'function' || element.contains(document.elementFromPoint(x + width / 2, y + height / 2)))
-  const says = element.getAttribute('aria-label') ?? element.textContent
-  return { element, what: `${says} ${(element as HTMLButtonElement).disabled} ${reached}`, box: [x, y, width, height] }
+  const reached = off ? null : !document.hidden && (typeof document.elementFromPoint !== 'function' || element.contains(document.elementFromPoint(x + width / 2, y + height / 2)))
+  return { element, says: element.getAttribute('aria-label') ?? element.textContent, off, reached, box: [x, y, width, height] }
 })
 
-const unchanged = (was: readonly Standing[], now: readonly Standing[]): boolean => was.length === now.length && was.every((one, index) => {
+/* Whether what stands there is what stood there: the same ones, saying the same, in the same places. */
+const unmoved = (was: readonly Standing[], now: readonly Standing[]): boolean => was.length === now.length && was.every((one, index) => {
   const other = now[index]!
-  return one.element === other.element && one.what === other.what && one.box.every((edge, side) => Math.abs(edge - other.box[side]!) <= MOVED_PX)
+  return one.element === other.element && one.says === other.says
+    && (one.reached === null || other.reached === null || one.reached === other.reached)
+    && one.box.every((edge, side) => Math.abs(edge - other.box[side]!) <= MOVED_PX)
 })
+
+/* Since when something has stood; `turn` tells which change its frames are for. */
+type Clock = { at: number; turn: number }
+const clock = (): Clock => ({ at: Number.POSITIVE_INFINITY, turn: 0 })
+
+const stop = (since: Clock): number => {
+  since.at = Number.POSITIVE_INFINITY
+  return ++since.turn
+}
+
+/* The second frame after a change is the first that can say it was painted. */
+const startOver = (since: Clock): void => {
+  const turn = stop(since)
+  requestAnimationFrame(() => requestAnimationFrame(() => { if (turn === since.turn) since.at = performance.now() }))
+}
 
 /* An event tells its own time on the monotonic clock, which a page too busy to
    handle it does not move. One that does not (a test page) counts from now. */
@@ -82,32 +104,39 @@ if (typeof window !== 'undefined') {
  */
 export const useAnswerPress = (request: string | undefined) => {
   const [card, setCard] = useState<HTMLElement | null>(null)
-  const since = useRef(Number.POSITIVE_INFINITY)
+  const since = useRef(clock())
+  /* The answers that have been turned on or off, each with a time of its own. */
+  const turned = useRef(new WeakMap<Element, Clock>())
   const look = useRef<() => void>(() => {})
   const judged = useRef<{ press: Press; request: string; taken: boolean } | null>(null)
 
-  const early = (at: number): boolean => {
+  const early = (at: number, answer: Element | null | undefined): boolean => {
     look.current()
-    return !(at >= since.current + ANSWER_SETTLE_MS)
+    const own = answer ? turned.current.get(answer)?.at ?? 0 : 0
+    return !(at >= Math.max(since.current.at, own) + ANSWER_SETTLE_MS)
   }
 
   useLayoutEffect(() => {
     if (request === undefined || !card) return
     let stood: Standing[] | null = null
-    let frame = 0
     const check = (): void => {
       const now = standing(card)
-      if (stood && unchanged(stood, now)) return
-      stood = now
-      since.current = Number.POSITIVE_INFINITY
-      cancelAnimationFrame(frame)
-      // The second frame after a change is the first that can say it was painted.
-      frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => { since.current = performance.now() }) })
+      const same = stood !== null && unmoved(stood, now)
+      if (!same) startOver(since.current)
+      for (const one of now) {
+        const was = stood?.find(other => other.element === one.element)
+        if (!was || was.off === one.off) continue
+        const own = turned.current.get(one.element) ?? clock()
+        turned.current.set(one.element, own)
+        startOver(own)
+      }
+      // Kept where it was first seen, so a slow drift adds up to a move.
+      stood = same ? now.map((one, index) => ({ ...one, box: stood![index]!.box })) : now
     }
     const surface = card.closest(SURFACE) ?? card
     const judge = (press: Press, event: Event): void => {
       if (!surface.contains(press.on)) return
-      const taken = !early(press.at)
+      const taken = !early(press.at, (press.on as Element).closest?.(ANSWERS))
       if (!taken) refused.add(event)
       judged.current = { press, request, taken }
     }
@@ -120,9 +149,8 @@ export const useAnswerPress = (request: string | undefined) => {
       cards.delete(judge)
       document.removeEventListener('visibilitychange', check)
       window.clearInterval(timer)
-      cancelAnimationFrame(frame)
       look.current = () => {}
-      since.current = Number.POSITIVE_INFINITY
+      stop(since.current)
     }
   }, [request, card])
 
@@ -130,9 +158,10 @@ export const useAnswerPress = (request: string | undefined) => {
   const guard = request === undefined ? {} : {
     // A press that is not taken must not move the focus onto the answer, where the next space bar would give it.
     onMouseDownCapture: (event: MouseEvent) => {
-      if (!answering(event)) return
+      const answer = answering(event)
+      if (!answer) return
       const verdict = down && judged.current?.press === down ? judged.current : null
-      if (verdict ? !verdict.taken : early(timeOf(event.nativeEvent))) event.preventDefault()
+      if (verdict ? !verdict.taken : early(timeOf(event.nativeEvent), answer)) event.preventDefault()
     },
     onClickCapture: (event: MouseEvent) => {
       const answer = answering(event)
@@ -140,7 +169,7 @@ export const useAnswerPress = (request: string | undefined) => {
       const press = clicked && answer.contains(clicked.on) ? clicked : null
       // Judged as it went down, so what the press itself moved does not count against it.
       const verdict = press && judged.current?.press === press ? judged.current : null
-      if (verdict ? verdict.taken && verdict.request === request : !early(press?.at ?? timeOf(event.nativeEvent))) return
+      if (verdict ? verdict.taken && verdict.request === request : !early(press?.at ?? timeOf(event.nativeEvent), answer)) return
       event.preventDefault()
       event.stopPropagation()
     },
