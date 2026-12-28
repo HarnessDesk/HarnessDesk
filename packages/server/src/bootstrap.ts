@@ -213,6 +213,7 @@ export const TOKENLESS_BRIDGE_NOTICE =
   'and the board refuses them.'
 
 export interface BootstrapOptions {
+  readonly deskWriter?: HostOptions['deskWriter']
   /** Launch defaults from the shell; saved feature choices override these. */
   readonly leadEnabled?: boolean
   readonly mobileEnabled?: boolean
@@ -856,6 +857,7 @@ export const createDefaultHost = (
   })
 
   const host: Host = new Host({
+    ...(options.deskWriter ? { deskWriter: options.deskWriter } : {}),
     // Quiet: it is read each time the person comes back, and what it finds is logged by the look that follows.
     refreshPath: (agentMissing) => applyLoginShellPath({ stateDir, agentMissing }).settled,
     ...(native ? { computer, phoneScreen, simulator: {

@@ -9,8 +9,8 @@ const section = (from, to) => source.slice(source.indexOf(from), source.indexOf(
 const trayWiring = section('const createTray =', '/**')
 // The disposal every non-finishing quit ends in; when it runs is
 // `createQuitController`'s decision, tested in keep-running.test.mjs.
-const handler = `${section('const disposeForQuit = async', "/** Counts the host's work")}
-globalThis.dispose = (markStep = () => {}) => disposeForQuit(markStep)`
+const handler = `${section('const disposeDesk = async', "/** Counts the host's work")}
+globalThis.dispose = (markStep = () => {}) => disposeDesk(markStep)`
 const run = (sandbox, extra = '') => {
   sandbox.finisher = null
   sandbox.Menu = { buildFromTemplate: template => template }
@@ -18,8 +18,9 @@ const run = (sandbox, extra = '') => {
   return sandbox.dispose
 }
 const statusItem = destroy => ({ destroy, setTitle() {}, setToolTip() {}, setContextMenu() {} })
+const shutdownOrder = ['machines', 'client door', 'server', 'host', 'extensions', 'log flush', 'tray', 'desk writer']
 
-for (const failing of ['machines', 'client door', 'server', 'host', 'extensions', 'log flush', 'tray']) {
+for (const failing of shutdownOrder) {
   test(`quit finishes without a rejected handler when ${failing} fails`, async () => {
     const calls = [], failures = []
     const step = name => () => {
@@ -32,17 +33,18 @@ for (const failing of ['machines', 'client door', 'server', 'host', 'extensions'
       running: { close: step('server') }, host: { dispose: step('host') },
       extensions: { dispose: step('extensions') }, tray: statusItem(step('tray')),
       logger: { flush: step('log flush'), error: (message, detail) => failures.push({ message, detail }) },
+      deskWriter: { release: step('desk writer') },
       setTimeout, clearTimeout,
     }
     await assert.doesNotReject(() => run(sandbox)())
-    const expected = ['machines', 'client door', 'server', 'host', 'extensions', 'log flush', 'tray']
-    if (failing === 'tray') expected.push('log flush')
+    const expected = failing === 'tray' ? shutdownOrder.toSpliced(-1, 0, 'log flush') : shutdownOrder
     assert.deepEqual(calls, expected)
     assert.equal(failures.length, 1)
     assert.match(failures[0].message, new RegExp(failing))
     assert.match(failures[0].detail.error, /failed: unsaved history/)
     assert.equal(sandbox.host, null)
     assert.equal(sandbox.running, null)
+    assert.equal(sandbox.deskWriter, null)
   })
 }
 
@@ -60,6 +62,7 @@ test('quit waits for host drain before disposing extensions and quitting', async
     extensions: { dispose: () => calls.push('extensions') },
     tray: statusItem(() => calls.push('tray')),
     logger: { flush: () => calls.push('log flush') },
+    deskWriter: { release: () => calls.push('desk writer') },
   }
   const quitting = run(sandbox)()
   await hostDrainEntered
@@ -67,7 +70,7 @@ test('quit waits for host drain before disposing extensions and quitting', async
 
   releaseHostDrain()
   await quitting
-  assert.deepEqual(calls, ['machines', 'client door', 'server', 'host', 'extensions', 'log flush', 'tray'])
+  assert.deepEqual(calls, shutdownOrder)
 })
 
 test('the menu bar shows saving and offers Quit as soon as the agents finish', async () => {
@@ -81,7 +84,7 @@ test('the menu bar shows saving and offers Quit as soon as the agents finish', a
   const sandbox = {
     process: { platform: 'darwin' },
     machines: { close() {} },
-    clientDoor: null, running: null, host: { dispose() {} }, extensions: null,
+    clientDoor: null, running: null, host: { dispose() {} }, extensions: null, deskWriter: null,
     traySummary: { title: '', tooltip: '', agents: [] },
     buildTrayMenu: () => [{ label: 'Open HarnessDesk' }],
     ipcMain: { on: (_channel, listener) => { onSummary = listener } },
@@ -135,7 +138,7 @@ test('flush includes a tray shutdown failure before the app quits', async () => 
   const entries = [], flushed = []
   const sandbox = {
     machines: { close() {} },
-    clientDoor: null, running: { close() {} }, host: null, extensions: null,
+    clientDoor: null, running: { close() {} }, host: null, extensions: null, deskWriter: null,
     tray: statusItem(() => { throw new Error('Tray unavailable') }),
     logger: { error(message) { entries.push(message) }, flush() { flushed.push(...entries) } },
     setTimeout, clearTimeout,
@@ -150,7 +153,7 @@ test('a stalled flush of the tray failure cannot hold quit indefinitely', async 
   let timer, cleared
   const sandbox = {
     machines: { close() {} },
-    clientDoor: null, running: null, host: null, extensions: null,
+    clientDoor: null, running: null, host: null, extensions: null, deskWriter: null,
     tray: statusItem(() => { throw new Error('Tray unavailable') }),
     logger: {
       error() {},

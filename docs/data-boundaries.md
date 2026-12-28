@@ -1183,9 +1183,10 @@ below, and the service cannot read it.
 
 The desk key, session and cached account data are sealed on this computer: by the
 system keystore for the desktop, and for a background host by a key made from the
-passphrase its person types at `harnessdesk-host start --unlock`. That key and the
-passphrase stay in the host's memory and are sent nowhere; `host-key.json` in the
-host's data directory holds a salt and a check value. A background host started
+passphrase its person types at `harnessdesk-host start --unlock`. The command
+passes it directly to the host over their private local channel. The host derives
+the key in memory. Its data directory holds only a salt and a check value for
+the passphrase in `host-key.json`. A background host started
 without the passphrase makes no account request at all. `harnessdesk-host account …`
 asks for the same operations as Settings › Account and adds none.
 

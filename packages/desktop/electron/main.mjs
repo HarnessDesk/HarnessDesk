@@ -6,7 +6,7 @@ import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { accountCloudUrl, accountStayCloudUrl, createDefaultHost, loadBuiltinPlugins, Logger, loginShellPath, packagedPath, recordCrash, serve, openClientDoor, PROTOCOL_VERSION } from '@harnessdesk/server'
+import { accountCloudUrl, accountStayCloudUrl, acquireDeskWriter, createDefaultHost, loadBuiltinPlugins, Logger, loginShellPath, packagedPath, recordCrash, serve, openClientDoor, PROTOCOL_VERSION } from '@harnessdesk/server'
 import electronUpdater from 'electron-updater'
 
 import { createInlineBrowserEngine } from './browser-engine.mjs'
@@ -144,6 +144,7 @@ let tray = null
 let running = null
 let clientDoor = null
 let host = null
+let deskWriter = null
 const computerIndicator = createComputerControl({ BrowserWindow, globalShortcut, screen,
   stop: conversationId => { void host?.stopComputerUse(conversationId) },
 })
@@ -856,6 +857,9 @@ const start = async () => {
   // for a keyring that cannot answer, where the synchronous question would wait 20 to 28; see keystore.mjs.
   const keystore = await openKeystore({ safeStorage, platform: process.platform })
   if (repairStopping) return
+  const writer = await acquireDeskWriter(stateDir)
+  if (repairStopping) { await writer.release(); return }
+  deskWriter = writer
   const bootstrap = createDefaultHost({
     leadEnabled: leadEnabled(process.env),
     mobileEnabled: process.env['HARNESSDESK_PHONE_LINK'] === '1',
@@ -867,6 +871,7 @@ const start = async () => {
     // This app's runtime first, then the bundled or fetched Node; the Lead probes each candidate.
     leadRuntimes: leadRuntimes({ execPath: process.execPath, versions: process.versions, resourcesPath: process.resourcesPath, packaged: app.isPackaged, arch: process.arch }),
     stateDir,
+    deskWriter: writer,
     version: app.getVersion(),
     // A build run from source lets plugins use proposed APIs; a released one asks the person (Customize › Plugins).
     packaged: app.isPackaged,
@@ -917,7 +922,9 @@ const start = async () => {
   // simulators, tests, search. The standalone host loads them in bin.ts;
   // the shell has to do the same or the app ships with an empty toolbox.
   await loadBuiltinPlugins(bootstrap)
+  if (repairStopping) return
   await host.start()
+  if (repairStopping) return
 
   if (!existsSync(uiRoot)) {
     logger.error('UI assets are missing', { uiRoot })
@@ -1147,7 +1154,10 @@ if (primaryInstance) app.whenReady().then(start).catch(async (error) => {
     logger?.error(title, { error: detail })
     if (newerSessions) await logger.flush()
   } catch { /* The box still opens. */ }
-  if (repairStopping) return
+  // A start cut off by a quit says nothing, but still gives the desk back.
+  const stopping = repairStopping
+  if (deskWriter) await disposeDesk()
+  if (stopping) return
   process.stderr.write(`${title}: ${detail}\n`)
   dialog.showErrorBox(title, newerSessions
     ? 'A newer version of HarnessDesk saved these sessions. Nothing has to be deleted.\n\nOpen that version again or update this copy of HarnessDesk.'
@@ -1185,7 +1195,7 @@ const quitConfirmation = attachQuitConfirmation(app, {
  * has nothing left, then quits (`keep-running.mjs`). Otherwise, and for a
  * forced quit, the host is disposed as it always was.
  */
-const disposeForQuit = async (markStep) => {
+const disposeDesk = async (markStep = () => {}) => {
   repairStopping = true
   finisher?.cancel()
   finisher = null
@@ -1194,9 +1204,11 @@ const disposeForQuit = async (markStep) => {
   const closing = running
   const closingHost = host
   const closingExtensions = extensions
+  const closingWriter = deskWriter
   running = null
   host = null
   extensions = null
+  deskWriter = null
   // Quit is a best-effort drain, never a crash/relaunch boundary. In
   // particular, refusing an unsafe transcript save must not skip extensions.
   const step = async (name, close) => {
@@ -1227,6 +1239,7 @@ const disposeForQuit = async (markStep) => {
     try { await Promise.race([logger?.flush(), deadline]) }
     finally { clearTimeout(timer) }
   })
+  await step('desk writer', () => closingWriter?.release())
 }
 
 /** Counts the host's work every few seconds once the windows have gone. */
@@ -1295,7 +1308,7 @@ const quitController = createQuitController({
   hasHost: () => !!(running || host),
   decide: planQuit,
   enterBackground,
-  dispose: disposeForQuit,
+  dispose: disposeDesk,
   quit: () => app.quit(),
   askToAbandon: signal => confirmStalledQuit(showMessage, signal),
   log: (message, error) => {

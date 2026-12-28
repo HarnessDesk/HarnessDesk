@@ -11,7 +11,7 @@ import { attachQuitSignals } from './quit-signals.mjs'
 const source = readFileSync(new URL('./main.mjs', import.meta.url), 'utf8')
 const messageBox = source.slice(source.indexOf('const showMessage ='), source.indexOf('/**', source.indexOf('const showMessage =')))
 const savingMenu = source.slice(source.indexOf('const showSavingInTray ='), source.indexOf('/**', source.indexOf('const showSavingInTray =')))
-const disposal = source.slice(source.indexOf('const disposeForQuit = async'), source.indexOf('/** Counts the host'))
+const disposal = source.slice(source.indexOf('const disposeDesk = async'), source.indexOf('/** Counts the host'))
 const windowEvents = source.slice(source.indexOf('if (primaryInstance) app.whenReady().then(start)'), source.indexOf('// Quitting stops every agent turn'))
 const listeners = source.slice(source.indexOf('const quitController = createQuitController('))
 
@@ -59,6 +59,7 @@ const desk = ({
     host: withHost ? { workingConversations: () => 1, dispose: () => calls.push('save interrupted turn') } : null,
     running: withHost ? { close: () => calls.push('server') } : null,
     machines: { close: () => { calls.push('machines'); return closeMachines() } },
+    deskWriter: withHost ? { release: () => calls.push('desk writer') } : null,
     logger: { flush: () => calls.push('flush log') },
     createQuitController: options => createQuitController({ ...options, now: () => now, timers }),
     attachQuitSignals, confirmStalledQuit, nativeUpdater, powerMonitor,
@@ -131,7 +132,7 @@ test('repeating Quit cannot exit before the interrupted turn is saved', async ()
     machinesDone.resolve()
   }
   await once(app, 'exit')
-  assert.deepEqual(calls, ['confirm Quit', 'machines', 'server', 'save interrupted turn', 'flush log', 'exit'])
+  assert.deepEqual(calls, ['confirm Quit', 'machines', 'server', 'save interrupted turn', 'flush log', 'desk writer', 'exit'])
 })
 
 test('one confirmation saves the interrupted turn and quits', async () => {
@@ -139,7 +140,7 @@ test('one confirmation saves the interrupted turn and quits', async () => {
   const exited = once(app, 'exit')
   app.quit()
   await exited
-  assert.deepEqual(calls, ['confirm Quit', 'machines', 'server', 'save interrupted turn', 'flush log', 'exit'])
+  assert.deepEqual(calls, ['confirm Quit', 'machines', 'server', 'save interrupted turn', 'flush log', 'desk writer', 'exit'])
 })
 
 test('an update starts saving working turns even with Keep agents running on', async () => {
@@ -158,7 +159,7 @@ test('an update starts saving working turns even with Keep agents running on', a
     assert.equal(questions.length, 0)
   } finally { machinesDone.resolve() }
   await exited
-  assert.deepEqual(calls, ['update closes windows', 'machines', 'server', 'save interrupted turn', 'flush log', 'exit'])
+  assert.deepEqual(calls, ['update closes windows', 'machines', 'server', 'save interrupted turn', 'flush log', 'desk writer', 'exit'])
 })
 
 test('a window cannot strand the desk after its interrupted turn was saved', async () => {
@@ -166,7 +167,7 @@ test('a window cannot strand the desk after its interrupted turn was saved', asy
   vetoUnload()
   app.quit()
   await new Promise(resolve => setImmediate(resolve))
-  assert.deepEqual(calls, ['confirm Quit', 'machines', 'server', 'save interrupted turn', 'flush log', 'exit'])
+  assert.deepEqual(calls, ['confirm Quit', 'machines', 'server', 'save interrupted turn', 'flush log', 'desk writer', 'exit'])
 })
 
 test('quitting before the host starts waits for Machines even if Quit is repeated', async () => {
@@ -204,7 +205,7 @@ test('shutdown, repeated signals and unidentified quits wait for a stalled save 
     machinesDone.resolve()
   }
   await exited
-  assert.deepEqual(calls, ['machines', 'server', 'save interrupted turn', 'flush log', 'exit'])
+  assert.deepEqual(calls, ['machines', 'server', 'save interrupted turn', 'flush log', 'desk writer', 'exit'])
 })
 
 test('an explicit Quit gives each save its own thirty seconds and defaults to keep waiting', async () => {
@@ -242,7 +243,7 @@ test('an explicit Quit gives each save its own thirty seconds and defaults to ke
     assert.deepEqual(calls, ['machines', 'server'])
   } finally { hostDone.resolve() }
   await exited
-  assert.deepEqual(calls, ['machines', 'server', 'flush log', 'exit'])
+  assert.deepEqual(calls, ['machines', 'server', 'flush log', 'desk writer', 'exit'])
 })
 
 test('the tray stays available and a windowless question closes when saving finishes', async () => {
@@ -268,7 +269,7 @@ test('the tray stays available and a windowless question closes when saving fini
     await asking
     assert.equal(questions[0].options.signal.aborted, true)
     assert.equal(dialogParents[0].destroyed, true)
-    assert.deepEqual(calls, ['machines', 'server', 'save interrupted turn', 'destroy tray', 'exit'])
+    assert.deepEqual(calls, ['machines', 'server', 'save interrupted turn', 'destroy tray', 'desk writer', 'exit'])
   } finally { flushed.resolve() }
 })
 
@@ -337,7 +338,7 @@ test('closing the last window does not cut short a slow transcript save', async 
     machinesDone.resolve()
   }
   await exited
-  assert.deepEqual(calls, ['machines', 'server', 'save interrupted turn', 'flush log', 'exit'])
+  assert.deepEqual(calls, ['machines', 'server', 'save interrupted turn', 'flush log', 'desk writer', 'exit'])
 })
 
 test('a late startup failure does not skip saving a turn already being shut down', async () => {
@@ -356,5 +357,5 @@ test('a late startup failure does not skip saving a turn already being shut down
     machinesDone.resolve()
   }
   await exited
-  assert.deepEqual(calls, ['machines', 'server', 'save interrupted turn', 'flush log', 'exit'])
+  assert.deepEqual(calls, ['machines', 'server', 'save interrupted turn', 'flush log', 'desk writer', 'exit'])
 })

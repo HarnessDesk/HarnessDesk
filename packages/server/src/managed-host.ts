@@ -8,6 +8,8 @@ import { setTimeout as wait } from 'node:timers/promises'
 import { PROTOCOL_VERSION } from '@harnessdesk/protocol'
 
 import type { RunningServer } from './server.js'
+import { acquireDeskWriter, DeskWriterHeld, type DeskWriter } from './goals/writer-lease.js'
+import { openHostKey } from './host-key.js'
 
 const secret = () => randomBytes(32).toString('hex')
 const secretFormat = /^[a-f0-9]{64}$/
@@ -15,7 +17,8 @@ const stateName = 'managed-host.json'
 const lockName = 'managed-host.lock.sqlite'
 const alreadyRunning = 'A host is already running or starting in this home.'
 const startFailed = 'The host did not start. Check logs/host.ndjson in the host home.'
-const keyWanted = 'key wanted'
+const passphraseWanted = 'passphrase wanted'
+const startStopped = 'The host was stopped before it finished starting.'
 const statusPath = '/__managed/status'
 const stopPath = '/__managed/stop'
 
@@ -41,14 +44,11 @@ interface Options {
   readonly version: string
   readonly entry: string
   readonly args: readonly string[]
-  /**
-   * Set for `start --unlock`: asks the person for the passphrase and answers with the key it opens (`host-key.ts`).
-   * Only the command they ran calls it. The host it starts is handed the key, never the passphrase.
-   */
-  readonly unlock?: () => Promise<Buffer>
+  /** Set for `start --unlock`. The command asks and the child opens the key while it owns the home. */
+  readonly unlock?: (signal: AbortSignal) => Promise<string>
   /** Said after a start that worked, when there is something the person should know. */
   readonly started?: () => Promise<string | undefined>
-  readonly serveHost: (management: ManagedDoor, key: Buffer | undefined) => Promise<RunningServer>
+  readonly serveHost: (management: ManagedDoor, key: Buffer | undefined, writer: DeskWriter) => Promise<RunningServer>
 }
 
 const readState = async (file: string): Promise<OwnerState | null> => {
@@ -103,27 +103,44 @@ const report = (message: string): number => {
 
 const start = async (options: Options): Promise<number> => {
   await mkdir(options.home, { recursive: true, mode: 0o700 })
-  let key: Buffer | undefined
-  if (options.unlock) {
-    // Asked before a passphrase is typed for a host that is already up, which could not take it.
-    if (await runningManagedHost(options.home)) return report(alreadyRunning)
-    key = await options.unlock()
-  }
   const child = fork(options.entry, [...options.args, '__managed-serve'], {
     detached: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
     // CLI-only environment flags and the current working directory stay on the target.
     execArgv: [],
   })
   const result = await new Promise<string>((resolve) => {
-    const timeout = setTimeout(() => { child.kill('SIGTERM'); resolve(startFailed) }, 30_000)
-    child.on('message', message => {
-      // The key crosses the private channel between these two processes, and only when the host asks for it.
-      if (message === keyWanted && key) { child.send({ key: key.toString('hex') }); return }
+    const prompt = new AbortController()
+    let asked = false
+    let finished = false
+    let unlockFailure: string | undefined
+    const finish = (message: string) => {
+      if (finished) return
+      finished = true
       clearTimeout(timeout)
-      resolve(typeof message === 'string' ? message : startFailed)
+      prompt.abort()
+      resolve(message)
+    }
+    const deadline = () => setTimeout(() => { child.kill('SIGTERM'); finish(startFailed) }, 30_000)
+    let timeout = deadline()
+    child.on('message', message => {
+      if (message !== passphraseWanted) { finish(typeof message === 'string' ? message : startFailed); return }
+      if (finished || asked || !options.unlock) return
+      asked = true
+      // The child already owns the home. Give the person the time they need to type, then resume the startup deadline.
+      clearTimeout(timeout)
+      void options.unlock(prompt.signal).then(passphrase => {
+        if (finished) return
+        timeout = deadline()
+        child.send({ passphrase }, error => { if (error) finish(startFailed) })
+      }, (error: unknown) => {
+        if (finished) return
+        unlockFailure = error instanceof Error ? error.message : String(error)
+        // Disconnecting cancels the child's passphrase wait. Report after it releases the home.
+        if (child.connected) child.disconnect()
+      })
     })
-    child.once('exit', () => { clearTimeout(timeout); resolve(startFailed) })
-    child.once('error', () => { clearTimeout(timeout); resolve(startFailed) })
+    child.once('exit', () => { finish(unlockFailure ?? startFailed) })
+    child.once('error', () => { finish(unlockFailure ?? startFailed) })
   })
   if (child.connected) child.disconnect()
   child.unref()
@@ -134,92 +151,108 @@ const start = async (options: Options): Promise<number> => {
   return 0
 }
 
-/** The host's half of the same exchange: it asks the command that started it, and takes one key or none. */
-const receiveKey = (): Promise<Buffer> => new Promise((resolve, reject) => {
-  const failed = () => { done(); reject(new Error('The key did not arrive.')) }
-  const timeout = setTimeout(failed, 10_000)
+/** A signal or a closed launcher cancels the wait before anything opens the home. */
+const receivePassphrase = (signal: AbortSignal): Promise<string> => new Promise((resolve, reject) => {
+  const failed = () => { done(); reject(new Error('The passphrase did not arrive.')) }
   const receive = (message: unknown) => {
-    const key = (message as { key?: unknown } | null)?.key
+    const passphrase = (message as { passphrase?: unknown } | null)?.passphrase
     done()
-    if (typeof key === 'string' && secretFormat.test(key)) resolve(Buffer.from(key, 'hex'))
-    else reject(new Error('The key did not arrive.'))
+    if (typeof passphrase === 'string') resolve(passphrase)
+    else reject(new Error('The passphrase did not arrive.'))
   }
-  const done = () => { clearTimeout(timeout); process.removeListener('message', receive); process.removeListener('disconnect', failed) }
+  const done = () => {
+    process.removeListener('message', receive)
+    process.removeListener('disconnect', failed)
+    signal.removeEventListener('abort', failed)
+  }
+  if (!process.connected || signal.aborted) { failed(); return }
   process.on('message', receive)
   process.once('disconnect', failed)
-  process.send?.(keyWanted)
+  signal.addEventListener('abort', failed, { once: true })
+  process.send?.(passphraseWanted, error => { if (error) failed() })
 })
 
 const serveDetached = async (options: Options, file: string): Promise<number> => {
-  // Closing the home keeps everything in it private, whatever mode a file has.
-  // The umask stays the person's own: agents inherit it, and one that installs
-  // packages under a private umask fills shared caches with files only its
-  // owner can read.
-  // A home someone else owns cannot be closed, so there the umask is the guard.
-  await chmod(options.home, 0o700).catch(() => { process.umask(0o077) })
-  // SQLite's OS write lock is per home and releases even after SIGKILL. The
-  // status file can be replaced under that lock without PID or unlink races.
-  const lease = new DatabaseSync(join(options.home, lockName))
-  // A start racing on a fresh home can see SQLITE_BUSY while the file is still
-  // being created, so busy is retried briefly before it is read as "already
-  // running". The bound keeps a second start prompt while the first holds the
-  // lock for its whole life.
-  const until = Date.now() + 1000
-  let failure: unknown
-  for (;;) {
-    try { lease.exec('BEGIN EXCLUSIVE'); failure = undefined; break }
-    catch (error) {
-      failure = error
-      if ((error as { errcode?: number }).errcode !== 5 || Date.now() >= until) break
-      await new Promise(resolve => setTimeout(resolve, 20))
-    }
-  }
-  if (failure !== undefined) {
-    lease.close()
-    const busy = (failure as { errcode?: number }).errcode === 5
-    if (process.connected) process.send?.(busy ? alreadyRunning : startFailed)
-    return 1
-  }
-  const control = secret()
-  let running: RunningServer | undefined
-  let published = false
-  let stop: () => void = () => {}
-  const stopping = new Promise<void>(resolve => { stop = resolve })
-  const door: ManagedDoor = {
-    authorize: header => typeof header === 'string' && secretFormat.test(header) &&
-      timingSafeEqual(Buffer.from(header), Buffer.from(control)),
-    stop,
-  }
-  const pending = `${file}.${process.pid}.tmp`
-  process.once('SIGTERM', stop)
-  process.once('SIGINT', stop)
-  try {
-    const key = options.unlock ? await receiveKey() : undefined
-    running = await options.serveHost(door, key)
-    const record: OwnerState = { version: options.version, protocolVersion: PROTOCOL_VERSION,
-      port: running.port, token: running.token, unlocked: key !== undefined, pid: process.pid, control }
-    await writeFile(pending, JSON.stringify(record) + '\n', { mode: 0o600, flag: 'wx' })
-    await rename(pending, file)
-    published = true
-    if (process.connected) process.send?.('ready', () => {})
-    await stopping
-    return 0
-  } catch {
-    if (process.connected) process.send?.(startFailed, () => {})
-    return 1
+  const shutdown = new AbortController()
+  let stopped!: () => void
+  const stopping = new Promise<void>(resolve => { stopped = resolve })
+  const stop = () => { shutdown.abort(new Error(startStopped)); stopped() }
+  process.on('SIGTERM', stop)
+  process.on('SIGINT', stop)
+  let failure: string | null
+  try { failure = await serveOwned(options, file, stop, stopping, shutdown.signal) }
+  catch (error) {
+    failure = error instanceof DeskWriterHeld ? alreadyRunning : error instanceof Error ? error.message : startFailed
   } finally {
-    try { await running?.close() }
-    finally {
-      try {
-        if (published) await rm(file, { force: true })
-        await rm(pending, { force: true })
-      } finally {
-        lease.close()
-        process.removeListener('SIGTERM', stop)
-        process.removeListener('SIGINT', stop)
+    process.removeListener('SIGTERM', stop)
+    process.removeListener('SIGINT', stop)
+  }
+  if (failure === null) return 0
+  if (process.connected) process.send?.(failure, () => {})
+  return 1
+}
+
+const serveOwned = async (
+  options: Options, file: string, stop: () => void, stopping: Promise<void>, signal: AbortSignal,
+): Promise<string | null> => {
+  // Take management first. A refused managed start must never replace a
+  // writer whose process number is invisible here. The OS releases this lock on exit.
+  const lease = new DatabaseSync(join(options.home, lockName))
+  try {
+    const until = Date.now() + 1000
+    for (;;) {
+      signal.throwIfAborted()
+      try { lease.exec('BEGIN EXCLUSIVE'); break }
+      catch (error) {
+        if ((error as { errcode?: number }).errcode !== 5) throw error
+        if (Date.now() >= until) return alreadyRunning
+        await wait(20)
       }
     }
-  }
+    const writer = await acquireDeskWriter(options.home)
+    const control = secret()
+    let running: RunningServer | undefined
+    let published = false
+    const door: ManagedDoor = {
+      authorize: header => typeof header === 'string' && secretFormat.test(header) &&
+        timingSafeEqual(Buffer.from(header), Buffer.from(control)),
+      stop,
+    }
+    const pending = `${file}.${process.pid}.tmp`
+    try {
+      signal.throwIfAborted()
+      // Close the home only once both leases are held. Agents inherit their usual umask.
+      await chmod(options.home, 0o700).catch(() => { process.umask(0o077) })
+      const key = options.unlock
+        ? await openHostKey(options.home, await receivePassphrase(signal), signal)
+        : undefined
+      signal.throwIfAborted()
+      try {
+        running = await options.serveHost(door, key, writer)
+        const record: OwnerState = { version: options.version, protocolVersion: PROTOCOL_VERSION,
+          port: running.port, token: running.token, unlocked: key !== undefined, pid: process.pid, control }
+        await writeFile(pending, JSON.stringify(record) + '\n', { mode: 0o600, flag: 'wx' })
+        await rename(pending, file)
+        published = true
+        if (process.connected) process.send?.('ready', () => {})
+        await stopping
+        return null
+      } catch { return startFailed }
+    } catch (error) {
+      if (signal.aborted) return startStopped
+      if (!process.connected) return startFailed
+      throw error
+    } finally {
+      try { await running?.close() }
+      finally {
+        // Status disappearance is the stop acknowledgement. Leave it in place
+        // until the writer is released, and retain management through cleanup.
+        await writer.release()
+        await rm(pending, { force: true })
+        if (published) await rm(file, { force: true })
+      }
+    }
+  } finally { lease.close() }
 }
 
 export const managedHostCommand = async (options: Options): Promise<number> => {

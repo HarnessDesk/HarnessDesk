@@ -723,7 +723,8 @@ token gates. The packaged window, development window and native rigs load
 the server's own origin; the UI's standalone dev server has no host proxy.
 
 A Machines window runs the same host and UI on the other machine. The
-background entry point takes a SQLite write lock for its data directory and
+background entry point takes a SQLite management lock before the desk writer
+lock and holds it until the writer has been released. It
 publishes its loopback port, version, wire version and launch token in an
 owner-only state file after startup. An authenticated loopback control request
 proves the state is live and lets the local launcher ask the process to stop.
@@ -821,6 +822,10 @@ last turn ran on), `team/`, `acp-registry.json`, `downloads/`,
 `attachment-trust.json` and `attachments/seats/` (a person's local approvals
 and every Seat's frozen attachment history), and `goals/memory-archive/`
 (retained citation snapshots, beside `goals/` itself).
+
+The desktop and standalone host take `desk-writer.lock` before opening
+the session database or writing application state. A launch refused because
+another desk owns it leaves its writer lock and application state alone.
 
 The state store records successful host-created chat folders independently of
 the configured chats location. Their paths, including canonical aliases, are

@@ -411,7 +411,7 @@ import {
 import { importMigrationSeats, migrateDesk } from './goals/migration.js'
 import { documentOf, GoalStore, restoredLane, type GoalDocument } from './goals/store.js'
 import type { GoalOperation } from './goals/operations.js'
-import { acquireDeskWriter } from './goals/writer-lease.js'
+import { acquireDeskWriter, type DeskWriter } from './goals/writer-lease.js'
 import { carryCardWork } from './card-claims.js'
 import { declinedRequest, Team, type TeamPeer, type TeamSender, type TeamTurnFailure } from './team.js'
 import { transcriptSessionFacts, TranscriptSaveRefusedError, TranscriptStore } from './transcripts.js'
@@ -768,6 +768,8 @@ export interface DirectoryPickOptions {
 }
 
 export interface HostOptions {
+  /** The launcher holds this writer from before construction through shutdown. */
+  readonly deskWriter?: DeskWriter
   readonly quietRunClock?: QuietRunClock
   readonly computer?: ComputerControl
   /** This computer's apps on a paired phone; the phone link attaches to it while Mobile is on. */
@@ -1480,7 +1482,7 @@ export class Host {
   /** Triggers: consent, monitoring, admission, budgets and named waits. See `intake/plane.ts`. */
   readonly #intake: IntakePlane
   readonly #turnInsight = new InsightContexts()
-  #goalWriter: Awaited<ReturnType<typeof acquireDeskWriter>> | null = null
+  #goalWriter: DeskWriter | null = null
   #goalsReady = false
   #publishingTeamProjection = false
   /**
@@ -4193,12 +4195,14 @@ export class Host {
   async start(): Promise<void> {
     if (this.#disposed) return
     this.#startCalled = true
-    const writer = await acquireDeskWriter(this.#state.directory)
-    if (this.#disposed) {
-      await writer.release()
-      return
+    if (!this.options.deskWriter) {
+      const writer = await acquireDeskWriter(this.#state.directory)
+      if (this.#disposed) {
+        await writer.release()
+        return
+      }
+      this.#goalWriter = writer
     }
-    this.#goalWriter = writer
     await this.#state.load()
     if (this.#disposed) return
     const shellFolder = this.#state.state.workspaces[0]?.realPath ?? this.#state.state.workspaces[0]?.path

@@ -10985,8 +10985,15 @@ On Linux and macOS the lock records the boot so the next start can recognise it.
 - **Not told apart:** a machine cloned while it runs, a container that shares its
   host's process and time namespaces and has the same machine id, and a host that
   was frozen and restored in place, which keeps its number and has a new start.
-- **Still for a hand:** a cut while the first lock is being written, or while an old
-  one is being replaced. Both are short, and neither is guessed at.
+- **The first owner is published in one step where links are supported.** The
+  desk writes and flushes a private file beside the lock, then links it under
+  the lock name exclusively. Where links are unavailable, it publishes a
+  nonempty directory containing the complete owner record in one rename.
+  A cut before publication can leave a staging entry that the next owner can
+  clear when its process has ended.
+- **Recovery is serialized by a SQLite lock.** The OS releases it when the
+  recovering process exits. An unreadable lock or an older recovery folder
+  without an owner still needs a person to verify that the desk is closed.
 
 ## A newer host replaces a stopped one, from beside it — 2026-12-24
 

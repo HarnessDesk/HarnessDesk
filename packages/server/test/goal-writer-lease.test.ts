@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdir, readFile, readdir, realpath, rename, stat, writeFile, type FileHandle } from 'node:fs/promises'
+import fs, { lstat, mkdir, readFile, readdir, realpath, rename, stat, utimes, writeFile, type FileHandle } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { setTimeout as wait } from 'node:timers/promises'
 
 import { macStart, onMacDisk } from '../src/goals/writer-lease-mac.js'
 import { acquireDeskWriter, listMounts, onLocalDisk, processStart } from '../src/goals/writer-lease.js'
@@ -20,6 +22,137 @@ const running = async (t: TestContext): Promise<number> => {
 /** Two boots, as the kernel writes them. */
 const EARLIER = '0a1b2c3d-0000-4000-8000-000000000001', BOOT = '0a1b2c3d-0000-4000-8000-000000000002'
 
+for (const stage of ['before writing without links', 'during a partial write without links', 'after publishing without links', 'during recovery']) {
+  test(`a desk can reopen after startup is killed ${stage}`, { skip: process.platform === 'win32' }, async () => {
+    const home = tempDir('hd-goal-writer-interrupted-')
+    if (stage === 'during recovery') {
+      await writeFile(join(home, 'desk-writer.lock'), JSON.stringify({ version: 1, pid: 2147483647, token: 'dead', startedAt: 1 }))
+    }
+    const child = spawn(process.execPath, ['--input-type=module', '-e', `
+      import fs from 'node:fs/promises'
+      import { syncBuiltinESMExports } from 'node:module'
+      const stage = process.argv[2]
+      const fallback = stage !== 'during recovery'
+      let linkFailed = false
+      if (fallback) fs.link = async () => {
+        linkFailed = true
+        throw Object.assign(new Error('No links'), { code: 'EPERM' })
+      }
+      syncBuiltinESMExports()
+      const { acquireDeskWriter } = await import(${JSON.stringify(new URL('../src/goals/writer-lease.js', import.meta.url).href)})
+      await acquireDeskWriter(process.argv[1], async (handle, owner) => {
+        if (!fallback || (linkFailed && !stage.startsWith('after publishing'))) {
+          if (stage.startsWith('during a partial')) await handle.writeFile(owner.slice(0, 10))
+          await new Promise(() => process.send('interrupted', () => process.kill(process.pid, 'SIGSTOP')))
+        }
+        await handle.writeFile(owner)
+        await handle.sync()
+      })
+      await new Promise(() => process.send('interrupted', () => process.kill(process.pid, 'SIGSTOP')))
+    `, home, stage], { stdio: ['ignore', 'ignore', 'inherit', 'ipc'] })
+    const exit = once(child, 'exit')
+    try {
+      assert.equal((await once(child, 'message', { signal: AbortSignal.timeout(5000) }))[0], 'interrupted')
+      if (stage === 'during recovery') await stat(join(home, 'desk-writer-recovery'))
+      if (stage === 'during recovery' || stage.startsWith('after publishing')) {
+        await assert.rejects(acquireDeskWriter(home), /Another desk holds this state directory/)
+      }
+    } finally {
+      child.kill('SIGKILL')
+      assert.deepEqual(await exit, [null, 'SIGKILL'])
+    }
+    const retry = await acquireDeskWriter(home)
+    await retry.release()
+    await assert.rejects(stat(join(home, 'desk-writer.lock')), { code: 'ENOENT' })
+  })
+}
+
+test('a failed final flush gives back the writer and leaves a replacement alone', async t => {
+  const open = fs.open
+  for (const replacement of [false, true]) {
+    const home = tempDir('hd-goal-writer-flush-')
+    const file = join(home, 'desk-writer.lock')
+    const before = await lstat(home)
+    const full = Object.assign(new Error('Final directory flush failed'), { code: 'ENOSPC' })
+    const mock = t.mock.method(fs, 'open', async (...args: Parameters<typeof open>) => {
+      const handle = await open(...args)
+      if (args[0] === home && args[1] === 'r' && (await handle.stat()).ino === before.ino) {
+        handle.sync = async () => {
+          if (replacement) {
+            const owner = JSON.parse(await readFile(file, 'utf8'))
+            await writeFile(file, JSON.stringify({ ...owner, token: 'replacement' }))
+          }
+          throw full
+        }
+      }
+      return handle
+    })
+    syncBuiltinESMExports()
+    try { await assert.rejects(acquireDeskWriter(home), full) }
+    finally { mock.mock.restore(); syncBuiltinESMExports() }
+    if (replacement) assert.equal(JSON.parse(await readFile(file, 'utf8')).token, 'replacement')
+    else {
+      await assert.rejects(stat(file), { code: 'ENOENT' })
+      const retry = await acquireDeskWriter(home)
+      await retry.release()
+    }
+  }
+})
+
+test('a desk can reopen after startup is killed during the disk probe', { skip: process.platform === 'win32' }, async () => {
+  const home = tempDir('hd-goal-writer-cut-')
+  const start = { space: 'test machine', boot: BOOT, tick: '90' }
+  const child = spawn(process.execPath, ['--input-type=module', '-e', `
+    const { acquireDeskWriter } = await import(${JSON.stringify(new URL('../src/goals/writer-lease.js', import.meta.url).href)})
+    await acquireDeskWriter(process.argv[1], undefined, async () => (${JSON.stringify(start)}), () => new Promise(() => {
+      process.send('probing', () => process.kill(process.pid, 'SIGSTOP'))
+    }))
+  `, home], { stdio: ['ignore', 'ignore', 'inherit', 'ipc'] })
+  const exit = once(child, 'exit')
+  try {
+    const [stage] = await once(child, 'message', { signal: AbortSignal.timeout(5000) })
+    assert.equal(stage, 'probing')
+  } finally {
+    child.kill('SIGKILL')
+    await exit
+  }
+  assert.deepEqual(await exit, [null, 'SIGKILL'])
+
+  const next = await acquireDeskWriter(home, undefined, async () => start, async () => true)
+  try { assert.deepEqual(await readdir(home), ['desk-writer.lock']) }
+  finally { await next.release() }
+  assert.deepEqual(await readdir(home), [])
+})
+
+test('a concurrent startup can take the lease during a pending write and keep it', async () => {
+  const home = tempDir('hd-goal-writer-race-')
+  let offer!: () => void
+  let finish!: () => void
+  const offered = new Promise<void>(resolve => { offer = resolve })
+  const finishing = new Promise<void>(resolve => { finish = resolve })
+  const first = acquireDeskWriter(home, async (handle, text) => {
+    offer()
+    await finishing
+    await handle.writeFile(text)
+    await handle.sync()
+  })
+  try {
+    await Promise.race([offered, first])
+    const second = await acquireDeskWriter(home)
+    try {
+      const lock = join(home, 'desk-writer.lock')
+      const owner = await readFile(lock, 'utf8')
+      finish()
+      await assert.rejects(first, /Another desk holds this state directory/)
+      assert.equal(await readFile(lock, 'utf8'), owner)
+      assert.deepEqual(await readdir(home), ['desk-writer.lock'])
+    } finally { await second.release() }
+  } finally {
+    finish()
+    await first.then(lease => lease.release(), () => {})
+  }
+})
+
 test('a second writer refuses and an ordinary release admits the next one', async () => {
   const home = tempDir('hd-goal-writer-')
   const first = await acquireDeskWriter(home)
@@ -27,6 +160,78 @@ test('a second writer refuses and an ordinary release admits the next one', asyn
   await first.release()
   const second = await acquireDeskWriter(home)
   await second.release()
+})
+
+test('a home without hard links opens and keeps out a second writer', async t => {
+  const unsupported = ['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EMLINK']
+  if (process.platform === 'win32') unsupported.push('EISDIR')
+  let linkError = ''
+  const links = t.mock.method(fs, 'link', async () => {
+    throw Object.assign(new Error('Link failed'), { code: linkError })
+  })
+  syncBuiltinESMExports()
+  try {
+    for (const code of unsupported) {
+      linkError = code
+      const home = tempDir('hd-goal-writer-no-links-')
+      const file = join(home, 'desk-writer.lock')
+      const start = { space: 'test machine', boot: BOOT, tick: '90' }
+      let probes = 0
+      const first = await acquireDeskWriter(home, undefined, async () => start, async () => {
+        ++probes
+        await assert.rejects(stat(file), { code: 'ENOENT' })
+        return false
+      })
+      try {
+        assert.equal(probes, 1, code)
+        assert.deepEqual(await readdir(home), ['desk-writer.lock'], code)
+        const ownerFile = join(file, 'owner')
+        const owner = await readFile(ownerFile, 'utf8')
+        assert.equal(JSON.parse(owner).pid, process.pid, code)
+        await assert.rejects(acquireDeskWriter(home), /Another desk holds this state directory/, code)
+        assert.equal(await readFile(ownerFile, 'utf8'), owner, code)
+      } finally { await first.release() }
+      assert.deepEqual(await readdir(home), [], code)
+    }
+    assert.equal(links.mock.callCount(), unsupported.length)
+    const racing = tempDir('hd-goal-writer-no-links-race-')
+    const attempts = await Promise.allSettled([acquireDeskWriter(racing), acquireDeskWriter(racing)])
+    const winners = attempts.filter(result => result.status === 'fulfilled')
+    try {
+      assert.equal(winners.length, 1)
+      const refusal = attempts.find(result => result.status === 'rejected')
+      assert.match(String(refusal?.reason), /Another desk holds this state directory/)
+    } finally { await Promise.all(winners.map(({ value }) => value.release())) }
+
+    const contested = tempDir('hd-goal-writer-no-links-legacy-')
+    const owner = JSON.stringify({ version: 1, pid: process.pid, token: 'other', startedAt: Date.now() })
+    links.mock.mockImplementationOnce(async (_from, to) => {
+      await writeFile(to, owner, { flag: 'wx' })
+      throw Object.assign(new Error('Link failed'), { code: 'EPERM' })
+    })
+    await assert.rejects(acquireDeskWriter(contested), /Another desk holds this state directory/)
+    assert.equal(await readFile(join(contested, 'desk-writer.lock'), 'utf8'), owner)
+    assert.deepEqual(await readdir(contested), ['desk-writer.lock'])
+
+    linkError = 'EIO'
+    const broken = tempDir('hd-goal-writer-link-io-')
+    await assert.rejects(acquireDeskWriter(broken), { code: 'EIO' })
+    assert.deepEqual(await readdir(broken), [])
+  } finally {
+    links.mock.restore()
+    syncBuiltinESMExports()
+  }
+})
+
+test('a writer finishing an initially empty lock keeps its home', async () => {
+  const home = tempDir('hd-goal-writer-filling-')
+  const file = join(home, 'desk-writer.lock')
+  await writeFile(file, '')
+  const owner = JSON.stringify({ version: 1, pid: process.pid, token: 'running', startedAt: Date.now() })
+  const published = wait(250).then(() => writeFile(file, owner))
+  try { await assert.rejects(acquireDeskWriter(home, undefined, async () => null), /Another desk holds this state directory/) }
+  finally { await published }
+  assert.equal(await readFile(file, 'utf8'), owner)
 })
 
 test('release never removes a lock whose token changed', async () => {
@@ -176,7 +381,7 @@ test('a free number that is given out again before the lock is taken over counts
   })
   await assert.rejects(acquireDeskWriter(home), /Another desk holds this state directory/)
   assert.equal(await readFile(file, 'utf8'), text)
-  assert.deepEqual(await readdir(home), ['desk-writer.lock'])
+  assert.deepEqual((await readdir(home)).sort(), ['.desk-writer-recovery.sqlite', 'desk-writer.lock'])
 })
 
 test('the disk is asked of the lock that is read, and of the one that is written before it says so', async t => {
@@ -309,7 +514,7 @@ test('another folder that comes in the place of this one while a lock is taken o
     await rename(home, other)
     await rename(aside, home)
     assert.equal(await readFile(file, 'utf8'), lock('left'), why)
-    assert.equal((await readdir(join(home, 'desk-writer-recovery'))).length, 1, why)
+    assert.ok((await readdir(home)).some(name => name.startsWith('.desk-writer-pending-')), why)
     await rename(join(home, 'desk-writer-recovery'), join(other, 'kept'))
   }
 })
@@ -320,15 +525,15 @@ test('a lock is replaced in one step, and stays when the new one cannot be writt
   const left = JSON.stringify({ version: 1, pid: 2147483647, token: 'dead', startedAt: 1 })
   await writeFile(file, left)
   await assert.rejects(acquireDeskWriter(home, async () => { throw new Error('disk full') }), /disk full/)
-  assert.deepEqual(await readdir(home), ['desk-writer.lock'])
+  assert.deepEqual((await readdir(home)).sort(), ['.desk-writer-recovery.sqlite', 'desk-writer.lock'])
   assert.equal(await readFile(file, 'utf8'), left)
   const lease = await acquireDeskWriter(home, async (handle, text) => {
     assert.equal(await readFile(file, 'utf8'), left)
     await handle.writeFile(text)
   })
-  assert.deepEqual(await readdir(home), ['desk-writer.lock'])
+  assert.deepEqual((await readdir(home)).sort(), ['.desk-writer-recovery.sqlite', 'desk-writer.lock'])
   await lease.release()
-  assert.deepEqual(await readdir(home), [])
+  assert.deepEqual(await readdir(home), ['.desk-writer-recovery.sqlite'])
 })
 
 test('a disk that does not answer holds no start up, and is not a local one', { timeout: 20_000 }, async t => {
@@ -394,7 +599,7 @@ test('a Mac needs a different valid boot on the same local disk, never a differe
   await writeFile(file, lock(earlier))
   await assert.rejects(acquire(false), /Another desk holds/)
   await (await acquire()).release()
-  assert.deepEqual(await readdir(home), [])
+  assert.deepEqual(await readdir(home), ['.desk-writer-recovery.sqlite'])
 })
 
 test('on a Mac only a volume of a disk that it has itself is a local one', async () => {
@@ -474,9 +679,16 @@ test('on Linux a lock says which process really took it, and one with its number
 test('malformed ownership and an existing recovery directory are never removed on age', async () => {
   const home = tempDir('hd-goal-writer-bad-')
   const file = join(home, 'desk-writer.lock')
-  await writeFile(file, '{ broken')
-  await assert.rejects(acquireDeskWriter(home))
-  assert.equal(await readFile(file, 'utf8'), '{ broken')
+  for (const unreadable of ['', '{ broken']) {
+    await writeFile(file, unreadable)
+    await utimes(file, 1, 1)
+    const began = performance.now()
+    await assert.rejects(acquireDeskWriter(home, undefined, async () => null), {
+      message: /The desk writer lock is unreadable\. If you are sure no desk uses this directory.*desk-writer\.lock/,
+    })
+    if (unreadable === '') assert.ok(performance.now() - began >= 1800, 'an empty lock gets time to finish writing')
+    assert.equal(await readFile(file, 'utf8'), unreadable)
+  }
   const stale = JSON.stringify({ version: 1, pid: 2147483647, token: 'dead', startedAt: 1 })
   await writeFile(file, stale)
   await mkdir(join(home, 'desk-writer-recovery'))
@@ -498,11 +710,18 @@ test('a lock replaced during the initial write is neither claimed nor removed', 
     const file = join(home, 'desk-writer.lock')
     const theirs = JSON.stringify({ version: 1, pid: process.pid, token: 'theirs', startedAt: 1 })
     await assert.rejects(acquireDeskWriter(home, async (handle, text) => {
-      await rename(file, join(home, 'aside'))
+      const [name] = await readdir(home)
+      assert.ok(name && name.startsWith('.desk-writer-pending-'))
+      const pending = join(home, name)
+      await rename(pending, join(home, 'aside'))
+      await writeFile(pending, 'Replacement staging file')
       await writeFile(file, theirs)
       if (fail) throw new Error('disk full')
       await handle.writeFile(text)
     }), fail ? /disk full/ : /changed/)
     assert.equal(await readFile(file, 'utf8'), theirs)
+    const pending = (await readdir(home)).find(name => name.startsWith('.desk-writer-pending-'))
+    assert.ok(pending)
+    assert.equal(await readFile(join(home, pending), 'utf8'), 'Replacement staging file')
   }
 })
