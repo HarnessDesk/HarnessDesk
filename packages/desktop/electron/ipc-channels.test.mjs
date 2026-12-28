@@ -37,7 +37,7 @@ const unique = (list) => [...new Set(list)]
 const mainReceives = unique(found(main, /ipcMain\.(?:on|handle)\('([^']+)'/g))
 const mainSends = unique(found(main, /(?:webContents\.send|guest\.postMessage)\('([^']+)'/g))
 const preloadSends = unique(found(preload, /ipcRenderer\.(?:send|invoke)\('([^']+)'/g))
-const preloadReceives = unique(found(preload, /ipcRenderer\.on\('([^']+)'/g))
+const preloadReceives = unique(found(preload, /(?:ipcRenderer\.on|shareIpc)\('([^']+)'/g))
 
 test('every channel the renderer speaks on is one the shell listens to', () => {
   assert.deepEqual(preloadSends, mainReceives)
