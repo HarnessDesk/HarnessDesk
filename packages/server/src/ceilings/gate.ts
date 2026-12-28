@@ -22,14 +22,14 @@ import {
   type WorkspaceAdmission,
 } from '@harnessdesk/protocol'
 
-import { admitToolWorkspace, askedByPlugin, callingPlugin, pluginCallNow, TOOL_CHECKOUT_CHANGED, toolCallSignal, toolCallWaiting, toolConsentQuestion, toolIsGated, toolWorkspaceFor, upstreamFrom, withToolCallSignal, withCallingPlugin, withToolWorkspace, withUpstreamConsent } from '@harnessdesk/cordis-host'
+import { admitToolWorkspace, askedByPlugin, callingPlugin, DESK_TOOL_INSPECTION, pluginCallNow, TOOL_CHECKOUT_CHANGED, toolCallSignal, toolCallWaiting, toolConsentQuestion, toolIsGated, toolWorkspaceFor, upstreamFrom, withToolCallSignal, withCallingPlugin, withToolWorkspace, withUpstreamConsent, type DeskHookInvocation } from '@harnessdesk/cordis-host'
 
 import type { ConsentGate } from '../consent/gate.js'
 import type { GrantResolution } from '../grants/resolve.js'
 import { canonicalPath } from '../path-identity.js'
 import type { TurnCause } from './cause.js'
 import { HOLD_WAIT_MS } from './hold.js'
-import { beyondFolders, installedPluginRefusal, publishesToForge, TOOL_WORDS, toolCeiling } from './tools.js'
+import { beyondFolders, deskToolInspects, installedPluginRefusal, publishesToForge, TOOL_WORDS, toolCeiling } from './tools.js'
 
 /** What the tool gate needs from the host. */
 export interface CeilingGatePort {
@@ -459,12 +459,16 @@ export class GatedRegistry implements CapabilityRegistry {
     const changed = { ok: false, reason: TOOL_CHECKOUT_CHANGED } as const
     const active = (owner: string) => this.inner.plugins().find(plugin => plugin.instanceId === owner && plugin.enabled && plugin.state.type === 'active')
     const hostOwned = !registration || registration.owner === DESK_HOST_TOOL_OWNER
-    const target = !hostOwned && active(registration.owner)
+    const target = hostOwned ? undefined : active(registration.owner)
     if ((!hostOwned && !target) || !targetCurrent() || toolCallSignal()?.aborted) return refusal()
     const owner = target ? { plugin: target.identity.id, pluginName: target.identity.name, actions: target.actions ?? [] } : deskTool
     const rejected = registration && await this.approval?.refusal?.(registration.id, scope)
     if (rejected) return { ok: false, reason: rejected }
-    const verdict = await this.inner.runHooks({ event: 'preToolUse', toolName: tool.name, arguments: copyToolArguments(args), scope })
+    const invocation: DeskHookInvocation = {
+      event: 'preToolUse', toolName: tool.name, arguments: copyToolArguments(args), scope,
+      [DESK_TOOL_INSPECTION]: !!registration && deskToolInspects(registration, target, args),
+    }
+    const verdict = await this.inner.runHooks(invocation)
     if (verdict.decision === 'deny') return { ok: false, reason: verdict.reason }
 
     const gated = toolIsGated(tool)
@@ -558,6 +562,7 @@ export class GatedRegistry implements CapabilityRegistry {
   async #dispatch(tool: ToolContribution, args: unknown, scope: ScopeQuery, delegated?: true): Promise<ToolResult> {
     if (toolCallSignal()?.aborted) return { ok: false, error: hookRefusal(tool.name) }
     const gate = this.gate()
+    const plugin = this.inner.plugins().find(one => one.instanceId === tool.owner)
     const run = async (access?: ToolAccess): Promise<ToolResult> => {
       const reviewed = await this.#review(tool, args, scope,
         () => !gate?.closedFor(scope) && this.inner.list('tool', scope).some(entry => sameRegistration(tool, entry)),
@@ -565,12 +570,15 @@ export class GatedRegistry implements CapabilityRegistry {
       if (!reviewed.ok) return { ok: false, error: reviewed.reason }
       // Nobody waits for these, so a call one plugin made is over before they ask for anything. They have one of their own.
       const behind = pluginCallNow()
-      const after = () => this.inner.runHooks({ event: 'postToolUse', toolName: tool.name, arguments: copyToolArguments(args), result: reviewed.result, scope })
+      const invocation: DeskHookInvocation = {
+        event: 'postToolUse', toolName: tool.name, arguments: copyToolArguments(args), result: reviewed.result, scope,
+        [DESK_TOOL_INSPECTION]: deskToolInspects(tool, plugin, args),
+      }
+      const after = () => this.inner.runHooks(invocation)
       void (behind ? withCallingPlugin(behind.caller, after, { called: behind.called }) : after()).catch(() => {})
       return reviewed.result
     }
     if (!gate) return run()
-    const plugin = this.inner.plugins().find(one => one.instanceId === tool.owner)
     const beyond = beyondFolders(tool, plugin)
     const call: GatedCall = {
       startedAt: Date.now(), tool: tool.name, args, needs: toolCeiling(tool, plugin), scope, publishes: publishesToForge(tool, plugin),
