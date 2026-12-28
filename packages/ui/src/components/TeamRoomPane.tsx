@@ -1203,7 +1203,9 @@ export const TeamRoomPane = ({
     const key = seat.key
     const stopped = seat.record.closed != null
     // A Run that is stopped closes every Seat it had. One whose cards were all done had finished before that.
-    const cards = stopped ? runs.flatMap(run => run.rounds.flatMap(round => round.cards.filter((_, index) => round.seats[index] === seat.record.id))) : []
+    // The seating itself says who held a card last: a Seat that took over from one out of quota is only added to its round.
+    const cards = stopped ? runs.flatMap(run => run.rounds.flatMap(round => round.cards.filter((card, index) =>
+      (run.operations.find(one => one.kind === 'seat' && one.card === card)?.seat ?? round.seats[index]) === seat.record.id))) : []
     const finished = cards.length > 0 && cards.every(id => intents.find(one => one.id === id)?.state === 'done')
     const stoppedReason = stopped ? 'This Seat is stopped. Open its conversation to read the kept history.' : undefined
     const refusal = key === null ? 'Conversation not kept' : member?.unavailable

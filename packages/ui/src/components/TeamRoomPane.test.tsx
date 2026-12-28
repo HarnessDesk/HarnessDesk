@@ -3478,6 +3478,21 @@ it('says Done of a Seat that had finished its card when the Run was stopped, and
   expect(said('Reviewer')).toMatch(/· Stopped$/)
 })
 
+it('says Done of the Seat that took a card over from one out of quota, and not of the one that left it', async () => {
+  const card = state.intents[0]!
+  const execution: FlowExecution = { version: 2, id: 'stopped-run', goal: ROOM, document: FLOW_DOCUMENT, state: 'stopped', end: { kind: 'stopped', by: 'person' },
+    reason: 'You stopped this Run.', operations: [{ key: 'seat:1', kind: 'seat', state: 'finished', card: 81, seat: 'seat-2' }], legacyRun: null, rounds: [
+      // The Seat that takes over is added behind the one it takes over from.
+      { n: 1, role: 'writer', cards: [81], seats: ['seat-1', 'seat-2'], state: 'closed', cause: 'seed', evidence: [] },
+    ] }
+  const { store } = rig(undefined, undefined, { intents: [{ ...card, id: 81, state: 'done' }] },
+    { ...stoppedGoal(), members: stoppedGoal().members.map(one => ({ ...one, closed: { at: 3 } })) } as unknown as GoalView, new Map([[execution.id, execution]]))
+  await render(store)
+  const said = (name: string) => row(name).closest('[data-slot="list-row"]')?.getAttribute('aria-label')
+  expect(said('Writer')).toMatch(/· Stopped$/)
+  expect(said('Reviewer')).toMatch(/· Done$/)
+})
+
 it('keeps the question open and says why when a Seat could not be stopped', async () => {
   const { store } = rig(undefined, undefined, {}, seatGoal())
   vi.mocked(store.stopSeat).mockRejectedValueOnce(new Error('Card storage unavailable.'))
