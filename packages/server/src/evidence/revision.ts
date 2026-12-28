@@ -91,6 +91,16 @@ export interface Revision {
    * nothing to diff against and must never refuse on its account.
    */
   readonly dirtyPaths: readonly string[] | null
+  /**
+   * `dirtyPaths` by the files' own names, for a person to read, and null when it is. `dirtyPaths` keeps the
+   * spelling claim snapshots on disk are compared in, which cuts a name that has ` -> ` in it.
+   */
+  readonly dirtyNames: readonly string[] | null
+  /**
+   * Beside each of `dirtyNames`, the name it was renamed from, which is not committed either; null for a file that
+   * was not renamed (a copy's source stays where it was). Null as a whole when `dirtyNames` is.
+   */
+  readonly dirtyFrom: readonly (string | null)[] | null
   /** Whether a file git tracks is changed, staged or not, from that same read. True when the read failed: unknown is never clean. */
   readonly trackedDirty: boolean
 }
@@ -116,6 +126,30 @@ const pathOfStatusLine = (line: string): string => {
   const rest = line.slice(3)
   const arrow = rest.indexOf(' -> ')
   return arrow === -1 ? rest : rest.slice(arrow + 4)
+}
+
+const ESCAPES: Readonly<Record<string, string>> = { a: '\x07', b: '\b', t: '\t', n: '\n', v: '\v', f: '\f', r: '\r' }
+
+/** A name as it is, out of Git's C-style quoting. Octal escapes are the bytes of its UTF-8 spelling. */
+const unquoted = (shown: string): string => !shown.startsWith('"') ? shown : shown.slice(1, -1).replace(
+  /((?:\\[0-7]{3})+)|\\(.)/g,
+  (_escape, octal: string | undefined, char: string) => octal === undefined
+    ? ESCAPES[char] ?? char
+    : Buffer.from(octal.split('\\').slice(1).map((byte) => parseInt(byte, 8))).toString('utf8'),
+)
+
+/**
+ * The names on one status line: the file's own, and the old one of a rename. Only a rename's line, and a copy's,
+ * name two files: elsewhere ` -> ` is part of a name. Git quotes a name with a space in it, so an old name is one
+ * quoted string or holds no space; any other blank in either name, a Unicode line separator too, is part of it.
+ */
+const namesOfStatusLine = (line: string): { readonly name: string; readonly from: string | null } => {
+  const status = line.slice(0, 2)
+  const rest = line.slice(3)
+  const pair = /[RC]/.test(status) ? /^("(?:\\.|[^"\\])*"|[^ ]+) -> (.*)$/s.exec(rest) : null
+  return pair
+    ? { name: unquoted(pair[2]!), from: status.includes('R') ? unquoted(pair[1]!) : null }
+    : { name: unquoted(rest), from: null }
 }
 
 /**
@@ -191,6 +225,7 @@ export const revisionAt = async (cwd: string, head: Sha): Promise<Revision> => {
   const status = await gitOr(cwd, ['status', '--porcelain=v1', '--untracked-files=normal'])
   const lines = status === null ? null : status.split('\n').filter((line) => line.trim() !== '')
   const paths = lines && lines.map(pathOfStatusLine)
+  const names = lines === null || lines.length > DIRTY_PATHS_CAP ? null : lines.map(namesOfStatusLine)
   return {
     head,
     branch,
@@ -198,6 +233,8 @@ export const revisionAt = async (cwd: string, head: Sha): Promise<Revision> => {
     dirtyFiles: paths?.length ?? null,
     // Past the cap, the count above stays real; only the list itself is dropped (DIRTY_PATHS_CAP).
     dirtyPaths: paths === null || paths.length > DIRTY_PATHS_CAP ? null : paths,
+    dirtyNames: names && names.map(({ name }) => name),
+    dirtyFrom: names && names.map(({ from }) => from),
     trackedDirty: lines === null || lines.some((line) => !line.startsWith('??')),
   }
 }

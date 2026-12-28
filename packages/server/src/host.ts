@@ -2936,8 +2936,8 @@ export class Host {
       providerOf: (runtime, cwd) => this.#providerOf(runtime, cwd),
       checkoutPath: previewCheckout,
       seatProjectProblem: (root, cwd, isolate, commits) => this.#teamSeatProjectProblem(root, cwd, isolate, commits === true),
-      checkoutBranch: async (cwd) => {
-        try { const revision = await revisionOf(await realpath(cwd)); return revision ? revision.branch : undefined } catch { return undefined }
+      checkoutState: async (cwd) => {
+        try { return await revisionOf(await realpath(cwd)) } catch { return null }
       },
       pluginToolsProblem: async (runtimeName, root, lane) => {
         const runtime = this.#runtimes.get(runtimeId(runtimeName))
@@ -2959,7 +2959,8 @@ export class Host {
         if (!sameCanonicalPath(board.root, root)) throw new Error('This Team belongs to another project.')
         const dispatch = this.#goals.canDispatch(earlier.goal)
         if (!dispatch.ok) throw new Error(dispatch.reason)
-        return { team: earlier.goal, cwd: board.cwd ?? board.root }
+        const pinned = this.#goalStore.read(earlier.goal).goal.at !== undefined
+        return { team: earlier.goal, cwd: board.cwd ?? board.root, ...(pinned ? { pinned: true as const } : {}) }
       },
       // A front-door token's target, read again from git and the forge at Start: never the facts the preview saw.
       resolveTarget: async (context) => {

@@ -39,12 +39,57 @@ test('checkout marks ignore commits, detect a switch and return, and stay local 
   assert.equal(await checkoutMarkOf(dir), null, 'missing history is unknown')
 })
 
+test('an arrow is part of the name a person reads, and a claim snapshot keeps the spelling it has on disk', async () => {
+  const { dir, git } = await makeRepo()
+  await writeFile(join(dir, 'old -> name.md'), 'x\n')
+  await git('add', '-A')
+  await git('commit', '-q', '-m', 'named')
+  await git('mv', 'old -> name.md', 'new -> name.md')
+  await writeFile(join(dir, 'a -> b.md'), 'y\n')
+  const revision = await revisionOf(dir)
+  assert.deepEqual(revision?.dirtyNames, ['new -> name.md', 'a -> b.md'])
+  // Claims already on disk are compared in this spelling, so it does not change under them.
+  assert.deepEqual(revision?.dirtyPaths, ['name.md" -> "new -> name.md"', 'b.md"'])
+})
+
+test('a name Git quotes is read as it is, and a claim snapshot keeps Git’s spelling', async () => {
+  const { dir, git } = await makeRepo()
+  await git('config', 'core.quotePath', 'true')
+  await writeFile(join(dir, 'café.md'), 'x\n')
+  await git('add', '-A')
+  await git('commit', '-q', '-m', 'named')
+  await git('mv', 'café.md', '笔记.md')
+  await writeFile(join(dir, 'a "quote"\t\\303.txt'), 'y\n')
+  const revision = await revisionOf(dir)
+  assert.deepEqual(revision?.dirtyNames, ['笔记.md', 'a "quote"\t\\303.txt'])
+  assert.deepEqual(revision?.dirtyFrom, ['café.md', null])
+  assert.deepEqual(revision?.dirtyPaths, ['"\\347\\254\\224\\350\\256\\260.md"', '"a \\"quote\\"\\t\\\\303.txt"'])
+})
+
+test('the two names of a rename are told apart by Git’s space, not by any blank in a name', async () => {
+  const { dir, git } = await makeRepo()
+  // Unquoted, an ideographic space or a no-break space is part of the name Git prints.
+  await git('config', 'core.quotePath', 'false')
+  await writeFile(join(dir, 'a\u3000b\u00a0c.md'), 'x\n')
+  await git('add', '-A')
+  await git('commit', '-q', '-m', 'named')
+  await git('mv', 'a\u3000b\u00a0c.md', 'new.md')
+  const revision = await revisionOf(dir)
+  assert.deepEqual(revision?.dirtyNames, ['new.md'])
+  assert.deepEqual(revision?.dirtyFrom, ['a\u3000b\u00a0c.md'])
+  // Unquoted too, and a line break to a regular expression, though not to Git.
+  await git('mv', 'new.md', 'new\u2028and\u2029newer.md')
+  const again = await revisionOf(dir)
+  assert.deepEqual(again?.dirtyNames, ['new\u2028and\u2029newer.md'])
+  assert.deepEqual(again?.dirtyFrom, ['a\u3000b\u00a0c.md'])
+})
+
 test('a revision is the commit, the branch, and whether the tree holds changes not committed', async () => {
   const { dir, git } = await makeRepo()
   const head = await git('rev-parse', 'HEAD')
-  assert.deepEqual(await revisionOf(dir), { head, branch: 'main', dirty: false, dirtyFiles: 0, dirtyPaths: [], trackedDirty: false })
+  assert.deepEqual(await revisionOf(dir), { head, branch: 'main', dirty: false, dirtyFiles: 0, dirtyPaths: [], dirtyNames: [], dirtyFrom: [], trackedDirty: false })
   await writeFile(join(dir, 'new.txt'), 'x\n')
-  assert.deepEqual(await revisionOf(dir), { head, branch: 'main', dirty: true, dirtyFiles: 1, dirtyPaths: ['new.txt'], trackedDirty: false })
+  assert.deepEqual(await revisionOf(dir), { head, branch: 'main', dirty: true, dirtyFiles: 1, dirtyPaths: ['new.txt'], dirtyNames: ['new.txt'], dirtyFrom: [null], trackedDirty: false })
   await writeFile(join(dir, 'second.txt'), 'y\n')
   const both = await revisionOf(dir)
   assert.equal(both?.dirtyFiles, 2, 'each untracked file counts')

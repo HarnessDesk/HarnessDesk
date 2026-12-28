@@ -80,6 +80,19 @@ test('commit_work commits only what changed since the claim, and leaves what was
   })
 })
 
+test('commit_work leaves out a rename staged before a claim already on disk, though its old name holds an arrow', async (t) => {
+  const root = await repo(t)
+  await writeFile(join(root, 'a -> b.md'), 'a person’s\n')
+  await git(root, 'add', '-A')
+  await git(root, 'commit', '-q', '-m', 'arrow')
+  await git(root, 'mv', 'a -> b.md', 'new.md')
+  await writeFile(join(root, 'notes.md'), '# Notes\n')
+  // What a claim taken by an earlier desk recorded for that rename, and a resumed card still holds.
+  const done = await commitCardWork(root, ['b.md" -> new.md'], 'Write the notes')
+  assert.ok('commit' in done, JSON.stringify(done))
+  assert.deepEqual(done.paths, ['notes.md'])
+})
+
 test('commit_work leaves staged renames of pre-card edits out of ordinary commits', async (t) => {
   for (const source of ['a.txt', 'a -> café.txt', 'a "quote"\ttab.txt']) {
     await t.test(JSON.stringify(source), async (t) => {
