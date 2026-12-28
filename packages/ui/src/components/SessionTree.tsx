@@ -48,6 +48,7 @@ import { agentGroups, agentKey, agentKeyOf } from '../lib/accounts'
 import { measuredSessionFolder, missingSessionFolder, sessionFolderRecord } from '../lib/session-folders'
 import { folderName, groupByProject, groupHolding, isWorktreeSession, migratedRoots, newSessionRootOf, projectGroupRootOf, projectRootOf, roomGroupRootOf, seatProjectsOf, type ProjectGroup } from '../lib/projects'
 import { backgroundFailureLabel } from '../lib/tasks'
+import { countOf, wentWithPackages } from '../lib/archived'
 import { firstAsk, indexedSessionLabel, repeatedLabelNumbers } from '../lib/sessions'
 import { recreatableWorktree } from '../lib/session-worktree'
 import { seatLabelsOf, teamKeysOf } from '../lib/seat-names'
@@ -2099,11 +2100,12 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
   const deleteSelected = async () => {
     if (!bulkDelete?.length || !bulkDelete.every(row => snapshot.runtimes.find(runtime => runtime.id === row.runtime)?.capabilities.deleteHistory === 'trash') || bulkBusy) return
     setBulkBusy(true); setBulkError(null)
-    let kept = 0
+    let kept = 0, went = 0
     try {
       for (const row of bulkDelete) {
         const outcome = await store.deleteSession(row.id, row.runtime)
         if (outcome?.warning) kept++
+        if (outcome?.went) went++
         const key = String(sessionKey(row.runtime, row.id))
         setBulkDelete(current => current?.filter(one => String(sessionKey(one.runtime, one.id)) !== key) ?? null)
         setSelection(current => { const next = new Set(current); next.delete(key); return next })
@@ -2111,7 +2113,7 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
       setBulkDelete(null); clearSelection()
     } catch (error) { setBulkError(error instanceof Error ? error.message : String(error)) }
     finally {
-      if (kept > 0) store.resultNotice('info', `${kept} worktree${kept === 1 ? '' : 's'} stayed. Review them in Archive.`)
+      if (kept > 0 || went > 0) store.resultNotice('info', [went > 0 && wentWithPackages(went), kept > 0 && `${countOf(kept)} stayed. Review ${kept === 1 ? 'it' : 'them'} in Archive.`].filter(Boolean).join(' '))
       setBulkBusy(false)
     }
   }

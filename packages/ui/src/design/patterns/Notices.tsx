@@ -660,6 +660,16 @@ export interface InboxWaiting {
   readonly onOpen?: () => void
 }
 
+/** An archived conversation that still runs something. The inbox is the one place that shows it, and the way to stop it. */
+export interface InboxRunning {
+  readonly id: string
+  readonly title: string
+  /** What runs, in words. */
+  readonly detail: string
+  readonly stopping: boolean
+  readonly onStop: () => void
+}
+
 /**
  * The inbox: messages kept until they are cleared, newest first, under
  * day headings. A compact title row expands into details and actions,
@@ -785,11 +795,11 @@ export const InboxPanel = ({
   side = 'right',
   size = 'icon-sm',
   ...list
-}: Parameters<typeof InboxList>[0] & { side?: 'top' | 'right' | 'bottom' | 'left'; size?: 'icon-sm' | 'icon-xs'; waiting?: readonly InboxWaiting[]; failures?: readonly InboxWaiting[]
+}: Parameters<typeof InboxList>[0] & { side?: 'top' | 'right' | 'bottom' | 'left'; size?: 'icon-sm' | 'icon-xs'; waiting?: readonly InboxWaiting[]; failures?: readonly InboxWaiting[]; running?: readonly InboxRunning[]
   /** How many things need the person, as the desk counts them; a row can stand for more than one. Defaults to the rows. */
   needs?: number }) => {
   const unread = list.messages.filter((message) => !message.read).length, needs = list.needs ?? list.waiting?.length ?? 0
-  const said = [needs ? `${needs} need${needs === 1 ? 's' : ''} you` : '', unread ? `${unread} unread` : '', list.failures?.length ? `${list.failures.length} with failed background tasks` : ''].filter(Boolean).join(', ')
+  const said = [needs ? `${needs} need${needs === 1 ? 's' : ''} you` : '', unread ? `${unread} unread` : '', list.failures?.length ? `${list.failures.length} with failed background tasks` : '', list.running?.length ? `${list.running.length} archived and still running` : ''].filter(Boolean).join(', ')
   const name = said ? `Inbox, ${said}` : 'Inbox'
   return (
     <Popover

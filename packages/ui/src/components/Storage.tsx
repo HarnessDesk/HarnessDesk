@@ -20,7 +20,8 @@ export const StorageSection = () => {
   const store = useStore(), snapshot = useSnapshot()
   const usageRevision = useRef(0)
   const [usage, setUsage] = useState<StorageUsage | null>(null)
-  const [kept, setKept] = useState<readonly StorageKeptWorktree[]>([])
+  /** Null until it was read. */
+  const [kept, setKept] = useState<readonly StorageKeptWorktree[] | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [age, setAge] = useState<30 | 60 | 90>(30)
   const [preview, setPreview] = useState<StorageCleanupPreview | null>(null)
@@ -131,10 +132,10 @@ export const StorageSection = () => {
         </span>
       ) : undefined} />
       <Row title="Worktrees" titleChip={usage?.worktrees.kept ? <Chip size="sm" tone="warning">{usage.worktrees.kept} kept</Chip> : undefined} reading={worktreesValue()}
-        control={usage && usage.worktrees.kept > kept.length ? <Button variant="outline" size="sm" title="Show the kept worktrees in Archive"
-          onClick={() => store.openDestination({ kind: 'settings', route: { kind: 'section', section: 'archive', focus: 'kept-worktrees' } })}>Review…</Button> : undefined} />
+        control={usage && kept && usage.worktrees.kept > kept.length ? <Button variant="outline" size="sm"
+          onClick={() => store.openDestination({ kind: 'settings', route: { kind: 'section', section: 'archive', focus: 'kept-worktrees' } })}>Show in Archive</Button> : undefined} />
     </Rows>
-    {!!kept.length && <>
+    {!!kept?.length && <>
       <SectionHead level="label" name="Kept worktrees" />
       <Rows>{kept.map(row => <Row key={row.path} title={<span title={inventoryTitle(row)}>{sessionLabel(row.title, null)}</span>} control={<>
         <RowValue><span title={row.path}><MiddleTruncate>{row.path}</MiddleTruncate></span></RowValue>

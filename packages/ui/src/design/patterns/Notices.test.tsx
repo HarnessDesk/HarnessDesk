@@ -328,6 +328,21 @@ it('lists what the desk says needs the person above the kept messages, counts it
   expect(opened).toHaveBeenCalledTimes(1)
 })
 
+it('lists what still runs for an archived conversation, with its Stop, and says at once that it was pressed', async () => {
+  const stop = vi.fn(), row = { id: 'agent:one', title: 'Greeting test', detail: 'Its terminal still runs python3.', stopping: false, onStop: stop }
+  await act(async () => root.render(<InboxPanel messages={[]} running={[row]} />))
+  expect(host.querySelector('[data-slot="inbox-button"]')?.textContent).toBe('Inbox, 1 archived and still running')
+  await act(async () => { host.querySelector<HTMLButtonElement>('button')!.click() })
+  const item = () => [...document.querySelectorAll<HTMLButtonElement>('[data-popup-kind="wide-menu"] [role^="menuitem"]')][0]!
+  expect(item().textContent).toBe('Stop “Greeting test”Its terminal still runs python3.')
+  expect(document.querySelector('[data-popup-kind="wide-menu"]')?.textContent).not.toContain('Nothing kept yet')
+  await act(async () => { item().click() })
+  expect(stop).toHaveBeenCalledOnce()
+  await act(async () => root.render(<InboxPanel messages={[]} running={[{ ...row, stopping: true }]} />))
+  expect(item().textContent).toContain('Stopping “Greeting test”…')
+  expect(item().getAttribute('aria-disabled') ?? String(item().disabled)).toBe('true')
+})
+
 it('says kept messages stay until cleared only when there are kept messages or nothing at all', async () => {
   await act(async () => root.render(<InboxPanel messages={[]} waiting={[{ id: 'lead', title: 'Dex is waiting for you' }]} />))
   await act(async () => { host.querySelector<HTMLButtonElement>('button')!.click() })

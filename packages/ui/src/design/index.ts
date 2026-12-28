@@ -153,6 +153,7 @@ export {
   type DecisionChoice,
   type InboxMessage,
   type InboxWaiting,
+  type InboxRunning,
   type NoticeAct,
   type NoticeMessage,
   type NoticeSurface,

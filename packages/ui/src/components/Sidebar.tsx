@@ -247,7 +247,7 @@ export const Sidebar = ({
   <LeftColumn active={active} top={<>{top}{(layout === 'standard' || !explorerShown) && brand}</>} head={<><LeftColumnModeHead hidden={Boolean(settings) || explorerShown}>{sessionsHead}</LeftColumnModeHead>{!settings && <SidebarNotices />}</>}
     body={<>{sessionsBody}{explorerShown && <Explorer session={explorerSession} />}{settings && <SettingsNavigation section={settings.section} onSection={settings.onSection} onBack={settings.onBack} />}</>}
     panels={<Slot name="sidebar.panel" />} panelsHidden={Boolean(settings) || explorerShown}
-    footer={<><SidebarUpdate /><AccountFooter notifications={<InboxPanel side="top" size="icon-sm" messages={inbox} waiting={waiting.rows} needs={waiting.needs} failures={waiting.failures}
+    footer={<><SidebarUpdate /><AccountFooter notifications={<InboxPanel side="top" size="icon-sm" messages={inbox} waiting={waiting.rows} needs={waiting.needs} failures={waiting.failures} running={waiting.running}
       onOpen={id => store.markInboxRead(id)} onMarkAllRead={() => store.markInboxRead(null)}
       onClear={() => store.clearInbox()} />}
       onOpenSettings={onOpenSettings}

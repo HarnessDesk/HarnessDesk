@@ -119,6 +119,10 @@ const onlyPackages = async (_method: string, { sessionId }: { sessionId: string 
   ({ modified: false, own: [], ownCount: 0, holdsRepository: false, detached: false, inUse: false, stamp: sessionId })
 const rowOf = (title: string) => [...container.querySelectorAll<HTMLElement>('[data-slot="row"]')].find(row => row.textContent?.includes(title))!
 
+const keptSection = () => container.querySelector('section[aria-label="Kept worktrees"]')!
+/** Disabled, but still where the keyboard is. */
+const off = (one: Element | undefined | null) => one?.getAttribute('aria-disabled') === 'true' || (one as HTMLButtonElement | null)?.disabled === true
+
 it('keeps every row in its place while the archive is read again', async () => {
   const { request, change } = await mount([runtime('fake', 'Demo Agent')], { fake: [summary('one', 'fake'), summary('two', 'fake')] })
   const row = rowOf('Conversation two'), search = container.querySelector('input')!
@@ -187,7 +191,7 @@ it('does not look into the same kept worktrees again on every change of the inde
   await act(async () => { window.dispatchEvent(new Event('focus')) })
   expect(reviews()).toBe(4)
   expect(container.textContent).not.toContain('Checking…')
-  expect(button('Discard 2')?.disabled).toBe(false)
+  expect(off(button('Discard 2'))).toBe(false)
 })
 
 it('opens at the kept worktrees when Storage sent the person there', async () => {
@@ -206,7 +210,7 @@ it('lists kept worktrees together while their sizes are still loading', async ()
   const list = container.querySelector('section[aria-label="Kept worktrees"]')
   expect(list?.textContent ?? '').toContain('Conversation one')
   expect(list?.textContent ?? '').toContain('Conversation two')
-  expect(button('Discard')?.disabled).toBe(true)
+  expect(off(button('Checking 0 of 2…'))).toBe(true)
 })
 
 it('confirms one reviewed batch and names a changed folder among successful discards', async () => {
@@ -308,24 +312,59 @@ it('lists a folder a writer and its reader shared once, with both names', async 
   expect(rows[0]!.textContent).toContain('Conversation writer, Conversation reader')
 })
 
-it('Stop ends a batch after the folder in hand; one that fails does not', async () => {
-  const rows = ['one', 'two', 'three', 'four'].map(id => ({ ...summary(id, 'fake'), worktree: { path: `/synthetic/worktrees/${id}`, branch: `harnessdesk/${id}`, state: 'kept' as const } }))
+it('Stop ends a batch after the folders in hand; one that fails does not', async () => {
+  const names = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight']
   const waiting: { done: (value: null) => void; fail: (error: Error) => void }[] = []
-  const { request } = await mount([runtime('fake', 'Demo Agent')], { fake: rows }, {}, async (method, { sessionId }) => method === 'session/discardIgnoredWorktree'
-    ? new Promise<null>((done, fail) => { waiting.push({ done, fail }) })
-    : { modified: false, own: [], ownCount: 0, holdsRepository: false, detached: false, inUse: false, stamp: sessionId })
-  const section = () => container.querySelector('section[aria-label="Kept worktrees"]')!
-  await act(async () => button('Discard 4 · 4 KB')!.click())
-  await act(async () => dialogButton('Discard 4')!.click())
+  const { request } = await mount([runtime('fake', 'Demo Agent')], { fake: keptRows(...names) }, {}, async (method, params) => method === 'session/discardIgnoredWorktree'
+    ? new Promise<null>((done, fail) => { waiting.push({ done, fail }) }) : onlyPackages(method, params))
+  const sent = () => request.mock.calls.filter(([method]) => method === 'session/discardIgnoredWorktree').map(([, params]) => params.sessionId)
+  await act(async () => button('Discard 8 · 8 KB')!.click())
+  await act(async () => dialogButton('Discard 8')!.click())
+  expect(sent()).toEqual(names.slice(0, 6))
   await act(async () => waiting[0]!.fail(new Error('The worktree was kept, because it holds .env.')))
-  expect(section().textContent).toContain('Discarding 2 of 4…')
+  expect(keptSection().textContent).toContain('Discarding 2 of 8…')
+  expect(sent()).toEqual(names.slice(0, 7))
   await act(async () => button('Stop')!.click())
-  expect(button('Stopping…')?.disabled).toBe(true)
-  await act(async () => waiting[1]!.done(null))
-  expect(request.mock.calls.filter(([method]) => method === 'session/discardIgnoredWorktree').map(([, params]) => params.sessionId)).toEqual(['one', 'two'])
-  expect(section().textContent).toContain('Stopped. 1 of 4 worktrees discarded')
-  expect(section().textContent).toContain('Conversation one · The worktree was kept, because it holds .env.')
-  expect(section().textContent).not.toContain('Conversation three ·')
+  expect(off(button('Stopping…'))).toBe(true)
+  await act(async () => { for (const one of waiting.slice(1)) one.done(null) })
+  expect(sent()).toEqual(names.slice(0, 7))
+  expect(keptSection().textContent).toContain('Stopped. 6 of 8 worktrees discarded')
+  expect(keptSection().textContent).toContain('Conversation one · The worktree was kept, because it holds .env.')
+  expect(keptSection().textContent).not.toContain('Conversation eight ·')
+})
+
+it('keeps the keyboard in the list from the question to Stop and to what is said at the end', async () => {
+  const waiting: ((value: null) => void)[] = [], rows = keptRows('one', 'two')
+  await mount([runtime('fake', 'Demo Agent')], { fake: rows }, {}, async (method, params) => method === 'session/discardIgnoredWorktree'
+    ? new Promise<null>(done => { waiting.push(() => { rows.splice(0, 1); done(null) }) }) : onlyPackages(method, params), { focus: 'kept-worktrees' })
+  expect(document.activeElement).toBe(button('Discard 2'))
+  const pressed = button('Discard 2')!
+  pressed.focus()
+  await act(async () => pressed.click())
+  await act(async () => dialogButton('Discard 2')!.click())
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)) })
+  expect(document.activeElement?.textContent).toBe('Stop')
+  await act(async () => (document.activeElement as HTMLButtonElement).click())
+  expect(document.activeElement?.textContent).toBe('Stopping…')
+  await act(async () => { for (const done of waiting) done(null) })
+  expect(document.activeElement?.textContent).toBe('2 worktrees discarded'.replace(/^/, 'Stopped. '))
+})
+
+it('looks again into a folder once a conversation in it has ended its turn', async () => {
+  const rows = keptRows('one', 'two', 'shared')
+  let ended = false
+  const { request, change } = await mount([runtime('fake', 'Demo Agent')], { fake: rows }, {}, async (_method, { sessionId }) => ({
+    modified: !ended && sessionId === 'one', own: [], ownCount: 0, holdsRepository: false, detached: false, inUse: !ended && sessionId === 'shared', stamp: ended || sessionId === 'two' ? sessionId : null }))
+  const reviews = () => request.mock.calls.filter(([method]) => method === 'session/keptWorktreeReview').map(([, params]) => params.sessionId)
+  expect(keptSection().textContent).toContain('Conversation oneUncommitted changes')
+  expect(keptSection().textContent).toContain('Conversation sharedIn use')
+  expect(reviews()).toEqual(['one', 'two', 'shared'])
+  ended = true
+  rows[0] = { ...rows[0]!, updatedAt: 3, lastCompletedAt: 3 }
+  await act(async () => change({ historyIdentity: [] }))
+  expect(reviews().slice(3)).toEqual(['one', 'shared'])
+  expect(keptSection().textContent).not.toMatch(/Uncommitted changes|In use/)
+  expect(button('Discard 3 · 3 KB…')).toBeTruthy()
 })
 
 it('says so when the answer for a discarded worktree never came and nobody is on the page', async () => {
@@ -344,17 +383,13 @@ it('says so when the answer for a discarded worktree never came and nobody is on
   expect(notice.mock.calls).toEqual([['warning', '0 of 2 worktrees discarded. The answer for 2 did not arrive. Settings › Archive checks again.']])
 })
 
-it('offers the measured folders while other folders are still being checked', async () => {
-  const rows = ['first', 'waiting'].map(id => ({
-    ...summary(id, 'fake'),
-    worktree: { path: `/synthetic/worktrees/${id}`, branch: `harnessdesk/${id}`, state: 'kept' as const },
-  }))
-  await mount([runtime('fake', 'Demo Agent')], { fake: rows }, {}, async (_method, { sessionId }) => sessionId === 'waiting'
-    ? new Promise(() => {})
-    : { modified: false, own: [], ownCount: 0, detached: false, stamp: 'first' })
-  const action = container.querySelector<HTMLButtonElement>('section[aria-label="Kept worktrees"] [data-slot="section-head"] button')
-  expect(action?.disabled).toBe(false)
-  expect(action?.textContent).toBe('Discard 1 · 1 KB…')
+it('asks once, when every folder has been looked into, and counts them until then', async () => {
+  const answers: (() => void)[] = []
+  await mount([runtime('fake', 'Demo Agent')], { fake: keptRows('first', 'waiting') }, {}, (method, params) => params.sessionId === 'waiting'
+    ? new Promise(resolve => { answers.push(() => resolve(onlyPackages(method, params))) }) : onlyPackages(method, params))
+  expect(off(button('Checking 1 of 2…'))).toBe(true)
+  await act(async () => answers[0]!())
+  expect(off(button('Discard 2 · 2 KB…'))).toBe(false)
 })
 
 it('checks whether the folder went after a discard reply was lost', async () => {

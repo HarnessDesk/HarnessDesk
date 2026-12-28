@@ -230,6 +230,18 @@ export interface Notice {
    * screen rather than stacking beside it (archive, Undo, archive again leaves one toast, not two).
    */
   readonly subject?: string
+  /** Under way: it stays on screen until a second notice about the same subject says how it ended. */
+  readonly working?: true
+}
+
+/** An archived conversation that still works or whose terminal still runs something. `stopping`: Stop was pressed in this window. */
+export interface ArchivedRunning {
+  readonly runtime: RuntimeId
+  readonly sessionId: SessionId
+  readonly title: string | null
+  /** The desk's sentence about what runs. */
+  readonly running: string
+  readonly stopping?: boolean
 }
 
 export interface NoticeAction {
@@ -548,6 +560,7 @@ export interface AppSnapshot {
   /** Drafts the host refused, kept by conversation and for this window's lifetime. */
   readonly recoverableDrafts: ReadonlyMap<SessionKey, readonly RecoverableDraft[]>
   readonly failedStarts: readonly FailedStart[]
+  readonly archivedRunning: readonly ArchivedRunning[]
   readonly pendingFailedStarts: ReadonlyMap<string, 'local' | 'window'>
   /**
    * What each conversation has running in the background, keyed like the
@@ -1170,6 +1183,7 @@ const EMPTY: AppSnapshot = {
   queues: new Map(),
   recoverableDrafts: new Map(),
   failedStarts: [],
+  archivedRunning: [],
   pendingFailedStarts: new Map(),
   tasks: new Map(),
   flowCatalogEpoch: 0,
@@ -1333,6 +1347,7 @@ export const emptySnapshot = (): AppSnapshot => ({
   queues: new Map(),
   recoverableDrafts: new Map(),
   failedStarts: [],
+  archivedRunning: [],
   pendingFailedStarts: new Map(),
   tasks: new Map(),
   pluginJobs: null,

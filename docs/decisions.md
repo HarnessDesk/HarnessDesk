@@ -348,8 +348,12 @@ or it cannot be told, and why.
   since, and the second reading of the status when an answer is only shown. Git
   dropping its entries once at the end was not worth it: that is one of the sixteen,
   and a batch cut off in the middle would leave folders Git still lists.
-- **Stop only stops.** It comes from the notice of an archive. A conversation
-  restored since is stopped and stays where it is.
+- **Stop only stops, and is there for as long as something runs.** A conversation
+  restored since is stopped and stays where it is. The notice leaves after ten
+  seconds, so the Inbox lists what runs, asked again every five seconds while there
+  is any. A Stop can take ten seconds, so it is said at once that it was taken.
+- **One look, then one question.** The batch button waits until every folder has
+  been looked into. It used to grow from 5 to 25 under the pointer.
 - **Whoever takes packages says so**: Archive, Delete everywhere, and Remove when
   its Undo has ended, which names the conversation, because by then nothing on the
   screen does.

@@ -1197,9 +1197,14 @@ detached checkout or another active conversation keeps the checkout, and the
 notice names the files. What cannot be read keeps it too, with the reason.
 
 **Archiving a conversation that is still busy says so**: "It is still working." or
-"Its terminal still runs python3.", with **Stop** beside Undo. Its worktree stays
-while something runs; Stop ends it and then does what Archive does. A terminal at
-its prompt ends with the worktree.
+"Its terminal still runs python3.", with **Stop** beside Undo. Its worktree stays,
+also once that has ended by itself, and is listed under **Kept worktrees**. Stop
+ends what runs and then does what Archive does. The notice says "Stopping…" at
+once and then how it ended. Several archived together get one notice, which names
+what stopped and has one Undo for all. As long as something runs, the Inbox lists
+it under **Archived, still running** with the same Stop, because nothing else
+shows it. Restoring the conversation takes its notice away. A terminal at its
+prompt ends with the worktree.
 A test checkout is the exception when it is still at the exact commit you
 chose. Archive stops its servers and removes a clean copy unless you chose
 to keep worktrees. Returning restores that commit. Output such as screenshots
@@ -1207,14 +1212,18 @@ and logs stays in the kept checkout. **Kept worktrees** lists the folders in
 Archive, with their Git state as it is read and the sizes known from before at
 once. A folder several
 conversations used is one row with all their names. A row shows the files that are
-only there. The batch button counts the folders that hold only packages and build
+only there; its name comes first, and what does not fit beside it goes below. The
+batch button says "Checking 5 of 40…" until every folder has been looked into. Then
+it counts the folders that hold only packages and build
 output and shows their total size, "at least 28 GB" while some are not measured. It keeps the branches, including their local
-commits. Every other folder requires an individual review. Folders in use stay.
+commits. Every other folder requires an individual review. Folders in use stay, and
+a row is looked into again when a turn in its conversation has ended.
 A review holds until something in the folder changes, however long the question
 stays open. Archive looks into each folder again before discarding it, and names any it could
 not discard with the reason. One that another window discarded first counts as discarded. "Discarding 12 of 32…" counts them as they go, and
 **Stop** ends the batch after the folders in hand. Nobody has to wait there: the
-batch goes on in any other page, and says at the end how many went. Archiving a
+batch goes on in any other page, and says at the end how many went. The keyboard
+stays on that one button from Discard to Stop and back. Archiving a
 conversation also closes the browser it worked in.
 **Review** opens the individual confirmation, which names what will be lost
 and asks again if that inventory changes, files inside submodules included. A kept detached checkout stays
@@ -2428,7 +2437,7 @@ Git page do the same, and the Git page keeps the commits already scrolled to.
 worktrees as single-line rows with counts and sizes, and lists the daily database
 copies by name with their size. Counts and the sizes known from before are there
 at once. The others are measured one after the other, and the row says "at least"
-until all are known; **Measuring…** is only for when no size is known. **Review…**
+until all are known; **Measuring…** is only for when no size is known. **Show in Archive**
 beside the number of kept worktrees opens Settings › Archive at **Kept
 worktrees**. Kept worktrees of removed or
 deleted conversations are listed in path order and stay reachable here through
@@ -3130,6 +3139,10 @@ worktree already made for that message and leaves the current work in view.
 The Inbox shows when a local copy is still waiting for the desk to save it.
 If the desk cannot confirm whether a retry was accepted, it opens the
 conversation so the person can check what arrived.
+
+**Archived, still running** lists archived conversations that still work, or whose
+terminal still runs something, with what runs and a Stop for each. The rows leave
+when that ends or the conversation is restored; they are never read or cleared.
 
 Conversation warnings, context compaction and model changes stay as quiet
 transcript lines outside the work fold. Errors keep one inline explanation and

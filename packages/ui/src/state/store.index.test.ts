@@ -265,24 +265,82 @@ it('says what still runs for an archived conversation, with Stop beside Undo, an
   expect(said.message).toBe('Archived "Greeting test". Its terminal still runs python3. Its worktree stays.')
   expect([said.stop?.label, said.action?.label]).toEqual(['Stop', 'Undo'])
   said.stop!.run()
-  await vi.waitFor(() => expect(store.getSnapshot().notices.at(-1)!.message).toBe('Stopped. Its worktree was removed with its packages and build output; the branch stays.'))
-  expect(request).toHaveBeenLastCalledWith('session/archive', { runtime, sessionId: 'one', archived: true, stop: true })
+  await vi.waitFor(() => expect(store.getSnapshot().notices.at(-1)!.message).toBe('Stopped "Greeting test". Its worktree was removed with its packages and build output; the branch stays.'))
+  expect(request).toHaveBeenCalledWith('session/archive', { runtime, sessionId: 'one', archived: true, stop: true })
   const ended = store.getSnapshot().notices.at(-1)!
-  expect([ended.stop, ended.action?.label, ended.subject]).toEqual([undefined, 'Undo', said.subject])
+  expect([ended.stop, ended.action?.label]).toEqual([undefined, 'Undo'])
 })
 
-it('counts what still runs when several are archived, and stops only those', async () => {
-  const rows = [row('one'), row('two'), row('three')]
+const stops = () => request.mock.calls.filter(([method, params]: readonly unknown[]) => method === 'session/archive' && (params as { stop?: boolean }).stop)
+  .map(([, params]: readonly unknown[]) => (params as { sessionId: string }).sessionId)
+const last = () => store.getSnapshot().notices.at(-1)!
+
+it('stops several with one notice: at once that Stop was taken, then what stopped, with one Undo for all', async () => {
+  const rows = ['one', 'two', 'three', 'four'].map(id => row(id, { title: `Task ${id}` })), answer = deferred<void>()
   change(rows)
-  request.mockImplementation((async (method: HostMethodName, params: { sessionId: string; stop?: boolean }) =>
-    method === 'session/archive' && params.sessionId !== 'two' && !params.stop ? { running: 'It is still working.', warning: 'Its worktree stays.' } : null) as never)
+  request.mockImplementation((async (method: HostMethodName, params: { sessionId: string; archived?: boolean; stop?: boolean }) => {
+    if (method !== 'session/archive' || !params.archived) return null
+    if (params.stop) { await answer.promise; return params.sessionId === 'four' ? { running: 'Its terminal still runs python3.', warning: 'Its worktree stays.' } : { went: 'Its worktree was removed with its packages and build output; the branch stays.' } }
+    return params.sessionId === 'two' ? { went: 'Its worktree was removed with its packages and build output; the branch stays.' } : { running: 'It is still working.', warning: 'Its worktree stays.' }
+  }) as never)
   await store.archiveSessions(rows)
-  const said = store.getSnapshot().notices.at(-1)!
-  expect(said.message).toBe('Archived 3 sessions. 2 are still running. 2 worktrees stayed for review.')
+  expect(last().message).toBe('Archived 4 sessions. 3 are still running. 3 worktrees stayed for review. 1 worktree was removed with its packages and build output.')
+  const before = store.getSnapshot().notices.length
+  last().stop!.run()
+  expect([last().message, last().working, last().action]).toEqual(['Stopping 3 sessions…', true, undefined])
+  expect(stops().sort()).toEqual(['four', 'one', 'three'])
+  answer.resolve()
+  await vi.waitFor(() => expect(last().message).toBe('Stopped "Task one" and "Task three". "Task four" did not stop yet. 2 worktrees were removed with their packages and build output. 1 worktree stayed for review.'))
+  expect(new Set(store.getSnapshot().notices.slice(before).map(one => one.subject)).size).toBe(1)
+  expect(last().stop?.label).toBe('Stop')
   request.mockClear()
-  said.stop!.run()
-  await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2))
-  expect(request.mock.calls.map(([, params]: readonly unknown[]) => (params as { sessionId: string }).sessionId).sort()).toEqual(['one', 'three'])
+  last().action!.run()
+  await vi.waitFor(() => expect(request.mock.calls.filter(([method, params]: readonly unknown[]) => method === 'session/archive' && !(params as { archived: boolean }).archived)).toHaveLength(4))
+})
+
+it('takes the notice away once its conversation is back in the list, from here or from another window', async () => {
+  const gone: string[] = []
+  store.onNoticeWithdrawn(subject => { gone.push(subject) })
+  request.mockImplementation((async (method: HostMethodName, params: { archived?: boolean }) => method === 'session/archive' && params.archived ? { running: 'It is still working.' } : null) as never)
+  for (const from of ['here', 'another window'] as const) {
+    change([row('one')])
+    await store.archiveSession(sessionId('one'), runtime, 'Greeting test')
+    const { subject } = last()
+    gone.length = 0
+    if (from === 'here') await store.unarchiveSession(sessionId('one'), runtime)
+    else change([row('one', { archived: false })])
+    expect(gone).toContain(subject)
+    expect(store.getSnapshot().notices.some(notice => notice.subject === subject)).toBe(false)
+  }
+})
+
+it('keeps what runs for archived conversations at hand until it ends, and shows at once that Stop was taken', async () => {
+  vi.useFakeTimers()
+  try {
+    let running = [{ runtime, sessionId: 'one', title: 'Greeting test', running: 'It is still working.' }]
+    const answer = deferred<void>()
+    request.mockImplementation((async (method: HostMethodName, params: { stop?: boolean }) => {
+      if (method === 'session/archivedRunning') return running
+      if (method === 'session/archive' && params.stop) { await answer.promise; running = []; return null }
+      return method === 'session/archive' ? { running: 'It is still working.' } : null
+    }) as never)
+    handlers().onStatus('open')
+    await store.archiveSession(sessionId('one'), runtime, 'Greeting test')
+    await vi.advanceTimersByTimeAsync(60_000)
+    const [one] = store.getSnapshot().archivedRunning
+    expect([one?.title, one?.running, one?.stopping]).toEqual(['Greeting test', 'It is still working.', false])
+    store.stopArchived(one!)
+    expect(store.getSnapshot().archivedRunning[0]?.stopping).toBe(true)
+    await vi.advanceTimersByTimeAsync(6_000)
+    expect(store.getSnapshot().archivedRunning[0]?.stopping).toBe(true)
+    answer.resolve()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(store.getSnapshot().archivedRunning).toEqual([])
+    expect(last().message).toBe('Stopped "Greeting test".')
+    request.mockClear()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(request.mock.calls.filter(([method]: readonly unknown[]) => method === 'session/archivedRunning')).toEqual([])
+  } finally { vi.useRealTimers() }
 })
 
 it('does not schedule list reloads from title or turn events', async () => {

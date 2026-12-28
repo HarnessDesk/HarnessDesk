@@ -20,7 +20,6 @@ const preview: StorageCleanupPreview = { inventoryToken: 'confirmed', cleanBytes
 let root: Root, box: HTMLDivElement, request: ReturnType<typeof vi.fn>, notice: ReturnType<typeof vi.fn>, openDestination: ReturnType<typeof vi.fn>, waiting: Promise<never> | null = null
 let snapshot: AppSnapshot
 let listener: (usage: StorageUsage) => void
-/** The last of that name: the count of kept worktrees has a Review… above the clean-up's. */
 const button = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('button')].filter(el => el.textContent?.trim() === name).at(-1)!
 const mount = async (reading = usage) => {
   request = vi.fn(async (method: string) => {
@@ -64,17 +63,19 @@ it('shows the figures while the kept worktrees are still being read', async () =
   await mount()
   expect(box.textContent).toContain('8 worktrees · 8 KB')
   expect(box.textContent).toContain('2 kept')
+  // Whether Archive lists any of them is not known yet, and a button that comes and goes is worse than none.
+  expect(button('Show in Archive')).toBeUndefined()
 })
 it('opens the kept worktrees in Archive from their count', async () => {
   await mount()
-  const row = [...box.querySelectorAll<HTMLElement>('[data-slot="row"]')].find(row => row.textContent?.startsWith('Worktrees'))!
-  await act(async () => row.querySelector('button')!.click())
+  expect([...box.querySelectorAll('button')].filter(el => el.textContent?.trim() === 'Review…')).toHaveLength(1)
+  await act(async () => button('Show in Archive').click())
   expect(openDestination).toHaveBeenCalledWith({ kind: 'settings', route: { kind: 'section', section: 'archive', focus: 'kept-worktrees' } })
 })
 it('offers no review when nothing is kept', async () => {
   await mount({ ...usage, worktrees: { ...usage.worktrees, kept: 0 } })
   expect(button('Review…')).toBeTruthy()
-  expect([...box.querySelectorAll('button')].filter(el => el.textContent?.trim() === 'Review…')).toHaveLength(1)
+  expect([...box.querySelectorAll('button')].some(el => el.textContent?.trim() === 'Show in Archive')).toBe(false)
 })
 it('reviews two groups and exposes inventories only after the separate discard choice', async () => {
   await mount(); await act(async () => button('Review…').click())

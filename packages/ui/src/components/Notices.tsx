@@ -81,7 +81,8 @@ export const Notices = () => {
           ...(notice.stop ? { stop: { label: notice.stop.label, onSelect: () => notice.stop?.run() } } : {}),
           ...(notice.place ? { body: notice.place.text, place: { label: notice.place.label, onSelect: () => notice.place?.run() } } : {}),
         },
-        notice.level === 'info' ? { expiresAt: notice.action?.expiresAt }
+        notice.working ? { persist: true, stay: true }
+          : notice.level === 'info' ? { expiresAt: notice.action?.expiresAt }
           // An action is something to answer: it stays until closed.
           : notice.action ? { persist: true, stay: true } : { persist: true },
       )

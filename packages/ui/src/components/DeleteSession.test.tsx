@@ -44,6 +44,14 @@ it.each([1, 0])('deletes a conversation with %i native files after one confirmat
   })
 })
 
+it('says what went with its worktree', async () => {
+  const went = 'Its worktree was removed with its packages and build output; the branch stays.'
+  await inDialog(vi.fn<AppStore['deleteSession']>().mockResolvedValue({ disposition: 'trash', removed: 1, went }), async ({ confirm, notice }) => {
+    await act(async () => confirm().click())
+    expect(notice).toHaveBeenCalledWith('info', `Moved to the Trash. ${went}`)
+  })
+})
+
 it('shows the refusal in the same dialog and announces success only after retry succeeds', async () => {
   // The host suite covers the move itself. This checks what the window does with a rejection.
   const message = 'Could not move the conversation to the Trash. Its files are on another disk. HarnessDesk kept its copy. Archive hides the conversation.'

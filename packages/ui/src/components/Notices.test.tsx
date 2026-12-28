@@ -1186,6 +1186,17 @@ it('puts Stop beside the action of a toast that says something still runs', () =
   expect(stop).toHaveBeenCalledOnce()
 })
 
+it('leaves a toast up while something is under way, and lets the next about it take its place', () => {
+  const store = makeStore({})
+  act(() => { root.render(<StoreProvider store={store}><Notices /></StoreProvider>) })
+  const push = (notice: Omit<StoreNotice, 'id'>) => act(() => (store as unknown as { pushNotice(notice: Omit<StoreNotice, 'id'>): void }).pushNotice(notice))
+  push({ level: 'info', message: 'Stopping 2 sessions…', at: 1, subject: 'stopped:two', working: true })
+  expect(showToast.mock.calls.at(-1)![1]).toEqual({ persist: true, stay: true })
+  push({ level: 'info', message: 'Stopped "One" and "Two".', at: 2, subject: 'stopped:two' })
+  expect(showToast.mock.calls.at(-1)![0].id).toBe(showToast.mock.calls.at(-2)![0].id)
+  expect(showToast.mock.calls.at(-1)![1]).toEqual({ expiresAt: undefined })
+})
+
 it('a deliberate retry of the same failing action replaces the toast on screen instead of stacking a second one', () => {
   const store = makeStore({})
   act(() => {
