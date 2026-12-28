@@ -6,7 +6,7 @@ import {
   type SessionStatus,
   type SessionSummary,
   type WorkspaceEntry,
-  type Worktree,
+  type Worktree, type WorktreeChat,
 } from '@harnessdesk/protocol'
 
 import type { AppStore } from '../state/store'
@@ -71,6 +71,16 @@ const CHATS: readonly Seed[] = [
   { id: 'names-email', title: 'Shorten the order email', made: 8 * DAY, used: 7 * DAY },
 ]
 
+/** The chats their worktrees were made for, by path. */
+const MAKERS = new Map([[RETRY, 'names-retry'], [PORTRAIT, 'names-portrait'], [LANDSCAPE, 'names-landscape'], [DISCOUNT, 'names-discount'],
+  [CART, 'names-cart'], [EMPTY, 'names-empty'], [GIFT, 'names-gift']].map(([at, id]) => [(at as typeof RETRY).path, [...CHATS, ...ARCHIVED].find((one) => one.id === id)!]))
+const chatOf = (seed: Seed): WorktreeChat => ({ runtime: seed.runtime ?? CODEX, sessionId: sessionId(seed.id), title: seed.title, preview: seed.preview ?? null, createdAt: ago(seed.made) })
+/** The payment retry and the gift card are still being worked on; everything else is merged. */
+const worktreeOf = (seed: Seed, at: NonNullable<Seed['at']>): NonNullable<SessionSummary['worktree']> => {
+  const maker = MAKERS.get(at.path)!
+  return { ...at, state: 'present', ...(at === RETRY || at === GIFT ? {} : { done: true }), ...(maker.id === seed.id ? {} : { madeFor: chatOf(maker) }) }
+}
+
 const row = (seed: Seed): SessionSummary => ({
   id: sessionId(seed.id),
   runtime: seed.runtime ?? CODEX,
@@ -79,26 +89,20 @@ const row = (seed: Seed): SessionSummary => ({
   cwd: seed.at?.path ?? ROOT,
   repo: { root: ROOT, worktree: !!seed.at },
   git: { branch: seed.at?.branch ?? 'main' },
-  ...(seed.at ? { worktree: { ...seed.at, state: 'present' as const } } : {}),
+  ...(seed.at ? { worktree: worktreeOf(seed, seed.at) } : {}),
   status: seed.status ?? { type: 'idle' },
   createdAt: ago(seed.made),
   updatedAt: ago(seed.used),
 })
 
-/** What the host says of each worktree: the chat it was made for, and whether its work is still only there. */
+/** What the host says of each worktree: the chat it was made for. */
 const worktrees = (): readonly Worktree[] => {
-  const made = (at: { readonly path: string; readonly branch: string }, id: string, unmerged = false): Worktree => {
-    const seed = [...CHATS, ...ARCHIVED].find((one) => one.id === id)!
-    return {
-      ...at, head: 'a'.repeat(40), isMain: false, managed: true,
-      chat: { runtime: seed.runtime ?? CODEX, sessionId: sessionId(id), title: seed.title, preview: seed.preview ?? null, createdAt: ago(seed.made) },
-      ...(unmerged ? { unmerged: true as const } : {}),
-    }
-  }
+  const made = (at: { readonly path: string; readonly branch: string }): Worktree => ({
+    ...at, head: 'a'.repeat(40), isMain: false, managed: true, chat: chatOf(MAKERS.get(at.path)!),
+  })
   return [
     { path: ROOT, branch: 'main', head: 'a'.repeat(40), isMain: true, managed: false },
-    made(RETRY, 'names-retry', true), made(PORTRAIT, 'names-portrait'), made(LANDSCAPE, 'names-landscape'),
-    made(DISCOUNT, 'names-discount'), made(CART, 'names-cart'), made(EMPTY, 'names-empty'), made(GIFT, 'names-gift', true),
+    ...[RETRY, PORTRAIT, LANDSCAPE, DISCOUNT, CART, EMPTY, GIFT].map(made),
   ]
 }
 

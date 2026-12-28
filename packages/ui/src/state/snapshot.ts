@@ -592,8 +592,6 @@ export interface AppSnapshot {
   readonly boundFolderStates: ReadonlyMap<string, ReadonlyMap<string, string | null>>
   /** Worktrees of the open workspace's repository, refreshed with git status. */
   readonly worktrees: readonly Worktree[]
-  /** The same for the other projects in the list that hide some of their conversations, by project. */
-  readonly projectWorktrees: ReadonlyMap<string, readonly Worktree[]>
   /** Conversations an Undo put back, until the list has opened what holds each one. */
   readonly broughtBack: readonly SessionKey[]
   /**
@@ -1206,7 +1204,6 @@ const EMPTY: AppSnapshot = {
   retainedFolderSessions: new Set(),
   browserRunFailures: new Map(),
   worktrees: [],
-  projectWorktrees: new Map(),
   broughtBack: [],
   teams: new Map(),
   seatActivities: new Map(),

@@ -18,13 +18,17 @@ chat took the name away.
 The host knows who was first. The mark in Git's own entry for the worktree
 lists its conversations in the order they came, and the index keeps their
 titles when they are archived or deleted. `worktree/list` therefore says each
-worktree's `chat`, and every list and card uses that one answer through
-`lib/session-branches.ts`. The rows on screen are asked first, so a rename
-shows at once.
+worktree's `chat`, and the row of a conversation that came later says whose
+worktree it is in (`madeFor`), so a project that is not open has the names too.
+Every list and card uses that one answer through `lib/session-branches.ts`. The
+rows on screen are asked first, so a rename shows at once. A worktree is known
+by its path. A branch name is looked up only in its own repository, because two
+projects can each have a branch of the same name.
 
 The folder and the branch are kept where they are needed to find the work on
 disk: on hover, in the card's branch row, and in what copies a path. A chat
-nobody titled is said by its day and first words. A worktree somebody named
+nobody titled is said by its day and first words, and two that still read the
+same are numbered ("1 of 2"), never told apart by a commit. A worktree somebody named
 themselves, and no chat was started in, keeps its own name.
 
 **The rule:** an id is never the name of anything a person reads. Where one
@@ -45,7 +49,10 @@ the whole words that fit. `whereNamesDiffer` says where a name stops being like
 the one most like it in the list; only when a cut would hide that point do the
 shared words give way, and what room is left goes back to the beginning. The
 text in the row stays the whole name, with the cut drawn over it, so a search
-and a screen reader are not given half a title.
+and a screen reader are not given half a title. The cut has the name's own
+direction, so a right-to-left name ends in its ellipsis on the left. No more
+than the first 300 characters are split or measured: no row shows more, and a
+pasted prompt can be a title.
 
 **The rule:** a cut falls between words, and never on what tells two names in
 one list apart.
@@ -63,18 +70,40 @@ project first (`lib/row-room.ts`); five is what is left where there is no room.
 Rows are taken back only when the column itself gets shorter. Sharing the room
 out afresh each time a project opens would move rows the person did not touch,
 and a row that arrives under the pointer is the one that gets pressed by
-mistake, so nothing is added while the pointer holds the list either.
+mistake, so while the pointer holds the list the same rows stay, whatever
+happens to their conversations or to the window. A conversation that begins to
+wait for the person meanwhile comes into view when the pointer leaves. The row
+that has the keyboard is not taken back either.
 
 **Show more** is something a person decided about a project, so it is kept with
 the list's other settings and lasts until **Show less**.
 
 A conversation whose work is only in its worktree is not hidden, as one that
-works or waits is not: finding it again is how the work gets merged. The host
-says so on `worktree/list` (`unmerged`), by what merging would still change
-rather than by which commits are where, because a squash leaves the commits
-behind and would keep a finished conversation in view for good. A branch merged
-on the remote counts before the main checkout has pulled it. Only one
-conversation speaks for a worktree, or every reviewer would be kept too.
+works or waits is not: finding it again is how the work gets merged. It is
+hidden only when its work is known to be done (`SessionWorktree.done`):
+
+- when its last turn ended, nothing in the worktree was uncommitted. That is
+  asked once, of that one worktree, and kept with the index;
+- the branch the worktree was made from has its commits. That branch is recorded
+  when the worktree is made; what the main checkout is on now says nothing.
+
+Everything else is not known, and stays in view: a worktree no turn has ended in
+since this was recorded, one whose start is not recorded or is gone, and a
+squash merge, whose commits are on no other branch. Staying longer than needed
+hides nothing. The first version asked what merging each worktree would still
+change. That cost 275 git processes for forty worktrees, and was wrong once
+either side moved on after the merge.
+
+**The bound:** listing worktrees costs at most four git processes, however many
+there are: two for the list, and one `for-each-ref --merged` for each of at most
+two start branches, those with the most worktrees. It compares no contents and
+looks inside no worktree. Listings asked for while one runs share the next. The
+names are answered before any of it is asked, and the list of conversations
+lists no worktrees at all: what is known is on its rows, and a turn's end or a
+merge updates them, in every project.
+
+Only one conversation speaks for a worktree while the one it was made for is
+listed, or every reviewer would be kept too.
 
 A project leaves the list with its last conversation. **Undo** brings the
 conversation back, and the project with it, and it could return folded or under a
@@ -82,8 +111,8 @@ closed **Other projects**: a third project folds the far ones away again. Undo
 promises the person what they had on screen, so it opens what holds the
 conversation, once; folding it afterwards holds.
 
-**The rule:** nothing is hidden while there is room for it, and never work that
-is not merged.
+**The rule:** nothing is hidden while there is room for it, and work in a
+worktree only when it is known to be done.
 
 ---
 

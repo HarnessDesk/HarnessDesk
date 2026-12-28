@@ -2041,7 +2041,6 @@ class PreviewStore {
     const rest = (this.#snapshot.listPrefs.expandedProjects ?? []).filter((entry) => !folders.includes(entry))
     this.setListPrefs({ expandedProjects: expanded ? [...rest, folders[0]!] : rest })
   }
-  readProjectWorktrees = async (): Promise<void> => {}
   setOthersOpen = (othersOpen: boolean): void => this.setListPrefs({ othersOpen })
   forgetFolders = async (folders: readonly string[]): Promise<void> =>
     this.setListPrefs({ forgottenFolders: [...new Set([...(this.#snapshot.listPrefs.forgottenFolders ?? []), ...folders])] })

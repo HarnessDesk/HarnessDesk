@@ -710,7 +710,6 @@ const treeWith = (
     getSnapshot: () => snapshot,
     toggleCollapsed: vi.fn(),
     setOthersOpen: vi.fn(),
-    readProjectWorktrees: vi.fn(async () => {}),
     setProjectExpanded: (folders: readonly string[], expanded: boolean) => {
       snapshot = { ...snapshot, listPrefs: { ...snapshot.listPrefs, expandedProjects: expanded ? [...folders] : [] } }
       listeners.forEach((listener) => listener())

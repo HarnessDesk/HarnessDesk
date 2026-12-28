@@ -1,71 +1,120 @@
-import type { Worktree } from '@harnessdesk/protocol'
+import type { Worktree, WorktreeMergeBack } from '@harnessdesk/protocol'
 
 import { readGit } from './git-read.js'
-import type { SessionIndex } from './session-index.js'
-import { worktreeMark, Worktrees } from './worktree.js'
+import type { SessionIndex, SessionWorktreeRecord } from './session-index.js'
+import { repositoryRoot, startBranchOf, worktreeMark, Worktrees } from './worktree.js'
 
 const git = async (cwd: string, ...args: string[]): Promise<string> => (await readGit(cwd, args)).stdout.trim()
 
-/** Folders read at once: a project of forty worktrees must not start forty of git. */
-const AT_ONCE = 4
+/** The branches a listing asks about. With the listing's own two that is four git processes, whatever it lists. */
+const TARGETS = 2
 
-/**
- * The worktrees whose work the main checkout's branch does not have, by path.
- * Its remote counts as having it: work merged there is merged, fetched into
- * the main checkout or not. So does a squash, which leaves the commits
- * themselves behind: what merging them would still change is asked, not which
- * commits are whose. What git cannot answer says nothing.
- */
-const unmergedPaths = async (trees: readonly Worktree[]): Promise<ReadonlySet<string>> => {
-  const main = trees.find(tree => tree.isMain)
-  const lanes = trees.filter(tree => tree.managed && !tree.isMain && tree.head)
-  const unmerged = new Set<string>()
-  if (!main || lanes.length === 0) return unmerged
-  const bases = (await Promise.all(['HEAD', 'HEAD@{upstream}'].map(ref =>
-    git(main.path, 'rev-parse', '--verify', '--quiet', `${ref}^{commit}`).catch(() => '')))).filter(Boolean)
-  if (bases.length === 0) return unmerged
-  const heads = [...new Set(lanes.map(tree => tree.head!))]
-  const apart = new Set((await git(main.path, 'rev-list', ...heads, '--not', ...bases).catch(() => '')).split('\n'))
-  const holds = async (tree: Worktree): Promise<boolean> => {
-    if (apart.has(tree.head!)) {
-      const landed = await Promise.all(bases.map(async base => {
-        const [merged, has] = await Promise.all([
-          // Conflicts are an exit code, and are something to merge.
-          git(main.path, 'merge-tree', '--write-tree', base, tree.head!).catch(() => null), git(main.path, 'rev-parse', `${base}^{tree}`),
-        ])
-        return merged === has
-      }))
-      if (!landed.includes(true)) return true
-    }
-    return (await git(tree.path, 'status', '--porcelain', '--untracked-files=normal')) !== ''
+/** One run at a time for each key. Whoever asks while one runs shares the next: what they asked about may be newer than the running one saw. */
+const sharing = <T>(work: (key: string) => Promise<T>): ((key: string) => Promise<T>) => {
+  const running = new Map<string, { readonly now: Promise<T>; next?: Promise<T> }>()
+  const ask = (key: string): Promise<T> => {
+    const at = running.get(key)
+    if (at) return at.next ??= at.now.then(() => {}, () => {}).then(() => ask(key))
+    const now = work(key).finally(() => running.delete(key))
+    running.set(key, { now })
+    return now
   }
-  const waiting = [...lanes]
-  await Promise.all(Array.from({ length: Math.min(AT_ONCE, waiting.length) }, async () => {
-    for (let tree = waiting.shift(); tree; tree = waiting.shift()) if (await holds(tree).catch(() => false)) unmerged.add(tree.path)
-  }))
-  return unmerged
+  return ask
 }
 
 /**
  * The worktrees as a window lists them: each with the conversation it was made
- * for, so a person is shown a name rather than the id in its folder, and
- * whether its work is still only there. The host's own callers read the plain
- * list, which costs neither.
+ * for, so a person is shown a name rather than the id in its folder.
+ *
+ * It also keeps what is known of the work in each, for the list of
+ * conversations: done when its last turn left nothing uncommitted and the
+ * branch it was made from has its commits. Anything else is not known to be
+ * done, a squash merge included. No listing looks inside a worktree or compares
+ * contents: a worktree is asked for uncommitted files once, when a turn in it
+ * ends. The host's own callers read the plain list.
  */
 export class WorktreesWithChats extends Worktrees {
-  constructor(stateDir: string, private readonly index: Pick<SessionIndex, 'worktreeChat' | 'endWorktrees'>) {
+  readonly #list = sharing((root) => this.#named(root))
+  readonly #settle = sharing((root) => this.#merged(root))
+  /** How many turns began in each worktree: one that began while the last was looked at makes the answer old. */
+  readonly #turns = new Map<string, number>()
+
+  constructor(stateDir: string, private readonly index: SessionIndex) {
     super(stateDir, tree => index.endWorktrees(tree))
   }
 
-  override async list(repoRoot: string): Promise<Worktree[]> {
+  override list(repoRoot: string): Promise<Worktree[]> {
+    return this.#list(repoRoot)
+  }
+
+  async #named(repoRoot: string): Promise<Worktree[]> {
     const trees = await super.list(repoRoot)
-    const unmerged = await unmergedPaths(trees)
+    // The names are the answer; what is merged reaches the list of conversations when it is known.
+    void this.settled(repoRoot)
     return Promise.all(trees.map(async tree => {
       if (tree.isMain || !tree.managed) return tree
       // A mark that cannot be read says nothing about who was first.
       const first = (await worktreeMark(tree.path).catch(() => null))?.[0]
       const chat = this.index.worktreeChat(tree.path, first)
-      return { ...tree, ...(chat ? { chat } : {}), ...(unmerged.has(tree.path) ? { unmerged: true as const } : {}) }
+      return chat ? { ...tree, chat } : tree
     }))
+  }
+
+  override async create(...[repoRoot, options]: Parameters<Worktrees['create']>): Promise<Worktree> {
+    const tree = await super.create(repoRoot, options)
+    // A named start is recorded with the branch. One cut from where the main checkout stood, or from a commit, is recorded here.
+    if (!options.fromDefault && (!options.base || /^[0-9a-f]{40,64}$/.test(options.base))) {
+      const main = await repositoryRoot(repoRoot).catch(() => null)
+      const from = main && await git(main, 'symbolic-ref', '--quiet', '--short', 'HEAD').catch(() => '')
+      if (from) this.index.setWorktreeWork(tree.path, { from })
+    }
+    return tree
+  }
+
+  override async mergeBack(path: string, base?: string): Promise<WorktreeMergeBack> {
+    try {
+      return await super.mergeBack(path, base)
+    } finally {
+      // Bringing the branch up to date first moves it past the commit its last turn ended on, so this one is looked at again.
+      const tree = this.index.worktreesAt(path).find(one => one.state === 'present')
+      if (tree) await this.turnEnded(tree)
+    }
+  }
+
+  turnStarted({ path }: Pick<SessionWorktreeRecord, 'path'>): void {
+    this.#turns.set(path, (this.#turns.get(path) ?? 0) + 1)
+    this.index.setWorktreeWork(path, { clean: null, done: false })
+  }
+
+  async turnEnded({ path, branch, root }: Pick<SessionWorktreeRecord, 'path' | 'branch' | 'root'>): Promise<void> {
+    const turn = this.#turns.get(path)
+    const head = await git(path, 'rev-parse', '--verify', 'HEAD').catch(() => null)
+    const files = head && await git(path, 'status', '--porcelain', '--untracked-files=normal').catch(() => null)
+    const from = this.index.worktreeWork(path).from ?? (branch && await startBranchOf(root, branch).catch(() => null))
+    if (this.#turns.get(path) !== turn) return
+    this.index.setWorktreeWork(path, { from, clean: files === '' ? head : null })
+    await this.settled(root)
+  }
+
+  /** Asks which of a repository's worktrees are merged, and keeps the answer. No answer leaves what was known. */
+  settled(root: string): Promise<void> {
+    return this.#settle(root).catch(() => {})
+  }
+
+  async #merged(root: string): Promise<void> {
+    const trees = this.index.worktreesOf(root).map(tree => ({ ...tree, ...this.index.worktreeWork(tree.path) }))
+    const targets = new Map<string, number>()
+    for (const { branch, from, clean } of trees) if (branch && from && clean) targets.set(from, (targets.get(from) ?? 0) + 1)
+    // A repository with worktrees from more branches than this keeps the rest in view.
+    const asked = [...targets].sort((a, b) => b[1] - a[1]).slice(0, TARGETS).map(([from]) => from)
+    const merged = new Set((await Promise.all(asked.map(async from => {
+      const refs = await git(root, 'for-each-ref', `--merged=refs/heads/${from}`, '--format=%(objectname) %(refname)', 'refs/heads/harnessdesk/').catch(() => '')
+      return refs.split('\n').filter(Boolean).map(line => `${from} ${line}`)
+    }))).flat())
+    for (const { path, branch, from, clean } of trees) {
+      // What a turn changed while git answered is not what it answered about.
+      if (this.index.worktreeWork(path).clean !== clean) continue
+      this.index.setWorktreeWork(path, { done: clean !== null && merged.has(`${from} ${clean} refs/heads/${branch}`) })
+    }
   }
 }

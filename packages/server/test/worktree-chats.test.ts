@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdir, realpath, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { access, mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
+import { delimiter, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { promisify } from 'node:util'
 
@@ -9,7 +9,7 @@ import { runtimeId, sessionId, type SessionSummary } from '@harnessdesk/protocol
 
 import { SessionIndex } from '../src/session-index.js'
 import { WorktreesWithChats } from '../src/worktree-chats.js'
-import { markWorktree } from '../src/worktree.js'
+import { markWorktree, worktreeHome } from '../src/worktree.js'
 import { tempDir } from './scratch.js'
 
 const runtime = runtimeId('fake')
@@ -22,7 +22,9 @@ const desk = async (t: TestContext) => {
   await mkdir(repo)
   await git(repo, 'init', '-q', '-b', 'main')
   await git(repo, 'commit', '--allow-empty', '-q', '-m', 'fixture')
-  const index = new SessionIndex(':memory:')
+  /** What the list was told, change by change. */
+  const heard: (readonly SessionSummary[])[] = []
+  const index = new SessionIndex(':memory:', change => heard.push(change.upserted))
   t.after(() => index.close())
   const worktrees = new WorktreesWithChats(join(base, 'state'), index)
   const chat = (id: string, path: string, branch: string | null, createdAt: number, title: string | null = `Chat ${id}`): void => {
@@ -31,7 +33,7 @@ const desk = async (t: TestContext) => {
     index.rememberWorktree({ runtime, id: summary.id, path, branch, root: repo, state: 'present' })
   }
   const chatOf = async (path: string) => (await worktrees.list(repo)).find((tree) => tree.path === path)?.chat
-  return { repo, index, worktrees, chat, chatOf }
+  return { repo, index, worktrees, chat, chatOf, heard }
 }
 const name = (id: string) => JSON.stringify([runtime, id])
 
@@ -75,30 +77,177 @@ test('a worktree nobody chatted in, one whose chat has left it, and the main che
   assert.equal(await chatOf(repo), undefined)
 })
 
-test('a worktree says while its work is not merged, and stops once it is, however it was merged', async (t) => {
-  const { repo, worktrees } = await desk(t)
-  const made = (name: string) => worktrees.create(repo, { name })
-  const work = async (path: string, file: string): Promise<void> => {
-    await writeFile(join(path, file), `${file}\n`)
-    await git(path, 'add', file)
-    await git(path, 'commit', '-q', '-m', `Add ${file}`)
+const commit = async (path: string, file: string, text = `${file}\n`): Promise<void> => {
+  await writeFile(join(path, file), text)
+  await git(path, 'add', file)
+  await git(path, 'commit', '-q', '-m', `Change ${file}`)
+}
+
+/** Every git started while `during` runs, as its arguments. */
+const gitStarted = async (t: TestContext, during: () => Promise<unknown>): Promise<readonly string[]> => {
+  const bin = await realpath(await tempDir('worktree-chats-bin-')), log = join(bin, 'log')
+  const path = process.env['PATH'] ?? ''
+  const real = (await run('/bin/sh', ['-c', 'command -v git'])).stdout.trim()
+  await writeFile(log, '')
+  await writeFile(join(bin, 'git'), `#!/bin/sh\necho "$*" >> '${log}'\nexec '${real}' "$@"\n`, { mode: 0o755 })
+  const restore = () => { process.env['PATH'] = path }
+  t.after(restore)
+  process.env['PATH'] = `${bin}${delimiter}${path}`
+  try { await during() } finally { restore() }
+  return (await readFile(log, 'utf8')).split('\n').filter(Boolean)
+}
+const posix = { skip: process.platform === 'win32' ? 'counts through a shell script on PATH' : false }
+
+test('a listing costs four git processes at most, however many worktrees there are', posix, async (t) => {
+  const { repo, index, worktrees, chat } = await desk(t)
+  // What each listing asked about the work, to wait for without asking again.
+  const settled = t.mock.method(worktrees, 'settled')
+  const answered = () => Promise.all(settled.mock.calls.map(call => call.result))
+  await git(repo, 'branch', 'next')
+  await git(repo, 'branch', 'other')
+  // Made by git itself, in the desk's folder: this counts a listing, not what making a worktree costs.
+  const home = await worktreeHome(repo, join(repo, '..', 'state'))
+  const tip = (await git(repo, 'commit-tree', '-p', 'HEAD', '-m', 'Ahead', 'HEAD^{tree}')).trim()
+  for (let at = 0; at < 24; at += 1) {
+    const path = join(home, `session-${at}`), branch = `harnessdesk/session-${at}`
+    await git(repo, 'worktree', 'add', '-q', '-b', branch, path, at % 2 ? tip : 'main')
+    chat(`chat-${at}`, path, branch, at)
+    index.setWorktreeWork(path, { from: ['main', 'next', 'other'][at % 3]!, clean: (await git(path, 'rev-parse', 'HEAD')).trim() })
   }
-  await made('fresh')
-  const ahead = await made('ahead'), merged = await made('merged'), squashed = await made('squashed')
-  const unsaved = await made('unsaved'), remote = await made('remote')
-  for (const [index, tree] of [ahead, merged, squashed, remote].entries()) await work(tree.path, `file-${index}.txt`)
-  await work(squashed.path, 'second.txt')
+  const one = await gitStarted(t, async () => {
+    assert.equal((await worktrees.list(repo)).filter(tree => tree.chat).length, 24)
+    await answered()
+  })
+  assert.ok(one.length <= 4, `${one.length} processes:\n${one.join('\n')}`)
+  assert.ok(index.list({ pageSize: 50 }).data.some(row => row.worktree?.done), 'the listing asked what is merged')
+
+  // Asked for eight times at once: the one that runs, and one more for everybody who asked meanwhile.
+  const eight = await gitStarted(t, async () => {
+    await Promise.all(Array.from({ length: 8 }, () => worktrees.list(repo)))
+    await answered()
+  })
+  assert.ok(eight.length <= 8, `${eight.length} processes:\n${eight.join('\n')}`)
+})
+
+test('a listing answers with the names before anything is asked about the work', posix, async (t) => {
+  const { repo, index, worktrees, chat } = await desk(t)
+  const tree = await worktrees.create(repo, { name: 'session-named' })
+  chat('maker', tree.path, tree.branch, 1)
+  index.setWorktreeWork(tree.path, { from: 'main', clean: tree.head! })
+  // The question about the work never answers.
+  let asked = false
+  t.mock.method(worktrees, 'settled', () => { asked = true; return new Promise(() => {}) })
+  assert.equal((await worktrees.list(repo)).find(one => one.path === tree.path)?.chat?.title, 'Chat maker')
+  assert.equal(asked, true)
+})
+
+test('a listing compares no contents, so it starts no merge driver a repository sets up', posix, async (t) => {
+  const { repo, index, worktrees, chat } = await desk(t)
+  const started = join(repo, '..', 'started')
+  await commit(repo, '.gitattributes', '*.txt merge=ours-only\n')
+  await commit(repo, 'shared.txt', 'first\n')
+  await git(repo, 'config', 'merge.ours-only.driver', `touch '${started}'`)
+  const tree = await worktrees.create(repo, { name: 'session-driver' })
+  chat('maker', tree.path, tree.branch, 1)
+  await commit(tree.path, 'shared.txt', 'theirs\n')
+  await commit(repo, 'shared.txt', 'ours\n')
+  await worktrees.turnEnded({ path: tree.path, branch: tree.branch, root: repo })
+  await worktrees.list(repo)
+  await worktrees.settled(repo)
+  await assert.rejects(access(started), 'the driver was started')
+  assert.equal(index.get(runtime, sessionId('maker'))?.worktree?.done, undefined)
+})
+
+test('a chat’s work is done only when it is known to be: committed, and in the branch it was made from', async (t) => {
+  const { repo, index, worktrees, chat } = await desk(t)
+  await git(repo, 'branch', 'next')
+  const made = async (id: string, base?: string) => {
+    const tree = await worktrees.create(repo, { name: `session-${id}`, ...(base ? { base } : {}) })
+    chat(id, tree.path, tree.branch, 1)
+    return { ...tree, root: repo }
+  }
+  const done = () => index.list().data.filter(row => row.worktree?.done).map(row => String(row.id)).sort()
+  const fresh = await made('fresh'), ahead = await made('ahead'), merged = await made('merged'), squashed = await made('squashed')
+  const unsaved = await made('unsaved'), elsewhere = await made('elsewhere', 'next'), quiet = await made('quiet')
+  await Promise.all([ahead, merged, squashed, elsewhere, quiet].map(tree => commit(tree.path, `${tree.branch!.split('/').at(-1)}.txt`)))
   await writeFile(join(unsaved.path, 'draft.txt'), 'not committed\n')
-  await git(repo, 'merge', '-q', '--no-edit', merged.branch!)
+  for (const tree of [merged, elsewhere, quiet]) await git(repo, 'merge', '-q', '--no-edit', tree.branch!)
   await git(repo, 'merge', '-q', '--squash', squashed.branch!)
   await git(repo, 'commit', '-q', '-m', 'Both at once')
-  // Merged on the remote, which the main checkout's own branch has not taken in yet.
-  await git(repo, 'update-ref', 'refs/remotes/origin/main', remote.branch!)
-  await git(repo, 'config', 'remote.origin.url', join(repo, 'nowhere'))
-  await git(repo, 'config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*')
-  await git(repo, 'config', 'branch.main.remote', 'origin')
-  await git(repo, 'config', 'branch.main.merge', 'refs/heads/main')
 
-  const unmerged = (await worktrees.list(repo)).filter((tree) => tree.unmerged).map((tree) => tree.path)
-  assert.deepEqual(unmerged.sort(), [ahead.path, unsaved.path].sort())
+  // Nobody has asked yet: nothing is known, a listing included.
+  await worktrees.list(repo)
+  await worktrees.settled(repo)
+  assert.deepEqual(done(), [])
+
+  // `quiet` never ended a turn, and `elsewhere` was made from a branch that does not have it.
+  await Promise.all([fresh, ahead, merged, squashed, unsaved, elsewhere].map(tree => worktrees.turnEnded(tree)))
+  assert.deepEqual(done(), ['fresh', 'merged'])
+
+  // What the main checkout is on now changes nothing.
+  await git(repo, 'checkout', '-q', 'next')
+  await worktrees.list(repo)
+  await worktrees.settled(repo)
+  assert.deepEqual(done(), ['fresh', 'merged'])
+
+  // Merged outside the desk: the next listing hears it. Merged by the desk: at once.
+  await git(repo, 'merge', '-q', '--no-edit', elsewhere.branch!)
+  await worktrees.list(repo)
+  await worktrees.settled(repo)
+  assert.deepEqual(done(), ['elsewhere', 'fresh', 'merged'])
+
+  // A turn that begins, and a commit made by hand, take it back.
+  worktrees.turnStarted(merged)
+  assert.deepEqual(done(), ['elsewhere', 'fresh'])
+  await commit(fresh.path, 'by-hand.txt')
+  await worktrees.list(repo)
+  await worktrees.settled(repo)
+  assert.deepEqual(done(), ['elsewhere'])
+
+  // The branch it was made from is gone: not known, so not done.
+  await git(repo, 'checkout', '-q', 'main')
+  await git(repo, 'branch', '-D', 'next')
+  await worktrees.list(repo)
+  await worktrees.settled(repo)
+  assert.deepEqual(done(), [])
+})
+
+test('merging a worktree back says its work is done', async (t) => {
+  const { repo, index, worktrees, chat } = await desk(t)
+  const tree = await worktrees.create(repo, { name: 'session-back' })
+  chat('maker', tree.path, tree.branch, 1)
+  await commit(tree.path, 'work.txt')
+  // Main has moved on, so merging back first merges it into the worktree.
+  await commit(repo, 'meanwhile.txt')
+  await worktrees.turnEnded({ path: tree.path, branch: tree.branch, root: repo })
+  assert.equal(index.get(runtime, sessionId('maker'))?.worktree?.done, undefined)
+  await worktrees.mergeBack(tree.path)
+  assert.equal(index.get(runtime, sessionId('maker'))?.worktree?.done, true)
+})
+
+test('a turn that began while the last one was looked at leaves the work unknown', async (t) => {
+  const { repo, index, worktrees, chat } = await desk(t)
+  const tree = await worktrees.create(repo, { name: 'session-again' })
+  chat('maker', tree.path, tree.branch, 1)
+  const looking = worktrees.turnEnded({ path: tree.path, branch: tree.branch, root: repo })
+  worktrees.turnStarted(tree)
+  await looking
+  assert.equal(index.get(runtime, sessionId('maker'))?.worktree?.done, undefined)
+})
+
+test('a chat that came to a worktree later says whose it is, archived or not', async (t) => {
+  const { repo, index, worktrees, chat, heard } = await desk(t)
+  const tree = await worktrees.create(repo, { name: 'session-shared' })
+  // The reviewer's chat is the older one: only the worktree's names say who was first.
+  chat('maker', tree.path, tree.branch, 20)
+  chat('reviewer', tree.path, tree.branch, 10)
+  index.nameWorktree(tree.path, [name('maker'), name('reviewer')])
+  index.setArchived(runtime, sessionId('maker'), true)
+  assert.deepEqual(index.get(runtime, sessionId('reviewer'))?.worktree?.madeFor, { runtime, sessionId: 'maker', title: 'Chat maker', preview: 'Opening of maker', createdAt: 20 })
+  assert.equal(index.get(runtime, sessionId('maker'))?.worktree?.madeFor, undefined)
+  // A rename reaches the rows that show the name.
+  heard.length = 0
+  index.setTitle(runtime, sessionId('maker'), 'Renamed since')
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(heard.flat().find(row => String(row.id) === 'reviewer')?.worktree?.madeFor?.title, 'Renamed since')
 })

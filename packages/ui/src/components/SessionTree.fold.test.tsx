@@ -2,7 +2,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-import { runtimeId, sessionId, sessionKey, type RuntimeInfo, type SessionSummary, type Worktree } from '@harnessdesk/protocol'
+import { runtimeId, sessionId, sessionKey, type RuntimeInfo, type SessionSummary } from '@harnessdesk/protocol'
 
 import { LeftColumnBody } from '../design'
 import { StoreProvider } from '../state/context'
@@ -50,21 +50,19 @@ const chat = (id: string, updatedAt: number, more: Partial<SessionSummary> = {})
 })
 const chats = (count: number, name = 'chat', more: Partial<SessionSummary> = {}) =>
   Array.from({ length: count }, (_, index) => chat(`${name}-${index + 1}`, 1000 - index, more))
-const inTree = (path: string): Partial<SessionSummary> => ({
-  cwd: path, repo: { root: '/shop', worktree: true }, worktree: { path, branch: `harnessdesk/${path.split('/').at(-1)}`, state: 'present' },
-})
-const tree = (path: string, maker: string, unmerged = true): Worktree => ({
-  path, branch: `harnessdesk/${path.split('/').at(-1)}`, head: 'a'.repeat(40), isMain: false, managed: true,
-  chat: { runtime: RUNTIME, sessionId: sessionId(maker), title: maker, preview: null, createdAt: 1 },
-  ...(unmerged ? { unmerged: true as const } : {}),
+/** A chat in a worktree. `maker` is the chat it was made for, when that is another one. */
+const inTree = (path: string, more: { done?: true; maker?: string; project?: string } = {}): Partial<SessionSummary> => ({
+  cwd: path, repo: { root: more.project ?? '/shop', worktree: true }, worktree: {
+    path, branch: `harnessdesk/${path.split('/').at(-1)}`, state: 'present', ...(more.done ? { done: true } : {}),
+    ...(more.maker ? { madeFor: { runtime: RUNTIME, sessionId: sessionId(more.maker), title: more.maker, preview: null, createdAt: 1 } } : {}),
+  },
 })
 
-const desk = (history: readonly SessionSummary[], worktrees: Record<string, readonly Worktree[]> = {}) => {
+const desk = (history: readonly SessionSummary[]) => {
   const store = new AppStore('ws://localhost:0/')
-  const request = vi.spyOn(store.transport, 'request').mockImplementation((async (method: string, params: { root?: string }) =>
-    method === 'worktree/list' ? worktrees[params.root!] ?? [] : null) as never)
+  const request = vi.spyOn(store.transport, 'request').mockImplementation((async () => null) as never)
   Object.assign(store.getSnapshot(), {
-    status: 'open', activeRuntime: RUNTIME, historyCursor: null, worktrees: worktrees['/shop'] ?? [],
+    status: 'open', activeRuntime: RUNTIME, historyCursor: null,
     runtimes: [{ id: RUNTIME, presentation: { name: 'Demo' }, capabilities: {} } as RuntimeInfo],
     workspace: { path: '/shop', name: 'shop', lastOpenedAt: 1 }, workspaces: [{ path: '/shop', name: 'shop', lastOpenedAt: 1 }],
   })
@@ -167,38 +165,30 @@ it('keeps a project opened with Show more open after a reload', async () => {
   expect(shown()).toHaveLength(5)
 })
 
-it('never hides a chat whose work is not merged, and keeps its reviewer out of it', async () => {
-  const { store } = desk(
-    [...chats(9), chat('reviewer', 20, inTree('/trees/a')), chat('maker', 10, inTree('/trees/a')), chat('merged', 9, inTree('/trees/b'))],
-    { '/shop': [tree('/trees/a', 'maker'), tree('/trees/b', 'merged', false)] },
-  )
+it('hides a chat of a worktree only once its work is known to be done, and keeps its reviewer out of it', async () => {
+  const { store, request } = desk([...chats(9), chat('reviewer', 20, inTree('/trees/a', { maker: 'maker' })), chat('maker', 10, inTree('/trees/a')), chat('merged', 9, inTree('/trees/b', { done: true }))])
   await draw(store)
   expect(shown()).toEqual(['chat-1', 'chat-2', 'chat-3', 'chat-4', 'maker'])
+  await change(store, [chat('maker', 10, inTree('/trees/a', { done: true }))])
+  expect(shown()).toEqual(['chat-1', 'chat-2', 'chat-3', 'chat-4', 'chat-5'])
+  // The rows say it: nothing is asked of git to draw them.
+  expect(request.mock.calls.filter(([method]) => method === 'worktree/list')).toEqual([])
 })
 
-it('keeps the newest chat of an unmerged worktree when the one it was made for is archived', async () => {
-  const { store } = desk(
-    [...chats(9), chat('second', 20, inTree('/trees/a')), chat('third', 10, inTree('/trees/a'))],
-    { '/shop': [tree('/trees/a', 'archived-maker')] },
-  )
+it('keeps the chats of a worktree in sight when the one it was made for is archived', async () => {
+  const { store } = desk([...chats(9), chat('second', 20, inTree('/trees/a', { maker: 'archived' }))])
   await draw(store)
   expect(shown()).toEqual(['chat-1', 'chat-2', 'chat-3', 'chat-4', 'second'])
 })
 
-it('knows the unmerged work of a project that is not the open one, and hears when it is merged', async () => {
+it('hears of work in a project that is not open, and asks for no list of its worktrees', async () => {
   const other = { cwd: '/site', repo: { root: '/site', worktree: false } }
-  const made = chat('site-maker', 10, { ...inTree('/trees/c'), repo: { root: '/site', worktree: true }, lastCompletedAt: 10, lastOpenedAt: 11 })
-  const trees: Record<string, readonly Worktree[]> = { '/site': [tree('/trees/c', 'site-maker')] }
-  const { store } = desk([...chats(2), ...chats(9, 'site', other), made], trees)
+  const { store, request } = desk([...chats(2), ...chats(9, 'site', other), chat('site-maker', 10, inTree('/trees/c', { project: '/site' }))])
   await draw(store)
-  await step(() => {})
   expect(shown('/site')).toEqual(['site-1', 'site-2', 'site-3', 'site-4', 'site-maker'])
-
-  trees['/site'] = [tree('/trees/c', 'site-maker', false)]
-  await change(store, [{ ...made, lastCompletedAt: 12, lastOpenedAt: 13 }])
-  await act(async () => { await vi.waitFor(() => expect(store.getSnapshot().projectWorktrees.get('/site')?.[0]?.unmerged).toBeUndefined(), { timeout: 3000 }) })
-  await step(() => {})
+  await change(store, [chat('site-maker', 10, inTree('/trees/c', { project: '/site', done: true }))])
   expect(shown('/site')).toEqual(['site-1', 'site-2', 'site-3', 'site-4', 'site-5'])
+  expect(request.mock.calls.filter(([method]) => method === 'worktree/list')).toEqual([])
 })
 
 /** Three projects; the last has one chat, and stands under "Other projects". */

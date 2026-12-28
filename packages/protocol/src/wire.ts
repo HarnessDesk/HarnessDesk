@@ -146,6 +146,7 @@ import type {
   SessionQueue,
   SessionSettings,
   SessionSummary,
+  WorktreeChat,
 } from './session.js'
 import type { Intent, PersonNotice, Plan, TeamInbound, TeamPeerInfo, TeamState } from './team.js'
 import type { TriggerDecision, TriggerDecisionsPage, TriggerMode, TriggerUnconfirmedStop } from './intake.js'
@@ -658,18 +659,6 @@ export interface Worktree {
   readonly managed: boolean
   /** The conversation it was made for, archived or not. Absent when none is recorded. */
   readonly chat?: WorktreeChat
-  /** It holds work the main checkout's branch does not have: commits, or files not committed. Absent otherwise. */
-  readonly unmerged?: true
-}
-
-/** Whose a worktree is, in what names it: a worktree's own folder and branch may be named by an id. */
-export interface WorktreeChat {
-  readonly runtime: RuntimeId
-  readonly sessionId: SessionId
-  readonly title: string | null
-  readonly preview: string | null
-  /** Null once the conversation was deleted and only its worktree's record is left. */
-  readonly createdAt: number | null
 }
 
 /** Storage reads never start an agent. Counts are logical bytes on disk. */

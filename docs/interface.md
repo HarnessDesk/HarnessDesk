@@ -716,15 +716,16 @@ end. A runtime filter pages that runtime's accounts, and **Load more conversatio
 also reaches the next page when the rows do not fill the column. Each project
 shows as many rows as the column has room for, the topmost project first, and at
 least five, counting Teams and loose conversations together. A taller or shorter
-window shows more or fewer; opening another project takes no row away, and no
-row is added under the pointer.
+window shows more or fewer; opening another project takes no row away. While the
+pointer is over the list its rows stay the same ones, and the row that has the
+keyboard stays when the window gets lower.
 The selected row, running conversations (including quiet ones), conversations
-with an unread reply or waiting for you, conversations whose work is only in
-their worktree, and Teams with Seats in those states stay in view,
+with an unread reply or waiting for you, conversations whose worktree is not
+known to be done, and Teams with Seats in those states stay in view,
 even when that takes more than five rows. A worktree keeps one conversation in
-view: the one it was made for, or the newest in it once that one is archived. Its
-work counts as merged when the main checkout's branch or that branch's remote has
-it, squashed or not, and nothing in it is uncommitted. **Show more** expands the whole list
+view: the one it was made for, or those that came to it later once that one is archived. Its
+work is done when its last turn left nothing uncommitted and the branch it was made from
+has its commits; a squash merge is not seen as done, so that conversation stays. **Show more** expands the whole list
 and **Show less** folds it again; one row left over is shown instead of **Show more**.
 This expansion is remembered across a reload, as project group folds are. A conversation
 that **Undo** puts back after it was archived or removed opens what holds it, once: its project,

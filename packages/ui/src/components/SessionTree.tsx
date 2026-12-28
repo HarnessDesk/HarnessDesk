@@ -4,7 +4,6 @@ import { isChatFolder, requiresWorkspaceOpen } from '../lib/chats'
 import { conversationOrder, type ConversationAttention } from '../lib/conversation-order'
 import { useHeldOrder } from '../lib/held-order'
 import { useRowRoom, type FoldedList } from '../lib/row-room'
-import { unmergedChats } from '../lib/unmerged-chats'
 import { selectOnFocus } from '../lib/select-on-focus'
 import { teamsInput } from '../lib/teams-snapshot'
 import { goneProjectFolders, roomsByProjectFor } from '../lib/room-folders'
@@ -1892,17 +1891,10 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
   const hold = useHeldOrder(JSON.stringify([activeKey, snapshot.listPrefs.pinned, snapshot.listPrefs.pinnedSessions]))
   const rowRoom = useRowRoom(treeRef, hold.held)
 
-  // Work that is only in a worktree keeps its conversation in sight, in the open project and in the others.
-  const unmerged = useMemo(
-    () => unmergedChats([...snapshot.worktrees, ...[...snapshot.projectWorktrees.values()].flat()], groups.flatMap(group => group.sessions)),
-    [snapshot.worktrees, snapshot.projectWorktrees, groups],
-  )
-  const askWorktrees = JSON.stringify(groups.filter(group => group !== currentGroup && !collapsed.has(group.root) && (othersOpen || !far.includes(group))
-    && group.sessions.length > COLLAPSED_LIMIT && group.sessions.some(summary => summary.worktree)).map(group => group.root))
-  useEffect(() => {
-    const roots = JSON.parse(askWorktrees) as string[]
-    if (roots.length > 0) void store.readProjectWorktrees(roots)
-  }, [askWorktrees, store])
+  // A worktree's work keeps its conversation in sight until it is known to be done: the one it was made for, else those that came later.
+  const listed = useMemo(() => new Set(groups.flatMap(group => group.sessions.map(one => sessionKey(one.runtime, one.id)))), [groups])
+  const unfinished = ({ worktree }: SessionSummary): boolean => worktree !== undefined && worktree.state !== 'removed' && !worktree.done
+    && !(worktree.madeFor && listed.has(sessionKey(worktree.madeFor.runtime, worktree.madeFor.sessionId)))
 
   const arrange = useArrangeProjects(groups, near, snapshot.listPrefs.pinned, snapshot.workspace, store, setAnnouncement)
   const drag = projectDragHandlers(dragging, over, near, arrange, setDragging, setOver)
@@ -1998,12 +1990,12 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
       if (row.kind === 'room') {
         const team = teamRows.get(row.room.id)
         return team?.state === 'needs-you' || team?.seats.some(seat => seat.state === 'working' || seat.state === 'unread')
-          || unmerged.size > 0 && roomMembers(row.room, group.sessions, snapshot, liftedKeys, historyByKey).some(one => unmerged.has(String(sessionKey(one.runtime, one.id))))
+          || roomMembers(row.room, group.sessions, snapshot, liftedKeys, historyByKey).some(unfinished)
       }
       const key = sessionKey(row.summary.runtime, row.summary.id)
       const activity = sessionActivity(snapshot, key, row.summary)
       if (activity.quietSince !== undefined) quietRows.add(row.summary)
-      return activity.needsYou || activity.running || unmerged.has(String(key)) || (replyUnread(row.summary) && !sessionVisible(snapshot, activity.key))
+      return activity.needsYou || activity.running || unfinished(row.summary) || (replyUnread(row.summary) && !sessionVisible(snapshot, activity.key))
     }))
     const few = Math.max(COLLAPSED_LIMIT, kept.size)
     const extra = Math.min(rowRoom.extra.get(group.root) ?? 0, Math.max(0, allRows.length - few))
