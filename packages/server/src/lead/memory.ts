@@ -3,7 +3,7 @@ import { leadMemoryBytes, type LeadMemoryCore, type LeadMemoryProposalState, typ
 import { LEAD_MEMORY_LIMITS, LEAD_SCHEDULE_LIMITS, parseLeadMemoryCandidate, parseLeadMemoryEntry, type LeadMemory, type LeadMemoryCandidate, type LeadMemoryChange,
   type LeadMemoryChangeBy, type LeadMemoryEntry, type LeadMemoryKind, type LeadMemoryProposal, type LeadMemoryProposalResult, type LeadMemoryVersionSummary,
   type LeadMemoryView } from '@harnessdesk/protocol'
-import { readBoundedJsonResult, writeAtomicJson } from './bounded-json.js'
+import { readSavedJson, writeSavedJson } from './bounded-json.js'
 import { leadRefusal } from './controls.js'
 import { leadMemoryFold, leadMemoryHasSecret, leadMemoryKey, leadMemoryNear, leadMemoryScan, leadMemoryTokens } from './memory-scan.js'
 import { setFileAside } from '../home-file.js'
@@ -197,7 +197,7 @@ export interface LeadMemoryStoreOptions {
   readonly dir: string
   readonly now?: () => number
   /** Atomic writer, injectable for interrupted-write recovery tests. */
-  readonly write?: typeof writeAtomicJson
+  readonly write?: typeof writeSavedJson
   /** The person-edited lines kept before this store: migrated once, with nothing lost. */
   readonly legacy?: () => Promise<LeadMemory | null>
   /** Forget reaches past the store: the texts of a forgotten entry, every version of it, or `'all'` for Forget all,
@@ -219,7 +219,7 @@ export class LeadMemoryStore {
     return store
   }
   async #open(): Promise<void> {
-    const file = join(this.options.dir, FILE), read = await readBoundedJsonResult(file, FILE_BYTES)
+    const file = join(this.options.dir, FILE), read = await readSavedJson(file, FILE_BYTES)
     if (read.kind === 'value') {
       let parsed: StoreState | undefined
       try { parsed = parseStore(read.value) } catch { /* Kept aside below, never overwritten. */ }
@@ -233,7 +233,7 @@ export class LeadMemoryStore {
     }
     if (read.kind === 'io') throw new Error('lead-memory-unreadable')
     // A file the desk cannot read is set aside rather than written over, so nothing in it is lost.
-    if (read.kind !== 'missing') try { setFileAside(file, 'What the Lead remembers') } catch { throw new Error('lead-memory-unreadable') }
+    if (read.kind !== 'missing') try { setFileAside(file) } catch { throw new Error('lead-memory-unreadable') }
     await this.#migrate()
   }
   /** Today's person-edited lines become the person's entries, in their order and numbering, Core first until it is
@@ -261,7 +261,7 @@ export class LeadMemoryStore {
     // Nothing to carry across writes nothing: the file appears with the first change.
     if (this.#state.revision > 0) await this.#save()
   }
-  async #save(): Promise<void> { await (this.options.write ?? writeAtomicJson)(join(this.options.dir, FILE), this.#state, async () => {}) }
+  async #save(): Promise<void> { await (this.options.write ?? writeSavedJson)(join(this.options.dir, FILE), this.#state, async () => {}) }
   #serial<T>(operation: () => Promise<T>): Promise<T> {
     const next = this.#tail.then(operation)
     this.#tail = next.catch(() => {})

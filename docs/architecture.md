@@ -836,13 +836,19 @@ kept a copy under a name of their own, still do it their way. Missing means new.
 cannot be read is never written over: the desk goes on with what it can read,
 and an action that would save to it fails with the file's name and what to do.
 Only `state.json` stops the start, since every screen stands on it. A damaged
-file (cut short, empty, another shape) is moved to
+file (cut short, empty, or valid JSON of another shape) is moved to
 `<file>.damaged-YYYY-MM-DD-HHMMSS` before a new one is written, and the Inbox
-says once where it is. `agents.json`, `seating.json` and `plans.json` are edited
+says once where it is. That copy is the fact: each start scans the home for
+copies nobody was told of (`filesSetAside`), so a desk that ended before it could
+speak loses no word. The same scan says which files are there and cannot be read
+(`filesUnreadable`). A file whose `version` (or `v`) is past what this build reads
+is left as it is and not written over (`savedRecord`). A link is followed and a
+save keeps it a link; one that leads nowhere cannot be read, and is not a missing
+file. `agents.json`, `seating.json` and `plans.json` are edited
 by hand, so a damaged one stays in place and a save is refused until it is
 fixed. A save writes a new file, flushes it and renames it over the last one. A
-new store uses `readSavedFile` and `writeHomeFile`; it does not catch a failed
-read itself.
+new store uses `readSavedFile`, `savedRecord` and `writeHomeFile`, and names what
+its file holds in the `SAVED` table there; it does not catch a failed read itself.
 The state store records successful host-created chat folders independently of
 the configured chats location. Their paths, including canonical aliases, are
 host-owned preferences; clients cannot patch them. Recent folders retain fifty
@@ -1367,7 +1373,7 @@ token rather than reusing it.
 (nearby or through the account), and `phone/pairing` adds an account invite
 when it can make one and the link is still trying. A phone removed on the desk is
 refused at once; its account link is removed when the account can be reached
-(`relay-unlinks.json`, saved before the phone is removed). A session the phone
+(`relay-unlinks.json`, saved first where the disk takes it; the phone is removed either way). A session the phone
 has open is told so first, in the desk's sealed `error` message with `reason:
 'removed'`, and then closed with 4423, on either route: through the relay a
 close code alone is not the desk's word (`removed` in

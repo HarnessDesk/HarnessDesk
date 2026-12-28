@@ -1,6 +1,6 @@
 import { HOST_APPROVALS_OPTION_ID, type RuntimeId, type SessionId } from '@harnessdesk/protocol'
 
-import { HomeFileReadError, readSavedFile, refuseNewerFile, writeHomeFile } from './home-file.js'
+import { HomeFileReadError, readSavedFile, savedRecord, writeHomeFile } from './home-file.js'
 
 /**
  * The model and effort a conversation last ran a turn on, and the host's own
@@ -91,10 +91,9 @@ export class SessionPicks {
   async #read(): Promise<void> {
     if (this.#loaded) return
     this.#loading ??= (async () => {
-      const entries = await readSavedFile(this.#path, 'What each conversation last ran on', text => {
-        const raw = JSON.parse(text) as Partial<Stored> | null
-        refuseNewerFile(this.#path, raw?.version, FORMAT)
-        if (raw?.version !== FORMAT || !Array.isArray(raw.entries)) throw new TypeError('Not a list of picks')
+      const entries = await readSavedFile(this.#path, text => {
+        const raw = savedRecord(this.#path, text, FORMAT) as Partial<Stored>
+        if (raw.version !== FORMAT || !Array.isArray(raw.entries)) throw new TypeError('Not a list of picks')
         return raw.entries
       })
       for (const entry of entries ?? []) {

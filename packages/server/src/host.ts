@@ -88,7 +88,7 @@ import { createSessionWorktree } from './methods/worktrees.js'
 import { readProcessParents, startedByAgent } from './own-agents.js'
 import { AgentDownError, isRuntimeDown } from './reopen-again.js'
 import { readProcessTable, resourcesFromProcessTable } from './runtime-resources.js'
-import { HomeFileReadError, onFileSetAside, type FileSetAside } from './home-file.js'
+import { changedAt, filesSetAside, filesUnreadable, HomeFileReadError, onFileSetAside, type FileSetAside } from './home-file.js'
 import type { RuntimeInboxEntry } from '@harnessdesk/protocol'
 import { keepRuntimeInboxEntry, retainRuntimeNotice } from './runtime-notices.js'
 import { AccountReads } from './account-reads.js'
@@ -99,7 +99,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { constants, realpathSync, statSync } from 'node:fs'
 import { access, readFile, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, dirname, isAbsolute, join, parse, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import type { BrowserAccess, BrowserIdentity, BrowserSettings } from '@harnessdesk/cordis-host'
@@ -424,7 +424,7 @@ import { HistoryImport } from './history-import.js'
 import { SESSION_REMOVE_UNDO_MS, SessionIndex, type SessionWorktreeRecord } from './session-index.js'
 import { SessionIndexRepos } from './session-index-repos.js'
 import { InsightPlane } from './insight/plane.js'
-import { IntakePlane, type IntakeTimers } from './intake/plane.js'
+import { IntakePlane, PREFERENCES_FILE as TRIGGER_PREFERENCES_FILE, type IntakeTimers } from './intake/plane.js'
 import { observerAssessor } from './intake/assess.js'
 import { MentionObserverBudget } from './lead/mention-observer-budget.js'
 import type { MentionAssessor, WorkItemsPort } from './intake/mentions.js'
@@ -4227,8 +4227,9 @@ export class Host {
     }
     await this.#state.load()
     if (this.#disposed) return
-    // From here a row can be kept: what was put aside before now, the settings themselves among it, is told first.
+    // From here a row can be kept. What was put aside before now, by this start or by one that failed, is on the disk.
     this.#unsubscribeFilesAside = onFileSetAside(this.#state.directory, one => { void this.#tellFileSetAside(one) })
+    void this.#tellSavedFiles().catch((error: unknown) => this.#logger.warn('the saved files could not be looked through', { error: String(error) }))
     const shellFolder = this.#state.state.workspaces[0]?.realPath ?? this.#state.state.workspaces[0]?.path
     // Restore the captured grant before a plugin can start a job in the open project.
     const shellIdentity = this.#state.state.workspaces[0]?.shellIdentity
@@ -4376,6 +4377,7 @@ export class Host {
     // Then triggers, with dispatch held: every journaled firing finished to its
     // held round before any runtime is asked for anything, and before any run resumes.
     await this.#intake.load()
+    if (this.#intake.pausedWhy !== null) await this.#tellTriggersPaused(this.#intake.pausedWhy)
     // Both room and flow recovery can change a Goal's activity. Seed the
     // in-memory comparison point only after they have settled, so the first
     // later change can cross the notification boundary normally.
@@ -5224,23 +5226,39 @@ export class Host {
     return this.registry.all().filter((record) => this.#turnInFlight(record)).length
   }
 
-  /** Says once, in the Inbox and to the windows that are open, that a damaged file was put aside and where it is. */
-  async #tellFileSetAside(one: FileSetAside): Promise<void> {
-    this.#logger.warn('a damaged file was put aside and a new one was started', { file: one.file, kept: one.kept })
-    const id = `files:${basename(one.kept)}`
-    const entry: RuntimeInboxEntry = {
-      id, contentKey: `content:${id}`, kind: 'files:set-aside', tone: 'warning', at: one.at, count: 1,
-      title: `${one.what}: the file was damaged, so a new one was started.`,
-      body: `The damaged file is kept as ${one.kept}.`,
+  /** What this home's files say at a start: which were put aside and nobody was told of, and which cannot be read. */
+  async #tellSavedFiles(): Promise<void> {
+    for (const one of await filesSetAside(this.#state.directory)) await this.#tellFileSetAside(one)
+    for (const { what, file, since, error } of await filesUnreadable(this.#state.directory)) {
+      // Triggers say it themselves, with what it means for them.
+      if (basename(file) !== TRIGGER_PREFERENCES_FILE) await this.#keepFileNotice('unreadable', file, since, `${what} could not be read.`, error.message)
     }
-    try {
-      const patch = keepRuntimeInboxEntry(this.#state.state.preferences, entry)
-      if (!patch) return
-      await this.#state.setPreferences(patch)
-      this.#push({ method: 'app/inbox/kept', params: { entry } })
-    } catch (error) {
-      this.#logger.warn('the Inbox could not keep where a damaged file is', { kept: one.kept, error: String(error) })
-    }
+  }
+
+  #tellFileSetAside(one: FileSetAside): Promise<void> {
+    return this.#keepFileNotice('set-aside', one.kept, one.at, `${one.what}: the file was damaged, so a new one was started.`, `The damaged file is kept as ${one.kept}.`)
+  }
+
+  async #tellTriggersPaused(why: string): Promise<void> {
+    const file = join(this.#state.directory, TRIGGER_PREFERENCES_FILE)
+    await this.#keepFileNotice('unreadable', file, await changedAt(file), 'Triggers are paused: their settings could not be read.', why)
+  }
+
+  /**
+   * Says something about a saved file once, in the Inbox and to the windows that are open. The Inbox remembers what it
+   * was told, so each start can say all there is; `at` is part of what is said, so the same trouble later is told again.
+   */
+  async #keepFileNotice(kind: 'set-aside' | 'unreadable', file: string, at: number, title: string, body: string): Promise<void> {
+    if (this.#disposed) return
+    const id = `files:${relative(this.#state.directory, file)}:${at}`
+    const entry: RuntimeInboxEntry = { id, contentKey: `content:${id}`, kind: `files:${kind}`, tone: 'warning', at: kind === 'set-aside' ? at : Date.now(), count: 1, title, body }
+    const patch = keepRuntimeInboxEntry(this.#state.state.preferences, entry)
+    if (!patch) return
+    this.#logger.warn(title, { file })
+    // Told to an open window also where the disk takes nothing. The next start then says it again, since nothing was kept.
+    const saved = this.#state.setPreferences(patch)
+    this.#push({ method: 'app/inbox/kept', params: { entry } })
+    await saved.catch((error: unknown) => this.#logger.warn('the Inbox could not keep a word about a saved file', { file, error: String(error) }))
   }
 
   dispose(): Promise<void> {

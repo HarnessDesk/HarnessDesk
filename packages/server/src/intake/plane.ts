@@ -17,7 +17,7 @@ import { projectOf } from '../evidence/revision.js'
 import type { GhApiRunner } from '../findings/forge.js'
 import { Serial } from '../goals/assignments.js'
 import { atomicJson } from '../goals/store.js'
-import { HomeFileReadError, readHomeFile, readSavedFile, refuseNewerFile } from '../home-file.js'
+import { HomeFileReadError, readHomeFile, readSavedFile, savedAt, savedRecord } from '../home-file.js'
 import type { UsageSample } from '../ledger/insight.js'
 import type { PlanStanding } from '../usage/plan-standing.js'
 import { Admission, AGAIN_MISSING, PAUSED, SKIP_CHANGED, type AdmissionOptions, type GoalLifecycle, type OfferAnswer } from './admission.js'
@@ -64,7 +64,7 @@ import { IntakeStore, type IntakeFiring, type IntakeOperation } from './store.js
  * reaches everything to its right in host.ts's documented order.
  */
 
-const PREFERENCES_FILE = 'triggers-preferences.json'
+export const PREFERENCES_FILE = 'triggers-preferences.json'
 const DESK_POSTS_FILE = 'triggers-desk-posts.json'
 /** The comment ids the desk remembers posting, per repository: the newest, never more. */
 const DESK_POSTS_LIMIT = 5000
@@ -194,10 +194,8 @@ const DEFAULT_PREFERENCES: Preferences = { revision: 0, paused: false, dailyUsd:
 
 /** Throws for anything but the whole file: nothing in it is guessed. */
 const parsePreferences = (text: string): Preferences => {
-  const parsed = JSON.parse(text) as Record<string, unknown> | null
-  refuseNewerFile(PREFERENCES_FILE, parsed?.['version'], 1)
-  const revision = parsed?.['revision'], paused = parsed?.['paused'], dailyUsd = parsed?.['dailyUsd']
-  if (parsed?.['version'] !== 1 || !Number.isSafeInteger(revision) || (revision as number) < 0 || typeof paused !== 'boolean' ||
+  const { version, revision, paused, dailyUsd } = savedRecord(PREFERENCES_FILE, text)
+  if (version !== 1 || !Number.isSafeInteger(revision) || (revision as number) < 0 || typeof paused !== 'boolean' ||
     typeof dailyUsd !== 'number' || !Number.isFinite(dailyUsd) || dailyUsd < 0 || dailyUsd > TRIGGER_DAILY_USD_MAX) throw new TypeError('Not the trigger settings')
   return { revision: revision as number, paused, dailyUsd }
 }
@@ -240,6 +238,9 @@ export class IntakePlane {
   #mentionSwept: number | null = null
   readonly #prefsSerial = new Serial()
   #prefs: Preferences = DEFAULT_PREFERENCES
+  #pausedWhy: string | null = null
+  /** Why triggers were paused at the start without the person asking, or null when they were not. */
+  get pausedWhy(): string | null { return this.#pausedWhy }
   /** Why intake is off on this desk, or null. */
   #problem: string | null = null
   #loaded = false
@@ -1137,6 +1138,8 @@ export class IntakePlane {
     } catch (error) {
       // Fail closed: a controls file nobody can read pauses triggers rather than guessing a cap. It stays where it is
       // until the person saves these again, so a restart does not take it for a new desk and start them.
+      this.#pausedWhy = error instanceof HomeFileReadError ? error.message
+        : `${PREFERENCES_FILE} is damaged. Set the pause and the daily cap again in Settings to go on; the damaged file is kept.`
       this.#port.log('the pause and daily cap for triggers could not be read, so triggers are paused', { error: error instanceof HomeFileReadError ? error.message : 'damaged' })
       return { revision: 0, paused: true, dailyUsd: 0 }
     }
@@ -1173,7 +1176,7 @@ export class IntakePlane {
     }
     const before = await this.#prefsSerial.run(async () => {
       if (revision !== this.#prefs.revision) throw coded('These trigger settings changed. Read them again before saving.', 'HD_TRIGGER_STALE')
-      const file = join(this.#port.home, PREFERENCES_FILE), saved = await readSavedFile(file, 'The pause and daily cap for triggers', parsePreferences)
+      const file = join(this.#port.home, PREFERENCES_FILE), saved = await readSavedFile(file, parsePreferences)
       if (saved && saved.revision !== this.#prefs.revision) {
         // The file could not be read before and can be now: what it holds is shown before it is changed.
         this.#prefs = saved
@@ -1181,7 +1184,7 @@ export class IntakePlane {
       }
       const was = this.#prefs
       const next: Preferences = { revision: Math.max(was.revision + 1, this.#port.now()), paused, dailyUsd }
-      await atomicJson(file, { version: 1, ...next })
+      await atomicJson(await savedAt(file), { version: 1, ...next })
       this.#prefs = next
       return was
     })

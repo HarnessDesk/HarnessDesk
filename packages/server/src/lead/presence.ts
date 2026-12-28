@@ -3,7 +3,7 @@ import { LEAD_AUTONOMY_LABELS, LEAD_AUTONOMY_MODE_LABELS, LEAD_DIGEST_GROUP_LABE
   type LeadAsk, type LeadAskState, type LeadProactive, type LeadBriefSettings, type LeadBriefUpdate, type LeadDeviceRef, type LeadDigest, type LeadDigestItem,
   type LeadDigestKind, type LeadDigestRef, type LeadPresenceView, type LeadWorkBoard, type LeadWorkCard,
   type LeadAutonomyChange, type LeadAutonomyMode, type LeadDeskSummary, type LeadMemoryEntry } from '@harnessdesk/protocol'
-import { readBoundedJsonResult, writeAtomicJson } from './bounded-json.js'
+import { readSavedJson, writeSavedJson } from './bounded-json.js'
 import { setFileAside } from '../home-file.js'
 
 /** The most the observer model may cost in a day, in micro-dollars: one short paragraph is a fraction of a cent. */
@@ -324,7 +324,7 @@ export class LeadPresenceStore {
   }
 
   async #load(): Promise<void> {
-    const read = await readBoundedJsonResult(this.ports.file, MAX_BYTES)
+    const read = await readSavedJson(this.ports.file, MAX_BYTES)
     this.#loaded = false; this.#unreadable = false
     if (read.kind === 'unreadable') { await this.#setAside(); this.#settleOldReports(); this.#loaded = true; return }
     if (read.kind === 'value') {
@@ -361,7 +361,7 @@ export class LeadPresenceStore {
   /** A file whose content cannot be understood is moved beside itself and the record starts empty, as the work ledger does. */
   async #setAside(): Promise<void> {
     this.#stored = fresh()
-    try { setFileAside(this.ports.file, 'The Lead’s brief settings') } catch { this.#unreadable = true }
+    try { setFileAside(this.ports.file) } catch { this.#unreadable = true }
   }
   /**
    * Keeps the spend as it moves: a new entry when it changed. A rise inside the same minute folds into the last entry,
@@ -405,7 +405,7 @@ export class LeadPresenceStore {
       try {
         const out = await work()
         const after = JSON.stringify(this.#stored)
-        if (after !== before || this.#settled) { await writeAtomicJson(this.ports.file, this.#stored, async () => {}); this.#settled = false }
+        if (after !== before || this.#settled) { await writeSavedJson(this.ports.file, this.#stored, async () => {}); this.#settled = false }
         return out
       } catch (error) { this.#stored = JSON.parse(before) as Stored; throw error }
     })

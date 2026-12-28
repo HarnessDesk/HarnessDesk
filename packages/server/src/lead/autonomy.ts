@@ -8,7 +8,7 @@ import { LEAD_AUTONOMY_CHANGES_KEPT, LEAD_AUTONOMY_DEFAULTS, LEAD_AUTONOMY_KINDS
   type LeadAutonomyPropose, type LeadProposalEvent, type LeadRulesPropose, type LeadSettingsChange, type LeadSettingsDecide, type LeadSettingsProposal,
   type LeadSettingsProposeResult } from '@harnessdesk/protocol'
 import { phoneAppliesAtDesk } from '../phone-redact.js'
-import { readBoundedJsonResult, writeAtomicJson } from './bounded-json.js'
+import { readSavedJson, writeSavedJson } from './bounded-json.js'
 import { setFileAside } from '../home-file.js'
 
 const MAX_BYTES = 2 * 1024 * 1024
@@ -123,7 +123,7 @@ export class LeadAutonomyStore {
   get #defaults(): typeof LEAD_RULE_DEFAULTS { return this.ports.defaults ?? LEAD_RULE_DEFAULTS }
 
   async #load(): Promise<void> {
-    const read = await readBoundedJsonResult(this.ports.file, MAX_BYTES)
+    const read = await readSavedJson(this.ports.file, MAX_BYTES)
     this.#loaded = false; this.#unreadable = false
     if (read.kind === 'unreadable') { await this.#setAside(); this.#loaded = true; return }
     if (read.kind === 'value') {
@@ -164,7 +164,7 @@ export class LeadAutonomyStore {
   }
   async #setAside(): Promise<void> {
     this.#stored = fresh()
-    try { setFileAside(this.ports.file, 'The Lead’s rules') } catch { this.#unreadable = true }
+    try { setFileAside(this.ports.file) } catch { this.#unreadable = true }
   }
   #write<T>(work: () => Promise<T> | T): Promise<T> {
     const run = this.#tail.then(async () => {
@@ -173,7 +173,7 @@ export class LeadAutonomyStore {
       const before = JSON.stringify(this.#stored)
       try {
         const out = await work()
-        if (JSON.stringify(this.#stored) !== before) await writeAtomicJson(this.ports.file, this.#stored, async () => {})
+        if (JSON.stringify(this.#stored) !== before) await writeSavedJson(this.ports.file, this.#stored, async () => {})
         return out
       } catch (error) { this.#stored = JSON.parse(before) as Stored; throw error }
     })

@@ -16,13 +16,25 @@ no file. The next save then wrote one entry over all the others. A cut-short
 One rule, in `home-file.ts`, answers for these files. Missing means new. There
 and not readable means nothing is written over it, and the action says which file
 and what to do; the next try reads it again. Damaged means it is moved to a dated
-name before anything new is written, and the Inbox says once where it is. A file
-from a newer HarnessDesk is left alone. A save is a new file, flushed and renamed.
+name before anything new is written, and the Inbox says once where it is. Valid
+JSON that is not what the file holds, `{}` among it, is damaged too. A file from a
+newer HarnessDesk is left alone and nothing is written over it. A link to nowhere
+cannot be read: the disk it is on can come back. A save is a new file, flushed and
+renamed.
 
 - **Refused at the save, not at the start.** A desk that cannot read its names
   still lists conversations under the agent's titles. Only `state.json` stops the
   start: without it every screen would be a guess, and the first change would be
   saved over it.
+- **The copy on the disk is the fact.** A word kept only in memory was lost with a
+  start that failed, a kill or a full disk. Each start looks for the dated copies
+  and tells of each one nobody was told of.
+- **What cannot be read is said at the start.** A missing name or archive mark
+  looks like something the desk forgot. The Inbox names the file once, and again
+  only when the file has changed since. Paused triggers say why there too.
+- **One bad file stops only what needs it.** The Library opens without its own
+  list. A phone is always removed, also when the list of phones to unlink cannot
+  be saved: a lost phone is a matter of safety, and the account is asked at once.
 - **A file written by hand stays where it is.** `agents.json`, `seating.json` and
   `plans.json` hold a person's own typing. A missing comma is theirs to fix, and
   moving the file away would hide it, so a save is refused until then.

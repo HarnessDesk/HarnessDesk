@@ -16,7 +16,7 @@ import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 import { runtimeId, type RuntimeId } from '@harnessdesk/protocol'
-import { HomeFileReadError, readSavedFileSync } from './home-file.js'
+import { HomeFileReadError, readSavedFileSync, savedAtSync, savedRecord } from './home-file.js'
 
 /** Whether a directory path is strictly a descendant of `parentDir`. */
 const isUnder = (candidate: string, parentDir: string): boolean => {
@@ -467,10 +467,10 @@ export class AccountSlots {
     const remaining = this.#slots.filter(entry => entry !== slot)
     const body = `${JSON.stringify({ accounts: remaining }, null, 2)}\n`
     mkdirSync(dirname(this.file), { recursive: true })
-    const temporary = `${this.file}.tmp-${process.pid}`
+    const target = savedAtSync(this.file), temporary = `${target}.tmp-${process.pid}`
     writeFileSync(temporary, body, { encoding: 'utf8', flush: true })
     try {
-      renameSync(temporary, this.file)
+      renameSync(temporary, target)
     } catch (error) {
       // Some failures can be reported after the rename took effect. Reconcile
       // only an exact observed body and remember the owner so a retry can
@@ -498,9 +498,9 @@ export class AccountSlots {
     restored.splice(Math.max(0, Math.min(position, restored.length)), 0, slot)
     const body = `${JSON.stringify({ accounts: restored }, null, 2)}\n`
     mkdirSync(dirname(this.file), { recursive: true })
-    const temporary = `${this.file}.tmp-${process.pid}`
+    const target = savedAtSync(this.file), temporary = `${target}.tmp-${process.pid}`
     writeFileSync(temporary, body, { encoding: 'utf8', flush: true })
-    try { renameSync(temporary, this.file) } catch (error) {
+    try { renameSync(temporary, target) } catch (error) {
       try { if (readFileSync(this.file, 'utf8') === body) { this.#slots = restored; this.#uncertainRemovals.delete(slot) } } catch {}
       throw error
     }
@@ -614,9 +614,9 @@ export class AccountSlots {
     const body = `${JSON.stringify({ accounts: this.#slots }, null, 2)}\n`
     try {
       mkdirSync(join(this.file, '..'), { recursive: true })
-      const temporary = `${this.file}.tmp-${process.pid}`
+      const target = savedAtSync(this.file), temporary = `${target}.tmp-${process.pid}`
       writeFileSync(temporary, body, { encoding: 'utf8', flush: true })
-      renameSync(temporary, this.file)
+      renameSync(temporary, target)
       return true
     } catch (error) {
       this.log?.('the account roster could not be written', { file: this.file, error: String(error) })
@@ -634,11 +634,11 @@ const isGateway = (value: AccountSlot['gateway']): boolean =>
     typeof value.endpoint === 'string' &&
     typeof value.credentialRef === 'string')
 
-const readRoster = (file: string): AccountSlot[] => readSavedFileSync(file, 'The list of accounts', text => {
-  const parsed = JSON.parse(text) as { accounts?: unknown } | null
-  if (!Array.isArray(parsed?.accounts)) throw new TypeError('Invalid account roster')
+const readRoster = (file: string): AccountSlot[] => readSavedFileSync(file, text => {
+  const { accounts } = savedRecord(file, text)
+  if (!Array.isArray(accounts)) throw new TypeError('Invalid account roster')
   const accountsDir = resolve(dirname(file), 'accounts')
-  return parsed.accounts.filter(
+  return accounts.filter(
     (entry): entry is AccountSlot =>
       typeof entry === 'object' &&
       entry !== null &&

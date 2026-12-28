@@ -228,7 +228,7 @@ test('a phone removed at the desk while it is on the relay hears it from the des
   assert.deepEqual(phone.state().refusals, [], 'the desk removing a phone is not a sign-in it refused')
 })
 
-test('a removal whose account unlink cannot be saved fails as a whole, and the phone stays', async () => {
+test('a phone is removed although the list of removals cannot be saved, and its link goes from the account', async () => {
   const phone = await start()
   account.reachable(true)
   await relayIs('connected')
@@ -243,10 +243,25 @@ test('a removal whose account unlink cannot be saved fails as a whole, and the p
   const outbox = join(home, 'phone-link', 'relay-unlinks.json')
   await mkdir(outbox)
   await writeFile(join(outbox, 'keep'), '')
-  await assert.rejects(phone.revoke(sim.id))
-  assert.deepEqual(phone.state().devices.map(device => device.id), [sim.id])
-  assert.deepEqual(account.unlinked, [])
-  await rm(outbox, { recursive: true })
+  await phone.revoke(sim.id)
+  assert.equal((await sim.closedWith()).code, CloseCode.REVOKED)
+  assert.deepEqual(phone.state().devices, [])
+  await until(() => account.unlinked.length === 1, 'the unlink')
+  assert.equal(await readFile(join(outbox, 'keep'), 'utf8'), '', 'what is in the way is left alone')
+})
+
+test('the account is asked to unlink a removed phone before the list of removals is saved', async () => {
+  const phone = await start()
+  account.reachable(true)
+  await relayIs('connected')
+  const code = await phone.pairing()
+  const sim = await PhoneSim.fromCode(code.url)
+  await sim.connect(`${relay.url}/v1/phone/${DESK}`, sim.offer!.deskPub, { authorization: `Bearer ${await relay.ticketFor(sim)}` })
+  await sim.enroll(sim.offer!.enroll)
+  await until(() => phone.state().pending.length > 0, 'the phone to ask')
+  phone.allow(phone.state().pending[0]!.id)
+  await sim.next(m => m.t === 'enroll.ok')
+  const outbox = join(home, 'phone-link', 'relay-unlinks.json')
   const originalWrite = fs.writeFile
   let release!: () => void, writeStarted = false
   const gate = new Promise<void>(resolve => { release = resolve })

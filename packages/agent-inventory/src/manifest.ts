@@ -51,11 +51,10 @@ const keyOf = (kind: LibraryKind, path: string, name: string): string =>
   kind === 'mcp' ? JSON.stringify(['mcp', path, name]) : JSON.stringify(['skill', path])
 
 /** Every entry in the file that is one, or a throw for a file that is not the manifest. */
-const entriesOf = (raw: string): Map<string, ManifestEntry> => {
-  const parsed = JSON.parse(raw) as Partial<ManifestFile> | null
-  if (!Array.isArray(parsed?.entries)) throw new TypeError('Not a list of what the Library installed')
+const entriesOf = ({ entries: listed }: Record<string, unknown>): Map<string, ManifestEntry> => {
+  if (!Array.isArray(listed)) throw new TypeError('Not a list of what the Library installed')
   const entries = new Map<string, ManifestEntry>()
-  for (const entry of parsed.entries) {
+  for (const entry of listed as ManifestEntry[]) {
     if (
       (entry?.kind === 'skill' || entry?.kind === 'mcp') &&
       typeof entry?.name === 'string' &&
@@ -80,16 +79,24 @@ const entriesOf = (raw: string): Map<string, ManifestEntry> => {
 /** How the host reads and writes a file it keeps for the person: see the server's `home-file.ts`, which it hands in. */
 export interface SavedFiles {
   /** Undefined for a missing file, and for a damaged one once it is put aside. Throws for one that cannot be read. */
-  read<T>(file: string, what: string, parse: (text: string) => T): Promise<T | undefined>
+  read<T>(file: string, parse: (text: string) => T): Promise<T | undefined>
+  /** The object in it. Throws for damage, and for one a newer HarnessDesk saved, which stays as it is. */
+  record(file: string, text: string): Record<string, unknown>
   write(file: string, data: string): Promise<void>
 }
 
 export class LibraryManifest {
   /** Without a host nothing is put aside: a file that is there and cannot be used is an error, never an empty list. */
   static files: SavedFiles = {
-    read: async (file, _what, parse) => {
+    read: async (file, parse) => {
       const text = await readFile(file, 'utf8').catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return undefined; throw error })
       return text === undefined ? undefined : parse(text)
+    },
+    record: (file, text) => {
+      const value = JSON.parse(text) as Record<string, unknown> | null
+      if (typeof value !== 'object' || value === null) throw new TypeError('Not a list of what the Library installed')
+      if (typeof value['version'] === 'number' && value['version'] > 1) throw new Error(`${file} was saved by a newer HarnessDesk.`)
+      return value
     },
     write: async (file, data) => {
       await mkdir(dirname(file), { recursive: true })
@@ -112,7 +119,7 @@ export class LibraryManifest {
 
   static async load(directory: string): Promise<LibraryManifest> {
     const manifest = new LibraryManifest(join(directory, 'manifest.json'))
-    for (const [key, entry] of await LibraryManifest.files.read(manifest.#file, 'What the Library installed', entriesOf) ?? []) manifest.#entries.set(key, entry)
+    for (const [key, entry] of await LibraryManifest.files.read(manifest.#file, text => entriesOf(LibraryManifest.files.record(manifest.#file, text))) ?? []) manifest.#entries.set(key, entry)
     return manifest
   }
 

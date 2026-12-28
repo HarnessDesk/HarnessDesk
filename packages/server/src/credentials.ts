@@ -1,7 +1,7 @@
 import { signInSite, type NewSignIn, type PluginSecretDeclaration, type PluginSecretKind, type PluginSecretOwner, type PluginSecretStatus, type PluginSecretValue, type PluginSecretsView, type SavedSignIn, type SignInsView } from '@harnessdesk/protocol'
 import { decodeSeed } from './time-code.js'
 import { randomUUID, randomBytes } from 'node:crypto'
-import { readSavedFile, writeHomeFile } from './home-file.js'
+import { readSavedFile, savedRecord, writeHomeFile } from './home-file.js'
 
 /**
  * The credential broker.
@@ -652,23 +652,26 @@ export class CredentialBroker {
   /** The stored keys. A file that cannot be read throws and is asked again next time: no key is called gone for it. */
   async #load(): Promise<Map<string, StoredEntry>> {
     if (this.#entries) return this.#entries
-    this.#loading ??= (async () => {
-      const others: Record<string, unknown> = {}
-      const entries = await readSavedFile(this.#path, 'Saved keys', text => {
-        const raw = JSON.parse(text) as unknown
-        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new TypeError('Not a list of keys')
-        const read = new Map<string, StoredEntry>()
-        for (const [ref, entry] of Object.entries(raw) as [string, Partial<StoredEntry> | null][]) {
-          if (typeof entry?.name === 'string' && typeof entry.blob === 'string') read.set(ref, entry as StoredEntry)
-          else others[ref] = entry
-        }
-        return read
-      }) ?? new Map<string, StoredEntry>()
-      this.#others = others
-      this.#entries = entries
-      return entries
-    })().finally(() => { this.#loading = null })
+    this.#loading ??= readSavedFile(this.#path, text => this.#parse(text))
+      .then(read => this.#keep(read)).finally(() => { this.#loading = null })
     return this.#loading
+  }
+
+  #parse(text: string): { entries: Map<string, StoredEntry>; others: Record<string, unknown> } {
+    const entries = new Map<string, StoredEntry>(), others: Record<string, unknown> = {}
+    for (const [ref, entry] of Object.entries(savedRecord(this.#path, text)) as [string, Partial<StoredEntry> | null][]) {
+      if (typeof entry?.name === 'string' && typeof entry.blob === 'string') entries.set(ref, entry as StoredEntry)
+      else others[ref] = entry
+    }
+    // An empty list is one whose last key was deleted, and a named entry this build cannot use is a newer one's. Anything else is damage.
+    const unusable = Object.values(others) as (Partial<StoredEntry> | null)[]
+    if (entries.size === 0 && unusable.length > 0 && !unusable.some(entry => typeof entry?.name === 'string')) throw new TypeError('Not a list of keys')
+    return { entries, others }
+  }
+
+  #keep(read: { entries: Map<string, StoredEntry>; others: Record<string, unknown> } | undefined): Map<string, StoredEntry> {
+    this.#others = read?.others ?? {}
+    return this.#entries = read?.entries ?? new Map<string, StoredEntry>()
   }
 
   async #persist(entries: Map<string, StoredEntry>): Promise<void> {

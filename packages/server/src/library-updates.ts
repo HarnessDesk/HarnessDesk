@@ -8,10 +8,10 @@ import type { Library, LibrarySkillOrigin, LibrarySkillUpdate } from '@harnessde
 
 import { gitFiltersOff, HARDENED_GIT_CONFIG } from './git-hardening.js'
 import type { LibrarySources } from './library-sources.js'
-import { readSavedFile, writeHomeFile } from './home-file.js'
+import { HomeFileReadError, readSavedFile, savedRecord, writeHomeFile } from './home-file.js'
 
 // The Library's own list follows the one rule for every file this desk keeps for the person.
-LibraryManifest.files = { read: readSavedFile, write: writeHomeFile }
+LibraryManifest.files = { read: readSavedFile, record: savedRecord, write: writeHomeFile }
 
 const run = promisify(execFile)
 
@@ -78,7 +78,11 @@ export class LibraryUpdates {
 
   async read(agents: readonly InventoryAgent[], params: { readonly cwd?: string }): Promise<Library> {
     const library = await readLibrary(agents, { ...params, home: this.home })
-    const manifest = await LibraryManifest.load(this.libraryDir)
+    // The Library shows what is on the disk. Without its own list it only does not say where a skill came from.
+    const manifest = await LibraryManifest.load(this.libraryDir).catch((error: unknown) => {
+      if (!(error instanceof HomeFileReadError)) throw error
+      return null
+    })
     let changed = false
     // Only project MCP files: a user-scope file is read from the home folder, never from a worktree.
     const projectMcp = params.cwd === undefined ? [] : [...new Set(library.entries.flatMap(entry =>
@@ -95,14 +99,14 @@ export class LibraryUpdates {
       }
       if (entry.kind !== 'skill') return entry
       const copies = entry.copies.map(copy => {
-        const origin = !copy.hollow && manifest.find('skill', copy.path, entry.name)?.origin
+        const origin = !copy.hollow && manifest?.find('skill', copy.path, entry.name)?.origin
         if (!origin) return copy
         const { url, ref, commit, path, installedAt } = origin
         return { ...copy, origin: { url, ref, commit, path, ...(installedAt !== undefined ? { installedAt } : {}) } }
       })
       const update = entry.copies.flatMap(copy => copy.readBy.flatMap(runtime => {
         const checked = this.#checks.get(JSON.stringify([copy.path, runtime]))
-        const origin = manifest.find('skill', copy.path, entry.name)?.origin
+        const origin = manifest?.find('skill', copy.path, entry.name)?.origin
         return !copy.hollow && checked && sourceKey(checked.origin) === sourceKey(origin) ? [checked] : []
       }))
       if (!update.length && copies.every((copy, index) => copy === entry.copies[index])) return entry

@@ -236,7 +236,7 @@ export class PhoneNotes {
 
   async #load(): Promise<Map<string, Set<string>>> {
     if (this.#mutes) return this.#mutes
-    this.#loading ??= readSavedFile(this.#ports.file, 'Plugins muted on a phone', text => {
+    this.#loading ??= readSavedFile(this.#ports.file, text => {
       const stored = JSON.parse(text) as Partial<Stored> | null
       refuseNewerFile(this.#ports.file, stored?.v, 1)
       if (stored?.v !== 1 || typeof stored.phones !== 'object' || stored.phones === null) throw new TypeError('Not a list of mutes')

@@ -215,14 +215,14 @@ export class StateStore {
       this.#refused = true
       return Object.assign(error instanceof Error ? error : new HomeFileReadError(this.file, error), { code: 'STATE_FILE_UNREADABLE' })
     }
-    const raw = await readHomeFile(this.file).catch(error => { throw unreadable(error) }) ?? '{}'
+    const raw = await readHomeFile(this.file).catch(error => { throw unreadable(error) })
     this.#refused = false
     this.#worktreeRoots = await Promise.all([
       realpath(this.directory).then(home => join(home, 'worktrees')), realpath(join(this.directory, 'worktrees')),
     ].map(root => root.catch(() => join(this.directory, 'worktrees'))))
     let minted = false
     try {
-      const parsed = JSON.parse(raw) as Partial<AppState> & {
+      const parsed = (raw === undefined ? EMPTY : JSON.parse(raw)) as Partial<AppState> & {
         version?: unknown
         installId?: unknown
       } | null
@@ -236,6 +236,11 @@ export class StateStore {
             'Update HarnessDesk, or move the file aside to start fresh — opening it here would rewrite it as the older format.',
         )
       }
+      // Every settings file has held one or the other from the first. One with neither, or with something else in their
+      // place, is another file: to read it as no projects and no settings would write exactly that over it.
+      const list = parsed.workspaces as unknown, chosen = parsed.preferences as unknown
+      if ((list === undefined && chosen === undefined) || (list !== undefined && !Array.isArray(list)) ||
+        (chosen !== undefined && (typeof chosen !== 'object' || chosen === null || Array.isArray(chosen)))) throw new TypeError('Not the settings')
       this.#installId = typeof parsed.installId === 'string' && parsed.installId !== '' ? parsed.installId : null
       const rawWorkspaces = Array.isArray(parsed.workspaces) ? parsed.workspaces : []
       const workspaces: WorkspaceRecord[] = rawWorkspaces.filter(
@@ -257,7 +262,7 @@ export class StateStore {
     } catch (error) {
       if (this.#refused) throw error
       // Damaged: the desk starts new, and what the file held stays beside it.
-      try { setFileAside(this.file, 'Settings and the list of projects') } catch (failure) { throw unreadable(failure) }
+      try { setFileAside(this.file) } catch (failure) { throw unreadable(failure) }
       this.#state = { ...EMPTY, workspaces: [], preferences: {} }
     }
     if (!this.#installId) {

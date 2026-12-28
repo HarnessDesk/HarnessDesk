@@ -3,7 +3,7 @@ import { isWaitingOnYou, LEAD_WORK_GROUPS, LEAD_WORK_LIMITS, leadStopTally, lead
   type LeadWorkClose, type LeadWorkDetail, type LeadWorkFact, type LeadWorkLinks, type LeadWorkNote, type LeadWorkOrigin, type LeadWorkStage,
   LEAD_PROOF_LIMITS, leadProofOpen, parseLeadProof, type LeadProof, type LeadProofAsk, type LeadProofMark, type LeadReminder, type LeadReminderSet } from '@harnessdesk/protocol'
 import { isLeadWorkStart, type LeadWorkStart } from './work-version.js'
-import { readBoundedJsonResult, writeAtomicJson } from './bounded-json.js'
+import { readSavedJson, writeSavedJson } from './bounded-json.js'
 import { setFileAside } from '../home-file.js'
 
 /** A link's stage in the phone's waiting-on-whom words, with the host's reason for it. */
@@ -329,12 +329,12 @@ export class LeadWorkLedger {
    */
   async #load(): Promise<void> {
     if (this.#loaded) return
-    const read = await readBoundedJsonResult(this.ports.file, MAX_BYTES)
+    const read = await readSavedJson(this.ports.file, MAX_BYTES)
     if (read.kind === 'io') return
     let value: Partial<Stored> | undefined
     if (read.kind === 'value' && (read.value as Partial<Stored> | null)?.version === 1 && Array.isArray((read.value as Partial<Stored>).items)) value = read.value as Partial<Stored>
     else if (read.kind !== 'missing') {
-      try { setFileAside(this.ports.file, 'The Lead’s work') } catch { return }
+      try { setFileAside(this.ports.file) } catch { return }
       this.ports.noted?.('The Lead\'s work ledger could not be read and was set aside; it starts empty.')
     }
     const items = (value?.items ?? []).filter(isItem)
@@ -1264,7 +1264,7 @@ export class LeadWorkLedger {
       const before = JSON.stringify(this.stored)
       const result = change()
       this.#fit()
-      if (JSON.stringify(this.stored) !== before) await writeAtomicJson(this.ports.file, this.stored, async () => {})
+      if (JSON.stringify(this.stored) !== before) await writeSavedJson(this.ports.file, this.stored, async () => {})
       const board = this.#board('open'), text = JSON.stringify(board)
       if (text !== this.#published) { this.#published = text; try { this.ports.publish?.(board) } catch { /* A window that cannot take it reads again. */ } }
       return result

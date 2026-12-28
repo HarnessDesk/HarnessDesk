@@ -1,5 +1,5 @@
 import type { RuntimeId, SessionId } from '@harnessdesk/protocol'
-import { HomeFileReadError, readSavedFile, refuseNewerFile, writeHomeFile } from './home-file.js'
+import { HomeFileReadError, readSavedFile, savedRecord, writeHomeFile } from './home-file.js'
 
 /**
  * The archive for agents that keep none.
@@ -69,11 +69,10 @@ export class SessionArchive {
   }
 
   async #readEntries(): Promise<Map<string, Entry>> {
-    return await readSavedFile(this.file, 'Archived marks', text => {
+    return await readSavedFile(this.file, text => {
       const entries = new Map<string, Entry>()
-      const parsed = JSON.parse(text) as Partial<Stored> | null
-      refuseNewerFile(this.file, parsed?.version, FORMAT)
-      if (parsed?.version !== FORMAT || !Array.isArray(parsed.entries)) throw new TypeError('Invalid archive')
+      const parsed = savedRecord(this.file, text, FORMAT) as Partial<Stored>
+      if (parsed.version !== FORMAT || !Array.isArray(parsed.entries)) throw new TypeError('Invalid archive')
       for (const entry of parsed.entries) {
         if (typeof entry?.runtime !== 'string' || typeof entry?.sessionId !== 'string') continue
         entries.set(keyOf(entry.runtime, entry.sessionId), {

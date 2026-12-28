@@ -17,7 +17,7 @@ import { verifyWorkspaceSelection } from '../workspace.js'
 import { plainCipher, type CredentialCipher } from '../credentials.js'
 import { errnoOf, NOTHING_YET } from '../errno.js'
 import type { AttachmentSubject, ResolvedAttachment } from './catalog.js'
-import { HomeFileReadError, readSavedFile, refuseNewerFile, writeHomeFile, writeNewKey } from '../home-file.js'
+import { HomeFileReadError, readSavedFile, savedRecord, writeHomeFile, writeNewKey } from '../home-file.js'
 
 /**
  * The person's own local answer to "may this be loaded", per machine.
@@ -392,11 +392,10 @@ export class AttachmentTrust {
     const empty: GrantFile = { grants: [] }
     const key = await this.#readKey()
     try {
-      const file = await readSavedFile(this.#file, 'Attachments you approved', (raw): GrantFile => {
-        const record = JSON.parse(raw) as { version?: unknown; grants?: unknown } | null
-        refuseNewerFile(this.#file, record?.version, FORMAT)
-        if (!Array.isArray(record?.grants)) throw new TypeError('Not a list of approvals')
-        return { grants: record.grants.filter(isGrant) }
+      const file = await readSavedFile(this.#file, (raw): GrantFile => {
+        const { grants } = savedRecord(this.#file, raw, FORMAT)
+        if (!Array.isArray(grants)) throw new TypeError('Not a list of approvals')
+        return { grants: grants.filter(isGrant) }
       })
       return { file: file ?? empty, key }
     } catch (error) {
@@ -417,7 +416,7 @@ export class AttachmentTrust {
 
   async #mintKey(): Promise<Buffer> {
     const key = randomBytes(32)
-    await writeNewKey(this.#keyFile, 'The key for attachments you approved', this.#cipher.encrypt(key.toString('hex')))
+    await writeNewKey(this.#keyFile, this.#cipher.encrypt(key.toString('hex')))
     return key
   }
 }

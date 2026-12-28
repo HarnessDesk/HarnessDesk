@@ -16,7 +16,7 @@ import type { CredentialCipher } from '../credentials.js'
 import { Serial } from '../goals/assignments.js'
 import { ceilingWithin } from '../agent-seating.js'
 import { atomicJson } from '../goals/store.js'
-import { HomeFileReadError, setFileAside, writeNewKey } from '../home-file.js'
+import { HomeFileReadError, refuseNewerFile, savedAt, setFileAside, writeNewKey } from '../home-file.js'
 import { agentFlowSource, parseTriggers } from './definition.js'
 import { TRIGGERS_PATH, type TriggerSourceFile } from './source.js'
 
@@ -368,7 +368,7 @@ export class TriggerConsent {
     const existing = await this.#key()
     if (existing) return existing
     const key = randomBytes(32)
-    await writeNewKey(join(this.#home, KEY_FILE), 'The key for triggers turned on here', this.#cipher.encrypt(key.toString('hex')))
+    await writeNewKey(join(this.#home, KEY_FILE), this.#cipher.encrypt(key.toString('hex')))
     return key
   }
 
@@ -376,8 +376,9 @@ export class TriggerConsent {
     const file = join(this.#home, MACHINE_FILE)
     let handle
     try {
-      handle = await open(file, 'r')
+      handle = await open(await savedAt(file), 'r')
     } catch (error) {
+      if (error instanceof HomeFileReadError) return { revision: 0, arms: [], unreadable: 'not opened', refused: error }
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { revision: 0, arms: [], unreadable: null }
       return { revision: 0, arms: [], unreadable: 'not opened', refused: new HomeFileReadError(file, error) }
     }
@@ -397,6 +398,8 @@ export class TriggerConsent {
     } catch {
       return { revision: 0, arms: [], unreadable: 'not JSON' }
     }
+    try { refuseNewerFile(file, isMap(parsed) ? parsed['version'] : undefined, 1) }
+    catch (error) { return { revision: 0, arms: [], unreadable: 'unknown version', refused: error as HomeFileReadError } }
     if (!isMap(parsed) || parsed['version'] !== 1 || !Number.isSafeInteger(parsed['revision']) || !Array.isArray(parsed['arms']) ||
       (parsed['arms'] as unknown[]).length > ARM_LIMIT) {
       const revision = isMap(parsed) && Number.isSafeInteger(parsed['revision']) ? parsed['revision'] as number : 0
@@ -565,8 +568,8 @@ export class TriggerConsent {
     const arms = [...document.arms.filter((one) => !(one.project === arm.project && one.id === arm.id)), arm]
     if (arms.length > ARM_LIMIT) throw refusal('This machine holds too many trigger arms. Disarm some first.')
     const revision = Math.max(document.revision + 1, this.#port.now())
-    if (document.unreadable !== null || document.partial) setFileAside(join(this.#home, MACHINE_FILE), 'Triggers turned on here')
-    await atomicJson(join(this.#home, MACHINE_FILE), { version: 1, revision, arms })
+    if (document.unreadable !== null || document.partial) setFileAside(join(this.#home, MACHINE_FILE))
+    await atomicJson(await savedAt(join(this.#home, MACHINE_FILE)), { version: 1, revision, arms })
   }
 
   /**

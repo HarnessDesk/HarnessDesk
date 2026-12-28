@@ -1,16 +1,15 @@
 import type { Intent, SeatRecord, SessionPointer, TeamState } from '@harnessdesk/protocol'
 import { Serial } from './goals/assignments.js'
-import { HomeFileReadError, readSavedFile, writeHomeFile } from './home-file.js'
+import { HomeFileReadError, readSavedFile, savedRecord, writeHomeFile } from './home-file.js'
 
 type HeldCard = Pick<Intent, 'id' | 'state' | 'updatedAt'>
 type Binding = (card: number) => SessionPointer | null | undefined
 
 /** The whole file is checked before any completion from it is trusted. */
-const parseHeld = (text: string): Map<string, Map<number, HeldCard>> => {
-  const data = JSON.parse(text) as { version?: unknown; seats?: unknown } | null
-  if (data?.version !== 1 || !Array.isArray(data.seats)) throw new Error('The Seat held-card history cannot be read.')
+const parseHeld = (data: Record<string, unknown>): Map<string, Map<number, HeldCard>> => {
+  if (data['version'] !== 1 || !Array.isArray(data['seats'])) throw new Error('The Seat held-card history cannot be read.')
   const loaded = new Map<string, Map<number, HeldCard>>()
-  for (const row of data.seats) {
+  for (const row of data['seats']) {
     if (typeof row?.seat !== 'string' || !Array.isArray(row.cards)) throw new Error('The Seat held-card history cannot be read.')
     const cards = new Map<number, HeldCard>()
     for (const card of row.cards) {
@@ -37,7 +36,7 @@ export class SeatHeldCards {
 
   async load(): Promise<void> {
     if (this.#loaded) return
-    const loaded = await readSavedFile(this.file, 'Which cards each Seat held', parseHeld)
+    const loaded = await readSavedFile(this.file, text => parseHeld(savedRecord(this.file, text)))
     this.#snapshot = loaded ? textOf(loaded) : ''
     // A Seat may have been followed already while the file could not be read: the later fact of each card stands.
     for (const [seat, cards] of loaded ?? []) {

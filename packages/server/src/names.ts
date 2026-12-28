@@ -1,6 +1,6 @@
 import type { RuntimeId, SessionId } from '@harnessdesk/protocol'
 
-import { HomeFileReadError, readSavedFile, refuseNewerFile, writeHomeFile } from './home-file.js'
+import { HomeFileReadError, readSavedFile, savedRecord, writeHomeFile } from './home-file.js'
 
 /**
  * The names for agents that keep none.
@@ -74,10 +74,9 @@ export class SessionNames {
   async requireReadable(): Promise<void> {
     if (this.#loaded) return
     this.#loading ??= (async () => {
-      const entries = await readSavedFile(this.#path, 'Conversation names', text => {
-        const raw = JSON.parse(text) as Partial<Stored> | null
-        refuseNewerFile(this.#path, raw?.version, FORMAT)
-        if (raw?.version !== FORMAT || !Array.isArray(raw.entries)) throw new TypeError('Not a list of names')
+      const entries = await readSavedFile(this.#path, text => {
+        const raw = savedRecord(this.#path, text, FORMAT) as Partial<Stored>
+        if (raw.version !== FORMAT || !Array.isArray(raw.entries)) throw new TypeError('Not a list of names')
         return raw.entries
       })
       for (const entry of entries ?? []) {

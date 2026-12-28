@@ -21,7 +21,7 @@ import { folderName, scrub } from './phone-redact.js'
 import { LEAD_AGENT_REFUSAL_TEXT, phoneAlertsOf } from '@harnessdesk/protocol'
 import type { Approval, LeadCard, LeadProject, LeadSchedule, LeadWindowProjection, LeadWorkBoard, LeadWorkCard, LeadWorkProved, PhoneTeamRun } from '@harnessdesk/protocol'
 import { phoneTeamRunLight } from './phone-team-run.js'
-import { readSavedFile, writeHomeFile } from './home-file.js'
+import { readSavedFile, savedRecord, writeHomeFile } from './home-file.js'
 
 /** What the wire methods under `phone/` reach: the window decides, the service obeys. */
 export interface PhoneLinkControl {
@@ -962,8 +962,8 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
     allow: (id, tiers) => { admitted(); service.allow(id, tiers); return state() },
     deny: id => { admitted(); service.deny(id); return state() },
     revoke: device => controlWork(async () => {
-      // The unlink is on disk before the phone goes, so a removal that cannot be recorded fails as a whole rather than
-      // leaving an account link nothing will remove. The account link follows, now or once the account can be reached.
+      // The unlink is on disk before the phone goes, where the disk takes it. A phone that is lost is removed whatever
+      // the disk answers: that is what keeps it out of this desk. The account link follows, now or once it can be reached.
       // Only a phone this desk has paired can have an account link to remove.
       const recorded = service.devices().some(known => known.id === device) ? await unlinks?.record(device) : false
       reports.delete(device)
@@ -1088,9 +1088,10 @@ export class UnlinkOutbox {
 
   async #load(): Promise<void> {
     if (this.#read) return
-    const ids = await readSavedFile(this.file, 'Removed phones waiting to be unlinked from the account', text => {
+    const ids = await readSavedFile(this.file, text => {
       const value: unknown = JSON.parse(text)
-      if (!Array.isArray(value)) throw new TypeError('Not a list of phones')
+      // This build's list is a bare array; a later one that says its version is refused as every newer file is.
+      if (!Array.isArray(value)) { savedRecord(this.file, text); throw new TypeError('Not a list of phones') }
       return value.filter((id): id is string => typeof id === 'string').slice(0, MAX_UNLINKS)
     })
     for (const id of ids ?? []) this.#ids.add(id)
@@ -1098,17 +1099,14 @@ export class UnlinkOutbox {
   }
 
   /**
-   * Saved before anything goes out, so Remove phone never waits on the account's network. Throws when it cannot be
-   * saved; true when this call added the id, so only that call takes it back.
+   * Saved before anything goes out, so Remove phone never waits on the account's network. A list that cannot be saved
+   * does not keep a lost phone here: the id is held in memory, the account is asked at once and as long as the desk
+   * runs, and a later save takes it along. True when this call added the id, so only that call takes it back.
    */
   async record(id: string): Promise<boolean> {
     if (this.#ids.has(id)) return false
-    if (this.#ids.size >= MAX_UNLINKS) throw new Error('Too many phone removals are waiting for the account.')
     this.#ids.add(id)
-    try { await this.#write() } catch (error) {
-      this.#ids.delete(id)
-      throw error
-    }
+    await this.#write().catch(error => this.log.warn('a removed phone is not in the saved list of phones to unlink', { error: String(error) }))
     return true
   }
 
@@ -1117,7 +1115,8 @@ export class UnlinkOutbox {
     if (this.#ids.delete(id)) await this.#write()
   }
 
-  async idle(): Promise<void> { await this.#flushing; await this.#writing }
+  /** Resolves once nothing is under way. A save that failed was said where it was asked for, and never stops a close. */
+  async idle(): Promise<void> { await this.#flushing; await this.#writing.catch(() => {}) }
 
   flush(): Promise<void> {
     this.#flushing = this.#flushing.then(() => this.#flush(), () => this.#flush())

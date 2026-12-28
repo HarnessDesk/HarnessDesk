@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { mkdirSync } from 'node:fs'
 import { chmod, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -7,13 +6,12 @@ import { inspect } from 'node:util'
 
 import { runtimeId, sessionId } from '@harnessdesk/protocol'
 
-import { AccountSlots } from '../src/accounts.js'
-import { SessionArchive } from '../src/archive.js'
 import { CredentialBroker } from '../src/credentials.js'
 import { Host, Logger, StateStore } from '../src/index.js'
 import { SessionNames } from '../src/names.js'
 import { SessionPicks } from '../src/session-picks.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
+import { FIRST } from './fixtures/saved-stores.js'
 import { tempDir } from './scratch.js'
 
 /**
@@ -26,63 +24,6 @@ import { tempDir } from './scratch.js'
 const agent = runtimeId('fake')
 const id = sessionId
 
-interface Store {
-  readonly file: string
-  /** Opens the store afresh, the way a start of the desk does, and saves one more thing under `name`. */
-  save(dir: string, name: string): Promise<unknown>
-  /** What a fresh start reads back, by the names it was saved under. */
-  read(dir: string): Promise<readonly string[]>
-}
-
-const STORES: readonly Store[] = [
-  {
-    file: 'credentials.json',
-    save: (dir, name) => new CredentialBroker(join(dir, 'credentials.json')).store(name, `value of ${name}`, { kind: 'endpoint' }),
-    read: async dir => (await new CredentialBroker(join(dir, 'credentials.json')).describe()).map(one => one.name),
-  },
-  {
-    file: 'names.json',
-    save: (dir, name) => new SessionNames(join(dir, 'names.json')).set(agent, id(name), name),
-    read: async dir => (await new SessionNames(join(dir, 'names.json')).entries()).map(one => one.name),
-  },
-  {
-    file: 'session-picks.json',
-    save: (dir, name) => new SessionPicks(join(dir, 'session-picks.json')).set(agent, id(name), { picks: { model: name }, labels: {} }),
-    read: async dir => {
-      const picks = new SessionPicks(join(dir, 'session-picks.json'))
-      await picks.load()
-      return ['one', 'two'].filter(name => picks.of(agent, id(name))?.picks['model'] === name)
-    },
-  },
-  {
-    file: 'archive.json',
-    save: (dir, name) => new SessionArchive(join(dir, 'archive.json')).set(agent, id(name), true),
-    read: async dir => {
-      const archive = new SessionArchive(join(dir, 'archive.json'))
-      await archive.load()
-      return ['one', 'two'].filter(name => archive.has(agent, id(name)))
-    },
-  },
-  {
-    // An account's id is made for it, so each is known here by the gateway it was added with.
-    file: 'accounts.json',
-    save: async (dir, name) => {
-      mkdirSync(join(dir, 'agent'), { recursive: true })
-      new AccountSlots(join(dir, 'accounts.json')).add(agent, join(dir, 'agent'), dir, { name, endpoint: 'http://127.0.0.1:1', credentialRef: name } as never)
-    },
-    read: async dir => new AccountSlots(join(dir, 'accounts.json')).list().map(slot => slot.gateway?.name ?? ''),
-  },
-  {
-    file: 'state.json',
-    save: async (dir, name) => {
-      const state = new StateStore(join(dir, 'state.json'))
-      await state.load()
-      await state.setPreferences({ [name]: true })
-    },
-    read: async dir => Object.keys((await new StateStore(join(dir, 'state.json')).load()).preferences).filter(name => name === 'one' || name === 'two'),
-  },
-]
-
 /** Removed once the file is done: a desk closed after its test still writes there. */
 const home = (): string => tempDir('hd-saved-files-')
 
@@ -90,7 +31,7 @@ const home = (): string => tempDir('hd-saved-files-')
 const asides = async (dir: string, file: string): Promise<string[]> =>
   (await readdir(dir)).filter(name => name.startsWith(`${file}.damaged-`)).sort()
 
-for (const store of STORES) {
+for (const store of FIRST) {
   test(`${store.file} without read permission is not written over, and all of it is back once it can be read`, async t => {
     const dir = home(), file = join(dir, store.file)
     await store.save(dir, 'one')
@@ -258,7 +199,8 @@ test('a rename says which file cannot be read, and the desk starts all the same'
   await host.start()
   const refused = await host.call('session/setTitle', { runtime: agent, sessionId: id('one'), title: 'two' }).then(() => null, (error: Error) => error)
   assert.match(refused?.message ?? '', /could not read .*names\.json/)
-  assert.deepEqual(await inboxOf(host), [], 'nothing was put aside, so nothing is said to be')
+  const told = await inboxOf(host)
+  assert.deepEqual(told.map(row => row['title']), ['Conversation names could not be read.'], 'it is said that it cannot be read, and not that it was put aside')
 })
 
 test('a save that cannot be finished keeps the last whole file', async t => {

@@ -356,7 +356,7 @@ export class HarnessDeskAccount {
    * was: then nothing is moved, and the action is refused.
    */
   async #readRecord(file = this.#recordFile, origin = this.#base.origin, certain = false): Promise<DeskRecordFile> {
-    return await readSavedFile(file, 'This computer’s sign-in record', raw => {
+    return await readSavedFile(file, raw => {
       try { return parseRecord(raw) }
       catch (error) {
         if (!certain || error instanceof HomeFileReadError) throw error

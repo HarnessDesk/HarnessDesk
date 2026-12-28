@@ -9,7 +9,7 @@ import type {
   SeatAttachmentsRecord,
   SeatId,
 } from '@harnessdesk/protocol'
-import { readHomeFile, setFileAside } from '../home-file.js'
+import { savedAt, savedLines, setFileAside } from '../home-file.js'
 
 /**
  * Append-only, per-Seat attachment history.
@@ -122,7 +122,7 @@ export class AttachmentReceipts {
       await mkdir(this.folder, { recursive: true, mode: 0o700 })
       const path = join(this.folder, key)
       const existing = await this.#historyOf(path)
-      const lines = (await readHomeFile(path))?.split('\n').filter(one => one.trim()).length ?? 0
+      const lines = await savedLines(path)
       check()
       const nextEpoch = existing.length === 0 ? 0 : existing[existing.length - 1]!.epoch + 1
       const record = build(nextEpoch)
@@ -136,7 +136,8 @@ export class AttachmentReceipts {
       // durable file in this codebase uses means one failure mode to reason
       // about, not two.
       const text = `${existing.map((one) => JSON.stringify(one)).join('\n')}${existing.length > 0 ? '\n' : ''}${line}`
-      const temporary = `${path}.${randomUUID()}.tmp`
+      // Reading stops at a damaged line. What follows it is not carried over, so the file as it was is kept.
+      const damaged = lines > existing.length, target = damaged ? path : await savedAt(path), temporary = `${target}.${randomUUID()}.tmp`
       const handle = await open(temporary, 'wx', 0o600)
       try {
         await handle.writeFile(text, 'utf8')
@@ -148,9 +149,8 @@ export class AttachmentReceipts {
         // Once dispatched while authorized, this records an actual readback
         // even if the caller is revoked before the filesystem settles.
         check()
-        // Reading stops at a damaged line. What follows it is not carried over, so the file as it was is kept.
-        if (lines > existing.length) setFileAside(path, 'What a Seat was given')
-        await rename(temporary, path)
+        if (damaged) setFileAside(path)
+        await rename(temporary, target)
       } finally {
         await rm(temporary, { force: true })
       }
@@ -201,7 +201,7 @@ export class AttachmentReceipts {
   async #historyOf(path: string): Promise<readonly SeatAttachmentsRecord[]> {
     let text: string
     try {
-      const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW)
+      const handle = await open(await savedAt(path).catch(() => path), constants.O_RDONLY | constants.O_NOFOLLOW)
       try {
         text = await handle.readFile('utf8')
       } finally {

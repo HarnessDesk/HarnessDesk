@@ -3134,8 +3134,13 @@ window saw.
 When a file the desk keeps is damaged, the desk moves it aside under a dated name
 and starts a new one. The Inbox says once what the file held and where it is now;
 an open window also shows it as a toast. This row has no Off in Settings ›
-Notifications. A file that is there and cannot be opened is left alone, and only
-the action that needed to save to it says so, with the file and what to do.
+Notifications. A copy made while the desk could not say so, as at a start that
+failed, is told at the next start. A file that is there and cannot be opened, or
+was saved by a newer HarnessDesk, is left alone, and an action that needed to save
+to it says so, with the file and what to do. One that cannot be opened is also in
+the Inbox once after a start ("Conversation names could not be read."), and
+triggers paused for that reason say so there with the reason. The Library opens
+without its own list of what it installed, and a phone can always be removed.
 
 A Team step waiting for the person also appears in the Inbox, with the Team
 name, the step or approval, and **Open the Team**. The row follows the same

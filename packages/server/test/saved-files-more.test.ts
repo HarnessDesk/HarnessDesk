@@ -1,90 +1,22 @@
 import assert from 'node:assert/strict'
-import { chmod, mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
-import { test, type TestContext } from 'node:test'
+import { test } from 'node:test'
 
-import { LibraryManifest } from '@harnessdesk/agent-inventory'
 import { runtimeId, sessionId } from '@harnessdesk/protocol'
 
-import { AttachmentTrust } from '../src/attachments/trust.js'
-import { CommandsSeen } from '../src/evidence/seen.js'
-import { LeadChatWatches } from '../src/lead/chat-watches.js'
 import { LoadoutStore } from '../src/loadouts.js'
-import { Logger } from '../src/index.js'
-import { UnlinkOutbox } from '../src/phone-link.js'
-import { PhoneNotes } from '../src/phone-notes.js'
 import { SeatHeldCards } from '../src/seat-held-cards.js'
-import { rig as triggers } from './fixtures/intake-consent.js'
+import { MORE, type Store } from './fixtures/saved-stores.js'
 import { tempDir } from './scratch.js'
 
 /** The rule of `saved-files.test.ts`, held to the other stores that keep something a person chose. */
-
-interface Store {
-  readonly name: string
-  readonly file: string
-  save(dir: string, name: string): Promise<unknown>
-  read(dir: string): Promise<readonly string[]>
-}
-
-const project = '/work/project'
-const plugin = (name: string) => ({ plugin: name, name, owner: `${name}#1`, cards: [] })
-const notes = (dir: string) => new PhoneNotes({
-  plugins: () => [plugin('one'), plugin('two')], paired: () => null, deliver: () => {}, file: join(dir, 'phone-cards', 'mutes.json'),
-})
-const skill = (name: string) => ({ kind: 'skill' as const, name, path: `/skills/${name}`, digest: 'a', at: 1 })
-const subject = { project, incarnation: 'repo-1', agent: 'scout', origin: 'project' as const, agentDigest: 'digest', runtime: 'claude', build: '1.0.0', ceiling: 'edit' as const }
-const attachment = (name: string) => ({ kind: 'skill' as const, name, digest: name, source: 'agent' as const, pathLabel: name })
-const scope = { project, incarnation: 'repo-1', digest: 'd1' }
-const unlinks = (dir: string) => UnlinkOutbox.open(join(dir, 'relay-unlinks.json'), {} as never, new Logger('test', { level: 'error', console: false }))
-const armed = async (dir: string, trigger: string) => {
-  const r = triggers({ home: dir }), review = await r.consent.preview(r.world.project, trigger)
-  await r.consent.arm(r.world.project, trigger, review.token!)
-}
-const TRIGGER: Readonly<Record<string, string>> = { one: 'review', two: 'nightly' }
-
-const STORES: readonly Store[] = [
-  { name: 'muted plugins on a phone', file: 'phone-cards/mutes.json',
-    save: (dir, name) => notes(dir).mute({ plugin: name, muted: true, phone: 'phone-a' }),
-    read: async dir => (await notes(dir).notes({ phone: 'phone-a' })).plugins.filter(one => one.muted).map(one => one.plugin) },
-  { name: 'phones waiting to be unlinked', file: 'relay-unlinks.json',
-    save: async (dir, name) => (await unlinks(dir)).record(name),
-    read: async dir => JSON.parse(await readFile(join(dir, 'relay-unlinks.json'), 'utf8')) as string[] },
-  { name: 'approved attachments', file: 'attachment-trust.json',
-    save: async (dir, name) => {
-      const trust = new AttachmentTrust(join(dir, 'attachment-trust.json'))
-      await trust.approve((await trust.preview(subject, [{ identity: attachment(name), files: [], server: null }])).token)
-    },
-    read: async dir => {
-      const trust = new AttachmentTrust(join(dir, 'attachment-trust.json')), out: string[] = []
-      for (const name of ['one', 'two']) if (await trust.permits(subject, attachment(name))) out.push(name)
-      return out
-    } },
-  { name: 'approved commands', file: 'commands-seen.json',
-    save: (dir, name) => new CommandsSeen(join(dir, 'commands-seen.json')).approve(scope, { name, run: name }),
-    read: async dir => {
-      const seen = new CommandsSeen(join(dir, 'commands-seen.json')), out: string[] = []
-      for (const name of ['one', 'two']) if (await seen.approved(scope, { name, run: name })) out.push(name)
-      return out
-    } },
-  { name: 'triggers turned on here', file: 'triggers-machine.json',
-    save: (dir, name) => armed(dir, TRIGGER[name]!),
-    read: async dir => {
-      const r = triggers({ home: dir }), listed = (await r.consent.list(r.world.project)).triggers
-      return ['one', 'two'].filter(name => listed.find(one => one.id === TRIGGER[name])?.state === 'armed')
-    } },
-  { name: 'chats the Lead follows', file: 'chats.json',
-    save: async (dir, name) => new LeadChatWatches(join(dir, 'chats.json')).watch(await realpath(dir), `fake:${name}`),
-    read: async dir => (await new LeadChatWatches(join(dir, 'chats.json')).read(await realpath(dir))).map(one => one.slice(5)) },
-  { name: 'what the Library installed', file: 'manifest.json',
-    save: async (dir, name) => { const manifest = await LibraryManifest.load(dir); manifest.record(skill(name)); await manifest.save() },
-    read: async dir => { const manifest = await LibraryManifest.load(dir); return ['one', 'two'].filter(name => manifest.find('skill', `/skills/${name}`, name)) } },
-]
 
 const asides = async (path: string): Promise<string[]> =>
   (await readdir(dirname(path))).filter(name => name.startsWith(`${basename(path)}.damaged-`))
 const again = (store: Store, dir: string) => store.save(dir, 'two').then(() => null, (error: Error) => error)
 
-for (const store of STORES) {
+for (const store of MORE) {
   test(`${store.name}: a file that cannot be read is not written over, and the change says so`, async t => {
     const dir = tempDir('hd-saved-more-'), path = join(dir, store.file)
     await store.save(dir, 'one')
@@ -93,8 +25,9 @@ for (const store of STORES) {
     t.after(() => chmod(path, 0o600).catch(() => {}))
     const failure = await again(store, dir)
     await chmod(path, 0o600)
-    assert.ok(failure, 'the change must not look saved')
-    assert.match(failure.message, /could not (?:be )?read/)
+    // A phone is removed whatever its list answers; the account is asked at once instead.
+    if (store.file === 'relay-unlinks.json') assert.equal(failure, null)
+    else assert.match(failure?.message ?? '', /could not (?:be )?read/, 'the change must not look saved')
     assert.equal(await readFile(path, 'utf8'), before)
     await store.save(dir, 'two')
     assert.deepEqual([...await store.read(dir)].sort(), ['one', 'two'], 'and it goes through once the file can be read')
@@ -117,9 +50,9 @@ for (const store of STORES) {
 }
 
 for (const [name, file, store] of [
-  ['approved attachments', 'attachment-trust.key', STORES[2]!],
-  ['approved commands', 'commands-seen.key', STORES[3]!],
-  ['triggers', 'triggers-key.bin', STORES[4]!],
+  ['approved attachments', 'attachment-trust.key', MORE[2]!],
+  ['approved commands', 'commands-seen.key', MORE[3]!],
+  ['triggers', 'triggers-key.bin', MORE[4]!],
 ] as const) {
   test(`${name}: the key that vouches for them is never replaced while it cannot be read, and is kept when it is damaged`, async t => {
     const dir = tempDir('hd-saved-key-'), path = join(dir, file)
@@ -143,12 +76,12 @@ for (const [name, file, store] of [
 
 test('attachments approved in a newer HarnessDesk are left as they are, with their key', async () => {
   const dir = tempDir('hd-saved-newer-'), file = join(dir, 'attachment-trust.json')
-  await STORES[2]!.save(dir, 'one')
+  await MORE[2]!.save(dir, 'one')
   const key = await readFile(join(dir, 'attachment-trust.key'))
   const newer = JSON.stringify({ ...JSON.parse(await readFile(file, 'utf8')), version: 99 })
   await writeFile(file, newer)
-  assert.deepEqual(await STORES[2]!.read(dir), [], 'nothing is permitted from a file this build cannot read')
-  assert.match((await again(STORES[2]!, dir))?.message ?? '', /newer HarnessDesk/)
+  assert.deepEqual(await MORE[2]!.read(dir), [], 'nothing is permitted from a file this build cannot read')
+  assert.match((await again(MORE[2]!, dir))?.message ?? '', /newer HarnessDesk/)
   assert.equal(await readFile(file, 'utf8'), newer)
   assert.deepEqual(await readFile(join(dir, 'attachment-trust.key')), key)
 })
