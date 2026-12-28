@@ -27,6 +27,17 @@ test('a packed `.asar` file is one file, and the same one each time, inside the 
   `), { patched: true, folder: false, same: true })
 })
 
+test('a folder that holds a packed app is measured by what is on the disk, though the app file is broken', () => {
+  const dir = tempDir('hd-plain-fs-')
+  mkdirSync(join(dir, 'release'))
+  writeFileSync(join(dir, 'release', 'app.asar'), 'packed')
+  writeFileSync(join(dir, 'readme'), 'text')
+  assert.equal(inElectron(`
+    import { diskBytes } from '${built('storage-walk')}'
+    console.log(JSON.stringify(await diskBytes(${JSON.stringify(dir)})))
+  `), 10)
+})
+
 test('a worktree that holds a packed app can be read, so that it can be discarded', () => {
   const dir = tempDir('hd-plain-fs-'), git = (...args: string[]): string => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8' })
   git('init', '-q', '-b', 'main')
@@ -42,17 +53,6 @@ test('a worktree that holds a packed app can be read, so that it can be discarde
     console.log(JSON.stringify({ ignored: first.ignored, same: first.stateId === second.stateId }))
   `)
   assert.deepEqual(read, { ignored: ['release/'], same: true })
-})
-
-test('a packed app is measured by its own size', () => {
-  const dir = tempDir('hd-plain-fs-')
-  mkdirSync(join(dir, 'release'))
-  writeFileSync(join(dir, 'release', 'app.asar'), 'packed')
-  writeFileSync(join(dir, 'notes.txt'), 'four')
-  assert.equal(inElectron(`
-    import { diskBytes } from '${built('storage-walk')}'
-    console.log(await diskBytes(${JSON.stringify(dir)}))
-  `), 10)
 })
 
 test('an ignored packed app that a branch would overwrite is named', () => {

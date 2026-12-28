@@ -369,6 +369,22 @@ it('archives the sessions its question named, though they leave the list one by 
   await act(async () => finish())
 })
 
+it('says how many of the sessions it would archive are pinned', async () => {
+  const sessions = ['one', 'two', 'three'].map((id, index) => ({ id, runtime: 'agent', cwd: '/projects/alpha', updatedAt: index, status: { type: 'notLoaded' } }) as unknown as SessionSummary)
+  const store = mount([], group('/projects/alpha', 'alpha'))
+  const ask = async (pinnedSessions: readonly string[]): Promise<string> => {
+    Object.assign(store.getSnapshot(), { listPrefs: { ...store.getSnapshot().listPrefs, pinnedSessions } })
+    act(() => root.render(<StoreProvider store={store}><WorkspaceMenu key={pinnedSessions.length} group={{ ...group('/projects/alpha', 'alpha'), sessions }} current={false}
+      actualRoot="/projects/alpha" at={{ x: 10, y: 10 }} onClose={() => {}} onNewWorktree={() => {}} /></StoreProvider>))
+    await act(async () => row('Archive sessions…').click())
+    return document.querySelector('[aria-label="Archive sessions"]')?.textContent ?? ''
+  }
+  const pin = (id: string) => sessionKey(runtimeId('agent'), sessionId(id))
+  expect(await ask([])).not.toContain('pinned')
+  expect(await ask([pin('one')])).toContain('They move to Archive. 1 of them is pinned.')
+  expect(await ask([pin('one'), pin('three')])).toContain('2 of them are pinned.')
+})
+
 it('leaves a Team’s conversations and one that is working out of archiving a project, and says so', async () => {
   const rows = ['loose', 'seat', 'busy'].map((id, index) => ({ id, runtime: 'agent', cwd: '/projects/alpha', updatedAt: index,
     status: { type: id === 'busy' ? 'active' : 'notLoaded' } }) as unknown as SessionSummary)

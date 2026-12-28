@@ -243,6 +243,8 @@ const WorkspaceRows = ({
     const linked = staying.filter(row => linkedProjectSession(snapshot, row)).length
     const held = staying.length - linked
     const going = wordFor(now.length)
+    // A pin says "keep this where I see it", so a question that takes pinned ones says that it does.
+    const kept = now.filter(row => snapshot.listPrefs.pinnedSessions.includes(sessionKey(row.runtime, row.id))).length
     return (
       <div className={styles.confirm} role="group" aria-label={remove ? 'Remove project' : 'Archive sessions'}>
         <PopoverGroupLabel>
@@ -256,6 +258,7 @@ const WorkspaceRows = ({
               : now.length === 0 ? 'The folder leaves this list. Its files stay.'
                 : `The folder leaves this list and its files stay. ${going} ${now.length === 1 ? 'moves' : 'move'} to Archive.`
             : now.length === 0 ? 'No sessions are available to archive.' : now.length === 1 ? 'It moves to Archive.' : 'They move to Archive.',
+          kept > 0 && (now.length === 1 ? 'It is pinned.' : `${kept} of them ${kept === 1 ? 'is' : 'are'} pinned.`),
           held > 0 && `${held} in a Team or still working ${held === 1 ? 'stays' : 'stay'}.`,
           linked > 0 && (linked === 1 ? '1 linked conversation stays.' : `${linked} linked conversations stay.`),
           now.some((summary) => summary.worktree?.state === 'present') && 'Their worktrees go as Settings › Archive says.'].filter(Boolean).join(' ')}

@@ -75,5 +75,9 @@ export const discardKept = async (store: AppStore, worktrees: readonly KeptWorkt
     }
   }
   put({ running: false })
-  if (!one.pages) store.notice(batch.problems.length ? 'warning' : 'info', `${saidOf(batch)}.`)
+  if (one.pages) return
+  // The desk may have finished one whose answer never came. The Archive page asks again; a notice can only say so.
+  const unsure = batch.problems.filter(({ outcome }) => outcome === 'checking').length
+  store.notice(batch.problems.length ? 'warning' : 'info',
+    `${saidOf(batch)}.${unsure ? ` The answer for ${unsure === 1 ? 'one' : unsure} did not arrive. Settings › Archive checks again.` : ''}`)
 }

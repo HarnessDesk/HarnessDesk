@@ -2376,6 +2376,8 @@ export class AppStore {
             void this.transport.request('session/opened', { runtime: row.runtime, sessionId: row.id }).catch(error => this.resultNotice('error', describe(error)))
           }
           this.#changeHistory(notification.params.upserted, notification.params.removed, notification.params.firstPageCursor)
+          // A Team's member and imported history are in no list: their archive is said beside the removal.
+          for (const row of [...notification.params.upserted, ...notification.params.removed]) if (row.archived) this.#closeArchiving(sessionKey(row.runtime, row.id))
         }
         if (notification.method === 'session/removed') {
           this.#transcriptChange++
@@ -3936,16 +3938,12 @@ export class AppStore {
     const one = async (summary: SessionSummary): Promise<void> => {
       if (!canArchive(summary)) return
       try {
-        const outcome = await this.transport.request('session/archive', {
-          runtime: summary.runtime,
-          sessionId: summary.id,
-          archived: true,
-        })
+        const outcome = await this.#archive(summary.runtime, summary.id)
         if (outcome?.warning) kept++
         this.#changeHistory([{ ...summary, archived: true }])
         const key = sessionKey(summary.runtime, summary.id)
         // At once: by the end of a long list the person may be somewhere else.
-        if (this.#closeArchived(key)) this.newProjectDraft()
+        this.#closeArchiving(key)
         done.push(summary)
       } catch (error) {
         if ((error as { code?: unknown } | null)?.code === 'homeFileUnreadable') archiveReadFailure = describe(error)
@@ -3969,6 +3967,25 @@ export class AppStore {
       run: () => void (async () => { for (const { id, runtime } of done) await this.unarchiveSession(id, runtime) })(),
     }, this.#inArchive(done.length))
     return failed === 0
+  }
+
+  /** Archives asked for in this window whose conversation is still on the screen. */
+  readonly #archiving = new Set<SessionKey>()
+
+  async #archive(runtime: RuntimeId, sessionId: SessionId): Promise<HostResult<'session/archive'>> {
+    const key = sessionKey(runtime, sessionId)
+    this.#archiving.add(key)
+    try { return await this.transport.request('session/archive', { runtime, sessionId, archived: true }) }
+    catch (error) { this.#archiving.delete(key); throw error }
+  }
+
+  /**
+   * Closes the conversation with its row. The answer comes only when its
+   * worktree is gone, which takes seconds, and until then the page would still
+   * invite a reply. Once: one opened again from Archive meanwhile stays.
+   */
+  #closeArchiving(key: SessionKey): void {
+    if (this.#archiving.delete(key) && this.#closeArchived(key)) this.newProjectDraft()
   }
 
   /** Closes an archived conversation's pane, and says whether that left a new-session page in its worktree. */
@@ -3998,7 +4015,8 @@ export class AppStore {
     this.closeBrowser(profile)
     const here = this.#snapshot.workspace?.path
     const changed = Object.entries(this.#layouts ?? {}).flatMap(([path, raw]) => {
-      if (path === here) return []
+      // One saved with panels in places they no longer open in is moved over whole when its folder is opened, never half here.
+      if (path === here || strayPanels(raw).length || strayTerminals(raw).length) return []
       const saved = readWorkbench(raw)
       const next = saved && withoutSessionBrowser(saved, profile)
       return next && next !== saved ? [[path, next] as const] : []
@@ -6949,10 +6967,10 @@ export class AppStore {
    */
   async archiveSession(id: SessionId, owner: RuntimeId, label?: string): Promise<void> {
     try {
-      const result = await this.transport.request('session/archive', { runtime: owner, sessionId: id, archived: true })
+      const result = await this.#archive(owner, id)
       this.#archiveHistory(owner, id)
       const key = sessionKey(owner, id)
-      if (this.#closeArchived(key)) this.newProjectDraft()
+      this.#closeArchiving(key)
       // And says where it went, with the way there: the row just leaves the
       // list, and a person who did not see the toast's Undo could not tell
       // where the conversation had gone (blind test round 19, G14).
@@ -12036,7 +12054,7 @@ export class AppStore {
           : {}
       this.#discardUnsavedStartupChat()
       if (this.#snapshot.workspace) this.#restoreLayout(this.#snapshot.workspace.path)
-      this.#tidyLayouts(this.#snapshot.workspaces)
+      this.#tidyLayouts()
       const savedOptions = preferences['draftDefaultOptions']
       if (typeof savedOptions === 'object' && savedOptions !== null && !Array.isArray(savedOptions)) {
         for (const [runtime, options] of Object.entries(savedOptions)) {
@@ -12335,16 +12353,17 @@ export class AppStore {
   #folderCleared = false
   #recentRead = 0
   #layoutsTidied = false
+  #workspacesRead = false
 
   /**
    * Once a start, when both lists are here: a layout is kept for a folder that is
    * still listed. Each conversation's own worktree saves one, and nothing took it
    * away with the worktree, so the file every pane change writes only grew.
    */
-  #tidyLayouts(workspaces: readonly { readonly path: string }[]): void {
-    if (this.#layoutsTidied || !this.#layouts || !workspaces.length) return
+  #tidyLayouts(): void {
+    if (this.#layoutsTidied || !this.#layouts || !this.#workspacesRead) return
     this.#layoutsTidied = true
-    const listed = new Set(workspaces.map(one => one.path)).add(this.#snapshot.workspace?.path ?? '')
+    const listed = new Set(this.#snapshot.workspaces.map(one => one.path)).add(this.#snapshot.workspace?.path ?? '')
     const kept = Object.entries(this.#layouts).filter(([path]) => listed.has(path))
     if (kept.length !== Object.keys(this.#layouts).length) {
       this.#layouts = Object.fromEntries(kept)
@@ -12366,7 +12385,6 @@ export class AppStore {
         if (owner) looking.add(sessionKey(owner.runtime, owner.sessionId))
       }
     }
-    for (const pane of panes(this.#snapshot.layout.root)) { const key = sessionOf(pane); if (key) looking.delete(key) }
     let cursor: string | undefined
     try {
       while (looking.size) {
@@ -12435,7 +12453,8 @@ export class AppStore {
         if (current?.realPath && workspace?.path === current.realPath) this.#keepWorkbench(this.#snapshot.workbench)
         else this.#restoreLayout(workspace?.path ?? null)
       }
-      this.#tidyLayouts(workspaces)
+      this.#workspacesRead = true
+      this.#tidyLayouts()
       void this.loadWorktrees()
     } catch (error) {
       if (read === this.#recentRead) this.infoNotice('warning', describe(error))

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import fs, { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import fs, { mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -461,4 +461,16 @@ test("the desk's own worktrees never push a project off the list, and a removed 
   await again.load()
   assert.deepEqual(paths(again), [worktree(59), worktree(30), '/repo/app', '/repo/site'])
   assert.deepEqual(again.state.preferences[key], ['/repo/site'])
+})
+
+test('worktrees kept on another disk through a link are the desk\'s own too', async (t) => {
+  const dir = await dirFor(), disk = await realpath(await dirFor())
+  t.after(() => Promise.all([dir, disk].map(one => rm(one, { recursive: true, force: true }))))
+  await symlink(disk, join(dir, 'worktrees'))
+  const store = new StateStore(join(dir, 'state.json'))
+  await store.load()
+  await store.touchWorkspace({ path: '/repo/site', name: 'site', lastOpenedAt: 1 })
+  for (let index = 0; index < 55; index += 1) await store.touchWorkspace({ path: join(disk, 'app-0123456789', `chat-${index}`), name: 'chat', lastOpenedAt: 2 + index })
+  assert.ok(store.state.workspaces.some(entry => entry.path === '/repo/site'))
+  assert.deepEqual(store.portableWorkspaces().map(entry => entry.path), ['/repo/site'])
 })

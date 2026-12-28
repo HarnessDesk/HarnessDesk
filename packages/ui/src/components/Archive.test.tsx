@@ -192,6 +192,22 @@ it('leaves the person free while a batch is discarded, and says how it ended whe
   expect(section()?.textContent).not.toContain('discarded')
 })
 
+it('says so when the answer for a discarded worktree never came and nobody is on the page', async () => {
+  const rows = ['one', 'two'].map(id => ({ ...summary(id, 'fake'), worktree: { path: `/synthetic/worktrees/${id}`, branch: `harnessdesk/${id}`, state: 'kept' as const } }))
+  const waiting: ((error: Error) => void)[] = []
+  const { store } = await mount([runtime('fake', 'Demo Agent')], { fake: rows }, {}, async (method, { sessionId }) => method === 'session/discardIgnoredWorktree'
+    ? new Promise<null>((_, reject) => { waiting.push(reject) })
+    : { modified: false, ignored: true, detached: false, bytes: 1024, stamp: sessionId })
+  const notice = vi.fn()
+  Object.assign(store, { notice })
+  await act(async () => button('Discard 2 · 2 KB')!.click())
+  await act(async () => dialogButton('Discard 2')!.click())
+  await act(async () => root.render(<StoreProvider store={store}>{null}</StoreProvider>))
+  await act(async () => waiting[0]!(Object.assign(new Error('The connection closed.'), { unanswered: true })))
+  await act(async () => waiting[1]!(Object.assign(new Error('The connection closed.'), { unanswered: true })))
+  expect(notice.mock.calls).toEqual([['warning', '0 of 2 worktrees discarded. The answer for 2 did not arrive. Settings › Archive checks again.']])
+})
+
 it('offers the measured folders while other folders are still being checked', async () => {
   const rows = ['first', 'waiting'].map(id => ({
     ...summary(id, 'fake'),

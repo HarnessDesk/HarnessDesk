@@ -10,18 +10,15 @@ import * as fs from 'node:fs'
  * worktree, so one read twice had always changed. What reads or removes a
  * worktree's files takes these.
  */
-const disk = (process.versions['electron'] ? createRequire(import.meta.url)('original-fs') as typeof fs : fs).promises
+const disk = process.versions['electron'] ? createRequire(import.meta.url)('original-fs') as typeof fs : fs
 
-type Name = 'access' | 'lstat' | 'opendir' | 'readdir' | 'realpath' | 'rm' | 'rmdir' | 'stat'
-/** Looked up at each call, as an import of `node:fs/promises` is: a test that replaces one is seen here too. */
-const plain = <N extends Name>(name: N): (typeof disk)[N] =>
-  ((...args: unknown[]) => (disk[name] as (...args: unknown[]) => unknown)(...args)) as (typeof disk)[N]
-
-export const access = plain('access')
-export const lstat = plain('lstat')
-export const opendir = plain('opendir')
-export const readdir = plain('readdir')
-export const realpath = plain('realpath')
-export const rm = plain('rm')
-export const rmdir = plain('rmdir')
-export const stat = plain('stat')
+// Looked up at each call, as the names of `node:fs/promises` are, so that a test can stand in for one.
+const files = disk.promises
+export const access: typeof files.access = (...args) => files.access(...args)
+export const lstat = ((...args: Parameters<typeof files.lstat>) => files.lstat(...args)) as typeof files.lstat
+export const opendir: typeof files.opendir = (...args) => files.opendir(...args)
+export const readdir = ((...args: Parameters<typeof files.readdir>) => files.readdir(...args)) as typeof files.readdir
+export const realpath = ((...args: Parameters<typeof files.realpath>) => files.realpath(...args)) as typeof files.realpath
+export const rm: typeof files.rm = (...args) => files.rm(...args)
+export const rmdir: typeof files.rmdir = (...args) => files.rmdir(...args)
+export const stat = ((...args: Parameters<typeof files.stat>) => files.stat(...args)) as typeof files.stat

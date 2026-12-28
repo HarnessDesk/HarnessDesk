@@ -1885,3 +1885,37 @@ it('closes the browser of a conversation that was archived where this window cou
   expect(JSON.stringify(savedLayouts())).not.toContain(gone)
   expect(JSON.stringify(savedLayouts())).toContain(stays)
 })
+
+it('closes the browser of a conversation archived on another device, also when the window comes back to that conversation', async () => {
+  const layout = withBrowsers({ id: 'one', profile: sessionBrowserProfile(AGENT, 'gone'), url: 'http://127.0.0.1:4100/' })
+  answers['app/state/get'] = { layouts: { [REPO.path]: { ...layout, main: { root: { kind: 'pane', id: 'main', view: { kind: 'conversation', session: sessionKey(AGENT, sessionId('gone')) } }, focused: 'main', expanded: null } } } }
+  answers['session/index'] = (params: { archived?: string }) => ({ data: params.archived === 'only' ? [{ id: 'gone', runtime: AGENT, archived: true }] : [], nextCursor: null })
+  answers['session/read'] = conversation('gone', REPO.path)
+  await store.loadWorkspaces()
+  await store.loadPreferences()
+  await vi.waitFor(() => expect(dockViews(store.getSnapshot().workbench.right)).toEqual([]))
+})
+
+it('leaves a saved layout of an older version whole when a conversation is archived', async () => {
+  const [gone, stays] = ['gone', 'stays'].map(id => sessionBrowserProfile(AGENT, id)) as [string, string]
+  const docked = withBrowsers({ id: 'three', profile: gone, url: 'http://127.0.0.1:4300/' })
+  // Browsers stood in the middle once; one is moved to its panel when the folder is opened.
+  const older = { ...docked, main: { root: { kind: 'pane', id: 'main', view: { kind: 'browser', profile: stays, tabs: [{ id: 't', url: 'http://127.0.0.1:4400/' }], active: 't', driven: 't' } }, focused: 'main', expanded: null } }
+  answers['app/state/get'] = { layouts: { [OTHER.path]: older } }
+  await store.loadWorkspaces()
+  await store.loadPreferences()
+  await store.archiveSession(sessionId('gone'), AGENT)
+  await store.openWorkspace(OTHER.path)
+  expect(JSON.stringify(store.getSnapshot().workbench)).toContain(':4400')
+})
+
+it('forgets the layout of the only project when that project was removed', async () => {
+  answers['app/state/get'] = { layouts: { '/gone': withBrowsers({ id: 'one', profile: sessionBrowserProfile(AGENT, 'one'), url: 'http://127.0.0.1:4100/' }) } }
+  answers['workspace/recent'] = []
+  const next = new AppStore('ws://localhost:0/')
+  vi.spyOn(next.transport, 'request').mockImplementation(store.transport.request)
+  await next.loadPreferences()
+  expect(savedLayouts()).toBeUndefined()
+  await next.loadWorkspaces()
+  await vi.waitFor(() => expect(savedLayouts()).toEqual({}))
+})

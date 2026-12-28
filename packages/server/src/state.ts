@@ -183,8 +183,8 @@ export class StateStore {
   }
 
   constructor(private readonly file: string = join(defaultStateDir(), 'state.json')) {}
-  /** The desk's own folder by both its names: a worktree is listed by the physical one. */
-  #homes: readonly string[] = []
+  /** Where this desk makes worktrees, by every name it has: one is listed by its physical path, and either folder may be a link. */
+  #worktreeRoots: readonly string[] = []
 
   /** The directory everything HarnessDesk persists lives under — worktrees included. */
   get directory(): string {
@@ -198,7 +198,7 @@ export class StateStore {
    * they had not opened since, and its Approvals choice with it.
    */
   #ownWorktree(path: string): boolean {
-    return [this.directory, ...this.#homes].map(home => join(home, 'worktrees')).some(home => path !== home && isWithinPath(home, path))
+    return [join(this.directory, 'worktrees'), ...this.#worktreeRoots].some(root => path !== root && isWithinPath(root, path))
   }
 
   /** This installation's opaque name, minted on first load and then permanent. */
@@ -217,7 +217,9 @@ export class StateStore {
       })
     })
     this.#refused = false
-    this.#homes = [await realpath(this.directory).catch(() => this.directory)]
+    this.#worktreeRoots = await Promise.all([
+      realpath(this.directory).then(home => join(home, 'worktrees')), realpath(join(this.directory, 'worktrees')),
+    ].map(root => root.catch(() => join(this.directory, 'worktrees'))))
     let minted = false
     try {
       const parsed = JSON.parse(raw) as Partial<AppState> & {
