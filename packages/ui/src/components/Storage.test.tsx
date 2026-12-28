@@ -10,36 +10,38 @@ import type { PaneView } from '../state/layout'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 const info: RuntimeInfo = { id: runtimeId('alpha'), name: 'internal-name', presentation: { name: 'Alpha' }, capabilities: NO_CAPABILITIES }
-const usage: StorageUsage = { database: { bytes: 2048, computing: false }, snapshots: { count: 3, bytes: 4096, computing: false }, cachedPreviews: { count: 5, bytes: 1024 }, worktrees: { count: 8, bytes: 8192, kept: 2, computing: false } }
+const usage: StorageUsage = { database: { bytes: 2048 }, snapshots: { count: 2, bytes: 4096, files: [{ name: 'sessions-2026-10-09.sqlite', bytes: 3072 }, { name: 'sessions-2026-10-08.sqlite', bytes: 1024 }] },
+  cachedPreviews: { count: 5, bytes: 1024 }, worktrees: { count: 8, bytes: 8192, kept: 2, computing: false, unmeasured: 0, sizes: [] } }
 const changes = { modified: 0, untracked: 0, files: [], ignored: [], ignoredCount: 0, unpushedCommits: 0 }
 const preview: StorageCleanupPreview = { inventoryToken: 'confirmed', cleanBytes: 2048, candidates: [
   { runtime: info.id, sessionId: sessionId('clean'), title: 'Clean task', path: '/preview/worktrees/clean', bytes: 2048, changes, clean: true },
   { runtime: info.id, sessionId: sessionId('dirty'), title: 'Kept task', path: '/preview/worktrees/dirty', bytes: 1024, changes: { ...changes, ignoredCount: 1, ignored: ['.env'] }, clean: false },
 ] }
-let root: Root, box: HTMLDivElement, request: ReturnType<typeof vi.fn>, notice: ReturnType<typeof vi.fn>
+let root: Root, box: HTMLDivElement, request: ReturnType<typeof vi.fn>, notice: ReturnType<typeof vi.fn>, openDestination: ReturnType<typeof vi.fn>, waiting: Promise<never> | null = null
 let snapshot: AppSnapshot
 let listener: (usage: StorageUsage) => void
-const button = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('button')].find(el => el.textContent?.trim() === name)!
+/** The last of that name: the count of kept worktrees has a Review… above the clean-up's. */
+const button = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('button')].filter(el => el.textContent?.trim() === name).at(-1)!
 const mount = async (reading = usage) => {
   request = vi.fn(async (method: string) => {
     if (method === 'storage/usage') return reading
     if (method === 'storage/cleanupPreview') return preview
-    if (method === 'storage/kept') return [{ runtime: info.id, sessionId: sessionId('gone'), title: 'Deleted task', path: '/preview/worktrees/kept', changes: { ...changes, ignoredCount: 1 } }]
+    if (method === 'storage/kept') return waiting ?? [{ runtime: info.id, sessionId: sessionId('gone'), title: 'Deleted task', path: '/preview/worktrees/kept', changes: { ...changes, ignoredCount: 1 } }]
     if (method === 'storage/cleanup') return { removed: 1, kept: 1, freedBytes: 2048, refused: [{ path: '/preview/worktrees/dirty', reason: 'changed since you looked' }] }
     if (method === 'history/clearCached') return { count: 5, bytes: 1024 }
     return null
   })
-  notice = vi.fn()
+  notice = vi.fn(); openDestination = vi.fn()
   snapshot = { ...emptySnapshot(), runtimes: [info] }
   const own = { getSnapshot: () => snapshot, subscribe: () => () => {},
-    subscribeStorageUsage: (fn: typeof listener) => { listener = fn; return () => {} }, notice, transport: { request } } as unknown as AppStore
+    subscribeStorageUsage: (fn: typeof listener) => { listener = fn; return () => {} }, notice, openDestination, transport: { request } } as unknown as AppStore
   await act(async () => root.render(<StoreProvider store={own}><StorageSection /></StoreProvider>))
 }
 beforeEach(() => { box = document.createElement('div'); document.body.append(box); root = createRoot(box) })
-afterEach(() => { act(() => root.unmount()); box.remove() })
-it('shows four usage rows, counts, sizes and kept worktrees without second lines', async () => {
+afterEach(() => { act(() => root.unmount()); box.remove(); waiting = null })
+it('shows the usage rows, counts, sizes and kept worktrees without second lines', async () => {
   await mount()
-  for (const text of ['Conversation database', 'Snapshots', 'Cached previews', 'Worktrees', '2 KB', '3 files · 4 KB', '5 files · 1 KB', '8 worktrees · 8 KB', '2 kept', 'Deleted task']) expect(box.textContent).toContain(text)
+  for (const text of ['Conversation database', 'Daily database copies', 'Cached previews', 'Worktrees', '2 KB', '2 files · 4 KB', 'sessions-2026-10-09.sqlite', 'sessions-2026-10-08.sqlite', '5 files · 1 KB', '8 worktrees · 8 KB', '2 kept', 'Deleted task']) expect(box.textContent).toContain(text)
   expect(box.querySelector('[data-slot="row-desc"]')).toBeNull()
   expect(box.querySelector('[title*="1 ignored"]')).not.toBeNull()
 })
@@ -48,11 +50,31 @@ it('names the unit and omits Clear when no previews are cached', async () => {
   expect(box.textContent).toContain('0 files · 0 B')
   expect(button('Clear')).toBeUndefined()
 })
-it('keeps Measuring… until the host event supplies the reading', async () => {
-  await mount({ ...usage, worktrees: { ...usage.worktrees, computing: true } })
-  expect(box.textContent).toContain('Measuring…')
+it('shows the count at once and Measuring… only while no size is known', async () => {
+  await mount({ ...usage, worktrees: { ...usage.worktrees, bytes: 0, computing: true, unmeasured: 8 } })
+  expect(box.textContent).toContain('8 worktrees · Measuring…')
+  act(() => listener({ ...usage, worktrees: { ...usage.worktrees, bytes: 7168, computing: true, unmeasured: 1 } }))
+  expect(box.textContent).toContain('8 worktrees · at least 7 KB')
+  expect(box.textContent).not.toContain('Measuring…')
   act(() => listener(usage))
   expect(box.textContent).not.toContain('Measuring…')
+})
+it('shows the figures while the kept worktrees are still being read', async () => {
+  waiting = new Promise(() => {})
+  await mount()
+  expect(box.textContent).toContain('8 worktrees · 8 KB')
+  expect(box.textContent).toContain('2 kept')
+})
+it('opens the kept worktrees in Archive from their count', async () => {
+  await mount()
+  const row = [...box.querySelectorAll<HTMLElement>('[data-slot="row"]')].find(row => row.textContent?.startsWith('Worktrees'))!
+  await act(async () => row.querySelector('button')!.click())
+  expect(openDestination).toHaveBeenCalledWith({ kind: 'settings', route: { kind: 'section', section: 'archive', focus: 'kept-worktrees' } })
+})
+it('offers no review when nothing is kept', async () => {
+  await mount({ ...usage, worktrees: { ...usage.worktrees, kept: 0 } })
+  expect(button('Review…')).toBeTruthy()
+  expect([...box.querySelectorAll('button')].filter(el => el.textContent?.trim() === 'Review…')).toHaveLength(1)
 })
 it('reviews two groups and exposes inventories only after the separate discard choice', async () => {
   await mount(); await act(async () => button('Review…').click())

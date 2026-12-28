@@ -660,10 +660,22 @@ export interface Worktree {
 
 /** Storage reads never start an agent. Counts are logical bytes on disk. */
 export interface StorageUsage {
-  readonly database: { readonly bytes: number; readonly computing: boolean; readonly error?: string }
-  readonly snapshots: { readonly count: number; readonly bytes: number; readonly computing: boolean; readonly error?: string }
+  readonly database: { readonly bytes: number; readonly error?: string }
+  /** The daily copies of the database, newest first. */
+  readonly snapshots: { readonly count: number; readonly bytes: number; readonly files: readonly { readonly name: string; readonly bytes: number }[]; readonly error?: string }
   readonly cachedPreviews: { readonly count: number; readonly bytes: number }
-  readonly worktrees: { readonly count: number; readonly bytes: number; readonly kept: number; readonly computing: boolean; readonly error?: string }
+  readonly worktrees: {
+    readonly count: number
+    readonly kept: number
+    /** What the measured ones take together. `unmeasured` says how many are missing from it. */
+    readonly bytes: number
+    readonly unmeasured: number
+    /** The missing ones are being measured; each one is told with `storage/usageChanged`. */
+    readonly computing: boolean
+    /** Each kept worktree whose size is known. */
+    readonly sizes: readonly { readonly path: string; readonly bytes: number }[]
+    readonly error?: string
+  }
 }
 export interface StorageConversation { readonly runtime: RuntimeId; readonly sessionId: SessionId }
 export interface StorageCandidate extends StorageConversation {
@@ -2280,7 +2292,6 @@ export interface HostMethods {
       readonly holdsRepository: boolean
       readonly detached: boolean
       readonly inUse: boolean
-      readonly bytes: number | null
       /** Present only when the folder is eligible for batch discard. */
       readonly stamp: string | null
     }

@@ -1102,6 +1102,18 @@ export class SessionIndex {
       .run(`worktree-names:${path}`, JSON.stringify(names))
   }
 
+  /** What each worktree folder took when it was last measured. `folder` tells it from a later one at the same path. */
+  worktreeSizes(): ReadonlyMap<string, { readonly folder: string; readonly bytes: number; readonly at: number }> {
+    const rows = this.#db.prepare("SELECT key,value FROM meta WHERE key>='worktree-size:' AND key<'worktree-size;'").all() as unknown as { key: string; value: string }[]
+    return new Map(rows.map(({ key, value }) => [key.slice('worktree-size:'.length), JSON.parse(value) as { folder: string; bytes: number; at: number }]))
+  }
+
+  sizeWorktree(path: string, size: { readonly folder: string; readonly bytes: number; readonly at: number } | null): void {
+    if (this.#closed) return
+    if (!size) this.#db.prepare('DELETE FROM meta WHERE key=?').run(`worktree-size:${path}`)
+    else this.#db.prepare('INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(`worktree-size:${path}`, JSON.stringify(size))
+  }
+
   /** A branch git no longer has: the worktree records that named it name none, so nothing offers to restore from it. */
   forgetWorktreeBranch(root: string, branch: string): void {
     const records = this.#db.prepare('SELECT * FROM session_worktrees WHERE root=? AND branch=?').all(root, branch) as unknown as SessionWorktreeRecord[]

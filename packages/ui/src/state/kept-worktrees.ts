@@ -4,7 +4,7 @@ import { sanitizeText } from '../lib/sanitize'
 import type { AppStore } from './store'
 
 /** A kept worktree as its review read it. The stamp is what the desk checks again before it removes one. */
-export type KeptWorktree = { readonly summary: SessionSummary; /** Every conversation it was kept for. */ readonly label: string; readonly path: string; readonly stamp: string; readonly bytes: number }
+export type KeptWorktree = { readonly summary: SessionSummary; /** Every conversation it was kept for. */ readonly label: string; readonly path: string; readonly stamp: string; /** Null until it is measured. */ readonly bytes: number | null }
 /** `refused`: the desk answered, and the folder stays for the reason it gave. */
 export type DiscardProblem = { readonly candidate: KeptWorktree; readonly reason: string; readonly outcome: 'checking' | 'refused' | 'kept' | 'unconfirmed' | 'not-sent' }
 /**

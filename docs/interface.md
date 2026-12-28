@@ -1202,10 +1202,11 @@ A test checkout is the exception when it is still at the exact commit you
 chose. Archive stops its servers and removes a clean copy unless you chose
 to keep worktrees. Returning restores that commit. Output such as screenshots
 and logs stays in the kept checkout. **Kept worktrees** lists the folders in
-Archive, with their Git state and sizes as they finish loading. A folder several
+Archive, with their Git state as it is read and the sizes known from before at
+once. A folder several
 conversations used is one row with all their names. A row shows the files that are
 only there. The batch button counts the folders that hold only packages and build
-output and shows their total size. It keeps the branches, including their local
+output and shows their total size, "at least 28 GB" while some are not measured. It keeps the branches, including their local
 commits. Every other folder requires an individual review. Folders in use stay.
 Archive looks into each folder again before discarding it, and names any it could
 not discard with the reason. "Discarding 12 of 32…" counts them as they go, and
@@ -2410,9 +2411,18 @@ The title and pin belong to the original sidebar entry. Archive, Remove and
 Delete are unavailable for linked chats. **Hand off to** creates a separate
 draft with its own lifecycle.
 
-**Conversations › Storage** shows the database, snapshots, cached previews and
-managed worktrees as single-line rows with counts and sizes. Worktree sizes say
-**Measuring…** until the background read finishes. Kept worktrees of removed or
+**The archive keeps its place.** Its rows stay while it is read again, which
+happens on every change of the index: the page does not jump and an open menu
+stays open. "Reading the archive…" is only for the first time. History and the
+Git page do the same, and the Git page keeps the commits already scrolled to.
+
+**Conversations › Storage** shows the database, cached previews and managed
+worktrees as single-line rows with counts and sizes, and lists the daily database
+copies by name with their size. Counts and the sizes known from before are there
+at once. The others are measured one after the other, and the row says "at least"
+until all are known; **Measuring…** is only for when no size is known. **Review…**
+beside the number of kept worktrees opens Settings › Archive at **Kept
+worktrees**. Kept worktrees of removed or
 deleted conversations are listed in path order and stay reachable here through
 **Discard worktree…**, with change counts on hover and the same inventory
 confirmation as Archive.

@@ -2,7 +2,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-import type { RuntimeInfo, SessionSummary } from '@harnessdesk/protocol'
+import type { RuntimeInfo, SessionSummary, StorageUsage } from '@harnessdesk/protocol'
 
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
@@ -64,8 +64,15 @@ const mount = async (
   rows: Readonly<Record<string, readonly SessionSummary[]>>,
   more: Partial<AppSnapshot> = {},
   reviewRequest?: (method: string, params: { sessionId: string }) => Promise<unknown>,
-): Promise<{ request: ReturnType<typeof vi.fn>; store: AppStore; connectAs: (status: AppSnapshot['status']) => void }> => {
-  const request = vi.fn(async (method: string, params: { runtimes?: string[]; runtime?: string; sessionId: string }) => method !== 'session/index' && reviewRequest
+  { sizes, focus = null }: { readonly sizes?: Readonly<Record<string, number>>; readonly focus?: string | null } = {},
+): Promise<{ request: ReturnType<typeof vi.fn>; store: AppStore; connectAs: (status: AppSnapshot['status']) => void; change: (next: Partial<AppSnapshot>) => void; measured: (sizes: Readonly<Record<string, number>>) => void }> => {
+  const keptPaths = [...new Set(Object.values(rows).flat().flatMap(row => row.worktree?.state === 'kept' ? [row.worktree.path] : []))]
+  const usageOf = (known: Readonly<Record<string, number>>): StorageUsage => ({ database: { bytes: 0 }, snapshots: { count: 0, bytes: 0, files: [] }, cachedPreviews: { count: 0, bytes: 0 },
+    worktrees: { count: keptPaths.length, kept: keptPaths.length, bytes: 0, unmeasured: keptPaths.length - Object.keys(known).length, computing: Object.keys(known).length < keptPaths.length,
+      sizes: Object.entries(known).map(([path, bytes]) => ({ path, bytes })) } })
+  const usageListeners = new Set<(usage: StorageUsage) => void>()
+  const request = vi.fn(async (method: string, params: { runtimes?: string[]; runtime?: string; sessionId: string }) => method === 'storage/usage'
+    ? usageOf(sizes ?? Object.fromEntries(keptPaths.map(path => [path, 1024]))) : method !== 'session/index' && reviewRequest
     ? reviewRequest(method, params) : ({
     data: (params.runtimes ?? [params.runtime!]).flatMap(runtime => rows[runtime] ?? []),
     nextCursor: null,
@@ -78,31 +85,117 @@ const mount = async (
     ...more,
   } as AppSnapshot
   const listeners = new Set<() => void>()
-  const connectAs = (status: AppSnapshot['status']) => {
-    snapshot = { ...snapshot, status }
+  const change = (next: Partial<AppSnapshot>) => {
+    snapshot = { ...snapshot, ...next }
     listeners.forEach(notify => notify())
   }
+  const connectAs = (status: AppSnapshot['status']) => change({ status })
   const store = {
     subscribe: (notify: () => void) => { listeners.add(notify); return () => listeners.delete(notify) },
     getSnapshot: () => snapshot,
     transport: { request },
+    subscribeStorageUsage: (listener: (usage: StorageUsage) => void) => { usageListeners.add(listener); return () => { usageListeners.delete(listener) } },
     unarchiveSession: vi.fn(async () => {}),
     loadArchiveWorktree: vi.fn(async () => 'remove'),
   } as unknown as AppStore
   await act(async () => {
     root.render(
       <StoreProvider store={store}>
-        <ArchiveSection />
+        <ArchiveSection focus={focus} />
       </StoreProvider>,
     )
   })
-  return { request, store, connectAs }
+  return { request, store, connectAs, change, measured: known => usageListeners.forEach(tell => tell(usageOf(known))) }
 }
 
 const button = (label: string): HTMLButtonElement | undefined =>
   [...document.body.querySelectorAll('button')].find((node) => node.textContent?.includes(label))
 const dialogButton = (label: string): HTMLButtonElement | undefined =>
   [...document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')].find(node => node.textContent === label)
+
+const keptRows = (...ids: readonly string[]) => ids.map(id => ({ ...summary(id, 'fake'),
+  worktree: { path: `/synthetic/worktrees/${id}`, branch: `harnessdesk/${id}`, state: 'kept' as const } }))
+const onlyPackages = async (_method: string, { sessionId }: { sessionId: string }) =>
+  ({ modified: false, own: [], ownCount: 0, holdsRepository: false, detached: false, inUse: false, stamp: sessionId })
+const rowOf = (title: string) => [...container.querySelectorAll<HTMLElement>('[data-slot="row"]')].find(row => row.textContent?.includes(title))!
+
+it('keeps every row in its place while the archive is read again', async () => {
+  const { request, change } = await mount([runtime('fake', 'Demo Agent')], { fake: [summary('one', 'fake'), summary('two', 'fake')] })
+  const row = rowOf('Conversation two'), search = container.querySelector('input')!
+  let answer!: (page: unknown) => void
+  request.mockImplementation(async (method: string) => method === 'session/index' ? new Promise(resolve => { answer = resolve }) : null)
+  await act(async () => change({ historyIdentity: [] }))
+  expect(rowOf('Conversation two')).toBe(row)
+  expect(container.querySelector('input')).toBe(search)
+  expect(container.textContent).not.toContain('Reading the archive')
+  await act(async () => answer({ data: [summary('new', 'fake'), summary('two', 'fake')], nextCursor: null }))
+  expect(rowOf('Conversation two')).toBe(row)
+  expect(container.textContent).toContain('Conversation new')
+  expect(container.textContent).not.toContain('Conversation one')
+})
+
+it('says Reading only the first time, and a read ends although the index keeps changing', async () => {
+  let answer!: (page: unknown) => void, reads = 0
+  const slow = await mount([runtime('fake', 'Demo Agent')], {})
+  slow.request.mockImplementation(async (method: string) => {
+    if (method !== 'session/index') return null
+    reads++
+    return new Promise(resolve => { answer = resolve })
+  })
+  await act(async () => slow.change({ historyIdentity: [] }))
+  expect(container.textContent).not.toContain('Reading the archive')
+  expect(container.textContent).toContain('Nothing is archived')
+  // Changes that come while it reads wait for its end: one more read covers them all.
+  await act(async () => slow.change({ historyIdentity: [] }))
+  await act(async () => slow.change({ historyIdentity: [] }))
+  expect(reads).toBe(1)
+  await act(async () => answer({ data: [summary('late', 'fake')], nextCursor: null }))
+  expect(container.textContent).toContain('Conversation late')
+  expect(reads).toBe(2)
+})
+
+it('keeps the rows when reading them again fails', async () => {
+  const { request, change } = await mount([runtime('fake', 'Demo Agent')], { fake: [summary('one', 'fake')] })
+  request.mockImplementation(async () => { throw new Error('synthetic refusal') })
+  await act(async () => change({ historyIdentity: [] }))
+  expect(container.textContent).toContain('could not be read')
+  expect(container.textContent).toContain('Conversation one')
+})
+
+it('offers the batch before every size is known, and says so', async () => {
+  const { measured } = await mount([runtime('fake', 'Demo Agent')], { fake: keptRows('one', 'two') }, {}, onlyPackages, { sizes: { '/synthetic/worktrees/one': 2048 } })
+  const action = () => container.querySelector('section[aria-label="Kept worktrees"] [data-slot="section-head"] button')
+  expect(rowOf('Conversation one').textContent).toContain('2 KB')
+  expect(rowOf('Conversation two').textContent).toContain('—')
+  expect(action()?.textContent).toBe('Discard 2 · at least 2 KB…')
+  await act(async () => button('Discard 2')!.click())
+  expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain('at least 2 KB')
+  await act(async () => dialogButton('Keep')!.click())
+  await act(async () => measured({ '/synthetic/worktrees/one': 2048, '/synthetic/worktrees/two': 1024 }))
+  expect(action()?.textContent).toBe('Discard 2 · 3 KB…')
+})
+
+it('does not look into the same kept worktrees again on every change of the index, and keeps what it read', async () => {
+  const { request, change } = await mount([runtime('fake', 'Demo Agent')], { fake: keptRows('one', 'two') }, {}, onlyPackages)
+  const reviews = () => request.mock.calls.filter(([method]) => method === 'session/keptWorktreeReview').length
+  expect(reviews()).toBe(2)
+  for (let i = 0; i < 3; i++) await act(async () => change({ historyIdentity: [] }))
+  expect(reviews()).toBe(2)
+  // Back from another program: read again, with the earlier answers on screen until then.
+  const ready = request.getMockImplementation() as (method: string, params: never) => Promise<unknown>
+  request.mockImplementation(async (method: string, params: never) => method === 'session/keptWorktreeReview' ? new Promise(() => {}) : ready(method, params))
+  await act(async () => { window.dispatchEvent(new Event('focus')) })
+  expect(reviews()).toBe(4)
+  expect(container.textContent).not.toContain('Checking…')
+  expect(button('Discard 2')?.disabled).toBe(false)
+})
+
+it('opens at the kept worktrees when Storage sent the person there', async () => {
+  const seen = vi.spyOn(Element.prototype, 'scrollIntoView')
+  await mount([runtime('fake', 'Demo Agent')], { fake: keptRows('one') }, {}, onlyPackages, { focus: 'kept-worktrees' })
+  expect(seen.mock.contexts.map(node => (node as Element).textContent?.slice(0, 14))).toEqual(['Kept worktrees'])
+  seen.mockRestore()
+})
 
 it('lists kept worktrees together while their sizes are still loading', async () => {
   const rows = ['one', 'two'].map(id => ({
@@ -130,7 +223,7 @@ it('confirms one reviewed batch and names a changed folder among successful disc
     const holdsRepository = sessionId === 'repository'
     const inUse = sessionId === 'in-use'
     const detached = sessionId === 'detached'
-    return { modified, own: modified ? ['draft.txt'] : [], ownCount: modified ? 1 : 0, holdsRepository, inUse, detached, bytes: 1024,
+    return { modified, own: modified ? ['draft.txt'] : [], ownCount: modified ? 1 : 0, holdsRepository, inUse, detached,
       stamp: modified || holdsRepository || inUse || detached ? null : sessionId }
   })
   const shared = container.querySelector<HTMLButtonElement>('button[aria-label="Review Conversation in-use worktree"]')!
@@ -159,7 +252,7 @@ it('leaves the person free while a batch is discarded, and says how it ended whe
       rows.splice(0, 1)
       resolve(null)
     }) })
-    return { modified: sessionId === 'other', own: [], ownCount: 0, detached: false, bytes: 1024, stamp: sessionId === 'other' ? null : sessionId }
+    return { modified: sessionId === 'other', own: [], ownCount: 0, detached: false, stamp: sessionId === 'other' ? null : sessionId }
   })
   const notice = vi.fn()
   Object.assign(store, { notice })
@@ -194,7 +287,7 @@ it('leaves the person free while a batch is discarded, and says how it ended whe
 it('names what a kept folder holds of its own, and leaves it out of the batch', async () => {
   const rows = ['built', 'own', 'unread'].map(id => ({ ...summary(id, 'fake'), worktree: { path: `/synthetic/worktrees/${id}`, branch: `harnessdesk/${id}`, state: 'kept' as const } }))
   await mount([runtime('fake', 'Demo Agent')], { fake: rows }, {}, async (_method, { sessionId }) => ({
-    modified: false, holdsRepository: false, detached: false, inUse: false, bytes: 1024,
+    modified: false, holdsRepository: false, detached: false, inUse: false,
     own: sessionId === 'own' ? ['.env', 'output/', 'server.log'] : [], ownCount: sessionId === 'own' ? 3 : 0,
     ...(sessionId === 'unread' ? { unread: 'its files could not be read in time' } : {}),
     stamp: sessionId === 'built' ? 'built' : null }))
@@ -209,7 +302,7 @@ it('names what a kept folder holds of its own, and leaves it out of the batch', 
 it('lists a folder a writer and its reader shared once, with both names', async () => {
   const worktree = { path: '/synthetic/worktrees/shared', branch: 'harnessdesk/shared', state: 'kept' as const }
   await mount([runtime('fake', 'Demo Agent')], { fake: [{ ...summary('writer', 'fake'), worktree }, { ...summary('reader', 'fake'), worktree }] }, {}, async () => ({
-    modified: false, own: [], ownCount: 0, holdsRepository: false, detached: false, inUse: false, bytes: 1024, stamp: 'shared' }))
+    modified: false, own: [], ownCount: 0, holdsRepository: false, detached: false, inUse: false, stamp: 'shared' }))
   const rows = container.querySelectorAll('section[aria-label="Kept worktrees"] [data-slot="row"]')
   expect(rows).toHaveLength(1)
   expect(rows[0]!.textContent).toContain('Conversation writer, Conversation reader')
@@ -220,7 +313,7 @@ it('Stop ends a batch after the folder in hand; one that fails does not', async 
   const waiting: { done: (value: null) => void; fail: (error: Error) => void }[] = []
   const { request } = await mount([runtime('fake', 'Demo Agent')], { fake: rows }, {}, async (method, { sessionId }) => method === 'session/discardIgnoredWorktree'
     ? new Promise<null>((done, fail) => { waiting.push({ done, fail }) })
-    : { modified: false, own: [], ownCount: 0, holdsRepository: false, detached: false, inUse: false, bytes: 1024, stamp: sessionId })
+    : { modified: false, own: [], ownCount: 0, holdsRepository: false, detached: false, inUse: false, stamp: sessionId })
   const section = () => container.querySelector('section[aria-label="Kept worktrees"]')!
   await act(async () => button('Discard 4 · 4 KB')!.click())
   await act(async () => dialogButton('Discard 4')!.click())
@@ -240,7 +333,7 @@ it('says so when the answer for a discarded worktree never came and nobody is on
   const waiting: ((error: Error) => void)[] = []
   const { store } = await mount([runtime('fake', 'Demo Agent')], { fake: rows }, {}, async (method, { sessionId }) => method === 'session/discardIgnoredWorktree'
     ? new Promise<null>((_, reject) => { waiting.push(reject) })
-    : { modified: false, own: [], ownCount: 0, detached: false, bytes: 1024, stamp: sessionId })
+    : { modified: false, own: [], ownCount: 0, detached: false, stamp: sessionId })
   const notice = vi.fn()
   Object.assign(store, { notice })
   await act(async () => button('Discard 2 · 2 KB')!.click())
@@ -258,7 +351,7 @@ it('offers the measured folders while other folders are still being checked', as
   }))
   await mount([runtime('fake', 'Demo Agent')], { fake: rows }, {}, async (_method, { sessionId }) => sessionId === 'waiting'
     ? new Promise(() => {})
-    : { modified: false, own: [], ownCount: 0, detached: false, bytes: 1024, stamp: 'first' })
+    : { modified: false, own: [], ownCount: 0, detached: false, stamp: 'first' })
   const action = container.querySelector<HTMLButtonElement>('section[aria-label="Kept worktrees"] [data-slot="section-head"] button')
   expect(action?.disabled).toBe(false)
   expect(action?.textContent).toBe('Discard 1 · 1 KB…')
@@ -273,7 +366,7 @@ it('checks whether the folder went after a discard reply was lost', async () => 
       throw Object.assign(new Error('The connection to HarnessDesk was lost.'), { unanswered: true })
     }
     if (method === 'session/discardWorktreeStatus') return 'removed'
-    return { modified: false, own: [], ownCount: 0, detached: false, bytes: 1024, stamp: 'lost-reply' }
+    return { modified: false, own: [], ownCount: 0, detached: false, stamp: 'lost-reply' }
   })
   const action = container.querySelector<HTMLButtonElement>('section[aria-label="Kept worktrees"] [data-slot="section-head"] button')
   await act(async () => action!.click())

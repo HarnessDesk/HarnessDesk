@@ -652,8 +652,7 @@ export class SessionWorktrees {
   async #measureArchiveWorktree(record: SessionWorktreeRecord): Promise<ArchiveReview> {
     const entry = await this.#archiveEntry(record)
     const { state, eligible, facts } = await this.#archiveFacts(entry)
-    const bytes = await diskBytes(entry.path).catch(() => null)
-    return { ...facts, state, bytes, stamp: eligible ? randomUUID() : null }
+    return { ...facts, state, stamp: eligible ? randomUUID() : null }
   }
 
   async reviewKept(runtime: RuntimeId, id: SessionId): Promise<HostResult<'session/keptWorktreeReview'>> {

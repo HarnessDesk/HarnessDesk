@@ -1271,9 +1271,14 @@ writer and check can work away from the project's open checkout.
 Settings › Conversations › Storage measures the conversation database and its
 WAL files, daily snapshots, cached preview bodies and managed checkout containers.
 A bounded asynchronous filesystem walk never follows symlinks. The first read
-answers with Measuring; a host notification supplies the cached result. Cleanup
-and confirmed Discard refresh that measurement. A failed measurement stays
-unavailable with its reason rather than becoming a zero.
+answers with every count, the files and the sizes known from before (2026-12-28;
+until then one slow folder hid all of them). Each worktree's size is kept in the
+index with the identity of its folder, and is measured again after an hour, or a
+day for a kept one, one folder at a time with a host notification for each.
+Cleanup and confirmed Discard take the folder out of the figures and measure
+nothing again. A folder that could not be measured is said to be missing from the
+total rather than counted as a zero. A review of a kept worktree never waits for
+its size.
 
 Cleanup previews inactive worktrees after 30, 60 or 90 days, across conversation
 states. Live, busy, open and pinned conversations are excluded, as is a shared

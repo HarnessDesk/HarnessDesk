@@ -830,7 +830,7 @@ describe('conversation-owned worktrees', { concurrency: 4 }, () => {
     }
     await keepWithPackages(host, pointer, tree.path)
     const eligible = await review(pointer)
-    assert.ok(eligible.stamp && eligible.bytes && eligible.bytes > 0)
+    assert.ok(eligible.stamp)
     const dirty = await keep('Dirty', path => writeFile(join(path, 'untracked.txt'), 'uncommitted'))
     const dirtyReview = await review(dirty.owner)
     assert.equal(dirtyReview.modified, true)
@@ -1008,7 +1008,6 @@ describe('conversation-owned worktrees', { concurrency: 4 }, () => {
     const review = await host.call('session/keptWorktreeReview', pointer)
     assert.equal(review.inUse, true)
     assert.deepEqual(review.own, ['.env'])
-    assert.ok(review.bytes && review.bytes > 0)
     assert.equal(review.stamp, null)
   })
 
