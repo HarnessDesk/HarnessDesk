@@ -2602,6 +2602,8 @@ server output, available by touch and keyboard. Missing variables say Variable
 not set. Empty copies have no test action. Detail and reading sheets keep the full reason, folded server output,
 and Needs sign-in action through an agent that reads the copy; without that
 agent's sign-in support they explain that its agent signs in to it.
+On Windows, when a failed test's server has already ended by itself, the reason
+adds that programs it started may still be running.
 A copy the project's own file declares asks before running. The host expands references in
 the fields the inventory carries: command, args, env, URL and headers. JSON
 braced references and defaults use the desk's environment; the Cursor format
