@@ -3463,6 +3463,21 @@ it('keeps a stopped Seat’s agent on its row, and does not offer to stop it aga
   expect(menuRows().some(one => one.textContent?.includes('Stop this seat'))).toBe(false)
 })
 
+it('says Done of a Seat that had finished its card when the Run was stopped, and Stopped of the one at work', async () => {
+  const card = state.intents[0]!
+  const execution: FlowExecution = { version: 2, id: 'stopped-run', goal: ROOM, document: FLOW_DOCUMENT, state: 'stopped', end: { kind: 'stopped', by: 'person' },
+    reason: 'You stopped this Run.', operations: [], legacyRun: null, rounds: [
+      { n: 1, role: 'writer', cards: [81], seats: ['seat-1'], state: 'closed', cause: 'seed', evidence: [] },
+      { n: 2, role: 'reviewer', cards: [82], seats: ['seat-2'], state: 'running', cause: 'rule', evidence: [] },
+    ] }
+  const { store } = rig(undefined, undefined, { intents: [{ ...card, id: 81, state: 'done' }, { ...card, id: 82, state: 'claimed' }] },
+    { ...stoppedGoal(), members: stoppedGoal().members.map(one => ({ ...one, closed: { at: 3 } })) } as unknown as GoalView, new Map([[execution.id, execution]]))
+  await render(store)
+  const said = (name: string) => row(name).closest('[data-slot="list-row"]')?.getAttribute('aria-label')
+  expect(said('Writer')).toMatch(/· Done$/)
+  expect(said('Reviewer')).toMatch(/· Stopped$/)
+})
+
 it('keeps the question open and says why when a Seat could not be stopped', async () => {
   const { store } = rig(undefined, undefined, {}, seatGoal())
   vi.mocked(store.stopSeat).mockRejectedValueOnce(new Error('Card storage unavailable.'))

@@ -1202,6 +1202,9 @@ export const TeamRoomPane = ({
     const member = seat.key ? roster.find(one => one.key === seat.key) : undefined
     const key = seat.key
     const stopped = seat.record.closed != null
+    // A Run that is stopped closes every Seat it had. One whose cards were all done had finished before that.
+    const cards = stopped ? runs.flatMap(run => run.rounds.flatMap(round => round.cards.filter((_, index) => round.seats[index] === seat.record.id))) : []
+    const finished = cards.length > 0 && cards.every(id => intents.find(one => one.id === id)?.state === 'done')
     const stoppedReason = stopped ? 'This Seat is stopped. Open its conversation to read the kept history.' : undefined
     const refusal = key === null ? 'Conversation not kept' : member?.unavailable
     const nickname = member?.peer.nickname ?? seat.name
@@ -1229,7 +1232,7 @@ export const TeamRoomPane = ({
         member.title && member.title !== member.peer.nickname && (member.title !== member.onTask?.title || member.peer.inbound !== 'accept' || !member.canUseBoard) ? member.title : null,
         !member.here && member.onTask ? 'not open — a message opens it' : null,
       ].filter(Boolean).map(one => ` · ${one}`).join('') : [runtimeName, model].filter(Boolean).join(' · ') || (seat.role ?? 'Recorded Seat')),
-      state: record ? 'Recorded' : missingRuntime ? 'Unavailable' : key && (snapshot.approvals.some(one => one.key === key) || seatAsked({ key })) ? 'Needs you' : stopped ? 'Stopped' : member?.busy ? 'Working' : member?.done ? 'Done' : member && !member.here ? 'Not open' : 'Idle',
+      state: record ? 'Recorded' : missingRuntime ? 'Unavailable' : key && (snapshot.approvals.some(one => one.key === key) || seatAsked({ key })) ? 'Needs you' : finished ? 'Done' : stopped ? 'Stopped' : member?.busy ? 'Working' : member?.done ? 'Done' : member && !member.here ? 'Not open' : 'Idle',
       open: () => { if (key) show(key) }, watch: () => { if (key) watch(key) },
       message: () => { if (key) { show('room'); setAddressedSeat(key) } },
       inbound: member?.peer.inbound ?? 'accept', setInbound: mode => { if (key) setInbound(key, mode) },
