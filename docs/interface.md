@@ -520,7 +520,12 @@ nothing, having no window buttons to clear.
 **⌘K** is the way through the app without more chrome: actions, projects
 (opened as the working folder, with their conversation count), Agents to
 start as, runtimes, sessions, files (through the runtime's own search), and
-slash commands, grouped in a fixed order and scored within each group. A
+slash commands, grouped and scored within each group. In a group, the entry
+whose title is exactly what was typed comes first, then titles that begin with
+it, then the rest, whatever a match inside a conversation adds; the same exact
+title twice is newest first. Case and spaces at the ends do not matter, and
+slash commands keep their own order. A chat found by its title opens as it was
+left; one found only inside opens on the words that were typed. A
 query of several words also finds an entry when each word that means something
 is somewhere in its label, keywords or hint, so a sentence of what the person
 wants reaches the command: *have another agent review the work* finds **Start
