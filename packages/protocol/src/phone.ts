@@ -21,9 +21,10 @@ export type PhoneRoute = 'nearby' | 'account'
 /**
  * The desk's socket to the account relay. `connecting` covers the first few failed tries, so a Mac waking up does not
  * flash a warning; `unreachable` is the warning. `replaced` (another copy of this desk took the room) and `refused`
- * (the account no longer lets this desk in) stop it until the person acts.
+ * (the account no longer lets this desk in) stop it until the person acts, and so does `unavailable` (the account
+ * offers this desk no relay). `off` is only a relay nothing has asked for: Mobile, the sign-in or Reachable is off.
  */
-export type PhoneRelayState = 'off' | 'connecting' | 'connected' | 'unreachable' | 'replaced' | 'refused'
+export type PhoneRelayState = 'off' | 'connecting' | 'connected' | 'unreachable' | 'replaced' | 'refused' | 'unavailable'
 
 /**
  * What a paired device is: a phone, a browser that only reads, or an assistant that reaches this computer through the

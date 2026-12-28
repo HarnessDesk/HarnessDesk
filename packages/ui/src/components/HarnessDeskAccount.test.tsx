@@ -73,6 +73,21 @@ it('updates phone reachability through the host', async () => {
   await act(async () => container.querySelector<HTMLButtonElement>('[role="switch"]')!.click())
   expect(setHarnessDeskReachable).toHaveBeenCalledWith(false)
 })
+it('says on Reachable when the account offers no connection, and the way to ask again', () => {
+  mount(account, false, true, 'unavailable', true)
+  const row = [...document.querySelectorAll('[data-slot="row"]')].find(one => one.textContent?.startsWith('Reachable from your phone'))!
+  expect(row.textContent).toContain('Not available')
+  expect(row.textContent).toContain('Your account offers no connection right now; turn Reachable from your phone off and on to ask again.')
+  expect(row.textContent).not.toContain('Your phones reach this desk')
+  expect(row.querySelector('[role="switch"]')!.getAttribute('aria-checked')).toBe('true')
+})
+
+it.each(['off', 'connected'] as const)('keeps the Reachable row’s own words while the relay is %s', relay => {
+  mount(account, false, true, relay, true)
+  expect(document.body.textContent).toContain('Your phones reach this desk through your account when they are away from its network.')
+  expect(document.body.textContent).not.toContain('offers no connection')
+})
+
 it('calls the list Linked phones while it holds only phones, as it always has, and each row is a phone', () => {
   mount(account, false, true, 'off', true)
   expect(document.body.textContent).toContain('Linked phones')
