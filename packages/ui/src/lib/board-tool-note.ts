@@ -54,7 +54,7 @@ export const permissionSummary = (summary: string, sentences?: ReadonlyMap<strin
  * Overview's Needs-you row word its grants the same way, so one answer reads the same wherever it is asked.
  */
 export const boardToolNamedBy = (approval: Approval | undefined): string | null => {
-  if (approval?.type !== 'permission') return null
+  if (approval?.type !== 'permission' || approval.asks === 'tool') return null
   const match = /^([a-z_]+) \(harnessdesk MCP Server\)$/.exec(approval.summary)
   return match && FLOW_BOARD_TOOL_NAMES.includes(match[1] as typeof FLOW_BOARD_TOOL_NAMES[number]) ? match[1]! : null
 }

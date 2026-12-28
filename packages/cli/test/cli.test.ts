@@ -77,6 +77,26 @@ test('root and command help come from the command reference without reaching a d
   assert.match(err.join(''), /Unknown command flow show\. Did you mean flow preview\?/)
 })
 
+test('a command group alone, or with --help, lists its own commands without reaching a desk', async () => {
+  const groups = new Set(COMMANDS.map(command => command.name.split(' ')).filter(words => words.length > 1).map(words => words[0]!))
+  assert.ok(groups.has('plugin'))
+  for (const group of groups) {
+    const out: string[] = [], err: string[] = []
+    const io: CommandIo = { out: text => out.push(text), err: text => err.push(text), interactive: false }
+    const listed = (text: string) => [...text.matchAll(/^  (\S+(?: \S+)?) {2,}\S/gm)].map(match => match[1])
+    const own = COMMANDS.map(command => command.name).filter(name => name.startsWith(`${group} `))
+    assert.equal(await runCommand([group, '--help'], io), 0, group)
+    assert.deepEqual(listed(out.join('')), own)
+    assert.deepEqual(err, [])
+    out.length = 0
+    // Nothing was run, so a script that left the command out still sees a failure.
+    assert.equal(await runCommand([group], io), 2, group)
+    assert.deepEqual(listed(err.join('')), own)
+    assert.match(err.join(''), new RegExp(`^Usage: Choose one of the ${group} commands`))
+    assert.deepEqual(out, [])
+  }
+})
+
 test('usage errors name nearby spellings and distinguish invalid flag values', () => {
   assert.deepEqual(parseArgs(['status', '--team=git', '--json']), { command: 'status', team: 'git', json: true })
   assert.throws(() => parseArgs(['statsu']), /statsu.*status/)
@@ -756,6 +776,24 @@ test('run show prints each distinct Seat report, closed roster members, allowlis
   assert.deepEqual(rig.calls.filter(call => call.method === 'session/loadout').map(call => call.params), [
     { runtime: 'runtime-a', session: 'demo' }, { runtime: 'runtime-b', session: 'no-record' },
   ])
+})
+
+test('run show says what a step waits for that was not opened completely', async t => {
+  const waiting = (rounds: readonly object[], reason: string | null) => ({ ...runLoadoutFixture(), operations: [], state: 'running', reason, rounds })
+  const half = { n: 1, role: 'gate', state: 'opening', cards: [], seats: [], evidence: [] }
+  for (const [run, said] of [
+    [waiting([half], 'Rule to-merge: Waiting for an approving review.'), /Waiting  Rule to-merge: Waiting for an approving review\./],
+    [waiting([half], null), null],
+  ] as const) {
+    await libraryDesk(t, [], {}, {}, {
+      'client/subscribe': { baseline: 1 }, baseline: [{ method: 'flow/execution-changed', params: { execution: run } }], 'flow/execution': run,
+      'evidence/board': { seats: [], records: [] }, 'finding/list': { rows: [] }, 'finding/run': { run: run.id, goal: run.goal, rounds: [] },
+    })
+    const shown = await runCli(t, ['run', 'show', run.id])
+    assert.equal(shown.code, 0, shown.stderr)
+    if (said) assert.match(shown.stdout, said)
+    else assert.doesNotMatch(shown.stdout, /Waiting/)
+  }
 })
 
 test('run show says who stopped a Run once, and keeps a reason somebody gave', async t => {

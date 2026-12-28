@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 
-import { allItems, currentTurn, type GitFileStatus, type GitStatus, type ProjectRepositories, type ProjectRepository } from '@harnessdesk/protocol'
+import { allItems, currentTurn, type GitFileStatus, type GitStatus, type ProjectRepositories, type ProjectRepository, type SessionKey } from '@harnessdesk/protocol'
 
 import { handOverToComposer } from '../lib/compose'
 import { LineNotes, useLineNoteTarget } from './LineNotes'
 import { landedEdits, useSlowRead, useWorkingTree } from '../lib/tree-refresh'
 import { branchFailed, branchFiles, committedStatus, COMMITTED_FAILED, COMMITTED_TITLE, useBranchChanges } from '../lib/branch-changes'
-import { changesFocusReturn, takeChangesFocus, takeChangesReveal, useChangesFocus, useChangesReveal } from '../lib/changes-reveal'
+import { changesFocusReturn, takeChangesFocus, takeChangesReveal, useChangesFocus, useChangesReveal, type ChangesReveal } from '../lib/changes-reveal'
 import { projectRootOf } from '../lib/projects'
 import { countChanges, isBinaryDiff, splitByFile, DiffView, DiffFilesView } from '../editor'
 import { isPathInside, knownOpenRoots, reportedAbsolutePath, reportedPathsLocation } from '../lib/paths'
@@ -223,6 +223,7 @@ export const ChangesView = ({ turnReveal = 0 }: { turnReveal?: number }) => {
   // commit" versus "what else is there" — so the panel shows one at a time
   // rather than a merged diff that hides which is which.
   const [staged, setStaged] = useState(false)
+  useEffect(() => { if (review) setStaged(false) }, [review])
   const [foot, onFoot] = useFoot()
   const snapshot = useSnapshot()
   const { root, pinned } = useChangesRoot()
@@ -259,8 +260,8 @@ export const ChangesView = ({ turnReveal = 0 }: { turnReveal?: number }) => {
       }
     >
       {members.length > 0
-        ? <RepositoryChanges members={members} query={query} staged={staged} onFoot={onFoot} turnReveal={turnReveal} />
-        : <Changes query={query} staged={staged} onFoot={onFoot} onEmptyChange={setEmpty} turnReveal={turnReveal} />}
+        ? <RepositoryChanges members={members} query={review ? '' : query} staged={!review && staged} onFoot={onFoot} turnReveal={turnReveal} />
+        : <Changes query={review ? '' : query} staged={!review && staged} onFoot={onFoot} onEmptyChange={setEmpty} turnReveal={turnReveal} />}
     </InspectorFrame>
   )
 }
@@ -349,9 +350,14 @@ interface RepositoryGroupProps {
   folded?: boolean
   /** How many files the working tree holds whatever the view and filter, or `null` when git could not read it. */
   onCount?: (count: number | null) => void
+  onReviewMiss?: (path: string, review: ChangesReveal, unreadable: boolean) => void
   /** Moves when something outside this list committed, so the tree is read again at once. */
   refresh?: number
 }
+
+const reviewUnavailable = (unreadable: boolean): string => unreadable
+  ? 'The agent reported these edits, but the checkout could not be read completely.'
+  : 'The agent reported these edits, but no patch is available for those files.'
 
 /** What this conversation edited, and what the tree looks like now. */
 const Changes = ({
@@ -364,6 +370,7 @@ const Changes = ({
   showTurn = true,
   folded = false,
   onCount,
+  onReviewMiss,
   refresh = 0,
 }: ChangesProps & RepositoryGroupProps) => {
   const store = useStore()
@@ -383,6 +390,8 @@ const Changes = ({
    * two they are looking at.
    */
   const [selected, setSelected] = useState<string | null>(null)
+  // Follow the default fold until a click on the header or a Review opens the group.
+  const [repositoryOpen, setRepositoryOpen] = useState<boolean | null>(null)
   const [fileDiff, setFileDiff] = useState<string>('')
   // Moves when this pane itself changed the index or the tree, so the status
   // is read again at once rather than at the next poll.
@@ -600,37 +609,44 @@ const Changes = ({
   const rowRefs = useRef(new Map<string, HTMLDivElement>())
   /** Each group's heading, which says what its files are counted against. */
   const groupHeads = useRef(new Map<'committed' | 'tree', HTMLSpanElement>())
-  const [landOn, setLandOn] = useState<string | null>(null)
+  const [reviewProblem, setReviewProblem] = useState<{ key: SessionKey; text: string } | null>(null)
+  const groupOpen = repositoryOpen ?? !folded
   useEffect(() => {
-    if (!review || git === undefined || branch === undefined) return
-    takeChangesReveal(review)
-    if (turnFiles.length > 0) {
+    if (!review || query || git === undefined || branch === undefined) return
+    setReviewProblem(null)
+    const wanted = new Set(review.paths)
+    if (showTurn && turnFiles.some(file => wanted.has(file.path))) {
+      takeChangesReveal(review)
       turnHeading.current?.scrollIntoView?.({ block: 'nearest' })
       turnHeading.current?.focus({ preventScroll: true })
       return
     }
-    const wanted = new Set(review.paths)
-    const inTree = staged ? undefined : (git?.files ?? []).find((file) => inView(file, false) && wanted.has(file.path))
-    if (inTree) { setSelected(inTree.path); setLandOn(`tree:${inTree.path}`); return }
-    const committed = branchFiles(branch).find((file) => wanted.has(file.path)) ?? branchFiles(branch)[0]
-    if (committed) { setCommittedOpen(committed.path); setLandOn(`committed:${committed.path}`) }
-  }, [review, git, branch, turnFiles.length, staged])
-  useEffect(() => {
-    if (!landOn) return
-    const row = rowRefs.current.get(landOn)
-    if (!row) return
-    /* The row lands under its group's heading, not above it: a Review from a
-       turn's card opened on a file whose figure was counted since the
-       conversation started, with the words saying so scrolled away, so the
-       pane read as a different set of edits than the card (kenji-57). */
-    const head = groupHeads.current.get(landOn.startsWith('committed:') ? 'committed' : 'tree')
-    if (head) {
-      head.scrollIntoView?.({ block: 'start' })
-      row.scrollIntoView?.({ block: 'nearest' })
-    } else row.scrollIntoView?.({ block: 'start' })
-    row.querySelector<HTMLElement>('button, [tabindex]')?.focus({ preventScroll: true })
-    setLandOn(null)
-  }, [landOn, committedOpen, selected])
+    const inTree = files.find(file => wanted.has(file.path))
+    const aside = stagedFiles.find(file => wanted.has(file.path))
+    const committed = committedFiles.find(file => wanted.has(file.path))
+    const tree = inTree ?? aside
+    const file = tree ?? committed
+    if (file) {
+      if (repository && !groupOpen) setRepositoryOpen(true)
+      if (tree && selected !== file.path) { setSelected(file.path); return }
+      if (!tree && committedOpen !== file.path) { setCommittedOpen(file.path); return }
+      const row = rowRefs.current.get(`${inTree ? 'tree' : aside ? 'merged' : 'committed'}:${file.path}`)
+      if (!row) return
+      takeChangesReveal(review)
+      // Keep the heading that explains what the file's changes are measured against in view.
+      const head = groupHeads.current.get(tree ? 'tree' : 'committed')
+      head?.scrollIntoView?.({ block: 'start' })
+      row.scrollIntoView?.({ block: head ? 'nearest' : 'start' })
+      row.querySelector<HTMLElement>('button, [tabindex]')?.focus({ preventScroll: true })
+      return
+    }
+    const unreadable = !git || branchFailed(branch)
+    if (repository && onReviewMiss) onReviewMiss(repository.path, review, unreadable)
+    else {
+      takeChangesReveal(review)
+      setReviewProblem({ key: review.key, text: reviewUnavailable(unreadable) })
+    }
+  }, [review, query, git, branch, turnFiles, files, stagedFiles, committedFiles, showTurn, repository, onReviewMiss, groupOpen, selected, committedOpen])
   const groupHead = (group: 'committed' | 'tree') => (element: HTMLSpanElement | null): void => {
     if (element) groupHeads.current.set(group, element)
     else groupHeads.current.delete(group)
@@ -909,8 +925,11 @@ const Changes = ({
     </>
   )
 
-  return empty && !repository ? <PanelEmpty>No changes yet</PanelEmpty> : (
+  const reviewMessage = reviewProblem && reviewProblem.key === ownKey ? <Note role="status">{reviewProblem.text}</Note> : null
+  if (empty && !repository) return reviewMessage ?? <PanelEmpty>No changes yet</PanelEmpty>
+  return (
     <>
+      {reviewMessage}
       {showTurn && <LineNotes sessionKey={noteKey} />}
       {showTurn && turnFiles.length > 0 && (
         <>
@@ -919,7 +938,7 @@ const Changes = ({
         </>
       )}
       {repository
-        ? <RepositoryGroup repository={repository} git={git} folded={folded}>{workingTree}</RepositoryGroup>
+        ? <RepositoryGroup repository={repository} git={git} open={groupOpen} onToggle={() => setRepositoryOpen(!groupOpen)}>{workingTree}</RepositoryGroup>
         : workingTree}
       {discarding && (
         <ConfirmDialog
@@ -943,24 +962,21 @@ const Changes = ({
 /**
  * One linked repository's part of the Changes view: its own header — name, branch, how much has changed and how far
  * it is from its upstream, all on the header's own line — and Commit…, over its list, which folds.
- *
- * The list starts as `folded` says (a clean repository has nothing to show) and goes on following that until the
- * person opens or folds it themselves.
  */
 const RepositoryGroup = ({
   repository,
   git,
-  folded,
+  open,
+  onToggle,
   children,
 }: {
   repository: ProjectRepository
   git: GitStatus | null | undefined
-  folded: boolean
+  open: boolean
+  onToggle: () => void
   children: ReactNode
 }) => {
   const store = useStore()
-  const [chosen, setChosen] = useState<boolean | null>(null)
-  const open = chosen ?? !folded
   const bodyId = useId()
   const changed = git ? distinctFiles(git.files) : 0
   // A merge whose last conflict was settled to what is already committed lists no file, and still waits for its commit.
@@ -973,7 +989,7 @@ const RepositoryGroup = ({
         title={
           /* The `row` variant, because an open fold is not a lit button: the chevron already says open. */
           <Button variant="row" size="content-min" bordered={false} aria-expanded={open} aria-controls={bodyId}
-            onClick={() => setChosen(!open)}>
+            onClick={onToggle}>
             <Text role="row" ink="primary" truncate>{repository.folder}</Text><DisclosureChevron open={open} size="sm" />
           </Button>
         }
@@ -1020,11 +1036,29 @@ const RepositoryChanges = ({
   const focusAsk = useChangesFocus(useSessionKey())
   const allRead = members.every((member) => held[member.path] !== undefined)
   useEffect(() => { if (focusAsk && allRead) takeChangesFocus(focusAsk) }, [focusAsk, allRead])
+  const key = useSessionKey()
+  const review = useChangesReveal(key)
+  const [misses, setMisses] = useState<{ sequence: number; paths: ReadonlyMap<string, boolean> } | null>(null)
+  const [reviewProblem, setReviewProblem] = useState<{ key: SessionKey; text: string } | null>(null)
+  const onReviewMiss = useCallback((path: string, request: ChangesReveal, unreadable: boolean) => {
+    setMisses(previous => {
+      const paths = previous?.sequence === request.sequence ? previous.paths : new Map()
+      return paths.get(path) === unreadable ? previous : { sequence: request.sequence, paths: new Map(paths).set(path, unreadable) }
+    })
+  }, [])
+  useEffect(() => {
+    if (!review) return
+    setReviewProblem(null)
+    if (misses?.sequence !== review.sequence || !members.every(member => misses.paths.has(member.path))) return
+    takeChangesReveal(review)
+    setReviewProblem({ key: review.key, text: reviewUnavailable(members.some(member => misses.paths.get(member.path))) })
+  }, [review, misses, members])
   useEffect(() => {
     onFoot(total > 0 ? `${total} ${staged ? 'staged' : 'working tree'} file${total === 1 ? '' : 's'}` : '', `${members.length} ${members.length === 1 ? 'repository' : 'repositories'}`)
   }, [total, members.length, onFoot, staged])
   return (
     <>
+      {reviewProblem && reviewProblem.key === key && <Note role="status">{reviewProblem.text}</Note>}
       <CommitAll members={members} changed={changed} onRan={() => setCommitted((count) => count + 1)} />
       {members.map((member, index) => {
         const count = held[member.path]
@@ -1041,6 +1075,7 @@ const RepositoryChanges = ({
             folded={count === undefined || count === 0 || changed.indexOf(member) >= FOLD_AFTER}
             refresh={committed}
             onCount={(next) => setHeld((current) => (current[member.path] === next ? current : { ...current, [member.path]: next }))}
+            onReviewMiss={onReviewMiss}
           />
         )
       })}

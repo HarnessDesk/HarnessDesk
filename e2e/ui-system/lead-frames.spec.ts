@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
 
 test.use({ screenshot: 'off', trace: 'off', video: 'off' })
-const scenes = ['pending-plan', 'result-person-gate', 'following', 'handback-running', 'push-card', 'branch-released', 'branch-rewritten', 'handback-limit', 'settings-triggers', 'autonomy-proposal', 'autonomy-proposal-words', 'settings-autonomy', 'settings-memory', 'wake-ledger'] as const
+const scenes = ['pending-plan', 'result-person-gate', 'following', 'handback-running', 'push-card', 'branch-released', 'branch-rewritten', 'handback-limit', 'settings-triggers', 'autonomy-proposal', 'autonomy-proposal-words', 'settings-autonomy', 'settings-memory'] as const
 for (const theme of ['light', 'dark']) for (const scene of scenes) test(`Lead synthetic ${scene} in ${theme}`, async ({ page }, info) => {
   await page.setViewportSize({ width: 1100, height: 980 })
   await page.route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1' || new URL(route.request().url()).hostname === 'localhost' ? route.continue() : route.abort())
@@ -60,15 +60,6 @@ for (const theme of ['light', 'dark']) for (const scene of scenes) test(`Lead sy
     await expect(forgot).toBeVisible()
     await expect(frame.locator('[data-slot="row"]').filter({ hasText: 'Forgotten' }).filter({ hasText: '1 added' })).toBeVisible()
     await expect(frame).not.toContainText('no change')
-  }
-  else if (scene === 'wake-ledger') {
-    // The ledger sits after the latest reply, not above the conversation (#2149).
-    const [ledger, reply] = await Promise.all([frame.getByRole('region', { name: 'Wake ledger' }).boundingBox(), frame.getByText('I will look at the nightly run').boundingBox()])
-    expect(ledger && reply && ledger.y > reply.y + reply.height).toBe(true)
-    // Collapsed, it shows the wake behind the reply, not the later desk change the Lead let pass (#2172).
-    const rows = frame.getByRole('region', { name: 'Wake ledger' }).locator('[data-wake-row]')
-    await expect(rows).toHaveCount(1)
-    await expect(rows).toContainText('schedule · asked')
   }
   else if (scene === 'autonomy-proposal-words') {
     const cards = frame.locator('[data-slot="lead-settings-proposals"]')

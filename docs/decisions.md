@@ -1089,7 +1089,7 @@ server remains active. Changed or unreadable work is retained for review.
 
 ---
 
-## Side by side freezes the project's chosen check as ordinary Flow source
+## New Team freezes the project's chosen check as ordinary Flow source
 
 The comparison template has no mandatory application-wide check. New Team
 suggests the project's declared test script, using its declared package manager
@@ -1101,6 +1101,21 @@ Clearing the command removes the check round and routes the judge directly
 from the attempts, preserving both predecessor revisions. This uses the same
 policy editing and token contract as the other Team options; the engine needs
 neither a new conditional nor a guessed command for an unrelated project.
+
+Write and review uses the same command suggestion and preview token. Its
+optional check runs in the writer's checkout at the committed revision before
+each review. The read-only reviewer can get that result and its output for the
+same revision through `run_check`. A failure routes back to the writer with
+the captured output. Approval can open the final
+handoff once the reviewed revision has a passing automatic check. The
+configured budget makes room for a check in each agreed review cycle.
+Clearing the command restores the direct review route and its budget.
+
+Phone and browser starts of Write and review use the same project suggestion
+when the saved Flow has no check. The host freezes the generated command
+and routes under the preview key. The saved Flow's revision is checked
+separately at Start. The built-in writer is isolated for these starts so the
+writer and check can work away from the project's open checkout.
 
 ---
 
@@ -1196,6 +1211,25 @@ refusals stay; the saved receipt counts them. A completed native reconciliation
 also reads unresolved ids omitted by the listing, three at a time. A failed
 read or an answer without archive authority leaves the row unresolved for the
 next pass.
+
+
+### A read never takes a conversation out of the archive
+
+`session/read` used to treat every read of an archived conversation as a
+return to it: it unarchived it here and in the agent's own archive and put its
+worktree back. That is right for a click and wrong for the reads nobody asked
+for: a window restored at launch, a Team drawing its members, a preview. After
+a clean-up, the conversations still on screen came back at the next launch, in
+the agent's own app too.
+
+So returning is something the caller says. `reopen: true` on the read, a
+`session/resume` that is not a `reading`, and a message all take it out, through
+one shared step so two of them together do it once. A plain read answers with
+`keptArchived`, and the window then holds back the resume until the person
+reaches for the composer. The safe case is the default because every new caller
+starts there. When an agent refuses to open a conversation because it is in the
+agent's archive, the index records that, so its row moves instead of offering a
+conversation that cannot open.
 
 ## Removing a worktree reads what it holds within a deadline, and holds ignored files to names, sizes and modes
 
@@ -1767,9 +1801,10 @@ A host that runs commands on an agent's behalf is itself a way out of the
 agent's sandbox, so the tool is held to what a review needs and no more. Only
 a Seat whose grant cannot write may call it: a Seat that can write could put a
 test in its tree that reads secrets or calls the network, have the host run
-it, read what it printed, and repeat. The check never runs in anybody's
-working tree: the host cuts a fresh detached checkout at the handed commit
-(the card's seating's base, one of the commits it was handed, or its
+it, read what it printed, and repeat. When a check card the reviewer's card
+depends on has a recorded result for the selected check and handed commit,
+the tool can return that result. For a fresh run, the host cuts a detached
+checkout at the handed commit (the card's seating's base, one of the commits it was handed, or its
 checkout's committed `HEAD`), with hooks off, and removes it afterwards, on a
 timeout or an abort too. Cutting the tree has its own three-minute limit,
 separate from the thirty seconds for Git reads, and a pause or stop reaches
@@ -1788,7 +1823,7 @@ and `0` for a Flow check card or its retry, so it can refuse an advisory run
 before acting. The host derives the flag from the same card metadata that
 marks the evidence; an inherited value cannot select the mode.
 
-Its result is recorded on the card as advisory (`advisory: true`, `counted:
+A fresh run's result is recorded on the card as advisory (`advisory: true`, `counted:
 false`): the board shows it apart, and no rule's check guard reads it, for or
 against. Otherwise a Seat could re-run a flaky suite until it passed, or
 supersede a failing check card, and open a rule for a commit whose committed
@@ -4712,6 +4747,11 @@ runtime choice that cannot enforce that access remains refused beside its row,
 with a way to choose a compatible agent. Automatic uses the same strict plan,
 so an earlier incompatible preference cannot block a later compatible one.
 
+Codex edit seats set and read back Agent decides and You as their approval
+policy and reviewer. A config that starts at Never ask therefore still lets
+an edit seat request approval for work outside its sandbox. If the runtime
+cannot hold those settings, the seat's permission result gives the reason.
+
 ## New conversations start carefully, with defaults in General
 
 For issue #1675 the owner chose D2 A and D12 A on 2026-10-15: a new
@@ -7282,11 +7322,21 @@ A conversation the person never gave a model still runs on one, and the agent ha
 - **Said once, and never over a configured model.** After the warning the entry is rewritten to the model the conversation is on, so a reopen does not repeat it. A model the reopen itself names (its options, its route, a seat's or role's configured model) is skipped when the stored picks go back, so a configuration is not undone by a remembered pick. The entry is forgotten on every delete path and pruned at startup when the desk knows the conversation is gone; archiving keeps it.
 - **Recorded at a turn, not at a click.** A model chosen and never used is not what the conversation ran on, and a reopen between two events would otherwise overwrite the record with the agent's default. Rejected: writing on every options event.
 
-## A security or regression finding waits for a person, blocking or not — 2026-11-21
+## Blocking regressions go straight back to the writer — 2026-12-26
 
 *Issue #2313.* A reviewer approved a change while listing a security finding it had marked `blocking: false`. The first review freezes only the blocking set, and only a later *blocking* regression or security claim waited for a person, so the finding was advisory and the run reached the person card as if it had never been raised.
 
-A regression or security finding the review series does not already hold as a blocker now waits for a person on any review, first or later, whatever its `blocking` flag says. The run stops with "Review the new regression or security finding before continuing", and the person admits it as a blocker or declines it in Findings. An ordinary finding stays advisory, and a blocking one on the first review stays in the baseline rather than also waiting.
+A blocking regression joins the repair set automatically. A first review
+still sends all its blocking findings to the writer, including security.
+Security findings outside that baseline and non-blocking regressions wait
+for the person. Later ordinary findings stay advisory.
+
+Work offers **Decide findings** where it reports the wait. Each finding shows
+its title and file, with **Send back to the writer** and **Not a problem** and an
+optional reason. After the last choice, the Run resumes within its existing
+allowance. A separate budget or evidence stop still applies. Paired phones and
+browsers with Run can make the same choices against the stamp they read.
+Dismissing security findings stays at the computer.
 
 Rejected: forcing such a finding to `blocking: true` when it is raised (it would change what the reviewer's flag means and leave a blocker no rule routes to the writer), and leaving the category to the reviewer's judgement (the reviewer's own flag is what dropped it).
 
@@ -7296,7 +7346,9 @@ Rejected: forcing such a finding to `blocking: true` when it is raised (it would
 
 The rule language gained `findings: open`, and the Flow has a rule before the handoff: an approve whose review raised findings that are still open and not declined opens one more writer round (its brief tells the writer to read them with `list_findings`), then the re-review, then the handoff. That repair counts against the run's round budget, which must hold the repair, its re-review and the handoff, or the run goes to the handoff directly. The rule fires once per run. The handoff card says how many findings are still open (`{{findings.open}}`), so a spent budget or a second approve hands over a counted list, never a silent one.
 
-A security or regression finding is first a pending exception (see the entry above), so a person admits or declines it before this rule reads it: admitted, it goes to the writer; declined, it does not count.
+A blocking regression, a first-review blocking security finding or a finding
+sent back by the person can use this rule whenever a writer round remains. A dismissed
+finding stays in the ledger and drops out of the Run’s open count.
 
 Rejected: a findings predicate that takes a count or a category (each is another dial on a rule engine the guards deliberately keep small), looping until the ledger is empty (the budget and the design-problem stop already bound a repair loop, and a reviewer that keeps raising would never reach the person), and a card that only lists the findings for the person to relay (the person is then the loop).
 
@@ -7420,7 +7472,7 @@ Rejected: renaming the engine count ("Step 3 of 7"), which keeps a number nobody
 
 *Issue #2320.* The person card at the end of Write and review named a full revision and no branch, offered no diff, accepted Merged with nothing merged, and kept naming the approved commit after the writer committed on top of it, so the newer commit was never reviewed.
 
-The card is now a full person review step (`review: true`): it reads `revision {{evidence.review.short}} on {{evidence.review.branch}}`, the attempt dialog offers the diff before a merge, and Merged is recorded only once the host finds the picked commit on the destination branch. When the branch moved after the approving review, the attempt reads both commits and offers **Review again** (`flow/review/again`). The host refuses it unless the head really moved, abandons the person card with "Sent back for another review", and opens a new review round on the moved head, briefed like the round that approved; an approve there opens a fresh person card on the new commit. The sent-back round is stored on the run (`reviewAgain`), so a restart replays it, and it counts against the round budget like any other.
+The card is now a full person review step (`review: true`). It reads `revision {{evidence.review.short}} on {{evidence.review.branch}}`, the attempt dialog offers the diff before a merge, and Merged is recorded once the host finds the picked commit on the destination branch. When the branch moved after the approving review, the attempt reads both commits and offers **Review again** (`flow/review/again`). It opens a fresh reviewer on the moved head. **Send back to the writer…** journals the person's feedback and the approved writer commit before setting the approval card aside. The new writer starts from that commit and the Flow routes the revision to review. The Run records the requested rounds separately from its automatic allowance, while applying the existing findings checks to both.
 
 Rejected: a third outcome on the person step in the Flow file (`review-again` beside merged and dropped). An outcome is an answer the run ends or routes on, every Flow that wanted the same thing would have to spell the same rule, and nothing in a Flow file can check that the branch actually moved, so the button would be offered, and accepted, on a commit a reviewer had already read. The engine knows both commits, so the engine decides when the action exists.
 
@@ -7876,6 +7928,7 @@ A blind tester opening the Browser pane for a game project found an address box 
 
 - **Read, never run.** `workspace/commands/read` returns `suggestedRun` from the root package.json and its lockfile only, exactly as `suggestedSetup` is read: no process, port or folder scan, and nothing guessed when the manifests disagree about the manager. A saved run command replaces the suggestion.
 - **One button, one press.** The blank page shows the command on the button. Pressing it opens a docked terminal with the line (the same terminal, sandbox and permission rules as Details › Run command) and watches its output for the first loopback address, colour codes stripped, for a minute; the tab loads it. The watch holds output from the press itself, so an address printed before the terminal's id comes back is not missed. An address is read only where a word starts (`https://evil.com/localhost:80` is not loopback), and only a tab that is still blank is filled: one the person took elsewhere meanwhile keeps their page. Opening the pane, reading the suggestion or rendering the button runs nothing; its hover says the press runs the project's own scripts.
+- **2026-12-27, #2965.** Browser Run starts the command outside the sandbox on the person's press, using the same process-provider option an approved `server_start` uses. Agent starts still follow their own approval rules. A refused listen stays on the blank page with the diagnostic and an **Open terminal** action when output is available.
 - **Not agent pages.** A pane that shows the pages an agent opens does not offer it; nor does the preview, which cannot frame a dev server.
 - **Install first, on the same press (round 4).** The next tester pressed **Run `npm run dev`** in a fresh worktree and got `sh: vite: command not found`, exit 127; the remedy was the Worktree setup card in another panel, and the press had switched the panel to the terminal. Now `workspace/commands/read` also returns `installFirst` for the checkout the command runs in (not the main checkout): present when its package.json declares dependencies and it shows no finished install — an empty or partial `node_modules` (a failed `npm ci`, or only `.vite`) does not count; the `.bin` folder in `node_modules`, or its `.package-lock.json`, `.modules.yaml`, `.yarn-state.yml` or a `.pnp.cjs` does — and only when `detectSetupCommand`'s agreement rules name an install, which is the command it returns. The button becomes **Install and run** and runs `install && run`; both are fixed lines from the manifests, never a script's contents, and its hover names both. The terminal opens as a tab beside the Browser instead of in front of it (`addSubjectToolTab`), so the page appears where the person pressed. A process that ends non-zero before printing an address leaves `browserRunFailures` on the tab (exit code and last line, sanitized), which the blank page shows with **Open terminal**; the next press clears it. A signal exit (above 128: Ctrl-C, a stop) or a terminal the person closed is not reported, and output is decoded as UTF-8 across chunks. The press reads the commands again, so a stale card never repeats an install. A saved setup command is not used here: it can be anything, and this line has to be one the host can vouch for.
 
@@ -8687,8 +8740,8 @@ agent. How an adapter holds a list is in `docs/extending.md`.
 - **Codex** is told the list as the extra folders of its thread, and reads it
   back from the sandbox the thread reports. What a person reads is "Workspace
   sandbox limited to these folders; anything past it asks you". It is held only
-  while the person is the reviewer of what goes past the sandbox, the approval
-  policy is not never, no permission profile is active, and the sandbox is
+  when both the person as reviewer and the `on-request` approval policy read
+  back, no permission profile is active, and the sandbox is
   read-only or workspace-write with every folder it names inside the list (a
   sandbox that lets it change any folder is asked). Under a profile the list is
   only asked, because the adapter reads the sandbox only while none is active. A
@@ -9454,8 +9507,8 @@ The refusal comes first and stands on its own. If the reason cannot be sent
 (earlier replies are paused, say) or the request left before the answer
 arrived, the answer says `unsentReason` and the phone keeps the words for the
 person to send, rather than losing them or reporting the whole answer as
-failed. A Team seat's request takes no reason from a phone, because a seat
-takes its messages from its Team; a reason with an allow is refused.
+failed. To explain a refusal to a Team seat from a phone, deny the request,
+then reply in the seat's conversation. A reason with an allow is refused.
 
 ## The plugin API is read from the sources, and new services start as proposals — 2026-12-19
 
@@ -10883,34 +10936,49 @@ one. What comes back is what a locked host can do.
   is shown.
 - **It runs the installed command, never an archive's own path,** so a newer
   archive that takes its place is what starts next.
-- **A host starts again after the power was cut.** A host that ends without closing
-  leaves `desk-writer.lock` with its process number, and the next boot gives the
-  same low numbers out again, so a host could be refused by its own old lock at
-  every boot. On Linux the lock now also says which boot and which start of a
-  process took it, and it is left over once its number means another process.
-  A number that is alive here and cannot be told apart counts as running. That
-  includes one from another machine or container, so a host whose container was
-  killed may still need the lock removed by hand. A number that is free here is
-  taken over, as before.
-- **Another boot is proof only when both hosts had the lock on a disk of their own.**
-  Two machines made from one image can have the same id, and their boots differ
-  while both run. So each host asks its own kernel by which file system the lock
-  file it has open is mounted, and only ext, XFS, Btrfs, ZFS and F2FS count, which
-  one machine mounts at a time. The old host's answer is in its lock. One side is
-  not enough, because a disk that is local here can be shared from here, and the
-  type a folder reports is not asked, because a file server can pass on its own.
-- **Not told apart:** a machine cloned while it runs, a container that shares its
-  host's process and time namespaces and has the same machine id, a host that was
-  frozen and restored in place, which keeps its number and has a new start, and a
-  shared folder mounted over the data folder in the instant between the last look
-  at an old lock and its removal, which goes by path as it always did.
-- **Still for a hand:** a cut while the lock is being written, or while an old one
-  is being taken over. Both are short, two seconds longer while another disk of the
-  machine hangs, and neither is guessed at.
+- **A host can recover its lock after a power cut.** The service uses the
+  [same writer lock as the desktop](#a-desk-opens-again-after-a-power-cut--2026-12-25).
 - **Rejected:** turning it on at install. A program that starts by itself on
   somebody's server is theirs to ask for.
 - **Rejected:** starting a host that failed again and again. It would come back
   locked, and look well while the phone away from its network cannot reach it.
+
+## A desk opens again after a power cut — 2026-12-25
+
+A desk or background host that ends without closing leaves `desk-writer.lock`
+with its process number. The next boot gives the same low numbers out again, so it
+could be refused by its own old lock at every start, with nothing open to close.
+On Linux and macOS the lock records the boot so the next start can recognise it.
+
+- **Whatever cannot be told is refused, as before.** A number that is alive here
+  counts as running, unless the lock shows that it now means another process. That
+  includes one from another machine or container, so a host whose container was
+  killed may still need the lock removed by hand. A number that is free here is
+  checked again just before the lock is replaced.
+- **Another boot is proof only when both had the lock on a disk of their own.** Two
+  machines made from one image can have the same id, and their boots differ while
+  both run. So each asks its own kernel where the lock file it has open is: on
+  Linux on ext, XFS, Btrfs, ZFS or F2FS, on a Mac on an APFS or HFS+ volume of one
+  of its disks. One machine mounts those at a time. The old answer is in the lock.
+  One side is not enough, because a disk that is local here can be shared from
+  here, and the type a folder reports is not asked, because a file server can pass
+  on its own. A disk that does not answer in a second cannot prove a restart.
+  Linux reads the mount list in a separate process so a stalled mount cannot
+  keep the host from exiting.
+- **On Linux also within one boot,** where the kernel says at which tick a process
+  started. A Mac says it only by its wall clock, so there a number that is alive in
+  the same boot counts as running. That is rare, and passes by itself.
+- **Windows is as it was.** It refuses, and the message names the file to move.
+- **An old lock is replaced in one step,** by a file that only the folder that was
+  looked at can have. A shared folder that is mounted over it in that moment keeps
+  its own lock.
+- **It protects one folder, not its copies.** Two machines that a sync program
+  keeps alike each have their own lock.
+- **Not told apart:** a machine cloned while it runs, a container that shares its
+  host's process and time namespaces and has the same machine id, and a host that
+  was frozen and restored in place, which keeps its number and has a new start.
+- **Still for a hand:** a cut while the first lock is being written, or while an old
+  one is being replaced. Both are short, and neither is guessed at.
 
 ## A newer host replaces a stopped one, from beside it — 2026-12-24
 
@@ -11160,8 +11228,10 @@ the Lead's worker something. The owner opened the six (`docs/phone-actions.md`).
 - **Rejected:** a switch of its own for these, as the door to a saved Flow
   has. That door starts new work; these act on work the person already has in
   front of them, at the tier its nearest neighbour already needs.
-- **Rejected:** findings a phone can decide. Reading is what is wanted before
-  a merge; deciding changes what a round may close on, and stays at the desk.
+- A waiting finding can be sent back from a phone or browser with Run. That
+  same grant allows dismissing a non-blocking regression. The decision uses
+  the Run’s read stamp and the device’s once-only key. Dismissing a security
+  finding stays at the computer.
 
 ## A phone starts a saved Flow through a door of its own — 2026-12-23
 

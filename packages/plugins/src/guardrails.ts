@@ -1,4 +1,7 @@
+import { createHash } from 'node:crypto'
+
 import type { HarnessContext, HarnessPlugin } from '@harnessdesk/cordis-host'
+import { bareToolName, DESK_TOOL_CEILINGS } from '@harnessdesk/protocol'
 
 import { PerSession } from './session-state.js'
 
@@ -35,6 +38,17 @@ export const callSignature = (tool: string, args: unknown): string => {
   return `${tool}::${JSON.stringify(normalise(args))}`
 }
 
+// Some tools are available to readers but still advance work, record an outcome or ask someone to act.
+const READ_CEILING_ACTIONS = new Set([
+  'claim_work', 'claim_next', 'complete_claim', 'release_claim', 'run_check',
+  'record_review', 'raise_finding', 'repair_finding', 'decide_finding',
+  'ask_agent', 'report_play_finding', 'browser_handoff', 'deliver_files',
+])
+
+const inspectionTools = new Set(Object.values(DESK_TOOL_CEILINGS).flatMap(tools =>
+  Object.keys(tools).filter(name => tools[name] === 'read' && !READ_CEILING_ACTIONS.has(name)),
+))
+
 export const guardrailsPlugin: HarnessPlugin = {
   manifest: {
     id: 'guardrails',
@@ -61,14 +75,14 @@ export const guardrailsPlugin: HarnessPlugin = {
     inject: ['hooks'],
     apply(ctx: HarnessContext, config: Config) {
       const repeatThreshold = Math.max(config?.repeatThreshold ?? 3, 2)
-      const warnAfter = Math.max(config?.warnAfterCalls ?? 60, 5)
+      const warnAfter = Math.max(config?.warnAfterCalls ?? 300, 5)
 
       /* Per conversation, not per process: the kernel is one instance for the
          whole application, so a shared counter meant one turn starting anywhere
          cleared everyone's, and concurrent calls from different conversations
          all incremented the same total. */
       const sessions = new PerSession(() => ({
-        counts: new Map<string, number>(),
+        counts: new Map<string, { count: number; digest?: string }>(),
         last: '',
         streak: 0,
         callsThisTurn: 0,
@@ -90,6 +104,8 @@ export const guardrailsPlugin: HarnessPlugin = {
         handle: (invocation) => {
           const state = sessions.get(invocation.scope)
           state.callsThisTurn += 1
+          const previous = state.last
+          state.last = ''
 
           if (state.callsThisTurn === warnAfter && !state.warnedAboutLength) {
             state.warnedAboutLength = true
@@ -107,25 +123,49 @@ export const guardrailsPlugin: HarnessPlugin = {
             // Arguments too deep to normalize still count toward the turn total.
             return { decision: 'allow' }
           }
-          const seen = (state.counts.get(key) ?? 0) + 1
-          state.counts.set(key, seen)
-          state.streak = key === state.last ? state.streak + 1 : 1
+          state.streak = key === previous ? state.streak + 1 : 1
           state.last = key
+          // An observation made after other work checks what changed. Only
+          // actions accumulate repeats across intervening calls.
+          const inspection = inspectionTools.has(bareToolName(invocation.toolName))
+          const repeat = state.counts.get(key) ?? { count: 0 }
+          if (!inspection) repeat.count += 1
+          state.counts.set(key, repeat)
+          const seen = repeat.count
 
-          // A loop is the same call with nothing between. Reading a status
-          // again after doing something else is how work is checked, so calls
-          // that only recur are asked about much later, as a loop of several
-          // steps would be. Only on the threshold itself: asking on every
-          // subsequent repeat would turn one loop into a stream of prompts.
+          // Ask once at the threshold, so one loop produces one prompt.
           if (state.streak === repeatThreshold || (seen === repeatThreshold * 4 && state.streak < repeatThreshold)) {
             return {
               decision: 'ask',
               reason: state.streak === repeatThreshold
-                ? `\`${invocation.toolName}\` has been called ${state.streak} times in a row with identical arguments. It may be stuck.`
-                : `\`${invocation.toolName}\` has been called ${seen} times in this turn with identical arguments. It may be stuck.`,
+                ? `The agent has asked for this same step ${state.streak} times in a row. It may be stuck.`
+                : `The agent has asked for this same step ${seen} times in this turn. It may be stuck.`,
             }
           }
           return
+        },
+      })
+
+      ctx.hooks.register({
+        event: 'postToolUse',
+        handle: ({ toolName, arguments: args, result, scope }) => {
+          if (!toolName || !result) return
+          const state = sessions.get(scope)
+          try {
+            const key = callSignature(toolName, args)
+            const repeat = state.counts.get(key)
+            if (!repeat) return
+            const digest = createHash('sha256').update(JSON.stringify(result)).digest('hex').slice(0, 32)
+            // The next check runs before its answer arrives. Start the count
+            // over when an observed answer shows the tool made progress.
+            if (repeat.digest !== undefined && repeat.digest !== digest) {
+              repeat.count = 1
+              if (state.last === key) state.streak = 1
+            }
+            repeat.digest = digest
+          } catch {
+            // An answer we cannot compare leaves the call counted by its arguments.
+          }
         },
       })
     },

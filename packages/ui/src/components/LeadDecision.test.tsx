@@ -25,6 +25,20 @@ it('focus without a pointer press still guards a typed-through digit', () => {
   act(() => surface.focus()); digit()
   expect(approve).not.toHaveBeenCalled()
 })
+it('takes no digit further along the same sentence, and one after a pause', () => {
+  vi.useFakeTimers()
+  const { surface, approve, digit } = mount()
+  act(() => surface.focus())
+  for (let at = 0; at < 8; at += 1) {
+    act(() => { surface.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true })) })
+    vi.advanceTimersByTime(120)
+  }
+  digit()
+  expect(approve).not.toHaveBeenCalled()
+  vi.advanceTimersByTime(501)
+  digit()
+  expect(approve).toHaveBeenCalledOnce()
+})
 it.each(['focusin', 'timeout'])('consumes a pointer press at the following %s', async end => {
   vi.useFakeTimers()
   const { surface, approve, digit } = mount()

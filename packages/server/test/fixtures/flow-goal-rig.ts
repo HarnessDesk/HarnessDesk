@@ -181,7 +181,7 @@ export interface GoalRig {
   /** How much later a turn ends once interrupted, when `turnsEndLater` is set. */
   turnEndDelayMs: number
   /** Called once an order is accepted — where a test says a turn has started. */
-  onOrder: ((seat: SeatRecord) => void) | null
+  onOrder: ((seat: SeatRecord) => string | void) | null
   /** Called as a Seat is put back on its picks — where a test says a person started a turn meanwhile. */
   onReseat: ((seat: SeatRecord) => void) | null
   /** Whether a Seat’s agent is up, as the desk reads it, and whether its last turn was cut off by its program going away. */
@@ -229,7 +229,7 @@ export interface GoalRig {
 
 export const goalRig = async (
   t: { after(fn: () => Promise<void>): void },
-  options: { readonly executionOptions?: object; readonly mutate?: TeamPort['mutate']; readonly releaseStallMs?: number; readonly publicationChanged?: (goal: string) => void; readonly reviewTarget?: FlowExecutionPort['reviewTarget']; readonly hasReviewCommit?: FlowExecutionPort['hasReviewCommit']; readonly fetchBase?: FlowExecutionPort['fetchBase']; readonly checkoutAt?: FlowExecutionPort['checkoutAt']; readonly dropBase?: (root: string, run: string) => Promise<void>; readonly settleApprovals?: FlowExecutionPort['settleApprovals'] } = {},
+  options: { readonly executionOptions?: object; readonly mutate?: TeamPort['mutate']; readonly releaseStallMs?: number; readonly publicationChanged?: (goal: string) => void; readonly reviewTarget?: FlowExecutionPort['reviewTarget']; readonly hasReviewCommit?: FlowExecutionPort['hasReviewCommit']; readonly fetchBase?: FlowExecutionPort['fetchBase']; readonly checkoutAt?: FlowExecutionPort['checkoutAt']; readonly dropBase?: (root: string, run: string) => Promise<void>; readonly settleApprovals?: FlowExecutionPort['settleApprovals']; readonly lookForPullRequest?: FlowExecutionPort['lookForPullRequest'] } = {},
 ): Promise<GoalRig> => {
   const dir = await mkdtemp(join(tmpdir(), 'hd-flow-goal-'))
   const peers: TeamPeer[] = []
@@ -432,13 +432,14 @@ export const goalRig = async (
       if (rig.busySeats.has(String(seat.id))) throw new Error('still working on the last message')
       rig.events.push(`order:${seat.id}`)
       rig.orderTexts.set(String(seat.id), [...(rig.orderTexts.get(String(seat.id)) ?? []), text])
-      rig.onOrder?.(seat)
+      return rig.onOrder?.(seat)
     },
     busy: (seat) => rig.busySeats.has(String(seat.id)),
     lastTurn: (seat) => rig.lastTurns.get(String(seat.id)) ?? null,
     agentState: () => rig.agentIs,
     turnCutOff: () => rig.turnCutOff,
     ...(options.settleApprovals ? { settleApprovals: options.settleApprovals } : {}),
+    ...(options.lookForPullRequest ? { lookForPullRequest: options.lookForPullRequest } : {}),
     interrupt: async (seat) => {
       rig.events.push(`interrupt:${seat.id}`)
       if (rig.turnsEndLater) setTimeout(() => rig.busySeats.delete(String(seat.id)), rig.turnEndDelayMs)

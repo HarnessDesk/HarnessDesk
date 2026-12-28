@@ -75,19 +75,19 @@ const tableOf = (store: ConsentPolicyStore, binding: () => ConsentBinding = () =
 })
 
 /** A gate over a real policy file and record, with the person's answer scripted and the clock in the test's hands. */
-const gate = (said: HeldAnswer | ((question: HeldQuestion, waitMs: number) => HeldAnswer) = 'allowed') => {
+const gate = (said: HeldAnswer | ((question: HeldQuestion, waitMs: number | null) => HeldAnswer) = 'allowed') => {
   const directory = tempDir('hd-consent-gate-')
   const policy = new ConsentPolicyStore(directory)
   const record = new ConsentRecordLog(directory)
   const clock = { now: 1_000 }
-  const asked: { question: HeldQuestion; waitMs: number }[] = []
+  const asked: { question: HeldQuestion; waitMs: number | null }[] = []
   const subject = new ConsentGate({
     policy: tableOf(policy), record, now: () => clock.now,
     projectOf: async scope => scope.workspaceRoot ?? null,
     ask: async (_caller, held, waitMs) => {
       asked.push({ question: held, waitMs })
       const answer = typeof said === 'function' ? said(held, waitMs) : said
-      if (answer === 'unanswered') clock.now += waitMs
+      if (answer === 'unanswered') clock.now += waitMs ?? 0
       return answer
     },
     formatTime: at => `t${at}`,
@@ -139,6 +139,34 @@ test('a hook asks once per tool call and runs only after an explicit yes', async
       assert.deepEqual([entry?.plugin, entry?.action, entry?.answer, entry?.fromNowOn], ['shipper', null, answer, undefined])
     })
   }
+})
+
+test('a built-in Guardrails question still takes an answer after five minutes', async () => {
+  const g = gate((question, waitMs) => {
+    assert.equal(waitMs, null)
+    assert.equal(question.step?.deadlineAt, undefined)
+    assert.match(question.reason, /waits for your answer/)
+    assert.doesNotMatch(question.reason, /No answer by/)
+    g.clock.now += 6 * 60_000
+    return 'allowed'
+  })
+  const id = 'upload-id' as ContributionId
+  const hook = { kind: 'hook', id: 'hook-id', owner: 'guardrails#1', revision: 1 }
+  let calls = 0
+  const registry = new GatedRegistry({
+    list: (kind: string) => kind === 'hook' ? [hook] : [{ id, name: 'upload', revision: 1, owner: 'guardrails#1' }],
+    plugins: () => [{ instanceId: 'guardrails#1', identity: { id: 'guardrails', name: 'Guardrails', source: { kind: 'builtin' } }, enabled: true, state: { type: 'active' } }],
+    runHooks: async () => ({ decision: 'ask', reason: 'This turn has made 300 tool calls. Continue?', hook }),
+    subscribe: () => () => {},
+    invokeTool: async () => { calls++; return { ok: true, content: [] } },
+  } as unknown as CapabilityRegistry, () => null, {
+    consent: () => g.subject,
+    live: () => true,
+    signalFor: () => undefined,
+  })
+  g.clock.now = Date.now()
+  await registry.invokeTool(id, {}, conversation)
+  assert.equal(calls, 1)
 })
 
 test('Off refuses, Observe is a dry run, Act goes ahead — all without asking, and all recorded', async () => {

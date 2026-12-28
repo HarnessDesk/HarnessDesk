@@ -32,7 +32,7 @@ import type { SeatOptionsProblem } from './seat-options.js'
 import type { CheckRetry, FlowLeadBinding } from './flow-execution.js'
 import { sentenceOf } from './agent-seating.js'
 import { rolesAtPredecessor } from './flow-handed.js'
-import { INDEPENDENT_PROVIDER, independentProviderReason } from './flow-provider.js'
+import { INDEPENDENT_PROVIDER, independentProviderReason, type FlowIndependenceRuntimes } from './flow-provider.js'
 import { checkGuardNames, compileFlowPolicy, mayCommit, parseFlowPolicy, reviewsIn } from './flow-policy.js'
 
 /**
@@ -95,7 +95,7 @@ export interface FlowPreviewPort {
   resolveTarget?(context: StartContext): Promise<string>
   /** A retried check's own run: its saved source and inputs, read back for the equality check — never a new choice. */
   previewCheck?(run: string, card: number): Promise<CheckRetry>
-  storedRun?(run: string): Promise<{ readonly source: string; readonly vars: Readonly<Record<string, string>>; readonly compiled?: CompiledFlow } | null>
+  storedRun?(run: string): Promise<{ readonly source: string; readonly vars: Readonly<Record<string, string>>; readonly compiled?: CompiledFlow; readonly independent?: readonly string[]; readonly independentRuntimes?: FlowIndependenceRuntimes } | null>
   /** Host-owned Team identity and effective checkout for a fresh continuation. Refuses a different project. */
   continuation?(run: string, root: string): Promise<{ readonly team: string; readonly cwd: string }>
   /**
@@ -115,6 +115,33 @@ const TOKEN_TTL_MS = 10 * 60_000
  * and the preview only warns.
  */
 const confirmedRoles = (roles: readonly string[] | undefined): ReadonlySet<string> | null => roles ? new Set(roles) : null
+
+type SavedRun = NonNullable<Awaited<ReturnType<NonNullable<FlowPreviewPort['storedRun']>>>>
+
+/** An answer is about the agents on both sides. Model and effort edits keep it. */
+const carriedConfirmations = (saved: SavedRun | null, compiled: CompiledFlow): readonly string[] => {
+  const previous = saved?.compiled, answers = saved?.independent
+  if (!answers?.length || !saved?.independentRuntimes || !previous || compiled.document.format !== 'agents') return []
+  const assignment = (flow: CompiledFlow, role: string) => flow.bindings
+    .filter(binding => binding.role === role)
+    .map(binding => [binding.index, binding.agent.id, binding.origin,
+      [...new Set((binding.seats.length ? binding.seats : binding.agent.prefer).map(seat => seat.runtime))]])
+  return compiled.document.flow.roles.flatMap(role => role.kind === 'agent' && answers.includes(role.id) &&
+    [role.id, ...role.independentOf].every(id => JSON.stringify(assignment(previous, id)) === JSON.stringify(assignment(compiled, id)))
+    ? [role.id] : [])
+}
+
+const selectedRuntime = (plan: FlowPreviewSeat['plan']): string | undefined =>
+  plan.winner !== null && !plan.blocked ? plan.candidates[plan.winner]?.seat.runtime : undefined
+
+const winningRuntimes = (seats: readonly FlowPreviewSeat[]): FlowIndependenceRuntimes => {
+  const runtimes: Record<string, string[]> = Object.create(null)
+  for (const { role, index, plan } of seats) {
+    const runtime = selectedRuntime(plan)
+    if (runtime) (runtimes[role] ??= [])[index] = runtime
+  }
+  return runtimes
+}
 /** How many Seat plans one preview reads at once; each may start an agent's own program. */
 const PLAN_READS = 4
 
@@ -134,6 +161,7 @@ interface HeldPreview {
    * read; null for a dry run nobody was asked in, which only warns.
    */
   readonly independent: readonly string[] | null
+  readonly independentRuntimes?: FlowIndependenceRuntimes
   readonly compiled: CompiledFlow
   readonly seats: readonly FlowPreviewSeat[]
   readonly commands: FlowPreview['commands']
@@ -356,6 +384,8 @@ export class FlowPreviews {
       try { continuation = { run: options.continues, ...await this.#port.continuation(options.continues, root) } }
       catch (error) { return emptyPreview([{ level: 'error', at: 'run', text: error instanceof Error ? error.message : String(error) }]) }
     }
+    const earlier = continuation ? await this.#port.storedRun?.(continuation.run) : null
+    const savedAnswers = earlier?.source === source ? earlier : null
     let actualSource = source
     let actualVars = vars
     let retryCompiled: CompiledFlow | undefined
@@ -380,7 +410,7 @@ export class FlowPreviews {
     }
     const built = retryCheck && retryCompiled?.document.format === 'agents'
       ? { compiled: retryCompiled, seats: [], commands: [retryCheck.command], guards: [], messaging: retryCompiled.document.flow.messaging, problems: [] }
-      : await this.#build(root, actualSource, options.attended === false, frontDoor !== undefined || options.requireHeld === true, null, options.seats, continuation?.cwd, confirmedRoles(options.independent), actualVars, options.pluginSource)
+      : await this.#build(root, actualSource, options.attended === false, frontDoor !== undefined || options.requireHeld === true, null, options.seats, continuation?.cwd, confirmedRoles(options.independent), actualVars, options.pluginSource, savedAnswers)
     if (built.compiled.document.format === 'agents' && built.compiled.document.flow.base &&
       frontDoor && (frontDoor.goal || frontDoor.target.resolved)) {
       return { ...built, token: null, problems: [...built.problems, { level: 'error', at: 'base', text: 'A Flow with a remote base starts a new Team from the project. Remove base to review a target or use an existing Team.' }] }
@@ -390,9 +420,19 @@ export class FlowPreviews {
     // An unparsed document is the empty legacy placeholder: never a token.
     if (errors.length === 0 && built.compiled.document.format === 'agents') {
       token = randomUUID()
+      const runtimes = winningRuntimes(built.seats)
+      const carried = carriedConfirmations(savedAnswers, built.compiled).filter(id => {
+        const role = built.compiled.document.format === 'agents' && built.compiled.document.flow.roles.find(one => one.id === id)
+        return role && role.kind === 'agent' && [id, ...role.independentOf].every(role =>
+          JSON.stringify(runtimes[role]) === JSON.stringify(savedAnswers?.independentRuntimes?.[role]))
+      })
+      const independent = [...new Set([...(options.independent ?? []), ...carried])].sort()
       this.#tokens.set(token, {
         ...(options.requireHeld ? { requireHeld: true as const } : {}),
-        root, source: actualSource, vars: structuredClone(actualVars), attended: options.attended !== false, overrides: options.seats ?? {}, independent: options.independent ? [...new Set(options.independent)].sort() : null, compiled: built.compiled, seats: built.seats, commands: built.commands, ...(continuation ? { continuation } : {}),
+        root, source: actualSource, vars: structuredClone(actualVars), attended: options.attended !== false, overrides: options.seats ?? {},
+        independent: options.independent || savedAnswers?.independent?.length ? independent : null,
+        ...(independent.length ? { independentRuntimes: runtimes } : {}),
+        compiled: built.compiled, seats: built.seats, commands: built.commands, ...(continuation ? { continuation } : {}),
         expires: this.#port.now() + TOKEN_TTL_MS, ...(retry ? { retryOf: retry } : {}), ...(retryCheck ? { retryCheck } : {}), ...(frontDoor ? { frontDoor } : {}), consumed: false,
       })
     }
@@ -453,7 +493,7 @@ export class FlowPreviews {
    * which keeps warning and leaves the decision to the step; a person's dry
    * run passes the roles they confirmed, and asks about every other one.
    */
-  async #build(root: string, source: string, unattended = false, requireHeld = false, againRole: string | null = null, overrides: NonNullable<FlowRunOptions['seats']> = {}, cwd = root, confirmed: ReadonlySet<string> | null = null, vars: Readonly<Record<string, string>> = {}, pluginSource?: PluginFlowSource): Promise<Omit<FlowPreview, 'token'>> {
+  async #build(root: string, source: string, unattended = false, requireHeld = false, againRole: string | null = null, overrides: NonNullable<FlowRunOptions['seats']> = {}, cwd = root, confirmed: ReadonlySet<string> | null = null, vars: Readonly<Record<string, string>> = {}, pluginSource?: PluginFlowSource, savedAnswers: SavedRun | null = null): Promise<Omit<FlowPreview, 'token'>> {
     const problems: FlowProblem[] = []
     const parsed = parseFlowPolicy(source)
     problems.push(...parsed.problems)
@@ -465,6 +505,7 @@ export class FlowPreviews {
       ? [] : await this.#port.agents(root)
     const projectCheckRuns = await this.#unresolvedCheckRuns(root, parsed.document)
     let compiled = compileFlowPolicy(parsed.document, agents, projectCheckRuns, overrides)
+    const carried = new Set(carriedConfirmations(savedAnswers, compiled))
     /* A plugin's steps stay as shipped: a Run's seat choice says who sits, never how many. */
     if (pluginSource && Object.keys(overrides).length > 0) {
       const shipped = compileFlowPolicy(parsed.document, agents, projectCheckRuns)
@@ -553,12 +594,14 @@ export class FlowPreviews {
         return pending
       }
       const providersByRole = new Map<string, (string | null)[]>()
+      const runtimesByRole = new Map<string, string[]>()
       /** Who sits on each step, by the agent's own name, for the independence question. */
       const namesByRole = new Map<string, (string | null)[]>()
       // Steps that open no seat: a step checked against one of them has no agent to be independent of yet.
       const unseated = new Set<string>()
       const named = stepNamesOf(compiled.document.flow)
       const asked = new Set<string>()
+      const confirmedNotes = new Map<string, FlowProblem>()
       const rawByRole = new Map<string, typeof raw>()
       for (const entry of raw) rawByRole.set(entry.role.id, [...(rawByRole.get(entry.role.id) ?? []), entry])
       // A role may be listed before its independent predecessor. Resolve those
@@ -641,9 +684,12 @@ export class FlowPreviews {
           // rather than refusing a start it cannot judge.
           const canJudgeIndependence = writerProviders.some((one) => one !== null)
           const writers = role.independentOf
-          // A person's dry run asks once whether to treat the unknown as
-          // independent; the role is then confirmed for the run's life.
-          const ask = confirmed !== null && !confirmed.has(role.id)
+          const attended = confirmed !== null || !!savedAnswers?.independent?.length
+          const savedRuntimes = savedAnswers?.independentRuntimes
+          const sameWriters = carried.has(role.id) && writers.every(id =>
+            JSON.stringify(runtimesByRole.get(id)) === JSON.stringify(savedRuntimes?.[id]))
+          const isConfirmed = (runtime: string | undefined): boolean => confirmed?.has(role.id) === true ||
+            (sameWriters && runtime !== undefined && runtime === savedRuntimes?.[role.id]?.[binding.index])
           const askOnce = (text: string): void => {
             if (asked.has(role.id)) return
             asked.add(role.id)
@@ -653,25 +699,24 @@ export class FlowPreviews {
           const checked = namesOn(writers, namesByRole)
           const ownName = plan.winner === null ? null : plan.candidates[plan.winner]?.runtimeName ?? null
           const noteConfirmed = (): void => {
-            if (asked.has(role.id)) return
-            asked.add(role.id)
+            if (confirmedNotes.has(role.id)) return
             const said = ownName && checked && ownName !== checked
               ? `${ownName}’s model is made by a different company than ${checked}’s`
               : `${agentOnSteps([role.id], named)} runs a model from a different company than ${agentOnSteps(writers, named)}`
-            problems.push({ level: 'warning', at: `roles.${role.id}`, text: `You said ${said}. They count as independent on your word, because which company runs each model can’t be told here.` })
+            confirmedNotes.set(role.id, { level: 'warning', at: `roles.${role.id}`, text: `You said ${said}. They count as independent on your word, because which company runs each model can’t be told here.` })
           }
-          if (!canJudgeIndependence && confirmed === null) problems.push({
+          if (!canJudgeIndependence && !attended) problems.push({
             level: 'warning',
             at: `roles.${role.id}`,
             text: `Can’t tell which company runs the model behind ${stepsPhrase(writers)} here, so independence is checked when this step is reached.`,
           })
-          else if (!canJudgeIndependence && ask) askOnce(independenceQuestion(role.id, writers, checked ?? agentOnSteps(writers, named), true, { checker: ownName, checked }, named))
+          else if (!canJudgeIndependence && !isConfirmed(selectedRuntime(plan))) askOnce(independenceQuestion(role.id, writers, checked ?? agentOnSteps(writers, named), true, { checker: ownName, checked }, named))
           else if (!canJudgeIndependence) noteConfirmed()
           const knownWriters = new Set<string | null>(writerProviders.length === 0 ? [null] : writerProviders)
           const warned = new Set<string>()
-          const warnUnknown = (label: string, name: string) => {
-            if (confirmed?.has(role.id)) return noteConfirmed()
-            if (ask) return askOnce(independenceQuestion(role.id, writers, name, false, { checker: name, checked }, named))
+          const warnUnknown = (label: string, name: string, runtime: string) => {
+            if (isConfirmed(runtime)) return noteConfirmed()
+            if (attended) return askOnce(independenceQuestion(role.id, writers, name, false, { checker: name, checked }, named))
             if (warned.has(label)) return
             warned.add(label)
             problems.push({
@@ -701,7 +746,7 @@ export class FlowPreviews {
                 candidates[index] = { ...candidate, state: 'passed', reason: refused.reason, fix: refused.fix }
                 continue
               }
-              if (reason) warnUnknown(candidate.label, candidate.runtimeName)
+              if (reason) warnUnknown(candidate.label, candidate.runtimeName, candidate.seat.runtime)
               winner = index
               break
             }
@@ -719,7 +764,7 @@ export class FlowPreviews {
             const selected = candidates[winner]!
             const actualProvider = await provider(selected.seat.runtime, providerRoot)
             const reason = independentProviderReason(actualProvider, knownWriters)
-            if (reason?.kind === 'unknownProvider') warnUnknown(selected.label, selected.runtimeName)
+            if (reason?.kind === 'unknownProvider') warnUnknown(selected.label, selected.runtimeName, selected.seat.runtime)
             else if (reason) {
               candidates[winner] = {
                 ...selected,
@@ -753,6 +798,7 @@ export class FlowPreviews {
           selected ? await provider(selected.seat.runtime, providerRoot) : null,
         ])
         namesByRole.set(role.id, [...(namesByRole.get(role.id) ?? []), selected?.runtimeName ?? null])
+        if (selected) runtimesByRole.set(role.id, [...(runtimesByRole.get(role.id) ?? []), selected.seat.runtime])
         if (plan.blocked || !selected) unseated.add(role.id)
         const attachments = !plan.blocked && selected && plan.ceiling && entry.definition &&
           (entry.definition.skills.length > 0 || entry.definition.mcp.length > 0)
@@ -802,6 +848,7 @@ export class FlowPreviews {
           problems.push({ level: 'error', at: reasons.length ? `roles.${role.id}.seat[${binding.index}]` : `roles.${role.id}`, text: [`No seat could be opened for “${binding.agent.name}”.`, ...reasons.map(reason => /[.!?]$/.test(reason) ? reason : `${reason}.`), remedy].filter(Boolean).join(' '), availability: true })
         }
       }
+      for (const [role, note] of confirmedNotes) if (!asked.has(role)) problems.push(note)
     }
     if (compiled.document.format === 'agents') {
       const policy = compiled.document.flow
@@ -866,7 +913,7 @@ export class FlowPreviews {
    */
   async redeem(
     token: string, root: string, source: string, vars: Readonly<Record<string, string>>, options: FlowRunOptions & { readonly continues?: string | null } = {},
-  ): Promise<{ readonly lead?: FlowLeadBinding; readonly compiled: CompiledFlow; readonly commands: FlowPreview['commands']; readonly frontDoor: FrontDoorBinding | null; readonly attended: boolean; readonly overrides: NonNullable<FlowRunOptions['seats']>; readonly independent: readonly string[]; readonly continuation?: HeldPreview['continuation'] } | null> {
+  ): Promise<{ readonly lead?: FlowLeadBinding; readonly compiled: CompiledFlow; readonly commands: FlowPreview['commands']; readonly frontDoor: FrontDoorBinding | null; readonly attended: boolean; readonly overrides: NonNullable<FlowRunOptions['seats']>; readonly independent: readonly string[]; readonly independentRuntimes?: FlowIndependenceRuntimes; readonly continuation?: HeldPreview['continuation'] } | null> {
     this.#sweep()
     const held = this.#tokens.get(token)
     if (!held || held.consumed) return null
@@ -909,7 +956,8 @@ export class FlowPreviews {
       }
       if (facts !== held.frontDoor.target.facts) return null
     }
-    return { ...(held.lead ? { lead: held.lead } : {}), compiled: held.compiled, commands: held.commands, frontDoor: held.frontDoor ?? null, attended: held.attended, overrides: held.overrides, independent: held.independent ?? [], ...(held.continuation ? { continuation: held.continuation } : {}) }
+    return { ...(held.lead ? { lead: held.lead } : {}), compiled: held.compiled, commands: held.commands, frontDoor: held.frontDoor ?? null, attended: held.attended, overrides: held.overrides, independent: held.independent ?? [],
+      ...(held.independentRuntimes ? { independentRuntimes: held.independentRuntimes } : {}), ...(held.continuation ? { continuation: held.continuation } : {}) }
   }
 
   /** The uncertain run/card a check-retry token is bound to, without consuming it — `flow/check/retry`'s own validation. */

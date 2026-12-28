@@ -282,6 +282,27 @@ test('restored account without an observed sign-in policy offers no invented met
   assert.deepEqual(runtime.resourceProcessIds(), [])
 })
 
+test('a provider that needs no sign-in is said so, and the answer follows its settings', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'hd-provider-auth-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const required = join(dir, 'requires-auth')
+  await writeFile(required, '0')
+  const runtime = makeRuntime({ FAKE_CODEX_ACCOUNT: 'signedOut', FAKE_CODEX_REQUIRES_AUTH: required })
+  t.after(() => runtime.dispose())
+  const notNeeded = { accounts: [], signInMethods: [], signInNotRequired: true }
+  // Asleep after a restart, it still reads as it last did.
+  runtime.restoreObservations({ account: { accounts: [], signInMethods: [], signInFlows: [], signInNotRequired: true } })
+  assert.deepEqual(await runtime.getAccount(), notNeeded)
+  await runtime.start()
+  assert.deepEqual(await runtime.getAccount(), notNeeded)
+  await writeFile(required, '1')
+  const needed = await runtime.getAccount()
+  assert.equal(needed.signInNotRequired, undefined)
+  assert.ok(needed.signInMethods.length > 0)
+  await writeFile(required, '0')
+  assert.deepEqual(await runtime.getAccount(), notNeeded)
+})
+
 test('an extra slot treats restored and idle account observations as unverified', async t => {
   const runtime = makeRuntime({}, { unverifiedIdleAccount: true } as CodexRuntimeOptions)
   t.after(() => runtime.dispose())
@@ -622,6 +643,36 @@ test('a thread working on its first turn is in the list, under its ask', async (
     !after.data.some((summary) => summary.status.type === 'active'),
     'a thread archived while open here leaves the list',
   )
+})
+
+test('a thread archived in Codex’s own window while open here leaves the ordinary list too', async (t) => {
+  const { mkdtemp, rm } = await import('node:fs/promises')
+  const { join } = await import('node:path')
+  const { tmpdir } = await import('node:os')
+  const home = await mkdtemp(join(tmpdir(), 'hd-shared-archive-'))
+  const env = { FAKE_CODEX_MUTABLE_HISTORY: '1', FAKE_CODEX_HOLD_HISTORY_PAGE: 'until-archive', FAKE_CODEX_MCP_CHILDREN: join(home, 'children.jsonl'), HARNESSDESK_CODEX_PROCESS_GROUP: 'archive' }
+  const runtime = makeRuntime(env, { codexHome: home })
+  const elsewhere = makeRuntime(env, { codexHome: home })
+  t.after(async () => { await runtime.dispose(); await elsewhere.dispose(); await rm(home, { recursive: true, force: true }) })
+  await runtime.start()
+  await elsewhere.start()
+  const live = await runtime.resumeSession(sessionId('thread-2'))
+  const listed = async () => (await runtime.listSessions()).data.some(row => row.id === live.id)
+  assert.equal(await listed(), true)
+  await elsewhere.archiveSession(live.id, true)
+  const inArchive = async () => (await runtime.listSessions({ archived: 'only' })).data.some(row => row.id === live.id)
+  assert.equal(await inArchive(), true)
+  assert.equal(await listed(), false)
+  // Taken out again there, it is back in the one list and gone from the other.
+  await elsewhere.archiveSession(live.id, false)
+  assert.equal(await listed(), true)
+  assert.equal(await inArchive(), false)
+  // A list asked for before it was archived again, and answered after, does not bring it back.
+  const slow = runtime.listSessions({ pageSize: 20 })
+  await elsewhere.archiveSession(live.id, true)
+  assert.equal(await inArchive(), true)
+  await slow
+  assert.equal(await listed(), false)
 })
 
 test('deleteSession closes and removes live session from in-memory registry (#412)', async (t) => {
@@ -1762,6 +1813,25 @@ for (const order of ['separate', 'one-chunk']) {
     assert.equal((next.item as { kind?: string }).kind, undefined, 'brief classification does not leak into the next notice')
   })
 }
+
+test('words steered into an Agent brief are recorded as the person’s own message', async (t) => {
+  const runtime = makeRuntime({ FAKE_CODEX_ECHO_STEER: '1' })
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const tape = recorder(runtime)
+  const session = await runtime.createSession({ cwd: '/w' })
+  await session.send([{ type: 'text', text: 'Read the task.' }], { recordAs: 'notice', noticeKind: 'agentBrief' })
+  await tape.until(events => events.some(event => event.type === 'approval/requested'))
+
+  const content = [{ type: 'text' as const, text: 'Also check the tests.' }]
+  await session.steer(content)
+  await tape.until(events => events.some(event => event.type === 'item/completed' && event.item.id === 'steered-user'))
+  const items = allItems(reduceAll(baseSession(String(session.id)), tape.events))
+  assert.ok(items.some(item => item.type === 'notice' && item.kind === 'agentBrief'))
+  const addition = items.find(item => item.id === 'steered-user')
+  assert.equal(addition?.type, 'userMessage')
+  if (addition?.type === 'userMessage') assert.deepEqual(addition.content, [{ ...content[0], deskContext: { prefixLength: 0 } }])
+})
 
 test('automatic context carries its record through the native user-message echo', async t => {
   const runtime = makeRuntime({}, { capabilities: await gitKernel(t) })

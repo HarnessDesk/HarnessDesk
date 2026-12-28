@@ -27,9 +27,11 @@ export interface TerminalView {
   readonly terminalId: string
   readonly runtime: RuntimeId
   readonly cwd: string
-  /** The conversation whose permissions it runs under, if any. */
+  /** The conversation whose folder it uses, if any. */
   readonly session?: SessionKey
   readonly command?: string | readonly string[]
+  readonly purpose?: 'browser-run'
+  readonly folderIdentity?: string
 }
 
 /**
@@ -918,6 +920,7 @@ export const readView = (raw: unknown): PaneView => {
       if (!terminalId || !runtime || !cwd) return EMPTY
       const session = str('session')
       const command = str('command') ?? (Array.isArray(record['command']) ? record['command'].filter((e): e is string => typeof e === 'string') : null)
+      const folderIdentity = str('folderIdentity')
       return {
         kind: 'terminal',
         terminalId,
@@ -925,6 +928,8 @@ export const readView = (raw: unknown): PaneView => {
         cwd,
         ...(session ? { session: session as SessionKey } : {}),
         ...(command && command.length > 0 ? { command } : {}),
+        ...(record['purpose'] === 'browser-run' && typeof command === 'string' ? { purpose: 'browser-run' } : {}),
+        ...(folderIdentity ? { folderIdentity } : {}),
       }
     }
     case 'file':

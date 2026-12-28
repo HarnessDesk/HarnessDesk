@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, dirname, isAbsolute, join, relative } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { gitWritePreferences, HOST_APPROVALS_FOLDERS_PREFERENCE, lanePreferences, type ApprovalsFoldersSnapshot } from '@harnessdesk/protocol'
 import { withoutAccountRules } from './carry-on/retired-rules.js'
 import { isManagedChatFolder } from './chats.js'
@@ -110,6 +110,10 @@ export const defaultStateDir = (): string =>
 
 export class StateStore {
   #state: AppState = { workspaces: [], preferences: {} }
+  // Only an explicit removal should stop the window from restoring its folder.
+  readonly #forgottenWorkspaces = new Map<string, WorkspaceRecord>()
+  // Pushed off the full list, not removed: a window can still be on one, under the name it was opened by.
+  readonly #displacedWorkspaces = new Map<string, WorkspaceRecord>()
   #installId: string | null = null
   #loaded = false
   #refused = false
@@ -304,6 +308,7 @@ export class StateStore {
    * it was first given, whatever else about the record changed.
    */
   async touchWorkspace(record: WorkspaceRecord): Promise<WorkspaceRecord[]> {
+    this.#forgottenWorkspaces.delete(resolve(savedWorkspaceFolder(record) ?? record.path))
     const existing = this.#state.workspaces.find((entry) => entry.path === record.path)
     const previous = existing && savedWorkspaceFolder(existing)
     const destination = savedWorkspaceFolder(record)
@@ -328,6 +333,12 @@ export class StateStore {
       keptChat = true
       return true
     })
+    this.#displacedWorkspaces.delete(record.path)
+    for (const entry of others) {
+      if (workspaces.includes(entry) || isManagedChatFolder(this, entry.path)) continue
+      this.#displacedWorkspaces.delete(entry.path)
+      this.#displacedWorkspaces.set(entry.path, entry)
+    }
     const approvals = this.approvalsSnapshot().folders
     const kept = replacedFolder ? workspaces.filter((entry) => entry.path !== record.path) : workspaces
     this.#state = { ...this.#state, workspaces, preferences: keptApprovalsFolders(this.#state.preferences, kept) }
@@ -389,9 +400,25 @@ export class StateStore {
     return { restored, skipped }
   }
 
+  forgottenWorkspace(path: string): WorkspaceRecord | undefined {
+    return this.#forgottenWorkspaces.get(resolve(path))
+  }
+
+  /** The projects a window can still be on: those listed, then those the full list pushed off, latest first. */
+  knownWorkspaces(): WorkspaceRecord[] {
+    return [...this.#state.workspaces, ...[...this.#displacedWorkspaces.values()].reverse()]
+  }
+
   /** Drops a folder from the opened list. The folder itself is untouched. */
   async forgetWorkspace(path: string): Promise<WorkspaceRecord[]> {
+    // One the full list pushed off can still be removed by a window that shows it.
+    const removed = this.knownWorkspaces().find(entry => entry.path === path) ?? { path, name: basename(path) || path, lastOpenedAt: 0 }
+    this.#displacedWorkspaces.delete(path)
     const workspaces = this.#state.workspaces.filter((entry) => entry.path !== path)
+    const folderOf = (entry: WorkspaceRecord) => resolve(savedWorkspaceFolder(entry) ?? entry.path)
+    const folder = folderOf(removed)
+    // Listed under another name too, the folder is still a project.
+    if (!workspaces.some(entry => folderOf(entry) === folder)) this.#forgottenWorkspaces.set(folder, removed)
     const approvals = this.approvalsSnapshot().folders
     this.#state = {
       ...this.#state,

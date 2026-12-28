@@ -1,13 +1,15 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { sessionKey, turnId, type Session } from '@harnessdesk/protocol'
+import { sessionKey, turnId, type Session, type TeamState } from '@harnessdesk/protocol'
 
 import { StoreProvider, PaneProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
 import { requestChangesReveal } from '../lib/changes-reveal'
 import { lineNotes } from '../lib/line-notes'
 import { ChangesView } from './Details'
+import { TurnFiles } from './TurnFiles'
+import { WorkChangesView } from './WorkToolContents'
 
 /*
  * Blind test round 3, G4: the agent committed its edit in a new worktree, and
@@ -49,14 +51,22 @@ interface Rig {
   readonly folder?: string
   readonly treeDiff?: string
   readonly turnDiff?: string
+  readonly teamReview?: boolean
+  readonly linked?: boolean
 }
 
-const rig = async ({ base = BASE, files = [], ancestor = true, diffFails = false, branch = 'harnessdesk/readme', folder = '/work/wt', treeDiff = '', turnDiff }: Rig = {}) => {
+const rig = async ({ base = BASE, files = [], ancestor = true, diffFails = false, branch = 'harnessdesk/readme', folder = '/work/wt', treeDiff = '', turnDiff, teamReview = false, linked = false }: Rig = {}) => {
   const session = { runtime: 'fixture', id: 'worktree', cwd: folder, status: { type: 'idle' }, turns: [{ id: turnId('t1'), status: 'completed', items: [], diff: turnDiff }] } as unknown as Session
-  const snapshot = { ...emptySnapshot(), activeSessionKey: KEY, sessions: new Map([[KEY, session]]), workspace: { path: folder, name: 'wt', lastOpenedAt: 1 } } as AppSnapshot
+  const team = { id: 'team', members: [KEY], root: '/work', intents: [] } as unknown as TeamState
+  const snapshot = { ...emptySnapshot(), activeSessionKey: KEY, teams: new Map([[team.id, team]]), sessions: new Map([[KEY, session]]), workspace: { path: folder, name: 'wt', lastOpenedAt: 1 } } as AppSnapshot
   const request = vi.fn(async (method: string, params: Record<string, unknown>) => {
+    if (method === 'workspace/repositories/read' && linked) return {
+      anchor: folder, kind: 'folder', decided: true, found: [],
+      members: ['web', 'api'].map(name => ({ path: `${folder}/${name}`, folder: name })),
+    }
     if (method === 'git/status') return { root: folder, branch, headSha: HEAD, ahead: 1, behind: 0, files }
     if (method === 'session/reviewBase') return { sha: base, source: 'recorded' }
+    if (method === 'session/turnCommit') return { sha: null }
     if (method === 'git/isAncestor') return { ancestor }
     if (method === 'git/diffRange') {
       if (diffFails) throw new Error('Could not diff: object not found')
@@ -64,8 +74,17 @@ const rig = async ({ base = BASE, files = [], ancestor = true, diffFails = false
     }
     return { diff: treeDiff }
   })
-  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, notice: vi.fn(), transport: { request } } as unknown as AppStore
-  await act(async () => root.render(<StoreProvider store={store}><PaneProvider scope={{ paneId: 'owner', view: { kind: 'conversation', session: KEY }, sessionKey: KEY }}><ChangesView /></PaneProvider></StoreProvider>))
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, notice: vi.fn(), reviewTurnChanges: requestChangesReveal, transport: { request } } as unknown as AppStore
+  await act(async () => root.render(<StoreProvider store={store}>
+    {teamReview ? <>
+      <PaneProvider scope={{ paneId: 'seat', view: { kind: 'conversation', session: KEY }, sessionKey: KEY }}>
+        <TurnFiles root={folder} turn={session.turns[0]!} changes={['notes.md', 'plan.md'].map(path => ({ path, kind: { type: 'add' }, diff: '+reported' }))} />
+      </PaneProvider>
+      <PaneProvider scope={{ paneId: 'owner', view: { kind: 'room', room: team.id }, sessionKey: null }}>
+        <WorkChangesView />
+      </PaneProvider>
+    </> : <PaneProvider scope={{ paneId: 'owner', view: { kind: 'conversation', session: KEY }, sessionKey: KEY }}><ChangesView /></PaneProvider>}
+  </StoreProvider>))
   await act(async () => { await Promise.resolve() })
   return request
 }
@@ -120,6 +139,14 @@ it('says "No changes yet" only when nothing is committed since the start either'
   await rig({ base: HEAD })
   expect(host.textContent).toContain('No changes yet')
   expect(host.textContent).not.toContain('Committed since')
+})
+
+it.each([false, true])('explains once why the reported files in a Team seat cannot be reviewed (linked repositories: %s)', async linked => {
+  await rig({ base: HEAD, teamReview: true, linked })
+  expect(host.textContent).toContain('Created 2 files')
+  await act(async () => button('Review')!.click())
+  expect([...host.querySelectorAll('[role="status"]')].map(status => status.textContent)
+    .filter(text => text?.includes('no patch'))).toEqual(['The agent reported these edits, but no patch is available for those files.'])
 })
 
 it('opens the committed file on Review, and takes a line note there', async () => {

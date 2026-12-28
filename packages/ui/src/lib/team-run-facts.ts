@@ -1,4 +1,4 @@
-import type { FlowExecution } from '@harnessdesk/protocol'
+import { automaticRoundsClosed, type FlowExecution } from '@harnessdesk/protocol'
 import type { RunTimelineInput } from './run-timeline'
 import { sanitizeText } from './sanitize'
 import { recordedRoundLimit } from '@harnessdesk/client/views'
@@ -9,7 +9,7 @@ export const teamRunFacts = (input: RunTimelineInput) => {
   const budget = execution.findings?.budget
   const extra = execution.findings?.extraRound
   const limit = recordedRoundLimit(execution)
-  const closed = execution.findings?.closedRounds.length ?? execution.rounds.filter(one => one.state === 'closed').length
+  const closed = automaticRoundsClosed(execution.findings?.closedRounds ?? execution.rounds.filter(one => one.state === 'closed').map(one => one.n), execution.rounds)
   const ids = new Set(execution.rounds.flatMap(one => one.cards))
   const facts = (input.evidence?.cards ?? []).filter(one => ids.has(one.card)).flatMap(one => one.facts)
     .filter(one => !one.record.restored).sort((a, b) => b.record.observedAt - a.record.observedAt)

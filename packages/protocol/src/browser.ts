@@ -7,8 +7,8 @@ import type { CeilingLevel } from './evidence.js'
 import type { LeadStage } from './lead-stage.js'
 import type { LeadTaskRepeat, LeadThreadState } from './lead.js'
 import type {
-  BrowserRunNeed, BrowserTeamRun, BrowserWorkItem, BrowserWorkSnapshot, PhoneFlowPreview, PhoneFlowSeat, PhoneModelChoice, PhonePermissionControl, PhoneStartDefaults, PhoneWorkCapabilities, PhoneWorkLane,
-  PhoneWorkThread, PhoneWorkTurn,
+  BrowserRunNeed, BrowserTeamRun, BrowserWorkItem, BrowserWorkSnapshot, PhoneFlowPreview, PhoneFlowSeat, PhoneModelChoice, PhonePermissionControl, PhoneProjectChoice, PhoneStartDefaults, PhoneWorkCapabilities, PhoneWorkLane,
+  PhoneWorkTeam, PhoneWorkThread, PhoneWorkTurn,
 } from './phone.js'
 import type { UsageStandingStatus } from './usage.js'
 
@@ -45,6 +45,7 @@ export interface BrowserAgentChoice {
 }
 
 export interface BrowserDeskItem extends BrowserWorkItem {
+  readonly team?: NonNullable<BrowserWorkItem['team']> & Pick<PhoneWorkTeam, 'ask'>
   readonly agent?: BrowserAgent
   readonly stage?: LeadStage
   readonly unread?: boolean
@@ -61,6 +62,7 @@ export interface BrowserDeskSnapshot extends BrowserWorkSnapshot {
   readonly may: BrowserGrants
   readonly items: readonly BrowserDeskItem[]
   readonly projects: readonly string[]
+  readonly projectChoices?: readonly PhoneProjectChoice[]
   readonly agents: readonly BrowserAgentChoice[]
   /** Its permission controls list only what this browser may pick: what a session would open on, or more careful. */
   readonly startDefaults?: Omit<PhoneStartDefaults, 'permissions'> & { readonly permissions?: readonly Omit<PhonePermissionControl, 'careful'>[] }
@@ -77,7 +79,7 @@ type Approval = Extract<PhoneWorkTurn, { readonly type: 'approval' }>
 export type BrowserTurn = Exclude<PhoneWorkTurn, Approval> | Omit<Approval, 'who' | 'sessionGrant'>
 
 /** `workspace/thread/read`. */
-export type BrowserThread = Omit<PhoneWorkThread, 'agent' | 'turns' | 'usedTokens'> & { readonly agent: BrowserAgent; readonly turns: readonly BrowserTurn[] }
+export type BrowserThread = Omit<PhoneWorkThread, 'agent' | 'turns'> & { readonly agent: BrowserAgent; readonly turns: readonly BrowserTurn[] }
 
 /** One thing a Run waits on its person for, with the conversation it is asked in, where an answer goes. */
 export interface BrowserDeskRunNeed extends BrowserRunNeed { readonly session?: string; readonly request?: string }

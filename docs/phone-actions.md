@@ -1,8 +1,7 @@
 # What a paired phone may do with what it is shown
 
 A paired phone reads the work, answers what waits on the person, and starts a
-saved Flow ([the phone's door](phone-team.md)). This page is six more things it
-may do, each to something it is already shown. The code is
+saved Flow ([the phone's door](phone-team.md)). This page covers more things it may do, each to something it is already shown. The code is
 `packages/server/src/phone-work.ts` (the calls), `phone-acts.ts` (the keys) and
 `methods/phone-workspace.ts` (where each meets the desk's own call).
 
@@ -39,25 +38,26 @@ may do, each to something it is already shown. The code is
   damaged file is renamed beside itself (`phone-acts.json.damaged-…`), never
   deleted, with one line in the log; the keys that can be read in it still hold.
 
-## The six
+## Actions
 
 | What | Call | Tier |
 |---|---|---|
+| Continue a held conversation in a copy | `workspace/session/continueInCopy` | Run |
 | Add words to the running turn | `workspace/session/steer` | Run |
 | Send one waiting reply now | `workspace/session/queue` with `now` | Run |
 | A session's background tasks | `workspace/session/tasks`, `workspace/session/task/stop` | Read, Run |
 | Mark a session unread | `workspace/session/unread` | Read |
 | A review's findings | `workspace/team/findings` | Read |
+| Decide waiting findings | `workspace/team/findings/decide` | Run |
 | Run a check again | `workspace/team/check/preview`, `workspace/team/check/retry` | Run |
 | Words for the Lead's worker | `lead/steer` | Run |
 
 - **Added words are the person's own message**, under the session's present
   permissions, and change none of them. The desk treats them as it treats a
   reply the person sent: they win over a carry-on, and start the job-notice
-  count again. They join the turn that is running or go nowhere: with no turn
-  running, or an agent that cannot take words while it works, nothing is sent
-  and the phone keeps the words. A phone never starts a turn this way, and
-  never stops one to make room.
+  count again. A phone or browser can add them to an open Team seat under the
+  same device rights as any session. With no running turn, or with an agent
+  that cannot take words while it works, the draft stays with the device.
 - **"Send now" refuses before it touches the queue.** The desk's own "send
   now" stops the turn for an agent that cannot take words; a phone's leaves
   the reply waiting, in its place and with its time. A reply held for a
@@ -67,15 +67,15 @@ may do, each to something it is already shown. The code is
   use an id again, so each listed task carries a token made from what
   identifies it, and a stop with a token that no longer fits is refused. A
   task's output is never sent: it is read in the conversation.
-- **Findings are read, not decided.** While any review round of the Goal is
-  still out its findings stay unseen, as they do for its reviewers, and the
-  list is empty. A seal that cannot be read is not an open round: nothing is
-  sent, and the page says so. What holds the round is read first, then what
-  is open, then the rest, each by the ledger's own filter and through its
-  pages, newest first, since the ledger answers oldest first. Each finding
-  carries a short id the desk makes from the ledger's own, the same at every
-  read: the ledger's id is long enough to be taken for a key when text is
-  cleaned, and would reach the phone as nothing.
+- **Waiting findings can be decided from a phone or browser.** The ledger read
+  puts them first and marks each one with `waits: true`. It includes a `stamp`
+  when there are decisions to make. While a round is sealed the list is empty.
+  Other findings appear by blocking status, then open state, newest first.
+  Each row carries a short, stable id. Send the Team `id`, the read's `stamp`,
+  a once-only `key` and the row ids in `back` and `dismiss`. The answer is
+  `{ state: 'decided' }` or a `PhoneActProblem`. A stale read or an invalid
+  selection leaves the Run untouched. Dismissing a security finding stays at
+  the computer. The last decision lets the Run continue within its agreed rounds.
 - **A check is run again only after a look.** The look is the desk's own
   preview of a check retry, bound to the Run's saved source and inputs: the
   exact command, and the commit its checkout is on. The desk keeps that look's
@@ -94,12 +94,56 @@ may do, each to something it is already shown. The code is
   taken, and the phone is told to look before sending again, now and after a
   restart. So is any failure after the words have gone.
 
+## Continue in a copy
+
+When an ordinary reply (`workspace/session/send`) hits another app's writer
+lock, the desk sends an error with `code: "sessionBusy"` and a message to show.
+The phone and paired browser can offer **Continue in a copy** for that code.
+Keep the draft until the desk confirms where it went.
+
+Send one request using the source conversation's listed id and the refused
+draft. The device makes a fresh key for this action and reuses it if the
+answer is lost.
+
+```json
+{"method":"workspace/session/continueInCopy","params":{"id":"agent:session","text":"Continue the earlier work","key":"continue-42a4"}}
+```
+
+`text` and optional `images` follow the reply's limits. `key` is required
+and accepts 8–64 letters, digits, dots, colons, dashes or underscores. The
+link supplies the device identity. The desk checks Run access, the source's
+visibility and eligibility to fork, sign-in, and the settings on the copy
+before sending. A browser with Start work alone can send only if the copy
+leaves approvals to the person. A copy that inherited elevated permissions
+needs its message sent on the desk.
+
+- `{"id":"agent:copy"}` confirms the reply and names the copy to open using
+  `workspace/thread/read`. The native fork keeps the history, folder, model
+  and permissions of the source. The original stays where it was.
+- `{"id":"agent:copy","problem":"…"}` names a copy that exists and explains
+  why the reply did not go or could not be confirmed. Open it, show the
+  problem and keep the draft available for recovery.
+- `{"id":"","code":"keyUsed","problem":"…"}` means the key belongs to a
+  different action or the desk could not settle what happened. Show the
+  problem and let the person check their conversations before trying again.
+  A request refused before allocation can instead return a wire error with
+  its own `code` and `message`.
+
+Concurrent calls using the same device, key and source share the same
+receipt. The persisted receipt answers retries without making another copy
+or sending another reply. The same key cannot start a different action.
+
 ## What a phone is told beside these
 
 - A Flow step's question in the inbox is pointed at the desk ("Continue on
   desktop") only when this phone cannot answer it: it may not answer, or the
   question does not reach it whole.
-- The Lead's timetable names each task's project, never its folder's path.
+- The Lead's timetable and the Lead's window (its thread, the contract in
+  force and every plan card) name the project, never its folder's path. A
+  worker's request and a saved approval still say which file or folder they
+  are about, because that is what the person answers.
+- The work board that answers a phone's change to it is the one the workspace
+  sends, in the same scrubbed words.
 
 ## Not here
 

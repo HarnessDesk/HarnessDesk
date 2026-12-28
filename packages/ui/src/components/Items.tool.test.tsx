@@ -54,8 +54,7 @@ const call = (fields: {
 // same object every read or the render never settles.
 const snapshot = emptySnapshot()
 
-/** Render the step and open it, the way a reader would. */
-const open = (item: AgentItem): void => {
+const renderStep = (item: AgentItem): void => {
   const store = {
     subscribe: () => () => {},
     getSnapshot: () => snapshot,
@@ -67,12 +66,33 @@ const open = (item: AgentItem): void => {
       </StoreProvider>,
     )
   })
+}
+
+/** Render the step and open it, the way a reader would. */
+const open = (item: AgentItem): void => {
+  renderStep(item)
   const header = container.querySelector('button')
   if (!header) throw new Error('no step header')
   act(() => {
     header.dispatchEvent(new MouseEvent('click', { bubbles: true }))
   })
 }
+
+it.each([
+  { tool: 'record_review', source: { kind: 'dynamic' } },
+  { tool: 'record_review', source: { kind: 'mcp', server: 'harnessdesk' } },
+  { tool: 'record_review (harnessdesk MCP Server)', source: { kind: 'builtin' } },
+] satisfies Pick<ToolCallItem, 'source' | 'tool'>[])('keeps a $source.kind plugin call folded from start to completion', ({ tool, source }) => {
+  const item = { ...call({ tool, args: { verdict: 'approve' } }), source }
+  renderStep({ ...item, status: 'inProgress' })
+  expect(container.querySelector('button')?.getAttribute('aria-expanded')).toBe('false')
+  renderStep({ ...item, result: [{ type: 'json', value: { recorded: true } }] })
+  expect(container.querySelector('[data-slot="list-row-detail"]')).toBeNull()
+
+  open({ ...item, result: [{ type: 'json', value: { recorded: true } }] })
+  expect(container.textContent).toContain('approve')
+  expect(container.textContent).toContain('recorded')
+})
 
 // CSS module class names arrive hashed here exactly as they do in a real
 // build, so the few screen-owned structures are matched rather than compared.
@@ -718,14 +738,16 @@ describe("DeepSeek Harness's tool calls", () => {
 })
 
 it.each([
-  ['claim_work', 'Pick up a task'],
-  ['check_conflicts', 'Check who is editing these files'],
-])('presents the board tool %s in plain words and keeps its name in details', (tool, label) => {
-  const item = { ...call({ tool }), source: { kind: 'mcp' as const, server: 'harnessdesk' } }
+  ['claim_work', 'harnessdesk', 'Pick up a task'],
+  ['check_conflicts', 'harnessdesk', 'Check who is editing these files'],
+  ['mcp__tracker__do_thing', 'tracker', 'Do thing'],
+])('names the server of %s and keeps the tool identifier in details', (tool, server, label) => {
+  const item = { ...call({ tool }), source: { kind: 'mcp' as const, server } }
   const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
   act(() => root.render(<StoreProvider store={store}><ItemView item={item} root="/w" /></StoreProvider>))
   const header = container.querySelector<HTMLButtonElement>('button')!
-  expect(header.textContent).toContain(label)
+  expect(header.textContent).toContain(`${server} · ${label}`)
+  expect(header.title).toBe(`${server} · ${label}`)
   expect(container.querySelector('[data-role="wire-name"]')).toBeNull()
   act(() => header.click())
   expect(container.querySelector('[data-role="wire-name"]')?.textContent).toContain(tool)

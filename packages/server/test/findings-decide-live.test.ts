@@ -35,9 +35,9 @@ const stoppedRun = async (t: { after(fn: () => Promise<void>): void }): Promise<
 const input = (f: FindingsRig, view: FindingRunView) => ({ goal: f.goal, run: f.run, round: view.round, stamp: view.stamp })
 
 test('two submissions of one read, decided at once, apply exactly one decision', async (t) => {
-  const { f, view } = await stoppedRun(t)
+  const { f, view, security } = await stoppedRun(t)
   const outcomes = await Promise.allSettled([
-    f.plane.decideRun({ ...input(f, view), action: { kind: 'another-round' }, reason: 'once more' }),
+    f.plane.decideRun({ ...input(f, view), action: { kind: 'decide-findings', back: [security], dismiss: [] }, reason: '' }),
     f.plane.decideRun({ ...input(f, view), action: { kind: 'drop' }, reason: 'drop it' }),
   ])
   assert.equal(outcomes.filter((one) => one.status === 'fulfilled').length, 1, 'exactly one of them applied')
@@ -45,29 +45,25 @@ test('two submissions of one read, decided at once, apply exactly one decision',
   assert.match(String(refused.reason), /already used for a different decision|changed since you read it/)
   await f.rig.flows.flush()
   const run = f.rig.executions.stored(f.run)!
-  const extra = run.findings!.extraRound !== null
+  const sentBack = run.findings!.series.some(one => one.exceptions.includes(security))
   const dropped = run.state === 'stopped'
-  assert.notEqual(extra, dropped, 'the run was either given its round or dropped, never both')
+  assert.notEqual(sentBack, dropped, 'the run either sent the finding to the writer or was dropped')
+  assert.equal(run.findings!.extraRound, null)
 })
 
-test('a stop that is not the round ceiling reads as such on the view, and refuses more than one round at a time', async (t) => {
+test('a pending security finding cannot be bypassed by authorizing rounds or overriding merge readiness', async (t) => {
   const { f, view } = await stoppedRun(t)
-  assert.equal(view.ceilingStop, false, 'a pending security finding is not a round-ceiling stop')
-  await assert.rejects(
-    f.plane.decideRun({ ...input(f, view), action: { kind: 'another-round', rounds: 3 }, reason: 'let a few rounds through' }),
-    /Only a round-ceiling stop can be answered with more than one round at a time/,
-  )
-  await f.rig.flows.flush()
-  assert.equal(f.rig.executions.stored(f.run)!.findings!.extraRound, null, 'the refused request authorized nothing')
-  // The smallest step is still there for this same stop.
-  await f.plane.decideRun({ ...input(f, view), action: { kind: 'another-round' }, reason: 'the one round it can answer' })
-  await f.rig.flows.flush()
-  assert.equal(f.rig.executions.stored(f.run)!.findings!.extraRound?.count, 1)
+  assert.equal(view.ceilingStop, false)
+  for (const action of [{ kind: 'another-round' as const }, { kind: 'another-round' as const, rounds: 3 }, { kind: 'merge-anyway' as const }]) {
+    await assert.rejects(f.plane.decideRun({ ...input(f, view), action, reason: 'continue' }), /Decide the waiting findings first/)
+  }
+  assert.equal(f.rig.executions.stored(f.run)!.findings!.extraRound, null)
+  assert.equal((await f.plane.runView(f.run)).stamp, view.stamp)
 })
 
 test('the same submission sent twice at once applies once and answers both the same', async (t) => {
-  const { f, view } = await stoppedRun(t)
-  const decision = { ...input(f, view), action: { kind: 'another-round' as const }, reason: 'once more' }
+  const { f, view, security } = await stoppedRun(t)
+  const decision = { ...input(f, view), action: { kind: 'decide-findings' as const, back: [security], dismiss: [] }, reason: '' }
   const [one, two] = await Promise.all([f.plane.decideRun(decision), f.plane.decideRun(decision)])
   assert.equal(one.stamp, two.stamp)
   await f.rig.flows.flush()
@@ -96,7 +92,8 @@ test('a wrapped Goal takes no decision, and its run view says why', async (t) =>
 })
 
 test('merge anyway needs a bound pull request, not posting: the view carries the bound pull request whatever the preference', async (t) => {
-  const { f } = await stoppedRun(t)
+  const { f, view, security } = await stoppedRun(t)
+  await f.plane.decideRun({ ...input(f, view), action: { kind: 'admit-exceptions', findings: [security] }, reason: 'repair it' })
   const unbound = await f.plane.runView(f.run)
   assert.equal(unbound.boundPr, null)
   assert.match(unbound.unbound ?? '', /No open pull request is bound/)
@@ -113,7 +110,8 @@ test('merge anyway needs a bound pull request, not posting: the view carries the
 })
 
 test('merge anyway leaves a durable, readable confirmation on the run\'s own view, not only the port', async (t) => {
-  const { f } = await stoppedRun(t)
+  const { f, view, security } = await stoppedRun(t)
+  await f.plane.decideRun({ ...input(f, view), action: { kind: 'admit-exceptions', findings: [security] }, reason: 'repair it' })
   f.rig.facts.set(f.goal, [...(f.rig.facts.get(f.goal) ?? []), {
     id: 'pr-1', fact: { kind: 'pr', number: 7, head: SHA2, state: 'open', url: 'https://github.com/acme/widgets/pull/7' },
     card: { board: f.goal, id: 1 }, checkout: { cwd: '/repo', branch: 'fix' }, seat: null, round: null, observedAt: 1, posted: null,

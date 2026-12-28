@@ -22,9 +22,10 @@ test('the closed first-match table covers every boolean and enum combination', (
       for (const requestInFlight of booleans) for (const chatEffectQueued of booleans)
         check({ kind: 'lead', state, pendingPersonCard, waitReason, resultReady, workerApproval, checkToRun, requestInFlight, chatEffectQueued })
   for (const archived of booleans) for (const waiting of booleans) for (const failed of booleans) for (const queuePaused of booleans) for (const running of booleans) for (const queued of booleans)
-    for (const stopped of booleans) check({ kind: 'session', archived, waiting, failed, queuePaused, running, queued, stopped })
+    for (const stopped of booleans) for (const unconfirmedSend of booleans)
+      check({ kind: 'session', archived, waiting, failed, queuePaused, running, queued, stopped, unconfirmedSend })
   for (const status of ['needs-you', 'ready', 'stopped', 'working', 'done'] as const) for (const prepared of booleans)
-    check({ kind: 'team', status, prepared })
+    for (const stoppedByPerson of booleans) check({ kind: 'team', status, prepared, stoppedByPerson })
   for (const kind of ['lead', 'session', 'team']) assert.ok(LEAD_STAGE_TABLE.filter(row => row.kind === kind).at(-1)!.when({ kind } as LeadStageFacts))
 })
 
@@ -57,4 +58,11 @@ test('a session the person stopped is idle for a stated reason, never a finished
   assert.equal(leadStage({ ...quiet, stopped: true, running: true }).stage, 'working')
   assert.equal(leadStage({ ...quiet, stopped: true, waiting: true }).stage, 'you-answer')
   assert.deepEqual(leadStage({ ...quiet, stopped: true, archived: true }), { stage: 'idle', reason: 'archived' })
+})
+
+test('a Team the person stopped asks nothing of them; one that stopped for another reason does', () => {
+  const stopped = { kind: 'team', status: 'stopped', prepared: false } as const
+  assert.deepEqual(leadStage({ ...stopped, stoppedByPerson: true }), { stage: 'idle', reason: 'stopped' })
+  assert.deepEqual(leadStage(stopped), { stage: 'you-blocked', reason: 'stopped' })
+  assert.equal(leadStage({ ...stopped, status: 'needs-you', stoppedByPerson: true }).stage, 'you-answer')
 })

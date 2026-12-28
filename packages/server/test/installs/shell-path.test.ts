@@ -20,7 +20,7 @@ import {
  * from one. What these hold to: the shell is asked, not guessed at; asking
  * never blocks and never throws; its answer comes first and in its order;
  * nothing the process had is dropped; the well-known install folders are
- * added only when they exist; and an unchanged setup is never asked twice.
+ * added only when they exist; and a recent answer is reused.
  */
 
 const DELIM = '__HARNESSDESK_PATH__'
@@ -149,7 +149,8 @@ test('the profile files stamped are the ones that shell actually reads', () => {
   assert.ok(profileFiles('/bin/bash', '/Users/x').includes('/Users/x/.bash_profile'))
 })
 
-test('an unchanged setup is never asked twice, and the app never waits on the shell', async () => {
+test('an unchanged setup reuses the answer, and the app never waits on the shell', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 })
   await withPath('/usr/bin:/bin', async () => {
     const asked: string[] = []
     let stored: PathCache | null = null
@@ -183,7 +184,12 @@ test('an unchanged setup is never asked twice, and the app never waits on the sh
     const refined = await first.settled
     assert.equal(asked.length, 1)
     assert.ok(refined.path.startsWith('/from/shell'), "the shell's own order wins once it lands")
-    assert.deepEqual(stored, { shell: '/bin/zsh', stamps: { '/Users/x/.zshrc': 111 }, path: '/from/shell:/usr/bin' })
+    assert.deepEqual(stored, {
+      shell: '/bin/zsh',
+      stamps: { [join(options.home, '.zshrc')]: 111 },
+      path: '/from/shell:/usr/bin',
+      checkedAt: Date.now(),
+    })
 
     // Second launch, nothing touched: the remembered answer, no subprocess.
     const second = applyLoginShellPath(options)
@@ -195,6 +201,108 @@ test('an unchanged setup is never asked twice, and the app never waits on the sh
     const edited = applyLoginShellPath({ ...options, stampOf: () => 222 })
     await edited.settled
     assert.equal(asked.length, 2)
+  })
+})
+
+test('a missing agent gets a fresh PATH from a sourced file after ten minutes (#2923)', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 })
+  const stateDir = mkdtempSync(join(tmpdir(), 'hd-sourced-path-'))
+  t.after(() => rmSync(stateDir, { recursive: true, force: true }))
+  await withPath('/usr/bin', async () => {
+    let asked = 0
+    const options = {
+      stateDir,
+      platform: 'darwin' as const,
+      home: stateDir,
+      env: { SHELL: '/bin/zsh', PATH: '/usr/bin' },
+      exists: (path: string) => path === '/bin/zsh',
+      list: () => [],
+      stampOf: (path: string) => (path.endsWith('/.zshrc') ? 111 : null),
+      run: async () => {
+        asked += 1
+        return asked === 1 ? `${DELIM}/tools/bin${DELIM}` : `${DELIM}/extra/bin:/tools/bin${DELIM}`
+      },
+    }
+    await applyLoginShellPath(options).settled
+    const missing = { ...options, agentMissing: true }
+    t.mock.timers.tick(10 * 60_000)
+    await applyLoginShellPath(missing).settled
+    assert.equal(asked, 1, 'the remembered answer is still recent')
+    t.mock.timers.tick(1)
+    await applyLoginShellPath(options).settled
+    assert.equal(asked, 1, 'age alone does not warrant a probe')
+
+    // Only the file sourced by .zshrc changed.
+    const refresh = applyLoginShellPath(missing)
+    assert.equal(refresh.applied.path, '/tools/bin:/usr/bin')
+    assert.equal(process.env['PATH'], refresh.applied.path)
+    assert.equal((await refresh.settled).path, '/extra/bin:/tools/bin:/usr/bin')
+    assert.equal(process.env['PATH'], '/extra/bin:/tools/bin:/usr/bin')
+    assert.equal((await applyLoginShellPath(missing).settled).path, '/extra/bin:/tools/bin:/usr/bin')
+    assert.equal(asked, 2, 'the new answer is remembered')
+  })
+})
+
+test('a shell that does not answer about a missing agent is not asked again on the next return', async () => {
+  await withPath('/usr/bin', async () => {
+    let asked = 0
+    let stored: PathCache = { shell: '/bin/zsh', stamps: {}, path: '/tools/bin' }
+    const options = {
+      platform: 'darwin' as const,
+      home: '/Users/x',
+      env: { SHELL: '/bin/zsh', PATH: '/usr/bin' },
+      exists: (path: string) => path === '/bin/zsh',
+      list: () => [],
+      stampOf: () => null,
+      cache: { read: () => stored, write: (entry: PathCache) => { stored = entry } },
+      agentMissing: true,
+      run: async () => {
+        asked += 1
+        throw new Error('the profile hung and the probe was killed')
+      },
+    }
+    for (const _ of [1, 2]) assert.equal((await applyLoginShellPath(options).settled).path, '/tools/bin:/usr/bin')
+    assert.equal(asked, 1)
+    assert.equal(stored.path, '/tools/bin', 'what was known is kept')
+  })
+})
+
+test('a failed probe after a profile edit uses the saved PATH until the next edit or retry', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 })
+  const stateDir = mkdtempSync(join(tmpdir(), 'hd-pathcache-edited-'))
+  t.after(() => rmSync(stateDir, { recursive: true, force: true }))
+  await withPath('/usr/bin', async () => {
+    let asked = 0, stamp = 111
+    const options = {
+      stateDir,
+      platform: 'darwin' as const,
+      home: stateDir,
+      env: { SHELL: '/bin/zsh', PATH: '/usr/bin' },
+      exists: (path: string) => path === '/bin/zsh',
+      list: () => [],
+      stampOf: (path: string) => path.endsWith('/.zshrc') ? stamp : null,
+      run: async () => {
+        asked++
+        if (asked === 1) return `${DELIM}/tools/bin${DELIM}`
+        if (asked === 4) return `${DELIM}/updated/bin${DELIM}`
+        throw new Error('the profile hung and the probe was killed')
+      },
+    }
+    await applyLoginShellPath(options).settled
+    stamp++
+    assert.equal((await applyLoginShellPath(options).settled).path, '/tools/bin:/usr/bin')
+    assert.equal(process.env['PATH'], '/tools/bin:/usr/bin')
+    const missing = { ...options, agentMissing: true }
+    assert.equal(applyLoginShellPath(missing).applied.path, '/tools/bin:/usr/bin')
+    assert.equal(asked, 2, 'a return with the already attempted stamps skips the probe')
+    stamp++
+    await applyLoginShellPath(missing).settled
+    assert.equal(asked, 3, 'another edit prompts an immediate retry')
+    t.mock.timers.tick(10 * 60_000 + 1)
+    assert.equal((await applyLoginShellPath(options).settled).path, '/updated/bin:/usr/bin')
+    assert.equal(asked, 4, 'the failed attempt is retried after the ordinary interval')
+    await applyLoginShellPath(options).settled
+    assert.equal(asked, 4, 'the successful answer is remembered')
   })
 })
 

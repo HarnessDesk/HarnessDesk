@@ -41,6 +41,8 @@ const accountDisplay = (account: NonNullable<RuntimeObservations['account']>): N
     .filter(flow => ['browser', 'deviceCode', 'external', 'apiKey'].includes(flow)),
   // An agent that could not say is not one that said nobody is signed in, and its words are not kept to tell them apart.
   ...(saysNeither(account) ? { unchecked: true } : {}),
+  // Without it, an agent asleep after a restart would read as signed out.
+  ...(account.signInNotRequired === true ? { signInNotRequired: true } : {}),
 })
 const modelsDisplay = (models: readonly ModelInfo[]): readonly ModelInfo[] => models.map(entry => ({
   id: entry.id, displayName: entry.displayName, supportsImages: entry.supportsImages,

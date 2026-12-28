@@ -354,6 +354,7 @@ interface ToolApproval {
   readonly consent: () => Pick<ConsentGate, 'decide'>
   readonly signalFor: (scope: ScopeQuery, delegated?: true) => AbortSignal | undefined
   readonly live: (scope: ScopeQuery) => boolean
+  readonly unattended?: (scope: ScopeQuery) => boolean
   readonly workspace?: (scope: ScopeQuery) => Promise<WorkspaceAdmission | undefined>
   readonly refusal?: (id: ContributionId, scope: ScopeQuery) => Promise<string | null> | undefined
 }
@@ -389,6 +390,10 @@ export class GatedRegistry implements CapabilityRegistry {
 
   invokeTool(id: ContributionId, args: unknown, scope: ScopeQuery): Promise<ToolResult> {
     return withCallingPlugin(null, () => this.#invokeTool(id, args, scope))
+  }
+
+  invokeToolWithSignal(id: ContributionId, args: unknown, scope: ScopeQuery, signal: AbortSignal): Promise<ToolResult> {
+    return withToolCallSignal(signal, () => this.invokeTool(id, args, scope))
   }
 
   invokeDelegatedTool(id: ContributionId, args: unknown, scope: ScopeQuery, child: AbortSignal): Promise<ToolResult> {
@@ -515,7 +520,9 @@ export class GatedRegistry implements CapabilityRegistry {
           hookAsk: true as const,
           toolPlugin: owner.plugin,
           toolPluginName: owner.pluginName,
-          deadlineAt: Date.now() + HOOK_ASK_MS,
+          deadlineAt: !approval.unattended?.(scope) && askers.every(({ plugin }) =>
+            plugin.identity.id === 'guardrails' && plugin.identity.source?.kind === 'builtin')
+            ? undefined : Date.now() + HOOK_ASK_MS,
           digest: randomUUID(),
           details: [
             { key: 'tool-plugin', label: 'Tool provider', value: owner.pluginName },

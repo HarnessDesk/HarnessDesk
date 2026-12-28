@@ -283,6 +283,7 @@ it('the list carries waiting, repeat counts and unknown duration; agent words ar
   expect(lineOf('you').textContent).toBe('Needs you')
   expect(lineOf('write').textContent).toBe('Published · ×2')
   const list = container.querySelector('[data-slot="flow-list"]')!
+  expect(list.querySelector('[data-step-row="you"]')?.textContent).toContain('Choices: merged or dropped')
   expect(list.querySelector('[data-step-row="you"] [data-slot="chip"][data-tone="warning"]')?.textContent).toBe('Waiting for you')
   expect(list.querySelector('[data-step-row="write"] [title="Time not recorded"]')?.textContent).toBe('—')
   expect(list.textContent).toContain('2 runs')

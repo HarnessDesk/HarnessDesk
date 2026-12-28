@@ -50,7 +50,7 @@ import { folderName, groupByProject, groupHolding, isWorktreeSession, migratedRo
 import { backgroundFailureLabel } from '../lib/tasks'
 import { firstAsk, indexedSessionLabel, repeatedLabelNumbers } from '../lib/sessions'
 import { recreatableWorktree } from '../lib/session-worktree'
-import { seatLabelsOf } from '../lib/seat-names'
+import { seatLabelsOf, teamKeysOf } from '../lib/seat-names'
 import { captureForRoot } from '../lib/provenance'
 import { teamSeats, hasConversation, seatDisplayName, numberRepeatedSeatLabels } from '../lib/team-seats'
 import { goalRunOf } from '../lib/goal-run'
@@ -195,7 +195,7 @@ const sessionActivity = (snapshot: AppSnapshot, rowKey: SessionKey, summary?: Se
   const trace = live ? traceOf(live, waiting) : null
   const tasks = snapshot.tasks.get(key) ?? []
   const backgrounded = tasks.filter(task => task.state === 'running').length
-  const backgroundFailure = backgroundFailureLabel(tasks)
+  const backgroundFailure = backgroundFailureLabel(tasks, live?.turns)
   const busy = live ? isBusy(live) : summary?.status.type === 'active'
   const needsYou = waiting || (backgroundFailure === null && trace === 'waiting')
   const running = !needsYou && (backgrounded > 0 || (trace !== null && ACTIVE_STATES.has(trace)) || busy)
@@ -206,6 +206,9 @@ const sessionActivity = (snapshot: AppSnapshot, rowKey: SessionKey, summary?: Se
     ? undefined : quietSinceOf(live, summary)
   return { key, live, approval, trace, backgrounded, backgroundFailure, needsYou, running, error, folderGone, quietSince }
 }
+
+const replyUnread = (summary: Pick<SessionSummary, 'lastCompletedAt' | 'lastOpenedAt'>): boolean =>
+  (summary.lastCompletedAt ?? 0) > (summary.lastOpenedAt ?? 0)
 
 const SessionRow = memo(({
   summary,
@@ -349,7 +352,7 @@ const SessionRow = memo(({
     pinned ? 'Pinned' : null,
     backgrounded > 0 ? `${backgrounded} running in the background` : null,
   ].filter(Boolean).join(' · ')
-  const unread = !visible && (summary.lastCompletedAt ?? 0) > (summary.lastOpenedAt ?? 0)
+  const unread = !visible && replyUnread(summary)
   // Only a conversation that has finished a turn, and is not already new, has a mark to keep.
   const canMarkUnread = summary.lastCompletedAt !== undefined && summary.lastCompletedAt <= (summary.lastOpenedAt ?? 0)
   const trailing: LeftColumnTrail | undefined = needsYou
@@ -372,7 +375,7 @@ const SessionRow = memo(({
         if (event.key === 'Escape') { event.preventDefault(); setRenaming(false) }
       }} />} /> : <LeftColumnRow ref={rowRef} label={label} title={facts} keepLabelEnd={keepLabelEnd} selected={active && !suppressSelection} multiSelected={multiSelected}
       onClick={event => { if (onPick) onPick(summary, event); else void store.openSession(summary.id, { runtime: summary.runtime, browsing: true }) }}
-      {...(tell ? { badge: <Chip tone="neutral" variant="quiet" size="sm" label={tell} /> } : {})}
+      {...(tell ? { badge: <Chip tone="neutral" variant="quiet" size="sm" label={keepLabelEnd ? <span><bdi>{tell}</bdi></span> : tell} /> } : {})}
       icon={<SessionHoverCard session={currentSummary}><span aria-label={agentName}>{runtime ? <RuntimeMark runtime={runtime} size={16} /> : <AgentIcon size={16} />}</span></SessionHoverCard>}
       trailing={trailing} action={{ label: `Actions for ${label}`, expanded: menu.at !== null,
         onClick: event => { rowRef.current?.focus({ preventScroll: true }); if (multiSelected && onSelectionMenu) onSelectionMenu(event); else menu.open(event) } }} />}
@@ -705,6 +708,7 @@ const RoomRow = ({ room, state, news, now, open, onToggle, overview, historyByKe
   const seats = teamSeats(goal, room, execution)
   const records = new Map([...(goal?.members ?? []), ...(goal?.pastMembers ?? [])].map(record => [record.id, record]))
   const seatRows = new Map(overview.seats.map(row => [row.seat, row]))
+  const approvalMember = snapshot.approvals.find(({ key }) => seats.some(seat => seat.key === key && !seat.record.closed))?.key
   // Right after a start the Run has not been read here, and the Team's activity still says "working" for any open Team
   // that is not ready to wrap. The desk has judged both already: its stage says whether anything is going.
   const ended = execution ? execution.state === 'stopped' : goal?.stageReason === 'stopped'
@@ -745,7 +749,10 @@ const RoomRow = ({ room, state, news, now, open, onToggle, overview, historyByKe
           }
         }
       } }} trailing={trailing}
-      onClick={() => store.openTeamRoom(room.id)} />
+      onClick={() => {
+        if (approvalMember) store.openTeamRoom(room.id, approvalMember)
+        else store.openTeamRoom(room.id)
+      }} />
     <ContextMenu at={menu.at} label={`Actions for ${name}`} onClose={menu.close} icons="all">{actions.items(menu.close)}</ContextMenu>
     {actions.dialogs}
     {open && <LeftColumnSeats>{seats.map(seat => {
@@ -833,18 +840,27 @@ const sharedTitleStarts = (snapshot: AppSnapshot, summaries: readonly SessionSum
   return shared
 }
 
+interface RowNavigation {
+  readonly root: string
+  readonly index: number
+  readonly from: HTMLButtonElement
+  readonly list: HTMLElement
+}
+
 const WindowedProjectRows = ({
   rows,
   enabled,
   targetIndex,
-  navigationIndex,
+  navigation,
+  finishNavigation,
   footer,
   renderRow,
 }: {
   rows: readonly ProjectRow[]
   enabled: boolean
   targetIndex: number
-  navigationIndex: number | null
+  navigation: RowNavigation | null
+  finishNavigation: (navigation: RowNavigation) => void
   footer?: ReactNode
   renderRow: (row: ProjectRow, index: number) => ReactNode
 }) => {
@@ -853,12 +869,11 @@ const WindowedProjectRows = ({
   const [heights, setHeights] = useState<ReadonlyMap<number, number>>(() => new Map())
   const scroller = useRef<HTMLElement | null>(null)
   const lastTarget = useRef<number | null>(null)
-  const lastNavigationTarget = useRef<number | null>(null)
   const keyIndexes = useRef(new Map<string, number>())
   const snapshot = useSnapshot()
   keyIndexes.current = new Map(rows.map((row, index) => [row.kind === 'room' ? `room:${row.room.id}` : `session:${row.summary.runtime}:${row.summary.id}`, index]))
   const estimate = FRAME.rail.rowPitch
-  const scrollTarget = navigationIndex ?? targetIndex
+  const navigationIndex = navigation?.index ?? null
   const virtualLabels = JSON.stringify(rows.map((row) => {
     if (row.kind === 'room') {
       const goal = snapshot.goals.get(row.room.id)
@@ -957,30 +972,35 @@ const WindowedProjectRows = ({
   const renderAfterHeight = rows.slice(renderEnd).reduce((total, _row, index) => total + itemHeight(renderEnd + index), 0)
 
   useEffect(() => {
-    if (!enabled || scrollTarget < 0) return
-    if (navigationIndex !== null) {
-      if (lastNavigationTarget.current === navigationIndex) return
-      lastNavigationTarget.current = navigationIndex
-    } else {
-      lastNavigationTarget.current = null
-      if (lastTarget.current === scrollTarget) return
-      lastTarget.current = scrollTarget
-    }
+    if (!enabled || navigation || targetIndex < 0 || lastTarget.current === targetIndex) return
     const scroll = scroller.current
-    const element = root.current
-    if (!scroll || !element) return
-    const offset = rows.slice(0, scrollTarget).reduce((total, _row, index) => total + itemHeight(index), 0)
+    if (!scroll) return
+    lastTarget.current = targetIndex
+    const offset = rows.slice(0, targetIndex).reduce((total, _row, index) => total + itemHeight(index), 0)
     scroll.scrollTop = viewport.origin + offset
-    const event = new Event('scroll')
-    scroll.dispatchEvent(event)
-  }, [enabled, scrollTarget, navigationIndex, rows, viewport.origin, heights])
+    scroll.dispatchEvent(new Event('scroll'))
+  }, [enabled, targetIndex, navigation, rows, viewport.origin, heights])
 
   useEffect(() => {
-    if (navigationIndex === null) return
-    const row = root.current?.querySelector<HTMLElement>(`[data-virtual-index="${navigationIndex}"] [data-slot="sidebar-menu-button"]`)
-    row?.focus()
-    row?.scrollIntoView?.({ block: 'nearest' })
-  }, [navigationIndex, renderStart, renderEnd])
+    if (!navigation) return
+    finishNavigation(navigation)
+    const { from, index, list } = navigation
+    const active = document.activeElement
+    // Jumping outside the rendered window can unmount the focused row.
+    if (root.current !== list || (active !== from && (from.isConnected || active !== document.body))) return
+    const row = list.querySelector<HTMLButtonElement>(`[data-virtual-index="${index}"] [data-slot="sidebar-menu-button"]`)
+    if (!row) return
+    const scroll = scroller.current
+    if (scroll && keyboardOutsideWindow) {
+      const offset = rows.slice(0, index).reduce((total, _row, at) => total + (heights.get(at) ?? estimate), 0)
+      scroll.scrollTop = viewport.origin + offset
+      scroll.dispatchEvent(new Event('scroll'))
+    }
+    const tree = row.closest<HTMLElement>('[data-region="session-tree"]')
+    if (tree) setTreeTabStop(tree, row)
+    row.focus({ preventScroll: true })
+    row.scrollIntoView?.({ block: 'nearest' })
+  }, [navigation, finishNavigation, keyboardOutsideWindow, rows, heights, estimate, viewport.origin])
 
   if (!enabled) return <LeftColumnList ref={root} footer={footer}>{rows.map(renderRow)}</LeftColumnList>
   return <LeftColumnList ref={root} labels={virtualLabels} before={renderBeforeHeight} after={renderAfterHeight} footer={footer}>
@@ -1293,15 +1313,9 @@ export const useProjectList = ({ searching = false, query = '' }: { searching?: 
   }, [snapshot.history, snapshot.historyIdentity, snapshot.conversationLineages, snapshot.runtimes, snapshot.goals, snapshot.chatsFolderRoots, liveKey, snapshot.listPrefs.agent, snapshot.listPrefs.pinned, snapshot.listPrefs.pinnedSessions, snapshot.listPrefs.sort, snapshot.listPrefs.forgottenFolders, snapshot.foldersGone, snapshot.boundFolderStates, snapshot.workspace, snapshot.unavailableWorkspaceFolder, snapshot.workspaces, roomRoots, openRoomRoots, searching])
 }
 
-/**
- * The conversations the Teams hold as seats, by session key. A seat is listed
- * under its Team's row, so the loose list and Pinned both leave it out.
- */
 const useTeamKeys = (): ReadonlySet<string> => {
-  const snapshot = useSnapshot()
-  return useMemo(() => new Set([...snapshot.teams.values()].flatMap(team =>
-    teamSeats(snapshot.goals.get(team.id), team, goalRunOf(team.id, snapshot.goals.get(team.id), snapshot.flowExecutions))
-      .filter(hasConversation).map(one => String(one.key)))), [snapshot.teams, snapshot.goals, snapshot.flowExecutions])
+  const { teams, goals, flowExecutions } = useSnapshot()
+  return useMemo(() => teamKeysOf({ teams, goals, flowExecutions }), [teams, goals, flowExecutions])
 }
 
 /** The Pinned band: the pinned conversations, in the order they were pinned, wherever they live. */
@@ -1459,7 +1473,7 @@ const useSessionTreeKeyDown = (
   pickSession: ReturnType<typeof usePickSession>,
   treeRef: { current: HTMLElement | null },
   typeahead: { current: { text: string; timer: number } },
-  setNavigationTarget: React.Dispatch<React.SetStateAction<{ root: string; index: number } | null>>,
+  setNavigationTarget: React.Dispatch<React.SetStateAction<RowNavigation | null>>,
 ) => {
   return useCallback((event: ReactKeyboardEvent<HTMLElement>) => {
     const target = event.target
@@ -1483,6 +1497,12 @@ const useSessionTreeKeyDown = (
       row.scrollIntoView?.({ block: 'nearest' })
       return true
     }
+    const focusInProject = (project: HTMLElement, index: number) => {
+      const mounted = project.querySelector<HTMLButtonElement>(`[data-virtual-index="${index}"] [data-slot="sidebar-menu-button"]`)
+      if (focus(mounted ?? undefined)) return
+      const root = project.parentElement?.dataset.navigationRoot
+      if (root && document.activeElement === target) setNavigationTarget({ root, index, from: target, list: project })
+    }
     if (event.key === 'ContextMenu' || event.key === 'F10' && event.shiftKey || event.key === '.' && event.metaKey) {
       event.preventDefault()
       target.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 0, clientY: 0 }))
@@ -1505,10 +1525,7 @@ const useSessionTreeKeyDown = (
       if (virtual && project?.hasAttribute('data-virtual-labels') && !rows[index + direction]?.closest('[data-nested="true"]') && Number.isInteger(current) && Number.isInteger(count)) {
         const nextIndex = current + direction
         if (nextIndex >= 0 && nextIndex < count) {
-          const root = project.parentElement?.dataset.navigationRoot
-          if (root) setNavigationTarget({ root, index: nextIndex })
-          const mounted = project.querySelector<HTMLButtonElement>(`[data-virtual-index="${nextIndex}"] [data-slot="sidebar-menu-button"]`)
-          if (mounted) focus(mounted)
+          focusInProject(project, nextIndex)
           return
         }
       }
@@ -1524,12 +1541,7 @@ const useSessionTreeKeyDown = (
       if (virtual && windowedProject) {
         const count = Number(virtual.dataset.virtualCount)
         const targetIndex = event.key === 'Home' ? 0 : count - 1
-        const root = windowedProject.parentElement?.dataset.navigationRoot
-        if (root && Number.isInteger(targetIndex) && targetIndex >= 0) {
-          setNavigationTarget({ root, index: targetIndex })
-          const mounted = windowedProject.querySelector<HTMLButtonElement>(`[data-virtual-index="${targetIndex}"] [data-slot="sidebar-menu-button"]`)
-          if (mounted) focus(mounted)
-        }
+        if (Number.isInteger(targetIndex) && targetIndex >= 0) focusInProject(windowedProject, targetIndex)
         return
       }
       const row = event.key === 'Home' ? rows[0] : rows[rows.length - 1]
@@ -1541,6 +1553,7 @@ const useSessionTreeKeyDown = (
       if (target.getAttribute('aria-expanded') !== 'true') {
         target.click()
         window.requestAnimationFrame(() => {
+          if (document.activeElement !== target) return
           const next = treeRef.current?.querySelectorAll<HTMLButtonElement>('[data-slot="sidebar-menu-button"]')[index + 1]
           focus(next)
         })
@@ -1573,14 +1586,8 @@ const useSessionTreeKeyDown = (
         const nextIndex = (current + offset) % labels.length
         if (!labels[nextIndex]?.toLocaleLowerCase().startsWith(query)) continue
         event.preventDefault()
-        if (virtual && windowedProject) {
-          const root = windowedProject.parentElement?.dataset.navigationRoot
-          if (root) {
-            setNavigationTarget({ root, index: nextIndex })
-            const mounted = windowedProject.querySelector<HTMLButtonElement>(`[data-virtual-index="${nextIndex}"] [data-slot="sidebar-menu-button"]`)
-            if (mounted) focus(mounted)
-          }
-        } else focus(rows[nextIndex])
+        if (virtual && windowedProject) focusInProject(windowedProject, nextIndex)
+        else focus(rows[nextIndex])
         break
       }
     }
@@ -1667,7 +1674,10 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
   const snapshot = useSnapshot()
   const treeRef = useRef<HTMLElement>(null)
   const typeahead = useRef({ text: '', timer: 0 })
-  const [navigationTarget, setNavigationTarget] = useState<{ root: string; index: number } | null>(null)
+  const [navigationTarget, setNavigationTarget] = useState<RowNavigation | null>(null)
+  const finishNavigation = useCallback((navigation: RowNavigation) => {
+    setNavigationTarget(current => current === navigation ? null : current)
+  }, [])
   const lastReveal = useRef<string | null>(null)
   const [expandedTeams, setExpandedTeams] = useState<ReadonlyMap<string, boolean>>(() => new Map())
   const openRoomIds = useMemo(() => new Set(panes(snapshot.layout.root)
@@ -1947,17 +1957,17 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
     }).filter((row) => row.label !== ''))].map(([row, word]) => [row.key, word] as const))
     const selectedIndex = selectedProjectRowIndex(allRows, activeKey, activeTeam?.id ?? null, snapshot.layout.root)
     const expanded = expandedProjects.has(group.root)
-    // Keep the existing order, reserving space for work in progress and the selected row.
+    // Keep the existing order, reserving space for running work, replies to read and the selected row.
     const quietRows = new Set<SessionSummary>()
     const kept = new Set(allRows.filter((row, index) => {
       if (index === selectedIndex) return true
       if (row.kind === 'room') {
         const team = teamRows.get(row.room.id)
-        return team?.state === 'needs-you' || team?.seats.some(seat => seat.state === 'working')
+        return team?.state === 'needs-you' || team?.seats.some(seat => seat.state === 'working' || seat.state === 'unread')
       }
       const activity = sessionActivity(snapshot, sessionKey(row.summary.runtime, row.summary.id), row.summary)
       if (activity.quietSince !== undefined) quietRows.add(row.summary)
-      return activity.needsYou || activity.running
+      return activity.needsYou || activity.running || (replyUnread(row.summary) && !sessionVisible(snapshot, activity.key))
     }))
     let spare = COLLAPSED_LIMIT - kept.size
     const foldedRows = allRows.filter(row => {
@@ -1999,12 +2009,16 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
             rows={rows}
             enabled={rows.length > 50}
             targetIndex={activeRowIndex}
-            navigationIndex={navigationTarget?.root === group.root ? navigationTarget.index : null}
+            navigation={navigationTarget?.root === group.root ? navigationTarget : null}
+            finishNavigation={finishNavigation}
             footer={allRows.length > foldedRows.length ? <LeftColumnRow label={expanded ? 'Show less' : 'Show more'} title={expanded ? 'Show fewer rows' : overflowTitle}
               trailing={hiddenQuiet > 0 ? { kind: 'mark', label: 'Quiet', icon: <ClockIcon size={16} />, title: `${hiddenQuiet} quiet ${hiddenQuiet === 1 ? 'conversation' : 'conversations'}` } : undefined}
-              onClick={() => {
+              onClick={event => {
                 const firstNewIndex = expanded ? null : firstHiddenIndex
-                setNavigationTarget(firstNewIndex === null ? null : { root: group.root, index: firstNewIndex })
+                const list = event.currentTarget.closest<HTMLElement>('[data-virtual-project="true"]')
+                if (firstNewIndex !== null && list && event.currentTarget === document.activeElement) {
+                  setNavigationTarget({ root: group.root, index: firstNewIndex, from: event.currentTarget, list })
+                }
                 setExpandedProjects(current => {
                   const next = new Set(current)
                   if (expanded) next.delete(group.root)
@@ -2123,13 +2137,7 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
   )
 
   const tree = (
-    <LeftColumnGroup label="Conversations" heading={false} ref={treeRef} onKeyDown={onTreeKeyDown} onFocusCapture={(event) => {
-      const target = event.target as HTMLElement
-      if (!target.matches('[data-slot="sidebar-menu-button"]') || target.closest('[data-nested="true"]')) return
-      const row = target.closest<HTMLElement>('[data-virtual-index]')
-      const root = row?.closest<HTMLElement>('[data-navigation-root]')?.dataset.navigationRoot
-      if (root && row) setNavigationTarget({ root, index: Number(row.dataset.virtualIndex) })
-    }} {...hold.handlers}
+    <LeftColumnGroup label="Conversations" heading={false} ref={treeRef} onKeyDown={onTreeKeyDown} {...hold.handlers}
       role="group" aria-label="Conversations" data-region="session-tree">
       {pinnedBand}
       {projectsHead}

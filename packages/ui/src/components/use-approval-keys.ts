@@ -1,7 +1,14 @@
 import { useEffect, type RefObject } from 'react'
 
 /** A field a person types into: its keys are text, never an answer. */
-const TYPING = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])'
+export const TYPING = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])'
+
+/**
+ * How long a key reaching a card that took the focus is still the sentence the
+ * person was typing: longer than the gap between two keystrokes of fluent
+ * typing, shorter than reading a one-line question.
+ */
+export const TYPED_THROUGH_MS = 500
 
 /**
  * Approval keys are scoped to the visible surface and never consume typing or
@@ -14,6 +21,11 @@ const TYPING = 'input, textarea, select, [contenteditable]:not([contenteditable=
  * card never takes one; an overlay takes one only while its pane holds the
  * keyboard. A key pressed inside the card is always the card's, whatever pane
  * last had focus (#2382).
+ *
+ * `typedThrough` is until when a key is still the sentence a person was typing
+ * when the card took the focus. Every character moves it on by `TYPED_THROUGH_MS`,
+ * so a digit further along the same sentence answers nothing either; Escape does
+ * not, so a person pressing it to get out is held up once at most.
  */
 export const useApprovalKeys = (scope: RefObject<HTMLElement | null>, enabled: boolean, docked: boolean,
   actions: readonly { readonly shortcut?: number; readonly onSelect: () => void; readonly disabled?: boolean }[],
@@ -27,7 +39,12 @@ export const useApprovalKeys = (scope: RefObject<HTMLElement | null>, enabled: b
          to the field), as the overlay does. */
       const inside = event.target instanceof Node && Boolean(scope.current?.contains(event.target))
       if ((docked || !fromAnywhere) && !inside) return
-      if (docked && Date.now() < typedThrough.current) return
+      if (Date.now() < typedThrough.current) {
+        if (event.key.length === 1) typedThrough.current = Date.now() + TYPED_THROUGH_MS
+        return
+      }
+      // A key held down since before the card came keeps arriving after the pause; only a fresh press is an answer.
+      if (event.repeat) return
       if (event.key === 'Escape' && deny) { event.preventDefault(); deny(); return }
       if (event.target instanceof Element && event.target.closest(TYPING)) return
       const action = actions.find(action => String(action.shortcut) === event.key && !action.disabled)

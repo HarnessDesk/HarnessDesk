@@ -48,9 +48,10 @@ export const runFlowEntries = (entries: readonly FlowEntry[], name: string, flow
  * is said where the file opens. Editing stays where it was, in the catalogue,
  * for the next Run.
  */
-export const RunFlow = ({ inline = false, execution, root, seats, cards = [], attempts, pendingConsent, waitingSeats, selectedStep, onSelectStep, faces, faceTints, doing, sessions }: {
+export const RunFlow = ({ inline = false, execution, continued, root, seats, cards = [], attempts, pendingConsent, waitingSeats, selectedStep, onSelectStep, faces, faceTints, doing, sessions }: {
   inline?: boolean
-  execution: Pick<FlowExecution, 'document' | 'revision' | 'rounds'> & Partial<Pick<FlowExecution, 'id' | 'steps' | 'operations' | 'state' | 'currentEndedAt'>>
+  execution: Pick<FlowExecution, 'document' | 'revision' | 'rounds'> & Partial<Pick<FlowExecution, 'id' | 'steps' | 'operations' | 'state' | 'currentEndedAt' | 'intake'>>
+  continued?: boolean
   /** The project the Run belongs to, where its Flow's file is looked for; null when it is not known. */
   root: string | null
   /** The Seats the Run opened, for the ceiling each step's seats ran under and whether it was held or only asked. */
@@ -69,7 +70,7 @@ export const RunFlow = ({ inline = false, execution, root, seats, cards = [], at
   const { home } = useSnapshot()
   const flow = execution.document.flow
   const model = useMemo(() => flowModel(flow, { home, ceilings: ceilingsOfRun(execution.rounds, seats) }), [flow, execution.rounds, seats, home])
-  const overlay = useMemo(() => execution.state === undefined ? undefined : flowOverlay({ execution: { ...execution, state: execution.state, operations: execution.operations ?? [] }, model, cards, attempts, sessions, pendingConsent, waitingSeats }), [execution, model, cards, attempts, sessions, pendingConsent, waitingSeats])
+  const overlay = useMemo(() => execution.state === undefined ? undefined : flowOverlay({ execution: { ...execution, state: execution.state, operations: execution.operations ?? [] }, continued, model, cards, attempts, sessions, pendingConsent, waitingSeats }), [execution, continued, model, cards, attempts, sessions, pendingConsent, waitingSeats])
   const [now, setNow] = useState(Date.now)
   const held = useRef(new Map<string, DoingLine>())
   useEffect(() => {

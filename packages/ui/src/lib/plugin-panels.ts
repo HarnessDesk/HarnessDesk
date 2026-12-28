@@ -46,7 +46,7 @@ export const sidebarPanels = (panels: readonly Panel[], plugins: readonly Plugin
  * its name on them. A bare name from anywhere else is another tool that
  * happens to share it.
  */
-const deskToolOf = (item: Extract<AgentItem, { type: 'toolCall' }>): string | null =>
+export const deskToolOf = (item: Extract<AgentItem, { type: 'toolCall' }>): string | null =>
   deskToolTitled(item.tool) ??
   (item.source.kind === 'dynamic' || (item.source.kind === 'mcp' && item.source.server === 'harnessdesk') ? item.tool : null)
 

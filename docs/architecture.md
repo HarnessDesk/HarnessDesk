@@ -806,7 +806,7 @@ flow across several domains through the context the host really builds.
 State lives in `~/.harnessdesk/` (overridable by `HARNESSDESK_HOME`):
 `state.json` (workspaces and UI preferences), `agents.json` (the ACP registry
 and fallback commands), `credentials.json`, `usage.sqlite` (the spend ledger),
-`sessions.sqlite` (the conversation index, turn metadata, items and search),
+`sessions.sqlite` (the conversation index, turn metadata, items, search and paused replies),
 `sessions-YYYY-MM-DD.sqlite` (the newest three daily snapshots),
 `transcripts/` (legacy files retained after the list-only seed),
 `plugins/`, `plugin-store/` (the values each plugin keeps for each project), `worktrees/`, `chats/` (the default location for fresh per-conversation
@@ -1394,7 +1394,9 @@ jobs reach the Live Activity as `pluginJobs` on the workspace snapshot, built
 by `PhoneCards.jobRows`; the phone link rebuilds the snapshot on `jobs/changed`.
 
 The phone's `workspace/read` snapshot carries capabilities, Teams and recent
-sessions, and its usage. Every `PhoneWorkItem` carries the host's `stage` and
+sessions, and its usage. Team titles on phones and paired browsers use the
+first line of the task, scrubbed and capped at 80 characters. Every
+`PhoneWorkItem` carries the host's `stage` and
 `stageReason`: `you-answer`, `you-review`, `you-blocked`, `working`, `queued`
 or `idle`. Phones must count and sort by stage, with the three `you-*` stages
 waiting on the person; they must not re-derive attention. Older desks omit
@@ -1442,7 +1444,7 @@ An 80% or 95% crossing is kept in the inbox under `usageCrossingKey` (agent, acc
 cycle or back under the line, and an older crossing notice with no figures in its key once every reading of the agent its title names is newer.
 The window removes them from the saved inbox when readings arrive, and the host leaves them out of `lead/inbox/read`
 (`#currentNotices`), so the bell and the phone drop them together.
-A finished turn's work, on `workspace/thread/read`, is summarised by the host with the same `turnWorkCounts` and `turnElapsedMs` (`packages/protocol/src/turn-receipt.ts`) the window's turn line uses, so the phone and the desktop count a turn alike ("Ran 1 command, read 2 files") and give it the same duration.
+A finished turn's work, on `workspace/thread/read`, is summarised by the host with the same `turnWorkCounts` and `turnElapsedMs` (`packages/protocol/src/turn-receipt.ts`) the window's turn line uses, so the phone and the desktop count a turn alike ("Ran 1 command, read 2 files") and give it the same duration. The remote session's `usedTokens` counts new input, including cache writes, plus output. It excludes cache reads. The separate `context` reading still describes the model's current context window.
 Session rows carry the desk index's `unread` comparison of last completed and last opened times. The phone explicitly sends `workspace/session/opened` when a person opens a conversation; previews continue to use `workspace/thread/read` alone. The Read-tier opening validates the same own-session boundary as a thread read and calls the desk's `session/opened` path. Older phones can ignore the additive field and older desks leave it absent.
 
 `workspace/sessions/list` pages the same session index for active
@@ -1451,14 +1453,26 @@ phone can show. The native client follows those pages and refreshes them on
 workspace changes.
 `phone/sessions/search` {`v: 1`, `query`, `limit?`, `archived?`} (Read) finds words inside the conversations the phone lists: `PhoneWork.sessionsSearch` runs the host's own transcript search over messages only (`TranscriptStore.searchMessages`, never tool output and never a runtime's own history search), admits a person's own conversation in the state the phone asked for and, among open conversations, a Team seat the phone may open (named by its Team's id), and returns at most one line for each, taken from the whole message scrubbed as its thread shows it (so a value the thread hides across several lines stays hidden) and cut to about 140 characters around the match. A match counts only in words the scrub leaves readable: one that touches the mark the scrub leaves in place of what it took out (`…`) is not counted, and the search tries the line's next match, the message's next line and the conversation's next message. It answers within three seconds and says `complete: false` when the clock or `limit` (20, at most 50) stopped it first. A desk that answers it says `capabilities.searchContent`; an older desk leaves it absent and the phone keeps to titles. `workspace/session/start`, `workspace/session/send` and
 `workspace/stop` require Run and reach the ordinary session creation, turn
-dispatch and interrupt paths. They do not change a conversation's permissions
-or model. A phone reply into a held queue releases it and waits behind the
-held replies (`PhoneWorkPorts.queue`'s `releases`, set only for the person's
-own reply, never the Lead's). `workspace/thread/read` carries an ordinary
-session's queue (`PhoneWorkThread.queue`, built by `phoneQueue` in
+dispatch and interrupt paths. A start can specify an admitted `project` and
+`worktree: true`. `workspace/read.projectChoices` carries each admitted
+project's `name` and adds `worktree: true` where the desk can resolve a
+starting commit. The existing `projects` list still carries the names.
+The host checks the project and its starting point again on Start and uses the
+same managed worktree creation and default branch selection as New worktree
+in the window. The host starts the session and sends the first message in
+that checkout. A requested worktree that cannot be made stops the start.
+The existing model and permission checks apply to either start location.
+`workspace/session/send` also takes a reply to an open Team seat.
+It uses the desktop queue and checks the device's send rights as it does for
+other sessions. `workspace/thread/read` marks these seats with `seatReplies`
+so phone and browser composers can offer Send. A person's reply into a held
+queue releases it and waits behind the held replies, subject to the device's
+delivery checks. `workspace/thread/read` carries the session's queue
+(`PhoneWorkThread.queue`, built by `phoneQueue` in
 `phone-thread.ts`), and `workspace/session/queue` {`id`, `action`:
 `continue` | `discard`, `reply`?} at Run continues it, or discards all of it or
-one reply, through the registry's own queue mutators; a desk with both says
+one reply, through the registry's own queue mutators. For a Team seat, the
+person can take back their own waiting replies, which carry `canDiscard`. A desk with both says
 `capabilities.queue`. The conversation's `session/queue` event pokes the
 workspace feed and the open thread, so the phone follows the strip. `workspace/session/option` {`id`, `optionId`, `value`} also needs
 Run, and moves one of a session's permission controls only toward more
@@ -1509,8 +1523,12 @@ are readable. The four Run methods `workspace/session/rename`,
 reuse the desk handlers with scrubbed failures. Only unarchive (`archived: false`)
 and delete accept archived ids; rename and pin require active conversations.
 Team-owned session ids are refused. Delete is offered per row only when that
-agent moves conversations to the Trash. Approval
-decisions retain the separate Answer grant and the existing approval path.
+agent moves conversations to the Trash. Command approvals show up to 4,000
+characters in the conversation, including line breaks. Email addresses and
+Git commit IDs appear as ellipses. Longer commands and
+commands that may contain secrets are reviewed on the desk. The workspace
+snapshot carries only summaries, and the thread retains its byte budget.
+Approval decisions use the separate Answer grant.
 A paired device has a kind, fixed by the button the person pressed to make
 its code: a phone, a browser, or an assistant connected through the person's
 account. A browser gets `read` when it pairs, and Start work and Answer only by its

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { findingsRig } from './fixtures/findings-rig.js'
+import { findingsRig, FIX_AND_REVIEW } from './fixtures/findings-rig.js'
 
 /*
  * A review round with several reviewers is blind until it closes: what one
@@ -46,6 +46,23 @@ test('first finisher cannot leak through desk reads', async (t) => {
   const after = await f.rig.team.board(f.scope('seat-4'))
   assert.match(after, /SECRET-NOTE/)
   assert.deepEqual((await f.plane.readForSeat({ intent: fixCard!.id }, f.scope('seat-4'))).map((one) => one.id), [raised.id])
+})
+
+test('a completed review stays released while its rule waits for evidence', async (t) => {
+  const flow = FIX_AND_REVIEW
+    .replace('seed:', '  build: { kind: check, onRequest: true, run: "pnpm test", exits: { "0": pass }, otherwise: fail, timeout: 60 }\nseed:')
+    .replace('when: { any: [request-changes] }', 'when: { every: [approve], evidence: [{ check: "pnpm test" }] }')
+  const f = await findingsRig(t, { flow })
+  await f.finishFixer()
+  const [first] = f.cards('reviewer')
+  const candidate = await f.candidate(first!.id, 'seat-2')
+  await f.plane.raise({ ...raise(first!.id, candidate.id, 'Missing test'), blocking: false }, f.scope('seat-2'))
+  assert.equal((await f.plane.runView(f.run)).embargoed, true)
+  await f.finishReviews('approve')
+  const last = f.rig.flows.executionsFor(f.goal)[0]!.rounds.at(-1)
+  assert.equal(last?.state, 'waiting-evidence')
+  assert.equal((await f.plane.runView(f.run)).embargoed, false)
+  assert.deepEqual(f.rig.flows.blindRounds(f.goal), [])
 })
 
 test('review embargo holds agent channel too', async (t) => {

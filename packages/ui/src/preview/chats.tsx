@@ -3,6 +3,7 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { runtimeId, sessionId, sessionKey, turnId, itemId, type Session, type SessionSummary } from '@harnessdesk/protocol'
 import { App } from '../app/App'
+import { draftsOf, newSessionDraftKey } from '../state/drafts'
 import { only } from '../state/layout'
 import { StoreProvider } from '../state/context'
 import { previewStore, runtime } from './harness'
@@ -25,7 +26,12 @@ const store = previewStore({
   approvals: [], inbox: [], usage: [], chatsFolder: root, chatsFolderRoots: [root],
 })
 store.agentCatalog = async () => []
-store.clearDraftFolder = () => store.patch({ workspace: null, worktrees: [], draftPlace: { kind: 'chats' } })
+store.clearDraftFolder = () => {
+  // As the desk does it: a draft belongs to its project, so it moves with the choice.
+  const draft = newSessionDraftKey(store.getSnapshot())
+  draftsOf(store).moveLive(draft, newSessionDraftKey({ workspace: null, chatsFolderRoots: [root] }))
+  store.patch({ workspace: null, worktrees: [], draftPlace: { kind: 'chats' } })
+}
 store.setChatsFolder = async path => { store.patch({ chatsFolder: path ?? root, chatsFolderRoots: [root, '/demo/custom'] }); return true }
 const folder = { path: '/demo/custom', name: 'custom', lastOpenedAt: 1, git: null, repo: null }
 const request = store.transport.request.bind(store.transport)

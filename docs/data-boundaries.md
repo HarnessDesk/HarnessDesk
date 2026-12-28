@@ -36,6 +36,16 @@ checkout can read the log. Tool results enter the conversation like other
 command output. Clearing finished tasks, replacing an exited server, archiving
 or deleting its conversation, or quitting the host releases that buffer.
 
+## Failed first messages
+
+When a session fails to start after its draft is left, the desk keeps its
+message, attachments, and retry location in `failed-starts/` in the local host
+state folder. A local browser copy waits for the host's save acknowledgement.
+Retry sends the saved input to the chosen agent through the ordinary message
+queue. Sending or discarding removes the words and attachments and leaves a
+receipt so a repeated request cannot deliver the same message again.
+The host's start failure log records the operation and failure category.
+
 ## Plugin jobs and artifacts
 
 A Flow stores the frozen source, provider identities, operation and card
@@ -389,6 +399,11 @@ reason (`reason`, up to 10,000 characters); after the refusal the desk sends it
 to that session as the person's own message, in the running turn where the agent
 takes one and otherwise next, the way a deny with a reason on the desk's own
 card does, and refuses one on a Team seat's request.
+An MCP confirmation with no fields uses that same approval call. The phone and
+browser receive the server, tool and argument details if the whole request fits
+within 2,000 characters and passes the desk's secret and privacy checks. They
+can allow it once from the card or decline it. If any detail must be hidden, they
+can still decline and the allow decision stays on the desk.
 A thread read of an ordinary session carries the replies waiting in its queue:
 each one's id, its words scrubbed like transcript text and cut to 600
 characters (a photo is counted, never sent), its send time and whether it is
@@ -446,11 +461,16 @@ that sent it, what it was for and its short answer, and never the words. With
 Read it is sent a session's background tasks (each one's id, label, kind,
 state, command line, times and a one-line summary, never its output) and a
 review's findings (each one's title, text of at most 1,200 characters,
-category, state, round, and a repository-relative file and line). With Run it
-is sent, before a check is run again, that check's exact command and the commit
+category, state, round, and a repository-relative file and line). Waiting
+findings carry a flag and the list carries a decision stamp. With Run, phones
+and browsers send the Team id, stamp, once-only key and the short ids of
+findings to send back or dismiss. The host refuses remote security dismissals.
+With Run it is sent, before a check is run again, that check's exact command and the commit
 it would run at; a command that names a home folder or holds what reads as a
-key is not sent and not run from a phone. The Lead's timetable reaches a phone
-with each project's name in place of its folder's path.
+key is not sent and not run from a phone. The Lead's timetable and the Lead's
+window reach a phone with each project's name in place of its folder's path; a
+worker's request there keeps the command, file and working folder it asks about,
+which the person reads before answering.
 A paired browser (`docs/device-kinds.md`) is a device of its own kind, made
 with **Show link** and reaching this computer through the account's relay only.
 It is granted reading, and Start work and Answer only by the two switches on
@@ -472,9 +492,13 @@ off; `harnessdesk-host phone flows on` on a host with no window), a phone with R
 (`docs/phone-team.md`). It sends the project's name, the Flow's catalogue id, a
 revision, a goal of at most 2,000 characters and a key it made; never Flow
 text, seats or commands. It is sent, for the Flows it can start, each one's id,
-name, summary, role names with their ceilings, check names and person steps;
-and for a preview the desk's name, the agent and model each seat would get,
-each check's command as the Flow file has it (a Flow whose command names a
+revision, name, summary, role names with their ceilings, check names and person steps.
+For saved Flows it cannot start, only a phone gets `atComputer` with a cleaned
+name and reason (at most 80 and 240 characters respectively, up to 50 rows).
+No file name, id, revision, path or Flow text goes in those rows.
+For a preview it gets the desk's name, the agent and model each seat would get,
+each saved check's command or the project's suggested test command for Write
+and review (a Flow whose command names a
 home folder or holds what reads as a key, a cookie header or another
 credential is not offered to a phone, and neither is one whose file name is an
 address or key-shaped), the Flow's

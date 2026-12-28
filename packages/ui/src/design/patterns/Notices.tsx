@@ -289,7 +289,7 @@ const ActionButton = ({ action, variant, className }: { action: NoticeAct; varia
 )
 
 /**
- * The card at the foot of the sidebar. It holds every waiting message but
+ * The sidebar card holds every waiting message but
  * shows one, so the column never grows a stack; the pager says how many.
  */
 export const NoticeCard = ({
@@ -852,6 +852,8 @@ export const showToast = (
   // Absolute Undo deadlines do not pause when the person hovers a toast.
   if (how.expiresAt !== undefined) setTimeout(() => toast.dismiss(id), Math.max(0, how.expiresAt - Date.now()))
 }
+
+export const dismissToast = (id: string): void => { toast.dismiss(id) }
 
 /**
  * A result that takes a moment: one toast that says it is under way and then

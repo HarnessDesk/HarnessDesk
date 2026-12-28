@@ -210,6 +210,10 @@ interface Request {
  */
 export const toolGatewayListens = (platform: NodeJS.Platform = process.platform): boolean => platform !== 'win32'
 
+// The longest path every Node version accepts (sun_path needs a trailing null
+// byte). Newer versions take longer ones, so only a failed listen refuses one.
+export const TOOL_SOCKET_PATH_LIMIT = process.platform === 'linux' ? 107 : 103
+
 export class ToolGateway {
   #server: Server | null = null
   readonly listens: boolean
@@ -222,16 +226,36 @@ export class ToolGateway {
     this.listens = toolGatewayListens(options.platform)
   }
 
-  start(): void {
+  async start(): Promise<void> {
     if (!this.listens) return
     mkdirSync(dirname(this.socketPath), { recursive: true, mode: 0o700 })
     rmSync(this.socketPath, { force: true })
-    this.#server = createServer((socket) => this.#serve(socket))
-    // Bound owner-only: `listen` makes the socket before it returns, so the
-    // umask covers exactly that and nothing an agent inherits.
-    const umask = process.umask(0o177)
-    try { this.#server.listen(this.socketPath) }
-    finally { process.umask(umask) }
+    const server = createServer((socket) => this.#serve(socket))
+    this.#server = server
+    try {
+      await new Promise<void>((resolve, reject) => {
+        server.once('error', reject)
+        // Shutdown can close the socket before it reports that it is listening.
+        server.once('close', resolve)
+        // The socket is bound before listen returns, so no agent inherits this umask.
+        const umask = process.umask(0o177)
+        try {
+          server.listen(this.socketPath, () => {
+            server.off('error', reject)
+            server.off('close', resolve)
+            resolve()
+          })
+        } finally { process.umask(umask) }
+      })
+    } catch (error) {
+      if (this.#server === server) this.#server = null
+      const code = (error as NodeJS.ErrnoException).code
+      const length = Buffer.byteLength(this.socketPath)
+      if ((code === 'EINVAL' || code === 'ENAMETOOLONG') && length > TOOL_SOCKET_PATH_LIMIT) {
+        throw new Error(`The tool socket path is too long (${length} bytes; up to ${TOOL_SOCKET_PATH_LIMIT} always work). Shorten HARNESSDESK_HOME or TMPDIR.`, { cause: error })
+      }
+      throw new Error(`The tool socket could not listen. ${error instanceof Error ? error.message : String(error)}`, { cause: error })
+    }
   }
 
   /** Every bridge connected right now — ended by `stop`, which must not wait on an agent that has not hung up. */

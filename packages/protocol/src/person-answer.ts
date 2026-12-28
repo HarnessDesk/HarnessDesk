@@ -144,6 +144,7 @@ export const personAnswerWords = (outcome: string, merge: { readonly attempt: st
       desc: merge.destination ? `Merges ${landed && !landed.apart ? 'the rest of ' : ''}${what} into ${merge.destination.branch}, then records merged.` : 'Records merged once the attempt is on the branch it merges into.',
     }
   }
+  if (outcome === 'merged') return { title: 'Approve', desc: 'Records your approval. Merging is a separate action.' }
   if (outcome === 'accepted') return { title: 'Accept' }
   if (outcome === 'dropped' && stays) {
     return { title: 'Drop it', desc: landed?.whole ? `Records dropped. ${stays}.` : `Records dropped. ${stays}; ${landed?.apart ? 'the attempt is not merged, and its branch' : 'the rest is not merged, and the attempt’s branch'} is left as it is.` }
@@ -166,7 +167,7 @@ export const opensWords = (flow: Pick<FlowPolicy, 'roles'>, role: string): strin
 
 /** What a Run does after a person's answer, read from its own frozen Flow: the host's reply to the answer says nothing of it. */
 export const answerEffect = (flow: FlowPolicy, role: string, outcome: string | null, state: FlowExecution['state']): string => {
-  const said = outcome === null ? 'Marking it done' : stepName(outcome)
+  const said = outcome === null ? 'Marking it done' : outcome === 'merged' ? 'Approval' : stepName(outcome)
   // The engine decides a round only while its Run is running, so an answer to a Run that is not is only recorded.
   if (state === 'stalled') return `${said} is recorded, and no rule follows while this Run is stalled.`
   if (state !== 'running') return `${said} is recorded, and no rule follows: this Run is ${state}.`

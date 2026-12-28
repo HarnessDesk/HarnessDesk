@@ -504,3 +504,20 @@ it('names a file a shell command wrote from the repository root when the convers
   // Relative to the repository's top, which is above the conversation's folder.
   expect(review).toHaveBeenCalledWith(KEY, ['storefront/gen.ts'])
 })
+
+it('shows Redo on a remounted card when the host remembers the undo', async () => {
+  const { store, renderCard } = await rig([])
+  await act(async () => button('Undo')!.click())
+  expect(button('Redo')).toBeDefined()
+
+  vi.mocked(store.transport.request).mockResolvedValue({ sha: null, reverted: true })
+  await act(async () => root.render(null))
+  await act(async () => renderCard(TURN))
+
+  expect(button('Undo')).toBeUndefined()
+  expect(button('Redo')).toBeDefined()
+  expect(container.textContent).toContain('put back')
+  await act(async () => button('Redo')!.click())
+  expect(store.redoTurn).toHaveBeenCalledWith(TURN.id, KEY)
+  expect(button('Undo')).toBeDefined()
+})

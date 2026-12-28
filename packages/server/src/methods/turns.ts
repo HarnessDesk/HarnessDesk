@@ -3,6 +3,7 @@ import { isDueQueued, recordDeskInput, approvalId as makeApprovalId, sessionId a
 
 import type { AgentSession, HostParams, HostResult, TurnId } from '@harnessdesk/protocol'
 import type { HostContext, MethodsUnder } from './context.js'
+import { leaveArchiveToSend } from './sessions.js'
 
 /**
  * A typed answer names a question of the pending card that takes one. The
@@ -41,7 +42,7 @@ export async function sendTurn(ctx: HostContext, params: HostParams<'turn/send'>
 
 /** Shared ordinary queue dispatch. Only host callers can supply the effect receipt. */
 export async function queueTurn(ctx: HostContext, params: HostParams<'turn/queue'>, effectStarted?: EffectStarted,
-  admitLive?: DispatchAdmission<AgentSession>, person = false): Promise<HostResult<'turn/queue'>> {
+  admitLive?: DispatchAdmission<AgentSession>, person = false, releaseUnconfirmed = person): Promise<HostResult<'turn/queue'>> {
   ctx.sessions.assertDispatchable(params)
   const record = ctx.sessions.record(params)
   const personSeat = person ? ctx.queue.retiredPersonSeat(record) : null
@@ -58,12 +59,15 @@ export async function queueTurn(ctx: HostContext, params: HostParams<'turn/queue
   // A message timed for later always waits, and one already waiting for its
   // time holds only itself: an untimed message behind it still goes now.
   const now = Date.now()
-  if (params.sendAt === undefined && !ctx.queue.busy(record) && !record.queue.messages.some(message => isDueQueued(message, now))) {
+  const due = record.queue.messages.some(message => isDueQueued(message, now))
+  if (params.sendAt === undefined && !ctx.queue.busy(record) && !due) {
     await ctx.queue.sendNow(record, recordDeskInput(params.input), undefined, effectStarted, admitLive, personSeat)
     return { queuedId: null, sent: true }
   }
   admitLive?.assertDispatch?.()
-  const message = ctx.registry.enqueue(record, ctx.queue.nextId(), recordDeskInput(params.input), effectStarted, admitLive, personSeat ?? undefined, params.sendAt)
+  const message = ctx.registry.enqueue(record, ctx.queue.nextId(), recordDeskInput(params.input), effectStarted, admitLive, personSeat ?? undefined, params.sendAt, person)
+  // An admitted new reply can release an unconfirmed send when there was nothing due ahead of it.
+  if (!due && record.queue.unconfirmedSend && releaseUnconfirmed) ctx.registry.resumeQueue(record)
   // A refusal's reason is the answer to what the agent just asked, so it goes next: ahead of what was already waiting,
   // and past the hold that a turn the refusal itself ended would put on the queue. An agent that carries on after a
   // refusal is told why in the same turn where it takes a message during one; otherwise the turn's end sends it.
@@ -88,6 +92,8 @@ export async function stopAsPerson(ctx: HostContext, params: HostParams<'turn/in
   if (record && record.running.size !== 1) {
     throw Object.assign(new Error('More than one turn is active in this conversation. Open it in the app to stop it.'), { wireCode: 'refused' })
   }
+  // A stop aimed at one turn is always the person's own. Without one, Send now may be making room, so its caller says.
+  if (record) ctx.queue.stopHolds(record)
   ctx.computerStop?.(params.runtime, params.sessionId)
   const live = record?.live ?? await ctx.sessions.live(params)
   let undo: unknown
@@ -105,10 +111,16 @@ export async function stopAsPerson(ctx: HostContext, params: HostParams<'turn/in
  * one to end, the agent's background tasks, and the answer to an approval.
  */
 export const turnMethods = {
-  'turn/send': (ctx, params) => sendTurn(ctx, params, undefined, true),
+  'turn/send': async (ctx, params) => {
+    await leaveArchiveToSend(ctx, { runtime: params.runtime, sessionId: makeSessionId(params.sessionId) })
+    return sendTurn(ctx, params, undefined, true)
+  },
 
   'turn/steer': async (ctx, params) => {
-    await ctx.sessions.dispatch(params, live => live.steer(recordDeskInput(params.input), params.relayed === true ? { relayed: true } : undefined))
+    const input = recordDeskInput(params.input)
+    await ctx.sessions.dispatch(params, live => params.relayed === true
+      ? live.steer(input, { relayed: true })
+      : ctx.flows.withPersonSteer(params.runtime, params.sessionId, input, joinOnly => live.steer(input, joinOnly ? { joinOnly } : undefined)))
     return null
   },
 
@@ -120,7 +132,10 @@ export const turnMethods = {
     return null
   },
 
-  'turn/queue': (ctx, params) => queueTurn(ctx, params, undefined, undefined, true),
+  'turn/queue': async (ctx, params) => {
+    await leaveArchiveToSend(ctx, { runtime: params.runtime, sessionId: makeSessionId(params.sessionId) })
+    return queueTurn(ctx, params, undefined, undefined, true)
+  },
 
   'turn/queue/cancel': (ctx, params) => {
     const record = ctx.sessions.record(params)
@@ -159,17 +174,26 @@ export const turnMethods = {
     ctx.sessions.assertDispatchable(params)
     const record = ctx.sessions.record(params)
     const runtime = ctx.runtimes.resolve(params)
-    ctx.registry.releaseHolds(record, params.id)
     await ctx.queue.sendQueuedNow(record, params.id, {
       steer: ctx.runtimes.infoOf(runtime).capabilities.steer,
       stop: () => stopAsPerson(ctx, params),
+      admitted: () => ctx.registry.releaseHolds(record, params.id),
     })
     return null
   },
 
   'turn/queue/clear': (ctx, params) => {
     const record = ctx.sessions.record(params)
-    ctx.registry.clearQueue(record)
+    if (!params.onlyUnconfirmed) ctx.registry.clearQueue(record)
+    else if (record.queue.unconfirmedSend) {
+      const now = Date.now()
+      if (record.queue.messages.some(message => isDueQueued(message, now))) {
+        // A window can still show Dismiss after a scheduled reply becomes due.
+        ctx.queue.push(record)
+        throw Object.assign(new Error('A reply is due and is still waiting.'), { wireCode: 'refused' })
+      }
+      ctx.registry.resumeQueue(record)
+    }
     ctx.queue.push(record)
     return null
   },

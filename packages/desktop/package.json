@@ -2,7 +2,7 @@
   "name": "@harnessdesk/desktop",
   "productName": "HarnessDesk",
   "desktopName": "harnessdesk.desktop",
-  "version": "0.8.0-beta.6",
+  "version": "0.8.0-beta.7",
   "private": true,
   "description": "HarnessDesk for macOS, Windows and Linux.",
   "repository": {
@@ -19,6 +19,7 @@
     "dev": "node script/prepare-lead-node.mjs && node ../../script/brand-dev-electron.mjs && HARNESSDESK_LOG_LEVEL=debug electron .",
     "test": "node --test \"electron/*.test.mjs\" \"script/*.test.mjs\"",
     "test:cookie": "node script/browser-cookie-persistence.mjs",
+    "test:browser-input": "node script/browser-input-proof.mjs",
     "pack": "electron-builder --mac dir --publish never -c.mac.identity=- -c.mac.notarize=false -c.mac.hardenedRuntime=false",
     "smoke": "node script/smoke-packaged.mjs",
     "dist": "electron-builder --mac --publish never -c.mac.notarize=false",

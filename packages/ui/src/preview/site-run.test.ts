@@ -209,10 +209,10 @@ describe('the site Run', () => {
       expect(box.querySelector('[data-slot="team-overview"]')).not.toBeNull()
       await act(async () => button('Open task')!.click())
       expect(box.querySelector('[data-slot="team-board"]')).toBeNull()
-      expect(button('Merged')).toBeDefined()
-      await act(async () => button('Merged')!.click())
+      expect(button('Approve')).toBeDefined()
+      await act(async () => button('Approve')!.click())
       expect(run.stage).toBe('done')
-      expect(button('Merged')).toBeUndefined()
+      expect(button('Approve')).toBeUndefined()
       await act(async () => button('Work')!.click())
       await act(async () => button('Full record')!.click())
       for (const round of [3, 6]) {

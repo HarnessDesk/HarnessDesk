@@ -182,7 +182,7 @@ export const InstallPlugin = ({ onClose, source, purpose = 'source', pluginName,
       // Installed is not running: a plugin that did not start says so, and why.
       const state = store.getSnapshot().plugins.find(plugin => plugin.identity.id === inspected.id)?.state
       const done = project ? `${inspected.name} installed for this project.` : doneSentence(inspected, source, purpose)
-      if (state?.type === 'failed') store.notice('warning', `${done.replace(/\.$/, '')}, but not started. ${state.message}`)
+      if (state?.type === 'failed') store.pluginStartWarning(inspected.id, `${done.replace(/\.$/, '')}, but not started. ${state.message}`)
       else store.notice('info', done)
       if (inspected.update) void store.checkPluginUpdates(inspected.id)
       onClose()

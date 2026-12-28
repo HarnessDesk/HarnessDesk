@@ -59,16 +59,6 @@ describe('the queue in the store', () => {
     expect(request).toHaveBeenCalledWith('turn/queue/update', { runtime: RUNTIME, sessionId: 's1', id: 'q7', input })
   })
 
-  it('marks a refusal’s reason so the host sends it next, and leaves an ordinary message unmarked', async () => {
-    const request = vi.spyOn(store.transport, 'request').mockResolvedValue({ queuedId: 'q1', sent: false })
-    const reason: UserContent[] = [{ type: 'text', text: 'I declined that: use the cache' }]
-    const next: UserContent[] = [{ type: 'text', text: 'then run the tests' }]
-    await expect(store.queueDeclineReason(reason, KEY)).resolves.toBe(true)
-    await expect(store.queue(next, KEY)).resolves.toBe(true)
-    expect(request).toHaveBeenNthCalledWith(1, 'turn/queue', { runtime: RUNTIME, sessionId: 's1', input: reason, afterDeny: true })
-    expect(request).toHaveBeenNthCalledWith(2, 'turn/queue', { runtime: RUNTIME, sessionId: 's1', input: next })
-  })
-
   it('reports a refused steer and keeps its refusal reason visible', async () => {
     vi.spyOn(store.transport, 'request').mockRejectedValueOnce(new Error('turn already ended'))
     await expect(store.steer([{ type: 'text', text: 'keep this' }], KEY)).resolves.toBe(false)
@@ -96,6 +86,18 @@ describe('the queue in the store', () => {
       })
     })
   }
+
+  it('says a message may have arrived when the connection went before its answer', async () => {
+    const lost = (unanswered: boolean) => Object.assign(new Error('The connection to HarnessDesk was lost.'), unanswered ? { unanswered } : {})
+    vi.spyOn(store.transport, 'request').mockRejectedValueOnce(lost(true)).mockRejectedValueOnce(lost(false))
+    const refused = vi.fn()
+    await store.queue([{ type: 'text', text: 'keep this' }], KEY, undefined, refused)
+    await store.queue([{ type: 'text', text: 'keep this' }], KEY, undefined, refused)
+    expect(refused.mock.calls.map(([message]) => message)).toEqual([
+      'The connection to HarnessDesk was lost, and your message may have arrived. Look before you send it again.',
+      'The connection to HarnessDesk was lost.',
+    ])
+  })
 
   it('starts with nothing, and takes the whole list the host sends', () => {
     expect(store.getSnapshot().queues.size).toBe(0)
@@ -125,6 +127,14 @@ describe('the queue in the store', () => {
     const stored = store.getSnapshot().queues.get(KEY)
     expect(stored?.status).toBe('paused')
     expect(stored?.reason).toBe('The turn was stopped.')
+  })
+
+  it('keeps an unconfirmed send after the last reply leaves and clears it on dismissal', () => {
+    const held = { ...queue(), status: 'paused', unconfirmedSend: true, reason: 'Delivery could not be confirmed.' } as const
+    feed({ type: 'session/queue', sessionId: sessionId('s1'), queue: held })
+    expect(store.getSnapshot().queues.get(KEY)).toEqual(held)
+    feed({ type: 'session/queue', sessionId: sessionId('s1'), queue: queue() })
+    expect(store.getSnapshot().queues.has(KEY)).toBe(false)
   })
 
   it('keeps one conversation’s queue out of another’s', () => {

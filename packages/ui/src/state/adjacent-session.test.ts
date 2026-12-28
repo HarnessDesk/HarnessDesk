@@ -27,6 +27,31 @@ it('ignores replaced and closed reads, preserving main subject and never closing
   expect(request.mock.calls.some(([method]) => method === 'session/close' || method === 'turn/send')).toBe(false)
 })
 
+it('shows an archived conversation without taking it out of the archive, until the person works in it', async () => {
+  const id = sessionId('a'), key = sessionKey(runtime, id)
+  for (const how of [{ shown: true, reveal: false }, { restoring: true }, { preview: true }] as const) {
+    const store = new AppStore('ws://localhost:0/')
+    const request = vi.spyOn(store.transport, 'request').mockImplementation((async (method: string) =>
+      method === 'session/read' ? { ...body('a'), archived: true, keptArchived: true } : method === 'session/resume' ? body('a') : {}) as never)
+    await store.openSession(id, { runtime, ...how })
+    expect(request).toHaveBeenCalledWith('session/read', { runtime, sessionId: id })
+    expect(request.mock.calls.some(([method]) => method === 'session/resume')).toBe(false)
+    expect(store.getSnapshot().sessions.get(key)).not.toHaveProperty('keptArchived')
+    expect(store.getSnapshot().loadingSessions.has(key)).toBe(false)
+    store.reachFor(key)
+    await vi.waitFor(() => expect(request.mock.calls.filter(([method]) => method === 'session/resume')).toEqual([['session/resume', { runtime, sessionId: id }]]))
+  }
+})
+
+it('asks for a conversation the person picked as one they go back to', async () => {
+  const store = new AppStore('ws://localhost:0/'), id = sessionId('a')
+  const request = vi.spyOn(store.transport, 'request').mockImplementation((async (method: string) =>
+    method === 'session/read' || method === 'session/resume' ? body('a') : {}) as never)
+  await store.openSession(id, { runtime })
+  expect(request).toHaveBeenCalledWith('session/read', { runtime, sessionId: id, reopen: true })
+  expect(request.mock.calls.some(([method]) => method === 'session/resume')).toBe(true)
+})
+
 it('opens an adjacent transcript without asking the agent to resume it', async () => {
   const store = new AppStore('ws://localhost:0/'), id = sessionId('a')
   const request = vi.spyOn(store.transport, 'request').mockImplementation((async (method: string) => {

@@ -7,7 +7,9 @@ const object = (value: unknown): Record<string, unknown> =>
 export const usageLimits = (value: unknown): RateLimits | null => {
   const raw = object(object(value)['limits'])
   const account = typeof raw['account'] === 'string' ? raw['account'] : null
-  if (raw['planLimitsUnavailable'] === true) return { lanes: [], account, planLimitsUnavailable: true }
+  const accountIdentity = typeof raw['accountIdentity'] === 'string' && raw['accountIdentity'].length > 0 ? raw['accountIdentity'] : null
+  const identity = accountIdentity ? { accountIdentity } : {}
+  if (raw['planLimitsUnavailable'] === true) return { lanes: [], account, ...identity, planLimitsUnavailable: true }
   if (!Array.isArray(raw['lanes'])) return null
   const lanes: UsageLane[] = []
   for (const value of raw['lanes']) {
@@ -34,7 +36,7 @@ export const usageLimits = (value: unknown): RateLimits | null => {
   const plan = typeof raw['planType'] === 'string' ? raw['planType'] : null
   return { lanes, windows: lanes.map(lane => ({ label: lane.scope ? `${lane.label} · ${lane.scope}` : lane.label,
     usedPercent: Math.min(100, Math.max(0, lane.usedPercent)), windowMinutes: lane.windowMinutes, resetsAt: lane.resetsAt })),
-    account, planType: plan, ...(plan ? { planLabel: plan.charAt(0).toUpperCase() + plan.slice(1) } : {}),
+    account, ...identity, planType: plan, ...(plan ? { planLabel: plan.charAt(0).toUpperCase() + plan.slice(1) } : {}),
     fetchedAt: typeof at === 'number' && Number.isFinite(at) && at > 0 ? at : 0,
     staleAfterMs: 120_000, reached,
     ...(money ? { credits: money } : {}), billing: { kinds: money ? ['windows', 'metered'] : ['windows'] },

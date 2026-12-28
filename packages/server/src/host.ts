@@ -14,6 +14,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { copyToolArguments, localSessionCloseOrigin, PLUGIN_INDEX_PREFERENCE, recordDeskInput } from '@harnessdesk/protocol'
 import { firstAsk, namingOpeningOf, leadMessageWords, isLeadMessageSource, leadDisplayName, leadMessageKey, splitContextContent, wrapContext, type LeadChatControlList, type LeadChatHolder } from '@harnessdesk/protocol'
+import { QUEUED_SEND_UNCONFIRMED, QUEUED_SEND_UNCONFIRMED_MESSAGE, SERVER_PERMISSION_ENDED } from '@harnessdesk/protocol'
 import { canonicalTranscriptBody, LEAD_MEMORY_KIND_LABELS, PendingTranscript, type LeadMemoryView, type LeadWorkBoard, type LeadWorkProved } from '@harnessdesk/protocol'
 import { DescriptorCache, PendingSessionOverlay, recoveryDescriptor } from './recovery-descriptor.js'
 import { LeadChatControlStore, LeadChatHeldError } from './lead/chat-control.js'
@@ -66,8 +67,9 @@ import { createLeadMemoryTidier, runLeadMemoryTidy } from './lead/memory-tidy.js
 import { changesPhoneUsage, phoneLinkOff } from './phone-link.js'
 import { PhoneWorkspace, phoneSubject } from './phone-workspace.js'
 import { keepAsSettled, sendAsSettled } from './careful-start.js'
-import { PhoneWork, StartRefused, deskPhoneProjectRoots, phoneSessionModel, phoneSessionValues, phoneStartDefaults, type PhoneTeamRunSource } from './phone-work.js'
+import { PhoneWork, StartRefused, deskPhoneProjectRoots, phoneSessionModel, phoneSessionValues, phoneStartDefaults, type HeldDevice, type PhoneTeamRunSource } from './phone-work.js'
 import { folderName } from './phone-redact.js'
+import { teamAskWords } from './phone-thread.js'
 import { PhoneDone } from './phone-done.js'
 import { pacingPort } from './lead/pacing.js'
 import { leadContainsSecret } from './lead/secrets.js'
@@ -80,7 +82,8 @@ import { Walkthroughs } from './walkthrough.js'
 import { ReviewBase } from './review-base.js'
 import { queueTurn, sendTurn } from './methods/turns.js'
 import { startLogin } from './methods/runtimes.js'
-import { archiveConversation, createConversation, removeUnsent, unplacedHelper } from './methods/sessions.js'
+import { archiveConversation, createConversation, leaveArchive, removeUnsent, unplacedHelper } from './methods/sessions.js'
+import { createSessionWorktree } from './methods/worktrees.js'
 import { readProcessParents, startedByAgent } from './own-agents.js'
 import { AgentDownError, isRuntimeDown } from './reopen-again.js'
 import { readProcessTable, resourcesFromProcessTable } from './runtime-resources.js'
@@ -113,6 +116,7 @@ import {
   BROWSER_RETURNED,
   DESK_TOOL_CEILINGS,
   deskContextContent,
+  declinedWithReason,
   APPROVAL_EXPIRED,
   approvalId as makeApprovalId,
   FLOW_BOARD_TOOL_NAMES,
@@ -146,6 +150,7 @@ import {
   type NoticeItem,
   type SeatCeiling,
   currentTurn,
+  turnWasStopped,
   cardsInPlay,
   cardsLeftBehind,
   flowStepOf,
@@ -289,7 +294,7 @@ import { Assistants } from './assistants.js'
 import { McpStarts } from './mcp-starts.js'
 import { PHONE_STARTS_OFF, PhoneStarts } from './phone-starts.js'
 import { browserRefusalWords } from './browser-desk.js'
-import { PhoneActs, steerRejection } from './phone-acts.js'
+import { agentRefused, PhoneActs, steerRejection } from './phone-acts.js'
 import { deviceKindsOf, savedDeviceKinds, withDeviceKinds, type DeviceKinds } from './linked-devices.js'
 import type { HarnessDeskAccountStatus } from '@harnessdesk/protocol'
 import type { AssistantProjects } from './assistant-device.js'
@@ -426,7 +431,7 @@ import type { UsageSample } from './ledger/insight.js'
 import { InsightContexts } from './insight/context.js'
 import { within } from './seat-reads.js'
 import { expectedRecentFolderPath, recoverRecentWorkspaceFolder } from './workspace-recovery.js'
-import { CONFINE_DEADLINE_MS, LocalFiles, WORKSPACE_FOLDER_TIMEOUT_MS, assertAbsolute, captureWorkspace, changedWorkspaceFolder, confine, directFolderPath, isMissingWorkspaceFileError, measureWorkspaceFolder, outsideEveryWorkspace, readWorkspaceFolder, rootHeld, sameWorkspaceFolder, verifyWorkspaceSelection, volumeSilent } from './workspace.js'
+import { CONFINE_DEADLINE_MS, LocalFiles, WORKSPACE_FOLDER_TIMEOUT_MS, assertAbsolute, captureWorkspace, changedWorkspaceFolder, confine, confineWorkspaceAction, directFolderPath, isMissingWorkspaceFileError, measureWorkspaceFolder, outsideEveryWorkspace, readWorkspaceFolder, rootHeld, sameWorkspaceFolder, verifyWorkspaceSelection, volumeSilent } from './workspace.js'
 import { dispatch, TERMINAL_CHIP, type HostContext } from './methods/index.js'
 import { startGoal } from './methods/flows.js'
 import { ASKS_IN_A_TASK } from './client-plugins.js'
@@ -661,6 +666,12 @@ const ASSISTANT_TOOL_MS = 5 * 60_000
  */
 const RETRY_DELAYS_MS: readonly number[] = [250, 500, 1_000, 2_000, 3_000, 5_000]
 type UnavailableReason = Extract<RuntimeHealth, { readonly state: 'unavailable' }>['reason']
+/** What a person can put right in a terminal: no program, one that would not answer, one too old. */
+const FIXED_IN_A_TERMINAL: readonly UnavailableReason[] = ['notInstalled', 'unreadable', 'versionTooOld']
+const unavailableFor = (runtime: AgentRuntime, reasons: readonly UnavailableReason[]): boolean => {
+  const health = runtime.health()
+  return health.state === 'unavailable' && reasons.includes(health.reason)
+}
 const HELD_ALLOW = 'allow'
 const HELD_REFUSE = 'refuse'
 
@@ -822,7 +833,7 @@ export interface HostOptions {
   readonly pluginReload?: PluginReloadSwitch
   readonly state?: StateStore
   /** Bootstrap starts the shared tool socket only after this host owns the home. */
-  readonly startToolGateway?: () => void
+  readonly startToolGateway?: () => void | Promise<void>
   /**
    * Opens a native directory picker. `start` is the folder it opens in, and `title` and
    * `buttonLabel` say what the choice is for (the dialog asks for a project folder otherwise).
@@ -872,9 +883,10 @@ export interface HostOptions {
   readonly retryDelaysMs?: readonly number[]
   /**
    * Reads the PATH again and makes it this process's own, for a person who has
-   * just installed something. Absent, the PATH stays as it is.
+   * just installed something. `agentMissing` says that a runtime here has no
+   * program it could run. Absent, the PATH stays as it is.
    */
-  readonly refreshPath?: () => Promise<unknown>
+  readonly refreshPath?: (agentMissing: boolean) => Promise<unknown>
   /** How long a runtime can remain unused before its process is stopped. */
   readonly idleStopMs?: number
   /** How long a finished Seat stays quiet before its live handle is released. */
@@ -1081,7 +1093,10 @@ const findingDecisionRefusal = (store: GoalStore, goal: string): string | null =
 }
 
 /** A conversation an agent's program held as it went away, and whether it was in a turn. */
-interface OpenConversation { readonly id: string; readonly cutOff: boolean }
+interface OpenConversation { readonly id: string; readonly cutOff: boolean; readonly runningTurns: readonly TurnId[] }
+
+/** One explicit Send now owns its row until it is tried or withdrawn. */
+type QueuedNow = { readonly id: string; ready: boolean }
 
 export class Host {
   /** Desktop restores only a known conversation or a retained legacy lane profile. */
@@ -1136,14 +1151,13 @@ export class Host {
    * How many conversations and Lead runs still have work under way: a turn,
    * a queued message, a background task, or a run that is not finished. The
    * shell asks when the person quits with "Keep agents running" on, and quits
-   * for real once this reaches zero. A turn waiting on an approval counts. A
-   * message timed for later does not until its time comes: it is sent only
-   * while HarnessDesk runs, and a quit drops it like any other queued message.
+   * for real once this reaches zero. A turn waiting on an approval counts.
+   * A queued message counts once it is due and the queue can drain.
    */
   workInProgress(): number {
     // `isStoppable`, not `isBusy`: a conversation whose own turn ended while its sub-agents work is still working.
     const conversations = this.registry.all().filter(record => record.running.size > 0 || isStoppable(record.session) ||
-      hasDueQueued(record) || record.tasks.some(task => task.state === 'running')).length
+      (record.queue.status !== 'paused' && hasDueQueued(record)) || record.queue.messages.some(message => message.state === 'sending') || record.tasks.some(task => task.state === 'running')).length
     return conversations + this.#flows.underway()
   }
 
@@ -1639,6 +1653,18 @@ export class Host {
     this.registry.onBodyChanged(record => {
       if (!this.#runtimeFolds.has(recordKey(record))) this.#invalidateTranscriptCache(record)
       this.#rootsJudge.judge(record)
+    })
+    this.registry.onQueueChanged((record, previous) => {
+      if (this.#disposed || (record.queue.status !== 'paused' && previous.status !== 'paused')) return
+      // Dispatch admissions belong to the original process. Only replies from the person can be kept.
+      const messages = record.queue.messages.filter(message => message.person && message.state === 'queued' &&
+        !message.fixed && !this.registry.queuedAdmission(record, message.id))
+      const held = messages.flatMap(({ id }) => {
+        const hold = this.registry.queuedHold(record, id)
+        return hold ? [{ id, ...(hold.sender === undefined ? {} : { sender: hold.sender }) }] : []
+      })
+      try { this.#sessionIndex.savePausedReplies(record.runtime, record.session.id, { ...record.queue, messages }, held) }
+      catch { this.#logger.warn('a paused reply could not be saved') }
     })
     this.registry.onHandleRetired((record, hadTasks) => {
       if (this.#disposed) return
@@ -2329,7 +2355,7 @@ export class Host {
         return this.#goals.openLegacySeat(input)
       },
       releaseGoalSeat: (goal, seat) => this.#goals.release(goal, seat),
-      order: (runtime, sessionId, text) => this.#orderSeat(runtime, sessionId, text),
+      order: async (runtime, sessionId, text) => { await this.#orderSeat(runtime, sessionId, text) },
       reseat: async (runtime, sessionId, seat) => {
         const live = await this.#teamLive(runtime as RuntimeId, sessionId)
         await this.#applySeatPicks(live, seat)
@@ -2389,6 +2415,21 @@ export class Host {
         } catch { return resolved }
       },
       branchHeadOf: (cwd, branch) => tipOf(cwd, branch),
+      branchWorkFor: async (goal, branch, revision, startedBranch) => {
+        const state = this.#goalState(goal)
+        const root = await this.#confineGitRoot(state.cwd ?? state.root)
+        const refs = await gitHistory.refs(root)
+        if (!refs) return null
+        const source = refs.branches.find(one => one.name === branch)
+        const anchor = startedBranch && refs.branches.some(one => one.name === startedBranch) ? startedBranch : refs.branch
+        const destination = mergeBranchFor(anchor, refs.branches.map(one => one.name), branch)
+        const base = refs.branches.find(one => one.name === destination)?.sha
+        if (!source || !destination || !base || destination === branch ||
+            !await isAncestor(root, revision, source.sha) || await isAncestor(root, revision, base)) return null
+        // Squashed or picked over there already: the same files under another commit.
+        const trees = (await this.#frontDoorContext.git(root, ['rev-parse', `${revision}^{tree}`, `${base}^{tree}`])).trim().split('\n')
+        return trees[0] === trees[1] ? null : { branch, revision, destination, base }
+      },
       mergeInto: async (goal, attempt) => {
         const state = this.#goalState(goal)
         const refs = await gitHistory.refs(await this.#confineGitRoot(state.cwd ?? state.root))
@@ -2449,7 +2490,7 @@ export class Host {
       goalSentence: (goal) => { try { return this.#goalStore.read(goal).goal.sentence } catch { return null } },
       order: async (seat, text) => {
         try {
-          await this.#orderSeat(seat.session.runtime, seat.session.sessionId, text)
+          return await this.#orderSeat(seat.session.runtime, seat.session.sessionId, text)
         } catch (error) {
           // An agent names its own exit in its own way; whether its program is up is the same question for all of them.
           const health = this.#runtimes.get(seat.session.runtime as RuntimeId)?.health().state
@@ -2458,11 +2499,19 @@ export class Host {
       },
       busy: (seat) => {
         const record = this.registry.get(seat.session.runtime as RuntimeId, makeSessionId(seat.session.sessionId))
-        return record ? this.#queueBusy(record) : false
+        if (!record || !this.#queueBusy(record)) return false
+        // Busy only with words on their way: should they be refused, no turn will end and bring the Run back here.
+        if (!isBusy(record.session)) this.#recoverAfterSend.add(recordKey(record))
+        return true
       },
       lastTurn: (seat) => {
         const last = this.registry.get(seat.session.runtime as RuntimeId, makeSessionId(seat.session.sessionId))?.session.turns.at(-1)
         return last ? String(last.id) : null
+      },
+      hasTurn: (seat, turn) => {
+        const record = this.registry.get(seat.session.runtime as RuntimeId, makeSessionId(seat.session.sessionId))
+        // A start can still be watched while the conversation's history is out of memory.
+        return record !== undefined && (record.watched.has(turn as TurnId) || record.session.turns.some(one => one.id === turn))
       },
       agentState: (seat) => {
         const health = this.#runtimes.get(seat.session.runtime as RuntimeId)?.health()
@@ -2506,7 +2555,19 @@ export class Host {
       laneOf: (seat) => this.#lanes.forSeat(seat.id),
       holdLeadSeat: async (seat, level) => (await this.#holdSeat(seat.session.runtime, seat.session.sessionId, level)).ceiling.hold === 'held',
       reseat: async (seat) => {
-        const live = await this.#teamLive(seat.session.runtime as RuntimeId, seat.session.sessionId)
+        const runtime = seat.session.runtime as RuntimeId
+        const live = await this.#teamLive(runtime, seat.session.sessionId).catch((error: unknown) => {
+          // A failed start can cancel the open before it gets to report why.
+          const health = this.#runtimes.get(runtime)?.health()
+          const failed = health?.state === 'unavailable' && isProgramFailure(health.reason)
+          if (health?.state === 'unavailable' && (failed || health.reason === 'crashed')
+            && (error instanceof OpenUnavailableError || isRuntimeDown(error))) {
+            const message = `The agent ${failed ? 'could not be started' : 'is not running'}: ${health.message}`
+            if (health.reason === 'versionTooOld') throw new Error(message, { cause: error })
+            throw new AgentDownError(message)
+          }
+          throw error
+        })
         await this.#applySeatPicks(live, seat.seat)
         return this.#labelOf(seat.seat.runtime, live.options())
       },
@@ -2539,6 +2600,7 @@ export class Host {
         cwd, before, message, this.#runtimes.get(seat.session.runtime)?.info.presentation.coAuthor ?? null, this.#commitCoAuthor(),
       ),
       runCheck: (command, where, card) => this.#evidence.runFlowCheck(command, where, card),
+      checkResults: (goal, card) => this.#evidence.checkResults(goal, card),
       assertCheckCleanup: (goal, card) => this.#evidence.assertFlowCheckCleanup(goal, card),
       // A fresh detached checkout for one `run_check`, git hardened, removed after (#1082).
       checkoutAt: async (cwd, at, options) => {
@@ -3942,7 +4004,7 @@ export class Host {
     this.#runtimeSubscriptions.delete(id)
     this.#catalogs.forget(id)
     this.#runtimes.delete(id)
-    const forgottenHistory = this.#usageService.forgetHistory(id)
+    const forgottenHistory = this.#usageService.unregister(id)
     this.#runtimeSources.delete(String(id))
     this.#discoveringRuntimes.delete(String(id))
     this.#discoveryOnlyRuntimes.delete(String(id))
@@ -4160,7 +4222,8 @@ export class Host {
       this.#logger.warn('could not apply the saved proposed API choice to plugins', { error: String(error) })
     })
     if (this.#disposed) return
-    this.options.startToolGateway?.()
+    await this.options.startToolGateway?.()
+    if (this.#disposed) return
     if (this.#leadEnabled === true) await cleanupLeadClientDoors(this.#state.directory).catch(() => {
       this.#leadListenersAvailable = false
       this.#logger.warn('Lead listener cleanup is unavailable; ordinary desk startup continues')
@@ -4296,6 +4359,8 @@ export class Host {
     // wearing its agent's name and settle only on the next refresh.
     await this.#names.load()
     await this.#lastPicks.load()
+    if (this.#disposed) return
+    await this.#restorePausedReplies()
     if (this.#disposed) return
     for (const state of this.#team.states()) this.#indexTeam(state)
     this.#sessionIndexSeed = this.#sessionIndex.seed(this.#state.directory, {
@@ -4435,7 +4500,8 @@ export class Host {
    */
   async #lookAgain(): Promise<void> {
     if (this.#disposed) return
-    await (this.#readingPath ??= Promise.resolve().then(() => this.options.refreshPath?.()).then(() => {}, (error: unknown) => {
+    const missing = (): boolean => [...this.#runtimes.values()].some((runtime) => unavailableFor(runtime, FIXED_IN_A_TERMINAL))
+    await (this.#readingPath ??= Promise.resolve().then(() => this.options.refreshPath?.(missing())).then(() => {}, (error: unknown) => {
       this.#logger.warn('reading the PATH again failed', { error: error instanceof Error ? error.message : String(error) })
     }).finally(() => { this.#readingPath = null; this.#beginLook() }))
   }
@@ -4449,7 +4515,7 @@ export class Host {
     const look = async (): Promise<void> => {
       do {
         this.#lookOnceMore = false
-        await this.#askAgain(['notInstalled', 'unreadable', 'versionTooOld'], 'the person came back to the window', true)
+        await this.#askAgain(FIXED_IN_A_TERMINAL, 'the person came back to the window', true)
       } while (this.#lookOnceMore && !this.#disposed)
     }
     this.#lookingAgain = look().catch((error: unknown) => {
@@ -4510,10 +4576,7 @@ export class Host {
       if (this.#startingRuntimes.has(id)) await this.#startOne(runtime)
       // Still going after the deadline: left alone. Asking joins it, so there is nothing to ask.
       if (this.#disposed || this.#startingRuntimes.has(id)) return
-      const waiting = (): boolean => {
-        const health = runtime.health()
-        return health.state === 'unavailable' && reasons.includes(health.reason)
-      }
+      const waiting = (): boolean => unavailableFor(runtime, reasons)
       if (!waiting()) return
       if (onlyIfFound && runtime.canRunProgram) {
         const found = await runtime.canRunProgram().catch(() => false)
@@ -4988,7 +5051,8 @@ export class Host {
   #conversationWorking(record: SessionRecord): boolean {
     const key = recordKey(record)
     return record.running.size > 0 || record.approvals.size > 0 || record.tasks.some(task => task.state === 'running') ||
-      this.#queueBusy(record) || this.#draining.has(key) || (this.#sessionActivity.get(key) ?? 0) > 0
+      this.#queueBusy(record) || this.#draining.has(key) || (this.#sessionActivity.get(key) ?? 0) > 0 ||
+      this.#flows.orderPending(record.runtime, record.session.id)
   }
 
   /**
@@ -5140,9 +5204,10 @@ export class Host {
       if (record.running.size === 0) continue
       // One record that will not cut must not stop the quit for the others.
       try {
+        const awaiting = new Set([...record.approvals.values()].flatMap((ask) => ask.type === 'command' && ask.kind !== 'stdin' && ask.itemId ? [String(ask.itemId)] : []))
         for (const id of [...record.running]) {
           const turn = record.session.turns.find((entry) => entry.id === id)
-          if (turn) this.registry.apply(record.runtime, { type: 'turn/completed', sessionId: record.session.id, turn: cutTurn(turn, now) })
+          if (turn) this.registry.apply(record.runtime, { type: 'turn/completed', sessionId: record.session.id, turn: cutTurn(turn, now, undefined, awaiting) })
           record.running.delete(id)
           // What it changed before the cut goes into the run record too; the quit waits for the line below.
           if (turn) this.#recordTurnFiles(record, String(id))
@@ -5683,7 +5748,8 @@ export class Host {
       cwd: async (runtime, id) => this.registry.get(runtime, id)?.session.cwd ?? this.#sessionIndex.get(runtime, id)?.cwd ?? null,
       live: (runtime, id) => {
         const held = this.registry.get(runtime, id)
-        return { approvalWaiting: (held?.approvals.size ?? 0) > 0, failed: held?.session.status.type === 'error', queuePaused: held?.queue.status === 'paused' && held.queue.messages.length > 0, queued: held !== undefined && hasDueQueued(held), running: (held?.running.size ?? 0) > 0, waiting: (held?.approvals.size ?? 0) > 0 || held?.queue.status === 'paused' && held.queue.messages.length > 0,
+        const queuePaused = held?.queue.status === 'paused'
+        return { approvalWaiting: (held?.approvals.size ?? 0) > 0, failed: held?.session.status.type === 'error', queuePaused, unconfirmedSend: held?.queue.unconfirmedSend === true, queued: held !== undefined && hasDueQueued(held), running: (held?.running.size ?? 0) > 0, waiting: (held?.approvals.size ?? 0) > 0 || queuePaused,
           // A chat the host no longer holds, after a restart, keeps the stop its kept transcript ended on.
           stopped: held ? held.session.turns.at(-1)?.status === 'interrupted' : this.#transcripts.lastTurnStopped(runtime, id),
           // The latest turn, so the work ledger matches a stop to the turn it was for.
@@ -6149,7 +6215,7 @@ export class Host {
       readChatEffectQueued: () => this.#leadChats?.effectsQueued ?? false,
       service: this.#leadService, project, model: options.model ?? LEAD_MESSAGES_DEFAULTS.model,
       now: () => Date.now(), nextId: () => `lead-card-${randomUUID()}`, push: notification => this.#push(notification),
-      publishResult: (card, decision, contract) => follow.accept(card, decision, contract),
+      publishResult: (card, decision, contract, requireRunning) => follow.accept(card, decision, contract, requireRunning),
       reclaimBranch: (card, decision) => follow.reclaim(card, decision),
       readPersonActions: () => personActions.read(),
       readPresence: () => leadPresence,
@@ -6777,7 +6843,7 @@ export class Host {
         // host holds it to: the registry's copy has none a person set, and may hold one an agent echoed back.
         sessions: this.registry.snapshot()
           .filter((session) => !this.#consulting.has(sessionKey(session.runtime, session.id)))
-          .map((session) => this.#withQuietFact(grantedSession(this.#withTestCommit(session), (at) => this.#grantViewOf(String(at.runtime), String(at.sessionId))))),
+          .map((session) => grantedSession(this.#conversationProjection(session), (at) => this.#grantViewOf(String(at.runtime), String(at.sessionId)))),
         // What each conversation has waiting. A reloading client must get this
         // back: a queue that vanished on ⌘R would be the very bug queueing
         // exists to fix.
@@ -6913,7 +6979,7 @@ export class Host {
     return this.#call(method, params)
   }
 
-  async #call<M extends HostMethodName>(method: M, params: HostParams<M>, context = this.#context): Promise<HostResult<M>> {
+  async #call<M extends HostMethodName>(method: M, params: HostParams<M>, context = this.#context, reasonAdmission?: EffectStarted): Promise<HostResult<M>> {
     if (method === 'session/read' || method === 'session/list' || method === 'session/index' || method === 'session/search')
       this.#quietRuns.reconcileWake()
     if (method === 'approval/respond') {
@@ -6981,29 +7047,56 @@ export class Host {
     const answering = method === 'approval/respond' && this.#phoneWork
       ? this.registry.get((params as HostParams<'approval/respond'>).runtime, (params as HostParams<'approval/respond'>).sessionId)
         ?.approvals.get(String((params as HostParams<'approval/respond'>).approvalId)) : undefined
-    // A no to a Team member's request is kept in the Team's record: the card that asked leaves once answered.
-    // Read before the answer goes, while the approval is still held; written only once it went.
-    const declining = method === 'approval/respond' ? (() => {
-      const answered = params as HostParams<'approval/respond'>
-      const request = declinedRequest(this.registry.get(answered.runtime, answered.sessionId)?.approvals.get(String(answered.approvalId)), answered.decision)
-      return request ? { runtime: answered.runtime, sessionId: answered.sessionId, request } : null
-    })() : null
+    // Take the reason's place in relation to Stop before the decision can reach the agent.
+    const answered = method === 'approval/respond' ? params as HostParams<'approval/respond'> : undefined
+    const approvalRecord = answered && this.registry.get(answered.runtime, answered.sessionId)
+    const pendingApproval = answered && approvalRecord?.approvals.get(String(answered.approvalId))
+    const reason = answered?.reason
+    const reasonStop = reason !== undefined && approvalRecord ? this.#queueStops.get(approvalRecord) : undefined
+    const request = answered && declinedRequest(pendingApproval, answered.decision)
     try {
+      if (answered && reason !== undefined && pendingApproval) {
+        const decision = answered.decision
+        if (!reason.trim() || decision.type !== 'option' || !('options' in pendingApproval) ||
+            !pendingApproval.options.some(option => option.id === decision.optionId && option.intent === 'deny')) {
+          throw Object.assign(new Error('A reason goes with a deny only.'), { approvalNotDelivered: true })
+        }
+      }
       const result = await dispatch(context, method, params)
       // Opened, or its body read: a job notice that waited for somewhere to go can go now.
       if ((method === 'session/resume' || method === 'session/read') && typeof address?.runtime === 'string' && typeof address.sessionId === 'string') {
         this.#jobNotices.nudge(address.runtime, address.sessionId)
       }
       if (method === 'approval/respond' && result !== null) return result
-      if (declining) {
-        try { this.#team.recordDeclined(declining.runtime, declining.sessionId, declining.request) }
+      if (answered && request) {
+        try { this.#team.recordDeclined(answered.runtime, answered.sessionId, request) }
         catch (error) { this.#logger.warn('a Team could not record a declined request', { error: error instanceof Error ? error.name : 'error' }) }
       }
-      if (answering) {
-        const answered = params as HostParams<'approval/respond'>
+      if (answering && answered) {
         // Bookkeeping for the phone after the answer went: a failure here never fails an answer that was given.
         try { this.#phoneWork?.answeredElsewhere(answered.runtime, answered.sessionId, answering) }
         catch (error) { this.#logger.warn('a phone could not be told an approval was answered', { error: error instanceof Error ? error.name : 'error' }) }
+      }
+      if (answered && reason !== undefined) {
+        try {
+          this.#assertDispatchable(answered)
+          if (!pendingApproval || !approvalRecord || this.registry.get(answered.runtime, answered.sessionId) !== approvalRecord) {
+            throw new Error('The conversation changed before the reason could be queued.')
+          }
+          const personSeat = this.#retiredPersonSeat(approvalRecord)
+          const input = recordDeskInput([{ type: 'text', text: declinedWithReason(reason) }])
+          const message = this.registry.enqueue(approvalRecord, this.#nextQueuedId(), input,
+            reasonAdmission, undefined, personSeat ?? undefined, undefined, true)
+          if (this.#queueStops.get(approvalRecord) !== reasonStop) {
+            this.registry.pauseQueue(approvalRecord, STOPPED_TURN)
+            this.#pushQueue(approvalRecord)
+          } else {
+            const steer = this.#runtime(answered).info.capabilities.steer
+            await this.#refusalReasonNext(approvalRecord, message.id, steer)
+          }
+        } catch {
+          return { outcome: 'reasonUnsent' } as HostResult<M>
+        }
       }
       return result
     }
@@ -7971,7 +8064,7 @@ export class Host {
     if (!runtime) return { answer: null, gaps: [`${seat.seatLabel}'s transcript is unavailable.`] }
     let session: Session
     try {
-      session = await this.#read(runtime, makeSessionId(seat.session.sessionId))
+      session = await this.#read(runtime, makeSessionId(seat.session.sessionId), undefined, true)
     } catch {
       return { answer: null, gaps: [`${seat.seatLabel}'s transcript is unavailable.`] }
     }
@@ -8102,7 +8195,11 @@ export class Host {
   }
 
   async #interruptLive(runtime: RuntimeId, live: AgentSession): Promise<void> {
-    const stopped = this.#quietRuns.stopped(sessionKey(runtime, live.id))
+    const key = sessionKey(runtime, live.id)
+    if (this.#sendingNow.get(key)?.queued && !this.registry.get(runtime, live.id)?.running.size) {
+      throw new Error('A queued reply is still starting. Try Stop again once it has started.')
+    }
+    const stopped = this.#quietRuns.stopped(key)
     this.#turnSignals.stop(runtime, live.id)
     await live.interrupt()
     stopped()
@@ -8268,6 +8365,10 @@ export class Host {
    */
   /** A seat's own recovery when its turn ends: its card handed back, and a release waiting on it answered. */
   #recoverSeat(runtime: RuntimeId, sessionId: string): void {
+    const key = sessionKey(runtime, sessionId)
+    // Words on their way keep the seat busy. If they start no turn, nothing else would look at the card again.
+    if (this.#draining.has(key) || this.#sendingNow.has(key)) this.#recoverAfterSend.add(key)
+    else this.#recoverAfterSend.delete(key)
     void this.#flows.reArm(runtime, sessionId).catch((error: unknown) => {
       if (!this.#disposed) this.#logger.warn('a Seat could not be re-armed after its turn', { runtime, session: sessionId, error: String(error) })
     })
@@ -8276,20 +8377,18 @@ export class Host {
     this.#flows.retryRelease(runtime, sessionId)
   }
 
-  /**
-   * Conversations open in an agent's program that is going away, and whether
-   * each was in a turn: read before the registry lets go of them, since no
-   * turn end follows and a Run's Seat would wait for one for ever (#2935).
-   */
+  /** Take the running turn IDs before detach clears them. An accepted order can still be out on a closed pane. */
   #openIn(runtime: RuntimeId, records: Iterable<SessionRecord | undefined>): readonly OpenConversation[] {
-    return [...records].flatMap((record) => record?.runtime === runtime && record.live
-      ? [{ id: String(record.session.id), cutOff: record.running.size > 0 || this.#queueBusy(record) }] : [])
+    return [...records].flatMap((record) => {
+      if (record?.runtime !== runtime || (!record.live && !this.#flows.orderPending(runtime, record.session.id))) return []
+      return [{ id: String(record.session.id), cutOff: record.running.size > 0 || this.#queueBusy(record), runningTurns: [...record.running] }]
+    })
   }
 
   #recoverStopped(runtime: RuntimeId, open: readonly OpenConversation[]): void {
     if (this.#disposed) return
-    for (const { id, cutOff } of open) {
-      void this.#flows.agentStopped(runtime, id, cutOff).catch((error: unknown) => {
+    for (const { id, cutOff, runningTurns } of open) {
+      void this.#flows.agentStopped(runtime, id, cutOff, runningTurns).catch((error: unknown) => {
         if (!this.#disposed) this.#logger.warn('a Seat could not be handed its card after its agent stopped', { runtime, session: id, error: String(error) })
       })
       if (cutOff) this.#flows.retryRelease(runtime, id)
@@ -8743,6 +8842,8 @@ export class Host {
       sessionIndex: {
         simulatorStatus: udid => this.#sessionIndex.simulatorStatus(udid),
         removeSimulator: (udid, remove) => this.#sessionIndex.removeSimulator(udid, remove),
+        turnReverted: (runtime, id, turn) => this.#sessionIndex.turnReverted(runtime, id, turn),
+        setTurnReverted: (runtime, id, turn, reverted) => this.#sessionIndex.setTurnReverted(runtime, id, turn, reverted),
         worked: () => this.#sessionIndex.worked(),
         list: (params) => {
           const page = this.#listSessionIndex(params)
@@ -8797,6 +8898,8 @@ export class Host {
           this.#flushSessionIndex(runtime, id)
           this.#sessionIndex.setTitle(runtime, id, title)
         },
+        archived: (runtime, id) => this.#sessionIndex.get(runtime, id)?.archived === true,
+        confirmArchived: (runtime, id, archived) => this.#sessionIndex.confirmArchived(runtime, id, archived),
         setArchived: (runtime, id, archived) => {
           this.#flushSessionIndex(runtime, id)
           this.#indexArchiveChanges.set(String(sessionKey(runtime, id)), (this.#indexArchiveChanges.get(String(sessionKey(runtime, id))) ?? 0) + 1)
@@ -8867,7 +8970,10 @@ export class Host {
       terminals: this.#terminals,
       servers: this.#servers,
       jobs: this.#jobs,
-      allowServersOutsideSandbox: async (runtime, id, command, asked) => {
+      allowServersOutsideSandbox: async (caller, command, asked) => {
+        const { runtime, sessionId: id } = caller
+        // Other items in the turn may belong to the same tool batch or to a helper.
+        // Only the requesting call's lifetime can withdraw the launch choices.
         // Stop ends the tool call that asks, and its card goes with it. A turn that ends by itself does not: a helper can outlast it.
         const stopped = this.#turnSignals.stopSignalFor(runtime, id)
         const signal = AbortSignal.any([asked, ...(stopped.aborted ? [] : [stopped])])
@@ -8885,7 +8991,7 @@ export class Host {
             { id: 'standing', label: 'Allow for this conversation', intent: 'approveAlways', grant: 'session-tool' },
             { id: HELD_REFUSE, label: 'Refuse', intent: 'deny' },
           ],
-        }, this.options.heldWaitMs ?? 10 * 60_000, signal)
+        }, this.options.heldWaitMs ?? 10 * 60_000, signal, caller)
         if ((answer !== 'allowed' && answer !== 'standing') || signal.aborted || this.#disposed || !record.live || this.registry.get(runtime, id) !== record) return false
         if (answer === 'allowed') return 'once'
         this.#flushSessionIndex(runtime, id)
@@ -9100,7 +9206,7 @@ export class Host {
         carry: (input) => this.#findings.carry(input),
         setPublication: async (goal, revision, enabled) => goalViewForWire(await this.#goals.update(goal, revision, { findingPublication: enabled })),
         run: (input) => this.#findings.runView(input.run),
-        decide: (input) => this.#findings.decideRun(input),
+        decide: (input, options) => this.#findings.decideRun(input, options),
         publications: (input) => this.#findings.publications(input),
         publish: (input) => this.#findings.publish(input),
       },
@@ -9231,7 +9337,7 @@ export class Host {
             this.#importedTranscriptBases.delete(record)
           }
         },
-        read: (runtime, id) => this.#read(runtime, id),
+        read: (runtime, id, options) => this.#read(runtime, id, undefined, options?.keepArchived),
         releaseBody: async (params) => {
           const record = this.registry.get(params.runtime, makeSessionId(params.sessionId))
           if (record) await this.#releaseSessionBody(record, true)
@@ -9266,7 +9372,7 @@ export class Host {
       seats: {
         applyPicks: (live, seat) => this.#applySeatPicks(live, seat),
         open: (seat, where) => this.#openSeat(seat, where),
-        order: (runtime, sessionId, text) => this.#orderSeat(runtime, sessionId, text, 'agentBrief'),
+        order: async (runtime, sessionId, text) => { await this.#orderSeat(runtime, sessionId, text, 'agentBrief') },
         hold: (runtime, sessionId, level) => this.#holdSeat(runtime, sessionId, level),
         holdLimits: (runtime, sessionId, grant) => this.#holdSeatLimits(runtime, sessionId, grant),
         limitsUnsettled: (runtime, sessionId) => this.#limitsUnsettled(runtime, sessionId),
@@ -9356,7 +9462,7 @@ export class Host {
         recordedFolder: path => this.#recordedFolder(path),
         confineRoom: (folder) => this.#confineRoom(folder),
         admitTeamProject: (...given) => this.#admitTeamProject(...given),
-        open: (path, expected, listed) => this.#openWorkspace(path, expected, listed),
+        open: (path, expected, listed, restore) => this.#openWorkspace(path, expected, listed, restore),
         gitStatus: (path, signal) => gitService.status(path, signal),
         repoOf: (cwd) => this.#repoOf(cwd),
         boardRootOf: (cwd) => this.#boardRootOf(cwd),
@@ -10695,7 +10801,15 @@ export class Host {
     this.#openForPlugins({ path: latest.path, real: folder.path }, git?.branch ?? null, identity)
   }
 
-  async #openWorkspace(path: string, expected?: HostParams<'workspace/open'>['expectedFolder'], listed = false) {
+  async #openWorkspace(path: string, expected?: HostParams<'workspace/open'>['expectedFolder'], listed = false, restore = false) {
+    const restoring = restore && !listed
+    const target = expected?.path ?? path
+    if (restoring) {
+      assertAbsolute(path)
+      assertAbsolute(target)
+      const removed = this.#state.forgottenWorkspace(target)
+      if (removed) return removed
+    }
     if (expected && !expected.identity) {
       const physical = expected.path
       const receipt = await this.#recordedFolder(physical)
@@ -10707,17 +10821,30 @@ export class Host {
       })) throw changedWorkspaceFolder()
     }
     // Keep the chosen spelling for display and the physical directory for future actions.
-    const described = await captureWorkspace(path, expected).catch((cause: unknown) => {
+    let described
+    try {
+      described = await captureWorkspace(path, expected)
+    } catch (cause) {
+      const removed = restoring && this.#state.forgottenWorkspace(target)
+      if (removed) return removed
       // A folder that is gone, or not this account's to enter, is said as that, under the name it was saved with:
       // the surface offering the way back reads the code, and the person reads the sentence.
       const absence = folderAbsenceIn(cause)
       if (!absence) throw cause
       const saved = this.#state.state.workspaces.find(entry => samePath(entry.path, path) || samePath(savedWorkspaceFolder(entry) ?? entry.path, path))
       throw new FolderAbsentError(absence, path, saved?.name || basename(path) || path, { cause })
-    })
+    }
     const { realPath } = described
     const shellIdentity = await captureShellProject(realPath)
-    const record = { ...described, lastOpenedAt: Date.now(), shellIdentity }
+    const removed = restoring && this.#state.forgottenWorkspace(realPath)
+    if (removed) return removed
+    // Keep the spelling in the list even when the link no longer leads to the checked folder.
+    const spelling = restoring ? this.#state.knownWorkspaces().find(entry => {
+      const folder = savedWorkspaceBinding(entry)
+      return folder && sameWorkspaceFolder({ path: realPath, identity: described.folderIdentity }, folder)
+    }) : undefined
+    const record = { ...described, path: spelling?.path ?? described.path, name: spelling?.name ?? described.name,
+      lastOpenedAt: Date.now(), shellIdentity }
     // Last, with nothing left to wait for before the list changes: the person can have closed the project while it was read.
     const known = listed ? this.#state.state.workspaces.find(one => samePath(one.path, record.path) && !one.fromBackup) : record
     const folder = known && savedWorkspaceBinding(known)
@@ -10733,6 +10860,9 @@ export class Host {
     // A fresh explicit open can bind the same spelling to a different folder.
     // Its Git facts must share the captured physical destination as well.
     const git = await gitService.status(realPath)
+    // Removed while Git was read: the host stays where it is.
+    const removedMeanwhile = restoring && this.#state.forgottenWorkspace(realPath)
+    if (removedMeanwhile) return removedMeanwhile
     // Plugins scope their filesystem access to the open workspace, so the
     // kernel has to learn about the change at the same moment the host does.
     this.#shellProject = shellIdentity.project
@@ -10740,7 +10870,8 @@ export class Host {
     this.#shellOpened = realPath
     // A conversation here uses the folder's checkout or its project's main checkout as a fallback. Both can
     // run in the folder as opened; #shellWorkspace distinguishes a Seat's own checkout from that fallback.
-    this.#openForPlugins({ path: described.path, real: realPath }, git?.branch ?? null, shellIdentity)
+    const pluginPath = restoring ? realPath : record.path
+    this.#openForPlugins({ path: pluginPath, real: realPath }, git?.branch ?? null, shellIdentity)
     // Fire-and-forget: opening a folder must not wait on re-pointing the
     // roster's watch, which walks every open project's ancestors afresh.
     void this.#watchProjects()
@@ -11611,12 +11742,13 @@ export class Host {
     return answer === 'standing' ? 'refused' : answer
   }
 
-  async #askHeld(runtime: string, sessionId: string, question: HeldQuestion, gatewayWaitMs?: number, signal?: AbortSignal): Promise<'allowed' | 'standing' | 'refused' | 'unanswered'> {
+  async #askHeld(runtime: string, sessionId: string, question: HeldQuestion, gatewayWaitMs?: number | null, signal?: AbortSignal,
+    serverStart?: import('./servers.js').ServerCaller): Promise<'allowed' | 'standing' | 'refused' | 'unanswered'> {
     const record = this.registry.get(runtimeId(runtime), makeSessionId(sessionId))
     if (!record || this.#disposed) return 'unanswered'
     if (signal?.aborted) return 'unanswered'
     const id = makeApprovalId(`held-${randomBytes(6).toString('hex')}`)
-    const turnId = [...record.running].at(-1)
+    const turnId = serverStart ? serverStart.turnId : [...record.running].at(-1)
     // Whatever asks while one plugin's tool runs for another, the person reads both first.
     const behind = pluginCallNow(), asked = behind ? askedByLine(behind.caller, behind.called) : ''
     const approval: Approval = {
@@ -11637,33 +11769,43 @@ export class Host {
       ],
     }
     const key = approvalKey(runtime, sessionId, id)
-    this.#heldOptions.set(key, approval.options.map(option => option.id))
-    const requested: AgentEvent = { type: 'approval/requested', approval }
-    this.#audit.record(record.runtime, requested, () => record.session.cwd)
-    this.registry.apply(record.runtime, requested)
-    this.#push({ method: 'event', params: { runtime: record.runtime, event: requested } })
-    const waitMs = gatewayWaitMs ?? this.options.heldWaitMs ?? waitFor(String(record.runtime), HELD_WAIT_SEC) * 1000
+    const waitMs = gatewayWaitMs === undefined ? this.options.heldWaitMs ?? waitFor(String(record.runtime), HELD_WAIT_SEC) * 1000 : gatewayWaitMs
     return new Promise<'allowed' | 'standing' | 'refused' | 'unanswered'>((resolve) => {
-      const abort = () => answer('unanswered', { outcome: 'abandoned', reason: 'The call ended before anyone answered.' })
+      const abort = () => answer('unanswered', { outcome: 'abandoned', reason: serverStart
+        ? 'Server permission was no longer needed.'
+        : 'The call ended before anyone answered.' })
       const answer = (said: 'allowed' | 'standing' | 'refused' | 'unanswered', resolution?: ApprovalResolution): void => {
         if (!this.#heldAnswers.delete(key)) return
         this.#heldOptions.delete(key)
         signal?.removeEventListener('abort', abort)
         clearTimeout(timer)
-        if (record.approvals.has(String(id))) this.#onEvent(record.runtime, {
-          type: 'approval/resolved',
-          sessionId: record.session.id,
-          approvalId: id,
-          resolution: resolution ?? (said === 'unanswered'
-            ? { outcome: 'timedOut' }
-            : { outcome: 'decided', decision: { type: 'option', optionId: said === 'allowed' ? HELD_ALLOW : said === 'standing' ? (approval.options.some(option => option.id === 'own') ? 'own' : 'standing') : HELD_REFUSE } }),
-        })
+        if (record.approvals.has(String(id))) {
+          this.#onEvent(record.runtime, {
+            type: 'approval/resolved',
+            sessionId: record.session.id,
+            approvalId: id,
+            resolution: resolution ?? (said === 'unanswered'
+              ? { outcome: 'timedOut' }
+              : { outcome: 'decided', decision: { type: 'option', optionId: said === 'allowed' ? HELD_ALLOW : said === 'standing' ? (approval.options.some(option => option.id === 'own') ? 'own' : 'standing') : HELD_REFUSE } }),
+          })
+          if (serverStart && resolution?.outcome === 'abandoned' && !this.#disposed) {
+            this.#onEvent(record.runtime, { type: 'notice', class: 'conversation', level: 'info', kind: SERVER_PERMISSION_ENDED,
+              sessionId: record.session.id, message: resolution.reason, contentKey: key })
+          }
+        }
         resolve(said)
       }
-      const timer = setTimeout(() => answer('unanswered'), waitMs)
+      const timer = waitMs === null ? undefined : setTimeout(() => answer('unanswered'), waitMs)
       this.#heldAnswers.set(key, { runtime, sessionId, answer })
       signal?.addEventListener('abort', abort, { once: true })
       if (signal?.aborted) abort()
+      else {
+        this.#heldOptions.set(key, approval.options.map(option => option.id))
+        const requested: AgentEvent = { type: 'approval/requested', approval }
+        this.#audit.record(record.runtime, requested, () => record.session.cwd)
+        this.registry.apply(record.runtime, requested)
+        this.#push({ method: 'event', params: { runtime: record.runtime, event: requested } })
+      }
     })
   }
 
@@ -11749,7 +11891,9 @@ export class Host {
   #answerHeld(runtime: string, sessionId: string, approvalId: string, decision: ApprovalDecision, onDelivering?: () => void): boolean {
     const held = this.#heldAnswers.get(approvalKey(runtime, sessionId, approvalId))
     if (!held || !this.registry.hasApproval(runtimeId(runtime), makeSessionId(sessionId), makeApprovalId(approvalId))) return false
-    if (decision.type === 'option' && !this.#heldOptions.get(approvalKey(runtime, sessionId, approvalId))?.includes(decision.optionId)) return false
+    if (decision.type === 'option' && !this.#heldOptions.get(approvalKey(runtime, sessionId, approvalId))?.includes(decision.optionId)) {
+      throw new Error('That choice is no longer available on this approval.')
+    }
     onDelivering?.()
     if (held.choose && decision.type === 'option') {
       held.choose(decision.optionId)
@@ -11916,6 +12060,8 @@ export class Host {
     workspace: (scope: ScopeQuery) => this.#shellWorkspace(scope),
     refusal: (id: ContributionId, scope: ScopeQuery) => this.#extensions?.toolRefusal?.(id, scope),
     live: (scope: ScopeQuery) => this.hookCallerLive(scope),
+    unattended: ({ runtime, sessionId }: ScopeQuery) =>
+      runtime !== undefined && sessionId !== undefined && this.#flows.unattended(runtime, sessionId),
     signalFor: (scope: ScopeQuery, delegated?: true) => this.toolCallSignal(scope, delegated),
   }
 
@@ -14008,8 +14154,8 @@ export class Host {
       }
       if (!current || error instanceof OpenUnavailableError) throw new OpenUnavailableError()
       if (isSessionBusy(error)) throw await this.#busyElsewhere(runtime, id, error)
-      // Already whole, and its code is what offers the way out.
-      if (error instanceof SessionArchivedError) throw error
+      // Already whole, and its code is what offers the way out. The list here follows the agent's archive.
+      if (error instanceof SessionArchivedError) { this.#sessionIndex.confirmArchived(runtime.info.id, id, true); throw error }
       // These typed failures name the runtime process, not the conversation.
       // Keep the code so #teamLive can distinguish a stopped agent from a
       // conversation that the running agent refused to reopen.
@@ -14187,7 +14333,8 @@ export class Host {
     }
   }
 
-  async #read(runtime: AgentRuntime, id: SessionId, check: () => void = () => {}): Promise<Session> {
+  /** `keepArchived`: only shown, so an archived conversation stays in the archive (its agent's too) and its worktree stays away. */
+  async #read(runtime: AgentRuntime, id: SessionId, check: () => void = () => {}, keepArchived = false): Promise<Session> {
     check()
     const address = { runtime: runtime.info.id, sessionId: id }
     const active = this.#sessionIndex.conversations.read(address)?.segments.at(-1)
@@ -14197,9 +14344,10 @@ export class Host {
     const finishRead = this.#beginTranscriptOperation(runtime.info.id, id)
     const finishHistoryRead = this.#beginHistoryRead(runtime.info.id, id)
     try {
-      if (this.#sessionIndex.get(runtime.info.id, id)?.archived) await archiveConversation(this.#context, { runtime: runtime.info.id, sessionId: id, archived: false }, check)
+      const archived = !!this.#sessionIndex.get(runtime.info.id, id)?.archived
+      if (archived && !keepArchived) await leaveArchive(this.#context, runtime.info.id, id, check)
       check()
-      const restored = await this.#sessionWorktrees.prepare(runtime.info.id, id, check)
+      const restored: { cwd?: string; warning?: string } = archived && keepArchived ? {} : await this.#sessionWorktrees.prepare(runtime.info.id, id, check)
       check()
       const pending = this.registry.get(runtime.info.id, id)
       if (pending) this.#clearSettledHistoryPending(pending)
@@ -14499,6 +14647,23 @@ export class Host {
     return `q-${Date.now().toString(36)}-${this.#queuedCounter}`
   }
 
+  async #restorePausedReplies(): Promise<void> {
+    for (const { runtime, id, queue, held } of this.#sessionIndex.pausedReplies()) {
+      if (!this.#runtimes.has(runtime) || this.#sessionIndex.isRemoved(runtime, id)) continue
+      await this.#prepareReopenTranscript(runtime, id)
+      if (this.#disposed) return
+      if (this.#sessionIndex.isRemoved(runtime, id)) continue
+      const summary = this.#sessionIndex.get(runtime, id)
+      const record = this.registry.get(runtime, id) ?? (summary && this.registry.upsert({
+        ...summary, status: { type: 'notLoaded' }, turns: [], itemsLoaded: false,
+      }, null))
+      if (record && record.queue.messages.length === 0 && record.queue.status === 'waiting') {
+        record.queue = queue
+        this.registry.holdRestored(record, held)
+      }
+    }
+  }
+
   /** The whole queue, to every window — the `session/options` convention. */
   #pushQueue(record: SessionRecord): void {
     this.#push({
@@ -14557,22 +14722,62 @@ export class Host {
    * whole queue would go out at once.
    */
   readonly #draining = new Set<string>()
+  /** Seats whose turn ended while a message was on its way to them. */
+  readonly #recoverAfterSend = new Set<string>()
 
   /**
-   * Conversations a direct send is on its way to. `send` resolves when the
+   * Conversations a send is on its way to. `send` resolves when the
    * agent accepts, and the turn's own `turn/started` comes back through
    * `#onEvent` — so for the length of that round trip the session still reads
    * idle, and a second message typed in the same breath would go straight out
    * too and be refused by the agent. Held beside `#draining`, and for the same
    * reason: it is this host's doing, not a fact about the conversation.
    *
-   * Released when the sent turn's `turn/started` arrives in `#onEvent`, or when
-   * `send` rejects, or when its deadline passes (#424).
+   * Released when the accepted turn is observed or the send rejects. A direct
+   * send also has a deadline (#424); a queued one has it once it was accepted.
    */
-  readonly #sendingNow = new Map<string, symbol>()
+  readonly #sendingNow = new Map<string, { readonly queued: boolean; turn?: TurnId }>()
+
+  #markSendPending(record: SessionRecord, queued: boolean) {
+    const key = recordKey(record)
+    // The mark is owned: only the send that set it may take it off. A send
+    // whose deadline passed, and whose agent then answered after a later send
+    // had marked the same conversation, must not clear the later one's mark.
+    const mark: { readonly queued: boolean; turn?: TurnId } = { queued }
+    this.#sendingNow.set(key, mark)
+    let released = false
+    const release = () => {
+      if (released) return false
+      released = true
+      clearTimeout(deadline)
+      if (this.#sendingNow.get(key) !== mark) return false
+      return this.#sendingNow.delete(key)
+    }
+    // A backstop, not work: once the agent has taken the message the mark comes
+    // off with its `turn/started` and nothing clears this, so a referenced timer
+    // would hold the whole process open until it fired.
+    const backstop = () => setTimeout(() => {
+      if (!release() || this.#disposed) return
+      if (queued && record.queue.status === 'waiting') void this.#drain(record)
+      this.#recoverSeatAfterSend(record)
+    }, this.options.sendAcceptDeadlineMs ?? SEND_ACCEPT_DEADLINE_MS).unref()
+    let deadline = queued ? undefined : backstop()
+    return {
+      release,
+      accepted: (turn: TurnId) => {
+        mark.turn = turn
+        if (record.running.has(turn) || record.session.turns.some(one => one.id === turn && one.status !== 'inProgress')) release()
+        // An agent that took a waiting message and never reports its turn would hold the queue, and refuse Stop, for ever.
+        else if (!released) deadline ??= backstop()
+      },
+    }
+  }
 
   #queueBusy(record: SessionRecord): boolean {
-    return isBusy(record.session) || this.#sendingNow.has(recordKey(record))
+    const key = recordKey(record)
+    // A drain whose message was taken back has nothing on its way, so the next words need not wait for it.
+    return isBusy(record.session) || this.#sendingNow.has(key) ||
+      (this.#draining.has(key) && record.queue.messages.some(message => message.state === 'sending'))
   }
 
   /**
@@ -14582,25 +14787,11 @@ export class Host {
    */
   async #sendNow(record: SessionRecord, input: readonly UserContent[], held?: AgentSession, effectStarted?: EffectStarted,
     admitLive?: DispatchAdmission<AgentSession>, personSeat: string | null = null): Promise<TurnId> {
-    const key = recordKey(record)
-    // The mark is owned: only the send that set it may take it off. A send
-    // whose deadline passed, and whose agent then answered after a later send
-    // had marked the same conversation, must not clear the later one's mark.
-    const mark = Symbol('sending')
-    this.#sendingNow.set(key, mark)
+    if (this.#sendingNow.get(recordKey(record))?.queued) throw new Error('A queued reply is still starting. Wait for it before sending.')
+    // Words already waiting wait for the turn before this message, not for this one.
+    const first = !hasDueQueued(record)
+    const pending = this.#markSendPending(record, false)
     this.#nameByOpening(record, input)
-    let released = false
-    const release = () => {
-      if (released) return
-      released = true
-      clearTimeout(deadline)
-      if (this.#sendingNow.get(key) === mark) this.#sendingNow.delete(key)
-    }
-    const deadline = setTimeout(release, this.options.sendAcceptDeadlineMs ?? SEND_ACCEPT_DEADLINE_MS)
-    // A backstop, not work: once the agent has taken the message the mark comes
-    // off with its `turn/started` and nothing clears this, so a referenced timer
-    // would hold the whole process open until it fired.
-    deadline.unref()
     let sendStarted = false
     try {
       const send = async (live: AgentSession) => {
@@ -14621,16 +14812,23 @@ export class Host {
         effectStarted?.()
         admitLive?.dispatchStarted?.()
         sendStarted = true
+        // An admitted fresh reply can resolve an unconfirmed send when no earlier replies are due.
+        if (record.queue.unconfirmedSend && (!admitLive || admitLive.retireUnconfirmed === 'hold') && !hasDueQueued(record)) {
+          this.registry.resumeQueue(record)
+          this.#pushQueue(record)
+        }
         const turn = await this.#sendWithPersonMarker(record, live, input, personSeat, handoff)
         try { admitLive?.dispatchAccepted?.(String(turn), live) } catch { /* A receipt must never change send semantics. */ }
         return turn
       }
       const turn = await (held ? send(held) : this.#dispatch({ runtime: record.runtime, sessionId: record.session.id }, send))
       // A message that joined a turn already going gets no `turn/started` of its own to take the mark off.
-      if (record.running.has(turn) || record.session.turns.some((one) => one.id === turn && one.status !== 'inProgress')) release()
+      pending.accepted(turn)
       return turn
     } catch (error) {
-      release()
+      pending.release()
+      // Only a definite refusal: words that may have arrived can still start their turn.
+      if (!sendStarted || agentRefused(error)) this.#afterRefusedSend(record, sendStarted && first ? describeError(error) : null)
       if (sendStarted) await admitLive?.dispatchUnconfirmed?.().catch(() => this.#logger.warn('Lead chat recovery could not settle an unconfirmed send'))
       throw error
     }
@@ -14692,24 +14890,37 @@ export class Host {
     return turn
   }
 
-  /**
-   * A waiting message the person asked to send now, on a runtime that cannot
-   * take it into the running turn: the turn is being stopped for it. The stop
-   * ends the turn as interrupted, which would hold the queue; this id says the
-   * stop was the person making room, so that message goes instead.
-   */
-  readonly #sendAfterStop = new Map<string, string>()
+  readonly #queuedNow = new WeakMap<SessionRecord, QueuedNow>()
+
+  /** Refusals' reasons still to go, oldest first. They go past a hold on the queue, until the person presses Stop. */
+  readonly #reasonsNext = new WeakMap<SessionRecord, readonly string[]>()
 
   /**
    * Refusals' reasons on their way into a running turn, by conversation: how many, and when the last one is through, so
    * each goes in after the one before it. A Stop the person presses meanwhile takes the entry away, and that holds them.
    */
   readonly #reasonsJoining = new Map<string, { count: number; last: Promise<void> }>()
+  // A late answer can still tell that a Stop happened after it started.
+  readonly #queueStops = new WeakMap<SessionRecord, symbol>()
 
   /** The person's own Stop holds everything that waits, even a message that was to go next. */
   #personStopHolds(record: SessionRecord): void {
-    this.#sendAfterStop.delete(recordKey(record))
+    this.#queueStops.set(record, Symbol())
+    this.#queuedNow.delete(record)
+    this.#reasonsNext.delete(record)
     this.#reasonsJoining.delete(recordKey(record))
+    // Held now, not at the turn's end: an agent may report a stopped turn as a clean one.
+    if (record.queue.messages.length === 0) return
+    this.registry.pauseQueue(record, STOPPED_TURN)
+    this.#pushQueue(record)
+  }
+
+  /** Puts a refusal's reason first, behind the reasons given before it. */
+  #reasonGoesNext(record: SessionRecord, id: string): void {
+    const before = (this.#reasonsNext.get(record) ?? []).filter(one => one !== id && record.queue.messages.some(message => message.id === one))
+    this.#reasonsNext.set(record, [...before, id])
+    this.registry.moveQueued(record, id, before.length)
+    this.#pushQueue(record)
   }
 
   /**
@@ -14718,11 +14929,14 @@ export class Host {
    * turn ends, however it ends. Never stops anything.
    */
   async #refusalReasonNext(record: SessionRecord, id: string, steer: boolean): Promise<boolean> {
+    const stop = this.#queueStops.get(record)
     if (steer && record.running.size > 0) {
       const outcome = await this.#reasonJoins(record, id)
       if (outcome !== 'refused') return outcome === 'joined'
     }
-    await this.#sendQueuedNow(record, id, { steer: false, stop: async () => {} })
+    if (this.#queueStops.get(record) !== stop || !record.queue.messages.some(message => message.id === id)) return false
+    this.#reasonGoesNext(record, id)
+    if (record.running.size === 0 && !this.#sendingNow.has(recordKey(record))) await this.#drain(record)
     return false
   }
 
@@ -14746,18 +14960,11 @@ export class Host {
       if (held()) return waits() ? 'waits' : 'joined'
       // The turn that asked is over, and nothing took its place: the reason starts the next one.
       if (record.running.size === 0 && !this.#sendingNow.has(key)) return 'refused'
-      await this.#sendQueuedNow(record, id, { steer: true, stop: async () => {}, held })
-      if (waits()) return 'waits'
-      // The turn ended as it took the reason: what waited behind it is released, as when the reason goes first.
-      if (record.queue.status === 'paused' && !held()) {
-        this.registry.resumeQueue(record)
-        this.#pushQueue(record)
-        if (!this.#queueBusy(record)) void this.#drain(record)
-      }
-      return 'joined'
+      await this.#steerQueued(record, id, held)
+      return waits() ? 'waits' : 'joined'
     } catch (error) {
       this.#logger.info('a refusal’s reason waits for the turn to end', { runtime: record.runtime, session: record.session.id, error: describeError(error) })
-      return held() ? 'waits' : 'refused'
+      return !waits() ? 'joined' : held() || record.queue.unconfirmedSend ? 'waits' : 'refused'
     } finally {
       joining.count -= 1
       if (joining.count === 0 && !held()) this.#reasonsJoining.delete(key)
@@ -14765,88 +14972,148 @@ export class Host {
     }
   }
 
-  /** `held` says the person pressed Stop while the message was on its way: then it waits at the head with the rest. */
-  async #sendQueuedNow(record: SessionRecord, id: string, how: { readonly steer: boolean; readonly stop: () => Promise<void>; readonly held?: () => boolean }): Promise<void> {
-    const waiting = record.queue.messages.find((message) => message.id === id)
-    // Gone or already going: either way it is on its way or out of reach.
-    if (!waiting || waiting.state === 'sending') return
+  #markQueuedSending(record: SessionRecord, id: string) {
+    const message = record.queue.messages.find(one => one.id === id && one.state === 'queued')
+    if (!message) return null
+    const sending = { ...message, state: 'sending' as const }
+    record.queue = { ...record.queue, messages: record.queue.messages.map(one => one === message ? sending : one) }
+    return sending
+  }
+
+  #turnInFlight(record: SessionRecord): boolean {
+    return record.running.size > 0 || this.#sendingNow.has(recordKey(record))
+  }
+
+  async #sendQueuedNow(record: SessionRecord, id: string, how: { readonly steer: boolean; readonly stop: () => Promise<void>; readonly admitted?: () => void }): Promise<void> {
+    const waiting = record.queue.messages.find(message => message.id === id)
+    if (!waiting) return
+    if (this.#currentQueuedNow(record)) throw new Error('Another Send now is already in progress in this conversation.')
+    if (this.#draining.has(recordKey(record))) throw new Error('A reply is already being delivered in this conversation.')
+    if (waiting.state === 'sending') return
     if (waiting.fixed) throw new Error('This message waits until the agent is done.')
-    // Now means now: a message timed for later loses its time.
-    this.registry.untimeQueued(record, id)
-    this.registry.moveQueued(record, id, 0)
-    // A turn that is actually running, or a send on its way — not the status,
-    // which trails a finished turn: steering then would reach no turn at all.
-    const turnRunning = (): boolean => record.running.size > 0 || this.#sendingNow.has(recordKey(record))
-    if (!turnRunning()) {
-      // Nothing to wait for: this is a flush with this message at the head.
-      this.registry.resumeQueue(record)
-      this.#pushQueue(record)
-      await this.#drain(record)
-      return
-    }
-    // A message admitted for a held conversation waits for its admission at
-    // delivery; it is never pushed past it into a running turn.
-    if (how.steer && !this.registry.queuedAdmission(record, id)) {
-      // Marked as going before the await, so a drain the turn's end starts
-      // meanwhile finds the head taken and sends nothing twice.
-      const sending = this.registry.markSending(record)
-      if (!sending || sending.id !== id) return
-      this.#pushQueue(record)
-      try {
-        // The person's own waiting message: steered as theirs, never as relayed. Only into this turn: when it ended
-        // first, the queue decides what the message does next, so a Stop pressed meanwhile still holds it.
-        await this.#dispatch({ runtime: record.runtime, sessionId: record.session.id }, (live) => {
-          this.registry.queuedHold(record, id)?.(true)
-          return live.steer(sending.input, { joinOnly: true })
-        })
-      } catch (error) {
-        record.queue = {
-          ...record.queue,
-          messages: record.queue.messages.map((message) => message.id === id ? { ...message, state: 'queued' } : message),
-        }
-        if (how.held?.() && record.queue.messages.some((message) => message.id === id)) {
-          if (!turnRunning()) this.registry.pauseQueue(record, STOPPED_TURN)
-          this.#pushQueue(record)
-          throw error
-        }
-        if (!turnRunning() && record.queue.messages.some((message) => message.id === id)) {
-          // The turn ended while the steer was on its way: nothing to add to,
-          // so the message goes as the next turn, as the person asked.
-          this.registry.moveQueued(record, id, 0)
-          this.registry.resumeQueue(record)
-          this.#pushQueue(record)
-          await this.#drain(record)
+    const request: QueuedNow = { id, ready: false }
+    this.#queuedNow.set(record, request)
+    try {
+      how.admitted?.()
+      if (this.#turnInFlight(record)) {
+        if (how.steer && !this.registry.queuedAdmission(record, id)) {
+          await this.#steerQueued(record, id)
           return
         }
-        this.#pushQueue(record)
-        if (!this.#queueBusy(record)) void this.#drain(record)
+        await how.stop()
+      }
+      if (this.#queuedNow.get(record) !== request) return
+      request.ready = true
+      await this.#drain(record)
+    } finally {
+      if (!request.ready && this.#queuedNow.get(record) === request) {
+        this.#queuedNow.delete(record)
+        void this.#drain(record)
+      }
+    }
+  }
+
+  async #steerQueued(record: SessionRecord, id: string, heldByStop?: () => boolean): Promise<void> {
+    const stop = this.#queueStops.get(record)
+    const held = (): boolean => !!heldByStop?.() || this.#queueStops.get(record) !== stop
+    if (heldByStop) this.registry.moveQueued(record, id, 0)
+    // Marked as going before the await, so a drain the turn's end starts
+    // meanwhile leaves it alone. A refused steer keeps its place and time.
+    const sending = this.#markQueuedSending(record, id)
+    if (!sending) return
+    this.#pushQueue(record)
+    let steered = false
+    let dispatched = false
+    try {
+      // The person's own waiting message: steered as theirs, never as relayed. Only into this turn: when it ended
+      // first, the queue decides what the message does next, so a Stop pressed meanwhile still holds it.
+      const at = { runtime: record.runtime, sessionId: record.session.id }
+      await this.#dispatch(at, live => {
+        const steer = async () => {
+          if (held()) throw new Error(STOPPED_TURN)
+          this.registry.queuedHold(record, id)?.(true)
+          dispatched = true
+          await live.steer(sending.input, { joinOnly: true })
+          steered = true
+        }
+        return sending.person ? this.#flows.withPersonSteer(at.runtime, at.sessionId, sending.input, steer) : steer()
+      })
+    } catch (error) {
+      if (steered) throw error
+      this.#restoreWaitingReply(record, id)
+      if (dispatched && !steerRejection(error)) {
+        this.#holdUnconfirmedReply(record, id, error)
         throw error
       }
-      this.registry.cancelQueued(record, id)
+      if (heldByStop && !held() && !this.#turnInFlight(record) && record.queue.messages.some((message) => message.id === id)) {
+        // The reason still belongs to the request, even when its turn ended before it could take the steer.
+        this.#reasonGoesNext(record, id)
+        await this.#drain(record)
+        return
+      }
       this.#pushQueue(record)
-      if (!this.#queueBusy(record)) void this.#drain(record)
-      return
-    }
-    const key = recordKey(record)
-    this.#sendAfterStop.set(key, id)
-    this.registry.resumeQueue(record)
-    this.#pushQueue(record)
-    try {
-      await how.stop()
-    } catch (error) {
-      if (this.#sendAfterStop.get(key) === id) this.#sendAfterStop.delete(key)
+      void this.#drain(record)
       throw error
+    } finally {
+      // If recording the person's words failed after delivery, they still went to the agent.
+      if (steered) {
+        this.registry.cancelQueued(record, id)
+        this.#pushQueue(record)
+        void this.#drain(record)
+      }
     }
+  }
+
+  #restoreWaitingReply(record: SessionRecord, id: string): void {
+    record.queue = {
+      ...record.queue,
+      messages: record.queue.messages.map(message => message.id === id ? { ...message, state: 'queued' } : message),
+    }
+  }
+
+  #currentQueuedNow(record: SessionRecord): QueuedNow | undefined {
+    const now = this.#queuedNow.get(record)
+    if (now && !record.queue.messages.some(message => message.id === now.id)) {
+      this.#queuedNow.delete(record)
+      return undefined
+    }
+    return now
+  }
+
+  #priorityReply(record: SessionRecord): string | undefined {
+    const reason = this.#reasonsNext.get(record)?.find(id => record.queue.messages.some(message => message.id === id && message.state === 'queued'))
+    const now = this.#currentQueuedNow(record)
+    return reason ?? (now?.ready ? now.id : undefined)
+  }
+
+  #holdUnconfirmedReply(record: SessionRecord, id: string, error: unknown): void {
+    // A possibly delivered timed reply must require review too. Only a definite refusal preserves its schedule.
+    record.queue = { ...record.queue, messages: record.queue.messages.map(message => {
+      if (message.id !== id || message.sendAt === undefined) return message
+      const { sendAt: _time, ...untimed } = message
+      return untimed
+    }) }
+    this.#queuedNow.delete(record)
+    this.registry.pauseQueue(record, `${QUEUED_SEND_UNCONFIRMED_MESSAGE} ${describeError(error)}`, { afterUnconfirmedSend: true })
+    this.#pushQueue(record)
+    this.#queuedDeliveryNotice(record)
   }
 
   async #drain(record: SessionRecord): Promise<void> {
     const key = recordKey(record)
     let cancelled = false
-    if (this.#draining.has(key)) return
-    if (record.queue.status === 'paused') return
-    // Nothing that may go yet: a message timed for later waits for its alarm.
-    const now = Date.now()
-    if (!record.queue.messages.some((message) => isDueQueued(message, now))) return
+    let accepted: TurnId | undefined
+    let explicitRefusal: string | null = null
+    const stop = this.#queueStops.get(record)
+    const stopped = (): boolean => this.#queueStops.get(record) !== stop
+    const canSend = (): boolean => {
+      const { status, messages } = record.queue
+      if (this.#turnInFlight(record) || messages.some(message => message.state === 'sending')) return false
+      const now = this.#currentQueuedNow(record)
+      if (now && !now.ready) return false
+      return this.#priorityReply(record) !== undefined || (status !== 'paused' && messages.some(message => isDueQueued(message, Date.now())))
+    }
+    if (this.#draining.has(key) || !canSend()) return
     // The lock goes on before the first await, or two drains triggered in
     // the same breath — a flush and a turn ending, say — both pass the check
     // above while the first is still waiting for a live conversation, and
@@ -14861,23 +15128,35 @@ export class Host {
           this.#assertDispatchable({ runtime: record.runtime, sessionId: record.session.id })
           live = await this.#liveFor(record.runtime, record.session.id)
         } catch (error) {
-          this.registry.pauseQueue(record, describeError(error))
+          if (stopped()) return
+          const explicit = this.#currentQueuedNow(record) !== undefined
+          this.#queuedNow.delete(record)
+          this.#reasonsNext.delete(record)
+          if (explicit) this.#queuedDeliveryNotice(record, explicitRefusal = describeError(error))
+          else this.registry.pauseQueue(record, describeError(error))
           this.#pushQueue(record)
           return
         }
       }
-      // Reopening awaited, so the world may have moved: read the queue again
-      // under the lock before anything is marked as going. A fresh binding,
-      // because the compiler otherwise carries the check from the top of the
-      // function across the await.
-      const queue: SessionRecord['queue'] = record.queue
-      if (queue.status === 'paused') return
-      const sending = this.registry.markSending(record)
+      // Reopening awaited, so read the queue again before taking a message.
+      if (stopped() || !canSend()) return
+      const priority = this.#priorityReply(record)
+      const sending = priority === undefined ? this.registry.markSending(record) : this.#markQueuedSending(record, priority)
       if (!sending) return
-      // Those it was behind: messages timed for later that it overtook stay ahead if it comes back.
-      const ahead = new Set(record.queue.messages.slice(0, record.queue.messages.findIndex(message => message.id === sending.id)).map(message => message.id))
+      // One try each: a reason that could not be sent waits with the rest.
+      const reasons = this.#reasonsNext.get(record)
+      const isReason = reasons?.includes(sending.id) === true
+      const request = this.#currentQueuedNow(record)
+      const explicit = request?.ready === true && request.id === sending.id
+      if (isReason && reasons) {
+        const remaining = reasons.filter(id => id !== sending.id)
+        if (remaining.length > 0) this.#reasonsNext.set(record, remaining)
+        else this.#reasonsNext.delete(record)
+      }
       this.#pushQueue(record)
       let sendStarted = false
+      let releaseSend: (() => void) | undefined
+      let reconsider = false
       let sendingAdmission: DispatchAdmission<AgentSession> | undefined
       try {
         await this.#dispatch({ runtime: record.runtime, sessionId: record.session.id }, async current => {
@@ -14895,17 +15174,32 @@ export class Host {
           await admit?.lastLook?.()
           if (gone()) { cancelled = true; return }
           admit?.assertDispatch?.()
+          // A Stop invalidates this dispatch, even if the person has since continued the queue.
+          if (stopped() || this.#turnInFlight(record)) {
+            reconsider = !stopped()
+            this.#restoreWaitingReply(record, sending.id)
+            return
+          }
           this.registry.queuedHold(record, sending.id)?.()
           const handoff = this.#beginSegmentSend(record, current, scope)
-          sendStarted = true
           admit?.dispatchStarted?.()
+          const pending = this.#markSendPending(record, true)
+          releaseSend = pending.release
+          sendStarted = true
           const turn = await this.#sendWithPersonMarker(record, current, sending.input, this.registry.queuedPersonSeat(record, sending.id) ?? null, handoff)
+          accepted = turn
+          pending.accepted(turn)
           try { admit?.dispatchAccepted?.(String(turn), current) } catch { /* Receipt observation cannot change delivery. */ }
           return turn
         })
-        this.registry.cancelQueued(record, sending.id)
+        if (accepted && explicit && !stopped() && !record.queue.unconfirmedSend) {
+          const ended = record.session.turns.find(turn => turn.id === accepted && turn.status !== 'inProgress')
+          if (!ended || ended.status === 'completed') this.registry.resumeQueue(record)
+        }
+        if (sendStarted || cancelled) this.registry.cancelQueued(record, sending.id)
         this.#pushQueue(record)
       } catch (error) {
+        releaseSend?.()
         // An admission refusal cannot fail delivery of an already cancelled
         // item. Once send began, however, a missing id says nothing about effects.
         if (!sendStarted && !record.queue.messages.some(message => message.id === sending.id)) { cancelled = true; return }
@@ -14921,45 +15215,100 @@ export class Host {
         // Only the attempted admission was refused. A pause retains every
         // queued message and cannot itself retire their recovery receipts.
         if (!sendStarted) this.registry.queuedAdmission(record, sending.id)?.dispatchRefused?.()
+        const journal = this.#leadJournal
+        const revision = sendStarted && sendingAdmission?.retireUnconfirmed === 'hold' ? this.#leadPersonSeq() : 0
         if (sendStarted) await sendingAdmission?.dispatchUnconfirmed?.().catch(() => this.#logger.warn('Lead chat recovery could not settle an unconfirmed send'))
         if (sendStarted && sendingAdmission?.retireUnconfirmed) {
           this.registry.cancelQueued(record, sending.id)
+          if (sendingAdmission.retireUnconfirmed === 'hold') {
+            if (journal) this.#unconfirmedLeadSends.set(record, { journal: new WeakRef(journal), revision })
+            else this.#unconfirmedLeadSends.delete(record)
+            this.registry.pauseQueue(record, `${QUEUED_SEND_UNCONFIRMED_MESSAGE} ${describeError(error)}`, { afterUnconfirmedSend: true })
+            // Keep the attempted words and attachment names, even if the agent never echoed them.
+            const { injections, text } = splitContextContent(sending.input)
+            const words = [...injections.map(block => isLeadMessageSource(block.label) ? leadMessageWords(block.text) : block.text), text]
+            const attachments = sending.input.flatMap(part => {
+              switch (part.type) {
+                case 'text': return []
+                case 'image': return [part.name || 'Image']
+                case 'localImage': return [basename(part.path) || 'Image']
+                case 'mention': return [part.name || basename(part.path)]
+                case 'skill': return [part.name || basename(part.path)]
+              }
+            })
+            this.#onEvent(record.runtime, {
+              type: 'notice', class: 'conversation', level: 'warning', kind: QUEUED_SEND_UNCONFIRMED, sessionId: record.session.id,
+              message: [QUEUED_SEND_UNCONFIRMED_MESSAGE, ...words,
+                attachments.length ? `Attachments: ${attachments.join(', ')}` : ''].filter(Boolean).join('\n\n'),
+            })
+          } else cancelled = true
           this.#pushQueue(record)
-          cancelled = true
           return
         }
-        // Put it back exactly where it was and stop: the message is the thing
-        // worth keeping, and a queue that kept firing into a broken agent would
-        // burn the rest of it the same way.
-        this.registry.moveQueued(record, sending.id, record.queue.messages.filter(message => message.id !== sending.id && ahead.has(message.id)).length)
-        record.queue = {
-          ...record.queue,
-          messages: record.queue.messages.map((message) =>
-            message.id === sending.id ? { ...message, state: 'queued' } : message,
-          ),
+        this.#restoreWaitingReply(record, sending.id)
+        if (sendStarted && !agentRefused(error)) {
+          this.#holdUnconfirmedReply(record, sending.id, error)
+          return
         }
-        this.registry.pauseQueue(record, describeError(error))
+        if (explicit) explicitRefusal = describeError(error)
+        else if (!stopped()) this.registry.pauseQueue(record, describeError(error))
         this.#pushQueue(record)
-        this.#push({
-          method: 'event',
-          params: {
-            runtime: record.runtime,
-            event: {
-              type: 'notice',
-              sessionId: record.session.id,
-              level: 'warning',
-              message: sendStarted ? 'The queued message could not be confirmed. Check the conversation before retrying.' : `The queued message was not sent: ${describeError(error)}`,
-            },
-          },
-        })
+        this.#queuedDeliveryNotice(record, describeError(error))
+      } finally {
+        if (explicit && !reconsider && this.#queuedNow.get(record) === request) this.#queuedNow.delete(record)
+        if (isReason && reconsider) this.#reasonGoesNext(record, sending.id)
       }
     } finally {
       this.#draining.delete(key)
       if (!this.#disposed) void this.#carryOn.reachable(String(record.runtime), String(record.session.id)).catch(() => {})
-      // Cancellation may have emptied the queue long enough for a person to
-      // start a new turn. Its completion will drain any new tail in that case.
-      if (cancelled && !this.#queueBusy(record)) void this.#drain(record)
+      const ended = accepted && record.session.turns.some(turn => turn.id === accepted && turn.status !== 'inProgress')
+      // After a message taken back, the rest waits while the agent still reports work: its idle signal drains then.
+      const next = (cancelled || stopped() || this.#priorityReply(record) !== undefined) && !this.#queueBusy(record)
+      if (ended || (!accepted && next)) void this.#drain(record)
+      else if (explicitRefusal !== null) this.#afterRefusedSend(record, explicitRefusal)
+      // An accepted reply's own turn looks again when it ends.
+      if (!accepted || ended) this.#recoverSeatAfterSend(record)
     }
+  }
+
+  /** The card of a seat whose turn ended while a message was on its way, once that message has started no turn. */
+  #recoverSeatAfterSend(record: SessionRecord): void {
+    const key = recordKey(record)
+    // Another message on its way has the seat now: its own end looks again.
+    if (this.#disposed || this.#draining.has(key) || this.#sendingNow.has(key) || !this.#recoverAfterSend.delete(key)) return
+    if (!this.#carryOn.live(String(record.runtime), String(record.session.id))) this.#recoverSeat(record.runtime, String(record.session.id))
+  }
+
+  /**
+   * A message sent straight out, and refused. What was queued behind it was waiting for its turn, and none is coming:
+   * after the agent's own `refusal` it is held with that reason, as behind a refused reply. Without one the refusal
+   * was that message's alone, and the next one goes.
+   */
+  #afterRefusedSend(record: SessionRecord, refusal: string | null): void {
+    if (this.#disposed) return
+    if (!this.#queueBusy(record) && record.queue.status === 'waiting' && hasDueQueued(record)) {
+      if (refusal === null) void this.#drain(record)
+      else {
+        this.registry.pauseQueue(record, refusal)
+        this.#pushQueue(record)
+      }
+    }
+    this.#recoverSeatAfterSend(record)
+  }
+
+  #queuedDeliveryNotice(record: SessionRecord, refusal?: string): void {
+    this.#push({
+      method: 'event',
+      params: {
+        runtime: record.runtime,
+        event: {
+          type: 'notice',
+          sessionId: record.session.id,
+          level: 'warning',
+          message: refusal === undefined ? QUEUED_SEND_UNCONFIRMED_MESSAGE : `The queued message was not sent: ${refusal}`,
+        },
+      },
+    })
   }
 
   /**
@@ -15286,7 +15635,7 @@ export class Host {
     return live && read ? unsettledSince(read, this.#abandonedOn(live)) : UNSETTLED
   }
 
-  async #orderSeat(runtime: string, sessionId: string, text: string, noticeKind?: 'agentBrief', signal?: AbortSignal): Promise<void> {
+  async #orderSeat(runtime: string, sessionId: string, text: string, noticeKind?: 'agentBrief', signal?: AbortSignal): Promise<TurnId> {
     if (signal?.aborted) throw signal.reason
     const live = await this.#teamLive(runtime as RuntimeId, sessionId)
     const environment = environmentForCheckout(live.settings().cwd, this.#lanes.list())
@@ -15295,7 +15644,7 @@ export class Host {
     const handed = laneEnvironmentFor(this.#runtime({ runtime }), environment) !== undefined
     // Nothing is awaited from this look to the send: an order withdrawn while it waited is never sent.
     if (signal?.aborted) throw signal.reason
-    await live.send(
+    return live.send(
       [{ type: 'text', text: laneStandingOrder(text, environment, handed) }],
       // Only the Agent seating entry point marks its standing brief. Flow
       // assignments and delivered answers share this send path, but stay plain.
@@ -15824,10 +16173,17 @@ export class Host {
     return clean as T
   }
 
+  /** A reopened body can still carry the runtime's earlier name. */
+  #withIndexedTitle<T extends Session | SessionSummary>(session: T): T {
+    const title = this.#sessionIndex.get(session.runtime, session.id)?.title
+    return title != null && title !== session.title ? { ...session, title } : session
+  }
+
   #conversationProjection<T extends Session | SessionSummary>(native: T): T {
     native = this.#withQuietFact(this.#withTestCommit(native))
     const conversation = this.#sessionIndex.conversations.read({ runtime: native.runtime, sessionId: native.id })
     if (!conversation) {
+      native = this.#withIndexedTitle(native)
       if (native.conversation === undefined) return native
       const { conversation: _lineage, ...clean } = native
       return clean as T
@@ -16797,7 +17153,7 @@ export class Host {
         return
       }
       const approval = event.approval
-      if (approval.type === 'command' && approval.kind !== 'stdin' || approval.type === 'permission' && !String(approval.id).startsWith('held-')) {
+      if (approval.type === 'command' && approval.kind !== 'stdin' || approval.type === 'permission' && approval.asks !== 'tool' && !String(approval.id).startsWith('held-')) {
         const write = parseGitCommand(approval.type === 'command' ? approval.command : approval.summary)
         const record = this.registry.get(runtime, approval.sessionId)
         const root = record?.shellCheckout?.project ?? record?.session.cwd
@@ -16978,7 +17334,8 @@ export class Host {
       this.#sessionIndex.promote(runtime, record.session.id)
       this.#openedToRead.delete(recordKey(record))
       this.#rememberPicks(record)
-      this.#sendingNow.delete(recordKey(record))
+      const key = recordKey(record), pending = this.#sendingNow.get(key)
+      if (!pending?.queued || pending.turn === event.turn.id) this.#sendingNow.delete(key)
       const seat = this.#evidence.seats.all().find((candidate) => candidate.session.runtime === runtime && candidate.session.sessionId === record.session.id && !candidate.closed && !candidate.restored)
       this.#turnInsight.start({ runtime, session: record.session.id, turn: String(event.turn.id), at: Date.now(), seat: seat?.id ?? null, before: record.session.usage ?? null })
     }
@@ -17037,7 +17394,7 @@ export class Host {
     // any interval.
     if (event.type === 'turn/completed') {
       this.#loadouts.turnCompleted(runtime, event.sessionId)
-      this.#usageService.invalidate(runtime)
+      this.#usageService.invalidate(runtime, 'activity', ranHere ? event.turn : undefined)
       // A write list that was told to an agent that takes its folders with its next turn is read back once that turn has ended, when
       // the agent said outright that it waits (`GrantHold.queued`): what it says of why is not read for that.
       if (!this.#disposed && this.#heldOn(String(runtime), String(event.sessionId))?.hold.queued) {
@@ -17064,23 +17421,16 @@ export class Host {
     // sends the next message; anything else holds the queue and says why,
     // because delivering into a rate limit, a crash, or a turn the user just
     // stopped spends a turn on a guess about what they meant.
-    // A stop the person made to send a waiting message is not a reason to hold
-    // the queue: that message goes, at the head, as they asked.
-    const madeRoomFor = event.type === 'turn/completed' && record ? this.#sendAfterStop.get(recordKey(record)) : undefined
-    if (madeRoomFor !== undefined && record) this.#sendAfterStop.delete(recordKey(record))
-    if (event.type === 'turn/completed' && record && record.queue.messages.length > 0) {
-      const room = madeRoomFor !== undefined && record.queue.messages.some((message) => message.id === madeRoomFor && message.state === 'queued')
-      if (event.turn.status === 'completed' || room) {
-        if (room) {
-          this.registry.moveQueued(record, madeRoomFor, 0)
-          this.registry.resumeQueue(record)
-          this.#pushQueue(record)
-        }
-        void this.#drain(record)
-      } else {
+    // Send now can release the queue after making room. A refusal's reason
+    // goes through a hold without releasing the other replies.
+    if (event.type === 'turn/completed' && record) {
+      const key = recordKey(record)
+      if (this.#sendingNow.get(key)?.turn === event.turn.id) this.#sendingNow.delete(key)
+      if (event.turn.status !== 'completed' && record.queue.messages.length > 0) {
         this.registry.pauseQueue(record, pauseReason(event.turn))
         this.#pushQueue(record)
       }
+      void this.#drain(record)
     }
     // A pane closed while this turn ran: the conversation goes once nothing is left in flight. Put off a turn, so a
     // queued message the drain above is starting counts as work first.
@@ -17384,6 +17734,8 @@ export class Host {
     if (approval.type === 'command' && approval.kind === 'stdin') return false
     const verdict = this.#judgedByLimits(runtime, approval)
     if (verdict.kind === 'decline') return this.#declineForGrant(runtime, approval, verdict.reason)
+    // An MCP invocation needs a fresh decision. Its message is neither a shell line nor a policy subject.
+    if (approval.type === 'permission' && approval.asks === 'tool') return false
     const denyOnly = verdict.kind === 'person'
     if (approval.type === 'command' || approval.type === 'permission' && !String(approval.id).startsWith('held-')) {
       const command = approval.type === 'command' ? approval.command : approval.summary
@@ -18319,7 +18671,13 @@ export class Host {
         for (const waiting of this.#admissionStarts.values()) if (current && waiting.promise === current) preserve.add(waiting.admission)
       }
       const stoppedIn = this.#openIn(runtime, this.registry.all())
-      for (const record of this.registry.detachAll(runtime, undefined, preserve)) this.#pushQueue(record)
+      for (const record of this.registry.detachAll(runtime, undefined, preserve)) {
+        // A refusal's reason waits with the rest: the agent that asked is gone.
+        this.#reasonsNext.delete(record)
+        this.#queuedNow.delete(record)
+        this.#sendingNow.delete(recordKey(record))
+        this.#pushQueue(record)
+      }
       this.#recordDetachedTranscripts(runtime)
       this.#terminals.detachAll(runtime)
       // Same reason as `unregister`: these sessions went down without a
@@ -18400,14 +18758,13 @@ export class Host {
   /** The LAN phone link starts after the host does; the window learns of every change through `phone/changed`. */
   /** What a paired phone reads of the desk's work, built on first use from the planes it projects. */
   /**
-   * A seat's conversation, open and not restored, on a Team that still stands: the phone may open it and answer its
-   * approvals once.
+   * A seat's conversation, open and not restored, on a Team that still stands.
    */
-  #phoneSeat(runtime: RuntimeId, id: SessionId): boolean {
+  #phoneSeat(runtime: RuntimeId, id: SessionId, board?: string): boolean {
     const team = this.#sessionIndex.activeSeat(runtime, id)
-    if (!team) return false
+    if (!team || (board !== undefined && team !== board)) return false
     const seat = this.#evidence.seats.latestKeptOf(runtime, id)
-    return seat?.board === team && seat.closed === null && !seat.restored && this.#goalStore.standing(team) !== undefined
+    return seat?.board === team && seat.closed === null && !seat.restored && this.#goals.lifecycle(team) === 'open'
   }
 
   readonly #turnTimes = new Map<string, { revision: number; intervals: { start: number; end: number }[] }>()
@@ -18522,11 +18879,12 @@ export class Host {
         const last = record.session.turns.at(-1)
         const unanswered = last?.status === 'completed' && !last.plan && !last.diff && last.items.length > 0 &&
           last.items.every(item => item.type === 'userMessage')
-        return [{ runtime: record.runtime, id, unanswered, failed: record.session.status.type === 'error' || last?.status === 'failed', queuePaused: record.queue.status === 'paused' && record.queue.messages.length > 0, queued: hasDueQueued(record),
+        const stopped = last !== undefined && turnWasStopped(last)
+        return [{ runtime: record.runtime, id, unanswered, failed: record.session.status.type === 'error' || (last?.status === 'failed' && !stopped), queuePaused: record.queue.status === 'paused', unconfirmedSend: record.queue.unconfirmedSend === true, queued: hasDueQueued(record),
           // A message the agent has been handed is work from that moment, not from its `turn/started`: a phone told
           // "Nothing running" in between is told something untrue.
           running: record.running.size > 0 || this.#sendingNow.has(recordKey(record)), waiting: record.approvals.size > 0,
-          stopped: record.session.turns.at(-1)?.status === 'interrupted',
+          stopped,
           cost: cost && cost.currency === 'USD' ? cost.amount : null,
           preview: record.session.preview || firstAsk(record.session) }]
       }),
@@ -18635,6 +18993,13 @@ export class Host {
         }
       }),
       teamWaiting: (goal, nameOf) => this.#teamWaiting(goal, nameOf),
+      teamMemberAsk: (runtime, id) => {
+        const record = this.registry.get(runtime, id)
+        const approval = record?.approvals.values().next().value
+        return record && approval ? teamAskWords(approval, record.session.cwd, {
+          home: homedir(), seat: this.#agentNamed(runtime), hasSecret: leadContainsSecret,
+        }) : undefined
+      },
       reports: async () => this.#trackedUsage(await this.#usageService.reports()),
       ledger: async (query) => {
         const ledger = this.#ledgerService
@@ -18764,7 +19129,20 @@ export class Host {
     this.#leadChatAdmissions = new WeakSet()
   }
 
-  #scopedLiveAdmission(params: { runtime: RuntimeId; sessionId: SessionId }, admitCwd?: DispatchAdmission<string>): (DispatchAdmission<AgentSession>) | undefined {
+  /** A later person message counts only in the journal that saw the send fail. */
+  readonly #unconfirmedLeadSends = new WeakMap<SessionRecord, { journal: WeakRef<LeadServiceOptions['journal']>; revision: number }>()
+
+  #assertLeadQueueOpen(record: SessionRecord | undefined): void {
+    if (!record || record.queue.status !== 'paused') return
+    if (record.queue.unconfirmedSend && !hasDueQueued(record)) {
+      const loss = this.#unconfirmedLeadSends.get(record)
+      if (loss && loss.journal.deref() === this.#leadJournal && this.#leadPersonSeq() > loss.revision) return
+      throw new Error('The queued message could not be confirmed. Wait for the person before sending again.')
+    }
+    throw new Error('Earlier replies are paused. Continue them on the desk before replying.')
+  }
+
+  #scopedLiveAdmission(params: { runtime: RuntimeId; sessionId: SessionId }, admitCwd?: DispatchAdmission<string>, assertQueueOpen?: () => void): DispatchAdmission<AgentSession> | undefined {
     if (!admitCwd) return undefined
     const admission = Object.assign(async (live: AgentSession) => {
       const cwd = live.settings().cwd
@@ -18773,7 +19151,8 @@ export class Host {
       // inherit the admission of the handle that was actually inspected.
       if (this.registry.get(params.runtime, params.sessionId)?.live !== live || !samePath(live.settings().cwd, cwd) ||
         !this.#sessionIndex.isOwn(params.runtime, params.sessionId)) throw new Error('The chat project scope changed before dispatch.')
-    }, { assertDispatch: admitCwd.assertDispatch, lastLook: admitCwd.lastLook, dispatchStarted: admitCwd.dispatchStarted, dispatchAccepted: admitCwd.dispatchAccepted ? (turn: string, live: AgentSession) => admitCwd.dispatchAccepted?.(turn, live.settings().cwd) : undefined, retireUnconfirmed: admitCwd.retireUnconfirmed, dispatchUnconfirmed: admitCwd.dispatchUnconfirmed, queueRemoved: admitCwd.queueRemoved, dispatchRefused: admitCwd.dispatchRefused })
+    }, { assertDispatch: assertQueueOpen ? () => { admitCwd.assertDispatch?.(); assertQueueOpen() } : admitCwd.assertDispatch,
+      lastLook: admitCwd.lastLook, dispatchStarted: admitCwd.dispatchStarted, dispatchAccepted: admitCwd.dispatchAccepted ? (turn: string, live: AgentSession) => admitCwd.dispatchAccepted?.(turn, live.settings().cwd) : undefined, retireUnconfirmed: admitCwd.retireUnconfirmed, dispatchUnconfirmed: admitCwd.dispatchUnconfirmed, queueRemoved: admitCwd.queueRemoved, dispatchRefused: admitCwd.dispatchRefused })
     this.#leadChatAdmissions.add(admission)
     return admission
   }
@@ -18970,7 +19349,16 @@ export class Host {
         // started is somebody else's, never "started at this computer".
         lead: this.#flows.isLeadManaged(execution.id),
         waiting, consents: pendingFlowCards(execution, this.#pendingConsent.read(execution.id)),
-        seat: id => { const seat = this.#evidence.seats.byId(id as SeatId); return seat ? { role: seat.role, agent: labelOf(seat) } : null },
+        seat: id => {
+          const seat = this.#evidence.seats.byId(id as SeatId)
+          if (!seat || seat.board !== team) return null
+          const runtime = runtimeId(seat.session.runtime), session = makeSessionId(seat.session.sessionId)
+          const address = `${runtime}:${session}`
+          // The Read-tier Run page follows the same conversation admission as workspace/thread/read.
+          const readable = !brief && !seat.restored && this.#runtimes.has(runtime) && address.length <= 300 &&
+            (this.#sessionIndex.isOwn(runtime, session, true) || this.#phoneSeat(runtime, session, team))
+          return { role: seat.role, agent: labelOf(seat), ...(readable ? { session: address } : {}) }
+        },
       },
       seats: members.map(seat => ({
         id: seat.id, runtime: runtimeId(seat.session.runtime), session: makeSessionId(seat.session.sessionId),
@@ -19045,28 +19433,28 @@ export class Host {
    * For a browser, whether it may still do what it asked for: a browser, under the pairing it asked with, that may
    * start work. One that is gone may not. Undefined for any other device. The words are the ones a Flow start uses.
    */
-  #heldBrowser(device: string): (() => void) | undefined {
+  #heldBrowser(device: string): HeldDevice | undefined {
     const row = this.#phoneLink?.state().devices.find(one => one.id === device)
     return (row ? row.kind === 'browser' : this.#browsersHeld.has(device)) ? this.#heldPairing(device, 'browser') : undefined
   }
 
   /** The same for a new conversation, which a phone may ask for too. Undefined with no phone link to ask. */
-  #heldSessionStart(device: string): (() => void) | undefined {
+  #heldSessionStart(device: string): HeldDevice | undefined {
     const browser = this.#heldBrowser(device)
     if (browser || !this.#phoneLink) return browser
     const row = this.#phoneLink.state().devices.find(one => one.id === device)
     return row?.kind === 'assistant' ? undefined : this.#heldPairing(device, 'phone')
   }
 
-  #heldPairing(device: string, kind: 'browser' | 'phone'): () => void {
+  #heldPairing(device: string, kind: 'browser' | 'phone'): HeldDevice {
     const pairing = this.#pairingOf(device)
-    return () => {
+    return Object.assign(() => {
       if (!this.#linkUp()) throw Object.assign(new Error(LINK_CLOSED), { wireCode: 'tierNotGranted' })
       const now = this.#phoneLink?.state().devices.find(one => one.id === device)
       if (!now || (now.kind ?? 'phone') !== kind || now.createdAt !== pairing || !this.#deviceMayRun(device)) {
         throw Object.assign(new Error(`This ${kind} is no longer allowed to start work on this computer.`), { wireCode: 'tierNotGranted' })
       }
-    }
+    }, { device })
   }
 
   /**
@@ -19250,6 +19638,10 @@ export class Host {
         return !repo?.worktree || samePath(repo.root, root) || !opened.has(worktreePathKey(repo.root))
       })
     }
+    const projectBinding = (root: string) => {
+      const entry = this.#state.state.workspaces.find(one => samePath(one.path, root))
+      return entry && savedWorkspaceBinding(entry)
+    }
     return this.#phoneWork = new PhoneWork({
       agentProblem,
       modelsUnavailable,
@@ -19274,20 +19666,33 @@ export class Host {
       acts: this.#phoneActs,
       steers: runtime => this.#runtimes.get(runtime)?.info.capabilities.steer === true,
       steerTurn: async ({ runtime, sessionId, text }, effectStarted) => {
+        const at = { runtime, sessionId }
+        const visible = () => this.#sessionIndex.isOwn(runtime, sessionId) || this.#phoneSeat(runtime, sessionId)
+        const gone = { refused: 'That is not a session this desk can show.' }
         // Refused here, the words never left the desk.
+        if (!visible()) return gone
         try {
-          if (!this.#sessionIndex.isOwn(runtime, sessionId)) throw new Error('That is not a session this desk can show.')
-          this.#assertDispatchable({ runtime, sessionId })
+          this.#assertDispatchable(at)
         } catch (error) { return { refused: error instanceof Error ? error.message : '' } }
-        this.#noteReach({ runtime, sessionId })
+        this.#noteReach(at)
         // The person's own words, into this turn only: when it ended first the agent says so, and nothing is started.
-        try { await this.#dispatch({ runtime, sessionId }, live => { effectStarted?.(); return live.steer(recordDeskInput([{ type: 'text', text }]), { joinOnly: true }) }) } catch (error) {
+        const input = recordDeskInput([{ type: 'text', text }])
+        try {
+          return await this.#dispatch(at, async live => {
+            if (!visible()) return gone
+            // Words for a working seat are kept for the later cards of its role, as the desk's own are.
+            await this.#flows.withPersonSteer(runtime, sessionId, input, () => {
+              effectStarted?.()
+              return live.steer(input, { joinOnly: true })
+            })
+            return 'added' as const
+          })
+        } catch (error) {
           // Known not to have gone, or the agent's own refusal; anything else does not say whether the words went.
           const known = steerRejection(error)
           if (known) return known
           throw error
         }
-        return 'added'
       },
       runOf: run => this.#flows.runOf(run),
       workspace: this.#phoneWorkspaceView(),
@@ -19361,9 +19766,12 @@ export class Host {
         const record = this.registry.get(runtime, id)
         const key = `${runtime}:${id}`
         const retrying = this.#leadChatControl?.directs(key) && this.#leadChats?.incidents?.waiting(key)
-        return { running: (record?.running.size ?? 0) > 0 || (record ? this.#sendingNow.has(recordKey(record)) : false) || !!retrying, pending: record ? [...record.approvals.values()] : [], cwd: record?.session.cwd ?? null, queued: record?.queue.messages.length ?? 0, ...(record?.queue.messages.length ? { queue: record.queue } : {}) }
+        const queueKey = record && recordKey(record)
+        return { running: (record?.running.size ?? 0) > 0 || (queueKey !== undefined && this.#sendingNow.has(queueKey)) || !!retrying,
+          deliveringReply: !!record && (this.#draining.has(recordKey(record)) || record.queue.messages.some(message => message.state === 'sending')),
+          pending: record ? [...record.approvals.values()] : [], cwd: record?.session.cwd ?? null, queued: record?.queue.messages.length ?? 0, ...(record && (record.queue.messages.length || record.queue.unconfirmedSend) ? { queue: record.queue } : {}) }
       },
-      respond: (params) => this.call('approval/respond', params),
+      respond: (params, admitReason) => this.#call('approval/respond', params, this.#context, admitReason),
       options: (runtime, id) => {
         const record = this.registry.get(runtime, id)
         return record ? record.live?.options() ?? record.session.options ?? null : null
@@ -19387,6 +19795,22 @@ export class Host {
       },
       projectRoots,
       projectName: root => folderName(this.#sessionIndex.repo(root)?.repo?.root ?? root),
+      worktrees: {
+        available: async root => {
+          try {
+            const path = await confineWorkspaceAction(root, projectBinding(root), this.#context.workspaces.confineGitRoot)
+            return Boolean(await this.#worktrees.startingPoint(path, { fromDefault: true }))
+          } catch { return false }
+        },
+        create: async (root, name, effectStarted) => {
+          const expectedFolder = projectBinding(root)
+          const created = await createSessionWorktree(this.#context, { root, name, fromDefault: true, ...(expectedFolder ? { expectedFolder } : {}) }, () => {
+            if (!projectRoots().includes(root)) throw new Error('That project is not available on this desk.')
+            effectStarted?.()
+          })
+          return created.path
+        },
+      },
       // What `holdFlow` would let one start in, and no more. A folder whose repository is the whole home folder goes by
       // its own name: the home folder's is the person's.
       assistantProjects: () => {
@@ -19434,33 +19858,37 @@ export class Host {
           throw error instanceof StartRefused && !await removeUnsent(this.#context, params) ? new StartRefused(error.why, true) : error
         })
       },
-      queue: async (params, admit, effectStarted, admitCwd, releases) => {
+      queue: async (params, admit, effectStarted, admitCwd, person) => {
+        const visible = () => this.#sessionIndex.isOwn(params.runtime, params.sessionId) ||
+          (person && this.#phoneSeat(params.runtime, params.sessionId))
         if (!this.registry.get(params.runtime, params.sessionId)) {
           // A preload is not an explicit desk open: it must not undo a removal
           // or restore an archive while its transcript is being read.
           const session = await this.#readTranscript(this.#runtime(params), makeSessionId(params.sessionId), false, admitCwd)
-          if (!this.#sessionIndex.isOwn(params.runtime, params.sessionId)) throw new Error('That is not a session this desk can show.')
+          if (!visible()) throw new Error('That is not a session this desk can show.')
           this.registry.upsert(session, this.registry.get(params.runtime, params.sessionId)?.live ?? null)
         }
-        // Held replies wait for the person. Their own reply releases them, behind them; a refusal's reason goes past
-        // them; anyone else (the Lead) is told to leave them to the person.
+        // The person's reply goes behind any held replies and releases them. A refusal's reason goes past them.
+        const assertQueueOpen = !person && params.afterDeny !== true
+          ? () => this.#assertLeadQueueOpen(this.registry.get(params.runtime, params.sessionId))
+          : undefined
         const held = (): void => {
-          if (!this.#sessionIndex.isOwn(params.runtime, params.sessionId)) throw new Error('That is not a session this desk can show.')
-          if (!releases && params.afterDeny !== true && this.registry.get(params.runtime, params.sessionId)?.queue.status === 'paused') {
-            throw new Error('Earlier replies are paused. Continue them on the desk before replying.')
-          }
+          if (!visible()) throw new Error('That is not a session this desk can show.')
+          assertQueueOpen?.()
         }
         held()
         await admit?.()
         held()
         this.#noteReach(params)
-        const result = await queueTurn(this.#context, params, effectStarted, this.#scopedLiveAdmission(params, admitCwd))
+        // A phone reply or a Lead send admitted above can resolve the unconfirmed hold.
+        const result = await queueTurn(this.#context, params, effectStarted, this.#scopedLiveAdmission(params, admitCwd, assertQueueOpen), person, true)
         const record = this.registry.get(params.runtime, params.sessionId)
-        if (releases && !result.sent && record?.queue.status === 'paused') {
+        if (person && !result.sent && record?.queue.status === 'paused' && !record.queue.unconfirmedSend) {
           // In the order typed: the held ones go first, one per turn, and this one after them.
           // The person sends on what a browser left here as well. A browser's Continue does not: each reply one wrote is
           // asked about as it goes, and the person's own are the person's, whoever lets them go on.
-          if (!effectStarted?.whenDelivered) this.registry.releaseHolds(record)
+          if (effectStarted?.whenDelivered) this.registry.answerForRestored(record, effectStarted.whenDelivered)
+          else this.registry.releaseHolds(record)
           this.registry.resumeQueue(record)
           this.#pushQueue(record)
           if (!this.#queueBusy(record)) void this.#drain(record)
@@ -19469,14 +19897,27 @@ export class Host {
       },
       queueControl: async (params, effectStarted) => {
         const record = this.registry.get(params.runtime, params.sessionId)
-        if (!this.#sessionIndex.isOwn(params.runtime, params.sessionId)) throw new Error('That is not a session this desk can show.')
-        // Nothing held here: nothing waits, so there is nothing to continue or discard.
-        if (!record || record.queue.messages.length === 0) return
+        const seat = this.#phoneSeat(params.runtime, params.sessionId)
+        const own = !this.#indexTeamOf(params.runtime, params.sessionId) && this.#sessionIndex.isOwn(params.runtime, params.sessionId)
+        const takesBackSeatReply = seat && params.action === 'discard' && params.reply !== undefined
+        if (!own && !takesBackSeatReply) {
+          throw new Error('That is not a session this desk can show.')
+        }
+        if (!record) return
+        if (record.queue.messages.length === 0) {
+          if (record.queue.unconfirmedSend && params.reply === undefined && params.action !== 'now') {
+            effectStarted?.()
+            this.registry.resumeQueue(record)
+            this.#pushQueue(record)
+          }
+          return
+        }
         if (params.action === 'continue') {
           this.#assertDispatchable(params)
           this.#noteReach(params)
           effectStarted?.()
-          if (!effectStarted?.whenDelivered) this.registry.releaseHolds(record)
+          if (effectStarted?.whenDelivered) this.registry.answerForRestored(record, effectStarted.whenDelivered)
+          else this.registry.releaseHolds(record)
           this.registry.resumeQueue(record)
           this.#pushQueue(record)
           // Mid-turn, the turn's end sends the head; idle, it goes now, as the desk's Send now on a held queue does.
@@ -19504,15 +19945,17 @@ export class Host {
             if (!steer) refused()
           }
           this.#assertDispatchable(params)
-          if (record.running.size > 0) effectStarted?.whenDelivered?.(true)
-          this.#noteReach(params)
-          effectStarted?.()
           const hold = effectStarted?.whenDelivered, had = this.registry.queuedHold(record, reply.id)
-          if (hold) this.registry.holdQueued(record, hold, reply.id)
-          else this.registry.releaseHolds(record, reply.id)
+          const admitted = () => {
+            if (record.running.size > 0) hold?.(true)
+            this.#noteReach(params)
+            effectStarted?.()
+            if (hold) this.registry.holdQueued(record, hold, reply.id)
+            else this.registry.releaseHolds(record, reply.id)
+          }
           let refusal = false
           try {
-            await this.#sendQueuedNow(record, reply.id, { steer, stop: async () => { refused() } })
+            await this.#sendQueuedNow(record, reply.id, { steer, stop: async () => { refused() }, admitted })
           } catch (error) {
             refusal = true
             throw error
@@ -19527,13 +19970,16 @@ export class Host {
           }
           return
         }
-        effectStarted?.()
-        if (params.reply === undefined) this.registry.clearQueue(record)
-        else {
+        if (params.reply === undefined) {
+          effectStarted?.()
+          this.registry.clearQueue(record)
+        } else {
           const reply = record.queue.messages.find(message => message.id === params.reply)
           // Gone already: it was sent or taken back, either way there is nothing to take back now.
           if (!reply) return
+          if (seat && !reply.person) throw new Error('You can only take back your own replies to this Team seat.')
           if (reply.state === 'sending') throw new Error('That reply is already on its way to the agent.')
+          effectStarted?.()
           this.registry.cancelQueued(record, reply.id)
         }
         this.#pushQueue(record)
@@ -19551,6 +19997,7 @@ export class Host {
         if (record) this.#personStopHolds(record)
         this.#browserTurnStopped(String(params.runtime), String(params.sessionId))
         this.options.computer?.engine.stop(JSON.stringify([String(params.runtime), String(params.sessionId)]))
+        if (record && record.running.size === 0 && !this.#sendingNow.has(recordKey(record))) return
         await this.#interruptLive(params.runtime, live)
       },
       hasSecret: (text) => leadContainsSecret(text),
@@ -19664,7 +20111,7 @@ export class Host {
       const { runtime, event } = notification.params
       if (event.type === 'approval/requested' || event.type === 'approval/resolved') this.#noteQuietActivity(runtime, event)
       if (event.type === 'session/started') {
-        const session = this.#withQuietFact(event.session)
+        const session = this.#withQuietFact(this.#withIndexedTitle(event.session))
         if (session !== event.session) notification = { ...notification, params: { ...notification.params, event: { ...event, session } } }
       }
     }

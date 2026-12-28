@@ -7,7 +7,6 @@ import { openExternal } from '../lib/desktop'
 import { leadWakeLine } from '../lib/lead-presence'
 import { LeadNameIntro } from './LeadNameIntro'
 import { WindowControls } from './WindowControls'
-import { LeadWakeLedger } from './LeadWakeLedger'
 import { LeadOpening } from './LeadOpening'
 import { leadOpeningJobs } from '../lib/lead-opening'
 import { LeadAway, LeadRecap, useLeadAsks } from './LeadAway'
@@ -370,7 +369,7 @@ export const LeadPage = ({ initialGoal = '', focus = null, nonce }: { readonly i
     onApprovals: (runId: string) => { void (async () => { try { const run = snapshot.flowExecutions.get(runId) ?? await store.readFlowExecution(runId); store.openGoal(run.goal) } catch (error) { refusal(error) } })() },
   }
   /** The page holds something of the Lead's; until it does, its greeting stands there. */
-  const started = Boolean(entries.length || working || live || pr || name && state.settings?.nameChosen !== true || state.wakes?.length || origin || state.thread?.olderMessages || state.savedApprovals?.length || state.revokedApprovals?.length || state.waitReason === 'lead-handback-limit' || state.waitReason === 'lead-repair-recovery-failed')
+  const started = Boolean(entries.length || working || live || pr || name && state.settings?.nameChosen !== true || origin || state.thread?.olderMessages || state.savedApprovals?.length || state.revokedApprovals?.length || state.waitReason === 'lead-handback-limit' || state.waitReason === 'lead-repair-recovery-failed')
   return <ConversationShell ref={shell}>
     <ConversationThread ref={thread} keepEnd role="region" aria-label={`${label} thread`}>
       {started ? <Page width="reading" gutter="none">
@@ -400,10 +399,8 @@ export const LeadPage = ({ initialGoal = '', focus = null, nonce }: { readonly i
         {pr && phase && <LeadPullRequestStatus pr={pr} repair={repair} phase={phase} onOpenTeam={team => store.openGoal(team)} />}
         {(state.waitReason === 'lead-handback-limit' || state.waitReason === 'lead-repair-recovery-failed') && <LeadCards {...cardProps} cards={[]} waitReason={state.waitReason} placement="thread" />}
         {pr && state.thread?.project && <PullRequestRecord root={state.thread.project.path} reference={{ repo: pr.repository, number: pr.number }} branch={pr.branch} />}
-        {/* The record of why the Lead woke: at the end, where its latest row happened, never above the conversation (#2149). */}
-        <LeadWakeLedger wakes={state.wakes ?? []} />
         {proofs.end.map(card => <LeadProofCard key={card.id} card={card} onAsk={ask} />)}
-        <LeadAwayQuestion state={state} label={label} />
+        <LeadAwayQuestion state={state} label={label} working={requestPending} />
         {standIn && <Marker variant="separator" data-lead-stand-in={standIn.agent.id}><LeadAgentMark id={standIn.agent.id} />
           <MarkerContent>{`${label} now runs on ${standIn.agent.name}${standIn.until === undefined ? '' : ` until ${leadBackAt(standIn.until, Date.now())}`}`}</MarkerContent></Marker>}
         {working ? null : live}

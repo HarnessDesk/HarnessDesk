@@ -266,7 +266,8 @@ const compose = (store: AppStore, snapshot: AppSnapshot, text: string): void => 
 type Answer<T> = { readonly search: string; readonly value: T }
 const NO_FILES: Answer<readonly FileMatch[]> = { search: '', value: [] }
 const NO_SESSIONS: Answer<readonly SessionSummary[]> = { search: '', value: [] }
-const NO_CONTENT: Answer<ReadonlyMap<string, TranscriptHit>> = { search: '', value: new Map() }
+type ContentAnswer = Answer<ReadonlyMap<string, TranscriptHit>> & { readonly complete: boolean }
+const NO_CONTENT: ContentAnswer = { search: '', value: new Map(), complete: true }
 /** Content search also answers to whether tool output was included. */
 const contentSearch = (needle: string, includeTools: boolean): string => `${includeTools ? 'tools' : 'text'}:${needle}`
 
@@ -290,7 +291,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
   const [foundSessions, setSearchResults] = useState<Answer<readonly SessionSummary[]>>(NO_SESSIONS)
   // Transcript-content matches keyed by `${runtime}-${id}`: the backend's own
   // matching line, which beats re-deriving one from title and preview.
-  const [foundContent, setContentHits] = useState<Answer<ReadonlyMap<string, TranscriptHit>>>(NO_CONTENT)
+  const [foundContent, setContentHits] = useState<ContentAnswer>(NO_CONTENT)
   const [includeTools, setIncludeTools] = useState(() => {
     try { return localStorage.getItem('hd-palette-tools-v1') === 'true' } catch { return false }
   })
@@ -300,7 +301,10 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
   const projects = useProjectList().groups
   const files = foundFiles.search === searched ? foundFiles.value : NO_FILES.value
   const searchResults = foundSessions.search === searched ? foundSessions.value : NO_SESSIONS.value
-  const contentHits = foundContent.search === contentSearch(searched, includeTools) ? foundContent.value : NO_CONTENT.value
+  const content = foundContent.search === contentSearch(searched, includeTools) ? foundContent : NO_CONTENT
+  const contentHits = content.value
+  const contentNotice = !content.complete && (filter === 'All' || filter === 'Sessions')
+    ? <span role="status">There may be more conversation matches.</span> : null
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
 
@@ -339,14 +343,20 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
           setSearchResults({ search: needle, value: pages.flat().sort((a, b) => b.updatedAt - a.updatedAt) })
         }
       })
-      void store.transport
-        .request('transcripts/search', { query: needle, ...(includeTools ? { includeTools: true } : {}) })
-        .then((hits) => {
+      const params = { query: needle, ...(includeTools ? { includeTools: true } : {}) }
+      void store.transport.request('transcripts/searchPage', params)
+        .catch(async (error: unknown) => {
+          // An older host only knows the array reply. These parameters are valid on both versions.
+          if (cancelled || !(error instanceof Error && 'code' in error && error.code === 'badRequest')) throw error
+          return { hits: await store.transport.request('transcripts/search', params), complete: true }
+        })
+        .then((page) => {
           if (cancelled) return
-          const matches = Array.isArray(hits) ? hits : []
+          const matches = Array.isArray(page?.hits) ? page.hits : []
           setContentHits({
             search: contentSearch(needle, includeTools),
             value: new Map(matches.map((hit) => [`${hit.summary.runtime}-${hit.summary.id}`, hit])),
+            complete: page?.complete !== false,
           })
         })
         .catch(() => {
@@ -1044,7 +1054,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
         </CommandPaletteControls>
         <CommandPaletteDivider />
         <CommandPaletteResults ref={list} role="listbox" aria-label={`${filter} results`}>
-          {shown.length === 0 && <CommandPaletteEmpty>Nothing matches “{query}”.</CommandPaletteEmpty>}
+          {shown.length === 0 && <CommandPaletteEmpty>{contentNotice ?? <>Nothing matches “{query}”.</>}</CommandPaletteEmpty>}
           {shown.map((entry, index) => {
             const groupName = GROUP_HEADER[entry.group] ?? entry.group
             const group = entry.related ? `Related ${groupName.toLowerCase()}` : groupName
@@ -1086,6 +1096,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
             )
           })}
         </CommandPaletteResults>
+        {contentNotice && shown.length > 0 && <CommandPaletteEmpty>{contentNotice}</CommandPaletteEmpty>}
         <CommandPaletteDivider />
         <CommandPaletteFooter>
           <CommandPaletteKeyHint label="Close" keyName="Esc" />

@@ -272,7 +272,8 @@ const OAT02_KEY = /\b(?:sk-ant-oat0[12]-|oat02-)[A-Za-z0-9_-]{20,}\b/g
 const LONG_RUN = /\b[A-Za-z0-9+/_=-]{40,}\b/g
 
 /** Addresses and key-shaped strings, which no kind of text may carry out. */
-const withoutKeyShapes = (text: string): string => text.replace(SHORT_KEY, '…').replace(KEY, '…').replace(OAT02_KEY, '…').replace(LONG_RUN, '…')
+const withoutKnownKeys = (text: string): string => text.replace(SHORT_KEY, '…').replace(KEY, '…').replace(OAT02_KEY, '…')
+const withoutKeyShapes = (text: string): string => withoutKnownKeys(text).replace(LONG_RUN, '…')
 /**
  * Takes addresses out: a run of address characters, an `@`, and a run that has a dot with a character on each side.
  * It is read from each `@` outwards, so a character is looked at a few times at most however long the run it stands
@@ -427,14 +428,21 @@ const redact = (text: string, cwd?: string, projection?: RouteProjection): strin
   return result + withoutIdentities(safe.slice(at))
 }
 
-const shorten = (text: string, limit: number): string =>
-  text.length > limit ? `${text.slice(0, limit - 1).trimEnd()}…` : text
+const shorten = (text: string, limit: number, noteTruncated?: () => void): string => {
+  if (text.length <= limit) return text
+  noteTruncated?.()
+  return `${text.slice(0, limit - 1).trimEnd()}…`
+}
 
 /**
  * A line of free text a person typed (a title, a Team's sentence), made safe to leave the desk: paths, addresses and
  * key-shaped strings become an ellipsis, whitespace collapses to single spaces, and it is shortened.
  */
 export const scrub = (text: string, limit = TITLE_LIMIT): string => shorten(redact(text).replace(/\s+/g, ' ').trim(), limit)
+
+/** Redact the whole task before taking its title, so a secret spanning lines stays hidden. */
+export const phoneTeamTitle = (task: string): string =>
+  shorten(redact(task).trim().split(/[\r\n\u2028\u2029]/, 1)[0]!.replace(/\s+/g, ' ').trim(), 80) || 'Untitled'
 
 /**
  * The one line of a settings proposal as a phone shows it, or nothing when the scrub leaves nothing. The phone may
@@ -455,11 +463,13 @@ export const phoneAppliesAtDesk = (change: LeadSettingsChange): boolean =>
  * The same rules for a message with lines in it: what a person or an agent said, kept as they laid it out. Trailing
  * space and runs of blank lines are the only things tidied.
  */
-export const scrubText = (text: string, limit = TEXT_LIMIT): string => shorten(tidyText(redact(text)), limit)
+export const scrubText = (text: string, limit = TEXT_LIMIT, noteTruncated?: () => void): string =>
+  shorten(tidyText(redact(text)), limit, noteTruncated)
 
-const TRAILING_SPACE = /[ \t]+$/gm
+// Only start at the first blank in a run. A run in the middle of a row then fails just once.
+const TRAILING_SPACE = /(?<![ \t])[ \t]+$/gm
 const BLANK_LINES = /\n{3,}/g
-const tidyText = (text: string): string => text.replace(TRAILING_SPACE, '').replace(BLANK_LINES, '\n\n').trim()
+export const tidyText = (text: string): string => text.replace(TRAILING_SPACE, '').replace(BLANK_LINES, '\n\n').trim()
 
 type RestoredSpan = RouteSpan & { readonly source: number }
 const tidyRoutes = (text: string, spans: RestoredSpan[]): { text: string; spans: RestoredSpan[] } => {
@@ -536,8 +546,8 @@ export const scrubAnswer = (text: string, localFolders: readonly (string | null 
 }
 
 /** Transcript scrubbing with in-project absolute paths rewritten to project paths first. */
-export const scrubProjectText = (text: string, cwd: string, limit = 300): string =>
-  shorten(redact(text, cwd).replace(/[ \t]+$/g, ''), limit)
+export const scrubProjectText = (text: string, cwd: string, limit = 300, noteTruncated?: () => void): string =>
+  shorten(redact(text, cwd).replace(/(?<![ \t])[ \t]+$/, ''), limit, noteTruncated)
 
 /** A folder's own name. Never the path above it, and never a name that is only a home or a root. */
 export const folderName = (path: string | null | undefined): string | null => {
@@ -701,7 +711,11 @@ export const unwrapPhoneCommand = (command: string, exact = false): string | nul
  * flag, path, quote or assignment, where arguments (and whatever secret one carries) begin.
  */
 export const commandTitle = (command: string): string => {
-  const first = (unwrapPhoneCommand(command) ?? '').split(/&&|\|\||[;|\n]/)[0] ?? ''
+  // Codex can prefix a command with env assignments. Skip only complete
+  // assignment words, so a quoted value cannot become part of the title.
+  const script = unwrapPhoneCommand(command) ?? ''
+  const env = /^(?:\/usr\/bin\/)?env[ \t]+(?:[A-Za-z_]\w*=(?:'[^']*'|"[^"\\]*"|[^ \t\n'"\\;&|<>$`])+[ \t]+)+/.exec(script)
+  const first = script.slice(env?.[0].length ?? 0).split(/&&|\|\||[;|\n]/)[0] ?? ''
   const words: string[] = []
   for (const [index, raw] of first.trim().split(/\s+/).entries()) {
     const word = index === 0 && raw.includes('/') && !/^[-$'"`=]/.test(raw) && !/[='"`$]/.test(raw) ? basename(raw) : raw
@@ -713,33 +727,57 @@ export const commandTitle = (command: string): string => {
 }
 
 export interface CommandView {
-  /** The command as the person is asked to approve it: the project's folder as `.`, the home folder as `~`. */
+  /** The command as the person is asked to approve it, with local folder prefixes masked. */
   readonly text: string
-  /** False when it was cut, or could hold a secret, so nobody should be asked to approve what they cannot read. */
+  /** Whether the command is readable on the phone with its display redactions. */
   readonly whole: boolean
+  readonly tooLong?: true
 }
 
-const COMMAND_LIMIT = 600
+const APPROVAL_COMMAND_LIMIT = 4_000
+// Git object IDs have a fixed width, including the ones passed as --option=<id>.
+const GIT_OBJECT_ID = /(?<![A-Za-z0-9+/_-])(?:[a-f0-9]{64}|[a-f0-9]{40})(?![A-Za-z0-9+/_=-])/gi
+const COMMAND_NAME_WORD = /^(?:[A-Z]?[a-z]+[0-9]{0,3}|[A-Z]{1,4}|[0-9]{1,4})$/
+const COMMAND_HEX_RUN = /(?:^|[/_=-])[a-f0-9]{32,}(?=$|[/_=-])/i
+// macOS spells the same per-user temporary folder with and without the /private prefix.
+const MAC_TEMP_FOLDER = /(?<![\w./\\~-])\/(?:private\/)?var\/folders\/[a-z0-9_]{2}\/[a-z0-9_]{30}\/T(?=$|[/\s"'`;|&()<>])/g
+
+const hasOpaqueCommandRun = (text: string): boolean => {
+  for (const { 0: run, index } of text.matchAll(LONG_RUN)) {
+    if (COMMAND_HEX_RUN.test(run)) return true
+    const flag = /(?:^|\s)--([\w-]+)\s+["']?\$?$/.exec(text.slice(0, index))?.[1]
+    if (flag && phoneSecretName(flag)) return true
+    // A test selector, flag or file path can join several words into one long run.
+    const words = run.split(/[/_=-]+|(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/).filter(Boolean)
+    if (words.length < 2 || words.some(word => !COMMAND_NAME_WORD.test(word))) return true
+  }
+  return false
+}
 
 /**
  * A command to approve on a phone. Unlike the lines of a work fold it is shown with its arguments, because a person
- * cannot decide on a program's name alone; what it drops is the machine: the project's folder and the home folder
- * become `.` and `~`, and an address or a key-shaped string becomes an ellipsis.
+ * cannot decide on a program's name alone. The project's folder and the home folder become `.` and `~`. Addresses
+ * and Git object IDs are masked. Credentials and other opaque tokens need review on the desk.
  */
 export const commandForApproval = (command: string, cwd: string | null | undefined, home: string | null | undefined, hasSecret: (text: string) => boolean): CommandView => {
+  if (command.length > APPROVAL_COMMAND_LIMIT) return { text: '', whole: false, tooLong: true }
   const script = unwrapPhoneCommand(command)
-  if (script === null || hasSecret(command) || hasSecret(script) || withoutSecretValues(script) !== script || withoutUrlCredentials(script) !== script) return { text: '', whole: false }
+  if (script === null || hasSecret(command) || hasSecret(script) || withoutKnownKeys(script) !== script ||
+      withoutSecretValues(script) !== script || withoutUrlCredentials(script) !== script) return { text: '', whole: false }
   let text = script
-  const swap = (folder: string | null | undefined, to: string): void => {
+  const swap = (folder: string | null | undefined, to: string, flags: string): void => {
     if (!folder || folder === '/' || folder.length < 2) return
     const trimmed = folder.replace(/[\\/]+$/, '')
-    text = text.split(`${trimmed}/`).join(`${to}/`)
-    // A Windows folder is followed by a backslash.
-    text = text.split(`${trimmed}\\`).join(`${to}\\`)
-    text = text.replace(new RegExp(`${trimmed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|[\\s"'\`;|&)])`, 'g'), to)
+    // The shell can escape a space in a folder name; Windows also accepts the forward slash.
+    const path = trimmed.split(/[\\/]/)
+      .map(part => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replaceAll(' ', String.raw`\\? `))
+      .join(String.raw`[/\\]`)
+    text = text.replace(new RegExp(`${path}(?=$|[/\\\\\\s"'\`;|&()<>])`, flags), to)
   }
-  swap(cwd, '.')
-  swap(home, '~')
-  text = withoutIdentities(text)
-  return text.length <= COMMAND_LIMIT ? { text, whole: true } : { text: `${text.slice(0, COMMAND_LIMIT - 1)}…`, whole: false }
+  swap(cwd, '.', 'g')
+  swap(home, '~', 'gi')
+  const homeName = home && win32.basename(home)
+  if (homeName && /^[\w.-]+$/.test(homeName)) swap(`~${homeName}`, '~', 'gi')
+  text = withoutAddresses(text).replace(GIT_OBJECT_ID, '…').replace(MAC_TEMP_FOLDER, '$TMPDIR')
+  return hasOpaqueCommandRun(text) ? { text: '', whole: false } : { text, whole: true }
 }

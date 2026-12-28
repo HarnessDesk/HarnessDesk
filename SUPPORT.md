@@ -7,10 +7,10 @@ It carries versions, runtime health, plugin state and the last 500 log lines —
 with credential shapes, workspace roots and your home directory scrubbed before
 it is written, in one file you can review before sharing.
 
-**A question rather than a bug?** Open an
-[issue](https://github.com/HarnessDesk/HarnessDesk/issues/new/choose) too —
-there is no separate forum yet, and a question is a defect report against the
-documentation.
+**A question rather than a bug?** Ask in
+[Discussions](https://github.com/HarnessDesk/HarnessDesk/discussions). When the
+answer turns out to be missing from the documentation, that is a defect: open an
+[issue](https://github.com/HarnessDesk/HarnessDesk/issues/new/choose) for it.
 
 Before either, the short version of most answers:
 

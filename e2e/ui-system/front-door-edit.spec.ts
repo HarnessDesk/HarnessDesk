@@ -77,6 +77,9 @@ test('New Team starts an edit-only writer automatically and asks the person to m
     expect(before.members[0].ceiling).toMatchObject({ level: 'edit', hold: 'held' })
     expect(JSON.parse(await readFile(join(home, 'template-forge.json'), 'utf8')).pr).toBeNull()
     rig.release('writer')
+    // The project's own check runs on the committed change before anyone reviews it.
+    await expect.poll(async () => (await rig.host.call('goal/read', { goal })).board.intents.some(one => one.role === 'verify' && one.state === 'open'), { timeout: 30_000 }).toBe(true)
+    rig.release('checks')
     await expect.poll(async () => (await rig.host.call('goal/read', { goal })).board.intents.some(one => one.role === 'reviewer' && one.state === 'claimed'), { timeout: 30_000 }).toBe(true)
     rig.release('reviewer')
     await expect.poll(async () => (await rig.host.call('goal/read', { goal })).board.intents.some(one => one.role === 'referee' && one.state === 'open'), { timeout: 30_000 }).toBe(true)

@@ -219,6 +219,21 @@ test('a chat the person stopped reads as Stopped, never In review or Done, and r
   assert.equal(item.stage, 'working', 'sending the chat more work reopens it')
 })
 
+test('a Team the person stopped closes as Stopped, asks nothing, and reopens when it works again', async t => {
+  const r = await rig(t)
+  r.teams.set('team-7', { stage: 'working', reason: 'running', done: false })
+  await r.ledger.attach({ kind: 'mention', ref: 'https://github.com/acme/app/issues/4', title: 'Triage the flaky upload' }, { teams: ['team-7'] })
+  await r.ledger.refresh()
+  r.teams.set('team-7', { stage: 'idle', reason: 'stopped', done: false }); await r.ledger.refresh()
+  const item = card(await r.ledger.board(), 'work-1')
+  assert.equal(item.stage, 'stopped'); assert.equal(item.stoppedBy, 'person'); assert.equal(item.blocker, undefined)
+  assert.equal(item.fact, 'Stopped: the person stopped its Team')
+  r.teams.set('team-7', { stage: 'working', reason: 'running', done: false }); await r.ledger.refresh()
+  assert.equal(card(await r.ledger.board(), 'work-1').stage, 'working')
+  r.teams.set('team-7', { stage: 'you-blocked', reason: 'stopped', done: false }); await r.ledger.refresh()
+  assert.equal(card(await r.ledger.board(), 'work-1').stage, 'needs-you', 'a Team that stopped for another reason still asks')
+})
+
 test('a stop names who made it: the person from either surface, the Lead, or nobody when the host did not see who', async t => {
   const r = await rig(t)
   await start(r, 'Fix the stalled build', ['m-1'], 'fixture:a')

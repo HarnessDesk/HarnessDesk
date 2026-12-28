@@ -276,6 +276,23 @@ const team = (id: string, over: { sentence?: string; state?: 'open' | 'wrapping'
   costs: over.costs ?? [1.25, 0.5],
 })
 
+test('Team lists use the scrubbed first line of the task, capped at 80 characters', async () => {
+  const f = await fixture()
+  try {
+    const title = 'Fix sign-in for …'
+    const long = 'A long Team task '.repeat(8)
+    f.teams = [
+      team('short', { sentence: 'Fix sign-in for dev@example.com\r\nLeave this detail in the task' }),
+      team('long', { sentence: long + '\nMore details' }),
+    ]
+    const expected = { short: title, long: long.slice(0, 79).trimEnd() + '…' }
+    for (const rows of [await f.workspace.workItems(), (await f.workspace.teamsList({})).rows, (await f.workspace.deskSummary({})).recent]) {
+      assert.equal(rows.find(row => row.id === 'short')?.title, expected.short)
+      assert.equal(rows.find(row => row.id === 'long')?.title, expected.long)
+    }
+  } finally { await f.done() }
+})
+
 test('a Team that needs its person says why, and each worker names the conversation the phone opens for it', async () => {
   const f = await fixture()
   try {
@@ -823,6 +840,19 @@ test('ready Teams, stopped Teams and failed sessions now count as needing you', 
     assert.equal(items.find(item => item.kind === 'session')!.phase, 'done')
     assert.equal(items.find(item => item.kind === 'session')!.line, 'Failed')
     assert.ok(items.filter(item => item.kind === 'team').every(item => item.phase === 'needsYou'))
+  } finally { await f.done() }
+})
+
+test('a Team the person stopped says Stopped and is counted nowhere as needing them', async () => {
+  const f = await fixture()
+  try {
+    const mine = team('mine', { run: 'stopped' })
+    f.teams = [{ ...mine, view: { ...mine.view, stage: 'idle', stageReason: 'stopped' } }, team('other', { run: 'stopped' })]
+    const items = Object.fromEntries((await f.workspace.workItems()).map(item => [item.id, item]))
+    assert.deepEqual([items['mine']!.phase, items['mine']!.line], ['done', 'Stopped'])
+    assert.deepEqual([items['other']!.phase, items['other']!.line], ['needsYou', 'Stopped'])
+    assert.equal((await f.workspace.dashboardRead({})).counts.needsYou, 1)
+    assert.equal((await f.workspace.deskSummary({})).totals.teams.needsYou, 1)
   } finally { await f.done() }
 })
 
@@ -1623,6 +1653,9 @@ test('finished counts follow each time window and exclude cold failures', async 
     f.index.upsert(summary('rejected', { updatedAt: NOW }))
     f.db.prepare("INSERT INTO turns(runtime,id,turn_id,seq,payload,fingerprint) VALUES(?,?,?,?,?,'synthetic')").run(agent, 'rejected', 't1', 1, JSON.stringify({ turn: { status: 'failed' } }))
     assert.equal(f.index.lastTurnIssue(agent, sessionId('rejected')), 'failed')
+    f.index.upsert(summary('cut', { updatedAt: NOW }))
+    f.db.prepare("INSERT INTO turns(runtime,id,turn_id,seq,payload,fingerprint) VALUES(?,?,?,?,?,'synthetic')").run(agent, 'cut', 't1', 1, JSON.stringify({ turn: { status: 'failed', error: { code: 'interrupted' } } }))
+    assert.equal(f.index.lastTurnIssue(agent, sessionId('cut')), 'stopped', 'the quit cut it; the agent did not fail (#2701)')
     f.ledger = () => ledgerOf([], 0)
     const report = (await f.workspace.workUsage())!
     assert.equal((await f.workspace.dashboardRead({})).counts.doneToday, 1)

@@ -164,6 +164,8 @@ export interface AccountStatus {
   readonly accounts: readonly Account[]
   /** How to sign in from here. Empty when the runtime has nothing it can drive. */
   readonly signInMethods: readonly AuthMethod[]
+  /** The provider explicitly needs no sign-in. An empty method list alone can mean a missing key. */
+  readonly signInNotRequired?: boolean
   /**
    * What the agent said when it refused to work signed out, as one sentence.
    * It is said once for the whole account, not once per method: every way in

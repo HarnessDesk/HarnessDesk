@@ -94,7 +94,7 @@ export interface RunTimelineRow {
    * consent dialog. Null on every other row, where it means nothing.
    */
   retryRefusal: string | null
-  /** Round rows only: how many cards the round opened, and how many of them are done or abandoned. */
+  /** Round rows only: how many cards the round opened, and how many of them somebody answered (an abandoned one was not). */
   asked: number | null
   answered: number | null
   /**
@@ -118,6 +118,8 @@ export interface RunTimelineRow {
 export interface RunTimelineInput {
   pendingConsent?: readonly import('./run-attention.js').LiveFlowConsent[] | null
   execution: FlowExecution
+  /** A newer Run took over, so this Run's recorded waits ask for nothing. */
+  continued?: boolean
   cards: readonly Intent[]
   /** Live conversations qualify a retained claim after the Run ends. */
   sessions?: ReadonlyMap<SessionKey, Session> | undefined
@@ -155,17 +157,20 @@ export const currentRunEnd = (execution: Pick<FlowExecution, 'state' | 'currentE
   execution.state !== 'running' ? execution.currentEndedAt ?? null : null
 
 /** Shared by the Timeline and Flow: an ended claim may still have its original turn live. */
-export const runCardTiming = (execution: Pick<FlowExecution, 'state' | 'currentEndedAt'>, card: Intent,
-  inFlight: boolean, since: number | null, sessions?: ReadonlyMap<SessionKey, Session>) => {
+export const runCardTiming = (execution: Pick<FlowExecution, 'state' | 'currentEndedAt' | 'intake'>, card: Intent,
+  inFlight: boolean, since: number | null, sessions?: ReadonlyMap<SessionKey, Session>, agent = false) => {
   const endedAt = currentRunEnd(execution)
-  const working = execution.state === 'running' && inFlight
   const stoppedWork = execution.state !== 'running' && !terminal(card) && (card.state === 'claimed' || inFlight)
   const until = terminal(card) ? Math.min(card.updatedAt, endedAt ?? Infinity) : stoppedWork ? endedAt : null
-  const session = stoppedWork && card.claim ? sessions?.get(sessionKey(card.claim.runtime, card.claim.sessionId)) : undefined
+  const session = card.claim ? sessions?.get(sessionKey(card.claim.runtime, card.claim.sessionId)) : undefined
+  // A hold keeps the claim, so the same Seat can take the card back. A person's step is not held: it can still be answered.
+  const paused = agent && execution.state === 'running' && Boolean(execution.intake?.heldFor)
+    && (card.state === 'open' || card.state === 'claimed' && !(session && isBusy(session)))
+  const working = execution.state === 'running' && inFlight && !paused
   const turn = session ? currentTurn(session) : undefined
   // A later follow-up in the same conversation is not this Run's turn.
   const live = session && isBusy(session) && endedAt !== null && (turn?.startedAt == null || turn.startedAt <= endedAt)
-  return { working, stoppedWork, status: stoppedWork ? live ? 'Stopping' as const : 'Stopped' as const : null,
+  return { working, stoppedWork, status: paused ? 'Paused' as const : stoppedWork ? live ? 'Stopping' as const : 'Stopped' as const : null,
     since, until, durationMs: since !== null && until !== null ? Math.max(0, until - since) : null }
 }
 const claimAt = (card: Intent, signals: readonly TeamSignal[]): number | null => card.claim?.at
@@ -241,8 +246,8 @@ export function runTimeline(input: RunTimelineInput): { header: RunHeader; rows:
   const endedAt = currentRunEnd(execution)
   const findingRun = input.findingRun?.run === execution.id && input.findingRun.goal === execution.goal ? input.findingRun : null
   const publication = runPublication(findingRun, input.publicationOn !== false)
-  const pending = pendingFlowCards(execution, input.pendingConsent)
-  const needsYou = pending.size > 0 || runNeedsAttention(execution, publication?.needsYou === true)
+  const pending = pendingFlowCards(execution, input.continued ? undefined : input.pendingConsent)
+  const needsYou = !input.continued && (pending.size > 0 || runNeedsAttention(execution, publication?.needsYou === true))
   const header: RunHeader = { run: execution.id, flow: execution.document.flow.name, state: execution.state, needsYou, publication,
     revision: execution.revision ?? null, continues: execution.continues ?? null, end: execution.end,
     interruptedCheck: !execution.providers && execution.state === 'stalled' ? execution.operations.find(one => one.kind === 'check' && one.state === 'uncertain')?.card ?? null : null,
@@ -285,13 +290,18 @@ export function runTimeline(input: RunTimelineInput): { header: RunHeader; rows:
   for (const round of sorted) {
     const cards = round.cards.map(id => input.cards.find(one => one.id === id))
     const finished = cards.filter(one => one && terminal(one)).length
+    // An abandoned card is finished, but nobody answered it.
+    const answered = cards.filter(one => one?.state === 'done').length
     const starts = cards.flatMap(one => { const at = one ? claimAt(one, input.signals ?? []) : null; return at === null ? [] : [at] })
     const since = starts.length === cards.length && starts.length ? Math.min(...starts) : null
     const durationMs = round.state === 'closed' && since !== null && cards.every(Boolean)
       ? Math.max(0, Math.min(Math.max(...cards.map(one => one!.updatedAt)), endedAt ?? Infinity) - since) : null
     rows.push(row(`round-${round.n}`, 'round', `${roundWords(execution, round.n)} · ${round.role}`, {
-      round: round.n, detail: `${finished} of ${round.cards.length} answered`, complete: finished === round.cards.length, durationMs, since,
-      working: execution.state === 'running' && round.state === 'running' && !round.cards.some(id => pending.has(id)), asked: round.cards.length, answered: finished,
+      round: round.n, detail: `${answered} of ${round.cards.length} answered`, complete: finished === round.cards.length, durationMs, since,
+      working: execution.state === 'running' && round.state === 'running' && !round.cards.some(id => pending.has(id))
+        && (!execution.intake?.heldFor || roleOf(round.role)?.kind !== 'agent'
+          || cards.some(card => card?.state === 'claimed' && runCardTiming(execution, card, true, null, input.sessions, true).working)),
+      asked: round.cards.length, answered,
       blind: round.cards.length > 1 && round.blind === true && round.state !== 'closed' && (execution.state === 'running' || execution.state === 'stalled'),
     }))
     const roundFindings = (input.findings ?? []).filter(one => one.origin.run === execution.id && one.origin.round === round.n)
@@ -318,26 +328,27 @@ export function runTimeline(input: RunTimelineInput): { header: RunHeader; rows:
       if (!card) { rows.push(row(`card-${round.n}-${id}`, 'card', `#${id} · Card unavailable`, { round: round.n, card: id })); return }
       const since = claimAt(card, input.signals ?? [])
       const operation = [...execution.operations].reverse().find(one => one.kind === 'check' && one.card === id)
-      const uncertain = role?.kind === 'check' && operation?.state === 'uncertain'
+      const uncertain = !input.continued && role?.kind === 'check' && operation?.state === 'uncertain'
       const inFlight = role?.kind === 'check' ? operation?.state === 'started' : card.state === 'claimed'
-      const timing = runCardTiming(execution, card, inFlight, since, input.sessions)
+      const timing = runCardTiming(execution, card, inFlight, since, input.sessions, role?.kind === 'agent')
       const { working, stoppedWork, durationMs } = timing
-      const shown = role?.kind === 'person' ? shownOutcome(card) : card.outcome ?? null
+      const shown = shownOutcome(card, role?.kind === 'person')
       const outcome = shown === null ? null : wordOf(shown)
       let status: string = outcome ?? (working ? 'Working' : card.state === 'done' ? 'Done' : card.state === 'abandoned' ? 'Abandoned' : card.state === 'blocked' ? 'Blocked' : 'Waiting')
       let title = `#${id} · ${card.title}`
       let kind: RunTimelineRow['kind'] = 'card'
-      const personWaiting = role?.kind === 'person' && (execution.state === 'running' || execution.state === 'stalled') && round.state !== 'closed'
+      const personWaiting = !input.continued && role?.kind === 'person' && (execution.state === 'running' || execution.state === 'stalled') && round.state !== 'closed'
         && (card.state === 'open' || card.state === 'claimed' || (card.blockedBy === 'hand' && Boolean(card.blockedReason?.trim())))
       const assignedSeat = round.seats[index] ?? null
-      const approvalWaiting = role?.kind === 'agent' && assignedSeat !== null && input.waitingSeats?.has(assignedSeat) === true
+      const approvalWaiting = !input.continued && role?.kind === 'agent' && assignedSeat !== null && input.waitingSeats?.has(assignedSeat) === true
         && (execution.state === 'running' || execution.state === 'stalled') && round.state === 'running' && !terminal(card)
       if (role?.kind === 'person') { kind = 'person'; if (personWaiting) status = 'Needs you' }
       let retryRefusal: string | null = null
       if (role?.kind === 'check') {
         kind = 'check'
         title = role.check?.run ?? card.title
-        retryRefusal = execution.providers && (execution.state === 'stalled' || execution.state === 'stopped')
+        retryRefusal = input.continued ? 'A newer Run continues this one.'
+          : execution.providers && (execution.state === 'stalled' || execution.state === 'stopped')
           ? 'Inspect the recorded work before starting a new Run.' : checkRetryRefusal(execution.state, operation?.state ?? null)
         const result = input.evidence?.cards.find(one => one.card === id)?.facts
           .map(one => one.record).filter(one => one.round === round.n && one.fact.kind === 'check' && one.fact.name === round.role && one.fact.run === title)
@@ -347,7 +358,7 @@ export function runTimeline(input: RunTimelineInput): { header: RunHeader; rows:
       }
       if (timing.status) status = timing.status
       if (approvalWaiting) status = 'Waiting for you'
-      const attention = (!stoppedWork && (uncertain || personWaiting || approvalWaiting)) || (execution.end?.kind === 'unrouted' && execution.end.card === id && !endedOnPersonAnswer(execution))
+      const attention = !input.continued && ((!stoppedWork && (uncertain || personWaiting || approvalWaiting)) || (execution.end?.kind === 'unrouted' && execution.end.card === id && !endedOnPersonAnswer(execution)))
       // The attempt a check ran on: by its revision or checkout, qualifying shared revisions by checkout; else by card order before a result.
       const subject = (): string | null => {
         const attempts = attemptsBefore(round.n)

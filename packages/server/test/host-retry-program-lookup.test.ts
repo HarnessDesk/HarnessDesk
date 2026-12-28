@@ -806,6 +806,17 @@ test('coming back reads the PATH first, once for two returns at once, and a PATH
   assert.deepEqual([reads, one.starts], [1, 2])
 })
 
+test('coming back says whether an agent is missing, so that a slow shell is asked only then', async (t) => {
+  const one = new QuietProgram({ id: runtimeId('one') })
+  const told: boolean[] = []
+  const host = await desk(t, { refreshPath: async (agentMissing) => { told.push(agentMissing) } }, one)
+  one.found = true
+  await host.call('runtime/lookAgain', {})
+  await until(() => one.health().state === 'ready', 'the look did not follow the PATH')
+  await host.call('runtime/lookAgain', {})
+  assert.deepEqual(told, [true, false])
+})
+
 test('a return during a look is looked at too: the look had passed one agent and waits for a slower one', async (t) => {
   const quick = new QuietProgram({ id: runtimeId('quick') })
   let release!: () => void

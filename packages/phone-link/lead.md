@@ -1,6 +1,6 @@
 # Lead repeats, second looks and allowance warnings on the phone
 
-These are the inner method/params values carried by the existing encrypted phone request. Results remain the same versioned host projections used by the desktop; error envelopes remain unchanged. The phone control methods in the table below are absent from the Lead client door. No existing phone tier is widened.
+These are the inner method/params values carried by the existing encrypted phone request. Results remain the same versioned host projections used by the desktop, except that a project's `path` is its folder's name (the desk's own record keeps the path) and `recordedStepInFlight` is left out; error envelopes remain unchanged. The phone control methods in the table below are absent from the Lead client door. No existing phone tier is widened.
 
 The private Lead client door exposes the read-only `lead/desk/summary`
 (`LeadDeskSummary`, optional `limit`) and `lead/usage/summary`
@@ -139,7 +139,7 @@ Example result (all new task fields included):
       "id": "repeat-plan-1",
       "title": "Update acme-web dependencies",
       "goal": "Update the dependencies in acme-web and open a pull request.",
-      "project": "/workspace/acme-web",
+      "project": "acme-web",
       "every": "mondays",
       "at": "09:00",
       "enabled": true,
@@ -153,7 +153,7 @@ Example result (all new task fields included):
           "goal": "Update the dependencies in acme-web and open a pull request.",
           "project": {
             "id": "acme-web",
-            "path": "/workspace/acme-web"
+            "path": "acme-web"
           },
           "policyRevision": 1,
           "steps": [
@@ -286,7 +286,7 @@ Supply both caps, leaving either unchanged to raise only the other. Dollar value
     "state": "running",
     "project": {
       "id": "acme-web",
-      "path": "/workspace/acme-web"
+      "path": "acme-web"
     },
     "olderMessages": 0,
     "messages": [],

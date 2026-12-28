@@ -2,6 +2,12 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { parseClientMessage, ValidationError } from '../src/index.js'
 const start = (params: unknown) => parseClientMessage({ id: 1, method: 'workspace/session/start', params })
+test('phone start accepts a worktree choice and keeps checkout controls at the desk', () => {
+  assert.doesNotThrow(() => start({ text: 'Hello', project: 'acme', worktree: true }))
+  for (const params of [{ worktree: 'true' }, { worktree: { branch: 'main' } }, { worktree: true, base: 'main' }, { worktree: true, root: '/tmp/project' }]) {
+    assert.throws(() => start({ text: 'Hello', project: 'acme', ...params }), ValidationError)
+  }
+})
 test('phone start validates optional model and effort while rejecting hidden controls', () => {
   assert.doesNotThrow(() => start({ text: 'Hello', model: 'model-one', effort: 'extra' }))
   assert.doesNotThrow(() => start({ text: 'Hello', effort: 'low' }))

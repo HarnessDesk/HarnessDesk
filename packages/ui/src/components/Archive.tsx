@@ -31,7 +31,7 @@ import { ArchiveWorktreeSection } from './SettingsArchiveWorktree'
  * Grouping is by agent, because the archive is per agent whether or not the
  * agent knows it. Codex keeps its own — a thread archived here is archived in
  * Codex Desktop too — while everyone else's mark is HarnessDesk's, and their
- * own window still lists the conversation. Every agent's heading says which,
+ * own window still lists the conversation, even one that has an archive too. Every agent's heading says which,
  * rather than letting the user find out from the other application. The rail
  * this page used to hang off showed that sentence only once you had scoped to
  * a single agent, so the view most people saw never said it at all.
@@ -260,7 +260,7 @@ const Empty = ({ query }: { query: string }) => {
 const blurbFor = (runtime: RuntimeInfo): string =>
   runtime.capabilities.archiveHistory
     ? `${runtime.presentation.name} keeps this archive itself, so a conversation archived here is archived in its own window too.`
-    : `${runtime.presentation.name} has no archive of its own, so HarnessDesk keeps the mark. The conversation is untouched and still listed in ${runtime.presentation.name}’s own window.`
+    : `HarnessDesk keeps this archive. The conversation is untouched and still listed in ${runtime.presentation.name}’s own window.`
 
 const inventoryTitle = (changes: WorktreeChanges): string =>
   `${changes.modified} modified, ${changes.untracked} untracked files; ${changes.ignoredCount} ignored entries`

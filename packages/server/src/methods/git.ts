@@ -193,7 +193,7 @@ export const gitMethods = {
   }),
 
   'git/diffRange': async (ctx, params) => ({
-    diff: await gitActions.diffRange(await ctx.workspaces.confineGitRoot(params.root), params.from, params.to),
+    diff: await gitActions.diffRange(await ctx.workspaces.confineGitRoot(params.root), params.from, params.to, false, params.fromMergeBase),
   }),
 
   'git/pullRequestUrl': async (ctx, params) => ({

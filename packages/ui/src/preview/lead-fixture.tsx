@@ -63,17 +63,14 @@ export const leadMemoryView: LeadMemoryView = { version: 1, revision: 7, auto: f
     { version: 7, at: Date.parse('2026-11-09T03:00:00Z'), by: 'tidy', added: 1, removed: 2, changed: 1, tidy: { merged: 2, replaced: 0, archived: 1 }, undoable: true },
     { version: 6, at: Date.parse('2026-11-08T17:20:00Z'), by: 'person', added: 1, removed: 0, changed: 0, undoable: true },
     { version: 5, at: Date.parse('2026-11-08T16:05:00Z'), by: 'lead', added: 1, removed: 0, changed: 0, undoable: false, erased: true }] }
-export const LEAD_SCENES = ['turn-paragraph', 'turn-bold', 'turn-heading', 'turn-list', 'turn-card', 'working-desk', 'ask-options', 'repeating-plan', 'settings-runs', 'settings-autonomy', 'second-look', 'allowance-warning', 'chat-effect-uncertain', 'ordinary-chat', 'ordinary-reply', 'setup-blocked', 'runtime-unavailable', 'wake-ledger', 'first-name', 'settings-seeds', 'opening-jobs', 'proactive', 'away-digest', 'following', 'handback-running', 'push-card', 'branch-released', 'branch-rewritten', 'handback-limit', 'settings-triggers', 'loading', 'empty', 'goal-composer', 'pending-plan', 'missing-plan', 'predecessor-unavailable', 'predecessor-unverifiable', 'planning', 'running', 'running-message', 'stopped', 'waiting', 'result-person-gate', 'worker-approval', 'required-check', 'resume', 'consent-expired', 'renewal-blocked', 'settings-configured', 'settings-unconfigured', 'stale-card-replacement', 'narrow', 'app-shell', 'app-shell-limited', 'no-folder', 'evidence-failed', 'work-ledger', 'presence', 'context-checkpoint', 'memory-proposal', 'settings-memory', 'working-step', 'memory-proposal-again', 'autonomy-proposal', 'autonomy-proposal-words', 'request-plan', 'key-unreadable', 'rate-limited', 'settings-plugin-steps', ...LEAD_AGENT_SCENES] as const
+export const LEAD_SCENES = ['turn-paragraph', 'turn-bold', 'turn-heading', 'turn-list', 'turn-card', 'working-desk', 'ask-options', 'repeating-plan', 'settings-runs', 'settings-autonomy', 'second-look', 'allowance-warning', 'chat-effect-uncertain', 'ordinary-chat', 'ordinary-reply', 'setup-blocked', 'runtime-unavailable', 'first-name', 'settings-seeds', 'opening-jobs', 'proactive', 'away-digest', 'following', 'handback-running', 'push-card', 'branch-released', 'branch-rewritten', 'handback-limit', 'settings-triggers', 'loading', 'empty', 'goal-composer', 'pending-plan', 'missing-plan', 'predecessor-unavailable', 'predecessor-unverifiable', 'planning', 'running', 'running-message', 'stopped', 'waiting', 'result-person-gate', 'worker-approval', 'required-check', 'resume', 'consent-expired', 'renewal-blocked', 'settings-configured', 'settings-unconfigured', 'stale-card-replacement', 'narrow', 'app-shell', 'app-shell-limited', 'no-folder', 'evidence-failed', 'work-ledger', 'presence', 'context-checkpoint', 'memory-proposal', 'settings-memory', 'working-step', 'memory-proposal-again', 'autonomy-proposal', 'autonomy-proposal-words', 'request-plan', 'key-unreadable', 'rate-limited', 'settings-plugin-steps', ...LEAD_AGENT_SCENES] as const
 export type LeadScene = typeof LEAD_SCENES[number]
 export const leadSceneProjection = (scene: LeadScene): LeadWindowProjection => {
   const base = leadProjection(), thread = { ...base.thread }
   const uncapped = scene === 'app-shell' || scene === 'pending-plan' || scene === 'narrow'
   const plan = uncapped ? uncappedPlan : leadPlan
   let projection = uncapped ? { ...base, settings: { ...base.settings, caps: plan.contract.caps, spendLimitUsdMicros: null } } : base
-  if (!['loading', 'empty', 'goal-composer', 'opening-jobs', 'wake-ledger'].includes(scene) && !scene.startsWith('settings-')) thread.messages = [{ version: 1, id: 'goal', revision: 1, role: 'user', text: leadContract.goal }]
-  // The ledger of what woke the Lead sits after the latest reply, where it happened, never above the conversation (#2149).
-  if (scene === 'wake-ledger') thread.messages = [{ version: 1, id: 'wake-ask', revision: 1, role: 'user', text: 'Check in on the nightly run every morning.' },
-    { version: 1, id: 'wake-reply', revision: 2, role: 'assistant', text: 'I will look at the nightly run each morning and tell you only when something needs you.' }]
+  if (!['loading', 'empty', 'goal-composer', 'opening-jobs'].includes(scene) && !scene.startsWith('settings-')) thread.messages = [{ version: 1, id: 'goal', revision: 1, role: 'user', text: leadContract.goal }]
   if (['pending-plan', 'consent-expired', 'stale-card-replacement', 'narrow', 'app-shell', 'app-shell-limited', 'request-plan'].includes(scene)) { thread.cards = [{ ...plan, revision: scene === 'consent-expired' || scene === 'stale-card-replacement' ? 2 : 1 }]; thread.state = 'awaiting-plan'; thread.cardPositions = { plan: 2 } }
   // A reply that names work: the work items and the Team it names by its board become links, a Team this desk does not have does not.
   if (scene === 'work-ledger') thread.messages = [...thread.messages, { version: 1, id: 'work-reply', revision: 2, role: 'assistant', text: 'The keyboard work is running in its chat, and the retry list is waiting for review.',
@@ -248,13 +245,6 @@ export const leadContextFacts: LeadContextFacts = { version: 1, windowTokens: 20
   { id: 'checkpoint-demo', at: Date.now() - 8 * 60 * 60_000, fallback: false, beforeTokens: 170_000, afterTokens: 30_000,
     person: { messages: [{ id: 'goal', text: 'Keep the docs short' }], leftOut: [] },
     text: '## Decisions made and why\nNone.\n\n## Work and where each piece stands\nThe sign-in page passes its checks.\n\n## Waiting on the person\nNone.\n\n## Facts learned\nEach doc is under a page.\n\n## Open questions / next step\nNone.' }] }
-
-export const leadWakeFixture = [
-  { id: 'silent-1', at: Date.now() - 180_000, source: 'desk-change' as const, decision: 'silent' as const, modelTurn: false, usdMicros: null },
-  { id: 'scheduled-1', at: Date.now() - 60_000, source: 'schedule' as const, decision: 'asked' as const, modelTurn: true, usdMicros: 1200 },
-  // A later desk change the Lead let pass: collapsed, the ledger still shows the wake behind the reply (#2172).
-  { id: 'silent-2', at: Date.now() - 20_000, source: 'desk-change' as const, decision: 'silent' as const, modelTurn: false, usdMicros: null },
-]
 
 const workCard = (n: number, title: string, stage: LeadWorkStage, extra: Partial<LeadWorkCard> = {}): LeadWorkCard => ({
   id: `work-${n}`, title, project: 'demo', stage, group: leadWorkGroup(stage),

@@ -223,22 +223,91 @@ test('repeated identical calls escalate to the user, once', async (t) => {
   assert.equal((await call()).decision, 'allow')
 })
 
-test('reading a status again after doing something else is not a loop until it happens many times', async (t) => {
+test('repeated screenshots ask only after the picture stops changing', async (t) => {
+  const kernel = new ExtensionKernel()
+  t.after(() => kernel.dispose())
+  await kernel.load(guardrailsPlugin)
+  await settle()
+
+  const call = { toolName: 'browser_screenshot', arguments: {}, scope: {} }
+  const before = () => kernel.runHooks({ ...call, event: 'preToolUse' })
+  const after = (frame: number) => kernel.runHooks({
+    ...call,
+    event: 'postToolUse',
+    result: { ok: true, content: [
+      { type: 'text', text: 'Moving page' },
+      { type: 'image', url: `data:image/png;base64,${Buffer.from([frame]).toString('base64')}` },
+    ] },
+  })
+
+  for (let frame = 1; frame <= 12; frame += 1) {
+    assert.equal((await before()).decision, 'allow', `capture ${frame} of the moving page`)
+    await after(frame)
+  }
+
+  assert.equal((await before()).decision, 'allow', 'the second call with the same picture is allowed')
+  await after(12)
+  assert.equal((await before()).decision, 'ask', 'the third call asks after two matching pictures')
+  await after(12)
+  assert.equal((await before()).decision, 'allow', 'the same loop asks once')
+})
+
+test('observations separated by other tool calls only trip the consecutive limit', async (t) => {
   const kernel = new ExtensionKernel()
   t.after(() => kernel.dispose())
   await kernel.load(guardrailsPlugin)
   await settle()
   const call = (toolName: string, args: unknown) => kernel.runHooks({ event: 'preToolUse', toolName, arguments: args, scope: {} })
 
-  for (let round = 1; round < 12; round += 1) {
-    assert.equal((await call('server_list', {})).decision, 'allow', `status read ${round}`)
-    assert.equal((await call('browser_open', { url: `/${round}` })).decision, 'allow')
+  for (const tool of ['browser_screenshot', 'mcp__harnessdesk__browser_screenshot', 'server_list', 'read_file']) {
+    await kernel.runHooks({ event: 'preTurn', scope: {} })
+    for (let round = 1; round <= 12; round += 1) {
+      assert.equal((await call(tool, {})).decision, 'allow', `${tool} after other work, call ${round}`)
+      assert.equal((await call('browser_click', { x: round, y: 1 })).decision, 'allow')
+    }
+    assert.equal((await call(tool, {})).decision, 'allow')
+    assert.equal((await call(tool, {})).decision, 'allow')
+    const third = await call(tool, {})
+    assert.equal(third.decision, 'ask')
+    if (third.decision === 'ask') assert.match(third.reason, /3 times in a row/)
+    assert.equal((await call(tool, {})).decision, 'allow', 'asked once for this streak')
   }
-  const late = await call('server_list', {})
-  assert.equal(late.decision, 'ask')
-  assert.match(late.decision === 'ask' ? late.reason : '', /12 times in this turn/)
-  assert.equal((await call('browser_open', { url: '/last' })).decision, 'allow')
-  assert.equal((await call('server_list', {})).decision, 'allow', 'asked once, not at every read after')
+})
+
+test('Guardrails still catches identical actions that recur with other calls in between', async (t) => {
+  const kernel = new ExtensionKernel()
+  t.after(() => kernel.dispose())
+  await kernel.load(guardrailsPlugin)
+  await settle()
+  const call = (toolName: string, args: unknown) => kernel.runHooks({ event: 'preToolUse', toolName, arguments: args, scope: {} })
+
+  // A claim needs only a read ceiling but changes the board.
+  for (const tool of ['browser_click', 'claim_work']) {
+    await kernel.runHooks({ event: 'preTurn', scope: {} })
+    for (let round = 1; round < 12; round += 1) {
+      assert.equal((await call(tool, {})).decision, 'allow')
+      assert.equal((await call('browser_screenshot', { round })).decision, 'allow')
+    }
+    const late = await call(tool, {})
+    assert.equal(late.decision, 'ask')
+    if (late.decision === 'ask') assert.match(late.reason, /12 times in this turn/)
+    assert.equal((await call('browser_screenshot', { round: 12 })).decision, 'allow')
+    assert.equal((await call(tool, {})).decision, 'allow', 'asked once for the turn total')
+  }
+})
+
+test('Guardrails asks at 300 tool calls by default, once per turn', async (t) => {
+  const kernel = new ExtensionKernel()
+  t.after(() => kernel.dispose())
+  await kernel.load(guardrailsPlugin)
+  await settle()
+  const call = (n: number) => kernel.runHooks({ event: 'preToolUse', toolName: 'read_file', arguments: { n }, scope: {} })
+
+  for (let n = 1; n < 300; n++) assert.equal((await call(n)).decision, 'allow', `call ${n}`)
+  const question = await call(300)
+  assert.equal(question.decision, 'ask')
+  if (question.decision === 'ask') assert.match(question.reason, /300 tool calls/)
+  assert.equal((await call(301)).decision, 'allow')
 })
 
 test('different arguments are not a repeat', async (t) => {

@@ -7,6 +7,7 @@ import { test } from 'node:test'
 import {
   isNoticeTurn,
   runtimeId,
+  SessionArchivedError,
   sessionId,
   type Page,
   type Session,
@@ -335,6 +336,90 @@ const openWithATurn = async (rig: Rig) => {
 const heldPicks = (options: Session['options']): Record<string, unknown> =>
   Object.fromEntries((options ?? []).filter(option => ['model', 'tone'].includes(option.id))
     .map(option => [option.id, option.currentValue]))
+
+/** An agent that keeps its own archive refuses to open what is in it, as Codex does. */
+const refusesArchived = (rig: Rig) => {
+  const resume = rig.runtime.resumeSession.bind(rig.runtime)
+  rig.runtime.resumeSession = async (id, options) => {
+    if (rig.runtime.archived.has(String(id))) throw new SessionArchivedError('This conversation is archived in Fake Runtime. Unarchive it to continue it.')
+    return resume(id, options)
+  }
+}
+
+for (const own of [true, false]) {
+  test(`showing an archived conversation leaves it in the archive, and going back to work in it takes it out (${own ? 'the agent’s archive' : 'kept here'})`, async () => {
+    const rig = await start({ archiveHistory: own })
+    try {
+      const { params, record } = await openWithATurn(rig)
+      refusesArchived(rig)
+      const archive = () => rig.client.call('session/archive', { ...params, archived: true })
+      const isArchived = async () => {
+        const row = await rig.client.call('session/index', { archived: 'only' }) as Page<SessionSummary>
+        if (own) assert.equal(rig.runtime.archived.has(params.sessionId), row.data.length === 1, 'the agent’s archive and the list agree')
+        return row.data.length === 1
+      }
+      await archive()
+      // A window that comes back, a Team that draws its members: nobody chose it.
+      const shown = await rig.client.call('session/read', params) as Session & { keptArchived?: true }
+      assert.equal(shown.keptArchived, true)
+      assert.equal(shown.turns.length > 0, true, 'its messages are there to read')
+      assert.equal(await isArchived(), true)
+      assert.equal(record.live, null)
+
+      const reopened = await rig.client.call('session/read', { ...params, reopen: true }) as Session & { keptArchived?: true }
+      assert.equal(reopened.keptArchived, undefined)
+      assert.equal(await isArchived(), false)
+
+      await archive()
+      await rig.client.call('session/resume', params)
+      assert.equal(await isArchived(), false)
+
+      // Words sent before its agent is back do not wait for it to be taken out by hand.
+      await archive()
+      const [first] = await Promise.all([
+        rig.client.call('turn/queue', { ...params, input: [{ type: 'text', text: 'And the docs' }] }) as Promise<{ sent: boolean }>,
+        rig.client.call('session/resume', params),
+      ])
+      assert.equal(first.sent, true)
+      assert.equal(await isArchived(), false)
+    } finally { await rig.close() }
+  })
+}
+
+test('opening an archived conversation and writing in it at once takes it out of the agent’s archive once', async () => {
+  const rig = await start({ archiveHistory: true })
+  try {
+    const { params } = await openWithATurn(rig)
+    await rig.client.call('session/archive', { ...params, archived: true })
+    refusesArchived(rig)
+    const own = rig.runtime.archiveSession.bind(rig.runtime)
+    let asked = 0, release!: () => void, entered!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve }), began = new Promise<void>(resolve => { entered = resolve })
+    rig.runtime.archiveSession = async (id, archived) => { if (!archived) { asked++; entered(); await gate } return own(id, archived) }
+    const opened = rig.client.call('session/read', { ...params, reopen: true })
+    await began
+    const sent = rig.client.call('turn/queue', { ...params, input: [{ type: 'text', text: 'And the docs' }] }) as Promise<{ sent: boolean }>
+    await new Promise(resolve => setTimeout(resolve, 50))
+    release()
+    await opened
+    assert.equal((await sent).sent, true)
+    assert.equal(asked, 1)
+  } finally { await rig.close() }
+})
+
+test('a conversation archived in the agent’s own window leaves the list once opening it says so', async () => {
+  const rig = await start({ archiveHistory: true })
+  try {
+    const { params } = await openWithATurn(rig)
+    refusesArchived(rig)
+    await rig.client.call('session/close', params)
+    rig.runtime.archived.add(params.sessionId)
+    const ids = async (archived: 'only' | 'exclude') => (await rig.client.call('session/index', { archived }) as Page<SessionSummary>).data.map(row => String(row.id))
+    assert.deepEqual(await ids('exclude'), [params.sessionId])
+    await assert.rejects(rig.client.call('session/resume', params), /archived in Fake Runtime/)
+    assert.deepEqual([await ids('exclude'), await ids('only')], [[], [params.sessionId]])
+  } finally { await rig.close() }
+})
 
 test('archiving a resumable conversation releases its handle and leaves a sibling open', async () => {
   const rig = await start({ archiveHistory: false })

@@ -1,4 +1,5 @@
 import { signInSite } from '@harnessdesk/protocol'
+import { interruptible } from './browser-input.js'
 import type { CdpSender } from './browser.js'
 
 type Field = 'username' | 'password' | 'one-time code'
@@ -145,7 +146,7 @@ export async function prepareSignIn(cdp: CdpSender): Promise<PreparedSignIn> {
           await check(frame)
           const text = kind === 'one-time code' ? values.code!() : values[kind]
           values.beforeInput(kind === 'username' ? undefined : text)
-          await cdp.send('Input.insertText', { text })
+          await cdp.send('Input.insertText', { text }, { expectedFrame: frame })
           filled.push(kind)
         }
         const last = filled.at(-1)
@@ -154,8 +155,18 @@ export async function prepareSignIn(cdp: CdpSender): Promise<PreparedSignIn> {
         await check(frame)
         values.beforeInput()
         const enter = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }
-        await cdp.send('Input.dispatchKeyEvent', { ...enter, type: 'keyDown', text: '\r' })
-        await cdp.send('Input.dispatchKeyEvent', { ...enter, type: 'keyUp' })
+        const input = { dispatched: true }
+        try {
+          await cdp.send('Input.dispatchKeyEvent', { ...enter, type: 'keyDown', text: '\r' }, { expectedFrame: frame, input })
+        } finally {
+          if (input.dispatched) {
+            const up = { ...enter, type: 'keyUp' }
+            const options = { expectedFrame: frame }
+            const release = cdp.release?.('Input.dispatchKeyEvent', up, options) ?? cdp.send('Input.dispatchKeyEvent', up, options)
+            if (cdp.actionSignal) await interruptible(release, cdp.actionSignal)
+            else await release
+          }
+        }
         break
       }
       return filled

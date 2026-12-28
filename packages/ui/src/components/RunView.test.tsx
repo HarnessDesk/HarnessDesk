@@ -3,7 +3,8 @@ import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { sessionId, sessionKey, turnId, WAITING_FINDINGS, type Session } from '@harnessdesk/protocol'
 import { runTimeline } from '../lib/run-timeline'
-import { overviewRun } from '../preview/team-overview-fixture'
+import { overviewInput, overviewRun } from '../preview/team-overview-fixture'
+import { teamOverview } from '../lib/team-overview'
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppStore } from '../state/store'
 import { RunView } from './RunView'
@@ -404,6 +405,39 @@ it('judges a retried check by its current result while keeping failed attempts v
   } finally { done() }
 })
 
+it.each([false, true])('a paused trigger keeps the writer working only while its turn is live (#2940, live: %s)', busy => {
+  const fixture = runFixture('running')
+  const execution = { ...fixture.execution, intake: { key: 'start', trigger: 'write', closureDigest: 'demo', again: null,
+    dispatchHeld: true, heldFor: 'Every trigger is paused.' } }
+  const writer = overviewInput('running').seats[0]!
+  const session = busy ? writer.session : null
+  const sessions = new Map(session ? [[sessionKey(session.runtime, session.id), session]] : [])
+  const input = { ...fixture, execution, sessions }
+  const model = runTimeline(input)
+  const { container, done } = withFlow({ model, execution, stepsInput: input })
+  try {
+    const step = container.querySelector('[data-row="card-4-4"]')!
+    expect(step.textContent).toContain(busy ? 'Working' : 'Paused')
+    expect(step.getAttribute('data-state')).toBe(busy ? 'active' : 'pending')
+    expect(step.textContent?.includes('so far')).toBe(busy)
+    expect(step.textContent).not.toContain('Time not recorded')
+    expect(model.rows.find(row => row.id === 'card-4-4')?.working).toBe(busy)
+    expect(model.rows.find(row => row.id === 'round-4')?.working).toBe(busy)
+    const overview = teamOverview({ team: execution.goal, run: { execution, startedAt: null }, cards: input.cards,
+      seats: [{ ...writer, session }], report: null })
+    expect(overview.seats[0]?.state).toBe(busy ? 'working' : 'idle')
+  } finally { done() }
+})
+
+it('a hold leaves a person\'s claimed step waiting for them (#2940)', () => {
+  const fixture = runFixture('person')
+  const execution = { ...fixture.execution, intake: { key: 'start', trigger: 'write', closureDigest: 'demo', again: null,
+    dispatchHeld: true, heldFor: 'Every trigger is paused.' } }
+  const last = fixture.cards.length - 1
+  const cards = fixture.cards.map((card, index) => index === last ? { ...card, state: 'claimed' as const } : card)
+  expect(runTimeline({ ...fixture, execution, cards }).rows.find(row => row.kind === 'person')).toMatchObject({ status: 'Needs you', attention: true })
+})
+
 it.each([false, true])('keeps a round stopped mid-work pending even though Stop closed it (live turn: %s)', busy => {
   const fixture = runFixture('running')
   const execution = { ...fixture.execution, state: 'stopped' as const, end: { kind: 'stopped' as const, by: 'person' as const },
@@ -502,7 +536,7 @@ it('tells the person’s own unrouted answer as a decision, with Wrap, Run again
     expect(onSelect).not.toHaveBeenCalled()
     // The Run's story: the person's answer, and what they can do now.
     expect(ending.textContent).toContain('You answered no-pr')
-    expect(ending.textContent).toContain('Wrap the Team, or Run again with a changed task.')
+    expect(ending.textContent).toContain('Wrap the Team, or Run again from the first step.')
   } finally { done() }
 })
 

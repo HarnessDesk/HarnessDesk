@@ -1,3 +1,4 @@
+import { afterDismiss } from '../lib/notice-policy'
 import '../panels/builtins'
 import { registerView, views } from '../panels/views'
 import { FRAME } from '../design/frame'
@@ -1551,6 +1552,43 @@ it('keeps template offers when the registry answers after the deadline', async (
     expect(offered?.querySelector('[aria-label="Add Beta"]')?.getAttribute('title'))
       .toBe('Add Beta to HarnessDesk. It is already installed on this Mac, so nothing is installed; it uses its own sign-in.')
   } finally { vi.useRealTimers() }
+})
+
+it('keeps installed runtime offers dismissed in the next draft and shows newly found runtimes', async () => {
+  const { store } = rig(null)
+  const beta = installedTemplate('beta', 'Beta')
+  vi.mocked(store.agentCatalog).mockResolvedValue([beta])
+  let snapshot = store.getSnapshot()
+  store.getSnapshot = () => snapshot
+  store.dismissStanding = identity => {
+    snapshot = { ...snapshot, noticePolicy: afterDismiss(snapshot.noticePolicy, identity, Date.now()) }
+  }
+  render(store, null)
+  await act(async () => {})
+  const offer = () => container.querySelector('[aria-label="Installed on this Mac"]')
+  const dismiss = offer()?.querySelector<HTMLButtonElement>('button[aria-label="Dismiss installed runtimes"]')
+  expect(dismiss).toBeTruthy()
+  act(() => dismiss!.click())
+  render(store, null)
+  expect(offer()).toBeNull()
+
+  // A fresh draft reads the saved dismissal. Returning to the window after
+  // installing another runtime offers only the one it hasn't seen.
+  let noticePolicy = snapshot.noticePolicy
+  for (let i = 0; i < 41; i++) {
+    noticePolicy = afterDismiss(noticePolicy, { key: `other:${i}`, kind: 'other', lifetime: 'occurrence' }, i)
+  }
+  const next = rig(null, new Map(), { noticePolicy }).store
+  vi.mocked(next.agentCatalog).mockResolvedValue([beta])
+  render(next, null)
+  await act(async () => {})
+  expect(offer()).toBeNull()
+  next.lookAgain = vi.fn(async () => {})
+  vi.mocked(next.agentCatalog).mockResolvedValue([beta, installedTemplate('delta', 'Delta')])
+  await act(async () => { window.dispatchEvent(new Event('focus')) })
+  expect(next.lookAgain).toHaveBeenCalled()
+  expect(offer()?.textContent).toContain('Delta')
+  expect(offer()?.textContent).not.toContain('Beta')
 })
 
 it('hides a registry offer once the runtime list contains its id', async () => {

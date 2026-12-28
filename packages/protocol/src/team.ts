@@ -1,5 +1,15 @@
 import type { RuntimeId, SessionKey } from './ids.js'
 
+/** A board card's heading is one short line. Its body keeps the original words. */
+export const splitCardTitle = (text: string): { title: string; body: string } => {
+  const value = text.trim()
+  const lines = value.split(/\r\n?|\n/)
+  const first = lines[0]!.trim()
+  const chars = Array.from(first)
+  if (chars.length > 80) return { title: `${chars.slice(0, 79).join('').trimEnd()}…`, body: value }
+  return { title: first, body: lines.slice(1).join('\n').trim() }
+}
+
 /**
  * Agents working together: the board and the channel.
  *
@@ -123,6 +133,9 @@ export interface IntentClaim {
   readonly resumed?: boolean
 }
 
+export const PERSON_ADDITIONS_LABEL = 'Added by the person'
+export const WRITER_FEEDBACK_LIMIT = 1_000
+
 /**
  * One piece of shared work.
  *
@@ -140,6 +153,8 @@ export interface Intent {
   readonly id: number
   readonly title: string
   readonly detail?: string | null
+  /** Bounded words carried onto this Flow card from earlier turns of its role in this Run. */
+  readonly personAdditions?: string
   readonly state: IntentState
   /** Path patterns this intent owns while claimed, e.g. `src/api/**`. */
   readonly files: readonly string[]

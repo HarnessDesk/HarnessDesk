@@ -14,7 +14,7 @@ const wellFormed = <T>(value: T): T => {
 
 const shorten = (turn: PhoneWorkTurn, length: number): PhoneWorkTurn => {
   switch (turn.type) {
-    case 'agent': return { ...turn, markdown: excerpt(turn.markdown, length) }
+    case 'agent': return { ...turn, markdown: turn.notice ? Array.from(turn.markdown).slice(0, length).join('') : excerpt(turn.markdown, length) }
     case 'you': return { ...turn, text: excerpt(turn.text, length), attachments: turn.attachments.slice(-3).map(name => excerpt(name, 80)) }
     case 'work': return { ...turn, summary: excerpt(turn.summary, length), steps: [] }
     case 'changes': return { ...turn, files: turn.files.slice(-5).map(file => ({ ...file, path: excerpt(file.path, 120), hunks: [] })) }

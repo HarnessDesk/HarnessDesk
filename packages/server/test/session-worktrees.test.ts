@@ -136,7 +136,7 @@ describe('conversation-owned worktrees', { concurrency: 4 }, () => {
     await host.call('session/remove', { ...pointer, removed: true })
     assert.equal(await exists(tree.path), true)
     await host.call('session/remove', { ...pointer, removed: false })
-    await host.call('session/delete', pointer)
+    assert.match((await host.call('session/delete', pointer)).warning ?? '', /was kept, because it has files Git ignores, such as installed packages\. Check it/)
     assert.equal(await exists(tree.path), true)
     const db = new DatabaseSync(join(home, 'sessions.sqlite'))
     try { assert.equal(db.prepare('SELECT state FROM session_worktrees WHERE id=?').get(pointer.sessionId)?.state, 'kept') }

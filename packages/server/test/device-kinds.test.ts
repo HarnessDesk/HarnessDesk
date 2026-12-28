@@ -210,6 +210,7 @@ const laterActions = [
   ['workspace/session/tasks', { id: 'agent-a:s1' }], ['workspace/session/task/stop', { id: 'agent-a:s1', task: 'bash_1', token: 't-0123456789abcdef' }],
   ['workspace/session/unread', { id: 'agent-a:s1' }], ['workspace/team/findings', { id: 'goal-1' }],
   ['workspace/team/check/preview', { id: 'goal-1', check: 'verify', key: KEY }], ['workspace/team/check/retry', { id: 'goal-1', check: 'verify', key: KEY }],
+  ['workspace/team/findings/decide', { id: 'goal-1', stamp: 'a'.repeat(64), key: KEY, back: ['f-1234567890abcdef'], dismiss: [] }],
   ['lead/steer', { text: 'Tests first', key: KEY }],
 ] as const
 
@@ -536,7 +537,8 @@ test('a browser let in under today’s words reads conversations, and does nothi
   const thread = (await sim.request('workspace/thread/read', { id: 'agent-a:s1' })).result
   assert.deepEqual(thread.agent, { name: 'Agent A', brand: 'agentmark', model: 'Model One' })
   assert.deepEqual(thread.turns.map((turn: { type: string }) => turn.type), ['you', 'agent', 'work', 'approval'], 'a turn it does not know, and a request it cannot read whole, are left out')
-  assert.ok(!JSON.stringify(thread).includes('later-value') && !JSON.stringify(thread).includes('usedTokens'), JSON.stringify(thread))
+  assert.equal(thread.usedTokens, 900)
+  assert.ok(!JSON.stringify(thread).includes('later-value'), JSON.stringify(thread))
   // Every call that starts or answers something is refused by its tier until it is turned on, and none reaches the host.
   const doing = Object.entries(BROWSER_DESK_SURFACE.methods).filter(([, tier]) => tier !== 'read')
   for (const [method] of doing) assert.equal((await sim.request(method, {})).error.code, 'tierNotGranted', method)
@@ -565,14 +567,38 @@ test('a switch turned on or off reaches the open page and the next call', async 
   const { sim } = await pairBrowser(desk)
   const may = async () => (await sim.request('workspace/read', {})).result.may
   assert.deepEqual(await may(), { start: false, answer: false })
+  const start = { project: 'acme-app', worktree: true, text: 'Start in isolation', key: KEY }
+  assert.equal((await sim.request('workspace/session/start', start)).error.code, 'tierNotGranted')
   await desk.turnTier(sim.id, 'run', true)
   assert.deepEqual((await sim.next(m => m.t === 'evt' && m.topic === 'workspace')).data.may, { start: true, answer: false }, 'the page is told, though no work moved')
   const send = { id: 'agent-a:s1', text: 'Tests first', key: KEY }
   assert.ok((await sim.request('workspace/session/send', send)).result)
   assert.deepEqual(JSON.parse(JSON.stringify(sent.find(one => one.method === 'workspace/session/send')!.params)), { ...send, device: { id: `phone:${sim.id}`, label: 'Jane’s browser' }, phone: sim.id }, 'the desk says who asks')
+  answers['workspace/session/start'] = { id: 'agent-a:new-worktree-session' }
+  assert.deepEqual((await sim.request('workspace/session/start', start)).result, { id: 'agent-a:new-worktree-session' })
+  assert.deepEqual(JSON.parse(JSON.stringify(sent.find(one => one.method === 'workspace/session/start')!.params)), { ...start, device: { id: `phone:${sim.id}`, label: 'Jane’s browser' }, phone: sim.id })
   await desk.turnTier(sim.id, 'run', false)
   assert.equal((await sim.request('workspace/session/send', send)).error.code, 'tierNotGranted')
+  assert.equal((await sim.request('workspace/session/start', start)).error.code, 'tierNotGranted')
   assert.deepEqual((await sim.next(m => m.t === 'evt' && m.topic === 'workspace')).data.may, { start: false, answer: false })
+  sim.close()
+})
+
+test('a paired browser receives the writer refusal and can ask for a copy under Start work', async () => {
+  const desk = await online()
+  const { sim } = await pairBrowser(desk)
+  const request = { id: 'agent-a:s1', text: 'Continue here', key: KEY }
+  assert.equal((await sim.request('workspace/session/continueInCopy', request)).error.code, 'tierNotGranted')
+  await desk.turnTier(sim.id, 'run', true)
+  const message = 'This conversation is open in the agent’s other app.'
+  answers['workspace/session/send'] = Object.assign(new Error(message), { wireCode: 'sessionBusy' })
+  assert.deepEqual((await sim.request('workspace/session/send', request)).error, { code: 'sessionBusy', message })
+
+  answers['workspace/session/continueInCopy'] = { id: 'agent-a:copy', privateField: 'discard' }
+  assert.deepEqual((await sim.request('workspace/session/continueInCopy', { ...request, phone: 'other-device' })).result, { id: 'agent-a:copy' })
+  assert.deepEqual(JSON.parse(JSON.stringify(sent.find(one => one.method === 'workspace/session/continueInCopy')!.params)), {
+    ...request, phone: sim.id, device: { id: `phone:${sim.id}`, label: 'Jane’s browser' },
+  })
   sim.close()
 })
 
@@ -822,6 +848,17 @@ test('a browser’s snapshot names agents and allowances, and no account, no mon
 test('what a Run waits for says where it is answered, and what only the computer answers does not', () => {
   const made = browserDeskResult('workspace/team/run/read', RUN_PAGE, ['read']) as { needs: unknown[] }
   assert.deepEqual(made, { ...RUN_PAGE_FOR_A_BROWSER, needs: [{ ...RUN_PAGE_FOR_A_BROWSER.needs[0], session: 'agent-a:s1', request: 'approval-7' }, RUN_PAGE_FOR_A_BROWSER.needs[1]] })
+})
+
+test('a browser that can read conversations receives only the Team ask’s display fields', () => {
+  const snapshot = snapshotOf(), team = snapshot.items[0]!
+  const ask = { member: 'Writer', title: 'Run a command', detail: 'cat ~/notes.txt' }
+  const from = { ...snapshot, items: [{ ...team, phase: 'needsYou', team: { ...team.team, ask: { ...ask, request: 'private-ref' } } }] }
+  const reply = browserDeskResult('workspace/read', from, ['read']) as { items: { team: { ask?: unknown } }[] }
+  assert.deepEqual(reply.items[0]!.team.ask, ask)
+  const browser: Device = { id: 'browser', kind: 'browser', agreed: 2, name: 'Browser', tiers: ['read'], pub: 'p', pushKey: 'k', kid: 1, createdAt: 1, lastSeenAt: null }
+  assert.deepEqual(browserSurface(browser).event?.('workspace', from, browser), reply)
+  assert.equal('ask' in browserWorkSnapshot(from).items[0]!.team!, false)
 })
 
 test('a preview says what a start would do in full or is not sent, and its sentences are a browser’s', () => {

@@ -114,6 +114,10 @@ export const flowMethods = {
 
   'flow/person-card': (ctx, params) => ctx.flows.personCardDetails(params.room, params.card),
 
+  'flow/branch-work': (ctx, params) => ctx.flows.branchWork(params.run),
+
+  'flow/branch-work/merge': (ctx, { run, ...work }) => ctx.flows.mergeBranchWork(run, work),
+
   /**
    * The exact source/vars this run was started with, so `flow/preview`'s own
    * `retry` equality check can be satisfied by a renderer that only just
@@ -152,7 +156,7 @@ export const flowMethods = {
 
   'flow/review/decide': (ctx, params) => ctx.flows.decidePersonReview(params.run, params.card, params.candidate, params.verdict, params.expectedBranch, params.merge),
 
-  'flow/review/again': (ctx, params) => ctx.flows.reviewAgain(params.run, params.card),
+  'flow/review/again': (ctx, params) => ctx.flows.reviewAgain(params.run, params.card, params.feedback),
 
   'flow/update/preview': (ctx, params) => ctx.flowUpdates.preview(params.root, params.id),
 
@@ -334,6 +338,7 @@ export async function startGoal(
     attended: redeemed.attended,
     overrides: redeemed.overrides,
     ...(redeemed.independent.length ? { independent: redeemed.independent } : {}),
+    ...(redeemed.independentRuntimes ? { independentRuntimes: redeemed.independentRuntimes } : {}),
     ...(params.vars ? { vars: params.vars } : {}),
     ...(params.continues !== undefined ? { continues: params.continues } : {}),
     ...(bound || redeemed.lead ? { requireHeld: true as const } : {}),

@@ -284,11 +284,13 @@ export const Workbench = ({ sidebar, suspended = false, pages, pageActive = fals
   const shown = focusedView?.kind === 'conversation' ? focusedView.session : null
   const missing = shown !== null && !snapshot.sessions.has(shown) && !snapshot.loadingSessions.has(shown)
   const railOpen = !suspended && !chatHidden && (pageActive ? pageRail && pageRailOpen(workbench, pageKind) : !missing && workRailOpen(workbench))
-  // Team Work and the draft contain page titles and actions that must stay
-  // clear of Details. They can share a row as long as main keeps its measure.
+  // Chat keeps its reading width in a narrow window, with Details below
+  // the conversation so messages and turn actions stay reachable.
+  const chatRail = narrow && !pageActive && subject?.startsWith('session:') &&
+    effectiveWindowMode(snapshot.windowMode, workbench) === 'conversation'
   const reflowRail = !pageActive && subject !== null && (subject.startsWith('team:') || subject.startsWith('draft:'))
-  const railStacked = railOpen && reflowRail && !railFitsBeside(railColumn - standingSidebar)
-  const railFloating = railOpen && !reflowRail && floats
+  const railStacked = railOpen && (chatRail || reflowRail && !railFitsBeside(railColumn - standingSidebar))
+  const railFloating = railOpen && !chatRail && !reflowRail && floats
   /*
    * A rail floating over the thread goes the way the floating sidebar does: on Escape, and on a press outside it.
    * While the floating sidebar lies over both, it is the surface on top and takes the key and the press itself.

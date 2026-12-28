@@ -1,4 +1,4 @@
-import type { FlowExecution } from '@harnessdesk/protocol'
+import { automaticRoundNumber, writeReviewCheckOf, type FlowExecution } from '@harnessdesk/protocol'
 
 /**
  * How many engine rounds one write-and-review round takes in this run's Flow:
@@ -10,6 +10,8 @@ import type { FlowExecution } from '@harnessdesk/protocol'
 const loopLength = (execution: FlowExecution): number | null => {
   if (execution.document.format !== 'agents') return null
   const flow = execution.document.flow
+  // A failed check returns early. A whole review cycle still includes the review.
+  if (writeReviewCheckOf(flow)) return 3
   const writer = flow.seed.role
   let reached = new Set([writer])
   for (let steps = 1; steps <= flow.roles.length; steps++) {
@@ -47,7 +49,7 @@ const hasFinalStep = (execution: FlowExecution): boolean => {
 export const recordedRoundLimit = (execution: FlowExecution): number | null => {
   const budget = execution.findings?.budget
   const extra = execution.findings?.extraRound
-  return budget ? Math.max(budget.rounds, extra ? extra.after + (extra.count ?? 1) : 0) : null
+  return budget ? Math.max(budget.rounds, extra ? automaticRoundNumber(extra.after, execution.rounds) + (extra.count ?? 1) : 0) : null
 }
 
 /**
@@ -63,7 +65,7 @@ export const reviewRound = (execution: FlowExecution, limit: number | null, upTo
   if (length === null || execution.document.format !== 'agents') return null
   const writer = execution.document.flow.seed.role
   const at = upTo ?? execution.rounds.at(-1)?.n ?? 0
-  const now = Math.max(1, execution.rounds.filter(round => round.role === writer && round.n <= at).length)
+  const now = Math.max(1, execution.rounds.filter(round => round.role === writer && round.n <= at && round.personRequested === undefined).length)
   // Reserve a final round only when a rule leaves the loop for a repair or handoff.
   // A leftover write answers the final review rather than opening a further cycle.
   limit ??= recordedRoundLimit(execution)

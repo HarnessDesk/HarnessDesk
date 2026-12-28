@@ -11,7 +11,9 @@ for (const theme of ['light', 'dark'] as const) {
     const board = page.locator('[data-slot="board"]')
     await expect(board.locator('[data-slot="board-card"]')).toHaveCount(3)
     if (process.env.HD_EMPTY_BOARD_FRAMES) await page.screenshot({ path: `${process.env.HD_EMPTY_BOARD_FRAMES}/${width}-${theme}.png` })
-    await expect(board.locator('[data-bare]')).toHaveCount(4)
+    // A finished card is Done; the five columns before it are empty.
+    await expect(board.locator('[data-column="done"] [data-slot="board-card"]')).toHaveCount(3)
+    await expect(board.locator('[data-bare]')).toHaveCount(5)
     const ready = board.locator('[data-column="ready"]')
     const bounds = (await ready.boundingBox())!
     const viewport = (await board.boundingBox())!

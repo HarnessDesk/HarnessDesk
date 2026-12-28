@@ -208,7 +208,7 @@ test('person review candidate methods validate their complete request shapes', (
   assert.doesNotThrow(() => request('flow/review/decide', { run: 'run-1', card: 1, candidate: 'candidate-1', verdict: 'merged', expectedBranch: 'main', merge: true }))
 })
 
-test('review again names exactly a run and its person card', () => {
+test('review again names a run and its person card, with bounded feedback when revising', () => {
   for (const params of [
     { run: '', card: 1 },
     { run: 'run-1', card: 0 },
@@ -217,8 +217,11 @@ test('review again names exactly a run and its person card', () => {
     { run: 'run-1' },
     { card: 1 },
     { run: 'run-1', card: 1, candidate: 'candidate-1' },
+    { run: 'run-1', card: 1, feedback: '  ' },
+    { run: 'run-1', card: 1, feedback: 'x'.repeat(1_001) },
   ]) assert.throws(() => request('flow/review/again', params), ValidationError)
   assert.doesNotThrow(() => request('flow/review/again', { run: 'run-1', card: 1 }))
+  assert.doesNotThrow(() => request('flow/review/again', { run: 'run-1', card: 1, feedback: 'Keep this line.\n  And this indent.' }))
 })
 
 test('person review policy is one shared predicate over the role and its review-guarded rules', () => {

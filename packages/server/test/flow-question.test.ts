@@ -1,14 +1,17 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { FLOW_BOARD_TOOL_NAMES, type AgentSession, type ApprovalDecision, type FlowExecution, type GoalView, type Intent, type TriggerHistoryPage, type WireNotification } from '@harnessdesk/protocol'
+import { ExtensionKernel, type HarnessContext } from '@harnessdesk/cordis-host'
+import { FLOW_BOARD_TOOL_NAMES, runtimeId, sessionId, type AgentSession, type ApprovalDecision, type FlowExecution, type GoalView, type Intent, type TriggerHistoryPage, type WireNotification } from '@harnessdesk/protocol'
 
+import { GatedRegistry } from '../src/ceilings/gate.js'
 import { QUESTION_STOP } from '../src/findings/rounds.js'
 import type { QuestionTimers } from '../src/host.js'
 import { makeRepo } from './fixtures/evidence-desk.js'
 import type { FakeSession } from './fixtures/fake-runtime.js'
 import { claimed, desk, E2E, execution, start, TASK, whenChanged } from './fixtures/flow-host-evidence.js'
 import { agent, goalRig } from './fixtures/flow-goal-rig.js'
+import { silent } from './fixtures/harness.js'
 import { HoldFake } from './fixtures/hold-runtime.js'
 import { commitTriggers, intakeDesk, until, type IntakeDesk } from './fixtures/intake-host.js'
 
@@ -739,6 +742,45 @@ test('a manually started unattended run times out its question and delivers a la
   assert.ok(sent.some(text => text.includes('main')), 'a fresh turn carries the late answer')
 })
 
+
+test('a built-in Guardrails question on an unattended Run seat has a five-minute deadline', E2E, async t => {
+  const d = await desk(t)
+  const holding = new HoldFake('held')
+  d.host.register(holding)
+  await holding.start()
+  const params = { root: d.root, source: FLOW, vars: TASK, seats: { fixer: [{ runtime: 'held' }] }, attended: false }
+  const preview = await d.host.call('flow/preview', params)
+  assert.ok(preview.token, JSON.stringify(preview.problems))
+  const run = await d.host.call('flow/start-goal', { ...params, token: preview.token, sentence: 'Check a build unattended' })
+  d.runs.push(run.id)
+  const [card] = await claimed(d, run.goal, 'fixer', 1)
+  const scope = { runtime: runtimeId(card!.claim!.runtime), sessionId: sessionId(card!.claim!.sessionId), workspaceRoot: d.root }
+  const kernel = new ExtensionKernel({ logger: silent })
+  await kernel.load({
+    manifest: { id: 'guardrails', name: 'Guardrails' },
+    plugin: { name: 'guardrails', inject: ['tools', 'hooks'], apply(ctx: HarnessContext) {
+      ctx.tools.register({ name: 'check_build', description: 'Check the build', inputSchema: {}, execute: () => 'checked' })
+      ctx.hooks.register({ event: 'preToolUse', match: ['check_build'], handle: () => ({ decision: 'ask', reason: 'Check this build first.' }) })
+    } },
+  })
+  const registry = new GatedRegistry(kernel, () => null, d.host.hookApproval)
+  const tool = registry.list('tool', scope).find(one => one.name === 'check_build')!
+  const before = Date.now()
+  const pending = registry.invokeTool(tool.id, {}, scope)
+  const approval = await Promise.race([
+    whenChanged(d, () => {
+      const approvals = d.host.registry.get(scope.runtime, scope.sessionId)?.approvals
+      return [...(approvals?.values() ?? [])].find(one => one.type === 'permission') ?? null
+    }, 'the Guardrails question'),
+    pending.then(result => assert.fail(`Guardrails did not wait: ${JSON.stringify(result)}`)),
+  ])
+  await d.host.call('approval/respond', { runtime: scope.runtime, sessionId: scope.sessionId, approvalId: approval.id, decision: { type: 'option', optionId: 'refuse' } })
+  assert.equal((await pending).ok, false)
+  assert.equal(approval.type, 'permission')
+  const deadline = approval.step?.deadlineAt
+  assert.ok(deadline !== undefined && deadline >= before + 5 * 60_000 && deadline <= approval.requestedAt + 5 * 60_000,
+    `expected a five-minute deadline, got ${deadline}`)
+})
 
 test('Stop during an answer handback refuses delivery without sending a new order', { timeout: 20_000 }, async t => {
   const e = await engineStopped(t)

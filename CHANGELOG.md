@@ -5,6 +5,37 @@ update. If a change does not alter what the app does, shows, or refuses, it
 does not earn a line here: a refactor, a build-config tidy or a documentation
 move is real work and is not news to a person weighing an upgrade.
 
+## 0.8.0-beta.7 — 2026-12-27
+
+This beta is repairs. We used HarnessDesk to work on HarnessDesk, from the Mac, a browser and a phone, with up to ten conversations at once, and fixed what got in the way. If you are on an earlier beta with Updates to get set to Beta, it arrives by itself.
+
+- **What an agent types in its browser stays in its browser**, forms inside a page included. When you stop the agent, it types nothing more. On a busy computer its words also stay behind the key it pressed before them.
+- **When an agent reloads the page in its browser, only that page reloads.** The whole HarnessDesk window did, and a message you were writing was cut off where you were. An agent can no longer close the app from there either.
+- **Dex keeps going when Codex pauses to wait.** With a current Codex, Dex could hand out work and then stop for good, saying its agent tried to do something other than manage.
+- **Stop stays where you reach for it while Dex works.** The question about working while you're away came in under the pointer and could take the press as its answer. It now waits until Dex has replied.
+- **You can type while an agent uses its browser.** Your words stay in the field you are in, also when the agent moves through its page.
+- **An approval no longer takes a key of the sentence you are typing.** One that opens while you type waits until you pause.
+- **Stop holds what is waiting.** A reply in the queue no longer goes out after you press Stop, on the Mac or on the phone, and Continue sends it. Stop also holds back work Dex was about to publish.
+- **A first message is not lost when a session cannot start.** It stays in the Inbox, and Retry sends it once.
+- **Send now sends once.** A reply that may already have arrived waits for you to look at it.
+- **Write to an agent of a Team while it works**, from the Mac, a browser or the phone. The next cards of the same role get your words too.
+- **Send a change back before you merge it.** On the merge step, say what the writer should change. The new version goes through your Flow's checks and the review again before it returns to you.
+- **A finished Flow says when nothing was merged**, and which branch the work is still on.
+- **A step that stopped says what it waits for** and which button goes on. After you answer one question, the other agents go on by themselves.
+- **Your project's check runs before the review**, and not twice for the same commit. When you choose between attempts, each one shows its own checks.
+- **Run works in the Browser pane.** Run, and Install and run, start the command when you press them.
+- **Changing the agent of a new chat no longer closes the page beside it.**
+- **A question the agent has moved on from leaves the screen.** A plugin's question reads like any other approval, no longer as raw data.
+- **A phone or a paired browser shows the whole command** before you allow it, with your home folder's name hidden.
+- **What Dex checked stays in the conversation** after the work is finished.
+- **An account that reached its limit comes back when it should.** One that said "limit reached" without a time stayed out, or came back too early.
+- **HarnessDesk opens again after a power cut**, on a Mac too.
+- **What you archive stays archived.** A chat that was on screen, or belongs to a Team, came back after a restart, in the agent's own app too. Now only you bring one back: open it, or write in it.
+- **Archive many at once, and undo it in one click.** It is several times faster and says how many went and where. A Team's conversations and one that is still working stay.
+- **A restart keeps more:** paused replies, what you undid, and the latest name of a chat.
+- **A new session that cannot make its worktree says why**, in Git's own words, and leaves nothing behind.
+- **Small things:** line numbers above 999 stay on one row, a long history answers a search in time, ⌘J returns from Terminal to the message box, and in a narrow window Details sits below the conversation.
+
 ## 0.8.0-beta.6 — 2026-12-26
 
 Four things lead this beta. Dex, who runs your desk in Settings › Lead, works on an agent you are already signed in to, with no API key. A Team no longer stands still with nobody working. A browser you pair can do work, not only look. And Cursor's agent goes by its new name, Grok Build. If you are on an earlier beta with Updates to get set to Beta, it arrives by itself.

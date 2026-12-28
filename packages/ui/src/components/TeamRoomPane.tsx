@@ -11,6 +11,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import {
   cardsLeftBehind,
   checkoutWait,
+  continuedBy,
   endedOnPersonAnswer,
   flowStepOf,
   currentTurn,
@@ -110,6 +111,7 @@ import { EMPTY_ROOM_DRAFT, RoomComposer, type RoomComposerDraft, type RoomCompos
 import { TeamBoardPane } from './TeamBoardPane'
 import { RoomMessagesHeld } from './RoomMessaging'
 import { formatDuration } from '../lib/duration'
+import { FindingDecision } from './FindingDecision'
 import { GoalFindings } from './GoalFindings'
 import { GoalHeader } from './GoalHeader'
 import { GoalReceipt } from './GoalReceipt'
@@ -420,6 +422,7 @@ export const TeamRoomPane = ({
     })
   }, [store, room])
   const timelineRun = runs.find(one => one.id === chosenRun) ?? flowExecution
+  const continuation = timelineRun ? continuedBy(timelineRun, runs) : undefined
   const timelineCards = timelineRun?.rounds.flatMap(one => one.cards).join(',') ?? ''
   const [timelinePending, setTimelinePending] = useState(false)
   const [timelineReadError, setTimelineReadError] = useState<string | null>(null)
@@ -711,7 +714,7 @@ export const TeamRoomPane = ({
       asked.current.add(key)
       const { runtime, id } = splitSessionKey(key)
       void store
-        .openSession(id, { runtime, reveal: false })
+        .openSession(id, { runtime, reveal: false, shown: true })
         /* `openSession` reports its own failures and resolves either way, so
            this is belt and braces — but it has to be a `catch` and not only a
            `finally`, which passes the rejection straight through to nobody. */
@@ -1045,8 +1048,7 @@ export const TeamRoomPane = ({
   const pendingApproval = roster.find((one) => snapshot.approvals.some((entry) => entry.key === one.key)) ?? null
   /**
    * The header's own single state chip: what this Goal's run is doing right
-   * now, in the words this design settled on — Running, Needs you, Stopped
-   * or Done. `FlowRunStatus` used to draw a second chip under this one, in
+   * now, in the same words as the details panel. `FlowRunStatus` used to draw a second chip under this one, in
    * a wordier vocabulary that never actually disagreed with it; it draws
    * neither now.
    */
@@ -1090,6 +1092,7 @@ export const TeamRoomPane = ({
       seat: null, card: null, summary: 'A request is waiting for your reply', since: entry.approval.requestedAt,
       sessionKey: entry.key, approval: entry.approval.id } })
   }
+  const runHold = flowExecution?.state === 'running' ? flowExecution.intake?.heldFor : null
   const runState: { readonly label: string; readonly tone: Tone; readonly pulse: boolean } | null = !goal
     ? null
     : record ? { label: 'Wrapped', tone: 'success', pulse: false }
@@ -1100,7 +1103,7 @@ export const TeamRoomPane = ({
         // A Run the person's own answer ended ("disagree" on a plan) settled on the record, but it stopped there: not Done.
         : flowExecution?.state === 'stopped' || (flowExecution && endedOnPersonAnswer(flowExecution)) || originStatus?.budget?.stop
           ? { label: flowExecution?.state === 'stopped' && stoppingSessions.size ? 'Stopping' : 'Stopped', tone: 'neutral', pulse: false }
-          : { label: 'Running', tone: 'info', pulse: false }
+          : runHold ? { label: 'Paused', tone: 'neutral', pulse: false } : { label: 'Running', tone: 'info', pulse: false }
   /* Matched on everything a person might type: the room name, the harness, the
      model, the conversation's own title. A filter that only matched the
      nickname would be useless in the room it exists for — four Cursor
@@ -1170,7 +1173,7 @@ export const TeamRoomPane = ({
     : (!detailsRun || detailsRun.id === flowExecution?.id) ? goal?.goal.at ?? null : null
   const detailsPullRequest = runPullRequest(detailsRun, snapshot.boardEvidence.get(room))
   const earlierRun = !!detailsRun && detailsRun.id !== flowExecution?.id
-  const recorded = record || earlierRun
+  const recorded = record || earlierRun || Boolean(continuation)
   const detailsSeatCosts = detailsRun ? runSeatCosts(detailsRun, allSeats.map(seat => ({
     id: seat.record.id, cost: teamSeatCost({ team: room, report: report?.goal === room ? report : null }, seat.record.id,
       snapshot.runtimes.find(info => info.id === seat.record.session?.runtime)?.capabilities.metered),
@@ -1256,13 +1259,14 @@ export const TeamRoomPane = ({
   const filteredHistory = historicalSeats.filter(one => !needle || one.name.toLowerCase().includes(needle))
   const seatCount = earlierRun ? historicalSeats.length : seatRows.length
   const attention = !recorded && detailsRun && (pendingApproval || needsYou) ? attentionRows[0] : undefined
-  const detailState = detailsRun && runStateWord(detailsRun)
+  const detailState = detailsRun && runStateWord(detailsRun, false, Boolean(continuation))
   const sourceSubject = originStatus && originSubject(originStatus)
   const triggerState = triggerControl.view && (triggerControl.view.armed && triggerControl.prefs?.paused ? 'Paused'
     : ({ armed: 'Armed', off: 'Off', changed: 'Changed', refused: 'Refused', paused: 'Paused' } as const)[triggerControl.view.state])
   const runWord = detailsRun ? recorded ? 'Recorded' : runState?.label ?? detailState ?? 'Recorded' : 'No Run'
   // The page says what waits; the column names the state and keeps the reason on hover.
-  const waits = attention && sanitizeText(attention.kind === 'request' ? attention.item.summary : attention.reason ?? attention.title)
+  const waits = attention ? sanitizeText(attention.kind === 'request' ? attention.item.summary : attention.reason ?? attention.title)
+    : !recorded && runWord === 'Paused' && runHold ? sanitizeText(runHold) : null
   useWorkDetails(mainOwner, <ToolBody>
     <ToolSection label="Run" fold defaultOpen value={<StateMark>{runWord}</StateMark>} valueTitle={waits ? `${runWord}: ${waits}` : runWord}>
       <TeamRunFacts input={detailsInput} number={detailsRun ? runs.findIndex(one => one.id === detailsRun.id) + 1 : 0}
@@ -1344,8 +1348,19 @@ export const TeamRoomPane = ({
     }
     openRecordedCard(card)
   }
+  const [decidingFindings, setDecidingFindings] = useState<{ room: string; run: string } | null>(null)
+  const findingDecision = decidingFindings?.room === room ? snapshot.findingRuns.get(decidingFindings.run) : undefined
+  useEffect(() => {
+    if (findingDecision && !findingDecision.pendingExceptions.length) setDecidingFindings(null)
+  }, [findingDecision])
+  const canDecideFindings = (run: string): boolean => {
+    const view = snapshot.findingRuns.get(run)
+    return !record && run === flowExecution?.id && Boolean(view && !view.undecidable && view.waitingFindings?.length)
+  }
+  const openFindingsDecision = (run: string) => setDecidingFindings({ room, run })
   const decidingCard = deciding?.room === room ? intents.find(one => one.id === deciding.card) : undefined
   const decidingStep = decidingCard ? flowStepOf(decidingCard, undefined, runs) : null
+  const decidingDoor = decidingCard && decidingStep?.run ? stepDoor(decidingCard, runs.find(run => run.id === decidingStep.run)) : null
   // A stopped seat's question goes first on Work: over the summary, or over the Flow while a Run draws one.
   const seatNotices = <>{restoreSeatRuntimes}<SeatCarryOnNotices seats={seats.map(seat => ({ key: seat.key, name: overview.seats.find(row => row.seat === seat.record.id)?.name ?? seat.name }))} onOpen={key => show(key)} /></>
   const overviewSeats = new Map(overview.seats.map(row => [row.seat, row]))
@@ -1366,6 +1381,7 @@ export const TeamRoomPane = ({
               runName={flowExecution?.document.flow.name}
               runNeedsYou={needsYou || Boolean(pendingApproval)}
               onFindings={goal ? () => show('findings') : undefined}
+              onDecideFindings={flowExecution && canDecideFindings(flowExecution.id) ? () => openFindingsDecision(flowExecution.id) : undefined}
               runReason={flowExecution?.state === 'stalled' ? null : flowExecution?.reason}
               runRules={flowExecution?.document.flow.rules}
               runtimeNames={new Map(seats.flatMap(seat => {
@@ -1393,7 +1409,10 @@ export const TeamRoomPane = ({
           Findings{findingCount ? <Text role="meta" numeric>{findingCount}</Text> : null}
         </Button></span>}
         {flowExecution?.state === 'stalled' && (!workOpen || timelineRun?.id !== flowExecution.id) && <Button variant="ghost" size="sm"
-          title="Work needs you: review the stopped Run" onClick={() => { setChosenRun(flowExecution.id); show('run') }}>Review stopped Run</Button>}
+          onClick={() => {
+            if (canDecideFindings(flowExecution.id)) openFindingsDecision(flowExecution.id)
+            else { setChosenRun(flowExecution.id); show('run') }
+          }}>{canDecideFindings(flowExecution.id) ? 'Decide findings' : 'Review stopped Run'}</Button>}
         <WorkViewControlsOutlet owner={mainOwner} />
       </>}>
         <Tabs value={open === 'side-by-side' || singleMember ? 'room' : open === 'findings' ? 'board' : open === 'run' ? 'overview' : open}>
@@ -1408,8 +1427,10 @@ export const TeamRoomPane = ({
       {/* Over whichever view is showing, so opening a decision never needs a trip through another tab first. */}
       {comparison?.kind === 'waiting' && pickingComparison === comparison.id && <PersonStepDialog key={comparison.id}
         room={room} intent={comparison.card} role={comparison.step} mode="review" onClose={() => setPickingComparison(null)} />}
+      {findingDecision?.pendingExceptions.length ? <FindingDecision goal={room} view={findingDecision} onClose={() => setDecidingFindings(null)} /> : null}
       {decidingCard && decidingStep && <PersonStepDialog key={`decide-${decidingCard.id}`}
-        room={room} intent={decidingCard} role={decidingStep} mode={decidingStep.review || decidingStep.unchanged ? 'review' : 'answer'} onClose={() => setDeciding(null)} />}
+        room={room} intent={decidingCard} role={decidingStep} mode={decidingStep.review || decidingStep.unchanged ? 'review' : 'answer'}
+        initialAnswer={decidingDoor?.kind === 'review' && decidingDoor.merge ? 'merged' : undefined} onClose={() => setDeciding(null)} />}
       {retryCheck && runs.some(one => one.id === retryCheck.run) && <RetryCheck run={retryCheck.run} card={retryCheck.card} onClose={() => setRetryCheck(null)} />}
 
       {goal ? <GoalHeader view={goal} coveredProblem={flowExecution?.reason ?? timelineRun?.reason} /> : null}
@@ -1452,17 +1473,21 @@ export const TeamRoomPane = ({
 
               <TeamRunView key={timelineRun.id} insight={report} execution={timelineRun} unified recordRequest={recordRequest} lead={seatNotices} introduction={timelineRun.id === flowExecution?.id ? workSummary : undefined}
                 waitingSeats={waitingSeats}
-                waiting={!record && timelineRun.id === flowExecution?.id && (pendingApproval !== null || needsYou)}
+                waiting={!record && !continuation && timelineRun.id === flowExecution?.id && (pendingApproval !== null || needsYou)}
+                continued={Boolean(continuation)}
+                continuationAction={continuation && <Button variant="outline" size="sm" onClick={() => setChosenRun(continuation.id)}>Open Run {runs.indexOf(continuation) + 1}</Button>}
                 stopRefusal={record ? RECORD_REASON : undefined}
-                onStop={!record ? () => setStoppingRun(timelineRun.id) : undefined}
+                onStop={!record && !continuation ? () => setStoppingRun(timelineRun.id) : undefined}
                 continuesNumber={timelineRun.continues ? runs.findIndex(one => one.id === timelineRun.continues) + 1 || undefined : undefined}
+                onDecideFindings={canDecideFindings(timelineRun.id) ? () => openFindingsDecision(timelineRun.id) : undefined}
                 onRunAgain={goal?.goal.state === 'open' ? () => setAgain(timelineRun) : undefined}
                 onWrap={!wrapDisabled ? () => setWrapping(true) : undefined}
+                branchRoot={!record && goal?.goal.state === 'open' && timelineRun.id === flowExecution?.id ? goal.goal.cwd ?? goal.goal.root : undefined}
                 onBoard={() => show('board')}
                 onReviewCheck={() => { const check = timelineRun.operations.find(one => one.kind === 'check' && one.state === 'uncertain'); if (check?.card != null) setRetryCheck({ run: timelineRun.id, card: check.card }) }}
                 origin={runOrigin(timelineRun, goal?.goal.origin.kind)}
                 onOpenSeat={show} onPickAttempt={openDecision} number={runs.findIndex(one => one.id === timelineRun.id) + 1}
-                model={runTimelineOf(heldClient, timelineRun, { sessions: snapshot.sessions, waitingSeats,
+                model={runTimelineOf(heldClient, timelineRun, { continued: Boolean(continuation), sessions: snapshot.sessions, waitingSeats,
                   wrapWaits: wrapWaits && timelineRun.id === flowExecution?.id,
                   evidence: snapshot.boardEvidence.get(room),
                   findingRun: snapshot.findingRuns.get(timelineRun.id),

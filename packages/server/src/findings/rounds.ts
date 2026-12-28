@@ -1,4 +1,4 @@
-import { ciVerdict, DEFAULT_QUESTION_WAIT, questionWaitMs, type EvidenceRecord, type EvidenceView, type FindingId, type FindingSeries, type FindingView } from '@harnessdesk/protocol'
+import { automaticRoundNumber, ciVerdict, DEFAULT_QUESTION_WAIT, questionWaitMs, type EvidenceRecord, type EvidenceView, type FindingId, type FindingSeries, type FindingView, type FlowRoundState } from '@harnessdesk/protocol'
 
 /**
  * Review rounds, bounded: the pure half of what happens when a flow round
@@ -11,11 +11,12 @@ import { ciVerdict, DEFAULT_QUESTION_WAIT, questionWaitMs, type EvidenceRecord, 
 
 // ------------------------------------------------------------ the decision
 
-/** The most rounds a run may close: its budget, or further if a person authorized extra rounds past a stop. */
+/** The automatic round budget, including any explicit extension at a budget stop. */
 export const roundLimit = (state: {
   readonly budget: { readonly rounds: number }
   readonly extraRound: { readonly after: number; readonly count?: number } | null
-}): number => Math.max(state.budget.rounds, state.extraRound ? state.extraRound.after + (state.extraRound.count ?? 1) : 0)
+}, rounds: readonly Pick<FlowRoundState, 'n' | 'personRequested'>[] = []): number =>
+  Math.max(state.budget.rounds, state.extraRound ? automaticRoundNumber(state.extraRound.after, rounds) + (state.extraRound.count ?? 1) : 0)
 
 export interface LoopSample {
   readonly closed: number
@@ -23,6 +24,7 @@ export interface LoopSample {
   readonly idle: number
   readonly idleLimit: number
   readonly newProgress: boolean
+  readonly personRequested?: boolean
   readonly unresolvedRepairs: readonly number[]
   readonly unresolved: number
   readonly reviewComplete: boolean
@@ -41,6 +43,8 @@ export interface LoopDecision {
   readonly budget?: { readonly which: 'rounds' | 'without-progress'; readonly used: number }
 }
 
+export const FINDINGS_PAUSE = 'Review the new regression or security finding before continuing.'
+
 /**
  * The bounded decision, in its one order: a repair loop that is a design
  * problem, then a regression or security claim waiting for a person, then
@@ -48,15 +52,14 @@ export interface LoopDecision {
  * person, and the ceiling wins even when every guard is green. `continue`
  * hands back to the flow's own routing, which may still wait on evidence.
  */
-export function decideLoop(sample: LoopSample): LoopDecision {
-  const idle = sample.newProgress ? 0 : sample.idle + 1
+export function decideLoop(sample: LoopSample, idle = sample.newProgress ? 0 : sample.idle + (sample.personRequested ? 0 : 1)): LoopDecision {
   let reason: string | null = null
   let ceiling = false
   let budget: LoopDecision['budget']
   if (sample.unresolvedRepairs.some(count => count >= 2)) {
     reason = 'This is a design problem, not a patch problem.'
   } else if (sample.pendingException) {
-    reason = 'Review the new regression or security finding before continuing.'
+    reason = FINDINGS_PAUSE
   } else if (sample.closed >= sample.limit) {
     // The one stop a person can always answer by spending a round: named here, in the reason itself,
     // in the button's own words, so the way forward is where the stop is read, not a fact to already know.
@@ -184,21 +187,21 @@ export function closeSeries(
   const initial = first
     ? [...new Set([...closed.carried.filter((one) => one.blocking && !one.lifecycle.confirmed).map((one) => one.id), ...blocking.map((one) => one.id)])]
     : series.initial
-  // A regression or security claim waits for a person on any review, blocking or not: the reviewer's own
-  // `blocking: false` must never be what quietly drops one. On the first review the blocking ones are
-  // already in the baseline, so only the rest wait.
   const claims = closed.raised.filter((one) => one.problem === null && !one.lifecycle.confirmed && one.category !== 'ordinary' && !known.has(one.id) && !initial.includes(one.id))
-  const pending = [...series.pending, ...claims.map((one) => one.id)]
+  // The first review already admitted its blocking findings, including security.
+  const regressions = claims.filter(one => one.category === 'regression' && one.blocking)
+  const pending = claims.filter(one => one.category === 'security' || !one.blocking)
   return {
     ...series,
     reviewedAt: closed.at ?? series.reviewedAt,
     reviewRounds: [...series.reviewRounds, closed.round],
     initial,
-    pending,
+    exceptions: [...series.exceptions, ...regressions.map(one => one.id)],
+    pending: [...series.pending, ...pending.map(one => one.id)],
   }
 }
 
-/** The findings a series admits as blocking: its frozen baseline and the exceptions a person admitted. */
+/** The findings a series admits as blocking: its frozen baseline, blocking regressions and the exceptions a person admitted. */
 export const admittedOf = (series: readonly FindingSeries[]): ReadonlySet<FindingId> =>
   new Set(series.flatMap((one) => [...one.initial, ...one.exceptions]))
 

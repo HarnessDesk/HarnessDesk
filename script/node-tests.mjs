@@ -66,13 +66,15 @@ export const GROUPS = [
     // The Lead journal's disk-rotation file is here for the same cap: about
     // 90s of real checkpoint and reopen cycles measured in CI, which a loaded
     // nightly carried past 120s. So is the file whose agents go away and are
-    // waited for: two of its cases sit through all three waits, 40s each time.
+    // waited for: two of its cases sit through all three waits, 40s each time,
+    // and the Lead's wire file, where one case fills 4,096 kept receipts: 117s in CI.
     patterns: [
       'packages/server/dist/test/flow-host-evidence-*.test.js',
       'packages/server/dist/test/flow-host-hand-back.test.js',
       'packages/server/dist/test/intake-*.test.js',
       'packages/cli/dist/test/e2e*.test.js',
       'packages/server/dist/test/lead-journal.test.js',
+      'packages/server/dist/test/lead-methods.test.js',
     ],
     timeout: 600_000, node: 22,
   },

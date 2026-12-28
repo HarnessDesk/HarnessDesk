@@ -708,7 +708,7 @@ end. A runtime filter pages that runtime's accounts, and **Load more conversatio
 also reaches the next page when the rows do not fill the column. Each project
 normally shows five rows, counting Teams and loose conversations together.
 The selected row, running conversations (including quiet ones), conversations
-that need you and Teams with work in progress or waiting for you stay in view,
+with an unread reply or waiting for you, and Teams with Seats in those states stay in view,
 even when that takes more than five rows. **Show more** expands the whole list
 and **Show less** folds it again. This expansion
 lasts for the UI session; project group folds are remembered. Pinned rows are
@@ -1179,6 +1179,20 @@ before discarding its folder. Returning to the conversation
 puts the worktree back from its branch; if the branch is gone, it opens in the
 main checkout and says so.
 
+**Only a person takes a conversation out of the archive**: Unarchive, choosing
+it to go on in it, typing in it, or a message sent to it. A window that comes
+back with it on screen, a Team that draws it as a member, a preview and Back or
+Forward read it where it is, and its worktree stays as the archive left it.
+When its agent says it was archived in the agent's own window, the row moves to
+Archive here too.
+
+Archiving several at once, from a selection or from a project's menu, answers
+with one notice: how many, how many worktrees stayed for review, Undo for all
+of them, and the way to Settings › Archive. The question a project's menu asks
+names the number that goes and keeps it while the rows leave the list. A
+Team's conversations stay until it is wrapped, and so does one that is still
+working; the question says how many, and Remove project waits for them.
+
 A worktree removed by hand (History › Worktrees › Remove, or git itself)
 while its conversation stays is different: opening the conversation does not
 undo that removal. The conversation stays under the project it came from, and
@@ -1196,7 +1210,9 @@ checkout's branch has every commit on it. An unmerged branch always stays, and
 a worktree Archive would keep anyway stays under every choice.
 
 Wrapping a Team archives its idle conversations too. A working member stays,
-and the receipt counts how many stayed.
+and the receipt counts how many stayed. While the summary is written and
+**Review receipt** still waits, the dialog names the cards that need a choice
+or a reason.
 
 **Every runtime can archive, whether or not it has an archive.** When a runtime
 supports archiving natively (like Codex), HarnessDesk triggers it directly. For
@@ -1664,7 +1680,8 @@ says **HarnessDesk’s copy** in one quiet line at the top.
 The search palette searches your messages and the agent's answers. **Include
 tool output** adds output from tools and commands, with those hits marked
 **Tool output**. Reasoning stays outside search, and the choice is remembered
-on this viewer.
+on this viewer. When the desk reaches its time or result limit, it shows the
+matches it found and says there may be more.
 
 **A question from the agent opens the question card**, its choices as rows
 and **Send** to answer. When the agent takes an answer of the person's own, a
@@ -1672,7 +1689,9 @@ field sits under the choices, **Type your own answer**, or **Type your answer**
 on a question with no choices. For a question with one answer, typing and
 choosing replace each other; for one with several, the typed answer goes
 after the chosen ones. A blank field sends nothing. Number keys answer the
-card only from outside a field, so digits typed into one stay text. Enter in
+card only from outside a field, so digits typed into one stay text. A card
+that opens while a sentence is being typed takes none of its keys as an
+answer until the typing pauses for half a second. Enter in
 the field sends a card of one question once something is typed, and does
 nothing on a card of several. Escape in a field with words in it leaves the
 field and keeps the words; the next Escape dismisses the card.
@@ -1702,10 +1721,11 @@ The card names the page the call acts on (**Address**), and for files on this
 computer, asked as **Allow *agent* to open files on this computer?**, the
 **File**, relative to the conversation's folder when it is inside it; full
 developer access names the **Page** and the **Requested action** or protocol
-**Call**. A resize request includes the requested dimensions when both are
-given. Every answer to a browser question is drawn alike, and the declines and
-grants can move to separate rows together. A grant of access has no default
-answer. A download, a
+**Call**. The Page shows the site and path. **Show the full address** reveals
+the query and fragment when present. A resize request includes the requested
+dimensions when both are given. Every answer to a browser question is drawn
+alike, and the declines and grants can move to separate rows together.
+A grant of access has no default answer. A download, a
 file upload and developer access on the site (**Allow *agent* developer access
 on example.com?**, for running its own code in the site's pages) each ask their
 own question in the same card, with the same four answers. A download that
@@ -1857,14 +1877,15 @@ reads **Add and use**. On a Mac with no runtime installed, one that this
 build of HarnessDesk carries a copy of comes first, marked **Nothing to install**, and the line
 under the list is **See every runtime you can add, and how to install it: Add a
 runtime…**, which opens Settings › Runtimes › Add a runtime. The welcome replaces the sign-in, plan-window and
-unavailable panes described below until the desk has worked, and it never
-appears before the desk's conversation index has answered.
+unavailable panes described below until the desk has worked. A Team with a
+member or a completed card counts as work here. The welcome waits for the
+desk’s conversation index.
 
 An empty conversation offers runtimes already installed on this Mac, with a
 compact row of each runtime's name and a small secondary **Add** button beside
 **Installed on this Mac**. The pane draws before the background scan answers;
-the scan runs once per window and the offer is omitted when nothing new is
-found. Adding uses the same registration as Settings › Runtimes › Add a
+it refreshes when the draft is open and the window regains focus. Dismissing
+the offer keeps those runtimes out of the pane. Newly found runtimes can still appear. Adding uses the same registration as Settings › Runtimes › Add a
 runtime. The new runtime becomes available in the composer, and its offer
 disappears. When the draft's runtime cannot run (out of its window, signed
 out, or not working), the added runtime also becomes the draft's runtime.
@@ -2043,7 +2064,11 @@ Escape, Tab or a click outside leave it on the picker.
   carries its command and says nothing of the sandbox, escalation, permissions
   or full access); **Grant additional access?** is kept for a request that
   widens, or might widen, what the agent may do.
-- A command, file change or permission approval that offers a refusal also
+- A tool confirmation reads **Run this tool?**, with the server, tool and
+  arguments, and offers **Allow once** and **Decline**. A phone or browser
+  can allow the call once when it can show the complete request. A tool
+  question with fields keeps its question and **Cancel** and **Send** choices.
+- A command, file change or other permission approval that offers a refusal also
   offers **Deny with a reason…** beside Deny (no number key). The field opens
   below the request and above the buttons. Enter with words answers with the
   same refusal Deny gives, then adds **I declined
@@ -2068,6 +2093,10 @@ Escape, Tab or a click outside leave it on the picker.
   text and chips available to swap back in the destination composer's list,
   including a fresh draft or another conversation. A transcript already loaded
   stays available when reopening fails.
+- **A conversation open in another app** offers *Continue in a copy* on
+  the refusal. Its native fork opens with the same history, folder, model
+  and permissions. When a reply was refused, the action sends that reply in
+  the copy and opens it. The original conversation stays where it was.
 - **A conversation whose folder has been deleted has no composer**, because
   there is nowhere for a message to go. In its place the pane states the fact
   in the runtime's own words, naming the folder by its last path segment with
@@ -2129,18 +2158,18 @@ remain in a Restore list beside that conversation's composer. A turn that ended 
 but cleanly **holds** the queue and says why (amber, with *Send now* and
 *Discard*), and the conversation's sidebar row says *Needs you*: firing
 the rest of a queue into a rate limit, a crashed runtime, or a turn the user just
-stopped would spend money on a guess. The queue lives in the host, so it
-survives a reload and a second window; it does not survive the host, because a
-session that is no longer live could not deliver it anyway.
+stopped would spend money on a guess. The queue lives in the host and appears
+in every window. Paused replies you wrote are saved with the conversation and
+stay paused after a restart.
 
 **Send later.** Beside Send, in an open conversation with something typed, the
 clock button times the message instead of sending it: **In 1 hour** (its clock
 time shown beside it), **Tomorrow at 9:00** (local time) or **At a time…**,
 which asks for a date and time up to 7 days ahead. The menu says, in one line,
-*Sent only while HarnessDesk is running.* — timed messages wait in the host's
-queue, which is in memory, so one whose time comes while the app is closed is
-not sent. The message joins the strip with its time on the row (*Sends at 2:00
-AM*, *Sends tomorrow, 9:00 AM*, *Sends Fri, 9:00 AM*, and the date from six
+*Sent only while HarnessDesk is running.* Timed messages in a waiting queue
+are kept in memory until the app quits. The message joins the strip with its
+time on the row (*Sends at 2:00 AM*, *Sends tomorrow, 9:00 AM*,
+*Sends Fri, 9:00 AM*, and the date from six
 days out: *Sends Dec 22, 9:00 AM*); a strip of only timed
 messages reads *N messages scheduled*. It can be edited, removed or sent with
 **Send now** like any waiting message; Send now drops its time. At its time it
@@ -2232,6 +2261,7 @@ agents)**, and one notification says the same. The app quits by itself once
 nothing is under way; opening it before then brings the window back with the
 work still running. A turn waiting on an approval counts as under way, so it
 keeps the app in the menu bar until someone answers or chooses Quit Now.
+A paused reply stays with its conversation and, on its own, lets the app quit.
 Installing an update, a shutdown or logout, and SIGTERM or SIGINT stop the
 agents as Quit always did. With it on, a quit that will finish in the menu bar
 does not ask the Quit / Cancel question, because it stops nothing; Quit Now
@@ -2982,6 +3012,14 @@ Runs are read when the desk connects, so waiting steps arrive without opening
 their Team. Read state survives preference and Team hydration; clearing the
 Inbox suppresses the same live occurrence, including after reopening the desk.
 
+If a first message cannot start its session after the person opens other work,
+it waits under **Needs you** in the Inbox. Open the row to review the message
+and attachments, retry the send, or discard the message. Retry uses the
+worktree already made for that message and leaves the current work in view.
+The Inbox shows when a local copy is still waiting for the desk to save it.
+If the desk cannot confirm whether a retry was accepted, it opens the
+conversation so the person can check what arrived.
+
 Conversation warnings, context compaction and model changes stay as quiet
 transcript lines outside the work fold. Errors keep one inline explanation and
 the sidebar's failure state; an automatic retry keeps the conversation working.
@@ -3025,11 +3063,11 @@ pixels. A 400px reading column is protected in this order:
   700px with a 280px panel, main and panel stand side by side with 419px for
   reading (the 1px divider between them is counted). When the panel covers main, that conversation is out of reach as it
   is under the floating sidebar; putting the panel away gives it back.
-- **The details rail floats under 1100px.** Below `FRAME.fold.railFloats` (1100px) the
-  Conversation details rail takes no column: opened from its button it floats over the
-  conversation, so the transcript keeps the window's width. At 1100px and above it docks beside
-  the thread as before, and it still floats whenever its column would leave the thread under
-  its reading minimum.
+- **Conversation Details keep the transcript and its controls in reach.** In a
+  narrow window (below 1000px), Details sits below the conversation and both
+  regions scroll independently. From 1000px it floats if the window is below
+  1100px or a Details column would leave too little reading width. With room
+  beside the conversation, Details takes its own column.
 - **Team Work and Home keep their content clear of Details.** The rail takes
   its own column while there is room beside the page. In narrower windows
   it sits below the page, where both regions can scroll independently.
@@ -3177,6 +3215,15 @@ branch moved after the review approved it, a note names both short commits
 dialog closes and a new person step follows the next approval. Merged and
 Dropped stay available, and Dropped still asks which attempt.
 
+On a reviewed merge step, **Approve and merge…** opens the review and merge
+question. **Approve the reviewed change…** opens the approval question when the
+change is already on its destination. **End run without merging…** sets that final step
+aside. **Send back to the writer…** opens a feedback box. The writer receives
+the feedback on the revision card. The Flow's checks run
+on the revised commit before the reviewer reads it. Pending findings still ask
+for a decision before the next approval. You can find the requested rounds in
+the Run's record.
+
 A conflict-free merge records its revision, resulting commit, destination and
 time in the person step's handoff. Split then shows that receipt in the
 same tab body, with elapsed time, agents, recorded cost when known, each attempt,
@@ -3184,6 +3231,12 @@ checks and judge. **Show the attempts** restores the tiles; **Race again** opens
 the existing Run-again form. A merge with conflicts leaves the person step
 unanswered. The receipt makes no branch retention promise and offers no Undo
 merge action.
+
+A plain person step can record approval without changing Git. When the
+current Run finishes with committed work still on its own branch, Work names
+the branch and offers **Show diff** and **Merge into …**. The confirmation
+names the recorded revision and destination. Work confirms that the revision
+is on the destination only after Git verifies it there.
 
 With two or more Seats visible, Split has one ordinary composer centred
 over the bottom of the grid. **To: Both** reaches the visible Seats; **A** or **B**
@@ -3229,6 +3282,11 @@ the window to that worktree on its first message, so switching to another
 conversation and back finds its pages where they were.
 
 An ordinary click on a transcript's HTTP(S) localhost or loopback link opens that conversation's Browser pane, where the person and agent can inspect the same page. A bare address on a bracketed IPv6 host (`http://[::1]:5173/`), which GFM's autolink leaves as text, is read as a link too. Modified clicks keep normal link navigation. The pane's **Open in default browser** offers the explicit handoff.
+
+An agent's keystrokes, typed text and saved sign-ins go to its page. The agent
+can also type in a form embedded from another site. When the agent clicks
+while you're writing a message, you can keep typing at the same spot. Menus
+the agent opens on the page stay open.
 
 **Device sizes** shows a tab's preset or the custom viewport its agent set. The
 pane fits a large page into the available space while the agent's screenshots
@@ -3565,6 +3623,14 @@ Leaving it empty sends the
 attempts straight to the judge in Side by side, or to your choice in Mechanical
 contest, without a check round.
 
+In Write and review, **Check the change with** starts with the same project
+command and can be edited before Start. It runs after each committed write.
+A pass opens the review, and a failure sends the change and the check output
+back to the writer. The reviewer can also run the check on the revision it was
+given. Leave the field empty to go directly from writing to review.
+On a paired phone or browser, the preview shows the project's command before
+**Start** when Write and review has no saved check.
+
 If the project is outside every open workspace, the refusal offers **Open**
 followed by the project name. Opening it keeps the form and refreshes the dry run so
 **Start Team** can proceed once its requirements are met.
@@ -3696,8 +3762,12 @@ Historical Runs show their own recorded state, without the current Team's
 attention summary. Human decisions remain marked in the graph and keep their
 actual task and inspector actions. Run history and a wrapped Team's Receipt remain in More.
 
-A findings wait, including a ledger that could not be read, raises **Needs you**
-and gives the person and reviewer a row leading to Findings.
+A findings wait raises **Needs you**. When the Run needs a decision, **Decide findings**
+opens it from Work. The dialog shows each finding’s title and file, with **Send back
+to the writer** and **Not a problem**. The reason is optional. The Run continues after
+the last choice when the next step is within the Run's allowance or is part
+of a pass you requested. Other findings waits, including an
+unreadable ledger, lead to Findings.
 A checkout that needs attention raises **Needs you** and shows how to continue.
 Other evidence waits read **Waiting** with their recorded reason in the Run strip. A review waiting
 to be posted keeps its own reason and Findings action, alongside any evidence
@@ -3711,6 +3781,10 @@ Seats show a spinner and their claimed card number; idle Seats leave the end
 rail clear. Needs you and New or Failed take priority. The Team spins only
 while collapsed, keeping one activity mark per working conversation.
 A Team without a Run opens on Work and keeps its Seats in Details.
+Use **Add to this turn** in a Seat's conversation to update it while it works.
+Later cards for that role in the same Run show the accepted text under
+**Added by the person** in Board and List views. Long additions are shortened,
+and the cards keep the most recent additions that fit.
 Each member row uses its custom name or compact role name. Generated duplicate
 roles receive stable ordinals; the selected runtime mark identifies the agent.
 A second line carries the model, with full identity and task available on hover.
@@ -4072,11 +4146,11 @@ Usage show the spending figures.
 A Lead reply links the Teams and chats it acted on, from the references the host
 attached to it. A reply that carries none links, at most three, the Teams and
 chats its words name, by the whole-word rule the phone uses
-(`leadWorkNamedIn`), so the two surfaces link the same work. The wake ledger,
-what woke the Lead and whether it spoke, sits at the end of the thread after the
-latest reply, so the conversation reads in time order. Collapsed, it shows the
-wake behind the latest reply, not a later check that found nothing; expanded, it
-lists every wake. A wake is recorded only when the check found something: a
+(`leadWorkNamedIn`), so the two surfaces link the same work. Finished
+work shows its proof under the last reply that speaks of it, or at the end while
+no reply has. Once it closes, proof no reply named stays under the last reply
+written by then. What woke the Lead is not drawn in the thread: its menu lists
+the last two under Recent activity. A wake is recorded only when the check found something: a
 tool continuation, a desk change the look woke for, a chat change, or evidence
 that arrived on its own. The minute tick, a prose notice and a Team change
 that wakes nothing leave no row. The thread follows its
@@ -4164,7 +4238,7 @@ three key causes offer **Open Lead settings** and no Resume, because Resume woul
 fail the same way; a message or a Resume sent while the desk has no key it can
 read is refused at once, saying so. Every other cause keeps Resume. While a rate-limited
 request waits to be sent again, the live line reads **Waiting 20 seconds for the
-model service, then trying again**. The wake ledger shows what woke the Lead and how it responded. Nothing retries a
+model service, then trying again**. Recent activity in the Lead's menu shows what woke it and how it responded. Nothing retries a
 failed request on its own: each further try is the person's Resume or message.
 
 The plan notice for a reviewer the desk can't confirm as independent says so in
@@ -4278,8 +4352,11 @@ Queued phone replies are acknowledged as waiting. If Stop or a failed turn pause
 Details › Servers and an empty Browser pane offer the conversation agent’s running server tasks. Each shows its command; printed loopback URLs open in that conversation’s Browser pane and can be copied. Stop is offered only when the runtime says the task is stoppable. Servers are never discovered by scanning the machine or other processes in the folder.
 
 If the sandbox prevents listening on a port, the first start shows the command and asks to run servers outside the sandbox. **Allow once** starts that one, and the next asks again. **Allow for this conversation** applies to future server starts until you archive or delete the conversation. **Refuse** leaves the server stopped and lets you decide again next time.
+The request goes away when every call waiting to start that server has ended.
 
 ### Saved project run command
+
+Pressing **Run** or **Install and run** in the Browser starts that command outside the sandbox, in a terminal beside the page. The press applies to that launch. If permission to listen is refused, the Browser shows the reason and offers the terminal output when available.
 
 Project settings › Commands saves one run command on this computer, shared by the project’s worktrees. While none is saved, `workspace/commands/read` also returns `suggestedRun`, read from the project's package.json and lockfile and never run; the empty Browser pane offers it. For a checkout with declared dependencies and no finished install (nothing in `node_modules` that a finished install leaves: its `.bin` folder, or `.package-lock.json`, `.modules.yaml` or `.yarn-state.yml`; nor a `.pnp.cjs`) it also returns `installFirst`, the same install `suggestedSetup` would offer, which the empty Browser pane runs before the run command on the one press. Details › Run command starts that saved command in the conversation’s checkout without an agent turn. Output appears in the existing terminal; Stop command retains the output, and Run again repeats it. Save never runs a command. The host runs saved text through its platform’s terminal shell, including the Windows command processor.
 

@@ -1,5 +1,5 @@
 import { checkoutWait, pullRequestWait, endedOnPersonAnswer, type FlowExecution, type Intent } from '@harnessdesk/protocol'
-import { approvedInPlace } from './answer-words.js'
+import { shownOutcome } from './answer-words.js'
 import { waitingForFindings } from './run-attention.js'
 import type { ReviewPublication } from './review-publication.js'
 import { ownStopReason, runStopper, stoppedTitle } from './run-stopper.js'
@@ -76,11 +76,12 @@ export function runStory(input: RunStoryInput): RunStory {
     const why = execution.reason?.split(' — ').slice(1).join(' — ').trim()
     // The person's own answer stopped it: their decision, told as one, with nothing left for them to answer.
     if (endedOnPersonAnswer(execution)) {
-      return { state: 'stopped', from: 'run', title: `You answered ${approvedInPlace(card) ? 'approved' : outcome}`,
-        detail: `The Run stopped at your answer on ${step}${missed.length ? `, so ${list(missed)} ${missed.length === 1 ? 'was' : 'were'} not reached` : ''}. Wrap the Team, or Run again with a changed task.` }
+      const answer = shownOutcome({ ...card, outcome }, true)
+      return { state: 'stopped', from: 'run', title: `You answered ${answer}`,
+        detail: `The Run stopped at your answer on ${step}${missed.length ? `, so ${list(missed)} ${missed.length === 1 ? 'was' : 'were'} not reached` : ''}. Wrap the Team, or Run again from the first step.` }
     }
     return { state: 'needs-you', from: 'run', title: `${step} answered ${outcome}`,
-      detail: `Nothing in ${execution.document.flow.name} follows “${outcome}”${after}. Run again with a changed task, or decide the task yourself on the Board.${why ? `\n${reason(why)}` : ''}` }
+      detail: `Nothing in ${execution.document.flow.name} follows “${outcome}”${after}. Run again from the first step, or decide the task yourself on the Board.${why ? `\n${reason(why)}` : ''}` }
   }
   if (end?.kind === 'budget') {
     return { state: 'needs-you', from: 'run', title: end.which === 'rounds' ? 'Round budget reached' : 'Rounds without progress reached',

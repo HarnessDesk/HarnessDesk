@@ -371,6 +371,7 @@ const BrowserTabPage = ({
   emptyAction,
   serverSession,
   runProject,
+  runFailed,
   onOpenServer,
   onScale,
   agent,
@@ -383,6 +384,7 @@ const BrowserTabPage = ({
   onScale: (tabId: string, scale: number) => void
   /** Where the project this browser serves lives, for the blank page's run button. */
   runProject?: { readonly cwd: string; readonly session?: SessionKey; readonly paneId: string }
+  runFailed: boolean
   agentPages?: boolean
   /** What a blank page offers instead of empty space: the one next thing to do. */
   emptyAction?: { readonly label: string; readonly run: () => void }
@@ -696,7 +698,7 @@ const BrowserTabPage = ({
           over={inline}
           icon={<GlobeIcon size={40} />}
           title="Nothing open yet"
-          description={agentPages ? `Pages ${agent ?? 'the agent'} opens appear here.` : inline
+          description={runFailed ? null : agentPages ? `Pages ${agent ?? 'the agent'} opens appear here.` : inline
             ? blankBrowserWords(agent)
             : 'Type a URL above. In the desktop app this pane is a full browser; here it shows what allows itself to be framed.'}
         >
@@ -2215,6 +2217,7 @@ const BrowserPaneContent = () => {
             emptyAction={blankAction}
             agent={namedDriver?.presentation.name}
             runProject={runProject}
+            runFailed={snapshot.browserRunFailures.has(entry.id)}
             {...(paneId && !mount.embedded ? { onOpenServer: openServer } : {})}
             serverSession={profileOwner ? makeSessionKey(profileOwner.runtime, profileOwner.sessionId) : sessionKey}
             active={entry.id === view.active}

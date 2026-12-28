@@ -4,7 +4,7 @@ import { join, resolve, relative, sep } from 'node:path'
 import { findOption, SessionFolderGoneError, type AgentSession, type CeilingControl } from '@harnessdesk/protocol'
 import type { HostParams, HostResult, RuntimeId, SessionBranches, SessionId, SessionReopenFolder, StorageCandidate, StorageKeptWorktree } from '@harnessdesk/protocol'
 import { SessionIndex, type TestCheckout, type IndexedWorktree, type SessionWorktreeRecord } from './session-index.js'
-import { createDetached, testCommitOf, changes, list, remove, restore, repositoryRoot, samePath, shellCheckoutIdentity, worktreeEntryPath, worktreeInventoryKey, branchExists, deleteSessionBranch, sessionBranchFacts } from './worktree.js'
+import { createDetached, testCommitOf, changes, list, remove, restore, repositoryRoot, samePath, shellCheckoutIdentity, worktreeEntryPath, worktreeInventoryKey, WorktreeDirtyError, branchExists, deleteSessionBranch, sessionBranchFacts } from './worktree.js'
 import { holdCeiling } from './ceilings/hold.js'
 import { diskBytes } from './storage-walk.js'
 import { isMissingWorkspaceFileError, measureWorkspaceFolder, readWorkspaceFolder, sameWorkspaceFolder } from './workspace.js'
@@ -140,10 +140,13 @@ export class SessionWorktrees {
           assertUnused: () => this.#assertUnused(record.path) })
         this.index.worktreeState(record.path, 'removed', removed.branch)
         if (dropMerged && removed.branch) await this.#dropMerged(record.root, removed.branch)
-      } catch {
+      } catch (error) {
         // Git failures, unreadable inventories and dirty trees all keep the verb successful.
         this.index.worktreeState(record.path, 'kept')
-        return 'The session’s separate copy of the project was kept. Check it in Archive on the computer before deleting it.'
+        const holds = !(error instanceof WorktreeDirtyError) ? ''
+          : error.changes.modified + error.changes.untracked > 0 ? ', because it has changes that are not committed'
+          : ', because it has files Git ignores, such as installed packages'
+        return `The session’s separate copy of the project was kept${holds}. Check it in Archive on the computer before deleting it.`
       }
     }).finally(() => {
       if (this.index.isDeleted(runtime, id)) this.index.forgetTest(runtime, id)

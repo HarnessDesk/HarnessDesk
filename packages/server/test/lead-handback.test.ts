@@ -201,6 +201,11 @@ complete: { accept: [accepted] }
   const held = await (rig.flows as any).prepareLeadRepair(op)
   assert.equal(held.n, 3)
   assert.equal(rig.events.filter(event => event.startsWith('open:') || event.startsWith('order:')).length, before)
+  // A fact kept on the Goal meanwhile looks at the Run again. No rule opened this round, so none ends or opens it (#2945).
+  await rig.flows.wakeEvidence(run.goal); await rig.flows.flush()
+  const waiting = rig.flows.executionOf(run.id)!
+  assert.deepEqual([waiting.state, waiting.reason, waiting.rounds.at(-1)!.state], ['running', null, 'opening'])
+  assert.equal(rig.events.filter(event => event.startsWith('open:') || event.startsWith('order:')).length, before)
   released = true
   await (rig.flows as any).releaseLeadRepair(op)
   await rig.flows.flush()

@@ -200,6 +200,8 @@ export type SessionOptions = Partial<SessionSettings> & {
  * window that is not open. See `SessionQueue`.
  */
 export interface QueuedMessage {
+  /** Set by the host for a reply from the person. */
+  readonly person?: true
   /** Composed request that must wait for its own turn. */
   readonly fixed?: true
   /** Host-minted and unique within the session; the only handle the UI has on it. */
@@ -247,6 +249,8 @@ export interface SessionQueue {
   readonly status: QueueStatus
   /** Why it paused, in words a person can read. Null while waiting. */
   readonly reason?: string | null
+  /** A queued Lead message left without a receipt. This pause can outlast the last waiting reply. */
+  readonly unconfirmedSend?: true
 }
 
 /** An empty queue — what every session starts with, and returns to. */
@@ -476,6 +480,8 @@ export interface RateLimits {
   readonly staleAfterMs?: number
   /** Identity of the effective credential, when a session-specific provider differs from the global login. */
   readonly account?: string | null
+  /** Adapter-to-host billing identity. Keep it out of client responses and persisted usage reports. */
+  readonly accountIdentity?: string
   /** The effective credential has no plan quota; a meter from a different sign-in must not fill it in. */
   readonly planLimitsUnavailable?: boolean
   readonly credits?: UsageCredits
@@ -558,6 +564,8 @@ export interface Turn {
    * Read as stopped, never as failures.
    */
   readonly interruptedItems?: readonly string[]
+  /** Of those, the commands that never started: they were still waiting for approval when the app quit. */
+  readonly unstartedItems?: readonly string[]
   readonly startedAt?: number | null
   readonly completedAt?: number | null
   readonly durationMs?: number | null

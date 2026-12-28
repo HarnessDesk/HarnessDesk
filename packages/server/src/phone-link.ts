@@ -17,10 +17,10 @@ import { phoneReach, PhonePushSender, type PushNoticeRequest } from './phone-pus
 import type { PhoneDone } from './phone-done.js'
 import { PhoneCardsFeed } from './phone-cards.js'
 import type { PhoneScreenLink } from './phone-screen.js'
-import { phoneAutonomy, phoneConsent, phoneConsentCall, phoneInbox, WorkspaceFeed } from './phone-work.js'
-import { folderName } from './phone-redact.js'
+import { phoneAutonomy, phoneConsent, phoneConsentCall, phoneInbox, phoneWorkBoard, phoneWorkCard, WorkspaceFeed } from './phone-work.js'
+import { folderName, scrub } from './phone-redact.js'
 import { LEAD_AGENT_REFUSAL_TEXT, phoneAlertsOf } from '@harnessdesk/protocol'
-import type { Approval, PhoneTeamRun } from '@harnessdesk/protocol'
+import type { Approval, LeadCard, LeadProject, LeadSchedule, LeadWindowProjection, LeadWorkBoard, LeadWorkCard, LeadWorkProved, PhoneTeamRun } from '@harnessdesk/protocol'
 import { phoneTeamRunLight } from './phone-team-run.js'
 
 /** What the wire methods under `phone/` reach: the window decides, the service obeys. */
@@ -109,6 +109,7 @@ export const PHONE_POLICY: PhonePolicy = {
     'workspace/team/stop': 'run',
     'workspace/session/start': 'run',
     'workspace/session/send': 'run',
+    'workspace/session/continueInCopy': 'run',
     // One of a session's permission controls, never to a risky choice: the desk keeps those (`PhoneWork.sessionOption`).
     'workspace/session/option': 'run',
     'workspace/stop': 'run',
@@ -130,6 +131,7 @@ export const PHONE_POLICY: PhonePolicy = {
     'workspace/session/tasks': 'read',
     'workspace/session/task/stop': 'run',
     'workspace/team/findings': 'read',
+    'workspace/team/findings/decide': 'run',
     'workspace/team/check/preview': 'run',
     'workspace/team/check/retry': 'run',
     // Words for the worker the Lead has running: a message to an agent, as a reply to the Lead is.
@@ -324,10 +326,10 @@ const PHONE_DEVICE_METHODS = new Set([
   // Listing them names the device too: whether an assistant may start one is its own permission.
   'workspace/team/flows', 'workspace/team/start', 'workspace/team/preview', 'workspace/team/receipt', 'workspace/team/stop',
   // A once-only action is remembered under the key of the phone the link proved, never one the phone names.
-  'workspace/session/steer', 'workspace/team/check/preview', 'workspace/team/check/retry', 'lead/steer',
+  'workspace/session/steer', 'workspace/team/check/preview', 'workspace/team/check/retry', 'workspace/team/findings/decide', 'lead/steer',
   // A sign-in belongs to the phone that started it.
   // A start and a message are remembered under a key too, when the device sends one.
-  'workspace/session/start', 'workspace/session/send',
+  'workspace/session/start', 'workspace/session/send', 'workspace/session/continueInCopy',
   // Releasing a waiting reply sends it, so what the asking device may do is looked at.
   'workspace/session/queue',
   'phone/signin/list', 'phone/signin/start', 'phone/signin/code', 'phone/signin/cancel',
@@ -335,47 +337,64 @@ const PHONE_DEVICE_METHODS = new Set([
 ])
 /** Methods about the asking phone itself: the link names it as `phone`, over anything the phone sent. */
 const PHONE_OWN_METHODS = new Set(['phone/unpair', 'phone/alerts/read', 'phone/cards/notes', 'phone/cards/mute', 'workspace/team/flows', 'workspace/team/start', 'workspace/team/preview', 'workspace/team/receipt', 'workspace/team/stop',
-  'workspace/session/steer', 'workspace/session/start', 'workspace/session/send', 'workspace/session/queue', 'workspace/approval/decide', 'workspace/team/check/preview', 'workspace/team/check/retry', 'lead/steer',
+  'workspace/session/steer', 'workspace/session/start', 'workspace/session/send', 'workspace/session/continueInCopy', 'workspace/session/queue', 'workspace/approval/decide', 'workspace/team/check/preview', 'workspace/team/check/retry', 'workspace/team/findings/decide', 'lead/steer',
   'phone/signin/list', 'phone/signin/start', 'phone/signin/code', 'phone/signin/cancel'])
 const phoneDeviceRef = (device: Device) => ({
   id: `phone:${device.id.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 48)}`,
   label: device.name.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').trim().slice(0, 40) || 'Phone',
 })
 
-/** Every host method whose answer is the autonomy view, the Lead's proposal words in it. */
-type AutonomyViewMethod = { [M in HostMethodName]: HostResult<M> extends LeadAutonomyView ? M : never }[HostMethodName]
-/**
- * What a phone receives in place of a method's own answer. The autonomy view carries the Lead's proposal words, so
- * every answer that holds one reaches a phone as `phoneAutonomy` makes it (scrubbed, `deskOnly` where the phone answers
- * No only), the same as the workspace snapshot's copy. The record is keyed by every such method, phone-reachable or
- * not, so a new one cannot reach the phone raw by being left out: the compiler asks for it here.
- */
-const PHONE_RESULTS: Record<AutonomyViewMethod, (result: LeadAutonomyView) => LeadAutonomyView> = {
-  'lead/autonomy/read': phoneAutonomy,
-  'lead/autonomy/set': phoneAutonomy,
-  'lead/deadline/set': phoneAutonomy,
-  'lead/settings/decide': phoneAutonomy,
-}
-/**
- * The Lead's timetable as a phone is sent it: each task's project by its name. The desk's own record names a project
- * by its folder's path, in the task and in the contract the person approved for it, and a phone is sent names.
- */
-export const phoneSchedule = (schedule: HostResult<'lead/schedule/read'>): HostResult<'lead/schedule/read'> => ({
+/** A project as a phone is sent it: the same id, and the folder's name where the desk's own record has its path. */
+const phoneProject = <P extends { readonly path: string } | null | undefined>(project: P): P => project ? { ...project, path: folderName(project.path) ?? 'Project' } : project
+const phoneContract = <C extends { readonly project: LeadProject } | null | undefined>(contract: C): C => contract ? { ...contract, project: phoneProject(contract.project) } : contract
+/** The Lead's timetable as a phone is sent it: each task's project by its name, in the task and in the contract the person approved for it. */
+export const phoneSchedule = (schedule: LeadSchedule): LeadSchedule => ({
   ...schedule,
   tasks: schedule.tasks.map(task => ({
     ...task,
     ...(task.project === undefined ? {} : { project: folderName(task.project) ?? 'Project' }),
-    ...(task.approved ? { approved: { ...task.approved, contract: { ...task.approved.contract, project: { ...task.approved.contract.project, path: folderName(task.approved.contract.project.path) ?? 'Project' } } } } : {}),
+    ...(task.approved ? { approved: { ...task.approved, contract: phoneContract(task.approved.contract) } } : {}),
   })),
 })
+const phoneLeadCard = (card: LeadCard): LeadCard => card.type === 'plan' ? { ...card, contract: phoneContract(card.contract) } : card
+/**
+ * The Lead's window as a phone is sent it: its project by name wherever the thread carries it, which is the thread
+ * itself, the contract in force and every plan card, waiting or answered. A worker's request and a saved approval keep
+ * the file or folder they are about: that is what the person says yes to.
+ */
+const phoneWindow = (view: LeadWindowProjection): LeadWindowProjection => {
+  const { recordedStepInFlight: _desktopOnly, ...phone } = view, { thread } = view
+  return !thread ? phone : { ...phone, thread: { ...thread, project: phoneProject(thread.project),
+    ...(thread.contract === undefined ? {} : { contract: phoneContract(thread.contract) }),
+    ...(thread.cards && { cards: thread.cards.map(phoneLeadCard) }),
+    ...(thread.decisions && { decisions: thread.decisions.map(one => ({ ...one, card: phoneLeadCard(one.card) })) }) } }
+}
+const phoneWorkProved = (proved: LeadWorkProved): LeadWorkProved => ({ ...proved, card: phoneWorkCard(proved.card), ...(proved.problem === undefined ? {} : { problem: scrub(proved.problem, 300) }) })
+
+/** Every host method whose answer is, or can be, one of `T`. */
+type Answering<T> = { [M in HostMethodName]: Extract<HostResult<M>, T> extends never ? never : M }[HostMethodName]
+const answers = <T>(as: (result: T) => T, methods: Record<Answering<T>, true>): [string, (result: never) => unknown][] => Object.keys(methods).map(method => [method, as])
+/**
+ * What a phone receives in place of a method's own answer. The desk's record names a project by its folder's path and
+ * holds the Lead's own words; a phone is sent the folder's name, and those words scrubbed, the same as in the workspace
+ * snapshot (a proposal it can only decline also carries `deskOnly`). Each list holds every method with such an answer,
+ * phone-reachable or not, so a new one cannot reach the phone raw by being left out: the compiler asks for it here.
+ */
+const PHONE_RESULTS = new Map<string, (result: never) => unknown>([
+  ...answers<LeadAutonomyView>(phoneAutonomy, { 'lead/autonomy/read': true, 'lead/autonomy/set': true, 'lead/deadline/set': true, 'lead/settings/decide': true }),
+  ...answers<LeadWindowProjection>(phoneWindow, { 'lead/thread/read': true, 'lead/settings/read': true, 'lead/settings/update': true, 'lead/card/decide': true, 'lead/action/perform': true, 'lead/approval/revoke': true, 'lead/stop': true, 'lead/resume': true, 'lead/steer': true, 'lead/budget/raise': true, 'lead/spendLimit/set': true }),
+  ...answers<LeadSchedule>(phoneSchedule, { 'lead/schedule/read': true, 'lead/schedule/update': true, 'lead/repeat/control': true }),
+  ...answers<LeadWorkBoard>(phoneWorkBoard, { 'lead/work/list': true, 'lead/work/close': true, 'lead/reminder/cancel': true, 'lead/reminder/clear': true }),
+  ...answers<LeadWorkCard>(phoneWorkCard, { 'lead/work/read': true, 'lead/work/note': true, 'lead/work/judge': true }),
+  ...answers<LeadWorkProved>(phoneWorkProved, { 'lead/work/check': true, 'lead/work/approve': true }),
+  // Not an answer but the event that carries the same window.
+  ['lead/changed', phoneWindow],
+])
 /** A host answer as the phone may have it. */
 export const phoneResult = (method: string, result: unknown, answerable?: ReadonlySet<string>): unknown => {
   if (method === 'lead/inbox/read') return phoneInbox(result as HostResult<'lead/inbox/read'>, answerable)
-  if ((method === 'lead/schedule/read' || method === 'lead/repeat/control') && result && typeof result === 'object' && Array.isArray((result as { tasks?: unknown }).tasks)) return phoneSchedule(result as HostResult<'lead/schedule/read'>)
-  const projected = Object.hasOwn(PHONE_RESULTS, method) && result && typeof result === 'object' ? PHONE_RESULTS[method as AutonomyViewMethod](result as LeadAutonomyView) : result
-  if (!method.startsWith('lead/') || !projected || typeof projected !== 'object' || Array.isArray(projected) || !Object.hasOwn(projected, 'recordedStepInFlight')) return projected
-  const { recordedStepInFlight: _desktopOnly, ...phone } = projected as Record<string, unknown>
-  return phone
+  const as = PHONE_RESULTS.get(method)
+  return as && result && typeof result === 'object' ? as(result as never) : result
 }
 
 /** The memory changes a phone may make: answer a proposal, or forget one entry. */

@@ -15,6 +15,7 @@ import type { TransportEvents } from '../lib/transport'
 import { panes } from './layout'
 import { AppStore } from './store'
 import { rejectionFor } from '../lib/transport'
+import { activeView, dockViews, rightPanelDrawn } from './workbench'
 
 /**
  * Choosing the agent new sessions run as.
@@ -659,6 +660,32 @@ describe('switching the agent in an open conversation', () => {
     expect(calls).not.toContainEqual(expect.objectContaining({ method: 'turn/send' }))
     await store.send([{ type: 'text', text: 'Continue here' }])
     expect(calls).toContainEqual({ method: 'turn/send', params: { runtime: CLAUDE, sessionId: nextId, input: [{ type: 'text', text: 'Continue here' }] } })
+  })
+
+  it('keeps the open Browser and its pages when the conversation switches agents', async () => {
+    await seat()
+    answerSessions()
+    await store.openSession(ID, { runtime: CODEX })
+    store.openBrowser('http://localhost:5173/cart')
+    const before = store.getSnapshot().workbench
+    const browser = activeView(before.right)!
+    expect(browser.view).toMatchObject({ kind: 'browser', tabs: [expect.objectContaining({ url: 'http://localhost:5173/cart' })] })
+    expect(rightPanelDrawn(before)).toBe(true)
+
+    answers['session/switchAgent'] = lineage
+    await store.switchConversationAgent(KEY, CLAUDE)
+
+    const after = store.getSnapshot().workbench
+    expect(rightPanelDrawn(after)).toBe(true)
+    expect(activeView(after.right)).toBe(browser)
+    expect(after.toolOwners[browser.id]).toBe(`session:${nextKey}`)
+
+    store.toggleWorkPanel()
+    expect(rightPanelDrawn(store.getSnapshot().workbench)).toBe(false)
+    store.openBrowser()
+    const reopened = store.getSnapshot().workbench
+    expect(rightPanelDrawn(reopened)).toBe(true)
+    expect(dockViews(reopened.right)).toEqual([browser])
   })
 
   it('accepts a runtime that reports the current folder as its sole workspace root', async () => {

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { contributionId, pluginInstanceId, deskContextContent, itemId, runtimeId, sessionId, sessionKey, turnId, wrapContext, type ContextSuggestion, type RuntimeInfo, type Session, type SessionKey, type UserContent } from '@harnessdesk/protocol'
 
 import { PaneProvider, StoreProvider, useSnapshot } from '../state/context'
-import { draftsOf, NEW_SESSION_DRAFT_KEY, UNSCOPED_RECOVERY_KEY } from '../state/drafts'
+import { draftsOf, newSessionDraftKey, UNSCOPED_RECOVERY_KEY } from '../state/drafts'
 import { only, panes, sessionOf } from '../state/layout'
 import { emptyWorkbench, focusedMount } from '../state/workbench'
 import { AppStore, emptySnapshot, type AppSnapshot } from '../state/store'
@@ -116,11 +116,11 @@ const draw = (key: SessionKey | null, held = false): void => {
   })
 }
 
-const drawNewSessionDraft = (onChooseProject: () => void | Promise<boolean> = () => {}): void => {
+const drawNewSessionDraft = (onChooseProject: () => void | Promise<boolean> = () => {}, key: SessionKey | null = null): void => {
   act(() => {
     root.render(
       <StoreProvider store={store}>
-        <PaneProvider scope={{ paneId: focusedMount(currentSnapshot.workbench), view: { kind: 'conversation', session: null }, sessionKey: null }}>
+        <PaneProvider scope={{ paneId: focusedMount(currentSnapshot.workbench), view: { kind: 'conversation', session: key }, sessionKey: key }}>
           <Composer onChooseProject={onChooseProject} />
         </PaneProvider>
       </StoreProvider>,
@@ -165,6 +165,39 @@ it('closes inline suggestions on a conversation switch and preserves each draft'
   draw(one)
   expect(textarea().value).toBe('/')
   expect(textarea().hasAttribute('aria-controls')).toBe(false)
+})
+
+it('brings back the project’s New session draft after opening a conversation in the same pane', () => {
+  drawNewSessionDraft()
+  type('First project task')
+  const composer = textarea()
+
+  drawNewSessionDraft(undefined, one)
+  expect(textarea()).toBe(composer)
+  expect(textarea().value).toBe('')
+  type('Reply to the open conversation')
+
+  drawNewSessionDraft()
+  expect(textarea().value).toBe('First project task')
+  drawNewSessionDraft(undefined, one)
+  expect(textarea().value).toBe('Reply to the open conversation')
+})
+
+it('keeps each project’s New session draft through project changes and remounts', () => {
+  drawNewSessionDraft()
+  type('First project task')
+
+  currentSnapshot = { ...snapshot, workspace: { path: '/other', name: 'other', lastOpenedAt: 1 } }
+  drawNewSessionDraft()
+  expect(textarea().value).toBe('')
+  type('Second project task')
+  draw(null)
+  drawNewSessionDraft()
+  expect(textarea().value).toBe('Second project task')
+
+  currentSnapshot = snapshot
+  drawNewSessionDraft()
+  expect(textarea().value).toBe('First project task')
 })
 
 describe('recalling sent messages in the composer', () => {
@@ -675,7 +708,7 @@ describe('folderless drafts (#1727)', () => {
     expect(send().disabled).toBe(false)
     act(() => { send().click(); send().click() })
     expect(choose).not.toHaveBeenCalled()
-    expect(store.queue).toHaveBeenCalledExactlyOnceWith([{ type: 'text', text: 'Build the task' }], null)
+    expect(store.queue).toHaveBeenCalledExactlyOnceWith([{ type: 'text', text: 'Build the task' }], null, undefined, undefined, expect.any(Function), expect.any(Function))
     await act(async () => settle(true))
     expect(textarea().value).toBe('')
   })
@@ -727,6 +760,61 @@ describe('folderless drafts (#1727)', () => {
     drawNewSessionDraft()
     restoreMessage('Keep this task')
   })
+
+  it('offers a refused first message only when back in its project', async () => {
+    drawNewSessionDraft()
+    type('Keep the first project’s task')
+    act(() => send().click())
+
+    currentSnapshot = { ...currentSnapshot, workspace: { path: '/other', name: 'other', lastOpenedAt: 1 } }
+    drawNewSessionDraft()
+    await act(async () => settle(false))
+    drawNewSessionDraft()
+    expect([...container.querySelectorAll('button')].some(button => button.textContent?.trim() === 'Restore')).toBe(false)
+
+    currentSnapshot = { ...currentSnapshot, workspace: snapshot.workspace }
+    drawNewSessionDraft()
+    restoreMessage('Keep the first project’s task')
+  })
+
+  it('offers a first message its own conversation refused there, where the person is now looking', async () => {
+    drawNewSessionDraft()
+    type('Start with the parser')
+    act(() => send().click())
+    // The conversation was made and is on screen before its agent refuses the words.
+    act(() => vi.mocked(store.queue).mock.calls[0]![5]!(one))
+    draw(one)
+    await act(async () => settle(false))
+    draw(one)
+    restoreMessage('Start with the parser')
+  })
+
+  it('keeps a task in its project if the composer changes projects while preparing its first send', async () => {
+    currentSnapshot = { ...snapshot, contributions: [{
+      kind: 'context', id: contributionId('issue-picker'), owner: pluginInstanceId('fixture'), revision: 0, scope: { kind: 'global' },
+      form: 'resource', label: 'Issues', chip: { icon: 'issue', prompt: 'Find a reference', suggests: true },
+    }] }
+    draftsOf(store).setLive(newSessionDraftKey(currentSnapshot), {
+      text: 'Use the reference from this project',
+      attachments: [{ id: 'ref', name: 'Reference', path: 'reference', kind: 'context', contextId: 'issue-picker', ref: 'issue:1' }],
+    })
+    drawNewSessionDraft()
+    let finish!: (context: { text: string; label: string }) => void
+    const pending = new Promise(resolve => { finish = resolve })
+    vi.mocked(store.transport.request).mockImplementationOnce(() => pending as never)
+    act(() => send().click())
+    expect(store.transport.request).toHaveBeenCalledWith('context/resolve', expect.objectContaining({ ref: 'issue:1' }))
+
+    currentSnapshot = { ...currentSnapshot, workspace: { path: '/other', name: 'other', lastOpenedAt: 1 } }
+    drawNewSessionDraft()
+    await act(async () => finish({ text: 'Issue details', label: 'Issues' }))
+    expect(store.queue).not.toHaveBeenCalled()
+    expect(textarea().value).toBe('')
+
+    currentSnapshot = { ...currentSnapshot, workspace: snapshot.workspace }
+    drawNewSessionDraft()
+    expect(textarea().value).toBe('Use the reference from this project')
+  })
 })
 
 it.each([
@@ -748,7 +836,7 @@ it.each([
   request.mockResolvedValueOnce([] as never)
   request.mockResolvedValueOnce([{ ref: `https://example.test/acme/widgets/${path}/42`, title: '#42 Fix the drawer', detail }] as never)
   Object.assign(store, { clearDraftContextPicker: vi.fn() })
-  draftsOf(store).setLive(NEW_SESSION_DRAFT_KEY, { text: written, attachments: [] })
+  draftsOf(store).setLive(newSessionDraftKey(currentSnapshot), { text: written, attachments: [] })
   drawNewSessionDraft()
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 15)) })
   const input = document.querySelector<HTMLInputElement>('input[placeholder="Find a reference"]')!
@@ -817,7 +905,7 @@ it.each(['new draft', 'linked conversation'])('starts from the real palette with
   if (from === 'linked conversation') {
     expect(sessionOf(panes(store.getSnapshot().layout.root)[0]!)).toBe(two)
     store.drafts.setLive(two, { text: 'Words in the linked conversation', attachments: [] })
-    store.drafts.setLive(NEW_SESSION_DRAFT_KEY, { text: 'Words in the new draft', attachments: [] })
+    store.drafts.setLive(newSessionDraftKey(store.getSnapshot()), { text: 'Words in the new draft', attachments: [] })
   }
   const shown: (SessionKey | null)[] = []
   const unsubscribe = store.subscribe(() => { shown.push(sessionOf(panes(store.getSnapshot().layout.root)[0]!)) })
@@ -853,7 +941,7 @@ it.each(['new draft', 'linked conversation'])('starts from the real palette with
   if (from === 'linked conversation') expect(store.drafts.live(two)?.text).toBe('Words in the linked conversation')
   expect(selectedAtDestination).toBe('Words in the new draft')
   expect(shown).not.toContain(one)
-  expect(store.drafts.live(NEW_SESSION_DRAFT_KEY)?.attachments).toEqual([
+  expect(store.drafts.live(newSessionDraftKey(store.getSnapshot()))?.attachments).toEqual([
     expect.objectContaining({ kind: 'context', ref: selected.ref, name: selected.title }),
   ])
   expect(requests.mock.calls.some(([method]) => method === 'session/create' || method === 'context/resolve')).toBe(false)

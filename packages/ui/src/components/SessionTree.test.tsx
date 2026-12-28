@@ -1,14 +1,17 @@
 import { ROW_STATE_TITLE } from '../design'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 
 import {
   runtimeId,
   approvalId,
+  itemId,
   sessionId,
   sessionKey,
+  turnId,
   wrapContext,
+  type CommandItem,
   type ConversationLineage,
   type RuntimeInfo,
   type GoalView,
@@ -248,6 +251,24 @@ it('ArrowLeft from a Team focuses its owning project without opening the Team', 
   expect(store.openTeamRoom).not.toHaveBeenCalled()
 })
 
+it('opens the Team at its waiting member and otherwise uses the saved Team page', () => {
+  const last = summary({ id: 'last-seat' })
+  const waiting = summary({ id: 'waiting-seat' })
+  const key = sessionKey(waiting.runtime, waiting.id)
+  const board = room({ id: 'room', name: 'Build', members: [sessionKey(last.runtime, last.id), key].map(String) })
+  const { container: tree, store, update } = treeWith([board], [last, waiting])
+  const external = sessionKey(waiting.runtime, sessionId('unrelated'))
+  const approval = { type: 'permission', id: approvalId('pending'), sessionId: waiting.id, requestedAt: 1, summary: 'Run the check', options: [] } as AppSnapshot['approvals'][number]['approval']
+  update({ approvals: [{ key: external, approval }, { key, approval }] })
+
+  act(() => roomRow(tree, 'Build').click())
+  expect(store.openTeamRoom).toHaveBeenCalledExactlyOnceWith(board.id, key)
+
+  update({ approvals: [{ key: external, approval }] })
+  act(() => roomRow(tree, 'Build').click())
+  expect(store.openTeamRoom).toHaveBeenLastCalledWith(board.id)
+})
+
 
 it('the Team owning the active conversation starts expanded and can fold', () => {
   const member = summary({ id: 'room-member' })
@@ -321,6 +342,13 @@ it('uses a plain fallback when a history row outlives its runtime', () => {
 })
 
 it('moves into an unmounted windowed conversation and mounts it before focusing', () => {
+  // Give jsdom the scroll geometry a browser would report after a jump.
+  container.style.overflowY = 'auto'
+  const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    const top = this === container ? 0 : -container.scrollTop
+    return { x: 0, y: top, top, left: 0, bottom: top + 100, right: 320, width: 320, height: 100, toJSON: () => ({}) }
+  })
+  onTestFinished(() => rect.mockRestore())
   const runtime = { id: 'agent', name: 'Agent', capabilities: {}, presentation: { name: 'Agent' } } as unknown as RuntimeInfo
   const summary = (index: number): SessionSummary => ({
     id: `session-${index}`, runtime: runtime.id, title: `Session${index}`, preview: null, cwd: '/repo',
@@ -346,7 +374,8 @@ it('moves into an unmounted windowed conversation and mounts it before focusing'
     const active = document.activeElement as HTMLButtonElement
     act(() => active.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })))
   }
-  act(() => target!.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true })))
+  act(() => target!.focus())
+  focusRow('End')
   expect((document.activeElement as HTMLElement).closest('[data-virtual-index]')?.getAttribute('data-virtual-index')).toBe('59')
   act(() => (document.activeElement as HTMLButtonElement).dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true })))
   expect((document.activeElement as HTMLElement).closest('[data-virtual-index]')?.getAttribute('data-virtual-index')).toBe('0')
@@ -359,7 +388,8 @@ it('moves into an unmounted windowed conversation and mounts it before focusing'
   const next = lastIndex + 1
   expect(windowed.querySelector(`[data-virtual-index="${next}"]`)).toBeNull()
   const lastButton = mounted.at(-1)?.querySelector<HTMLButtonElement>('[data-slot="sidebar-menu-button"]')!
-  act(() => lastButton.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })))
+  act(() => lastButton.focus())
+  focusRow('ArrowDown')
   const focused = document.activeElement as HTMLElement
   expect(focused.closest('[data-virtual-index]')?.getAttribute('data-virtual-index')).toBe(String(next))
   expect(windowed.querySelector(`[data-virtual-index="${next}"]`)).not.toBeNull()
@@ -2864,6 +2894,32 @@ it('the project keeps one-click New session and its keyboard context menu', asyn
 })
 
 
+it.each(['composer', 'sidebar'] as const)('keeps focus in the %s when a new conversation arrives', (where) => {
+  const existing = summary({ id: 'existing', updatedAt: 1 })
+  const newcomer = summary({ id: 'newcomer', updatedAt: 2 })
+  const { container: tree, update, store } = treeWith([], [existing])
+  const row = tree.querySelector<HTMLButtonElement>('[data-session-key] [data-slot="sidebar-menu-button"]')!
+  act(() => row.focus())
+  const composer = document.createElement('textarea')
+  container.before(composer)
+  if (where === 'composer') act(() => composer.focus())
+
+  update({ history: [newcomer, existing] })
+
+  const conversationRows = [...tree.querySelectorAll('[data-session-key] [data-slot="sidebar-menu-button"]')]
+  expect(conversationRows.map(button => button.textContent?.trim())).toEqual(['newcomer', 'existing'])
+  const active = document.activeElement
+  const expectedFocus = where === 'composer' ? composer : row
+  if (where === 'composer') {
+    act(() => active?.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })))
+  }
+  act(() => composer.remove())
+  expect(active).toBe(expectedFocus)
+  if (where === 'composer') {
+    expect(store.openSession).not.toHaveBeenCalled()
+  }
+})
+
 it('caps projects at five rows, toggles the whole list and keeps selection in the fifth slot', () => {
   const sessions = Array.from({ length: 12 }, (_, index) => summary({ id: `calm-${index}`, updatedAt: 12 - index }))
   const { container: tree } = treeWith([], sessions, [], {}, undefined, sessionKey(sessions[10]!.runtime, sessions[10]!.id))
@@ -2894,6 +2950,21 @@ it('updates the folded row and its mark together when only the index reports act
   expect(mark()).toBe('Quiet')
   update({ history: [...recent, running] })
   expect(mark()).toBe('Working')
+})
+
+it('keeps older unread replies and pending approvals above Show more until they are handled', () => {
+  const recent = Array.from({ length: 6 }, (_, index) => summary({ id: `recent-${index}`, updatedAt: 20 - index }))
+  const unread = summary({ id: 'unread-reply', updatedAt: 10, lastCompletedAt: 10, lastOpenedAt: 9 })
+  const waiting = summary({ id: 'waiting-for-you', updatedAt: 9 })
+  const seen = summary({ id: 'read-reply', updatedAt: 8, lastCompletedAt: 7, lastOpenedAt: 8 })
+  const { container: tree, update } = treeWith([], [...recent, unread, waiting, seen])
+  const titles = () => [...tree.querySelectorAll('[data-region="session-row"] [data-slot="sidebar-menu-button"]')].map(row => row.getAttribute('aria-label'))
+  update({ approvals: [{ key: sessionKey(waiting.runtime, waiting.id), approval: {
+    id: approvalId('pending'), sessionId: waiting.id, requestedAt: 9, type: 'command', command: 'echo ready', cwd: '/repo', actions: [], options: [],
+  } }] })
+  expect(titles()).toEqual(['recent-0', 'recent-1', 'recent-2', 'unread-reply', 'waiting-for-you'])
+  update({ history: [...recent, { ...unread, lastOpenedAt: 21 }, waiting, seen], approvals: [] })
+  expect(titles()).toEqual(recent.slice(0, 5).map(row => row.id))
 })
 
 it('keeps a quiet row beside a background failure, and shows the failure once the run stops', () => {
@@ -3742,6 +3813,28 @@ it('marks a server failure only when it was not a requested stop', () => {
   expect(mark()).toBe('Background task failed')
   update({ tasks: new Map([[key, [{ ...task, state: 'stopped' }]]]) })
   expect(mark()).not.toBe('Background task failed')
+})
+
+it('clears a command failure from the sidebar when its turn completes', () => {
+  const one = summary({ id: 'retry-check', status: { type: 'idle' } })
+  const key = sessionKey(one.runtime, one.id)
+  const startedAt = 1_800_000_000_000
+  const command: CommandItem = { id: itemId('check'), type: 'command', command: 'pnpm test', cwd: one.cwd,
+    origin: 'agent', status: 'failed', actions: [], exitCode: 1 }
+  const turn = { id: turnId('reply'), startedAt, items: [command] }
+  const live: Session = { ...one, turns: [{ ...turn, status: 'inProgress' }], itemsLoaded: true }
+  const { update } = treeWith([], [one], [live])
+  const task = { id: 'check', itemId: command.id, label: 'Check the build', kind: 'command' as const,
+    state: 'failed' as const, stoppable: false, endedAt: startedAt + 2 }
+  update({ tasks: new Map([[key, [task]]]) })
+  const row = container.querySelector<HTMLButtonElement>('[data-region="session-row"] button')!
+  expect(row.title).toContain('Background task failed')
+
+  update({ sessions: new Map([[key, { ...live, turns: [{ ...turn, status: 'completed', completedAt: startedAt + 3 }] }]]) })
+  expect(row.title).not.toContain('Background task failed')
+
+  update({ tasks: new Map([[key, [{ ...task, endedAt: startedAt + 4 }]]]) })
+  expect(row.title).toContain('Background task failed')
 })
 
 it('distinguishes a failed background task from a pending approval', () => {

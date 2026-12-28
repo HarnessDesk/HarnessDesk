@@ -1,7 +1,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it } from 'vitest'
-import { APPROVAL_EXPIRED, itemId, turnId, type AgentItem, type NoticeItem } from '@harnessdesk/protocol'
+import { APPROVAL_EXPIRED, QUEUED_SEND_UNCONFIRMED, SERVER_PERMISSION_ENDED, itemId, turnId, type AgentItem, type NoticeItem } from '@harnessdesk/protocol'
 import { splitTurn } from '../lib/turn-view'
 import { emptyNoticePolicy, withSurface } from '../lib/notice-policy'
 import { StoreProvider } from '../state/context'
@@ -98,6 +98,22 @@ it('keeps a short warning and a long error fully visible', () => {
   expect(container.querySelector('button')).toBeNull()
 })
 
+it('keeps the unconfirmed queued message readable even when that notice kind is off', () => {
+  const summary = 'The queued message could not be confirmed. Check the conversation before retrying.'
+  const words = 'Keep  these exact words.\nAnd this line.'
+  const detail = `${words}\n\nAttachments: sketch.png, requirements.md`
+  render({ id: itemId('queued-send'), type: 'notice', kind: QUEUED_SEND_UNCONFIRMED, text: `${summary}\n\n${detail}` },
+    withSurface(emptyNoticePolicy(), QUEUED_SEND_UNCONFIRMED, null))
+  const warning = container.querySelector('[data-slot="note"][data-tone="warn"]')
+  expect(warning?.textContent).toContain(summary)
+  const toggle = warning?.querySelector('button')
+  expect(toggle?.getAttribute('aria-expanded')).toBe('false')
+  act(() => toggle!.click())
+  const expanded = document.getElementById(toggle!.getAttribute('aria-controls')!)
+  expect(expanded?.textContent).toBe(detail)
+  expect(expanded?.classList.contains('whitespace-pre-wrap')).toBe(true)
+})
+
 it('shows the fallback model in the conversation until that kind is turned off', () => {
   const kind = 'conversation:model-unavailable'
   const text = 'This conversation last ran on Model A, which the agent no longer offers. It is on Model B now. Choose a model to change it.'
@@ -149,6 +165,17 @@ it('keeps the expiry visible outside folded work', () => {
   expect(trailing).toHaveLength(1)
   render(trailing[0]!)
   expect(container.textContent).toContain('Expired — the agent stopped waiting for an answer.')
+})
+
+it('shows the line left by a withdrawn server permission outside folded work', () => {
+  const text = 'Server permission was no longer needed.'
+  const { trailing } = splitTurn({ id: turnId('closed-server'), status: 'completed', items: [
+    { id: itemId('start'), type: 'toolCall', tool: 'server_start', source: { kind: 'builtin' }, args: null, status: 'failed' },
+    { id: itemId('withdrawn'), type: 'notice', kind: SERVER_PERMISSION_ENDED, text },
+  ] })
+  expect(trailing).toHaveLength(1)
+  render(trailing[0]!)
+  expect(container.textContent).toContain(text)
 })
 
 it('draws the lines a sent message quotes as code, and keeps the rest as it was typed', () => {

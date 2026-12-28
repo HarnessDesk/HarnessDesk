@@ -77,7 +77,7 @@ export interface PermissionApproval extends ApprovalBase {
   readonly summary: string
   readonly cwd?: string
   /** Display facts the dialog shows as label and value: a held gateway write's, or a skill's shell command (its skill and the command), which a bridge HarnessDesk ships claims. */
-  readonly facts?: readonly { readonly label: string; readonly value: string; /** Set on a plugin step's fact: the argument's own name, unique within the step. */ readonly key?: string; /** A plugin step's fact cut short in `value`: every character of it, shown on request. */ readonly full?: string }[]
+  readonly facts?: readonly { readonly label: string; readonly value: string; /** Set on a plugin step's fact: the argument's own name, unique within the step. */ readonly key?: string; /** The full text of a fact shortened in `value`, shown on request. */ readonly full?: string }[]
   /** Structured provenance added by the desk's Claude bridge for its board server. */
   readonly flowBoardTool?: { readonly server: 'harnessdesk'; readonly tool: string }
   /**
@@ -101,17 +101,18 @@ export interface PermissionApproval extends ApprovalBase {
    * command?" — "Grant additional access?" is for a request that widens
    * what the agent may do. `plan` when the agent asks to leave planning
    * with the plan it wrote (ACP's `switch_mode` tool call): the dialog asks
-   * "Approve this plan?". `action` when a plugin's declared step waits
+   * "Approve this plan?". `tool` is a one-time tool confirmation with the call in `facts`.
+   * `action` when a plugin's declared step waits
    * for the person (`step` says what it is): the dialog asks "Approve this
    * step?".
    */
-  readonly asks?: 'command' | 'plan' | 'action'
+  readonly asks?: 'command' | 'plan' | 'action' | 'tool'
   /** Set with `asks: 'action'`: what the step is, from the host's reading of the plugin's manifest. */
   readonly step?: ApprovalStep
   /**
    * The shell line itself when `asks` is `command`, as the agent sent it,
-   * line breaks and all, which a one-line summary cannot carry. For the
-   * dialog only: policy, a Lead and the phone read the summary.
+   * line breaks and all, which a one-line summary cannot carry. Approval
+   * cards use it for display. Policy and the Lead read the summary.
    */
   readonly command?: string
   readonly options: readonly ApprovalOption[]
@@ -123,8 +124,8 @@ export interface ApprovalStep {
   readonly plugin: string
   /** Null for a step the plugin did not declare, which says nothing either way. */
   readonly undoable: boolean | null
-  /** When an unanswered question is read as no, in epoch milliseconds. */
-  readonly deadlineAt: number
+  /** When an unanswered question is read as no, in epoch milliseconds. Omitted when it waits for the person. */
+  readonly deadlineAt?: number
   /**
    * The sentence in pieces — the plugin's words, and each value filled in from the call — so a card can show the
    * values as values. Absent on a step the plugin did not declare; `summary` is the same sentence as one line.

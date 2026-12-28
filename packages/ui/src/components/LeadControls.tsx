@@ -1,5 +1,5 @@
 import { useState, useSyncExternalStore } from 'react'
-import type { LeadCard, LeadName } from '@harnessdesk/protocol'
+import type { LeadCard, LeadName, LeadWakeRecord } from '@harnessdesk/protocol'
 import { ConfirmDialog, LeadAvatar, LeadIdentity, MenuItem, MenuLabel, MenuNote, Submenu, MenuSeparator, Text } from '../design'
 import { leadPresence, leadReadingWords, leadWakeLine, withDeskNeeds } from '../lib/lead-presence'
 import { useLeadInbox } from './use-inbox-waiting'
@@ -7,10 +7,13 @@ import { useStore } from '../state/context'
 import { sanitizeText } from '../lib/sanitize'
 import { folderName } from '../lib/projects'
 import { leadResultEvidence } from '../lib/lead-result-evidence'
-import { leadWakeSummary } from './LeadWakeLedger'
 import { leadRefusalText } from './lead-refusals'
 import { CompactIcon, DiffIcon, RetryIcon, SettingsIcon, StopIcon, SwapIcon } from './Icons'
 import { useLeadName } from './use-lead-name'
+
+const WAKE_DECISION = { silent: 'stayed silent', spoke: 'spoke', asked: 'asked', failed: 'request failed' }
+const WAKE_SOURCE = { schedule: 'schedule', 'desk-change': 'desk change', person: 'person', trigger: 'trigger' }
+const leadWakeSummary = (wake: LeadWakeRecord) => `${WAKE_SOURCE[wake.source]} · ${WAKE_DECISION[wake.decision]}`
 
 export const leadLabel = (name: LeadName | null) => name === 'lex' ? 'Lex' : name === 'dex' ? 'Dex' : 'Lead'
 /** A Lead journal starts as Dex. Before a folder is open there is no journal, so the name it will have is that one. */

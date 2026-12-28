@@ -66,6 +66,42 @@ test('the registry account commands become the account surface', async () => {
   }
 })
 
+test('account status and sign-in use the agent environment and command overrides', async (t) => {
+  const previous = process.env.HD_TEST_DESK_SECRET
+  process.env.HD_TEST_DESK_SECRET = 'placeholder'
+  t.after(() => {
+    if (previous === undefined) delete process.env.HD_TEST_DESK_SECRET
+    else process.env.HD_TEST_DESK_SECRET = previous
+  })
+  const command = (answer: string) => ({
+    command: process.execPath,
+    args: ['-e', `
+      if (process.env.HD_TEST_DESK_SECRET !== undefined) throw new Error('desk-only variable reached the helper')
+      if (process.env.HD_TEST_PROFILE !== 'account' || process.env.HD_TEST_ALLOWED !== 'kept') {
+        throw new Error('the account environment is missing')
+      }
+      console.log(${JSON.stringify(answer)})
+    `],
+    env: { HD_TEST_PROFILE: 'account' },
+  })
+  const runtime = new AcpRuntime({
+    id: 'fake-acp', name: 'Fake ACP Agent', command: process.execPath, args: [FAKE_AGENT],
+    baseEnv: () => ({ PATH: process.env.PATH, HD_TEST_ALLOWED: 'kept', HD_TEST_PROFILE: 'base' }),
+    account: {
+      status: command('{"loggedIn":true,"email":"tester@example.com"}'),
+      login: command('https://auth.example.com/flow'),
+    },
+  })
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  await t.test('status finds the account', async () => {
+    assert.equal((await runtime.getAccount()).accounts[0]?.email, 'tester@example.com')
+  })
+  await t.test('sign-in returns a browser URL', async () => {
+    assert.equal((await runtime.login('cli-browser')).url, 'https://auth.example.com/flow')
+  })
+})
+
 test('signed out is an empty list, not an error — even when status exits 1', async () => {
   /* Each CLI the way it answers, measured (review, round 15): `claude auth status` prints its record and exits 1,
      and the record is read all the same; `cursor-agent status` prints `Not logged in` and exits 0. */

@@ -1,10 +1,15 @@
 import { useId, useState } from 'react'
-import { ActionError, Button, Text, Textarea } from '../design'
+import { personAnswerWords } from '@harnessdesk/protocol'
+import { ActionError, Button, InlineParts, Text, Textarea } from '../design'
 import { wordOf } from '../lib/agents'
-import type { StepAnswer as Answer, StepDoor } from '../lib/needs-you'
+import { reviewDoorLabel, type StepAnswer as Answer, type StepDoor } from '../lib/needs-you'
 import { sanitizeText } from '../lib/sanitize'
+import { SEND_BACK_TO_WRITER, WriterFeedback } from './WriterFeedback'
 
-const wordsOf = (answer: Answer): string => answer.outcome === null ? 'Mark done' : sanitizeText(wordOf(answer.outcome))
+const wordsOf = (answer: Answer): string => {
+  if (answer.outcome === 'merged') return personAnswerWords(answer.outcome, null).title
+  return answer.outcome === null ? 'Mark done' : sanitizeText(wordOf(answer.outcome))
+}
 
 /**
  * Answering a card a Flow addressed to a person: one button for each word its
@@ -16,7 +21,7 @@ const wordsOf = (answer: Answer): string => answer.outcome === null ? 'Mark done
  * screen with the answer it refused disabled, because the host does not yet
  * say beforehand what it will take; the other words stay open.
  */
-export const StepAnswer = ({ door, waiting = false, onAnswer, onPickAttempt }: {
+export const StepAnswer = ({ door, waiting = false, onAnswer, onPickAttempt, onSendBack }: {
   door: StepDoor
   /** What the answer turns on is still being read, so none can be given yet; a note can. */
   waiting?: boolean
@@ -24,19 +29,25 @@ export const StepAnswer = ({ door, waiting = false, onAnswer, onPickAttempt }: {
   onAnswer: (card: number, outcome: string | null, note: string) => Promise<void>
   /** Opens the attempts this review step chooses between, over the view that asked. */
   onPickAttempt: (card: number) => void
+  onSendBack?: ((card: number, feedback: string) => Promise<void>) | undefined
 }) => {
   const effectId = useId()
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
   const [refused, setRefused] = useState<ReadonlySet<string>>(new Set())
   const [problem, setProblem] = useState<string | null>(null)
+  const [writingFeedback, setWritingFeedback] = useState(false)
   if (door.kind !== 'answer') {
     return (
-      <div data-slot="step-answer" data-kind="review" className="flex flex-wrap items-center gap-2">
-        <Button variant="outline" onClick={() => onPickAttempt(door.card)} title={door.kind === 'review' ? 'This step records which attempt you choose.' : undefined}>
-          {door.kind === 'review' ? 'Pick an attempt…' : 'Answer…'}
+      <div data-slot="step-answer" data-kind="review"><InlineParts actionHeight>
+        <Button variant="outline" onClick={() => onPickAttempt(door.card)}>
+          {door.kind === 'review' ? reviewDoorLabel(door) : 'Answer…'}
         </Button>
-      </div>
+        {door.kind === 'review' && door.sendBack && onSendBack && <>
+          <Button variant="outline" onClick={() => setWritingFeedback(true)}>{SEND_BACK_TO_WRITER}…</Button>
+          {writingFeedback && <WriterFeedback onClose={() => setWritingFeedback(false)} onSend={words => onSendBack(door.card, words)} />}
+        </>}
+      </InlineParts></div>
     )
   }
   const effects = door.answers.flatMap((one) => one.effect === null ? [] : [one.effect])

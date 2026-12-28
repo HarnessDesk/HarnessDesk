@@ -6,7 +6,7 @@ import type { Intent } from './team.js'
 import { isPersonReviewStep } from './flow-policy.js'
 import { checkPassed, ciVerdict, isCurrent } from './evidence-status.js'
 
-export type FactColumn = 'todo' | 'working' | 'needs' | 'review' | 'ready' | 'aside'
+export type FactColumn = 'todo' | 'working' | 'needs' | 'review' | 'ready' | 'done' | 'aside'
 
 export const FACT_COLUMNS: readonly { readonly id: FactColumn; readonly title: string }[] = [
   { id: 'todo', title: 'To do' },
@@ -14,6 +14,7 @@ export const FACT_COLUMNS: readonly { readonly id: FactColumn; readonly title: s
   { id: 'needs', title: 'Needs you' },
   { id: 'review', title: 'In review' },
   { id: 'ready', title: 'Ready' },
+  { id: 'done', title: 'Done' },
   { id: 'aside', title: 'Set aside' },
 ]
 
@@ -72,6 +73,8 @@ export interface FlowStep {
   readonly run?: string
   /** A completed agent/check obligation; its facts remain readable history. */
   readonly fulfilled?: true
+  /** The Run reached its ending, so an answered card is finished work. */
+  readonly finished?: true
   /**
    * The outcome this card answered is the one no rule of its ended Run
    * routes: the Run stopped on it for its person, so the card is theirs to
@@ -82,9 +85,9 @@ export interface FlowStep {
   readonly continued?: true
 }
 
-/** Whether a newer Run took over from this one: its cards stay readable, and nothing waits on them any more. */
-const continuedBy = (execution: Pick<FlowExecution, 'id'>, executions: readonly Pick<FlowExecution, 'continues'>[]): boolean =>
-  executions.some((other) => Boolean(other.continues) && other.continues === execution.id)
+/** The Run that took over from this one, among the Team's executions. */
+export const continuedBy = <T extends Pick<FlowExecution, 'continues'>>(execution: Pick<FlowExecution, 'id'>, executions: readonly T[]): T | undefined =>
+  executions.find((other) => Boolean(other.continues) && other.continues === execution.id)
 
 /**
  * The cards of every Run that a newer Run continues. They ask for nothing and keep nothing working. One that the newer
@@ -178,6 +181,8 @@ export const flowStepOf = (
       ...(role.kind === 'check' ? { run: execution.id } : {}),
       live: !continued && (execution.state === 'running' || execution.state === 'stalled'),
       ...(intent.state === 'done' && role.kind !== 'person' ? { fulfilled: true as const } : {}),
+      ...(intent.state === 'done' && execution.state === 'settled' && (!execution.end || execution.end.kind === 'complete' || endedOnPersonAnswer(execution))
+        ? { finished: true as const } : {}),
       // Only while that Run is the Goal's latest: a Run again answers it.
       ...(execution.state !== 'running' && execution.end?.kind === 'unrouted' && execution.end.card === intent.id && !endedOnPersonAnswer(execution) &&
         !executions.some((other) => other.goal === execution.goal && other.id !== execution.id && (other.startedAt ?? 0) > (execution.startedAt ?? 0))
@@ -277,6 +282,7 @@ const settled = (evidence: CardEvidence | undefined, step?: FlowStep | null): Pl
 }
 
 export const placeCard = ({ intent, evidence, stranded, holderWaits, forPerson, live, runStopped, flowStep }: PlaceInput): Placement => {
+  if (flowStep?.finished && intent.state === 'done') return { column: 'done', why: null }
   // The newer Run answers for this work: what finished here stays Ready, and nothing else asks for anything.
   if (flowStep?.continued && intent.state !== 'abandoned') {
     const ready = intent.state === 'done' && (forPerson || settled(evidence, flowStep).column === 'ready')

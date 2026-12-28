@@ -23,6 +23,15 @@ test('a single large Unicode reply is bounded without breaking characters or hid
   assert.doesNotThrow(() => encodeURIComponent(JSON.stringify(result)))
 })
 
+test('a clipped notice keeps the warning at the beginning', () => {
+  const warning = 'The queued message could not be confirmed. Check the conversation before retrying.'
+  const result = boundLeadChatRead(thread([{ type: 'agent', id: 'm1', notice: true, markdown: `${warning}\n\n${'確認'.repeat(1959)}` }]))
+  const row = result.turns[0]
+  assert.ok(row?.type === 'agent' && row.notice && row.markdown.startsWith(warning))
+  assert.equal(result.truncated, true)
+  assert.ok(Buffer.byteLength(JSON.stringify(result)) <= 12_000)
+})
+
 test('a short read remains complete and preserves the original turn data', () => {
   const original = thread([{ type: 'you', id: 'm1', text: 'Capture it', attachments: [] }, { type: 'agent', id: 'm2', markdown: 'Saved capture.png' }])
   const result = boundLeadChatRead(original)

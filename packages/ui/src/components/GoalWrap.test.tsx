@@ -45,10 +45,12 @@ it.each(['open', 'claimed', 'blocked', 'abandoned'] as const)('records why a car
   act(() => { second.value = 'finished'; second.dispatchEvent(new Event('change', { bubbles: true })) })
   const review = [...document.querySelectorAll('button')].find(one => one.textContent === 'Review receipt')!
   expect(review.disabled).toBe(true)
+  expect(document.body.textContent).toContain('Still needs a reason: #2.')
   const reason = document.querySelector<HTMLInputElement>('[aria-label="Reason for marking Open finished"]')!
   act(() => type(reason, '   '))
   expect(review.disabled).toBe(true)
   act(() => type(reason, '  Checked both answers  '))
+  expect(document.body.textContent).not.toContain('Still needs')
   act(() => review.click())
   expect(previewGoalWrap).toHaveBeenCalledWith('g1', { summary: 'Reviewed both cards', cards: [
     { id: 1, resolution: 'finished', reason: null },
@@ -218,6 +220,7 @@ it('a card added while the dialog is open is one more to choose for, never a cra
   expect(document.querySelector('[aria-label="Disposition for #3 · Added later"]')).not.toBeNull()
   const review = () => [...document.querySelectorAll('button')].find((one) => one.textContent === 'Review receipt') as HTMLButtonElement
   expect(review().disabled).toBe(true)
+  expect(document.body.textContent).toContain('Still to choose: #3.')
   finishCard(3, 'Added later')
   expect(review().disabled).toBe(false)
 })
@@ -234,7 +237,7 @@ it('prefills an editable summary and Not kept disposition from the run, distingu
   const { view, store } = teamWordsFixture()
   act(() => root.render(<StoreProvider store={store}><GoalWrap view={view} onClose={vi.fn()} /></StoreProvider>))
   const summary = document.querySelector<HTMLTextAreaElement>('[aria-label="What finished"]')!
-  expect(summary.value).toContain('#1 · Improve the session store — Merged')
+  expect(summary.value).toContain('#1 · Improve the session store — Kept')
   expect(summary.value).toContain('#2 · Improve the session store — Not kept')
   const selects = [...document.querySelectorAll<HTMLSelectElement>('select')]
   expect(selects[1]!.value).toBe('dropped')

@@ -57,36 +57,16 @@ for (const theme of WALL_THEMES) {
       await page.screenshot({ path: `output/frame-wall/B3-details-${state}-1440-${theme}.png` })
       await page.setViewportSize({ width: 720, height: 900 })
       // Wait for the preview store's resize frame before reading its geometry.
-      // D1 floats the card rail under the bar, eight from the window edge;
-      // its own toggle leaves the conversation available beside the sheet.
+      // In a narrow window Details take a row of their own below the page or the
+      // conversation, never over its messages or actions.
       const main = page.locator('[data-slot="workbench-main"]')
       await expect(main).not.toHaveAttribute('inert')
       const rail = page.locator('[data-frame-region="rail"]:visible')
-      if (draft) {
-        // A new session's page reflows: its Details take a row of their own below it, never over its actions.
-        const under = async () => {
-          const [page_, facts] = [(await page.locator('[data-frame-region="main"]').boundingBox())!, (await rail.boundingBox())!]
-          return { below: Math.abs(facts.y - page_.y - page_.height) <= 1, width: facts.width === page_.width, whole: facts.y + facts.height <= 900 }
-        }
-        await expect.poll(under).toEqual({ below: true, width: true, whole: true })
-        expect(await main.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-        await expect(body).toBeVisible()
-        await page.screenshot({ path: `output/frame-wall/B3-details-${state}-720-${theme}.png` })
-        return
+      const under = async () => {
+        const [page_, facts] = [(await page.locator('[data-frame-region="main"]').boundingBox())!, (await rail.boundingBox())!]
+        return { below: Math.abs(facts.y - page_.y - page_.height) <= 1, width: facts.width === page_.width, whole: facts.y + facts.height <= 900 }
       }
-      await expect.poll(async () => (await rail.boundingBox())!.y).toBe(FRAME.bar.height + FRAME.rail.inset)
-      const box = (await rail.boundingBox())!
-      expect(box.x + box.width).toBe(720 - FRAME.rail.inset)
-      const limit = await rail.evaluate((node, inset) => {
-        const main = node.closest('[data-slot="fixed-shell"]')!.querySelector('[data-frame-region="main"]')!.getBoundingClientRect()
-        const clearance = Number.parseFloat(getComputedStyle(node).getPropertyValue('--hd-composer-clearance')) || 0
-        return main.bottom - Math.max(clearance, inset)
-      }, FRAME.rail.inset)
-      // The sheet fits its content and caps its bottom above the measured
-      // composer; short cards do not stretch down to the window edge.
-      expect(box.y + box.height).toBeLessThanOrEqual(limit)
-      expect(box.height).toBeGreaterThan(0)
-      expect(box.width).toBe(FRAME.infoCard.width)
+      await expect.poll(under).toEqual({ below: true, width: true, whole: true })
       expect(await main.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
       await expect(body).toBeVisible()
       await page.screenshot({ path: `output/frame-wall/B3-details-${state}-720-${theme}.png` })

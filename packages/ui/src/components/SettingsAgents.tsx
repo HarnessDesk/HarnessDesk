@@ -200,7 +200,8 @@ const signedInReadiness = (
   }
   // An agent nobody has asked yet has not said it is signed out, and only a
   // session can ask it — so it reads as `readinessOf` reads it (#1759).
-  return relevant.some((entry) => view.accountsByRuntime[entry.id]?.unchecked) ? 'ready' : 'signin'
+  // One whose provider needs no sign-in is not waiting for one either.
+  return relevant.some((entry) => view.accountsByRuntime[entry.id]?.unchecked || view.accountsByRuntime[entry.id]?.signInNotRequired) ? 'ready' : 'signin'
 }
 
 /**
@@ -1040,7 +1041,7 @@ const AgentAccounts = ({
             <EmptyState variant="row"
               title={
                 info.capabilities.account
-                  ? 'Signed out'
+                  ? status?.signInNotRequired ? 'No account needed' : 'Signed out'
                   : info.install?.signIn
                     ? 'Signs in on its own'
                     : 'No account needed'
@@ -1049,7 +1050,9 @@ const AgentAccounts = ({
                  anyone can act on, so it is earned — and it is set as code,
                  which is what it is. */
               description={
-                info.capabilities.account ? (
+                info.capabilities.account && status?.signInNotRequired ? (
+                  'The model provider it is set to use needs no sign-in.'
+                ) : info.capabilities.account ? (
                   /* Whether a session would start is the whole agent's
                      answer, and an extra account still answering may yet
                      say yes — so only this account's absence is claimed. */

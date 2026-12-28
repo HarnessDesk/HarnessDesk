@@ -76,9 +76,37 @@ const BROWSER_OPTIONS = [
   { id: 'browser-refuse', label: "Don't allow", intent: 'deny' },
 ] as const
 
+it.each([
+  ['\x03', '^C'], ['\x04', '^D'], ['\x1b', 'Esc'], ['\r', 'Enter'], ['\n', 'Enter'], ['\t', 'Tab'],
+])('names terminal input %j before asking to send it', (input, label) => {
+  mount(ask({ type: 'command', kind: 'stdin', command: 'xcrun simctl io booted recordVideo', input, cwd: '/work', actions: [], options: BROWSER_OPTIONS }))
+  expect(document.body.textContent).toContain('Send this input to the running command?')
+  expect(document.querySelector('[data-slot="approval-code"]')?.textContent).toBe(label)
+})
+
 // Blind tests K13 and S22: an access card named neither the page nor the
 // file, and a bright one-time Allow outweighed Don't allow.
 describe('an access card names what it lets in', () => {
+  it('reveals the full page address on demand and hides it again', () => {
+    const address = 'https://example.com/settings?key=placeholder#activity'
+    mount(ask({
+      type: 'permission',
+      summary: "Allow Agent A full developer access to this conversation's browser?",
+      facts: [{ label: 'Page', value: 'https://example.com/settings', full: address }],
+      browser: { kind: 'browser' },
+      options: BROWSER_OPTIONS,
+    }))
+    const toggle = [...document.querySelectorAll('button')].find(button => button.textContent === 'Show the full address')
+    expect(document.body.textContent).toContain('https://example.com/settings')
+    expect(document.body.innerHTML).not.toContain('key=placeholder')
+    expect(toggle?.getAttribute('aria-expanded')).toBe('false')
+    act(() => toggle!.click())
+    expect(document.body.textContent).toContain(address)
+    expect(toggle?.getAttribute('aria-expanded')).toBe('true')
+    act(() => toggle!.click())
+    expect(document.body.innerHTML).not.toContain('key=placeholder')
+  })
+
   it('shows the page and the call of a full-access question, with every answer drawn alike', () => {
     mount(ask({
       type: 'permission',

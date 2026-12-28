@@ -46,10 +46,23 @@ export const WorkChangesView = () => {
   const pane = usePane(), mount = useMount(), snapshot = useSnapshot()
   const [view, setView] = useState('changes')
   const [turnReveal, setTurnReveal] = useState(0)
+  const [seatReview, setSeatReview] = useState<{ room: string; key: SessionKey } | null>(null)
   const key = pane?.sessionKey
+  // History can pin its own folder. Otherwise a Team owns review requests
+  // from any of its conversations, even the tiles that are not focused.
+  const pinned = changesRoot(mount?.view)
+  const room = pinned === undefined && pane?.view.kind === 'room' ? pane.view.room : null
+  const goal = room ? snapshot.goals.get(room) : undefined
+  const seats = room ? new Set(teamSeats(goal, snapshot.teams.get(room), goalRunOf(room, goal, snapshot.flowExecutions))
+    .filter(hasConversation).map(seat => seat.key)) : undefined
   // A turn's Review lands on Changes even when this tool was left on History.
-  const review = useChangesReveal(key)
-  useEffect(() => { if (review) setView('changes') }, [review])
+  const review = useChangesReveal(room ? null : key, seats)
+  useEffect(() => {
+    if (!review) return
+    setView('changes')
+    if (room) setSeatReview({ room, key: review.key })
+  }, [review, room])
+  const seat = room && review ? review.key : seatReview?.room === room && seats?.has(seatReview.key) ? seatReview.key : null
   useEffect(() => {
     // An existing tool may still be showing History or a filtered file list.
     // A newly opened tool already starts on the unfiltered Changes view.
@@ -61,18 +74,19 @@ export const WorkChangesView = () => {
     window.addEventListener('harnessdesk:latest-turn-changes', reveal)
     return () => window.removeEventListener('harnessdesk:latest-turn-changes', reveal)
   }, [key])
-  // Pointed at a folder — History's repository (#2442) — it shows that
-  // folder's changes, never the Team's.
-  const pinned = changesRoot(mount?.view)
-  const room = pinned === undefined && pane?.view.kind === 'room' ? pane.view.room : null
   const root = pinned ?? (room ? snapshot.goals.get(room)?.goal.root ?? null
     : (pane?.sessionKey ? snapshot.sessions.get(pane.sessionKey)?.cwd : null) ?? snapshot.workspace?.path ?? null)
+  const changes = <ToolBody><ToolBodySections><ToolSection label="Changes" hideHeading><ChangesView turnReveal={turnReveal} /></ToolSection></ToolBodySections></ToolBody>
+  const shownView = review ? 'changes' : view === 'team' && !seat ? 'changes' : view
   return <FixedPanelBody>
-    <ToolBodyControls><Tabs value={view} onValueChange={value => setView(value ?? 'changes')}><TabsList aria-label="Changes view">
-      <TabsTrigger value="changes">Changes</TabsTrigger><TabsTrigger value="history" disabled={!root}>History</TabsTrigger>
+    <ToolBodyControls><Tabs value={shownView} onValueChange={value => setView(value ?? 'changes')}><TabsList aria-label="Changes view">
+      <TabsTrigger value="changes">{seat ? 'Seat changes' : 'Changes'}</TabsTrigger>
+      {seat && <TabsTrigger value="team">Team changes</TabsTrigger>}
+      <TabsTrigger value="history" disabled={!root}>History</TabsTrigger>
     </TabsList></Tabs></ToolBodyControls>
-    {view === 'history' && root ? <MountProvider scope={{ area: mount?.area ?? 'right', id: mount?.id ?? pane?.paneId ?? 'changes-history', view: { kind: 'git', root }, fixed: true }}><GitPane /></MountProvider>
-      : room ? <TeamChanges room={room} /> : <ToolBody><ToolBodySections><ToolSection label="Changes" hideHeading><ChangesView turnReveal={turnReveal} /></ToolSection></ToolBodySections></ToolBody>}
+    {shownView === 'history' && root ? <MountProvider scope={{ area: mount?.area ?? 'right', id: mount?.id ?? pane?.paneId ?? 'changes-history', view: { kind: 'git', root }, fixed: true }}><GitPane /></MountProvider>
+      : seat && shownView === 'changes' ? <PaneProvider key={seat} scope={{ ...pane, paneId: `${pane?.paneId ?? 'team-room'}:${seat}`, view: { kind: 'conversation', session: seat }, sessionKey: seat }}>{changes}</PaneProvider>
+      : room ? <TeamChanges room={room} /> : changes}
   </FixedPanelBody>
 }
 export const WorkActivityView = () => {

@@ -403,14 +403,15 @@ test('in-place input stays behind the selected tab and release never queues behi
   const guest = contents.get(1)
   const calls = []
   guest.focus = () => calls.push('focus')
+  guest.sendInputEvent = ({ type }) => calls.push(type)
   const picture = Promise.withResolvers()
   guest.debugger.sendCommand = async (method, params) => {
     calls.push(params?.type ?? method)
     if (method === 'Page.captureScreenshot') return picture.promise
   }
-  await sender.send('Input.dispatchKeyEvent', { type: 'keyDown' })
+  await sender.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a' })
   const pending = sender.send('Page.captureScreenshot').catch(() => {})
-  const up = sender.send('Input.dispatchKeyEvent', { type: 'keyUp' })
+  const up = sender.release('Input.dispatchKeyEvent', { type: 'keyUp', key: 'a' })
   await new Promise(resolve => setImmediate(resolve))
   picture.resolve({ data: 'AAAA' })
   // Both went out while the picture was still unanswered: the release did not wait behind it.
@@ -426,6 +427,75 @@ test('in-place input stays behind the selected tab and release never queues behi
   guest.emit('destroyed')
   assert.equal(fresh.aborted, true)
   assert.equal(sender.tabSignal.aborted, true)
+})
+
+test('cancelling queued keys and text leaves a pressed key free to release', async () => {
+  const { engine, contents } = rig()
+  await engine.ensure(identity('lane-a'))
+  const sender = await engine.ensure(identity('lane-a'), { inPlace: true })
+  const guest = contents.get(1)
+  const started = Promise.withResolvers()
+  const tree = Promise.withResolvers()
+  const first = { key: 'a' }
+  const pressed = { dispatched: true }
+  const queued = { dispatched: true }
+  const calls = []
+  guest.mainFrame = {
+    processId: 1, framesInSubtree: [{ processId: 2 }],
+    isDestroyed: () => false,
+  }
+  guest.debugger.sendCommand = async method => {
+    if (method === 'Page.getFrameTree') {
+      started.resolve()
+      return tree.promise
+    }
+    if (method === 'Page.createIsolatedWorld') return { executionContextId: 1 }
+    if (method === 'Runtime.evaluate') return { result: { subtype: 'null' } }
+    throw new Error(`Unexpected command ${method}`)
+  }
+  guest.sendInputEvent = ({ type, keyCode }) => calls.push([type, keyCode])
+  guest.insertText = text => calls.push(['text', text])
+  guest.executeJavaScriptInIsolatedWorld = async () => {}
+
+  const down = sender.send('Input.dispatchKeyEvent', { ...first, type: 'keyDown' }, { input: pressed })
+  await started.promise
+  const stop = new AbortController()
+  const cancelled = new Error('The action stopped.')
+  const results = Promise.allSettled([
+    sender.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'b' }, { signal: stop.signal, input: queued }),
+    sender.send('Input.insertText', { text: 'late text' }, { signal: stop.signal }),
+  ])
+  stop.abort(cancelled)
+  tree.resolve({ frameTree: { frame: { id: 'top' } } })
+  await down
+  await sender.release('Input.dispatchKeyEvent', { ...first, type: 'keyUp' })
+  const settled = await results
+
+  assert.deepEqual(calls, [['keyDown', 'a'], ['keyUp', 'a']])
+  assert.equal(pressed.dispatched, true)
+  assert.equal(queued.dispatched, false)
+  assert.deepEqual(settled, [
+    { status: 'rejected', reason: cancelled },
+    { status: 'rejected', reason: cancelled },
+  ])
+})
+
+test('a reload is the tab\'s own, and nothing a page is sent closes the app', async () => {
+  // Chromium answers Page.reload on an embedded page by reloading the window around it.
+  const { engine, contents } = rig()
+  const sender = await engine.ensure(identity('lane-a'))
+  const guest = contents.get(1), sent = [], reloads = []
+  guest.debugger.sendCommand = async method => { sent.push(method); return {} }
+  guest.reload = () => reloads.push('page')
+  guest.reloadIgnoringCache = () => reloads.push('page, no cache')
+  assert.deepEqual(await sender.send('Page.reload'), {})
+  assert.deepEqual(await sender.send('Page.reload', { ignoreCache: true }), {})
+  assert.deepEqual(reloads, ['page', 'page, no cache'])
+  await assert.rejects(sender.send('Page.reload', { scriptToEvaluateOnLoad: 'x' }), /runs no script/)
+  for (const method of ['Browser.close', 'Browser.crash', 'Browser.crashGpuProcess']) await assert.rejects(sender.send(method), /Close the tab instead/)
+  assert.deepEqual(sent, [])
+  await sender.send('Browser.getVersion')
+  assert.deepEqual(sent, ['Browser.getVersion'])
 })
 
 test('a hidden viewport thumbnail stays small and captures the visible area after scrolling', async t => {

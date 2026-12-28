@@ -108,6 +108,7 @@ export const HarnessDeskAccountSection = () => {
   const { harnessDeskAccount: status, sidebarCollapsed, hideAccountAddresses: hide } = useSnapshot()
   const { busy, error, run } = useHarnessDeskAccountAction()
   const [signOut, setSignOut] = useState(false)
+  const [recovering, setRecovering] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [editing, setEditing] = useState<string | null>(null)
   const owner = status?.status === 'signedIn' ? status.account?.id ?? status.account?.email ?? status.account?.name ?? 'signed-in-account' : null
@@ -122,9 +123,11 @@ export const HarnessDeskAccountSection = () => {
     <Rows><Row kind="record" face={<PersonFace pictureDataUrl={signedIn ? account?.pictureDataUrl : null} />} title={signedIn ? shown || 'HarnessDesk account' : 'Sign in to HarnessDesk'}
       desc={signedIn ? (hide || shown === account?.email ? undefined : account?.email) : 'Open this desk from your phone.'} control={signedIn
         ? <Button variant="outline" onClick={() => setSignOut(true)}>Sign out…</Button>
-        : <Button disabled={busy || status?.status === 'pending'} onClick={() => void run(() => store.signInToHarnessDesk())}>Sign in…</Button>} /></Rows>
+        : status?.recoverableStorage ? undefined : <Button disabled={busy || status?.status === 'pending'} onClick={() => void run(() => store.signInToHarnessDesk())}>Sign in…</Button>} /></Rows>
     {sidebarCollapsed && <HarnessDeskSignInPending />}
     {(error || (status?.status !== 'pending' && status?.error)) && <ActionError>{error || status?.error}</ActionError>}
+    {status?.status === 'signedOut' && status.recoverableStorage && <Rows><Row title="Saved account file" desc="The unreadable file will be renamed and kept on this computer." control={<Button variant="outline" disabled={busy} onClick={() => setRecovering(true)}>Set aside and sign in…</Button>} /></Rows>}
+    {recovering && <ConfirmDialog title="Set aside the saved account file?" confirmLabel="Set aside and sign in" cancelLabel="Cancel" busy={busy} onCancel={() => setRecovering(false)} onConfirm={() => void run(async () => { await store.recoverHarnessDeskStorage(); await store.signInToHarnessDesk() }).then(done => { if (done) setRecovering(false) })}>The unreadable file will be renamed and kept on this computer. You can then sign in again.{error && <ActionError>{error}</ActionError>}</ConfirmDialog>}
     {signedIn && <Rows><Row title="Display name" control={<><RowValue>{unnamed ? 'Not set' : shown}</RowValue><Button variant="outline" onClick={() => setEditing(owner)}>Edit</Button></>} /></Rows>}
     <Section title="Mobile"><Rows><Row mark={<MobileIcon size={16} />} title="Connect your phone" control={<Button variant="outline"
       onClick={() => store.openDestination({ kind: 'settings', route: { kind: 'section', section: 'phone', focus: null } })}>Mobile settings</Button>} /></Rows></Section>

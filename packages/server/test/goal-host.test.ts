@@ -160,6 +160,16 @@ test('wrapped Seats retain conversations and refuse send, steer, queued sends, r
   for (const method of ['turn/send', 'turn/steer', 'turn/queue', 'turn/queue/flush'] as const) {
     await t.test(method, async () => assert.rejects(client.call(method, { ...pointer, input }), /This Team is wrapped/, method))
   }
+  await t.test('a refused message leaves it in the archive', async () => {
+    await client.call('session/archive', { ...pointer, archived: true })
+    const kept = async () => (await client.call('session/index', { archived: 'only' }) as { data: { id: string }[] }).data.some(row => row.id === conversation.id)
+    assert.equal(await kept(), true)
+    for (const method of ['turn/send', 'turn/queue'] as const) {
+      await assert.rejects(client.call(method, { ...pointer, input }), /This Team is wrapped/, method)
+      assert.equal(await kept(), true, method)
+    }
+    await client.call('session/archive', { ...pointer, archived: false })
+  })
   const threads = harness.runtime.sessions.size
   for (const [name, method, params] of reviewing) {
     await t.test(name, async () => assert.rejects(client.call(method, params), /This Team is wrapped/, method))

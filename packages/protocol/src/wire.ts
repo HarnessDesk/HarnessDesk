@@ -506,6 +506,13 @@ export interface GitStashRef {
  * conflicted paths are left in the working tree — the Changes surface shows
  * them, and a commit concludes the operation.
  */
+export interface FlowBranchWork {
+  readonly branch: string
+  readonly revision: string
+  readonly destination: string
+  readonly base: string
+}
+
 export interface GitMergeOutcome {
   readonly summary: string
   readonly conflicts: readonly string[]
@@ -1006,6 +1013,7 @@ export interface HarnessDeskAccountStatus {
    * an account it could not read yet. Absent, the desk holds none: it signed out, or the account signed it out.
    */
   readonly held?: true
+  readonly recoverableStorage?: true
 }
 
 /** A Host incarnation, record generation, body revision and contiguous session notification cursor. */
@@ -1114,6 +1122,7 @@ export interface HostMethods {
   'brief/read': { params: { readonly run: string; readonly wait?: boolean; readonly timeoutMs?: number }; result: BriefResult }
   'account/status': { params: Record<string, never>; result: HarnessDeskAccountStatus }
   'account/signIn': { params: Record<string, never>; result: HarnessDeskAccountStatus }
+  'account/recoverStorage': { params: Record<string, never>; result: HarnessDeskAccountStatus }
   'account/openSignIn': { params: Record<string, never>; result: HarnessDeskAccountStatus }
   'account/cancel': { params: Record<string, never>; result: HarnessDeskAccountStatus }
   'account/delete': { params: Record<string, never>; result: HarnessDeskAccountStatus }
@@ -1248,8 +1257,10 @@ export interface HostMethods {
    * With a `key`, a start and a message happen once for it: the same key again answers what the first came to. A
    * browser always sends one, since its link can drop with the answer on the way.
    */
-  'workspace/session/start': { params: { readonly text: string; readonly images?: readonly string[]; readonly project?: string; readonly agent?: string; readonly model?: string; readonly effort?: 'low' | 'medium' | 'high' | 'extra'; readonly permissions?: Readonly<Record<string, string>>; readonly key?: string } & PhoneCaller; result: { readonly id: string; readonly problem?: string; readonly code?: import('./phone.js').PhoneActRefusal } }
+  'workspace/session/start': { params: { readonly text: string; readonly images?: readonly string[]; readonly project?: string; readonly worktree?: boolean; readonly agent?: string; readonly model?: string; readonly effort?: 'low' | 'medium' | 'high' | 'extra'; readonly permissions?: Readonly<Record<string, string>>; readonly key?: string } & PhoneCaller; result: { readonly id: string; readonly problem?: string; readonly code?: import('./phone.js').PhoneActRefusal } }
   'workspace/session/opened': { params: { readonly id: string }; result: null }
+  /** Forks a listed conversation and sends its first reply, once per paired device and key. */
+  'workspace/session/continueInCopy': { params: { readonly id: string; readonly text: string; readonly images?: readonly string[]; readonly key: string } & PhoneCaller; result: { readonly id: string; readonly problem?: string; readonly code?: import('./phone.js').PhoneActRefusal } }
   'workspace/session/send': { params: { readonly id: string; readonly text: string; readonly images?: readonly string[]; readonly key?: string } & PhoneCaller; result: { readonly queued?: boolean } | import('./phone.js').PhoneActProblem }
   /**
    * Sets one of a session's permission controls, the ones its thread lists in `permissions` (option id to one listed
@@ -1282,6 +1293,10 @@ export interface HostMethods {
   'workspace/session/task/stop': { params: { readonly id: string; readonly task: string; readonly token: string }; result: import('./phone.js').PhoneTaskStopResult }
   /** A review's findings, to read. A check of the Team's Run again: a look at the exact command first, then the act under the same key. */
   'workspace/team/findings': { params: { readonly id: string }; result: import('./phone.js').PhoneFindingsResult }
+  'workspace/team/findings/decide': {
+    params: { readonly id: string; readonly stamp: string; readonly key: string; readonly back: readonly string[]; readonly dismiss: readonly string[] } & PhoneCaller
+    result: import('./phone.js').PhoneFindingsDecision
+  }
   'workspace/team/check/preview': { params: { readonly id: string; readonly check: string; readonly key: string } & PhoneCaller; result: import('./phone.js').PhoneCheckPreview }
   'workspace/team/check/retry': { params: { readonly id: string; readonly check: string; readonly key: string } & PhoneCaller; result: import('./phone.js').PhoneCheckRetryResult }
   /** One session's conversation for the phone: its words scrubbed, no command output, no lines of a change. */
@@ -2103,6 +2118,11 @@ export interface HostMethods {
     params: { readonly query: string; readonly includeTools?: boolean }
     result: readonly TranscriptHit[]
   }
+  /** The same search, with a flag when the deadline or result limit leaves more to look through. */
+  'transcripts/searchPage': {
+    params: HostMethods['transcripts/search']['params']
+    result: { readonly hits: readonly TranscriptHit[]; readonly complete: boolean }
+  }
   /** The backup file, assembled host-side. See `BackupFile` for what is in it. */
   'backup/export': {
     params: Record<string, never>
@@ -2153,15 +2173,28 @@ export interface HostMethods {
     )
     result: ConversationLineage | null
   }
+  /**
+   * A conversation's messages. Reading takes nothing out of the archive. With
+   * `reopen`, a person went back to it: an archived one is listed again, with
+   * the worktree its archive removed. `keptArchived` says it is still archived.
+   */
   'session/read': {
-    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }
-    result: Session
+    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly reopen?: true }
+    result: Session & { readonly keptArchived?: true }
   }
   /** With no cwd, the host creates a fresh directory inside its configured chats folder. */
   'session/create': {
     params: { readonly mode?: 'test'; readonly commit?: string; readonly runtime: RuntimeId; readonly options: Omit<SessionOptions, 'cwd'> & { readonly cwd?: string }; readonly expectedFolder?: WorkspaceFolderBinding }
     result: Session
   }
+  /** Unsent first messages waiting for the person on the desk. */
+  'session/startRecovery/list': { params: Record<string, never>; result: readonly import('./failed-start.js').FailedStart[] }
+  'session/startRecovery/save': { params: import('./failed-start.js').FailedStart; result: null }
+  'session/startRecovery/send': {
+    params: { readonly id: string; readonly runtime: RuntimeId; readonly sessionId: SessionId }
+    result: import('./failed-start.js').FailedStartDelivery
+  }
+  'session/startRecovery/remove': { params: { readonly id: string }; result: null }
   /**
    * `reading` says the conversation is opened to be read and nothing is asked
    * of its agent yet: a handle opened only for that is let go soon (`Host`'s
@@ -2273,10 +2306,10 @@ export interface HostMethods {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly turns: number }
     result: null
   }
-  /** A reachable commit containing this turn's recorded edits, or null when unproven. */
+  /** Commit evidence and, on hosts that keep it, whether the desk undid this turn's edits. */
   'session/turnCommit': {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly turnId: string }
-    result: { readonly sha: string | null }
+    result: { readonly sha: string | null; readonly reverted?: boolean }
   }
   /**
    * Puts back the files one turn changed — that turn's diff reversed, nothing
@@ -2425,9 +2458,9 @@ export interface HostMethods {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly id: string }
     result: null
   }
-  /** Throws the whole queue away. */
+  /** Throws the whole queue away, or dismisses an unconfirmed send when no reply is due, keeping later replies scheduled. */
   'turn/queue/clear': {
-    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }
+    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly onlyUnconfirmed?: boolean }
     result: null
   }
 
@@ -2525,9 +2558,10 @@ export interface HostMethods {
       readonly sessionId: SessionId
       readonly approvalId: ApprovalId
       readonly decision: ApprovalDecision
+      readonly reason?: string
     }
-    /** A stale answer was ignored. A delivered answer still returns null. */
-    result: null | { readonly outcome: 'expired' }
+    /** A stale answer was ignored. A delivered answer returns null unless its reason could not be queued. */
+    result: null | { readonly outcome: 'expired' | 'reasonUnsent' }
   }
 
   /**
@@ -2605,8 +2639,11 @@ export interface HostMethods {
    * is not added to the opened workspaces, and the host's workspace and its plugins' scope stay where they were.
    */
   'workspace/repositories/pick': { params: { readonly root: string }; result: { readonly path: string } | null }
-  /** Opening a folder adds it as a project. With `listed` it adds nothing: one that is no longer a project, or whose folder is another by now, is refused. */
-  'workspace/open': { params: { readonly path: string; readonly expectedFolder?: WorkspaceFolderBinding; readonly listed?: true }; result: WorkspaceEntry }
+  /**
+   * Opening a folder adds it as a project. With `listed`, a folder that is no longer open or has changed is refused.
+   * With `restore`, a project removed since the host started returns its former entry without opening it.
+   */
+  'workspace/open': { params: { readonly path: string; readonly expectedFolder?: WorkspaceFolderBinding; readonly listed?: true; readonly restore?: true }; result: WorkspaceEntry }
   'workspace/pick': { params: Record<string, never>; result: WorkspaceEntry | null }
   /** Removes a folder from the opened-workspaces list. The folder itself is untouched. */
   'workspace/forget': { params: { readonly path: string }; result: null }
@@ -2707,6 +2744,8 @@ export interface HostMethods {
       readonly sessionId?: SessionId
       /** One-off shell text (host-selected shell), or explicit executable argv. Ends when it exits. */
       readonly command?: string | readonly string[]
+      /** The desktop's Browser Run button runs this project command outside the sandbox. */
+      readonly purpose?: 'browser-run'
     }
     /** `runtime` is who actually hosts the process — the requested runtime,
      *  or the one the host fell back to when the requested one runs nothing. */
@@ -3026,6 +3065,13 @@ export interface HostMethods {
   'flow/start-goal': { params: FlowStartRequest & { readonly expectedFolder?: WorkspaceFolderBinding; readonly returnAfterCreate?: boolean }; result: FlowExecution }
   /** One run's current execution state. */
   'flow/execution': { params: { readonly run: string; readonly lookForPullRequest?: boolean }; result: FlowExecution }
+  /** A finished Run's recorded revision still awaiting a local merge. */
+  'flow/branch-work': { params: { readonly run: string }; result: FlowBranchWork | null }
+  /** The person confirmed the revision and destination shown on the finished Run. */
+  'flow/branch-work/merge': {
+    params: FlowBranchWork & { readonly run: string }
+    result: { readonly branch: string; readonly commit: string }
+  }
   /** The frozen outcomes and observed evidence that opened a person card. */
   'flow/person-card': {
     params: { readonly room: string; readonly card: number }
@@ -3075,7 +3121,7 @@ export interface HostMethods {
    * approved it (`ReviewCandidate.unreviewed`). The card is set aside and a reviewer round opens on the moved head; it
    * counts against the run's round budget. Refused while nothing moved.
    */
-  'flow/review/again': { params: { readonly run: string; readonly card: number }; result: FlowExecution }
+  'flow/review/again': { params: { readonly run: string; readonly card: number; readonly feedback?: string }; result: FlowExecution }
   /** What updating this project flow to the Agent format would write, previewed before anything is touched. */
   'flow/update/preview': { params: { readonly root: string; readonly id: string }; result: FlowUpdatePreview }
   /** Applies a previously previewed update, exactly as shown. */
@@ -3647,9 +3693,9 @@ export interface HostMethods {
     params: { readonly root: string; readonly ancestor: string; readonly descendant: string }
     result: { readonly ancestor: boolean }
   }
-  /** The plain difference between two revisions' trees. */
+  /** Compare two trees, optionally starting at their merge base when one exists. */
   'git/diffRange': {
-    params: { readonly root: string; readonly from: string; readonly to: string }
+    params: { readonly root: string; readonly from: string; readonly to: string; readonly fromMergeBase?: boolean }
     result: { readonly diff: string }
   }
   /**

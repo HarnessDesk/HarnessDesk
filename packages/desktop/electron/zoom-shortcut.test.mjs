@@ -39,6 +39,7 @@ test('the View menu zooms through the app’s Text size, on ⌘= as well as ⌘+
 
 test('a page can consume other keys, but its zoom chords reach the owning window once', () => {
   const messages = []
+  let agentTyping = false
   const handlers = new Map()
   const guest = {
     id: 47,
@@ -51,6 +52,8 @@ test('a page can consume other keys, but its zoom chords reach the owning window
       send: (...args) => messages.push(args),
     } },
     browserEngine: { profileOfSession: () => 'fixture' },
+    // A key an agent types in the page is the page's alone.
+    allowBrowserShortcuts: () => !agentTyping,
     // An app page is the app pages' to look after; this guest is a browser tab.
     appPages: { adopt: () => false },
     watchDownloads() {},
@@ -75,6 +78,8 @@ test('a page can consume other keys, but its zoom chords reach the owning window
   assert.equal(press('=', { control: true }), 0)
   assert.equal(press('=', { isComposing: true }), 0)
   assert.equal(press('p'), 0)
+  agentTyping = true
+  assert.equal(press('='), 0)
   assert.deepEqual(messages, ['in', 'in', 'out', 'reset'].map(action => [
     'harnessdesk:shortcut', `browser-zoom-${action}:47`,
   ]))

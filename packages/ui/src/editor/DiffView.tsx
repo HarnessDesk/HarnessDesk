@@ -344,6 +344,8 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
   }, [displayLines])
 
   const visible = expanded ? displayLines : displayLines.slice(0, COLLAPSE_AFTER)
+  /** How wide a line number's column is when the lines wrap, in digits: the longest one drawn. */
+  const digits = String(visible.reduce((most, line) => Math.max(most, line.newNumber ?? 0, line.oldNumber ?? 0), 0)).length
   const hidden = displayLines.length - visible.length
   const firstHighlighted = highlight && visible.findIndex(line =>
     (highlight.side === 'before' ? line.oldNumber : line.newNumber) === highlight.start)
@@ -469,7 +471,7 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
       <div className={styles.scroll}>
         <table
           className={styles.table}
-          {...(shouldWrap ? { 'data-wrap': '' } : {})}
+          {...(shouldWrap ? { 'data-wrap': '', ...(digits > 4 ? { style: { '--diff-gutter': `calc(${digits}ch + 16px)` } as CSSProperties } : {}) } : {})}
           {...(inline ? { 'data-inline': '' } : {})}
         >
           <tbody>

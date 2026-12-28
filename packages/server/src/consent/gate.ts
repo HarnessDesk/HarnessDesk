@@ -60,8 +60,8 @@ export interface ConsentGateOptions {
   readonly record: { append(entry: ConsentRecordEntry): Promise<void> }
   /** The project a conversation works in — the main checkout of its folder — or null when it has none. */
   readonly projectOf: (scope: ScopeQuery) => Promise<string | null>
-  /** The question on the person's card in the calling conversation, waiting up to `waitMs`. */
-  readonly ask: (scope: { readonly runtime: string; readonly sessionId: string }, question: HeldQuestion, waitMs: number, signal?: AbortSignal) => Promise<HeldAnswer>
+  /** The question on the person’s card in the calling conversation. Null waits for the person. */
+  readonly ask: (scope: { readonly runtime: string; readonly sessionId: string }, question: HeldQuestion, waitMs: number | null, signal?: AbortSignal) => Promise<HeldAnswer>
   readonly now?: () => number
   /** How a deadline is said on the card and in a refusal. */
   readonly formatTime?: (at: number) => string
@@ -124,7 +124,7 @@ export class ConsentGate implements ConsentPort {
       mode,
       answer,
       by,
-      deadlineAt: question.deadlineAt,
+      ...(question.deadlineAt === undefined ? {} : { deadlineAt: question.deadlineAt }),
       ...(question.scope.runtime ? { runtime: String(question.scope.runtime) } : {}),
       ...(question.scope.sessionId ? { sessionId: String(question.scope.sessionId) } : {}),
       ...extra,
@@ -133,7 +133,7 @@ export class ConsentGate implements ConsentPort {
     if (requester.kind === 'flow') {
       if (!project) return this.#no(entry('no', 'host'), 'The Flow project could not be determined.')
       if (question.signal?.aborted) return this.#no(entry('withdrawn', 'host'), 'The Flow was stopped.')
-      if (this.#now() >= question.deadlineAt) return this.#no(entry('no', 'deadline'), 'The Flow question expired.')
+      if (question.deadlineAt !== undefined && this.#now() >= question.deadlineAt) return this.#no(entry('no', 'deadline'), 'The Flow question expired.')
     }
     if (requester.kind === 'conversation' && !this.#current(question)) {
       return this.#no(entry('withdrawn', 'host'), WITHDRAWN(question.sentence))
@@ -192,8 +192,9 @@ export class ConsentGate implements ConsentPort {
     policyMode: ConsentMode,
   ): Promise<ConsentAnswer> {
     const now = this.#now()
-    const when = this.#formatTime(question.deadlineAt)
-    if (question.deadlineAt <= now) {
+    const { deadlineAt } = question
+    const when = deadlineAt === undefined ? null : this.#formatTime(deadlineAt)
+    if (deadlineAt !== undefined && deadlineAt <= now) {
       return this.#no(entry('no', 'deadline', { reason: 'deadline passed before asking' }),
         `Refused: the step’s deadline (${when}) had passed, so it was not asked and not done.`)
     }
@@ -240,18 +241,18 @@ export class ConsentGate implements ConsentPort {
         ...(policyMode === 'observe' ? ['The project setting allows a dry run only.'] : []),
         ...(action && project === null ? ['The host could not tell which project this conversation works in, so no project setting applies: it is asked.'] : []),
         undoable === true ? 'It can be undone.' : undoable === false ? 'It cannot be undone.' : 'The plugin does not say whether it can be undone.',
-        `No answer by ${when} is a no.`,
+        when === null ? 'It waits for your answer.' : `No answer by ${when} is a no.`,
       ].join(' '),
       ...(question.details.length ? { facts: question.details } : {}),
       options,
       asks: 'action',
-      step: { plugin: question.pluginName, undoable, deadlineAt: question.deadlineAt, ...(question.parts ? { parts: question.parts } : {}) },
+      step: { plugin: question.pluginName, undoable, ...(deadlineAt === undefined ? {} : { deadlineAt }), ...(question.parts ? { parts: question.parts } : {}) },
     }
     let said: HeldAnswer | 'superseded'
     // The call's own clock stands still while its card is open, and only then.
     question.waiting?.(true)
     try {
-      said = requester.kind === 'flow' ? await requester.ask(standing) : await this.#held(question, { runtime: String(runtime), sessionId: String(sessionId) }, held, question.deadlineAt - now)
+      said = requester.kind === 'flow' ? await requester.ask(standing) : await this.#held(question, { runtime: String(runtime), sessionId: String(sessionId) }, held, deadlineAt === undefined ? null : deadlineAt - now)
     } catch (error) {
       return this.#no(entry('no', 'host', { reason: 'the question could not be asked' }),
         `Refused: the question could not be put to the person (${error instanceof Error ? error.message : String(error)}).`)
@@ -266,7 +267,7 @@ export class ConsentGate implements ConsentPort {
     if (!this.#current(question) && said !== 'refused') {
       return this.#no(entry('withdrawn', 'host', { reason: 'the call was gone before an answer it could act on' }), WITHDRAWN(question.sentence))
     }
-    if ((said === 'allowed' || said === 'standing') && this.#now() >= question.deadlineAt) {
+    if ((said === 'allowed' || said === 'standing') && deadlineAt !== undefined && this.#now() >= deadlineAt) {
       return this.#no(entry('no', 'deadline', { reason: 'no answer by the deadline' }),
         `No answer by ${when}, so it was not done: ${question.sentence}.`)
     }
@@ -277,7 +278,7 @@ export class ConsentGate implements ConsentPort {
         return this.#no(entry('withdrawn', 'host'), 'The Flow or its provider changed before the answer could be used.')
       }
       if (question.signal?.aborted) return this.#no(entry('withdrawn', 'host'), 'The Flow was stopped.')
-      if (this.#now() >= question.deadlineAt) return this.#no(entry('no', 'deadline'), 'The Flow question expired.')
+      if (question.deadlineAt !== undefined && this.#now() >= question.deadlineAt) return this.#no(entry('no', 'deadline'), 'The Flow question expired.')
     }
     switch (said) {
       case 'allowed':
@@ -338,7 +339,7 @@ export class ConsentGate implements ConsentPort {
       case 'refused':
         return this.#no(entry('no', 'person'), `Refused by the person: ${question.sentence}. It was not done.`)
       case 'unanswered':
-        if (this.#now() >= question.deadlineAt - 1_000) {
+        if (deadlineAt !== undefined && this.#now() >= deadlineAt - 1_000) {
           return this.#no(entry('no', 'deadline', { reason: 'no answer by the deadline' }),
             `No answer by ${when}, so it was not done: ${question.sentence}.`)
         }
@@ -356,7 +357,7 @@ export class ConsentGate implements ConsentPort {
     question: ConsentQuestion,
     caller: { readonly runtime: string; readonly sessionId: string },
     held: HeldQuestion,
-    waitMs: number,
+    waitMs: number | null,
   ): Promise<HeldAnswer | 'superseded'> {
     const key = JSON.stringify([caller.runtime, caller.sessionId, question.plugin, question.action?.id ?? question.named ?? null, question.digest])
     return new Promise((resolve, reject) => {

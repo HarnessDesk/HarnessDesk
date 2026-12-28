@@ -176,3 +176,17 @@ for (const [tool, name] of [['browser', 'Browser'], ['terminal', 'Terminal']]) {
     await expect.poll(async () => (await chat.boundingBox())!.width).toBeGreaterThan(before)
   })
 }
+
+test('Details leaves the conversation and turn actions reachable at 640px', async ({ page }) => {
+  await openFrame(page, 'frame-wall=conversation', 'light', 640)
+  const rail = page.locator('[data-frame-region="rail"]:visible')
+  const main = page.locator('[data-frame-region="main"]:visible')
+  await expect(rail).toBeVisible()
+  const undo = main.getByRole('button', { name: 'Undo', exact: true }).last()
+  await expect(undo).toBeVisible()
+  const reading = (await main.boundingBox())!
+  const details = (await rail.boundingBox())!
+  expect(details.x >= reading.x + reading.width - 1 || details.y >= reading.y + reading.height - 1).toBe(true)
+  await undo.click({ trial: true })
+  await expect(rail).toBeVisible()
+})

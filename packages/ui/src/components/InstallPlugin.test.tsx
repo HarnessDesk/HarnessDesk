@@ -3,8 +3,10 @@ import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { NO_PERMISSIONS, type ConsentMode, type PluginAction, type PluginInstance, type PluginReviewStep } from '@harnessdesk/protocol'
 import { StoreProvider } from '../state/context'
-import { emptySnapshot, type AppStore } from '../state/store'
+import { AppStore, emptySnapshot } from '../state/store'
+import { Toaster, toast } from '../design'
 import { InstallPlugin } from './InstallPlugin'
+import { Notices } from './Notices'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -232,7 +234,7 @@ it('a plugin that uses proposed APIs says so in its review, offers the switch, a
     ? { id: 'lintest', name: 'Lintest', version: '1.0.0', permissions: ['Reach api.example.com'], proposedApi: ['jobs', 'secrets'], alreadyInstalled: false, manifestDigest: 'c'.repeat(64) }
     : undefined)
   const loadPlugins = vi.fn(async () => { snapshot = { ...snapshot, plugins: [failed] } })
-  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, transport: { request }, loadPlugins, notice, setProposedApi } as unknown as AppStore
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, transport: { request }, loadPlugins, pluginStartWarning: notice, setProposedApi } as unknown as AppStore
   try {
     await act(async () => root.render(<StoreProvider store={store}><InstallPlugin source="index:lintest@1.0.0" purpose="index" onClose={close} /></StoreProvider>))
     const dialog = document.querySelector('[role="dialog"]')!
@@ -249,9 +251,172 @@ it('a plugin that uses proposed APIs says so in its review, offers the switch, a
     const footer = dialog.querySelector('[data-slot="dialog-footer"]')!
     await act(async () => [...footer.querySelectorAll('button')].find(button => button.textContent === 'Install and enable')!.click())
     // Installed, but not running: the notice says so, and why, rather than "installed".
-    expect(notice).toHaveBeenCalledWith('warning', `Lintest installed, but not started. ${reason}`)
+    expect(notice).toHaveBeenCalledWith('lintest', `Lintest installed, but not started. ${reason}`)
     expect(close).toHaveBeenCalledOnce()
   } finally { await act(async () => root.unmount()); box.remove() }
+})
+
+it.each(['starts', 'is uninstalled'])('withdraws the install warning when the plugin %s (#2873)', async outcome => {
+  const box = document.createElement('div'); document.body.append(box)
+  const root = createRoot(box)
+  const store = new AppStore('ws://localhost:0/')
+  const reason = 'Turn on Allow proposed APIs.'
+  const identity = { id: 'sample', name: 'Sample plugin' }
+  let state: PluginInstance['state'] | null = { type: 'failed', message: reason }
+  vi.spyOn(store.transport, 'request').mockImplementation((async (method: string) => {
+    if (method === 'plugin/inspect') return { ...identity, permissions: [], proposedApi: ['jobs'], alreadyInstalled: false, manifestDigest: 'a'.repeat(64) }
+    if (method === 'plugin/list') return state ? [{ identity, state }] : []
+    if (method === 'plugin/proposedApi/set') state = { type: 'active' }
+    if (method === 'plugin/uninstall') state = null
+  }) as never)
+  vi.useFakeTimers()
+  const settle = async () => {
+    // The store wakes on a frame. The toaster animates after React commits.
+    await act(async () => { await vi.advanceTimersByTimeAsync(50) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(500) })
+  }
+  const warning = 'Sample plugin installed, but not started.'
+  try {
+    const close = () => root.render(<StoreProvider store={store}><Notices /><Toaster /></StoreProvider>)
+    await act(async () => root.render(
+      <StoreProvider store={store}>
+        <Notices /><Toaster />
+        <InstallPlugin source="index:sample@1.0.0" purpose="index" onClose={close} />
+      </StoreProvider>,
+    ))
+    await act(async () => [...document.querySelectorAll('button')].find(button => button.textContent === 'Install and enable')!.click())
+    await settle()
+    expect(box.textContent).toContain(warning)
+    expect(store.getSnapshot().inbox.map(entry => entry.title)).toContain(`${warning} ${reason}`)
+    await act(async () => {
+      store.notice('warning', 'Another warning.')
+      state = { type: 'loading' }
+      await store.loadPlugins()
+    })
+    await settle()
+    expect(box.textContent).toContain(warning)
+    await act(async () => outcome === 'starts' ? store.setProposedApi(true) : store.uninstallPlugin(identity.id))
+    await settle()
+    expect(box.textContent).not.toContain(warning)
+    expect(box.textContent).toContain('Another warning.')
+    expect(store.getSnapshot().inbox.map(entry => entry.title)).toEqual(['Another warning.'])
+  } finally {
+    await act(async () => root.unmount())
+    toast.dismiss()
+    vi.useRealTimers()
+    box.remove()
+  }
+})
+
+/** A real store over scripted plugins, with the notices as the app shows them. */
+const noticed = async (check: (desk: { store: AppStore; box: HTMLElement; list: (states: Record<string, PluginInstance['state']>) => Promise<void>; settle: () => Promise<void>; titles: () => string[] }) => Promise<void>) => {
+  const box = document.createElement('div'); document.body.append(box)
+  const root = createRoot(box)
+  const store = new AppStore('ws://localhost:0/')
+  let plugins: { identity: { id: string; name: string }; state: PluginInstance['state'] }[] = []
+  let saved: Record<string, unknown> = {}
+  vi.spyOn(store.transport, 'request').mockImplementation((async (method: string, params: { patch?: Record<string, unknown> }) => {
+    if (method === 'plugin/list') return plugins
+    if (method === 'app/state/get') return saved
+    if (method === 'app/state/set') return saved = { ...saved, ...params.patch }
+  }) as never)
+  vi.useFakeTimers()
+  const settle = async () => {
+    await act(async () => { await vi.advanceTimersByTimeAsync(50) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(500) })
+  }
+  const list = async (states: Record<string, PluginInstance['state']>) => {
+    plugins = Object.entries(states).map(([id, state]) => ({ identity: { id, name: id }, state }))
+    await act(async () => store.loadPlugins())
+    await settle()
+  }
+  try {
+    await act(async () => root.render(<StoreProvider store={store}><Notices /><Toaster /></StoreProvider>))
+    await check({ store, box, list, settle, titles: () => store.getSnapshot().inbox.map(entry => entry.title) })
+  } finally {
+    await act(async () => root.unmount())
+    toast.dismiss()
+    vi.useRealTimers()
+    box.remove()
+  }
+}
+
+it('keeps the warning about another plugin, does not bring a withdrawn one back, and says a new failure again', async () => {
+  const failed = { type: 'failed', message: 'No.' } as const
+  await noticed(async ({ store, box, list, settle, titles }) => {
+    await list({ one: failed, two: failed })
+    await act(async () => { store.pluginStartWarning('one', 'One did not start.'); store.pluginStartWarning('two', 'Two did not start.') })
+    await settle()
+    await list({ one: { type: 'active' }, two: failed })
+    expect(box.textContent).not.toContain('One did not start.')
+    expect(box.textContent).toContain('Two did not start.')
+    expect(titles()).toEqual(['Two did not start.'])
+    // It stops again later: that is not the install, so the old words stay away.
+    await list({ one: failed, two: failed })
+    expect(box.textContent).not.toContain('One did not start.')
+    expect(titles()).toEqual(['Two did not start.'])
+    // Installed again and failed again: said again.
+    await act(async () => store.pluginStartWarning('one', 'One did not start.'))
+    await settle()
+    expect(box.textContent).toContain('One did not start.')
+    expect(titles()).toEqual(['One did not start.', 'Two did not start.'])
+  })
+})
+
+it('keeps separate warnings for plugins that fail with identical words', async () => {
+  const failed = { type: 'failed', message: 'Missing a setting.' } as const
+  const warning = `Sample plugin installed, but not started. ${failed.message}`
+  await noticed(async ({ store, box, list, settle }) => {
+    const inboxIds = () => store.getSnapshot().inbox.map(entry => entry.id)
+    const toasts = () => [...box.querySelectorAll('[data-sonner-toast] [data-title]')].filter(node => node.textContent === warning)
+    await list({ one: failed, two: failed })
+    await act(async () => {
+      store.pluginStartWarning('one', warning)
+      store.pluginStartWarning('one', warning)
+      store.pluginStartWarning('two', warning)
+    })
+    await settle()
+    expect(inboxIds()).toEqual(['plugin-start:two', 'plugin-start:one'])
+    expect(toasts()).toHaveLength(2)
+
+    await list({ one: { type: 'active' }, two: failed })
+    expect(inboxIds()).toEqual(['plugin-start:two'])
+    expect(toasts()).toHaveLength(1)
+  })
+})
+
+it('takes the inbox copy from before this launch away too, but not while the plugins are still unread', async () => {
+  await noticed(async ({ store, list, titles }) => {
+    const copy = (id: string) => store.keep({ id: `plugin-start:${id}`, kind: 'toast:warning', tone: 'warning', title: `${id} did not start.`, at: 1 })
+    await act(async () => { copy('started'); copy('waiting'); copy('gone'); store.keep({ id: 'toast:warning:Other', kind: 'toast:warning', tone: 'warning', title: 'Other', at: 1 }) })
+    // One plugin's own news comes before the list: it says nothing about the others.
+    await act(async () => (store.transport as unknown as { handlers: { onNotification: (notification: unknown) => void } }).handlers.onNotification({ method: 'extension', params: { event: { type: 'plugin/updated', plugin: { instanceId: 'started#installed', identity: { id: 'started', name: 'started' }, state: { type: 'active' } } } } }))
+    expect(titles()).toEqual(['Other', 'gone did not start.', 'waiting did not start.'])
+    await list({ started: { type: 'active' }, waiting: { type: 'failed', message: 'No.' } })
+    expect(titles()).toEqual(['Other', 'waiting did not start.'])
+  })
+})
+
+it('withdraws saved warnings written before plugin warnings had a subject', async () => {
+  await noticed(async ({ store, list, titles }) => {
+    const started = 'Started plugin installed, but not started. A setting was missing.'
+    const gone = 'Removed plugin installed for this project, but not started. A setting was missing.'
+    const waiting = 'Waiting plugin updated to 2.0.0, but not started. A setting was missing.'
+    const other = 'Another warning, but not started. Check the settings.'
+    const saved = [started, gone, waiting, other].map(message => ({
+      id: `toast:warning:${message}`, kind: 'toast:warning', tone: 'warning', title: message, at: 1, read: false,
+    }))
+    await act(async () => {
+      await store.transport.request('app/state/set', { patch: { inbox: saved } })
+      await store.loadPreferences()
+    })
+    expect(titles()).toEqual([started, gone, waiting, other])
+
+    await list({ 'Started plugin': { type: 'active' }, 'Waiting plugin': { type: 'failed', message: 'Still waiting.' } })
+    expect(titles()).toEqual([waiting, other])
+    await act(async () => store.loadPreferences())
+    expect(titles()).toEqual([waiting, other])
+  })
 })
 
 /** The dialog over one answer of `plugin/inspect`, with each group's title and its rows. */

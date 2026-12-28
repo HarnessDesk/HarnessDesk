@@ -42,7 +42,7 @@ export const RunSteps = ({ input, selectedRow, selectedStep, faces, faceTints, a
     return () => window.clearInterval(timer)
   }, [execution.state])
   const normalized = rounds.map(round => {
-    const run = flowOverlay({ execution: { ...execution, rounds: [round] }, model, cards: input.cards, sessions: input.sessions,
+    const run = flowOverlay({ execution: { ...execution, rounds: [round] }, continued: input.continued, model, cards: input.cards, sessions: input.sessions,
       pendingConsent: input.pendingConsent, waitingSeats: input.waitingSeats,
       attempts: input.attempts ? new Map([...input.attempts].map(([id, attempts]) => [id, {
         attempts, complete: !attemptsRead && !input.incompleteAttempts?.has(id),

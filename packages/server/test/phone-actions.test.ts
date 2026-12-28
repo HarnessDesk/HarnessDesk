@@ -11,7 +11,7 @@ import { dispatch, type HostContext } from '../src/methods/index.js'
 import { KEY_USED_ELSEWHERE, NOT_SETTLED, PhoneActs, PhoneActUnsettled, steerRejection } from '../src/phone-acts.js'
 import { phoneLinkOff, PHONE_POLICY, phoneResult, startPhoneLink, type PhoneLinkControl } from '../src/phone-link.js'
 import { scrub, scrubText } from '../src/phone-redact.js'
-import { phoneFindingId, phoneFindings, phoneInbox, phoneTasks, phoneTaskToken, PhoneWork, type PhoneTeamRunSource } from '../src/phone-work.js'
+import { phoneFindingId, phoneFindings, phoneInbox, phoneTasks, phoneTaskToken, PhoneWork, phoneWorkBoard, type PhoneTeamRunSource } from '../src/phone-work.js'
 
 /*
  * Six more things a paired phone may do with what it is already shown (docs/phone-actions.md), asked the way a phone
@@ -25,6 +25,7 @@ const SESSION = `${RT}:${S1}`
 const TEAM = 'goal-1'
 const RUN = 'flow-run-1'
 const A = 'a'.repeat(40)
+const DECISION_STAMP = 'b'.repeat(64)
 
 const SOURCE = [
   'version: 2', 'name: Write and check', 'inputs:', '  work: { label: Task }', 'roles:',
@@ -69,6 +70,7 @@ const desk = async () => {
     tasks: [task()] as BackgroundTask[], stopped: [] as string[], canStop: true,
     team: teamSource() as PhoneTeamRunSource | null,
     findings: [finding('f-1')] as FindingView[], sealed: false, sealFails: false, ledgerProblem: null as string | null, listed: [] as string[],
+    pending: [] as FindingView[], decisions: [] as unknown[],
     command: 'pnpm test', looks: [] as [string, number][], lookFails: null as Error | null, retries: [] as [string, number, string][], retryFails: null as Error | null,
     worker: true, leadSteers: [] as string[],
     /** The worker took the words and the Lead could not say so: what its steer throws after they went. */
@@ -129,6 +131,12 @@ const desk = async () => {
     logger: { info: () => {} },
     // The ledger as the desk answers it: oldest first, a hundred rows a page, by its own filters.
     findings: {
+      run: async () => ({ run: RUN, goal: TEAM, round: 3, stamp: DECISION_STAMP, pendingExceptions: state.pending.map(one => one.id), waitingFindings: state.pending }),
+      decide: async (choice: unknown, options?: { beforeWrite?: () => void }) => {
+        options?.beforeWrite?.()
+        state.decisions.push(choice)
+        state.pending = []
+      },
       list: async ({ filter = 'all', cursor }: { filter?: 'all' | 'open' | 'blocking'; cursor?: string }) => {
         state.listed.push(`${filter}:${cursor ?? ''}`)
         const of = state.findings.filter(one => filter === 'all' || (filter === 'open' ? one.lifecycle.state === 'open' : one.blocking && one.lifecycle.state === 'open'))
@@ -141,6 +149,7 @@ const desk = async () => {
       // The rounds of the Goal that are still out, whichever of its runs opened them.
       embargoedRounds: () => { if (state.sealFails) throw new Error('the run store could not be read'); return state.sealed ? [{ run: 'an-earlier-run', round: 3 }] : [] },
       storedRun: (run: string) => run === RUN ? { source: SOURCE, vars: { work: 'Fix it' } } : null,
+      executionsFor: () => state.team ? [state.team.facts.execution] : [],
       executionOf: (run: string) => run === RUN ? state.team?.facts.execution ?? null : null,
       retryCheck: async (run: string, card: number, _approved?: unknown, stillAllowed?: () => void) => { stillAllowed?.(); if (state.retryFails) throw state.retryFails; state.retries.push([run, card, 'ran']); return state.team!.facts.execution },
     },
@@ -259,6 +268,7 @@ test('words are added to the running turn once per key, and a refusal sends noth
     assert.equal((await phone.request('workspace/session/steer', { id: `${RT}:${OTHER}`, text: 'x', key: key(8) })).error.code, 'methodFailed')
     assert.equal((await phone.request('workspace/session/steer', { id: SESSION, text: 'x', key: 'short' })).error.code, 'badRequest')
     assert.equal((await phone.request('workspace/session/steer', { id: SESSION, text: 'x', key: key(9), images: ['a'] })).error.code, 'badRequest')
+    assert.equal((await phone.request('workspace/session/steer', { id: SESSION, text: 'x', key: key(9), relayed: true })).error.code, 'badRequest')
     assert.equal((await phone.request('workspace/session/steer', { id: SESSION, text: 'x', key: key(9), phone: 'someone-else' })).result.state, 'added', 'the caller is the phone the link proved, whatever the request says')
 
     // Nobody can say whether the words went: the agent did not confirm, or it went away after taking them. That is
@@ -675,6 +685,45 @@ test('the Lead’s timetable names each task’s project on a phone, never its f
   assert.equal((schedule as { tasks: { project: string }[] }).tasks[0]!.project, '/home/dev/acme-app')
 })
 
+test('the Lead’s window names its project on a phone, never the folder’s path, in every answer that carries it', () => {
+  const project = { id: 'p-1', path: '/home/dev/acme-app' }
+  const contract = { digest: 'digest-1', goal: 'Tidy the docs', project }
+  const plan = { version: 1, id: 'plan-1', revision: 2, type: 'plan', contractDigest: 'digest-1', contract }
+  const waiting = { version: 1, id: 'wait-1', revision: 1, type: 'waiting', contractDigest: 'digest-1', summary: 'Look at the page' }
+  const view = { version: 1, revision: 7, recordedStepInFlight: false, requestInFlight: false, settings: { name: 'dex' },
+    thread: { id: 'lead', revision: 7, state: 'running', project, contract, messages: [], cards: [plan, waiting], decisions: [{ card: plan, choice: 'approve', position: 3 }, { card: waiting, position: 4 }] } }
+  const kept = JSON.stringify(view)
+  const named = { id: 'p-1', path: 'acme-app' }
+  for (const method of ['lead/thread/read', 'lead/settings/read', 'lead/card/decide', 'lead/approval/revoke', 'lead/action/perform', 'lead/stop', 'lead/resume', 'lead/steer', 'lead/budget/raise', 'lead/spendLimit/set', 'lead/changed']) {
+    const { thread, ...sent } = phoneResult(method, view) as Omit<typeof view, 'recordedStepInFlight'>
+    assert.deepEqual([thread.project, thread.contract], [named, { ...contract, project: named }], method)
+    // A plan waiting for its answer and one already answered each carry the contract again; nothing else of them changes.
+    const shown = { ...plan, contract: { ...contract, project: named } }
+    assert.deepEqual([thread.cards, thread.decisions], [[shown, waiting], [{ card: shown, choice: 'approve', position: 3 }, { card: waiting, position: 4 }]], method)
+    assert.deepEqual(sent, { version: 1, revision: 7, requestInFlight: false, settings: { name: 'dex' } }, method)
+    assert.ok(!JSON.stringify(thread).includes('/home/dev'), method)
+  }
+  // The desk's own record is not touched: the window reads it as it is.
+  assert.equal(JSON.stringify(view), kept)
+  // A Lead with no project yet, a folder with no name of its own, and a window that could not be read.
+  const without = { ...view, thread: { id: 'lead', project: null, contract: null, cards: [] } }
+  assert.deepEqual((phoneResult('lead/thread/read', without) as typeof without).thread, without.thread)
+  assert.equal((phoneResult('lead/steer', { ...view, thread: { ...view.thread, project: { id: 'p-1', path: '/' } } }) as typeof view).thread.project.path, 'Project')
+  const failed = { version: 1, revision: 7, error: 'lead-projection-failed' }
+  assert.deepEqual(phoneResult('lead/changed', failed), failed)
+})
+
+test('the work board answers a phone in the words the workspace sends it', () => {
+  const card = { id: 'work-1', title: 'Tidy the docs', project: 'acme-app', stage: 'blocked', group: 'working', fact: 'Could not open /home/dev/acme-app/notes.md', links: { chats: [], teams: [], prs: [], issues: [] }, createdAt: 1, updatedAt: 2 } as const
+  const board = { version: 1, items: [card], more: 0 } as const
+  const said = phoneWorkBoard(board)
+  assert.ok(!JSON.stringify(said).includes('/home/dev'))
+  for (const method of ['lead/work/close', 'lead/reminder/cancel', 'lead/reminder/clear']) assert.deepEqual(phoneResult(method, board), said, method)
+  assert.deepEqual(phoneResult('lead/work/judge', card), said.items[0])
+  assert.deepEqual(phoneResult('lead/work/check', { card, unapproved: ['line-1'] }), { card: said.items[0], unapproved: ['line-1'] })
+  assert.equal(card.fact, 'Could not open /home/dev/acme-app/notes.md', 'the desk’s own card is not touched')
+})
+
 test('a rejected steer frees its key only when the rejection says the words did not go', () => {
   // Known: the agent had no turn when asked, or the turn was over before it could take the message (the agents' own words).
   for (const said of ['The turn ended before it could take the message.', 'There is no running turn to steer.', 'Cannot steer: no turn is currently running in this session.', 'no turn is currently running'])
@@ -691,4 +740,32 @@ test('a rejected steer frees its key only when the rejection says the words did 
     Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }),
     new Error('something else'), 'a string', null,
   ]) assert.equal(steerRejection(unclear), null, String(unclear instanceof Error ? unclear.message : unclear))
+})
+
+
+test('a phone reads waiting findings and can send them back or dismiss a non-security finding once per key', async () => {
+  const d = await desk()
+  try {
+    const reader = await d.pair(READ)
+    const phone = await d.pair(['read', 'run'])
+    d.state.pending = [
+      finding('sec', { category: 'security', title: 'Check who can read the report' }),
+      finding('reg', { category: 'regression', title: 'Retry loses its place' }),
+    ]
+    d.state.findings.push(...d.state.pending)
+    const read = (await reader.request('workspace/team/findings', { id: TEAM })).result
+    assert.equal(read.stamp, DECISION_STAMP)
+    assert.deepEqual(read.findings.filter((one: { waits?: boolean }) => one.waits).map((one: { id: string }) => one.id).sort(), ['sec', 'reg'].map(phoneFindingId).sort())
+    const ask = (caller: typeof phone, n: number, back: string[], dismiss: string[], stamp = DECISION_STAMP) =>
+      caller.request('workspace/team/findings/decide', { id: TEAM, stamp, key: key(n), back: back.map(phoneFindingId), dismiss: dismiss.map(phoneFindingId) })
+    assert.ok((await ask(reader, 1, ['sec'], [])).error)
+    assert.ok((await ask(phone, 1, ['reg'], ['sec'])).result.problem)
+    assert.ok((await ask(phone, 1, ['sec'], ['reg'], 'c'.repeat(64))).result.problem)
+    assert.deepEqual(d.state.decisions, [])
+    assert.equal((await ask(phone, 1, ['sec'], ['reg'])).result.state, 'decided')
+    assert.equal((await ask(phone, 1, ['sec'], ['reg'])).result.state, 'decided')
+    assert.ok((await ask(phone, 1, ['sec'], [])).result.problem)
+    assert.equal(d.state.decisions.length, 1)
+    assert.equal((await reader.request('workspace/team/findings', { id: TEAM })).result.stamp, undefined)
+  } finally { await d.done() }
 })

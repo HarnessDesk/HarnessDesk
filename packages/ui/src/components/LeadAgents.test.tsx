@@ -72,6 +72,52 @@ it('asks about working alone once, under the jobs it handed out; either answer i
   }
 })
 
+it('asks about working alone only once the reply has ended, and a press meant for what stood there is no answer', async () => {
+  const { box, store, sent } = await mount('agent-first-wake'), question = () => box.querySelector('[data-lead-away-question]')
+  const read = await store.transport.request('lead/thread/read', {}), thread = read.thread!
+  const going = async (inFlight: boolean, id = 'asked-again') => {
+    const revision = store.lead.state.revision + 1
+    const messages = [...thread.messages, { version: 1, id, revision, role: 'user', text: 'And the coupons.' }, ...inFlight ? [] : [{ version: 1, id: `${id}-reply`, revision: revision + 1, role: 'assistant', text: 'Both are under way.' }]]
+    await act(async () => { store.lead.changed({ method: 'lead/changed', params: { ...read, revision: revision + 1, requestInFlight: inFlight, thread: { ...thread, messages } } } as never) }); await settle()
+  }
+  const point = async (name: string) => { await act(async () => { button(name)!.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })) }); await settle() }
+  await point('Allow Alpha')
+  expect(sent('lead/agent/away'), 'pressed as it came up').toEqual([])
+  // Once here it stays, also while the next reply is being written.
+  await going(true)
+  expect(button('Stop')).toBeDefined()
+  expect(question()).not.toBeNull()
+  vi.useFakeTimers({ now: Date.now() + 1000, toFake: ['Date'] })
+  try { await point('Only when I write') } finally { vi.useRealTimers() }
+  expect(sent('lead/agent/away')).toEqual([{ agent: 'alpha', on: false }])
+  clean.splice(0).forEach(fn => fn())
+
+  let busy = true, jobs: unknown
+  const later = await mount('agent-first-wake', method => method === 'lead/work/list' ? jobs : method === 'lead/thread/read' && busy
+    ? { ...read, requestInFlight: true, thread: { ...thread, messages: [...thread.messages, { version: 1, id: 'asked', revision: read.revision, role: 'user', text: 'And the coupons.' }] } } : undefined)
+  expect(later.box.querySelector('[data-slot="lead-working"]')).not.toBeNull()
+  expect(later.box.querySelector('[data-lead-away-question]'), 'not under a reply being written').toBeNull()
+  busy = false
+  await act(async () => { later.store.lead.changed({ method: 'lead/changed', params: { ...read, revision: later.store.lead.state.revision + 1, requestInFlight: false } } as never) }); await settle()
+  const asked = () => later.box.querySelector('[data-lead-away-question]')
+  expect(asked()).not.toBeNull()
+
+  // The work ends, and a new job starts under the next reply: it waits again.
+  const work = later.store.lead.state.work!
+  const board = async (items: typeof work.items, inFlight: boolean) => {
+    await act(async () => {
+      later.store.lead.changed({ method: 'lead/changed', params: { ...read, revision: later.store.lead.state.revision + 1, requestInFlight: inFlight } } as never)
+      later.store.lead.changed({ method: 'lead/work/changed', params: jobs = { ...work, items } } as never)
+    }); await settle()
+  }
+  await board([], false)
+  expect(asked()).toBeNull()
+  await board(work.items, true)
+  expect(asked(), 'not under the next reply either').toBeNull()
+  await board(work.items, false)
+  expect(asked()).not.toBeNull()
+})
+
 it('says when it is back and offers another agent; taking the offer goes on with what was open', async () => {
   const { box, sent } = await mount('agent-out')
   const notices = box.querySelector('[data-slot="composer-notices"]')!

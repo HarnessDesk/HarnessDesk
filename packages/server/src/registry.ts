@@ -1,6 +1,6 @@
 import { OpenCoordinator, OpenUnavailableError, type OpenAttempt, type OpenAuthority } from './open-coordinator.js'
 import { randomUUID } from 'node:crypto'
-import type { DispatchAdmission, EffectStarted } from './dispatch-admission.js'
+import type { DispatchAdmission, EffectStarted, QueuedHold } from './dispatch-admission.js'
 import { asksThePerson } from './switch-permissions.js'
 import {
   emptyQueue,
@@ -319,6 +319,14 @@ const noticesFromFork = (fork: Session, source: Session | undefined): Session =>
 const charsOf = (input: readonly UserContent[]): number =>
   input.reduce((total, part) => total + (part.type === 'text' ? part.text.length : 0), 0)
 
+/** The check of whoever sent a waiting reply did not outlive its process: only the person, or that same device, lets it go. */
+const restoredHolds = new WeakSet<QueuedHold>()
+const restoredHold = (sender: string | undefined): QueuedHold => {
+  const hold = Object.assign(() => { throw new Error('A paired device sent this before HarnessDesk restarted. Send now sends it anyway.') }, { sender })
+  restoredHolds.add(hold)
+  return hold
+}
+
 /**
  * Records are keyed by `(runtime, id)`. Session ids are the runtime's own and
  * two runtimes may issue the same one, so an id alone never identifies a
@@ -326,6 +334,7 @@ const charsOf = (input: readonly UserContent[]): number =>
  */
 export class SessionRegistry {
   #bodyChanged: ((record: SessionRecord) => void) | undefined
+  #queueChanged: ((record: SessionRecord, previous: SessionQueue) => void) | undefined
   #deleted: ((record: SessionRecord) => void) | undefined
   #reconciled: ((record: SessionRecord, previous: Session) => void) | undefined
   #detached: ((record: SessionRecord, previous: Session) => void) | undefined
@@ -333,6 +342,7 @@ export class SessionRegistry {
   #liveChanged: ((previous: AgentSession | null, next: AgentSession | null) => void) | undefined
 
   onBodyChanged(listener: (record: SessionRecord) => void): void { this.#bodyChanged = listener }
+  onQueueChanged(listener: (record: SessionRecord, previous: SessionQueue) => void): void { this.#queueChanged = listener }
   onDeleted(listener: (record: SessionRecord) => void): void { this.#deleted = listener }
   onReconciled(listener: (record: SessionRecord, previous: Session) => void): void { this.#reconciled = listener }
   onDetached(listener: (record: SessionRecord, previous: Session) => void): void { this.#detached = listener }
@@ -529,7 +539,14 @@ export class SessionRegistry {
       watched: new Set(),
       running: new Set(),
       get queue() { return heldQueue },
-      set queue(next: SessionQueue) { if (heldQueue !== next) { heldQueue = next; bodyRevision++; registry.#bodyChanged?.(record) } },
+      set queue(next: SessionQueue) {
+        if (heldQueue === next) return
+        const previous = heldQueue
+        heldQueue = next
+        bodyRevision++
+        registry.#bodyChanged?.(record)
+        registry.#queueChanged?.(record, previous)
+      },
       get tasks() { return heldTasks },
       set tasks(next: readonly BackgroundTask[]) { if (heldTasks !== next) { heldTasks = next; bodyRevision++; registry.#bodyChanged?.(record) } },
       seatedAs: this.#restore?.(session.runtime, session.id) ?? null,
@@ -662,10 +679,10 @@ export class SessionRegistry {
     return this.all().flatMap((record) => [...record.approvals.values()])
   }
 
-  /** Every conversation that has something waiting, for a client that just connected. */
+  /** Every conversation with queued replies or an unconfirmed send to review. */
   queues(): { runtime: RuntimeId; sessionId: SessionId; queue: SessionQueue }[] {
     return this.all()
-      .filter((record) => record.queue.messages.length > 0)
+      .filter((record) => record.queue.messages.length > 0 || record.queue.unconfirmedSend)
       .map((record) => ({
         runtime: record.runtime,
         sessionId: record.session.id,
@@ -721,25 +738,39 @@ export class SessionRegistry {
   }
 
   /** What a waiting message is held to until it goes (`EffectStarted.whenDelivered`). Host-only, like the admissions. */
-  readonly #queuedHolds = new WeakMap<SessionRecord, Map<string, (joins?: boolean) => void>>()
+  readonly #queuedHolds = new WeakMap<SessionRecord, Map<string, QueuedHold>>()
 
-  queuedHold(record: SessionRecord, id: string): ((joins?: boolean) => void) | undefined { return this.#queuedHolds.get(record)?.get(id) }
+  queuedHold(record: SessionRecord, id: string): QueuedHold | undefined { return this.#queuedHolds.get(record)?.get(id) }
 
   /** Holds one waiting message to `hold`. */
-  holdQueued(record: SessionRecord, hold: (joins?: boolean) => void, id: string): void {
+  holdQueued(record: SessionRecord, hold: QueuedHold, id: string): void {
     let holds = this.#queuedHolds.get(record)
     if (!holds) this.#queuedHolds.set(record, holds = new Map())
+    if (holds.get(id) === hold) return
     holds.set(id, hold)
+    this.#queueChanged?.(record, record.queue)
+  }
+
+  /** Messages a device sent before the host restarted, whose check went with that process. */
+  holdRestored(record: SessionRecord, held: readonly { readonly id: string; readonly sender?: string }[]): void {
+    for (const { id, sender } of held) this.holdQueued(record, restoredHold(sender), id)
+  }
+
+  /** A device lets the queue go on: it answers for what it sent itself before the restart, and for nobody else's. */
+  answerForRestored(record: SessionRecord, hold: QueuedHold): void {
+    for (const [id, held] of this.#queuedHolds.get(record) ?? []) {
+      if (restoredHolds.has(held) && held.sender !== undefined && held.sender === hold.sender) this.holdQueued(record, hold, id)
+    }
   }
 
   /** Someone who may answer for the session sends it on: what it was held to is over, for one message or every one. */
   releaseHolds(record: SessionRecord, id?: string): void {
-    if (id === undefined) this.#queuedHolds.delete(record)
-    else this.#queuedHolds.get(record)?.delete(id)
+    const released = id === undefined ? this.#queuedHolds.delete(record) : this.#queuedHolds.get(record)?.delete(id)
+    if (released) this.#queueChanged?.(record, record.queue)
   }
 
   enqueue(record: SessionRecord, id: string, input: readonly UserContent[], effectStarted?: EffectStarted,
-    admitLive?: DispatchAdmission<AgentSession>, personSeat?: string, sendAt?: number): QueuedMessage {
+    admitLive?: DispatchAdmission<AgentSession>, personSeat?: string, sendAt?: number, person = false): QueuedMessage {
     if (!hasQueuedContent(input)) throw new Error('A queued message must contain at least one non-empty content item.')
     const queue = record.queue
     if (queue.messages.length >= QUEUE_LIMIT) {
@@ -752,7 +783,12 @@ export class SessionRegistry {
       throw new Error('The queue for this conversation is full. Send or clear some of it first.')
     }
     admitLive?.assertDispatch?.()
-    const message: QueuedMessage = { id, input, queuedAt: Date.now(), state: 'queued', ...(admitLive?.fixedQueueEntry ? { fixed: true } : {}), ...(sendAt === undefined ? {} : { sendAt }) }
+    const message: QueuedMessage = {
+      id, input, queuedAt: Date.now(), state: 'queued',
+      ...(person ? { person: true } : {}),
+      ...(admitLive?.fixedQueueEntry ? { fixed: true } : {}),
+      ...(sendAt === undefined ? {} : { sendAt }),
+    }
     effectStarted?.()
     if (admitLive) {
       let admissions = this.#queuedAdmissions.get(record)
@@ -778,12 +814,11 @@ export class SessionRegistry {
     const messages = record.queue.messages.filter((message) => message.id !== id)
     // Emptying a paused queue resolves the pause: there is nothing left to hold.
     // So does leaving only messages timed for later: the pause was about what
-    // would have gone now, and each of those holds only itself.
+    // would have gone now, and each of those holds only itself. An unconfirmed
+    // delivery still needs a review after its remaining replies are taken back.
     const now = Date.now()
-    record.queue =
-      messages.length === 0 ? emptyQueue()
-        : record.queue.status === 'paused' && !messages.some((message) => isDueQueued(message, now)) ? { messages, status: 'waiting', reason: null }
-          : { ...record.queue, messages }
+    const released = messages.length === 0 || (record.queue.status === 'paused' && !messages.some(message => isDueQueued(message, now)))
+    record.queue = released && !record.queue.unconfirmedSend ? { messages, status: 'waiting', reason: null } : { ...record.queue, messages }
     admission?.queueRemoved?.()
   }
 
@@ -830,16 +865,17 @@ export class SessionRegistry {
    * delivering into a rate limit, a crashed agent, or a turn the user just
    * stopped would spend a turn on a guess about what they meant.
    */
-  pauseQueue(record: SessionRecord, reason: string): void {
+  pauseQueue(record: SessionRecord, reason: string, options?: { readonly afterUnconfirmedSend: boolean }): void {
     // Only what would go now is held. A message timed for later holds itself,
     // and a turn that failed tonight is no reason to keep tomorrow's back.
+    // An unconfirmed delivery still needs a person after its message leaves the queue.
     const now = Date.now()
-    if (!record.queue.messages.some((message) => isDueQueued(message, now))) return
-    record.queue = { ...record.queue, status: 'paused', reason }
+    if (!options?.afterUnconfirmedSend && (record.queue.unconfirmedSend || !record.queue.messages.some((message) => isDueQueued(message, now)))) return
+    record.queue = { ...record.queue, status: 'paused', reason, ...(options?.afterUnconfirmedSend ? { unconfirmedSend: true } : {}) }
   }
 
   resumeQueue(record: SessionRecord): void {
-    record.queue = { ...record.queue, status: 'waiting', reason: null }
+    record.queue = { messages: record.queue.messages, status: 'waiting', reason: null }
   }
 
   /**
@@ -860,16 +896,6 @@ export class SessionRegistry {
     messages[index] = sending
     record.queue = { ...record.queue, messages }
     return sending
-  }
-
-  /** Takes a message's time off, so it goes in turn like any other: what Send now means for a timed one. */
-  untimeQueued(record: SessionRecord, id: string): void {
-    const messages = record.queue.messages.map((message) => {
-      if (message.id !== id || message.sendAt === undefined) return message
-      const { sendAt: _dropped, ...rest } = message
-      return rest
-    })
-    record.queue = { ...record.queue, messages }
   }
 
   /** Every waiting message's time, for the host's one alarm. */

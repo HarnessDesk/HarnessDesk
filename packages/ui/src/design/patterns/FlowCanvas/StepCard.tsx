@@ -6,7 +6,7 @@ import styles from './FlowCanvas.module.css'
 const marks = { start: ArrowRightIcon, job: PluginIcon, consent: ShieldIcon, agent: AgentIcon, check: TerminalIcon, person: UserIcon, note: NoteIcon }
 const states = {
   future: ['Next', 'neutral'], done: ['Done', 'success'], working: ['Running', 'brand'],
-  waiting: ['Needs you', 'warning'], blocked: ['Waiting', 'warning'],
+  paused: ['Paused', 'neutral'], waiting: ['Needs you', 'warning'], blocked: ['Waiting', 'warning'],
   stopping: ['Stopping', 'neutral'], stopped: ['Stopped', 'neutral'],
   failed: ['Failed', 'danger'], skipped: ['Skipped', 'neutral'],
 } as const

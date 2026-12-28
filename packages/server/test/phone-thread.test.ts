@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { deskContextContent, wrapContext, leadMessageEnvelope, leadMessageKey, itemId, runtimeId, sessionId, turnId, approvalId, type AgentItem, type LeadChatControl, type PhoneWorkTurn, type Session, type Turn } from '@harnessdesk/protocol'
 import { JOB_NOTICE_KIND, JOB_NOTICE_SOURCE } from '../src/job-notices.js'
 import { assessApproval, buildThread, threadProjection } from '../src/phone-thread.js'
+import { browserDeskResult } from '../src/browser-desk.js'
 import { scrubAnswer, type AnswerLstat } from '../src/phone-redact.js'
 
 const cwd = '/Users/jane/project'
@@ -14,10 +15,50 @@ const thread = (items: AgentItem[], control?: LeadChatControl, showAnswerRoutes 
   running: false, project: 'project', pending: [], decided: [], ...(control ? { leadControl: control } : {}),
   ...(showAnswerRoutes ? { projectAnswer: text => scrubAnswer(text, [cwd, '/Users/jane'], absent) } : {}),
 }, { home: '/Users/jane', seat: 'Agent' })
-const run = (output: string): AgentItem => ({ id: itemId('run'), type: 'command', command: 'pnpm test', cwd, origin: 'agent', status: 'failed', actions: [], output, exitCode: 1 })
+const run = (output: string): Extract<AgentItem, { type: 'command' }> => ({ id: itemId('run'), type: 'command', command: 'pnpm test', cwd, origin: 'agent', status: 'failed', actions: [], output, exitCode: 1 })
 const change = (path: string, diff: string): AgentItem => ({ id: itemId(path), type: 'fileChange', status: 'completed', changes: [{ path, kind: { type: 'update' }, diff }] })
 const work = (result: ReturnType<typeof thread>) => result.turns.find(t => t.type === 'work')!
 const changes = (result: ReturnType<typeof thread>) => result.turns.find(t => t.type === 'changes')!
+
+test('phone work steps show tool names as words and keep invocation data at the desk', () => {
+  const tool = (name: string, source: Extract<AgentItem, { type: 'toolCall' }>['source'] = { kind: 'builtin' }): AgentItem => ({
+    id: itemId(`call-${name}`), type: 'toolCall', tool: name, source, status: 'failed',
+    args: { query: 'keep this query private' }, error: 'Failed with argument: keep this query private',
+  })
+  const result = thread([
+    tool('list_files'), tool('mcp__harnessdesk__browser_open', { kind: 'mcp', server: 'harnessdesk' }),
+    tool('mcp__harnessdesk__check_conflicts', { kind: 'mcp', server: 'harnessdesk' }),
+    tool('do_thing', { kind: 'mcp', server: '/Users/jane/private' }),
+    tool('Write /Users/jane/private.md'), tool('sk-proj-1234567890abcdefghijklmnopqrstuv'), // hd-secrets-ok: made up
+  ])
+  const steps = work(result).steps
+  const labels = ['List files', 'harnessdesk · Browser open', 'harnessdesk · Check who is editing these files', 'Used a tool', 'Used a tool', 'Used a tool']
+  assert.deepEqual(steps.map(step => step.title), labels)
+  const browser = browserDeskResult('workspace/thread/read', result, ['read']) as typeof result
+  assert.deepEqual(work(browser).steps.map(step => step.title), labels)
+  assert.doesNotMatch(JSON.stringify(steps), /keep this query private|\/Users\/jane|private\.md|sk-proj-/)
+  assert.ok(steps.every(step => step.failed))
+})
+
+test('remote session usage counts fresh input (including cache writes) and output, apart from context', () => {
+  for (const [inputTokens, cachedInputTokens, outputTokens, expected] of [
+    [53_000_000, 52_000_000, 500_000, 1_500_000],
+    [12_000, 0, 2_000, 14_000],
+    [10_000, 12_000, 600, 600],
+    [10_000, 10_000, 0, 0],
+  ] as const) {
+    const totals = { totalTokens: inputTokens + outputTokens, inputTokens, cachedInputTokens, outputTokens, cacheWriteTokens: 100, reasoningOutputTokens: 0 }
+    const result = buildThread({
+      id, session: { id: sessionId('chat'), runtime: runtimeId('agent'), cwd, status: { type: 'idle' }, createdAt: 1, updatedAt: 1, itemsLoaded: true, turns: [],
+        usage: { total: totals, last: totals, contextWindow: 100_000, contextUsed: 28_000 } } as Session,
+      running: false, project: 'project', pending: [], decided: [],
+    }, { home: '/Users/jane', seat: 'Agent' })
+    assert.equal(result.usedTokens, expected)
+    assert.deepEqual(result.context, { used: 28_000, size: 100_000 })
+    const browser = browserDeskResult('workspace/thread/read', result, ['read']) as { usedTokens?: number }
+    assert.equal(browser.usedTokens, expected)
+  }
+})
 
 test('only the final agent answer in a phone thread can show an inline API route', () => {
   const text = 'Path: `/v2/headers`'
@@ -137,6 +178,25 @@ test('command output sends a scrubbed forty-line tail and keeps failure and exit
   assert.equal(step.exitCode, 1)
   assert.equal(step.failed, true)
   assert.equal(threadProjection(result)?.truncated, true)
+})
+
+test('a wide table of command output can be projected within one thread refresh', () => {
+  const padding = ' '.repeat(12_000)
+  const output = Array.from({ length: 40 }, (_, index) => `  ${index}${padding}value\t `).join('\n')
+  const started = performance.now()
+  const result = thread([run(output)])
+  const elapsed = performance.now() - started
+  assert.ok(elapsed < 1_000, `Projecting the table took ${Math.round(elapsed)} ms`)
+  assert.equal(work(result).steps[0]!.output.at(-1), '  39…')
+  assert.equal(threadProjection(result)?.truncated, true)
+})
+
+test('thread refreshes reuse finished command tails and project revised output', () => {
+  const finished = run('done')
+  const first = work(thread([finished])).steps[0]!.output
+  const next = work(thread([finished, run('more')])).steps[0]!.output
+  assert.strictEqual(next, first)
+  assert.deepEqual(work(thread([{ ...finished, output: 'recovered' }])).steps[0]!.output, ['recovered'])
 })
 
 test('a run step carries its whole command as an approval shows it, and none where it may hold a secret', () => {
@@ -492,12 +552,31 @@ test('a command the desk going cut before it finished never reads as run (#2701)
     ['Stopped before pnpm test finished', null, false],
   ])
   assert.equal(cut.summary, 'Ran 1 command, then stopped', 'the cut command is not counted as run, or as failed')
+  // Still waiting for its approval when the app quit: it never started.
+  const unstarted = read({ ...quit, interruptedItems: [itemId('waited')], unstartedItems: [itemId('waited')] }, [{ ...waited, status: 'failed' }])
+  assert.deepEqual(unstarted.steps.map(one => [one.title, one.detail]), [['Not run · HarnessDesk quit', 'pnpm test']])
   // Left in flight by a crash, which a later read cuts.
   const crashed = read(quit, [{ ...waited }])
   assert.equal(crashed.steps[0]!.title, 'Stopped before pnpm test finished')
   assert.equal(crashed.summary, 'Stopped, nothing was written')
   // A command that ran to its end before the stop keeps its line.
   assert.equal(read({}, [ran]).steps[0]!.title, 'pnpm lint')
+})
+
+test('a stop with no recorded end is not timed to the moment it is read, and a cut turn says why it stopped once (#2701)', t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 })
+  const read = (turn: Partial<Turn>) => buildThread({
+    id, session: { id: sessionId('chat'), runtime: runtimeId('agent'), cwd, status: { type: 'idle' }, createdAt: 1, updatedAt: 1, itemsLoaded: true,
+      turns: [{ id: turnId('turn'), status: 'interrupted', startedAt: 900_000, items: [{ id: itemId('c'), type: 'command', command: 'pnpm test', cwd, origin: 'agent', status: 'inProgress', actions: [] }], ...turn }] } as Session,
+    running: false, project: 'project', pending: [], decided: [],
+  }, { home: null, seat: 'Agent' }).turns
+  const before = read({})
+  t.mock.timers.tick(120_000)
+  assert.deepEqual(read({}), before)
+  const words = 'Stopped when HarnessDesk quit. Send a message to continue.'
+  const cut = read({ status: 'failed', error: { code: 'interrupted', message: words }, completedAt: 930_000, durationMs: 30_000 })
+  assert.deepEqual(cut.flatMap(row => row.type === 'agent' ? [row.markdown] : []), [words])
+  assert.deepEqual(cut.flatMap(row => row.type === 'work' ? [row.seconds] : []), [30])
 })
 
 test('a write with a completion time landed, even when its runtime left it marked in flight, so a stop never says nothing was written', () => {
@@ -596,6 +675,16 @@ test('a stdin approval keeps its running command’s step: the command has alrea
   } }, { home: '/Users/jane', seat: 'Agent' })
   const work = result.turns.find(t => t.type === 'work') as Extract<typeof result.turns[number], { type: 'work' }>
   assert.deepEqual(work.steps.map(s => s.title), ['python3 repl.py'])
+})
+
+test('a phone stdin approval names the program after env assignments and hides the input', () => {
+  const assessment = assessApproval({
+    id: approvalId('stdin-env'), sessionId: sessionId('chat'), requestedAt: 1, type: 'command', kind: 'stdin',
+    command: '/usr/bin/env NAME=value OTHER="two words" /usr/bin/xcrun simctl io booted recordVideo',
+    input: '\x03', cwd, actions: [], options: [],
+  }, cwd, { home: '/Users/jane', seat: 'Agent' })!
+  assert.equal(assessment.turn.command, 'xcrun simctl io (what is typed is hidden)')
+  assert.equal(assessment.readable, false)
 })
 
 test('a write approval shows which files and their first lines before Allow (blind test round 10)', () => {

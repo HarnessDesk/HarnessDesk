@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { splitSessionKey, type FileChange, type GitStatus, type Turn } from '@harnessdesk/protocol'
 
@@ -55,16 +55,22 @@ export const TurnFiles = ({ turn, changes, root }: { turn: Turn; changes: readon
   const roots = knownOpenRoots([], null, openRoots, root)
   const sessionState = useSelect((snapshot) => key ? snapshot.sessions.get(key)?.status.type : undefined)
   const [committed, setCommitted] = useState<string | null>(null)
+  const [reverted, setReverted] = useState(false)
+  const editRevision = useRef(0)
   useEffect(() => {
     let live = true
     let sequence = 0
     const read = async (): Promise<void> => {
       if (!key || turn.status === 'inProgress') return
       const request = ++sequence
+      const revision = editRevision.current
       try {
         const { runtime, id: sessionId } = splitSessionKey(key)
         const result = await store.transport.request('session/turnCommit', { runtime, sessionId, turnId: turn.id })
-        if (live && request === sequence) setCommitted(result.sha)
+        if (live && request === sequence && revision === editRevision.current) {
+          setCommitted(result.sha)
+          if (result.reverted !== undefined) setReverted(result.reverted)
+        }
       } catch { /* No evidence leaves the existing offer intact. */ }
     }
     void read()
@@ -95,7 +101,6 @@ export const TurnFiles = ({ turn, changes, root }: { turn: Turn; changes: readon
     [status, hasTurnDiff],
   )
   const [busy, setBusy] = useState(false)
-  const [reverted, setReverted] = useState(false)
   const [stoppedPartway, setStoppedPartway] = useState(false)
   const [expanded, setExpanded] = useState(false)
   // Offered only once the host has refused for this reason; never up front,
@@ -156,6 +161,7 @@ export const TurnFiles = ({ turn, changes, root }: { turn: Turn; changes: readon
       // means the tree is untouched and the offer stands unchanged. The one
       // exception is a take-back that failed too, which `partial` reports.
       if (result.done) {
+        editRevision.current++
         setReverted(direction === 'undo')
         setStoppedPartway(false)
         setPartly(false)

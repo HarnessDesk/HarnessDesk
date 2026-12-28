@@ -316,7 +316,7 @@ test('sign-in targets visible enabled fields, prefers autocomplete, submits and 
     let codes = 0
     let reads = 0
     const url = 'https://staging.acme.dev/'
-    const cdp = { async send(method: string, args: Record<string, unknown> = {}) {
+    const cdp = { async send(method: string, args: Record<string, unknown> = {}, options?: { expectedFrame?: { id: string; loaderId: string } }) {
       if (method === 'Page.getFrameTree') {
         const changed = ++reads > 2
         return { frameTree: { frame: { id: 'top', loaderId: (changed && mode === 'changed document') || (keys.length && mode === 'changed after username') ? '2' : '1',
@@ -340,8 +340,13 @@ test('sign-in targets visible enabled fields, prefers autocomplete, submits and 
         assert.equal(args.objectId, 'field')
         if (mode !== 'changed focus') runInContext('window.lastField.focus()', typing)
       }
-      if (method === 'Input.insertText') keys.push(runInContext('document.activeElement.id', typing) + '=' + args.text)
-      if (method === 'Input.dispatchKeyEvent' && args.type === 'keyDown') keys.push(String(args.key))
+      if (method === 'Input.insertText' || method === 'Input.dispatchKeyEvent') {
+        const child = mode === 'same site frame' || mode === 'login in frame'
+        assert.equal(options?.expectedFrame?.id, child ? 'child' : 'top')
+        assert.equal(options?.expectedFrame?.loaderId, child ? '2' : '1')
+        if (method === 'Input.insertText') keys.push(runInContext('document.activeElement.id', typing) + '=' + args.text)
+        else if (args.type === 'keyDown') keys.push(String(args.key))
+      }
       return {}
     } }
     const prepared = await prepareSignIn(cdp)

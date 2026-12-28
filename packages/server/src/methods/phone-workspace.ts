@@ -1,5 +1,5 @@
 import { flowMethods, retryFlowCheck } from './flows.js'
-import { sessionMethods } from './sessions.js'
+import { forkConversation, sessionMethods } from './sessions.js'
 import { turnMethods } from './turns.js'
 import type { HostMethodTable } from './context.js'
 import { sessionChanges } from './walkthrough.js'
@@ -24,6 +24,18 @@ export const phoneWorkspaceMethods = {
   'workspace/team/stop': (ctx, params) => ctx.phoneWork.teamStop(params),
   'workspace/session/start': (ctx, params) => ctx.phoneWork.sessionStart(params),
   'workspace/session/opened': (ctx, params) => ctx.phoneWork.sessionOpened(params, address => sessionMethods['session/opened'](ctx, address)),
+  'workspace/session/continueInCopy': (ctx, params) => ctx.phoneWork.sessionContinueInCopy(params, (address, effectStarted) => {
+    ctx.sessions.assertDispatchable(address)
+    if (!ctx.runtimes.infoOf(ctx.runtimes.resolve(address)).capabilities.fork) throw new Error('This agent cannot fork a conversation.')
+    return forkConversation(ctx, address, () => {
+      ctx.sessions.assertDispatchable(address)
+      effectStarted()
+    })
+  }, (runtime, session) => {
+    const live = ctx.registry.get(runtime, session)?.live
+    if (!live) throw new Error('The copy’s permission settings could not be confirmed.')
+    return live.markedOptions?.() ?? live.options()
+  }),
   'workspace/session/send': (ctx, params) => ctx.phoneWork.sessionSendOnce(params),
   // The desk's own option change, reached through the host's door so a switch, a Team seat's ceiling and the option's
   // own refusals apply exactly as they do to the window's composer.
@@ -53,6 +65,16 @@ export const phoneWorkspaceMethods = {
     list: (goal, filter, cursor) => ctx.findings.list({ goal: goal as never, filter, ...(cursor === undefined ? {} : { cursor }) }),
     // Any round of the Goal that is still out, whichever of its runs opened it: the list is the whole Goal's.
     sealed: goal => ctx.flows.embargoedRounds(goal).length > 0,
+    run: (goal, run) => ctx.findings.run({ goal, run }),
+  }),
+  'workspace/team/findings/decide': (ctx, params) => ctx.phoneWork.teamFindingsDecide(params, {
+    latest: goal => {
+      const run = ctx.flows.executionsFor(goal).at(-1)
+      return run?.document.format === 'agents' ? run.id : undefined
+    },
+    sealed: goal => ctx.flows.embargoedRounds(goal).length > 0,
+    run: (goal, run) => ctx.findings.run({ goal, run }),
+    decide: (input, options) => ctx.findings.decide(input, options),
   }),
   // The look is the desk's own preview of a check retry, bound to the run's saved source and inputs; the act redeems
   // that look's token through the desk's own retry. The phone names the Team and the check, and holds no token.
@@ -74,4 +96,4 @@ export const phoneWorkspaceMethods = {
   'workspace/question/answer': (ctx, params) => ctx.phoneWork.questionAnswer(params),
   'workspace/approval/decide': (ctx, params) => ctx.phoneWork.approvalDecide(params),
   'workspace/team/wrap': (ctx, params) => ctx.phoneWork.teamWrap(params),
-} satisfies Pick<HostMethodTable, 'workspace/read' | 'workspace/sessions/list' | 'workspace/session/start' | 'workspace/session/opened' | 'workspace/session/steer' | 'workspace/session/unread' | 'workspace/session/tasks' | 'workspace/session/task/stop' | 'workspace/team/findings' | 'workspace/team/check/preview' | 'workspace/team/check/retry' | 'workspace/session/send' | 'workspace/session/option' | 'workspace/session/rename' | 'workspace/session/archive' | 'workspace/session/pin' | 'workspace/session/delete' | 'workspace/stop' | 'workspace/session/queue' | 'workspace/session/changes' | 'workspace/thread/photos' | 'workspace/thread/read' | 'workspace/question/answer' | 'workspace/approval/decide' | 'workspace/team/start' | 'workspace/team/flows' | 'workspace/team/preview' | 'workspace/team/receipt' | 'workspace/team/run/read' | 'workspace/team/changes' | 'workspace/team/stop' | 'workspace/team/wrap'>
+} satisfies Pick<HostMethodTable, 'workspace/read' | 'workspace/sessions/list' | 'workspace/session/start' | 'workspace/session/opened' | 'workspace/session/steer' | 'workspace/session/unread' | 'workspace/session/tasks' | 'workspace/session/task/stop' | 'workspace/team/findings' | 'workspace/team/findings/decide' | 'workspace/team/check/preview' | 'workspace/team/check/retry' | 'workspace/session/send' | 'workspace/session/continueInCopy' | 'workspace/session/option' | 'workspace/session/rename' | 'workspace/session/archive' | 'workspace/session/pin' | 'workspace/session/delete' | 'workspace/stop' | 'workspace/session/queue' | 'workspace/session/changes' | 'workspace/thread/photos' | 'workspace/thread/read' | 'workspace/question/answer' | 'workspace/approval/decide' | 'workspace/team/start' | 'workspace/team/flows' | 'workspace/team/preview' | 'workspace/team/receipt' | 'workspace/team/run/read' | 'workspace/team/changes' | 'workspace/team/stop' | 'workspace/team/wrap'>

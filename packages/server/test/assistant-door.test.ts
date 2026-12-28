@@ -345,7 +345,9 @@ test('taking Start work away stops a task at every point before it is sent, give
   for (const when of ['before', 'while'] as const) {
     asked = 0
     const remember = SessionWorktrees.prototype.remember
+    let looked = 0
     const reading = t.mock.method(SessionWorktrees.prototype, 'remember', async function (this: SessionWorktrees, ...given: Parameters<typeof remember>) {
+      if (asked >= 5) looked++
       await remember.apply(this, given)
       if (when === 'while' && asked >= 5) write()
     })
@@ -355,9 +357,16 @@ test('taking Start work away stops a task at every point before it is sent, give
       after(0)()
     }), { wireCode: 'assistantNotAllowed' })
     reading.mock.restore()
+    // With their words already waiting, nothing sets out to take the conversation away: on their way, they show nowhere for a moment.
+    assert.equal(looked, when === 'before' ? 0 : 1)
     const { session } = agent.opened.at(-1)!
     assert.ok((await conversations()).some(one => one.id === session.id), `it is still there, written in ${when}`)
-    assert.equal(host.registry.get(agent.info.id, session.id)!.queue.messages.length, 1, when)
+    // Their words are still to come or have gone to the agent, since nothing else would send them; the task's never go.
+    const queued = () => host.registry.get(agent.info.id, session.id)!.queue.messages.filter(message => message.state !== 'sending').length
+    const mine = () => session.sent.filter(sent => JSON.stringify(sent).includes('Mine')).length
+    for (let tries = 0; queued() + mine() === 0 && tries < 100; tries++) await new Promise(resolve => setTimeout(resolve, 10))
+    assert.equal(queued() + mine(), 1, when)
+    assert.ok(!JSON.stringify(session.sent).includes('Look again'), `the task was not sent, written in ${when}`)
   }
 })
 

@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useState, type MouseEvent, type ReactNode } from 'react'
 
 import { CaretIcon, KeyIcon } from '../../components/Icons'
 import { Button } from '../ui/button'
@@ -50,6 +50,9 @@ export const LeadAgentPicker = ({ label, name, mark, model, agents = [], apiKey,
   </ComposerTrack>
 }
 
+/** How long the question, just come up, takes no press of the pointer. */
+const AWAY_ASK_SETTLE_MS = 600
+
 /** Asked once, when the Lead first has work under way: may its agent go on while nobody is there? */
 export const LeadAwayAsk = ({ id, agent, label, busy = false, error, onAnswer }: {
   readonly id: string
@@ -59,10 +62,15 @@ export const LeadAwayAsk = ({ id, agent, label, busy = false, error, onAnswer }:
   readonly busy?: boolean
   readonly error?: string | null
   readonly onAnswer?: (allow: boolean) => void
-}) => <DecisionCard heading={`Let ${agent} work when you're away?`} data-lead-away-question={id} actions={onAnswer && <>
-  <Button disabled={busy} aria-busy={busy} onClick={() => onAnswer(true)}>{`Allow ${agent}`}</Button>
-  <Button variant="outline" disabled={busy} onClick={() => onAnswer(false)}>Only when I write</Button>
-</>}>
-  <Text as="p" role="prose">{`${label} can then check results and start the next step. It uses your ${agent} plan. Without it, what's running finishes and you still get notices.`}</Text>
-  {error && <Text as="p" role="muted" tone="warning">{error}</Text>}
-</DecisionCard>
+}) => {
+  // A press meant for what stood here a moment ago is not an answer. One from the keyboard has no such place.
+  const [shownAt] = useState(() => Date.now())
+  const answer = (event: MouseEvent, allow: boolean) => { if (event.detail === 0 || Date.now() - shownAt >= AWAY_ASK_SETTLE_MS) onAnswer?.(allow) }
+  return <DecisionCard heading={`Let ${agent} work when you're away?`} data-lead-away-question={id} actions={onAnswer && <>
+    <Button disabled={busy} aria-busy={busy} onClick={event => answer(event, true)}>{`Allow ${agent}`}</Button>
+    <Button variant="outline" disabled={busy} onClick={event => answer(event, false)}>Only when I write</Button>
+  </>}>
+    <Text as="p" role="prose">{`${label} can then check results and start the next step. It uses your ${agent} plan. Without it, what's running finishes and you still get notices.`}</Text>
+    {error && <Text as="p" role="muted" tone="warning">{error}</Text>}
+  </DecisionCard>
+}

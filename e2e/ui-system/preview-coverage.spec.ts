@@ -170,6 +170,19 @@ test.describe('preview coverage', () => {
       for (const file of result.covered) covered.add(file)
     })
 
+    for (const [query, title, component] of [
+      ['run-dialog=send-back', 'Send back to the writer', 'WriterFeedback'],
+      ['run-dialog=failed-start', 'First message not sent', 'FailedStartDialog'],
+      ['run-dialog=unconfirmed-start', 'First message unconfirmed', 'FailedStartDialog'],
+    ] as const) test(`coverage Run dialog: ${title}`, async () => {
+      const page = getPage()
+      await page.goto(`/preview.html?${query}`)
+      await expect(page.getByRole('dialog', { name: title, exact: true })).toBeVisible()
+      const result = await collectCoverage(page)
+      expect(result.covered).toContain(`components/${component}.tsx#${component}`)
+      for (const file of result.covered) covered.add(file)
+    })
+
     test('coverage carry-on card over the composer', async () => {
       test.setTimeout(120_000)
       // The scene owns a store and its pushes, so it gets a page of its own,

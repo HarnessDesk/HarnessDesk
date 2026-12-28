@@ -6,6 +6,7 @@ import { extname, join, normalize, resolve, sep } from 'node:path'
 
 import {
   ValidationError,
+  openedNone,
   parseClientMessage,
   wireCodeOf,
   wireDataOf,
@@ -233,7 +234,16 @@ const handleMessage = async (
     send({ id: parsed.id, ok: true, result })
   } catch (error) {
     const details = detailsOf(error)
-    logger.warn('method failed', {
+    const start = parsed.method === 'session/create' || parsed.method === 'runtime/sessionDefaults' ||
+      parsed.method === 'worktree/create' || parsed.method.startsWith('session/startRecovery/')
+    // Worktree names can come from the first message. An agent or Git error
+    // may echo that name, its path, or arbitrary diagnostic text.
+    const code = (error as { readonly code?: unknown } | null)?.code
+    logger.warn('method failed', start ? {
+      method: parsed.method,
+      reason: code === 'timeout' || code === 'initializeTimeout' || code === 'ETIMEDOUT' ? 'timeout'
+        : openedNone(error) || code === 'rpc' ? 'refused' : 'failed',
+    } : {
       method: parsed.method,
       error: String(error),
       ...(details ? { details } : {}),

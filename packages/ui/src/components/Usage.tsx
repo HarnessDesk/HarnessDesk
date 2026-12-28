@@ -243,7 +243,8 @@ export const DashboardPage = ({ view, scope, onView, onScope, onSignIn, onOpenPl
    */
   const inScope = snapshot.usage.filter(report => !off.has(report.runtime) && (scope === null || report.runtime === scope))
   const ageOf = (at: number): string | null =>
-    hostTime && formatAge(at, hostTime.lowerMs) === formatAge(at, hostTime.upperMs) ? formatAge(at, hostTime.lowerMs) : null
+    hostTime && at > 0 && at <= hostTime.lowerMs && formatAge(at, hostTime.lowerMs) === formatAge(at, hostTime.upperMs)
+      ? formatAge(at, hostTime.lowerMs) : null
   const newest = inScope.reduce<typeof inScope[number] | null>((best, report) => (best === null || report.fetchedAt > best.fetchedAt ? report : best), null)
   const oldest = inScope.reduce<typeof inScope[number] | null>((best, report) => (best === null || report.fetchedAt < best.fetchedAt ? report : best), null)
   const readNote = (() => {

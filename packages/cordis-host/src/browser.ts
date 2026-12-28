@@ -141,13 +141,20 @@ export interface CdpEvent {
  * page the person is looking at. An engine says how to reach the page and
  * how to let it go; everything else is shared.
  */
+export interface CdpSendOptions {
+  readonly signal?: AbortSignal
+  readonly expectedFrame?: { id: string; loaderId: string }
+  /** An engine that queues input can defer arming its release until dispatch. */
+  readonly input?: { dispatched: boolean }
+}
+
 export interface CdpSender {
   readonly tabSignal?: AbortSignal
   readonly actionSignal?: AbortSignal
   documentSignal?(): AbortSignal
   /** A release stays bound to the original tab even if it is no longer selected. */
-  release?(method: string, params: Record<string, unknown>): Promise<unknown>
-  send(method: string, params?: Record<string, unknown>): Promise<unknown>
+  release?(method: string, params: Record<string, unknown>, options?: Pick<CdpSendOptions, 'expectedFrame'>): Promise<unknown>
+  send(method: string, params?: Record<string, unknown>, options?: CdpSendOptions): Promise<unknown>
   /** Embedded guests size the element that hosts the page. */
   paneViewport?(options: ViewportOptions): Promise<BrowserViewport>
   /**
@@ -1095,11 +1102,12 @@ export class BrowserService extends Service {
     const cdp: CdpSender = {
       actionSignal,
       ...(sender.documentSignal ? { documentSignal: () => sender.documentSignal!() } : {}),
-      release: (method, params) => sender.release?.(method, params) ?? sender.send(method, params),
-      send: (method, params) => {
+      release: (method, params, options) => sender.release?.(method, params, options) ?? sender.send(method, params, options),
+      send: (method, params, options) => {
         currentBrowserIdentity(currentActor() === 'agent')
-        actionSignal.throwIfAborted()
-        return interruptible(sender.send(method, params), actionSignal)
+        const signal = options?.signal ? signals(actionSignal, options.signal) : actionSignal
+        signal.throwIfAborted()
+        return interruptible(sender.send(method, params, { ...options, signal }), signal)
       },
       ...(sender.paneViewport
         ? {

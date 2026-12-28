@@ -2,8 +2,10 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import type { EvidenceRecord, FlowExecution, FlowRoundState, PhoneRunNeed } from '@harnessdesk/protocol'
+import { encodeComparisonMerge } from '@harnessdesk/client/views'
 
 import { assistantResult } from '../src/assistant-device.js'
+import { browserDeskResult } from '../src/browser-desk.js'
 import { parseFlowPolicy } from '../src/flow-policy.js'
 import { phoneTeamRun, phoneTeamRunLight, type PhoneRunFacts } from '../src/phone-team-run.js'
 
@@ -67,6 +69,10 @@ const SEATS: Record<string, { role: string; agent: { name: string; model?: strin
 }
 
 const card = (id: number, role: string, state: 'open' | 'claimed' | 'done', outcome?: string) => ({ id, title: `${role} card`, state, role, ...(outcome ? { outcome } : {}) }) as PhoneRunFacts['cards'][number]
+const confirmedMerge = (already = false) => ({
+  ...card(4, 'referee', 'done', 'merged'),
+  handoff: encodeComparisonMerge({ version: 1, run: 'flow-run-1', card: 1, revision: A, commit: A, branch: 'main', at: 1, ...(already ? { already: true } : {}) }),
+})
 
 /** The Run at the person's step: written, checked, reviewed, and the referee's card open. */
 const atReferee = (records: EvidenceRecord[], commit: string | null = A, asks: PhoneRunNeed[] = [], over: Partial<FlowExecution> = {}): PhoneRunFacts => ({
@@ -90,6 +96,59 @@ test('checks passed, an independent approval and the person’s step are three f
   assert.deepEqual({ run: run.run, team: run.team, flow: run.flow, startedBy: run.startedBy, startedByName: run.startedByName, subject: run.subject },
     { run: 'flow-run-1', team: GOAL, flow: { name: 'Write, check and review' }, startedBy: 'phone', startedByName: 'Jane’s phone', subject: { commit: A, branch: 'hd/goal-1', candidates: 1 } })
   assert.deepEqual(phoneTeamRunLight(run), { id: 'flow-run-1', state: 'ready', needs: 1, fromPhone: true, path: run.path })
+})
+
+test('each single-seat step carries its own card title and the readable conversation for that round', () => {
+  const facts = atReferee([])
+  const seats = new Map([
+    ['first', { ...SEATS['seat-writer']!, session: 'agent:first' }],
+    ['second', { ...SEATS['seat-writer']!, session: 'agent:second' }],
+  ])
+  const run = phoneTeamRun({
+    ...facts,
+    execution: execution([
+      round(1, 'writer', 'closed', ['first']), round(2, 'writer', 'closed', ['second']),
+      round(3, 'writer', 'running', ['first', 'second']), round(4, 'referee', 'running'),
+    ]),
+    cards: [
+      { ...card(1, 'writer', 'done', 'committed'), title: 'Write the reconnect card' },
+      { ...card(2, 'writer', 'done', 'committed'), title: 'Repair the reconnect card' },
+      card(3, 'writer', 'claimed'), card(4, 'referee', 'open'),
+    ],
+    seat: id => seats.get(id) ?? null,
+  })!
+  assert.deepEqual(run.steps.map(step => [step.title, step.session]), [
+    ['Write the reconnect card', 'agent:first'], ['Repair the reconnect card', 'agent:second'],
+    ['writer card', undefined], ['referee card', undefined],
+  ])
+  const browser = browserDeskResult('workspace/team/run/read', run, ['read']) as { steps: readonly Record<string, unknown>[] }
+  assert.ok(browser.steps.every(step => !Object.hasOwn(step, 'session')))
+})
+
+test('an unavailable seat keeps the masked card title without a chat address', () => {
+  const facts = atReferee([])
+  const run = phoneTeamRun({
+    ...facts,
+    cards: facts.cards.map(card => card.id === 1 ? { ...card, title: 'Review /home/jane/notes.txt with dev@example.com\nExtra instructions' } : card),
+  })!
+  assert.equal(run.steps[0]!.title, 'Review … with …')
+  assert.equal(run.steps[0]!.agent?.name, 'Agent A')
+  assert.equal(Object.hasOwn(run.steps[0]!, 'session'), false)
+})
+
+test('the phone describes a Flow’s real ending before and after its last step opens', () => {
+  const source = SOURCE.replaceAll('referee', 'land').replace('outcomes: [merged, dropped], review: true', 'outcomes: [accepted, dropped]')
+    .replace('land: [merged, dropped]', 'land: [accepted, dropped]').replace('Merge the reviewed change', 'Accept the checked plan')
+  const facts = atReferee([])
+  const before = phoneTeamRun({ ...facts, execution: execution(facts.execution.rounds.slice(0, 3), {}, source) })!
+  assert.equal(before.plan!.steps.at(-1)!.name, 'Accept the checked plan')
+  assert.equal(before.path!.at(-1)!.name, 'Accept the checked plan')
+
+  const opened = phoneTeamRun({ ...facts, execution: execution([...facts.execution.rounds.slice(0, 3), round(4, 'land', 'running')], {}, source),
+    cards: [...facts.cards.slice(0, 3), { ...card(4, 'land', 'open'), title: 'Accept the plan with its revised checks' }] })!
+  assert.equal(opened.path!.at(-1)!.name, 'Accept the plan with its revised checks')
+  assert.equal(opened.steps.at(-1)!.title, 'Accept the plan with its revised checks')
+  assert.equal(opened.needs[0]!.title, 'Accept the plan with its revised checks')
 })
 
 test('a phone is told what of the Run is already on the branch its open step would merge into', () => {
@@ -208,12 +267,15 @@ test('what a seat asks comes first, the person’s stop is said, and a merge the
 
   const facts = atReferee([check(A, 0), review(A, 'approve')])
   const landed = phoneTeamRun({ ...facts, execution: execution(facts.execution.rounds.map(one => ({ ...one, state: 'closed' as const })), { state: 'settled', end: { kind: 'complete' } }),
-    cards: [...facts.cards.slice(0, 3), card(4, 'referee', 'done', 'merged')] })!
+    cards: [...facts.cards.slice(0, 3), confirmedMerge()] })!
   assert.deepEqual([landed.state, landed.landing, landed.needs.length, landed.landedInPlace, landed.steps.at(-1)!.outcome], ['done', 'landed', 0, undefined, 'merged'])
   // Approved on the branch the Team worked on: it is where it belongs, and nobody merged anything.
   const approved = phoneTeamRun({ ...facts, execution: execution(facts.execution.rounds.map(one => ({ ...one, state: 'closed' as const })), { state: 'settled', end: { kind: 'complete' } }),
-    cards: [...facts.cards.slice(0, 3), { ...card(4, 'referee', 'done', 'merged'), handoff: JSON.stringify({ comparisonMerge: { already: true } }) }] })!
+    cards: [...facts.cards.slice(0, 3), confirmedMerge(true)] })!
   assert.deepEqual([approved.state, approved.landing, approved.landedInPlace, approved.steps.at(-1)!.outcome], ['done', 'landed', true, 'approved'])
+  const recorded = phoneTeamRun({ ...facts, execution: execution(facts.execution.rounds.map(one => ({ ...one, state: 'closed' as const })), { state: 'settled', end: { kind: 'complete' } }),
+    cards: [...facts.cards.slice(0, 3), card(4, 'referee', 'done', 'merged')] })!
+  assert.deepEqual([recorded.state, recorded.landing, recorded.steps.at(-1)!.outcome], ['done', 'not-ready', 'approved'])
 
   // A Run from the window says desk, one from another door says other, and neither carries a phone's name.
   assert.equal(phoneTeamRun(atReferee([], A, [], { startedBy: null }))!.startedBy, 'desk')
@@ -280,7 +342,7 @@ test('a Run that stopped with a round unanswered is not ready, whatever was reco
     execution: execution([...closed, round(3, 'reviewer', 'closed', ['seat-reviewer']), round(4, 'writer', 'running', ['seat-writer'])],
       { state: 'stopped', end: { kind: 'budget', which: 'rounds', used: 7 }, reason: 'The run used its 7 rounds.' }) })!
   assert.deepEqual([repair.landing, repair.state], ['not-ready', 'done'])
-  assert.deepEqual(repair.steps.at(-1), { n: 4, at: 0, role: 'writer', kind: 'agent', state: 'stopped', agent: { name: 'Agent A', model: 'Model One' } })
+  assert.deepEqual(repair.steps.at(-1), { n: 4, at: 0, role: 'writer', title: 'writer card', kind: 'agent', state: 'stopped', agent: { name: 'Agent A', model: 'Model One' } })
 })
 
 test('a Run the engine stopped has every round closed, and one with a card unanswered is still not ready', () => {
@@ -370,13 +432,13 @@ test('a change the person dropped is not ready: the person’s own answer ends i
   const dropped = phoneTeamRun({ ...facts, execution: execution(closed, { state: 'settled', end: { kind: 'complete' } }),
     cards: [...facts.cards.slice(0, 3), card(4, 'referee', 'done', 'dropped')] })!
   assert.deepEqual([dropped.landing, dropped.state], ['not-ready', 'done'])
-  assert.deepEqual(dropped.steps.at(-1), { n: 4, at: 3, role: 'referee', kind: 'person', state: 'done', outcome: 'dropped' })
+  assert.deepEqual(dropped.steps.at(-1), { n: 4, at: 3, role: 'referee', title: 'referee card', kind: 'person', state: 'done', outcome: 'dropped' })
   assert.deepEqual(phoneTeamRunLight(dropped).state, 'done')
   // The green evidence is still shown as what it is; it no longer says the change waits for a merge.
   assert.deepEqual([dropped.checks[0]!.state, dropped.reviews[0]!.approves], ['passed', true])
   // Merged stays landed, and an open person step still waits.
   const merged = phoneTeamRun({ ...facts, execution: execution(closed, { state: 'settled', end: { kind: 'complete' } }),
-    cards: [...facts.cards.slice(0, 3), card(4, 'referee', 'done', 'merged')] })!
+    cards: [...facts.cards.slice(0, 3), confirmedMerge()] })!
   assert.deepEqual([merged.landing, merged.state], ['landed', 'done'])
   assert.deepEqual([phoneTeamRun(facts)!.landing, phoneTeamRun(facts)!.state], ['waiting-for-you', 'ready'])
 })
@@ -659,7 +721,7 @@ test('the four Runs that read wrongly: a drop with no complete map, changes aske
   const dropped = phoneTeamRun(afterFirstRead(plain, 'first', { state: 'settled', end: { kind: 'complete' } }, { rounds: [round(4, 'referee', 'closed')], cards: [card(4, 'referee', 'done', 'dropped')] }))!
   assert.deepEqual([dropped.landing, dropped.state], ['not-ready', 'done'])
   // The same Flow, and the person merged: landed, as before.
-  const merged = phoneTeamRun(afterFirstRead(plain, 'first', { state: 'settled', end: { kind: 'complete' } }, { rounds: [round(4, 'referee', 'closed')], cards: [card(4, 'referee', 'done', 'merged')] }))!
+  const merged = phoneTeamRun(afterFirstRead(plain, 'first', { state: 'settled', end: { kind: 'complete' } }, { rounds: [round(4, 'referee', 'closed')], cards: [confirmedMerge()] }))!
   assert.deepEqual([merged.landing, merged.state], ['landed', 'done'])
   // The person sent it back to the writer, and the Run stopped before that round opened.
   const back = flowOf([READER('first'), referee], [toFirst, toRef, '  - { id: again, on: referee, when: { any: [changes] }, then: { role: writer, title: Answer the person } }'], '')
@@ -735,10 +797,10 @@ test('the Teams card path and the plan share the declared step order', () => {
   })!
   assert.deepEqual(under.path, [
     { name: 'Writer', state: 'done' }, { name: 'Verify', state: 'working' },
-    { name: 'Reviewer', state: 'future' }, { name: 'Referee', state: 'future' },
+    { name: 'Reviewer', state: 'future' }, { name: 'Merge the reviewed change', state: 'future' },
   ], 'desktop done → done, current → working, future → future')
   assert.deepEqual(under.plan, {
-    steps: [{ name: 'Writer', kind: 'agent' }, { name: 'Verify', kind: 'check' }, { name: 'Reviewer', kind: 'agent' }, { name: 'Referee', kind: 'person' }],
+    steps: [{ name: 'Writer', kind: 'agent' }, { name: 'Verify', kind: 'check' }, { name: 'Reviewer', kind: 'agent' }, { name: 'Merge the reviewed change', kind: 'person' }],
     links: [{ from: 0, to: 1, word: 'committed' }, { from: 1, to: 2, word: 'pass' },
       { from: 2, to: 0, word: 'request-changes' }, { from: 2, to: 3, word: 'approve' }],
     start: 0,

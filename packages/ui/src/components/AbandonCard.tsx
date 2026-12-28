@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FlowExecution, Intent } from '@harnessdesk/protocol'
 import { ActionError, Button, ConfirmDialog, Dialog } from '../design'
-import { abandonable, abandonEffect } from '../lib/needs-you'
+import { abandonable, abandonEffect, endsWithoutMerging } from '../lib/needs-you'
 import { sanitizeText } from '../lib/sanitize'
 
 /**
@@ -63,15 +63,17 @@ const AbandonQuestion = ({ execution, cards, card, holder, onAbandon, onStop }: 
     </Dialog>}
   </>
   const who = holder ? sanitizeText(holder) : null
+  const endsRun = endsWithoutMerging(card, execution)
+  const label = endsRun ? 'End run without merging' : 'Abandon card'
   return (
     <>
       <Button variant="outline" title={execution.state !== 'running' ? 'Releases this card on the board; no further step starts.' : undefined}
-        onClick={() => { setProblem(null); setAsking(true) }}>Abandon card…</Button>
+        onClick={() => { setProblem(null); setAsking(true) }}>{label}…</Button>
       {asking && (
         <ConfirmDialog
-          title={`Abandon card #${card.id}?`}
-          confirmLabel="Abandon card" cancelLabel="Keep it"
-          busy={busy} busyLabel="Abandoning…" pending={problem !== null}
+          title={endsRun ? 'End this run without merging?' : `Abandon card #${card.id}?`}
+          confirmLabel={label} cancelLabel="Keep it"
+          busy={busy} busyLabel={endsRun ? 'Ending run…' : 'Abandoning…'} pending={problem !== null}
           onConfirm={() => void confirm()} onCancel={() => setAsking(false)}
         >
           <div className="flex flex-col gap-2">

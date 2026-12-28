@@ -588,8 +588,11 @@ test('a model that can start helpers makes write asked: they are not shown to ke
   const multi = { models: [{ id: 'gpt-6.2-sol', multiAgentVersion: 'v1' }] } as unknown as Pick<Catalog, 'models'>
   assert.equal(writeRootsReadback(started(), multi, false).helpers, 'unknown')
 })
-test('the write control sets the person as reviewer, needs the working folder, and says what turning a folder off does', () => {
-  assert.deepEqual(CODEX_GRANT_CONTROLS.write.settings, [{ option: 'approvalsReviewer', value: 'user' }])
+test('the write control sets the approval policy and reviewer, needs the working folder, and says what turning a folder off does', () => {
+  assert.deepEqual(CODEX_GRANT_CONTROLS.write.settings, [
+    { option: 'approvalsReviewer', value: 'user' },
+    { option: 'approvals', value: 'on-request' },
+  ])
   assert.equal(CODEX_GRANT_CONTROLS.write.includesCwd, true)
   assert.equal(CODEX_GRANT_CONTROLS.write.folderOff, 'Turning this off removes this folder for this agent.')
 })

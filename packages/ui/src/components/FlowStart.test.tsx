@@ -10,7 +10,7 @@ import { emptySnapshot } from '../state/snapshot'
 import type { AppStore } from '../state/store'
 import { FlowPreviewReport, FlowStart, IndependentAnswers, type FlowChoice } from './FlowStart'
 import { TEAM_START_POLICIES } from '../preview/team-start-fixture'
-import { withAttemptCheck, withComparisonJudge } from '../lib/team-start'
+import { withAttemptCheck, withComparisonJudge, withTeamReviewCheck } from '../lib/team-start'
 import { CONTEST_START_POLICY } from '../lib/contest-start-fixture'
 import { canvasDOM } from '../test/flow-canvas-dom'
 
@@ -270,7 +270,7 @@ it('adds an installed runtime from a seat that requires held access without seat
   expect(onPolicy).not.toHaveBeenCalled()
 })
 
-it('names the model the agent’s own configuration starts a Seat with, not the catalogue default (#2323)', async () => {
+it('names the agent’s starting model and marks its starting effort as the default', async () => {
   const policy = TEAM_START_POLICIES['fix-and-review']
   const theStore = store({ entries: [], source: () => '', preview: emptyPreview,
     runtimes: [{ id: 'gamma', presentation: { name: 'Gamma' } } as never] })
@@ -279,13 +279,12 @@ it('names the model the agent’s own configuration starts a Seat with, not the 
     { id: 'sol-2', displayName: 'Sol 2', hidden: false, reasoningLevels: [], supportsImages: false },
   ])
   const note = 'Your configuration names sol-2.'
-  Object.assign(theStore, { startModelFor: vi.fn().mockResolvedValue({ model: 'sol-2', note }) })
+  Object.assign(theStore, { startModelFor: vi.fn().mockResolvedValue({ model: 'sol-2', effortLabel: 'Max', note }) })
   await act(async () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" onChange={() => {}} team={{ flow: policy, template: policy,
     preview: { ...emptyPreview(), seats: [seat('writer', false)] }, roster: new Map(), vars: {}, onVar: () => {}, onReadingChange: () => {}, onPolicy: () => {},
   }} /></StoreProvider>))
   expect(theStore.startModelFor).toHaveBeenCalledWith('gamma', '/repo')
-  expect(container.querySelector('[aria-label="Configure Writes"]')?.textContent).toContain('Gamma · Sol 2')
-  expect(container.querySelector('[aria-label="Configure Writes"]')?.textContent).not.toContain('Sol 1')
+  expect(container.querySelector('[aria-label="Configure Writes"]')?.textContent).toBe('Gamma · Sol 2 · Max (default)')
   await openConfiguration('Writes')
   expect(document.querySelector('[aria-label="Writes configuration"]')?.textContent).toContain(note)
 })
@@ -305,7 +304,7 @@ it('shows pinned model and effort from the automatic winner without making the r
     preview: { ...emptyPreview(), seats: [{ ...writer, plan: { ...writer.plan, candidates: [candidate({ seat: pinned, state: 'taken', reason: null })] } }] },
     roster: new Map(), vars: {}, onVar: () => {}, onReadingChange: () => {}, onPolicy,
   }} /></StoreProvider>))
-  expect(container.querySelector('[aria-label="Configure Writes"]')?.textContent).toContain('Gamma · Pinned model')
+  expect(container.querySelector('[aria-label="Configure Writes"]')?.textContent).toBe('Gamma · Pinned model · High')
   // A Seat that names its model does not ask the agent what it starts with (#2524).
   expect(theStore.startModelFor).not.toHaveBeenCalled()
   await openConfiguration('Writes')
@@ -550,9 +549,9 @@ it('keeps a saved custom check’s success and incoming guards through clearing,
   await act(async () => {})
 })
 
-it('the review options preserve the review cap and require recorded approval before automatic merging', async () => {
-  const flow: import('@harnessdesk/protocol').FlowPolicy = TEAM_START_POLICIES['fix-and-review']
-  let current = flow
+it.each([false, true])('the review options preserve the review cap and merge guards with a check enabled %s', async checked => {
+  const flow = TEAM_START_POLICIES['fix-and-review']
+  let current: FlowPolicy = checked ? withTeamReviewCheck(flow, 'pnpm test') : flow
   const onPolicy = vi.fn((next: import('@harnessdesk/protocol').FlowPolicy) => { current = next; paint() })
   const theStore = store({ entries: [], source: () => '', preview: emptyPreview, runtimes: [{ id: 'gamma', presentation: { name: 'Gamma' } } as never] })
   const paint = () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" onChange={() => {}} team={{ flow: current, template: flow, preview: emptyPreview(), roster: new Map(), vars: {}, onVar: () => {}, onReadingChange: () => {}, onPolicy }} /></StoreProvider>)
@@ -560,14 +559,16 @@ it('the review options preserve the review cap and require recorded approval bef
   const press = (label: string) => act(() => [...container.querySelectorAll('button')].find(one => one.textContent === label)!.click())
   for (const rounds of [1, 2, 3]) {
     press(String(rounds))
-    expect(onPolicy.mock.lastCall?.[0].budget?.rounds).toBe(rounds * 2 + 1)
+    expect(onPolicy.mock.lastCall?.[0].budget?.rounds).toBe(rounds * (checked ? 3 : 2) + 1)
   }
   press('Merge it')
   const automatic = onPolicy.mock.lastCall?.[0] as import('@harnessdesk/protocol').FlowPolicy
   expect(automatic.roles.find(role => role.id === 'referee')).toMatchObject({ kind: 'agent', uses: ['merger'], grant: 'merge' })
-  expect(automatic.rules.find(rule => rule.then.role === 'referee')?.when).toEqual({ evidence: [{ review: 'approve' }, { pr: 'open' }] })
+  const checkGuard = checked ? [{ check: 'verify' }] : []
+  expect(automatic.rules.find(rule => rule.then.role === 'referee')?.when).toEqual({ evidence: [{ review: 'approve' }, { pr: 'open' }, ...checkGuard] })
   press('Wait for me')
   expect(onPolicy.mock.lastCall?.[0].roles.find(role => role.id === 'referee')).toMatchObject({ kind: 'person' })
+  expect(current.rules.find(rule => rule.then.role === 'referee')?.when).toEqual({ every: ['approve'], evidence: [{ review: 'approve' }, ...checkGuard] })
 })
 
 it('keeps a mechanically checked review on its declared path to a person', () => {
@@ -585,7 +586,7 @@ it('keeps required extra variables visible and disabled while a compact form is 
   const flow = { ...TEAM_START_POLICIES['fix-and-review'], inputs: [{ id: 'ticket', label: 'Ticket', default: '42' }] }
   const theStore = store({ entries: [], source: () => '', preview: emptyPreview, runtimes: [{ id: 'gamma', presentation: { name: 'Gamma' } } as never] })
   act(() => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" onChange={() => {}} team={{ flow, template: flow, preview: emptyPreview(), roster: new Map(), vars: { ticket: '42' }, disabled: true, onVar: () => {}, onReadingChange: () => {}, onPolicy: () => {} }} /></StoreProvider>))
-  const input = container.querySelector<HTMLInputElement>('input')!
+  const input = Array.from(container.querySelectorAll('input')).find(input => input.value === '42')!
   expect(input.disabled).toBe(true)
   expect(input.closest('[hidden]')).toBeNull()
 })

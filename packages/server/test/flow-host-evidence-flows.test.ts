@@ -67,11 +67,16 @@ test('the mechanical contest flow reaches its end', E2E, async (t) => {
   await assert.rejects(readFile(join(d.root, 'script', 'flow-contest.sh')), { code: 'ENOENT' })
   const run = await start(d, await shipped(d, 'mechanical-contest'), TASK)
   const competitors = await claimed(d, run.goal, 'competitor', 2)
-  for (const [index, card] of competitors.entries()) await write(d, card, `attempt ${index + 1}`)
+  const [first, second] = competitors
+  const made = await write(d, first!, 'attempt 1')
+  // Even one that started from the other is an attempt beside it, not its repair.
+  await git(cwdOf(d, second!), 'reset', '-q', '--hard', made)
+  await write(d, second!, 'attempt 2')
   await person(d, run.goal, 'referee', 'merged')
   const done = await settled(d, run.id)
   assert.deepEqual(done.rounds.map(one => one.role), ['competitor', 'referee'])
   assert.equal(done.operations.some(one => one.kind === 'check'), false)
+  assert.equal(await d.host.call('flow/branch-work', { run: run.id }), null)
 })
 
 test('the staged relay flow reaches its end', E2E, async (t) => {
@@ -82,6 +87,83 @@ test('the staged relay flow reaches its end', E2E, async (t) => {
   await review(d, (await claimed(d, run.goal, 'test_review', 1))[0]!, 'approve')
   await person(d, run.goal, 'ship', 'shipped')
   await settled(d, run.id)
+})
+
+test('a finished plain person step offers the Team revision until it reaches the destination', E2E, async (t) => {
+  const d = await desk(t)
+  const base = await git(d.root, 'rev-parse', 'main')
+  const run = await start(d, `
+version: 2
+name: Finish a change
+inputs:
+  work: { label: Work }
+roles:
+  writer: { kind: agent, uses: implementer, grant: edit }
+  referee: { kind: person, outcomes: [merged, dropped] }
+complete: { referee: [merged, dropped] }
+seed: { role: writer, title: "{{work}}" }
+rules:
+  - id: ask
+    on: writer
+    then: { role: referee, title: Finish the change }
+`, { work: TASK.task })
+  const revision = await write(d, (await claimed(d, run.goal, 'writer', 1))[0]!, 'written', 'committed')
+  const card = await person(d, run.goal, 'referee', 'merged')
+  const done = await settled(d, run.id)
+  assert.equal((await board(d, run.goal)).find(one => one.id === card.id)?.outcome, 'merged')
+  assert.match(done.reason ?? '', /answered approved/)
+  assert.equal(await git(d.root, 'rev-parse', 'main'), base)
+  const work = await d.host.call('flow/branch-work', { run: run.id })
+  assert.deepEqual(work, { branch: 'work', revision, destination: 'main', base })
+  await assert.rejects(d.host.call('flow/branch-work/merge', { run: run.id, ...work!, base: revision }), /destination changed/)
+  assert.equal(await git(d.root, 'rev-parse', 'main'), base)
+  await git(d.root, 'commit', '--allow-empty', '-m', 'Later work on the branch')
+  const later = await git(d.root, 'rev-parse', 'work')
+  assert.deepEqual(await d.host.call('flow/branch-work/merge', { run: run.id, ...work! }), { branch: 'main', commit: revision })
+  assert.equal(await git(d.root, 'rev-parse', 'main'), revision)
+  assert.equal(await git(d.root, 'rev-parse', 'work'), later)
+  assert.equal(await git(d.root, 'branch', '--show-current'), 'work')
+  assert.equal(await d.host.call('flow/branch-work', { run: run.id }), null)
+  await assert.rejects(d.host.call('flow/branch-work/merge', { run: run.id, ...work! }), /destination changed/)
+})
+
+for (const answered of ['merged', 'dropped']) test(`a repair on a branch of its own is offered with the work it goes on from (${answered})`, E2E, async (t) => {
+  const d = await desk(t)
+  const run = await start(d, `
+version: 2
+name: Finish a change
+inputs:
+  work: { label: Work }
+roles:
+  writer: { kind: agent, uses: implementer, grant: edit }
+  repair: { kind: agent, uses: implementer, grant: edit }
+  referee: { kind: person, outcomes: [merged, dropped] }
+complete: { referee: [merged, dropped] }
+seed: { role: writer, title: "{{work}}" }
+rules:
+  - id: again
+    on: writer
+    then: { role: repair, title: Answer the review }
+  - id: ask
+    on: repair
+    then: { role: referee, title: Finish the change }
+`, { work: TASK.task })
+  const first = await write(d, (await claimed(d, run.goal, 'writer', 1))[0]!, 'written', 'committed')
+  const repair = (await claimed(d, run.goal, 'repair', 1))[0]!
+  await git(cwdOf(d, repair), 'checkout', '-q', '-b', 'repair')
+  const revision = await write(d, repair, 'repaired', 'committed')
+  await person(d, run.goal, 'referee', answered)
+  await settled(d, run.id)
+  if (answered === 'dropped') return assert.equal(await d.host.call('flow/branch-work', { run: run.id }), null)
+  const work = await d.host.call('flow/branch-work', { run: run.id })
+  // The project was on `work` when the Run started, so that is where the repair goes back to.
+  assert.deepEqual(work, { branch: 'repair', revision, destination: 'work', base: first })
+  // The same files on the destination under another commit, as a squash leaves them: nothing is left to merge.
+  await git(d.root, 'branch', '-f', 'work', await git(d.root, 'commit-tree', `${revision}^{tree}`, '-p', first, '-m', 'Squashed'))
+  assert.equal(await d.host.call('flow/branch-work', { run: run.id }), null)
+  await git(d.root, 'branch', '-f', 'work', first)
+  assert.deepEqual(await d.host.call('flow/branch-work/merge', { run: run.id, ...work! }), { branch: 'work', commit: revision })
+  assert.equal(await d.host.call('flow/branch-work', { run: run.id }), null)
 })
 
 for (const merge of [false, true]) test(`Write and review offers the reviewed attempt on the shared merge destination (${merge ? 'Merge' : 'I merged it'})`, E2E, async (t) => {
@@ -144,13 +226,14 @@ test('Write and review on the project\'s own branch asks for an answer, not a me
   await settled(d, run.id)
   const answered = (await board(d, run.goal)).find(card => card.id === handoff.id)!
   assert.equal(answered.outcome, 'merged', 'the word a Flow routes on')
-  assert.equal(shownOutcome(answered), 'approved', 'the word a person is told, since nothing was merged')
+  assert.equal(shownOutcome(answered, true), 'approved', 'the word a person is told, since nothing was merged')
   const said = (await d.host.call('team/state', { room: run.goal }) as { channel: readonly { kind: string; intent?: number; signal?: string; detail?: string | null }[] }).channel
     .find((one) => one.kind === 'signal' && one.signal === 'completed' && one.intent === handoff.id)
   assert.equal(said?.detail, 'you answered approved', 'and what the Team’s chat keeps')
   const { reason } = await d.host.call('flow/execution', { run: run.id }) as { reason: string | null }
   assert.match(reason ?? '', /answered approved; /, 'and the reason the Run ended says the same')
   assert.equal(await git(d.root, 'rev-parse', 'main'), head, 'the branch is where the writer left it')
+  assert.equal(await d.host.call('flow/branch-work', { run: run.id }), null)
 })
 
 test('Write and review offers another review when the branch moved after the approval', E2E, async (t) => {
@@ -205,7 +288,45 @@ test('Write and review offers another review when the branch moved after the app
   await d.host.call('flow/review/decide', { run: run.id, card: again.id, candidate: settledCandidate!.id, verdict: 'dropped' })
   const done = await settled(d, run.id)
   assert.deepEqual(done.rounds.map((one) => one.role), ['writer', 'reviewer', 'referee', 'reviewer', 'referee'])
-  assert.equal(done.findings?.closedRounds.length, 5, 'every round, the set-aside referee included, counts against the budget')
+  assert.equal(done.findings?.closedRounds.length, 5, 'every round stays in the record')
+  assert.deepEqual(done.rounds.map(one => one.personRequested), [undefined, undefined, 3, 3, 3])
+})
+
+test('a person can send the reviewed change back at the round limit and the writer and reviewer take another pass', E2E, async t => {
+  const d = await desk(t)
+  const implementer = await readFile(join(builtinAgentRoot(), 'implementer', 'AGENT.md'), 'utf8')
+  await writeFile(join(d.stateDir, 'agents', 'implementer', 'AGENT.md'), implementer.replace(/^prefer:.*$/m, 'prefer: [fake]'))
+  const orders: string[] = []
+  for (const runtime of d.runtimes) runtime.onSend = (session, text, opts) => {
+    orders.push(text)
+    if (opts?.recordAs === 'notice' && !text.includes('Card #')) setTimeout(() => session.finish(), 0)
+  }
+  const flow = (await shipped(d, 'fix-and-review')).replace('rounds: 7', 'rounds: 3')
+  const run = await start(d, flow, { work: TASK.task })
+  const first = (await claimed(d, run.goal, 'writer', 1))[0]!
+  const approved = await write(d, first, 'first change', 'committed')
+  await review(d, (await claimed(d, run.goal, 'reviewer', 1))[0]!, 'approve')
+  const gate = () => whenChanged(d, async () => (await board(d, run.goal)).find(card => card.role === 'referee' && card.state === 'open') ?? null, 'the person’s merge decision')
+  const original = await gate()
+  const feedback = 'Keep {{work}} literal.\n  Handle the retry error before merging.'
+  await d.host.call('flow/review/again', { run: run.id, card: original.id, feedback })
+  const writer = (await claimed(d, run.goal, 'writer', 1))[0]!
+  assert.deepEqual(writer.dependsOn, [first.id])
+  assert.equal(await git(cwdOf(d, writer), 'rev-parse', 'HEAD'), approved)
+  assert.equal(writer.personAdditions, feedback)
+  const order = await whenChanged(d, () => orders.find(text => text.includes(`Card #${writer.id} `)) ?? null, 'the writer’s revision order')
+  assert.ok(order.includes(feedback))
+  const revised = await write(d, writer, 'revised change', 'committed')
+  await review(d, (await claimed(d, run.goal, 'reviewer', 1))[0]!, 'approve', revised)
+  const next = await gate()
+  assert.notEqual(next.id, original.id)
+  assert.ok(next.detail?.includes(revised.slice(0, 7)))
+  const [attempt] = await d.host.call('flow/review/candidates', { run: run.id, card: next.id })
+  await d.host.call('flow/review/decide', { run: run.id, card: next.id, candidate: attempt!.id, verdict: 'dropped' })
+  const done = await settled(d, run.id)
+  assert.deepEqual(done.rounds.map(one => one.role), ['writer', 'reviewer', 'referee', 'writer', 'reviewer', 'referee'])
+  assert.deepEqual(done.rounds.map(one => one.personRequested), [undefined, undefined, 3, 3, 3, 3])
+  assert.equal(done.findings?.budget.rounds, 3)
 })
 
 test('every flow that ships is one the flow-host-evidence files run to its end', async () => {

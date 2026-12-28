@@ -24,6 +24,7 @@ import {
   NoticeCard,
   NoticeStrip,
   showToast,
+  toast,
   type InboxMessage,
   type NoticeAct,
   type NoticeMessage,
@@ -56,8 +57,13 @@ export const Notices = () => {
   const store = useStore()
   const notices = useSnapshot().notices
 
+  // The queue is already empty by the time a toast on screen is withdrawn.
+  useEffect(() => store.onNoticeWithdrawn?.(subject => toast.dismiss(subject)), [store])
+
   useEffect(() => {
     for (const notice of notices) {
+      // Withdrawn after this render: shown now, nothing would take it away again.
+      if (!store.getSnapshot().notices.includes(notice)) continue
       if (notice.class !== 'result') { store.dismissNotice(notice.id); continue }
       showToast(
         {
@@ -82,7 +88,7 @@ export const Notices = () => {
       // unless its kind was muted. One that waits for an answer is not copied.
       const kind = `toast:${notice.level}`
       if (notice.level !== 'info' && !notice.action && !store.getSnapshot().noticePolicy.muted.includes(kind)) {
-        store.keep({ id: `toast:${notice.level}:${notice.message}`, kind, tone: TOAST_TONE[notice.level] ?? 'neutral', title: shortenNoticeText(notice.message, store.getSnapshot().home), at: Date.now() })
+        store.keep({ id: notice.subject ?? `toast:${notice.level}:${notice.message}`, kind, tone: TOAST_TONE[notice.level] ?? 'neutral', title: shortenNoticeText(notice.message, store.getSnapshot().home), at: Date.now() })
       }
       store.dismissNotice(notice.id)
     }
@@ -302,7 +308,7 @@ const useStanding = (): Standing | null => {
         ...(health.remediation ? { body: <Prose text={health.remediation} />, inboxBody: plainWords(health.remediation) } : {}),
       }
     }
-    if (runtime.capabilities.account && account && account.accounts.length === 0 && !account.unchecked) {
+    if (runtime.capabilities.account && account && account.accounts.length === 0 && !account.unchecked && !account.signInNotRequired) {
       const driveable = account.signInMethods.some((method) => method.flow !== 'external')
       const command = runtime.presentation.signIn?.command
       return {
@@ -931,7 +937,7 @@ const heldStrip = (
   return shown.length === 0 ? ref.current : null
 }
 
-/** The card at the foot of the sidebar: offers and news that can wait. */
+/** The sidebar card for offers and news that can wait. */
 export const SidebarNotices = () => {
   const store = useStore()
   const snapshot = useSnapshot()

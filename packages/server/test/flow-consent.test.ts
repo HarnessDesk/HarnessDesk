@@ -497,7 +497,8 @@ for (const mode of ['disable', 'proposal', 'reload'] as const) test(`installed p
   const providers = new PluginFlows()
   const { consent, hostSteps, state } = setup()
   const rig = await goalRig(t, { executionOptions: { hostSteps } })
-  const refresh = () => providers.refresh(host.plugins(), host.list('flow'), host.list('job'), plugin => { void rig.flows.providerLost(plugin) })
+  const lost: Promise<void>[] = []
+  const refresh = () => providers.refresh(host.plugins(), host.list('flow'), host.list('job'), plugin => { lost.push(rig.flows.providerLost(plugin)) })
   refresh()
   t.after(host.subscribe(refresh))
   const selected = providers.rows()[0]!
@@ -526,6 +527,9 @@ for (const mode of ['disable', 'proposal', 'reload'] as const) test(`installed p
   }
   assert.deepEqual(observed, { asks: 0, available: false, state: 'stopped' })
   assert.equal(state.launches, 0)
+  // What a lost provider stops is still being written down: let it finish before the folder goes.
+  await Promise.all(lost)
+  await rig.executions.idle()
 })
 
 test('restart withdraws a prepared-only reservation without deciding it or creating a grant', async t => {

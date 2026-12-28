@@ -16,6 +16,7 @@ export const allowanceOfReport = (report: UsageReport | null, now: number): 'ava
   if (!report) return 'unknown'
   // A spent allowance that on-demand overage with room covers still takes a turn (#2319).
   if (report.reached !== null || report.lanes.some((lane) => laneDecides(lane) && lane.usedPercent >= 100 && overageCovering(lane, report.lanes) === null)) return 'spent'
+  if (report.stale === 'reset' || (report.fetchedAt <= 0 && !hasReading(report))) return 'unknown'
   if (now - report.fetchedAt > report.staleAfterMs) return 'unknown'
   if (onlyUnusedModels(report.lanes)) return 'unknown'
   return !report.credits && !report.lanes.some(laneDecides) && (report.error || report.lanes.length > 0) ? 'unknown' : 'available'

@@ -189,10 +189,12 @@ for (const theme of ['light', 'dark'] as const) {
     const row = steps.locator('[data-step-row="reviewer"]')
     await expect(row.locator('[data-slot="list-row-subtitle"]')).toContainText('request-changes')
     await expect(row.locator('[data-slot="list-row-trail"]')).toContainText('1 run')
+    // A step one agent holds opens that agent's conversation; the Run keeps its place behind it.
     await flowNode.click()
-    await expect(flowNode).toHaveAttribute('data-selected', 'true')
+    await expect(frame.getByRole('tab', { name: 'Chat', exact: true })).toHaveAttribute('aria-selected', 'true')
     await expect((await teamDetails(frame)).locator('[data-slot="run-inspector"]')).toHaveCount(0)
     await expect((await teamDetails(frame)).getByText('Seats', { exact: true })).toBeVisible()
+    await selectTeamPage(frame, 'run')
     await selectRunView(frame, 'Timeline')
     await main.locator('[data-row="card-3-3"]').click()
     await expect(timelineSteps.locator('[data-row="card-3-3"]')).toHaveAttribute('data-selected', 'true')

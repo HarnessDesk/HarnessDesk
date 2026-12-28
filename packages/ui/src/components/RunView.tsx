@@ -6,6 +6,7 @@ import { commitDate } from '../lib/git-refs'
 import { type RunTimelineInput, type RunTimelineRow, type runTimeline } from '../lib/run-timeline'
 import { runReasonWords } from '../lib/run-reason'
 import { shownRow } from '../lib/flow-overlay'
+import { stepDoor } from '../lib/needs-you'
 import { ownStopReason, runStopper, stoppedLine, stoppedTitle, stoppedWords } from '@harnessdesk/client/views'
 import { sanitizeHtml, sanitizeText } from '../lib/sanitize'
 import { doingLine, type DoingLine } from '../lib/team-overview'
@@ -16,6 +17,7 @@ import { RunRoundCards, type SeatName } from './RunRoundCards'
 import { mayBeDocument } from '../state/committed-document'
 import { formatDuration } from '../lib/duration'
 import { RunSteps } from './RunSteps'
+import { RunBranchEnding } from './RunBranchEnding'
 import styles from './RunView.module.css'
 
 const words = (value: string): string => {
@@ -28,13 +30,15 @@ const words = (value: string): string => {
 export type RunViewTab = 'timeline' | 'flow'
 
 /** Read-only story. Selection belongs to the caller for the later inspector. */
-export const RunView = ({ home, model, execution, stepsInput, attemptsRead, faceTints, timelineDetail, selectedRow, selectedRows, onSelect, faces, seatNames, doing, pending = false, problem, onRetry, flow, view, onRunAgain, onWrap, onBoard, onReviewCheck, onDetails, unified = false, lead, introduction, recordRequest }: {
+export const RunView = ({ home, model, execution, stepsInput, attemptsRead, faceTints, timelineDetail, selectedRow, selectedRows, onSelect, faces, seatNames, doing, pending = false, problem, onRetry, flow, view, onRunAgain, onDecideFindings, onWrap, onBoard, onReviewCheck, onDetails, continuationAction, unified = false, lead, introduction, recordRequest, branchRoot }: {
   /** A Team reads its recorded path and recent events together. Other Run surfaces retain their view choice. */
   unified?: boolean
   recordRequest?: number
   /** What must be answered before the Run is read — a stopped seat's question — first, above the Flow. */
   lead?: ReactNode
   introduction?: ReactNode
+  /** The current open Team's folder, where its finished revision can be reviewed. */
+  branchRoot?: string
   home?: string | null
   stepsInput?: RunTimelineInput
   attemptsRead?: 'reading' | 'failed'
@@ -66,9 +70,11 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
   /** The parent permission boundary supplies its truthful refusal. */
   stopRefusal?: string | null
   onRunAgain?: () => void
+  onDecideFindings?: (() => void) | undefined
   onWrap?: () => void
   onBoard?: () => void
   onReviewCheck?: () => void
+  continuationAction?: ReactNode
   runChooser?: ReactNode
   /** Opens the Run summary from its header tool row. */
   onDetails?: () => void
@@ -109,16 +115,21 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
   const header = model.header
   const ending = model.rows.find(row => row.kind === 'end')
   const waiting = !header.end ? model.rows.find(row => row.kind === 'person' && row.attention) : undefined
+  const waitingCard = waiting && stepsInput?.cards.find(card => card.id === waiting.card)
+  const waitingDoor = waitingCard ? stepDoor(waitingCard, execution) : null
   const needsYou = header.needsYou || Boolean(waiting)
   const need = waiting ?? ending ?? model.rows.find(row => row.attention)
-  const endActions = (primary = false) => header.end ? <>
+  const decideFindings = onDecideFindings && <Button size="sm" onClick={onDecideFindings}>Decide findings</Button>
+  const endActions = (primary = false) => stepsInput?.continued ? continuationAction : decideFindings || (header.end ? <>
     {(header.end.kind === 'complete' || (execution && endedOnPersonAnswer(execution))) && onWrap && <Button size="sm" variant={primary ? "default" : "outline"} onClick={onWrap}>Wrap</Button>}
     {header.interruptedCheck !== null && onReviewCheck ? <Button size="sm" variant={primary ? "default" : "outline"} onClick={onReviewCheck}>Review and run again…</Button>
       : onRunAgain ? <Button size="sm" variant={primary && header.end.kind !== 'complete' ? "default" : "outline"} onClick={onRunAgain}>Run again…</Button> : null}
     {header.end.kind === 'unrouted' && onBoard && <Button size="sm" variant="outline" onClick={onBoard}>Board</Button>}
-  </> : null
-  const needActions = header.end ? endActions(true) : waiting ? <Button onClick={() => onSelect(waiting.id)}>Answer…</Button>
-    : onDetails ? <Button onClick={onDetails}>Review details</Button> : null
+  </> : null)
+  const needActions = decideFindings || (header.end ? endActions(true) : waiting ? <Button onClick={() => onSelect(waiting.id)}>
+    {waitingDoor?.kind === 'review' && waitingDoor.merge ? 'Open review decision' : 'Answer…'}
+  </Button>
+    : onDetails ? <Button onClick={onDetails}>Review details</Button> : null)
   const round = Math.max(0, ...model.rows.flatMap(row => row.kind === 'round' && row.round !== null ? [row.round] : []))
   const steps: { row: typeof model.rows[number]; records: typeof model.rows }[] = []
   for (const row of model.rows) {
@@ -128,7 +139,7 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
   const stepState = (row: typeof model.rows[number], records: typeof model.rows): TimelineState => {
     if (row.kind === 'ahead') return 'pending'
     if (records.some(one => one.kind !== 'attempt' && ['fail', 'failed', 'timed out', 'did not finish', 'refused', 'withdrawn', 'expired', 'cancelled', 'interrupted'].includes(one.status?.toLowerCase() ?? ''))) return 'danger'
-    if (row.attention || records.some(one => one.attention) || (header.state === 'stalled' && row.kind === 'round' && row.round === round)) return 'warning'
+    if (row.attention || records.some(one => one.attention) || (!stepsInput?.continued && header.state === 'stalled' && row.kind === 'round' && row.round === round)) return 'warning'
     const recorded = execution?.rounds.find(one => one.n === row.round)
     if (header.state === 'running' && recorded?.state === 'waiting-evidence') return needsYou ? 'warning' : 'active'
     if (row.working || records.some(one => one.working)) return 'active'
@@ -222,8 +233,11 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
 
   }
   const endingTitle = !ending || quietEnding(ending.title) ? undefined : words(ending.title)
+  const endingSummary = <Banner measure={unified ? 'container' : 'column'} title={endingTitle} actions={endActions()}>
+    {stopper ? words(stoppedWords(stopper, endingReason(ending?.detail ?? null))) : endingDetail(ending?.detail ?? null)}
+  </Banner>
   // On the Team's own page the Flow above already shows every step done, so an ending with nothing to press adds nothing.
-  const endsQuietly = unified && header.end?.kind === 'complete' && endingTitle === undefined && !onWrap && !onRunAgain
+  const endsQuietly = unified && header.end?.kind === 'complete' && endingTitle === undefined && !onWrap && !onRunAgain && !continuationAction
     && !(header.interruptedCheck !== null && onReviewCheck)
   const latest = execution?.rounds.length ? Math.max(...execution.rounds.map(one => one.n)) : undefined
   const stepRecords = stepsInput ? <RunSteps doing={doing} recent={unified && !fullRecord ? 3 : undefined} input={stepsInput} selectedRow={selectedRow} selectedStep={selectedRow?.startsWith('step:') ? selectedRow.slice(5) : undefined} faces={faces} faceTints={faceTints} attemptsRead={attemptsRead} onSelect={onSelect}
@@ -246,9 +260,9 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
         {!unified && showing === 'flow' ? flow : <div data-slot="run-reading" className={styles.reading}><div data-slot="run-steps">
         {pending && <Text role="meta" as="div">Reading checks and findings…</Text>}
         {problem && <Banner tone="warning" title="Some Run details could not be read">{words(problem)}{onRetry && ' '}{onRetry && <Button variant="link" size="inline-link" onClick={onRetry}>Try again</Button>}</Banner>}
-        {stepsInput && header.end && !needsYou && !endsQuietly && <div data-slot="run-ending"><Banner measure={unified ? 'container' : 'column'} title={endingTitle} actions={endActions()}>
-          {stopper ? words(stoppedWords(stopper, endingReason(ending?.detail ?? null))) : endingDetail(ending?.detail ?? null)}
-        </Banner></div>}
+        {stepsInput && (header.end || stepsInput.continued) && !needsYou && !endsQuietly && <div data-slot="run-ending">{branchRoot && !stepsInput.continued && header.end?.kind === 'complete'
+          ? <RunBranchEnding key={header.run} run={header.run} root={branchRoot} actions={endActions()} fallback={endingSummary} />
+          : endingSummary}</div>}
         {unified && <Section level="heading" title={fullRecord ? "Timeline" : "Recent activity"} action={<Button variant="outline" size="sm" aria-expanded={fullRecord} onClick={() => setFullRecord(!fullRecord)}>{fullRecord ? "Recent activity" : "Full record"}</Button>}>{record}</Section>}
         {!unified && record}</div>
         {!model.rows.some(row => row.kind === 'round') && <EmptyState title="No rounds have opened yet" />}

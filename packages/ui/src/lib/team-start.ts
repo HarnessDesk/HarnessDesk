@@ -1,7 +1,8 @@
-import { narrower, type AgentEntry, type CeilingLevel, type FlowAgentRole, type FlowEntry, type FlowPolicy, type FlowPreviewSeat, type FlowProblem, type FlowSeat, type ModelInfo, type RuntimeId, type RuntimeInfo } from '@harnessdesk/protocol'
+import { narrower, supportsWriteReviewCheck, withWriteReviewCheck, writeReviewCheckOf, type AgentEntry, type CeilingLevel, type FlowAgentRole, type FlowEntry, type FlowPolicy, type FlowPreviewSeat, type FlowProblem, type FlowSeat, type ModelInfo, type RuntimeId, type RuntimeInfo } from '@harnessdesk/protocol'
 import { raceRoleId } from './flows'
 import { stepName } from './flow-model'
 import { hasEveryWord, meaningfulWords } from './search-words'
+import { boundedPosition, readGraphPositions, withGraphPositions } from './shapes'
 
 export const supportsComparisonJudge = (flow: FlowPolicy): boolean =>
   flow.roles.some(role => role.id === 'competitor' && role.kind === 'agent') &&
@@ -73,6 +74,21 @@ export const withAttemptCheck = (flow: FlowPolicy, template: FlowPolicy, command
   ] }
 }
 
+/** Keep the authored spacing when the optional check is inserted into the review plan. */
+export const withTeamReviewCheck = (flow: FlowPolicy, command: string): FlowPolicy => {
+  const next = withWriteReviewCheck(flow, command)
+  const before = writeReviewCheckOf(flow), after = writeReviewCheckOf(next)
+  if (Boolean(before) === Boolean(after)) return next
+  const { positions, invalid } = readGraphPositions(flow)
+  const writer = positions[flow.seed.role], gate = positions[before?.id ?? 'reviewer']
+  if (invalid || !writer || !gate || gate.x <= writer.x) return next
+  const stride = (gate.x - writer.x) * (after ? 1 : -1)
+  const moved = Object.fromEntries(Object.entries(positions).filter(([id]) => id !== before?.id).map(([id, point]) =>
+    [id, point.x >= gate.x ? boundedPosition(point.x + stride, point.y)! : point]))
+  if (after) moved[after.id] = gate
+  return withGraphPositions(next, moved)
+}
+
 /**
  * The ceiling a role's seats must hold: the role's grant, narrowed by its Agent's own ceiling when the roster has read
  * it. The same `ceilingWithin` the host's dry run weighs each candidate against.
@@ -119,7 +135,10 @@ export const firstUseDefaults = (policy: FlowPolicy, inputs: {
     })
     if (roles.some((role, index) => role !== next.roles[index])) next = { ...next, roles }
   }
-  if (inputs.checkCommand && supportsAttemptCheck(next) && !next.roles.some(role => role.kind === 'check')) next = withAttemptCheck(next, policy, inputs.checkCommand)
+  if (inputs.checkCommand && !next.roles.some(role => role.kind === 'check')) {
+    if (supportsAttemptCheck(next)) next = withAttemptCheck(next, policy, inputs.checkCommand)
+    else if (supportsWriteReviewCheck(next)) next = withTeamReviewCheck(next, inputs.checkCommand)
+  }
   return next
 }
 
@@ -281,7 +300,9 @@ export const withReviewHandoff = (flow: FlowPolicy, value: string): FlowPolicy =
       : { id: 'referee', kind: 'person', outcomes: ['merged', 'dropped'], review: true }),
     rules: flow.rules.map(rule => rule.then.role !== 'referee' ? rule : {
       ...rule,
-      when: value === 'merge' ? { evidence: [{ review: 'approve' }, { pr: 'open' }] } : { every: ['approve'], evidence: [{ review: 'approve' }] },
+      when: value === 'merge'
+        ? { evidence: [{ review: 'approve' }, { pr: 'open' }, ...(rule.when?.evidence?.filter(guard => 'check' in guard) ?? [])] }
+        : { every: ['approve'], evidence: [{ review: 'approve' }, ...(rule.when?.evidence?.filter(guard => 'check' in guard) ?? [])] },
       then: { ...rule.then,
         title: value === 'merge' ? 'Merge the reviewed pull request' : local ? 'Merge the reviewed change into {{merge.into}}' : 'Merge it — the reviewer approved',
         detail: value === 'merge' ? 'Merge only the approved revision after its required checks pass.' : local

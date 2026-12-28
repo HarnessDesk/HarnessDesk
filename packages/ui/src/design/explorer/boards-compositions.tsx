@@ -1,3 +1,4 @@
+import { PREVIEW_WAITING_FINDINGS } from '../../preview/findings-fixture'
 import { LeadAgentPickerSpecimen, LeadAvatarSpecimen, LeadContractSpecimen, LeadPlanFlowSpecimen, LeadTurnSpecimen, LeadWorkCardsSpecimen } from '../../preview/frames-lead'
 import { flowModel } from '../../lib/flow-model'
 import { PagePreview } from '../../preview/page-preview'
@@ -2873,7 +2874,7 @@ const FINDING_DECISION_CEILING_VIEW: FindingRunView = {
 const FINDING_DECISION_EXCEPTION_VIEW: FindingRunView = {
   ...FINDING_DECISION_CEILING_VIEW,
   round: 3, reason: 'Review the new regression or security finding before continuing.',
-  ceilingStop: false, stamp: 'catalogue-stamp-exception', pendingExceptions: ['finding-0007'],
+  ceilingStop: false, stamp: 'catalogue-stamp-exception', pendingExceptions: PREVIEW_WAITING_FINDINGS.map(one => one.id), waitingFindings: PREVIEW_WAITING_FINDINGS,
 }
 
 const FindingDecisionBoard = () => {
@@ -3555,7 +3556,7 @@ export const COMPOSITION_BOARDS: BoardSpec[] = [
   {
     id: 'run-controls',
     title: 'Run controls',
-    about: 'Abandoning a card, with the question that says first what the rule after its role will do, and answering a person’s step from the inspector — the production components.',
+    about: 'Abandoning a card, with the question that says first what the rule after its role will do, answering a person’s step from the inspector, and the branch a finished Team’s work is still on — the production components.',
     render: RunControlsBoard,
   },
   {
@@ -3731,7 +3732,7 @@ export const COMPOSITION_BOARDS: BoardSpec[] = [
   {
     id: 'finding-decision',
     title: 'FindingDecision · Decide this run',
-    about: 'The real dialog, in both states (#1083): a round-ceiling stop shows a 1-to-20 count next to "Authorise another round" that relabels the button and is the count the wire sends; every other stop keeps the plain single button, with no count field at all.',
+    about: 'The round-ceiling dialog authorises more rounds. Waiting findings show a title and file with a decision for each.',
     render: FindingDecisionBoard,
   },
   { id: 'popup-menu', title: 'Menu rows', about: 'One row renderer, with both whole-level icon policies.', render: () => <PopupMenuBoard /> },

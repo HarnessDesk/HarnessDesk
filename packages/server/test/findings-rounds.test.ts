@@ -2,9 +2,10 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import type { EvidenceRecord, EvidenceView, FindingSeries, FindingView } from '@harnessdesk/protocol'
+import { automaticRoundsClosed } from '@harnessdesk/protocol'
 
 import {
-  advanceProgress, closeSeries, decideLoop, progressKeys, QuestionDeadline, QUESTION_STOP, rejectedRepairs, type LoopSample,
+  advanceProgress, closeSeries, decideLoop, progressKeys, QuestionDeadline, QUESTION_STOP, rejectedRepairs, roundLimit, type LoopSample,
 } from '../src/findings/rounds.js'
 
 /*
@@ -31,6 +32,18 @@ test('ceiling wins over green merge', () => {
   assert.equal(third.reason, 'Round 3 ended with 0 open findings. To let it continue, open Findings and choose Authorise another round.')
   assert.equal(third.ceiling, true, 'the round-ceiling stop is the one a count past one may answer at once')
   assert.equal(decideLoop(sample({ closed: 1, unresolved: 2 })).next, 'continue')
+})
+
+test('a requested pass leaves the budgets for automatic rounds and rounds without progress intact', () => {
+  const rounds = [{ n: 1 }, { n: 2 }, { n: 3, personRequested: 3 }, { n: 4, personRequested: 3 }, { n: 5 }]
+  const closed = automaticRoundsClosed([1, 2, 3, 4], rounds)
+  const limit = roundLimit({ budget: { rounds: 2 }, extraRound: { after: 4, count: 1 } }, rounds)
+  assert.equal(closed, 2)
+  assert.equal(limit, 3)
+  assert.equal(decideLoop(sample({ closed, limit, personRequested: true, idle: 1, newProgress: false })).idle, 1)
+  const next = decideLoop(sample({ closed: automaticRoundsClosed([1, 2, 3, 4, 5], rounds), limit, idle: 1, newProgress: false }))
+  assert.deepEqual(next.budget, { which: 'rounds', used: 3 })
+  assert.equal(decideLoop(sample({ closed, limit, personRequested: true, pendingException: true })).next, 'person')
 })
 
 test('a round-ceiling stop, plain or with a review series, names the exact way past it: Authorise another round', () => {
@@ -144,23 +157,23 @@ test('ordinary later findings cannot grow baseline', () => {
   assert.equal(later.reviewedAt, B)
 })
 
-test('exception waits for person', () => {
+test('a blocking regression enters the blocker set and a blocking security claim waits', () => {
   const first = closeSeries(fresh(), { round: 2, at: A, raised: [], carried: [] })
   const later = closeSeries(first, { round: 4, at: B, raised: [raised('finding-sec', 'security'), raised('finding-reg', 'regression')], carried: [] })
-  assert.deepEqual(later.pending, ['finding-sec', 'finding-reg'], 'a model’s security label is a claim waiting for a person')
-  assert.deepEqual(later.exceptions, [], 'never admitted by itself')
+  assert.deepEqual(later.pending, ['finding-sec'], 'a model’s security label is a claim waiting for a person')
+  assert.deepEqual(later.exceptions, ['finding-reg'], 'a blocking regression goes back to the writer')
   assert.deepEqual(later.initial, [])
   const decision = decideLoop(sample({ closed: 2, limit: 10, pendingException: true }))
   assert.equal(decision.next, 'person')
   assert.equal(decision.reason, 'Review the new regression or security finding before continuing.')
 })
 
-test('a non-blocking security or regression claim waits for a person on any review', () => {
+test('the baseline includes first-review blocking security and the remaining security or regression claims wait', () => {
   const first = closeSeries(fresh(), {
     round: 2, at: A, carried: [],
     raised: [raised('finding-sec', 'security', false), raised('finding-reg', 'regression', false), raised('finding-nit', 'ordinary', false), raised('finding-blk', 'security', true)],
   })
-  assert.deepEqual(first.initial, ['finding-blk'], 'the blocking claim is the baseline, and is not also pending')
+  assert.deepEqual(first.initial, ['finding-blk'], 'a first-review blocking security finding is part of the baseline')
   assert.deepEqual(first.pending, ['finding-sec', 'finding-reg'], 'a reviewer’s blocking: false is not what drops it')
   assert.deepEqual(first.exceptions, [])
   const later = closeSeries(first, { round: 4, at: B, raised: [raised('finding-sec2', 'security', false), raised('finding-nit2', 'ordinary', false)], carried: [] })

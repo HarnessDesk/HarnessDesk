@@ -1,7 +1,7 @@
 import type { ScanProgress } from '@harnessdesk/protocol'
 import type { BrowserPageSize } from '@harnessdesk/protocol'
 import type { DeskFeature, DeskFeatureState } from '@harnessdesk/protocol'
-import { activeSegmentKey, canSwitchConversation, conversationHistory, segmentKey } from './conversation'
+import { activeSegmentKey, canSwitchConversation, conversationHistory, conversationPanels, segmentKey } from './conversation'
 import type { ConversationLineage } from '@harnessdesk/protocol'
 import type { Intent } from '@harnessdesk/protocol'
 import { sessionVisible } from './session-visible'
@@ -9,10 +9,11 @@ import { AdjacentReadChanges, preserveAdjacentLocal, reconcileAdjacentRead } fro
 import { isChatFolder, projectActionFolder, readChatsPreferences, recentWorkspace, requiresWorkspaceOpen, workspaceFolderAt, workspaceForActions } from '../lib/chats'
 import { newSessionRootOf } from '../lib/projects'
 import { isRuntimeNotRegistered, RUNTIME_NOT_ADDED } from '../lib/session-unavailable'
-import { decodeTerminalChunk, firstLocalUrl, lastPrintedLine } from '../lib/conversation-servers'
+import { browserRunUrl, decodeTerminalChunk, firstLocalUrl, lastPrintedLine, refusedServerListen } from '../lib/conversation-servers'
 import { cacheTextSize, cachedTextSize, isTextSize, stepTextSize, type TextSize } from '../lib/text-size'
 import { applicableLevels, draftCarriedOf, readCarriedLevels, withCarriedLevel } from '../lib/carried-levels'
 import { readLastModels, startingModel, withLastModel } from '../lib/last-models'
+import { selectedChoice } from '../lib/options'
 import { approvalsProjectOf, draftApprovalsOf, draftApprovalsProject, draftStartFolder, hostApprovalsIn, withStartingApprovals, type HostApprovals } from '../lib/folder-approvals'
 import { isGitNotInstalled } from '../lib/git-view'
 import { canIsolateDraft, keepsWorkspacePlace } from '../lib/draft-isolation'
@@ -460,7 +461,9 @@ export type {
   SeatRefusal,
   StoredCredential,
 } from './snapshot'
-import { Drafts, NEW_SESSION_DRAFT_KEY, UNSCOPED_RECOVERY_KEY, type NewRecoverableDraft, type RecoverableDraft } from './drafts'
+import { Drafts, newSessionDraftKey, UNSCOPED_RECOVERY_KEY, type NewRecoverableDraft, type RecoverableDraft } from './drafts'
+import type { DraftStartPlace, FailedStart } from '@harnessdesk/protocol'
+import { cacheFailedStart, clearCachedFailedStart, pendingFailedStarts } from './failed-start-cache'
 export type { RecoverableDraft } from './drafts'
 export { defaultRuntimeOf, emptySnapshot } from './snapshot'
 
@@ -475,6 +478,8 @@ const FORGOTTEN_FOLDERS_KEPT = 2000
 
 export type UnheldCeilings = 'seat' | 'refuse'
 
+type StartModel = { readonly model: string; readonly note: string | null; readonly effortLabel: string | null }
+
 interface TerminalOpenOptions {
   readonly session?: SessionKey
   readonly cwd?: string
@@ -482,6 +487,12 @@ interface TerminalOpenOptions {
   readonly size?: TerminalSize
   /** Adds the terminal's tab without selecting it: what the person was looking at stays in front. */
   readonly background?: boolean
+}
+
+interface EarlyTerminalOutput {
+  readonly text: string
+  readonly decoder: TextDecoder
+  readonly exitCode?: number
 }
 
 /**
@@ -497,6 +508,8 @@ interface ProjectOpening {
 interface WorkspaceDraft {
   readonly pane: Pane
   readonly handoff: AppSnapshot['draftHandoff']
+  readonly id: number
+  readonly key: SessionKey
 }
 
 interface OpenDraftOptions {
@@ -540,6 +553,11 @@ export class AppStore {
   #flowGeneration = 0
   /** Usage pushes land per runtime, before a slow sibling lets the batch reply return. */
   readonly #usageEvents = new Map<RuntimeId, number>()
+  /**
+   * Counts an agent's removals and additions, so an answer asked for before one is not kept after it. A sync does not
+   * count: a request made while the link was down is only sent, and answered, after the sync that reconnecting brings.
+   */
+  readonly #usageOwners = new Map<RuntimeId, number>()
 
   #keepCaptureHealth(health: import('@harnessdesk/protocol').CaptureHealth): void {
     if (health.revision < (this.#snapshot.provenanceRevision.get(health.project) ?? -1)) return
@@ -1999,6 +2017,12 @@ export class AppStore {
     })
     this.#snapshot = { ...this.#snapshot, recoverableDrafts: this.drafts.recoverableSnapshot() }
     this.drafts.onRecoverableChange(() => this.#patch({ recoverableDrafts: this.drafts.recoverableSnapshot() }))
+    const pending = pendingFailedStarts()
+    for (const [id, start] of pending) this.#failedStartChanges.set(id, start)
+    this.#snapshot = { ...this.#snapshot,
+      failedStarts: [...pending.values()].filter((start): start is FailedStart => start !== null),
+      pendingFailedStarts: new Map([...pending.keys()].map(id => [id, 'local' as const])),
+    }
     this.transport = new Transport(url, {
       onEvent: (runtime, event, fence) => this.#acceptTranscriptEvent(runtime, event, fence),
       onRequest: (method, params) => {
@@ -2124,8 +2148,7 @@ export class AppStore {
             }
           }
           for (const key of this.#transcriptTouches.keys()) if (!sessions.has(key)) this.#transcriptTouches.delete(key)
-          // Replaced, not merged: the host sends every queue that has anything
-          // in it, so one that is missing is one that has drained.
+          // Replaced by the host's current waiting replies and unconfirmed sends.
           const queues = new Map<SessionKey, SessionQueue>()
           for (const entry of Array.isArray(notification.params.queues) ? notification.params.queues : []) {
             queues.set(sessionKey(entry.runtime, entry.sessionId), entry.queue)
@@ -2231,6 +2254,7 @@ export class AppStore {
           this.#accountOwners.set(info.id, (this.#accountOwners.get(info.id) ?? 0) + 1)
           this.#historyRemovedRuntimes.delete(info.id)
           if (!this.#snapshot.runtimes.some((entry) => entry.id === info.id)) {
+            this.#usageOwners.set(info.id, (this.#usageOwners.get(info.id) ?? 0) + 1)
             this.#patch({ runtimes: [...this.#snapshot.runtimes, info] })
             const removedDefault = this.#removedDefault
             if (removedDefault?.runtime === info.id) {
@@ -2262,6 +2286,7 @@ export class AppStore {
           for (const key of this.#transcriptReceipts.keys()) if (splitSessionKey(key).runtime === runtime) this.#transcriptReceipts.delete(key)
           for (const key of this.#transcriptTouches.keys()) if (splitSessionKey(key).runtime === runtime) this.#transcriptTouches.delete(key)
           this.#accountOwners.set(runtime, (this.#accountOwners.get(runtime) ?? 0) + 1)
+          this.#usageOwners.set(runtime, (this.#usageOwners.get(runtime) ?? 0) + 1)
           // In-flight searches include this runtime's response. Invalidate
           // the request before filtering visible history so a late response
           // cannot put this runtime's rows back. A combined search is then
@@ -2296,6 +2321,8 @@ export class AppStore {
             historyLoading: searchQuery ? restartSearch : this.#historyPageChanges !== null,
             accountsByRuntime,
             healthByRuntime,
+            usage: this.#snapshot.usage.filter((report) => report.runtime !== runtime),
+            usageAsked: (this.#snapshot.usageAsked ?? []).filter((id) => id !== runtime),
             activeRuntime,
             defaultRuntime,
             historyIdentity: this.#snapshot.historyIdentity.filter((entry) => entry.runtime !== runtime),
@@ -2521,12 +2548,15 @@ export class AppStore {
           }
           // A press of the browser's Run is waiting for its terminal's id;
           // whatever is printed meanwhile is kept for it, bounded.
-          if (this.#earlyOutputHolds > 0 && notification.method === 'terminal/output') {
+          if (this.#earlyOutputHolds > 0) {
             const id = notification.params.terminalId
             const held = this.#earlyOutput.get(id)
             if (held !== undefined || this.#earlyOutput.size < 8) {
               const decoder = held?.decoder ?? new TextDecoder()
-              this.#earlyOutput.set(id, { decoder, text: ((held?.text ?? '') + decodeTerminalChunk(decoder, notification.params.data)).slice(-16_384) })
+              const entry = held ?? { decoder, text: '' }
+              this.#earlyOutput.set(id, notification.method === 'terminal/output'
+                ? { ...entry, text: (entry.text + decodeTerminalChunk(decoder, notification.params.data)).slice(-16_384) }
+                : { ...entry, exitCode: notification.params.exitCode })
             }
           }
         }
@@ -2562,6 +2592,7 @@ export class AppStore {
           this.seatCarryOn.reset()
         } else {
           this.#patch({ status })
+          if (previous !== 'open') void this.#restoreFailedStarts()
           if (previous === 'reconnecting') {
             this.#invalidateFlowCatalog()
             void this.#negotiateClock()
@@ -2630,6 +2661,9 @@ export class AppStore {
 
   async signInToHarnessDesk(): Promise<void> {
     await this.#updateHarnessDeskAccount(() => this.transport.request('account/signIn', {}))
+  }
+  async recoverHarnessDeskStorage(): Promise<void> {
+    await this.#updateHarnessDeskAccount(() => this.transport.request('account/recoverStorage', {}))
   }
   async openHarnessDeskSignIn(): Promise<void> {
     await this.#updateHarnessDeskAccount(() => this.transport.request('account/openSignIn', {}))
@@ -3243,16 +3277,19 @@ export class AppStore {
     this.#selectWork(view)
     return true
   }
-  #selectWork(request: WorkView): void {
+  #selectWork(request: WorkView, chatMember?: SessionKey): void {
     const remembered = focusedPane(this.#snapshot.layout).view
     // Opening a Team by identity returns to its remembered view; an explicit
     // history payload must instead be restored in full, even for the same room.
     const previous = [this.#snapshot.workbench.navigation.current, ...this.#snapshot.workbench.navigation.back.slice().reverse()]
       .find((entry) => entry.kind === 'work' && entry.view.kind === 'room' && request.kind === 'room' && entry.view.room === request.room)
-    const view = request.kind === 'room' && Object.keys(request).length === 2
+    const selected = request.kind === 'room' && Object.keys(request).length === 2
       ? remembered.kind === 'room' && remembered.room === request.room ? remembered
         : previous?.kind === 'work' ? previous.view : request
       : request
+    const view = chatMember !== undefined && selected.kind === 'room'
+      ? { ...selected, framePage: 'room' as const, chatLayout: 'thread' as const, chatMember }
+      : selected
     const main = (remembered.kind === 'conversation' || remembered.kind === 'room')
       && sameDestination(destinationOf(remembered), destinationOf(view)) ? this.#snapshot.layout
       : settleExpansion(singleConversation(onlyIn(this.#snapshot.layout, view)))
@@ -3334,7 +3371,7 @@ export class AppStore {
         const target = after.current
         if (target.kind === 'work' && target.view.kind === 'conversation' && target.view.session) {
           const { runtime, id } = splitSessionKey(target.view.session)
-          if (!await this.openSession(id, { runtime, reveal: false, preserveLayoutOnReadFailure: true })) {
+          if (!await this.openSession(id, { runtime, reveal: false, shown: true, preserveLayoutOnReadFailure: true })) {
             if (!stillSelected()) return
             this.#setWorkbench({ ...this.#snapshot.workbench, navigation: this.#withoutSessionHistory(target.view.session) })
             continue
@@ -3378,7 +3415,7 @@ export class AppStore {
         const target = after.current
         if (target.kind === 'work' && target.view.kind === 'conversation' && target.view.session) {
           const { runtime, id } = splitSessionKey(target.view.session)
-          if (!await this.openSession(id, { runtime, reveal: false, preserveLayoutOnReadFailure: true })) {
+          if (!await this.openSession(id, { runtime, reveal: false, shown: true, preserveLayoutOnReadFailure: true })) {
             if (!stillSelected()) return
             this.#setWorkbench({ ...this.#snapshot.workbench, navigation: this.#withoutSessionHistory(target.view.session) })
             skipped = true
@@ -3450,10 +3487,6 @@ export class AppStore {
       this.notice('warning', `Open this repository first: ${promptLinkRepoText(link.repo)}`)
       return 'unmatched'
     }
-    // Read before the pane turns into the draft (a conversation's composer
-    // leaving for it starts the draft empty) and again after (a new chat's
-    // composer already on screen keeps what it holds).
-    const before = this.drafts.live(NEW_SESSION_DRAFT_KEY)
     const matches = () => {
       const opened = workspaceFolderAt(this.#snapshot.workspace)
       return opened?.path === folder.path && (!folder.identity || opened.identity === folder.identity)
@@ -3477,25 +3510,19 @@ export class AppStore {
     if (!current()) return 'superseded'
     if (!matches()) return 'not-opened'
     this.newDraft()
-    // Whatever the new chat's draft holds is set aside, not overwritten:
-    // its words unless they are the link's own, and its chips always.
-    const after = this.drafts.live(NEW_SESSION_DRAFT_KEY)
-    const setAside = new Set<string>()
-    for (const held of [before, after]) {
-      if (!held || (held.attachments.length === 0 && (held.text.trim() === '' || held.text === link.prompt))) continue
-      const identity = JSON.stringify([held.text, held.attachments.map((attachment) => attachment.path)])
-      if (setAside.has(identity)) continue
-      setAside.add(identity)
-      this.addRecoverableDraft(UNSCOPED_RECOVERY_KEY, {
+    const draftKey = newSessionDraftKey(this.#snapshot)
+    const held = this.drafts.live(draftKey)
+    if (held && (held.attachments.length > 0 || (held.text.trim() && held.text !== link.prompt))) {
+      this.addRecoverableDraft(draftKey, {
         text: held.text,
         attachments: held.attachments,
         reason: 'saved',
-        detail: 'Set aside for the draft a link opened. Restore it to the composer you choose.',
+        detail: 'Saved when a link opened a draft in this project.',
       })
     }
     // Kept for a composer drawn later, and handed to the new draft on screen
     // now — that pane's draft alone, once it is drawn.
-    this.drafts.setLive(NEW_SESSION_DRAFT_KEY, { text: link.prompt, attachments: [] })
+    this.drafts.setLive(draftKey, { text: link.prompt, attachments: [] })
     this.#patch({ promptLinkDraft: { text: link.prompt, context: promptLinkContext(link) } })
     const taken = await handOverToComposer({ text: link.prompt, paneId: this.#snapshot.layout.focused, newDraft: true }, { live: current })
     if (!current()) return 'superseded'
@@ -3735,8 +3762,9 @@ export class AppStore {
    * applying each successful archive to the index rows.
    */
   async archiveSessions(sessions: readonly SessionSummary[]): Promise<void> {
-    let failed = 0, kept = 0
-    for (const summary of sessions) {
+    const done: SessionSummary[] = []
+    let kept = 0
+    const one = async (summary: SessionSummary): Promise<void> => {
       try {
         const outcome = await this.transport.request('session/archive', {
           runtime: summary.runtime,
@@ -3747,14 +3775,48 @@ export class AppStore {
         this.#changeHistory([{ ...summary, archived: true }])
         const key = sessionKey(summary.runtime, summary.id)
         lineNotes.clear(key)
-        const pane = panes(this.#snapshot.layout.root).find((entry) => sessionOf(entry) === key)
-        if (pane) this.closePane(pane.id)
-      } catch {
-        failed += 1
-      }
+        // At once: by the end of a long list the person may be somewhere else.
+        if (this.#closeArchived(key)) this.newProjectDraft()
+        done.push(summary)
+      } catch { /* Counted below: what is not done failed. */ }
     }
-    if (failed > 0) this.resultNotice('error', `${failed} of ${sessions.length} sessions could not be archived.`)
-    if (kept > 0) this.resultNotice('info', `${kept} worktree${kept === 1 ? '' : 's'} stayed. Review them in Archive.`)
+    // A few at a time: each waits on its agent, and a project of forty took twenty seconds one by one.
+    const waiting = [...sessions]
+    await Promise.all(Array.from({ length: Math.min(4, waiting.length) }, async () => {
+      for (let next = waiting.shift(); next; next = waiting.shift()) await one(next)
+    }))
+    const failed = sessions.length - done.length
+    if (done.length === 0) {
+      if (failed > 0) this.resultNotice('error', failed === 1 ? 'The session could not be archived.' : `None of the ${failed} sessions could be archived.`)
+      return
+    }
+    this.resultNotice(failed > 0 ? 'warning' : 'info', [`Archived ${done.length} session${done.length === 1 ? '' : 's'}.`,
+      failed > 0 && `${failed} could not be archived.`,
+      kept > 0 && `${kept} worktree${kept === 1 ? '' : 's'} stayed for review.`].filter(Boolean).join(' '), {
+      label: 'Undo',
+      run: () => void (async () => { for (const { id, runtime } of done) await this.unarchiveSession(id, runtime) })(),
+    }, this.#inArchive(done.length))
+  }
+
+  /** Closes an archived conversation's pane, and says whether that left a new-session page in its worktree. */
+  #closeArchived(key: SessionKey): boolean {
+    const pane = panes(this.#snapshot.layout.root).find((entry) => sessionOf(entry) === key)
+    if (!pane) return false
+    const wasFocused = focusedPane(this.#snapshot.layout).id === pane.id
+    this.closePane(pane.id)
+    // Closing the conversation you were in leaves a new-session page in
+    // the folder it ran in. When that was a worktree, the page lands in
+    // the project instead, the same place "New session" starts. A draft
+    // some other split already held is not this page, so it is left be.
+    const left = findPane(this.#snapshot.layout, pane.id)
+    const drafted = left !== undefined && left.view.kind === 'conversation' && !sessionOf(left)
+    return wasFocused && drafted && Boolean(this.#snapshot.workspace?.repo?.worktree)
+  }
+
+  /** Where an archived conversation went, with the way there: its row just leaves the list. */
+  #inArchive(count = 1): NonNullable<Notice['place']> {
+    return { text: count === 1 ? 'It is in' : 'They are in', label: 'Settings › Archive',
+      run: () => this.openDestination({ kind: 'settings', route: { kind: 'section', section: 'archive', focus: null } }) }
   }
 
   /** Drops a folder from the opened list; the folder itself is untouched. */
@@ -4289,10 +4351,10 @@ export class AppStore {
    * nothing names one: the agent's own configuration settles it, so it is
    * read from the agent's new-session defaults (no composer pick applied),
    * never from the catalogue's default, which that configuration can
-   * override (#2323). The agent's own note on the model travels with it.
+   * override (#2323). The agent's note and current effort travel with it.
    * Null when the agent cannot say.
    */
-  startModelFor(runtime: RuntimeId, cwd?: string): Promise<{ readonly model: string; readonly note: string | null } | null> {
+  startModelFor(runtime: RuntimeId, cwd?: string): Promise<StartModel | null> {
     // Seats on the same agent and folder share one read while it is in flight (#2524).
     const key = JSON.stringify([runtime, cwd ?? null])
     const pending = this.#startModelReads.get(key)
@@ -4302,7 +4364,7 @@ export class AppStore {
     return read
   }
 
-  readonly #startModelReads = new Map<string, Promise<{ readonly model: string; readonly note: string | null } | null>>()
+  readonly #startModelReads = new Map<string, Promise<StartModel | null>>()
 
   /**
    * What a New Team closed without starting held, per project, for the dialog to come back as it was. Kept for this
@@ -4310,15 +4372,18 @@ export class AppStore {
    */
   readonly keptTeamDrafts = new Map<string, unknown>()
 
-  async #readStartModel(runtime: RuntimeId, cwd?: string): Promise<{ readonly model: string; readonly note: string | null } | null> {
+  async #readStartModel(runtime: RuntimeId, cwd?: string): Promise<StartModel | null> {
     // `fresh`: a Composer or Settings pick already applied to the shared draft
     // is not what a bare Seat starts with, so it must not be read back here.
     const options = await this.transport.request('runtime/sessionDefaults', { runtime, ...(cwd ? { cwd } : {}), fresh: true }).catch(() => null)
-    const option = options ? findOption(options, 'model') : undefined
+    if (!options) return null
+    const option = findOption(options, 'model')
     if (option?.type !== 'select' || typeof option.currentValue !== 'string' || !option.currentValue) return null
     // The note belongs to the selected choice; `description` describes the control.
-    const choice = option.choices.find(one => one.value === option.currentValue)
-    return { model: option.currentValue, note: choice?.description?.trim() || null }
+    const effort = options.find(one => one.category === 'thought_level' && one.type === 'select')
+    const effortLabel = effort?.type === 'select' && effort.currentValue
+      ? selectedChoice(effort)?.label || effort.currentValue : null
+    return { model: option.currentValue, note: selectedChoice(option)?.description?.trim() || null, effortLabel }
   }
 
   runtimeResources() { return this.transport.request('runtime/resources', {}) }
@@ -4392,11 +4457,13 @@ export class AppStore {
    */
   async loadUsage(): Promise<void> {
     const events = new Map(this.#usageEvents)
+    const owners = new Map(this.#usageOwners)
     const asking = this.#snapshot.runtimes.map((entry) => entry.id)
     try {
       const reports = await this.transport.request('usage/reports', {})
-      const unchanged = (runtime: RuntimeId): boolean => this.#usageEvents.get(runtime) === events.get(runtime)
-      this.#patch({ usageAsked: this.#askedAlso(asking, reports), usage: [
+      const unchanged = (runtime: RuntimeId): boolean =>
+        this.#usageOwners.get(runtime) === owners.get(runtime) && this.#usageEvents.get(runtime) === events.get(runtime)
+      this.#patch({ usageAsked: this.#askedAlso(asking, reports, owners), usage: [
         ...this.#snapshot.usage.filter((report) => !unchanged(report.runtime)),
         ...reports.filter((report) => unchanged(report.runtime)),
       ] })
@@ -4442,11 +4509,13 @@ export class AppStore {
    */
   /**
    * `usageAsked` with the agents one answered read covered added: the host answers only once every agent's read has
-   * settled, so each agent the window knew when it asked was asked, and so was each agent the answer names.
+   * settled. A reply counts only for the registrations it covered when sent.
    */
-  #askedAlso(asking: readonly RuntimeId[], reports: readonly UsageReport[]): readonly RuntimeId[] {
+  #askedAlso(asking: readonly RuntimeId[], reports: readonly UsageReport[], owners: ReadonlyMap<RuntimeId, number>): readonly RuntimeId[] {
     const asked = new Set(this.#snapshot.usageAsked ?? [])
-    for (const id of [...asking, ...reports.map((report) => report.runtime)]) asked.add(id)
+    for (const id of [...asking, ...reports.map((report) => report.runtime)]) {
+      if (this.#usageOwners.get(id) === owners.get(id)) asked.add(id)
+    }
     return [...asked]
   }
 
@@ -4519,6 +4588,7 @@ export class AppStore {
   /** Asks the sources again — one agent, or all of them. */
   async refreshUsage(runtime?: RuntimeId): Promise<void> {
     const events = new Map(this.#usageEvents)
+    const owners = new Map(this.#usageOwners)
     const asking = runtime ? [runtime] : this.#snapshot.runtimes.map((entry) => entry.id)
     try {
       const reply = await this.transport.request(
@@ -4527,7 +4597,9 @@ export class AppStore {
       )
       // A newer push owns that runtime, even if this older batch still has
       // its former account. Unrelated runtimes in the reply still land.
-      const reports = reply.filter((report) => this.#usageEvents.get(report.runtime) === events.get(report.runtime))
+      const reports = reply.filter((report) =>
+        this.#usageOwners.get(report.runtime) === owners.get(report.runtime) &&
+        this.#usageEvents.get(report.runtime) === events.get(report.runtime))
       /* One account however it is spelled, as in `usage/updated` (review of
          #216). The account is quoted, for the reason `laneKey` quotes it: a
          `:` in a name would otherwise let one account's key read as another's
@@ -4540,7 +4612,7 @@ export class AppStore {
       const usage = [...kept, ...reports]
       // The agents this refresh covered are asked, as a first read's are: without it, a start whose first
       // `usage/reports` failed would hide each silent agent's card for as long as the window is open.
-      this.#patch({ usage, usageAsked: this.#askedAlso(asking, reply) })
+      this.#patch({ usage, usageAsked: this.#askedAlso(asking, reply, owners) })
       this.#syncUsageLimits()
       this.#announceUsage(before, usage)
       this.#startOnReadyRuntime()
@@ -5123,7 +5195,7 @@ export class AppStore {
     this.#setWorkbench(this.#snapshot.workbench)
     if (active && active !== key && openVisible && !this.#snapshot.loadingSessions.has(active)) {
       const { runtime, id } = splitSessionKey(active)
-      void this.openSession(id, { runtime, reveal: false, preserveLayoutOnReadFailure: true })
+      void this.openSession(id, { runtime, reveal: false, shown: true, preserveLayoutOnReadFailure: true })
     }
     if (adjacent) {
       // A changed main native key releases its old subject’s reader. Reacquire
@@ -5204,6 +5276,12 @@ export class AppStore {
       readonly preview?: boolean
       /** A layout restore rather than a person's click. */
       readonly restoring?: boolean
+      /**
+       * On screen without being picked: a Team draws its members, Back returns
+       * to a page. Like a restore and a preview, it leaves an archived
+       * conversation in the archive until the person works in it.
+       */
+      readonly shown?: boolean
       /** Cwd returned by the host when this conversation's worktree was recreated. */
       readonly restoredCwd?: string
       /**
@@ -5308,7 +5386,8 @@ export class AppStore {
     let readSucceeded = false
     try {
       if (this.#releasedTranscripts.has(key) && !await this.restoreTranscript(runtime, id)) throw new Error('The saved conversation could not be restored')
-      const session = await this.transport.request('session/read', { runtime, sessionId: id })
+      const shown = options.restoring || options.preview || options.shown
+      const { keptArchived, ...session } = await this.transport.request('session/read', { runtime, sessionId: id, ...(shown ? {} : { reopen: true as const }) })
       if (!stillHeld()) return false
       this.#rememberConversations([session], false)
       const redirected = openLatest()
@@ -5319,13 +5398,15 @@ export class AppStore {
         this.#markedUnread.delete(String(key))
         void this.transport.request('session/opened', { runtime, sessionId: id }).catch(error => this.resultNotice('error', describe(error)))
       }
-      if (!options.preview && !options.restoring) this.#ensureHistorySummary(session)
+      if (!options.preview && !options.restoring && !keptArchived) this.#ensureHistorySummary(session)
       await followFolder(session)
       if (stillSelected()) options.onTranscriptReady?.(key)
       if (!stillHeld()) return false
       // A removed agent has no live handle to resume. Keep the desk's read
       // in this pane until the person adds the agent back.
       if (this.#runtimeAbsent(runtime)) return true
+      // Its agent is asked for by `reachFor`, which takes it out of the archive first.
+      if (keptArchived && !this.#reachedFor.has(key)) { this.#openToRead.add(key); return true }
       // Putting its folder back is for working in it.
       let reading = !this.#reachedFor.delete(key) && options.restoredCwd === undefined
       if (options.browsing && reading && !this.#hasWork(session)) {
@@ -5355,7 +5436,8 @@ export class AppStore {
       // A conversation that reopened is the only evidence its refusal — gone
       // folder or not — no longer holds.
       this.#lastResumeRefusal.delete(key)
-      this.#dropArchivedNotice(key)
+      this.#dropResultNotice(`unarchive:${key}`)
+      this.#dropResultNotice(heldConversationNotice(key))
       this.#retainMovedFolderSession(key, folderGone === true)
       this.#recordSessionFolder(this.#snapshot.sessions.get(key) ?? live, folderGone)
     } catch (error) {
@@ -5449,12 +5531,13 @@ export class AppStore {
       } else if (keptIdentity) {
         // The selected pane carries the saved identity and an inline reason.
       } else if (isHeldElsewhere(error)) {
+        this.#dropResultNotice(heldConversationNotice(key))
         this.resultNotice('error', describe(error), {
-          label: 'Open a copy',
-          run: () => void this.forkSession(key),
-        })
+          label: 'Continue in a copy',
+          run: this.#continueInCopy(key),
+        }, undefined, heldConversationNotice(key))
       } else if (isArchivedByAgent(error)) {
-        this.#dropArchivedNotice(key)
+        this.#dropResultNotice(`unarchive:${key}`)
         // Named, because the notice outlives the visit: “this conversation” would soon be a different one.
         const known = painted ?? this.#snapshot.sessions.get(key) ?? savedIdentity
         const title = sessionLabel(known?.title, known?.preview, '')
@@ -5501,9 +5584,8 @@ export class AppStore {
     return readSucceeded
   }
 
-  /** One offer to unarchive per conversation, and none once it is open. */
-  #dropArchivedNotice(key: SessionKey): void {
-    const notices = this.#snapshot.notices.filter(notice => notice.subject !== `unarchive:${key}`)
+  #dropResultNotice(subject: string): void {
+    const notices = this.#snapshot.notices.filter(notice => notice.subject !== subject)
     if (notices.length !== this.#snapshot.notices.length) this.#patch({ notices })
   }
 
@@ -5594,10 +5676,13 @@ export class AppStore {
       readonly fromDefault?: boolean
       /** Independent tasks started from another conversation still need their own checkout. */
       readonly isolated?: boolean
-      readonly onCheckout?: (checkout: Worktree) => void
+      readonly onCheckout?: (checkout: Worktree) => void | Promise<void>
+      /** Return true when the caller presents this refusal. */
+      readonly onFailure?: (message: string) => boolean
       readonly split?: Split['direction']
       /** Start on this runtime instead of the active one. */
       readonly runtime?: RuntimeId
+      readonly routeId?: string | null
       /** Which area to read it in; the main one when absent. */
       readonly area?: AreaId
       /**
@@ -5629,7 +5714,7 @@ export class AppStore {
        * it lands in the sidebar instead, with a notice that offers to open it,
        * and the pane keeps the new draft and whatever is typed in it.
        */
-      readonly draft?: { readonly pane: string; readonly id: number; readonly text: string }
+      readonly draft?: { readonly pane: string; readonly id: number; readonly text: string; readonly key: SessionKey }
     } = {},
   ): Promise<SessionKey | null> {
     const navigation = this.#navigationEpoch
@@ -5645,7 +5730,8 @@ export class AppStore {
        out of it — the copy a folder-gone conversation offers included — back
        into the same refused `session/create`. */
     if (!runtime || (workspace && this.#snapshot.foldersGone.has(workspace)) || (options.worktree !== undefined && !workspace)) {
-      this.resultNotice('warning', 'Choose a project folder before starting a session.')
+      const message = 'Choose a project folder before starting a session.'
+      if (!options.onFailure?.(message)) this.resultNotice('warning', message)
       return null
     }
     try {
@@ -5670,20 +5756,21 @@ export class AppStore {
           // Failed allocation made no usable checkout. Restore only this
           // automatic choice; a newer or explicitly armed place belongs to
           // the person. Successful allocations still survive runtime refusal.
-          if (attemptedPlace?.kind === 'worktree' && attemptedPlace.fromDefault &&
+          if (options.reveal !== false && attemptedPlace?.kind === 'worktree' && attemptedPlace.fromDefault &&
             (attemptedPlace.root === workspace || attemptedPlace.root === options.cwd) && attemptedPlace.name === worktree &&
             this.#snapshot.draftPlace === attemptedPlace) this.#patch({ draftPlace: null })
           throw error
         })
         cwd = created.path
-        options.onCheckout?.(created)
+        if (options.onCheckout) await options.onCheckout(created)
         void this.loadWorktrees()
         // The worktree exists now. When it is the draft's armed place, the
         // draft points at it: an agent that fails to start leaves the draft as
         // it was, and a retry must start in this worktree, not cut a second
         // one beside it. A race cuts its own worktrees and touches no draft.
         const place = this.#snapshot.draftPlace
-        if (place?.kind === 'worktree' && (place.root === workspace || place.root === options.cwd) && place.name === worktree) {
+        if (options.reveal !== false && place === attemptedPlace && place?.kind === 'worktree' &&
+          (place.root === workspace || place.root === options.cwd) && place.name === worktree) {
           this.#patch({ draftPlace: { kind: 'existing', path: created.path, branch: created.branch } })
         }
       }
@@ -5696,6 +5783,7 @@ export class AppStore {
       // changed since the draft last read them.
       const values = await this.#newSessionValues(runtime, cwd ?? null, options.approvals?.runtime === runtime ? options.approvals.value : null,
         options.carried?.runtime === runtime ? options.carried.values : null)
+      const routeId = options.routeId === undefined ? this.#snapshot.draftRouteId : options.routeId
       const session = await this.transport.request('session/create', {
         runtime,
         ...(options.testCommit ? { mode: 'test', commit: options.testCommit } : {}),
@@ -5703,7 +5791,7 @@ export class AppStore {
         options: {
           ...(cwd ? { cwd } : {}),
           ...(Object.keys(values).length > 0 ? { options: values } : {}),
-          ...(this.#snapshot.draftRouteId ? { routeId: this.#snapshot.draftRouteId } : {}),
+          ...(routeId ? { routeId } : {}),
         } as never,
       })
       if (!cwd && !this.#chatRootsVersion) this.#patch({ chatsFolderRoots: [...new Set([...this.#snapshot.chatsFolderRoots, session.cwd])] })
@@ -5769,11 +5857,7 @@ export class AppStore {
           // The follow-up was typed into the draft this session is replacing.
           // Move it before the conversation's composer reads its draft.
           if (current?.view.kind === 'conversation' && current.view.session === null && !left()) {
-            const followup = this.drafts.live(NEW_SESSION_DRAFT_KEY)
-            if (followup) {
-              this.drafts.setLive(key, followup)
-              this.drafts.setLive(NEW_SESSION_DRAFT_KEY, { text: '', attachments: [] })
-            }
+            this.drafts.moveLive(options.draft.key, key)
           }
         }
         this.#showInPane(key, options.split, options.area, draftPane?.id)
@@ -5809,7 +5893,8 @@ export class AppStore {
       this.#ensureHistorySummary(session)
       return key
     } catch (error) {
-      this.resultNotice('error', describe(error))
+      const message = describe(error)
+      if (!options.onFailure?.(message)) this.resultNotice('error', message)
       return null
     }
   }
@@ -5892,7 +5977,7 @@ export class AppStore {
     if (!drafted) this.#openDraft()
     this.#parkedHandoff = null
     const cwd = options.cwd !== undefined ? options.cwd : (open?.cwd ?? null)
-    if (cwd && isChatFolder(cwd, this.#snapshot.chatsFolderRoots)) this.clearDraftFolder()
+    if (cwd && isChatFolder(cwd, this.#snapshot.chatsFolderRoots)) this.#setNoDraftFolder()
     this.#patch({
       draftHandoff: {
         runtime,
@@ -6034,7 +6119,7 @@ export class AppStore {
   #openDraft(options: OpenDraftOptions = {}): void {
     const place = this.#parkedHandoff?.cwd ?? this.#snapshot.workspace?.path
     const startsInChats = Boolean(place && isChatFolder(place, this.#snapshot.chatsFolderRoots))
-    if (startsInChats) this.clearDraftFolder()
+    if (startsInChats) this.#setNoDraftFolder()
     const navigation = this.#snapshot.workbench.navigation
     const layout = this.#snapshot.layout
     if (options.split) {
@@ -6116,7 +6201,7 @@ export class AppStore {
    * either wastes a trip finding it or, worse, answers about the folder it
    * is actually in.
    */
-  async #draftStart(text?: string): Promise<{ readonly testCommit?: string; readonly cwd?: string; readonly worktree?: string; readonly base?: string; readonly fromDefault?: boolean } | null> {
+  async #draftStart(text?: string): Promise<DraftStartPlace | null> {
     // A place the person chose outranks the one the packet names: the
     // packet says where the work *was*, the choice says where it goes next.
     // The folder is read where the composer's Approvals value reads it
@@ -6173,21 +6258,53 @@ export class AppStore {
    * worktree, an agent and a folder switch can take seconds — and a second
    * one is held rather than cutting a second conversation.
    */
-  async #startDraft(input: readonly UserContent[]): Promise<SessionKey | null> {
+  async #startDraft(input: readonly UserContent[], sendAt?: number, onStartSaved?: () => void): Promise<SessionKey | null> {
     const pane = this.#snapshot.layout.focused
     const id = draftIdOf(this.#snapshot, pane)
     if (this.#snapshot.draftsStarting.has(id)) return null
+    const draftKey = newSessionDraftKey(this.#snapshot)
+    const runtime = this.#snapshot.activeRuntime ?? undefined
+    const routeId = this.#snapshot.draftRouteId
+    const approvals = this.#composerApprovals()
+    let retryPlace: FailedStart['place'] = { cwd: draftStartFolder(this.#snapshot) }
+    let detail = 'The session could not start.'
+    const left = () => {
+      const current = findPane(this.#snapshot.layout, pane)?.view
+      return this.#snapshot.layout.focused !== pane || current?.kind !== 'conversation' || current.session !== null ||
+        id !== draftIdOf(this.#snapshot, pane) || draftKey !== newSessionDraftKey(this.#snapshot)
+    }
     const attached = input.filter((part) => part.type !== 'text')
     const mine: FirstSend = { text: messageText(input), ...(attached.length > 0 ? { attached } : {}) }
     this.#patch({ draftsStarting: new Map(this.#snapshot.draftsStarting).set(id, mine) })
     let key: SessionKey | null = null
     try {
-      const approvals = this.#composerApprovals()
       const place = await this.#draftStart(mine.text)
       if (!place) return null
-      key = await this.newSession({ ...place, ...approvals, draft: { pane, id, text: mine.text } })
+      retryPlace = { ...place, cwd: place.cwd === undefined ? retryPlace.cwd : place.cwd }
+      key = await this.newSession({ ...retryPlace, ...approvals, runtime, routeId, draft: { pane, id, text: mine.text, key: draftKey },
+        onCheckout: tree => { retryPlace = { cwd: tree.path } },
+        onFailure: message => {
+          detail = message
+          return left()
+        },
+      })
       return key
+    } catch (error) {
+      detail = describe(error)
+      if (!left()) this.resultNotice('error', detail)
+      return null
     } finally {
+      if (!key && left()) {
+        const saved = { id: crypto.randomUUID(), text: mine.text, input, place: retryPlace, runtime,
+          routeId, ...approvals, sendAt, detail }
+        const saving = this.#saveFailedStart(saved)
+        onStartSaved?.()
+        void saving.then(() => {
+          if (!this.#failedStartChanges.has(saved.id) && this.#snapshot.failedStarts.some(start => start.id === saved.id)) {
+            this.resultNotice('info', 'First message saved in the Inbox.')
+          }
+        })
+      }
       // One patch: the draft's "starting" hands over to the conversation's
       // first send, so the pane never shows the welcome in between.
       const ours = this.#snapshot.draftsStarting.get(id) === mine
@@ -6197,6 +6314,131 @@ export class AppStore {
         this.#patch({ draftsStarting, ...(key ? { firstSends: new Map(this.#snapshot.firstSends).set(key, mine) } : {}) })
       }
     }
+  }
+
+  readonly #retryingStarts = new Set<string>()
+  // Keep local changes visible during a disconnect and replay only the
+  // unacknowledged writes when the host returns. Serialize saves and deletes
+  // so a late save cannot put a sent or discarded message back in the Inbox.
+  readonly #failedStartChanges = new Map<string, FailedStart | null>()
+  #failedStartWrite = Promise.resolve()
+  #failedStartRevision = 0
+
+  async #restoreFailedStarts(): Promise<void> {
+    try {
+      await this.#flushFailedStarts()
+      const revision = this.#failedStartRevision
+      const saved = await this.transport.request('session/startRecovery/list', {})
+      if (!Array.isArray(saved)) return
+      if (this.#failedStartRevision !== revision) return this.#restoreFailedStarts()
+      const local = this.#snapshot.failedStarts.filter(start => this.#failedStartChanges.has(start.id))
+      this.#patch({ failedStarts: [...local, ...saved.filter(start => !this.#failedStartChanges.has(start.id))] })
+    } catch {
+      // A lost connection will read again when it comes back.
+      if (this.transport.status === 'open') this.infoNotice('warning', 'Could not read saved first messages.', 'app:failed-starts')
+    }
+  }
+
+  #flushFailedStarts(): Promise<void> {
+    this.#failedStartWrite = this.#failedStartWrite.then(async () => {
+      for (const [id, start] of this.#failedStartChanges) {
+        try {
+          if (start) await this.transport.request('session/startRecovery/save', start)
+          else await this.transport.request('session/startRecovery/remove', { id })
+          if (this.#failedStartChanges.get(id) === start) {
+            this.#failedStartChanges.delete(id)
+            clearCachedFailedStart(id)
+            const pending = new Map(this.#snapshot.pendingFailedStarts)
+            pending.delete(id)
+            this.#patch({ pendingFailedStarts: pending })
+          }
+        } catch {
+          this.infoNotice('warning', 'The desk could not confirm a change to a first message. Check the Inbox.', 'app:failed-starts')
+        }
+      }
+    })
+    return this.#failedStartWrite
+  }
+
+  #changeFailedStart(id: string, start: FailedStart | null): Promise<void> {
+    const local = cacheFailedStart(id, start)
+    this.#failedStartChanges.set(id, start)
+    this.#showFailedStart(id, start, new Map(this.#snapshot.pendingFailedStarts).set(id, local ? 'local' : 'window'))
+    return this.#flushFailedStarts()
+  }
+
+  #showFailedStart(id: string, start: FailedStart | null, pending = this.#snapshot.pendingFailedStarts): void {
+    const current = this.#snapshot.failedStarts
+    this.#failedStartRevision++
+    const next = !start ? current.filter(one => one.id !== id) : current.some(one => one.id === id)
+      ? current.map(one => one.id === id ? start : one) : [start, ...current]
+    this.#patch({ failedStarts: next, pendingFailedStarts: pending })
+  }
+
+  #saveFailedStart(start: FailedStart): Promise<void> {
+    return this.#changeFailedStart(start.id, start)
+  }
+
+  async discardFailedStart(id: string): Promise<void> {
+    if (this.#retryingStarts.has(id)) return
+    await this.#changeFailedStart(id, null)
+  }
+
+  async retryFailedStart(id: string): Promise<void> {
+    const saved = this.#snapshot.failedStarts.find(one => one.id === id)
+    if (!saved || this.#retryingStarts.has(id)) return
+    let start = saved
+    this.#retryingStarts.add(id)
+    try {
+      if (start.session && start.delivery !== 'ready') {
+        this.#inspectFirstSend(start.session)
+        return
+      }
+      if (this.#failedStartChanges.has(id)) await this.#flushFailedStarts()
+      if (this.#failedStartChanges.has(id)) return
+      let detail = start.detail
+      const key = start.session ?? await this.newSession({ ...start.place, runtime: start.runtime, routeId: start.routeId,
+        approvals: start.approvals, carried: start.carried, reveal: false,
+        onCheckout: async tree => {
+          start = { ...start, place: { cwd: tree.path } }
+          await this.#saveFailedStart(start)
+        },
+        onFailure: message => { detail = message; return true },
+      })
+      if (!key) {
+        await this.#saveFailedStart({ ...start, detail })
+        return
+      }
+      if (this.#failedStartChanges.has(id)) return
+      let sent = false
+      const outcome = await this.#withTranscriptOwner(key, () => this.transport.request('session/startRecovery/send',
+        { id, ...address(key) }, { onSend: () => { sent = true } }))
+        .catch(error => sent ? { outcome: 'unconfirmed' as const, session: key }
+          : { outcome: 'refused' as const, detail: describe(error) })
+      if (outcome.outcome === 'unconfirmed') {
+        const session = outcome.session ?? key
+        this.#showFailedStart(id, { ...start, session, delivery: 'unconfirmed' })
+        this.#inspectFirstSend(session)
+        return
+      }
+      if (outcome.outcome === 'refused') {
+        this.#showFailedStart(id, { ...start, session: key, delivery: 'ready', detail: outcome.detail })
+        return
+      }
+      this.#showFailedStart(id, null)
+      const { runtime, id: session } = splitSessionKey(outcome.session)
+      this.resultNotice('info', 'Your saved message was sent', { label: 'Open', run: () => void this.openSession(session, { runtime }) })
+    } finally {
+      this.#retryingStarts.delete(id)
+    }
+  }
+
+  #inspectFirstSend(key: SessionKey): void {
+    const { runtime, id } = splitSessionKey(key)
+    const open = () => void this.openSession(id, { runtime })
+    this.resultNotice('warning', 'HarnessDesk could not confirm whether your first message was sent. Check the conversation before sending again.',
+      { label: 'Open', run: open }, undefined, `first-send:${key}`)
+    open()
   }
 
   /**
@@ -6255,7 +6497,7 @@ export class AppStore {
 
   async forkSession(key = this.#snapshot.activeSessionKey): Promise<void> {
     if (!key) return
-    const { runtime, id } = splitSessionKey(key)
+    const { runtime } = splitSessionKey(key)
     /* An agent that cannot branch a conversation itself gets a copy instead of
        a refusal: a new conversation in the same agent carrying the whole
        transcript. Not `session/switchAgent` — that closes the source, and a
@@ -6269,12 +6511,34 @@ export class AppStore {
       return
     }
     try {
-      const session = await this.transport.request('session/fork', { runtime, sessionId: id })
-      this.#setSession(session)
-      this.#showInPane(sessionKey(runtime, session.id), 'row')
-      this.#ensureHistorySummary(session)
+      await this.#openFork(key)
     } catch (error) {
       this.resultNotice('error', describe(error))
+    }
+  }
+
+  async #openFork(key: SessionKey, input?: readonly UserContent[], onSent?: () => void): Promise<void> {
+    const session = await this.transport.request('session/fork', address(key))
+    const copy = sessionKey(session.runtime, session.id)
+    this.#setSession(session)
+    this.#ensureHistorySummary(session)
+    if (input) {
+      try {
+        await this.#withTranscriptOwner(copy, () => this.transport.request('turn/send', { ...address(copy), input }))
+        onSent?.()
+      } catch (error) {
+        this.resultNotice('error', `The copy was made, but its message could not be confirmed. ${describe(error)}`)
+      }
+    }
+    this.#showInPane(copy, 'row')
+  }
+
+  #continueInCopy(key: SessionKey, input?: readonly UserContent[]): ContinueInCopy {
+    let chosen = false
+    return onSent => {
+      if (chosen) return
+      chosen = true
+      void this.#openFork(key, input, onSent).catch(error => this.resultNotice('error', describe(error)))
     }
   }
 
@@ -6455,29 +6719,14 @@ export class AppStore {
       const result = await this.transport.request('session/archive', { runtime: owner, sessionId: id, archived: true })
       this.#archiveHistory(owner, id)
       const key = sessionKey(owner, id)
-      const pane = panes(this.#snapshot.layout.root).find((entry) => sessionOf(entry) === key)
-      if (pane) {
-        const wasFocused = focusedPane(this.#snapshot.layout).id === pane.id
-        this.closePane(pane.id)
-        // Closing the conversation you were in leaves a new-session page in
-        // the folder it ran in. When that was a worktree, the page lands in
-        // the project instead, the same place "New session" starts. A draft
-        // some other split already held is not this page, so it is left be.
-        const left = findPane(this.#snapshot.layout, pane.id)
-        const drafted = left !== undefined && left.view.kind === 'conversation' && !sessionOf(left)
-        if (wasFocused && drafted && this.#snapshot.workspace?.repo?.worktree) this.newProjectDraft()
-      }
+      if (this.#closeArchived(key)) this.newProjectDraft()
       // And says where it went, with the way there: the row just leaves the
       // list, and a person who did not see the toast's Undo could not tell
       // where the conversation had gone (blind test round 19, G14).
       this.resultNotice('info', [label ? `Archived "${label}".` : 'Archived.', result?.warning].filter(Boolean).join(' '), {
         label: 'Undo',
         run: () => void this.unarchiveSession(id, owner),
-      }, {
-        text: 'It is in',
-        label: 'Settings › Archive',
-        run: () => this.openDestination({ kind: 'settings', route: { kind: 'section', section: 'archive', focus: null } }),
-      }, `archived:${key}`)
+      }, this.#inArchive(), `archived:${key}`)
     } catch (error) {
       this.resultNotice('error', describe(error))
     }
@@ -6650,14 +6899,23 @@ export class AppStore {
     })
   }
 
+  readonly #sessionRenames = new Map<SessionKey, { requested: number; pending: number; applied: number }>()
+
   async renameSession(title: string, key = this.#snapshot.activeSessionKey): Promise<void> {
     if (!key) return
     const lineage = this.#snapshot.conversationLineages.get(key)
     const members = new Set(lineage?.segments.map(segmentKey) ?? [key])
     const first = lineage?.segments[0]
     const owner = first ? segmentKey(first) : key
+    const renames = this.#sessionRenames.get(owner) ?? { requested: 0, pending: 0, applied: 0 }
+    this.#sessionRenames.set(owner, renames)
+    const order = ++renames.requested
+    renames.pending++
     try {
       await this.#withTranscriptOwner(owner, () => this.transport.request('session/setTitle', { ...address(owner), title }))
+      // The host has already kept the newer accepted name when an older reply arrives last.
+      if (order < renames.applied) return
+      renames.applied = order
       const name = title.trim() || null
       let sessions: Map<SessionKey, Session> | undefined
       for (const member of members) {
@@ -6671,6 +6929,8 @@ export class AppStore {
       if (rows.length) this.#changeHistory(rows.map(row => ({ ...row, title: name })))
     } catch (error) {
       this.resultNotice('error', describe(error))
+    } finally {
+      if (--renames.pending === 0) this.#sessionRenames.delete(owner)
     }
   }
 
@@ -6975,14 +7235,14 @@ export class AppStore {
    * The team room, as a pane. Same keying and the same absence of a round
    * trip as `openTeamBoard` — the channel is already in the snapshot.
    */
-  openTeamRoom(room?: string): void {
+  openTeamRoom(room?: string, chatMember?: SessionKey): void {
     const base = this.#roomToShow(room)
     if (!base) return
     // Like a conversation: a room is a place to go, the one on screen included.
     this.closeFloatingSidebar()
     // Before the conversation, not after it: sessions on the left, the room in
     // the middle, the thread you are reading on the right.
-    this.openDefaultView({ kind: 'room', room: base })
+    this.#selectWork({ kind: 'room', room: base }, chatMember)
   }
 
   openGitHistory(root?: string): void {
@@ -7142,7 +7402,16 @@ export class AppStore {
     url?: string,
     options: { readonly split?: Split['direction'] | null; readonly profile?: string | null; readonly driven?: boolean } = {},
   ): void {
-    const profile = options.profile !== undefined ? options.profile : this.#activeBrowserProfile()
+    const workbench = this.#snapshot.workbench
+    const subject = fixedSubject(workbench.main)
+    const selected = activeView(workbench.right)
+    // The Browser button brings back this chat's existing page, even when
+    // that page was opened before the chat switched agents.
+    const kept = options.profile === undefined && !options.driven && !url && subject
+      ? [selected, ...dockViews(workbench.right)].find(one => one?.view.kind === 'browser' && workbench.toolOwners[one.id] === subject)
+      : undefined
+    const profile = options.profile !== undefined ? options.profile
+      : kept?.view.kind === 'browser' ? kept.view.profile ?? null : this.#activeBrowserProfile()
     if (profile !== null && !isBrowserProfile(profile)) {
       throw new Error('Invalid browser profile.')
     }
@@ -7173,14 +7442,14 @@ export class AppStore {
     // belongs to that conversation, even while the person keeps reading another.
     const owner = profile && browserProfileSession(profile)
     const ownerKey = owner ? sessionKey(owner.runtime, owner.sessionId) : null
-    const subject = ownerKey ? `session:${ownerKey}` : null
+    const browserSubject = ownerKey ? `session:${ownerKey}` : null
     const before = this.#snapshot.workbench
     const current = fixedSubject(before.main)
-    const background = subject !== null && subject !== current
+    const background = browserSubject !== null && browserSubject !== current
     const preserve = background || before.navigation.current.kind !== 'work' || rightPanelDrawn(before) ||
       before.zoom !== null || before.main.expanded !== null || (current !== null && before.frameTools[current]?.tool === 'browser')
     if (options.driven && preserve) {
-      const scope = background ? before.frameSubjects[subject] ?? {
+      const scope = background ? before.frameSubjects[browserSubject] ?? {
         paneId: before.main.focused, view: { kind: 'conversation' as const, session: ownerKey },
       } : undefined
       const main = scope
@@ -7460,47 +7729,60 @@ export class AppStore {
    */
   async runProjectInBrowser(options: { readonly cwd: string; readonly command: string; readonly session?: SessionKey; readonly paneId: PaneId; readonly tabId: string }): Promise<void> {
     this.#setBrowserRunFailure(options.tabId, null)
+    const stillBlank = () => this.#browserTab(options.paneId, options.tabId)?.url === BLANK
     this.#earlyOutputHolds += 1
     let terminalId: string | undefined
+    let early: EarlyTerminalOutput | undefined
     try {
       // In the background: the page appears where the person pressed, and the
       // terminal waits in its own tab beside it.
-      terminalId = await this.#openTerminal({ cwd: options.cwd, command: options.command, background: true, ...(options.session ? { session: options.session } : {}) })
+      terminalId = await this.#openTerminal({ cwd: options.cwd, command: options.command, background: true, ...(options.session ? { session: options.session } : {}) }, undefined, 'browser-run')
+      if (terminalId) early = this.#earlyOutput.get(terminalId)
+    } catch (error) {
+      const message = describe(error)
+      const refused = refusedServerListen(message)
+      if (stillBlank()) this.#setBrowserRunFailure(options.tabId, {
+        line: refused || lastPrintedLine(message),
+        ...(refused || /\bsandbox(?:-exec)?\b/i.test(message) ? { sandbox: true } : {}),
+      })
     } finally {
       this.#earlyOutputHolds -= 1
+      if (this.#earlyOutputHolds === 0) this.#earlyOutput.clear()
+      else if (terminalId) this.#earlyOutput.delete(terminalId)
     }
-    const early = terminalId ? this.#earlyOutput.get(terminalId)?.text ?? '' : ''
-    if (this.#earlyOutputHolds === 0) this.#earlyOutput.clear()
-    else if (terminalId) this.#earlyOutput.delete(terminalId)
     if (!terminalId) return
     const id = terminalId
-    let addressed = false
-    // A server that ends before it names an address failed to start (a fresh
-    // checkout without its packages, a port taken): the blank tab says so,
-    // with its last line, rather than waiting on an address never coming.
-    let printed = early
-    const decoder = new TextDecoder()
-    const offExit = this.onTerminal(id, (notification) => {
-      if (notification.method === 'terminal/output') {
-        printed = (printed + decodeTerminalChunk(decoder, notification.params.data)).slice(-16_384)
-        return
-      }
-      offExit()
-      const { exitCode } = notification.params
-      // Not a failure to start: a clean end, a signal (Ctrl-C is 130, a stop
-      // 143), or a terminal the person closed themselves.
-      if (addressed || exitCode === 0 || exitCode > SIGNAL_EXIT || !mountOfTerminal(this.#snapshot.workbench, id)) return
-      const blank = this.#browserTab(options.paneId, options.tabId)?.url === BLANK
-      if (blank) this.#setBrowserRunFailure(options.tabId, { terminalId: id, exitCode, line: lastPrintedLine(printed) })
-    })
-    this.#watchLocalUrl(id, (url) => {
-      addressed = true
-      offExit()
+    let printed = early?.text ?? ''
+    const decoder = early?.decoder ?? new TextDecoder()
+    const navigate = () => {
+      const url = browserRunUrl(printed)
+      if (!url) return false
       this.#patchBrowser(options.paneId, (view) =>
         view.tabs.find((tab) => tab.id === options.tabId)?.url === BLANK
           ? claimBrowser(patchBrowserTab(view, options.tabId, { url }))
           : view)
-    }, early)
+      return true
+    }
+    const reportExit = (exitCode: number) => {
+      // Ctrl-C, Stop, and a clean exit do not read as failed starts.
+      if (exitCode === 0 || exitCode > SIGNAL_EXIT || !stillBlank() || !mountOfTerminal(this.#snapshot.workbench, id)) return
+      const refused = refusedServerListen(printed)
+      this.#setBrowserRunFailure(options.tabId, { terminalId: id, exitCode,
+        line: refused || lastPrintedLine(printed), ...(refused ? { sandbox: true } : {}),
+      })
+    }
+    if (navigate()) return
+    if (early?.exitCode !== undefined) { reportExit(early.exitCode); return }
+    const deadline = Date.now() + 60_000
+    const off = this.onTerminal(id, (notification) => {
+      if (notification.method === 'terminal/exited') {
+        off()
+        reportExit(notification.params.exitCode)
+      } else {
+        printed = (printed + decodeTerminalChunk(decoder, notification.params.data)).slice(-16_384)
+        if (Date.now() <= deadline && navigate()) off()
+      }
+    })
   }
 
   #setBrowserRunFailure(tabId: string, failure: BrowserRunFailure | null): void {
@@ -7553,9 +7835,9 @@ export class AppStore {
 
   /** How many presses are waiting on a terminal's id; while any is, output is held by terminal. */
   #earlyOutputHolds = 0
-  readonly #earlyOutput = new Map<string, { readonly text: string; readonly decoder: TextDecoder }>()
+  readonly #earlyOutput = new Map<string, EarlyTerminalOutput>()
 
-  async #openTerminal(options: TerminalOpenOptions, door?: symbol): Promise<string | undefined> {
+  async #openTerminal(options: TerminalOpenOptions, door?: symbol, purpose?: 'browser-run'): Promise<string | undefined> {
     if (this.#snapshot.windowHeight < FRAME.bottomPanel.min * 2) {
       this.resultNotice('warning', 'The terminal needs a window at least 240px tall.')
       return
@@ -7603,6 +7885,7 @@ export class AppStore {
         size: options.size ?? { rows: 24, cols: 80 },
         ...(session ? { sessionId: session.id } : {}),
         ...(options.command ? { command: options.command } : {}),
+        ...(purpose ? { purpose } : {}),
       })
       if (origin.cancelled || epoch !== this.#dockEpoch) {
         void this.transport.request('terminal/close', { terminalId }).catch(() => {})
@@ -7611,12 +7894,12 @@ export class AppStore {
       let opened = dockIn(this.#snapshot.workbench, 'bottom', {
           kind: 'terminal',
           terminalId,
-          // The panel names whoever actually hosts the process, so its
-          // "runs inside …'s sandbox" hint cannot lie.
           runtime: provider ?? runtime,
           cwd,
           ...(owner && session ? { session: owner } : {}),
           ...(options.command ? { command: options.command } : {}),
+          ...(purpose ? { purpose } : {}),
+          ...(purpose && expectedFolder?.identity ? { folderIdentity: expectedFolder.identity } : {}),
         })
       const subject = origin.subject
       if (subject && origin.pane) {
@@ -7632,6 +7915,7 @@ export class AppStore {
       this.#setWorkbench(opened)
       return terminalId
     } catch (error) {
+      if (purpose === 'browser-run' && !origin.cancelled && epoch === this.#dockEpoch) throw error
       this.resultNotice('error', describe(error))
     } finally {
       this.#terminalOpeningOrigins.delete(origin)
@@ -7652,6 +7936,7 @@ export class AppStore {
         size: { rows: 24, cols: 80 },
         ...(view.session ? { sessionId: splitSessionKey(view.session).id } : {}),
         ...(view.command ? { command: view.command } : {}),
+        ...(view.purpose ? { purpose: view.purpose, expectedFolder: { path: view.cwd, ...(view.folderIdentity ? { identity: view.folderIdentity } : {}) } } : {}),
       })
       const mount = mountOfTerminal(this.#snapshot.workbench, view.terminalId)
       if (!mount) {
@@ -7892,6 +8177,7 @@ export class AppStore {
       }
       const navigation = conversationHistory(next.navigation, lineages)
       if (main !== next.main || navigation !== next.navigation) next = { ...next, main, navigation }
+      next = conversationPanels(next, lineages)
     }
     let workbench = settleWorkbench(next)
     if (workbench.navigation === this.#snapshot.workbench.navigation && workbench.navigation.current.kind === 'work') {
@@ -9511,9 +9797,9 @@ export class AppStore {
     return execution
   }
 
-  /** Send a person's review card back to the reviewer, because the branch moved after the approval. */
-  async reviewFlowAgain(run: string, card: number): Promise<FlowExecution> {
-    const execution = await this.transport.request('flow/review/again', { run, card })
+  /** Send a moved branch back for review, or send the approved change back to its writer with feedback. */
+  async reviewFlowAgain(run: string, card: number, feedback?: string): Promise<FlowExecution> {
+    const execution = await this.transport.request('flow/review/again', { run, card, ...(feedback === undefined ? {} : { feedback }) })
     const flowExecutions = new Map(this.#snapshot.flowExecutions)
     flowExecutions.set(execution.id, execution)
     this.#patch({ flowExecutions })
@@ -11215,26 +11501,11 @@ export class AppStore {
    * `sendAt` times it: the host holds it until then, even on an idle
    * conversation (Send later).
    */
-  async queue(input: readonly UserContent[], key = this.#snapshot.activeSessionKey, sendAt?: number, onRefusal?: (message: string) => void): Promise<boolean> {
-    return this.#queue(input, key, sendAt, onRefusal, false)
-  }
-
-  /**
-   * The reason for a refusal the person just gave, in their own words. The
-   * host adds it to the running turn where the agent takes a message during
-   * one; otherwise it goes next — ahead of anything waiting, and past the hold
-   * a turn that the refusal itself ended would put on the queue — because it
-   * is the answer to what the agent asked. False when it did not get anywhere,
-   * as `queue`.
-   */
-  async queueDeclineReason(input: readonly UserContent[], key: SessionKey): Promise<boolean> {
-    return this.#queue(input, key, undefined, undefined, true)
-  }
-
-  async #queue(input: readonly UserContent[], key: SessionKey | null, sendAt: number | undefined, onRefusal: ((message: string) => void) | undefined, afterDeny: boolean): Promise<boolean> {
+  async queue(input: readonly UserContent[], key = this.#snapshot.activeSessionKey, sendAt?: number, onRefusal?: QueueRefusal, onStartSaved?: () => void, onStarted?: (key: SessionKey) => void): Promise<boolean> {
     if (!key) {
-      key = await this.#startDraft(input)
+      key = await this.#startDraft(input, sendAt, onStartSaved)
       if (!key) return false
+      onStarted?.(key)
     }
     if (!key || this.#snapshot.switchingConversations.has(key) || activeSegmentKey(this.#snapshot.conversationLineages, key) !== key) {
       if (key) this.#dropFirstSend(key)
@@ -11242,13 +11513,21 @@ export class AppStore {
       return false
     }
     try {
-      await this.#withTranscriptOwner(key, () => this.transport.request('turn/queue', { ...address(key!), input, ...(sendAt === undefined ? {} : { sendAt }), ...(afterDeny ? { afterDeny: true as const } : {}) }))
+      await this.#withTranscriptOwner(key, () => this.transport.request('turn/queue', { ...address(key!), input, ...(sendAt === undefined ? {} : { sendAt }) }))
       return true
     } catch (error) {
       this.#dropFirstSend(key)
-      const message = isRuntimeNotRegistered(error) ? RUNTIME_NOT_ADDED : describe(error)
-      if (onRefusal) onRefusal(message)
-      else this.resultNotice('error', message)
+      const message = isRuntimeNotRegistered(error) ? RUNTIME_NOT_ADDED
+        : (error as { unanswered?: unknown } | null)?.unanswered === true ? 'The connection to HarnessDesk was lost, and your message may have arrived. Look before you send it again.'
+        : describe(error)
+      const runtime = this.#snapshot.runtimes.find(entry => entry.id === splitSessionKey(key).runtime)
+      const copy = isHeldElsewhere(error) && sendAt === undefined && runtime?.capabilities.fork !== false
+        ? this.#continueInCopy(key, input) : undefined
+      // Once a reply fails, offer the copy that carries the message in place of the reopen action.
+      const subject = copy ? heldConversationNotice(key) : undefined
+      if (subject) this.#dropResultNotice(subject)
+      if (onRefusal) onRefusal(message, copy)
+      else this.resultNotice('error', message, copy ? { label: 'Continue in a copy', run: copy } : undefined, undefined, subject)
       return false
     }
   }
@@ -11300,10 +11579,10 @@ export class AppStore {
     }
   }
 
-  async clearQueue(key = this.#snapshot.activeSessionKey): Promise<void> {
+  async clearQueue(key = this.#snapshot.activeSessionKey, onlyUnconfirmed = false): Promise<void> {
     if (!key) return
     try {
-      await this.#withTranscriptOwner(key, () => this.transport.request('turn/queue/clear', address(key)))
+      await this.#withTranscriptOwner(key, () => this.transport.request('turn/queue/clear', { ...address(key), ...(onlyUnconfirmed ? { onlyUnconfirmed } : {}) }))
     } catch (error) {
       this.resultNotice('warning', describe(error))
     }
@@ -11398,7 +11677,7 @@ export class AppStore {
   // removal. Remember only its address, never the person's answer.
   readonly #expiredApprovals = new Set<string>()
 
-  async respondToApproval(key: SessionKey, id: ApprovalId, decision: ApprovalDecision): Promise<ApprovalResponseResult> {
+  async respondToApproval(key: SessionKey, id: ApprovalId, decision: ApprovalDecision, reason?: string): Promise<ApprovalResponseResult> {
     const pending = this.#snapshot.approvals.find(
       (entry) => entry.key === key && entry.approval.id === id,
     )
@@ -11419,9 +11698,10 @@ export class AppStore {
         ...address(key),
         approvalId: id,
         decision,
+        ...(reason === undefined ? {} : { reason }),
       })
-      if (receipt?.outcome === 'expired' || this.#expiredApprovals.has(token)) return expired()
-      return { ok: true }
+      if (receipt?.outcome === 'expired' || (reason === undefined && this.#expiredApprovals.has(token))) return expired()
+      return receipt?.outcome === 'reasonUnsent' ? { ok: true, unsentReason: true } : { ok: true }
     } catch (error) {
       if (this.#expiredApprovals.has(token)) return expired()
       const message = describe(error)
@@ -11442,6 +11722,11 @@ export class AppStore {
 
   /** Clear only the draft's place, retaining its text, attachments and hand-off. */
   clearDraftFolder(): void {
+    this.#carryDraftToWorkspace(this.#draftForWorkspaceChoice(), null)
+    this.#setNoDraftFolder()
+  }
+
+  #setNoDraftFolder(): void {
     this.#navigationEpoch += 1
     this.#flowGeneration += 1
     this.#folderCleared = true
@@ -11942,7 +12227,14 @@ export class AppStore {
 
   #draftForWorkspaceChoice(): WorkspaceDraft | undefined {
     const pane = panes(this.#snapshot.layout.root).find(one => one.view.kind === 'conversation' && one.view.session === null)
-    return pane ? { pane, handoff: this.#snapshot.draftHandoff } : undefined
+    return pane ? { pane, handoff: this.#snapshot.draftHandoff, id: draftIdOf(this.#snapshot, pane.id), key: newSessionDraftKey(this.#snapshot) } : undefined
+  }
+
+  #carryDraftToWorkspace(draft: WorkspaceDraft | undefined, workspace: WorkspaceEntry | null): void {
+    if (!draft || draft.key !== newSessionDraftKey(this.#snapshot) || draft.handoff !== this.#snapshot.draftHandoff) return
+    const pane = findPane(this.#snapshot.layout, draft.pane.id)
+    if (pane?.view.kind !== 'conversation' || pane.view.session !== null || draft.id !== draftIdOf(this.#snapshot, pane.id)) return
+    this.drafts.moveLive(draft.key, newSessionDraftKey({ workspace, chatsFolderRoots: this.#snapshot.chatsFolderRoots }))
   }
 
   #workspaceOpensPending = 0
@@ -11967,7 +12259,7 @@ export class AppStore {
       try {
         // This repairs host state only: the chosen pane and layout stay put.
         const expectedFolder = workspaceFolderAt(this.#snapshot.workspace, path)
-        await this.transport.request('workspace/open', { path, ...(expectedFolder ? { expectedFolder } : {}) })
+        await this.transport.request('workspace/open', { path, ...(expectedFolder ? { expectedFolder, restore: true } : {}) })
       } catch (error) {
         if (workspaceForActions(this.#snapshot)?.path === path) this.resultNotice('error', describe(error))
       } finally {
@@ -12007,6 +12299,7 @@ export class AppStore {
         this.#restoreLayout(workspace.path, { workspace, conversation })
       }
       else if (contextPicker) {
+        this.#carryDraftToWorkspace(draft, workspace)
         if (!this.#parkedHandoff) this.#returnToDefault()
         this.#restoreLayout(workspace.path, { workspace, contextPicker }, draft)
         window.dispatchEvent(new CustomEvent('harnessdesk:compose', { detail: '' }))
@@ -12040,6 +12333,7 @@ export class AppStore {
           }
           this.#patch({ workbench: adopted, layout: adopted.main })
         }
+        this.#carryDraftToWorkspace(draft, workspace)
         this.#patch({ workspace })
         // A destination with saved panes gets them back, with the draft in main.
         if ((!preserveLayout || saved) && (this.#layouts || draft || keepPage || atWork)) this.#restoreLayout(workspace.path, undefined, saved ? draft ?? this.#draftForWorkspaceChoice() : draft, atWork ? 'work' : keepPage)
@@ -12127,6 +12421,7 @@ export class AppStore {
       this.#preserveWorkspaceSource(this.#conversationWorkspaceSource?.navigation === this.#navigationEpoch
         ? this.#conversationWorkspaceSource : undefined)
       this.#navigationEpoch += 1
+      this.#carryDraftToWorkspace(draft, workspace)
       this.#patch({ workspace })
       if (this.#layouts || draft || keepPage) this.#restoreLayout(workspace.path, undefined, draft, keepPage)
       await this.loadWorkspaces()
@@ -12938,7 +13233,7 @@ export class AppStore {
    * the repeat check below never had anything to find. A failure that fires
    * twice in a row used to show two persistent error toasts instead of one.
    */
-  #lastToast: { readonly level: NoticeLevel; readonly message: string; readonly at: number } | null = null
+  #lastToast: { readonly level: NoticeLevel; readonly message: string; readonly at: number; readonly subject?: string } | null = null
 
   /** Public controls report the outcome of their own action here. */
   notice(level: NoticeLevel, message: string, action?: NoticeAction): void {
@@ -12953,14 +13248,14 @@ export class AppStore {
     // leave two ways back, not one that undoes only the second.
     const last = this.#lastToast
     const now = Date.now()
-    if (!action && last && last.level === level && last.message === message && now - last.at < 5000) {
+    if (!action && last && last.subject === subject && last.level === level && last.message === message && now - last.at < 5000) {
       return
     }
     // Only a plain toast sets the record the check above reads: an action
     // toast is already exempt from being suppressed by it, and letting one
     // set the record anyway would make a *later* plain toast with the same
     // words look like a repeat of an action toast it has nothing to do with.
-    if (!action) this.#lastToast = { level, message, at: now }
+    if (!action) this.#lastToast = { level, message, at: now, subject }
     const notice: Notice = {
       id: `${now}-${Math.random().toString(36).slice(2, 8)}`,
       class: 'result',
@@ -13031,11 +13326,62 @@ export class AppStore {
     this.#patch({ notices: this.#snapshot.notices.filter((entry) => entry.id !== id) })
   }
 
+  readonly #noticeWithdrawals = new Set<(subject: string) => void>()
+
+  /** Called with the subject of a notice that no longer holds, so a toast already shown can leave. */
+  onNoticeWithdrawn(listener: (subject: string) => void): () => void {
+    this.#noticeWithdrawals.add(listener)
+    return () => { this.#noticeWithdrawals.delete(listener) }
+  }
+
+  /** Takes back what was said about one subject: waiting, on screen, and its copy in the inbox. */
+  #withdrawNotice(subject: string): void {
+    if (this.#lastToast?.subject === subject) this.#lastToast = null
+    const { notices, inbox } = this.#snapshot
+    if (notices.some(entry => entry.subject === subject)) this.#patch({ notices: notices.filter(entry => entry.subject !== subject) })
+    if (inbox.some(entry => entry.id === subject)) this.#setInbox(inbox.filter(entry => entry.id !== subject))
+    for (const listener of this.#noticeWithdrawals) listener(subject)
+  }
+
   // ----------------------------------------------------------------- plugins
+
+  /** Subjects warned about in this window: with warnings muted, the toast has no inbox copy to find it by. */
+  readonly #pluginStartWarnings = new Set<string>()
+
+  /** Until the whole list was read, a plugin that is not in it may only be unread. */
+  #pluginsListed = false
+
+  /** Says an installed plugin did not start. Withdrawn once it runs or is uninstalled. */
+  pluginStartWarning(pluginId: string, message: string): void {
+    const subject = `${PLUGIN_START_SUBJECT}${pluginId}`
+    this.#pluginStartWarnings.add(subject)
+    this.resultNotice('warning', message, undefined, undefined, subject)
+  }
+
+  #withdrawSettledPluginStarts(plugins: AppSnapshot['plugins']): void {
+    // The inbox is saved, so a copy can be from before this window opened.
+    const kept = this.#snapshot.inbox.map(entry => entry.id).filter(id => id.startsWith(PLUGIN_START_SUBJECT))
+    for (const subject of new Set([...this.#pluginStartWarnings, ...kept])) {
+      const plugin = plugins.find(entry => `${PLUGIN_START_SUBJECT}${entry.identity.id}` === subject)
+      if (plugin ? plugin.state.type !== 'active' : !this.#pluginsListed) continue
+      this.#pluginStartWarnings.delete(subject)
+      this.#withdrawNotice(subject)
+    }
+    if (!this.#pluginsListed) return
+    // Older copies kept the full toast text in the id. Match that text, since the displayed title may be shortened.
+    const { inbox } = this.#snapshot
+    const remaining = inbox.filter(entry => {
+      const name = LEGACY_PLUGIN_START_WARNING.exec(entry.id)?.[1]
+      return !name || plugins.some(plugin => plugin.identity.name === name && plugin.state.type !== 'active')
+    })
+    if (remaining.length !== inbox.length) this.#setInbox(remaining)
+  }
 
   async loadPlugins(): Promise<void> {
     try {
-      this.#patch({ plugins: await this.transport.request('plugin/list', {}) })
+      const plugins = await this.transport.request('plugin/list', {})
+      this.#pluginsListed = true
+      this.#patch({ plugins })
     } catch {
       // A build with no extension kernel is a valid configuration.
     }
@@ -13533,9 +13879,7 @@ export class AppStore {
     if (event.type === 'session/queue') {
       const key = sessionKey(runtime, event.sessionId)
       const queues = new Map(this.#snapshot.queues)
-      // An empty queue is no entry rather than an empty one, so every reader
-      // can ask `queues.get(key)` and get nothing when there is nothing.
-      if (event.queue.messages.length === 0) queues.delete(key)
+      if (event.queue.messages.length === 0 && !event.queue.unconfirmedSend) queues.delete(key)
       else queues.set(key, event.queue)
       this.#patch({ queues })
       return
@@ -13797,6 +14141,8 @@ export class AppStore {
         next.listPrefs !== this.#snapshot.listPrefs || next.loadingSessions !== this.#snapshot.loadingSessions ||
         next.draftHandoff !== this.#snapshot.draftHandoff || next.planEdits !== this.#snapshot.planEdits) this.#transcriptChange++
     this.#snapshot = next
+    // Both a fresh list and a live update can settle an install.
+    if (patch.plugins) this.#withdrawSettledPluginStarts(patch.plugins)
     // A requested roster follows every folder transition, including the native picker and No folder.
     if (agentsFolderChanged && this.#agentsRequested) void this.loadAgents()
     // Remembered like any change of layout, unless it came through
@@ -13899,6 +14245,11 @@ const pinsFromHost = (pins: unknown): string[] | null => Array.isArray(pins)
   })
   : null
 
+export const heldConversationNotice = (key: SessionKey): string => `held:${key}`
+
+type ContinueInCopy = (onSent?: () => void) => void
+type QueueRefusal = (message: string, copy?: ContinueInCopy) => void
+
 /**
  * A conversation that could not be opened because something else has it.
  *
@@ -13937,6 +14288,10 @@ export interface TurnUndo {
   readonly unrecoverable: boolean
   readonly partial: boolean
 }
+
+/** The subject of a warning that a plugin was installed but did not start, before the plugin's id. */
+const PLUGIN_START_SUBJECT = 'plugin-start:'
+const LEGACY_PLUGIN_START_WARNING = /^toast:warning:(.+?) (?:installed(?: for this project)?|updated(?: (?:to|from) .+?)?), but not started\. /s
 
 /** The subject of a toast about one agent's new-session options (`#tellDraftOptionsFailure`). */
 const DRAFT_OPTIONS_SUBJECT = 'draft-options:'

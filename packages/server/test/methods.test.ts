@@ -58,7 +58,7 @@ test('opening in a folder without runtime board tools sends a session-linked not
   } as unknown as AgentRuntime
   const ctx = contextWith({
     loadouts: { observe: () => {} },
-    sessionIndex: { refreshMissingFolder: async () => {}, reopen: () => {}, record: (session: unknown) => indexed.push(session) },
+    sessionIndex: { archived: () => false, refreshMissingFolder: async () => {}, reopen: () => {}, record: (session: unknown) => indexed.push(session) },
     sessionWorktrees: { test: () => undefined, prepare: async () => ({}) },
     runtimes: { resolve: () => runtime, get: () => runtime, ensureStarted: async () => {} },
     laneEnvironment: { forCheckout: () => undefined, forSession: async () => undefined },
@@ -827,6 +827,7 @@ test('a message on an idle conversation is sent; on a working one it is queued a
   const make = (busy: boolean) =>
     contextWith({
       sessions: { assertDispatchable: () => {}, record: () => record(busy) },
+      sessionIndex: { archived: () => false },
       registry: {
         enqueue: (_record: unknown, id: string, input: unknown) => {
           queued.push(input)
@@ -1159,7 +1160,7 @@ for (const heldAt of ['availability', 'problem'] as const) test(`a revoked reope
   const ctx = contextWith({
     runtimes: { resolve: () => runtime, get: () => runtime },
     registry: { get: () => ({ session }) },
-    sessionIndex: { refreshMissingFolder: async () => {} },
+    sessionIndex: { archived: () => false, refreshMissingFolder: async () => {} },
     loadouts: { observe: () => {} },
     sessions: { opening: () => {}, coordinatedResume: async (_runtime: unknown, _id: unknown, _options: unknown, complete: (live: unknown, authority: unknown) => Promise<unknown>) => complete({ id: session.id }, { current: () => current }) },
     push: (notification: unknown) => pushed.push(notification),

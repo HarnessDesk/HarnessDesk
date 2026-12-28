@@ -2,10 +2,10 @@ import type {
   EvidenceRecord, FlowExecution, FlowLanded, FlowPolicy, Intent,
   PhoneAgentLabel, PhoneRunCheck, PhoneRunNeed, PhoneRunPathStep, PhoneRunPlan, PhoneRunReview, PhoneRunState, PhoneRunStep, PhoneTeamRun, PhoneTeamRunLight,
 } from '@harnessdesk/protocol'
-import { landedWords, stepName as wordOf } from '@harnessdesk/protocol'
-import { approvedInPlace, runStopper, shownOutcome } from '@harnessdesk/client/views'
+import { landedWords, ruleTitleWords, splitCardTitle, stepName as wordOf } from '@harnessdesk/protocol'
+import { comparisonMergeOf, runStopper, shownOutcome } from '@harnessdesk/client/views'
 
-import { scrub, scrubText } from './phone-redact.js'
+import { phoneTeamTitle, scrub, scrubText } from './phone-redact.js'
 
 /**
  * A Team's latest Flow run as a phone reads it, derived from what the host
@@ -28,6 +28,8 @@ import { scrub, scrubText } from './phone-redact.js'
 export interface PhoneRunSeat {
   readonly role: string | null
   readonly agent: PhoneAgentLabel
+  /** The conversation's phone address if it can be read. */
+  readonly session?: string
 }
 
 export interface PhoneRunFacts {
@@ -121,6 +123,16 @@ const stepKind = (policy: FlowPolicy, roleId: string): PhoneRunStep['kind'] => {
 /** A step's name as the desk's own drawing says it: `test_review` is "Test review". */
 const stepName = (id: string): string => wordOf(scrub(id, 60)) || 'Step'
 
+const personTitle = (title: string): string => scrub(splitCardTitle(title).title, 80)
+
+/** Before a step opens, name its action only if all ways to it use the same words. */
+const plannedPersonTitle = (policy: FlowPolicy, role: string): string | undefined => {
+  const titles = new Set([policy.seed, ...policy.rules.map(rule => rule.then)]
+    .filter(step => step.role === role).map(step => ruleTitleWords(step.title)))
+  const title = titles.size === 1 ? titles.values().next().value : undefined
+  return title && !title.includes('{{') ? personTitle(title) || undefined : undefined
+}
+
 /** The word on the way from one step to the next: the answers that take it, and nothing where the rule names none. */
 const linkWord = (when: FlowPolicy['rules'][number]['when']): string => {
   const outcomes = [...new Set([...(when?.every ?? []), ...(when?.any ?? [])])]
@@ -129,7 +141,7 @@ const linkWord = (when: FlowPolicy['rules'][number]['when']): string => {
 
 /**
  * The Flow's steps and what leads to what, so a page can draw the ones that have not opened. Only names, kinds, how
- * many work on a step and the answers that route it: no command, agent, title, input or grant. A Flow over the limits
+ * many work on a step, what a person decides and the answers that route it. A Flow over the limits
  * has no plan at all, since part of one would be drawn as the whole.
  */
 const planOf = (policy: FlowPolicy): PhoneRunPlan | null => {
@@ -141,7 +153,8 @@ const planOf = (policy: FlowPolicy): PhoneRunPlan | null => {
     steps: policy.roles.map(role => {
       const listed = role.kind === 'agent' ? Math.max(role.uses.length, role.seats.length) : 0
       const count = role.kind === 'agent' ? listed > 1 ? listed : Math.max(1, role.count ?? 1) : 1
-      return { name: stepName(role.id), kind: stepKind(policy, role.id), ...(count > 1 ? { count } : {}) }
+      const title = role.kind === 'person' ? plannedPersonTitle(policy, role.id) : undefined
+      return { name: title ?? stepName(role.id), kind: stepKind(policy, role.id), ...(count > 1 ? { count } : {}) }
     }),
     links: policy.rules.flatMap(rule => {
       const from = at.get(rule.on), to = at.get(rule.then.role), word = linkWord(rule.when)
@@ -188,7 +201,12 @@ const pathOf = (policy: FlowPolicy, facts: PhoneRunFacts): PhoneRunPathStep[] =>
       (card.blockedBy === 'hand' && !!card.blockedReason?.trim()))) ? 'waiting' : 'blocked'
     return running ? 'working' : 'blocked'
   }
-  return policy.roles.slice(0, STEPS).map(role => ({ name: stepName(role.id), state: stateOf(role) }))
+  return policy.roles.slice(0, STEPS).map(role => {
+    const last = role.kind === 'person' ? execution.rounds.findLast(round => round.role === role.id) : undefined
+    const recorded = last?.cards.map(id => cardOf.get(id)?.title).find(Boolean)
+    const title = recorded ? personTitle(recorded) : role.kind === 'person' ? plannedPersonTitle(policy, role.id) : undefined
+    return { name: title || stepName(role.id), state: stateOf(role) }
+  })
 }
 
 /**
@@ -210,7 +228,7 @@ export const phoneTeamRun = (facts: PhoneRunFacts): PhoneTeamRun | null => {
   const plan = planOf(policy)
   const steps: PhoneRunStep[] = execution.rounds.slice(-STEPS).map(round => {
     const kind = stepKind(policy, round.role)
-    const outcomes = [...new Set(round.cards.flatMap(id => { const card = cardOf.get(id), word = card && (kind === 'person' ? shownOutcome(card) : card.outcome); return word ? [word] : [] }))]
+    const outcomes = [...new Set(round.cards.flatMap(id => { const card = cardOf.get(id), word = card && shownOutcome(card, kind === 'person'); return word ? [word] : [] }))]
     // A step is done when its cards were answered, or the Flow went on past it. A Run that stopped closes every
     // round, so the last one, left unanswered there, reads as stopped, never as done.
     const complete = round !== lastRound || round.cards.every(id => { const card = cardOf.get(id); return card?.state === 'done' && !!card.outcome })
@@ -218,7 +236,10 @@ export const phoneTeamRun = (facts: PhoneRunFacts): PhoneTeamRun | null => {
     const seat = kind === 'agent' && round.seats.length === 1 ? facts.seat(round.seats[0]!) : null
     const outcome = scrub(outcomes.join(', '), 60)
     const at = plan ? policy.roles.findIndex(role => role.id === round.role) : -1
-    return { n: round.n, ...(at >= 0 ? { at } : {}), role: scrub(round.role, 60) || 'step', kind, state, ...(outcome ? { outcome } : {}), ...(seat ? { agent: seat.agent } : {}) }
+    const card = kind === 'agent' || kind === 'person' ? round.cards.map(id => cardOf.get(id)?.title).find(Boolean) : undefined
+    const title = card ? (kind === 'agent' ? phoneTeamTitle(card) : personTitle(card)) : undefined
+    return { n: round.n, ...(at >= 0 ? { at } : {}), role: scrub(round.role, 60) || 'step', ...(title ? { title } : {}), kind, state,
+      ...(outcome ? { outcome } : {}), ...(seat ? { agent: seat.agent } : {}), ...(seat?.session ? { session: seat.session } : {}) }
   })
 
   const checks: PhoneRunCheck[] = policy.roles.flatMap((role): PhoneRunCheck[] => {
@@ -285,11 +306,14 @@ export const phoneTeamRun = (facts: PhoneRunFacts): PhoneTeamRun | null => {
   const answerable = facts.asks.filter(need => need.kind !== 'desk')
   const needs = [...facts.asks, ...desk]
 
-  // A merge the person recorded, at whichever of their steps: the change has landed.
-  const landings = execution.rounds.flatMap(round => stepKind(policy, round.role) === 'person' ? round.cards : []).flatMap(id => { const card = cardOf.get(id); return card?.outcome === 'merged' ? [card] : [] })
+  const landings = execution.rounds.flatMap(round => stepKind(policy, round.role) === 'person' ? round.cards : []).flatMap(id => {
+    const card = cardOf.get(id)
+    const receipt = card && comparisonMergeOf(execution.id, [card])
+    return receipt ? [receipt] : []
+  })
   const merged = landings.length > 0
   // Approved on the branch the Team worked on: the change is where it belongs, and nobody merged anything.
-  const inPlace = merged && landings.every(approvedInPlace)
+  const inPlace = merged && landings.every(receipt => receipt.already === true)
   // A round of agents or a check with a card nobody answered left work undone: a reviewer that had not spoken, a
   // repair that was asked for and not made. Stopped or stalled there, the Run is not ready, whatever was recorded
   // before. It is read from the cards, which keep their answers: a Run that stops has every round marked closed,

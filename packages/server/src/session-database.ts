@@ -214,6 +214,15 @@ export function openSessionDatabase(file: string): DatabaseSync {
         CREATE INDEX brief_session ON brief_runs(runtime,id);
         PRAGMA user_version = 18`)
     })
+    // Indexes only make reading faster. A new version for them would stop the release before this one opening the same desk.
+    const searchIndexes = "SELECT count(*) AS n FROM sqlite_master WHERE type='index' AND name IN ('sessions_search_order','turns_search_order','items_search_order')"
+    if (db.prepare(searchIndexes).get()?.n !== 3) transaction(db, () => {
+      if (Number(db.prepare('PRAGMA user_version').get()?.user_version ?? 0) > SCHEMA_VERSION) throw newerSchemaError()
+      db.exec(`CREATE INDEX IF NOT EXISTS sessions_search_order ON sessions(saved_at DESC,runtime,id)
+          WHERE origin='desk' AND removed_at IS NULL;
+        CREATE INDEX IF NOT EXISTS turns_search_order ON turns(runtime,id,seq);
+        CREATE INDEX IF NOT EXISTS items_search_order ON items(runtime,id,turn_id,position,seq)`)
+    })
     return db
   } catch (error) { db.close(); throw error }
 }

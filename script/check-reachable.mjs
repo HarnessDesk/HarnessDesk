@@ -76,7 +76,7 @@ const UNREACHED = {
   'phone/dashboard/read':
     'likewise — the paired phone reads spend and seats through this projection; the window has the usage dashboard itself',
   'phone/sessions/search':
-    'likewise — the paired phone looks for words inside the conversations it lists; the window searches with transcripts/search',
+    'likewise — the paired phone looks for words inside the conversations it lists; the window searches with transcripts/searchPage',
   'workspace/read':
     'likewise — the paired phone asks for its snapshot of the work under this name, which the iOS app ships with; the window reads the planes themselves',
   'workspace/sessions/list':
@@ -125,6 +125,8 @@ const UNREACHED = {
     'likewise — a paired phone reads the writing seat\u2019s change; the window opens Review on the seat',
   'workspace/team/stop':
     'likewise — a paired phone stops a Team\u2019s Run under its own key; the window stops with flow/execution/stop',
+  'workspace/session/continueInCopy':
+    'For a paired phone: continues a conversation another app holds in a copy, once per key (docs/phone-actions.md). The window has `session/fork`.',
   'workspace/session/steer':
     'For a paired phone: adds the person’s words to the turn that is running, once per key (docs/phone-actions.md). The window has `turn/steer`.',
   'workspace/session/unread':
@@ -135,6 +137,8 @@ const UNREACHED = {
     'For a paired phone: stops the one task that was listed. The window has `tasks/stop`.',
   'workspace/team/findings':
     'For a paired phone: a review’s findings, to read. The window has `finding/list`.',
+  'workspace/team/findings/decide':
+    'For a paired phone or browser: decides waiting findings once per key. The window has `finding/decide`.',
   'workspace/team/check/preview':
     'For a paired phone: what running a check of the Team’s Run again would do, held under the phone’s key. The window has `flow/preview`.',
   'workspace/team/check/retry':

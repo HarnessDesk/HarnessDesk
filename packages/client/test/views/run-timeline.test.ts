@@ -29,6 +29,12 @@ describe('runTimeline', () => {
     }
     assert.partialDeepStrictEqual(runTimeline({ execution, cards: [card({ state: 'done' })] }).rows.find(row => row.kind === 'round'), { complete: false })
   })
+  it('counts only the cards somebody answered, not one abandoned when the Run was stopped', () => {
+    const execution = run({ state: 'stopped', rounds: [{ ...run().rounds[0]!, state: 'closed', cards: [1, 2] }] })
+    const round = (cards: Intent[]) => runTimeline({ execution, cards }).rows.find(row => row.kind === 'round')!
+    assert.partialDeepStrictEqual(round([card({ state: 'done' }), card({ id: 2, state: 'abandoned', claim: null })]), { detail: '1 of 2 answered', asked: 2, answered: 1, complete: true })
+    assert.partialDeepStrictEqual(round([card({ state: 'abandoned' }), card({ id: 2, state: 'abandoned', claim: null })]), { detail: '0 of 2 answered', answered: 0 })
+  })
   it('exposes recorded round start times and active state without inventing missing times', () => {
     const round = (execution: FlowExecution, cards: Intent[]) => runTimeline({ execution, cards }).rows.find(row => row.kind === 'round')!
     assert.partialDeepStrictEqual(round(run(), [card()]), { since: 100, working: true })
@@ -174,7 +180,7 @@ describe('runTimeline', () => {
     assert.equal(model.rows.find(row => row.kind === 'person')?.status, 'No pr')
     assert.partialDeepStrictEqual(runTimeline({ execution: run({ rounds: [{ ...run().rounds[0]!, role: 'person' }] }), cards: [card({ state: 'open', claim: null })] }).rows.find(row => row.kind === 'person'), { status: 'Needs you', attention: true })
     assert.partialDeepStrictEqual(model.rows.at(-1), { title: 'You answered no-pr',
-      detail: 'The Run stopped at your answer on Person, so Verify was not reached. Wrap the Team, or Run again with a changed task.' })
+      detail: 'The Run stopped at your answer on Person, so Verify was not reached. Wrap the Team, or Run again from the first step.' })
   })
 })
 

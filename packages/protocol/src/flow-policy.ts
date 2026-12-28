@@ -176,6 +176,8 @@ export interface FlowRoundState {
   readonly evidence: readonly string[]
   readonly state: 'opening' | 'running' | 'waiting-evidence' | 'closed'
   readonly cause: string
+  /** The person round that requested this work. These rounds are recorded without using the automatic round budget. */
+  readonly personRequested?: number
   /** Card whose revision needs a person to provide pull request evidence. */
   readonly pullRequestWait?: number
   /** What a person's round asked to approve where it already was: the commit and the branch it was whole on when the round opened, though the change's own branch has another name (#2932). */
@@ -183,6 +185,14 @@ export interface FlowRoundState {
   /** Host projection: whether this live round currently seals its siblings’ work. Absent on older hosts. */
   readonly blind?: boolean
 }
+
+type BudgetRound = Pick<FlowRoundState, 'n' | 'personRequested'>
+
+export const automaticRoundNumber = (n: number, rounds: readonly BudgetRound[]): number =>
+  n - rounds.filter(round => round.n <= n && round.personRequested !== undefined).length
+
+export const automaticRoundsClosed = (closed: readonly number[], rounds: readonly BudgetRound[]): number =>
+  closed.length - rounds.filter(round => round.personRequested !== undefined && closed.includes(round.n)).length
 
 /**
  * One piece of external work a run did or tried to do, journaled before it

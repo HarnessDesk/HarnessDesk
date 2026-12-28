@@ -137,7 +137,7 @@ describe('Transport queue handling (#501)', () => {
       await expect(queued).rejects.toThrow('Synthetic send failure'); expect(owners).toBe(0)
       queuedTransport.close()
       const d = transport.request('session/read', { runtime: runtimeId('example'), sessionId: 'four' as never })
-      socket.disconnect(); await expect(d).rejects.toThrow('connection'); expect(owners).toBe(0)
+      socket.disconnect(); await expect(d).rejects.toMatchObject({ message: 'The connection to HarnessDesk was lost.', unanswered: true }); expect(owners).toBe(0)
       transport.close()
     } finally { globalThis.WebSocket = original }
   })
@@ -280,7 +280,10 @@ describe('Transport queue handling (#501)', () => {
       // Socket closes before opening -> promise should reject with connection lost
       firstSocket.close()
 
-      await expect(promise).rejects.toThrow('The connection to HarnessDesk was lost.')
+      // It never went out, so nothing can have come of it.
+      const lost = await promise.catch((error: unknown) => error as Error & { unanswered?: true })
+      expect(lost).toMatchObject({ message: 'The connection to HarnessDesk was lost.' })
+      expect(lost).not.toHaveProperty('unanswered')
 
       // Wait for backoff reconnect (attempt 1 is 300ms)
       await new Promise((resolve) => setTimeout(resolve, 350))

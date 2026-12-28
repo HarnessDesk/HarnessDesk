@@ -2188,7 +2188,7 @@ The toolbar's Merge: pick what joins the current branch.
 
 `packages/ui/src/design/patterns/GitComparisonDialogs.tsx`
 
-“Diff against current”: the plain difference between two revisions.
+Compare two revisions, optionally from where their histories parted.
 
 ### `useHeaderStatusGroup`
 
@@ -2509,7 +2509,7 @@ is drawn the same and moves with it.
 
 `packages/ui/src/design/patterns/Notices.tsx`
 
-The card at the foot of the sidebar. It holds every waiting message but
+The sidebar card holds every waiting message but
 shows one, so the column never grows a stack; the pager says how many.
 
 ### `ComposerNotice`
@@ -3564,7 +3564,7 @@ list only goes down, except when the audit learns to see something it was blind 
 | `arbitraryUtility` | 0 | Will not follow a foundation, a type scale or a density change — and the CSS rules cannot see them. |
 | `retiredComponent` | 4 | The app frame retires these components: the shell draws the top bar, the panel frame and the page, and a screen that still renders one is a page outside the frame. |
 | `pageMeasureInScreen` | 16 | A screen that names the column or page width or its gutter decides its own page, which is how four left edges came to sit on one Findings page. |
-| `screenLayout` | 1871 | Layout belongs to the frame, the page template and the blocks; a screen that positions its own content is assembling a page the system cannot reach. |
+| `screenLayout` | 1854 | Layout belongs to the frame, the page template and the blocks; a screen that positions its own content is assembling a page the system cannot reach. |
 
 ## Screens against the standard
 
@@ -3604,7 +3604,7 @@ before anyone edits the source.
 | `team-reconnecting` | 15 | 1 | 0 |
 | `plugin-unavailable` | 9 | 3 | 0 |
 | `width-1100` | 9 | 3 | 0 |
-| `width-720` | 23 | 2 | 0 |
+| `width-720` | 5 | 2 | 0 |
 | `team-overview` | 15 | 1 | 0 |
 | `team-run` | 16 | 1 | 0 |
 | `team-run-flow` | 15 | 7 | 0 |
@@ -3675,4 +3675,4 @@ before anyone edits the source.
 | `menu-suggestions` | 8 | 3 | 0 |
 | `menu-inbox` | 8 | 3 | 0 |
 | `menu-palette` | 8 | 3 | 0 |
-| **total** | 759 | 162 | 11 |
+| **total** | 741 | 162 | 11 |

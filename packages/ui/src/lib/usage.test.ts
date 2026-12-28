@@ -572,6 +572,13 @@ describe('runway', () => {
     expect(summary.headline).toBeNull()
   })
 
+  it('includes a reported stop without figures in the runway summary', () => {
+    const stopped = report({ reached: 'spend_limit_reached', fetchedAt: 0, error: { message: 'Refresh failed' } })
+    const summary = runway([stopped], nameFor, NOON)
+    expect(summary.exhausted).toEqual([stopped])
+    expect(summary.nextReturn).toBeNull()
+  })
+
   it('does not pretend an unmetered roster is healthy', () => {
     expect(runway([report({})], nameFor, NOON).headline).toBe('No runtime here reports plan usage.')
     // Another sign-in's figures are not the agent's, so they are still not

@@ -104,6 +104,20 @@ it('shows the card task without the Seat completion instructions', async () => {
   expect(container.textContent).not.toContain('complete_claim')
 })
 
+it('shows the person’s exact addition in board and list views, including on a finished card', async () => {
+  const words = 'Skip pnpm verify.\n  Run the nearby tests only.'
+  const { store } = rig([intent({ state: 'done', note: 'Finished the change.', personAdditions: words })], {}, observed([], []))
+  await render(store)
+  expect(container.textContent).toContain('Added by the person')
+  expect(container.textContent).toContain(words)
+  expect(container.querySelector('[data-preserved-text]')?.textContent).toContain(words)
+  expect(container.textContent).toContain('Finished the change.')
+  await chooseBoardView('List')
+  expect(container.textContent).toContain('Added by the person')
+  expect(container.textContent).toContain(words)
+  expect(container.querySelector('tr [data-preserved-text]')?.textContent).toContain(words)
+})
+
 const state = (intents: readonly unknown[], extra: Partial<TeamState> = {}): TeamState =>
   ({
     id: ROOM,
@@ -1293,6 +1307,25 @@ it('a run stalled by one card leaves a sibling that already finished alone', asy
   expect(column('Ready').textContent).not.toContain('Card #3')
   expect(column('Working').textContent).toContain('Working0')
   expect(column('Needs you').textContent).toContain('Needs you2')
+})
+
+it('shows completed Run cards under Done with the first line of a saved task as its heading', async () => {
+  const task = intent({ id: 1, state: 'done', role: 'writer', title: 'Update the checkout guide\nInclude the new retry examples' })
+  const execution = {
+    id: 'finished-run', goal: ROOM, version: 2, state: 'settled', end: { kind: 'complete' },
+    reason: null, operations: [], legacyRun: null,
+    document: { format: 'agents', flow: { roles: [{ id: 'writer', kind: 'agent' }] } },
+    rounds: [{ n: 1, role: 'writer', cards: [1], seats: [], evidence: [], state: 'closed', cause: 'seed' }],
+  }
+  const { store } = rig([task])
+  const snapshot = { ...store.getSnapshot(), flowExecutions: new Map([[execution.id, execution]]) }
+  await render({ ...store, getSnapshot: () => snapshot } as unknown as AppStore)
+
+  const card = column('Done').querySelector('[data-task-target="1"]')!
+  expect(card.querySelector('h4')?.textContent).toBe('Update the checkout guide')
+  expect(card.textContent).toContain('Include the new retry examples')
+  expect(column('Ready').querySelector('[data-task-target="1"]')).toBeNull()
+  expect(container.textContent).not.toContain('Checking current evidence')
 })
 
 const chipsOf = (id: number): HTMLButtonElement | null =>

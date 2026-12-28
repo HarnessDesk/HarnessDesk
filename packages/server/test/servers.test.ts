@@ -3,13 +3,14 @@ import { execFileSync, spawn } from 'node:child_process'
 import { access, realpath, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { ExtensionKernel } from '@harnessdesk/cordis-host'
+import { ExtensionKernel, withToolCallSignal } from '@harnessdesk/cordis-host'
 import { builtinPlugins } from '@harnessdesk/plugins'
 import { approvalId, itemId, turnId, type RuntimeId, type RuntimeProcesses, type SessionId } from '@harnessdesk/protocol'
 import { encode } from '../src/picture-sheet.js'
 import { Host, StateStore } from '../src/index.js'
 import { CarryOnService } from '../src/carry-on/service.js'
 import { GatedRegistry } from '../src/ceilings/gate.js'
+import { buildThread } from '../src/phone-thread.js'
 import { HoldFake } from './fixtures/hold-runtime.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
 import { silent, until } from './fixtures/harness.js'
@@ -180,6 +181,131 @@ test('server permission refusal and expiry spawn nothing and the next start asks
   assert.equal(starts.length, 1)
 })
 
+test('a cancelled server start withdraws its question and the next command gets its own', async t => {
+  const { host, owner, runtime, starts, invoke } = await rig(t, true, new FakeRuntime(), undefined, { heldWaitMs: 8000 })
+  runtime.processes.blocksListening = async () => true
+  const record = host.registry.get(owner.runtime, owner.sessionId)!
+  const approvals = record.approvals
+  const withdrawn: { id: string; reason: string }[] = []
+  const notices: string[] = []
+  t.after(host.addBroadcaster(message => {
+    if (message.method !== 'event') return
+    const event = message.params.event
+    if (event.type === 'approval/resolved' && event.resolution.outcome === 'abandoned') withdrawn.push({ id: event.approvalId, reason: event.resolution.reason })
+    if (event.type === 'notice' && event.sessionId === owner.sessionId) notices.push(event.message)
+  }))
+  const call = new AbortController()
+  const cancelled = assert.rejects(withToolCallSignal(call.signal, () => invoke('start', { name: 'web', command: serve })), /no longer waiting/)
+  void cancelled.catch(() => {})
+  await until(() => approvals.size === 1)
+  const old = [...approvals.values()][0]!
+  call.abort()
+  await until(() => approvals.size === 0, 1000, 'the cancelled server request to disappear')
+  await cancelled
+  assert.deepEqual(withdrawn, [{ id: old.id, reason: 'Server permission was no longer needed.' }])
+  assert.ok(notices.includes('Server permission was no longer needed.'))
+  const phone = buildThread({ id: 'preview', session: record.session, running: true, project: null, decided: [], pending: [...approvals.values()] },
+    { home: '', seat: 'Agent' })
+  assert.ok(phone.turns.some(turn => turn.type === 'agent' && turn.notice === true && turn.markdown === 'Server permission was no longer needed.'))
+  assert.equal(starts.length, 0)
+
+  const retry = invoke('start', { name: 'web', command: `${serve} 0`, timeoutMs: 3000 })
+  void retry.catch(() => {})
+  await until(() => approvals.size === 1)
+  const next = [...approvals.values()][0]!
+  assert.notEqual(next.id, old.id)
+  assert.deepEqual(next.type === 'permission' && next.facts, [{ label: 'Command', value: `${serve} 0` }])
+  await assert.rejects(host.call('approval/respond', { ...owner, approvalId: old.id, decision: { type: 'option', optionId: 'allow' } }), /No approval is pending/)
+  await host.call('approval/respond', { ...owner, approvalId: next.id, decision: { type: 'option', optionId: 'allow' } })
+  assert.equal((await retry).state, 'running')
+  assert.deepEqual(starts.map(start => start.command.at(-1)), [`${serve} 0`])
+})
+
+test('allowing a waiting server start reuses a server that appeared in the meantime', async t => {
+  const { host, owner, runtime, starts, invoke } = await rig(t, true, new FakeRuntime(), undefined, { heldWaitMs: 8000 })
+  runtime.processes.blocksListening = async () => true
+  const approvals = host.registry.get(owner.runtime, owner.sessionId)!.approvals
+  const waiting = invoke('start', { command: serve })
+  void waiting.catch(() => {})
+  await until(() => approvals.size === 1)
+  runtime.processes.blocksListening = async () => false
+  const existing = await invoke('start', { command: `${serve} pattern`, readyPattern: 'listening now' })
+  assert.equal(existing.state, 'running')
+  await answerServer(host, owner, 'allow')
+  assert.equal((await waiting).url, existing.url)
+  assert.equal(approvals.size, 0)
+  assert.deepEqual(starts.map(start => start.command.at(-1)), [`${serve} pattern`])
+})
+
+test('a command from the same tool batch leaves the server approval answerable', async t => {
+  const { host, owner, runtime, starts, invoke } = await rig(t, true, new FakeRuntime(), undefined, { heldWaitMs: 8000 })
+  runtime.processes.blocksListening = async () => true
+  const approvals = host.registry.get(owner.runtime, owner.sessionId)!.approvals
+  const turn = turnId('parallel')
+  runtime.emit({ type: 'turn/started', sessionId: owner.sessionId, turn: { id: turn, items: [], status: 'inProgress' } })
+  const startedAt = Date.now()
+  runtime.emit({ type: 'item/started', sessionId: owner.sessionId, turnId: turn,
+    item: { type: 'toolCall', id: itemId('start-server'), tool: 'server_start', status: 'inProgress', source: { kind: 'builtin' }, args: {}, startedAt } })
+  const launch = invoke('start', { command: serve })
+  void launch.catch(() => {})
+  await until(() => approvals.size === 1)
+  const command = { type: 'command', id: itemId('parallel-command'), command: 'pwd', cwd: '', origin: 'agent', actions: [], startedAt } as const
+  runtime.emit({ type: 'item/started', sessionId: owner.sessionId, turnId: turn, item: { ...command, status: 'inProgress' } })
+  runtime.emit({ type: 'item/completed', sessionId: owner.sessionId, turnId: turn, item: { ...command, status: 'completed', exitCode: 0 } })
+  await answerServer(host, owner, 'allow')
+  assert.equal((await launch).state, 'running')
+  assert.equal(starts.length, 1)
+})
+
+test('a helper reading in the parent’s turn leaves the parent’s server approval answerable', async t => {
+  const { host, owner, runtime, starts, invoke } = await rig(t, true, new FakeRuntime(), undefined, { heldWaitMs: 8000 })
+  runtime.processes.blocksListening = async () => true
+  const approvals = host.registry.get(owner.runtime, owner.sessionId)!.approvals
+  const turn = turnId('root')
+  runtime.emit({ type: 'turn/started', sessionId: owner.sessionId, turn: { id: turn, items: [], status: 'inProgress' } })
+  runtime.emit({ type: 'item/started', sessionId: owner.sessionId, turnId: turn,
+    item: { type: 'subagent', id: itemId('spawn-helper'), action: 'spawn', status: 'inProgress',
+      members: [{ sessionId: 'helper', state: 'running', openable: false }] } })
+  const launch = invoke('start', { command: serve })
+  void launch.catch(() => {})
+  await until(() => approvals.size === 1)
+  // A runtime can project the helper's read into the parent's turn without marking its author.
+  runtime.emit({ type: 'item/started', sessionId: owner.sessionId, turnId: turn,
+    item: { type: 'toolCall', id: itemId('helper-read'), tool: 'Read', status: 'inProgress', source: { kind: 'builtin' }, args: {} } })
+  await answerServer(host, owner, 'allow')
+  assert.equal((await launch).state, 'running')
+  assert.equal(starts.length, 1)
+})
+
+test('a server question follows the last caller waiting to start that command', async t => {
+  const { host, owner, runtime, starts, invoke } = await rig(t, true, new FakeRuntime(), undefined, { heldWaitMs: 8000 })
+  let checks = 0
+  runtime.processes.blocksListening = async () => { checks++; return true }
+  const approvals = host.registry.get(owner.runtime, owner.sessionId)!.approvals
+  const first = new AbortController(), second = new AbortController()
+  const start = (call: AbortController, name = 'web', command = serve) => withToolCallSignal(call.signal, () => invoke('start', { name, command, timeoutMs: 3000 }))
+  const cancelled = assert.rejects(start(first), /no longer waiting/)
+  void cancelled.catch(() => {})
+  await until(() => approvals.size === 1)
+  const old = [...approvals.values()][0]!
+  const shared = assert.rejects(start(second), /no longer waiting/)
+  void shared.catch(() => {})
+  const other = start(new AbortController(), 'api', `${serve} 0`)
+  void other.catch(() => {})
+  await until(() => checks === 3)
+  first.abort()
+  await cancelled
+  assert.deepEqual([...approvals.keys()], [old.id], 'the other call for this command still waits')
+  second.abort()
+  await shared
+  await until(() => approvals.size === 1 && !approvals.has(old.id), 1000, 'the other command to ask')
+  const next = [...approvals.values()][0]!
+  assert.deepEqual(next.type === 'permission' && next.facts, [{ label: 'Command', value: `${serve} 0` }])
+  await host.call('approval/respond', { ...owner, approvalId: next.id, decision: { type: 'option', optionId: 'allow' } })
+  assert.equal((await other).state, 'running')
+  assert.deepEqual(starts.map(start => start.command.at(-1)), [`${serve} 0`])
+})
+
 test('deletion forgets server permission even if a runtime reuses the conversation id', async t => {
   const agent = new HoldFake()
   const { host, owner, invoke, open, starts } = await rig(t, true, agent)
@@ -264,6 +390,28 @@ test('server permission is unnecessary for full access and for a different proce
   runtime.processes.blocksListening = async () => true
   await invoke('start', { name: 'api', command: serve }, { runtime: other.info.id, sessionId: session.id })
   assert.ok(!('session' in starts[1]!))
+})
+
+test('Browser Run uses the outside-sandbox provider for one command without granting the agent a start', async t => {
+  const { host, runtime, starts, invoke, owner, cwd } = await rig(t)
+  runtime.processes.blocksListening = async () => true
+  const other = new HoldFake()
+  Reflect.deleteProperty(other, 'processes')
+  host.register(other)
+  const session = await host.call('session/create', { runtime: other.info.id, options: { cwd } })
+  for (const target of [owner, { runtime: other.info.id, sessionId: session.id }]) {
+    const opened = await host.call('terminal/open', {
+      ...target, cwd, command: serve, size: { rows: 24, cols: 80 }, purpose: 'browser-run',
+    })
+    await host.call('terminal/close', { terminalId: opened.terminalId })
+    assert.equal(opened.runtime, runtime.info.id)
+    assert.equal(starts.at(-1)?.outsideSandbox, true)
+    assert.equal(starts.at(-1)?.session, undefined)
+  }
+  const denied = assert.rejects(invoke('start', { command: serve }), /Servers need permission/)
+  await answerServer(host, owner, 'refuse')
+  await denied
+  assert.equal(starts.length, 2)
 })
 
 test('concurrent starts share one sandboxed checkout server, with owner-only control after reload and a native task refresh', async t => {

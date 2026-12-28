@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:net'
 import { Script } from 'node:vm'
-import type { ServerEngine, ServerRequest } from '@harnessdesk/cordis-host'
+import { toolCallSignal, type ServerEngine, type ServerRequest } from '@harnessdesk/cordis-host'
 import {
   firstLocalUrl, plainServerOutput, sessionKey,
-  type BackgroundTask, type RuntimeId, type RuntimeProcess, type RuntimeProcesses, type SessionId,
+  type BackgroundTask, type RuntimeId, type RuntimeProcess, type RuntimeProcesses, type SessionId, type TurnId,
 } from '@harnessdesk/protocol'
 import type { HostContext } from './methods/context.js'
 import { terminalDirectory, terminalProvider } from './methods/terminals.js'
@@ -15,6 +15,17 @@ import { serverCommand, stopProcess } from './server-process.js'
 
 type Owner = { runtime: RuntimeId; sessionId: SessionId }
 type Start = Extract<ServerRequest, { action: 'start' }>
+type ServerPermission = 'always' | 'once' | false
+export type ServerCaller = Owner & { turnId?: TurnId }
+interface ServerQuestion {
+  readonly controller: AbortController
+  readonly name: string
+  readonly command: string
+  readonly answer: Promise<ServerPermission>
+  waiters: number
+}
+const SERVER_CALL_ENDED = 'This call is no longer waiting for the server to start.'
+const NO_SERVER_WAITERS = Symbol('no server waiters')
 const key = (owner: Owner) => sessionKey(owner.runtime, owner.sessionId)
 const cap = 64 * 1024
 const errorLine = /error|exception|failed|fatal|^\s*at\s+\S|^\s*File ".+", line \d+/i
@@ -110,23 +121,64 @@ class Server {
 export class DevelopmentServers {
   readonly #servers = new Map<string, Server>()
   readonly #closed = new WeakSet<SessionRecord>()
-  readonly #questions = new Map<SessionRecord, { controller: AbortController; name: string; command: string; answer: Promise<'always' | 'once' | false> }>()
+  readonly #questions = new Map<SessionRecord, ServerQuestion>()
   #disposed = false
 
   constructor(private readonly context: () => HostContext) {}
 
-  async #permission(record: SessionRecord, name: string, command: string): Promise<boolean> {
+  #closedFor(record: SessionRecord): boolean {
+    return this.#disposed || this.#closed.has(record) || this.context().registry.get(record.runtime, record.session.id) !== record
+  }
+
+  async #permission(record: SessionRecord, caller: ServerCaller, name: string, command: string, call?: AbortSignal): Promise<boolean> {
     // One card at a time. An allow for the conversation answers everyone who waits; an allow for one start is for
     // the start on the card, and a different one waiting behind it asks in its turn.
-    for (let pending = this.#questions.get(record); pending; pending = this.#questions.get(record)) {
-      const said = await pending.answer
-      if (said !== 'once' || (pending.name === name && pending.command === command)) return said !== false
+    while (!this.#closedFor(record)) {
+      if (call?.aborted) throw new Error(SERVER_CALL_ENDED)
+      const pending = this.#questions.get(record) ?? this.#askPermission(record, caller, name, command)
+      const matches = pending.name === name && pending.command === command
+      const said = await this.#waitForPermission(record, pending, matches, call)
+      // A different start waiting behind a withdrawn card can ask for its own permission.
+      if (pending.controller.signal.reason === NO_SERVER_WAITERS) continue
+      if (said !== 'once' || matches) return said !== false
     }
+    return false
+  }
+
+  #askPermission(record: SessionRecord, caller: ServerCaller, name: string, command: string): ServerQuestion {
     const controller = new AbortController()
-    const answer = this.context().allowServersOutsideSandbox(record.runtime, record.session.id, command, controller.signal)
-      .finally(() => this.#questions.delete(record))
-    this.#questions.set(record, { controller, name, command, answer })
-    return await answer !== false
+    const answer = this.context().allowServersOutsideSandbox(caller, command, controller.signal)
+      .finally(() => { if (this.#questions.get(record) === question) this.#questions.delete(record) })
+    const question = { controller, name, command, answer, waiters: 0 }
+    this.#questions.set(record, question)
+    return question
+  }
+
+  async #waitForPermission(record: SessionRecord, question: ServerQuestion, matches: boolean, call?: AbortSignal): Promise<ServerPermission> {
+    // Only starts named on this card keep it alive. Other commands wait their turn without owning the question.
+    if (matches) question.waiters++
+    let active = true
+    const leave = () => {
+      if (!active) return
+      active = false
+      if (matches && --question.waiters === 0 && this.#questions.get(record) === question) {
+        this.#questions.delete(record)
+        question.controller.abort(NO_SERVER_WAITERS)
+      }
+    }
+    let abort: (() => void) | undefined
+    try {
+      if (!call) return await question.answer
+      const cancelled = new Promise<never>((_, reject) => {
+        abort = () => { leave(); reject(new Error(SERVER_CALL_ENDED)) }
+        if (call.aborted) abort()
+        else call.addEventListener('abort', abort, { once: true })
+      })
+      return await Promise.race([question.answer, cancelled])
+    } finally {
+      if (abort) call?.removeEventListener('abort', abort)
+      leave()
+    }
   }
 
   #owned(owner: Owner) {
@@ -151,9 +203,10 @@ export class DevelopmentServers {
     const { runtime, sessionId } = scope
     if (!runtime || !sessionId) throw new Error('Choose a conversation first.')
     const ctx = this.context()
-    const owner = { runtime, sessionId }
     const record = ctx.registry.get(runtime, sessionId)
     if (!record) throw new Error('This conversation is no longer open.')
+    const owner = { runtime, sessionId }
+    const caller = { ...owner, turnId: scope.turnId ?? [...record.running].at(-1) }
     const cwd = await terminalDirectory(ctx, { ...owner, cwd: record.live?.settings().cwd || record.session.cwd })
     const here = () => [...this.#servers.values()].filter(server => server.cwd === cwd)
     if (request.action === 'list') {
@@ -172,6 +225,8 @@ export class DevelopmentServers {
       return server.describe(owner)
     }
     if (request.action !== 'start') throw new Error('Unknown server action.')
+    const call = toolCallSignal()
+    if (call?.aborted) throw new Error(SERVER_CALL_ENDED)
     const timeoutMs = request.timeoutMs ?? 60000
     if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1) throw new Error('Use a positive timeout in milliseconds.')
     let server = running()
@@ -188,17 +243,17 @@ export class DevelopmentServers {
         if (typeof readyPattern !== 'string' || !readyPattern || readyPattern.length > 1024) throw new Error('Use a ready pattern of 1 to 1024 characters.')
         new RegExp(readyPattern, 'm')
       }
-      const closed = () => this.#disposed || this.#closed.has(record) || ctx.registry.get(runtime, sessionId) !== record
       // Only the conversation's own provider would receive its profile. Wait
       // for consent before publishing a task or starting its readiness clock.
       const processes = ctx.runtimes.resolve(owner).processes
       let approved: RuntimeProcesses | undefined
       if (processes?.blocksListening && await processes.blocksListening(sessionId) && !running()) {
-        if (closed()) throw new Error('This conversation has closed.')
-        if (!await this.#permission(record, name, line)) throw new Error('Servers need permission to run outside this conversation’s sandbox.')
+        if (this.#closedFor(record)) throw new Error('This conversation has closed.')
+        if (!await this.#permission(record, caller, name, line, call)) throw new Error('Servers need permission to run outside this conversation’s sandbox.')
         approved = processes
       }
-      if (closed()) throw new Error('This conversation has closed.')
+      if (this.#closedFor(record)) throw new Error('This conversation has closed.')
+      if (call?.aborted) throw new Error(SERVER_CALL_ENDED)
       // Claim the name before the first await in launch. A concurrent caller joins the same wait.
       server = running()
       if (!server) {

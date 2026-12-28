@@ -30,8 +30,11 @@ const CHECKOUT_ACTIONS = [
 
 export type CheckoutWaitSurface = 'app' | 'cli'
 
+/** A round waits before its next step opens, and also when the desk stopped while opening one that had its cards (#2945). */
+const waits = (execution: FlowExecution): boolean => ['waiting-evidence', 'opening'].includes(execution.rounds.at(-1)?.state ?? '')
+
 export function checkoutWait(execution: FlowExecution | null | undefined, surface: CheckoutWaitSurface = 'app'): { card: number; summary: string } | null {
-  if (execution?.state !== 'running' || execution.rounds.at(-1)?.state !== 'waiting-evidence') return null
+  if (execution?.state !== 'running' || !waits(execution)) return null
   const match = /(?:^|: )Waiting for card #(\d+): (.+)\.$/.exec(execution.reason ?? '')
   if (!match) return null
   const action = CHECKOUT_ACTIONS.find(([reason]) => reason === match[2])
@@ -45,9 +48,7 @@ export function checkoutWait(execution: FlowExecution | null | undefined, surfac
 
 /** Pull request evidence a person can supply, with the host's recovery text. */
 export function pullRequestWait(execution: FlowExecution | null | undefined): { card: number; summary: string } | null {
-  if (execution?.state !== 'running' || !execution.reason) return null
-  const round = execution.rounds.at(-1)
-  return round?.state === 'waiting-evidence' && round.pullRequestWait !== undefined
-    ? { card: round.pullRequestWait, summary: execution.reason }
-    : null
+  if (execution?.state !== 'running' || !execution.reason || !waits(execution)) return null
+  const card = execution.rounds.at(-1)?.pullRequestWait
+  return card === undefined ? null : { card, summary: execution.reason }
 }

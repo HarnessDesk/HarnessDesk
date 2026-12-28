@@ -4,7 +4,9 @@ import { isRecord, RECORD_REASON } from '../lib/team-record'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 import {
+  PERSON_ADDITIONS_LABEL,
   sessionKey,
+  splitCardTitle,
   type BoardEvidence,
   type CardEvidence,
   type CheckUnseen,
@@ -14,7 +16,7 @@ import {
   type TeamPeerInfo,
 } from '@harnessdesk/protocol'
 
-import { ChangeStats, Chip, Dialog, Dot, Field, Input, Note, SummaryItem, SummaryList, TableCell, TableRow, TableRowActions, Text } from '../design'
+import { ChangeStats, Chip, Dialog, Dot, Field, Input, Note, PreservedText, SummaryItem, SummaryList, TableCell, TableRow, TableRowActions, Text } from '../design'
 import { teamBoardLayout } from '../lib/team-board-layout'
 import { TeamBoardList, JOB_COLUMN_CLASS, type JobColumn } from './TeamBoardList'
 import { chipOf, ciVerdict, evidenceSummary, isCurrent, standingWords } from '../lib/evidence'
@@ -26,6 +28,7 @@ import { stepName } from '../lib/flow-model'
 import { namedGoalRun } from '../lib/goal-run'
 import { shortSha } from '../lib/git-refs'
 import { stepWords } from '../lib/run-timeline'
+import { endsWithoutMerging, reviewDoorLabel, stepDoor } from '../lib/needs-you'
 import { raceRoleId } from '../lib/flows'
 import { readinessOfRuntime } from '../lib/readiness'
 import { strandedAgent, strandedCause, strandedSentence, strandedTag } from '../lib/stranded'
@@ -34,6 +37,7 @@ import { usePane, useSnapshot, useStore } from '../state/context'
 import { useTopBarView } from '../panels/top-bar'
 import { AddWork } from './AddWork'
 import { PersonStepDialog } from './PersonStepDialog'
+import { SEND_BACK_TO_WRITER, WriterFeedback } from './WriterFeedback'
 import { EvidenceChips } from './EvidenceChips'
 import { RetryCheck } from './RetryCheck'
 import { RunCheck } from './RunCheck'
@@ -389,7 +393,6 @@ export const TeamBoardPane = ({ room, focusCard }: { room: string; focusCard?: n
   }, [store, room])
   const evidence = snapshot.boardEvidence.get(room)
   const evidenceFailed = snapshot.boardEvidenceFailed.has(room)
-  const waitingForEvidence = evidence === undefined && intents.some((intent) => intent.state === 'done')
   useEffect(() => {
     let live = true
     void store
@@ -477,10 +480,10 @@ export const TeamBoardPane = ({ room, focusCard }: { room: string; focusCard?: n
     const out = new Map<number, Placement>()
     const pending = new Set(executions.flatMap(run => [...pendingFlowCards(run, snapshot.pendingConsent)]))
     for (const intent of intents) {
-      // A completed card's column is an evidence verdict. Until the first
-      // read succeeds, omitting it is honest; “nothing checked” is not.
-      if (intent.state === 'done' && evidence === undefined) continue
       const role = flowStepOf(intent, flowRun, executions)
+      // A live Run's completed card is an evidence verdict. Until the first
+      // read succeeds, omitting it is honest; “nothing checked” is not.
+      if (intent.state === 'done' && evidence === undefined && !role?.finished) continue
       out.set(
         intent.id,
         role?.kind === 'consent' && pending.has(intent.id)
@@ -538,8 +541,9 @@ export const TeamBoardPane = ({ room, focusCard }: { room: string; focusCard?: n
     return out
   }, [intents, placed])
   const shown = COLUMNS.filter(
-    (column) => column.id !== 'aside' || (byColumn.get('aside')?.length ?? 0) > 0,
+    (column) => (column.id !== 'aside' && column.id !== 'done') || (byColumn.get(column.id)?.length ?? 0) > 0,
   )
+  const waitingForEvidence = evidence === undefined && intents.some(intent => !placed.has(intent.id))
 
   /* The reason is only ever passed when there is one: `block` is the only verb
      that reads it, and handing the other four an explicit `undefined` makes
@@ -618,8 +622,8 @@ export const TeamBoardPane = ({ room, focusCard }: { room: string; focusCard?: n
             }
           >
             {evidenceFailed
-              ? 'The desk could not read the current facts, so completed work has not been placed.'
-              : 'Completed work will be placed after the desk reads its current facts.'}
+              ? 'The desk could not read the current facts for the remaining completed cards.'
+              : 'The remaining completed cards will be placed after the desk reads their current facts.'}
           </Banner>
         )}
   </> : null
@@ -670,7 +674,7 @@ export const TeamBoardPane = ({ room, focusCard }: { room: string; focusCard?: n
                 : placement?.column === 'needs' || placement?.column === 'aside' ? placement.why : null
               const stateWords = placement ? FACT_COLUMNS.find(one => one.id === placement.column)!.title
                 : snapshot.boardEvidenceFailed.has(room) ? 'Evidence unavailable' : 'Checking evidence'
-              const outcome = intent.state === 'done' && !reason ? shownOutcome(intent) : null
+              const outcome = intent.state === 'done' && !reason ? shownOutcome(intent, flowStepOf(intent, flowRun, executions)?.kind === 'person') : null
               return [copy.holderName, copy.note, reason, stateWords, intent.role && stepName(intent.role),
                 outcome, outcome && stepName(outcome), ...intent.files,
                 ...(evidence?.cards.find(one => one.card === intent.id)?.facts.flatMap(one => one.record.fact.kind === 'pr' ? [`#${one.record.fact.number}`] : []) ?? [])]
@@ -684,7 +688,7 @@ export const TeamBoardPane = ({ room, focusCard }: { room: string; focusCard?: n
           )} />
         ) : (
           <Board derived data-layout="columns">
-            {['needs', 'working', 'review', 'todo', 'ready', 'aside'].flatMap(id => shown.filter(column => column.id === id)).map((column) => {
+            {['needs', 'working', 'review', 'todo', 'ready', 'done', 'aside'].flatMap(id => shown.filter(column => column.id === id)).map((column) => {
               const cards = byColumn.get(column.id) ?? []
               return (
                 <BoardColumn key={column.id} title={column.title} count={cards.length} data-column={column.id}>
@@ -897,7 +901,7 @@ const IntentCard = ({
 }) => {
   const store = useStore()
   const snapshot = useSnapshot()
-  const [reviewDialog, setReviewDialog] = useState<'review' | 'answer' | null>(null)
+  const [reviewDialog, setReviewDialog] = useState<'review' | 'answer' | 'revise' | null>(null)
 
   /* The role this card was addressed to, as the running flow defines it.
      A room with no flow has no entry here at all, which is every room that
@@ -916,10 +920,13 @@ const IntentCard = ({
   )
 
   const hostRun = runOfCard(intent, [...snapshot.flowExecutions.values()].filter(run => run.goal === room))
+  const door = stepDoor(intent, hostRun)
+  const sendBack = door?.kind === 'review' && door.sendBack
   const host = role?.kind === 'job' || role?.kind === 'consent'
   const restricted = host || Boolean(hostRun?.providers && (hostRun.state === 'stopped' || hostRun.state === 'stalled'))
   const hostWork = host && hostRun ? <FlowHostWork execution={hostRun} card={intent.id} /> : null
-  const cardTitle = attempt ?? intent.title
+  const heading = splitCardTitle(intent.title)
+  const cardTitle = attempt ?? heading.title
   const checkOperation = role?.kind === 'check' && role.run
     ? snapshot.flowExecutions.get(role.run)?.operations.find((one) => one.kind === 'check' && one.card === intent.id)
     : null
@@ -928,7 +935,8 @@ const IntentCard = ({
   const openReviewDialog = (): void => { if (role?.review && role.run) setReviewDialog('review') }
   const openAnswerDialog = (): void => { if (role && !record) setReviewDialog(role.unchanged ? 'review' : 'answer') }
 
-  const { assignee, holderName, holderSeat, note, dependency } = jobCopy(intent, room, snapshot)
+  const { assignee, holderName, holderSeat, note: cardNote, dependency } = jobCopy(intent, room, snapshot)
+  const note = [...new Set([cardNote, heading.body, role?.finished ? stepWords(intent.detail) : null].filter(Boolean))].join('\n\n') || null
   const record = isRecord(snapshot.goals.get(room))
   const session = assignee
     ? snapshot.sessions.get(sessionKey(assignee.runtime, assignee.sessionId as SessionId))
@@ -963,7 +971,7 @@ const IntentCard = ({
        with no finishing verb at all. */
     ...(role?.continued ? [] // Nothing reads an answer to a Run that a newer Run continues.
       : role?.kind === 'person' && role.review && role.outcomes.length > 0 && intent.state !== 'done' && intent.state !== 'abandoned'
-      ? [{ verb: 'done' as const, label: 'Pick an attempt…', review: true as const }]
+      ? [{ verb: 'done' as const, label: reviewDoorLabel(door), review: true as const }]
       : role?.kind === 'person' && (role.unchanged || role.outcomes.length > 0) && intent.state !== 'done' && intent.state !== 'abandoned'
         ? [{ verb: 'done' as const, label: 'Answer…', answer: true as const }]
       : intent.state !== 'done' && intent.state !== 'abandoned'
@@ -988,7 +996,7 @@ const IntentCard = ({
        the reader lie to it to clear a card. Unclaimed work only: taking a card
        away from an agent mid-claim is `Release`. */
     ...(intent.state === 'open' || intent.state === 'blocked'
-      ? [{ verb: 'abandon' as const, label: 'Abandon', danger: true }]
+      ? [{ verb: 'abandon' as const, label: endsWithoutMerging(intent, hostRun) ? 'End run without merging' : 'Abandon', danger: true }]
       : []),
   ]
 
@@ -1035,6 +1043,7 @@ const IntentCard = ({
                 {/* A wrapped Team refuses every row for one reason, said once above them. */}
                 <MenuGroup refusal={record && RECORD_REASON}>
                   {onAssign ? <MenuItem label="Give this to…" onSelect={onAssign} /> : null}
+                  {sendBack && <MenuItem label={`${SEND_BACK_TO_WRITER}…`} onSelect={() => setReviewDialog('revise')} />}
                   {onAssign && (checkItems.length > 0 || verbs.length > 0) ? <MenuSeparator /> : null}
                   {checkItems.map((one) => (
                     <MenuItem
@@ -1080,7 +1089,7 @@ const IntentCard = ({
   const stateWords = placement ? FACT_COLUMNS.find(one => one.id === placement.column)!.title
     : snapshot.boardEvidenceFailed.has(room) ? 'Evidence unavailable' : 'Checking evidence'
   const reason = sentence((listColumns ? strandedWords?.listed : strandedWords?.tag) ?? (placement?.column === 'needs' || placement?.column === 'aside' ? placement.why : null))
-  const visibleOutcome = intent.state === 'done' && !reason && intent.outcome ? stepName(shownOutcome(intent)!) : null
+  const visibleOutcome = intent.state === 'done' && !reason && intent.outcome ? stepName(shownOutcome(intent, role?.kind === 'person')!) : null
   const needsOwner = !host && !role?.continued && !assignee && (intent.state === 'open' || intent.state === 'blocked')
   const forPerson = role?.kind === 'person' && role.live
   const attribution = assignee && intent.state === 'done' ? 'Completed by'
@@ -1093,7 +1102,7 @@ const IntentCard = ({
   /* The card in columns: what it asks of a person, the answer it left, its age and the part it plays. */
   const asks = strandedWords?.tag ?? (placement?.column === 'needs' ? placement.why : null)
   const left = placement?.column === 'aside' && placement.why ? sentence(placement.why) : null
-  const answer = !asks && intent.outcome ? stepName(shownOutcome(intent)!) : null
+  const answer = !asks && intent.outcome ? stepName(shownOutcome(intent, role?.kind === 'person')!) : null
   const age = describeAge(now - intent.updatedAt)
   const summary = evidenceSummary(evidence, intent.state === 'done')
   const waitsOn = !dependency && intent.dependsOn.length > 0
@@ -1104,6 +1113,9 @@ const IntentCard = ({
       {primary.label}
     </Button>
   ) : null
+  const personAdditions = intent.personAdditions && (
+    <PreservedText compact label={PERSON_ADDITIONS_LABEL} value={intent.personAdditions} data-board-row />
+  )
 
   return (
     <>
@@ -1114,6 +1126,7 @@ const IntentCard = ({
           {hostWork}
           {attempt && <Text as="div" role="muted" truncate title={intent.title}>{intent.title}</Text>}
           {note && note !== intent.title && <Text role="meta" className="whitespace-normal line-clamp-2 break-words [overflow-wrap:anywhere]" title={note}>{note}</Text>}
+          {personAdditions}
           {intent.files.length > 0 && <Text role="meta" className="block min-w-0 truncate" title={`Owns ${intent.files.join(', ')} while claimed`}>{intent.files.join(', ')}</Text>}
           {!host && listColumns.has('assignee') && <span className="@[720px]/board:hidden">
             {assignee ? <Button variant="ghost" size="inline" onClick={() => void store.openSession(assignee.sessionId as SessionId, { runtime: assignee.runtime })}
@@ -1261,8 +1274,9 @@ const IntentCard = ({
           {left ?? answer ?? age}
         </StateMark>
       }
-      meta={summary || intent.files.length > 0 || waitsOn || intent.handoff ? (
+      meta={summary || intent.files.length > 0 || waitsOn || intent.handoff || personAdditions ? (
         <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+          {personAdditions}
           <EvidenceChips id={intent.id} title={intent.title} card={evidence} finished={intent.state === 'done'} />
           {/* The paths a claim owns: what makes parallel edits safe, and the
               reason a second claim on them is refused. */}
@@ -1295,7 +1309,10 @@ const IntentCard = ({
       nextAction={placement?.column === 'needs' && (intent.blockedBy === 'hand' || role?.live || canRetryCheck || strandedWords) ? primaryButton : null}
       actions={actions}
     />}
-    {reviewDialog && role && <PersonStepDialog room={room} intent={intent} role={role} mode={reviewDialog} onClose={() => setReviewDialog(null)} />}
+    {reviewDialog === 'revise' && sendBack && hostRun && !record && <WriterFeedback
+      onSend={async feedback => { await store.reviewFlowAgain(hostRun.id, intent.id, feedback) }} onClose={() => setReviewDialog(null)} />}
+    {reviewDialog && reviewDialog !== 'revise' && role && <PersonStepDialog room={room} intent={intent} role={role} mode={reviewDialog}
+      initialAnswer={door?.kind === 'review' && door.merge ? 'merged' : undefined} onClose={() => setReviewDialog(null)} />}
     </>
   )
 }

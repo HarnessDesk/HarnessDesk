@@ -139,6 +139,31 @@ it('archives a project with one request per row and no reload', async () => {
   await store.archiveSessions(rows)
   expect(ids()).toEqual([])
   expect(request.mock.calls.map(([method]: readonly unknown[]) => method)).toEqual(['session/archive', 'session/archive'])
+  // It says what went and where, with the way back for all of them at once.
+  const said = store.getSnapshot().notices.at(-1)!
+  expect([said.message, said.place?.text, said.place?.label, said.action?.label]).toEqual(['Archived 2 sessions.', 'They are in', 'Settings › Archive', 'Undo'])
+  request.mockClear()
+  said.action!.run()
+  await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2))
+  expect(request.mock.calls.map(([, params]: readonly unknown[]) => params)).toEqual(rows.map(({ runtime, id }) => ({ runtime, sessionId: id, archived: false })))
+})
+
+it('says how many of a project could not be archived, and undoes only those that were', async () => {
+  const rows = ['one', 'two', 'three', 'four', 'five', 'six'].map(id => row(id))
+  change(rows)
+  let running = 0, most = 0
+  request.mockImplementation((async (method: HostMethodName, params: { sessionId: string }) => {
+    if (method !== 'session/archive') return null
+    most = Math.max(most, ++running)
+    await new Promise(resolve => setTimeout(resolve, 1))
+    running--
+    if (params.sessionId === 'two') throw new Error('busy')
+    return params.sessionId === 'three' ? { warning: 'kept' } : null
+  }) as never)
+  await store.archiveSessions(rows)
+  expect(ids()).toEqual(['two'])
+  expect(most).toBe(4)
+  expect(store.getSnapshot().notices.map(notice => notice.message).slice(-1)).toEqual(['Archived 5 sessions. 1 could not be archived. 1 worktree stayed for review.'])
 })
 
 it('archives, unarchives, renames and deletes with only their action request', async () => {
@@ -156,6 +181,47 @@ it('archives, unarchives, renames and deletes with only their action request', a
   await store.deleteSession(sessionId('one'), runtime)
   expect(ids()).toEqual([])
   expect(request.mock.calls.map(([method]: readonly unknown[]) => method)).toEqual(['session/setTitle', 'session/archive', 'session/archive', 'session/delete'])
+})
+
+it('keeps the newest accepted rename when an older reply comes last', async () => {
+  const id = sessionId('one')
+  const key = sessionKey(runtime, id)
+  const firstReply = deferred<null>()
+  const secondReply = deferred<null>()
+  change([row(id)])
+  handlers().onEvent(runtime, { type: 'session/started', session: session(id) })
+  request.mockImplementation(((method: HostMethodName, params: { title?: string }) =>
+    method === 'session/setTitle' ? (params.title === 'First' ? firstReply.promise : secondReply.promise) : Promise.resolve(null)) as never)
+
+  const first = store.renameSession('First', key)
+  const second = store.renameSession('Second', key)
+  change([row(id, { title: 'Second' })])
+  secondReply.resolve(null)
+  await second
+  firstReply.resolve(null)
+  await first
+
+  expect(store.getSnapshot().sessions.get(key)?.title).toBe('Second')
+  expect(store.getSnapshot().historyIdentity[0]?.title).toBe('Second')
+  expect(store.getSnapshot().history[0]?.title).toBe('Second')
+})
+
+it('keeps an accepted rename if the newer rename was refused', async () => {
+  const key = sessionKey(runtime, sessionId('one'))
+  const firstReply = deferred<null>()
+  change([row('one')])
+  request.mockImplementation(((method: HostMethodName, params: { title?: string }) => {
+    if (method !== 'session/setTitle') return Promise.resolve(null)
+    return params.title === 'First' ? firstReply.promise : Promise.reject(new Error('The rename was refused.'))
+  }) as never)
+
+  const first = store.renameSession('First', key)
+  await store.renameSession('Second', key)
+  firstReply.resolve(null)
+  await first
+
+  expect(store.getSnapshot().history[0]?.title).toBe('First')
+  expect(store.getSnapshot().notices.at(-1)?.message).toBe('The rename was refused.')
 })
 
 it('says where an archived conversation went, with Undo and a link there (round 19, G14)', async () => {

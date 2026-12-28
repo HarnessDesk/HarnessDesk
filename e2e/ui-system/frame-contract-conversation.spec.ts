@@ -179,6 +179,15 @@ for (const theme of WALL_THEMES) {
       await expect(main).toBeVisible()
       await expect(main).not.toHaveAttribute('inert')
       const box = (await panel.boundingBox())!, mainBox = (await main.boundingBox())!
+      if (await page.locator('[data-slot="fixed-shell"]').getAttribute('data-rail-stacked') === 'true') {
+        // A narrow window keeps the conversation's width: Details takes the room below it.
+        expect(width).toBeLessThan(FRAME.fold.railFloats)
+        expect(box.width).toBe(width)
+        expect(mainBox.width).toBe(width)
+        expect(box.y).toBeGreaterThanOrEqual(mainBox.y + mainBox.height)
+        expect(box.y + box.height).toBe(900)
+        return
+      }
       expect(box.width).toBe(FRAME.infoCard.width)
       if (await page.locator('[data-slot="fixed-shell"]').getAttribute('data-rail-floats') === 'true') {
         expect(box.x + box.width).toBe(width - FRAME.rail.inset)

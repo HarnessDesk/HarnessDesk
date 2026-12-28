@@ -64,7 +64,7 @@ for (const theme of ['light', 'dark'] as const) {
     await open(page, theme)
     const row = page.locator(`${frame('stdin')} [aria-label="Needs you"] [data-slot="list-row"]`)
     await expect(row).toContainText('stdin')
-    await expect(row.locator('[data-slot="approval-code"]').first()).toHaveText('y\n')
+    await expect(row.locator('[data-slot="approval-code"]').first()).toHaveText('y[Enter]')
     await expect(row.locator('[data-slot="approval-code"]').nth(1)).toHaveText('npm login')
     const folder = row.locator('[data-slot="approval-meta"][data-kind="folder"]')
     await expect(folder).toBeVisible()

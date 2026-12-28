@@ -21,6 +21,7 @@
  * Text remains plain data; consumers render agent text through sanitize.ts.
  */
 import {
+  automaticRoundsClosed,
   checkoutWait,
   currentTurn,
   doingSentence,
@@ -45,6 +46,7 @@ import {
   type TeamSignal,
   sessionKey,
 } from '@harnessdesk/protocol'
+import { recordedRoundLimit } from './review-round.js'
 import { pendingFlowCards, runNeedsAttention, waitingForEvidence, waitingForFindings } from './run-attention.js'
 
 export type SeatState = 'needs-you' | 'unread' | 'working' | 'idle'
@@ -308,7 +310,7 @@ export function teamOverview(input: TeamOverviewInput): { run: RunStrip | null; 
       execution !== null && execution.state !== 'running' || typeof turnStart === 'number' && turnStart <= lastAnswer)
     const state: SeatState = moved ? 'idle' : waiting || blocked || seat.paused || stuck ? 'needs-you'
       : seat.unreadSince !== null ? 'unread'
-        : (busy && !answered) || card?.state === 'claimed' ? 'working' : 'idle'
+        : (busy && !answered) || (card?.state === 'claimed' && !execution?.intake?.heldFor) ? 'working' : 'idle'
     const round = [...rounds].reverse().find((one) => card ? one.cards.includes(card.id) : one.seats.includes(seat.record.id))
     const dependencies = card?.blockedBy === 'graph' ? card.dependsOn.filter((id) => {
       const dependency = input.cards.find((one) => one.id === id)
@@ -359,9 +361,8 @@ export function teamOverview(input: TeamOverviewInput): { run: RunStrip | null; 
     needsYou: pending.size > 0 || runNeedsAttention(execution, Boolean(reviewNeedsYou)),
     ...(findingRun ? { findingRun, publicationOn: input.publicationOn !== false } : {}),
     reviewRounds: execution.findings ? {
-      used: execution.findings.closedRounds.length,
-      of: Math.max(execution.findings.budget.rounds, execution.findings.extraRound
-        ? execution.findings.extraRound.after + (execution.findings.extraRound.count ?? 1) : 0),
+      used: automaticRoundsClosed(execution.findings.closedRounds, execution.rounds),
+      of: recordedRoundLimit(execution)!,
     } : null,
     total,
   } : null

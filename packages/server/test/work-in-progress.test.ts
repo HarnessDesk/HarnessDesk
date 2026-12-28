@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { turnId } from '@harnessdesk/protocol'
+import { recordDeskInput, turnId } from '@harnessdesk/protocol'
 
 import { FakeRuntime, FAKE_RUNTIME_ID, type FakeSession } from './fixtures/fake-runtime.js'
-import { start, stop } from './fixtures/harness.js'
+import { Client, halt, start, stop } from './fixtures/harness.js'
 
 /**
  * What "Keep agents running after HarnessDesk quits" waits on. The shell
@@ -47,6 +47,84 @@ test('a conversation whose sub-agents outlast its own turn still counts until th
   assert.equal(h.host.workInProgress(), 1, 'the root turn ended, but a sub-agent is still working')
   h.runtime.emit({ type: 'session/status', sessionId: session.id, status: { type: 'idle' } })
   await until(() => h.host.workInProgress() === 0)
+})
+
+test('a reply on its way out of a paused queue is work, so a quit waits for it', async t => {
+  const runtime = new FakeRuntime()
+  runtime.onSend = () => {}
+  const h = await start({ catalogRefreshMs: 0 }, undefined, runtime)
+  t.after(() => stop(h))
+  const session = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: h.stateDir } })
+  const address = { runtime: FAKE_RUNTIME_ID, sessionId: session.id }
+  await h.host.call('turn/send', { ...address, input: [{ type: 'text', text: 'first turn' }] })
+  const queued = await h.host.call('turn/queue', { ...address, input: [{ type: 'text', text: 'reply to keep' }] })
+  await h.host.call('turn/interrupt', address)
+  const record = h.host.registry.get(FAKE_RUNTIME_ID, session.id)!
+  await until(() => record.queue.status === 'paused' && record.running.size === 0)
+  let deliver: (() => void) | undefined
+  const live = record.live!, send = live.send.bind(live)
+  live.send = async (...args) => { await new Promise<void>(resolve => { deliver = resolve }); return send(...args) }
+  const sending = h.host.call('turn/queue/now', { ...address, id: queued.queuedId! })
+  await until(() => deliver !== undefined)
+  assert.deepEqual([record.queue.status, record.queue.messages[0]?.state], ['paused', 'sending'])
+  assert.equal(h.host.workInProgress(), 1)
+  deliver?.()
+  await sending
+})
+
+test('a paused reply lets the desk quit and survives the next start', async t => {
+  const runtime = new FakeRuntime()
+  runtime.onSend = () => {}
+  const first = await start({ catalogRefreshMs: 0 }, undefined, runtime)
+  let current = first
+  t.after(() => stop(current))
+  const session = await first.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: first.stateDir } })
+  const address = { runtime: FAKE_RUNTIME_ID, sessionId: session.id }
+  await first.host.call('turn/send', { ...address, input: [{ type: 'text', text: 'first turn' }] })
+  const input = [{ type: 'text' as const, text: 'reply to keep' }]
+  await first.host.call('turn/queue', { ...address, input })
+  await first.host.call('turn/interrupt', address)
+  const record = first.host.registry.get(FAKE_RUNTIME_ID, session.id)!
+  await until(() => record.queue.status === 'paused' && record.running.size === 0)
+  const paused = record.queue
+  assert.deepEqual(paused.messages.map(message => message.input), [recordDeskInput(input)])
+
+  await t.test('the paused reply is idle', () => {
+    assert.equal(first.host.workInProgress(), 0)
+  })
+
+  await halt(first)
+  const sent: string[] = []
+  const restartedRuntime = new FakeRuntime()
+  restartedRuntime.onSend = (live, words) => { sent.push(words); live.finish() }
+  const second = await start({ catalogRefreshMs: 0 }, first.stateDir, restartedRuntime)
+  current = second
+  const client = await Client.connect(second.server)
+  try {
+    await t.test('the reply and its pause are restored in a new window', async () => {
+      const readSync = () => client.notifications.find(message => 'method' in message && message.method === 'sync')
+      await client.until(() => readSync() !== undefined)
+      const sync = readSync()
+      assert.deepEqual(sync?.params.queues, [{ ...address, queue: paused }])
+      assert.equal(second.host.workInProgress(), 0)
+      assert.equal(second.runtime.resumes, 0)
+      assert.deepEqual(sent, [])
+    })
+
+    await t.test('Send now delivers the restored reply once', async () => {
+      await client.call('turn/queue/now', { ...address, id: paused.messages[0]!.id })
+      assert.deepEqual(sent, ['reply to keep'])
+      assert.deepEqual(second.host.registry.queues(), [])
+    })
+  } finally {
+    client.close()
+  }
+
+  await halt(second)
+  current = await start({ catalogRefreshMs: 0 }, first.stateDir)
+  await t.test('the delivered reply stays gone on another restart', () => {
+    assert.deepEqual(current.host.registry.queues(), [])
+  })
 })
 
 const until = async (condition: () => boolean, ms = 5_000): Promise<void> => {

@@ -11,6 +11,7 @@ import type {
   FindingSeries,
   Flow,
   FlowCheck,
+  FlowBranchWork,
   FlowExecution,
   FlowExecutionSummary,
   FlowRoundState,
@@ -31,6 +32,7 @@ import type {
   RuntimeId,
   SeatId,
   SeatRecord,
+  UserContent,
 } from '@harnessdesk/protocol'
 
 import { runCommand } from './evidence/run.js'
@@ -487,9 +489,9 @@ export class Flows implements TeamFlows {
     return (this.#executions?.runs() ?? []).filter(run => run.state === 'running' || run.state === 'stalled' && this.isLeadManaged(run.id)).length
   }
 
-  storedRun(run: string): { readonly source: string; readonly vars: Readonly<Record<string, string>>; readonly compiled: CompiledFlow } | null {
+  storedRun(run: string): Pick<StoredFlowExecution, 'source' | 'vars' | 'compiled' | 'independent' | 'independentRuntimes'> | null {
     const stored = this.#executions?.stored(run)
-    return stored ? { source: stored.source, vars: stored.vars, compiled: stored.compiled } : null
+    return stored ? { source: stored.source, vars: stored.vars, compiled: stored.compiled, independent: stored.independent, independentRuntimes: stored.independentRuntimes } : null
   }
 
   /** One run's current execution state, by id alone — the wire read `flow/execution` answers. */
@@ -498,14 +500,52 @@ export class Flows implements TeamFlows {
     return stored ? this.#executions!.runs(stored.goal).find((one) => one.id === run) ?? null : null
   }
 
+  branchWork(run: string): Promise<FlowBranchWork | null> {
+    return this.#executions?.branchWork(run) ?? Promise.resolve(null)
+  }
+
+  async mergeBranchWork(run: string, work: FlowBranchWork): Promise<{ branch: string; commit: string }> {
+    const stored = this.#executions?.stored(run)
+    if (!stored || !this.#port.mergePersonAttempt) throw new Error('This Run cannot merge its branch here.')
+    const check = (): void => {
+      if (this.executionsFor(stored.goal).at(-1)?.id !== run ||
+          this.#executions?.stored(run)?.state !== 'settled' || this.#port.canMutateBoard?.(stored.goal)?.ok === false) {
+        throw new Error('This Team can no longer merge from that Run.')
+      }
+    }
+    const prepare = async (): Promise<() => void> => {
+      const fresh = await this.branchWork(run)
+      if (fresh?.branch !== work.branch || fresh.revision !== work.revision ||
+          fresh.destination !== work.destination || fresh.base !== work.base) {
+        throw new Error('The Team revision or its destination changed. Check the branch before merging again.')
+      }
+      check()
+      return check
+    }
+    await prepare()
+    return this.#port.mergePersonAttempt(stored.goal, work.revision, work.destination, prepare)
+  }
+
   async lookForPullRequest(run: string): Promise<void> {
     await this.#executions?.lookForPullRequest(run)
   }
 
   async personCardDetails(goal: string, card: number) {
     if (!this.#team.hasRoom(goal)) return null
-    const intent = this.#team.stateFor(goal).intents.find(one => one.id === card)
-    const step = intent && flowStepOf(intent, undefined, this.executionsFor(goal))
+    const readIntent = () => this.#team.stateFor(goal).intents.find(one => one.id === card)
+    let intent = readIntent()
+    let step = intent && flowStepOf(intent, undefined, this.executionsFor(goal))
+    const role = intent?.role
+    if (!step && role) {
+      const owner = this.#executions?.ownsCard(goal, card)
+      if (owner?.document.format === 'agents' && owner.document.flow.roles.some(one => one.id === role && one.kind === 'person')) {
+        // The board shows a card a moment before its Run has saved it. Only a person's card waits:
+        // an agent's round keeps the Run busy until its Seats are open.
+        await this.cardContinuation(owner.id)
+        intent = readIntent()
+        step = intent && flowStepOf(intent, undefined, this.executionsFor(goal))
+      }
+    }
     if (!intent || step?.kind !== 'person') return null
     const pullRequests = await this.#executions?.pullRequestsForCard(goal, card) ?? []
     const attempts = step.unchanged && step.run && intent.state === 'open'
@@ -514,7 +554,7 @@ export class Flows implements TeamFlows {
     const outcomes = attempts ? step.review || !recommended
       ? step.outcomes.filter(outcome => attempts.some(one => one.outcomes.includes(outcome)))
       : recommended.outcomes : step.outcomes
-    const current = this.#team.stateFor(goal).intents.find(one => one.id === card)
+    const current = readIntent()
     return { ...(intent.detail ? { detail: intent.detail } : {}), outcomes, open: step.live && (current?.state === 'open' || current?.state === 'claimed'),
       reviewInApp: step.review === true || (attempts !== undefined && !recommended), pullRequests, ...(attempts ? { attempts } : {}) }
   }
@@ -524,6 +564,10 @@ export class Flows implements TeamFlows {
     const intent = this.#team.hasRoom(goal) ? this.#team.stateFor(goal).intents.find(one => one.id === card) : undefined
     const step = intent && flowStepOf(intent, undefined, this.executionsFor(goal))
     return step?.unchanged && this.#review ? this.#review.withPersonCard(goal, card, answer) : answer()
+  }
+
+  withPersonSteer(runtime: string, sessionId: string, input: readonly UserContent[], steer: (joinOnly?: boolean) => Promise<void>): Promise<void> {
+    return this.#executions?.withPersonSteer(runtime, sessionId, input, steer) ?? steer()
   }
 
   watchingPullRequest(goal: string, cwd: string): boolean {
@@ -621,13 +665,13 @@ export class Flows implements TeamFlows {
   }
 
   /** Sends a person review card whose branch moved after its approving review back for another agent review. */
-  reviewAgain(run: string, card: number): Promise<FlowExecution> {
+  reviewAgain(run: string, card: number, feedback?: string): Promise<FlowExecution> {
     const executions = this.#executions
     if (!executions) throw new Error(`There is no flow run ${run}.`)
     const goal = executions.stored(run)?.goal
     // The same card lock a person's decision takes, so the two cannot interleave (#2556).
-    return goal && this.#review ? this.#review.withPersonCard(goal, card, () => executions.reviewAgain(run, card))
-      : executions.reviewAgain(run, card)
+    return goal && this.#review ? this.#review.withPersonCard(goal, card, () => executions.reviewAgain(run, card, feedback))
+      : executions.reviewAgain(run, card, feedback)
   }
 
   /** Resends a question answer kept after its already-closed hand-back failed. */
@@ -1550,8 +1594,12 @@ export class Flows implements TeamFlows {
   }
 
   /** The agent's program went away with a conversation in it (#2935). Legacy runs are re-armed by a turn's end alone. */
-  async agentStopped(runtime: string, sessionId: string, cutOff: boolean): Promise<void> {
-    await this.#executions?.agentStopped(runtime, sessionId, cutOff)
+  async agentStopped(runtime: string, sessionId: string, cutOff: boolean, runningTurns?: readonly string[]): Promise<void> {
+    await this.#executions?.agentStopped(runtime, sessionId, cutOff, runningTurns)
+  }
+
+  orderPending(runtime: string, sessionId: string): boolean {
+    return this.#executions?.orderPending(runtime, sessionId) === true
   }
 
   /**

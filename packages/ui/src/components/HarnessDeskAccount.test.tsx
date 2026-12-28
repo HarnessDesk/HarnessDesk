@@ -22,6 +22,7 @@ const mount = (status = account, sidebarCollapsed = false, phoneLink = false, re
   const unlinkHarnessDeskPhone = vi.fn(async () => {})
   const renameHarnessDesk = vi.fn(async () => {})
   const signInToHarnessDesk = vi.fn(async () => {})
+  const recoverHarnessDeskStorage = vi.fn(async () => {})
   const signOutOfHarnessDesk = vi.fn(async () => {})
   let snapshot = { ...emptySnapshot(), harnessDeskAccount: status, sidebarCollapsed, phoneLink }
   const listeners = new Set<() => void>()
@@ -30,11 +31,11 @@ const mount = (status = account, sidebarCollapsed = false, phoneLink = false, re
     for (const listener of listeners) listener()
   })
   const store = { subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } }, getSnapshot: () => snapshot,
-    setHarnessDeskReachable, unlinkHarnessDeskPhone, renameHarnessDesk, signInToHarnessDesk, signOutOfHarnessDesk, deleteHarnessDeskAccount, openDestination,
+    setHarnessDeskReachable, unlinkHarnessDeskPhone, renameHarnessDesk, signInToHarnessDesk, recoverHarnessDeskStorage, signOutOfHarnessDesk, deleteHarnessDeskAccount, openDestination,
     phone: { subscribe: () => () => {}, state: { relay } },
   } as unknown as AppStore
   act(() => root.render(<StoreProvider store={store}>{mobile ? <HarnessDeskMobileSection /> : <HarnessDeskAccountSection />}</StoreProvider>))
-  return { setHarnessDeskReachable, unlinkHarnessDeskPhone, renameHarnessDesk, signInToHarnessDesk, signOutOfHarnessDesk, deleteHarnessDeskAccount, openDestination, store }
+  return { setHarnessDeskReachable, unlinkHarnessDeskPhone, renameHarnessDesk, signInToHarnessDesk, recoverHarnessDeskStorage, signOutOfHarnessDesk, deleteHarnessDeskAccount, openDestination, store }
 }
 const button = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === name)!
 it('keeps Account identity and desk lifecycle with one always available Mobile link', () => {
@@ -119,6 +120,17 @@ it('offers sign-in while signed out without offering account-only controls', asy
   expect(signInToHarnessDesk).toHaveBeenCalledOnce()
   expect(container.querySelector('[role="switch"]')).toBeNull()
   expect(button('Delete account…')).toBeUndefined()
+  expect(button('Set aside and sign in…')).toBeUndefined()
+})
+
+it('offers to keep the unreadable account file and sign in again', async () => {
+  const { recoverHarnessDeskStorage, signInToHarnessDesk } = mount({ status: 'signedOut', desk: { name: 'Demo desk', reachable: false }, phones: [], recoverableStorage: true })
+  expect(container.textContent).toMatch(/file.*(renamed|kept)/i)
+  act(() => button('Set aside and sign in…').click())
+  expect(recoverHarnessDeskStorage).not.toHaveBeenCalled()
+  await act(async () => button('Set aside and sign in').click())
+  expect(recoverHarnessDeskStorage).toHaveBeenCalledOnce()
+  expect(signInToHarnessDesk).toHaveBeenCalledOnce()
 })
 
 it('explains account deletion and keeps the account when cancelled', () => {

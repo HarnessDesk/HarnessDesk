@@ -1,7 +1,7 @@
 import { type ReactNode, useMemo, useState } from 'react'
 
 import type { AccountStatus, LedgerReport, LedgerRow, RuntimeId, RuntimeInfo, UsageReport } from '@harnessdesk/protocol'
-import { isSilentUsage, keptReading } from '@harnessdesk/protocol'
+import { hasStopWithoutFigures, isSilentUsage, keptReading } from '@harnessdesk/protocol'
 
 import { dashboardReadLabel, resetSinceReadLine } from '../../lib/dashboard-read'
 import { prefsForUsage, runtimeTint, type AccountPrefs, type AccountPrefsMap } from '../../lib/accounts'
@@ -276,7 +276,7 @@ export const Card = ({
   const options = { maxLanes: allWindows ? Infinity : onDetails ? 0 : 3, preference: deciding ? { ...preference, pinLaneId: deciding.id } : preference }
   const view = hostTime === undefined ? describeReport(drawn, { now, ...options }) : describeHostReport(drawn, hostTime, options)
   const readLabel = hostTime === undefined ? dashboardReadLabel(drawn.fetchedAt, now, performance.timeOrigin)
-    : view.age === 'read time unverified' ? 'Read time unverified' : `Read ${view.age}`
+    : drawn.fetchedAt <= 0 || view.age === 'read time unverified' ? 'Read time unverified' : `Read ${view.age}`
   const plan = report.planLabel ?? planLabel(report.plan)
   const spend = report.spend
   // A prepaid balance is something to say, so an agent that has one is not
@@ -348,7 +348,9 @@ export const Card = ({
     ? resetSince ? 'not current' : unread ? 'not reporting' : view.all.length === 1 ? `left · ${hero.title}` : 'left'
     : balance && !unread
       ? balance.remaining < 0 ? 'overdrawn' : 'left on the balance'
-      : unread || report.error
+      : !borrowed && hasStopWithoutFigures(report)
+        ? money ? `spent in ${spend?.windowDays ?? 0}d` : ''
+        : unread || report.error
         ? 'not reporting'
         : money
           ? `spent in ${spend?.windowDays ?? 0}d`
@@ -713,6 +715,7 @@ export const noteOf = (
     return { text: 'New turns will fail until it is topped up', tone: 'bad' }
   }
   if (view.blocked) {
+    if (hasStopWithoutFigures(report) && standing.backAt === null) return { text: 'The agent reported a limit was reached', tone: 'bad' }
     // A prepaid balance does not come back on its own; a window does.
     return onBalance && balance && balance.remaining <= 0
       ? { text: 'The balance is spent — new turns will fail until it is topped up', tone: 'bad' }

@@ -4,7 +4,7 @@ import { mayBeDocument } from '../state/committed-document'
 import { ToolProse, ToolSection, ToolFold, ToolBodyPinnedFoot, SectionHead, ListRows, ListRow } from '../design'
 import { PluginIcon, ShieldIcon, AgentIcon, CheckIcon, UserIcon } from './Icons'
 import { openExternal } from '../lib/desktop'
-import { checkoutWait, type FindingRoundPublication, type FindingView, type FlowCheckAttempt, type GoalState } from '@harnessdesk/protocol'
+import { automaticRoundsClosed, checkoutWait, type FindingRoundPublication, type FindingView, type FlowCheckAttempt, type GoalState } from '@harnessdesk/protocol'
 import { attemptWords, runTimeline, type RunTimelineInput } from '../lib/run-timeline'
 import { costWords, runSeatCosts } from '../lib/run-cost'
 import { runStateWord } from '../lib/run-state'
@@ -39,6 +39,7 @@ export interface RunInspectorProps {
   onAnswer?: (card: number, outcome: string | null, note: string) => Promise<void>
   /** Opens the picker over a review step's attempts. */
   onPickAttempt?: (card: number) => void
+  onSendBack?: (card: number, feedback: string) => Promise<void>
   publication?: FindingRoundPublication | null
   reviewActions?: ReviewActionsTarget
   /**
@@ -59,7 +60,7 @@ import { FlowConsentFacts, FlowOutputFacts, Button, SummaryList, SummaryItem, Ch
 import { commandShown } from '../lib/projects'
 import { sanitizeText } from '../lib/sanitize'
 import { wordOf } from '../lib/agents'
-import { approvedInPlace, runStopper, shownOutcome, stoppedWords } from '@harnessdesk/client/views'
+import { recordedRoundLimit, runStopper, shownOutcome, stoppedWords } from '@harnessdesk/client/views'
 import { flowModel } from '../lib/flow-model'
 import { shownRow } from '../lib/flow-overlay'
 import { ROLE_KIND_WORDS } from '../lib/shapes'
@@ -116,7 +117,7 @@ const detailWords = (detail: string | null | undefined): string | null => {
 }
 
 /** Frozen step declarations and recorded detail; no transcript copies or guessed results. */
-export const RunInspector = ({ inspectionOnly = false, home, teamState, input, waiting, selectedRow, onSelect, doing, seats, onAbandon, onStop, onAnswer, onPickAttempt, publication, reviewActions, findingsRead, findingsLeft, attemptsRead, faces, faceTints, pullRequest, flowFile }: RunInspectorProps) => {
+export const RunInspector = ({ inspectionOnly = false, home, teamState, input, waiting, selectedRow, onSelect, doing, seats, onAbandon, onStop, onAnswer, onPickAttempt, onSendBack, publication, reviewActions, findingsRead, findingsLeft, attemptsRead, faces, faceTints, pullRequest, flowFile }: RunInspectorProps) => {
   const { execution, cards, evidence } = input
   const model = runTimeline(input)
   const stepId = selectedRow?.startsWith('step:') ? selectedRow.slice(5) : null
@@ -137,7 +138,7 @@ export const RunInspector = ({ inspectionOnly = false, home, teamState, input, w
   const showFindings = <Section title="Findings">{findings.length ? listOf(findings) : unread === 'reading' ? <Text role="meta" as="div">Reading findings…</Text>
     : <Words>{unread === 'failed' ? 'Findings could not be read' : 'No findings recorded'}</Words>}</Section>
   const title = card ? `#${card.id} · ${card.title}` : selected?.kind === 'findings' ? 'Findings' : 'Run details'
-  const abandon = onAbandon && card
+  const abandon = !input.continued && onAbandon && card
     ? <SectionBody spacing="inline"><AbandonCard key={JSON.stringify([execution.id, card.id])} execution={execution} cards={cards} card={card} holder={seat?.name} onAbandon={onAbandon} onStop={onStop} /></SectionBody>
     : null
   // Until a selected step has a recorded card, inspect its frozen declaration
@@ -189,11 +190,11 @@ export const RunInspector = ({ inspectionOnly = false, home, teamState, input, w
       </Section> : !results && attemptsRead ? <Section title="Attempts">{attemptsRead === 'failed' ? <Words>Earlier attempts could not be read</Words>
         : <Text role="meta" as="div">Reading attempts…</Text>}</Section> : null}
       {abandon}
-      <SectionBody spacing="inline"><RunAgain run={execution.id} card={card.id} refusal={isRecordState(teamState) ? RECORD_REASON : selected.retryRefusal} terminal={isRecordState(teamState) || execution.state === 'settled' || execution.state === 'stopped'} /></SectionBody>
+      {!input.continued && <SectionBody spacing="inline"><RunAgain run={execution.id} card={card.id} refusal={isRecordState(teamState) ? RECORD_REASON : selected.retryRefusal} terminal={isRecordState(teamState) || execution.state === 'settled' || execution.state === 'stopped'} /></SectionBody>}
     </>
   } else if (selected?.kind === 'person' && card) {
     // A card recorded without its role is still its round's: the round is what opened it.
-    const door = onAnswer && onPickAttempt && round ? stepDoor({ ...card, role: card.role ?? round.role }, execution) : null
+    const door = !input.continued && onAnswer && onPickAttempt && round ? stepDoor({ ...card, role: card.role ?? round.role }, execution) : null
     /* What the person is answering: the handoff of the cards this one waits on, else of the round just before it
        (a plan's approval reads the proposal). The answer was asked with nothing to read but the step's name
        (UX round 12-15, fresh Alignment run). */
@@ -215,11 +216,11 @@ export const RunInspector = ({ inspectionOnly = false, home, teamState, input, w
         : <div key={one.id}><Text role="meta">From #{one.id}</Text><Words fold>{(one.handoff || one.note)!}</Words></div>)}</Section>}
       {door && onAnswer && onPickAttempt
         // The answer, its note and Abandon stay in view while a long proposal scrolls above them (sam-52).
-        ? <ToolBodyPinnedFoot><Section title="Your answer"><StepAnswer key={JSON.stringify([execution.id, card.id])} door={door} waiting={left?.page === null && left.read === 'reading'} onAnswer={onAnswer} onPickAttempt={onPickAttempt} /></Section>
+        ? <ToolBodyPinnedFoot><Section title="Your answer"><StepAnswer key={JSON.stringify([execution.id, card.id])} door={door} waiting={left?.page === null && left.read === 'reading'} onAnswer={onAnswer} onPickAttempt={onPickAttempt} onSendBack={onSendBack} /></Section>
           {abandon}</ToolBodyPinnedFoot>
         // A step that was given up can take no answer any more.
-        : card.state !== 'abandoned' && <Section title="Outcomes"><Words>{role?.kind === 'person' ? role.outcomes.map(one => wordOf(one === card.outcome && approvedInPlace(card) ? 'approved' : one)).join(' · ') : 'Not recorded'}</Words></Section>}
-      {card.outcome && <Section title="Answer"><Words>{wordOf(shownOutcome(card)!)}</Words>
+        : card.state !== 'abandoned' && <Section title="Outcomes"><Words>{role?.kind === 'person' ? role.outcomes.map(one => wordOf(one === card.outcome ? shownOutcome(card, true) ?? one : one)).join(' · ') : 'Not recorded'}</Words></Section>}
+      {card.outcome && <Section title="Answer"><Words>{wordOf(shownOutcome(card, true)!)}</Words>
         {/* The note given with the answer, which the next step reads; a merge's receipt is not a note (sam-57). */}
         {card.handoff && !comparisonMergeOf(execution.id, [card]) && <Words fold>{`${card.outcome === 'revise' ? 'You asked for a revision' : 'Your note'}: ${card.handoff}`}</Words>}</Section>}
       {!(door && onAnswer && onPickAttempt) && abandon}
@@ -305,7 +306,7 @@ const RunSummary = ({ input, waiting = false, seats, faces, faceTints, pullReque
   const { header, rows } = runTimeline(input)
   const budget = execution.findings?.budget
   const extra = execution.findings?.extraRound
-  const limit = budget ? Math.max(budget.rounds, extra ? extra.after + (extra.count ?? 1) : 0) : null
+  const limit = recordedRoundLimit(execution)
   const { ids, recorded, summary: costSummary } = runSeatCosts(execution, seats)
   // Evidence is scoped to the cards this Run actually opened; another Run's PR is not this one's.
   const cardIds = new Set(execution.rounds.flatMap(one => one.cards))
@@ -317,7 +318,7 @@ const RunSummary = ({ input, waiting = false, seats, faces, faceTints, pullReque
   const branch = prRecord?.record.checkout?.branch
   const ci = facts.find(one => one.record.fact.kind === 'ci' && one.record.fact.at === pr?.head && one.freshness.state === 'fresh')?.record.fact
   const diff = facts.find(one => one.record.fact.kind === 'diff' && one.record.fact.to === pr?.head && !one.record.fact.dirty && one.freshness.state === 'fresh')?.record.fact
-  const closed = execution.findings?.closedRounds.length ?? execution.rounds.filter(one => one.state === 'closed').length
+  const closed = automaticRoundsClosed(execution.findings?.closedRounds ?? [], execution.rounds)
   const idle = execution.findings?.idleRounds ?? 0
   return <div data-slot="run-inspector" className="min-h-0 min-w-0 flex-1">
     <PanelFrame>
@@ -346,12 +347,12 @@ const RunSummary = ({ input, waiting = false, seats, faces, faceTints, pullReque
             </span></SummaryItem>}
             {diff?.kind === 'diff' && <SummaryItem label="Changes"><ChangeStats added={diff.added} removed={diff.removed} /></SummaryItem>}
           </SummaryList></ToolSection>}
-        <ToolSection label="Run" fold value={checkout ? 'Needs you' : runStateWord(execution, waiting || header.needsYou || rows.some(one => one.attention))} action={flowFile}><SummaryList surface="panel" aria-label="Team Run facts">
+        <ToolSection label="Run" fold value={checkout && !input.continued ? 'Needs you' : runStateWord(execution, waiting || header.needsYou || rows.some(one => one.attention), input.continued)} action={flowFile}><SummaryList surface="panel" aria-label="Team Run facts">
             <SummaryItem label="Flow">{sanitizeText(execution.document.flow.name)}{execution.revision ? ` · ${sanitizeText(execution.revision)}` : ''}</SummaryItem>
             {execution.continues && <SummaryItem label="Continues" action={<RunComparison key={execution.id} execution={execution} />}>Earlier Run</SummaryItem>}
             {execution.base && <SummaryItem label="Base" kind="path">{sanitizeText(`${execution.base.remote} · ${execution.base.branch ?? 'Default branch'} · ${execution.base.at}`)}</SummaryItem>}
             {input.origin && <SummaryItem label="Started by">{sanitizeText(input.origin)}</SummaryItem>}
-            {budget && <SummaryItem label="Budget"><Progress size="sm" value={closed} max={limit!} label={`${closed} of ${limit} rounds`} aria-label="Budget" /></SummaryItem>}
+            {limit !== null && <SummaryItem label="Budget"><Progress size="sm" value={closed} max={limit} label={`${closed} of ${limit} rounds`} aria-label="Budget" /></SummaryItem>}
             {budget && <SummaryItem label="Without progress"><Progress size="sm" value={idle} max={budget.withoutProgress} label={`${idle} of ${budget.withoutProgress} rounds`} aria-label="Without progress" /></SummaryItem>}
             <SummaryItem label="Cost">{costSummary ?? 'Not recorded'}</SummaryItem>
           </SummaryList>

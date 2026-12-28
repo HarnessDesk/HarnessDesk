@@ -139,6 +139,7 @@ export const teamStartStore = (): AppStore => {
         commands: policy.roles.flatMap(role => role.kind === 'check' ? [{ role: role.id, run: role.check.run, cwd: TEAM_ROOT, timeout: role.check.timeout, permission: 'read' as const }] : []),
         guards: [], messaging: 'board-only', problems }
       const preview = { flow, source: input.source, vars: input.vars, sentence: policy.name, goal: input.goal ?? null,
+        ...(new URLSearchParams(location.search).has('project-check') ? { projectCheckCommand: 'pnpm test' } : {}),
         target: { label: 'this project', base: null, head: null, dirty: false, independence: 'unknown' as const } }
       const mutable = target as unknown as { patch: (partial: Partial<AppSnapshot>) => void }
       const front = target.getSnapshot().frontDoor

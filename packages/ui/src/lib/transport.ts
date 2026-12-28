@@ -202,12 +202,14 @@ export class Transport {
       if (this.#closed) return
       // In-flight requests cannot be answered by a socket that is gone; failing
       // them is better than leaving spinners forever.
-      const pending = [...this.#pending.values()]
+      const pending = [...this.#pending]
+      const unsent = new Set(this.#queue.map(entry => entry.id))
       this.#pending.clear()
       this.#queue = []
-      for (const entry of pending) {
+      for (const [id, entry] of pending) {
         this.#removeAbortListener(entry)
-        entry.reject(new Error('The connection to HarnessDesk was lost.'))
+        // One that went out may have been done, though its answer never came.
+        entry.reject(Object.assign(new Error('The connection to HarnessDesk was lost.'), unsent.has(id) ? {} : { unanswered: true }))
       }
       this.#scheduleReconnect()
     })

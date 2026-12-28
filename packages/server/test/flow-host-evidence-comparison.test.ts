@@ -4,6 +4,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 
 import type { FlowPreview } from '@harnessdesk/protocol'
+import { ExecutionFiles, type StoredFlowExecution } from '../src/flow-execution.js'
 import {
   asked, board, claimed, comparison, cwdOf, desk, E2E, execution, git, person, review, scopeOf, settled, shipped, start, TASK, UNKNOWN, whenChanged, write,
 } from './fixtures/flow-host-evidence.js'
@@ -70,6 +71,42 @@ test('comparison advances when the judge picks between prose attempts at the sam
   await git(cwd, 'clean', '-f', '--', 'unfinished.txt')
   await d.host.call('team/intent', answer)
   assert.deepEqual((await settled(d, run.id)).end, { kind: 'complete' })
+})
+
+test('a person card can be read as soon as it appears on the board', E2E, async t => {
+  const d = await desk(t)
+  const run = await start(d, `version: 2
+name: Referee decision
+roles:
+  start: { kind: person, outcomes: [ready] }
+  referee: { kind: person, outcomes: [accepted, rejected] }
+seed: { role: start, title: Start the review }
+rules:
+  - { id: ask, on: start, when: { every: [ready] }, then: { role: referee, title: Decide } }
+`, {})
+  let resumeSave!: () => void
+  const saveAllowed = new Promise<void>(resolve => { resumeSave = resolve })
+  const save = ExecutionFiles.prototype.save
+  t.mock.method(ExecutionFiles.prototype, 'save', async function (this: ExecutionFiles, current: StoredFlowExecution) {
+    if (current.id === run.id && current.rounds.some(round => round.role === 'referee' && round.cards.length > 0)) {
+      await saveAllowed
+    }
+    await save.call(this, current)
+  })
+  try {
+    await person(d, run.goal, 'start', 'ready')
+    const referee = await whenChanged(d, async () => (await board(d, run.goal)).find(one => one.role === 'referee') ?? null,
+      'the referee card to appear on the board')
+    assert.deepEqual((await execution(d, run.id)).rounds.find(round => round.role === 'referee')?.cards, [])
+    const details = d.host.call('flow/person-card', { room: run.goal, card: referee.id })
+    // Let the request reach the host while the board is still ahead of the journal.
+    setImmediate(resumeSave)
+    const decision = await details
+    assert.deepEqual(decision?.outcomes, ['accepted', 'rejected'])
+    assert.equal(decision?.open, true)
+  } finally {
+    resumeSave()
+  }
 })
 
 test('comparison with picks at different revisions stops for the person', E2E, async t => {

@@ -405,7 +405,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
         const current = store.getSnapshot()
         let defaultsPolicy = !plugin && firstUse && policy ? firstUseDefaults(policy, {
           runtimes: current.runtimes,
-          signedIn: id => !!current.accountsByRuntime[id]?.accounts.length,
+          signedIn: id => !!current.accountsByRuntime[id]?.accounts.length || !!current.accountsByRuntime[id]?.signInNotRequired,
           roster: rosterNow.current,
           checkCommand: learn.projectCheckCommand ?? null,
         }) : policy
@@ -558,7 +558,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
     // into a different graph when the check finishes. A Flow reopened from a draft keeps the person's own choices.
     ? drafts.current.has(choiceKey(chosen)) ? catalogPolicy : firstUseDefaults(catalogPolicy, {
       runtimes: snapshot.runtimes,
-      signedIn: id => !!snapshot.accountsByRuntime[id]?.accounts.length,
+      signedIn: id => !!snapshot.accountsByRuntime[id]?.accounts.length || !!snapshot.accountsByRuntime[id]?.signInNotRequired,
       roster,
       checkCommand: knownCheckCommands.get(root) ?? null,
     })

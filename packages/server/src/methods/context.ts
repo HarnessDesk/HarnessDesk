@@ -21,7 +21,6 @@ import type {
   BackupFile,
   BackupReport,
   CarryFindingsInput,
-  FindingDecisionAction,
   FindingDetailPage,
   FindingId,
   FindingPage,
@@ -199,7 +198,7 @@ export interface HostContext {
   /** Set while an assistant's request is answered: what it may still do, and the projects it may read. */
   readonly assistant?: import('../assistant-door.js').AssistantRequest
   observe(listener: (event: WireNotification) => void): () => void
-  readonly sessionIndex: Pick<import('../session-index.js').SessionIndex, 'simulatorStatus' | 'removeSimulator'> & {
+  readonly sessionIndex: Pick<import('../session-index.js').SessionIndex, 'simulatorStatus' | 'removeSimulator' | 'turnReverted' | 'setTurnReverted'> & {
     list(params: HostParams<'session/index'>): Page<SessionSummary>
     /** Whether any retained own conversation, on any runtime ever registered, has finished a turn. */
     worked(): boolean
@@ -211,7 +210,10 @@ export interface HostContext {
     setPinned(runtime: RuntimeId, id: SessionId, pinned: boolean): void
     markUnread(runtime: RuntimeId, id: SessionId): void
     setTitle(runtime: RuntimeId, id: SessionId, title: string | null): void
+    archived(runtime: RuntimeId, id: SessionId): boolean
     setArchived(runtime: RuntimeId, id: SessionId, archived: boolean): void
+    /** What the agent's own archive says about a conversation already on the list. */
+    confirmArchived(runtime: RuntimeId, id: SessionId, archived: boolean): void
     remove(runtime: RuntimeId, id: SessionId): void
     setRemoved(runtime: RuntimeId, id: SessionId, removed: boolean): { undoUntil: number | null }
     deleted(runtime: RuntimeId, id: SessionId): void
@@ -232,7 +234,7 @@ export interface HostContext {
   /** Plugin jobs and the artifacts they made: the desk's record, the Jobs list, a panel's starts and reads. */
   readonly jobs: import('../plugin-jobs.js').PluginJobs
   /** Asks to run servers outside the sandbox: `once` is for the start that asked, `always` for the conversation. */
-  allowServersOutsideSandbox(runtime: RuntimeId, id: SessionId, command: string, signal: AbortSignal): Promise<'always' | 'once' | false>
+  allowServersOutsideSandbox(caller: import('../servers.js').ServerCaller, command: string, signal: AbortSignal): Promise<'always' | 'once' | false>
   readonly storage: import('../storage.js').Storage
   readonly sessionWorktrees: import('../session-worktrees.js').SessionWorktrees
   readonly worktrees: Worktrees
@@ -243,7 +245,7 @@ export interface HostContext {
   /** Redacted, phone-sized projections of sessions, Teams and spend; what a paired phone may read of the desk's work. */
   readonly phoneWorkspace: Pick<import('../phone-workspace.js').PhoneWorkspace, 'sessionsList' | 'teamsList' | 'dashboardRead'>
   /** The phone's projected work, ordinary session controls and approval answers. */
-  readonly phoneWork: Pick<import('../phone-work.js').PhoneWork, 'snapshot' | 'sessionsList' | 'sessionsSearch' | 'sessionOpened' | 'sessionSteer' | 'sessionUnread' | 'sessionTasks' | 'sessionTaskStop' | 'teamFindings' | 'teamCheckPreview' | 'teamCheckRetry' | 'leadSteer' | 'sessionRename' | 'sessionArchive' | 'sessionPin' | 'sessionDelete' | 'teamStart' | 'teamFlows' | 'teamPreview' | 'teamReceipt' | 'teamRunRead' | 'teamChanges' | 'teamStop' | 'sessionStart' | 'sessionSend' | 'sessionSendOnce' | 'sessionOption' | 'sessionQueue' | 'stop' | 'threadReadForPhone' | 'sessionChanges' | 'threadPhotos' | 'approvalDecide' | 'questionAnswer' | 'teamWrap'>
+  readonly phoneWork: Pick<import('../phone-work.js').PhoneWork, 'snapshot' | 'sessionsList' | 'sessionsSearch' | 'sessionOpened' | 'sessionSteer' | 'sessionUnread' | 'sessionTasks' | 'sessionTaskStop' | 'teamFindings' | 'teamFindingsDecide' | 'teamCheckPreview' | 'teamCheckRetry' | 'leadSteer' | 'sessionRename' | 'sessionArchive' | 'sessionPin' | 'sessionDelete' | 'teamStart' | 'teamFlows' | 'teamPreview' | 'teamReceipt' | 'teamRunRead' | 'teamChanges' | 'teamStop' | 'sessionStart' | 'sessionSend' | 'sessionSendOnce' | 'sessionContinueInCopy' | 'sessionOption' | 'sessionQueue' | 'stop' | 'threadReadForPhone' | 'sessionChanges' | 'threadPhotos' | 'approvalDecide' | 'questionAnswer' | 'teamWrap'>
   /** Plugins' cards for the phone: the list, a card, a piece of its media, a press and an answer (`phone-cards.ts`). */
   readonly commands: Pick<import('@harnessdesk/cordis-host').CommandConsent, 'run' | 'answer'>
   readonly phoneCards: Pick<import('../phone-cards.js').PhoneCards, 'list' | 'read' | 'media' | 'press' | 'answer'>
@@ -430,14 +432,7 @@ export interface HostContext {
     carry(input: CarryFindingsInput): Promise<readonly FindingView[]>
     setPublication(goal: GoalId, revision: number, enabled: boolean): Promise<GoalView>
     run(input: { readonly goal: GoalId; readonly run: string }): Promise<FindingRunView>
-    decide(input: {
-      readonly goal: GoalId
-      readonly run: string
-      readonly round: number
-      readonly stamp: string
-      readonly action: FindingDecisionAction
-      readonly reason: string
-    }): Promise<FindingRunView>
+    decide(input: HostParams<'finding/decide'>, options?: { readonly beforeWrite: () => void }): Promise<FindingRunView>
     /** A run's postings a person has to look at, and what a backfill would post now. */
     publications(input: { readonly goal: GoalId; readonly run: string }): Promise<FindingPublicationsView>
     /** Post again, skip or backfill, on a run of this Goal. */
@@ -554,8 +549,11 @@ export interface HostContext {
     discardConflictOwners(owners: readonly string[]): void
     /** Establish a base only when the current full record exactly matches the saved row. */
     noteReconciled(record: SessionRecord, read: Session): void
-    /** A full read, enriched from the host's own transcript where the backend's is thin. */
-    read(runtime: AgentRuntime, id: SessionId): Promise<Session>
+    /**
+     * A full read, enriched from the host's own transcript where the backend's is thin. An archived conversation goes
+     * back on the list with it, unless `keepArchived`.
+     */
+    read(runtime: AgentRuntime, id: SessionId, options?: { readonly keepArchived?: boolean }): Promise<Session>
     /** Joins a live handle to the registry and announces it. */
     attach(runtime: AgentRuntime, id: SessionId, live: AgentSession): Session
     /**
@@ -745,14 +743,14 @@ export interface HostContext {
      * Sends one waiting message now. Idle, it goes first. Mid-turn it is added to the running turn when `steer`
      * says the runtime can take that; otherwise `stop` ends the turn and the message opens the next one.
      */
-    sendQueuedNow(record: SessionRecord, id: string, how: { readonly steer: boolean; readonly stop: () => Promise<void> }): Promise<void>
+    sendQueuedNow(record: SessionRecord, id: string, how: { readonly steer: boolean; readonly stop: () => Promise<void>; readonly admitted?: () => void }): Promise<void>
     /**
      * Sends a refusal's reason as soon as the agent can take it: into the running turn when `steer` says the runtime can
-     * take that, and then true; else first, at once on an idle conversation (releasing a held queue) or when the running
-     * turn ends, however it ends. Never stops anything.
+     * take that, and then true; else first, at once on an idle conversation or when the running turn ends, however it
+     * ends. What else a held queue holds stays held. Never stops anything.
      */
     goesNext(record: SessionRecord, id: string, how: { readonly steer: boolean }): Promise<boolean>
-    /** A stop the person pressed: the turn's end holds the queue, so a message marked to go next waits at the head. */
+    /** A stop the person pressed: what waits is held at once, and a message marked to go next waits at the head. */
     stopHolds(record: SessionRecord): void
   }
 
@@ -836,7 +834,7 @@ export interface HostContext {
     admitTeamProject(folder: string, expected?: WorkspaceFolderBinding, already?: true): Promise<void>
     /** Opens a folder, which becomes one of the open roots. A relative path is refused. */
     /** With `listed`, only a folder that is a project now is opened, so one the person has just closed is not added back. */
-    open(path: string, expected?: HostParams<'workspace/open'>['expectedFolder'], listed?: boolean): Promise<HostResult<'workspace/open'>>
+    open(path: string, expected?: HostParams<'workspace/open'>['expectedFolder'], listed?: boolean, restore?: boolean): Promise<HostResult<'workspace/open'>>
     /**
      * A folder's git status, shelling out to `git` itself. `signal`, when
      * given, kills that process the moment it fires, rather than leaving it

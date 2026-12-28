@@ -17,25 +17,30 @@ const alignment = (patch: Partial<FlowExecution> = {}): FlowExecution => ({
 } as FlowExecution)
 
 describe('runStory', () => {
+  it('offers actions available when an unrouted answer ends a Flow with a fixed task', () => {
+    const execution = alignment({ state: 'settled', end: { kind: 'unrouted', card: 1, outcome: 'no-pr' },
+      reason: 'No new changes were committed.', rounds: [{ ...alignment().rounds[0]!, state: 'closed' }] })
+    assert.match(runStory({ execution }).detail ?? '', /Run again from the first step, or decide the task yourself on the Board/)
+  })
   it('tells an outcome no rule routes as the step that answered, the steps not reached, and what to do', () => {
     const execution = alignment({ state: 'settled', end: { kind: 'unrouted', card: 1, outcome: 'disagree' },
       reason: '"Plan" (#1) answered disagree; no rule continues from it, so this waits for you',
       rounds: [{ ...alignment().rounds[0]!, state: 'closed' }] })
     assert.deepEqual(stepsNotReached(execution), ['align', 'build'])
     assert.deepEqual(runStory({ execution }), { state: 'needs-you', from: 'run', title: 'Propose answered disagree',
-      detail: 'Nothing in Alignment follows “disagree”, so Align and Build were not reached. Run again with a changed task, or decide the task yourself on the Board.' })
+      detail: 'Nothing in Alignment follows “disagree”, so Align and Build were not reached. Run again from the first step, or decide the task yourself on the Board.' })
   })
   it('tells a person’s own answer that ended the Run as their decision, not as a question still waiting', () => {
     const execution = alignment({ state: 'settled', end: { kind: 'unrouted', card: 2, outcome: 'disagree' },
       rounds: [{ ...alignment().rounds[0]!, state: 'closed' }, { n: 2, role: 'align', cards: [2], seats: [], evidence: [], state: 'closed', cause: 'rule' }] as FlowExecution['rounds'] })
     assert.equal(endedOnPersonAnswer(execution), true)
     assert.deepEqual(runStory({ execution }), { state: 'stopped', from: 'run', title: 'You answered disagree',
-      detail: 'The Run stopped at your answer on Align, so Build was not reached. Wrap the Team, or Run again with a changed task.' })
+      detail: 'The Run stopped at your answer on Align, so Build was not reached. Wrap the Team, or Run again from the first step.' })
     // An approval that merged nothing is told as the approval it was, though `merged` is what is recorded.
     const merged = { ...execution, end: { kind: 'unrouted', card: 2, outcome: 'merged' } } as FlowExecution
     const answer = (receipt: object) => runStory({ execution: merged, cards: [{ id: 2, role: 'align', title: 'Approve', state: 'done', outcome: 'merged', handoff: JSON.stringify({ comparisonMerge: receipt }) }] }).title
     assert.equal(answer({ already: true }), 'You answered approved')
-    assert.equal(answer({}), 'You answered merged')
+    assert.equal(answer({}), 'You answered approved')
     assert.equal(runNeedsAttention(execution, false), false)
     assert.equal(endedOnPersonAnswer(alignment({ state: 'settled', end: { kind: 'unrouted', card: 1, outcome: 'disagree' } })), false)
   })

@@ -71,13 +71,13 @@ const approval = {
 const PANE = 'pane-1' as never
 
 /** Render the card in `pane-1`, with the layout focused wherever the test says. */
-const mount = (focusedPane: string, asking: Approval = approval, requester?: { name: string; mark?: React.ReactNode; open: () => void }, gatewayOnly = false) => {
+const mount = (focusedPane: string, asking: Approval | null = approval, requester?: { name: string; mark?: React.ReactNode; open: () => void }, gatewayOnly = false) => {
   const snapshot: AppSnapshot = {
     ...emptySnapshot(),
     status: 'open',
     activeRuntime: RUNTIME,
     runtimes: [info],
-    approvals: [{ key: KEY, approval: asking }],
+    approvals: asking ? [{ key: KEY, approval: asking }] : [],
     /* The approval card lives in a pane here, so the main area's focus is the
        one that decides — but it is read through `focusedMount`, which prefers
        a docked panel when one holds the focus. Both halves are set so the
@@ -128,6 +128,109 @@ it('takes focus when the approval is in the pane you are looking at', () => {
   expect(card()).not.toBeNull()
   expect(document.activeElement).toBe(card())
   elsewhere.remove()
+})
+
+it('takes no digit of a sentence being typed when it opens as its answer', () => {
+  vi.useFakeTimers()
+  const composer = document.createElement('textarea')
+  document.body.appendChild(composer)
+  const press = (key: string, at: Element): void => {
+    act(() => { at.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })) })
+  }
+  try {
+    mount('pane-1', null)
+    composer.focus()
+    press('p', composer)
+    vi.advanceTimersByTime(100)
+    const store = mount('pane-1')
+    expect(document.activeElement).toBe(card())
+    // The rest of "step 1 and 2", typed at the pace of the words before it, well past the first half second.
+    for (const key of [' ', '1', ' ', 'a', 'n', 'd', ' ', '2']) { press(key, card()!); vi.advanceTimersByTime(120) }
+    expect(store.respondToApproval).not.toHaveBeenCalled()
+    // After a pause the key is an answer.
+    vi.advanceTimersByTime(600)
+    press('1', card()!)
+    expect(store.respondToApproval).toHaveBeenCalledOnce()
+  } finally {
+    vi.useRealTimers()
+    composer.remove()
+  }
+})
+
+it('takes no digit of the sentence when the next card opens a moment after the first has gone', () => {
+  vi.useFakeTimers()
+  const composer = document.createElement('textarea')
+  document.body.appendChild(composer)
+  const press = (key: string, at: Element): void => {
+    act(() => { at.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })) })
+  }
+  try {
+    mount('pane-1', null)
+    composer.focus()
+    press('p', composer)
+    mount('pane-1')
+    for (let at = 0; at < 12; at += 1) { press('a', card()!); vi.advanceTimersByTime(120) }
+    mount('pane-1', null)
+    for (let at = 0; at < 6; at += 1) { press('b', document.body); vi.advanceTimersByTime(120) }
+    const store = mount('pane-1', { ...approval, id: 'ask-2' } as unknown as Approval)
+    press('1', card()!)
+    expect(store.respondToApproval).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(700)
+    press('1', card()!)
+    expect(store.respondToApproval).toHaveBeenCalledOnce()
+  } finally {
+    vi.useRealTimers()
+    composer.remove()
+  }
+})
+
+it('takes no digit of the sentence for the next card either, nor from a key held down', () => {
+  vi.useFakeTimers()
+  const composer = document.createElement('textarea')
+  document.body.appendChild(composer)
+  const press = (key: string, at: Element, repeat = false): void => {
+    act(() => { at.dispatchEvent(new KeyboardEvent('keydown', { key, repeat, bubbles: true, cancelable: true })) })
+  }
+  try {
+    mount('pane-1', null)
+    composer.focus()
+    press('p', composer)
+    mount('pane-1')
+    for (let at = 0; at < 12; at += 1) { press('a', card()!); vi.advanceTimersByTime(120) }
+    const store = mount('pane-1', { ...approval, id: 'ask-2' } as unknown as Approval)
+    press('1', card()!)
+    expect(store.respondToApproval).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(700)
+    press('1', card()!, true)
+    expect(store.respondToApproval).not.toHaveBeenCalled()
+    press('1', card()!)
+    expect(store.respondToApproval).toHaveBeenCalledOnce()
+  } finally {
+    vi.useRealTimers()
+    composer.remove()
+  }
+})
+
+it('holds Escape up for no longer than the sentence, however often it is pressed', () => {
+  vi.useFakeTimers()
+  const composer = document.createElement('textarea')
+  document.body.appendChild(composer)
+  const press = (key: string, at: Element): void => {
+    act(() => { at.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })) })
+  }
+  try {
+    mount('pane-1', null)
+    composer.focus()
+    press('p', composer)
+    const store = mount('pane-1')
+    for (let at = 0; at < 3; at += 1) { press('Escape', card()!); vi.advanceTimersByTime(200) }
+    expect(store.respondToApproval).not.toHaveBeenCalled()
+    press('Escape', card()!)
+    expect(store.respondToApproval).toHaveBeenCalledOnce()
+  } finally {
+    vi.useRealTimers()
+    composer.remove()
+  }
 })
 
 it('leaves the keys alone while something covers the card', () => {

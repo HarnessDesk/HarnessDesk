@@ -146,6 +146,12 @@ test('a desk without the transcript store answers with nothing found, not an err
   assert.deepEqual(await work.sessionsSearch({ v: 1, query: 'sign-in' }), { v: 1, hits: [], complete: true })
 })
 
+test('an expired search reports that there may be more even when SQLite returns no matching row', async t => {
+  let clockReads = 0
+  const work = await desk(t, { now: () => clockReads++ === 0 ? 0 : 3_001 })
+  assert.deepEqual(await work.sessionsSearch({ v: 1, query: 'quartzmissing' }), { v: 1, hits: [], complete: false })
+})
+
 test('the host answers a phone search from its own transcripts', async t => {
   const root = tempDir('hd-phone-search-host-')
   const runtime = new FakeRuntime({})

@@ -19,6 +19,34 @@ const draw = (door_: StepDoor, onAnswer = vi.fn().mockResolvedValue(undefined), 
   act(() => root.render(<StepAnswer door={door_} onAnswer={onAnswer} onPickAttempt={onPickAttempt} />))
   return { onAnswer, onPickAttempt }
 }
+
+it('names approval and sends the person’s revision request without opening the picker', async () => {
+  const onSendBack = vi.fn().mockRejectedValueOnce(new Error('The step changed.')).mockResolvedValue(undefined)
+  const onPickAttempt = vi.fn()
+  const review = { kind: 'review', card: 7, merge: 'merge', sendBack: true } as const
+  act(() => root.render(<StepAnswer {...{ door: review, onAnswer: vi.fn(), onPickAttempt, onSendBack }} />))
+  const press = async (label: string) => {
+    const action = [...document.querySelectorAll('button')].find(button => button.textContent === label)
+    expect(action).toBeDefined()
+    await act(async () => action!.click())
+  }
+  await press('Approve and merge…')
+  expect(onPickAttempt).toHaveBeenCalledExactlyOnceWith(7)
+  await press('Send back to the writer…')
+  const dialog = () => document.querySelector('[role="dialog"]')!
+  const field = dialog().querySelector('textarea')!
+  const feedback = 'Tighten the retry.\n  Keep the tests.'
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, feedback)
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await press('Send back to the writer')
+  expect(onSendBack).toHaveBeenCalledExactlyOnceWith(7, feedback)
+  expect(dialog().textContent).toContain('The step changed.')
+  expect(field.value).toBe(feedback)
+  await press('Send back to the writer')
+  expect(document.querySelector('[role="dialog"]')).toBeNull()
+})
 const buttons = () => [...box.querySelectorAll<HTMLButtonElement>('[role="group"] button')]
 const button = (label: string) => buttons().find((one) => one.textContent === label)!
 const note = () => box.querySelector<HTMLTextAreaElement>('textarea')!
@@ -42,6 +70,13 @@ it('answers with the word picked, and no note unless one was written', async () 
   await act(async () => button('Request changes').click())
   expect(onAnswer).toHaveBeenCalledTimes(1)
   expect(onAnswer).toHaveBeenCalledWith(7, 'request-changes', '')
+})
+
+it('labels a plain approval without changing the outcome the Flow routes on', async () => {
+  const { onAnswer } = draw({ kind: 'answer', card: 7, answers: [{ outcome: 'merged', effect: 'Approval finishes the Run.' }] })
+  expect(buttons().map(one => one.textContent)).toEqual(['Approve'])
+  await act(async () => button('Approve').click())
+  expect(onAnswer).toHaveBeenCalledExactlyOnceWith(7, 'merged', '')
 })
 
 it('sends the note the person wrote, trimmed, with the answer', async () => {

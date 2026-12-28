@@ -1707,7 +1707,16 @@ class PreviewStore {
     const view = this.#snapshot.goals.get(room)
     if (view) this.patch({ goals: new Map(this.#snapshot.goals).set(room, { ...view, lastSeenAt: Date.now() }) })
   }
-  openTeamRoom(room: string): void { this.markTeamSeen(room); this.showViewIn('main', { kind: 'room', room }) }
+  openTeamRoom(room: string, chatMember?: SessionKey): void {
+    this.markTeamSeen(room)
+    if (!chatMember) { this.showViewIn('main', { kind: 'room', room }); return }
+    const before = this.#snapshot.workbench
+    const current = findPane(before.main, before.main.focused)?.view
+    const view = { ...(current?.kind === 'room' && current.room === room ? current : { kind: 'room' as const, room }),
+      framePage: 'room' as const, chatLayout: 'thread' as const, chatMember }
+    this.#workbench({ ...before, main: showPane(before.main, before.main.focused, view),
+      navigation: visitDestination(before.navigation, destinationOf(view)) })
+  }
 
   togglePanel(area: DockId): void {
     this.#workbench(toggleDock(this.#snapshot.workbench, area))

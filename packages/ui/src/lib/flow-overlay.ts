@@ -10,7 +10,8 @@ export interface OverlayCheckHistory {
   readonly complete: boolean
 }
 export interface FlowOverlayInput {
-  readonly execution: Pick<FlowExecution, 'rounds' | 'operations' | 'state' | 'steps' | 'currentEndedAt'> & Partial<Pick<FlowExecution, 'id'>>
+  readonly execution: Pick<FlowExecution, 'rounds' | 'operations' | 'state' | 'steps' | 'currentEndedAt' | 'intake'> & Partial<Pick<FlowExecution, 'id'>>
+  readonly continued?: boolean
   readonly pendingConsent?: readonly LiveFlowConsent[] | null
   readonly sessions?: ReadonlyMap<SessionKey, Session>
   readonly model: FlowModel
@@ -20,8 +21,9 @@ export interface FlowOverlayInput {
 }
 
 /** The Run's recorded journey, never a prediction from the current answers. */
-export const flowOverlay = ({ execution, model, cards, attempts, sessions, pendingConsent, waitingSeats }: FlowOverlayInput): FlowOverlay => {
+export const flowOverlay = ({ execution, continued, model, cards, attempts, sessions, pendingConsent, waitingSeats }: FlowOverlayInput): FlowOverlay => {
   const pending = pendingFlowCards(execution, pendingConsent)
+  const ended = continued || execution.state === 'settled' || execution.state === 'stopped'
   const rounds = [...execution.rounds].sort((a, b) => a.n - b.n)
   const byCard = new Map(cards.map(card => [card.id, card]))
   const checkOperations = execution.operations.filter(one => one.kind === 'check')
@@ -36,10 +38,9 @@ export const flowOverlay = ({ execution, model, cards, attempts, sessions, pendi
     if (step.kind === 'job' || step.kind === 'consent') {
       const events = execution.steps?.filter(event => latest?.cards.includes(event.card) && event.role === step.id)
       const terminal = events?.reverse().find(event => event.phase === 'terminal')
-      const stopped = execution.state === 'stopped' || execution.state === 'settled'
       steps.set(step.id, { seats: [], runs: visits.length, durationMs: null, since: null,
         state: !latest ? 'future' : terminal ? (terminal.output.outcome === 'yes' || terminal.output.outcome === 'succeeded' ? 'done' : 'stopped')
-          : latest.cards.some(id => pending.has(id)) ? 'waiting' : stopped ? 'stopped' : execution.state === 'stalled' ? 'blocked' : 'working',
+          : ended ? 'stopped' : latest.cards.some(id => pending.has(id)) ? 'waiting' : execution.state === 'stalled' ? 'blocked' : 'working',
         line: terminal ? hostOutcomeWords(terminal.output) : null })
       continue
     }
@@ -48,15 +49,15 @@ export const flowOverlay = ({ execution, model, cards, attempts, sessions, pendi
     const current = retry ?? latest
     const held = current?.cards.map(id => byCard.get(id)) ?? []
     const answered = held.length > 0 && held.every(card => card?.state === 'done' || card?.state === 'abandoned')
-    const ended = execution.state === 'settled' || execution.state === 'stopped'
     // A stop gives up the cards nobody answered: that step was cut short, not done.
     const givenUp = execution.state === 'stopped' && held.length > 0 && held.every(card => card?.state === 'abandoned')
     const timingOf = (card: Intent) => runCardTiming(execution, card, step.kind === 'check'
       ? checkOperations.some(one => one.card === card.id && one.state === 'started') && hasActiveCard(card.id)
-      : card.state === 'claimed', card.claim?.at ?? card.createdAt, sessions)
+      : card.state === 'claimed', card.claim?.at ?? card.createdAt, sessions, step.kind === 'agent')
     const timing = held.flatMap(card => card ? [timingOf(card)] : [])
     const stopped = timing.some(one => one.stoppedWork)
     const stopping = timing.some(one => one.status === 'Stopping')
+    const paused = timing.some(one => one.status === 'Paused') && !timing.some(one => one.working)
     // Stop closes rounds without finishing their cards. A person can also
     // answer before the host advances or finishes waiting for evidence.
     const unfinished = current !== undefined && (stopped || timing.some(one => one.working) || (ended ? !answered : current.state !== 'closed' && !answered))
@@ -67,7 +68,7 @@ export const flowOverlay = ({ execution, model, cards, attempts, sessions, pendi
       && current.seats.some(seat => waitingSeats?.has(seat) === true)
     const state: FlowStepState = !latest ? 'future' : stopped ? stopping ? 'stopping' : 'stopped' : ended ? unfinished || givenUp ? 'stopped' : 'done'
       : current?.state === 'waiting-evidence' ? 'blocked' : !unfinished ? 'done'
-      : approvalWaiting ? 'waiting' : step.kind === 'person' ? personWaiting ? 'waiting' : 'blocked'
+      : approvalWaiting ? 'waiting' : paused ? 'paused' : step.kind === 'person' ? personWaiting ? 'waiting' : 'blocked'
       : execution.state === 'stalled' ? 'blocked' : 'working'
     const durations = visits.filter(round => round !== retry && (round.state === 'closed' || round === current && (answered || stopped || ended && unfinished))).map(round => {
       const held = round.cards.map(id => byCard.get(id))
@@ -84,8 +85,8 @@ export const flowOverlay = ({ execution, model, cards, attempts, sessions, pendi
     const liveCards = unfinished ? current!.cards.map(id => byCard.get(id)) : []
     // A closed card's creation time is not the start of its later retry. The
     // overwritten operation keeps no retry timestamp, so that time is unknown.
-    const since = ended || stopped || retry?.state === 'closed' ? null : liveCards.length && liveCards.every(Boolean) ? Math.min(...liveCards.map(card => timingOf(card!).since!)) : null
-    const answers = latest?.cards.flatMap(id => { const card = byCard.get(id), answer = card && (step.kind === 'person' ? shownOutcome(card) : card.outcome); return answer ? [answer] : [] }) ?? []
+    const since = ended || stopped || state === 'paused' || retry?.state === 'closed' ? null : liveCards.length && liveCards.every(Boolean) ? Math.min(...liveCards.map(card => timingOf(card!).since!)) : null
+    const answers = latest?.cards.flatMap(id => { const card = byCard.get(id), answer = card && shownOutcome(card, step.kind === 'person'); return answer ? [answer] : [] }) ?? []
     let runs: number | null = visits.length
     if (step.kind === 'check' && visits.length) {
       runs = 0

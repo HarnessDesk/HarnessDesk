@@ -1,4 +1,4 @@
-import { isFinishedTask, type BackgroundTask, type PluginJob, type PluginJobProgress, type PluginJobState, type Session } from '@harnessdesk/protocol'
+import { isFinishedTask, type BackgroundTask, type PluginJob, type PluginJobProgress, type PluginJobState, type Session, type Turn } from '@harnessdesk/protocol'
 
 import { elapsedSince } from './clock'
 import { sanitizeText } from './sanitize'
@@ -52,8 +52,19 @@ export const withTranscriptOutput = (task: BackgroundTask, session: Session | nu
   return output ? { ...task, output } : task
 }
 
-export const backgroundFailureLabel = (tasks: readonly BackgroundTask[]): string | null => {
-  const count = tasks.filter(task => task.state === 'failed').length
+const failedWithinCompletedTurn = (task: BackgroundTask, turns: readonly Turn[]): boolean => {
+  const { itemId, startedAt, endedAt } = task
+  if (task.kind !== 'command' || task.server || task.job || endedAt === undefined) return false
+  return turns.some(turn => {
+    if (turn.status !== 'completed' || turn.completedAt == null || !(endedAt <= turn.completedAt)) return false
+    if (itemId !== undefined) return turn.items.some(item => item.type === 'command' && item.id === itemId)
+    // Some runtimes only give the task's times. Both ends must fit the same turn.
+    return startedAt !== undefined && turn.startedAt != null && turn.startedAt <= startedAt && startedAt <= endedAt
+  })
+}
+
+export const backgroundFailureLabel = (tasks: readonly BackgroundTask[], turns: readonly Turn[] = []): string | null => {
+  const count = tasks.filter(task => task.state === 'failed' && !failedWithinCompletedTurn(task, turns)).length
   return count === 0 ? null : count === 1 ? 'Background task failed' : `${count} background tasks failed`
 }
 

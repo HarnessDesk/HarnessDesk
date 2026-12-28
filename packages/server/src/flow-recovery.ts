@@ -1,14 +1,15 @@
 import { isAbsolute } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import {
-  actionSentenceText, checkFlowJson, PLUGIN_ACTION_LIMITS, ARTIFACT_KINDS, artifactIdOf, isPluginJobId, validJobResult, isCeilingLevel, parseClientMessage,
+  actionSentenceText, checkFlowJson, PLUGIN_ACTION_LIMITS, ARTIFACT_KINDS, artifactIdOf, isPluginJobId, validJobResult, isCeilingLevel, parseClientMessage, WRITER_FEEDBACK_LIMIT,
   type FlowStepEvent, type FlowStepOutput, type AgentEntry, type FlowSeat, type FlowRun, type FlowSeatRecord, type Intent, type SeatRecord,
 } from '@harnessdesk/protocol'
 
+import { TAIL_LIMIT } from './evidence/records.js'
 import { flowInputDigest, flowOperation, frozenStepInput } from './flow-host-steps.js'
 
 import { compileFlowPolicy, overrideFlowSeats, parseFlowPolicy } from './flow-policy.js'
-import { flowRevision, originFromDisk, sourceDigest, REVIEW_AGAIN_RULE, TRIGGER_CLOSURE_CHANGED, type StoredFlowExecution } from './flow-execution.js'
+import { flowRevision, originFromDisk, sourceDigest, PERSON_ADDITION_LIMIT, ROLE_ADDITIONS_LIMIT, REVIEW_AGAIN_RULE, TRIGGER_CLOSURE_CHANGED, type StoredFlowExecution } from './flow-execution.js'
 import { findingJournalOf } from './findings/journal.js'
 import { publicationOf } from './findings/publication.js'
 import { isRevisionName } from './git-revision.js'
@@ -294,6 +295,8 @@ export const executionOf = (raw: unknown): StoredFlowExecution => {
   if (raw['revision'] !== undefined && raw['revision'] !== null && (!text(raw['revision']) || !/^[0-9a-f]{12}$/.test(raw['revision']))) bad('has an unreadable Flow revision')
   if (raw['continues'] !== undefined && raw['continues'] !== null && (!text(raw['continues']) || !raw['continues'])) bad('has unreadable Run lineage')
   if (raw['independent'] !== undefined && (!Array.isArray(raw['independent']) || !raw['independent'].every(role => text(role) && role !== ''))) bad('has an unreadable independence confirmation')
+  if (raw['independentRuntimes'] !== undefined && (!object(raw['independentRuntimes']) ||
+    !Object.values(raw['independentRuntimes']).every(texts))) bad('has unreadable runtimes for its independence confirmation')
   if (raw['brief'] !== undefined && raw['brief'] !== null && !text(raw['brief'])) bad('has an unreadable brief')
   if (raw['endedAt'] !== undefined && raw['endedAt'] !== null && !finite(raw['endedAt'])) bad('has an unreadable end time')
   if (raw['currentEndedAt'] !== undefined && raw['currentEndedAt'] !== null && !finite(raw['currentEndedAt'])) bad('has an unreadable current end time')
@@ -388,8 +391,18 @@ export const executionOf = (raw: unknown): StoredFlowExecution => {
       !Array.isArray(round['cards']) || !(round['cards'] as unknown[]).every(integer) || !texts(round['seats']) ||
       !texts(round['evidence']) || !ROUND_STATES.includes(String(round['state'])) || !text(round['cause']) ||
       (round['pullRequestWait'] !== undefined && (!integer(round['pullRequestWait']) || round['pullRequestWait'] < 1)) ||
+      (round['personRequested'] !== undefined && (!integer(round['personRequested']) || round['personRequested'] < 1 || round['personRequested'] > Number(round['n']))) ||
       (round['inPlace'] !== undefined && !commitOn(round['inPlace']))) bad('has a round it cannot describe')
     numbers.add((round as { n: number }).n)
+  }
+  const additions = raw['personAdditions']
+  if (additions !== undefined) {
+    const rounds = new Map((raw['rounds'] as { n: number; role: string }[]).map(round => [round.n, round.role]))
+    if (!object(additions) || !Object.entries(additions).every(([role, entries]) =>
+      Array.isArray(entries) && entries.length > 0 && entries.every(entry =>
+        object(entry) && integer(entry['round']) && rounds.get(entry['round']) === role &&
+        text(entry['text']) && entry['text'].trim() && entry['text'].length <= PERSON_ADDITION_LIMIT) &&
+      entries.map(entry => entry.text).join('\n\n').length <= ROLE_ADDITIONS_LIMIT)) bad('has unreadable additions from the person')
   }
   if (!Array.isArray(raw['operations'])) bad('has no operations')
   const keys = new Set<string>()
@@ -412,7 +425,8 @@ export const executionOf = (raw: unknown): StoredFlowExecution => {
     for (const [key, result] of Object.entries(raw['checkCompletions'] as Record<string, unknown>)) {
       const operation = (raw['operations'] as { key: string; kind: string; state: string; card: number | null }[]).find((one) => one.key === key)
       if (!operation || operation.kind !== 'check' || operation.state !== 'finished' || operation.card === null ||
-        !object(result) || !text(result['outcome']) || typeof result['tail'] !== 'string' || result['tail'].length > 400) bad('has a check completion it cannot describe')
+        !object(result) || !text(result['outcome']) || typeof result['tail'] !== 'string' || result['tail'].length > 400 ||
+        (result['handoff'] !== undefined && (typeof result['handoff'] !== 'string' || result['handoff'].length > TAIL_LIMIT))) bad('has a check completion it cannot describe')
     }
   }
   if (raw['seatPlans'] !== undefined) {
@@ -494,12 +508,29 @@ export const executionOf = (raw: unknown): StoredFlowExecution => {
     if (!/^[1-9][0-9]*$/.test(round) || !object(entry) || !integer(entry['card']) || entry['card'] < 1) return false
     const owner = (raw['rounds'] as { n: number; cards: number[] }[]).find((one) => one.n === Number(round))
     const then = entry['then']
+    const follow = entry['follow']
+    if (follow !== undefined && (!texts(follow) || new Set(follow).size !== follow.length ||
+      follow.some(role => !role || (object(then) && role === then['role'])))) return false
+    const revision = entry['revision']
+    if (revision !== undefined) {
+      if (!object(revision) || !text(revision['feedback']) || !revision['feedback'].trim() || revision['feedback'].length > WRITER_FEEDBACK_LIMIT ||
+        !text(revision['reviewer']) || !revision['reviewer']) return false
+      const from = revision['from']
+      if (!object(from) || !integer(from['card']) || !text(from['at']) || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(from['at']) ||
+        !text(from['cwd']) || !isAbsolute(from['cwd']) || !(from['branch'] === null || text(from['branch'])) ||
+        !Array.isArray(entry['dependsOn']) || entry['dependsOn'].length !== 1 || entry['dependsOn'][0] !== from['card']) return false
+    }
     return !!owner && owner.cards.includes(entry['card'] as number) &&
       Array.isArray(entry['dependsOn']) && (entry['dependsOn'] as unknown[]).every((card) => integer(card) && card >= 1) && texts(entry['evidence']) &&
       object(then) && text(then['role']) && !!then['role'] && text(then['title']) &&
       (then['detail'] === undefined || then['detail'] === null || text(then['detail'])) &&
       (then['files'] === undefined || texts(then['files'])) && (then['split'] === undefined || text(then['split']))
   }))) bad('has a review sent back that it cannot describe')
+  for (const round of raw['rounds'] as { personRequested?: number }[]) {
+    if (round.personRequested !== undefined && (!object(reviewAgain) || !Object.hasOwn(reviewAgain, String(round.personRequested)))) {
+      bad('names a person request it cannot describe')
+    }
+  }
   const compiled = raw['compiled']
   if (!object(compiled) || !Array.isArray(compiled['bindings']) || !Array.isArray(compiled['problems'])) bad('has no compiled policy')
   for (const binding of (compiled as { bindings: unknown[] }).bindings) {
@@ -544,6 +575,11 @@ export const executionOf = (raw: unknown): StoredFlowExecution => {
     bad('document does not match the text it was started from')
   }
   if ((authorization as { sourceDigest: string }).sourceDigest !== sourceDigest(raw['source'] as string)) bad('source does not match its authorization')
+  // The way back to a person's step names each of the Flow's own roles once, however many it has.
+  const roles = new Set(reparsed.document!.flow.roles.map(role => role.id))
+  if (Object.values((reviewAgain ?? {}) as Record<string, { follow?: string[] }>).some(entry => entry.follow?.some(role => !roles.has(role)))) {
+    bad('has a review sent back that it cannot describe')
+  }
   if (raw['revision'] !== undefined && raw['revision'] !== null && raw['revision'] !== flowRevision(reparsed.document!)) bad('Flow revision does not match its document')
   if (raw['brief'] !== undefined) {
     const flow = reparsed.document!.flow

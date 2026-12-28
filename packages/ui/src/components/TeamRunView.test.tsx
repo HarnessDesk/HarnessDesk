@@ -639,6 +639,25 @@ it('unifies the recorded Flow and concise recent activity without a Flow or Time
   } finally { view.close() }
 })
 
+it('opens the linked Reviewer chat from the Flow and selects its record from recent activity', async () => {
+  const store = storeWith()
+  const fixture = runFixture('complete')
+  const goal = store.getSnapshot().goals.get(fixture.execution.goal)!
+  const reviewer = goal.members.find(member => member.id === 'seat-1')!
+  const openSeat = vi.fn()
+  const select = vi.fn()
+  const view = await mount(store, { drawFlow: true, unified: true, selectedRow: null, onOpenSeat: openSeat, onSelect: select })
+  try {
+    const step = view.container.querySelector<HTMLButtonElement>('[data-slot="run-flow"] button[data-step-row="reviewer"]')!
+    const row = view.container.querySelector<HTMLButtonElement>('button[data-presentation="activity"][data-step-row="reviewer"]')!
+    expect(row.querySelector('[data-slot="list-row-title"]')?.textContent).toBe('Reviewer')
+    act(() => step.click())
+    act(() => row.click())
+    expect(openSeat.mock.calls).toEqual([[`${reviewer.session.runtime}\0${reviewer.session.sessionId}`]])
+    expect(select).toHaveBeenCalledExactlyOnceWith('card-3-3')
+  } finally { view.close() }
+})
+
 it('reveals a selected older round in the unified full record', async () => {
   const fixture = runFixture('attempts')
   const view = await mount(storeWith(), { execution: fixture.execution, model: runTimeline(fixture), unified: true, drawFlow: true, selectedRow: 'card-1-1' })
@@ -659,10 +678,10 @@ it('opens the exact recorded person card when choosing its Flow step', async () 
   } finally { view.close() }
 })
 
-it('shows an agent step’s card in Details when the step is chosen in the Flow drawing, as the timeline does (#2952)', async () => {
+it('shows an unlinked agent step’s card in Details when chosen in the Flow drawing (#2952)', async () => {
   const fixture = runFixture('person'), select = vi.fn()
   const props = { drawFlow: true, unified: true, execution: fixture.execution, model: runTimeline(fixture), onSelect: select }
-  const view = await mount(storeWith(), props)
+  const view = await mount(storeWith(() => ({ teams: new Map(), goals: new Map() })), props)
   try {
     const round = fixture.execution.rounds.find(one => fixture.execution.document.flow.roles.some(role => role.id === one.role && role.kind === 'agent'))!
     act(() => view.container.querySelector<HTMLButtonElement>(`button[data-step-row="${round.role}"]`)!.click())

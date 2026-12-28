@@ -12,7 +12,7 @@ import {
 
 import { panes, sessionOf, browserView, type PaneView } from './layout'
 import { draftIdOf } from './snapshot'
-import { NEW_SESSION_DRAFT_KEY } from './drafts'
+import { newSessionDraftKey } from './drafts'
 import { toolOf } from './frame-tools'
 import { mountedViews, dockViews, emptyWorkbench, navigationFor } from './workbench'
 import { AppStore } from './store'
@@ -72,10 +72,10 @@ beforeEach(async () => {
     'worktree/list': [],
   }
   refused = {}
-  vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName, params: never) => {
+  vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName, params: never, options?: { onSend?: () => void }) => {
     if (refused[method]) throw new Error(refused[method])
     const answer = answers[method]
-    return typeof answer === 'function' ? (answer as (params: never) => unknown)(params) : (answer ?? null)
+    return typeof answer === 'function' ? answer(params, options) : (answer ?? null)
   }) as never)
   await store.selectRuntime(AGENT)
   await store.openWorkspace(REPO.path)
@@ -442,11 +442,120 @@ describe('where a draft starts', () => {
     refused['session/create'] = 'Runtime unavailable'
     store.newDraft()
     await store.send([{ type: 'text', text: 'Fix a bug' }])
+    expect(store.getSnapshot().failedStarts).toEqual([])
     delete refused['session/create']
     answers['session/create'] = conversation('retry', TREE)
     await store.send([{ type: 'text', text: 'Try again' }])
     expect(calls('worktree/create')).toHaveLength(1)
     expect(calls('session/create').at(-1)).toMatchObject({ options: { cwd: TREE } })
+  })
+
+  it('keeps a local first message through reload before the host acknowledges its save', async () => {
+    localStorage.clear()
+    try {
+      let refuse!: (error: Error) => void
+      answers['session/create'] = () => new Promise((_, reject) => { refuse = reject })
+      let acknowledge!: (value: null) => void
+      answers['session/startRecovery/save'] = () => new Promise(resolve => { acknowledge = resolve })
+      store.startDraftIn(null)
+      const input = [{ type: 'text', text: 'Keep these words' }, { type: 'mention', name: 'notes.txt', path: '/repo/notes.txt' }] as const
+      const first = store.queue(input)
+      await vi.waitFor(() => expect(refuse).toBeTypeOf('function'))
+      store.newDraft()
+      refuse(new Error('The connection to HarnessDesk was lost.'))
+      expect(await first).toBe(false)
+      await vi.waitFor(() => expect(acknowledge).toBeTypeOf('function'))
+      expect(store.getSnapshot().notices.map(one => one.message)).not.toContain('First message saved in the Inbox.')
+      const reopened = new AppStore('ws://localhost:0/')
+      expect(reopened.getSnapshot().failedStarts).toEqual([expect.objectContaining({ input })])
+      acknowledge(null)
+      await vi.waitFor(() => expect(store.getSnapshot().notices.map(one => one.message)).toContain('First message saved in the Inbox.'))
+      expect(new AppStore('ws://localhost:0/').getSnapshot().failedStarts).toEqual([])
+    } finally { localStorage.clear() }
+  })
+
+  it.each([false, true])('distinguishes a lost link before and after a saved send leaves the socket (sent=%s)', async sent => {
+    let refuse!: (error: Error) => void
+    answers['session/create'] = () => new Promise((_, reject) => { refuse = reject })
+    store.startDraftIn(null)
+    const first = store.queue([{ type: 'text', text: 'Send once' }])
+    await vi.waitFor(() => expect(refuse).toBeTypeOf('function'))
+    store.newDraft()
+    refuse(new Error('The agent refused to start'))
+    expect(await first).toBe(false)
+    answers['session/create'] = conversation('retried', REPO.path)
+    const saved = store.getSnapshot().failedStarts[0]!
+    const opens = vi.spyOn(store, 'openSession').mockResolvedValue(undefined as never)
+    const detail = 'The connection to HarnessDesk was lost.'
+    answers['session/startRecovery/send'] = (_params: unknown, options?: { onSend?: () => void }) => {
+      if (sent) options?.onSend?.()
+      throw new Error(detail)
+    }
+
+    await store.retryFailedStart(saved.id)
+    const key = sessionKey(AGENT, sessionId('retried'))
+    if (sent) {
+      expect(store.getSnapshot().failedStarts[0]).toMatchObject({ session: key, delivery: 'unconfirmed' })
+      expect(opens).toHaveBeenCalledWith(sessionId('retried'), expect.objectContaining({ runtime: AGENT }))
+      expect(store.getSnapshot().notices.at(-1)?.message).toContain('could not confirm')
+    } else {
+      expect(store.getSnapshot().failedStarts[0]).toMatchObject({ session: key, delivery: 'ready', detail })
+      expect(opens).not.toHaveBeenCalled()
+    }
+    answers['session/startRecovery/send'] = { outcome: 'accepted', session: key }
+    await store.retryFailedStart(saved.id)
+    expect(calls('session/startRecovery/send')).toEqual(Array(sent ? 1 : 2).fill({ id: saved.id, runtime: AGENT, sessionId: 'retried' }))
+    expect(calls('session/create')).toHaveLength(2)
+    expect(calls('turn/queue')).toHaveLength(0)
+  })
+
+  it.each(['The agent refused to start', 'thread/start timed out'])('keeps a background start failure with its original message and allocated worktree (%s)', async (failure) => {
+    let finishCheckout!: () => void
+    answers['worktree/create'] = () => new Promise(resolve => { finishCheckout = () => resolve(LISTED.tree) })
+    const input = [
+      { type: 'text', text: 'Fix the parser' },
+      { type: 'image', url: 'data:image/png;base64,iVBORw0KGgo=', name: 'Parser output' },
+    ] as const
+    let refuse!: (error: Error) => void
+    answers['session/create'] = (params: { options: { cwd: string } }) => params.options.cwd === TREE
+      ? new Promise((_, reject) => { refuse = reject })
+      : conversation('second', REPO.path)
+    expect(await store.armWorktree(REPO.path, 'parser fix', 'main')).toBe(true)
+    const savedByStore = vi.fn()
+    const first = store.queue(input, null, undefined, undefined, savedByStore)
+    await vi.waitFor(() => expect(calls('worktree/create')).toHaveLength(1))
+
+    store.newDraft()
+    store.startDraftIn(null)
+    expect(await store.queue([{ type: 'text', text: 'Check the docs' }])).toBe(true)
+    finishCheckout()
+    await vi.waitFor(() => expect(refuse).toBeTypeOf('function'))
+    refuse(new Error(failure))
+    expect(await first).toBe(false)
+    expect(savedByStore).toHaveBeenCalledOnce()
+
+    const [saved] = store.getSnapshot().failedStarts ?? []
+    expect(saved).toMatchObject({ text: 'Fix the parser', input, place: { cwd: TREE } })
+    const second = sessionKey(AGENT, sessionId('second'))
+    expect(store.getSnapshot().activeSessionKey).toBe(second)
+
+    await store.clearInbox()
+    expect(store.getSnapshot().failedStarts).toHaveLength(1)
+
+    answers['session/create'] = conversation('retried', TREE)
+    answers['session/startRecovery/send'] = { outcome: 'refused', detail: 'The agent is still unavailable' }
+    await store.retryFailedStart(saved!.id)
+    expect(store.getSnapshot().failedStarts[0]).toMatchObject({ session: sessionKey(AGENT, sessionId('retried')) })
+    answers['session/startRecovery/send'] = { outcome: 'accepted', session: sessionKey(AGENT, sessionId('retried')) }
+    await Promise.all([store.retryFailedStart(saved!.id), store.retryFailedStart(saved!.id)])
+    expect(calls('worktree/create')).toHaveLength(1)
+    expect(calls('session/create')).toHaveLength(3)
+    expect(calls('turn/queue')).toHaveLength(1)
+    expect(calls('session/create').at(-1)).toMatchObject({ runtime: AGENT, options: { cwd: TREE } })
+    expect(calls('session/startRecovery/save')[0]).toMatchObject({ input })
+    expect(calls('session/startRecovery/send')).toEqual(Array(2).fill({ id: saved!.id, runtime: AGENT, sessionId: 'retried' }))
+    expect(store.getSnapshot().failedStarts).toHaveLength(0)
+    expect(store.getSnapshot().activeSessionKey).toBe(second)
   })
 
   it('cuts the worktree when the first message goes, and starts the conversation in it', async () => {
@@ -494,14 +603,15 @@ describe('where a draft starts', () => {
     const sent = store.queue([{ type: 'text', text: 'Say hello' }])
     await vi.waitFor(() => expect(calls('session/create')).toHaveLength(1))
     const followup = { text: 'What about the tests?', attachments: [{ id: 'file', kind: 'file' as const, name: 'tests.txt', path: '/repo/tests.txt' }] }
-    store.drafts.setLive(NEW_SESSION_DRAFT_KEY, followup)
+    const draftKey = newSessionDraftKey(store.getSnapshot())
+    store.drafts.setLive(draftKey, followup)
 
     started()
     expect(await sent).toBe(true)
     const key = sessionKey(AGENT, sessionId('first'))
     expect(store.getSnapshot().activeSessionKey).toBe(key)
     expect(store.drafts.live(key)).toEqual(followup)
-    expect(store.drafts.live(NEW_SESSION_DRAFT_KEY)).toBeNull()
+    expect(store.drafts.live(draftKey)).toBeNull()
     expect(calls('turn/queue')).toEqual([
       expect.objectContaining({ sessionId: 'first', input: [{ type: 'text', text: 'Say hello' }] }),
     ])
@@ -682,14 +792,15 @@ describe('where a draft starts', () => {
     store.newDraft()
     const fresh = draftIdOf(store.getSnapshot())
     const newer = { text: 'Keep the next draft here', attachments: [] }
-    store.drafts.setLive(NEW_SESSION_DRAFT_KEY, newer)
+    const draftKey = newSessionDraftKey(store.getSnapshot())
+    store.drafts.setLive(draftKey, newer)
     moved()
     expect(await first).toBe(true)
 
     const snapshot = store.getSnapshot()
     expect(snapshot.activeSessionKey).toBeNull()
     expect(draftIdOf(snapshot)).toBe(fresh)
-    expect(store.drafts.live(NEW_SESSION_DRAFT_KEY)).toEqual(newer)
+    expect(store.drafts.live(draftKey)).toEqual(newer)
     expect(store.drafts.live(sessionKey(AGENT, sessionId('hello')))).toBeNull()
     expect(snapshot.workspace?.path).toBe(REPO.path)
     expect(snapshot.notices.at(-1)).toMatchObject({ level: 'info', message: '“Say hello” started', action: { label: 'Open' } })

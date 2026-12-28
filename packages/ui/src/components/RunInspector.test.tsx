@@ -1,7 +1,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
-import { runFixture } from '../preview/run-view-fixture'
+import { mergeReviewFixture, runFixture } from '../preview/run-view-fixture'
 import { shapeFixture } from '../preview/run-shapes-fixture'
 import { RunInspector, type RunInspectorProps } from './RunInspector'
 import type { Evidence, FindingRunState, FlowCheckAttempt, Freshness } from '@harnessdesk/protocol'
@@ -687,6 +687,16 @@ it('opens the picker over a person’s review step', async () => {
     expect(buttonsOf(view.container)).toEqual(['Pick an attempt…'])
     await act(async () => view.container.querySelector<HTMLButtonElement>('button:not([data-slot="tool-section-fold"])')!.click())
     expect(onPickAttempt).toHaveBeenCalledExactlyOnceWith(4)
+  } finally { view.close() }
+})
+
+it('names the three decisions at a final merge step', async () => {
+  const view = render({ input: mergeReviewFixture(), selectedRow: 'person-4-4', onAnswer: vi.fn(), onPickAttempt: vi.fn(), onSendBack: vi.fn(), onAbandon: vi.fn() })
+  try {
+    const labels = buttonsOf(view.container)
+    expect(labels).toEqual(['Approve and merge…', 'Send back to the writer…', 'End run without merging…'])
+    await act(async () => [...view.container.querySelectorAll('button')].find(button => button.textContent === labels[2])!.click())
+    expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain('End this run without merging?')
   } finally { view.close() }
 })
 

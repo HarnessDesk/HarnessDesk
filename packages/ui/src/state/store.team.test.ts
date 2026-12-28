@@ -12,7 +12,7 @@ import { AppStore } from './store'
 import { panes } from './layout'
 import { dockViews } from './workbench'
 import { emptySideBySide, placeTile } from '../lib/side-by-side'
-import { NEW_SESSION_DRAFT_KEY } from './drafts'
+import { newSessionDraftKey } from './drafts'
 /* The real registry, so `defaultArea` answers the way it does in the app. */
 import '../panels/builtins'
 
@@ -237,6 +237,24 @@ it('opening the Room replaces the conversation, and opening a session replaces t
   expect(store.getSnapshot().layout.expanded).toBeNull()
 })
 
+it('opens a Team at the requested member in one visit and remembers that chat', async () => {
+  await inAWorktree()
+  const original = store.getSnapshot().workbench.navigation.current
+  const member = sessionKey(RUNTIME, sessionId('waiting'))
+
+  store.openTeamRoom(ROOM, member)
+  const opened = store.getSnapshot().workbench.navigation
+  expect(opened.current).toMatchObject({ kind: 'work', view: { room: ROOM, framePage: 'room', chatLayout: 'thread', chatMember: member } })
+  expect(opened.back.at(-1)).toEqual(original)
+
+  await store.navigateBack()
+  expect(store.getSnapshot().workbench.navigation.current).toEqual(original)
+  await store.navigateForward()
+  await store.openSession(ID, { runtime: RUNTIME })
+  store.openTeamRoom(ROOM)
+  expect(store.getSnapshot().workbench.navigation.current).toEqual(opened.current)
+})
+
 /**
  * Back reaches a room, not only a conversation.
  *
@@ -313,7 +331,8 @@ it('returns from a member Chat to the Team tab it came from', async () => {
 it('Back returns from a conversation to the new-session draft with its text intact', async () => {
   if (workspace) await store.openWorkspace(PROJECT)
   store.newDraft()
-  store.drafts.setLive(NEW_SESSION_DRAFT_KEY, { text: 'Keep this draft open.', attachments: [] })
+  const draftKey = newSessionDraftKey(store.getSnapshot())
+  store.drafts.setLive(draftKey, { text: 'Keep this draft open.', attachments: [] })
 
   await store.openSession(ID, { runtime: RUNTIME })
   expect(store.getSnapshot().navCanBack).toBe(true)
@@ -321,7 +340,7 @@ it('Back returns from a conversation to the new-session draft with its text inta
   await store.navigateBack()
 
   expect(panes(store.getSnapshot().layout.root)[0]?.view).toEqual({ kind: 'conversation', session: null })
-  expect(store.drafts.live(NEW_SESSION_DRAFT_KEY)?.text).toBe('Keep this draft open.')
+  expect(store.drafts.live(draftKey)?.text).toBe('Keep this draft open.')
 })
 
 it('stores side-by-side tiles on the room view and removes an empty grid', async () => {

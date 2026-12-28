@@ -76,11 +76,11 @@ export const TeamBoardList = ({ intents, focusCard, placed, renderRow, defaultCo
   }, [])
   const columns = new Set(JOB_COLUMNS.filter(one => choices.get(one.id) ?? defaultColumns.has(one.id)).map(one => one.id))
   if (grouped) columns.delete('state')
-  const filters = ['needs', 'working', 'review', 'todo', 'ready', 'aside'] as const
+  const filters = ['needs', 'working', 'review', 'todo', 'ready', 'done', 'aside'] as const
   const words = query.trim().toLocaleLowerCase()
   const jobs = intents.filter(intent =>
     (state === 'all' || placed.get(intent.id)?.column === state) &&
-    [String(intent.id), `#${intent.id}`, intent.title, intent.role, intent.blockedReason, intent.detail,
+    [String(intent.id), `#${intent.id}`, intent.title, intent.role, intent.blockedReason, intent.detail, intent.personAdditions,
       FACT_COLUMNS.find(one => one.id === placed.get(intent.id)?.column)?.title,
       ...(searchText?.(intent) ?? [intent.state === 'done' || intent.state === 'abandoned' ? intent.note : null])].some(one => one?.toLocaleLowerCase().includes(words)),
   ).sort((a, b) => {

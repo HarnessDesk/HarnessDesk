@@ -1061,6 +1061,70 @@ test('a dry run nobody is asked in still only warns, and its token carries no an
   assert.deepEqual((await previews.redeem(unasked.token!, '/repo', UNREADABLE_WRITER, {}))?.independent, [])
 })
 
+test('Run again carries the answer for the same agents and asks again when either agent changes', async () => {
+  let saved: Awaited<ReturnType<NonNullable<FlowPreviewPort['storedRun']>>> = null
+  const previews = new FlowPreviews({
+    ...unreadableWriterPort(),
+    continuation: async () => ({ team: 'team', cwd: '/repo' }),
+    storedRun: async () => saved,
+  })
+  const source = UNREADABLE_WRITER
+  const confirmed = await previews.preview('/repo', source, {}, undefined, undefined, { independent: ['reviewer'] })
+  const original = await previews.redeem(confirmed.token!, '/repo', source, {})
+  assert.ok(original)
+  saved = { ...original, source, vars: {} }
+
+  const continues = { continues: 'earlier', independent: [] }
+  const again = await previews.preview('/repo', source, {}, undefined, undefined, continues)
+  assert.ok(again.token, JSON.stringify(again.problems))
+  assert.deepEqual((await previews.redeem(again.token, '/repo', source, {}, continues))?.independent, ['reviewer'])
+
+  const sameRuntime = await previews.preview('/repo', source, {}, undefined, undefined, {
+    ...continues, seats: { reviewer: [{ runtime: 'alpha', model: 'a-different-model' }] },
+  })
+  assert.ok(sameRuntime.token, JSON.stringify(sameRuntime.problems))
+
+  for (const role of ['writer', 'reviewer']) {
+    const changed = await previews.preview('/repo', source, {}, undefined, undefined, {
+      ...continues, seats: { [role]: [{ runtime: 'beta' }] },
+    })
+    assert.ok(changed.problems.some(problem => problem.confirm?.role === 'reviewer'), JSON.stringify(changed.problems))
+  }
+})
+
+test('Run again asks about independence when availability changes the effective Agent on either side', async () => {
+  const port = unreadableWriterPort()
+  let saved: Awaited<ReturnType<NonNullable<FlowPreviewPort['storedRun']>>> = null
+  let unavailable: string | null = null
+  const previews = new FlowPreviews({
+    ...port,
+    agents: async () => (await port.agents('/repo')).map(entry => ({ ...entry, definition: { ...entry.definition!,
+      prefer: [{ runtime: entry.id === 'writer' ? 'alpha' : 'beta' }, { runtime: 'fallback' }],
+    } })),
+    continuation: async () => ({ team: 'team', cwd: '/repo' }),
+    storedRun: async () => saved,
+    previewAgent: async (...args) => {
+      const plan = await port.previewAgent(...args)
+      const candidate = plan.candidates[0]!
+      return { ...plan, winner: args[0].id === unavailable ? 1 : 0,
+        candidates: [candidate, { ...candidate, seat: { runtime: 'fallback' }, runtimeName: 'Fallback', label: 'Fallback' }] }
+    },
+  })
+  const source = UNREADABLE_WRITER
+  const confirmed = await previews.preview('/repo', source, {}, undefined, undefined, { independent: ['reviewer'] })
+  assert.ok(confirmed.token, JSON.stringify(confirmed.problems))
+  const original = await previews.redeem(confirmed.token!, '/repo', source, {})
+  assert.ok(original)
+  saved = { ...original, source, vars: {} }
+
+  for (const role of ['writer', 'reviewer']) {
+    unavailable = role
+    const again = await previews.preview('/repo', source, {}, undefined, undefined, { continues: 'earlier', independent: [] })
+    assert.equal(again.token, null)
+    assert.deepEqual(again.problems.flatMap(problem => problem.confirm ?? []), [{ kind: 'independent', role: 'reviewer' }])
+  }
+})
+
 test('a confirmation never lets a known shared provider through', () => {
   assert.deepEqual(independentProviderReason('openai', new Set(['openai']), true), { kind: 'sameProvider' })
   assert.deepEqual(independentProviderReason('openai', new Set(['openai', null]), true), { kind: 'sameProvider' })

@@ -65,14 +65,18 @@ export const LeadSignIns = ({ agents, onSettings }: { readonly agents: readonly 
  * Asked once, when the Lead first has work under way: may its agent go on while nobody is there? Off until the person
  * says so, and either answer stands until they change it in Settings › Lead.
  */
-export const LeadAwayQuestion = ({ state, label }: { readonly state: LeadState; readonly label: string }) => {
+export const LeadAwayQuestion = ({ state, label, working }: { readonly state: LeadState; readonly label: string; readonly working: boolean }) => {
   const store = useStore(), agent = leadAwayQuestion(state.agent, state.work)
   const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null)
-  if (!agent) return null
+  // It waits for the reply to end: coming in under it moved Stop from under the pointer, and took the press. Once here, it stays while it applies.
+  const [asked, setAsked] = useState<string | null>(null)
+  const now = !agent ? null : working ? asked : agent.id
+  if (now !== asked) setAsked(now)
+  if (!agent || now !== agent.id) return null
   const answer = async (on: boolean) => {
     if (busy) return
     setBusy(true); setError(null)
     try { await store.lead.setAgentAway(agent.id, on) } catch (failure) { setError(leadRefusalText(failure)) } finally { setBusy(false) }
   }
-  return <LeadAwayAsk id={agent.id} agent={agent.name} label={label} busy={busy} error={error} onAnswer={allow => void answer(allow)} />
+  return <LeadAwayAsk key={agent.id} id={agent.id} agent={agent.name} label={label} busy={busy} error={error} onAnswer={allow => void answer(allow)} />
 }

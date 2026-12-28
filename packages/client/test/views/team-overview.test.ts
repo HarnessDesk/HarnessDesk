@@ -274,6 +274,22 @@ describe('teamOverview', () => {
     assert.deepEqual(teamOverview(input({ run: { execution: run, startedAt: 150 } })).run?.reviewRounds, { used: 3, of: 5 })
   })
 
+  it('uses automatic rounds for both sides of the allowance after a person-requested review', () => {
+    const base = execution()
+    const seed = base.rounds[0]!
+    const run = execution({
+      rounds: [
+        { ...seed, state: 'closed' },
+        { ...seed, n: 2, state: 'closed', personRequested: 2 },
+        { ...seed, n: 3, state: 'closed', personRequested: 2 },
+        { ...seed, n: 4, state: 'closed' },
+      ],
+      findings: { version: 1, budget: { rounds: 2, withoutProgress: 2 }, closedRounds: [1, 2, 3, 4], idleRounds: 0,
+        progress: [], series: [], stopped: null, extraRound: { after: 4, count: 1, reason: 'Continue' }, overrides: [], lastDecision: null },
+    })
+    assert.deepEqual(teamOverview(input({ run: { execution: run, startedAt: 150 } })).run?.reviewRounds, { used: 2, of: 3 })
+  })
+
   it('uses money only for a metered runtime with known rate provenance', () => {
     const result = teamOverview(input({ seats: [seat('Alpha', { runtime: { capabilities: { metered: true } } })], report: report([{ seat: 'Alpha', amounts: amounts() }]) }))
     assert.deepEqual(result.seats[0]?.cost, { unit: 'money', value: 1.5, estimated: true })

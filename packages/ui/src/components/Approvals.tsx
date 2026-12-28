@@ -1,5 +1,5 @@
-import { escapeControls } from '../lib/escape-controls'
-import { useApprovalKeys } from './use-approval-keys'
+import { escapeControls, terminalInputShown } from '../lib/escape-controls'
+import { TYPED_THROUGH_MS, TYPING, useApprovalKeys } from './use-approval-keys'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
 import { declinedWithReason, networkDestination, splitSessionKey, TYPED_ANSWER_MAX, type ActionSentencePart, type Approval, type ApprovalOption } from '@harnessdesk/protocol'
@@ -59,13 +59,6 @@ const INTENT_ICON = {
  */
 
 /** Where a key belongs to the field, not to an approval. */
-
-/**
- * How long a key reaching a docked card that took the focus from the composer
- * is still the sentence the person was typing: longer than the gap between
- * two keystrokes of fluent typing, shorter than reading a one-line question.
- */
-const TYPED_THROUGH_MS = 500
 
 const titles = (agent: string): Record<Approval['type'], string> => ({
   command: 'Run this command?',
@@ -140,7 +133,7 @@ const CommandBody = ({ approval, home, project }: {
     // running; read as a command to run it said "(unknown command)".
     <>
       {approval.reason && <ApprovalReason className={styles.reason}>{approval.reason}</ApprovalReason>}
-      <ApprovalCode className={styles.command}>{approval.input ?? ''}</ApprovalCode>
+      <ApprovalCode className={styles.command}>{terminalInputShown(approval.input ?? '')}</ApprovalCode>
       <ApprovalMeta label="to">{approval.command}</ApprovalMeta>
       {approval.cwd && <FolderMeta cwd={approval.cwd} home={home} project={project} />}
     </>
@@ -183,13 +176,13 @@ const StepSentence = ({ parts }: { parts: readonly ActionSentencePart[] }) => <>
  * A step's value that its card shows cut short or folded onto one line: the short form, and a control that opens every
  * character of it — what runs is what the person can read before they allow it.
  */
-const StepFact = ({ label, value, full }: { label: string; value: string; full: string }) => {
+const ExpandableFact = ({ label, value, full, subject = 'value' }: { label: string; value: string; full: string; subject?: string }) => {
   const [open, setOpen] = useState(false)
   const id = useId()
   return <div>
     <ApprovalMeta label={label} wrap>{value}</ApprovalMeta>
     <Button variant="ghost" size="xs" aria-expanded={open} aria-controls={id} onClick={() => setOpen(shown => !shown)}>
-      <DisclosureChevron open={open} size="xs" />{open ? 'Hide the full value' : 'Show the full value'}
+      <DisclosureChevron open={open} size="xs" />{`${open ? 'Hide' : 'Show'} the full ${subject}`}
     </Button>
     {open && <ApprovalCode id={id} aria-label={`${label}, in full`}>{sanitizeText(full)}</ApprovalCode>}
   </div>
@@ -230,7 +223,8 @@ const PermissionBody = ({ approval, hideSummary = false, sentences, home, projec
       if (fact.label === 'Expression' && approval.browser?.kind === 'browser') {
         return <div key={key}><ApprovalReason>{label}</ApprovalReason><ApprovalCode>{value}</ApprovalCode></div>
       }
-      if (approval.asks === 'action' && fact.full !== undefined) return <StepFact key={key} label={label} value={value} full={fact.full} />
+      if (fact.full !== undefined) return <ExpandableFact key={`${approval.id}:${key}`} label={label} value={value} full={fact.full}
+        subject={approval.browser?.kind === 'browser' && fact.label === 'Page' ? 'address' : 'value'} />
       return <ApprovalMeta key={key} label={label} title={value} wrap>{value}</ApprovalMeta>
     })}
     {approval.reason && <ApprovalReason className={styles.reason}>{sanitizeText(approval.reason)}</ApprovalReason>}
@@ -317,7 +311,7 @@ const UserInputBody = ({
                   field.blur()
                   // Back to the card, so the next Escape is the card's.
                   field.closest<HTMLElement>('[role="dialog"], [data-slot="approval-card"]')?.focus()
-                } else if (event.key === 'Enter' && approval.questions.length === 1 && field.value.trim() !== '') {
+                } else if (event.key === 'Enter' && !event.repeat && approval.questions.length === 1 && field.value.trim() !== '') {
                   event.preventDefault()
                   onSend()
                 }
@@ -383,6 +377,7 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
   const title = approval?.type === 'permission' && approval.networkAccess
     ? `Allow access to ${sanitizeText(networkDestination(approval.networkAccess))}?`
     : approval?.type === 'permission' && approval.asks === 'command' ? TITLES.command
+    : approval?.type === 'permission' && approval.asks === 'tool' ? 'Run this tool?'
     : approval?.type === 'permission' && approval.asks === 'plan' ? 'Approve this plan?'
     // A plugin's step: the sentence is the card's first line, so the title only asks.
     : approval?.type === 'permission' && approval.asks === 'action' ? 'Approve this step?'
@@ -422,12 +417,31 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
      so this is the one window it cannot close; a press on the card itself
      is deliberate and closes it at once. */
   const typedThrough = useRef(0)
+  /* When the person last typed into a field: a dialog can open in the middle of
+     any sentence, not only the composer's. */
+  const lastTyped = useRef(0)
+  useEffect(() => {
+    const typing = (event: KeyboardEvent): void => {
+      if (event.key.length !== 1) return
+      const now = Date.now()
+      if (event.target instanceof Element && event.target.closest(TYPING)) lastTyped.current = now
+      // The sentence goes on in the moment between one card and the next, where no card is up to see its keys.
+      if (now < typedThrough.current) typedThrough.current = now + TYPED_THROUGH_MS
+    }
+    window.addEventListener('keydown', typing, true)
+    return () => window.removeEventListener('keydown', typing, true)
+  }, [])
   useLayoutEffect(() => {
-    typedThrough.current = docked && takeFocus && approval ? Date.now() + TYPED_THROUGH_MS : 0
+    // With no card up the time stands, for one that opens in the same breath.
+    if (!approval) return
+    // A page in the Browser pane has its own keys, and says nothing of them here.
+    // A card that takes the place of one the sentence had already run on into is met by the same sentence.
+    const midSentence = Date.now() < typedThrough.current || Date.now() - lastTyped.current < 2 * TYPED_THROUGH_MS || document.activeElement?.tagName === 'WEBVIEW'
+    typedThrough.current = (docked ? takeFocus : midSentence) ? Date.now() + TYPED_THROUGH_MS : 0
   }, [docked, takeFocus, approval?.id])
   useEffect(() => {
     const node = scope.current
-    if (!docked || !node) return
+    if (!node) return
     const deliberate = (): void => { typedThrough.current = 0 }
     node.addEventListener('pointerdown', deliberate)
     return () => node.removeEventListener('pointerdown', deliberate)
@@ -542,19 +556,15 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
     reasonSent.current = approval.id
     // Held before the answer goes: the card leaves at once, and is back before a failure is known here.
     unsentReasons.set(request, text)
-    const result = await store.respondToApproval(key, approval.id, { type: 'option', optionId: denyOption.id })
+    const result = await store.respondToApproval(key, approval.id, { type: 'option', optionId: denyOption.id }, text)
     if (result?.ok !== true) {
       reasonSent.current = null
       if (shown.current === request) { setReasoning(true); setReason(text) }
       return
     }
     unsentReasons.delete(request)
-    const content = [{ type: 'text' as const, text: declinedWithReason(text) }]
-    // It goes next, even past the hold a turn the refusal itself ended puts on the queue.
-    const delivered = await store.queueDeclineReason(content, key)
-    // A message that went nowhere is not lost: it waits to be restored.
-    if (!delivered) store.addRecoverableDraft(key, {
-      text: content[0]!.text,
+    if (result.unsentReason) store.addRecoverableDraft(key, {
+      text: declinedWithReason(text),
       attachments: [],
       detail: 'Restore the reason you gave for declining to the composer; your current draft stays available.',
       reason: 'refused',
@@ -593,7 +603,7 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
     placement: placementOf(option),
     disabled: isQuestion && (submitting || (option.intent !== 'cancel' && sendBlocked)),
     onSelect: () => pick(option),
-  }, ...(option === denyOption && !reasoning && !asksReason ? [{
+  }, ...(option === denyOption && !reasoning && !asksReason && !(approval.type === 'permission' && approval.asks === 'tool') ? [{
     id: 'deny-with-reason',
     label: 'Deny with a reason…',
     description: 'Deny, and tell the agent why',
@@ -735,8 +745,9 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
           )}
           {approval.type === 'elicitation' && (
             <>
-              <ApprovalReason className={styles.reason}>{approval.message}</ApprovalReason>
-              <ApprovalCode className={styles.command}>{JSON.stringify(approval.schema, null, 2)}</ApprovalCode>
+              <ApprovalReason className={styles.reason}>{sanitizeText(approval.message)}</ApprovalReason>
+              {typeof approval.schema === 'object' && approval.schema !== null && 'url' in approval.schema && typeof approval.schema.url === 'string' &&
+                <ApprovalMeta label="URL" wrap>{sanitizeText(approval.schema.url)}</ApprovalMeta>}
             </>
           )}
     </ApprovalDialog>

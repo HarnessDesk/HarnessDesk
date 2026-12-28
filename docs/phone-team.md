@@ -48,8 +48,13 @@ and its own count, and a Run it starts says a phone started it).
 3. **Saved Flows only.** The phone names a Flow by its catalogue id and sends
    one piece of text, the goal. The host reads the saved text itself. Flow
    source, seats, ceilings, commands and evidence are not wire params: the
-   validators refuse the fields. A check's command is run exactly as the file
-   has it; the goal fills a card's title, never a command.
+   validators refuse the fields. A saved check runs as declared. When **Write
+   and review** has no check, a phone or browser preview uses the project's
+   declared test command when available and shows it before **Start**. The
+   check runs after each committed write, and a failure sends its output back
+   to the writer. Without a project command the write goes straight to review.
+   Start uses the command that was previewed. The goal fills a card's title
+   and cannot supply a command.
 4. **Attended work, a new Team, a checkout of its own.** A phone start is
    always attended, never continues an earlier Run and never reuses a Team.
    Work started away from the desk never touches the project's own checkout,
@@ -60,8 +65,10 @@ and its own count, and a Run it starts says a phone started it).
    its own, whose checks each follow a step that writes on every route that
    reaches them (a check with no writer before it has no checkout of its own),
    and whose checks name no folder of the project (`cwd`); or a Flow with a
-   `base`, which always isolates. A Flow that begins by reading is offered
-   while its checks come after a writer. At the preview the door also refuses
+   `base`, which always isolates. The host gives the built-in **Write and
+   review** writer its own checkout for phone and browser starts too. A Flow
+   that begins by reading is offered while its checks come after a writer.
+   At the preview the door also refuses
    a Flow one of whose seats the engine would open in the project's folder,
    and it reads the writers again from the seating, with the engine's own test
    (`writes` in `packages/server/src/flow-handed.ts`): a step that may write by
@@ -84,8 +91,15 @@ and its own count, and a Run it starts says a phone started it).
    all start at the desk: the door answers `notStartable`. A Flow whose file
    name would not reach a phone exactly as it is (an address, something
    key-shaped, or 40 or more letters, digits and hyphens with no space, which
-   the phone's text cleaning reads as a key) is not listed and cannot be
-   named. Give such a Flow a shorter file name to start it from a phone.
+   the phone's text cleaning reads as a key) cannot be named for a start.
+   Give such a Flow a shorter file name to start it from a phone.
+
+   The phone gets a separate list, `atComputer`, for saved Flows these rules
+   keep off the start list. Each row gives only a cleaned name and a short
+   reason (up to 240 characters). Where the only name is the file name, the
+   row says “A Flow”. Each list holds up to 50 entries in catalogue order.
+   The desk leaves out `atComputer` when empty and never sends it to a browser
+   or an assistant.
 5. **Tiers.** Listing Flows, reading a Run and its change, and asking what
    became of a key are Read. Previewing, starting and stopping are Run. A
    phone without the tier is refused by the link before the host sees the
@@ -171,7 +185,7 @@ and its own count, and a Run it starts says a phone started it).
 
 | call | tier | what it does |
 |---|---|---|
-| `workspace/team/flows` | Read | The saved Flows a phone can start in one project: id, a revision of the saved text, name, roles, check names, person steps. Weighs no seat. |
+| `workspace/team/flows` | Read | `flows` lists the saved Flows a phone can start in one project with id, revision, name, summary, roles, check names and person steps. When present, `atComputer` gives only `name` and `why` for the others. Weighs no seat. |
 | `workspace/team/preview` | Run | What starting one would do: the seats and the agent each would get, each check's command as it will run, the Flow's loop limit, the starts left today. Spends nothing. |
 | `workspace/team/start` | Run | With the previewed key: starts it once and answers the Team's id and the Run ID. With `flow: 'plan'` and no key: the plan path. |
 | `workspace/team/receipt` | Read | What became of a key this phone sent, for a start whose answer never arrived. |
@@ -312,8 +326,14 @@ never says more than the page.
 its latest round, and is `waiting` only while it waits for the person: a
 request that is open, a card its seat blocked by hand with a reason, or waiting
 replies that were held. The page carries `path` too, and each opened step says
-its place in it in `at`. `plan`,
-on the page, is the Flow's steps in order with what leads to what, so the steps
+its place in it in `at`.
+
+`steps[].title` is the masked title of the round's first recorded card for an
+agent or person step. `steps[].session` is present only for a single-seat agent
+round whose conversation the phone can read. Pass it as the `id` to
+`workspace/thread/read`.
+
+`plan` lists the Flow's steps in order with what leads to what, so the steps
 that have not opened can be drawn; it holds names, kinds, counts and answers
 and nothing else, and a Flow of more than 40 steps or 120 links has none. Both
 are left out by an older desk.

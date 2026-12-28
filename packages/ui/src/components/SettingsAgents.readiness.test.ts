@@ -38,6 +38,12 @@ describe('agentReadiness', () => {
     expect(agentReadiness([solo], view({ solo: signedOut }))).toBe('signin')
   })
 
+  it('is ready when the agent says its provider needs no sign-in', () => {
+    const solo = runtime('solo', 'Solo Agent')
+    const notRequired = { accounts: [], signInMethods: [], signInNotRequired: true } as AccountStatus
+    expect(agentReadiness([solo], view({ solo: notRequired }))).toBe('ready')
+  })
+
   it('stays unknown while any sibling has not answered, even if another has', () => {
     const first = runtime('first', 'Agent')
     const second = runtime('second', 'Agent')

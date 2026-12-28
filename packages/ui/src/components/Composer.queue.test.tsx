@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { sessionKey, type RuntimeInfo, type Session, type SessionQueue } from '@harnessdesk/protocol'
 
 import { StoreProvider } from '../state/context'
-import { draftsOf, UNSCOPED_RECOVERY_KEY } from '../state/drafts'
+import { draftsOf, newSessionDraftKey } from '../state/drafts'
 import { AppStore, emptySnapshot, type AppSnapshot } from '../state/store'
 import { Composer } from './Composer'
 import { escapeSurface } from '../lib/overlays'
@@ -75,7 +75,7 @@ const session = (busy: boolean, items: readonly unknown[] = [], id = 's1', outla
   }) as unknown as Session
 
 const calls = {
-  queue: vi.fn(async (_input: unknown, _key?: unknown, _sendAt?: number, _refuse?: (message: string) => void) => true),
+  queue: vi.fn(async (_input: unknown, _key?: unknown, _sendAt?: number, _refuse?: Parameters<AppStore['queue']>[3]) => true),
   steer: vi.fn(async (..._args: Parameters<AppStore['steer']>) => true),
   send: vi.fn(async () => {}),
   interrupt: vi.fn(async (): Promise<boolean> => true),
@@ -524,9 +524,30 @@ describe('the composer while a turn is running', () => {
     expect(mockRecoveries.get(KEY)).toBeUndefined()
   })
 
+  it('offers to continue a held reply in a copy and retains words typed while it starts', async () => {
+    let onSent: (() => void) | undefined
+    const copy = vi.fn((accepted?: () => void) => { onSent = accepted })
+    calls.queue.mockImplementationOnce(async (_input, _key, _sendAt, onRefusal) => {
+      onRefusal?.('This conversation is open in another app.', copy)
+      return false
+    })
+    mount({ busy: false })
+    type('Send these words in a copy')
+    await act(async () => { enter() })
+    expect(textarea().value).toBe('Send these words in a copy')
+    const action = [...container.querySelectorAll('button')].find(button => button.textContent === 'Continue in a copy')
+    expect(action).toBeDefined()
+    act(() => action?.click())
+    expect(copy).toHaveBeenCalledOnce()
+    type('Keep these newer words here')
+    act(() => onSent?.())
+    expect(textarea().value).toBe('Keep these newer words here')
+  })
+
   it('restores path attachments when the first send is refused before a session exists', async () => {
     calls.queue.mockImplementationOnce(async () => false)
     mount({ busy: false, key: null })
+    const draftKey = newSessionDraftKey(mountedSnapshot)
     act(() => window.dispatchEvent(new CustomEvent('harnessdesk:compose', {
       detail: {
         text: 'first message with a file',
@@ -540,7 +561,7 @@ describe('the composer while a turn is running', () => {
     })
 
     expect(textarea().value).toBe('')
-    const recovery = mountedSnapshot.recoverableDrafts.get(UNSCOPED_RECOVERY_KEY)?.[0]
+    const recovery = mountedSnapshot.recoverableDrafts.get(draftKey)?.[0]
     expect(recovery).toMatchObject({
       text: 'first message with a file',
       attachments: [{ name: 'spec.md', kind: 'file' }],
@@ -552,10 +573,13 @@ describe('the composer while a turn is running', () => {
     expect(container.textContent).toContain('spec.md')
   })
 
-  it('keeps a refused first send out of a conversation selected while session creation is pending', async () => {
+  it('recovers a refused first send only in the originating project draft', async () => {
     let refuse!: (delivered: boolean) => void
     calls.queue.mockImplementationOnce(() => new Promise<boolean>((resolve) => { refuse = resolve }))
     mount({ busy: false, key: null })
+    const project = mountedSnapshot.workspace
+    const draftKey = newSessionDraftKey(mountedSnapshot)
+    const restoreButton = () => [...container.querySelectorAll('button')].find((button) => button.textContent?.includes('Restore'))
     act(() => window.dispatchEvent(new CustomEvent('harnessdesk:compose', {
       detail: { text: 'belongs to a new conversation', attachments: [] },
     })))
@@ -564,20 +588,38 @@ describe('the composer while a turn is running', () => {
       enter()
       await Promise.resolve()
     })
-    mountedSnapshot = {
-      ...mountedSnapshot,
-      activeSessionKey: KEY,
-      sessions: new Map([[KEY, session(false)]]),
-    }
-    mountedListeners.forEach((listener) => listener())
+    act(() => {
+      mountedSnapshot = {
+        ...mountedSnapshot,
+        activeSessionKey: KEY,
+        sessions: new Map([[KEY, session(false)]]),
+      }
+      mountedListeners.forEach((listener) => listener())
+    })
     expect(textarea().value).toBe('')
 
     await act(async () => { refuse(false) })
 
     expect(textarea().value).toBe('')
-    expect(mountedSnapshot.recoverableDrafts.get(UNSCOPED_RECOVERY_KEY)?.[0]?.text)
+    expect(mountedSnapshot.recoverableDrafts.get(draftKey)?.[0]?.text)
       .toBe('belongs to a new conversation')
-    const restore = [...container.querySelectorAll('button')].find((button) => button.textContent?.includes('Restore'))
+    expect(restoreButton()).toBeUndefined()
+
+    act(() => {
+      mountedSnapshot = {
+        ...mountedSnapshot,
+        activeSessionKey: null,
+        workspace: { path: '/other', name: 'other', lastOpenedAt: 0 },
+      }
+      mountedListeners.forEach((listener) => listener())
+    })
+    expect(restoreButton()).toBeUndefined()
+
+    act(() => {
+      mountedSnapshot = { ...mountedSnapshot, workspace: project }
+      mountedListeners.forEach((listener) => listener())
+    })
+    const restore = restoreButton()
     expect(restore).toBeDefined()
     act(() => restore?.click())
     expect(textarea().value).toBe('belongs to a new conversation')

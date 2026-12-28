@@ -1390,7 +1390,7 @@ export const offerOf = async (
     }
     // Nobody has asked an unchecked agent yet (#1759), and its first session
     // is what does: refusing it a seat for that would mean it is never asked.
-    signedIn = account.value.accounts.length > 0 || account.value.unchecked === true
+    signedIn = account.value.accounts.length > 0 || account.value.unchecked === true || account.value.signInNotRequired === true
   }
   const catalogue = await catalogueOf(runtime, deadline)
   const resolved = await reports

@@ -10,6 +10,9 @@ import { LEAD_LIMITS, parseLeadAcceptanceContract, parseLeadWindowProjection, ty
 import { dispatch, type HostContext } from '../src/methods/index.js'
 import { leadProgress, leadRunTeam } from '../src/lead/projection.js'
 import { LeadBudgets } from '../src/lead/budgets.js'
+import { LeadPrFollow } from '../src/lead/pr-follow.js'
+import { GitGateway } from '../src/git-gateway/index.js'
+import { tempDir } from './scratch.js'
 
 const key = 'sk-test-not-real-0000'
 const project = { id: 'demo', path: '/workspace/demo' }
@@ -133,7 +136,7 @@ test('an unconfirmed mention stop exposes a new person-authorized cleanup withou
     { originKey: 'trigger-firing-1', goalStartedSeq: s.journal.state.goalStartedSeq }), true)
   const view = await s.call('lead/thread/read')
   assert.equal(parseLeadWindowProjection(JSON.parse(JSON.stringify(view))).canStop, true)
-  await assert.rejects(s.call('lead/stop', { expectedRevision: view.revision - 1 }), code('lead-revision-stale'))
+  await assert.rejects(s.call('lead/stop', { expectedRevision: view.revision + 1 }), code('lead-revision-stale'))
   assert.equal(effects, 0)
   const stopped = await s.call('lead/stop', { expectedRevision: view.revision })
   assert.equal(effects, 1, 'the new person Stop authorizes ordinary cleanup')
@@ -2085,6 +2088,81 @@ test('a Lead request re-reads worker spend first, and a refusal over unknown spe
   assert.equal(read.waitReason, 'lead-budget-unknown')
 })
 
+test('Stop lets an earlier card decision finish while its usage read is held', async () => {
+  let release!: () => void, enter!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  const entered = new Promise<void>(resolve => { enter = resolve })
+  const s = await rig({ controls: { meterSpend: () => { enter(); return held } } })
+  await s.journal.changeBudgetCaps({ usdMicros: 200_000, rounds: 5 }, { id: 'raise', revision: 1 }, 100)
+  const view = await s.call('lead/thread/read')
+  const card = s.journal.state.cards.at(-1)!
+  assert.equal(card.type, 'budget-change')
+  const deciding = s.call('lead/card/decide', { version: 1, cardId: card.id, cardType: card.type, expectedRevision: card.revision,
+    contractDigest: card.contractDigest, choice: 'decline' })
+  let stopping: Promise<unknown> | undefined
+  try {
+    await within(Promise.race([entered, deciding.then(() => assert.fail('decision did not wait for usage'))]))
+    const response = s.call('lead/stop', { expectedRevision: view.revision })
+    stopping = response
+    const stopped = await within(response)
+    assert.equal(stopped.thread.state, 'stopped')
+    assert.ok((await deciding).revision > view.revision)
+    assert.equal(s.journal.state.phase, 'stopped')
+  } finally { release(); await Promise.allSettled([deciding, stopping]); await s.controls.idle(); s.controls.close() }
+})
+
+test('Stop answers while a detached request is still waiting for usage', async () => {
+  let release!: () => void, enter!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  const entered = new Promise<void>(resolve => { enter = resolve })
+  const s = await rig({ configured: true, controls: { meterSpend: () => { enter(); return held } } })
+  let stopping: Promise<unknown> | undefined
+  try {
+    const sent = await s.call('lead/thread/send', { idempotencyKey: 'held-usage', text: 'Inspect the check' })
+    await within(entered)
+    const response = s.call('lead/stop', { expectedRevision: sent.revision })
+    stopping = response
+    const stopped = await within(response)
+    assert.equal(stopped.thread.state, 'stopped')
+    assert.equal(stopped.requestInFlight, false)
+    assert.deepEqual(s.sends, [])
+  } finally { release(); await Promise.allSettled([stopping]); await s.controls.idle(); s.controls.close() }
+  assert.deepEqual(s.sends, [])
+})
+
+test('Stop refuses a revision from the goal replaced by the send ahead of it', async t => {
+  const s = await rig({ configured: true }); t.after(() => s.controls.close())
+  await s.journal.stop(); await s.journal.runStopEffects(async () => {})
+  const view = await s.call('lead/thread/read')
+  const sending = s.call('lead/thread/send', { idempotencyKey: 'replacement', text: 'Inspect the next check' })
+  await assert.rejects(s.call('lead/stop', { expectedRevision: view.revision }), code('lead-revision-stale'))
+  await sending; await s.controls.idle()
+  assert.ok(s.journal.state.goalStartedSeq > view.revision)
+  assert.notEqual(s.journal.state.phase, 'stopped')
+})
+
+test('Stop refuses a revision from an earlier goal when an older checkpoint does not say where this one began', async t => {
+  const s = await rig()
+  await s.journal.stop(); await s.journal.runStopEffects(async () => {})
+  const earlier = s.journal.state.seq
+  await s.journal.beginGoal('logical-2', 100)
+  await s.journal.appendMessage('second', 'Inspect the next check', 'person')
+  s.controls.close()
+  const saved: any = structuredClone(leadCheckpoint(s.journal.state, '0'.repeat(64)))
+  delete saved.state.goalStartedSeq
+  const later: LeadJournalRecord[] = []
+  const journal = await createLeadJournal({ async read() { return later }, async append(record: LeadJournalRecord) { later.push(record) }, checkpoint: () => parseLeadCheckpoint(saved).state })
+  assert.equal(journal.state.goalStartedSeq, 0)
+  const { LeadControls } = await controlsModule()
+  const controls = new LeadControls({ journal, service: s.service, project, model: 'fixture-model', now: () => 100, nextId: () => 'card', push: () => {} })
+  t.after(() => controls.close())
+  const view = await controls.readThread()
+  await assert.rejects(controls.stop({ expectedRevision: earlier }), code('lead-revision-stale'))
+  assert.notEqual(journal.state.phase, 'stopped')
+  await journal.appendMessage('third', 'And the one after', 'person')
+  assert.equal((await controls.stop({ expectedRevision: view.revision })).thread.state, 'stopped', 'what was shown since it opened still stops it')
+})
+
 test('turning the limit Off releases a thread held only by an unreadable cost, and sends nothing itself', async () => {
   const s = await rig({ configured: true, service: { async send(value: unknown) { s.sends.push(value); return { status: 'refused', reason: 'lead-management-paused' } } } })
   try {
@@ -2269,6 +2347,84 @@ test('accept-open-pr and a push result use host publication after stale-card ref
   assert.equal(published.length, 1)
   assert.equal(s.answers.length, 0, 'publication owns the live gate check; no bare effect runs in beforeDecision')
   s.controls.close()
+})
+
+test('Stop cancels Accept and open PR while the fresh usage reading is pending', async () => {
+  let enter!: () => void, release!: () => void
+  const entered = new Promise<void>(resolve => { enter = resolve })
+  const reading = new Promise<void>(resolve => { release = resolve })
+  const published: string[] = []
+  const s = await rig({ controls: {
+    meterSpend: () => { enter(); return reading },
+    publishResult: async (card: LeadCard) => { published.push(card.id) },
+  } })
+  await s.journal.offerCard(plan); await s.journal.decideCard(planClick, 1000)
+  await s.journal.updateBudget({ version: 1, type: 'bind', now: 100, goalId: 'goal-1', executionId: 'run-1' })
+  await s.journal.updateBudget({ version: 1, type: 'observe', now: 100, at: 100, revision: 1,
+    source: 'worker-samples', sourceIds: ['sample-1'], goalId: 'goal-1', executionIds: ['run-1'], quality: 'known', usdMicros: 0 })
+  const budget = leadBudgetProjection(s.journal.state.budget!, 100)
+  assert.equal(budget.spend, 'known')
+  const card: LeadCard = { version: 1, id: 'result', revision: 1, type: 'result', contractDigest: contract.digest,
+    outcome: 'reviewed', summary: 'Ready', assertions: [], budget }
+  await s.journal.offerCard(card)
+  const view = await s.call('lead/thread/read')
+  const deciding = s.call('lead/card/decide', { version: 1, cardId: card.id, cardType: 'result',
+    expectedRevision: 1, contractDigest: card.contractDigest, choice: 'accept-open-pr' })
+  const decision = Promise.allSettled([deciding])
+  let stopping: Promise<unknown> | undefined
+  try {
+    await within(Promise.race([entered, decision.then(() => assert.fail('decision did not wait for usage'))]))
+    const response = s.call('lead/stop', { expectedRevision: view.revision })
+    stopping = response
+    assert.equal((await within(response)).thread.state, 'stopped')
+    assert.deepEqual(published, [], 'publication must never start')
+    await assert.rejects(deciding, code('lead-decision-stopped'))
+    assert.ok(!s.journal.state.decidedCards.includes('result:1'))
+    release()
+    await s.controls.idle()
+    assert.deepEqual(published, [])
+  } finally { release(); await Promise.allSettled([deciding, stopping]); s.controls.close() }
+})
+
+for (const before of ['push', 'create'] as const) test(`Stop while publication checks are pending prevents ${before}`, async () => {
+  let enter!: () => void, release!: () => void
+  const entered = new Promise<void>(resolve => { enter = resolve })
+  const reading = new Promise<void>(resolve => { release = resolve })
+  let pushes = 0, creates = 0
+  const s = await rig({ controls: { publishResult: (...args: Parameters<LeadPrFollow['accept']>) => follow.accept(...args) } })
+  const source = { cwd: project.path, remote: 'origin', remoteUrl: 'https://github.com/acme/widgets.git', defaultBranch: 'main', repository: 'acme/widgets', branch: 'worker', head: 'a'.repeat(40),
+    runId: 'run-1', teamId: 'team-1', runtime: 'fixture', sessionId: 'worker-1' }
+  const follow = new LeadPrFollow({
+    journal: s.journal, gateway: new GitGateway({ directory: tempDir('hd-lead-publication-stop-') }), now: () => 100,
+    validate: async () => {}, source: async () => source,
+    find: async (_source, recovering) => {
+      if (recovering === (before === 'create')) { enter(); await reading }
+      return []
+    },
+    push: async () => { pushes++ },
+    create: async () => { creates++; return { ...source, number: 7 } },
+  })
+  await s.journal.offerCard(plan); await s.journal.decideCard(planClick, 1000)
+  const card: LeadCard = { version: 1, id: 'result', revision: 1, type: 'result', contractDigest: contract.digest,
+    outcome: 'reviewed', summary: 'Ready', assertions: [], budget: leadBudgetProjection(s.journal.state.budget!, 100) }
+  await s.journal.offerCard(card)
+  const view = await s.call('lead/thread/read')
+  const deciding = s.call('lead/card/decide', { version: 1, cardId: card.id, cardType: 'result',
+    expectedRevision: 1, contractDigest: card.contractDigest, choice: 'accept-open-pr' })
+  const decision = Promise.allSettled([deciding])
+  let stopping: Promise<unknown> | undefined
+  try {
+    await within(Promise.race([entered, decision.then(() => assert.fail('decision did not wait for publication checks'))]))
+    const response = s.call('lead/stop', { expectedRevision: view.revision })
+    stopping = response
+    release()
+    await decision
+    assert.deepEqual({ pushes, creates }, { pushes: before === 'push' ? 0 : 1, creates: 0 })
+    await assert.rejects(deciding, code('lead-decision-stopped'))
+    assert.equal((await within(response)).thread.state, 'stopped')
+    assert.equal(s.journal.state.publication?.effectStarted, before === 'create')
+    if (before === 'create') assert.ok(s.records.some((record: any) => record.operation?.stage === 'pushed'))
+  } finally { release(); await Promise.allSettled([deciding, stopping]); s.controls.close() }
 })
 
 test('declining a push card only dismisses it without answering the worker result gate', async () => {

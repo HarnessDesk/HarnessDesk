@@ -525,6 +525,12 @@ const answeredApprovals = []
 /** Which thread each approval request belongs to, so the answer finishes the right turn. */
 const askedBy = new Map()
 
+// '0': the model provider needs no sign-in. A path: read at each ask, so a test can change the setting.
+const requiresAuth = () => {
+  const said = process.env.FAKE_CODEX_REQUIRES_AUTH ?? '1'
+  return (said.startsWith('/') ? readFileSync(said, 'utf8') : said) !== '0'
+}
+
 /**
  * Sign-in, the way the real app-server behaves (observed against 0.135.0 with
  * a throwaway CODEX_HOME): one login active at a time, a new start supersedes
@@ -1052,14 +1058,17 @@ const startBackground = (command, { fails = false, completesAtStart = false, uns
   return processId
 }
 
-const crashBackground = (processId) => {
+const crashBackground = (processId, interrupted = false) => {
   const terminal = backgroundTerminals.get(processId)
   if (!terminal) return
+  if (interrupted) notify('item/commandExecution/terminalInteraction', {
+    threadId: THREAD, turnId: TURN, itemId: terminal.itemId, processId, stdin: '\x03',
+  })
   backgroundTerminals.delete(processId)
   notify('item/completed', {
     threadId: THREAD,
     turnId: TURN,
-    item: { ...terminal.base, status: 'failed', exitCode: 2, aggregatedOutput: 'boom\n', durationMs: 5000 },
+    item: { ...terminal.base, status: 'failed', exitCode: interrupted ? 130 : 2, aggregatedOutput: interrupted ? 'Interrupted\n' : 'boom\n', durationMs: 5000 },
     completedAtMs: nowMs(),
   })
 }
@@ -1206,9 +1215,9 @@ const stopReview = (id, params) => {
  * `verify <title>`, so the client's answer can be seen. The turn then ends
  * with the agent saying what came back.
  */
-const verifications = new Map()
+const elicitations = new Map()
 
-const askVerification = (title) => {
+const askElicitation = (params, subject) => {
   notify('turn/started', {
     threadId: THREAD,
     turn: { id: TURN, items: [], itemsView: 'full', status: 'inProgress', error: null, startedAt: nowSeconds() },
@@ -1221,30 +1230,39 @@ const askVerification = (title) => {
   notify('item/started', { threadId: THREAD, turnId: TURN, item: asked, startedAtMs: nowMs() })
   notify('item/completed', { threadId: THREAD, turnId: TURN, item: asked, completedAtMs: nowMs() })
   const id = ++approvalRequestId
-  verifications.set(id, THREAD)
+  elicitations.set(id, { thread: THREAD, subject })
   send({
     id,
     method: 'mcpServer/elicitation/request',
-    params: {
-      threadId: THREAD,
-      turnId: TURN,
-      serverName: 'payments',
-      mode: 'openai/userVerification',
-      title,
-      description: 'Approve it with the key enrolled on this device.',
-      challenge: 'c2lnbi1tZQ',
-    },
+    params: { threadId: THREAD, turnId: TURN, environmentId: null, _meta: null, ...params },
   })
 }
 
-const answerVerification = (message) => {
-  THREAD = verifications.get(message.id)
+const askVerification = (title) => askElicitation({
+  serverName: 'payments', mode: 'openai/userVerification', title,
+  description: 'Approve it with the key enrolled on this device.', challenge: 'c2lnbi1tZQ',
+}, 'verification')
+
+const askTool = (variant) => {
+  const serverName = 'xcodebuildmcp'
+  const tool = variant === 'clear' ? 'session_clear_defaults' : 'session_set_defaults'
+  askElicitation({
+    serverName, mode: 'form',
+    message: variant === 'form' ? 'Which scheme should the tool use?' : `Allow the ${serverName} MCP server to run tool "${tool}"?`,
+    requestedSchema: { type: 'object', properties: variant === 'form' ? { scheme: { type: 'string' } } : {} },
+    _meta: variant === 'form' ? null : { codex_approval_kind: 'mcp_tool_call', tool_params: variant === 'clear' ? {} : { scheme: 'Example', configuration: 'Debug' } },
+  }, 'tool request')
+}
+
+const answerElicitation = (message) => {
+  const { thread, subject } = elicitations.get(message.id)
+  THREAD = thread
   TURN = `turn-${THREAD}`
-  verifications.delete(message.id)
+  elicitations.delete(message.id)
   const outcome = message.error
     ? `as error ${message.error.code}`
-    : `"${message.result?.action}" with ${message.result?.content == null ? 'nothing signed' : 'content'}`
-  const item = { type: 'agentMessage', id: 'item-v1', text: `The verification came back ${outcome}.`, phase: null, memoryCitation: null }
+    : `"${message.result?.action}" with ${message.result?.content == null ? (subject === 'verification' ? 'nothing signed' : 'no content') : 'content'}`
+  const item = { type: 'agentMessage', id: 'item-v1', text: `The ${subject} came back ${outcome}.`, phase: null, memoryCitation: null }
   notify('item/started', { threadId: THREAD, turnId: TURN, item: { ...item, text: '' }, startedAtMs: nowMs() })
   notify('item/completed', { threadId: THREAD, turnId: TURN, item, completedAtMs: nowMs() })
   notify('turn/completed', {
@@ -1568,8 +1586,8 @@ rl.on('line', (line) => {
     }
     // Answered with a result or refused with an error, a verification ends
     // its turn the same way; only what the agent says differs.
-    if (verifications.has(message.id)) {
-      answerVerification(message)
+    if (elicitations.has(message.id)) {
+      answerElicitation(message)
       return
     }
     answeredApprovals.push(message)
@@ -1721,6 +1739,12 @@ rl.on('line', (line) => {
     case 'thread/fork': {
       if (deletedThreads.has(params?.threadId)) {
         send({ id, error: { code: -32600, message: `thread ${params.threadId} not found` } })
+        return
+      }
+      // The scripted external writer keeps the source locked, even when it has no turn in flight.
+      const externalWriter = process.env.FAKE_CODEX_EXTERNAL_WRITER
+      if (method === 'thread/resume' && externalWriter && existsSync(externalWriter) && readFileSync(externalWriter, 'utf8') === params.threadId) {
+        send({ id, error: { code: -32600, message: `thread ${params.threadId} already has an active writer` } })
         return
       }
       /* FAKE_CODEX_ARCHIVED names a file; while it exists every reopen is refused the way Codex refuses an archived thread. */
@@ -2409,8 +2433,12 @@ rl.on('line', (line) => {
         return
       }
       if (process.env['FAKE_CODEX_MUTABLE_HISTORY'] === '1') {
-        send({ id, result: { data: storedThreads().filter((t) => archivedThreads.has(t.id) === Boolean(params.archived)),
-          nextCursor: null, backwardsCursor: null } })
+        const page = { id, result: { data: storedThreads().filter((t) => archivedThreads.has(t.id) === Boolean(params.archived)),
+          nextCursor: null, backwardsCursor: null } }
+        // One slow ordinary read, answered only after the next look at the archive.
+        if (process.env['FAKE_CODEX_HOLD_HISTORY_PAGE'] === 'until-archive' && params.limit === 20 && !params.archived) { pendingHistoryPage = page; return }
+        send(page)
+        if (params.archived && pendingHistoryPage) { send(pendingHistoryPage); pendingHistoryPage = null }
         return
       }
       if (process.env['FAKE_CODEX_PAGED_HISTORY'] === '1') {
@@ -2442,6 +2470,16 @@ rl.on('line', (line) => {
     }
 
     case 'thread/read': {
+      if (mode === 'dynamic-tools-end-request' && params?.threadId === THREAD) {
+        notify('serverRequest/resolved', { threadId: THREAD, requestId: approvalRequestId })
+      }
+      if (mode === 'dynamic-tools-end-item' && params?.threadId === THREAD) {
+        const tool = declaredTools[0]
+        notify('item/completed', { threadId: THREAD, turnId: TURN, item: {
+          type: 'dynamicToolCall', id: 'call-dyn-1', namespace: tool.namespace ?? null, tool: tool.name,
+          arguments: {}, status: 'failed', contentItems: [], success: false, durationMs: 30000,
+        } })
+      }
       if (mode === 'delegated-tools-completes' && params?.threadId === THREAD) {
         notify('turn/completed', { threadId: `${THREAD}-child`, turn: pastTurn('turn-child', [], nowSeconds()) })
       }
@@ -2626,7 +2664,7 @@ rl.on('line', (line) => {
       if (accountNotice === 'first-read') sayAccountNotice()
       replyAfterHold(process.env.FAKE_CODEX_HOLD_ACCOUNT, id, {
         account: signedIn ? { type: 'chatgpt', email: 'dev@example.com', planType: 'team' } : null,
-        requiresOpenaiAuth: true,
+        requiresOpenaiAuth: requiresAuth(),
       }, 'ACCOUNT_HELD')
       return
 
@@ -2909,7 +2947,7 @@ rl.on('line', (line) => {
         })
         return
       }
-      const background = /^(bg|failbg|endbg|crashbg|bgstart|orphanbg)\s+(.+)$/.exec(said)
+      const background = /^(bg|failbg|endbg|crashbg|stopbg|bgstart|orphanbg)\s+(.+)$/.exec(said)
       if (background) {
         send(response)
         setImmediate(() => {
@@ -2918,7 +2956,7 @@ rl.on('line', (line) => {
             turn: { id: TURN, items: [], itemsView: 'full', status: 'inProgress', error: null, startedAt: nowMs() },
           })
           if (background[1] === 'endbg') backgroundTerminals.delete(background[2])
-          else if (background[1] === 'crashbg') crashBackground(background[2])
+          else if (background[1] === 'crashbg' || background[1] === 'stopbg') crashBackground(background[2], background[1] === 'stopbg')
           else startBackground(background[2], { fails: background[1] === 'failbg', completesAtStart: background[1] === 'bgstart', unseen: background[1] === 'orphanbg' })
           notify('turn/completed', {
             threadId: THREAD,
@@ -2932,12 +2970,13 @@ rl.on('line', (line) => {
       // of them, so a person typing `verify …` in the app reaches this too.
       const words = said.replace(/<context source=[^>]*>[\s\S]*?<\/context>/g, '').trim()
       const verify = /^verify\s+(.+)$/.exec(words)
+      const toolAsk = /^confirm tool (clear|set|form)$/.exec(words)
       /* FAKE_CODEX_TURN_START_ORDER=one-chunk reproduces a real app-server
          stdout read that carries the turn/start answer, turn/started and both
          opening-item notifications together. The client's synchronous decode
          loop therefore sees every notification before an awaiting send() can
          resume on its promise microtask. */
-      if (mode === 'turn' && !background && !verify && process.env['FAKE_CODEX_TURN_START_ORDER'] === 'one-chunk') {
+      if (mode === 'turn' && !background && !verify && !toolAsk && process.env['FAKE_CODEX_TURN_START_ORDER'] === 'one-chunk') {
         process.stdout.write(`${[response, ...turnOpening()].map((message) => JSON.stringify(message)).join('\n')}\n`)
         setImmediate(() => playTurn(true))
         return
@@ -2956,6 +2995,10 @@ rl.on('line', (line) => {
         setImmediate(() => askVerification(verify[1]))
         return
       }
+      if (toolAsk) {
+        setImmediate(() => askTool(toolAsk[1]))
+        return
+      }
       if (mode === 'turn') setImmediate(playTurn)
       if (mode === 'limit') setImmediate(playLimit)
       if (mode === 'delegated-approval') setImmediate(() => {
@@ -2965,7 +3008,7 @@ rl.on('line', (line) => {
         notify('thread/started', { thread: thread({ id: THREAD, parentThreadId: parent, preview: 'A sub-agent.' }) })
         playTurn()
       })
-      if (mode === 'dynamic-tools' || mode === 'dynamic-tools-structured') setImmediate(callDeclaredTool)
+      if (mode === 'dynamic-tools' || mode === 'dynamic-tools-structured' || mode.startsWith('dynamic-tools-end-')) setImmediate(callDeclaredTool)
       if (mode === 'delegated-tools' || mode === 'delegated-tools-completes') setImmediate(callDeclaredToolAsChild)
       if (mode === 'delegated-tools-deep') setImmediate(() => callDeclaredToolAsDeepChild(9))
       if (mode === 'delegated-tools-evicted') setImmediate(() => callDeclaredToolAsDeepChild(2001))
@@ -3032,6 +3075,11 @@ rl.on('line', (line) => {
         return
       }
       send({ id, result: {} })
+      if (process.env.FAKE_CODEX_ECHO_STEER === '1') {
+        const item = { id: 'steered-user', type: 'userMessage', content: params.input }
+        notify('item/started', { threadId: params.threadId, turnId: params.expectedTurnId, item })
+        notify('item/completed', { threadId: params.threadId, turnId: params.expectedTurnId, item })
+      }
       if (mode === 'web-search') notify('item/completed', { threadId: params.threadId, turnId: params.expectedTurnId,
         item: { id: 'web-search', type: 'webSearch', query: 'fixture documentation', action: { type: 'search', query: 'fixture documentation', queries: null }, results: [] } })
       return

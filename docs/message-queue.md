@@ -42,10 +42,11 @@ real keystrokes and mouse clicks.
 | --- | --- |
 | The turn finishes **cleanly** | The head of the queue goes out as **its own turn**, and is answered ✓ |
 | Several are waiting | One per turn, in the order typed — never merged ✓ |
-| The turn is **stopped** | The queue **holds**. Nothing sent, nothing lost ✓ |
+| The turn is **stopped** | The queue **holds**. If a reply is already with the agent and its turn has not appeared, Stop asks you to try again once it starts. |
 | The turn **fails** — a limit, a crash | The same hold, carrying the backend's own reason |
+| A queued send begins but its confirmation is lost | A Lead follow-up leaves the queue. The conversation keeps its words and attachment names so you can check before sending it again. The chat waits for you, and any other queued messages stay held. Your own message goes back into the held queue. |
 | The agent goes down | Held, not dropped |
-| You **deny** a request **with a reason** | Where the agent can steer, the reason joins the running turn at once and nothing waits. Otherwise, and when the turn would not take it, it goes next, ahead of what was already waiting and past any hold — even when the agent takes the refusal as the end of its turn. A Stop you press before it is delivered still holds, with the reason first ✓ |
+| You **deny** a request **with a reason** | Where the agent can steer, the reason joins the running turn at once. Otherwise it goes next, even if the refusal ended the turn. It goes past a hold while the other replies stay held. A Stop you press before delivery holds the reason too. |
 
 ### While it waits
 
@@ -55,9 +56,11 @@ real keystrokes and mouse clicks.
 | Hover and click **↑** / **↓** on a row | Moves one step earlier or later ✓ |
 | Click **✎** (Edit) on a row | Opens that row for editing. Save replaces its text and chips in place; Cancel leaves it as it was. The composer is untouched. Remove a text-only message if you do not want any words sent. |
 | Click **✕** (Remove) on a row | That one is gone; the rest keep their order and the queue keeps its status ✓ |
-| Click **✕** on the last row | The strip disappears, and nothing is ever sent ✓ |
-| **Send now** on a held queue | The head goes out; the queue resumes ✓ |
+| Click **✕** on the last row | The strip disappears unless there is an unconfirmed send to review. The removed message is never sent. |
+| **Send now** on a held queue | The chosen reply goes out and the queue resumes. An unconfirmed delivery keeps the queue held for review. |
+| **Send now** is refused | The reply keeps its place and scheduled time. A held queue stays held. If delivery could not be confirmed, the reply stays held for review and cannot send at its scheduled time. |
 | **Discard** / **Discard all** | The whole queue is thrown away ✓ |
+| **Dismiss** when an unconfirmed send has no replies due | Clears the warning above the composer. Later replies keep their scheduled times, and the transcript keeps the attempted message. |
 | ⌘R, or the window reopened | The queue comes back, its hold and reason intact ✓ |
 
 A held queue puts its conversation in the sidebar's **Needs you** band, because
@@ -74,10 +77,18 @@ strip does with the whole queue, at the Run tier (`workspace/session/queue`).
 | **Continue** on a held queue | The head goes out; the queue resumes, as **Send now** on the desk ✓ |
 | Take back one waiting reply | That one is gone; the rest keep their order and status. One already on its way to the agent is refused ✓ |
 | **Discard** | The whole queue is thrown away ✓ |
+| **Continue** or **Discard** on an unconfirmed send with no waiting replies | Clears the hold. The attempted message stays in the transcript. |
 | Send a reply while the queue holds | It goes behind the held replies and releases them, in the order typed ✓ |
-| A message from the Lead while it holds | Refused: releasing the person's held replies is the person's choice |
+| A message from the Lead while replies are held | The person needs to release the held replies first |
 
-A Team seat's queue belongs to its Team and is not shown or moved from a phone.
+When a Lead follow-up could not be confirmed and no other reply is due, a
+new reply typed on the desk or phone clears the hold. A reply typed during a
+turn goes when that turn ends cleanly. The Lead can send a new follow-up once
+the person has spoken to it again. The attempted message stays readable in
+the conversation and only a fresh send can deliver those words again.
+
+A phone or browser can see a Team seat's waiting messages and take back
+individual replies the person wrote.
 
 ### Sending later
 
@@ -101,8 +112,9 @@ A Team seat's queue belongs to its Team and is not shown or moved from a phone.
 **Ordering rule.** The drain sends the first message in queue order that is
 *due*: an untimed message is always due, a timed one from its `sendAt` on.
 Messages not yet due are passed over, never waited for. A held (paused) queue
-holds every due message as before; a pause is only set when something was due,
-and removing the last due message from a held queue releases it.
+holds every due message. Removing the last due message normally releases the
+hold. If the Lead's send could not be confirmed, the hold is set even when no
+other message is due.
 
 **One alarm.** The host keeps a single timer (`SendLaterAlarm`) for the
 earliest future `sendAt` across every conversation, set again whenever any

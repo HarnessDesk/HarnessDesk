@@ -371,8 +371,15 @@ export class CodexRuntime implements AgentRuntime {
   #delegationUncertain = false
   /** Placed sub-agent threads with a turn running, by what Codex has said of them. */
   readonly #workingChildren = new Set<string>()
-  readonly #delegatedToolCalls = new Set<{
-    readonly thread: string; readonly turn: string; readonly root: string; readonly controller: AbortController
+  readonly #toolCalls = new Set<{
+    readonly thread: string
+    readonly turn: string
+    readonly root: string
+    readonly id: string
+    readonly requestId: CodexProtocol.ServerRequest['id']
+    readonly controller: AbortController
+    /** The app-server already ended this request, so sending a tool result is too late. */
+    settled: boolean
   }>()
   /** The last status kind Codex gave each open conversation's own thread. */
   readonly #ownStatus = new Map<string, SessionStatus['type']>()
@@ -495,8 +502,11 @@ export class CodexRuntime implements AgentRuntime {
         const retired = id ? this.#resumeOwners.get(makeSessionId(id))?.track : undefined
         if (retired?.abandoned && !retired.published) return
         if (notification.method === 'thread/closed') {
-          for (const call of this.#delegatedToolCalls) {
-            if (call.thread === id || call.root === id) call.controller.abort()
+          for (const call of this.#toolCalls) {
+            if (call.thread === id || call.root === id) {
+              call.settled = true
+              call.controller.abort()
+            }
           }
         }
         if (notification.method === 'turn/started') this.#sandbox.ask()
@@ -897,7 +907,7 @@ export class CodexRuntime implements AgentRuntime {
     if (restoredAccount) return {
       accounts: this.#unverifiedIdleAccount ? [] : restoredAccount.accounts,
       signInMethods: signInMethods(null).filter(method => restoredAccount.signInFlows?.includes(method.flow)),
-      ...(this.#unverifiedIdleAccount ? { unchecked: true } : {}),
+      ...(this.#unverifiedIdleAccount ? { unchecked: true } : restoredAccount.signInNotRequired ? { signInNotRequired: true } : {}),
     }
     if (this.#idleStopped && this.#unverifiedIdleAccount && !this.#lastAccount) {
       return { accounts: [], signInMethods: [], unchecked: true }
@@ -914,7 +924,9 @@ export class CodexRuntime implements AgentRuntime {
     if (this.#unverifiedIdleAccount && epoch !== this.#accountEpoch) {
       return { accounts: [], signInMethods: signInMethods(forced), unchecked: true }
     }
-    this.#lastAccount = { accounts: mapAccount(response.account), signInMethods: signInMethods(forced) }
+    this.#lastAccount = response.account === null && response.requiresOpenaiAuth === false
+      ? { accounts: [], signInMethods: [], signInNotRequired: true }
+      : { accounts: mapAccount(response.account), signInMethods: signInMethods(forced) }
     return this.#lastAccount
   }
 
@@ -1275,7 +1287,7 @@ export class CodexRuntime implements AgentRuntime {
       if (!page) throw new Error('This history page has not been read; start the runtime first.')
       return inFolder(page)
     }
-    const epoch = this.#listingEpoch
+    const epoch = this.#listingEpoch, asked = ++this.#listingsAsked
     const response = await this.#server.request('thread/list', {
       cursor: query.cursor ?? null,
       limit: query.pageSize ?? 40,
@@ -1285,6 +1297,14 @@ export class CodexRuntime implements AgentRuntime {
     })
     const skip = this.#automatic()
     const stored = response.data.map((thread) => mapSummary(thread, this.#id, skip))
+    // Archived in Codex's own window while it is open here: the ordinary list stops showing it too.
+    // Taken out again there, it comes back. What was archived from here answers to `archiveSession` alone.
+    if (epoch === this.#listingEpoch) for (const { id } of stored) {
+      if (!onlyArchived) {
+        // Only a list asked for since then knows better: an older one can still be on its way.
+        if (asked > (this.#archivedElsewhere.get(id) ?? Infinity)) { this.#archivedElsewhere.delete(id); this.#archived.delete(id) }
+      } else if (this.#sessions.has(id) && !this.#archived.has(id)) { this.#archived.add(id); this.#archivedElsewhere.set(id, asked) }
+    }
     const live =
       query.cursor
         ? []
@@ -1386,6 +1406,7 @@ export class CodexRuntime implements AgentRuntime {
     // the live overlay would put it straight back.
     if (archived) this.#archived.add(id)
     else this.#archived.delete(id)
+    this.#archivedElsewhere.delete(id)
     this.#invalidateHistory()
   }
 
@@ -1399,11 +1420,15 @@ export class CodexRuntime implements AgentRuntime {
     this.#approvals.abandonSession(id, 'The conversation was deleted.')
     await this.#server.request('thread/delete', { threadId: id })
     this.#archived.delete(id)
+    this.#archivedElsewhere.delete(id)
     this.#invalidateHistory()
   }
 
   /** Threads archived while open here, so the overlay below leaves them out. */
   readonly #archived = new Set<string>()
+  /** Those of them that Codex's archived list told of, not `archiveSession`, and which of the lists asked for it was. */
+  readonly #archivedElsewhere = new Map<string, number>()
+  #listingsAsked = 0
 
   // ------------------------------------------------------------ live sessions
 
@@ -2034,7 +2059,7 @@ export class CodexRuntime implements AgentRuntime {
         this.tasks.noteTurnStarted(notification.params.threadId, notification.params.turn.id)
         return
       case 'turn/completed':
-        for (const call of this.#delegatedToolCalls) {
+        for (const call of this.#toolCalls) {
           if (call.thread === notification.params.threadId && call.turn === notification.params.turn.id) call.controller.abort()
         }
         this.#sessions.get(notification.params.threadId)?.noteTurnEnded(notification.params.turn.id)
@@ -2044,10 +2069,27 @@ export class CodexRuntime implements AgentRuntime {
         return
       case 'serverRequest/resolved':
         this.#approvals.settledByServer(notification.params.requestId)
+        for (const call of this.#toolCalls) {
+          if (call.thread === notification.params.threadId && call.requestId === notification.params.requestId) {
+            call.settled = true
+            call.controller.abort()
+          }
+        }
+        return
+      case 'item/commandExecution/terminalInteraction':
+        this.tasks.noteTerminalInput(notification.params)
         return
       case 'item/started':
       case 'item/completed': {
         const item = notification.params.item
+        if (notification.method === 'item/completed' && item.type === 'dynamicToolCall') {
+          for (const call of this.#toolCalls) {
+            if (call.thread === notification.params.threadId && call.turn === notification.params.turnId && call.id === item.id) {
+              call.settled = true
+              call.controller.abort()
+            }
+          }
+        }
         if (item.type === 'userMessage') {
           this.#sessions.get(notification.params.threadId)?.noteUserInput(item.id,
             item.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n'))
@@ -2110,8 +2152,8 @@ export class CodexRuntime implements AgentRuntime {
     const session = this.#sessions.get(event.sessionId)
     if (!session) return event
     const recorded = session.recordedUserInput(event.item, event.type === 'item/completed')
-    if (!session.isSilentTurn(event.turnId)) return { ...event, item: recorded }
-    return { ...event, item: noticeFromUserMessage(event.item, session.noticeKindOf(event.turnId)) }
+    const opening = session.silentOpening(event.turnId, event.item.id)
+    return { ...event, item: opening ? noticeFromUserMessage(event.item, opening.kind) : recorded }
   }
 
   /** Counts a conversation being opened, so the process is not rested under it. */
@@ -2233,8 +2275,8 @@ export class CodexRuntime implements AgentRuntime {
    * as when a closed seat's delegates are given back.
    */
   async #stopDescendants(root: string): Promise<void> {
-    for (const call of this.#delegatedToolCalls) {
-      if (call.root === root) call.controller.abort()
+    for (const call of this.#toolCalls) {
+      if (call.root === root && call.thread !== root) call.controller.abort()
     }
     try {
       const descendants = await this.#loadedDescendants(root, (id) => !this.#releases.closed(id), () => this.#disposed)
@@ -2550,7 +2592,7 @@ export class CodexRuntime implements AgentRuntime {
     const retired = id ? this.#resumeOwners.get(id)?.track : undefined
     if (retired?.abandoned && !retired.published) { responder.fail(-32000, 'The reopen was given up.'); return }
     if (request.method === 'item/tool/call') {
-      void this.#invokePluginTool(request.params, responder)
+      void this.#invokePluginTool(request.id, request.params, responder)
       return
     }
 
@@ -2575,17 +2617,23 @@ export class CodexRuntime implements AgentRuntime {
    * not become a way around approvals.
    */
   async #invokePluginTool(
+    requestId: CodexProtocol.ServerRequest['id'],
     params: CodexProtocol.v2.DynamicToolCallParams,
     responder: ServerRequestResponder,
   ): Promise<void> {
     const registry = this.#capabilities
-    const respond = (result: ToolResult) => responder.respond(toCodexToolResponse(result, params.supportedResultFormat))
     const root = this.#rootOf(params.threadId)
     const label = `${params.namespace ?? ''}/${params.tool}`
 
     if (root === null) {
-      respond({ ok: false, error: 'Delegated tool call refused: its root conversation could not be confirmed.' })
+      responder.respond(toCodexToolResponse({
+        ok: false, error: 'Delegated tool call refused: its root conversation could not be confirmed.',
+      }, params.supportedResultFormat))
       return
+    }
+    const call = { thread: params.threadId, turn: params.turnId, root, id: params.callId, requestId, controller: new AbortController(), settled: false }
+    const respond = (result: ToolResult) => {
+      if (!call.settled) responder.respond(toCodexToolResponse(result, params.supportedResultFormat))
     }
     const session = this.#sessions.get(root)
 
@@ -2617,6 +2665,7 @@ export class CodexRuntime implements AgentRuntime {
       return
     }
 
+    this.#toolCalls.add(call)
     try {
       const args = registry.handlesToolHooks ? params.arguments : copyToolArguments(params.arguments)
       // The desk registry checks hooks on dispatch. A standalone registry may still supply raw tools.
@@ -2628,24 +2677,19 @@ export class CodexRuntime implements AgentRuntime {
           return
         }
       }
-      let result: ToolResult
-      if (delegated) {
-        const child = { thread: params.threadId, turn: params.turnId, root, controller: new AbortController() }
-        this.#delegatedToolCalls.add(child)
-        try {
-          result = await delegated.call(registry, contribution, args, scope, child.controller.signal)
-        } finally {
-          this.#delegatedToolCalls.delete(child)
-        }
-      } else {
-        result = await registry.invokeTool(contribution, args, scope)
-      }
+      const signal = call.controller.signal
+      if (signal.aborted) return respond({ ok: false, error: 'The tool call ended before it could run.' })
+      const result = delegated
+        ? await delegated.call(registry, contribution, args, scope, signal)
+        : await (registry.invokeToolWithSignal?.(contribution, args, scope, signal) ?? registry.invokeTool(contribution, args, scope))
       if (!registry.handlesToolHooks) {
         void registry.runHooks({ event: 'postToolUse', toolName: params.tool, arguments: copyToolArguments(args), result, scope }).catch(() => {})
       }
       respond(result)
     } catch (error) {
       respond({ ok: false, error: error instanceof Error ? error.message : String(error) })
+    } finally {
+      this.#toolCalls.delete(call)
     }
   }
 
@@ -2680,8 +2724,11 @@ export class CodexRuntime implements AgentRuntime {
       this.#parents.clear()
       this.#delegationUncertain = true
       this.#workingChildren.clear()
-      for (const call of this.#delegatedToolCalls) call.controller.abort()
-      this.#delegatedToolCalls.clear()
+      for (const call of this.#toolCalls) {
+        call.settled = true
+        call.controller.abort()
+      }
+      this.#toolCalls.clear()
       this.#ownStatus.clear()
       this.#outlasting.clear()
       this.#unplaced.clear()

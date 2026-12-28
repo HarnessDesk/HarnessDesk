@@ -5,10 +5,10 @@ import {
   type LeadUsageSummary, type LeadUsageWindow, type LeadDeskSummary, type LeadDeskItem, type LeadStage,
   type GoalView, type LedgerQuery, type LedgerReport, type PhoneDashboard, type PhoneProjectShare, type PhoneRange, type PhoneSeatUsage,
   type PhoneSessionRow, type PhoneSessionsList, type PhoneSessionState, type PhoneTeamRow, type PhoneTeamsList, type PhoneTeamStage,
-  type PhoneTeamStatus, type PhoneWorkAllowance, type PhoneWorkItem, type PhoneWorkPeriod, type PhoneWorkUsage, type PhoneWorkWorker,
+  type PhoneTeamAsk, type PhoneTeamStatus, type PhoneWorkAllowance, type PhoneWorkItem, type PhoneWorkPeriod, type PhoneWorkUsage, type PhoneWorkWorker,
   type RuntimeId, type SessionId, type SessionSummary, type UsageLane, type UsageReport, type UsageStandingStatus, useFirstNote, usageLaneBlocks, usageLaneNote, usageStandingSaid, usageStandingOf, usageIsFresh, keptReading, pacingAdvice, type PhoneWorkPacing,
 } from '@harnessdesk/protocol'
-import { folderName, micros, money, scrub } from './phone-redact.js'
+import { folderName, micros, money, phoneTeamTitle, scrub } from './phone-redact.js'
 import { lastActivity, phoneCursorOf } from './session-index.js'
 
 export { scrub }
@@ -27,6 +27,7 @@ export interface PhoneLiveSession {
   readonly failed?: boolean
   readonly queued?: boolean
   readonly queuePaused?: boolean
+  readonly unconfirmedSend?: boolean
   readonly running: boolean
   /** An approval or a question is waiting on the person. */
   readonly waiting: boolean
@@ -93,7 +94,7 @@ export interface PhoneWorkspacePorts {
   /** The person's own open conversations that are live in this host right now. */
   readonly live: () => readonly PhoneLiveSession[]
   /** Whether a conversation the host does not hold ended on a stop, from the host's kept transcript: Stopped survives a restart. */
-  readonly lastIssue?: (runtime: RuntimeId, id: SessionId) => 'failed' | 'no-reply' | undefined
+  readonly lastIssue?: (runtime: RuntimeId, id: SessionId) => 'failed' | 'no-reply' | 'stopped' | undefined
   readonly stopped?: (runtime: RuntimeId, id: SessionId) => boolean
   /** The agent's presentation name, from the runtime's own `presentation`; null for an agent this host does not know. */
   readonly seatName: (runtime: RuntimeId) => string | null
@@ -117,6 +118,7 @@ export interface PhoneWorkspacePorts {
   readonly teams: () => Promise<readonly PhoneTeamInput[]>
   /** Why a Team needs its person, in one sentence (who is asking, or why its run stopped); null when nothing says. */
   readonly teamWaiting?: (goal: string, nameOf?: (runtime: string, sessionId: string) => string | undefined) => string | null
+  readonly teamMemberAsk?: (runtime: RuntimeId, id: SessionId) => Omit<PhoneTeamAsk, 'member'> | undefined
   readonly reports: () => Promise<readonly UsageReport[]>
   readonly ledger: (query: LedgerQuery) => Promise<LedgerReport>
   /** The Lead's name and the chats it directs (`runtime:session`); null while no Lead runs here. */
@@ -259,7 +261,7 @@ export class PhoneWorkspace {
   }
 
   #sessionStage(one: PhoneLiveSession | undefined, archived = false) {
-    return leadStage({ kind: 'session', archived, waiting: one?.waiting ?? false, failed: one?.failed ?? false, queuePaused: one?.queuePaused ?? false, running: one?.running ?? false, queued: one?.queued ?? false, stopped: one?.stopped ?? false })
+    return leadStage({ kind: 'session', archived, waiting: one?.waiting ?? false, failed: one?.failed ?? false, queuePaused: one?.queuePaused ?? false, unconfirmedSend: one?.unconfirmedSend === true, running: one?.running ?? false, queued: one?.queued ?? false, stopped: one?.stopped ?? false })
   }
 
   /**
@@ -360,7 +362,7 @@ export class PhoneWorkspace {
       const state = stage === 'you-review' ? 'idle' : stateOf(stage)
       // Why it waits, as the phone's Team row says it: a seat asking first, else a card waiting on the person.
       const detail = reason === 'flow-consent' ? 'Review a Flow step. Continue on desktop.' : state === 'needs-you' ? scrub(this.#ports.teamWaiting?.(input.view.goal.id) ?? cardAsk(input.view) ?? '', 160) : ''
-      items.push({ id: input.view.goal.id, title: scrub(input.view.goal.sentence) || 'Untitled',
+      items.push({ id: input.view.goal.id, title: phoneTeamTitle(input.view.goal.sentence),
         project: folderName(input.view.goal.root), kind: 'team', updatedAt: teamChangedAt(input.view),
         state, ...(state === 'needs-you' ? { reason } : {}), ...(detail ? { detail } : {}) })
     }
@@ -501,7 +503,7 @@ export class PhoneWorkspace {
     const priced = costs.filter((cost): cost is number => cost !== null)
     return {
       id: view.goal.id,
-      title: scrub(view.goal.sentence) || 'Untitled',
+      title: phoneTeamTitle(view.goal.sentence),
       project: folderName(view.goal.root),
       stage: stageOf(view, execution),
       progress: { done: cards.filter(card => card.state === 'done').length, total: cards.filter(card => card.state !== 'abandoned').length },
@@ -596,7 +598,7 @@ export class PhoneWorkspace {
     if (row.archived === true || at < 0) return undefined
     const runtime = row.id.slice(0, at) as RuntimeId, id = row.id.slice(at + 1) as SessionId
     const issue = this.#ports.lastIssue?.(runtime, id)
-    if (issue) return { runtime, id, running: false, waiting: false, failed: issue === 'failed', unanswered: issue === 'no-reply', cost: null }
+    if (issue) return { runtime, id, running: false, waiting: false, failed: issue === 'failed', stopped: issue === 'stopped', unanswered: issue === 'no-reply', cost: null }
     return this.#ports.stopped?.(runtime, id) ? { runtime, id, running: false, waiting: false, stopped: true, cost: null } : undefined
   }
 
@@ -687,9 +689,13 @@ export class PhoneWorkspace {
     const nameOf = (runtime: string, sessionId: string): string | undefined =>
       members.find(member => member.session.runtime === runtime && member.session.id === sessionId)?.name
     const waiting = stageReason === 'flow-consent' ? 'Review a Flow step. Continue on desktop.' : row.status === 'needs-you' ? scrub(this.#ports.teamWaiting?.(input.view.goal.id, nameOf) ?? cardAsk(input.view) ?? '', 160) : ''
+    const asking = row.status === 'needs-you' ? members.find(member => member.waiting && member.readable !== false) : undefined
+    const ask = asking && this.#ports.teamMemberAsk?.(asking.session.runtime, asking.session.id)
     return {
       stage, stageReason, id: row.id, kind: 'team', title: row.title, ...(row.project ? { project: row.project } : {}), phase, line,
       ...(inactive ? { phase: 'done' as const, line: 'Idle' } : {}),
+      // Stopped by the person: said as Stopped, and not listed among what needs them.
+      ...(stage === 'idle' && stageReason === 'stopped' ? { phase: 'done' as const } : {}),
       ...(owned && lead ? { by: lead.name } : {}),
       updatedAt: row.updatedAt, ...(row.cost === null ? {} : { cost: micros(row.cost) }),
       team: {
@@ -699,6 +705,7 @@ export class PhoneWorkspace {
         spent: micros(row.cost ?? 0),
         ...(step ? { step } : {}),
         ...(waiting ? { waiting } : {}),
+        ...(asking && ask ? { ask: { member: scrub(asking.name ?? asking.title, 60) || 'Team member', ...ask } } : {}),
         ...(owned?.accepted && row.status === 'ready' && !lead?.wrapsOnDesk?.(input.view.goal.id) ? { canWrap: true as const } : {}),
         ...(owned && lead?.relayed?.has(input.view.goal.id) ? { relayed: true as const } : {}),
       },

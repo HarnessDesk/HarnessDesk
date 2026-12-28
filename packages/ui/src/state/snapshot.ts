@@ -23,6 +23,7 @@ import type {
   ConfigOption,
   ConversationLineage,
   EditorDocument,
+  FailedStart,
   MachineSeating,
   ModelInfo,
   NoticeLevel,
@@ -295,9 +296,10 @@ export interface TeamFrameRequest {
 }
 
 export interface BrowserRunFailure {
-  readonly terminalId: string
-  readonly exitCode: number
-  /** The last line of output, colour codes removed; empty when it printed nothing. */
+  readonly terminalId?: string
+  readonly exitCode?: number
+  readonly sandbox?: true
+  /** The relevant error or last line of output, with control characters removed. */
   readonly line: string
 }
 
@@ -541,6 +543,8 @@ export interface AppSnapshot {
   readonly queues: ReadonlyMap<SessionKey, SessionQueue>
   /** Drafts the host refused, kept by conversation and for this window's lifetime. */
   readonly recoverableDrafts: ReadonlyMap<SessionKey, readonly RecoverableDraft[]>
+  readonly failedStarts: readonly FailedStart[]
+  readonly pendingFailedStarts: ReadonlyMap<string, 'local' | 'window'>
   /**
    * What each conversation has running in the background, keyed like the
    * sessions. The runtime's own list, relayed by the host; a conversation
@@ -1160,6 +1164,8 @@ const EMPTY: AppSnapshot = {
   sessions: new Map(),
   queues: new Map(),
   recoverableDrafts: new Map(),
+  failedStarts: [],
+  pendingFailedStarts: new Map(),
   tasks: new Map(),
   flowCatalogEpoch: 0,
   pendingConsent: null,
@@ -1321,6 +1327,8 @@ export const emptySnapshot = (): AppSnapshot => ({
   sessions: new Map(),
   queues: new Map(),
   recoverableDrafts: new Map(),
+  failedStarts: [],
+  pendingFailedStarts: new Map(),
   tasks: new Map(),
   pluginJobs: null,
   foldersGone: new Map(),

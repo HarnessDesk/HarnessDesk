@@ -97,7 +97,7 @@ interface LeadControlsOptions {
   /** Host revalidates the live Flow, card and evidence on the journal's decision queue. */
   readonly decidePerson: (card: Extract<LeadCard, { type: 'waiting' }>, decision: LeadCardDecision, contract: LeadAcceptanceContract) => Promise<void>
   readonly decideResult: (card: Extract<LeadCard, { type: 'result' }>, decision: LeadCardDecision, contract: LeadAcceptanceContract) => Promise<void>
-  readonly publishResult?: (card: Extract<LeadCard, { type: 'result' }>, decision: LeadCardDecision, contract: LeadAcceptanceContract) => Promise<void>
+  readonly publishResult?: (card: Extract<LeadCard, { type: 'result' }>, decision: LeadCardDecision, contract: LeadAcceptanceContract, requireRunning: () => void) => Promise<void>
   readonly reclaimBranch?: (card: Extract<LeadCard, { type: 'branch-ownership' }>, decision: LeadCardDecision) => Promise<void>
   readonly approveRepeat?: (cardId: string, contract: LeadAcceptanceContract, reactivate: boolean) => Promise<void>
   readonly validateRepeat?: (contract: LeadAcceptanceContract) => Promise<string | null>
@@ -158,6 +158,8 @@ const refuseForAgent = (status: { readonly agent?: LeadServiceStatus['agent'] })
 /** One host owner, no transport or rendering. Child ports never contain these operations. */
 export class LeadControls {
   #tail: Promise<unknown> = Promise.resolve()
+  #pendingStop: { readonly goal: number } | null = null
+  #spendWaits = new Set<{ readonly goal: number; release(): void }>()
   #notifications: Promise<void> = Promise.resolve()
   #failedRevision: number | null = null
   // Steers live with the goal they were sent in; a new goal starts an empty list.
@@ -188,7 +190,10 @@ export class LeadControls {
   #shownWrite: Promise<void> = Promise.resolve()
   #contextWork: Promise<unknown> = Promise.resolve()
   #contextCheck = false
+  /** The thread's revision when this owner took it up. */
+  readonly #openedSeq: number
   constructor(private readonly options: LeadControlsOptions) {
+    this.#openedSeq = options.journal.state.seq
     this.#detach = options.journal.onChange(() => { this.#settleShown(); void this.#notify() })
   }
   #notify(liveApprovals = false): Promise<void> {
@@ -253,6 +258,19 @@ export class LeadControls {
   #readNewLimit(): void {
     if (this.#closed) return
     void Promise.resolve().then(() => this.options.meterSpend?.()).catch(() => { /* The next round and the Lead's own requests still check the ledger. */ })
+  }
+  /** A usage read can finish on its own while Stop takes its turn. */
+  async #meterSpend(): Promise<boolean> {
+    const goal = this.options.journal.state.goalStartedSeq
+    if (this.#pendingStop?.goal === goal) return false
+    if (!this.options.meterSpend) return true
+    let release!: () => void
+    const interrupted = new Promise<false>(resolve => { release = () => resolve(false) })
+    const wait = { goal, release }
+    this.#spendWaits.add(wait)
+    try { return await Promise.race([this.options.meterSpend().then(() => true), interrupted]) }
+    catch { return true } // The action still checks the ledger.
+    finally { this.#spendWaits.delete(wait) }
   }
   #expectRevision(revision: number): void {
     if (!leadDecisionRevisionMatches(this.options.journal.state, revision)) throw leadRefusal('lead-revision-stale')
@@ -437,7 +455,7 @@ export class LeadControls {
     // Record terminal host observations before the new message, so an earlier
     // request cannot become permission to replace work when it later settles.
     if (!newGoal && journal.state.steps.length && journal.state.steps.every(step => step.state === 'started')) {
-      try { await this.options.meterSpend?.() } catch { /* The request loop still fences unknown spend. */ }
+      await this.#meterSpend()
     }
     if (newGoal) {
       // Flow cleanup alone cannot prove that the old model process has ended.
@@ -512,7 +530,7 @@ export class LeadControls {
       return
     }
     try {
-      try { await this.options.meterSpend?.() } catch { /* The Lead itself refuses while spend stays unknown. */ }
+      if (!await this.#meterSpend()) return
       const waitReason = this.#requestWaitReason
       this.#requestWaitReason = null
       const { context } = this.options
@@ -783,16 +801,25 @@ export class LeadControls {
       // Give it a fresh spend reading even when the previous one is still young;
       // half of a short freshness window may not cover those evidence reads.
       const budget = journal.state.budget, observed = budget?.observation?.at
-      if (card.type !== 'plan' && budget && !leadNoSpendLimit(budget.caps.usdMicros) && (card.type === 'result' || card.type === 'waiting' && card.kind === 'person' ||
-        observed === undefined || this.options.now() - observed > budget.freshnessMs / 2))
-        try { await this.options.meterSpend?.() } catch { /* The decision still checks the ledger and spending limit. */ }
+      const needsSpend = card.type !== 'plan' && budget && !leadNoSpendLimit(budget.caps.usdMicros) && (card.type === 'result' || card.type === 'waiting' && card.kind === 'person' ||
+        observed === undefined || this.options.now() - observed > budget.freshnessMs / 2)
+      const interrupted = needsSpend && !await this.#meterSpend()
       if (card.type === 'branch-ownership' && decision.choice === 'reclaim-branch') {
         if (!this.options.reclaimBranch) throw leadRefusal('lead-operation-refused')
         try { await this.options.reclaimBranch(card, decision) } catch { throw leadRefusal('lead-card-stale') }
       } else if (card.type === 'result' && (decision.choice === 'accept-open-pr' || card.publication === 'push' && decision.choice === 'accept')) {
+        const requireRunning = () => {
+          if (this.#pendingStop?.goal === state.goalStartedSeq || journal.state.phase === 'stopped') throw new Error('lead-decision-stopped')
+        }
+        if (interrupted) throw leadRefusal('lead-decision-stopped')
         if (!this.options.publishResult || !journal.state.contract) throw leadRefusal('lead-operation-refused')
-        try { await this.options.publishResult(card, decision, journal.state.contract) }
-        catch (error) { throw leadRefusal(error instanceof Error && error.message === 'lead-card-stale' ? 'lead-card-stale' : 'lead-operation-refused') }
+        try {
+          requireRunning()
+          await this.options.publishResult(card, decision, journal.state.contract, requireRunning)
+        } catch (error) {
+          const code = error instanceof Error ? error.message : ''
+          throw leadRefusal(code === 'lead-card-stale' || code === 'lead-decision-stopped' ? code : 'lead-operation-refused')
+        }
       } else await commit()
     }
     return this.#projection()
@@ -953,26 +980,37 @@ export class LeadControls {
     }
     return this.#projection()
   }) }
-  stop(value: { readonly expectedRevision: number }): Promise<LeadWindowProjection> { return this.#queue(async () => {
-    const input = parseLeadResume(value), { journal } = this.options
-    this.#expectRevision(input.expectedRevision)
-    if (['accepted', 'declined', 'stopped'].includes(journal.state.phase) && !journal.state.mentionStopOneShot && !journal.state.personStopAfterMention && journal.state.personStopProcessSeq === null &&
-      !(hasUncertainLeadChatEffect(journal.state) && !journal.state.chatEffectsAcknowledged)) throw leadRefusal('lead-thread-closed')
-    this.#continueAgain = false
-    const personGoalStartedSeq = journal.state.goalStartedSeq
-    if (journal.state.mentionStopOneShot) await journal.stopAfterMention(this.options.stopEffects)
-    else if (journal.state.personStopAfterMention || journal.state.personStopProcessSeq !== null) await journal.retryPersonStopProcess(this.options.stopEffects)
-    else await journal.stop(this.options.stopEffects)
-    const personStopSeq = journal.state.personStopProcessSeq
-    // The independent Flow cleanup owner may already have cleared its marker.
-    // Process cancellation is unconditional and must succeed in its own right.
-    if (this.options.personStopRequest) await this.options.personStopRequest(personGoalStartedSeq, personStopSeq)
-    else await this.options.stopRequest?.()
-    if (personStopSeq !== null) await journal.completePersonStopProcess(personStopSeq, personGoalStartedSeq)
-    // Cancellation settles the old detached continuation before another goal is admitted.
-    if (this.#continuation) await this.#continuation
-    return this.#projection()
-  }) }
+  async stop(value: { readonly expectedRevision: number }): Promise<LeadWindowProjection> {
+    let expectedRevision: number
+    try { ({ expectedRevision } = parseLeadResume(value)) } catch (error) { return this.#refuse(error) }
+    const { journal } = this.options, { goalStartedSeq: goal, seq, completedBudgets } = journal.state
+    // A revision from anywhere in this goal still identifies the work the person saw. An older saved thread does not say
+    // where a later goal began, so there only a revision since it was opened does.
+    const from = goal === 0 && completedBudgets.length ? this.#openedSeq : goal
+    if (expectedRevision < from || expectedRevision > seq) throw leadRefusal('lead-revision-stale')
+    const pending = { goal }
+    this.#pendingStop = pending
+    for (const wait of this.#spendWaits) if (wait.goal === goal) wait.release()
+    return this.#queue(async () => {
+      const state = journal.state
+      if (state.goalStartedSeq !== goal) throw leadRefusal('lead-revision-stale')
+      if (['accepted', 'declined', 'stopped'].includes(state.phase) && !state.mentionStopOneShot && !state.personStopAfterMention && state.personStopProcessSeq === null &&
+        !(hasUncertainLeadChatEffect(state) && !state.chatEffectsAcknowledged)) throw leadRefusal('lead-thread-closed')
+      this.#continueAgain = false
+      if (state.mentionStopOneShot) await journal.stopAfterMention(this.options.stopEffects)
+      else if (state.personStopAfterMention || state.personStopProcessSeq !== null) await journal.retryPersonStopProcess(this.options.stopEffects)
+      else await journal.stop(this.options.stopEffects)
+      const personStopSeq = journal.state.personStopProcessSeq
+      // The independent Flow cleanup owner may already have cleared its marker.
+      // Process cancellation is unconditional and must succeed in its own right.
+      if (this.options.personStopRequest) await this.options.personStopRequest(goal, personStopSeq)
+      else await this.options.stopRequest?.()
+      if (personStopSeq !== null) await journal.completePersonStopProcess(personStopSeq, goal)
+      // Cancellation settles the old detached continuation before another goal is admitted.
+      if (this.#continuation) await this.#continuation
+      return this.#projection()
+    }).finally(() => { if (this.#pendingStop === pending) this.#pendingStop = null })
+  }
   /**
    * A stop asked for elsewhere than the person's Stop — a comment on the thread that opened this goal — taken exactly as
    * Stop takes it: journaled with where it came from, the goal's owned runs stopped, then the model process ended. `owns`

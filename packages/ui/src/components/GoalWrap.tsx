@@ -30,6 +30,16 @@ export const choicesOf = (draft: WrapDraft, intents: GoalView['board']['intents'
   return { summary: draft.summary.trim(), cards }
 }
 
+/** What still keeps the receipt from being reviewed once the summary is written: a grey button names nothing. */
+const missingOf = (draft: WrapDraft, intents: GoalView['board']['intents']): string | null => {
+  if (!draft.summary.trim()) return null
+  const numbers = (rows: typeof intents): string => rows.map(({ id }) => `#${id}`).join(', ')
+  const undecided = intents.filter(({ id }) => !draft.cards.get(id)?.resolution)
+  if (undecided.length) return `Still to choose: ${numbers(undecided)}.`
+  const unexplained = intents.filter(({ id, state }) => { const card = draft.cards.get(id)!; return needsReason(card.resolution, state) && !card.reason.trim() })
+  return unexplained.length ? `Still needs a reason: ${numbers(unexplained)}.` : null
+}
+
 export const GoalWrap = ({ view, onClose }: { readonly view: GoalView; readonly onClose: () => void }) => {
   const store = useStore()
   const snapshot = useSnapshot()
@@ -56,6 +66,7 @@ export const GoalWrap = ({ view, onClose }: { readonly view: GoalView; readonly 
   const pending = useRef(false)
   const [problem, setProblem] = useState<string | null>(null)
   const choices = choicesOf(draft, view.board.intents)
+  const missing = preview || record ? null : missingOf(draft, view.board.intents)
 
   const changeCard = (id: number, resolution: Resolution | null, reason?: string): void => {
     setDraft(current => {
@@ -144,6 +155,7 @@ export const GoalWrap = ({ view, onClose }: { readonly view: GoalView; readonly 
       {/* Not while this dialog's own wrap is in flight: the host says the Team is wrapped a moment before it answers,
           and that is this question being answered, not a different one. */}
       {record && !busy ? <Note>{RECORD_REASON}</Note> : null}
+      {missing ? <Note>{missing}</Note> : null}
       {problem ? <Note tone="bad">{problem}</Note> : null}
     </Dialog>
   )

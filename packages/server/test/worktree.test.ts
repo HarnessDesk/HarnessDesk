@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { execFile, execFileSync } from 'node:child_process'
+import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { test } from 'node:test'
@@ -9,6 +9,7 @@ import { promisify } from 'node:util'
 import {
   WorktreeDirtyError,
   Worktrees,
+  create,
   createDetached,
   worktreeHome,
   isManagedWorktree,
@@ -102,6 +103,43 @@ test('checkouts asked for at once under one name each take their own', async (t)
   // A refusal does not keep the next one waiting.
   await assert.rejects(worktrees.create(repo, { name: 'lost', base: 'no-such-branch' }))
   assert.equal((await worktrees.create(repo, { name: 'lost' })).branch, 'harnessdesk/lost')
+})
+
+test('a worktree that cannot be made says why, not the git command', async (t) => {
+  const { repo, worktrees } = await fixture(t)
+  // A person's own branch of this name leaves no room for branches under it.
+  await git(repo, 'branch', 'harnessdesk')
+  for (const [options, why] of [
+    [{ name: 'reviews' }, /^Could not make the worktree: .*harnessdesk/],
+    [{ name: 'reviews', base: 'no-such-branch' }, /^Could not make the worktree: /],
+  ] as const) {
+    await assert.rejects(worktrees.create(repo, options), (error: Error) => {
+      assert.match(error.message, why)
+      assert.doesNotMatch(error.message, /Command failed|core\.hooksPath/)
+      return true
+    })
+  }
+})
+
+test('a start whose folder cannot be made leaves no branch to take the name from the next try', { skip: process.platform === 'win32' }, async (t) => {
+  const { repo, stateDir, worktrees } = await fixture(t)
+  const home = await worktreeHome(repo, stateDir)
+  await mkdir(home, { recursive: true })
+  await chmod(home, 0o500)
+  try {
+    await assert.rejects(worktrees.create(repo, { name: 'reviews' }), /^Error: Could not make the worktree: .*Permission denied/)
+  } finally { await chmod(home, 0o700) }
+  assert.equal(await git(repo, 'branch', '--list', 'harnessdesk/*'), '')
+  assert.equal((await worktrees.create(repo, { name: 'reviews' })).branch, 'harnessdesk/reviews')
+})
+
+test('a start that is refused never takes away a branch somebody else made under its name', async (t) => {
+  const { repo, stateDir } = await fixture(t)
+  const theirs = 'harnessdesk/reviews'
+  // Another program makes the branch after the name was found free, at the same commit.
+  const beforeAdd = () => { execFileSync('git', ['-C', repo, 'branch', theirs]) }
+  await assert.rejects(create(repo, { name: 'reviews', stateDir, beforeAdd }), /^Error: Could not make the worktree: .*harnessdesk\/reviews/)
+  assert.equal((await git(repo, 'branch', '--list', '--format=%(refname:short)', theirs)).trim(), theirs)
 })
 
 test('automatic checkouts prefer the remote default over a local main branch', async (t) => {

@@ -71,6 +71,17 @@ describe('draft reload storage', () => {
     vi.useRealTimers()
   })
 
+  it('offers an older unassigned New session draft for explicit recovery after an upgrade', () => {
+    const legacy = '\u0000new-session-live' as SessionKey
+    sessionStorage.setItem(storageKey, JSON.stringify({
+      [legacy]: { live: { text: 'Unsent before the upgrade', attachments: [] }, recoverable: [] },
+    }))
+    const drafts = new Drafts()
+    expect(drafts.live(legacy)).toBeNull()
+    expect(drafts.recoverable(UNSCOPED_RECOVERY_KEY)).toMatchObject([{ text: 'Unsent before the upgrade', reason: 'saved' }])
+    expect(new Drafts().recoverable(UNSCOPED_RECOVERY_KEY)).toHaveLength(1)
+  })
+
   it('keeps the Lead composer\'s draft across a reload, and a cleared one stays cleared (#2091)', () => {
     const drafts = new Drafts()
     drafts.setLive(LEAD_DRAFT_KEY, { text: 'Check the stalled task', attachments: [] })

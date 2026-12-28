@@ -76,6 +76,25 @@ export const runFixture = (scene: RunScene = 'running') => {
 }
 export const runModel = (scene: RunScene) => runTimeline(runFixture(scene))
 
+export const mergeReviewFixture = () => {
+  const source = runFixture('person')
+  const document = source.execution.document
+  if (document.format !== 'agents') throw new Error('The merge review preview needs an Agent Flow.')
+  const flow = document.flow
+  const execution: FlowExecution = { ...source.execution, document: { format: 'agents', flow: { ...flow,
+    roles: flow.roles.map(role => role.kind === 'person'
+      ? { ...role, review: true, outcomes: ['merged', 'dropped'] } : role),
+    rules: flow.rules.map(rule => rule.id === 'approved'
+      ? { ...rule, when: { ...rule.when, evidence: [{ review: 'approve' }] } } : rule),
+  } } }
+  return { ...source, execution, cards: source.cards.map(card => {
+    if (card.id === 3) return { ...card, outcome: 'approve' }
+    if (card.id !== 4) return card
+    return { ...card, role: 'person', title: 'Merge the reviewed change into development',
+      detail: 'Merge revision abc1234 into development, or drop it. No agent in this Team may merge it.' }
+  }) }
+}
+
 /** The file the fixture Run's Flow came from: what *Open the file* finds in the catalogue and reads. */
 export const RUN_FLOW_ENTRY: FlowEntry = {
   id: 'build-and-review', origin: 'project', path: '.harnessdesk/flows/build-and-review.yml', name: 'Build and review',

@@ -1,4 +1,5 @@
 import { readFlowHostRole } from './flow-steps.js'
+import { WRITER_FEEDBACK_LIMIT } from './team.js'
 import { signInSite } from './browser-access.js'
 import { PLUGIN_SECRET_NAME, readPluginSecretValue, type PluginSecretValue } from './plugin-secrets.js'
 import { PHONE_DAILY_STARTS_MAX, PHONE_FLOW_GOAL_CHARS, PHONE_START_KEY, validPhonePhotos } from './phone.js'
@@ -56,6 +57,7 @@ import type { FlowPermission, FlowSeat, FlowThen } from './flow.js'
 import { flowSeatValidator } from './flow-seat.js'
 import type { FlowAgentRole, FlowEvidenceGuard, FlowPolicy, FlowPolicyRole, FlowPolicyRule } from './flow-policy.js'
 import type { UserContent } from './items.js'
+import type { FailedStart } from './failed-start.js'
 import type { LibraryIntent, LibraryPlannedOp } from './library.js'
 import { runtimeId, type RuntimeId, type SessionId } from './ids.js'
 import type { ReviewRequest } from './runtime.js'
@@ -258,6 +260,29 @@ export const userContentValidator: Validator<UserContent> = taggedUnion('type', 
     path: isString,
   }) as Validator<UserContent>,
 })
+
+export const isFailedStartId = (id: string): boolean => /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id)
+const failedStartId: Validator<string> = (value, path = '') => {
+  const id = isString(value, path)
+  if (!isFailedStartId(id)) throw new ValidationError(path, 'expected a first message ID')
+  return id
+}
+const stringOrNull: Validator<string | null> = (value, path) => value === null ? null : isString(value, path)
+export const failedStartValidator = shape({
+  id: failedStartId,
+  text: isString,
+  input: arrayOf(userContentValidator),
+  place: shape({ cwd: stringOrNull, worktree: optional(isString), base: optional(isString),
+    fromDefault: optional(isBoolean), testCommit: optional(isString) }),
+  runtime: optional(isString),
+  routeId: stringOrNull,
+  approvals: optional(shape({ runtime: isString, value: literalUnion('ask', 'allow') })),
+  carried: optional(shape({ runtime: isString, values: recordOf(isString) })),
+  sendAt: optional(isNumber),
+  session: optional(isString),
+  delivery: optional(literalUnion('ready', 'unconfirmed')),
+  detail: isString,
+}) as Validator<FailedStart>
 
 const nonEmptyUserContent: Validator<UserContent[]> = (value, path = '') => {
   const input = arrayOf(userContentValidator)(value, path)
@@ -685,12 +710,19 @@ const findingRequest: Validator<string> = (value, path = '') => {
   }
   return text
 }
-const findingIds: Validator<string[]> = (value, path = '') => {
-  const ids = arrayOf(findingId)(value, path)
-  if (ids.length < 1 || ids.length > 200) throw new ValidationError(path, 'expected 1 to 200 findings')
+const findingIdList = (id: Validator<string>, min: number): Validator<string[]> => (value, path = '') => {
+  if (!Array.isArray(value) || value.length < min || value.length > 200) throw new ValidationError(path, `expected ${min} to 200 findings`)
+  const ids = arrayOf(id)(value, path)
   if (new Set(ids).size !== ids.length) throw new ValidationError(path, 'expected each finding once')
   return ids
 }
+const findingIds = findingIdList(findingId, 1)
+const findingChoices = findingIdList(findingId, 0)
+const phoneFindingChoices = findingIdList((value, path = '') => {
+  const id = isString(value, path)
+  if (!/^f-[a-f0-9]{16}$/.test(id)) throw new ValidationError(path, 'expected a finding id from the read')
+  return id
+}, 0)
 const findingReason: Validator<string> = (value, path = '') => atMost(4096, isFilled)(value, path)
 const findingRoundCount: Validator<number> = (value, path = '') => {
   const number = isNumber(value, path)
@@ -703,6 +735,7 @@ const findingDecisionAction = taggedUnion<FindingDecisionAction, 'kind'>('kind',
   drop: goalShape({ kind: literalUnion('drop') }),
   'admit-exceptions': goalShape({ kind: literalUnion('admit-exceptions'), findings: findingIds }),
   'decline-exceptions': goalShape({ kind: literalUnion('decline-exceptions'), findings: findingIds }),
+  'decide-findings': goalShape({ kind: literalUnion('decide-findings'), back: findingChoices, dismiss: findingChoices }),
   adjudicate: goalShape({
     kind: literalUnion('adjudicate'), finding: findingId, state: literalUnion('open', 'repaired', 'withdrawn'),
   }),
@@ -734,10 +767,16 @@ const findingValidators = {
   }),
   'finding/publication': goalShape({ goal: goalId, revision: goalInteger(0), enabled: isBoolean }),
   'finding/run': goalShape({ goal: goalId, run: findingRun }),
-  'finding/decide': goalShape({
-    goal: goalId, run: findingRun, round: goalInteger(1), stamp: goalHex([64]),
-    action: findingDecisionAction, reason: findingReason,
-  }),
+  'finding/decide': (value: unknown, path = '') => {
+    const input = goalShape({
+      goal: goalId, run: findingRun, round: goalInteger(1), stamp: goalHex([64]),
+      action: findingDecisionAction, reason: atMost(4096, isString),
+    })(value, path)
+    if (input.action.kind !== 'decide-findings' && input.action.kind !== 'admit-exceptions' && input.action.kind !== 'decline-exceptions') {
+      findingReason(input.reason, `${path}.reason`)
+    }
+    return input
+  },
   'finding/publications': goalShape({ goal: goalId, run: findingRun }),
   'finding/publish': goalShape({ goal: goalId, run: findingRun, action: findingPublishAction }),
 }
@@ -1526,6 +1565,7 @@ const capabilityGrantOrNull: Validator<CapabilityGrant | null> = (value, path = 
 const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'account/status': shape({}),
   'account/signIn': shape({}),
+  'account/recoverStorage': shape({}),
   'account/openSignIn': shape({}),
   'account/cancel': shape({}),
   'account/delete': shape({}),
@@ -1592,7 +1632,8 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'workspace/team/run/read': phoneShape({ id: phoneText(128) }),
   'workspace/team/changes': phoneShape({ id: phoneText(128) }),
   'workspace/team/stop': phoneShape({ id: phoneText(128), run: phoneText(128), key: phoneStartKey, device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
-  'workspace/session/start': phoneShape({ images: optional(phoneImages), text: phoneText(32_000), project: optional(phoneText(120)), agent: optional(phoneText(120)), model: optional(phoneText(300)), effort: optional(literalUnion('low', 'medium', 'high', 'extra')), permissions: optional(phonePermissionPicks), key: optional(phoneStartKey), device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
+  'workspace/session/start': phoneShape({ images: optional(phoneImages), text: phoneText(32_000), project: optional(phoneText(120)), worktree: optional(isBoolean), agent: optional(phoneText(120)), model: optional(phoneText(300)), effort: optional(literalUnion('low', 'medium', 'high', 'extra')), permissions: optional(phonePermissionPicks), key: optional(phoneStartKey), device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
+  'workspace/session/continueInCopy': phoneShape({ images: optional(phoneImages), id: phoneText(300), text: phoneText(32_000), key: phoneStartKey, device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
   'workspace/session/send': phoneShape({ images: optional(phoneImages), id: phoneText(300), text: phoneText(32_000), key: optional(phoneStartKey), device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
   'workspace/session/option': phoneShape({ id: phoneText(300), optionId: phoneText(120), value: phoneText(300) }),
   'workspace/session/rename': phoneShape({ id: phoneText(300), title: (value, path) => phoneText(200)(value, path).trim() }),
@@ -1613,6 +1654,10 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'workspace/session/tasks': phoneShape({ id: phoneText(300) }),
   'workspace/session/task/stop': phoneShape({ id: phoneText(300), task: phoneText(300), token: phoneText(64) }),
   'workspace/team/findings': phoneShape({ id: phoneText(128) }),
+  'workspace/team/findings/decide': phoneShape({
+    id: phoneText(128), stamp: goalHex([64]), key: phoneStartKey, back: phoneFindingChoices, dismiss: phoneFindingChoices,
+    device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)),
+  }),
   'workspace/team/check/preview': phoneShape({ id: phoneText(128), check: phoneText(120), key: phoneStartKey, device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
   'workspace/team/check/retry': phoneShape({ id: phoneText(128), check: phoneText(120), key: phoneStartKey, device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
   'workspace/session/changes': phoneShape({ id: phoneText(300) }),
@@ -1857,6 +1902,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   }),
   'session/search': shape({ runtime: isString, query: isString }),
   'transcripts/search': shape({ query: isString, includeTools: optional(isBoolean) }),
+  'transcripts/searchPage': shape({ query: isString, includeTools: optional(isBoolean) }),
   'backup/export': isObject,
   'backup/import': shape({ backup: isObject }),
   'brief/start': goalShape({
@@ -1879,8 +1925,12 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
       throw new ValidationError(`${path}.attemptId`, 'required only when releasing an allocation')
     return parsed
   },
-  'session/read': shape({ runtime: isString, sessionId: isString }),
+  'session/read': shape({ runtime: isString, sessionId: isString, reopen: optional(onlyTrue) }),
   'session/create': shape({ mode: optional(literalUnion('test')), commit: optional(atMost(512, isFilled)), runtime: isString, options: withoutHostOnly(shape({ cwd: optional(isString) })), expectedFolder: optional(workspaceFolderBinding) }),
+  'session/startRecovery/list': shape({}),
+  'session/startRecovery/save': failedStartValidator,
+  'session/startRecovery/send': shape({ id: failedStartId, runtime: isString, sessionId: isString }),
+  'session/startRecovery/remove': shape({ id: failedStartId }),
   'session/resume': shape({ runtime: isString, sessionId: isString, options: optional(withoutHostOnly(isObject)), reading: optional(onlyTrue) }),
   'session/fork': shape({ runtime: isString, sessionId: isString, options: optional(withoutHostOnly(isObject)) }),
   'session/worktreePreview': shape({ runtime: isString, sessionId: isString }),
@@ -1940,7 +1990,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'turn/queue/move': shape({ runtime: isString, sessionId: isString, id: isString, to: isNumber }),
   'turn/queue/flush': shape({ runtime: isString, sessionId: isString }),
   'turn/queue/now': shape({ runtime: isString, sessionId: isString, id: isString }),
-  'turn/queue/clear': shape({ runtime: isString, sessionId: isString }),
+  'turn/queue/clear': shape({ runtime: isString, sessionId: isString, onlyUnconfirmed: optional(isBoolean) }),
 
   'tasks/list': shape({ runtime: isString, sessionId: isString }),
   'tasks/stop': shape({ runtime: isString, sessionId: isString, taskId: isString }),
@@ -1962,6 +2012,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     sessionId: isString,
     approvalId: isString,
     decision: approvalDecisionValidator,
+    reason: optional(atMost(TYPED_ANSWER_MAX, isFilled)),
   }),
 
   'acp/catalog': isObject,
@@ -1996,7 +2047,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     if (paths.length > 500) throw new ValidationError(path, `expected at most 500 paths, got ${paths.length}`)
     return paths
   } }),
-  'workspace/open': shape({ path: isString, expectedFolder: optional(workspaceFolderBinding), listed: optional(onlyTrue) }),
+  'workspace/open': shape({ path: isString, expectedFolder: optional(workspaceFolderBinding), listed: optional(onlyTrue), restore: optional(onlyTrue) }),
   'workspace/forget': shape({ path: isString }),
   'workspace/reveal': shape({ path: isString }),
   'workspace/pick': isObject,
@@ -2050,6 +2101,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     size: shape({ rows: isNumber, cols: isNumber }),
     sessionId: optional(isString),
     command: optional((value, path) => typeof value === 'string' ? projectCommand(value, path) as string : arrayOf(isString)(value, path)),
+    purpose: optional(literalUnion('browser-run')),
   }),
   'terminal/attach': shape({ terminalId: isString }),
   'terminal/write': shape({ terminalId: isString, data: isString }),
@@ -2164,6 +2216,8 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     cause: optional(literalUnion('person', 'automatic')),
   })),
   'flow/execution': goalShape({ run: isFilled, lookForPullRequest: optional(isBoolean) }),
+  'flow/branch-work': goalShape({ run: isFilled }),
+  'flow/branch-work/merge': goalShape({ run: isFilled, branch: isFilled, revision: isFilled, destination: isFilled, base: isFilled }),
   'flow/person-card': goalShape({ room: isFilled, card: isNumber }),
   'flow/execution/stop': goalShape({ run: isFilled, reason: atMost(4096, isFilled) }),
   'flow/execution/source': goalShape({ run: isFilled }),
@@ -2174,7 +2228,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'flow/answer/continue': goalShape({ run: isFilled }),
   'flow/review/candidates': goalShape({ run: isFilled, card: goalInteger(1) }),
   'flow/review/decide': goalShape({ run: isFilled, card: goalInteger(1), candidate: isFilled, verdict: isFilled, expectedBranch: optional(isFilled), merge: optional(isBoolean) }),
-  'flow/review/again': goalShape({ run: isFilled, card: goalInteger(1) }),
+  'flow/review/again': goalShape({ run: isFilled, card: goalInteger(1), feedback: optional(atMost(WRITER_FEEDBACK_LIMIT, isFilled)) }),
   'flow/update/preview': goalShape({ root: isString, id: isFilled }),
   'flow/update/apply': goalShape({ root: isString, token: isFilled }),
   'flow/customize/preview': goalShape({ root: isString, id: isFilled }),
@@ -2335,7 +2389,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'git/stashDrop': shape({ root: isString, ref: isString }),
   'git/patch': shape({ root: isString, sha: isString }),
   'git/isAncestor': shape({ root: isString, ancestor: isString, descendant: isString }),
-  'git/diffRange': shape({ root: isString, from: isString, to: isString }),
+  'git/diffRange': shape({ root: isString, from: isString, to: isString, fromMergeBase: optional(isBoolean) }),
   'git/pullRequestUrl': shape({ root: isString, branch: isString }),
   'git/worktrees': shape({ root: isString }),
   'git/worktreeAdd': shape({
