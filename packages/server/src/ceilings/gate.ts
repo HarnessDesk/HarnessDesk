@@ -349,6 +349,9 @@ export class CeilingGate {
 
 const HOOK_ASK_MS = 5 * 60_000
 const hookRefusal = (name: string): string => `The person did not allow ${name}.`
+/** A call that ended before anything was asked: an agent told that the person refused it gives up, or says so to them. */
+const callOver = (name: string): string =>
+  `Not done: this call of ${name} was already over (cancelled, timed out or its turn ended) before it could run. Nobody refused it.`
 const deskTool = { plugin: DESK_HOST_TOOL_OWNER, pluginName: 'HarnessDesk', actions: [] } as const
 
 // These Browser interactions return a full-size follow-up screenshot when shot is omitted.
@@ -584,7 +587,7 @@ export class GatedRegistry implements CapabilityRegistry {
   }
 
   async #dispatch(tool: ToolContribution, args: unknown, scope: ScopeQuery, delegated?: true): Promise<ToolResult> {
-    if (toolCallSignal()?.aborted) return { ok: false, error: hookRefusal(tool.name) }
+    if (toolCallSignal()?.aborted) return { ok: false, error: callOver(tool.name) }
     const gate = this.gate()
     const plugin = this.inner.plugins().find(one => one.instanceId === tool.owner)
     const run = async (access?: ToolAccess): Promise<ToolResult> => {
