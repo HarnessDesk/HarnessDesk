@@ -477,23 +477,41 @@ for (const theme of ['light', 'dark'] as const) {
   })
 }
 
-// Each exported gateway component earns coverage from its visible React
-// reference in preview.html, including all three record filters and no pin.
-for (const theme of ['light', 'dark'] as const) test(`git gateway components render in preview in ${theme}`, async ({ page }) => {
-  test.setTimeout(120_000)
-  const errors: string[] = [], covered = new Set<string>()
-  page.on('pageerror', error => errors.push(error.message))
-  for (const scene of ['push', 'steer', 'branch', 'merged', 'bypass', 'pr-record', 'project-all', 'project-outside', 'project-refused', 'project-empty', 'settings', 'override', 'outside-head', 'rewrite']) {
-    await page.goto(`/preview.html?git-gateway=${scene}&theme=${theme}`)
-    await expect(page.locator(`[data-frame-id="git-gateway-${scene}"]`)).toBeVisible()
-    await settleCoveragePage(page)
-    for (const component of (await collectCoverage(page)).covered) covered.add(component)
+// Each required gateway component has a scene that checks its visible React
+// reference. All scenes still render, including all record filters and no pin.
+const gitGatewayScenes = [
+  ['push'],
+  ['steer'],
+  ['branch'],
+  ['merged'],
+  ['bypass'],
+  ['pr-record', 'GitRecordRows', 'PullRequestRecord'],
+  ['project-all', 'ProjectGitRecord'],
+  ['project-outside'],
+  ['project-refused'],
+  ['project-empty'],
+  ['settings', 'GitWriteSettings'],
+  ['override', 'ProjectGitWrites'],
+  ['outside-head', 'OutsideHeadBanner'],
+  ['rewrite'],
+] as const
+
+for (const theme of ['light', 'dark'] as const) {
+  for (const [scene, ...components] of gitGatewayScenes) {
+    test(`git gateway components render in preview: ${scene} in ${theme}`, async ({ page }) => {
+      const errors: string[] = []
+      page.on('pageerror', error => errors.push(error.message))
+      await page.goto(`/preview.html?git-gateway=${scene}&theme=${theme}`)
+      await expect(page.locator(`[data-frame-id="git-gateway-${scene}"]`)).toBeVisible()
+      await settleCoveragePage(page)
+      if (components.length > 0) {
+        const { covered } = await collectCoverage(page)
+        for (const component of components) expect(covered).toContain(`components/GitRecord.tsx#${component}`)
+      }
+      expect(errors).toEqual([])
+    })
   }
-  for (const component of ['GitRecordRows', 'PullRequestRecord', 'ProjectGitRecord', 'GitWriteSettings', 'ProjectGitWrites', 'OutsideHeadBanner']) {
-    expect(covered.has(`components/GitRecord.tsx#${component}`), component).toBe(true)
-  }
-  expect(errors).toEqual([])
-})
+}
 
 test('git gateway catalogue fixture preserves the explorer root', async ({ page }) => {
   await page.goto('/design.html?view=team-start')

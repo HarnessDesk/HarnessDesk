@@ -152,6 +152,29 @@ test('settings rows contain their labels, descriptions and marks', async ({ page
   }
 })
 
+test('the gallery applies the app cascade to toned dots and compact page titles', async ({ page }) => {
+  for (const theme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: theme })
+    await page.goto('/design.html?view=state')
+    await expect(page.locator('body[data-hd-dark-theme]')).toHaveCount(theme === 'dark' ? 1 : 0)
+    const chip = page.locator('[data-slot="chip"]').filter({ hasText: /^Waiting on you$/ })
+    const colors = await chip.locator('[data-slot="dot"][data-tone="warning"]').evaluate(dot => {
+      const probe = document.createElement('span')
+      probe.style.backgroundColor = 'var(--hd-warning)'
+      dot.append(probe)
+      const expected = getComputedStyle(probe).backgroundColor
+      probe.remove()
+      return { actual: getComputedStyle(dot).backgroundColor, expected }
+    })
+    expect.soft(colors.actual, `${theme}: the warning utility wins over the dot's neutral module rule`).toBe(colors.expected)
+    const sizes = await page.locator('body').evaluate(body => {
+      const style = getComputedStyle(body)
+      return { actual: style.getPropertyValue('--hd-page-title-size'), expected: style.getPropertyValue('--hd-text-lg') }
+    })
+    expect.soft(sizes.actual, `${theme}: the desktop reading foundation supplies the page title size`).toBe(sizes.expected)
+  }
+})
+
 test('a long tinted identity keeps its icon, edge and ellipsis inside the chip', async ({ page }) => {
   await page.goto('/design.html?view=state')
   const chip = page.locator('[data-tint="blue"][title="feat/promo-stacking-for-the-seasonal-storefront"]')

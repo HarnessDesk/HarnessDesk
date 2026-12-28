@@ -637,6 +637,10 @@ describe('where a draft starts', () => {
     // The agent opened its turn before the message landed in it. With nothing in the
     // turn the pane showed the empty welcome, and the message seemed lost (mara-47).
     expect(store.getSnapshot().firstSends.get(key)).toEqual({ text: 'Say hello' })
+    // Nor does a piece of an answer whose item has not arrived.
+    handlers.onEvent(AGENT, { type: 'item/delta', sessionId: sessionId('first'), turnId: 'turn-1', itemId: 'a1',
+      delta: { kind: 'assistantText', text: 'Hello' } } as never)
+    expect(store.getSnapshot().firstSends.get(key)).toEqual({ text: 'Say hello' })
     handlers.onEvent(AGENT, { type: 'item/started', sessionId: sessionId('first'), turnId: 'turn-1',
       item: { id: 'u1', type: 'userMessage', content: [{ type: 'text', text: 'Say hello' }] } } as never)
     expect(store.getSnapshot().firstSends.has(key)).toBe(false)
@@ -1792,6 +1796,8 @@ describe('the Browser pane of a conversation started in its own worktree (#2328)
     const draftPane = { kind: 'pane', id: 'saved-draft', view: { kind: 'conversation', session: null } }
     answers['app/state/get'] = { layouts: { [TREE]: { main: { root: draftPane, focused: 'saved-draft' },
       right: { views: [{ id: 'saved-browser', view: saved }], active: 'saved-browser' } } } }
+    answers['workspace/recent'] = [REPO, OTHER, TREE_WORKSPACE]
+    await store.loadWorkspaces()
     await store.loadPreferences()
     answers['workspace/open'] = (params: { path: string }) => params.path === TREE ? TREE_WORKSPACE : REPO
     answers['git/status'] = { branch: 'main', headSha: 'abc', files: [] }
@@ -1829,4 +1835,91 @@ it('sends Test and the unresolved commit only when the first message goes', asyn
   await store.send([{ type: 'text', text: 'Test the app' }])
   expect(calls('worktree/create')).toEqual([])
   expect(calls('session/create')[0]).toMatchObject({ mode: 'test', commit: 'candidate', options: { cwd: REPO.path } })
+})
+
+/** What a window saved for a folder: these browsers in its right panel, the first in front. */
+const withBrowsers = (...views: readonly { id: string; profile: string; url: string }[]) => {
+  const seed = emptyWorkbench()
+  return { ...seed, right: { ...seed.right, root: { kind: 'stack' as const, id: 'fixture-right', active: views[0]!.id, views: views.map(({ id, profile, url }) =>
+    ({ id, view: { kind: 'browser' as const, profile, tabs: [{ id: `${id}-tab`, url }], active: `${id}-tab`, driven: `${id}-tab` } })) } } }
+}
+const savedLayouts = () => (calls('app/state/set') as { patch: { layouts?: Record<string, unknown> } }[]).filter(call => call.patch.layouts).at(-1)?.patch.layouts
+
+it('archiving a conversation closes the browser it worked in, in this folder and in what is saved for another', async () => {
+  const [gone, stays] = ['gone', 'stays'].map(id => sessionBrowserProfile(AGENT, id)) as [string, string]
+  answers['app/state/get'] = { layouts: {
+    [REPO.path]: withBrowsers({ id: 'one', profile: gone, url: 'http://127.0.0.1:4100/' }, { id: 'two', profile: stays, url: 'http://127.0.0.1:4200/' }),
+    [OTHER.path]: withBrowsers({ id: 'three', profile: gone, url: 'http://127.0.0.1:4300/' }, { id: 'four', profile: stays, url: 'http://127.0.0.1:4400/' }),
+  } }
+  answers['session/archive'] = null
+  await store.loadPreferences()
+  const open = () => dockViews(store.getSnapshot().workbench.right).map(one => one.id)
+  expect(open()).toEqual(['one', 'two'])
+  await store.archiveSession(sessionId('gone'), AGENT)
+  expect(open()).toEqual(['two'])
+  await vi.waitFor(() => expect(JSON.stringify(savedLayouts()?.[OTHER.path])).toContain(':4400'))
+  expect(JSON.stringify(savedLayouts())).not.toContain(gone)
+  await store.openWorkspace(OTHER.path)
+  expect(open()).toEqual(['four'])
+})
+
+it('keeps a saved layout only for a folder that is still listed', async () => {
+  const layout = withBrowsers({ id: 'one', profile: sessionBrowserProfile(AGENT, 'one'), url: 'http://127.0.0.1:4100/' })
+  answers['app/state/get'] = { layouts: { [REPO.path]: layout, [OTHER.path]: layout, '/desk/worktrees/removed': layout } }
+  answers['workspace/recent'] = [REPO, OTHER]
+  await store.loadPreferences()
+  expect(savedLayouts()).toBeUndefined()
+  await store.loadWorkspaces()
+  await vi.waitFor(() => expect(savedLayouts()).toBeDefined())
+  expect(Object.keys(savedLayouts()!).sort()).toEqual([OTHER.path, REPO.path].sort())
+})
+
+it('closes the browser of a conversation that was archived where this window could not see it', async () => {
+  const [gone, stays] = ['gone', 'stays'].map(id => sessionBrowserProfile(AGENT, id)) as [string, string]
+  answers['app/state/get'] = { layouts: {
+    [REPO.path]: withBrowsers({ id: 'one', profile: gone, url: 'http://127.0.0.1:4100/' }, { id: 'two', profile: stays, url: 'http://127.0.0.1:4200/' }),
+    [OTHER.path]: withBrowsers({ id: 'three', profile: gone, url: 'http://127.0.0.1:4300/' }),
+  } }
+  answers['session/index'] = (params: { archived?: string; cursor?: string }) => params.archived !== 'only' ? { data: [], nextCursor: null }
+    : params.cursor ? { data: [{ id: 'gone', runtime: AGENT, archived: true }], nextCursor: null } : { data: [{ id: 'older', runtime: AGENT, archived: true }], nextCursor: 'more' }
+  await store.loadWorkspaces()
+  await store.loadPreferences()
+  await vi.waitFor(() => expect(dockViews(store.getSnapshot().workbench.right).map(one => one.id)).toEqual(['two']))
+  await vi.waitFor(() => expect(savedLayouts()).toBeDefined())
+  expect(JSON.stringify(savedLayouts())).not.toContain(gone)
+  expect(JSON.stringify(savedLayouts())).toContain(stays)
+})
+
+it('closes the browser of a conversation archived on another device, also when the window comes back to that conversation', async () => {
+  const layout = withBrowsers({ id: 'one', profile: sessionBrowserProfile(AGENT, 'gone'), url: 'http://127.0.0.1:4100/' })
+  answers['app/state/get'] = { layouts: { [REPO.path]: { ...layout, main: { root: { kind: 'pane', id: 'main', view: { kind: 'conversation', session: sessionKey(AGENT, sessionId('gone')) } }, focused: 'main', expanded: null } } } }
+  answers['session/index'] = (params: { archived?: string }) => ({ data: params.archived === 'only' ? [{ id: 'gone', runtime: AGENT, archived: true }] : [], nextCursor: null })
+  answers['session/read'] = conversation('gone', REPO.path)
+  await store.loadWorkspaces()
+  await store.loadPreferences()
+  await vi.waitFor(() => expect(dockViews(store.getSnapshot().workbench.right)).toEqual([]))
+})
+
+it('leaves a saved layout of an older version whole when a conversation is archived', async () => {
+  const [gone, stays] = ['gone', 'stays'].map(id => sessionBrowserProfile(AGENT, id)) as [string, string]
+  const docked = withBrowsers({ id: 'three', profile: gone, url: 'http://127.0.0.1:4300/' })
+  // Browsers stood in the middle once; one is moved to its panel when the folder is opened.
+  const older = { ...docked, main: { root: { kind: 'pane', id: 'main', view: { kind: 'browser', profile: stays, tabs: [{ id: 't', url: 'http://127.0.0.1:4400/' }], active: 't', driven: 't' } }, focused: 'main', expanded: null } }
+  answers['app/state/get'] = { layouts: { [OTHER.path]: older } }
+  await store.loadWorkspaces()
+  await store.loadPreferences()
+  await store.archiveSession(sessionId('gone'), AGENT)
+  await store.openWorkspace(OTHER.path)
+  expect(JSON.stringify(store.getSnapshot().workbench)).toContain(':4400')
+})
+
+it('forgets the layout of the only project when that project was removed', async () => {
+  answers['app/state/get'] = { layouts: { '/gone': withBrowsers({ id: 'one', profile: sessionBrowserProfile(AGENT, 'one'), url: 'http://127.0.0.1:4100/' }) } }
+  answers['workspace/recent'] = []
+  const next = new AppStore('ws://localhost:0/')
+  vi.spyOn(next.transport, 'request').mockImplementation(store.transport.request)
+  await next.loadPreferences()
+  expect(savedLayouts()).toBeUndefined()
+  await next.loadWorkspaces()
+  await vi.waitFor(() => expect(savedLayouts()).toEqual({}))
 })

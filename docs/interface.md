@@ -1191,9 +1191,19 @@ a detached checkout or another active conversation keeps the checkout.
 A test checkout is the exception when it is still at the exact commit you
 chose. Archive stops its servers and removes a clean copy unless you chose
 to keep worktrees. Returning restores that commit. Output such as screenshots
-and logs stays in the kept checkout. Archive shows **Worktree kept**
-on the row's label, with counts on hover. **Discard worktree…** names what will
-be lost and asks again if that inventory changes. A kept detached checkout stays
+and logs stays in the kept checkout. **Kept worktrees** lists the folders in
+Archive, with their Git state and sizes as they finish loading. The batch button
+counts the folders already reviewed and shows their total size. It keeps the
+branches, including their local commits. A folder with uncommitted changes, a
+detached checkout or another repository requires an individual review.
+Folders in use stay. Archive checks each folder again before discarding it and
+names any it could not discard. Any write to an ignored file since the review
+keeps the folder, a cache included: nobody works in a kept worktree.
+The button counts them as they go, and nobody has to wait there: the batch goes
+on in any other page, and says at the end how many went. Archiving a
+conversation also closes the browser it worked in.
+**Review** opens the individual confirmation, which names what will be lost
+and asks again if that inventory changes, files inside submodules included. A kept detached checkout stays
 even after confirmation: create or check out a branch at its current commit
 before discarding its folder. Archive, Discard, Storage and "Bring it back" act
 only on the conversation's own worktree: never on a link at its path, and

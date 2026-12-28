@@ -1,6 +1,6 @@
 # Plugin API surface
 
-Version 1.12.0. Written by `pnpm plugin-api` from the sources; do not edit it by hand.
+Version 1.13.0. Written by `pnpm plugin-api` from the sources; do not edit it by hand.
 
 Every member a plugin can reach, one line each: what `ctx` offers (`HarnessContext`), the plugin definition (`HarnessPluginModule`, `HarnessPlugin`) and `harnessdesk.plugin.json` (`PluginManifestFile`), with each named type they use from `cordis-host` and `protocol` listed under its own name. `readonly` and `?` are as declared; `{…}` is a group whose members follow it. `docs/extending.md` says what the version promises and which step a change needs.
 
@@ -84,6 +84,7 @@ readonly ContextChip.description?: string
 readonly ContextChip.icon?: ContextChipIcon
 readonly ContextChip.match?: string
 readonly ContextChip.prompt?: string
+readonly ContextChip.requiresTeam?: boolean
 readonly ContextChip.suggests?: boolean
 ContextChipIcon: type = "check" | "diff" | "image" | "issue" | "team" | "terminal"
 ContextImage: interface

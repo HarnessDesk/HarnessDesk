@@ -31,15 +31,17 @@ for (const close of [true, false]) {
     await runtime.defaultSessionOptions(dir)
     t.mock.timers.tick(5_000)
     t.mock.timers.reset()
-    await until(async () => (await rows()).filter(r => r.helper && alive(r.helper)).length === 0)
-    assert.equal((await rows()).filter(r => r.helper && alive(r.helper)).length, 0, 'the option probe releases its helper')
+    // A probe an agent cannot close stays in its shared process, so that the next question starts nothing. It goes with that process.
+    const probe = close ? 0 : 1
+    await until(async () => (await rows()).filter(r => r.helper && alive(r.helper)).length === probe)
+    assert.equal((await rows()).filter(r => r.helper && alive(r.helper)).length, probe, 'the option probe releases its helper')
     const sessions = []
     for (let n = 1; n <= 8; n++) {
       sessions.push(await runtime.createSession({ cwd: dir }))
       if ([1, 3, 8].includes(n)) {
         const observed = await rows()
         assert.equal(observed.filter(r => r.type === 'bridge' && alive(r.pid)).length, close ? 1 : n + 1)
-        assert.equal(observed.filter(r => r.helper && alive(r.helper)).length, n)
+        assert.equal(observed.filter(r => r.helper && alive(r.helper)).length, n + probe)
       }
     }
     const first = sessions[0]!
@@ -51,19 +53,20 @@ for (const close of [true, false]) {
     })
     await sibling.send([{ type: 'text', text: 'slow' }])
     await first.close()
-    assert.equal((await rows()).filter(r => r.helper && alive(r.helper)).length, 7)
+    assert.equal((await rows()).filter(r => r.helper && alive(r.helper)).length, 7 + probe)
     await sibling.interrupt()
     await complete
     const resumed = await runtime.resumeSession(first.id)
     assert.equal(resumed.id, first.id)
     await first.close()
-    assert.equal((await rows()).filter(r => r.helper && alive(r.helper)).length, 8, 'stale close cannot retire a replacement')
+    assert.equal((await rows()).filter(r => r.helper && alive(r.helper)).length, 8 + probe, 'stale close cannot retire a replacement')
     await resumed.close()
     for (const session of sessions.slice(1)) await session.close()
-    assert.equal((await rows()).filter(r => r.helper && alive(r.helper)).length, 0)
+    assert.equal((await rows()).filter(r => r.helper && alive(r.helper)).length, probe)
     assert.equal((await rows()).filter(r => r.type === 'bridge' && alive(r.pid)).length, 1)
     assert.equal(await runtime.stopForIdle(), true)
     assert.equal((await rows()).filter(r => r.type === 'bridge' && alive(r.pid)).length, 0)
+    await until(async () => (await rows()).filter(r => r.helper && alive(r.helper)).length === 0)
   })
 }
 

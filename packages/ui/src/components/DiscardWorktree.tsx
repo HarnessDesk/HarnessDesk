@@ -40,6 +40,7 @@ export const DiscardWorktree = ({ summary, onClose }: { summary: Pick<SessionSum
         .then(setPreview).catch(thrown => setError(said(thrown)))
     }}>Review again</Button>}
     {!changes && !error && <p>Checking for unsaved work…</p>}
+    {preview?.holdsRepository && <Note tone="warn">This folder holds another repository. Discarding it can delete that repository and its local commits.</Note>}
     {changes && changes.modified + changes.untracked > 0 && <UncommittedFiles className="mb-3" changes={changes}
       title={`This would discard ${describeUncommitted(changes)}`}>Commit or stash them first to keep them.</UncommittedFiles>}
     {changes && <IgnoredEntries changes={changes} />}

@@ -250,7 +250,7 @@ test('the removal spy sees force only after Discard or confirmed dirty cleanup; 
   const approval = await manager.preview(discard.pointer.runtime, discard.pointer.sessionId)
   await manager.discard(discard.pointer.runtime, discard.pointer.sessionId, approval.stamp)
   assert.equal(calls.at(-1)?.force, true)
-  assert.ok(calls.at(-1)?.expectedInventory)
+  assert.ok(calls.at(-1)?.verifyRemoval)
   const dirty = await create('Dirty bulk')
   await writeFile(join(dirty.tree.path, '.env'), 'synthetic value')
   const params = { olderThanDays: 30 as const, exclude: [] }

@@ -2,12 +2,15 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { sessionKey, type RuntimeInfo, type Session, type SessionQueue } from '@harnessdesk/protocol'
+import { sessionKey, type HostMethodName, type RuntimeInfo, type Session, type SessionQueue } from '@harnessdesk/protocol'
 
+import { Toaster, toast } from '../design'
+import type { TransportEvents } from '../lib/transport'
 import { StoreProvider } from '../state/context'
 import { draftsOf, newSessionDraftKey } from '../state/drafts'
 import { AppStore, emptySnapshot, type AppSnapshot } from '../state/store'
 import { Composer } from './Composer'
+import { Notices } from './Notices'
 import { escapeSurface } from '../lib/overlays'
 
 /**
@@ -571,6 +574,89 @@ describe('the composer while a turn is running', () => {
     act(() => restore?.click())
     expect(textarea().value).toBe('first message with a file')
     expect(container.textContent).toContain('spec.md')
+  })
+
+  it('keeps a refused first send and its error with the conversation that refused it', async () => {
+    const store = new AppStore('ws://localhost:0/')
+    const agent = runtime(false)
+    const first = session(false, [], 'first')
+    const second = session(false, [], 'second')
+    const workspace = { path: '/w', name: 'w', lastOpenedAt: 0 }
+    const refusal = 'The agent refused the first message.'
+    const send = vi.fn(async ({ sessionId }: { sessionId: string }) => {
+      if (sessionId === first.id) throw new Error(refusal)
+      return { queuedId: null, sent: true }
+    })
+    const create = vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(second)
+    vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName, params: { sessionId: string }) => {
+      switch (method) {
+        case 'runtime/health': return { state: 'idle' }
+        case 'runtime/account': return { accounts: [], signInMethods: [] }
+        case 'workspace/open': return workspace
+        case 'workspace/recent': return [workspace]
+        case 'session/create': return create()
+        case 'session/read':
+        case 'session/resume': return first
+        case 'turn/queue': return send(params)
+        default: return []
+      }
+    }) as typeof store.transport.request)
+    const { handlers } = store.transport as unknown as { handlers: TransportEvents }
+    handlers.onNotification({ method: 'runtime/added', params: { info: agent } })
+    await store.selectRuntime(agent.id, { remember: false })
+    await store.openWorkspace(workspace.path)
+    store.newDraft()
+    store.startDraftIn(null)
+    act(() => root.render(
+      <StoreProvider store={store}>
+        <Composer onChooseProject={() => {}} />
+        <Notices />
+        <Toaster />
+      </StoreProvider>,
+    ))
+
+    const restoreButton = () => [...container.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Restore')
+    const paint = () => act(async () => { await vi.advanceTimersByTimeAsync(50) })
+    const firstWords = 'Keep my first message'
+    const secondWords = 'Send this in the new conversation'
+    try {
+      type(firstWords)
+      await act(async () => { enter() })
+      await paint()
+      expect(store.getSnapshot().activeSessionKey).toBe(sessionKey(agent.id, first.id))
+      expect(restoreButton()).toBeDefined()
+      expect(container.textContent).toContain('Message not sent')
+      expect(container.textContent).toContain(refusal)
+
+      act(() => { store.newDraft(); store.startDraftIn(null) })
+      await paint()
+      const freshDraft = container.textContent
+      expect(textarea().value).toBe('')
+      type(secondWords)
+      await act(async () => { enter() })
+      await paint()
+      expect(create).toHaveBeenCalledTimes(2)
+      expect(store.getSnapshot().activeSessionKey).toBe(sessionKey(agent.id, second.id))
+      expect(send.mock.calls.map(([params]) => params)).toEqual([
+        { runtime: agent.id, sessionId: first.id, input: [{ type: 'text', text: firstWords }] },
+        { runtime: agent.id, sessionId: second.id, input: [{ type: 'text', text: secondWords }] },
+      ])
+      for (const text of [freshDraft, container.textContent]) {
+        expect.soft(text).not.toContain('Message not sent')
+        expect.soft(text).not.toContain(refusal)
+      }
+
+      await act(async () => { await store.openSession(first.id, { runtime: agent.id }) })
+      await paint()
+      expect(store.getSnapshot().activeSessionKey).toBe(sessionKey(agent.id, first.id))
+      expect(container.textContent).toContain('Message not sent')
+      expect(container.textContent).toContain(refusal)
+      expect(restoreButton()).toBeDefined()
+      act(() => restoreButton()!.click())
+      expect(textarea().value).toBe(firstWords)
+    } finally {
+      act(() => { toast.dismiss() })
+    }
   })
 
   it('recovers a refused first send only in the originating project draft', async () => {

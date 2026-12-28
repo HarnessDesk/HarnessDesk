@@ -321,6 +321,20 @@ test('a runtime that declines to re-read is reported as such, not as a success',
   })
 })
 
+test('nobody asking, only an agent in use is asked, and a resting one a person refreshes is started once', async () => {
+  const answer = { check: async () => ({ changed: false as const }), refresh: async () => ({ refreshed: true }) }
+  const used = stub('used', answer), unused = stub('unused', answer), resting = stub('resting', { ...answer, health: { state: 'idle' } })
+  const started: string[] = []
+  const refresher = new CatalogRefresher({ now: () => 7, automatic: id => id === used.info.id, start: async runtime => { started.push(runtime.info.id) } })
+  for (const runtime of [used, unused, resting]) refresher.watch(runtime)
+  await refresher.refreshAll()
+  assert.deepEqual([used.calls, unused.calls, resting.calls, started], [['check', 'refresh'], [], [], []])
+  assert.equal((await refresher.refreshInUse(unused.info.id)).reason, 'It is not in use.')
+  assert.equal((await refresher.refresh(unused.info.id)).refreshed, true, 'a person may ask any of them')
+  assert.equal((await refresher.refresh(resting.info.id)).refreshed, true)
+  assert.deepEqual([resting.calls, started], [[], ['resting']], 'a new process has just been asked')
+})
+
 test('automatic refresh leaves idle runtimes asleep while explicit refresh remains intent', async () => {
   const runtime = stub('cold', { health: { state: 'idle' }, check: async () => ({ changed: false }), refresh: async () => ({ refreshed: true }) })
   const refresher = new CatalogRefresher()

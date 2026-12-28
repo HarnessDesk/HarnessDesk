@@ -19,7 +19,7 @@ export const runtimeMethods = {
 
   'runtime/refreshCatalog': async (ctx, params) => {
     const runtime = ctx.runtimes.resolve(params)
-    const result = await ctx.catalogs.refresh(runtime.info.id)
+    const result = await (params.background ? ctx.catalogs.refreshInUse(runtime.info.id) : ctx.catalogs.refresh(runtime.info.id))
     // `refreshed` and its reason travel: a caller that asked on somebody's
     // behalf has to be able to say whether it happened.
     return {
@@ -61,8 +61,8 @@ export const runtimeMethods = {
     assertAbsoluteCwd(params)
     const runtime = ctx.runtimes.resolve(params)
     if (!runtime.defaultSessionOptions) return []
-    return params.fresh
-      ? runtime.defaultSessionOptions(params.cwd, params.values, { fresh: true })
+    return params.fresh || params.starting
+      ? runtime.defaultSessionOptions(params.cwd, params.values, { ...(params.fresh ? { fresh: true } : {}), ...(params.starting ? { starting: true } : {}) })
       : runtime.defaultSessionOptions(params.cwd, params.values)
   },
 

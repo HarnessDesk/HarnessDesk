@@ -297,6 +297,19 @@ describe('the remedy beside a failed turn', () => {
     expect(alert?.textContent).not.toContain('Internal error')
   })
 
+  it('keeps the contact to ask about a workspace spend cap after the decision is gone', async () => {
+    const message = 'You hit the workspace spend cap. Ask the workspace owner to increase it.'
+    const { alert } = await renderFailed(failedTurn('credits', {
+      error: { code: 'credits', message },
+    }))
+    expect(alert?.textContent).toContain(message)
+  })
+
+  it.each(['', 'credits', 'You’ve hit your weekly limit'])('uses desk wording for a bare usage refusal (%j)', async message => {
+    const { alert } = await renderFailed(failedTurn('credits', { error: { code: 'credits', message } }))
+    expect(alert?.textContent).toContain('Fake Agent reached its usage limit.')
+  })
+
   it('says the reset once while the usage-limit decision is shown', async () => {
     const completedAt = new Date(2026, 10, 21, 14, 0).getTime()
     vi.useFakeTimers({ now: completedAt, toFake: ['Date'] })

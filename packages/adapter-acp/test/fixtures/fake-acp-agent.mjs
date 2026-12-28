@@ -156,6 +156,8 @@ const NO_MODELS = process.env.FAKE_ACP_NO_MODELS === '1'
 // and offers `session/resume`, which restores a conversation without replaying
 // it, and has no `session/load` at all.
 const RESUME_ONLY = process.env.FAKE_ACP_RESUME_ONLY === '1'
+// FAKE_ACP_LIST_ONLY plays an agent that lists what it keeps and can open none of it again.
+const LIST_ONLY = process.env.FAKE_ACP_LIST_ONLY === '1'
 // FAKE_ACP_LOAD_REPLAYS_NOTHING=1 plays the bridge whose transcript cannot be
 // read back (packages/cursor-acp): it declares `loadSession`, and a load opens
 // the conversation with its context intact and replays none of it.
@@ -879,8 +881,27 @@ const runPrompt = async (id, params) => {
     return reply(id, { stopReason: 'end_turn' })
   }
 
-  // A step running when Stop is pressed, failed the way Claude Code's agent
-  // fails it on a cancel: with its model-facing note that the user declined.
+  // A shell call that reports its result while the turn is being cancelled.
+  if (text.startsWith('runheld ')) {
+    const variant = text.split(' ').at(-1)
+    const title = variant.startsWith('named') ? 'Wait for the scripted process' : 'Terminal'
+    const rawInput = variant === 'terminal-only' ? undefined : { command: 'sleep 60' }
+    const failure = { sessionUpdate: 'tool_call_update', toolCallId: 'before-stop', status: 'failed', rawOutput: { exitCode: 1 } }
+    update(state.id, { sessionUpdate: 'tool_call', toolCallId: 'before-stop', kind: 'execute', title: 'Terminal', status: 'in_progress', rawInput: { command: 'false' } })
+    update(state.id, failure)
+    update(state.id, { sessionUpdate: 'tool_call', toolCallId: 'cut-command', kind: 'execute', title, status: 'in_progress', rawInput })
+    while (!cancelled.has(state.id)) await new Promise((resolve) => setTimeout(resolve, 10))
+    cancelled.delete(state.id)
+    update(state.id, failure)
+    const completed = variant.endsWith('completed') || variant === 'named-success'
+    const exitCode = variant === 'named-success' ? 0 : completed ? 130 : 137
+    update(state.id, { sessionUpdate: 'tool_call_update', toolCallId: 'cut-command',
+      status: completed ? 'completed' : 'failed', rawOutput: { success: { exit_code: exitCode } },
+    })
+    return reply(id, { stopReason: 'cancelled' })
+  }
+
+  // A cancellation can also carry a model-facing note that the user declined.
   if (text.includes('run a step until stopped')) {
     update(state.id, { sessionUpdate: 'tool_call', toolCallId: 'tc-cut', title: 'run_page_script', kind: 'other', status: 'in_progress', rawInput: { script: 'reload()' } })
     while (!cancelled.has(state.id)) await new Promise((resolve) => setTimeout(resolve, 10))
@@ -1535,10 +1556,10 @@ const handlers = {
           ? { name: 'fake-acp-agent' }
           : { name: 'fake-acp-agent', version: process.env.FAKE_ACP_AGENT_VERSION ?? String(process.pid) },
       agentCapabilities: {
-        loadSession: Boolean(STORE) && !RESUME_ONLY,
+        loadSession: Boolean(STORE) && !RESUME_ONLY && !LIST_ONLY,
         // FAKE_ACP_NO_IMAGES=1 plays an agent that cannot look at pictures.
         promptCapabilities: { image: process.env.FAKE_ACP_NO_IMAGES !== '1' },
-        sessionCapabilities: { ...(process.env.FAKE_ACP_FORK === '1' ? { fork: {} } : process.env.FAKE_ACP_FORK === 'null' ? { fork: null } : {}), ...(STORE && !NO_LIST ? { list: {}, resume: {} } : {}),
+        sessionCapabilities: { ...(process.env.FAKE_ACP_FORK === '1' ? { fork: {} } : process.env.FAKE_ACP_FORK === 'null' ? { fork: null } : {}), ...(LIST_ONLY ? { list: {} } : STORE && !NO_LIST ? { list: {}, resume: {} } : {}),
           ...(process.env.FAKE_ACP_NO_CLOSE ? {} : { close: {} }),
           // An object is the only yes. `null` is a no spelled out, and `true` is not an object: both are
           // what a peer can put on the wire, and neither is a yes.
@@ -1715,6 +1736,8 @@ const handlers = {
     // Antigravity's server answers it.
     // FAKE_ACP_AUTH_REQUIRED_AFTER=<n> plays a sign-in that lapses: the first
     // n opens succeed and every later one is refused the same way.
+    // FAKE_ACP_ASKED=<file> has one line for each new conversation asked for, refused ones too.
+    if (process.env.FAKE_ACP_ASKED) appendFileSync(process.env.FAKE_ACP_ASKED, `${JSON.stringify({ cwd: params?.cwd })}\n`)
     const opensSoFar = (globalThis.__opens = (globalThis.__opens ?? 0) + 1)
     const lapsed =
       process.env.FAKE_ACP_AUTH_REQUIRED_AFTER !== undefined &&

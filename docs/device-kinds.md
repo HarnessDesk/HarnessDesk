@@ -137,7 +137,8 @@ desk and not only in the page:
   answer, and a phone, are not held to any of this.
 - **Declining with a reason.** The reason goes to the agent as a message, so it
   needs Start work as well as Answer. With Answer alone a request is declined
-  without one, and `capabilities.denyWithReason` is false.
+  without one, and `capabilities.denyWithReason` and
+  `capabilities.cancelWithReason` are false.
 - **What it was shown.** One of the Lead's cards is decided only as the page was
   offered it: that card, at that revision. A plan that repeats by itself, a
   plan that asks for more money or rounds than the goal has now, a
@@ -208,8 +209,10 @@ is left out, and an answer that cannot be read at all is refused. So:
   all, and the same goes for a Flow's preview and for a plan of the Lead's;
 - a Team that needs an answer can carry `items[].team.ask` in `workspace/read`
   and the `workspace` event. It has `member`, `title` and optional `detail`
-  from the same masked request as the phone's conversation. It is a preview
-  for the list, with no answer controls or request IDs.
+  from the same masked request as the phone's conversation. With Answer on,
+  a preview backed by a conversation card also carries its `session` and
+  `request` IDs for the corresponding answer call. With Answer off, the
+  browser still gets the preview words and can read the conversation.
 - the Lead's memory, rules, settings and money limits are not sent; a plan says
   its rounds. What the desk writes to its Lead when a saved task's time comes
   names those limits, so a browser is sent one line of it, the task's title;

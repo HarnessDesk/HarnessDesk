@@ -1,4 +1,5 @@
 import { isLaneKnown, laneDecides, onlyUnusedModels, type UsageReport } from '@harnessdesk/protocol'
+import { modelIdsForScope, usageForModel, type ModelSelection } from './limit-reading.js'
 
 /**
  * Whether an account's own plan pays for its next turn, for a gate that has
@@ -36,16 +37,18 @@ export const planReadAtOf = (report: UsageReport | null): number | null =>
   !report || report.error !== null || !report.billing?.kinds.length || (paidByPlan(report) && planWindows(report).length === 0)
     ? null : Math.ceil(report.fetchedAt)
 
-export const planStandingOf = (report: UsageReport | null, now: number): PlanStanding => {
+export const planStandingOf = (report: UsageReport | null, now: number, seat?: ModelSelection): PlanStanding => {
   if (!report || !paidByPlan(report)) return 'none'
-  const windows = planWindows(report)
+  const applicable = seat ? usageForModel(report, seat) : report
+  const windows = planWindows(applicable)
   // Billed by a plan, and only models nobody uses were read: nothing says what is left of it, unless a limit was hit.
-  if (windows.length === 0 && onlyUnusedModels(report.lanes)) return report.reached !== null ? 'past' : 'unread'
-  if (windows.length === 0) return 'none'
-  if (report.reached !== null || windows.some((lane) => isLaneKnown(lane) && lane.usedPercent >= 100)) return 'past'
+  if (windows.length === 0 && onlyUnusedModels(applicable.lanes)) return applicable.reached !== null ? 'past' : 'unread'
+  if (windows.length === 0) return applicable !== report ? 'unread' : 'none'
+  if (applicable.reached !== null || windows.some((lane) => isLaneKnown(lane) && lane.usedPercent >= 100)) return 'past'
   if (report.error !== null) return 'unread'
   // A window for one model says nothing of the account while the account's own windows are there to read.
   const wide = windows.filter((lane) => !lane.scope)
-  const read = (wide.length > 0 ? wide : windows).some(isLaneKnown)
+  const read = (wide.length > 0 ? wide : windows).some((lane) =>
+    isLaneKnown(lane) && (!seat || !lane.scope || (seat.model !== null && modelIdsForScope(lane.scope, seat.catalogue).includes(seat.model))))
   return read && now - report.fetchedAt <= report.staleAfterMs ? 'covered' : 'unread'
 }

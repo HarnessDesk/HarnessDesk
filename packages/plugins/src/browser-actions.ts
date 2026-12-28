@@ -79,6 +79,7 @@ export const aimNote = (factor: number): string =>
 const image = (url: string): ToolResultPart => ({ type: 'image', url, mimeType: 'image/png' })
 const line = (text: string): ToolResultPart => ({ type: 'text', text })
 const oneLine = (text: string) => text.replace(/[\r\n]+/g, ' ')
+export const screenshotUnavailable = 'The screenshot could not be taken.'
 
 export function browserActions(ctx: HarnessContext) {
   const picture = async (mode: Shot, args: Step = {}) => {
@@ -91,10 +92,16 @@ export function browserActions(ctx: HarnessContext) {
     return { note: '', parts: [image(await ctx.browser.screenshot(options))] }
   }
 
-  const look = async (note: string, mode: Shot, args?: Step): Promise<ToolResultPart[]> => {
-    const photo = await picture(mode, args)
+  const describePage = async (note: string, photo: Awaited<ReturnType<typeof picture>>): Promise<ToolResultPart[]> => {
     const page = await ctx.browser.page()
     return [line(`${note ? note + ' — ' : ''}${page.title || '(untitled)'} — ${page.url}${photo.note ? '\n' + photo.note.trim() : ''}`), ...photo.parts]
+  }
+
+  const look = async (mode: Shot, args?: Step) => describePage('', await picture(mode, args))
+  const pictureAfterAction = (mode: Shot) => picture(mode).catch(() => null)
+  const afterAction = async (note: string, mode: Shot): Promise<ToolResultPart[]> => {
+    const photo = await pictureAfterAction(mode)
+    return photo ? describePage(note, photo) : [line(`${note}\n${screenshotUnavailable}`)]
   }
 
   const wait = (args: Step) => ctx.browser.waitFor({
@@ -187,7 +194,7 @@ export function browserActions(ctx: HarnessContext) {
         const mode = shotMode(args.shot)
         const parts: ToolResultPart[] = []
         const note = await act(name, args, parts)
-        const result = mode === 'none' ? [line(note)] : await look(note, mode)
+        const result = mode === 'none' ? [line(note)] : await afterAction(note, mode)
         return [result[0]!, ...parts, ...result.slice(1)]
       },
     })
@@ -225,9 +232,13 @@ export function browserActions(ctx: HarnessContext) {
               const note = await act(step?.kind ?? '', args, parts, `Step ${index} `)
               lines.push(`${index}. ${oneLine(note)}`)
               if (!screenshot && selected !== 'none') {
-                const photo = await picture(selected)
-                lines[index - 1] += photo.note
-                parts.push(...photo.parts)
+                const photo = await pictureAfterAction(selected)
+                if (photo) {
+                  lines[index - 1] += photo.note
+                  parts.push(...photo.parts)
+                } else {
+                  lines[index - 1] += `\n${screenshotUnavailable}`
+                }
               }
               if (step.saveAs !== undefined || saveAs !== undefined) {
                 const name = step.saveAs ?? (steps.length === 1 ? saveAs : saveAs!.slice(0, 56) + '-' + index)
@@ -249,5 +260,5 @@ export function browserActions(ctx: HarnessContext) {
     })
   }
 
-  return { register, look, wait, evaluate, screenshotFields }
+  return { register, look, afterAction, wait, evaluate, screenshotFields }
 }

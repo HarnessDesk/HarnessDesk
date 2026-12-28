@@ -1512,15 +1512,16 @@ it('keeps an open project menu when only the conversation’s original alias dis
   const chosen = { path: link, realPath: real, name: 'desk', lastOpenedAt: 1 }
   const other = { path: '/other', name: 'other', lastOpenedAt: 2 }
   const chat = summary({ id: 'notes', cwd: link })
-  const openTerminal = vi.fn(), archiveSessions = vi.fn(), forgetWorkspace = vi.fn()
-  const view = treeWith([], [chat], [], { othersOpen: true }, other, null, new Map(), { openTerminal, archiveSessions, forgetWorkspace })
+  const openTerminal = vi.fn(), archiveSessions = vi.fn(async () => true), forgetWorkspace = vi.fn()
+  const missing = { ...chat, folderGone: true, availableProjectFolder: real }
+  const readProjectSessions = vi.fn(async () => [missing])
+  const view = treeWith([], [chat], [], { othersOpen: true }, other, null, new Map(), { openTerminal, archiveSessions, forgetWorkspace, readProjectSessions })
   view.update({ workspaces: [other, chosen], historyIdentity: [chat], health: { state: 'ready' } as AppSnapshot['health'] })
   const selector = `[data-project-root="${real}"]`
   const project = view.container.querySelector<HTMLElement>(selector)!
   act(() => project.querySelector('button')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
   const terminal = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === 'Open terminal')!
   expect(terminal).toBeTruthy()
-  const missing = { ...chat, folderGone: true, availableProjectFolder: real }
   view.update({ history: [missing], historyIdentity: [missing], foldersGone: new Map([[link, 'Folder no longer exists.']]) })
   expect(view.container.querySelector(selector)).toBe(project)
   expect(project.querySelector('[data-region="session-row"]')).toBeNull()
@@ -1529,11 +1530,11 @@ it('keeps an open project menu when only the conversation’s original alias dis
   expect(openTerminal).toHaveBeenCalledExactlyOnceWith({ cwd: real })
   act(() => project.querySelector('button')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
   const remove = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === 'Remove project…')!
-  act(() => remove.click())
+  await act(async () => remove.click())
   const confirm = document.querySelector<HTMLElement>('[aria-label="Remove project"]')!
   expect(confirm.textContent).toContain('1 session')
   await act(async () => [...confirm.querySelectorAll('button')].find(button => button.textContent === 'Remove')!.click())
-  expect(archiveSessions).toHaveBeenCalledExactlyOnceWith([missing])
+  expect(archiveSessions).toHaveBeenCalledExactlyOnceWith([missing], expect.any(Function))
   expect(forgetWorkspace).toHaveBeenCalledExactlyOnceWith(link)
   // The history still identifies this project after the recent workspace rolls off.
   view.update({ workspaces: [other] })
@@ -3633,7 +3634,7 @@ it('marks unread completions with the Team news dot, below working and failures'
 
 it('bulk pins only unpinned rows, archives all selected rows and confirms an allowed delete', async () => {
   const rows = ['one', 'two'].map(id => summary({ id }))
-  const pin = vi.fn(), archive = vi.fn(async () => {}), remove = vi.fn(async () => ({ disposition: 'trash' as const }))
+  const pin = vi.fn(), archive = vi.fn(async () => true), remove = vi.fn(async () => ({ disposition: 'trash' as const }))
   const view = treeWith([], rows, [], { pinnedSessions: [String(sessionKey(rows[0]!.runtime, rows[0]!.id))] }, undefined, null, new Map(), {
     toggleSessionPinned: pin, archiveSessions: archive, deleteSession: remove,
   })
@@ -3698,7 +3699,7 @@ it('reports one kept-worktree notice after bulk deletion', async () => {
 
 it('unpins an entirely pinned selection and exposes its menu on a selected row', async () => {
   const rows = ['one', 'two'].map(id => summary({ id }))
-  const pin = vi.fn(), archive = vi.fn(async () => {})
+  const pin = vi.fn(), archive = vi.fn(async () => true)
   const view = treeWith([], rows, [], { pinnedSessions: rows.map(row => String(sessionKey(row.runtime, row.id))) }, undefined, null, new Map(), { toggleSessionPinned: pin, archiveSessions: archive })
   for (const id of ['one', 'two']) act(() => view.container.querySelector<HTMLButtonElement>(`button[aria-label="${id}"]`)!.dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true })))
   expect(view.container.querySelector('[role="toolbar"]')?.textContent).toContain('Unpin')

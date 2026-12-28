@@ -1,6 +1,6 @@
 import type { DatabaseSync, StatementSync } from 'node:sqlite'
 
-import { browserProfileStorageName, sessionBrowserProfile, sessionIndexCursorOf, type HistoryImportState, type HistorySummary, type HostParams, type HostResult, type Page, type RepoInfo, type RuntimeId, type SessionId, type SessionSummary, type WorkspaceFolderBinding } from '@harnessdesk/protocol'
+import { sameWorkspaceFolderIdentity, browserProfileStorageName, sessionBrowserProfile, sessionIndexCursorOf, type HistoryImportState, type HistorySummary, type HostParams, type HostResult, type Page, type RepoInfo, type RuntimeId, type SessionId, type SessionSummary, type WorkspaceFolderBinding } from '@harnessdesk/protocol'
 import { arrayOf, isBoolean, isNumber, isString, literalUnion, optional, optionalNullable, shape, tryParse, userContentValidator, type SessionQueue } from '@harnessdesk/protocol'
 
 import { dropSessionBody, openSessionDatabase } from './session-database.js'
@@ -42,6 +42,7 @@ interface Row {
   worktree_state: SessionWorktreeRecord['state'] | null
   status: string
   git: string | null
+  folder_pending: number
   cached_root: string | null
   worktree: number | null
   origin_url: string | null
@@ -115,6 +116,7 @@ const SELECT = `SELECT s.*,
     FROM simulator_claims c LEFT JOIN created_simulators m ON m.udid=c.udid
     WHERE c.runtime=s.runtime AND c.id=s.id ORDER BY m.udid IS NULL,c.rowid LIMIT 1) AS simulator,
   EXISTS(SELECT 1 FROM phone_sessions m WHERE m.runtime=s.runtime AND m.id=s.id) AS from_phone, r.repo_root AS cached_root, r.worktree, r.origin_url,
+  CASE WHEN f.path IS NULL THEN raw.cwd IS NULL ELSE measured.cwd IS NULL END AS folder_pending,
   CASE WHEN f.path IS NULL THEN raw."exists"
     WHEN measured."exists"=0 THEN 0
     WHEN measured.physical_path IS NOT NULL THEN r.cwd IS NOT NULL END AS "exists",
@@ -125,7 +127,7 @@ const SELECT = `SELECT s.*,
   LEFT JOIN repos raw ON raw.cwd=s.cwd
   LEFT JOIN repos measured ON measured.cwd=f.path
   LEFT JOIN repos r ON r.cwd=COALESCE(f.path,s.cwd) AND (f.path IS NULL OR
-    (r.physical_path=f.path AND (f.identity IS NULL OR r.folder_identity=f.identity)))
+    (r.physical_path=f.path AND (f.identity IS NULL OR r.folder_identity=f.identity OR same_folder_identity(r.folder_identity,f.identity))))
   LEFT JOIN session_pins p ON p.runtime=s.runtime AND p.id=s.id
   LEFT JOIN session_worktrees w ON w.runtime=s.runtime AND w.id=s.id`
 /** Dollars from the usage the desk stored with a session; null when the agent did not price it or priced it in another currency. */
@@ -225,6 +227,8 @@ export class SessionIndex {
         END;`)
     this.conversations = new ConversationSegments(this.#db, (runtime, id) => this.#notify(runtime, id, false))
     if (windowsPaths) this.#db.function('worktree_path_key', { deterministic: true }, path => worktreePathKey(String(path)))
+    this.#db.function('same_folder_identity', { deterministic: true }, (a, b) =>
+      Number(typeof a === 'string' && typeof b === 'string' && sameWorkspaceFolderIdentity(a, b)))
     this.#get = this.#db.prepare(`${SELECT} WHERE s.runtime = ? AND s.id = ?`)
     this.#write = this.#db.prepare(`INSERT INTO sessions
       (runtime,id,origin,title,preview,cwd,repo_root,created_at,updated_at,archived,team_id,status,git)
@@ -505,10 +509,10 @@ export class SessionIndex {
       AND (archived = 1 OR team_id IS NULL) AND last_completed_at IS NOT NULL LIMIT 1`).get() !== undefined
   }
 
-  list(options: { cursor?: string; pageSize?: number; archived?: 'exclude' | 'only'; runtimes?: readonly RuntimeId[] } = {}): Page<SessionSummary> {
+  list(options: HostParams<'session/index'> = {}): HostResult<'session/index'> {
     const pageSize = Math.min(500, Math.max(1, Math.floor(options.pageSize ?? 50)))
     const archived = options.archived === 'only' ? 1 : 0
-    const params: (string | number)[] = [archived, archived]
+    const params: (string | number)[] = [archived || Number(options.includeTeamSeats === true), archived]
     let after = ''
     if (options.cursor) {
       let cursor: unknown
@@ -528,8 +532,15 @@ export class SessionIndex {
       AND s.archived = ?${after} ORDER BY s.updated_at DESC,s.runtime,s.id LIMIT ?`).all(...params, pageSize + 1) as unknown as Row[]
     const data = rows.slice(0, pageSize)
     const last = data.at(-1)
-    return { data: data.map(summaryOf), nextCursor: rows.length > pageSize && last
-      ? sessionIndexCursorOf({ updatedAt: last.updated_at, runtime: last.runtime, id: last.id }, options.archived) : null }
+    return {
+      data: data.map(row => ({
+        ...summaryOf(row),
+        ...(options.includeTeamSeats && row.team_id ? { teamId: row.team_id } : {}),
+        ...(options.includeTeamSeats && (row.folder_path || row.cwd) && row.folder_pending ? { folderPending: true } : {}),
+      })),
+      nextCursor: rows.length > pageSize && last
+        ? sessionIndexCursorOf({ updatedAt: last.updated_at, runtime: last.runtime, id: last.id }, options.archived) : null,
+    }
   }
 
   /**
@@ -1098,8 +1109,10 @@ export class SessionIndex {
   }
 
   worktreeInUse(path: string): boolean {
-    return !!this.#db.prepare(`SELECT 1 FROM sessions WHERE (cwd=? OR substr(cwd,1,length(?)+1)=? || '/')
-      AND removed_at IS NULL AND (archived IS NULL OR archived=0) LIMIT 1`).get(path, path, path)
+    const cwd = windowsPaths ? 'worktree_path_key(cwd)' : 'cwd'
+    const key = worktreePathKey(path)
+    return !!this.#db.prepare(`SELECT 1 FROM sessions WHERE (${cwd}=? OR (${cwd}>=? AND ${cwd}<?))
+      AND removed_at IS NULL AND (archived IS NULL OR archived=0) LIMIT 1`).get(key, key + '/', key + '0')
   }
 
   managedCandidates(stateDir: string): readonly { runtime: RuntimeId; id: SessionId }[] {
@@ -1163,7 +1176,7 @@ export class SessionIndex {
         Number(value.repo?.worktree ?? false), Number(value.exists), value.checkedAt, value.identity ?? null, value.availableProjectFolder ?? null, value.folder?.path ?? null, value.folder?.identity ?? null)
       this.#db.prepare('UPDATE sessions SET repo_root=? WHERE cwd=?').run(value.repo?.root ?? null, cwd)
     })
-    if (previous && previous.exists === value.exists && previous.folder?.path === value.folder?.path && previous.folder?.identity === value.folder?.identity && previous.availableProjectFolder === value.availableProjectFolder && JSON.stringify(previous.repo) === JSON.stringify(value.repo)) return
+    if (previous && previous.exists === value.exists && previous.folder?.path === value.folder?.path && sameWorkspaceFolderIdentity(previous.folder?.identity, value.folder?.identity) && previous.availableProjectFolder === value.availableProjectFolder && JSON.stringify(previous.repo) === JSON.stringify(value.repo)) return
     for (const row of this.#db.prepare(`${SELECT} WHERE (s.cwd=? OR f.path=?) AND s.origin='desk' AND s.removed_at IS NULL AND s.team_id IS NULL`).all(cwd, cwd) as unknown as Row[]) {
       this.#notify(row.runtime, row.id)
     }

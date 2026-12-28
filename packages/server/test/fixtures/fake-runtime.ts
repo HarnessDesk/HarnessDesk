@@ -1055,7 +1055,8 @@ export class FakeSession implements AgentSession {
   }
 
   /** Raises an approval and returns a promise that settles when it is answered. */
-  askApproval(id: ApprovalId): Promise<ApprovalDecision> {
+  /** `refusal` is the option that turns it down: some requests offer only to cancel the turn. */
+  askApproval(id: ApprovalId, refusal: { readonly label: string; readonly intent: 'deny' | 'cancel' } = { label: 'Deny', intent: 'deny' }): Promise<ApprovalDecision> {
     const approval: Approval = {
       id,
       sessionId: this.id,
@@ -1066,7 +1067,7 @@ export class FakeSession implements AgentSession {
       actions: [],
       options: [
         { id: 'opt-0', label: 'Allow', intent: 'approve' },
-        { id: 'opt-1', label: 'Deny', intent: 'deny' },
+        { id: 'opt-1', ...refusal },
       ],
     }
     return new Promise((resolve) => {

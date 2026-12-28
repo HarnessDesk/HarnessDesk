@@ -652,7 +652,7 @@ const goalValidators = {
     surface: optional(literalUnion('mcp')), ask: optional(goalShape({ needs: assistantNeeds, waitMs: assistantWait })),
   }),
   'client/agents': goalShape({}),
-  'client/agent': goalShape({ runtime: clientRuntime }),
+  'client/agent': goalShape({ runtime: clientRuntime, cwd: optional(atMost(4096, isFilled)) }),
   'client/agent/set': goalShape({ runtime: clientRuntime, set: clientSettings }),
   'client/agent/signIn': goalShape({ runtime: clientRuntime }),
   'client/projects': goalShape({}),
@@ -1798,12 +1798,13 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     budget: optionalNullable(planBudgetInputValidator),
   }),
   'runtime/options': shape({ runtime: isString }),
-  'runtime/refreshCatalog': shape({ runtime: isString }),
+  'runtime/refreshCatalog': shape({ runtime: isString, background: optional(isBoolean) }),
   'runtime/sessionDefaults': shape({
     runtime: isString,
     cwd: optional(isString),
     values: optional(recordOf(optionValueValidator)),
     fresh: optional(isBoolean),
+    starting: optional(isBoolean),
   }),
   'runtime/options/set': shape({ runtime: isString, optionId: isString, value: optionValueValidator }),
   'runtime/skills': shape({ runtime: isString, cwd: optional(isString) }),
@@ -1885,6 +1886,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   }),
   'session/deskWorked': shape({}),
   'session/index': shape({
+    includeTeamSeats: optional(isBoolean),
     runtimes: optional(arrayOf(isString)),
     cursor: optional(isString),
     pageSize: optional((value, path) => {
@@ -1940,6 +1942,9 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'session/fork': shape({ runtime: isString, sessionId: isString, options: optional(withoutHostOnly(isObject)) }),
   'session/worktreePreview': shape({ runtime: isString, sessionId: isString }),
   'session/restoreWorktree': shape({ runtime: isString, sessionId: isString }),
+  'session/keptWorktreeReview': shape({ runtime: isString, sessionId: isString }),
+  'session/discardIgnoredWorktree': shape({ runtime: isString, sessionId: isString, stamp: isString }),
+  'session/discardWorktreeStatus': shape({ runtime: isString, sessionId: isString, path: isString }),
   'session/discardWorktree': shape({ runtime: isString, sessionId: isString, stamp: isString }),
   'session/opened': shape({ runtime: isString, sessionId: isString }),
   'session/keepWaiting': shape({ runtime: isString, sessionId: isString, quietSince: (value, path = '') => {

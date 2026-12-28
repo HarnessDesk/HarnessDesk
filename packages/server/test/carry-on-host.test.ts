@@ -7,6 +7,7 @@ import { test, type TestContext } from 'node:test'
 
 import {
   HANDOFF_PREFIX,
+  reduceSession,
   runtimeId,
   sessionId,
   turnId,
@@ -27,7 +28,7 @@ import { CONTINUE_SOURCE, CONTINUE_TEXT } from '../src/carry-on/decide.js'
 import { Host, StateStore, serve } from '../src/index.js'
 import { MOVE_TEXT_CHARS } from '../src/lead/chats.js'
 import { FakeRuntime, type FakeSession } from './fixtures/fake-runtime.js'
-import { Client, silent } from './fixtures/harness.js'
+import { Client, silent, until } from './fixtures/harness.js'
 
 /**
  * The design's §11.4, through the real host: a usage limit on one account
@@ -237,6 +238,70 @@ const stuckFor = async (r: Rig, ms: number): Promise<Session> => {
 }
 const goneOn = (r: Rig) => r.sent.filter(one => one.runtime === PRIMARY && one.text.includes(CONTINUE_TEXT)).length
 
+for (const recovery of ['account change', 'Send now'] as const) test(`#2377 clears the card after ${recovery}`, async t => {
+  const stateDir = await mkdtemp(join(tmpdir(), 'harnessdesk-limit-recovery-'))
+  const host = new Host({ logger: silent, state: new StateStore(join(stateDir, 'state.json')), version: '9.9.9' })
+  t.after(async () => {
+    await host.dispose()
+    await rm(stateDir, { recursive: true, force: true })
+  })
+  const agent = new FakeRuntime({ id: PRIMARY, accountLabel: 'work', capabilities: { account: true, metered: true } })
+  host.register(agent)
+  let card: CarryOnIncidentView | null | undefined
+  let resolvedByReply: true | undefined
+  let shown: Session | undefined
+  host.addBroadcaster(message => {
+    if (message.method === 'carryOn/changed') {
+      card = message.params.incident
+      resolvedByReply = message.params.resolvedByReply
+    }
+    if (message.method !== 'event' || message.params.runtime !== PRIMARY) return
+    const { event } = message.params
+    if (event.type === 'session/started') shown = event.session
+    else if (shown) shown = reduceSession(shown, event)
+  })
+  let sent = 0
+  agent.onSend = () => { sent++ }
+  await host.start()
+  await host.call('app/state/set', { patch: { carryOn: { onLimit: 'ask', otherAgents: false } } })
+  const session = (await host.call('session/create', { runtime: PRIMARY, options: { cwd: '/w' } })) as Session
+  const address = { runtime: PRIMARY, sessionId: session.id }
+  await host.call('turn/send', { ...address, input: [{ type: 'text', text: 'Check the timeout path' }] })
+  await until(() => sent === 1, 5_000, 'the first turn to start')
+  const queued = recovery === 'Send now' ? (await host.call('turn/queue', {
+    ...address, input: [{ type: 'text', text: 'Check once more' }],
+  }) as { queuedId: string | null }).queuedId : null
+  const message = 'You hit your spend cap set in your workspace.'
+  const error = { code: 'credits', message } as const
+  agent.emit({ type: 'error', sessionId: session.id, error })
+  agent.sessions.get(session.id)!.fail(message, error.code)
+  await until(() => card?.state === 'asked', 5_000, 'the limit card')
+  assert.deepEqual(shown?.status, { type: 'error', message })
+
+  if (recovery === 'Send now') {
+    assert.ok(queued)
+    await host.call('turn/queue/now', { ...address, id: queued })
+    await until(() => sent === 2, 5_000, 'the queued reply to start')
+    assert.equal(card?.state, 'asked', 'dispatch alone does not prove recovery')
+    agent.sessions.get(session.id)!.finish('The timeout is covered.')
+    await until(() => card === null, 5_000, 'the completed answer to take down the card')
+    assert.equal(shown?.turns.at(-1)?.status, 'completed')
+    assert.equal(resolvedByReply, true, 'a reply does not acknowledge the inbox copy')
+    return
+  }
+
+  agent.getAccount = async () => ({ accounts: [{ kind: 'oauth', label: 'dev@example.com' }], signInMethods: [] })
+  agent.getRateLimits = async () => ({
+    lanes: [{ id: 'weekly', label: 'Weekly', usedPercent: 10, windowMinutes: 10_080, resetsAt: Date.now() + 3_600_000 }],
+    account: 'dev@example.com', fetchedAt: Date.now(), staleAfterMs: 60_000,
+  })
+  agent.emit({ type: 'account/changed', runtime: PRIMARY })
+  await until(() => card === null, 5_000, 'the limit card to clear')
+  assert.equal(sent, 1)
+  assert.equal(shown?.turns.at(-1)?.status, 'failed', 'the refused turn stays in the history')
+  assert.deepEqual(shown?.status, { type: 'idle' }, 'the sidebar no longer carries the old refusal')
+})
+
 test('after a reset with nobody there the desk asks and sends nothing, and goes on when it is told to', async t => {
   const r = await rig(t, { sibling: false, hereMs: 1 })
   await prefer(r, 'ask')
@@ -248,6 +313,81 @@ test('after a reset with nobody there the desk asks and sends nothing, and goes 
   await r.client.call('carryOn/decide', { incidentId: back.incidentId, choice: 'continue', always: false })
   await r.client.until(() => goneOn(r) === 1, 5_000, 'the conversation to go on')
 })
+
+for (const [during, changed] of [
+  ['a notice of a different account', true],
+  ['sign-in completion without an account notice', true],
+  ['sign-out completion without an account notice', true],
+  ['a startup notice of the same account', false],
+  ['an anonymous sign-in notice', true],
+  ['a notice after an unchecked account read', true],
+  ['a notice on the first account read', false],
+  ['no notice', false],
+] as const) {
+  test(`Continue ${changed ? 'asks again' : 'goes on'} after a slow account read with ${during}`, async t => {
+    const firstRead = during === 'a notice on the first account read'
+    const r = await rig(t, { account: !firstRead, sibling: false, hereMs: 1 })
+    const read = during === 'an anonymous sign-in notice'
+      ? async () => ({ accounts: [{ kind: 'agent' as const, label: 'Signed in', anonymous: true }], signInMethods: [] })
+      : r.primary.getAccount.bind(r.primary)
+    const previousRead = t.mock.method(r.primary, 'getAccount', during === 'a notice after an unchecked account read'
+      ? async () => ({ accounts: [], signInMethods: [], unchecked: true }) : read)
+    await prefer(r, 'ask')
+    await stuckFor(r, 1_000)
+    await r.client.until(() => changes(r).some(one => one?.choices.continue === true), 10_000, 'the reminder')
+    const { incidentId } = changes(r).findLast(one => one?.choices.continue === true)!
+    if (firstRead) {
+      assert.equal(previousRead.mock.callCount(), 0)
+      Object.assign(r.primary.info, { capabilities: { ...r.primary.info.capabilities, account: true } })
+    }
+    let release!: () => void
+    const held = new Promise<void>(resolve => { release = resolve })
+    let reads = 0, signedIn = false
+    r.primary.getAccount = async () => {
+      const attempt = ++reads
+      if (attempt === 1) await held
+      if (during === 'a notice after an unchecked account read' && attempt === 2) {
+        return { accounts: [], signInMethods: [], unchecked: true }
+      }
+      return signedIn ? { accounts: [{ kind: 'apiKey', label: 'dev@example.com' }], signInMethods: [] } : read()
+    }
+
+    const answer = r.client.call('carryOn/decide', { incidentId, choice: 'continue', always: false })
+    try {
+      await r.client.until(() => reads > 0, 5_000, 'the pending account read')
+      switch (during) {
+        case 'a notice of a different account':
+          signedIn = true
+          r.primary.emit({ type: 'account/changed', runtime: PRIMARY })
+          break
+        case 'sign-in completion without an account notice':
+          signedIn = true
+          r.primary.emit({ type: 'account/loginCompleted', runtime: PRIMARY, loginId: 'fake-login', success: true })
+          break
+        case 'sign-out completion without an account notice':
+          r.primary.logout = async () => { r.primary.loggedOut = true }
+          await r.client.call('runtime/logout', { runtime: PRIMARY })
+          break
+        case 'a startup notice of the same account':
+        case 'an anonymous sign-in notice':
+        case 'a notice after an unchecked account read':
+        case 'a notice on the first account read':
+          r.primary.emit({ type: 'account/changed', runtime: PRIMARY })
+          break
+      }
+    } finally { release() }
+    const { incident } = await answer as { incident: CarryOnIncidentView }
+    if (changed) {
+      assert.equal(goneOn(r), 0, 'the new account was never approved')
+      assert.equal(incident.state, 'asked')
+      assert.equal(incident.choices.continue, true)
+      assert.equal(incident.note, 'The account signed in changed, or could not be checked')
+      if (during === 'sign-out completion without an account notice') return
+      await r.client.call('carryOn/decide', { incidentId, ...(incident.question === undefined ? {} : { question: incident.question }), choice: 'continue', always: false })
+    }
+    assert.equal(goneOn(r), 1)
+  })
+}
 
 test('after a reset the desk goes on by itself for an agent let work while the person is away, with the Lead off', async t => {
   const r = await rig(t, { sibling: false, hereMs: 1 })

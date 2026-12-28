@@ -1521,11 +1521,34 @@ describe('the out-of-quota banner under the carry-on rule', () => {
     expect(action()).toBeUndefined()
   })
 
-  it('offers no way out of its own while a carry-on incident owns the answer', () => {
+  it('gives the quota notice to the chat’s carry-on card while it asks', () => {
     const incident = { incidentId: 'i-1', runtime: 'a', sessionId: 's1', owner: 'chat', state: 'asked', cause: 'credits', from: { name: 'Agent A' }, openedAt: 1, choices: { wait: false }, others: [], alwaysScope: 'desk' }
     scene({ carryOnIncidents: new Map([[SESSION, incident as never]]) })
+    expect(container.textContent).not.toContain('Agent A is out of quota')
+    expect(action()).toBeUndefined()
+    scene({ carryOnIncidents: new Map([[SESSION, { ...incident, state: 'waiting-reset' } as never]]) })
     expect(container.textContent).toContain('Agent A is out of quota')
     expect(action()).toBeUndefined()
+  })
+
+  it('restores the quota strip when Editor hides the carry-on card', () => {
+    const base = emptyWorkbench()
+    const view = { kind: 'conversation' as const, session: SESSION }
+    const main = { ...base.main, root: { kind: 'pane' as const, id: 'p1', view }, focused: 'p1' }
+    const subject = fixedSubject(main)!
+    const workbench: Workbench = { ...base, main,
+      navigation: { current: { kind: 'work', view }, back: [], forward: [] },
+      frameTools: { [subject]: { tool: 'details', mode: 'details', open: true } },
+    }
+    const store = makeStore({ workbench, layout: main, windowMode: 'editor', activeSessionKey: SESSION, usage: [spent('a')],
+      carryOnIncidents: new Map([[SESSION, { runtime: 'a', owner: 'chat', state: 'asked' } as never]]),
+    })
+    act(() => root.render(<StoreProvider store={store}>
+      <ComposerMountsProvider><NoticeStripFallback area="main" /></ComposerMountsProvider>
+    </StoreProvider>))
+    expect(container.textContent).toContain('Agent A is out of quota')
+    act(() => store.patch({ workbench: { ...workbench, frameTools: { [subject]: { tool: 'conversation', mode: 'conversation', open: true } } } }))
+    expect(container.textContent).not.toContain('Agent A is out of quota')
   })
 
   it('asks its own pane’s conversation whether an incident owns the answer, not the focused one', () => {
@@ -1557,7 +1580,7 @@ describe('the out-of-quota banner under the carry-on rule', () => {
     expect(wayOut()?.textContent).toBe('Continue with Agent B')
     // This pane's conversation is the one asking, while focus is elsewhere.
     inPane(SESSION, OTHER)
-    expect(container.textContent).toContain('Agent A is out of quota')
+    expect(container.textContent).not.toContain('Agent A is out of quota')
     expect(wayOut()).toBeUndefined()
   })
 })

@@ -140,14 +140,10 @@ export interface SeatOffer {
    * binds one model only is not this: the runtime still answers on the others.
    */
   readonly spent: boolean
-  /**
-   * Models whose own window is spent: a lane scoped to exactly that model id,
-   * the way Gemini CLI reports its quota. The runtime still answers on its
-   * other models, so only a candidate asking for one of these is passed over.
-   * A scope that is not a model id ("Opus", "Gemini Models") matches no
-   * candidate and changes nothing.
-   */
+  /** Model ids resolved from spent scopes, or exact scopes when the catalogue is unread. */
   readonly spentModels?: readonly string[]
+  /** Unattended seating requires a named model while any model is spent. */
+  readonly holdUnspecifiedModel?: true
   readonly holds?: readonly CeilingLevel[]
 }
 
@@ -220,13 +216,11 @@ export const reasonAgainst = (seat: FlowSeat, offers: readonly SeatOffer[], need
      spec that was right. */
   if (!offer.signedIn) return { kind: 'signedOut' }
   if (offer.spent) return { kind: 'spent' }
-  /* A model or effort left out, or written as null, is not asked for, so there
-     is nothing to check it against. */
   if (seat.model) {
-    if (offer.models === null) return { kind: 'modelsUnread', model: seat.model }
-    if (!offer.models.includes(seat.model)) return { kind: 'noModel', model: seat.model, available: offer.models }
+    if (offer.models !== null && !offer.models.includes(seat.model)) return { kind: 'noModel', model: seat.model, available: offer.models }
     if (offer.spentModels?.includes(seat.model)) return { kind: 'spentModel', model: seat.model }
-  }
+    if (offer.models === null) return { kind: 'modelsUnread', model: seat.model }
+  } else if (offer.holdUnspecifiedModel && offer.spentModels?.length) return { kind: 'spent' }
   /*
    * `default` is a candidate's way of asking for whatever the model already
    * runs at, never a level a catalogue lists — Cursor and ACP both drop it

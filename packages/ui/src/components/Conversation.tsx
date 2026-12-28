@@ -218,6 +218,18 @@ const installedOfferIdentity = (key: string): NoticeIdentity => {
   return { key: identity, kind: identity, lifetime: 'once' }
 }
 
+/** A sign-in made outside the app is seen when the agent is asked. Not each time the window comes back: some open a page when asked. */
+const CheckSignIn = ({ runtime }: { runtime: RuntimeId }) => {
+  const store = useStore()
+  const [checking, setChecking] = useState(false)
+  return (
+    <Button type="button" variant="outline" disabled={checking}
+      onClick={() => { setChecking(true); void store.checkSignIn(runtime).finally(() => setChecking(false)) }}>
+      {checking ? 'Checking…' : 'Check again'}
+    </Button>
+  )
+}
+
 const ConversationEmpty = ({
   height,
   onSignIn,
@@ -342,12 +354,13 @@ const ConversationEmpty = ({
             Sign in
           </Button>
         ) : (
-          <EmptyBody>
-            {external?.description ??
-              (words.signIn?.command
-                ? `Run ${words.signIn.command} in a terminal; this window updates on its own.`
-                : `Sign in to ${words.name}; this window updates on its own.`)}
-          </EmptyBody>
+          <>
+            <EmptyBody>
+              {external?.description ??
+                (words.signIn?.command ? `Run ${words.signIn.command} in a terminal, then check again.` : `Sign in to ${words.name}, then check again.`)}
+            </EmptyBody>
+            <CheckSignIn runtime={runtime.id} />
+          </>
         )}
         {installedOffer}
       </ConversationEmptyState>

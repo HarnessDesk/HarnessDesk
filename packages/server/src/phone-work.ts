@@ -299,7 +299,7 @@ export interface PhoneWorkPorts {
 /** The controls the desk honours for a phone so far. The rest are left false, and the phone leaves them out. */
 const CAPABILITIES: PhoneWorkCapabilities = {
   startSession: true, startTeam: false, reply: true, stop: true, delete: false, rename: true, archive: true, pin: true, chooseModel: false, chooseAgent: false,
-  choosePermissions: false, attach: false, undo: false, decide: true, denyWithReason: true, queue: true, changes: true, searchContent: true,
+  choosePermissions: false, attach: false, undo: false, decide: true, denyWithReason: true, cancelWithReason: true, queue: true, changes: true, searchContent: true,
 }
 
 /** How long a phone's search looks before it answers with what it found, and how long a line it sends. */
@@ -554,6 +554,8 @@ export async function phoneSessionValues(
     }
   }
   const base = await read({})
+  /** The start names a model other than the one it would take anyway. */
+  let another = false
   // A permissions switch turned on (approving everything without asking), or a choice the runtime marks with a risk that `risky` takes.
   const widens = (options: readonly ConfigOption[], id: string, value: OptionValue) => widensStart(findOption(options, id), value)
   // The most widening: a choice marked high risk. What no start made away from the desk takes from a saved default.
@@ -569,9 +571,15 @@ export async function phoneSessionValues(
   // the person's to make at the desk as well.
   if (cautious) for (const [id, value] of Object.entries(saved)) if (widens(base, id, value)) delete saved[id]
   if (choices.model !== undefined) {
-    for (const option of base) if (selector(option) || option.category === 'thought_level') delete saved[option.id]
     const model = base.find(option => option.category === 'model')
     if (!model || refuseOptionValue(model, choices.model)) return refuse('That model is not available on this desk.')
+    // Naming the model a start would take anyway changes nothing, so what was saved beside it stays. A profile brings a model of its own.
+    const recommended = recommendedOptionValues(base)
+    const profiled = base.some(option => option.category === '_profile' && !option.disabled && Boolean(saved[option.id] ?? recommended[option.id]))
+    another = profiled || (saved[model.id] ?? recommended[model.id] ?? model.currentValue) !== choices.model
+    if (another) {
+      for (const option of base) if (selector(option) || option.category === 'thought_level') delete saved[option.id]
+    }
     saved[model.id] = choices.model
   }
   if (choices.effort !== undefined) for (const option of base) if (option.category === 'thought_level') delete saved[option.id]
@@ -586,6 +594,11 @@ export async function phoneSessionValues(
   Object.assign(selectors, savedSelectors)
   const declared = Object.keys(selectors).length ? await read(selectors) : base
   validate(selectors, declared, true)
+  // A control the first answer did not have came with the model that was saved. Another model leaves its value behind.
+  if (another) for (const id of Object.keys(saved)) {
+    const now = findOption(declared, id)
+    if (!findOption(base, id) && (!now || now.category === 'thought_level')) delete saved[id]
+  }
   if (choices.effort !== undefined) {
     const option = declared.find(option => option.category === 'thought_level' && option.type === 'select')
     const value = option?.type === 'select' ? effortId(option.choices.map(choice => ({ id: choice.value })), choices.effort) : undefined

@@ -1,10 +1,10 @@
-import { lstat, opendir } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 
 import { gitFiltersOff, gitMergeDriversOff } from './git-hardening.js'
 import { readGit, streamGitFields } from './git-read.js'
 import { GIT_REASON_NAMES } from './git-reason.js'
 import { isSha } from './git-revision.js'
+import { lstat, opendir } from './plain-fs.js'
 
 export const MERGE_PREVIEW_FAILURE = 'Git could not preview the merge. No checkout files were changed.'
 const IGNORED_CHECK_FAILURE = 'Git could not check for ignored files. No checkout files were changed.'

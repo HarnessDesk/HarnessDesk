@@ -2149,6 +2149,7 @@ const Room = ({
   const entries = team?.channel ?? NO_ENTRIES
   const messaging = team?.messaging ?? true
   const problem = team?.problem ?? null
+  const record = isRecord(snapshot.goals.get(room))
 
   /* A chat window opens on the newest thing said, and stays there while new
      things are said — unless the reader has scrolled up, in which case they
@@ -2343,7 +2344,7 @@ const Room = ({
             </Text>}
             {entries.length === 0 ? !pendingApproval && (
               /* Everyone: what a Seat holds or refuses is another agent's message, never the person's. */
-              messaging && members.length > 0
+              !record && messaging && members.length > 0
                 ? <EmptyState
                     marks={members.slice(0, MARKS_SHOWN).map(one => one.brand ? <BrandMark key={one.key} brand={one.brand} size={24} /> : <AgentIcon key={one.key} size={24} />)}
                     title={members.length === 1 ? `Talk to ${nameOfMember(members[0]!)}` : 'Talk to the whole Team'}
@@ -2351,7 +2352,7 @@ const Room = ({
                   />
                 : <EmptyState
                     variant="inline" align="start"
-                    title={messaging ? 'Nothing said yet' : 'Nothing said yet. Board-only: agents may claim and signal, but not message. Turn messaging back on in Send to.'}
+                    title={record ? 'No messages' : messaging ? 'Nothing said yet' : 'Nothing said yet. Board-only: agents may claim and signal, but not message. Turn messaging back on in Send to.'}
                   />
             ) : (
               <ChannelStream
@@ -2420,12 +2421,12 @@ const Room = ({
             a restart — the person needs to know before they act on it.
             `trouble` is this surface's: the last thing you pressed did not
             land. */}
-        <div className={styles.tail}>
+        {(!record || trouble) && <div className={styles.tail}>
           {/* A failure is the conversation's own drawing for an action
               that did not land in the tail: one role, one drawing. */}
-          {problem && <ActionError>{problem}</ActionError>}
+          {!record && problem && <ActionError>{problem}</ActionError>}
           {trouble && <ActionError>{trouble}</ActionError>}
-        </div>
+        </div>}
         {/* The reading column, the same one the stream above hangs in. The
             wrapper rather than a prop: `RoomComposer` draws the shell and
             knows nothing about how wide the pane it sits in is, which is the

@@ -850,14 +850,18 @@ test('what a Run waits for says where it is answered, and what only the computer
   assert.deepEqual(made, { ...RUN_PAGE_FOR_A_BROWSER, needs: [{ ...RUN_PAGE_FOR_A_BROWSER.needs[0], session: 'agent-a:s1', request: 'approval-7' }, RUN_PAGE_FOR_A_BROWSER.needs[1]] })
 })
 
-test('a browser that can read conversations receives only the Team ask’s display fields', () => {
+test('a browser receives Team ask addresses in reads and events only with Answer enabled', () => {
   const snapshot = snapshotOf(), team = snapshot.items[0]!
   const ask = { member: 'Writer', title: 'Run a command', detail: 'cat ~/notes.txt' }
-  const from = { ...snapshot, items: [{ ...team, phase: 'needsYou', team: { ...team.team, ask: { ...ask, request: 'private-ref' } } }] }
-  const reply = browserDeskResult('workspace/read', from, ['read']) as { items: { team: { ask?: unknown } }[] }
-  assert.deepEqual(reply.items[0]!.team.ask, ask)
+  const address = { session: 'agent-a:s1', request: 'approval-7' }
+  const from = { ...snapshot, items: [{ ...team, phase: 'needsYou', team: { ...team.team, ask: { ...ask, ...address, laterField: 'later-value' } } }] }
   const browser: Device = { id: 'browser', kind: 'browser', agreed: 2, name: 'Browser', tiers: ['read'], pub: 'p', pushKey: 'k', kid: 1, createdAt: 1, lastSeenAt: null }
-  assert.deepEqual(browserSurface(browser).event?.('workspace', from, browser), reply)
+  for (const answer of [false, true]) {
+    const device: Device = { ...browser, tiers: answer ? ['read', 'answer'] : ['read'] }
+    const reply = browserDeskResult('workspace/read', from, device.tiers) as { items: { team: { ask?: unknown } }[] }
+    assert.deepEqual(reply.items[0]!.team.ask, answer ? { ...ask, ...address } : ask)
+    assert.deepEqual(browserSurface(device).event?.('workspace', from, device), reply)
+  }
   assert.equal('ask' in browserWorkSnapshot(from).items[0]!.team!, false)
 })
 

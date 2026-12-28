@@ -1174,6 +1174,8 @@ export interface RuntimeObservations {
     readonly signInFlows?: readonly AuthMethod['flow'][]
   }
   readonly info?: Pick<RuntimeInfo, 'version' | 'capabilities'>
+  /** The agent's last answer about a sign-in was a refusal; see `AgentRuntime.awaitsSignIn`. */
+  readonly signInRefused?: boolean
   /**
    * The version of the agent process the host last launched. Read before the
    * agent has started again, so a page that depends on how this build behaves
@@ -1307,7 +1309,17 @@ export interface AgentRuntime {
    * re-read that never occurred: the same cached list came back, the skill
    * stayed unread, and nothing on screen said why.
    */
-  refreshCatalog?(): Promise<CatalogRefresh>
+  refreshCatalog?(request?: {
+    /** Nobody asked for this one: what is still good may be kept rather than asked for anew. */
+    readonly background?: boolean
+  }): Promise<CatalogRefresh>
+  /** A person asked again what is on offer: what was kept about new conversations is not used at the next start. */
+  forgetNewSessionDefaults?(): void
+  /**
+   * The agent's last answer was that it needs a sign-in. Until the person signs in, asks again or sends it something,
+   * the host neither starts it nor asks it anything: some agents open their sign-in page each time.
+   */
+  awaitsSignIn?(): boolean
   /**
    * Definitions this agent read and refused, with its reason for each.
    *
@@ -1418,11 +1430,13 @@ export interface AgentRuntime {
    * `fresh` reads from new-session defaults without inheriting or changing a
    * retained composer draft. Stateful adapters use a separate silent probe;
    * stateless adapters already satisfy this and may ignore the request.
+   * `starting` reads for a conversation somebody is starting now, so an agent
+   * that waits for a sign-in is asked again (`awaitsSignIn`).
    */
   defaultSessionOptions?(
     cwd?: string,
     values?: Readonly<Record<string, OptionValue>>,
-    request?: { readonly fresh: boolean },
+    request?: { readonly fresh?: boolean; readonly starting?: boolean },
   ): Promise<readonly ConfigOption[]>
   getAccount(): Promise<AccountStatus>
   /** A passive read may reuse a recent account observation when refreshing the live source is costly. */

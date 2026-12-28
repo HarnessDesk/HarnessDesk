@@ -130,7 +130,7 @@ test('a caller who moves during the save cannot claim an identically numbered ca
   const moved = r.team.joinRoom(second, runtime, contender.sessionId)
   gate.accept()
   await Promise.all([release, moved])
-  assert.match(await take.catch((error: Error) => error.message), /left this room|not in a room/i)
+  assert.match(await take.catch((error: Error) => error.message), /left this room|not on a Team/i)
   assert.equal(r.team.stateFor(second).intents[0]?.claim, null)
 })
 

@@ -42,15 +42,18 @@ const standing = word<UsageStandingStatus>('ready', 'low', 'short', 'out', 'over
 
 // ------------------------------------------------------------------- the snapshot and the lists
 
-const teamAsk = shape<PhoneTeamAsk>({ member: str, title: str, detail: maybe(str) })
-const deskItem: Cut<BrowserDeskItem> = value => {
+const teamAsk = shape<Omit<PhoneTeamAsk, 'session' | 'request'>>({ member: str, title: str, detail: maybe(str) })
+const teamAskAddress = shape<Required<Pick<PhoneTeamAsk, 'session' | 'request'>>>({ session: str, request: str })
+const deskItem = (value: unknown, mayAnswer = false): BrowserDeskItem | undefined => {
   const row = browserItem(value), from = record(value)
   if (!row || !from) return undefined
   const more = shape<Pick<BrowserDeskItem, 'agent' | 'stage' | 'unread' | 'pinned' | 'canArchive' | 'startedAt'>>({
     agent: maybe(agent('model')), stage: maybe(stage), unread: maybe(bool), pinned: maybe(bool), canArchive: maybe(one => one === false ? false : undefined), startedAt: maybe(num),
   })(from)
-  const ask = row.kind === 'team' && row.phase === 'needsYou' ? teamAsk(record(from['team'])?.['ask']) : undefined
-  return { ...row, ...more, ...(ask ? { team: { ...row.team, ask } } : {}) }
+  const preview = row.kind === 'team' && row.phase === 'needsYou' ? record(from['team'])?.['ask'] : undefined
+  const ask = teamAsk(preview)
+  const address = ask && mayAnswer ? teamAskAddress(preview) : undefined
+  return { ...row, ...more, ...(ask ? { team: { ...row.team, ask: { ...ask, ...address } } } : {}) }
 }
 const model = shape<PhoneModelChoice>({ id: str, name: str, hint: str, efforts: list(effort), fast: bool })
 const agentChoice = byAgent(shape<BrowserAgentChoice>({
@@ -76,7 +79,7 @@ const allowance = byAgent(shape<BrowserAllowance>({
 }))
 const capabilities = shape<BrowserCapabilities>({
   startSession: bool, startFlow: maybe(bool), steer: maybe(bool), queueNow: maybe(bool), tasks: maybe(bool), markUnread: maybe(bool), findings: maybe(bool), checkRetry: maybe(bool),
-  attach: bool, chooseModel: bool, chooseAgent: bool, choosePermissions: bool, denyWithReason: maybe(bool), searchContent: maybe(bool),
+  attach: bool, chooseModel: bool, chooseAgent: bool, choosePermissions: bool, denyWithReason: maybe(bool), cancelWithReason: maybe(bool), searchContent: maybe(bool),
 })
 
 const grantsOf = (tiers: readonly PhoneTier[]): BrowserGrants => ({ start: tiers.includes('run'), answer: tiers.includes('answer') })
@@ -89,12 +92,13 @@ export const browserDeskSnapshot = (snapshot: unknown, tiers: readonly PhoneTier
   const projects = list(str)(from['projects']) ?? []
   const projectChoices = list(projectChoice)(from['projectChoices'])
   return {
-    deskName: str(from['deskName']) ?? '', may, items: list(deskItem)(from['items']) ?? [], projects,
+    deskName: str(from['deskName']) ?? '', may, items: list(value => deskItem(value, may.answer))(from['items']) ?? [], projects,
     ...(projectChoices ? { projectChoices } : {}),
     agents: list(agentChoice)(from['agents']) ?? [], ...(defaults ? { startDefaults: defaults } : {}), ...(usage ? { usage } : {}), ...(from['usageLoading'] === true ? { usageLoading: true } : {}),
     // The phones' switch for starting a Flow is not this browser's: its own row says whether it may.
     // A reason goes to the agent as a message of its own, so a browser gives one only where it may do both.
-    capabilities: { ...able, startFlow: projects.length > 0, denyWithReason: able.denyWithReason === true && may.start && may.answer },
+    capabilities: { ...able, startFlow: projects.length > 0, denyWithReason: able.denyWithReason === true && may.start && may.answer,
+      cancelWithReason: able.cancelWithReason === true && may.start && may.answer },
   }
 }
 const sessionsPage = shape<BrowserSessionsPage>({ items: list(deskItem), nextCursor: orNull(str) })

@@ -118,7 +118,7 @@ export interface PhoneWorkspacePorts {
   readonly teams: () => Promise<readonly PhoneTeamInput[]>
   /** Why a Team needs its person, in one sentence (who is asking, or why its run stopped); null when nothing says. */
   readonly teamWaiting?: (goal: string, nameOf?: (runtime: string, sessionId: string) => string | undefined) => string | null
-  readonly teamMemberAsk?: (runtime: RuntimeId, id: SessionId) => Omit<PhoneTeamAsk, 'member'> | undefined
+  readonly teamMemberAsk?: (runtime: RuntimeId, id: SessionId) => Omit<PhoneTeamAsk, 'member' | 'session'> | undefined
   readonly reports: () => Promise<readonly UsageReport[]>
   readonly ledger: (query: LedgerQuery) => Promise<LedgerReport>
   /** The Lead's name and the chats it directs (`runtime:session`); null while no Lead runs here. */
@@ -691,6 +691,7 @@ export class PhoneWorkspace {
     const waiting = stageReason === 'flow-consent' ? 'Review a Flow step. Continue on desktop.' : row.status === 'needs-you' ? scrub(this.#ports.teamWaiting?.(input.view.goal.id, nameOf) ?? cardAsk(input.view) ?? '', 160) : ''
     const asking = row.status === 'needs-you' ? members.find(member => member.waiting && member.readable !== false) : undefined
     const ask = asking && this.#ports.teamMemberAsk?.(asking.session.runtime, asking.session.id)
+    const session = asking && ask?.request ? `${asking.session.runtime}:${asking.session.id}` : undefined
     return {
       stage, stageReason, id: row.id, kind: 'team', title: row.title, ...(row.project ? { project: row.project } : {}), phase, line,
       ...(inactive ? { phase: 'done' as const, line: 'Idle' } : {}),
@@ -705,7 +706,7 @@ export class PhoneWorkspace {
         spent: micros(row.cost ?? 0),
         ...(step ? { step } : {}),
         ...(waiting ? { waiting } : {}),
-        ...(asking && ask ? { ask: { member: scrub(asking.name ?? asking.title, 60) || 'Team member', ...ask } } : {}),
+        ...(asking && ask ? { ask: { member: scrub(asking.name ?? asking.title, 60) || 'Team member', ...ask, ...(session ? { session } : {}) } } : {}),
         ...(owned?.accepted && row.status === 'ready' && !lead?.wrapsOnDesk?.(input.view.goal.id) ? { canWrap: true as const } : {}),
         ...(owned && lead?.relayed?.has(input.view.goal.id) ? { relayed: true as const } : {}),
       },

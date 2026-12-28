@@ -72,8 +72,8 @@ export interface ConsultPort {
   delegateOf?(runtime: string, sessionId: string): 'any' | readonly string[]
   seat(id: string): SeatRecord | null
   spendAsk(run: string, seat: string, times: number): Promise<number | null>
-  /** The trigger gate by Goal; ok for a Goal no trigger opened. */
-  beforeDispatch(goal: string): Promise<{ readonly ok: true } | { readonly ok: false; readonly detail: string }>
+  /** The trigger gate by Goal, with the opened consult when checking its allowance before send. */
+  beforeDispatch(goal: string, consult?: OpenedConsult): Promise<{ readonly ok: true } | { readonly ok: false; readonly detail: string }>
   runtime(id: string): RuntimeInfo | null
   /**
    * Opens the consult hidden, ephemeral and asking for the read ceiling, in
@@ -354,9 +354,8 @@ export class ConsultPlane implements AgentsEngine {
       const key = meter ? await this.#within(controller.signal, meter) : null
       // The turn's start is on the meter before the question goes.
       if (key) await this.#within(controller.signal, this.port.meteredStart(seat.goal, key, this.port.now()))
-      // Money again, last thing before the question goes: the read that put the turn's start on the
-      // meter may have found the caller's Goal over its cap, and nothing is sent past it.
-      const still = await this.#within(controller.signal, this.port.beforeDispatch(seat.goal))
+      // The meter may have found the Goal over its cap. Check it and the consult's own allowance before sending.
+      const still = await this.#within(controller.signal, this.port.beforeDispatch(seat.goal, seat.trigger ? consult : undefined))
       if (!still.ok) throw refused('askBudget', still.detail)
       // 8. Ask, and wait for the one turn.
       const text = [CONSULT_PROMPT, input.question, ...(input.context ? [input.context] : [])].join('\n\n')

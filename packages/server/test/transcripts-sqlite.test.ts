@@ -1463,6 +1463,18 @@ test('a conversation whose latest turn was stopped still reads stopped from a ne
   assert.equal(store.lastTurnStopped(stopped.runtime, stopped.id), false, 'a turn after the stop clears it')
 })
 
+test('replay can extend the output of a command that finished during Stop', async t => {
+  const { store } = await fixture(t)
+  const command = {
+    id: itemId('finished'), type: 'command', command: 'sleep 60', cwd: '/w',
+    origin: 'agent', actions: [], status: 'completed', exitCode: 0, output: 'First line',
+  } as const
+  const stopped: Turn = { ...turn('t1', [command]), status: 'interrupted', interruptedItems: [command.id] }
+  const original = session([stopped])
+  const replay = session([{ ...stopped, items: [{ ...command, output: 'First line\nLast line' }] }])
+  assert.deepEqual(store.enrichReplay(replay, original).turns[0]!.items, replay.turns[0]!.items)
+})
+
 for (const mode of ['title', 'delta', 'partial', 'base-next', 'external', 'generation', 'epoch', 'protect', 'base-change'] as const) {
   test(`a post-commit generation settle ${mode === 'title' || mode === 'delta' || mode === 'partial' || mode === 'base-next' ? `keeps current ${mode}` : `protects ${mode}`}`, async t => {
     const home = await mkdtemp(join(tmpdir(), 'hd-commit-linearization-'))

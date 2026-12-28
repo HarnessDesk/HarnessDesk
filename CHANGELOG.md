@@ -9,6 +9,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 This beta is repairs. We used HarnessDesk to work on HarnessDesk, from the Mac, a browser and a phone, with up to ten conversations at once, and fixed what got in the way. If you are on an earlier beta with Updates to get set to Beta, it arrives by itself.
 
+- **Your projects stay after the Mac restarts.** At some restarts macOS gives its disk another number, and HarnessDesk then took every saved folder for a different one: projects and their conversations read as gone. They come back by themselves, also the ones already marked gone. A check, attachment or trigger you allowed may ask again after such a restart.
 - **What an agent types in its browser stays in its browser**, forms inside a page included. When you stop the agent, it types nothing more. On a busy computer its words also stay behind the key it pressed before them.
 - **When an agent reloads the page in its browser, only that page reloads.** The whole HarnessDesk window did, and a message you were writing was cut off where you were. An agent can no longer close the app from there either.
 - **Dex keeps going when Codex pauses to wait.** With a current Codex, Dex could hand out work and then stop for good, saying its agent tried to do something other than manage.

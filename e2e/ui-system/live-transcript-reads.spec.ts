@@ -56,14 +56,21 @@ test('Jump to latest leaves the first lines in view as a focused snippet grows',
   await page.keyboard.press('Tab')
   await expect(snippet).toBeFocused()
   await expect(transcript).toHaveAttribute('data-following-end', '')
-  const bottom = () => transcript.evaluate(el => el.getBoundingClientRect().bottom)
-  const firstLine = () => snippet.evaluate(el => el.getBoundingClientRect().top)
-  const before = await firstLine(), edge = await bottom()
+  const position = () => snippet.evaluate(el => {
+    const view = el.closest('[data-live-transcript]')!
+    const bounds = view.getBoundingClientRect()
+    const top = el.getBoundingClientRect().top - bounds.top
+    // Thinking can appear during a pause and disappear when the reply resumes.
+    const workHeight = view.querySelector('[data-testid="turn-work"]')?.getBoundingClientRect().height ?? 0
+    return { top, offset: top - workHeight, height: bounds.height }
+  })
+  const before = await position()
   await reply(start + '\necho next'.repeat(70))
   await expect(page.getByRole('button', { name: 'Jump to latest' })).toBeVisible()
   await expect(snippet).toBeFocused()
-  expect(before - await firstLine()).toBeLessThanOrEqual(edge - await bottom() + 1)
-  expect(await firstLine()).toBeGreaterThanOrEqual(await transcript.evaluate(el => el.getBoundingClientRect().top))
+  const after = await position()
+  expect(before.offset - after.offset).toBeLessThanOrEqual(before.height - after.height + 1)
+  expect(after.top).toBeGreaterThanOrEqual(0)
 })
 
 test('a wide code block keeps keyboard scrolling when a list rewraps', async ({ page }) => {

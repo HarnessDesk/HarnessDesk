@@ -1,4 +1,4 @@
-import { DEFAULT_LANE_PREFERENCES, parseClientMessage } from '@harnessdesk/protocol'
+import { DEFAULT_LANE_PREFERENCES, parseClientMessage, sameWorkspaceFolderIdentity } from '@harnessdesk/protocol'
 import { projectActionFolder } from '../lib/chats'
 import type { TransportEvents } from '../lib/transport'
 import { AppStore, type AppSnapshot } from '../state/store'
@@ -41,7 +41,7 @@ export const frameDestinationStore = (fixture: AppStore, { workspaceOutsideGit =
     if (method === 'workspace/verifyFolder') {
       const { folder } = params as HostParams<'workspace/verifyFolder'>
       const known = projectActionFolder(store.getSnapshot(), folder.path)
-      return known?.path === folder.path && (folder.identity === undefined || folder.identity === known.identity)
+      return known?.path === folder.path && (folder.identity === undefined || sameWorkspaceFolderIdentity(folder.identity, known.identity))
     }
     if (method === 'simulator/state') return fixture.readSimulator()
     if (method === 'simulator/setDefault') return fixture.setDefaultSimulator((params as HostParams<'simulator/setDefault'>).udid)

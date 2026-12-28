@@ -7,14 +7,9 @@ import { useSnapshot, useStore } from '../state/context'
 import { panes } from '../state/layout'
 import { mountedViews } from '../state/workbench'
 import { sessionLabel } from '../lib/sessions'
+import { storageSize as bytes } from '../lib/storage-size'
 import { DiscardWorktree } from './DiscardWorktree'
 
-const bytes = (value: number): string => {
-  const units = ['B', 'KB', 'MB', 'GB', 'TB']
-  let step = 0
-  while (value >= 1024 && step < units.length - 1) { value /= 1024; step++ }
-  return `${new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(value)} ${units[step]}`
-}
 const countOf = (count: number): string => `${count} ${count === 1 ? 'worktree' : 'worktrees'}`
 const inventoryTitle = (row: StorageKeptWorktree): string => row.reason ?? (row.changes
   ? `${row.changes.modified} modified, ${row.changes.untracked} untracked, ${row.changes.ignoredCount} ignored entries` : 'Review the worktree before discarding it.')

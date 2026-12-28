@@ -1,7 +1,7 @@
-import { readdir, lstat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { StorageUsage } from '@harnessdesk/protocol'
 import type { SessionIndex } from './session-index.js'
+import { lstat, readdir } from './plain-fs.js'
 import { diskBytes } from './storage-walk.js'
 
 /** One lazy background measurement per host, explicitly invalidated after cleanup. */

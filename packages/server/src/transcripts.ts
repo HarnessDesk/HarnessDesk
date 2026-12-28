@@ -16,14 +16,14 @@ import type {
   AgentItem,
   TurnInsightContext,
 } from '@harnessdesk/protocol'
-import { PendingTranscript, canonicalTranscriptBody, isNoticeTurn, namingOpeningOf, preserveDeskContext, preserveNoticeItems, reduceSession, typedUserText } from '@harnessdesk/protocol'
+import { PendingTranscript, canonicalTranscriptBody, isNoticeTurn, namingOpeningOf, preserveDeskContext, preserveNoticeItems, reduceSession, stepWasStopped, typedUserText } from '@harnessdesk/protocol'
 
 import { DurableReadback, decodeBody, durableStateIdentity, InvalidTranscriptBodyError, NewerTranscriptFormatError, readTranscriptFacts, TranscriptDatabase, TOOL_INDEX_CAP } from './transcript-database.js'
 import { DailySessionSnapshots } from './session-snapshots.js'
 import { publicationsIn, withPublications } from './publications.js'
 import { mergeReplayItem } from './replay-item.js'
 import { cutTurn, isCutOff } from './cut-turn.js'
-import { reconcileProseReplay } from './reconcile-prose.js'
+import { isReplayOfNotice, reconcileProseReplay } from './reconcile-prose.js'
 
 const SEARCH_TIME = 3000
 const SEARCH_SLICE = 10
@@ -371,8 +371,7 @@ export class TranscriptStore {
         const matches = held[0]!.items.filter(candidate => candidate.id === item.id)
         if (matches.length !== 1) return item
         const previous = matches[0]!
-        const notice = previous.type === 'notice' && item.type === 'userMessage' && item.content.length === 1 &&
-          item.content[0]?.type === 'text' && item.content[0].text === previous.text
+        const notice = isReplayOfNotice(previous, item)
           ? preserveNoticeItems([item], [previous], true)[0] ?? item : item
         const classified = preserveDeskContext([notice], [previous])[0] ?? notice
         return classified.startedAt === undefined && previous.startedAt !== undefined
@@ -1340,7 +1339,7 @@ export class TranscriptStore {
             // A call is kept as a tool call (`result`) or, once projected, as
             // a command (`output`): either way the recorded output stands.
             const field = item.type === 'toolCall' ? 'result' : item.type === 'command' ? 'output' : null
-            if (!field || !stopped.has(String(item.id))) return item
+            if (!field || !stopped.has(String(item.id)) || !stepWasStopped(item, kept)) return item
             const saved = recordedResult(String(item.id)) as Record<string, unknown> | undefined
             const recorded = saved?.['type'] === item.type ? saved[field] : undefined
             const replayed = (item as unknown as Record<string, unknown>)[field]

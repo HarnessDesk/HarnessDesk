@@ -196,5 +196,5 @@ test('a card that a third plugin’s hook raised still says whose tool the calle
   assert.match(await d.use('word-count', 'publish_midway'), /^yes true/)
   const [raised] = d.asked
   assert.match(raised!.reason, /^Asked by Release, through Word count\. Guard waits for your say/)
-  assert.equal(raised!.facts?.find((fact) => fact.label === 'Tool provider')?.value, 'Word count')
+  assert.equal(raised!.facts?.find((fact) => fact.label === 'Provided by')?.value, 'Word count')
 })

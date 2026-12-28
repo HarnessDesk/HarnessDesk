@@ -1,14 +1,11 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 
-import '../../styles/app.css'
 import { Explorer } from './Explorer'
+import '../../styles/app-cascade'
 
 /**
  * The explorer's entry, separate from the app's.
- *
- * It pulls in `app.css` — the same stylesheet the product loads — so the
- * system is documented under exactly the cascade it ships under.
  *
  * What it loads eagerly holds no store, no transport and no session: a
  * primitive that needs those is not a primitive. The whole-screen surfaces do
