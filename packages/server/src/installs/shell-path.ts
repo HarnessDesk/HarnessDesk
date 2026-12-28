@@ -46,12 +46,13 @@ import { runForOutput } from './run.js'
  * leave it. See `run.ts`, which owns the discipline.
  */
 const runShell =
-  (timeoutMs: number, startPath?: string) =>
+  (timeoutMs: number, startEnv?: Readonly<Record<string, string>>) =>
   async (shell: string, args: readonly string[]): Promise<string> => {
     const result = await runForOutput(shell, args, {
       timeoutMs,
-      // A profile that waits on a terminal must not wait on this process.
-      env: { TERM: 'dumb', HARNESSDESK_SHELL_PROBE: '1', ...(startPath === undefined ? {} : { PATH: startPath }) },
+      // A profile that waits on a terminal must not wait on this process. An environment the caller gave is
+      // the whole of it: a profile is then read as a new terminal would read it, with nothing added.
+      ...(startEnv ? { baseEnv: startEnv } : { env: { TERM: 'dumb', HARNESSDESK_SHELL_PROBE: '1' } }),
     })
     return result.stdout
   }
@@ -100,8 +101,8 @@ export interface ShellPathOptions {
   /** Lists a directory's entries, for version-manager trees like nvm's. */
   readonly list?: (path: string) => readonly string[]
   readonly timeoutMs?: number
-  /** The PATH the shell is started with, when it must not be this process's own. */
-  readonly startPath?: string
+  /** The whole environment the shell is started with, when none of this process's may be carried into it. */
+  readonly startEnv?: Readonly<Record<string, string>>
 }
 
 const DELIMITER = '__HARNESSDESK_PATH__'
@@ -166,7 +167,7 @@ const shellOf = (options: ShellPathOptions): string | null => {
 export const loginShellPath = async (options: ShellPathOptions = {}): Promise<string | null> => {
   const shell = shellOf(options)
   if (!shell) return null
-  const run = options.run ?? runShell(options.timeoutMs ?? 5_000, options.startPath)
+  const run = options.run ?? runShell(options.timeoutMs ?? 5_000, options.startEnv)
   try {
     return pathFromProbe(await run(shell, shellArgs(shell)))
   } catch {

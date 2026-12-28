@@ -13,13 +13,14 @@
  *
  * - **A folder the person owns, never an administrator's password.** The
  *   launcher goes in `~/.local/bin`, or `~/bin`, whichever is already on the
- *   PATH their login shell builds (asked of the shell, started from the PATH a
- *   new terminal starts from: see `terminalStartPath`). Not `/usr/local/bin`,
+ *   PATH their login shell builds (asked of the shell, started as a new
+ *   terminal would start it: see `terminalStartEnv`). Not `/usr/local/bin`,
  *   which needs an administrator; not a version manager's or a package
  *   manager's folder, which the manager rewrites and which moves under a
  *   version change. When neither is on PATH it is installed in `~/.local/bin`
  *   anyway, and the dialog says exactly where it is and the one line that puts
- *   that folder on PATH. No shell file is ever edited: those are the person's.
+ *   that folder on PATH; when the PATH is in doubt it says only where it is.
+ *   No shell file is ever edited: those are the person's.
  * - **Never overwrite a `harnessdesk` that is not ours.** Ours is recognised by
  *   a marker on the second line and by nothing else. A file, a folder or a link
  *   of anyone else's is left exactly as it is, in either candidate folder, and
@@ -605,18 +606,35 @@ export const removeLauncher = ({ home, hooks = {} }) => {
   return { status: 'absent' }
 }
 
+/** What the system gives a terminal before any profile runs: who and where the person is, and their session. */
+const TERMINAL_VARIABLE = /^(?:HOME|USER|LOGNAME|SHELL|TMPDIR|LANG|LC_\w+|XDG_\w+|SSH_AUTH_SOCK|DISPLAY|WAYLAND_DISPLAY|DBUS_SESSION_BUS_ADDRESS)$/
+
 /**
- * The PATH a new terminal starts from, before the person's profile adds to it.
+ * The environment a new terminal begins with, or null when this app cannot know it.
  *
- * The app adds folders to its own PATH so that agents are found. A shell
- * started with that reports folders the person's terminal does not have, and a
- * profile that adds a folder only when it is missing leaves it where the app
- * put it, which changes which command comes first. A Mac terminal starts from
- * the system's default, however this app was started. Elsewhere it is the PATH
- * the app was started with (`launchPath`).
+ * Never the app's own. It adds folders to its PATH so that agents are found,
+ * and one started from a terminal inherits that terminal's variables: a
+ * profile that runs once, guarded by a variable, then skips its lines, and the
+ * shell reports a PATH no new terminal has. So only what the system itself
+ * gives is carried over. A Mac terminal starts from the system's default PATH,
+ * however this app was started. Elsewhere it starts from the session's, which
+ * this app has only when the session started it: started from a terminal
+ * (which sets TERM), there is no telling, and nothing is said of the PATH.
  */
-export const terminalStartPath = ({ platform, launchPath }) =>
-  platform === 'darwin' ? '/usr/bin:/bin:/usr/sbin:/sbin' : launchPath
+export const terminalStartEnv = ({ platform, env }) => {
+  const mac = platform === 'darwin'
+  if (!mac && env['TERM'] !== undefined) return null
+  const path = mac ? '/usr/bin:/bin:/usr/sbin:/sbin' : env['HARNESSDESK_LAUNCH_PATH']
+  if (!path) return null
+  const given = Object.entries(env).filter(([name, value]) => value !== undefined && TERMINAL_VARIABLE.test(name))
+  return { ...Object.fromEntries(given), TERM: 'xterm-256color', PATH: path }
+}
+
+/** The PATH of a new terminal, asked of the person's shell through `ask`; null when it is in doubt. */
+export const newTerminalPath = async ({ platform, env, ask }) => {
+  const startEnv = terminalStartEnv({ platform, env })
+  return startEnv ? ask({ startEnv }) : null
+}
 
 /**
  * The one line that puts a folder on PATH, in the person's own shell's words,
@@ -647,24 +665,21 @@ const shadowedCommandAdvice = (path, loginPath) => {
  * starts now if it starts anything, and the one line to add.
  */
 const notOnPath = (path, { home, shell }, loginPath) => {
-  const advice = pathAdvice({ dir: dirname(path), home, shell })
+  const { file, line } = pathAdvice({ dir: dirname(path), home, shell })
+  const how = file ? `add this line to ${file} and open a new terminal window:` : 'run this once in a terminal:'
   const first = firstCommandOnPath(entriesOf(loginPath))
   const lines = [
     `It is at ${tildify(path, home)}, and that folder is not on your PATH.`,
     ...(first && !samePath(first, path) ? [`${COMMAND_NAME} now starts ${first}.`] : []),
-    `To run it as ${COMMAND_NAME}, ${howToAdd(advice)}`,
+    `To run it as ${COMMAND_NAME}, ${how}`,
     '',
-    advice.line,
+    line,
   ]
-  return { detail: lines.join('\n'), line: advice.line }
+  return { detail: lines.join('\n'), line }
 }
 
-const howToAdd = ({ file }) =>
-  file ? `add this line to ${file} and open a new terminal window:` : 'run this once in a terminal:'
-
 const installedDialog = (result, where, loginPath) => {
-  const { home, shell } = where
-  const shown = tildify(result.path, home)
+  const shown = tildify(result.path, where.home)
   if (result.onPath === true) {
     const detail = shadowedCommandAdvice(result.path, loginPath) ?? `Run ${COMMAND_NAME} in a terminal to use it. It is at ${shown}.`
     return { request: dialog('The command-line tool is installed', detail) }
@@ -676,14 +691,8 @@ const installedDialog = (result, where, loginPath) => {
       copy: missing.line,
     }
   }
-  const advice = pathAdvice({ dir: result.dir, home, shell })
-  const lines = [
-    `It is at ${shown}. HarnessDesk could not read your shell’s PATH to check whether that folder is on it.`,
-    `If ${COMMAND_NAME} is not found, ${howToAdd(advice)}`,
-    '',
-    advice.line,
-  ]
-  return { request: dialog('The command-line tool is installed', lines.join('\n'), ['OK', 'Copy Line']), copy: advice.line }
+  // The PATH is in doubt, so nothing is said of it: the file's own path runs wherever it is.
+  return { request: dialog('The command-line tool is installed', `It is at ${shown}. Run it by that path in a terminal.`) }
 }
 
 /** A second run: what is there and what runs, with the way out. */

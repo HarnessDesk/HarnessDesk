@@ -296,7 +296,8 @@ runs, start a flow, watch it, stop it, and answer the cards it addressed to
 you. Choose **HarnessDesk › Install command-line tool…** in the app's menu to
 install the launcher. If its folder is not on your `PATH` yet, the dialog gives
 you the one line to add. If another `harnessdesk` comes first, the dialog names
-it. The tool needs no separate Node install and never asks for a password.
+it. If the app cannot tell what your terminal's `PATH` is, it says only where the
+file is. The tool needs no separate Node install and never asks for a password.
 [cli.md](cli.md) has every command, flag and exit code.
 
 ## Plugins

@@ -35,7 +35,8 @@ import {
   removeLauncher,
   replaceLauncher,
   targetOf,
-  terminalStartPath,
+  newTerminalPath,
+  terminalStartEnv,
 } from './cli-install.mjs'
 
 /**
@@ -966,7 +967,8 @@ const askingZsh = async (profile) => {
   process.env['HOME'] = home
   process.env['ZDOTDIR'] = home
   process.env['PATH'] = `${home}/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin`
-  const ask = () => loginShellPath({ env: { SHELL: '/bin/zsh' }, startPath: '/usr/bin:/bin:/usr/sbin:/sbin', timeoutMs: 20_000 })
+  const ask = () => newTerminalPath({ platform: 'darwin', env: process.env,
+    ask: (options) => loginShellPath({ ...options, env: { SHELL: '/bin/zsh' }, timeoutMs: 20_000 }) })
   const restore = () => {
     for (const [name, value] of Object.entries(before)) {
       if (value === undefined) delete process.env[name]
@@ -1001,15 +1003,45 @@ test('a profile that adds ~/.local/bin only when it is missing is read as a new 
   assert.equal(dialogs[0].detail, 'Run harnessdesk in a terminal to use it. It is at ~/.local/bin/harnessdesk.')
 })
 
-test('a new terminal starts from the system’s PATH on a Mac, and from the session’s elsewhere', () => {
-  assert.equal(terminalStartPath({ platform: 'darwin', launchPath: '/added:/usr/bin' }), '/usr/bin:/bin:/usr/sbin:/sbin')
-  assert.equal(terminalStartPath({ platform: 'linux', launchPath: '/session/bin:/usr/bin' }), '/session/bin:/usr/bin')
-  assert.equal(terminalStartPath({ platform: 'linux', launchPath: undefined }), undefined)
+// What Home Manager and Nix write into a profile: skip it when a parent has already run it.
+test('a profile that runs once by a variable is read although this app inherited the variable', NO_ZSH, async (t) => {
+  const { home, ask, restore } = await askingZsh(() =>
+    'if [ -z "$__HD_SESSION_SOURCED" ]; then export __HD_SESSION_SOURCED=1; export PATH="$HOME/.local/bin:$PATH"; fi\n')
+  t.after(restore)
+  process.env['__HD_SESSION_SOURCED'] = '1'
+  t.after(() => delete process.env['__HD_SESSION_SOURCED'])
+  const { tool, dialogs } = rig({ home, loginPath: ask })
+
+  assert.equal((await tool.run()).outcome, 'installed')
+  assert.equal(dialogs[0].detail, 'Run harnessdesk in a terminal to use it. It is at ~/.local/bin/harnessdesk.')
 })
 
-test('the shell asks for that PATH, remembered before anything adds to it and carried across a restart', () => {
+test('a new terminal begins with the system’s own variables, and none of this app’s', () => {
+  const app = { HOME: '/home/jane', USER: 'jane', LOGNAME: 'jane', SHELL: '/bin/zsh', LANG: 'en_US.UTF-8', LC_CTYPE: 'UTF-8',
+    TMPDIR: '/tmp/jane', SSH_AUTH_SOCK: '/tmp/agent', PATH: '/added:/usr/bin', HARNESSDESK_LAUNCH_PATH: '/session/bin:/usr/bin',
+    HARNESSDESK_HOME: '/home/jane/desk', ELECTRON_RUN_AS_NODE: '1', NODE_OPTIONS: '--x', ZDOTDIR: '/elsewhere', __HD_SESSION_SOURCED: '1' }
+  const system = { HOME: '/home/jane', USER: 'jane', LOGNAME: 'jane', SHELL: '/bin/zsh', LANG: 'en_US.UTF-8', LC_CTYPE: 'UTF-8',
+    TMPDIR: '/tmp/jane', SSH_AUTH_SOCK: '/tmp/agent', TERM: 'xterm-256color' }
+  // A Mac terminal begins the same however this app was started.
+  for (const env of [app, { ...app, TERM: 'xterm' }]) {
+    assert.deepEqual(terminalStartEnv({ platform: 'darwin', env }), { ...system, PATH: '/usr/bin:/bin:/usr/sbin:/sbin' })
+  }
+  assert.deepEqual(terminalStartEnv({ platform: 'linux', env: app }), { ...system, PATH: '/session/bin:/usr/bin' })
+})
+
+test('where this app cannot know what a terminal begins with, the shell is not asked', async () => {
+  const session = { HOME: '/home/jane', SHELL: '/bin/zsh', HARNESSDESK_LAUNCH_PATH: '/usr/bin' }
+  // Elsewhere than a Mac, an app started from a terminal holds that terminal's PATH, not the session's.
+  for (const env of [{ ...session, TERM: 'xterm' }, { HOME: '/home/jane', SHELL: '/bin/zsh' }]) {
+    let asked = 0
+    assert.equal(await newTerminalPath({ platform: 'linux', env, ask: async () => { asked += 1; return '/usr/bin' } }), null)
+    assert.equal(asked, 0)
+  }
+})
+
+test('the shell is asked for that PATH, and the launch’s own is remembered before anything adds to it', () => {
   const source = readFileSync(new URL('./main.mjs', import.meta.url), 'utf8')
-  assert.match(source, /loginShellPath\(\{ startPath: terminalStartPath\(\{ platform: process\.platform, launchPath: process\.env\['HARNESSDESK_LAUNCH_PATH'\] \}\) \}\)/)
+  assert.match(source, /loginPath: \(\) => newTerminalPath\(\{ platform: process\.platform, env: process\.env, ask: loginShellPath \}\)/)
   const remembered = source.indexOf("process.env['HARNESSDESK_LAUNCH_PATH'] ??= process.env['PATH']")
   assert.ok(remembered !== -1 && remembered < source.indexOf('createDefaultHost({'))
 })
@@ -1037,16 +1069,19 @@ test('when the folder is not on PATH the dialog gives the one line, and Copy Lin
   assert.deepEqual(declined.copied, [], 'nothing is copied unless it was asked for')
 })
 
-test('a login shell that does not answer is said, and the install still happens', async () => {
+test('when the PATH is in doubt the dialog says where the file is and nothing about the PATH', async () => {
   for (const loginPath of [async () => null, async () => { throw new Error('the shell hung') }]) {
     const { home, tool, dialogs } = rig({ loginPath })
     const result = await tool.run()
     assert.equal(result.outcome, 'installed')
     assert.equal(existsSync(COMMAND(home)), true)
-    assert.equal(dialogs[0].message, 'The command-line tool is installed')
-    assert.match(dialogs[0].detail, /could not read your shell’s PATH/)
-    assert.match(dialogs[0].detail, /export PATH="\$HOME\/\.local\/bin:\$PATH"/)
-    assert.deepEqual(dialogs[0].buttons, ['OK', 'Copy Line'])
+    assert.deepEqual(dialogs, [{
+      message: 'The command-line tool is installed',
+      detail: 'It is at ~/.local/bin/harnessdesk. Run it by that path in a terminal.',
+      buttons: ['OK'],
+      defaultId: 0,
+      cancelId: 0,
+    }])
   }
 })
 

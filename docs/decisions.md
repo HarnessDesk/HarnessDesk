@@ -1820,12 +1820,20 @@ executable, the dialog names it, and where the launcher's folder is on PATH it
 gives the full path to run the launcher instead. No shell file is edited: those
 are the person's.
 
-The shell is asked from the PATH a new terminal starts from, not from the
-app's own, which has folders added so that agents are found. Asked with those,
-the shell reported a folder the terminal did not have, and a profile that adds
-`~/.local/bin` only when it is missing left it behind another `harnessdesk`.
-On macOS that start is the system's default, which the profile files build on;
-elsewhere it is the PATH the app was started with.
+The shell is asked with the environment a new terminal begins with, not the
+app's. The app has folders added to its PATH so that agents are found, and one
+started from a terminal inherits that terminal's variables. Asked with those,
+the shell reported a folder the terminal did not have, left `~/.local/bin`
+behind another `harnessdesk`, or skipped a profile that runs once by a variable
+(as Home Manager's does). So only what the system itself gives is carried over:
+who and where the person is, their language and their session. On macOS the
+PATH starts from the system's default, which the profile files build on;
+elsewhere from the one the session gave the app.
+
+When in doubt the dialog says nothing about the PATH, only where the file is:
+the shell did not answer, or, off macOS, the app was started from a terminal and
+so does not know the session's PATH. Rejected: saying the folder may be missing
+and offering the line anyway, which is a claim the app cannot back.
 
 The launcher is a POSIX script that runs the command line bundled in the app on
 the app's own runtime with `ELECTRON_RUN_AS_NODE=1`, so no separate Node install

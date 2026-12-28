@@ -378,18 +378,19 @@ test('diskCache write does not follow preexisting pid temp symlink and overwrite
   }
 })
 
-test('the shell can be started with the PATH a new terminal has, not this process’s own', { skip: process.platform === 'win32' }, async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'hd-start-path-'))
+test('the shell can be started with an environment of its own, with nothing of this process in it', { skip: process.platform === 'win32' }, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'hd-start-env-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  // Stands in for a login shell that adds nothing: it prints the PATH it was started with.
+  // Stands in for a login shell that adds nothing: it prints what it was started with, where the PATH goes.
   const shell = join(dir, 'shell')
-  writeFileSync(shell, `#!/bin/sh\nprintf '%s%s%s' '${DELIM}' "$PATH" '${DELIM}'\n`, { mode: 0o755 })
+  writeFileSync(shell, `#!/bin/sh\nprintf '%s%s|%s|%s%s' '${DELIM}' "$PATH" "\${HD_INHERITED-unset}" "\${HARNESSDESK_SHELL_PROBE-unset}" '${DELIM}'\n`, { mode: 0o755 })
 
+  process.env['HD_INHERITED'] = 'yes'
+  t.after(() => delete process.env['HD_INHERITED'])
   await withPath('/added/by/the/app:/usr/bin:/bin', async () => {
-    const asked = await loginShellPath({ env: { SHELL: shell }, startPath: '/usr/bin:/bin', timeoutMs: 20_000 })
-    assert.equal(asked, '/usr/bin:/bin')
+    const own = await loginShellPath({ env: { SHELL: shell }, startEnv: { PATH: '/usr/bin:/bin' }, timeoutMs: 20_000 })
+    assert.equal(own, '/usr/bin:/bin|unset|unset')
     const unsaid = await loginShellPath({ env: { SHELL: shell }, timeoutMs: 20_000 })
-    assert.equal(unsaid, '/added/by/the/app:/usr/bin:/bin', 'without one the shell starts from this process’s PATH')
+    assert.equal(unsaid, '/added/by/the/app:/usr/bin:/bin|yes|1', 'without one the shell starts from this process’s')
   })
 })
-
