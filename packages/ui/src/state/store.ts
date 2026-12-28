@@ -13658,11 +13658,12 @@ export class AppStore {
    * window's mode, so the conversation stays where the person put it (blind
    * test round 3, G4: Review entered Editor mode, which moved the chat to the
    * other side and showed a committed edit as "Changed 0"). `paths` are
-   * relative to the repository's top, as git names them.
+   * relative to the repository's top, as git names them; with `committed`
+   * they are every file of the turn's commits, and open where those are listed.
    */
-  reviewTurnChanges(key: SessionKey, paths: readonly string[]): void {
+  reviewTurnChanges(key: SessionKey, paths: readonly string[], committed = false): void {
     this.openDetailsTab('changes')
-    requestChangesReveal(key, paths)
+    requestChangesReveal(key, paths, committed)
   }
 
   /** `line` is where the change starts: the view scrolls to it and marks it, so Review shows something even when the file is already in front. */

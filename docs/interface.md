@@ -314,7 +314,9 @@ field.
 conversation, leaving the window's mode and the two sides where the person put
 them, and lands on the turn's first file wherever it now is: this turn's
 patch, the not-committed tree, or what has been committed in the
-conversation's checkout since it started. Changes names those three apart —
+conversation's checkout since it started. When the card counts commits, Review
+lands on the committed section instead and opens every file of them, or, past
+twenty, lists them all closed. Changes names those three apart —
 **This turn**, **Committed since this conversation started** (`git diff` from
 the conversation's review base to HEAD, read through `session/reviewBase` and
 `git/diffRange`) and **Not committed** — so an agent that commits its work
@@ -1836,11 +1838,32 @@ rides in the conversation: the agent is told, through its own instruction
 layer, to use the tools; the desk does the rest. Text a person writes
 themselves carries no signature.
 
-Once a turn's recorded edits are found in a commit, its changed-files card
-shows **Committed <short revision>** and hides Undo. Review remains available;
-undoing a commit belongs to the Repository pane. Edits without commit evidence
-keep the existing Undo and Redo actions. A workspace refresh rechecks each
-card's own checkout, including a conversation in another worktree.
+Once a turn's work is committed, its changed-files card counts the commits
+rather than the edits: every file of each, with Git's own added and removed
+lines, a file once however many commits touched it. It shows **Committed
+<short revision>**, or **Committed in 2 commits** with the revisions on hover,
+and hides Undo. The card may miss a commit but never claims somebody else's, so
+a commit counts only on proof (`session/turnCommit`, then `git/commit` for the
+files): it holds the recorded edits, or a step of the turn made it. A step made
+it when Git printed it there, or when the step ran a commit command that did
+not fail and names the commit's whole subject or shows its id, in that step's
+seconds. That a commit was made during the turn proves nothing, and neither does
+a log that shows one from before that step. A chat an agent replays without the
+times of its steps finds a commit by what Git printed for a commit command or by
+the subject the command names; without any times, that subject has to be the
+only one in the history. When only a merge holds the edits, the card says **Committed** and lists
+the turn's own edits, since the rest of a merge is other work.
+The turn's own files come first, and an edited file that is in none of the
+commits keeps its own row and figures. Files the turn neither reported nor named
+in a command are not called its edits: the title then drops **Edited**, and a
+line says how many there are. Another line says how many files the turn left
+with edits that are not committed, and not what anybody changed later; Changes is where those edits are discarded. A commit of
+more than a hundred files lists the first hundred and leaves the rest to Review.
+When a commit is amended the card follows it, and when it is gone, or cannot be
+read, the card goes back to the turn's own edits. Undoing a commit belongs to the
+Repository pane. Edits without commit evidence keep the existing Undo and Redo
+actions. A workspace refresh rechecks each card's own checkout, including a
+conversation in another worktree.
 
 **Under every finished turn, a summary**: files changed (Review → the Changes tool),
 commands run, tests passed or failed, what broke, and "waiting for your

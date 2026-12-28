@@ -2473,10 +2473,20 @@ export interface HostMethods {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly turns: number }
     result: null
   }
-  /** Commit evidence and, on hosts that keep it, whether the desk undid this turn's edits. */
+  /**
+   * Where the turn's edits are committed and, on hosts that keep it, whether the desk undid them. `sha` is the
+   * commit that proves it, null while none of them is in one. `commits`, oldest first, is there whenever their files
+   * are the ones to list (`git/commit` answers those); without it only a merge proves the edits, or the host is older,
+   * and the turn's own edits are. `uncommitted` names the edited files the turn left uncommitted, or partly.
+   */
   'session/turnCommit': {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly turnId: string }
-    result: { readonly sha: string | null; readonly reverted?: boolean }
+    result: {
+      readonly sha: string | null
+      readonly commits?: readonly string[]
+      readonly uncommitted?: readonly string[]
+      readonly reverted?: boolean
+    }
   }
   /**
    * Puts back the files one turn changed — that turn's diff reversed, nothing

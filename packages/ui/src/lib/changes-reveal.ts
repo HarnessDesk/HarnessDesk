@@ -16,6 +16,8 @@ import type { SessionKey } from '@harnessdesk/protocol'
 export interface ChangesReveal {
   readonly key: SessionKey
   readonly paths: readonly string[]
+  /** The files are those of the turn's commits, so Changes opens all of them where it lists what is committed. */
+  readonly committed: boolean
   readonly sequence: number
 }
 
@@ -25,8 +27,8 @@ let taken = 0
 const listeners = new Set<() => void>()
 const notify = (): void => { for (const listener of listeners) listener() }
 
-export const requestChangesReveal = (key: SessionKey, paths: readonly string[]): void => {
-  current = { key, paths, sequence: (current?.sequence ?? 0) + 1 }
+export const requestChangesReveal = (key: SessionKey, paths: readonly string[], committed = false): void => {
+  current = { key, paths, committed, sequence: (current?.sequence ?? 0) + 1 }
   notify()
 }
 

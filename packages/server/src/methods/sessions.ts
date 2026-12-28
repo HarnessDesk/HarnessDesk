@@ -1003,8 +1003,13 @@ export const sessionMethods = {
     const session = live?.turns.some((entry) => entry.id === params.turnId)
       ? live : await ctx.transcripts.recover(runtime, id)
     const turn = session?.turns.find((entry) => entry.id === params.turnId)
-    const sha = session && turn ? await gitOps.turnCommit(session.cwd, turn) : null
-    return { sha, reverted: !!turn && ctx.sessionIndex.turnReverted(runtime, id, turn.id) }
+    const held = session && turn ? await gitOps.turnCommits(session.cwd, turn) : null
+    return {
+      sha: held?.sha ?? null,
+      ...(held?.commits.length ? { commits: held.commits } : {}),
+      ...(held?.uncommitted.length ? { uncommitted: held.uncommitted } : {}),
+      reverted: !!turn && ctx.sessionIndex.turnReverted(runtime, id, turn.id),
+    }
   },
 
   'session/revertTurn': async (ctx, params) => {
@@ -1020,8 +1025,11 @@ export const sessionMethods = {
       const direction = params.direction ?? 'undo'
       const { cwd, id } = record.session
       if (direction === 'undo') {
-        if (await gitOps.turnCommit(cwd, turn)) {
-          throw new Error('These edits are committed. Undo the commit in the Repository pane.')
+        const held = await gitOps.turnCommits(cwd, turn)
+        if (held) {
+          throw new Error(held.uncommitted.length > 0
+            ? 'Part of these edits is committed. Discard the rest in Changes, or undo the commit in the Repository pane.'
+            : 'These edits are committed. Undo the commit in the Repository pane.')
         }
         if (ctx.sessionIndex.turnReverted(record.runtime, id, turn.id)) {
           throw new Error('These edits are already undone. Reopen the chat to Redo.')
