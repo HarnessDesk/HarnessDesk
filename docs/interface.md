@@ -2493,7 +2493,11 @@ successful restore. Older backups preserve this desk's feature choices.
 An export that had to leave something out begins with "This backup is not
 complete." and names each part, the file that could not be read and what to do.
 One project's unreadable records are named and leave the others in. The backup
-file carries the same list, and restoring it begins with the same words. Restore
+file carries the same list, and restoring it begins with the same words.
+After an export the sentence counts each main kind, a zero included, because a
+person relies on the file later. After a restore it names only what came back
+("Restored 3 preferences."), then what was left alone, refused or could not be
+written; when nothing came back it says "Nothing was restored." and why. Restore
 checks that the names, seat choices and runtime configurations it adds to can be
 read before it changes anything, and keeps the Inbox rows about this desk's own
 damaged files.
