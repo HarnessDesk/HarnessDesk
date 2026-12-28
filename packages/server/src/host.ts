@@ -9482,7 +9482,7 @@ export class Host {
         nextId: () => this.#nextQueuedId(),
         retiredPersonSeat: (record) => this.#retiredPersonSeat(record),
         busy: (record) => this.#queueBusy(record),
-        sendNow: (record, input, held, effectStarted, admitLive, personSeat) => this.#sendNow(record, input, held, effectStarted, admitLive, personSeat),
+        sendNow: (record, input, held, effectStarted, admitLive, personSeat, older) => this.#sendNow(record, input, held, effectStarted, admitLive, personSeat, older),
         sendQueuedNow: (record, id, how) => this.#sendQueuedNow(record, id, how),
         goesNext: (record, id, how) => this.#refusalReasonNext(record, id, how.steer),
         stopHolds: (record) => this.#personStopHolds(record),
@@ -14821,8 +14821,14 @@ export class Host {
    */
   readonly #sendingNow = new Map<string, { readonly queued: boolean; turn?: TurnId }>()
 
+  /** Tells the message sent last that another has gone: a reply queued from now on is behind that one. */
+  readonly #nextSend = new WeakMap<SessionRecord, () => void>()
+
   #markSendPending(record: SessionRecord, queued: boolean) {
     const key = recordKey(record)
+    let waiting: ReadonlySet<string> | undefined
+    this.#nextSend.get(record)?.()
+    this.#nextSend.set(record, () => { waiting = new Set(record.queue.messages.map(message => message.id)) })
     // The mark is owned: only the send that set it may take it off. A send
     // whose deadline passed, and whose agent then answered after a later send
     // had marked the same conversation, must not clear the later one's mark.
@@ -14847,6 +14853,7 @@ export class Host {
     let deadline = queued ? undefined : backstop()
     return {
       release,
+      behind: (id: string) => waiting?.has(id) ?? true,
       accepted: (turn: TurnId) => {
         mark.turn = turn
         if (record.running.has(turn) || record.session.turns.some(one => one.id === turn && one.status !== 'inProgress')) release()
@@ -14869,10 +14876,10 @@ export class Host {
    * a second one asking the same question again.
    */
   async #sendNow(record: SessionRecord, input: readonly UserContent[], held?: AgentSession, effectStarted?: EffectStarted,
-    admitLive?: DispatchAdmission<AgentSession>, personSeat: string | null = null): Promise<TurnId> {
+    admitLive?: DispatchAdmission<AgentSession>, personSeat: string | null = null,
+    // Words already waiting when this message was sent wait for the turn before it, not for this one.
+    older: ReadonlySet<string> = new Set(record.queue.messages.map(message => message.id))): Promise<TurnId> {
     if (this.#sendingNow.get(recordKey(record))?.queued) throw new Error('A queued reply is still starting. Wait for it before sending.')
-    // Words already waiting wait for the turn before this message, not for this one.
-    const older = new Set(record.queue.messages.map(message => message.id))
     const pending = this.#markSendPending(record, false)
     this.#nameByOpening(record, input)
     let sendStarted = false
@@ -14913,7 +14920,7 @@ export class Host {
       // Only a definite refusal: words that may have arrived can still start their turn.
       if (!sendStarted || agentRefused(error)) {
         if (sendStarted && record.queue.messages.length > 0) {
-          this.registry.holdBehind(record, older, describeError(error))
+          this.registry.holdBehind(record, id => !older.has(id) && pending.behind(id), describeError(error))
           this.#pushQueue(record)
         }
         this.#afterRefusedSend(record, null)
@@ -15087,6 +15094,10 @@ export class Host {
       if (this.#turnInFlight(record)) {
         if (how.steer && !this.registry.queuedAdmission(record, id)) {
           await this.#steerQueued(record, id)
+          // The held replies follow. A stop of the whole queue still holds them.
+          record.queue = { ...record.queue, messages: record.queue.messages.map(one => one.held ? { ...one, held: null } : one) }
+          this.#pushQueue(record)
+          void this.#drain(record)
           return
         }
         await how.stop()
@@ -15231,7 +15242,6 @@ export class Host {
       // Reopening awaited, so read the queue again before taking a message.
       if (stopped() || !canSend()) return
       const priority = this.#priorityReply(record)
-      const heldFor = record.queue.reason
       const sending = priority === undefined ? this.registry.markSending(record) : this.#markQueuedSending(record, priority)
       if (!sending) return
       // One try each: a reason that could not be sent waits with the rest.
@@ -15284,8 +15294,7 @@ export class Host {
         })
         if (accepted && explicit && !stopped() && !record.queue.unconfirmedSend) {
           const ended = record.session.turns.find(turn => turn.id === accepted && turn.status !== 'inProgress')
-          // The rest follow where the queue was shown as held. A hold nobody has seen yet stays.
-          if (!ended || ended.status === 'completed') this.registry.resumeQueue(record, one => one.held === heldFor && isDueQueued(one, Date.now()))
+          if (!ended || ended.status === 'completed') this.registry.resumeQueue(record, one => Boolean(one.held))
         }
         if (sendStarted || cancelled) this.registry.cancelQueued(record, sending.id)
         this.#pushQueue(record)

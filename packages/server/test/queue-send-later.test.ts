@@ -6,7 +6,7 @@ import { test, type TestContext } from 'node:test'
 import { sessionId, splitContext, type Session, type SessionQueue, type UserContent } from '@harnessdesk/protocol'
 
 import { SEND_LATER_CHECK_MS, SendLaterAlarm } from '../src/send-later.js'
-import { FAKE_RUNTIME_ID, type FakeSession } from './fixtures/fake-runtime.js'
+import { FAKE_RUNTIME_ID, FakeRuntime, type FakeSession } from './fixtures/fake-runtime.js'
 import { Client, halt, start, stop } from './fixtures/harness.js'
 
 /**
@@ -50,8 +50,8 @@ const idle = async (): Promise<void> => {
  * `wallClock` keeps the timers' clock apart from the date, as a computer that
  * sleeps does: its timers stand still while the wall clock moves on.
  */
-const setUp = async (t: TestContext, wallClock = false) => {
-  const harness = await start()
+const setUp = async (t: TestContext, wallClock = false, runtime?: FakeRuntime) => {
+  const harness = await start({}, undefined, runtime)
   t.after(() => stop(harness))
   const client = await Client.connect(harness.server)
   t.after(() => client.close())
@@ -532,22 +532,103 @@ test('taking back the held reply never leaves an older timed one waiting', { tim
   }
 })
 
-test('Send now on another scheduled reply leaves the one behind the refused message held', { timeout: 10_000 }, async (t) => {
+test('Send now lets the reply scheduled behind a refused message go too, at its own time', { timeout: 10_000 }, async (t) => {
   const { client, session, said, queue, live } = await setUp(t)
   const other = await queue('another scheduled reply', Date.now() + 2 * HOUR)
   const refuse = await sendUntilRefused(t, client, live(), session)
   await queue('scheduled behind it', Date.now() + HOUR)
   await refuse()
-  await idle()
-  assert.equal(queueOf(client)?.status, 'waiting', 'nothing is due yet')
   await client.call('turn/queue/now', { ...at(session), id: other.queuedId! })
   live().finish()
+  await idle()
+  assert.deepEqual(said(), ['another scheduled reply'], 'the scheduled one waits for its time')
   t.mock.timers.tick(HOUR)
   await idle()
-  assert.deepEqual(said(), ['another scheduled reply'], 'its time came and it still waits for the person')
-  assert.deepEqual(shown(client), ['paused', refusal, ['scheduled behind it']])
-  await client.call('turn/queue/flush', at(session))
   assert.deepEqual(said(), ['another scheduled reply', 'scheduled behind it'])
+})
+
+for (const steer of [false, true]) {
+  test(`Send now during a turn lets the other held replies go when the agent ${steer ? 'can' : 'cannot'} be steered`, { timeout: 10_000 }, async (t) => {
+    const { client, session, said, queue, live } = await setUp(t, false, new FakeRuntime({ capabilities: { steer } }))
+    const refuse = await sendUntilRefused(t, client, live(), session)
+    const first = await queue('B')
+    await queue('C')
+    await refuse()
+    await client.call('turn/send', { ...at(session), input: words('sent again') })
+    await client.call('turn/queue/now', { ...at(session), id: first.queuedId! })
+    await settle(() => queueOf(client)?.messages.length === 1, 'B to leave the queue')
+    assert.equal(live().steers.length, steer ? 1 : 0)
+    live().finish()
+    await idle()
+    assert.deepEqual(said(), ['sent again', ...(steer ? [] : ['B']), 'C'])
+  })
+}
+
+test('Send now lets the other held replies go after an older reply’s turn failed', { timeout: 10_000 }, async (t) => {
+  const { client, session, said, queue, live } = await setUp(t)
+  await queue('the first turn')
+  await queue('older reply')
+  const refuse = await sendUntilRefused(t, client, live(), session)
+  const first = await queue('B')
+  await queue('C')
+  live().finish()
+  await refuse()
+  await settle(() => said().length === 2, 'the older reply')
+  live().fail('You have hit your usage limit.')
+  await idle()
+  await client.call('turn/queue/now', { ...at(session), id: first.queuedId! })
+  live().finish()
+  await idle()
+  assert.deepEqual(said(), ['the first turn', 'older reply', 'B', 'C'])
+})
+
+test('a reply scheduled while the conversation reopens for a refused message is held', { timeout: 10_000 }, async (t) => {
+  const { harness, client, session, said, queue, record } = await setUp(t)
+  await client.call('session/close', at(session))
+  await settle(() => record().live === null, 'the conversation closed')
+  const reopening = gate(), reopen = gate()
+  const resume = harness.runtime.resumeSession.bind(harness.runtime)
+  harness.runtime.resumeSession = async (...args) => {
+    reopening.open()
+    await reopen.ready
+    const live = await resume(...args) as FakeSession
+    live.sendFailure = Object.assign(new Error(refusal), { rpcCode: -32600 })
+    return live
+  }
+  const direct = assert.rejects(client.call('turn/send', { ...at(session), input: words('direct message') }), /would not take it/)
+  await reopening.ready
+  await queue('scheduled meanwhile', Date.now() + HOUR)
+  reopen.open()
+  await direct
+  t.mock.timers.tick(HOUR)
+  await idle()
+  assert.deepEqual(said(), [])
+  assert.deepEqual(shown(client), ['paused', refusal, ['scheduled meanwhile']])
+})
+
+test('a due reply goes past a held one ahead of it', { timeout: 10_000 }, async (t) => {
+  const { client, session, said, queue, live } = await setUp(t)
+  const refuse = await sendUntilRefused(t, client, live(), session)
+  await queue('words behind it')
+  await refuse()
+  await queue('scheduled after it', Date.now() + HOUR)
+  t.mock.timers.tick(HOUR)
+  await idle()
+  assert.deepEqual(said(), ['scheduled after it'])
+  assert.deepEqual(shown(client), ['paused', refusal, ['words behind it']])
+})
+
+test('a late refusal holds only what came before the next message', { timeout: 10_000 }, async (t) => {
+  const { client, session, said, queue, live } = await setUp(t)
+  const refuse = await sendUntilRefused(t, client, live(), session)
+  await queue('behind message 1')
+  await client.call('turn/send', { ...at(session), input: words('message 2') })
+  await queue('behind message 2')
+  await refuse()
+  live().finish()
+  await idle()
+  assert.deepEqual(said(), ['message 2', 'behind message 2'])
+  assert.deepEqual(shown(client), ['paused', refusal, ['behind message 1']])
 })
 
 test('a refusal without words still holds what is behind it', { timeout: 10_000 }, async (t) => {

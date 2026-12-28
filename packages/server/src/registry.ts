@@ -883,9 +883,9 @@ export class SessionRegistry {
     record.queue = { messages: record.queue.messages.map(one => lets(one) ? { ...one, held: null } : one), status: 'waiting', reason: null }
   }
 
-  /** The agent refused a message sent straight out: what came after it (not `older`) waits, unless the person let it go. */
-  holdBehind(record: SessionRecord, older: ReadonlySet<string>, reason: string): void {
-    record.queue = { ...record.queue, messages: record.queue.messages.map(one => older.has(one.id) || one.held !== undefined ? one : { ...one, held: reason || 'The agent refused the message before this one.' }) }
+  /** The agent refused a message sent straight out: what is `behind` it waits, unless the person let it go. */
+  holdBehind(record: SessionRecord, behind: (id: string) => boolean, reason: string): void {
+    record.queue = { ...record.queue, messages: record.queue.messages.map(one => !behind(one.id) || one.held !== undefined ? one : { ...one, held: reason || 'The agent refused the message before this one.' }) }
   }
 
   /**
