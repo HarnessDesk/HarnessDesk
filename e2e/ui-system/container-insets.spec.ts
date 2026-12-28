@@ -164,7 +164,7 @@ for (const theme of ['light', 'dark'] as const) for (const width of [1440, 720])
         tailHost.style.width = '360px'; tailHost.dataset.insetProbe = 'default-tail'; document.body.append(tailHost);
         createRoot(tailHost).render(insetReact.createElement(InsetTail, null,
           insetReact.createElement(InsetLive, { settled: true }, 'Alpha is waiting for your approval'),
-          insetReact.createElement(InsetLive, { settled: true }, 'Agents cannot message each other. You still can.')));
+          insetReact.createElement(InsetLive, { settled: true }, 'Beta is not open; sending opens it too.')));
         const rowHost = document.createElement('section');
         rowHost.style.width = '360px'; document.body.append(rowHost);
         createRoot(rowHost).render(insetReact.createElement(InsetRows, null,
