@@ -21,7 +21,7 @@ import { createUpdateLine } from './update-lines.mjs'
 import { repairMissingInterface } from './installation-repair.mjs'
 import { attachAppProtocol, loadMainWindow } from './main-window.mjs'
 import { createPromptLinkInbox } from './prompt-link.mjs'
-import { MENU_LABEL, createCommandLineTool, targetOf } from './cli-install.mjs'
+import { MENU_LABEL, createCommandLineTool, newTerminalPath, targetOf } from './cli-install.mjs'
 import { decide, relevant } from './notifications.mjs'
 import { createAskFront } from './assistant-ask.mjs'
 import { createIntakeNotifier } from './intake-notifications.mjs'
@@ -54,6 +54,11 @@ import { createRemoteWindow } from './machines-window.mjs'
  * renderer stays a sandboxed page that can only reach the host through an
  * authenticated loopback socket.
  */
+
+// The PATH this app was started with, before anything adds to it: "Install
+// command-line tool…" asks the person's shell from it off the Mac. A restart of the app
+// inherits this process's environment, so the first answer is carried along.
+if (process.env['PATH']) process.env['HARNESSDESK_LAUNCH_PATH'] ??= process.env['PATH']
 
 const here = dirname(fileURLToPath(import.meta.url))
 const defaultStateDir = join(homedir(), '.harnessdesk')
@@ -556,7 +561,7 @@ const bundledCommandLine = () => {
 /** "Install command-line tool…": every decision is in `cli-install.mjs`. */
 const commandLineTool = createCommandLineTool({
   target: bundledCommandLine,
-  loginPath: () => loginShellPath(),
+  loginPath: () => newTerminalPath({ platform: process.platform, env: process.env, ask: loginShellPath }),
   showDialog: showMessage,
   copyText: (text) => clipboard.writeText(text),
   log: (message, data) => logger?.info(message, data),
@@ -597,7 +602,12 @@ const buildMenu = () => {
         { role: 'hideOthers' },
         { role: 'unhide' },
         { type: 'separator' },
-        { label: 'Quit HarnessDesk', accelerator: 'CmdOrCtrl+Q', click: () => void quitController.quitFromUser() },
+        {
+          label: 'Quit HarnessDesk',
+          // No key on Windows, which gives Quit none: Ctrl+Q there would quit at once when nothing runs.
+          ...(process.platform === 'win32' ? {} : { accelerator: 'CmdOrCtrl+Q' }),
+          click: () => void quitController.quitFromUser(),
+        },
       ],
     },
     {

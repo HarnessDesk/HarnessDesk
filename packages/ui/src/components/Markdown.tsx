@@ -1,6 +1,7 @@
 import {
   useCallback,
   useContext,
+  createContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -481,6 +482,13 @@ const writeTable = (table: HTMLTableElement): Promise<void> => {
   ])
 }
 
+/**
+ * The folder of the chat this Markdown is read in, where there is one. The
+ * transcript's items provide it, so a file link written the way that folder's
+ * system writes paths stays a link.
+ */
+export const MarkdownFolder = createContext<string | undefined>(undefined)
+
 export const Markdown = ({
   text,
   chat = false,
@@ -498,6 +506,7 @@ export const Markdown = ({
 }) => {
   const store = useStore()
   const theme = useTheme()
+  const folder = useContext(MarkdownFolder)
   const [grammars, setGrammars] = useState(0)
   const prose = useRef<HTMLDivElement>(null)
   const previousMarkup = useRef<{ text: string; html: string; links: string[]; hasDiagrams: boolean; streaming: boolean } | undefined>(undefined)
@@ -539,12 +548,12 @@ export const Markdown = ({
       }
     }
     const parsed = (document ? markedDocument : marked).parse(separateListReferences(text), { async: false, renderer }) as string
-    const rendered = renderCodeBlocks(sanitizeHtml(parsed), theme === 'dark', marker)
+    const rendered = renderCodeBlocks(sanitizeHtml(parsed, folder), theme === 'dark', marker)
     return { ...finishMarkup(rendered.html, linkSources), diagrams: rendered.diagrams }
     /* `grammars` is read by nothing here, and it is the point: a grammar that
        lands after the first paint has to rebuild this HTML, or a finished
        message — whose text never changes again — keeps its code plain. */
-  }, [text, theme, document, grammars, streaming])
+  }, [text, theme, document, grammars, streaming, folder])
 
   useLayoutEffect(() => {
     const host = prose.current
