@@ -66,6 +66,7 @@ import { budgetMeterWords, formatMeterUsd, intakeStopWords, openTriggerWaits, or
 import { runOrigin } from '../lib/run-origin'
 import { stepName } from '../lib/flow-model'
 import { PaneProvider, usePane, useSnapshot, useStore } from '../state/context'
+import { draftsOf, teamDraftKey } from '../state/drafts'
 import { useNeedsYouAnswers } from '../state/needs-you'
 import type { AppSnapshot } from '../state/snapshot'
 import { sidebarPlacement } from '../state/workbench'
@@ -97,7 +98,8 @@ import {
 import { AddMember } from './AddMember'
 import { MemberHoverCard, type SeatFaceIdentity, type MemberCardFacts } from './AgentCards'
 import { Approvals } from './Approvals'
-import { Conversation } from './Conversation'
+import { HeldConversation } from './HeldConversation'
+import { StopTurn } from './StopTurn'
 import { SideBySide, sideBySideTileEntry } from './SideBySide'
 import { ComparisonVerdict } from './ComparisonVerdict'
 import { ComparisonActions } from './ComparisonActions'
@@ -138,10 +140,12 @@ import {
   ComposerDock,
   Dot,
   EmptyState,
+  FaultBoundary,
   MemberName,
   Menu,
   MenuItem,
   MenuToggle,
+  PageStack,
   PaneColumn, PaneTabsRow,
   PaneSurface,
   Popover,
@@ -331,14 +335,24 @@ export const TeamRoomPane = ({
     mount?.view.kind === 'room' ? mount.view.watching : undefined,
   ))
   // The words and audience belong to the room, through Chat, grid and expand.
+  // They are kept with every other draft too, so they are there again after this pane was drawn anew or the window reloaded.
+  const kept = draftsOf(store)
+  const before = useMemo((): RoomComposerDraft => {
+    const live = kept.live(teamDraftKey(room))
+    return live ? { text: live.text, to: live.to ?? [], ...(live.names ? { names: live.names } : {}) } : EMPTY_ROOM_DRAFT
+  }, [kept, room])
   const [drafts, setDrafts] = useState<Readonly<Record<string, RoomComposerDraft>>>({})
+  useEffect(() => {
+    const draft = drafts[room]
+    if (draft) kept.setLive(teamDraftKey(room), { text: draft.text, attachments: [], to: draft.to, ...(draft.names ? { names: draft.names } : {}) })
+  }, [kept, room, drafts])
   const changeDraft = useCallback<RoomComposerDraftState['onChange']>((next) => {
     setDrafts((current) => ({
       ...current,
-      [room]: typeof next === 'function' ? next(current[room] ?? EMPTY_ROOM_DRAFT) : next,
+      [room]: typeof next === 'function' ? next(current[room] ?? before) : next,
     }))
-  }, [room])
-  const roomDraft: RoomComposerDraftState = { value: drafts[room] ?? EMPTY_ROOM_DRAFT, onChange: changeDraft }
+  }, [room, before])
+  const roomDraft: RoomComposerDraftState = { value: drafts[room] ?? before, onChange: changeDraft }
   const [composerTroubles, setComposerTroubles] = useState<Readonly<Record<string, string | null>>>({})
   const composerTrouble = composerTroubles[room] ?? null
   const setComposerTrouble = useCallback((message: string | null) => {
@@ -1597,7 +1611,7 @@ export const TeamRoomPane = ({
               conversationProps={{ onChooseProject, onSignIn, onOpenUsage, onOpenRuntimes }}
               composer={(shown) => <>
                 {composerTrouble && <ActionError>{composerTrouble}</ActionError>}
-                <RoomComposer
+                <FaultBoundary part="composer" subject={room} content={roster} frame={notice => <>{notice}<StopTurn keys={shown} /></>}><RoomComposer
                   key={room}
                   room={room}
                   members={peers === null ? null : roster}
@@ -1610,7 +1624,7 @@ export const TeamRoomPane = ({
                   messagingReason={record ? RECORD_REASON : undefined}
                   onTrouble={setComposerTrouble}
                   onPosted={() => {}}
-                />
+                /></FaultBoundary>
               </>}
               card={(key, who) => (
                 <MemberCard
@@ -1632,7 +1646,7 @@ export const TeamRoomPane = ({
                   <section className={styles.column}>
                     <div className={styles.columnBody}>
                       <PaneProvider scope={{ paneId: `${mount?.id ?? 'team-room'}:${key}`, view: { kind: 'conversation', session: key }, sessionKey: key }}>
-                        <Conversation header={false} teamMenuOwner={mainOwner} onChooseProject={onChooseProject} onSignIn={onSignIn} onOpenUsage={onOpenUsage} onOpenRuntimes={onOpenRuntimes} />
+                        <HeldConversation header={false} teamMenuOwner={mainOwner} onChooseProject={onChooseProject} onSignIn={onSignIn} onOpenUsage={onOpenUsage} onOpenRuntimes={onOpenRuntimes} />
                         <Approvals />
                       </PaneProvider>
                     </div>
@@ -2138,12 +2152,19 @@ const Room = ({
     const timer = window.setInterval(() => setNow(Date.now()), 1000)
     return () => window.clearInterval(timer)
   }, [])
+  /* One request at a time, in room order. One that cannot be drawn cannot be
+     answered either, so it keeps its place and the next is shown under it. */
+  const [undrawn, setUndrawn] = useState<ReadonlySet<string>>(new Set())
+  const waiting = members.flatMap((one) => {
+    const id = snapshot.approvals.find((entry) => entry.key === one.key)?.approval.id
+    return id === undefined ? [] : [{ one, id: `${one.key}:${id}` }]
+  })
+  const drawable = waiting.findIndex(({ id }) => !undrawn.has(id))
+  const asking = drawable < 0 ? waiting : waiting.slice(0, drawable + 1)
   /* An inline question leaves the reader and the composer's caret where
      they are. Its shortcuts arm only after the person enters the card.
-     Keep the id for the thread's separate unread-request indicator. */
-  const pendingId = pendingApproval
-    ? snapshot.approvals.find((entry) => entry.key === pendingApproval.key)?.approval.id ?? null
-    : null
+     Keep the id of the lowest for the thread's separate unread-request indicator. */
+  const pendingId = asking.at(-1)?.id ?? null
 
   const team = snapshot.teams.get(room)
   const entries = team?.channel ?? NO_ENTRIES
@@ -2249,7 +2270,8 @@ const Room = ({
     }
     counted.current = rows.length
     countedApproval.current = pendingId
-  }, [rows, pendingId])
+    // The notice for a request that cannot be drawn takes its place a moment after the request does.
+  }, [rows, pendingId, undrawn])
 
   const toFloor = (): void => {
     const box = stream.current
@@ -2355,7 +2377,8 @@ const Room = ({
                     title={record ? 'No messages' : messaging ? 'Nothing said yet' : 'Nothing said yet. Board-only: agents may claim and signal, but not message. Turn messaging back on in Send to.'}
                   />
             ) : (
-              <ChannelStream
+              /* The request under it stays when what was said cannot be drawn. */
+              <FaultBoundary part="channel" subject={room} content={entries}><ChannelStream
                 onOpenCard={onOpenCard}
                 displayName={displayName}
                 rows={visibleRows}
@@ -2368,21 +2391,26 @@ const Room = ({
                    finds no entry and gets no card, which is honest: the row
                    still reads, and there is nothing current to say. */
                 identify={identify}
-              />
+              /></FaultBoundary>
             )}
             {later > 0 && <Text as="div" role="meta" align="center">
               <Button variant="outline" size="sm" onClick={() => stepHistory(1)}>
                 Show {laterCount} later {laterCount === 1 ? 'update' : 'updates'}
               </Button>
             </Text>}
-            {pendingApproval && <PaneProvider scope={{
-              paneId: `team-room:approval:${pendingApproval.key}`,
-              view: { kind: 'conversation', session: pendingApproval.key }, sessionKey: pendingApproval.key,
-            }}><Approvals placement="docked" requester={{
-              name: pendingApproval.displayName ?? pendingApproval.peer.nickname ?? pendingApproval.title,
-              mark: pendingApproval.brand ? <BrandMark brand={pendingApproval.brand} size={16} /> : <AgentIcon size={16} />,
-              open: () => onShow(pendingApproval.key),
-            }} /></PaneProvider>}
+            {asking.length > 0 && <PageStack spacing="compact">{asking.map(({ one, id }) => <PaneProvider key={one.key} scope={{
+              paneId: `team-room:approval:${one.key}`,
+              view: { kind: 'conversation', session: one.key }, sessionKey: one.key,
+            }}><Approvals placement="docked" onFault={held => setUndrawn(was => {
+              const next = new Set(was)
+              if (held) next.add(id)
+              else next.delete(id)
+              return next
+            })} requester={{
+              name: one.displayName ?? one.peer.nickname ?? one.title,
+              mark: one.brand ? <BrandMark brand={one.brand} size={16} /> : <AgentIcon size={16} />,
+              open: () => onShow(one.key),
+            }} /></PaneProvider>)}</PageStack>}
           </div>
         </PaneColumn>
         {(later > 0 || behind.rows > 0 || approvalBehind) && (
@@ -2438,13 +2466,11 @@ const Room = ({
               The live line rides in with it (`statusLine`) so the tail over
               the box is one strip, and it stays visible under an approval,
               where it says who is waiting. */}
-          <RoomComposer
+          <FaultBoundary part="composer" subject={room} content={members}><RoomComposer
             /* Keyed by the room, so moving between rooms is a new box rather
-               than the old one being talked out of its state. The audience
-               prunes itself against the new roster either way, but the
-               *words* would have come along — a half-written line to one
-               room appearing in another, one keystroke from being sent
-               there. */
+               than the old one being talked out of its state: a half-written
+               line to one room would otherwise appear in another, one
+               keystroke from being sent there. */
             key={room}
             ref={composer}
             room={room}
@@ -2470,7 +2496,7 @@ const Room = ({
             }}
             onTrouble={setTrouble}
             onPosted={toFloor}
-          />
+          /></FaultBoundary>
           {/* The footer strip stays put under whichever of the two holds the
               slot: what a run has left to spend is as true while it waits on
               a person as while it works. */}

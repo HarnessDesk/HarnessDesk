@@ -3309,6 +3309,40 @@ A failed send still reports the result of that action. Inbox rows expand to show
 the complete message text and destination-labelled actions, grouped by day beneath
 Inbox · N new · Mark all read.
 
+## When a part cannot be shown
+
+Something the window cannot draw costs only its own place. **This part couldn’t
+be shown.** stands there with **Try again**, and everything beside it goes on.
+The smallest of three sizes says it: one message, turn or card; one area (the
+sidebar, a conversation, the right panel, a Settings page, what is in a dialog);
+or, last, the whole window, which says **This window couldn’t be shown.** with
+**Reload**. A page whose file is gone after an update offers **Reload** too.
+
+Another conversation or page is tried again by itself, and so is a part whose
+content changes; while an answer streams, those tries come further apart each
+time one fails. A part that is drawn and fails again at once has failed: it is
+good when it has stood for three seconds.
+
+A request that waits on the person never goes away. **This request couldn’t be
+shown.** stands at the top of the conversation with **Try again**, it still counts
+in Needs you, no key or button allows or rejects it, and the composer’s Stop
+stays free. In a Team’s chat it also names who asks and offers **Open
+conversation**, and the next member’s request stands under it. A dialog keeps its
+cross but not the buttons that answer it, and closing it gives the focus back.
+
+The desk’s own question, such as a push, the bars over the composer and **Stop**
+stay when the composer cannot be shown. When a whole conversation cannot, in its
+own pane, in a grid or as a Team’s one member, its question and **Stop** stand
+under the notice.
+
+What was typed stays, in a chat, for the Lead and in a Team, through a fault
+elsewhere and through a reload. A Team’s message comes back with the members it
+is for, and can be sent once the Team’s members are known. It never gets more
+readers than it was written for: a member who has left stays named, as **Alpha ·
+left**, and Send and Enter wait until the person chooses again. The cross takes
+that name off when others remain, and the message is then for those; choosing
+another member takes its place; **Everyone in the Team** is there to be chosen.
+
 ## Type and rhythm
 
 Two sizes carry nearly all of it: 13px is the chrome and 14px is what is read.

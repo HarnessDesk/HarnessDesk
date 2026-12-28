@@ -1,6 +1,6 @@
 import { Suspense, useEffect, useRef, useState } from 'react'
 import type { RuntimeId } from '@harnessdesk/protocol'
-import { DestinationBody, Page, Text } from '../design'
+import { DestinationBody, EmptyState, Button, FaultBoundary, Page, Text } from '../design'
 import { DestinationPageScope } from '../panels/destination-page'
 import { useSnapshot, useStore } from '../state/context'
 import type { PageDestination } from '../state/destinations'
@@ -39,9 +39,13 @@ export const MainPages = ({onSignIn,onNewTeam,onChooseFolder=()=>{},libraryImpor
     return <DestinationBody key={page.kind} id={page.kind} active={active} stableGutter={page.kind === 'settings' || page.kind === 'dashboard'}
       scrollKey={pageWithin(page)} scrollReturn={page.kind !== 'settings'}>
       <DestinationPageScope owner={`destination:${page.kind}`} active={active}>
+        {/* A page keeps its own frame when it cannot be drawn: the bar over it holds the window's controls. */}
+        <FaultBoundary part={page.kind} size="area" subject={JSON.stringify(page)} fallback={({ sentence, label, again }) =>
+          <Page width="reading" fill><EmptyState data-slot="fault" role="status" fill title={sentence}><Button variant="outline" size="sm" onClick={again}>{label}</Button></EmptyState></Page>}>
         <Suspense fallback={active ? <Page width="reading"><Text as="p" role="meta"><span role="status">Loading page…</span></Text></Page> : null}>
           {MAIN_PAGE_ENTRIES[page.kind]?.({page,visit,replace,onSignIn,onNewTeam,onChooseFolder,libraryImportIntent})}
         </Suspense>
+        </FaultBoundary>
       </DestinationPageScope>
     </DestinationBody>
   })}</>

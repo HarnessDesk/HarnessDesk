@@ -2027,6 +2027,38 @@ Plugin sections join Details' flow; hidden native layers keep their existing box
 
 Keep the selected document in view and expose every clipped tab by name.
 
+### `faultRootOptions`
+
+`packages/ui/src/design/patterns/FaultBoundary.tsx`
+
+For `createRoot`. React's own reports print an error's message and end in the
+app's log, so a root that shows people's work says `logFault`'s line instead.
+
+### `FaultBoundary`
+
+`packages/ui/src/design/patterns/FaultBoundary.tsx`
+
+Holds a fault to the part it happened in: that part gives way to one sentence
+and one button, and everything beside it stays as it was.
+
+The app has this one pattern, at three sizes, and the smallest around a fault
+catches it. Place one where a person would see a whole thing missing — a
+message, a pane, a page — and not around every small part of it.
+
+It tries again by itself when there is reason to. Another `subject` (another
+conversation, another page) is drawn at once. New `content` for the same
+subject gets a try too, but an answer that streams brings new content many
+times a second, so those tries wait, longer each time one fails; the newest
+content always gets its turn. With nothing new, nothing is tried. A part that
+fails again just after it was drawn has not stood, so its wait goes on growing.
+
+`children` may be a function, so that what a caller works out while drawing
+is held as well. `fallback` is for a part that must keep its own shape, such
+as a request that stays a request; it is told the sentence and the button.
+`frame` puts the notice itself among what must stay, such as Stop. `onFault`
+tells the owner, so an answer nobody could read is not offered; the fault is
+over for the owner when the part has stood for a while.
+
 ### `FileChangeChip`
 
 `packages/ui/src/design/patterns/FileChangeChip.tsx`
@@ -2490,6 +2522,9 @@ a `SectionHead` in it is a legend, and a `Rows` radio group is a compact
 `ChoiceList`. `flush` changes the child grammar for a list; it does not
 remove the body's inset. `reading` is an inset document or facts column.
 
+Content that cannot be drawn is held here, so the head and its way out stay.
+`onFault` tells the dialog, which then offers no answer to what nobody read.
+
 ### `DialogFooter`
 
 `packages/ui/src/design/patterns/ModalDialog.tsx`
@@ -2504,6 +2539,16 @@ The surface `Dialog` wears — its width, its ceiling, a head and a body
 that scrolls — for a sheet that composes `DialogContent` itself because it
 needs what `Dialog` does not take (an embedded, non-modal specimen), so it
 is drawn the same and moves with it.
+
+### `DialogBoundary`
+
+`packages/ui/src/design/patterns/ModalDialog.tsx`
+
+Holds a whole dialog that cannot be drawn, for the place that mounts it: a
+dialog says so in its own shape, with one button, and its cross still closes
+it. Closed, it stays away until `subject` — what the dialog is about — is
+another. `onClose` is what the cross of the real dialog would do, so for a
+question it is the answer that leaves things as they are.
 
 ### `NoticeCard`
 

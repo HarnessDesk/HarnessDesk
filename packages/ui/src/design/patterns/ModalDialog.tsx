@@ -10,7 +10,9 @@ import {
   DialogDescription,
   DialogTitle,
 } from '../ui/dialog'
+import { Button } from '../ui/button'
 import { dialogStackClass, DialogFormScope } from './DialogForm'
+import { FaultBoundary } from './FaultBoundary'
 import styles from './ModalDialog.module.css'
 
 /** The cross stands on the dialog inset, as `DialogContent` draws its own. */
@@ -139,13 +141,17 @@ export const DialogHead = ({
  * a `SectionHead` in it is a legend, and a `Rows` radio group is a compact
  * `ChoiceList`. `flush` changes the child grammar for a list; it does not
  * remove the body's inset. `reading` is an inset document or facts column.
+ *
+ * Content that cannot be drawn is held here, so the head and its way out stay.
+ * `onFault` tells the dialog, which then offers no answer to what nobody read.
  */
 export const DialogBody = ({
   layout = 'form',
   className,
+  onFault,
   children,
   ...props
-}: ComponentProps<'div'> & { layout?: 'form' | 'flush' | 'reading' }) => (
+}: ComponentProps<'div'> & { layout?: 'form' | 'flush' | 'reading'; onFault?: (held: boolean) => void }) => (
   <div
     className={cn(styles.body, layout === 'form' ? dialogStackClass : undefined, className)}
     data-slot="modal-dialog-body"
@@ -154,7 +160,9 @@ export const DialogBody = ({
   >
     {/* A flush body is a list, and a reading body a document: only a form
         body is a form. */}
-    {layout === 'form' ? <DialogFormScope>{children}</DialogFormScope> : children}
+    <FaultBoundary part="dialog" size="area" content={children} onFault={onFault}>
+      {layout === 'form' ? <DialogFormScope>{children}</DialogFormScope> : children}
+    </FaultBoundary>
   </div>
 )
 
@@ -274,6 +282,7 @@ export const Dialog = ({
   concealWhileNested?: boolean
 }) => {
   const surface = useRef<HTMLDivElement>(null)
+  const [unread, setUnread] = useState(false)
 
   return (
     <DialogRoot open onOpenChange={(open) => { if (!open) onClose() }}>
@@ -301,15 +310,35 @@ export const Dialog = ({
       >
         <DialogHead title={title} aside={titleAside} tone={tone} scrollDescription={scrollDescription}>{description}</DialogHead>
         {(children || bodyPrelude) && (
-          <DialogBody layout={flush ? 'flush' : 'form'}>
+          <DialogBody layout={flush ? 'flush' : 'form'} onFault={setUnread}>
             {bodyPrelude != null && <div className={styles.bodyPrelude} data-slot="dialog-body-prelude">{bodyPrelude}</div>}
             {children}
           </DialogBody>
         )}
-        {(footer || footerAside || footerNavigation) && (
+        {!unread && (footer || footerAside || footerNavigation) && (
           <DialogFooter actions={footer} aside={footerAside} navigation={footerNavigation} readingOrder={footerReadingOrder} />
         )}
       </DialogContent>
     </DialogRoot>
   )
+}
+
+/**
+ * Holds a whole dialog that cannot be drawn, for the place that mounts it: a
+ * dialog says so in its own shape, with one button, and its cross still closes
+ * it. Closed, it stays away until `subject` — what the dialog is about — is
+ * another. `onClose` is what the cross of the real dialog would do, so for a
+ * question it is the answer that leaves things as they are.
+ */
+export const DialogBoundary = ({ subject, onClose, children }: {
+  readonly subject?: unknown
+  readonly onClose?: () => void
+  readonly children: ReactNode
+}) => {
+  const [closed, setClosed] = useState<{ readonly subject: unknown } | null>(null)
+  return <FaultBoundary part="dialog" size="area" subject={subject} onFault={() => setClosed(null)}
+    fallback={({ sentence, label, again }) => closed && Object.is(closed.subject, subject) ? null
+      : <Dialog title={sentence} onClose={() => { setClosed({ subject }); onClose?.() }} footer={<Button onClick={again}>{label}</Button>} />}>
+    {children}
+  </FaultBoundary>
 }
