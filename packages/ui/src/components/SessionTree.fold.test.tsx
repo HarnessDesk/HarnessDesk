@@ -208,6 +208,41 @@ it('puts no other chat under a resting pointer', async () => {
   expect(shown()).toEqual(['chat-1', 'chat-2', 'chat-3', 'chat-4', 'chat-7'])
 })
 
+/** Every row on screen, whatever its project. */
+const every = () => [...host.querySelectorAll('[data-region="session-tree"] [data-slot="sidebar-menu-button"]')].map((row) => row.getAttribute('aria-label') ?? row.textContent)
+const at = (root: string): Partial<SessionSummary> => ({ cwd: root, repo: { root, worktree: false } })
+
+it('moves nothing on screen while the pointer rests, and lets new chats in when it leaves', async () => {
+  const { store } = desk([...chats(12), ...chats(3, 'site', at('/site'))])
+  await draw(store)
+  await pointer('pointerover')
+  const before = every()
+  await change(store, [chat('new-1', 5000), chat('new-2', 5001)])
+  expect(every()).toEqual(before)
+  // Nor does a project that is new: a third one would fold the others away.
+  await change(store, [chat('elsewhere', 5002, at('/elsewhere'))])
+  expect(every()).toEqual(before)
+  await pointer('pointerout')
+  expect(shown().slice(0, 2)).toEqual(['new-2', 'new-1'])
+  expect(every()).toContain('Other projects')
+})
+
+it('holds back nothing the person asked for: a search, older chats, another agent', async () => {
+  const { store, request } = desk(chats(2))
+  await draw(store)
+  // Typed with the pointer over the list, which holds again before the answer is there.
+  await step(() => root.render(<StoreProvider store={store}><LeftColumnBody><SessionTree now={2000} searching filter="found" /></LeftColumnBody></StoreProvider>))
+  await pointer('pointerover')
+  await change(store, [chat('found', 3000)])
+  expect(shown()).toContain('found')
+  await draw(store)
+  await pointer('pointerout')
+  await pointer('pointerover')
+  request.mockImplementation((async (method: string) => method === 'session/index' ? { data: [chat('found', 3000), ...chats(2), chat('older', 3)], nextCursor: null } : null) as never)
+  await step(() => { void store.loadHistory({ reset: true }) })
+  expect(shown()).toContain('older')
+})
+
 it('changes no row under the pointer when the window changes height', async () => {
   rowsHigh = 10 + FURNITURE
   await draw(desk(chats(20)).store)

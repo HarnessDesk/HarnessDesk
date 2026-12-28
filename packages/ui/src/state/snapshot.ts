@@ -513,6 +513,8 @@ export interface AppSnapshot {
    */
   readonly deskWorked: boolean | null
   readonly historyCursor: string | null
+  /** How many times the person had the list read on: at the start, for older conversations, for one agent's. Not a reread on reconnect. */
+  readonly historyPages: number
   /**
    * Where everything is: the sidebar's stack, the split tree, the right and
    * bottom panels, and which area has been given the room. One model for every
@@ -1186,6 +1188,7 @@ const EMPTY: AppSnapshot = {
   historyLoaded: false,
   deskWorked: null,
   historyCursor: null,
+  historyPages: 0,
   usage: [],
   scan: null,
   scanRefresh: 0,

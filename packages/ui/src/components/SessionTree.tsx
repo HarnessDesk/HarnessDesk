@@ -1318,7 +1318,7 @@ const useTeamKeys = (): ReadonlySet<string> => {
 
 /** The Pinned band: the pinned conversations, in the order they were pinned, wherever they live. */
 const pinnedRowsOf = (
-  { groups, noFolder, hiddenPinned }: Pick<ProjectList, 'groups' | 'noFolder' | 'hiddenPinned'>,
+  { groups, noFolder, hiddenPinned }: Pick<ProjectList, 'noFolder' | 'hiddenPinned'> & { readonly groups: readonly ProjectGroup[] },
   pinnedSessions: readonly string[],
   teamKeys: ReadonlySet<string>,
 ): SessionSummary[] => {
@@ -1695,7 +1695,12 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
     setFilterExpansion(current => current.key === filterKey ? current : { key: filterKey, teams: new Map() })
   }, [filterKey])
   const historyByKey = useMemo(() => new Map(snapshot.history.map(one => [String(sessionKey(one.runtime, one.id)), one])), [snapshot.history])
-  const { groups, noFolder, chatFolders, hiddenPinned, gone } = useProjectList({ searching, query: filter })
+  const { groups: allGroups, noFolder, chatFolders, hiddenPinned, gone } = useProjectList({ searching, query: filter })
+  const activeKey = snapshot.activeSessionKey && rowSegmentKey(snapshot.conversationLineages, snapshot.activeSessionKey)
+  // What the person changed or asked for outside the list's own events lets the hold go.
+  const hold = useHeldOrder(JSON.stringify([activeKey, snapshot.listPrefs, filterKey, snapshot.workspace?.path, snapshot.historyPages, snapshot.broughtBack.length]), searching)
+  // Before anything is told from how many projects there are: a new one would move the others.
+  const groups = hold.order('projects', allGroups, group => group.root)
   const noFolderGroup = useMemo<ProjectGroup>(() => ({ root: 'no-folder', name: 'Chats', sessions: noFolder, folders: chatFolders, updatedAt: 0 }), [noFolder, chatFolders])
   const [noFolderOpen, setNoFolderOpen] = useState(false)
   const collapsed = useMemo(
@@ -1783,7 +1788,6 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
   const [bulkError, setBulkError] = useState<string | null>(null)
   const selectionOrder: SessionSummary[] = [...pinnedRows]
   const clearSelection = useClearSessionSelection(setSelection, anchor)
-  const activeKey = snapshot.activeSessionKey && rowSegmentKey(snapshot.conversationLineages, snapshot.activeSessionKey)
   const picks = useRef({ rows: selectionOrder, activeKey: activeKey as string | null })
   picks.current = { rows: selectionOrder, activeKey }
   const selectionMenu = useContextMenu()
@@ -1887,8 +1891,6 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
   const [dragging, setDragging] = useState<string | null>(null)
   const [over, setOver] = useState<DropTarget | null>(null)
   const [announcement, setAnnouncement] = useState('')
-  // What the person changed outside the list's own events lets the hold go: the open conversation, the pins.
-  const hold = useHeldOrder(JSON.stringify([activeKey, snapshot.listPrefs.pinned, snapshot.listPrefs.pinnedSessions]))
   const rowRoom = useRowRoom(treeRef, hold.held)
 
   // A worktree's work keeps its conversation in sight until it is known to be done: the one it was made for, else those that came later.
@@ -1954,7 +1956,7 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
       }
       return b.updatedAt - a.updatedAt
     })
-    // Under the pointer, rows keep their places; a new one waits at the end.
+    // Under the pointer, rows keep their places, and a new one waits.
     const scope = folderless ? 'chats' : group.root
     const rowKey = (row: typeof sortedRows[number]): string => row.kind === 'room' ? `room:${row.room.id}` : `session:${row.summary.runtime}:${row.summary.id}`
     const allRows = hold.order(scope, sortedRows, rowKey)
@@ -2108,8 +2110,8 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
     )
   }
 
-  const nearContent = hold.order('near', near, group => group.root).map(group => renderGroup(group))
-  const farContent = othersOpen ? hold.order('far', far, group => group.root).map(group => renderGroup(group)) : null
+  const nearContent = near.map(group => renderGroup(group))
+  const farContent = othersOpen ? far.map(group => renderGroup(group)) : null
 
   const noFolderContent = (hasChatRooms || noFolder.some(summary => !teamKeys.has(String(sessionKey(summary.runtime, summary.id))) && !liftedKeys.has(String(sessionKey(summary.runtime, summary.id))))) ? renderGroup(noFolderGroup, true) : null
   rowRoom.lists.current = foldedLists

@@ -5011,6 +5011,7 @@ export class AppStore {
         else if (!row) identity.delete(key)
       }
       this.#historyRows = history
+      const asked = !options.reconcile || this.#historyAgent !== this.#snapshot.listPrefs.agent
       this.#historyAgent = this.#snapshot.listPrefs.agent
       const nextFoldersGone = measureSessionFolders(this.#snapshot, history)
       this.#historyCapacity = capacity
@@ -5031,6 +5032,7 @@ export class AppStore {
         historyIdentity: [...identity.values()].filter(row => !this.#historyRemovedRuntimes.has(row.runtime)),
         ...(!this.#historyQuery ? { history, historyCursor: this.#historyCursor } : {}),
         historyLoaded: true,
+        ...(asked ? { historyPages: this.#snapshot.historyPages + 1 } : {}),
         ...([...history, ...identity.values()].some(row => row.lastCompletedAt !== undefined) ? { deskWorked: true } : {}),
       })
     } catch (error) {

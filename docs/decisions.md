@@ -76,9 +76,12 @@ Rows are taken back only when the column itself gets shorter. Sharing the room
 out afresh each time a project opens would move rows the person did not touch,
 and a row that arrives under the pointer is the one that gets pressed by
 mistake, so while the pointer holds the list the same rows stay, whatever
-happens to their conversations or to the window. A conversation that begins to
-wait for the person meanwhile comes into view when the pointer leaves. The row
-that has the keyboard is not taken back either.
+happens to their conversations or to the window. A new conversation, or a new
+project, waits as well: at the end of its list it would still push the lists
+below it down. It comes into view when the pointer leaves, as one that begins to
+wait for the person does. What the person asked for never waits: a search, older
+conversations, the conversation just started or opened. The row that has the
+keyboard is not taken back either.
 
 **Show more** is something a person decided about a project, so it is kept with
 the list's other settings and lasts until **Show less**.

@@ -717,7 +717,8 @@ also reaches the next page when the rows do not fill the column. Each project
 shows as many rows as the column has room for, the topmost project first, and at
 least five, counting Teams and loose conversations together. A taller or shorter
 window shows more or fewer; opening another project takes no row away. While the
-pointer is over the list its rows stay the same ones, and the row that has the
+pointer is over the list its rows stay the same ones and a new conversation or
+project waits until it leaves; the row that has the
 keyboard stays when the window gets lower.
 The selected row, running conversations (including quiet ones), conversations
 with an unread reply or waiting for you, conversations whose worktree is not
