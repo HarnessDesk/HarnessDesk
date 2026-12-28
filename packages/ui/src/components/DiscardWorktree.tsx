@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { HostResult, SessionSummary } from '@harnessdesk/protocol'
+import { staysOn } from '../lib/worktree-commit'
 import { useStore } from '../state/context'
 import { Button, ConfirmDialog, FormStack, MiddleTruncate, Note, Text } from '../design'
 import { IgnoredEntries, LostCommits, UncommittedFiles, describeUncommitted } from './WorktreeAlerts'
@@ -28,11 +29,11 @@ export const DiscardWorktree = ({ summary, onClose }: { summary: Pick<SessionSum
     } catch (thrown) { setError(said(thrown)); setPreview(null) }
     finally { setBusy(false) }
   }
-  const changes = preview?.changes
+  const changes = preview?.changes, commit = preview?.commit, lost = commit && !commit.on
   return <ConfirmDialog title="Discard worktree?" confirmLabel="Discard worktree" busyLabel="Discarding…"
-    tone="destructive" busy={busy} pending={!preview} onConfirm={() => void discard()} onCancel={onClose}>
+    tone="destructive" busy={busy} pending={!preview || !!lost} onConfirm={() => void discard()} onCancel={onClose}>
     <p><Text as="span" role="subject"><MiddleTruncate>{summary.worktree?.path ?? ''}</MiddleTruncate></Text><br />
-      The folder and its uncommitted and ignored content go. The branch is kept. There is no undo.</p>
+      The folder and its uncommitted and ignored content go. {!preview || lost ? '' : commit ? `${staysOn(commit)} ` : 'The branch is kept. '}There is no undo.</p>
     {error && <Note tone="bad">{error}</Note>}
     {error && !preview && <Button variant="outline" size="sm" onClick={() => {
       setError(null)
@@ -40,6 +41,7 @@ export const DiscardWorktree = ({ summary, onClose }: { summary: Pick<SessionSum
         .then(setPreview).catch(thrown => setError(said(thrown)))
     }}>Review again</Button>}
     {!changes && !error && <p>Checking for unsaved work…</p>}
+    {lost && <Note tone="warn">No branch or tag has its commit {commit.id}. Put a branch on it first to discard the worktree.</Note>}
     {preview?.holdsRepository && <Note tone="warn">This folder holds another repository. Discarding it can delete that repository and its local commits.</Note>}
     {changes && <FormStack>
       {changes.modified + changes.untracked > 0 && <UncommittedFiles changes={changes}

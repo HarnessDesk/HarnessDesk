@@ -1292,9 +1292,11 @@ stays on that one button from Discard to Stop and back. Archiving a
 conversation also closes the browser it worked in.
 **Review** opens the individual confirmation, which names what will be lost, commits
 that are on no branch included,
-and asks again if that inventory changes, files inside submodules included. A kept detached checkout stays
-even after confirmation: create or check out a branch at its current commit
-before discarding its folder. Archive, Discard, Storage and "Bring it back" act
+and asks again if that inventory changes, files inside submodules included. A kept worktree on no
+branch goes like the others, here and in the batch, while a branch or a tag of the
+project has its commit, and the question says which: "Its commit 0123456789 stays on
+main." While none has it, the worktree stays and its row names the commit: put a
+branch on it first. Archive, Discard, Storage and "Bring it back" act
 only on the conversation's own worktree: never on a link at its path, and
 otherwise only when the mark HarnessDesk leaves in Git's own entry for the
 worktree names the conversation. A worktree without a mark, from before there

@@ -1,5 +1,5 @@
 import { useCallback, useSyncExternalStore } from 'react'
-import type { SessionSummary } from '@harnessdesk/protocol'
+import type { SessionSummary, WorktreeCommit } from '@harnessdesk/protocol'
 import { countOf } from '../lib/archived'
 import { sanitizeText } from '../lib/sanitize'
 import type { AppStore } from './store'
@@ -7,7 +7,7 @@ import type { AppStore } from './store'
 /** A conversation a worktree was kept for. Of one that is gone, or of an agent that is not on the desk, only this is known. */
 export type KeptFor = Pick<SessionSummary, 'runtime' | 'id' | 'title' | 'preview' | 'worktree'> & Partial<Pick<SessionSummary, 'status' | 'updatedAt' | 'lastCompletedAt'>>
 /** A kept worktree as its review read it. The stamp is what the desk checks again before it removes one. */
-export type KeptWorktree = { readonly summary: KeptFor; /** Every conversation it was kept for. */ readonly label: string; readonly path: string; readonly stamp: string; /** Null until it is measured. */ readonly bytes: number | null }
+export type KeptWorktree = { readonly summary: KeptFor; /** Every conversation it was kept for. */ readonly label: string; readonly path: string; readonly stamp: string; /** Null until it is measured. */ readonly bytes: number | null; /** It is on no branch, and this is where its commit stays. */ readonly commit?: WorktreeCommit }
 /** `refused`: the desk answered, and the folder stays for the reason it gave. */
 export type DiscardProblem = { readonly candidate: KeptWorktree; readonly reason: string; readonly outcome: 'checking' | 'refused' | 'kept' | 'unconfirmed' | 'not-sent' }
 /**
