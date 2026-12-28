@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -380,4 +380,30 @@ test('settings that never held such a rule load untouched', async (t) => {
   const store = new StateStore(file)
   await store.load()
   assert.deepEqual(store.state.preferences, preferences)
+})
+
+test("the desk's own worktrees never push a project off the list, and a removed one is not listed again", async (t) => {
+  const dir = await dirFor()
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const file = join(dir, 'state.json'), key = HOST_APPROVALS_FOLDERS_PREFERENCE
+  const store = new StateStore(file)
+  await store.load()
+  // As the desk names one: by the physical folder.
+  const home = join(await realpath(dir), 'worktrees', 'app-0123456789')
+  const worktree = (index: number): string => join(home, `chat-${index}`)
+  for (const path of ['/repo/site', '/repo/app']) await store.touchWorkspace({ path, name: path, lastOpenedAt: 1 })
+  await store.setPreferences({ [key]: ['/repo/site'] })
+  for (let index = 0; index < 60; index += 1) await store.touchWorkspace({ path: worktree(index), name: `chat-${index}`, lastOpenedAt: 2 + index })
+  const paths = (from = store): string[] => from.state.workspaces.map(entry => entry.path)
+  assert.deepEqual(paths().filter(path => path.startsWith('/repo/')), ['/repo/app', '/repo/site'])
+  assert.equal(paths().length, 52, 'fifty worktrees and two projects')
+  assert.deepEqual(store.state.preferences[key], ['/repo/site'])
+  assert.deepEqual(store.portableWorkspaces().map(entry => entry.path), ['/repo/app', '/repo/site'], 'a backup carries projects')
+
+  // Most were archived, and their folders removed. The window was left at one of those.
+  await mkdir(worktree(30), { recursive: true })
+  const again = new StateStore(file)
+  await again.load()
+  assert.deepEqual(paths(again), [worktree(59), worktree(30), '/repo/app', '/repo/site'])
+  assert.deepEqual(again.state.preferences[key], ['/repo/site'])
 })
