@@ -137,7 +137,8 @@ desk and not only in the page:
   answer, and a phone, are not held to any of this.
 - **Declining with a reason.** The reason goes to the agent as a message, so it
   needs Start work as well as Answer. With Answer alone a request is declined
-  without one, and `capabilities.denyWithReason` is false.
+  without one, and `capabilities.denyWithReason` and
+  `capabilities.cancelWithReason` are false.
 - **What it was shown.** One of the Lead's cards is decided only as the page was
   offered it: that card, at that revision. A plan that repeats by itself, a
   plan that asks for more money or rounds than the goal has now, a

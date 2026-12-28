@@ -9495,6 +9495,10 @@ message (#2702). The phone now sends `reason` with a deny in
 `workspace/approval/decide`, and a desk that takes one says so with
 `capabilities.denyWithReason`.
 
+A request that offers only to cancel the turn takes a reason too: the turn ends, and the
+reason starts the next one. It is never added to the turn being cancelled, which would take
+the words with it. A device is told by `capabilities.cancelWithReason`.
+
 No runtime the desk drives takes words with a deny: the Codex app-server's
 v2 approval answer is a bare `decline`, and an ACP permission answer carries
 only the chosen option. So the reason is not squeezed into the decision. The host answers the request first and then queues the

@@ -1263,6 +1263,36 @@ test('a desktop decline receipt that arrives after Stop keeps its reason held', 
   assert.deepEqual(prompts(harness, session.id), ['the first thing'])
 })
 
+test('a reason given while cancelling the turn waits for the turn to end and goes next, never into the turn it cancels', async (t) => {
+  const harness = await start()
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  const { session, live } = await busySession(client, harness)
+  await queueTwo(client, session.id)
+  const steered: unknown[] = []
+  live.steer = async (input) => { steered.push(input) }
+  const at = { runtime: FAKE_RUNTIME_ID, sessionId: session.id }
+  const ask = approvalId('cancel-only')
+  const answered = live.askApproval(ask, { label: 'Cancel turn', intent: 'cancel' })
+  await client.until(() => client.events.some(event => event.type === 'approval/requested'))
+  await assert.rejects(client.call('approval/respond', { ...at, approvalId: ask, decision: { type: 'option', optionId: 'opt-0' }, reason: 'use staging' }), /A reason goes with a deny only/)
+
+  const decision = { type: 'option', optionId: 'opt-1' }
+  assert.equal(await client.call('approval/respond', { ...at, approvalId: ask, decision, reason: 'use staging' }), null)
+  assert.deepEqual(await answered, decision)
+  assert.deepEqual(steered, [], 'the turn is on its way out, and would take the words with it')
+  await client.until(() => queueOf(client)?.messages.length === 3)
+  assert.deepEqual(queueOf(client)?.messages.map(text), ['I declined that: use staging', 'second', 'third'])
+
+  // The agent ends the turn it was told to cancel.
+  await live.interrupt()
+  await client.until(() => prompts(harness, session.id).length === 2 && queueOf(client)?.messages.length === 2)
+  assert.deepEqual(prompts(harness, session.id), ['the first thing', 'I declined that: use staging'])
+  assert.deepEqual(queueOf(client)?.messages.map(text), ['second', 'third'])
+  assert.equal(queueOf(client)?.status, 'paused', 'what was typed before the cancel waits for the person')
+})
+
 test('a refusal’s reason joins the turn that asked, where the agent can take a message during one (#2832)', async (t) => {
   const harness = await start()
   t.after(() => stop(harness))

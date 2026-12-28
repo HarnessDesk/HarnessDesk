@@ -7058,11 +7058,12 @@ export class Host {
     const reason = answered?.reason
     const reasonStop = reason !== undefined && approvalRecord ? this.#queueStops.get(approvalRecord) : undefined
     const request = answered && declinedRequest(pendingApproval, answered.decision)
+    const intent = answered && answered.decision.type === 'option' && pendingApproval && 'options' in pendingApproval
+      ? pendingApproval.options.find(option => option.id === (answered.decision as { readonly optionId: string }).optionId)?.intent : undefined
     try {
       if (answered && reason !== undefined && pendingApproval) {
-        const decision = answered.decision
-        if (!reason.trim() || decision.type !== 'option' || !('options' in pendingApproval) ||
-            !pendingApproval.options.some(option => option.id === decision.optionId && option.intent === 'deny')) {
+        // Some requests offer no plain refusal, only to cancel the turn: that turns the request down too.
+        if (!reason.trim() || (intent !== 'deny' && intent !== 'cancel')) {
           throw Object.assign(new Error('A reason goes with a deny only.'), { approvalNotDelivered: true })
         }
       }
@@ -7095,7 +7096,8 @@ export class Host {
             this.registry.pauseQueue(approvalRecord, STOPPED_TURN)
             this.#pushQueue(approvalRecord)
           } else {
-            const steer = this.#runtime(answered).info.capabilities.steer
+            // A cancelled turn is on its way out, and would take the words with it: they start the next one.
+            const steer = intent !== 'cancel' && this.#runtime(answered).info.capabilities.steer
             await this.#refusalReasonNext(approvalRecord, message.id, steer)
           }
         } catch {

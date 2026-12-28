@@ -298,7 +298,7 @@ export interface PhoneWorkPorts {
 /** The controls the desk honours for a phone so far. The rest are left false, and the phone leaves them out. */
 const CAPABILITIES: PhoneWorkCapabilities = {
   startSession: true, startTeam: false, reply: true, stop: true, delete: false, rename: true, archive: true, pin: true, chooseModel: false, chooseAgent: false,
-  choosePermissions: false, attach: false, undo: false, decide: true, denyWithReason: true, queue: true, changes: true, searchContent: true,
+  choosePermissions: false, attach: false, undo: false, decide: true, denyWithReason: true, cancelWithReason: true, queue: true, changes: true, searchContent: true,
 }
 
 /** How long a phone's search looks before it answers with what it found, and how long a line it sends. */

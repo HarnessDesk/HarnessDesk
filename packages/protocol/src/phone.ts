@@ -775,6 +775,8 @@ export interface PhoneWorkCapabilities {
   readonly decide: boolean
   /** A phone's deny can carry a reason (`workspace/approval/decide` `reason`). Absent on a desk that takes none. */
   readonly denyWithReason?: boolean
+  /** The same where the request offers only to cancel the turn: the turn ends, and the reason starts the next one. Absent on a desk that refuses it. */
+  readonly cancelWithReason?: boolean
   /**
    * Threads carry the session's waiting replies (`PhoneWorkThread.queue`), and a phone can continue or discard them
    * (`workspace/session/queue`). A reply sent while they are held releases them, the new one behind them. Absent on a

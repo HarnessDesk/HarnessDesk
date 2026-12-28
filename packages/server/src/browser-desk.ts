@@ -79,7 +79,7 @@ const allowance = byAgent(shape<BrowserAllowance>({
 }))
 const capabilities = shape<BrowserCapabilities>({
   startSession: bool, startFlow: maybe(bool), steer: maybe(bool), queueNow: maybe(bool), tasks: maybe(bool), markUnread: maybe(bool), findings: maybe(bool), checkRetry: maybe(bool),
-  attach: bool, chooseModel: bool, chooseAgent: bool, choosePermissions: bool, denyWithReason: maybe(bool), searchContent: maybe(bool),
+  attach: bool, chooseModel: bool, chooseAgent: bool, choosePermissions: bool, denyWithReason: maybe(bool), cancelWithReason: maybe(bool), searchContent: maybe(bool),
 })
 
 const grantsOf = (tiers: readonly PhoneTier[]): BrowserGrants => ({ start: tiers.includes('run'), answer: tiers.includes('answer') })
@@ -97,7 +97,8 @@ export const browserDeskSnapshot = (snapshot: unknown, tiers: readonly PhoneTier
     agents: list(agentChoice)(from['agents']) ?? [], ...(defaults ? { startDefaults: defaults } : {}), ...(usage ? { usage } : {}), ...(from['usageLoading'] === true ? { usageLoading: true } : {}),
     // The phones' switch for starting a Flow is not this browser's: its own row says whether it may.
     // A reason goes to the agent as a message of its own, so a browser gives one only where it may do both.
-    capabilities: { ...able, startFlow: projects.length > 0, denyWithReason: able.denyWithReason === true && may.start && may.answer },
+    capabilities: { ...able, startFlow: projects.length > 0, denyWithReason: able.denyWithReason === true && may.start && may.answer,
+      cancelWithReason: able.cancelWithReason === true && may.start && may.answer },
   }
 }
 const sessionsPage = shape<BrowserSessionsPage>({ items: list(deskItem), nextCursor: orNull(str) })
