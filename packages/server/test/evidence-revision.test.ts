@@ -64,7 +64,7 @@ test('a name Git quotes is read as it is, and a claim snapshot keeps Git’s spe
   assert.deepEqual(revision?.dirtyNames, ['笔记.md', 'a "quote"\t\\303.txt'])
   assert.deepEqual(revision?.dirtyFrom, ['café.md', null])
   assert.deepEqual(revision?.dirtyPaths, ['"\\347\\254\\224\\350\\256\\260.md"', '"a \\"quote\\"\\t\\\\303.txt"'])
-  assert.deepEqual(revision && dirtyAtClaim(revision), [...revision.dirtyPaths!, '"caf\\303\\251.md"'], 'a claim keeps both names')
+  assert.deepEqual(revision && dirtyAtClaim(revision), [...revision.dirtyPaths!, 'R  "caf\\303\\251.md" -> "\\347\\254\\224\\350\\256\\260.md"'], 'a claim keeps both names')
 })
 
 test('the two names of a rename are told apart by Git’s space, not by any blank in a name', async () => {
@@ -88,9 +88,9 @@ test('the two names of a rename are told apart by Git’s space, not by any blan
 test('a revision is the commit, the branch, and whether the tree holds changes not committed', async () => {
   const { dir, git } = await makeRepo()
   const head = await git('rev-parse', 'HEAD')
-  assert.deepEqual(await revisionOf(dir), { head, branch: 'main', dirty: false, dirtyFiles: 0, dirtyPaths: [], dirtyNames: [], dirtyFrom: [], renamedPaths: [], trackedDirty: false })
+  assert.deepEqual(await revisionOf(dir), { head, branch: 'main', dirty: false, dirtyFiles: 0, dirtyPaths: [], dirtyNames: [], dirtyFrom: [], renames: [], gonePaths: [], trackedDirty: false })
   await writeFile(join(dir, 'new.txt'), 'x\n')
-  assert.deepEqual(await revisionOf(dir), { head, branch: 'main', dirty: true, dirtyFiles: 1, dirtyPaths: ['new.txt'], dirtyNames: ['new.txt'], dirtyFrom: [null], renamedPaths: [], trackedDirty: false })
+  assert.deepEqual(await revisionOf(dir), { head, branch: 'main', dirty: true, dirtyFiles: 1, dirtyPaths: ['new.txt'], dirtyNames: ['new.txt'], dirtyFrom: [null], renames: [], gonePaths: [], trackedDirty: false })
   await writeFile(join(dir, 'second.txt'), 'y\n')
   const both = await revisionOf(dir)
   assert.equal(both?.dirtyFiles, 2, 'each untracked file counts')

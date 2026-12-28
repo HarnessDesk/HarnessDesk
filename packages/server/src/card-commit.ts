@@ -7,6 +7,7 @@ import { promisify } from 'node:util'
 import { DEFAULT_COMMIT_COAUTHOR } from '@harnessdesk/plugins'
 import type { RuntimePresentation } from '@harnessdesk/protocol'
 
+import { renamesAtClaim } from './evidence/revision.js'
 import { HARDENED_GIT_CONFIG, gitFiltersOff } from './git-hardening.js'
 import { readGit } from './git-read.js'
 import { samePath, shellCheckoutIdentity } from './worktree.js'
@@ -373,7 +374,13 @@ export const commitCardWork = async (
   if (shown.length !== entries.length) {
     return { refused: 'Refused: the checkout changed while it was being read, so nothing was committed. Call commit_work again.' }
   }
-  const seen = new Set(before)
+  const renames = renamesAtClaim(before)
+  const seen = new Set([...before, ...renames.map(({ to }) => displayPath(`   ${to}`))])
+  const left = new Set(renames.map(({ from }) => displayPath(`   ${from}`)))
+  // A rename staged before the claim, and unstaged since, is a deletion and a new file, both the person's. A file written at the old name since is not.
+  const beside = (entry: { readonly status: string; readonly path: string; readonly from: string | null }, spelled: string): boolean =>
+    seen.has(spelled) || dirtyAtClaim(entry.path, seen) || (entry.status.includes('D') && dirtyAtClaim(entry.path, left))
+    || (entry.from !== null && (dirtyAtClaim(entry.from, seen) || dirtyAtClaim(entry.from, left)))
   if (merging) {
     const conflicts = shown.filter((_path, index) => /U|AA|DD/.test(entries[index]!.status))
     if (conflicts.length) {
@@ -382,8 +389,7 @@ export const commitCardWork = async (
     const stagedBefore = entries.filter((entry, index) => {
       const staged = entry.status[0] !== ' ' && entry.status[0] !== '?'
       // A staged rename must not hide a pre-card edit under a new name.
-      return staged && (seen.has(shown[index]!) || dirtyAtClaim(entry.path, seen)
-        || (entry.from !== null && dirtyAtClaim(entry.from, seen)))
+      return staged && beside(entry, shown[index]!)
     }).map((entry) => entry.path)
     if (stagedBefore.length) {
       return { refused: `Refused: these files were already dirty when this card was claimed and are staged: ${stagedBefore.join(', ')}, so the merge would commit the person’s own edits.` }
@@ -391,8 +397,7 @@ export const commitCardWork = async (
   }
   let own = entries.filter((entry, index) => merging
     ? entry.status[0] !== ' ' && entry.status[0] !== '?'
-    : !seen.has(shown[index]!) && !dirtyAtClaim(entry.path, seen)
-      && (entry.from === null || !dirtyAtClaim(entry.from, seen)))
+    : !beside(entry, shown[index]!))
   if (!merging && own.some((entry) => !unmoved.has(entry.path))) {
     // A project may say to ignore a submodule that moved. Git then stages nothing for it, and complete_claim does not count it.
     try {

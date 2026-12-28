@@ -92,6 +92,42 @@ test('commit_work leaves out both halves of a rename staged before the claim, th
   assert.equal(await git(root, 'status', '--porcelain=v1'), ' D a.txt\n?? renamed.txt\n', 'the rename is still the person’s to commit')
 })
 
+for (const unstaged of [false, true]) {
+  test(`commit_work commits a file the card writes at the old name of a rename staged before the claim${unstaged ? ', unstaged since' : ''}`, async (t) => {
+    const root = await repo(t)
+    await git(root, 'mv', 'a.txt', 'renamed.txt')
+    const before = await snapshot(root)
+    if (unstaged) await git(root, 'reset', '-q')
+    const still = (await revisionOf(root))!
+    assert.deepEqual(pathsAddedSince(still.dirtyPaths!, before, still.gonePaths), [], 'the rename alone holds nothing up')
+    await writeFile(join(root, 'a.txt'), 'export the new name\n')
+    const now = (await revisionOf(root))!
+    assert.deepEqual(pathsAddedSince(now.dirtyPaths!, before, now.gonePaths), ['a.txt'], 'a card cannot finish without it')
+    const done = await commitCardWork(root, before, 'Keep the old name')
+    assert.ok('commit' in done, JSON.stringify(done))
+    assert.deepEqual(done.paths, ['a.txt'])
+    assert.equal(await git(root, 'show', 'HEAD:a.txt'), 'export the new name\n')
+    assert.equal(await git(root, 'status', '--porcelain=v1'), `${unstaged ? '??' : 'A '} renamed.txt\n`, 'the new name is still the person’s')
+  })
+}
+
+test('commit_work leaves out both halves of a rename whose names hold arrows, though it is unstaged since', async (t) => {
+  const root = await repo(t)
+  await writeFile(join(root, 'a -> b.md'), 'a person’s\n')
+  await git(root, 'add', '-A')
+  await git(root, 'commit', '-qm', 'Named')
+  await git(root, 'mv', 'a -> b.md', 'c -> d.md')
+  const before = await snapshot(root)
+  await writeFile(join(root, 'notes.md'), '# Notes\n')
+  await git(root, 'reset', '-q')
+  const now = (await revisionOf(root))!
+  assert.deepEqual(pathsAddedSince(now.dirtyPaths!, before, now.gonePaths), ['notes.md'])
+  const done = await commitCardWork(root, before, 'Write the notes')
+  assert.ok('commit' in done, JSON.stringify(done))
+  assert.deepEqual(done.paths, ['notes.md'])
+  assert.equal(await git(root, 'status', '--porcelain=v1'), ' D "a -> b.md"\n?? "c -> d.md"\n')
+})
+
 test('commit_work leaves out a rename staged before a claim already on disk, though its old name holds an arrow', async (t) => {
   const root = await repo(t)
   await writeFile(join(root, 'a -> b.md'), 'a person’s\n')

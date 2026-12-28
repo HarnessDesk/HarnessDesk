@@ -2591,7 +2591,7 @@ export class Host {
       headOf: async (cwd) => {
         const revision = await revisionOf(cwd)
         return revision
-          ? { at: revision.head, branch: revision.branch, dirty: revision.dirty, dirtyFiles: revision.dirtyFiles, dirtyPaths: revision.dirtyPaths, trackedDirty: revision.trackedDirty }
+          ? { at: revision.head, branch: revision.branch, dirty: revision.dirty, dirtyFiles: revision.dirtyFiles, dirtyPaths: revision.dirtyPaths, gonePaths: revision.gonePaths, trackedDirty: revision.trackedDirty }
           : { at: null, dirty: false, dirtyFiles: null, dirtyPaths: null }
       },
       // The host commits a card's own work for its Seat, git hardened (`commit_work`, #1074).
@@ -2772,7 +2772,7 @@ export class Host {
       headOf: async (cwd) => {
         const revision = await revisionOf(cwd)
         return revision
-          ? { at: revision.head, dirty: revision.dirty, dirtyPaths: revision.dirtyPaths, trackedDirty: revision.trackedDirty }
+          ? { at: revision.head, dirty: revision.dirty, dirtyPaths: revision.dirtyPaths, gonePaths: revision.gonePaths, trackedDirty: revision.trackedDirty }
           : { at: null, dirty: false }
       },
       dirtyPathsOf: (goal, card) => this.#team.dirtyPathsOf(goal, card),

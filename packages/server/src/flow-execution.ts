@@ -542,6 +542,7 @@ export interface FlowExecutionPort {
     readonly dirty: boolean
     readonly dirtyFiles?: number | null
     readonly dirtyPaths?: readonly string[] | null
+    readonly gonePaths?: readonly string[] | null
     readonly trackedDirty?: boolean
   }>
   /**
@@ -2596,7 +2597,7 @@ export class FlowExecutions {
     if (!before) return null
     const { seat } = this.#seatForCard(run, card)
     if (!seat) return null
-    let head: { readonly at: string | null; readonly dirty: boolean; readonly dirtyPaths?: readonly string[] | null }
+    let head: { readonly at: string | null; readonly dirty: boolean; readonly dirtyPaths?: readonly string[] | null; readonly gonePaths?: readonly string[] | null }
     try {
       head = await this.#port.headOf(seat.checkout.cwd, seat.checkout.branch)
     } catch (error) {
@@ -2607,7 +2608,7 @@ export class FlowExecutions {
     }
     const now = head.dirtyPaths ?? null
     if (now === null) return null
-    const added = pathsAddedSince(now, before)
+    const added = pathsAddedSince(now, before, head.gonePaths)
     const key = `${goal}#${card}`
     if (added.length === 0) {
       this.#uncommitted.delete(key)
