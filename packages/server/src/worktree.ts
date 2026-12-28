@@ -531,7 +531,18 @@ export const create = async (
   await mkdir(home, { recursive: true })
 
   const base = await chooseBase(main, options)
-  const target = await automaticCheckout(main, base ?? 'HEAD').catch((error: unknown) => { throw notMade(error) })
+  const target = await automaticCheckout(main, base).catch(async (error: unknown) => {
+    const branchLike = options.base && base !== 'HEAD' && !/^[0-9a-f]{4,64}$/i.test(base)
+    if (branchLike && gitReason(error) === 'Needed a single revision') {
+      const validName = await git(main, ['check-ref-format', `refs/heads/${base}`]).then(() => true, () => false)
+      const missing = validName && await git(main, ['rev-parse', '--verify', '--quiet', '--end-of-options', base])
+        .then(() => false, (failure: unknown) => (failure as { code?: number }).code === 1)
+      if (missing) {
+        throw new Error(`Could not make the worktree: The branch "${base}" no longer exists.`, { cause: error })
+      }
+    }
+    throw notMade(error)
+  })
   const upstream = await remoteTrackingBase(main, base ?? 'HEAD')
   const { path, branch } = await namingInTurn(main, async () => {
     // Taken names are every local branch, not just the ones a worktree has
