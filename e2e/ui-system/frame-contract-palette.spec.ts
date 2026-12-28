@@ -156,13 +156,15 @@ test('searches keep palette chrome steady and show readable result labels and ke
   expect(await chrome()).toEqual(initial)
   await field.fill('financial')
   const skill = panel.getByRole('option', { name: /^\/example-templates/ })
-  await expect(skill.locator('[data-part="tail"]')).toHaveText('-model')
+  // The name is whole, however long, and the description never runs into it.
+  await expect(skill.locator('[data-palette-result-title]')).toHaveText('/example-templates:artifact-template-financial-operating-model')
   await expect(skill.locator('b')).toHaveText('financial')
   expect(await skill.evaluate(node => {
     const label = node.querySelector('[data-palette-result-title]')!.getBoundingClientRect()
     const meta = node.querySelector('[data-palette-result-meta]')!.getBoundingClientRect()
-    return meta.left - label.right
-  })).toBeGreaterThan(8)
+    // Beside the name with room between, or on the line under it.
+    return meta.top >= label.bottom || meta.left - label.right > 8
+  })).toBe(true)
   expect(await chrome()).toEqual(initial)
   const surface = await panel.evaluate(node => {
     const elevated = document.createElement('span')

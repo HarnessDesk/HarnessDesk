@@ -89,9 +89,42 @@
   white-space: nowrap;
 }
 
-.resultMeta[data-wrap] {
+/* A name and what it does. The name keeps all the room it needs; the description takes what is left of the line,
+   or the line under it where too little is left to read, and is cut at its end either way. */
+.resultText {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--hd-space-2);
+  min-width: 0;
+}
+
+.resultText .resultTitle {
+  flex: 0 1 auto;
+  max-width: 100%;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+
+.resultText .resultMeta {
+  flex: 1 1 calc(var(--hd-space-16) * 3);
+  min-width: 0;
+  max-width: 100%;
+  margin-inline-start: 0;
+  text-align: start;
+}
+
+/* The icon stays on the name's line when the description takes the next. The words are centred in the row as one
+   block, so the icon's top is the first line's. */
+.result[data-described] {
+  align-content: center;
+}
+
+.result[data-described] .resultIcon {
+  align-self: flex-start;
+  align-items: center;
+  block-size: var(--hd-space-5);
 }
 
 .resultMatch {

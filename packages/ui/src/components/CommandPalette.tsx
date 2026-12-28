@@ -15,7 +15,6 @@ import {
   CommandPaletteEmpty,
   CommandPaletteFooter,
   CommandPaletteKeyHint,
-  MiddleTruncate,
   AppMark,
 } from '../design'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -865,7 +864,8 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
       label: `/${command.name}`,
       hint: command.name === 'history' ? undefined : command.description,
       ...(command.name === 'history' ? { title: 'Commits, branches, and working tree.' } : {}),
-      ...(command.toAgent ? { title: `Puts /${command.name} in the message box, to send to the agent.` } : {}),
+      // The row shows one line of the description; hover has all of it.
+      ...(command.toAgent ? { title: [command.description, `Puts /${command.name} in the message box, to send to the agent.`].filter(Boolean).join('\n\n') } : {}),
       icon: <SlashIcon size={14} />,
       run: () => {
         close()
@@ -1074,10 +1074,9 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
                   title={entry.disabled ?? entry.title ?? entry.where}
                   disabled={Boolean(entry.disabled)}
                   aria-disabled={entry.disabled ? true : undefined}
-                  label={entry.group === 'Messages' ? <MiddleTruncate at="word" renderPart={(part, offset) => highlightLabel(part, entry.labelMatches ?? [], offset)}>{entry.label}</MiddleTruncate>
-                    : highlightLabel(entry.label, entry.labelMatches ?? [])}
+                  label={highlightLabel(entry.label, entry.labelMatches ?? [])}
                   meta={entry.hint}
-                  wrapMeta={entry.filter === 'Commands'}
+                  described={entry.filter === 'Commands'}
                   shortcut={entry.shortcut}
                   metaInk={session ? 'secondary' : 'muted'}
                   match={entry.matchLine && (
