@@ -733,7 +733,7 @@ Configured in **Customize › Plugins › Working together**:
 | --- | --- | --- |
 | Show answers in the channel | `answersInRoom` | Shows awakened turn replies in the channel (`shown`). |
 | Record messages stopped by board-only | `recordMutedAttempts` | Writes refused rows to the channel when board-only blocks a message. |
-| How new conversations take messages | `inboundDefault` | Default policy for new conversations: `accept`, `hold`, or `refuse`. |
+| How new conversations take messages | `inboundDefault` | Default policy for new conversations: `accept`, `hold`, or `refuse`. A policy restored from a backup takes effect as soon as the restore finishes. |
 | Messages per minute, per pair | `rateLimit` | Rate ceiling preventing conversational chatter loops (default 4). |
 | Longest message | `messageChars` | Maximum characters per message (default 16,000; excess belongs in context packages). |
 

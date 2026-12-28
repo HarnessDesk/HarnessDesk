@@ -3654,8 +3654,7 @@ export class Host {
    * failure nobody notices until it has already let something through.
    */
   #applyTeamSettings(): void {
-    const stored = this.#storedPluginSettings('team')
-    if (stored) this.#team.configure(stored as never)
+    this.#team.configure((this.#storedPluginSettings('team') ?? {}) as never)
   }
 
   /**
@@ -3688,8 +3687,7 @@ export class Host {
     return id === 'git' ? commitCoAuthorOf(config['commitCoAuthor']).problem : null
   }
 
-  #storedPluginSettings(id: string): Record<string, unknown> | null {
-    const preferences = this.#state.state.preferences
+  #storedPluginSettings(id: string, preferences = this.#state.state.preferences): Record<string, unknown> | null {
     const all = preferences['pluginSettings']
     const mine =
       all && typeof all === 'object' && !Array.isArray(all)
@@ -3712,14 +3710,16 @@ export class Host {
    * back. A plugin that refuses its stored settings keeps the defaults rather
    * than taking the whole boot down with it.
    */
-  async #applyPluginSettings(): Promise<void> {
+  async #applyPluginSettings(previous?: Readonly<Record<string, unknown>>): Promise<void> {
     const extensions = this.#extensions
     if (!extensions) return
     for (const plugin of extensions.plugins()) {
-      const stored = this.#storedPluginSettings(plugin.identity.id)
-      if (!stored || Object.keys(stored).length === 0) continue
+      const id = plugin.identity.id
+      // A restore can replace the settings map and remove a saved config.
+      const stored = this.#storedPluginSettings(id) ?? (previous && this.#storedPluginSettings(id, previous) ? {} : null)
+      if (!stored || JSON.stringify(stored) === JSON.stringify(plugin.config ?? {})) continue
       try {
-        await extensions.reconfigure(plugin.identity.id, stored)
+        await extensions.reconfigure(id, stored)
       } catch (error) {
         this.#logger.warn('a plugin would not take its stored settings', {
           plugin: plugin.identity.id,
@@ -10359,8 +10359,13 @@ export class Host {
       typeof file.preferences === 'object' && file.preferences !== null ? file.preferences : {},
     ).filter(([key]) => !MACHINE_PREFERENCES.has(key) && !(headless && REACH_PREFERENCES.has(key))))
     if (Object.keys(patch).length > 0) {
+      const previous = this.#state.state.preferences
       await this.#state.setPreferences(patch)
       if ('browserPrefs' in patch) this.#applyBrowserSettings()
+      if ('pluginSettings' in patch || 'teamSettings' in patch) {
+        this.#applyTeamSettings()
+        await this.#applyPluginSettings(previous)
+      }
       const applied = this.#state.state.preferences
       preferences += Object.entries(patch).filter(
         ([key, value]) => JSON.stringify(applied[key]) === JSON.stringify(value),
