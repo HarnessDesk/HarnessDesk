@@ -840,8 +840,10 @@ single thread). For `mcp-oauth-locks`, Codex synchronises token store updates
 across processes (`rmcp-client/src/oauth/store_lock.rs`). The host ensures
 these directories exist in the primary home before constructing symlinks.
 `sessions` and `archived_sessions` are made early for the same reason. A real
-folder of either name in a slot, or a real `*.sqlite` with its `-wal` and `-shm`,
-is never replaced by a link.
+folder of either name in a slot is never replaced by a link. A real `*.sqlite`
+that Codex's home has too is moved aside with its `-wal` and `-shm`, as
+`set-aside-<name>`, and the shared one is linked. Beside a real `sessions` folder
+it stays in place.
 
 The symlink farm is rebuilt on every process start. When a runtime updates a
 file via an atomic write (creating a new file and renaming it), the symlink

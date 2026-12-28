@@ -17,7 +17,8 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 import { runtimeId, type RuntimeId } from '@harnessdesk/protocol'
 import {
-  besideDatabase, isAccountFolderName, isUnfinishedRepair, linkConversations, makeRoomForLink, readLink, realConversations, type AgentLinks,
+  besideDatabase, finishSetAside, isAccountFolderName, isDatabase, isUnfinishedRepair, linkConversations, makeRoomForLink, readLink,
+  realConversations, setAside, type AgentLinks,
 } from './account-links.js'
 import { HomeFileReadError, readSavedFileSync, savedAtSync, savedRecord } from './home-file.js'
 
@@ -152,10 +153,11 @@ export const linkHome = (
   /**
    * Entries that hold conversations (`AgentLinks.conversations`). Shared from
    * the first, like the locks: an account that archives before the agent ever
-   * has would make a folder of its own. One that did keeps it, and a database
-   * of its own too: a link in their place would delete conversations.
+   * has would make a folder of its own. One that did keeps it: a link in its
+   * place would delete conversations.
    */
   conversations: readonly string[] = [],
+  log?: (message: string, details?: unknown) => void,
 ): readonly string[] => {
   mkdirSync(slot, { recursive: true })
   const linked: string[] = []
@@ -175,31 +177,42 @@ export const linkHome = (
       // next start links it. Never a reason to fail a sign-in.
     }
   }
-  const kept = realConversations(slot, conversations)
-  // The log and index of a database belong to it alone. Beside an account's own
-  // database, links to the shared one's would have SQLite read them into it.
-  const notLinked = new Set([...kept].flatMap(entry => [entry, ...besideDatabase(entry)]))
   const wanted = new Set<string>()
-  for (const entry of entries) {
-    if (PRIVATE_ENTRIES.has(entry) || alsoPrivate.has(entry)) continue
-    if (notLinked.has(entry) && !(conversations.includes(entry) && makeRoomForLink(join(slot, entry)))) continue
+  const link = (entry: string): void => {
     wanted.add(entry)
     const target = join(primary, entry)
-    const link = join(slot, entry)
-    const current = readLink(link)
-    if (current === target) {
-      linked.push(entry)
-      continue
-    }
-    if (current !== null || existsSync(link)) rmSync(link, { recursive: true, force: true })
-    try {
-      symlinkSync(target, link)
-      linked.push(entry)
-    } catch {
+    const path = join(slot, entry)
+    const current = readLink(path)
+    if (current !== target) {
+      if (current !== null || existsSync(path)) rmSync(path, { recursive: true, force: true })
       // A link we cannot make is one entry the slot does without, not a
       // failed sign-in: the credential is what the slot is really for.
+      try { symlinkSync(target, path) } catch { return }
+    }
+    linked.push(entry)
+  }
+  const shared = entries.filter(entry => !PRIVATE_ENTRIES.has(entry) && !alsoPrivate.has(entry))
+  for (const entry of conversations) {
+    if (shared.includes(entry) && (readLink(join(slot, entry)) !== null || makeRoomForLink(join(slot, entry)))) link(entry)
+  }
+  // An account that sees the shared conversations needs the shared databases:
+  // what was said last, names and archives are in there. One it made itself, when
+  // the agent had none yet, makes room. Beside conversations of its own it stays.
+  if (conversations[0] !== undefined && readLink(join(slot, conversations[0])) !== null) {
+    for (const entry of realConversations(readdirSync(slot, { withFileTypes: true }), [])) {
+      if (!isDatabase(entry) || !shared.includes(entry)) continue
+      const problem = setAside(slot, entry)
+      log?.(problem === null ? "an account's own database was set aside for the shared one"
+        : problem === 'full' ? 'an account has three databases of one name set aside, so it keeps its own'
+          : "an account's own database could not be set aside, so it stays", { home: slot, database: entry })
     }
   }
+  const listed = readdirSync(slot, { withFileTypes: true })
+  const kept = realConversations(listed, conversations)
+  // The log and index of a database belong to it alone. Beside an account's own
+  // database, links to the shared one's would have SQLite read them into it.
+  const notLinked = new Set([...finishSetAside(slot, listed), ...[...kept].flatMap(entry => [entry, ...besideDatabase(entry)])])
+  for (const entry of shared) if (!wanted.has(entry) && !notLinked.has(entry)) link(entry)
   // Links to entries the agent no longer has would resolve to nothing, and a
   // dangling `config.toml` reads worse than an absent one.
   for (const entry of readdirSync(slot)) {
@@ -345,20 +358,26 @@ const REMOVING = '.harnessdesk-removing'
 /**
  * Takes an account out of its folder: the sign-in first, then everything that
  * does not hold conversations, whatever it is called. Returns what stays
- * besides the links; see `realConversations`.
+ * besides the links (see `realConversations`), and what could not be deleted:
+ * one such entry holds up no other.
  */
-const clearHome = (slot: AccountSlot, links: AgentLinks | undefined, keepLinks: boolean): readonly string[] => {
+const clearHome = (
+  slot: AccountSlot, links: AgentLinks | undefined, keepLinks: boolean,
+): { readonly kept: readonly string[]; readonly failed: readonly string[] } => {
   const credentials = links?.credentials ?? ['auth.json']
-  for (const entry of credentials) rmSync(join(slot.home, entry), { recursive: true, force: true })
+  // One that fails here is still in the listing, so it is tried again and counted there.
+  for (const entry of credentials) try { rmSync(join(slot.home, entry), { recursive: true, force: true }) } catch {}
   const conversations = links?.conversations ?? []
-  const kept = realConversations(slot.home, conversations, credentials)
-  for (const entry of readdirSync(slot.home)) {
+  const listed = readdirSync(slot.home, { withFileTypes: true })
+  const kept = realConversations(listed, conversations, credentials)
+  const failed: string[] = []
+  for (const { name: entry } of listed) {
     const path = join(slot.home, entry)
     if (entry === REMOVING || kept.has(entry)) continue
     if (keepLinks && conversations.includes(entry) && readLink(path) !== null) continue
-    rmSync(path, { recursive: true, force: true })
+    try { rmSync(path, { recursive: true, force: true }) } catch (error) { failed.push(`${entry}: ${String(error)}`) }
   }
-  return [...kept].sort()
+  return { kept: [...kept].sort(), failed: failed.sort() }
 }
 
 /**
@@ -462,7 +481,7 @@ export class AccountSlots {
     }
     if (id === undefined) throw new Error('Could not allocate an unused account id.')
     const home = slotHome(stateDir, id)
-    const linked = linkHome(primary, home, gateway ? gatewayPrivateEntries : undefined, this.links.get(agent)?.conversations)
+    const linked = linkHome(primary, home, gateway ? gatewayPrivateEntries : undefined, this.links.get(agent)?.conversations, this.log)
     const slot: AccountSlot = { id, agent, home, createdAt: Date.now(), ...(gateway ? { gateway } : {}) }
     this.#slots = [...this.#slots, slot]
     if (!this.#write()) {
@@ -631,12 +650,17 @@ export class AccountSlots {
     try {
       if (isUnder(slot.home, this.#accountsDir)) {
         const links = this.links.get(slot.agent)
-        let kept: readonly string[] = []
+        let kept: readonly string[] = [], failed: readonly string[] = []
         // If slot.home itself is a symlink, delete the link without recursing into target
         if (readLink(slot.home) !== null) rmSync(slot.home, { force: true })
-        else kept = clearHome(slot, links, keepLinks)
+        else ({ kept, failed } = clearHome(slot, links, keepLinks))
         if (kept.length > 0) this.log?.('account folder kept what may hold conversations', { home: slot.home, kept })
         const linked = keepLinks && links ? linkConversations(slot.home, links) : []
+        if (failed.length > 0) {
+          // The mark stays, so the next start tries these again.
+          this.log?.('account slot home could not be removed', { home: slot.home, failed })
+          return
+        }
         rmSync(join(slot.home, REMOVING), { force: true })
         if (linked.length === 0 && existsSync(slot.home) && readdirSync(slot.home).length === 0) rmdirSync(slot.home)
       } else {
@@ -699,7 +723,7 @@ export class AccountSlots {
   /** Re-mirrors every slot of `agent`. Called on start, before the runtimes come up. */
   relink(agent: RuntimeId, primary: string): void {
     for (const slot of this.of(agent)) {
-      linkHome(primary, slot.home, slot.gateway ? gatewayPrivateEntries : undefined, this.links.get(agent)?.conversations)
+      linkHome(primary, slot.home, slot.gateway ? gatewayPrivateEntries : undefined, this.links.get(agent)?.conversations, this.log)
     }
   }
 

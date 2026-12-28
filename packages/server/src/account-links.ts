@@ -1,4 +1,6 @@
-import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, realpathSync, rmdirSync, rmSync, statSync, symlinkSync } from 'node:fs'
+import {
+  existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, symlinkSync, type Dirent,
+} from 'node:fs'
 import { readFile, rm } from 'node:fs/promises'
 import { join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -15,7 +17,7 @@ import { writeHomeFile } from './home-file.js'
 export interface AgentLinks {
   /** The agent's own home, and the only place a link ever points. */
   readonly home: string
-  /** Entries that hold conversations, whose paths the agent writes down as it opened them. */
+  /** Entries that hold conversations, whose paths the agent writes down as it opened them. The first holds those not archived. */
   readonly conversations: readonly string[]
   /** Files an account signs in with: the first to go with it. */
   readonly credentials: readonly string[]
@@ -61,20 +63,21 @@ export const isAccountFolderName = (agent: string, name: string): boolean =>
   name.startsWith(`${agent}-`) && /^[0-9a-f]{6}$/.test(name.slice(agent.length + 1))
 
 /** Databases are named so. One whose name says that it is not about conversations is none of these. */
-const DATABASE = /\.sqlite$/
+export const isDatabase = (name: string): boolean => name.endsWith('.sqlite')
 const NOT_CONVERSATIONS = /auth|credential|secret|token/i
 
 /**
  * What of an account's folder is never deleted nor replaced by a link, because
  * it may hold conversations and be the only copy: a real folder of them, and a
  * real database with the log and index beside it. A link is none of these, and
- * neither is anything else, whatever its name.
+ * neither is anything else, whatever its name. Told from one listing of the
+ * folder, which the caller goes on to use: a second could show more.
  */
-export const realConversations = (home: string, conversations: readonly string[], credentials: readonly string[] = []): ReadonlySet<string> => {
-  const entries = new Map(readdirSync(home, { withFileTypes: true }).map(entry => [entry.name, entry]))
+export const realConversations = (listed: readonly Dirent[], conversations: readonly string[], credentials: readonly string[] = []): ReadonlySet<string> => {
+  const entries = new Map(listed.map(entry => [entry.name, entry]))
   const kept = new Set(conversations.filter(name => entries.get(name)?.isDirectory()))
   for (const [name, entry] of entries) {
-    if (!entry.isFile() || !DATABASE.test(name) || NOT_CONVERSATIONS.test(name) || credentials.includes(name)) continue
+    if (!entry.isFile() || !isDatabase(name) || NOT_CONVERSATIONS.test(name) || credentials.includes(name)) continue
     for (const part of [name, ...besideDatabase(name)]) if (entries.get(part)?.isFile()) kept.add(part)
   }
   return kept
@@ -82,6 +85,55 @@ export const realConversations = (home: string, conversations: readonly string[]
 
 /** The files SQLite reads as part of the database of that name, and of no other. */
 export const besideDatabase = (name: string): readonly string[] => [`${name}-wal`, `${name}-shm`]
+
+/** How many of an account's own databases of one name are set aside, before it keeps the next. */
+const SET_ASIDE = 3
+const asideName = (name: string, place: number): string => `set-aside-${place === 1 ? '' : `${place}-`}${name}`
+const ends = ['', '-wal', '-shm']
+const isFile = (path: string): boolean => lstatSync(path, { throwIfNoEntry: false })?.isFile() ?? false
+
+/**
+ * Moves an account's own database out of the way of the shared one, inside its
+ * folder, with its log and index. Null when it is, else why it is not, and then
+ * the database is where it was.
+ *
+ * The database goes first. Cut off after that, its log is left without one,
+ * which happens in no other way, and `finishSetAside` brings it after.
+ */
+export const setAside = (home: string, name: string): 'full' | 'failed' | null => {
+  const free = Array.from({ length: SET_ASIDE }, (_, index) => asideName(name, index + 1))
+    .find(aside => ends.every(end => !lstatSync(join(home, aside + end), { throwIfNoEntry: false })))
+  if (free === undefined) return 'full'
+  const moved: (readonly [string, string])[] = []
+  try {
+    for (const end of ends) {
+      const from = join(home, name + end), to = join(home, free + end)
+      if (!isFile(from)) continue
+      renameSync(from, to)
+      moved.push([from, to])
+    }
+    return null
+  } catch {
+    // Back, the database last. If it does not go back it is set aside, and `finishSetAside` does the rest.
+    try { for (const [from, to] of moved.reverse()) renameSync(to, from) } catch { return null }
+    return 'failed'
+  }
+}
+
+/** Brings a log or index after the database that was set aside without it. Returns those that are still to come. */
+export const finishSetAside = (home: string, listed: readonly Dirent[]): readonly string[] => {
+  const files = new Set(listed.filter(entry => entry.isFile()).map(entry => entry.name))
+  const left: string[] = []
+  for (const file of files) {
+    const name = file.replace(/-(wal|shm)$/, '')
+    if (name === file || !isDatabase(name) || files.has(name)) continue
+    // The newest has the highest number.
+    const aside = Array.from({ length: SET_ASIDE }, (_, index) => asideName(name, SET_ASIDE - index)).find(one => files.has(one))
+    if (aside === undefined || files.has(aside + file.slice(name.length))) continue
+    try { renameSync(join(home, file), join(home, aside + file.slice(name.length))) } catch { left.push(file) }
+  }
+  return left
+}
 
 /** Whether a folder holds nothing but right links to the agent's conversations, or nothing at all: one a repair began. */
 export const isUnfinishedRepair = (home: string, links: AgentLinks): boolean =>

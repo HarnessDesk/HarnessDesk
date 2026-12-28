@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import {
+import fs, {
   chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync,
 } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
@@ -139,23 +140,170 @@ test('only what may hold conversations stays when the account goes', () => {
     { home: slot.home, kept: ['archived_sessions', 'state_9.sqlite', 'state_9.sqlite-shm', 'state_9.sqlite-wal'] })
 })
 
-test("a start keeps an account's own database, and never beside another one's log", () => {
+const BOTH = ['sessions', 'archived_sessions']
+const HISTORY = 'history_1.sqlite'
+
+/** A database as the agent makes it, with what it last wrote still in its log. Left open, so the log stays. */
+const database = (path: string): DatabaseSync => {
+  const db = new DatabaseSync(path)
+  db.exec('PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0; CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY, turns INTEGER, name TEXT, archived INTEGER)')
+  return db
+}
+const add = (db: DatabaseSync, name: string): void => { db.prepare('INSERT INTO threads VALUES (?, 1, NULL, 0)').run(name) }
+const rows = (path: string): unknown[] => {
+  const db = new DatabaseSync(path)
+  try { return db.prepare('SELECT id, turns, name, archived FROM threads ORDER BY id').all().map(row => ({ ...row })) } finally { db.close() }
+}
+/** Closes nothing cleanly: the files as they are now, put where the open ones were. */
+const freeze = (db: DatabaseSync, path: string): void => {
+  const files = [path, `${path}-wal`, `${path}-shm`].map(file => [file, readFileSync(file)] as const)
+  db.close()
+  for (const [file, bytes] of files) writeFileSync(file, bytes)
+}
+
+test('an account that made its own database first shares the one of the agent again after a start', () => {
+  const { primary, root, open, logged } = rig()
+  // 1. Added while the agent's home has no database, the account talks first and makes one.
+  const slot = open().add(FAKE_RUNTIME_ID, primary, root)
+  const own = database(join(slot.home, HISTORY))
+  add(own, 'first words')
+  freeze(own, join(slot.home, HISTORY))
+  // 2. The first account talks, and has one of its own.
+  const shared = database(join(primary, HISTORY))
+  add(shared, 'theirs')
+  add(shared, 'other')
+  freeze(shared, join(primary, HISTORY))
+  // 3. Two starts.
+  for (const _start of [1, 2]) open().relink(FAKE_RUNTIME_ID, primary)
+  assert.equal(lstatSync(join(slot.home, HISTORY)).isSymbolicLink(), true)
+  assert.equal(readlinkSync(join(slot.home, HISTORY)), join(primary, HISTORY))
+  assert.equal(readlinkSync(join(slot.home, `${HISTORY}-wal`)), join(primary, `${HISTORY}-wal`))
+  // 4. A turn, a name and an archive of the account are seen from the first one.
+  const used = new DatabaseSync(join(slot.home, HISTORY))
+  used.exec("UPDATE threads SET turns = 2, name = 'Plan' WHERE id = 'theirs'; UPDATE threads SET archived = 1 WHERE id = 'other'")
+  used.close()
+  assert.deepEqual(rows(join(primary, HISTORY)), [
+    { id: 'other', turns: 1, name: null, archived: 1 }, { id: 'theirs', turns: 2, name: 'Plan', archived: 0 },
+  ])
+  // Its own is aside, whole: also what was only in its log. One, after two starts, and never linked.
+  assert.deepEqual(readdirSync(slot.home).filter(name => name.startsWith('set-aside-')).sort(),
+    ['', '-shm', '-wal'].map(end => `set-aside-${HISTORY}${end}`))
+  assert.equal(readdirSync(primary).some(name => name.startsWith('set-aside-')), false)
+  assert.deepEqual(rows(join(slot.home, `set-aside-${HISTORY}`)), [{ id: 'first words', turns: 1, name: null, archived: 0 }])
+  assert.deepEqual(open().list().map(one => one.id), [slot.id])
+  assert.equal(logged.filter(entry => /set aside/.test(entry.message)).length, 1)
+  // The removal keeps it by the same rule as any database, and nothing else.
+  writeFileSync(join(slot.home, 'auth.json'), '{}')
+  open().remove(slot.id)
+  assert.equal(readdirSync(slot.home).every(name => BOTH.includes(name) || name.startsWith(`set-aside-${HISTORY}`)), true)
+  assert.equal(existsSync(join(slot.home, `set-aside-${HISTORY}`)), true)
+})
+
+test("beside a conversations folder of its own an account's database stays, and never beside another one's log", () => {
   const { primary, root } = rig()
   for (const entry of ['state_9.sqlite', 'state_9.sqlite-wal', 'state_9.sqlite-shm', 'other_1.sqlite']) writeFileSync(join(primary, entry), 'shared')
   const slot = join(root, 'slot')
-  mkdirSync(slot)
+  mkdirSync(join(slot, 'sessions'), { recursive: true })
+  writeFileSync(join(slot, 'sessions', 'mine.jsonl'), 'mine')
   writeFileSync(join(slot, 'state_9.sqlite'), 'own')
   writeFileSync(join(slot, 'state_9.sqlite-shm'), 'own')
   symlinkSync(join(primary, 'state_9.sqlite-wal'), join(slot, 'state_9.sqlite-wal'))
   writeFileSync(join(slot, 'config.toml'), 'diverged')
   for (const _start of [1, 2]) {
-    linkHome(primary, slot, undefined, ['sessions', 'archived_sessions'])
+    linkHome(primary, slot, undefined, BOTH)
+    assert.equal(readFileSync(join(slot, 'sessions', 'mine.jsonl'), 'utf8'), 'mine')
     assert.equal(readFileSync(join(slot, 'state_9.sqlite'), 'utf8'), 'own')
     assert.equal(readFileSync(join(slot, 'state_9.sqlite-shm'), 'utf8'), 'own')
     assert.equal(lstatSync(join(slot, 'state_9.sqlite-wal'), { throwIfNoEntry: false }), undefined, "the shared database's log is not this one's")
     assert.equal(readlinkSync(join(slot, 'other_1.sqlite')), join(primary, 'other_1.sqlite'))
     assert.equal(readlinkSync(join(slot, 'config.toml')), join(primary, 'config.toml'))
   }
+})
+
+test('only a sessions folder of its own holds the database there, not an archived one', () => {
+  const { primary, root } = rig()
+  writeFileSync(join(primary, HISTORY), 'shared')
+  const slot = join(root, 'slot')
+  mkdirSync(join(slot, 'archived_sessions'), { recursive: true })
+  mkdirSync(join(slot, 'sessions')) // Empty, so it gives way to the link.
+  writeFileSync(join(slot, 'archived_sessions', 'mine.jsonl'), 'mine')
+  writeFileSync(join(slot, HISTORY), 'own')
+  linkHome(primary, slot, undefined, BOTH)
+  assert.equal(readFileSync(join(slot, HISTORY), 'utf8'), 'shared')
+  assert.equal(readFileSync(join(slot, `set-aside-${HISTORY}`), 'utf8'), 'own')
+  assert.equal(readFileSync(join(slot, 'archived_sessions', 'mine.jsonl'), 'utf8'), 'mine')
+})
+
+test('databases set aside never pile up', () => {
+  const { primary, root } = rig()
+  writeFileSync(join(primary, HISTORY), 'shared')
+  writeFileSync(join(primary, 'other_1.sqlite'), 'shared')
+  const slot = join(root, 'slot'), said: string[] = []
+  const start = (): void => { linkHome(primary, slot, undefined, BOTH, message => said.push(message)) }
+  const own = (text: string, name = HISTORY): void => { rmSync(join(slot, name), { force: true }); writeFileSync(join(slot, name), text) }
+  start()
+  for (const text of ['one', 'two', 'three', 'four']) { own(text); start(); start() }
+  const read = (name: string): string => readFileSync(join(slot, name), 'utf8')
+  assert.deepEqual([`set-aside-${HISTORY}`, `set-aside-2-${HISTORY}`, `set-aside-3-${HISTORY}`].map(read), ['one', 'two', 'three'], 'the older ones stay')
+  assert.equal(readdirSync(slot).filter(name => name.startsWith('set-aside-')).length, 3)
+  assert.equal(read(HISTORY), 'four', 'then the account keeps what it has')
+  assert.match(said.at(-1)!, /three.*keeps its own/)
+  own('else', 'other_1.sqlite')
+  start()
+  assert.equal(read('set-aside-other_1.sqlite'), 'else', 'and each database counts for itself')
+  assert.equal(read('other_1.sqlite'), 'shared')
+})
+
+test('a database is set aside whole, or not at all', t => {
+  const { primary, root } = rig()
+  writeFileSync(join(primary, HISTORY), 'shared')
+  const make = (name: string): string => {
+    const slot = join(root, name)
+    mkdirSync(slot)
+    const db = database(join(slot, HISTORY))
+    add(db, name)
+    freeze(db, join(slot, HISTORY))
+    return slot
+  }
+  // Cut off after the database had moved: the next start brings its log after it, to the newest.
+  const cut = make('cut')
+  writeFileSync(join(cut, `set-aside-${HISTORY}`), 'older')
+  renameSync(join(cut, HISTORY), join(cut, `set-aside-2-${HISTORY}`))
+  linkHome(primary, cut, undefined, BOTH)
+  assert.deepEqual(rows(join(cut, `set-aside-2-${HISTORY}`)), [{ id: 'cut', turns: 1, name: null, archived: 0 }])
+  assert.equal(readFileSync(join(cut, `set-aside-${HISTORY}`), 'utf8'), 'older')
+  assert.equal(readFileSync(join(cut, HISTORY), 'utf8'), 'shared')
+  // The log cannot be moved: the database goes back to it, and nothing is linked.
+  const stuck = make('stuck'), said: string[] = []
+  const rename = fs.renameSync
+  const refused = t.mock.method(fs, 'renameSync', (...args: Parameters<typeof rename>) => {
+    if (String(args[0]) === join(stuck, `${HISTORY}-wal`)) throw Object.assign(new Error('Resource busy'), { code: 'EBUSY' })
+    return rename(...args)
+  })
+  syncBuiltinESMExports()
+  try { linkHome(primary, stuck, undefined, BOTH, message => said.push(message)) } finally { refused.mock.restore(); syncBuiltinESMExports() }
+  assert.equal(readdirSync(stuck).some(name => name.startsWith('set-aside-')), false)
+  assert.deepEqual(rows(join(stuck, HISTORY)), [{ id: 'stuck', turns: 1, name: null, archived: 0 }])
+  assert.match(said[0]!, /could not be set aside/)
+})
+
+test('what stays and what goes is decided by one look at the folder', t => {
+  const { primary, root, open } = rig()
+  const slots = open()
+  const slot = slots.add(FAKE_RUNTIME_ID, primary, root)
+  real(slot.home, 'state_9.sqlite')
+  const list = fs.readdirSync
+  let looks = 0
+  const counted = t.mock.method(fs, 'readdirSync', ((...args: Parameters<typeof list>) => {
+    const found = list(...args)
+    // The agent's last write: a log that appears once the folder has been listed.
+    if (String(args[0]) === slot.home && ++looks === 1) writeFileSync(join(slot.home, 'state_9.sqlite-wal'), 'last words')
+    return found
+  }) as typeof list)
+  syncBuiltinESMExports()
+  try { slots.remove(slot.id) } finally { counted.mock.restore(); syncBuiltinESMExports() }
+  assert.equal(readFileSync(join(slot.home, 'state_9.sqlite-wal'), 'utf8'), 'last words')
+  assert.equal(readFileSync(join(slot.home, 'state_9.sqlite'), 'utf8'), 'state_9.sqlite')
 })
 
 test("a gateway account's own settings file goes with it", () => {
@@ -317,6 +465,31 @@ test('a removal that was cut off is finished at the next start', () => {
   next.finishRemovals()
   assert.deepEqual(readdirSync(slot.home).sort(), ['archived_sessions', 'sessions'])
   assert.deepEqual(next.list(), [])
+})
+
+test('one entry that cannot be deleted holds up no other, and the next start tries it again', () => {
+  const { primary, root, open, logged } = rig()
+  const slots = open()
+  const slot = slots.add(FAKE_RUNTIME_ID, primary, root)
+  // One in the way of the sign-ins, which go first, and one among the rest.
+  const locked = ['auth.json', 'm-locked'].map(name => join(slot.home, name))
+  for (const path of locked) {
+    mkdirSync(path)
+    writeFileSync(join(path, 'inside'), 'x')
+    chmodSync(path, 0o500)
+  }
+  for (const name of ['.credentials.json', 'a-before.json', 'z-after.json']) writeFileSync(join(slot.home, name), '{}')
+  try {
+    slots.remove(slot.id)
+    const left = [MARK, 'archived_sessions', 'auth.json', 'm-locked', 'sessions']
+    assert.deepEqual(readdirSync(slot.home).sort(), left)
+    assert.match(JSON.stringify(logged.at(-1)), /could not be removed.*auth\.json.*m-locked/)
+    open().finishRemovals()
+    assert.deepEqual(readdirSync(slot.home).sort(), left, 'still marked while anything is left')
+    assert.equal(logged.some(entry => /is finished/.test(entry.message)), false)
+  } finally { for (const path of locked) if (existsSync(path)) chmodSync(path, 0o700) }
+  open().finishRemovals()
+  assert.deepEqual(readdirSync(slot.home).sort(), ['archived_sessions', 'sessions'])
 })
 
 test('the mark is there before the row goes, and goes with the clearing', () => {
