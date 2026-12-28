@@ -1,6 +1,6 @@
 import type { DatabaseSync, StatementSync } from 'node:sqlite'
 
-import { browserProfileStorageName, sessionBrowserProfile, sessionIndexCursorOf, type HistoryImportState, type HistorySummary, type HostParams, type HostResult, type Page, type RepoInfo, type RuntimeId, type SessionId, type SessionSummary, type WorkspaceFolderBinding } from '@harnessdesk/protocol'
+import { sameWorkspaceFolderIdentity, browserProfileStorageName, sessionBrowserProfile, sessionIndexCursorOf, type HistoryImportState, type HistorySummary, type HostParams, type HostResult, type Page, type RepoInfo, type RuntimeId, type SessionId, type SessionSummary, type WorkspaceFolderBinding } from '@harnessdesk/protocol'
 import { arrayOf, isBoolean, isNumber, isString, literalUnion, optional, optionalNullable, shape, tryParse, userContentValidator, type SessionQueue } from '@harnessdesk/protocol'
 
 import { dropSessionBody, openSessionDatabase } from './session-database.js'
@@ -124,7 +124,7 @@ const SELECT = `SELECT s.*,
   LEFT JOIN repos raw ON raw.cwd=s.cwd
   LEFT JOIN repos measured ON measured.cwd=f.path
   LEFT JOIN repos r ON r.cwd=COALESCE(f.path,s.cwd) AND (f.path IS NULL OR
-    (r.physical_path=f.path AND (f.identity IS NULL OR r.folder_identity=f.identity)))
+    (r.physical_path=f.path AND (f.identity IS NULL OR r.folder_identity=f.identity OR same_folder_identity(r.folder_identity,f.identity))))
   LEFT JOIN session_pins p ON p.runtime=s.runtime AND p.id=s.id
   LEFT JOIN session_worktrees w ON w.runtime=s.runtime AND w.id=s.id`
 /** Dollars from the usage the desk stored with a session; null when the agent did not price it or priced it in another currency. */
@@ -224,6 +224,8 @@ export class SessionIndex {
         END;`)
     this.conversations = new ConversationSegments(this.#db, (runtime, id) => this.#notify(runtime, id, false))
     if (windowsPaths) this.#db.function('worktree_path_key', { deterministic: true }, path => worktreePathKey(String(path)))
+    this.#db.function('same_folder_identity', { deterministic: true }, (a, b) =>
+      Number(typeof a === 'string' && typeof b === 'string' && sameWorkspaceFolderIdentity(a, b)))
     this.#get = this.#db.prepare(`${SELECT} WHERE s.runtime = ? AND s.id = ?`)
     this.#write = this.#db.prepare(`INSERT INTO sessions
       (runtime,id,origin,title,preview,cwd,repo_root,created_at,updated_at,archived,team_id,status,git)
@@ -1129,7 +1131,7 @@ export class SessionIndex {
         Number(value.repo?.worktree ?? false), Number(value.exists), value.checkedAt, value.identity ?? null, value.availableProjectFolder ?? null, value.folder?.path ?? null, value.folder?.identity ?? null)
       this.#db.prepare('UPDATE sessions SET repo_root=? WHERE cwd=?').run(value.repo?.root ?? null, cwd)
     })
-    if (previous && previous.exists === value.exists && previous.folder?.path === value.folder?.path && previous.folder?.identity === value.folder?.identity && previous.availableProjectFolder === value.availableProjectFolder && JSON.stringify(previous.repo) === JSON.stringify(value.repo)) return
+    if (previous && previous.exists === value.exists && previous.folder?.path === value.folder?.path && sameWorkspaceFolderIdentity(previous.folder?.identity, value.folder?.identity) && previous.availableProjectFolder === value.availableProjectFolder && JSON.stringify(previous.repo) === JSON.stringify(value.repo)) return
     for (const row of this.#db.prepare(`${SELECT} WHERE (s.cwd=? OR f.path=?) AND s.origin='desk' AND s.removed_at IS NULL AND s.team_id IS NULL`).all(cwd, cwd) as unknown as Row[]) {
       this.#notify(row.runtime, row.id)
     }

@@ -5,13 +5,14 @@ import { lstat, readdir, realpath, stat, watch as fsWatch } from 'node:fs/promis
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
-import type {
-  FileEntry,
-  FileMatch,
-  FileMetadata,
-  RuntimeFiles,
-  Unsubscribe,
-  WorkspaceFolderBinding,
+import {
+  sameWorkspaceFolderIdentity,
+  type FileEntry,
+  type FileMatch,
+  type FileMetadata,
+  type RuntimeFiles,
+  type Unsubscribe,
+  type WorkspaceFolderBinding,
 } from '@harnessdesk/protocol'
 
 import { errnoOf, NOTHING_HERE, NOTHING_YET } from './errno.js'
@@ -44,7 +45,7 @@ export const assertAbsolute = (path: string): void => {
 }
 
 export const sameWorkspaceFolder = (actual: WorkspaceFolderBinding, expected: WorkspaceFolderBinding): boolean =>
-  relative(expected.path, actual.path) === '' && (expected.identity === undefined || expected.identity === actual.identity)
+  relative(expected.path, actual.path) === '' && (expected.identity === undefined || sameWorkspaceFolderIdentity(actual.identity, expected.identity))
 
 /** macOS exposes these system directories at both names. A link beneath them still requires a recorded selection. */
 export const directFolderPath = (path: string): string =>
@@ -61,7 +62,9 @@ export async function readWorkspaceFolder(path: string, expected?: WorkspaceFold
     const physical = await realpath(path)
     const info = await stat(physical, { bigint: true })
     if (!info.isDirectory()) throw new Error(`${physical} is not a directory.`)
-    const identity = info.ino === 0n ? undefined : `${info.dev}:${info.ino}:${info.birthtimeNs}`
+    const birth = info.birthtimeNs ?? 0n
+    // Keep the three-part spelling for desks opened by an older build.
+    const identity = info.ino === 0n ? undefined : `${info.dev}:${info.ino}:${birth}`
     const folder = { path: physical, ...(identity ? { identity } : {}) }
     if (expected && !sameWorkspaceFolder(folder, expected)) {
       throw new Error('The directory differs from the one originally opened.')

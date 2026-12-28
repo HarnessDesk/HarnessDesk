@@ -145,6 +145,21 @@ describe('opening a conversation whose folder is gone', () => {
 describe('listing conversations before anything opens them', () => {
   const LIVE = '/w/live-checkout'
 
+  it('treats a conversation’s saved identity and the current project measurement as one folder after a device renumbering', async () => {
+    const row = { ...session('s-1', LIVE), folderBinding: { path: LIVE, identity: '16777233:42:100' }, folderGone: false }
+    answers['session/index'] = { data: [row] }
+    answers['session/read'] = row
+    answers['session/resume'] = row
+    answers['workspace/open'] = { path: LIVE, realPath: LIVE, folderIdentity: '16777234:42:100', name: 'Project' }
+    await store.selectRuntime(RUNTIME)
+    await store.openWorkspace(LIVE)
+    await store.loadHistory({ reset: true })
+    await store.openSession(ID, { runtime: RUNTIME })
+    const opens = vi.mocked(store.transport.request).mock.calls.filter(([method]) => method === 'workspace/open')
+    expect(opens).toHaveLength(1)
+    expect(store.getSnapshot().boundFolderStates.get(LIVE)?.size).toBe(1)
+  })
+
   it('keeps an unavailable raw folder separate from the verified folder of a conversation opened through it', async () => {
     const alias = '/saved/project'
     const row = { runtime: RUNTIME, cwd: alias, createdAt: 1, updatedAt: 1, status: { type: 'idle' } }

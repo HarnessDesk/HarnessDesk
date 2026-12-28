@@ -6,7 +6,7 @@ import { LeadLifetime } from './lead/lifetime.js'
 import type { ComputerControl } from './computer-control.js'
 import type { ComputerApp, ComputerTier } from '@harnessdesk/protocol'
 import { assertScreenCommand, CommandConsent, commandTargetIn, pluginCallNow, toolWorkspaceFor, withToolCallSignal, type ComputerInvocation } from '@harnessdesk/cordis-host'
-import { askedByLine } from '@harnessdesk/protocol'
+import { askedByLine, sameWorkspaceFolderIdentity } from '@harnessdesk/protocol'
 import { DeskFeatures } from './features.js'
 import { startPhoneLink, type RunningPhoneLink, type PhoneLinkOptions } from './phone-link.js'
 import type { DispatchAdmission, EffectStarted } from './dispatch-admission.js'
@@ -9873,7 +9873,7 @@ export class Host {
     let recorded: WorkspaceFolderBinding | undefined
     for (const folder of this.#folderRoots().captured) {
       if (!folder.identity || !samePath(folder.path, path)) continue
-      if (recorded && recorded.identity !== folder.identity) return undefined
+      if (recorded && !sameWorkspaceFolderIdentity(recorded.identity, folder.identity)) return undefined
       recorded = folder
     }
     return recorded
@@ -16530,8 +16530,7 @@ export class Host {
     const raw = record?.live?.settings().cwd || record?.session.cwd || this.#sessionIndex.get(runtime, id)?.cwd
     if (saved) {
       if ((!samePath(requested, saved.cwd) && !samePath(requested, saved.binding.path)) ||
-          (expected && (!samePath(expected.path, saved.binding.path) ||
-            (expected.identity !== undefined && expected.identity !== saved.binding.identity)))) {
+          (expected && !sameWorkspaceFolder(saved.binding, expected))) {
         throw new Error('The requested folder does not match this conversation.')
       }
       return saved.binding
@@ -16540,8 +16539,7 @@ export class Host {
     // still resolves through a link cannot prove where that conversation began.
     if (!raw || !samePath(raw, requested)) throw new Error('This conversation’s original folder could not be verified.')
     const observed = await readWorkspaceFolder(raw)
-    if (!samePath(raw, observed.path) || (expected && (!samePath(expected.path, observed.path) ||
-      (expected.identity !== undefined && expected.identity !== observed.identity)))) {
+    if (!samePath(raw, observed.path) || (expected && !sameWorkspaceFolder(observed, expected))) {
       throw new Error('This conversation’s original folder could not be verified. Open the intended project folder for a terminal.')
     }
     this.#sessionIndex.captureFolder(runtime, id, raw, observed)

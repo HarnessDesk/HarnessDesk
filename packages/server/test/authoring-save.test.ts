@@ -10,6 +10,7 @@ import { AuthoringPlane, CHANGED, type AuthoringHooks } from '../src/authoring/p
 import { TreeQueue } from '../src/flow-update.js'
 import { ConfinedTree } from '../src/confined-tree.js'
 import { readWorkspaceFolder } from '../src/workspace.js'
+import { renumberDevice } from './fixtures/renumber-device.js'
 import { tempDir } from './scratch.js'
 
 const agentSource = (name: string): string => `---\nname: ${name}\nceiling: read\nanswers: [done]\nprefer: [fixture]\n---\n\nDo the ${name} work.\n`
@@ -56,6 +57,29 @@ const journalsIn = async (home: string): Promise<{ written: string[]; state: str
   const names = await readdir(dir).catch(() => [] as string[])
   return Promise.all(names.filter((name) => name.endsWith('.json')).map(async (name) => JSON.parse(await readFile(join(dir, name), 'utf8'))))
 }
+
+test('an unfinished authoring save resumes after a device renumbering', async t => {
+  const { project, make } = await setup()
+  const root = await realpath(project)
+  const plane = make({ beforeWrite: path => { if (path === CHECKER) throw new Error('Interrupted') } })
+  const preview = await plane.preview({
+    target: { kind: 'flow', origin: 'project', id: 'pair', root }, expected: null, source: flowSource('writer', 'checker'),
+    agents: [{ id: 'writer', source: agentSource('Writer') }, { id: 'checker', source: agentSource('Checker') }],
+  })
+  assert.ok(preview.token)
+  const partial = await plane.apply(preview.token)
+  assert.equal(partial.state, 'partial')
+  const writer = await lstat(join(root, WRITER))
+  plane.close()
+
+  renumberDevice(t, 'lstat', root)
+  const fresh = make(), [record] = await fresh.pending()
+  assert.ok(record)
+  const resumed = await fresh.resume(record.id)
+  assert.ok(resumed.token, JSON.stringify(resumed.issues))
+  assert.equal((await fresh.apply(resumed.token)).state, 'applied')
+  assert.equal((await lstat(join(root, WRITER))).ino, writer.ino)
+})
 
 test('stale preview writes nothing', async () => {
   const { project, make, seedAgents } = await setup()

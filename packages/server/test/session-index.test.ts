@@ -19,6 +19,23 @@ const row = (id: string, updatedAt = 10, cwd = '/demo/project'): SessionSummary 
 })
 const tick = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
 
+test('the session index keeps a saved folder present after a device renumbering', t => {
+  const index = new SessionIndex(':memory:')
+  t.after(() => index.close())
+  const saved = row('saved')
+  const folder = { path: saved.cwd, identity: '16777233:42:100' }
+  index.upsert(saved, { origin: 'desk', archived: false })
+  index.captureFolder(runtime, saved.id, saved.cwd, folder)
+
+  const measure = (identity: string) => index.putRepo(saved.cwd, { folder: { ...folder, identity }, repo: { root: saved.cwd, worktree: false }, exists: true, checkedAt: 1 })
+  measure('16777234:42:100')
+  assert.equal(index.get(runtime, saved.id)?.folderGone, false)
+  assert.equal(index.list().data[0]?.repo?.root, saved.cwd)
+
+  measure('16777234:42:200')
+  assert.equal(index.get(runtime, saved.id)?.folderGone, true)
+})
+
 test('seed gives old folderless conversations their first typed prompt as a preview', async () => {
   const home = await mkdtemp(join(tmpdir(), 'hd-folderless-seed-'))
   const folder = join(home, 'transcripts', runtime)

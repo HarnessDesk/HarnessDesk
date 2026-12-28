@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
-import { gitWritePreferences, HOST_APPROVALS_FOLDERS_PREFERENCE, lanePreferences, type ApprovalsFoldersSnapshot } from '@harnessdesk/protocol'
+import { gitWritePreferences, HOST_APPROVALS_FOLDERS_PREFERENCE, lanePreferences, sameWorkspaceFolderIdentity, type ApprovalsFoldersSnapshot } from '@harnessdesk/protocol'
 import { withoutAccountRules } from './carry-on/retired-rules.js'
 import { isManagedChatFolder } from './chats.js'
 
@@ -313,7 +313,7 @@ export class StateStore {
     const previous = existing && savedWorkspaceFolder(existing)
     const destination = savedWorkspaceFolder(record)
     const rebound = previous !== undefined && destination !== undefined && relative(previous, destination) !== ''
-    const replaced = existing?.folderIdentity && record.folderIdentity && existing.folderIdentity !== record.folderIdentity
+    const replaced = existing?.folderIdentity && record.folderIdentity && !sameWorkspaceFolderIdentity(existing.folderIdentity, record.folderIdentity)
     const id = record.id ?? (rebound || replaced ? undefined : existing?.id) ?? randomUUID()
     // Other windows may still have the old target open. Keep its original admission, id and recency.
     const retain = rebound && previous !== existing?.path && !this.#state.workspaces.some(entry => entry.path === previous)
