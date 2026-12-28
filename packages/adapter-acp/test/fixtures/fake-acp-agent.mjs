@@ -241,6 +241,18 @@ const availableModes = () => [
   ...EXTRA_MODES.map((mode) => ({ id: mode, name: mode })),
 ]
 
+// FAKE_ACP_LATE_WORD=1 answers a mode or a model pick and says where it landed
+// 30 ms later, or, where another pick comes first, while that one is open: a
+// word sent after its answer has no other place in the stream.
+const LATE_WORD = process.env.FAKE_ACP_LATE_WORD === '1'
+let lateWord = null
+const sayLateWord = () => { const say = lateWord; lateWord = null; say?.() }
+const announce = (say) => {
+  if (!LATE_WORD) return say()
+  lateWord = say
+  setTimeout(() => { if (lateWord === say) sayLateWord() }, 30)
+}
+
 const declaredOptionsOf = (state) => [
   ...(process.env.FAKE_ACP_CONFIG_MODE === '1' ? [{
     id: 'mode',
@@ -1861,17 +1873,19 @@ const handlers = {
     const state = sessions.get(params.sessionId)
     if (!state) return fail(id, 'no such session')
     if (!availableModes().some((mode) => mode.id === params.modeId)) return fail(id, `no mode ${params.modeId}`)
+    sayLateWord()
     state.modeId = params.modeId
     reply(id, null)
-    update(state.id, { sessionUpdate: 'current_mode_update', currentModeId: state.modeId })
+    announce(() => update(state.id, { sessionUpdate: 'current_mode_update', currentModeId: params.modeId }))
   },
   'session/set_model': (id, params) => {
     const state = sessions.get(params.sessionId)
     if (!state) return fail(id, 'no such session')
     if (!['small', 'large'].includes(params.modelId)) return fail(id, `no model ${params.modelId}`)
+    sayLateWord()
     state.modelId = params.modelId
     reply(id, null)
-    update(state.id, { sessionUpdate: 'current_model_update', currentModelId: state.modelId })
+    announce(() => update(state.id, { sessionUpdate: 'current_model_update', currentModelId: params.modelId }))
   },
   'session/set_config_option': (id, params) => {
     const state = sessions.get(params.sessionId)
