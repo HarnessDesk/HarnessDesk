@@ -2611,3 +2611,24 @@ test('a fresh session identity after an update does not fold a different workspa
   assert.ok(slots.find(added.runtime))
   assert.ok(host.ownsRuntime(candidate))
 })
+
+test('accounts of a desk folder that was moved stay in the list through every save', async t => {
+  const root = await home()
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const file = join(root, 'accounts.json')
+  const row = (id: string, at: string) => ({ id, agent: FAKE_RUNTIME_ID, home: join(at, 'accounts', id), createdAt: 1 })
+  const here = row('fake-here', root)
+  const others = [row('fake-moved', '/another/desk'), { ...row('fake-newer', root), gateway: { address: 'https://acme.dev' } }]
+  await writeFile(file, JSON.stringify({ accounts: [others[0], here, others[1]] }))
+  const slots = new AccountSlots(file)
+  assert.deepEqual(slots.list(), [here], 'only what can be used here is used')
+  const kept = async (note: string): Promise<void> => assert.deepEqual((JSON.parse(await readFile(file, 'utf8')) as { accounts: { id: string }[] })
+    .accounts.filter(one => one.id !== here.id && others.some(other => other.id === one.id)), others, note)
+  const slot = slots.list()[0]!
+  slots.forgetDurably(slot.id, slot); await kept('after one is forgotten')
+  slots.restoreDurably(slot); await kept('after it is put back')
+  assert.deepEqual(new AccountSlots(file).list(), [here])
+  slots.remove(slot.id, false); await kept('after one is removed')
+  const added = slots.add(FAKE_RUNTIME_ID, join(root, 'primary'), root); await kept('after one is added')
+  assert.deepEqual(new AccountSlots(file).list().map(one => one.id), [added.id])
+})

@@ -33,6 +33,9 @@ const wayOut = (error: unknown): string => {
   }
 }
 
+/** Hears of each part a backup could not carry, in a person's words. */
+export type Missing = (what: string, why: string) => void
+
 export class HomeFileReadError extends Error {
   readonly wireCode = 'homeFileUnreadable'
   readonly shortMessage: string
@@ -187,6 +190,26 @@ export const changedAt = (file: string): Promise<number> => lstat(file).then(at 
 const stamp = (at: Date): string => {
   const two = (value: number) => String(value).padStart(2, '0')
   return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}-${two(at.getHours())}${two(at.getMinutes())}${two(at.getSeconds())}`
+}
+
+/**
+ * Clears what a save leaves when the desk is killed in it: the new file beside the saved one, which can hold a whole
+ * list of keys. Only names this rule and the account list give them, only for the files kept here, and only from before
+ * this desk ran. The keys' go first.
+ */
+export async function clearHalfSaves(home: string): Promise<void> {
+  const left: string[] = []
+  for (const folder of await savedFolders(home)) {
+    for (const name of await readdir(folder).catch((): string[] => [])) {
+      const [, of] = /^(.+?)(?:(?:\.\d+)?\.[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.tmp|\.tmp-\d+)$/.exec(name) ?? []
+      if (of !== undefined && whatIsIn(join(folder, of)) !== undefined) left.push(join(folder, name))
+    }
+  }
+  const keys = (file: string): number => Number(!basename(file).startsWith('credentials.json.'))
+  for (const file of left.sort((a, b) => keys(a) - keys(b))) {
+    const at = await lstat(file).catch(() => null)
+    if (at?.isFile() && at.mtimeMs < performance.timeOrigin) await rm(file, { force: true }).catch(() => {})
+  }
 }
 
 /** Moves a damaged file to a dated name of its own beside it. Throws, with the file untouched, when it cannot. */

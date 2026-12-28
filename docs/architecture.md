@@ -846,7 +846,8 @@ is left as it is and not written over (`savedRecord`). A link is followed and a
 save keeps it a link; one that leads nowhere cannot be read, and is not a missing
 file. `agents.json`, `seating.json` and `plans.json` are edited
 by hand, so a damaged one stays in place and a save is refused until it is
-fixed. A save writes a new file, flushes it and renames it over the last one. A
+fixed. A save writes a new file, flushes it and renames it over the last one;
+`clearHalfSaves` removes the new files a killed desk left, at the next start. A
 new store uses `readSavedFile`, `savedRecord` and `writeHomeFile`, and names what
 its file holds in the `SAVED` table there; it does not catch a failed read itself.
 The state store records successful host-created chat folders independently of

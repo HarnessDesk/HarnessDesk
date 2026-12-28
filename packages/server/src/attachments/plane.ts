@@ -1,3 +1,4 @@
+import type { Missing } from '../home-file.js'
 import { randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import { lstat, mkdir, open, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
@@ -829,8 +830,8 @@ export class AttachmentsPlane {
   }
 
   /** Task 6's own backup export: every observation epoch of every Seat this desk has ever recorded. */
-  attachmentHistory(): Promise<readonly SeatAttachmentsRecord[]> {
-    return this.#receipts.allHistories()
+  attachmentHistory(missing?: Missing): Promise<readonly SeatAttachmentsRecord[]> {
+    return this.#receipts.allHistories(missing)
   }
 
   /**

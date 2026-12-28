@@ -2359,8 +2359,11 @@ through the same live controls; a failure reports an error rather than a
 successful restore. Older backups preserve this desk's feature choices.
 An export that had to leave something out begins with "This backup is not
 complete." and names each part, the file that could not be read and what to do.
-The backup file carries the same list. Restore checks that the names and runtime
-configurations it adds to can be read before it changes anything.
+One project's unreadable records are named and leave the others in. The backup
+file carries the same list, and restoring it begins with the same words. Restore
+checks that the names, seat choices and runtime configurations it adds to can be
+read before it changes anything, and keeps the Inbox rows about this desk's own
+damaged files.
 
 Both enable controls show Starting or Stopping while a change is pending and
 On or Off only after the host acknowledges it. Damaged or interrupted feature
@@ -3139,7 +3142,9 @@ failed, is told at the next start. A file that is there and cannot be opened, or
 was saved by a newer HarnessDesk, is left alone, and an action that needed to save
 to it says so, with the file and what to do. One that cannot be opened is also in
 the Inbox once after a start ("Conversation names could not be read."), and
-triggers paused for that reason say so there with the reason. The Library opens
+triggers paused for that reason say so there with the reason. For a damaged list of
+saved keys the row adds that a key deleted later stays in the copy until the person
+moves it to the Trash. The Library opens
 without its own list of what it installed, and a phone can always be removed.
 
 A Team step waiting for the person also appears in the Inbox, with the Team
@@ -3277,8 +3282,9 @@ can be turned off if recovery cannot make room. The desktop never deletes
 observations to make it fit. Backup files report size-refused projects in
 `omittedProjects`; healthy projects are still included, and restore continues
 past refused projects. An externally changed history instead asks the user to
-Retry capture to reload it. Damaged or unwritable histories retain storage repair
-guidance; neither is described as a storage-size limit.
+Retry capture to reload it. A backup names a project whose history is
+damaged, changed or unreadable and carries the others. Damaged or unwritable
+histories retain storage repair guidance; neither is described as a storage-size limit.
 
 ## Goals and retained lanes
 

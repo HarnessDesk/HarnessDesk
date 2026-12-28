@@ -96,3 +96,10 @@ it('an export that is not whole says so first, with what is missing and why', ()
     'This backup is not complete. Runtime configurations: HarnessDesk could not read agents.json. Give your user access to it, then try again. Seat choices: seating.json is not valid JSON. Fix or remove it, then try again. Exported 0 runtime configurations, 0 Agents of yours, 0 conversations and 0 records of seats and work evidence.',
   )
 })
+
+it('a restore repeats what the backup could not carry, before what it added', () => {
+  const missing = [{ what: 'Conversation names', why: 'HarnessDesk could not read names.json.' }]
+  expect(restoredSentence(report({ missing }))).toMatch(
+    /^This backup is not complete\. Conversation names: HarnessDesk could not read names\.json\. Restored 2 /,
+  )
+})

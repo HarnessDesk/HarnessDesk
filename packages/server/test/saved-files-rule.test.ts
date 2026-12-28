@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { chmod, lstat, mkdir, readFile, readdir, realpath, rename, symlink, writeFile } from 'node:fs/promises'
+import { chmod, lstat, mkdir, readFile, readdir, realpath, rename, symlink, unlink, utimes, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
@@ -177,4 +177,34 @@ test('the Library opens while its own list cannot be read', async t => {
   const updates = new LibraryUpdates(library, { check: async () => { throw new Error('not asked') } }, dir)
   assert.deepEqual((await updates.read([], {})).entries, [])
   await assert.rejects(updates.check([]), /could not read .*manifest\.json/, 'a check for updates needs the list')
+})
+
+test('half saves of a desk that was killed are cleared at a start, and nothing else is', async t => {
+  const dir = home(), uuid = '0c7e6a52-6f0e-4b5c-9d6e-0f6f8f1f2a3b'
+  await new StateStore(join(dir, 'state.json')).load()
+  await mkdir(join(dir, 'lead'))
+  const left = [`credentials.json.4242.${uuid}.tmp`, `names.json.4242.${uuid}.tmp`, 'accounts.json.tmp-4242', `lead/work.json.${uuid}.tmp`]
+  const others = [`notes.${uuid}.tmp`, 'credentials.json.tmp', `names.json.4243.${uuid}.tmp`]
+  for (const name of [...left, ...others]) await writeFile(join(dir, name), 'half')
+  // Left by an earlier desk; the last one is being written now.
+  for (const name of [...left, ...others.slice(0, 2)]) await utimes(join(dir, name), 1, 1)
+  const host = desk(t, dir)
+  await host.start()
+  for (let i = 0; i < 100 && (await readdir(dir)).includes('accounts.json.tmp-4242'); i += 1) await new Promise(done => setTimeout(done, 20))
+  const now = [...await readdir(dir), ...(await readdir(join(dir, 'lead'))).map(name => `lead/${name}`)]
+  assert.deepEqual(left.filter(name => now.includes(name)), [])
+  assert.deepEqual(others.filter(name => now.includes(name)), others)
+  for (const name of others) await unlink(join(dir, name))
+})
+
+test('the word about a damaged list of keys says a key deleted later stays in the copy', async t => {
+  const dir = home()
+  await new StateStore(join(dir, 'state.json')).load()
+  await writeFile(join(dir, 'credentials.json'), '{"cut'); await writeFile(join(dir, 'names.json'), '{"cut')
+  setFileAside(join(dir, 'credentials.json')); setFileAside(join(dir, 'names.json'))
+  const host = desk(t, dir)
+  await host.start()
+  const told = await settled(host, 2), keys = told.find(row => row.title.startsWith('Saved keys'))!
+  assert.match(keys.body, /A key you delete now stays in that copy until you move it to the Trash\.$/)
+  assert.doesNotMatch(told.find(row => row !== keys)!.body, /Trash/)
 })

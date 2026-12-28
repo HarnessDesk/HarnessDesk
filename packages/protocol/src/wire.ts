@@ -297,7 +297,7 @@ export interface BackupFile {
   readonly projects?: readonly { readonly path: string; readonly name: string; readonly lastOpenedAt: number }[]
   /**
    * What this desk keeps and could not put in the file, with the reason and what to do, in words a person reads:
-   * a backup made while a file could not be read is not whole. Absent when nothing was left out. Not read on restore.
+   * a backup made while a file could not be read is not whole. Absent when nothing was left out. A restore says it again.
    */
   readonly missing?: readonly { readonly what: string; readonly why: string }[]
 }
@@ -386,6 +386,8 @@ export interface BackupReport {
   readonly names?: { readonly restored: number; readonly skipped: number }
   /** Projects added to the list; `skipped` is a project already listed, a path that is not absolute, or one past the list's cap. */
   readonly projects?: { readonly restored: number; readonly skipped: number }
+  /** What the backup itself was made without (`BackupFile.missing`), as it says. Absent for a whole one. */
+  readonly missing?: BackupFile['missing']
 }
 
 /**

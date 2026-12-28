@@ -44,7 +44,18 @@ renamed.
 - **What spends or allows stays off.** While the trigger settings cannot be read,
   or are damaged, triggers are paused.
 - **A backup says what it lacks.** It is still made, since most of it is better
-  than none, and its first sentence is that it is not complete.
+  than none, and its first sentence is that it is not complete. One project's
+  unreadable records leave out that project and no other. A restore of such a
+  backup says the same, since that is when it matters. A restore checks each file
+  it adds to before it changes anything, and leaves this desk's own words about
+  its files in the Inbox.
+- **A row this desk cannot use is still saved.** After a desk folder is moved, its
+  accounts point at the old place. They are not used, and they stay in the list.
+- **The list of keys is what the disk holds.** A key that was not saved is not
+  listed, and one that was not deleted still is.
+- **What a killed save leaves is cleared at the next start, the keys' first.** It
+  can hold every key. A damaged copy is kept, so its notice says that a key
+  deleted later stays in it until the person moves it to the Trash.
 - **An account is added only when the list of accounts is saved.** It used to
   appear and be gone after a restart.
 - **The text is never quoted.** A JSON parser puts part of the text in its error,

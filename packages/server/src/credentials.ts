@@ -1,7 +1,7 @@
 import { signInSite, type NewSignIn, type PluginSecretDeclaration, type PluginSecretKind, type PluginSecretOwner, type PluginSecretStatus, type PluginSecretValue, type PluginSecretsView, type SavedSignIn, type SignInsView } from '@harnessdesk/protocol'
 import { decodeSeed } from './time-code.js'
 import { randomUUID, randomBytes } from 'node:crypto'
-import { readSavedFile, savedRecord, writeHomeFile } from './home-file.js'
+import { readSavedFile, readSavedFileSync, savedRecord, writeHomeFile } from './home-file.js'
 
 /**
  * The credential broker.
@@ -157,6 +157,8 @@ export class CredentialBroker {
   #others: Record<string, unknown> = {}
   #loading: Promise<Map<string, StoredEntry>> | null = null
   #writes: Promise<void> = Promise.resolve()
+  /** The save asked for last. The ones before it are the past: it carries their changes too. */
+  #latest = 0
 
   constructor(path: string, cipher: CredentialCipher = plainCipher) {
     this.#path = path
@@ -674,9 +676,18 @@ export class CredentialBroker {
     return this.#entries = read?.entries ?? new Map<string, StoredEntry>()
   }
 
+  /** Rejects when the disk did not take it. The list is then read again, so it never shows what is not saved. */
   async #persist(entries: Map<string, StoredEntry>): Promise<void> {
     const snapshot = JSON.stringify({ ...this.#others, ...Object.fromEntries(entries) }, null, 2)
-    const current = this.#writes.then(() => writeHomeFile(this.#path, snapshot, 0o600))
+    const mine = this.#latest += 1
+    const current = this.#writes.then(() => writeHomeFile(this.#path, snapshot, 0o600)).catch((error: unknown) => {
+      // At once and in one step: a key can be asked for without a wait (`peek`).
+      if (mine === this.#latest) {
+        this.#entries = null
+        try { this.#keep(readSavedFileSync(this.#path, text => this.#parse(text))) } catch { /* The next use reads it, and says why it cannot. */ }
+      }
+      throw error
+    })
     this.#writes = current.catch(() => {})
     await current
   }

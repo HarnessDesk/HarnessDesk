@@ -3,7 +3,7 @@ import { constants, rmSync } from 'node:fs'
 import { chmod, link, mkdir, mkdtemp, readFile, readdir, rm, symlink, unlink, writeFile, type FileHandle } from 'node:fs/promises'
 import { createRequire, syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
 
@@ -2148,4 +2148,66 @@ test('a restore that could not add names changes nothing', async t => {
   await assert.rejects(host.call('backup/import', { backup: { ...backupWith([]), preferences: { theme: 'dark' },
     names: [{ runtime: 'fake', sessionId: 's1', name: 'Release plan' }] } }), /could not read .*names\.json/)
   assert.equal((await host.call('app/state/get', {}))['theme'], undefined)
+})
+
+test('a backup names the project whose records it could not read, and carries the others', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'hd-backup-missing-project-'))
+  const dispose = disposeHostsThenRemove(t, [dir])
+  const { host } = await hostAt(dir); dispose(host)
+  const store = new EvidencePlane({ dir: join(dir, 'evidence'), seenFile: join(dir, 'seen.json') }, { log: () => {} } as never).store
+  const record = (project: string) => ({ type: 'evidence', record: { id: `${basename(project)}-1`, project } }) as never
+  const projects = ['/work/alpha', '/work/beta', '/work/gamma', '/work/delta']
+  for (const project of projects) await store.append(project, 'evidence', [record(project)])
+  await writeFile(join(store.folderOf('/work/alpha'), 'seats.ndjson'), '')
+  const given = join(dir, 'attachments', 'seats', 'one.ndjson')
+  await mkdir(dirname(given), { recursive: true }); await writeFile(given, '')
+  const locked = [given, join(store.folderOf('/work/alpha'), 'evidence.ndjson'), join(store.folderOf('/work/beta'), 'project.json')]
+  for (const file of locked) await chmod(file, 0)
+  t.after(async () => { for (const file of locked) await chmod(file, 0o600).catch(() => {}) })
+  await writeFile(join(store.folderOf('/work/gamma'), 'project.json'), '{"root":"/wo')
+  const backup = await host.call('backup/export', {}) as { evidence: readonly { project: string }[]; missing?: readonly { what: string; why: string }[] }
+  assert.deepEqual(backup.evidence.map(one => one.project), ['/work/alpha', '/work/delta'])
+  assert.deepEqual(backup.missing, [
+    { what: 'Records of seats and work evidence for beta', why: 'HarnessDesk could not read project.json. Give your user access to it, then try again.' },
+    { what: 'Records of seats and work evidence for gamma', why: 'project.json is damaged.' },
+    { what: 'Work evidence for alpha', why: 'HarnessDesk could not read evidence.ndjson. Give your user access to it, then try again.' },
+    { what: 'What a Seat was given', why: 'HarnessDesk could not read one.ndjson. Give your user access to it, then try again.' },
+  ])
+})
+
+test('a restore says what the backup it came from could not carry', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'hd-backup-restore-missing-'))
+  const dispose = disposeHostsThenRemove(t, [dir])
+  const { host } = await hostAt(dir); dispose(host)
+  const missing = [{ what: 'Conversation names', why: 'HarnessDesk could not read names.json.' }]
+  assert.deepEqual((await host.call('backup/import', { backup: { ...backupWith([]), missing } }) as BackupReport).missing, missing)
+  const report = await host.call('backup/import', { backup: { ...backupWith([]), missing: [7, { what: 'x' }, { what: 'y', why: 'z'.repeat(5_000) }] } }) as BackupReport
+  assert.deepEqual(report.missing, [{ what: 'y', why: `${'z'.repeat(499)}…` }], 'a file is a stranger’s words: only sentences, and short')
+  assert.equal('missing' in (await host.call('backup/import', { backup: backupWith([]) }) as BackupReport), false)
+})
+
+test('a restore that could not add seat choices changes nothing', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'hd-backup-seating-locked-'))
+  const dispose = disposeHostsThenRemove(t, [dir])
+  const { host } = await hostAt(dir); dispose(host)
+  await writeFile(join(dir, 'seating.json'), '{"code-rev')
+  await assert.rejects(host.call('backup/import', { backup: { ...backupWith([]), preferences: { theme: 'dark' },
+    seating: { 'code-reviewer': ['fake'] } } }), /seating\.json is not valid JSON/)
+  assert.equal((await host.call('app/state/get', {}))['theme'], undefined)
+})
+
+test('a restore keeps what this desk said about its own files, and takes no such word from another', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'hd-backup-notices-'))
+  const dispose = disposeHostsThenRemove(t, [dir])
+  const { host } = await hostAt(dir); dispose(host)
+  const row = (id: string, kind: string) => ({ id, contentKey: `content:${id}`, kind, tone: 'warning', at: 1, count: 1, title: id, body: '' })
+  const mine = 'files:names.json.damaged-2026-01-02-030405:1', theirs = 'files:state.json.damaged-2026-01-02-030405:2'
+  await host.call('app/state/set', { patch: { inbox: [row(mine, 'files:set-aside')], noticePolicy: { muted: [], kept: [`content:${mine}`] } } })
+  await host.call('backup/import', { backup: { ...backupWith([]), preferences: {
+    inbox: [row(theirs, 'files:set-aside'), row('chat:one', 'chat')],
+    noticePolicy: { muted: ['chat'], kept: [`content:${theirs}`, 'content:chat:one'] },
+  } } })
+  const now = await host.call('app/state/get', {}) as { inbox: { id: string }[]; noticePolicy: { muted: string[]; kept: string[] } }
+  assert.deepEqual(now.inbox.map(one => one.id), [mine, 'chat:one'])
+  assert.deepEqual(now.noticePolicy, { muted: ['chat'], kept: [`content:${mine}`, 'content:chat:one'] })
 })

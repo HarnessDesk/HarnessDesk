@@ -9,7 +9,7 @@ import type {
   SeatAttachmentsRecord,
   SeatId,
 } from '@harnessdesk/protocol'
-import { savedAt, savedLines, setFileAside } from '../home-file.js'
+import { HomeFileReadError, savedAt, savedLines, setFileAside, type Missing } from '../home-file.js'
 
 /**
  * Append-only, per-Seat attachment history.
@@ -181,7 +181,7 @@ export class AttachmentReceipts {
    * shortened) file name: every line already names its own `seat`, which is
    * the only identity that matters here.
    */
-  async allHistories(): Promise<readonly SeatAttachmentsRecord[]> {
+  async allHistories(missing?: Missing): Promise<readonly SeatAttachmentsRecord[]> {
     await Promise.all(this.#tails.values())
     let names: string[]
     try {
@@ -193,7 +193,12 @@ export class AttachmentReceipts {
     const all: SeatAttachmentsRecord[] = []
     for (const name of names) {
       if (!name.endsWith('.ndjson')) continue
-      all.push(...(await this.#historyOf(join(this.folder, name))))
+      const file = join(this.folder, name)
+      try { all.push(...(await this.#historyOf(file))) } catch (error) {
+        // One Seat's file never costs a backup the others'.
+        if (!missing) throw error
+        missing('What a Seat was given', new HomeFileReadError(file, error).shortMessage)
+      }
     }
     return all
   }

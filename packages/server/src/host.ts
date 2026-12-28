@@ -88,9 +88,9 @@ import { createSessionWorktree } from './methods/worktrees.js'
 import { readProcessParents, startedByAgent } from './own-agents.js'
 import { AgentDownError, isRuntimeDown } from './reopen-again.js'
 import { readProcessTable, resourcesFromProcessTable } from './runtime-resources.js'
-import { changedAt, filesSetAside, filesUnreadable, HomeFileReadError, onFileSetAside, type FileSetAside } from './home-file.js'
+import { changedAt, clearHalfSaves, filesSetAside, filesUnreadable, HomeFileReadError, onFileSetAside, type FileSetAside, type Missing } from './home-file.js'
 import type { RuntimeInboxEntry } from '@harnessdesk/protocol'
-import { keepRuntimeInboxEntry, retainRuntimeNotice } from './runtime-notices.js'
+import { keepFileNotices, keepRuntimeInboxEntry, retainRuntimeNotice } from './runtime-notices.js'
 import { AccountReads } from './account-reads.js'
 import { resumeSeatSession } from './session-resume.js'
 import { SeatActivities, deriveSeatActivity } from './seat-activity.js'
@@ -5228,6 +5228,7 @@ export class Host {
 
   /** What this home's files say at a start: which were put aside and nobody was told of, and which cannot be read. */
   async #tellSavedFiles(): Promise<void> {
+    await clearHalfSaves(this.#state.directory)
     for (const one of await filesSetAside(this.#state.directory)) await this.#tellFileSetAside(one)
     for (const { what, file, since, error } of await filesUnreadable(this.#state.directory)) {
       // Triggers say it themselves, with what it means for them.
@@ -5236,7 +5237,7 @@ export class Host {
   }
 
   #tellFileSetAside(one: FileSetAside): Promise<void> {
-    return this.#keepFileNotice('set-aside', one.kept, one.at, `${one.what}: the file was damaged, so a new one was started.`, `The damaged file is kept as ${one.kept}.`)
+    return this.#keepFileNotice('set-aside', one.kept, one.at, `${one.what}: the file was damaged, so a new one was started.`, `The damaged file is kept as ${one.kept}.${basename(one.file) === 'credentials.json' ? ' A key you delete now stays in that copy until you move it to the Trash.' : ''}`)
   }
 
   async #tellTriggersPaused(why: string): Promise<void> {
@@ -10292,14 +10293,14 @@ export class Host {
    * actually needs. Never a trust file, a staging directory, a gateway token
    * or a server process — none of those are reachable through it.
    */
-  #memoryBackupPort(): MemoryBackupPort {
+  #memoryBackupPort(missing?: Missing): MemoryBackupPort {
     return {
       documents: () => this.#goals.memoryDocuments(),
       readObject: (key) => this.#goals.readMemoryObject(key),
       writeObject: (snapshot) => this.#goals.writeMemoryObject(snapshot),
       registerRestoredMemory: (goal, index) => this.#goals.registerRestoredMemory(goal, index),
       isRegistered: (citation, archive) => this.#goals.memoryRegistered(citation, archive),
-      attachmentHistory: () => this.#attachments.attachmentHistory(),
+      attachmentHistory: () => this.#attachments.attachmentHistory(missing),
       appendAttachment: (record) => this.#attachments.appendRestored(record),
     }
   }
@@ -10313,6 +10314,7 @@ export class Host {
     await this.#goalStore.flush()
     const limits = this.#limitsForBackup()
     const missing: { what: string; why: string }[] = []
+    const left: Missing = (what, why) => { missing.push({ what, why }) }
     /** What a store holds, or `none` with a word on what is missing: one unreadable file does not end the backup. */
     const orMissing = async <T>(what: string, read: () => T | Promise<T>, none: T): Promise<T> => {
       try { return await read() } catch (error) {
@@ -10347,8 +10349,8 @@ export class Host {
       ...(limits.length === 0 ? {} : { limits }),
       agentFolders,
       seating,
-      evidence: await this.#evidence.backup(),
-      provenance: await this.#provenance.backup(),
+      evidence: await this.#evidence.backup(left),
+      provenance: await this.#provenance.backup(left),
       goals: {
         version: 1,
         documents: this.#goalStore.list().map(({ retiredWork: _local, ...history }) => history),
@@ -10357,7 +10359,7 @@ export class Host {
         // authority yet, so its portable Goal history has no lanes to export.
         lanes: this.#laneStore.loaded ? this.#lanes.list() : [],
       },
-      memory: await exportMemory(this.#memoryBackupPort()),
+      memory: await exportMemory(this.#memoryBackupPort(left)),
       names,
       projects: this.#state.portableWorkspaces(),
     }
@@ -10428,6 +10430,7 @@ export class Host {
     // A file this restore adds to and cannot read stops it here, before anything is changed.
     if (Array.isArray(file.names) && file.names.length > 0) await this.#names.entries()
     if (Array.isArray(file.agents) && file.agents.length > 0) this.options.agents?.entries(true)
+    if (typeof file.seating === 'object' && file.seating !== null && Object.keys(file.seating).length > 0) await this.#machineSeating.raw(true)
 
     // The list of access limits is read before anything is written too, and no desk holds more than this: one entry for each conversation
     // it keeps limits for. Anything that is not a list is no limits at all, and is left as that, as it always was.
@@ -10494,6 +10497,8 @@ export class Host {
     ).filter(([key]) => !MACHINE_PREFERENCES.has(key) && !(headless && REACH_PREFERENCES.has(key))))
     if (Object.keys(patch).length > 0) {
       const previous = this.#state.state.preferences
+      // What was said about saved files is about this computer's own, so it stays, and another's does not arrive.
+      Object.assign(patch, keepFileNotices(previous, patch))
       await this.#state.setPreferences(patch)
       if ('browserPrefs' in patch) this.#applyBrowserSettings()
       if ('pluginSettings' in patch || 'teamSettings' in patch) {
@@ -10642,7 +10647,8 @@ export class Host {
     }
     const memory = await importMemory(this.#memoryBackupPort(), file.memory)
     this.#logger.info('backup restored', { agents, preferences, transcripts, agentFolders, seating, evidence, provenance, goals, memory, names, projects, limits })
-    return { agents, preferences, transcripts, agentFolders, seating, evidence, provenance, memory, names, projects, ...(goals ? { goals } : {}) }
+    const missing = missingIn(file.missing)
+    return { agents, preferences, transcripts, agentFolders, seating, evidence, provenance, memory, names, projects, ...(goals ? { goals } : {}), ...(missing.length ? { missing } : {}) }
   }
 
   /**
@@ -20615,6 +20621,15 @@ const hasDueQueued = (record: SessionRecord, now = Date.now()): boolean =>
 
 const describeError = (error: unknown): string =>
   error instanceof Error ? error.message : String(error)
+
+/** What a backup says it was made without: a stranger's file, so only sentences, short, and no more than a person reads. */
+const missingIn = (value: unknown): { what: string; why: string }[] => {
+  const short = (text: string): string => text.length > 500 ? `${text.slice(0, 499)}…` : text
+  return (Array.isArray(value) ? value as unknown[] : []).slice(0, 50).flatMap(one => {
+    const { what, why } = (typeof one === 'object' && one !== null ? one : {}) as { what?: unknown; why?: unknown }
+    return typeof what === 'string' && typeof why === 'string' ? [{ what: short(what), why: short(why) }] : []
+  })
+}
 
 /** A backup's own `id` field, whatever shape it turns out to be — never trusted to be the string it claims. */
 const backupCopyId = (copy: unknown): unknown =>
