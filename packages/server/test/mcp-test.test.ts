@@ -2,11 +2,11 @@ import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { createServer as createTcpServer, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import type { McpTestResult } from '@harnessdesk/protocol'
 
@@ -231,6 +231,88 @@ test('the whole process group is gone after the test, a SIGTERM-proof grandchild
   for (let waited = 0; alive() && waited < 3_000; waited += 50) await new Promise((resolve) => setTimeout(resolve, 50))
   if (alive()) process.kill(pid, 'SIGKILL')
   assert.equal(alive(), false, 'the grandchild outlived the test')
+})
+
+for (const mode of ['ok', 'error', 'hang'] as const) {
+  const ending = { ok: 'a successful test', error: 'a failed test', hang: 'quitting during a test' }[mode]
+  test(`Windows MCP cleanup reaches helpers before their server exits after ${ending}`, async (t) => {
+    const f = await fixture(t)
+    const pidFile = join(f.root, 'server-pid')
+    await f.user({ probe: probe({ PROBE_MODE: mode, PROBE_SELF_PID_FILE: pidFile }) })
+    const reaped: number[] = []
+    const options = {
+      home: f.home,
+      tree: {
+        platform: 'win32' as const,
+        run: async (_file: string, args: readonly string[]) => {
+          const pid = Number(await readFile(pidFile, 'utf8'))
+          assert.deepEqual(args, ['/pid', String(pid), '/t', '/f'])
+          assert.equal(process.kill(pid, 0), true, 'the server still anchors its tree')
+          if (mode !== 'error') process.kill(pid, 'SIGKILL')
+          reaped.push(pid)
+          return mode !== 'error' // A failed tree kill must still stop the direct child.
+        },
+      },
+    }
+    const tests = new McpConnectionTests(options)
+    const running = tests.test({ name: 'probe', path: f.userFile })
+    if (mode === 'hang') {
+      for (let waited = 0; !existsSync(pidFile) && waited < 5_000; waited += 20) await new Promise((resolve) => setTimeout(resolve, 20))
+      assert.ok(existsSync(pidFile), 'the server started before quit')
+      await tests.dispose()
+      assert.equal(reaped.length, 1, 'quit waited for the tree cleanup')
+    }
+    const result = await running
+    if (mode === 'ok') assert.ok(result.ok && result.tools === 3, JSON.stringify(result))
+    else assert.equal(failed(result).reason, mode === 'error' ? 'protocol' : 'timeout')
+    const pid = Number(await readFile(pidFile, 'utf8'))
+    assert.deepEqual(reaped, [pid], 'the test waited for one tree cleanup')
+    assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
+  })
+}
+
+test('Windows MCP connection releases the helper’s port before reporting success', { skip: process.platform !== 'win32' }, async (t) => {
+  const f = await fixture(t)
+  const readyFile = join(f.root, 'helper.json')
+  const serverFile = join(f.root, 'server.cjs')
+  const helper = `
+    const { renameSync, writeFileSync } = require('node:fs')
+    const { createServer } = require('node:net')
+    const readyFile = ${JSON.stringify(readyFile)}
+    const server = createServer()
+    server.listen(0, '127.0.0.1', () => {
+      writeFileSync(readyFile + '.tmp', JSON.stringify({ pid: process.pid, port: server.address().port }))
+      renameSync(readyFile + '.tmp', readyFile)
+    })
+    setTimeout(() => server.close(), 30_000)
+  `
+  await writeFile(serverFile, `
+    const { spawn } = require('node:child_process')
+    const { existsSync } = require('node:fs')
+    spawn(process.execPath, ['-e', ${JSON.stringify(helper)}], { stdio: 'ignore', windowsHide: true })
+    const timer = setInterval(() => {
+      if (!existsSync(${JSON.stringify(readyFile)})) return
+      clearInterval(timer)
+      void import(${JSON.stringify(pathToFileURL(PROBE).href)})
+    }, 10)
+  `)
+  await f.user({ probe: { command: process.execPath, args: [serverFile] } })
+  const result = await new McpConnectionTests({ home: f.home }).test({ name: 'probe', path: f.userFile })
+  const { pid, port } = JSON.parse(await readFile(readyFile, 'utf8')) as { pid: number; port: number }
+  try {
+    assert.ok(result.ok && result.tools === 3, JSON.stringify(result))
+    const rebound = createTcpServer()
+    await new Promise<void>((resolve, reject) => {
+      rebound.once('error', reject)
+      rebound.listen(port, '127.0.0.1', resolve)
+    })
+    await new Promise<void>((resolve, reject) => rebound.close((error) => error ? reject(error) : resolve()))
+    assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
+  } finally {
+    try { process.kill(pid, 'SIGKILL') } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
+    }
+  }
 })
 
 test('a command that does not exist is spawnFailed', async (t) => {

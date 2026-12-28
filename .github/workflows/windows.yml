@@ -18,6 +18,7 @@ on:
       - packages/desktop/electron/**
       - packages/desktop/script/**
       - packages/server/src/**
+      - packages/server/test/mcp-test.test.ts
       - packages/protocol/src/**
       - packages/codex/src/**
       - packages/transport-acp/src/**
@@ -35,6 +36,7 @@ on:
       - packages/desktop/electron/**
       - packages/desktop/script/**
       - packages/server/src/**
+      - packages/server/test/mcp-test.test.ts
       - packages/protocol/src/**
       - packages/codex/src/**
       - packages/transport-acp/src/**
@@ -73,6 +75,10 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
       - run: pnpm run build
+
+      - name: Test MCP connection cleanup
+        working-directory: packages/server
+        run: node --test --test-concurrency=1 --test-name-pattern="Windows MCP" dist/test/mcp-test.test.js
 
       - name: Build the installer
         working-directory: packages/desktop

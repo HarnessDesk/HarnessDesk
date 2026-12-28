@@ -5277,8 +5277,8 @@ export class Host {
     this.#harnessDeskAccount.close()
     this.#attachments.revokeAll()
     this.#attachmentAbort.abort()
-    // A server a connection test started stops with the desk, its whole group.
-    this.#mcpConnectionTests?.dispose()
+    // Start stopping test servers now, then wait for Windows tree cleanup below.
+    const mcpTestsGone = this.#mcpConnectionTests?.dispose()
     this.#catalogs.stop()
     this.#agentWatch?.dispose()
     // No carry-on retry or reset fallback fires into a closing desk.
@@ -5349,6 +5349,7 @@ export class Host {
     for (const list of this.#runtimeSubscriptions.values()) for (const off of list) off()
     this.#runtimeSubscriptions.clear()
     await serversGone
+    await mcpTestsGone
     await jobsGone.catch((error: unknown) => this.#logger.warn('the plugin jobs record was not closed', { error: String(error) }))
     // The run record lines of the turns the quit cut and the jobs it stopped.
     await Promise.all([...this.#runRecordWrites])
