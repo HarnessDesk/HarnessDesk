@@ -6,7 +6,7 @@ export const storageMethods = {
   'storage/cleanupPreview': (ctx, params) => ctx.sessionWorktrees.cleanupPreview(params),
   'storage/cleanup': async (ctx, params) => {
     const result = await ctx.sessionWorktrees.cleanupInactive(params)
-    await ctx.storage.refresh()
+    ctx.storage.refresh()
     return result
   },
 } satisfies MethodsUnder<'storage/'>
