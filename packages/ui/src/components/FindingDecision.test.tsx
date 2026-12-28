@@ -219,6 +219,13 @@ it('sending a finding back keeps the dialog open for the other finding and accep
   const onClose = vi.fn()
   render(store, { goal: 'g1', view: view({ pendingExceptions: waiting.map(one => one.id), waitingFindings: waiting }), onClose })
   expect(document.body.textContent).not.toContain('Authorise another round')
+  // What the reviewer wrote, and which kind it is, are what the choice rests on.
+  const cards = [...document.querySelectorAll('[role="dialog"] section')]
+  expect(cards).toHaveLength(waiting.length)
+  waiting.forEach((one, index) => {
+    expect(cards[index]!.textContent).toContain(one.body.replaceAll('`', ''))
+    expect(cards[index]!.querySelector('[data-slot="chip"]')?.textContent).toBe({ ordinary: 'Ordinary', regression: 'Regression', security: 'Security' }[one.category])
+  })
   const textarea = document.querySelector('textarea')!
   act(() => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(textarea, 'Seen in the retry')

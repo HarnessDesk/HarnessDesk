@@ -3732,7 +3732,7 @@ export const COMPOSITION_BOARDS: BoardSpec[] = [
   {
     id: 'finding-decision',
     title: 'FindingDecision · Decide this run',
-    about: 'The round-ceiling dialog authorises more rounds. Waiting findings show a title and file with a decision for each.',
+    about: 'The round-ceiling dialog authorises more rounds. Waiting findings show their kind, file and what the reviewer wrote, with a decision for each.',
     render: FindingDecisionBoard,
   },
   { id: 'popup-menu', title: 'Menu rows', about: 'One row renderer, with both whole-level icon policies.', render: () => <PopupMenuBoard /> },

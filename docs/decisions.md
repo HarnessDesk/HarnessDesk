@@ -7350,8 +7350,8 @@ Security findings outside that baseline and non-blocking regressions wait
 for the person. Later ordinary findings stay advisory.
 
 Work offers **Decide findings** where it reports the wait. Each finding shows
-its title and file, with **Send back to the writer** and **Not a problem** and an
-optional reason. After the last choice, the Run resumes within its existing
+its title, its kind, its file and what the reviewer wrote, with **Send back
+to the writer** and **Not a problem** and an optional reason. After the last choice, the Run resumes within its existing
 allowance. A separate budget or evidence stop still applies. Paired phones and
 browsers with Run can make the same choices against the stamp they read.
 Dismissing security findings stays at the computer.

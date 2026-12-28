@@ -3771,7 +3771,7 @@ attention summary. Human decisions remain marked in the graph and keep their
 actual task and inspector actions. Run history and a wrapped Team's Receipt remain in More.
 
 A findings wait raises **Needs you**. When the Run needs a decision, **Decide findings**
-opens it from Work. The dialog shows each finding’s title and file, with **Send back
+opens it from Work. The dialog shows each finding’s title, kind and file and what the reviewer wrote, with **Send back
 to the writer** and **Not a problem**. The reason is optional. The Run continues after
 the last choice when the next step is within the Run's allowance or is part
 of a pass you requested. Other findings waits, including an

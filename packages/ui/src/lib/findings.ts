@@ -42,6 +42,8 @@ export type LifecycleTone = 'neutral' | 'warning' | 'success' | 'danger'
 import { findingWord } from '@harnessdesk/client/views'
 export { blockingWords, lifecycleWords, moreLeft } from '@harnessdesk/client/views'
 
+export const CATEGORY_WORDS: Readonly<Record<string, string>> = { ordinary: 'Ordinary', regression: 'Regression', security: 'Security' }
+
 /** `stateTone`-shaped: reuse the existing open/known tones, but a finding's own words for what is finding-specific. */
 export const lifecycleTone = (view: FindingView): LifecycleTone => {
   if (view.problem !== null) return 'danger'
