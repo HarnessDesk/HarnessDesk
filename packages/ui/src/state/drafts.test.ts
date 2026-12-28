@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SessionKey } from '@harnessdesk/protocol'
 
 import { Drafts, draftsOf, LEAD_DRAFT_KEY, UNSCOPED_RECOVERY_KEY } from './drafts'
-import { interruptedStarts, keepStart } from './failed-start-cache'
 
 const a = 'codex\u0000a' as SessionKey
 const b = 'claude\u0000b' as SessionKey
@@ -288,26 +287,6 @@ it('an empty flush still reports storage failure and advances the recoverable re
   expect(memoryOnly).toHaveBeenCalledOnce()
   expect(values.has('harnessdesk:drafts:v1')).toBe(false)
   expect(drafts.recoverable(a)[0]?.detail).toContain('Not saved for a reload')
-})
-
-it('a failed write costs no other draft, also when images of a starting message fill the storage', () => {
-  sessionStorage.clear()
-  const drafts = new Drafts()
-  drafts.setLive(a, { text: 'words of another chat', attachments: [] })
-  window.dispatchEvent(new Event('pagehide'))
-  const start = { id: '56f3096a-7ed6-4e92-9a29-960c25149567', text: 'Fix the parser', runtime: 'test-agent' as never, routeId: null, place: { cwd: '/project-a' }, detail: 'It was cut short.',
-    input: [{ type: 'text', text: 'Fix the parser' }, { type: 'image', name: 'Parser output', url: `data:image/png;base64,${'A'.repeat(4_900_000)}` }] } as const
-  keepStart(start)
-  keepStart({ ...start, id: '56f3096a-7ed6-4e92-9a29-960c25149568', input: [start.input[0], { type: 'image', name: 'Small one', url: 'data:image/png;base64,iVBORw0KGgo=' }] })
-  drafts.setLive(b, { text: 'and then the tests '.repeat(2_000), attachments: [] })
-  window.dispatchEvent(new Event('pagehide'))
-  const after = new Drafts()
-  expect(after.live(a)?.text).toBe('words of another chat')
-  expect(after.live(b)?.text).toContain('and then the tests')
-  const [large, small] = interruptedStarts().sort((one, two) => one.id.localeCompare(two.id))
-  expect(large).toMatchObject({ text: 'Fix the parser', input: [{ type: 'text' }], detail: 'It was cut short. Too large to keep: Parser output. Add it again to send this.', needs: 'picture' })
-  expect(small!.input).toHaveLength(2)
-  sessionStorage.clear(); localStorage.clear()
 })
 
 it('keeps the reason a message was not sent with it, through a reload, a move and Restore', () => {

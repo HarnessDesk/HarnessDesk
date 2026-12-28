@@ -455,31 +455,22 @@ it('takes away a conversation that arrives after its start was stopped', async (
   expect(store.getSnapshot().activeSessionKey).toBeNull()
 })
 
-it('keeps the words, the attachments and the choices through a reload until the agent has them', async () => {
-  const { store, load, answerAll, hold } = await rig()
+it('gives the desk the words, the attachments and the choices before the picks are answered', async () => {
+  const { store, load, answerAll, asked, waiting } = await rig()
   await load()
   store.startDraftIn(null)
   const input = [...WORDS, { type: 'image', url: 'data:image/png;base64,iVBORw0KGgo=', name: 'Pasted image' }] as const
-  const taken = hold('turn/queue')
   void store.setOption('model', 'small')
   const sent = store.queue(input)
   await settle()
+  expect(waiting.length, 'the pick is still on its way').toBeGreaterThan(0)
+  const [kept, ...more] = asked('session/startRecovery/begin')
+  expect(more).toEqual([])
+  expect(kept).toMatchObject({ text: 'Fix the parser', input, runtime: AGENT, place: { cwd: REPO.path }, values: { model: 'small' } })
   expect(store.getSnapshot().failedStarts, 'nothing has failed in this window').toEqual([])
-  const kept = { ...sessionStorage }
-  const reloaded = () => new AppStore('ws://localhost:0/').getSnapshot().failedStarts
-  expect(reloaded()).toMatchObject([{ text: 'Fix the parser', input, runtime: AGENT, place: { cwd: REPO.path }, values: { model: 'small' } }])
-  // This window did not reload: put back what the reading took.
-  localStorage.clear()
-  for (const [key, value] of Object.entries(kept)) sessionStorage.setItem(key, value as string)
   await answerAll()
-  await vi.waitFor(() => expect(taken).toHaveLength(1))
-  const after = { ...sessionStorage }
-  expect(reloaded()).toMatchObject([{ input, session: sessionKey(AGENT, sessionId('new')), delivery: 'unconfirmed' }])
-  localStorage.clear()
-  for (const [key, value] of Object.entries(after)) sessionStorage.setItem(key, value as string)
-  taken[0]!.resolve({ queuedId: null, sent: true })
   expect(await sent).toBe(true)
-  expect(reloaded()).toEqual([])
+  for (const method of ['session/create', 'turn/queue'] as const) expect(asked(method)).toMatchObject([{ start: kept!['id'] }])
 })
 
 it('goes back to the last pick the agent took, not past it', async () => {

@@ -36,13 +36,15 @@ checkout can read the log. Tool results enter the conversation like other
 command output. Clearing finished tasks, replacing an exited server, archiving
 or deleting its conversation, or quitting the host releases that buffer.
 
-## Failed first messages
+## First messages
 
-When a session fails to start after its draft is left, the desk keeps its
-message, attachments, and retry location in `failed-starts/` in the local host
-state folder. A local browser copy waits for the host's save acknowledgement.
-Retry sends the saved input to the chosen agent through the ordinary message
-queue. Sending or discarding removes the words and attachments and leaves a
+From the press of Send in a new chat, the desk keeps its message, attachments,
+and start location in `failed-starts/` in the local host state folder. The file
+is deleted when the agent has the message or it is back in its message box. One
+whose session did not start stays there until it is sent or discarded. A local
+browser copy waits only while the host has not acknowledged a change. Retry
+sends the saved input to the chosen agent through the ordinary message queue.
+Sending or discarding it then removes the words and attachments and leaves a
 receipt so a repeated request cannot deliver the same message again.
 The host's start failure log records the operation and failure category.
 

@@ -255,6 +255,7 @@ import { AgentFileRoots } from './agent-file-roots.js'
 import { AgentWatch } from './agent-watch.js'
 import { Agents } from './agents.js'
 import { PluginFlows } from './plugin-flows.js'
+import { startsOnTheirWay } from './failed-starts.js'
 import { FlowCatalog } from './flow-catalog.js'
 import { LeadAdmission, leadPredecessorReadiness } from './lead/admission.js'
 import { LeadBudgets } from './lead/budgets.js'
@@ -1152,16 +1153,18 @@ export class Host {
 
   /**
    * How many conversations and Lead runs still have work under way: a send,
-   * a turn, a queued message, a background task, or a run that is not finished. The
+   * a turn, a queued message, a background task, a run that is not finished, or
+   * a new chat this host is starting for a phone. The
    * shell asks when the person quits with "Keep agents running" on, and quits
    * for real once this reaches zero. A turn waiting on an approval counts.
-   * A queued message counts once it is due and the queue can drain.
+   * A queued message counts once it is due and the queue can drain. A new chat
+   * a window is starting does not: it ends with that window (`startsInWindows`).
    */
   workInProgress(): number {
     // `isStoppable`, not `isBusy`: a conversation whose own turn ended while its sub-agents work is still working.
     const conversations = this.registry.all().filter(record => this.#turnInFlight(record) || isStoppable(record.session) ||
       (record.queue.status !== 'paused' && hasDueQueued(record)) || record.queue.messages.some(message => message.state === 'sending') || record.tasks.some(task => task.state === 'running')).length
-    return conversations + this.#flows.underway()
+    return conversations + this.#flows.underway() + this.#withoutTurn(this.#phoneWork?.startsUnderWay())
   }
 
   readonly registry = new SessionRegistry()
@@ -5214,9 +5217,23 @@ export class Host {
     void this.#reconcileIndexArchive(runtime)
   }
 
-  /** How many conversations have a send or turn in flight, which a quit would cut off. */
+  /** How many conversations have a send or turn in flight, or a first message on its way, which a quit would cut off. */
   workingConversations(): number {
-    return this.registry.all().filter((record) => this.#turnInFlight(record)).length
+    return this.registry.all().filter((record) => this.#turnInFlight(record)).length + this.startsInWindows() + this.#withoutTurn(this.#phoneWork?.startsUnderWay())
+  }
+
+  /** How many new chats a window is starting: no agent gets their first message once that window has closed. */
+  startsInWindows(): number {
+    return this.#withoutTurn(startsOnTheirWay(this.#state.directory))
+  }
+
+  /** How many of these starts are not yet counted as a conversation with a turn in flight. */
+  #withoutTurn(starts: readonly (SessionKey | undefined)[] = []): number {
+    return starts.filter(key => {
+      if (!key) return true
+      const { runtime, id } = splitSessionKey(key), record = this.registry.get(runtime, id)
+      return !record || !this.#turnInFlight(record)
+    }).length
   }
 
   dispose(): Promise<void> {
@@ -6993,7 +7010,7 @@ export class Host {
     if (assistant) return this.#call(method, params, {
       ...this.#context, ...(clientSignal ? { clientSignal } : {}), assistant: { ...assistant, projects: this.assistantGround.projects },
     })
-    if (method === 'brief/read' && clientSignal) return this.#call(method, params, { ...this.#context, clientSignal })
+    if ((method === 'brief/read' || method.startsWith('session/startRecovery/')) && clientSignal) return this.#call(method, params, { ...this.#context, clientSignal })
     if (method === 'turn/interrupt' || method === 'session/close' || method === 'session/delete') {
       const target = params as { runtime: RuntimeId; sessionId: SessionId }
       const conversation = JSON.stringify([String(target.runtime), String(target.sessionId)])

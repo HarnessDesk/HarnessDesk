@@ -203,7 +203,9 @@ const attach = (socket: WebSocket, host: Host, logger: Logger): void => {
     upload = undefined
     return current.pieces.join('')
   }
+  const connection = new AbortController()
   const disconnect = () => {
+    connection.abort()
     upload = undefined
     detach()
   }
@@ -222,7 +224,7 @@ const attach = (socket: WebSocket, host: Host, logger: Logger): void => {
   for (const replay of host.pendingApprovalEvents()) send(replay)
 
   socket.on('message', (raw) => {
-    void handleMessage(raw.toString(), host, send, logger, appendBackup)
+    void handleMessage(raw.toString(), host, send, logger, appendBackup, connection.signal)
   })
 
   socket.on('close', disconnect)
@@ -238,6 +240,7 @@ const handleMessage = async (
   send: (message: HostToClient) => void,
   logger: Logger,
   appendBackup: Parameters<Host['importBackupChunk']>[1],
+  connection: AbortSignal,
 ): Promise<void> => {
   let parsed
   try {
@@ -259,7 +262,8 @@ const handleMessage = async (
   try {
     const result = parsed.method === 'backup/importChunk'
       ? await host.importBackupChunk(parsed.params as HostParams<'backup/importChunk'>, appendBackup)
-      : await host.call(parsed.method as HostMethodName, parsed.params as never)
+      // A first message is in the hands of the window that sends it, for as long as that one is connected.
+      : await host.call(parsed.method as HostMethodName, parsed.params as never, parsed.method.startsWith('session/startRecovery/') ? connection : undefined)
     send({ id: parsed.id, ok: true, result })
   } catch (error) {
     const details = detailsOf(error)

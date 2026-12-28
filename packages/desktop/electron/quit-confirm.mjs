@@ -48,8 +48,11 @@ export const confirmStalledQuit = async (ask, signal) => quitChosen(await ask({
  * open, and says so through `asking()`, so the signal listener can tell a quit
  * the person is deciding on from one that is going ahead — without guessing
  * from `defaultPrevented`, which disposal sets on every normal quit.
+ *
+ * `starting` counts the new chats a window is still starting. A quit that lets
+ * the agents finish closes that window all the same, so it asks about those.
  */
-export const attachQuitConfirmation = (app, { working, env = {}, ask, installing = () => false, finishesInBackground = async () => false }) => {
+export const attachQuitConfirmation = (app, { working, starting = () => 0, env = {}, ask, installing = () => false, finishesInBackground = async () => false }) => {
   let answered = false, fromSignal = false, asking = false
   app.on('before-quit', (event) => {
     if (!shouldConfirmQuit({ working: working(), answered, fromSignal, installing: installing(), env })) return
@@ -60,19 +63,15 @@ export const attachQuitConfirmation = (app, { working, env = {}, ask, installing
       answered = true
       app.quit()
     }
-    // A quit that leaves the agents finishing in the menu bar stops nothing,
-    // so it goes ahead unasked; one whose plan cannot be read asks.
+    // A quit that leaves the agents finishing in the menu bar stops only the
+    // chats a window is starting; one whose plan cannot be read stops them all.
     void Promise.resolve().then(finishesInBackground).catch(() => false).then(async (background) => {
-      if (background) {
-        asking = false
-        return quit()
-      }
       // A signal (or a skip) that came while the plan was read already decided this quit.
       if (fromSignal || answered) {
         asking = false
         return
       }
-      const count = working()
+      const count = background ? starting() : working()
       if (count === 0) {
         asking = false
         return quit()

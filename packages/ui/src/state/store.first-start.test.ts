@@ -43,28 +43,56 @@ class Desk {
   gone: string[] = []
   kept: string | null = null
   busy = false
+  /** What the window of this desk is sending for the first time: nobody else is shown it, until that window is gone. */
+  readonly onTheirWay = new Set<string>()
+  /** The saved messages this window has asked for and is not through with: a quit asks about each. */
+  readonly claimed = new Set<string>()
   constructor(before?: Desk) { this.trees = before?.trees ?? []; this.chats = before?.chats ?? []; this.starts = before?.starts ?? new Map() }
 
   #start(method: string, params: Params): unknown {
     const id = String(params['id']), held = this.starts.get(id)
     const open = held && held !== 'discarded' && !('sent' in held) ? held : null
     switch (method) {
-      case 'session/startRecovery/list': return [...this.starts.values()].filter((one) => one !== 'discarded' && !('sent' in one))
+      case 'session/startRecovery/list': return [...this.starts].flatMap(([id, one]) => one !== 'discarded' && !('sent' in one) && !this.onTheirWay.has(id) ? [one] : [])
+      case 'session/startRecovery/begin': return null
       case 'session/startRecovery/save':
-        if (!held || (open && !open.session)) this.starts.set(id, params as unknown as FailedStart)
+        this.onTheirWay.delete(id)
+        this.claimed.delete(id)
+        if (!held || (open && open.delivery !== 'unconfirmed')) this.starts.set(id, params as unknown as FailedStart)
         return null
-      case 'session/startRecovery/remove': if (!held || open) this.starts.set(id, 'discarded'); return null
+      case 'session/startRecovery/remove':
+        this.claimed.delete(id)
+        if (this.onTheirWay.delete(id)) this.starts.delete(id)
+        else if (!held || open) this.starts.set(id, 'discarded')
+        return null
       case 'session/startRecovery/claim':
         if (this.busy) return { outcome: 'busy' }
         if (held === 'discarded') return { outcome: 'discarded' }
         if (held && 'sent' in held) return { outcome: 'sent', session: held.sent }
+        this.claimed.add(id)
         return { outcome: 'yours', start: open, folderGone: this.gone.includes(this.chats.find((chat) => open?.session?.endsWith(chat.id))?.cwd ?? String(open?.place.cwd)) }
       default: {
         const session = sessionKey(AGENT, sessionId(String(params['sessionId'])))
         this.starts.set(id, { sent: session })
+        this.claimed.delete(id)
         return { outcome: 'accepted', session }
       }
     }
+  }
+
+  /** What the desk does the moment a request reaches it, however long its answer takes. */
+  #take(method: string, params: Params): void {
+    if (method === 'session/startRecovery/begin') {
+      this.onTheirWay.add(String(params['id']))
+      this.starts.set(String(params['id']), params as unknown as FailedStart)
+    }
+    if (method === 'turn/queue') this.#note(params, { session: sessionKey(AGENT, sessionId(String(params['sessionId']))), delivery: 'unconfirmed' })
+  }
+
+  /** What a request made for a first message is written down with it. */
+  #note(params: Params, made: Partial<FailedStart>): void {
+    const id = String(params['start']), start = this.starts.get(id)
+    if (start && start !== 'discarded' && !('sent' in start)) this.starts.set(id, { ...start, ...made })
   }
 
   #answer(method: string, params: Params): unknown {
@@ -78,15 +106,19 @@ class Desk {
       case 'worktree/create': {
         const path = `/trees/${String(params['name'])}-${this.trees.length + 1}`
         this.trees.push(path)
+        this.#note(params, { place: { cwd: path, whole: true } })
         return { path, branch: path.slice(7), head: 'abc', isMain: false, managed: true }
       }
       case 'session/create': {
         const chat = { id: `chat-${this.chats.length + 1}`, cwd: params.options?.cwd ?? '/chats/new' }
         this.chats.push(chat)
+        this.#note(params, { session: sessionKey(AGENT, sessionId(chat.id)), delivery: 'ready' })
         return { runtime: AGENT, id: sessionId(chat.id), cwd: chat.cwd, status: { type: 'idle' }, turns: [], createdAt: 0, updatedAt: 0 }
       }
       case 'session/startRecovery/takeBack': return { chatGone: params['chat'] !== undefined, kept: this.kept }
-      case 'turn/queue': return { queuedId: null, sent: true }
+      case 'turn/queue':
+        if (this.onTheirWay.delete(String(params['start']))) this.starts.delete(String(params['start']))
+        return { queuedId: null, sent: true }
       default: return method.startsWith('session/startRecovery/') ? this.#start(method, params) : null
     }
   }
@@ -94,6 +126,7 @@ class Desk {
   request = (method: HostMethodName, params: Params): Promise<unknown> => {
     const call: Call = { method, params }
     const at = this.calls.push(call) - 1
+    this.#take(method, params)
     const answer = (): unknown => call.answered = this.#answer(method, params)
     if (!this.hold?.(call, at)) return Promise.resolve().then(answer)
     return new Promise((resolve, reject) => { this.held.push({ call, answer: () => resolve(answer()), refuse: (message, more = {}) => reject(Object.assign(new Error(message), more)) }) })
@@ -101,6 +134,13 @@ class Desk {
 
   asked(method: string): Params[] { return this.calls.filter((one) => one.method === method).map((one) => one.params) }
   made(method: string): Call[] { return this.calls.filter((one) => one.method === method && one.answered !== undefined) }
+}
+
+/** A window hears that a message waits, as it also reads when it connects. */
+const told = async (store: AppStore): Promise<readonly FailedStart[]> => {
+  (store.transport as unknown as { handlers: { onNotification(value: unknown): void } }).handlers.onNotification({ method: 'session/startRecovery/changed', params: {} })
+  await settle()
+  return store.getSnapshot().failedStarts
 }
 
 /** Long enough for every answer that is not held, a frame included. */
@@ -140,7 +180,7 @@ sessionStorage.clear(); localStorage.clear()
 
 it('asks what a start is known to ask, so that the cases below are its waits', () => {
   expect(WAITS.map(([name]) => name.replace(/^\d+\. /, ''))).toEqual(expect.arrayContaining(
-    ['runtime/sessionDefaults', 'git/status', 'worktree/create', 'session/create', 'workspace/open', 'workspace/recent', 'turn/queue']))
+    ['session/startRecovery/begin', 'runtime/sessionDefaults', 'git/status', 'worktree/create', 'session/create', 'workspace/open', 'workspace/recent', 'turn/queue']))
 })
 
 /** The start, held at its nth question. `through` when that is not one it waits for. */
@@ -180,6 +220,7 @@ describe.each(WAITS)('held at %s', (_name, at) => {
     expect(desk.asked('session/startRecovery/takeBack')).toEqual(desk.trees.length === 0 ? [] : [{
       ...(desk.chats.length > 0 ? { chat: { runtime: AGENT, sessionId: desk.chats[0]!.id } } : {}), worktree: desk.trees[0] }])
     expect([...desk.asked('session/remove'), ...desk.asked('worktree/remove')]).toEqual([])
+    expect(desk.starts.size, 'the message is back with the person and nowhere else').toBe(0)
     expect(desk.asked('turn/queue')).toEqual([])
     expect([...store.getSnapshot().sessions.keys()]).toEqual([])
     const gone = [...desk.trees]
@@ -195,7 +236,7 @@ describe.each(WAITS)('held at %s', (_name, at) => {
     const { desk, through } = await heldAt(at)
     if (through()) return
     const again = new Desk(desk), after = open(again)
-    const [kept, ...more] = after.getSnapshot().failedStarts
+    const [kept, ...more] = await told(after)
     expect(more).toEqual([])
     expect(kept).toMatchObject({ text: 'Fix the parser', input: WORDS, runtime: AGENT, values: { model: 'small' } })
     if (desk.asked('turn/queue').length > 0) {
@@ -207,7 +248,7 @@ describe.each(WAITS)('held at %s', (_name, at) => {
     expect(again.asked('session/startRecovery/send')).toHaveLength(1)
     const chat = desk.chats.find((one) => one.id === again.asked('session/startRecovery/send')[0]!['sessionId'])!
     expect(chat.cwd, 'never the person\u2019s own checkout').toMatch(/^\/trees\//)
-    // Whatever this window had been told of is not made a second time.
+    // What the desk made is not made a second time.
     expect(again.asked('worktree/create')).toHaveLength(desk.made('worktree/create').length > 0 ? 0 : 1)
     expect(again.asked('session/create')).toHaveLength(desk.made('session/create').length > 0 ? 0 : 1)
     expect(after.getSnapshot().failedStarts).toEqual([])
@@ -243,8 +284,8 @@ it.each([
   desk.hold = (call) => call.method === 'runtime/sessionDefaults'
   void send()
   await settle()
-  const again = new Desk(), after = open(again)
-  const kept = after.getSnapshot().failedStarts[0]!
+  const again = new Desk(desk), after = open(again)
+  const kept = (await told(after))[0]!
   expect(kept.place).toMatchObject(record)
   await after.retryFailedStart(kept.id)
   expect(again.asked('worktree/create')).toMatchObject(made ? [made] : [])
@@ -257,7 +298,8 @@ it('says so and starts nothing when a retry cannot have the worktree it was sent
   desk.hold = (call) => call.method === 'runtime/sessionDefaults'
   void send()
   await settle()
-  const again = new Desk(), after = open(again)
+  const again = new Desk(desk), after = open(again)
+  await told(after)
   again.hold = (call) => call.method === 'worktree/create'
   const retry = after.retryFailedStart(after.getSnapshot().failedStarts[0]!.id)
   await settle()
@@ -365,11 +407,12 @@ it('makes no second chat when a retry was cut short after its chat was made', as
   desk.hold = (call) => call.method === 'worktree/create'
   void send()
   await settle()
-  const second = new Desk(), retrying = open(second)
+  const second = new Desk(desk), retrying = open(second)
+  await told(retrying)
   second.hold = (call) => call.method === 'session/startRecovery/send'
   void retrying.retryFailedStart(retrying.getSnapshot().failedStarts[0]!.id)
   await settle()
-  expect(second.asked('session/startRecovery/save').at(-1)).toMatchObject({ session: sessionKey(AGENT, sessionId('chat-1')), delivery: 'ready', place: { cwd: second.trees[0] } })
+  expect((await told(open(new Desk(second))))[0]).toMatchObject({ session: sessionKey(AGENT, sessionId('chat-1')), delivery: 'ready', place: { cwd: second.trees[0] } })
 })
 
 const notices = (store: AppStore): string[] => store.getSnapshot().notices.map((one) => one.message)
@@ -436,7 +479,7 @@ const reopen = async (desk: Desk) => {
   const again = new Desk(desk), store = open(again)
   Object.assign(store.getSnapshot(), { activeRuntime: AGENT, runtimes: [{ id: AGENT, presentation: { name: 'Test Agent' }, capabilities: {} }], models: [] })
   await store.openWorkspace(REPO)
-  await settle()
+  await told(store)
   return { desk: again, store }
 }
 const box = (store: AppStore) => store.drafts.live(newSessionDraftKey(store.getSnapshot()))
@@ -455,22 +498,15 @@ const card = async (start: FailedStart) => {
 }
 
 describe('a message a retry cannot send goes back into the box', () => {
-  it('asks for a picture that was too large to keep, and sends nothing without it', async () => {
-    const { desk, store } = await page({}, 'armed')
-    desk.hold = (call) => call.method === 'session/create'
-    void store.queue([{ type: 'image', url: `data:image/png;base64,${'A'.repeat(1_400_000)}`, name: 'screenshot.png' }])
-    await settle()
-    const after = await reopen(desk)
-    const [kept] = after.store.getSnapshot().failedStarts
-    expect(kept).toMatchObject({ input: [], needs: 'picture', detail: expect.stringMatching(/Too large to keep: screenshot\.png\. Add it again to send this\.$/) })
-    await after.store.retryFailedStart(kept!.id)
-    await settle()
-    nothingMade(after.desk)
-    expect(notices(after.store)).toEqual([])
-    expect(after.store.getSnapshot().failedStarts).toHaveLength(1)
-    expect(await after.store.openFailedStart(kept!.id)).toBe(true)
+  it('asks for the picture an earlier version had no room for, and sends nothing without it', async () => {
+    const { desk, store } = await card(saved({ input: [], needs: 'picture', place: { cwd: '/trees/one', whole: true } }))
+    await store.retryFailedStart(saved().id)
+    nothingMade(desk)
+    expect(notices(store)).toEqual([])
+    expect(store.getSnapshot().failedStarts).toHaveLength(1)
+    expect(await store.openFailedStart(saved().id)).toBe(true)
     // It goes on in the worktree already made for it.
-    expect(after.store.getSnapshot()).toMatchObject({ failedStarts: [], draftPlace: { kind: 'existing', path: desk.trees[0] } })
+    expect(store.getSnapshot()).toMatchObject({ failedStarts: [], draftPlace: { kind: 'existing', path: '/trees/one' } })
   })
 
   it.each([
@@ -543,42 +579,125 @@ describe('a second window with an old card asks the desk first', () => {
   })
 })
 
-describe('a window without room', () => {
-  const full = (when: (value: string) => boolean) => {
-    const real = Storage.prototype.setItem
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key: string, value: string) {
-      if (key.startsWith('harnessdesk:starting-first-message:') && when(value)) throw new DOMException('full', 'QuotaExceededError')
-      real.call(this, key, value)
-    })
-  }
+describe('the desk has a first message from the press of Send', () => {
+  const PICTURE = [{ type: 'image', url: `data:image/png;base64,${'A'.repeat(1_400_000)}`, name: 'screenshot.png' }] as const
 
-  it('never keeps a message that was handed over as one that was not', async () => {
-    const { desk, send } = await page()
-    full((value) => value.includes('"unconfirmed"'))
-    desk.hold = (call) => call.method === 'turn/queue'
-    void send()
+  it('before anything is made for it, whole, and this window keeps no copy of its own', async () => {
+    const { desk, store } = await page({}, 'armed')
+    desk.hold = (call) => call.method === 'session/create'
+    void store.queue(PICTURE)
     await settle()
-    expect(desk.asked('turn/queue')).toHaveLength(1)
-    expect(open(new Desk(desk)).getSnapshot().failedStarts).toEqual([])
+    expect(desk.calls[0]!.method).toBe('session/startRecovery/begin')
+    expect([...Object.values(sessionStorage), ...Object.values(localStorage)].filter((value) => String(value).includes('screenshot.png'))).toEqual([])
+    const after = await reopen(desk)
+    expect(after.store.getSnapshot().failedStarts).toMatchObject([{ input: PICTURE, place: { cwd: desk.trees[0] } }])
+    await after.store.retryFailedStart(after.store.getSnapshot().failedStarts[0]!.id)
+    expect(after.store.getSnapshot().failedStarts).toEqual([])
   })
 
-  it('keeps the doubt without the picture when only that fits', async () => {
-    const { desk, send } = await page()
-    full((value) => value.includes('"unconfirmed"') && value.includes('base64'))
-    desk.hold = (call) => call.method === 'turn/queue'
-    void send()
+  it('and nothing of it once its agent has it', async () => {
+    const { desk, store, send } = await page()
+    expect(await send()).toBe(true)
     await settle()
-    expect(open(new Desk(desk)).getSnapshot().failedStarts).toMatchObject([{ delivery: 'unconfirmed', text: 'Fix the parser' }])
+    expect([desk.starts.size, desk.asked('session/startRecovery/remove')]).toEqual([0, []])
+    expect(await told(store)).toEqual([])
   })
 
-  it('says once that a reload would lose the words', async () => {
-    const { store, send } = await page()
-    full(() => true)
-    const words = 'This window has no room to keep your message while its chat starts. A reload before it is sent would lose it.'
-    expect(await send()).toBe(true)
-    expect(notices(store)).toEqual([words])
-    store.newDraft()
-    expect(await send()).toBe(true)
-    expect(notices(store)).toEqual([words])
+  it('and nothing of it when the agent refused it and it is back in the box', async () => {
+    const { desk, store, send } = await page()
+    desk.hold = (call) => call.method === 'turn/queue'
+    const sent = send()
+    await settle()
+    desk.held[0]!.refuse('The agent said no.')
+    expect(await sent).toBe(false)
+    await settle()
+    expect([desk.starts.size, await told(store)]).toEqual([0, []])
+  })
+
+  it.each([
+    ['its folder is gone', saved({ place: { cwd: '/trees/gone', whole: true } })],
+    ['an earlier version kept only its folder', saved({ place: { cwd: REPO } })],
+    ['it may have been sent', saved({ session: sessionKey(AGENT, sessionId('chat-9')), delivery: 'unconfirmed' })],
+  ] as const)('and is not kept busy by a Retry that sends nothing, as when %s', async (_why, start) => {
+    const { desk, store } = await card(saved())
+    desk.starts.set(start.id, start)
+    desk.gone = ['/trees/gone']
+    await store.retryFailedStart(start.id)
+    await settle()
+    expect(desk.asked('session/startRecovery/send')).toEqual([])
+    expect([...desk.claimed]).toEqual([])
+    expect(desk.starts.get(start.id), 'as it was: the folder may be back').toEqual(start)
+  })
+
+  it('or by a message box that could not be opened', async () => {
+    const start = saved({ session: sessionKey(AGENT, sessionId('chat-9')), delivery: 'ready', needs: 'picture' })
+    const { desk, store } = await card(start)
+    vi.spyOn(store, 'openSession').mockResolvedValue(undefined as never)
+    expect(await store.openFailedStart(start.id)).toBe(false)
+    await settle()
+    expect([...desk.claimed]).toEqual([])
+  })
+
+  it('and until the link to it is back, this window keeps the words for a reload', async () => {
+    const { desk, store, send } = await page()
+    // Never sent: the page goes before the link is back.
+    desk.hold = (call) => call.method === 'session/startRecovery/begin'
+    void send()
+    await settle()
+    desk.starts.clear()
+    const after = await reopen(desk)
+    expect(after.store.getSnapshot().failedStarts).toMatchObject([{ text: 'Fix the parser', input: WORDS }])
+    expect(after.desk.starts.size, 'the desk has it now').toBe(1)
+    desk.held[0]!.answer()
+    await settle()
+    expect(Object.keys(localStorage).filter((key) => key.includes('first-message')), 'and no longer than that').toEqual([])
+    expect(store.getSnapshot().failedStarts).toEqual([])
+  })
+
+  it('is no card in the window that is sending it, whatever the desk says of others', async () => {
+    const { desk, store, send } = await page()
+    desk.hold = (call) => call.method === 'session/create'
+    const sent = send()
+    await settle()
+    // The link was gone for a moment, and the desk took this window for closed.
+    desk.onTheirWay.clear()
+    expect(await told(store)).toEqual([])
+    desk.held[0]!.answer()
+    expect(await sent).toBe(true)
+  })
+
+  it('and a window that has it no more is not shown a message another one retries as gone', async () => {
+    const { desk, store } = await card(saved())
+    desk.hold = (call) => call.method === 'worktree/create'
+    const retry = store.retryFailedStart(saved().id)
+    await settle()
+    expect(await told(store)).toHaveLength(1)
+    desk.held[0]!.answer()
+    await retry
+    expect(store.getSnapshot().failedStarts).toEqual([])
+  })
+
+  it('when it cannot keep it, that is said once and the message still goes', async () => {
+    const { desk, store, send } = await page()
+    desk.hold = (call) => call.method === 'session/startRecovery/begin'
+    const words = 'Your message could not be saved while its chat starts. Closing or reloading HarnessDesk before it is sent would lose it.'
+    for (const turn of [0, 1]) {
+      const sent = send()
+      await settle()
+      desk.held[turn]!.refuse('The disk is full.')
+      expect(await sent).toBe(true)
+      expect(notices(store)).toEqual([words])
+      store.newDraft()
+    }
+  })
+
+  it('a link that was lost says nothing about the disk', async () => {
+    const { desk, store, send } = await page()
+    desk.hold = (call) => call.method === 'session/startRecovery/begin'
+    const sent = send()
+    await settle()
+    desk.held[0]!.refuse('The connection to HarnessDesk was lost.', { unanswered: true })
+    await sent
+    expect(notices(store)).toEqual([])
   })
 })

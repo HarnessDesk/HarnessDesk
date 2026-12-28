@@ -29,7 +29,7 @@ import {
 
 import type { EffectStarted } from '../dispatch-admission.js'
 import { createChatFolder, rememberChatFolder } from '../chats.js'
-import { claimFailedStart, listFailedStarts, removeFailedStart, saveFailedStart, sendFailedStart } from '../failed-starts.js'
+import { beginStart, claimFailedStart, listFailedStarts, noteStart, removeFailedStart, saveFailedStart, sendFailedStart, type Asking } from '../failed-starts.js'
 import * as gitOps from '../git-ops.js'
 import { HomeFileReadError } from '../home-file.js'
 import { StartRefused } from '../phone-work.js'
@@ -294,6 +294,9 @@ export const leaveArchiveToSend = async (ctx: HostContext, params: { runtime: Ru
   await leaveArchive(ctx, params.runtime, params.sessionId)
 }
 
+/** Whose hands a first message is in. When that window goes, the others are told that the message waits. */
+const asking = (ctx: HostContext): Asking => ({ window: ctx.clientSignal, gone: () => ctx.push({ method: 'session/startRecovery/changed', params: {} }) })
+
 /** Shared allocation path; the optional receipt is host-only and marks the runtime effect. */
 export async function createConversation(ctx: HostContext, params: HostParams<'session/create'>, effectStarted?: EffectStarted,
   /** The handle the creation attached, handed over the moment it is attached, before any later await. */
@@ -513,8 +516,13 @@ export const sessionMethods = {
     return ctx.sessionIndex.archived(params.runtime, makeSessionId(params.sessionId)) ? { ...shown, keptArchived: true as const } : shown
   },
 
-  'session/create': (ctx, params) => createConversation(ctx, params),
+  'session/create': async (ctx, params) => {
+    const session = await createConversation(ctx, params)
+    await noteStart(ctx.state.directory, params.start, { session: sessionKey(session.runtime, session.id), delivery: 'ready' })
+    return session
+  },
   'session/startRecovery/list': ctx => listFailedStarts(ctx.state.directory),
+  'session/startRecovery/begin': (ctx, params) => beginStart(ctx.state.directory, params, asking(ctx)),
   'session/startRecovery/save': (ctx, params) => saveFailedStart(ctx.state.directory, params),
   'session/startRecovery/send': (ctx, { id, ...target }) =>
     sendFailedStart(ctx.state.directory, id, sessionKey(target.runtime, target.sessionId), async (start, began) => {
@@ -524,7 +532,7 @@ export const sessionMethods = {
       return queueTurn(ctx, { ...target, input: start.input, sendAt }, began, undefined, true)
     }),
   'session/startRecovery/remove': (ctx, { id }) => removeFailedStart(ctx.state.directory, id),
-  'session/startRecovery/claim': (ctx, { id, window }) => claimFailedStart(ctx.state.directory, id, window, start => startFolderIsGone(ctx, start)),
+  'session/startRecovery/claim': (ctx, { id }) => claimFailedStart(ctx.state.directory, id, asking(ctx), start => startFolderIsGone(ctx, start)),
   'session/startRecovery/takeBack': (ctx, params) => takeBackStart(ctx, params, removeUnsent),
 
   'session/resume': async (ctx, params) => {

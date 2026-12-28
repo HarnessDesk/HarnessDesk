@@ -12,7 +12,7 @@ export interface DraftStartPlace {
   readonly isolated?: boolean
 }
 
-/** A first send with no conversation to own it yet. Kept on this desk until resolved. */
+/** A first send with no conversation to own it yet. Kept on this desk from the press of Send until resolved. */
 export interface FailedStart {
   readonly id: string
   readonly text: string
@@ -32,7 +32,7 @@ export interface FailedStart {
   /** An older record with a session and no delivery state may already have sent. */
   readonly delivery?: 'ready' | 'unconfirmed'
   readonly detail: string
-  /** What the person has to give before this can be sent: a picture that was too large to keep, or another place. */
+  /** What the person has to give before this can be sent: another place, or a picture an earlier version had no room for. */
   readonly needs?: 'picture' | 'place'
 }
 

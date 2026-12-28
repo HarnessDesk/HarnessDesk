@@ -268,5 +268,5 @@ it.each([true, false])('a managed-chat handoff allocates a fresh folder (source 
   answers['session/create'] = { ...chat, id: sessionId('s-2'), runtime: TARGET, cwd: '/data/chats/2026-10-16-new' }
   await store.queue([{ type: 'text', text: 'Continue the work.' }])
   const create = vi.mocked(store.transport.request).mock.calls.find(([method]) => method === 'session/create')
-  expect(create?.[1]).toEqual({ runtime: TARGET, options: {} })
+  expect(create?.[1]).toEqual({ runtime: TARGET, options: {}, start: expect.any(String) })
 })

@@ -6,6 +6,7 @@ import type { EffectStarted } from '../dispatch-admission.js'
 import { inventory, WorktreeInventoryChanged } from '../git-worktree.js'
 import { assertWorktreeInPlace, confineToOpenRepository, openRepositoryRoot, repositoryRoot, worktreeRemovalBlock } from '../worktree.js'
 import { canonicalPath, pathWithin } from '../path-identity.js'
+import { noteStart } from '../failed-starts.js'
 import { noteMadeWorktree } from '../start-take-back.js'
 import { assertAbsolute, confineWorkspaceAction, workspaceActionPath } from '../workspace.js'
 import type { HostContext, MethodsUnder } from './context.js'
@@ -47,7 +48,11 @@ export const worktreeMethods = {
   // open roots. That rule runs git in the path it judges, and admits every
   // checkout of a repository open here. Git then runs in the path that was
   // judged, not in the wire's spelling resolved again.
-  'worktree/create': (ctx, params) => createSessionWorktree(ctx, params),
+  'worktree/create': async (ctx, params) => {
+    const tree = await createSessionWorktree(ctx, params)
+    await noteStart(ctx.state.directory, params.start, { place: { cwd: tree.path, whole: true } })
+    return tree
+  },
 
   // The verbs that change a repository, and the read their dialogs make
   // first, are held to repositories opened here (the projects the desk

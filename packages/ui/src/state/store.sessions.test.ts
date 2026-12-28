@@ -333,7 +333,7 @@ describe('a conversation that could not be read (#800)', () => {
       runtime: RUNTIME, options: { cwd: '/w' },
     })
     expect(calls.filter(([method]) => method === 'turn/queue').map(([, params]) => params)).toEqual([
-      { runtime: RUNTIME, sessionId: fresh.id, input: [{ type: 'text', text: 'Start here.' }] },
+      { runtime: RUNTIME, sessionId: fresh.id, input: [{ type: 'text', text: 'Start here.' }], start: expect.any(String) },
     ])
   })
 
