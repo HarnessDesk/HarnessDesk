@@ -65,6 +65,7 @@ it('shows the beginning unless a displayed conversation in the same project shar
     'Check the latest export',
     'Build the release for the store',
     'Write the migration notes for the library',
+    'Name the export after its day',
   ]
   const history = titles.map((title, index) => ({
     id: sessionId(`chat-${index}`), runtime, title, preview: null,
@@ -83,7 +84,11 @@ it('shows the beginning unless a displayed conversation in the same project shar
   expect(names().get(titles[2]!)).toBe('Write the migration notes…')
   expect(names().get(titles[3]!)).toBe('Build the release for the…')
   expect(row(5)).toBeUndefined()
-  act(() => [...container.querySelectorAll('button')].find(button => button.textContent === 'Show more')!.click())
+  await act(async () => {
+    [...container.querySelectorAll('button')].find(button => button.textContent === 'Show more')!.click()
+    // The store tells the screen once a frame.
+    await new Promise(done => setTimeout(done, 30))
+  })
   expect(names().get(titles[3]!)).toBe('Build the release … demo')
   expect(names().get(titles[5]!)).toBe('Build the release … store')
   expect(row(2)?.title).toContain(titles[2])
@@ -360,13 +365,10 @@ it('uses the rendered room and indexed session names for virtual type-ahead', ()
     workspaces: [{ path: '/repo', name: 'repo', lastOpenedAt: 1 }], history: [renamed, ...rest],
     sessions: new Map([[sessionKey(renamed.runtime, renamed.id), { ...renamed, title: 'Stale runtime title' }]]),
     teams: new Map([[board.id, board]]), goals: new Map([[board.id, goal]]),
+    listPrefs: { ...emptySnapshot().listPrefs, expandedProjects: ['/repo'] },
   } as unknown as AppSnapshot
   const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
   act(() => root.render(<StoreProvider store={store}><SessionTree now={3} /></StoreProvider>))
-  for (let page = 0; page < 1; page += 1) {
-    const more = [...container.querySelectorAll<HTMLButtonElement>('[data-slot="sidebar-menu-button"]')].find((one) => /more$/.test(one.textContent?.trim() ?? ''))!
-    act(() => more.click())
-  }
   const project = container.querySelector<HTMLElement>('[data-virtual-project="true"][data-virtual-labels]')!
   const labels = JSON.parse(project.dataset.virtualLabels ?? '[]') as string[]
   expect(labels).toContain('Chosen conversation name')
@@ -397,9 +399,16 @@ it('moves into an unmounted windowed conversation and mounts it before focusing'
     id: `session-${index}`, runtime: runtime.id, title: `Session${index}`, preview: null, cwd: '/repo',
     status: { type: 'notLoaded' }, createdAt: 1, updatedAt: index, archived: false,
   }) as unknown as SessionSummary
-  const snapshot = { ...emptySnapshot(), status: 'open', activeRuntime: runtime.id,
+  let snapshot = { ...emptySnapshot(), status: 'open', activeRuntime: runtime.id,
     runtimes: [runtime], history: Array.from({ length: 60 }, (_, index) => summary(index)) } as unknown as AppSnapshot
-  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
+  const listeners = new Set<() => void>()
+  const store = {
+    subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener) }, getSnapshot: () => snapshot,
+    setProjectExpanded: (folders: readonly string[]) => {
+      snapshot = { ...snapshot, listPrefs: { ...snapshot.listPrefs, expandedProjects: folders } }
+      listeners.forEach((listener) => listener())
+    },
+  } as unknown as AppStore
   act(() => root.render(<StoreProvider store={store}><SessionTree now={3} /></StoreProvider>))
 
   const more = () => [...container.querySelectorAll<HTMLButtonElement>('[data-slot="sidebar-menu-button"]')]
@@ -701,6 +710,11 @@ const treeWith = (
     getSnapshot: () => snapshot,
     toggleCollapsed: vi.fn(),
     setOthersOpen: vi.fn(),
+    readProjectWorktrees: vi.fn(async () => {}),
+    setProjectExpanded: (folders: readonly string[], expanded: boolean) => {
+      snapshot = { ...snapshot, listPrefs: { ...snapshot.listPrefs, expandedProjects: expanded ? [...folders] : [] } }
+      listeners.forEach((listener) => listener())
+    },
     openTeamRoom: vi.fn(),
     setTeamFramePage: vi.fn(),
     openSession: vi.fn(),

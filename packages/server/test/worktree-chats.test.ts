@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdir, realpath } from 'node:fs/promises'
+import { mkdir, realpath, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { promisify } from 'node:util'
@@ -73,4 +73,32 @@ test('a worktree nobody chatted in, one whose chat has left it, and the main che
   assert.equal(await chatOf(empty.path), undefined)
   assert.equal(await chatOf(reused.path), undefined)
   assert.equal(await chatOf(repo), undefined)
+})
+
+test('a worktree says while its work is not merged, and stops once it is, however it was merged', async (t) => {
+  const { repo, worktrees } = await desk(t)
+  const made = (name: string) => worktrees.create(repo, { name })
+  const work = async (path: string, file: string): Promise<void> => {
+    await writeFile(join(path, file), `${file}\n`)
+    await git(path, 'add', file)
+    await git(path, 'commit', '-q', '-m', `Add ${file}`)
+  }
+  await made('fresh')
+  const ahead = await made('ahead'), merged = await made('merged'), squashed = await made('squashed')
+  const unsaved = await made('unsaved'), remote = await made('remote')
+  for (const [index, tree] of [ahead, merged, squashed, remote].entries()) await work(tree.path, `file-${index}.txt`)
+  await work(squashed.path, 'second.txt')
+  await writeFile(join(unsaved.path, 'draft.txt'), 'not committed\n')
+  await git(repo, 'merge', '-q', '--no-edit', merged.branch!)
+  await git(repo, 'merge', '-q', '--squash', squashed.branch!)
+  await git(repo, 'commit', '-q', '-m', 'Both at once')
+  // Merged on the remote, which the main checkout's own branch has not taken in yet.
+  await git(repo, 'update-ref', 'refs/remotes/origin/main', remote.branch!)
+  await git(repo, 'config', 'remote.origin.url', join(repo, 'nowhere'))
+  await git(repo, 'config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*')
+  await git(repo, 'config', 'branch.main.remote', 'origin')
+  await git(repo, 'config', 'branch.main.merge', 'refs/heads/main')
+
+  const unmerged = (await worktrees.list(repo)).filter((tree) => tree.unmerged).map((tree) => tree.path)
+  assert.deepEqual(unmerged.sort(), [ahead.path, unsaved.path].sort())
 })

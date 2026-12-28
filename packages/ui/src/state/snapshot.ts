@@ -592,6 +592,8 @@ export interface AppSnapshot {
   readonly boundFolderStates: ReadonlyMap<string, ReadonlyMap<string, string | null>>
   /** Worktrees of the open workspace's repository, refreshed with git status. */
   readonly worktrees: readonly Worktree[]
+  /** The same for the other projects in the list that hide some of their conversations, by project. */
+  readonly projectWorktrees: ReadonlyMap<string, readonly Worktree[]>
   /**
    * Each room's team surface — the board and the channel — keyed by the
    * **room's own id**, not by the workspace root. It was keyed by root while a
@@ -952,6 +954,8 @@ export interface AppSnapshot {
      */
     readonly panelsCollapsed: readonly string[]
     readonly panelsExpanded: readonly string[]
+    /** Projects showing every conversation ("Show more"), until "Show less". Persisted for the same reason. */
+    readonly expandedProjects?: readonly string[]
     /** Whether the "Other projects" fold is open. */
     readonly othersOpen: boolean
     /**
@@ -1200,6 +1204,7 @@ const EMPTY: AppSnapshot = {
   retainedFolderSessions: new Set(),
   browserRunFailures: new Map(),
   worktrees: [],
+  projectWorktrees: new Map(),
   teams: new Map(),
   seatActivities: new Map(),
   goals: new Map(),

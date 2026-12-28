@@ -52,6 +52,35 @@ one list apart.
 
 ---
 
+## The list fills its room before it hides a conversation — 2026-12-28
+
+A project showed five rows and hid the rest under **Show more**, on a list that
+had half its column empty. Five was chosen so that one busy project does not
+push the others away. That is a reason to stop when the column is full, not
+before. The list now measures the column and gives the free rows out, topmost
+project first (`lib/row-room.ts`); five is what is left where there is no room.
+
+Rows are taken back only when the column itself gets shorter. Sharing the room
+out afresh each time a project opens would move rows the person did not touch,
+and a row that arrives under the pointer is the one that gets pressed by
+mistake, so nothing is added while the pointer holds the list either.
+
+**Show more** is something a person decided about a project, so it is kept with
+the list's other settings and lasts until **Show less**.
+
+A conversation whose work is only in its worktree is not hidden, as one that
+works or waits is not: finding it again is how the work gets merged. The host
+says so on `worktree/list` (`unmerged`), by what merging would still change
+rather than by which commits are where, because a squash leaves the commits
+behind and would keep a finished conversation in view for good. A branch merged
+on the remote counts before the main checkout has pulled it. Only one
+conversation speaks for a worktree, or every reviewer would be kept too.
+
+**The rule:** nothing is hidden while there is room for it, and never work that
+is not merged.
+
+---
+
 ## Going through conversations does not start their agents — 2026-12-22
 
 A conversation clicked in the sidebar, picked in the palette or stepped to
@@ -1056,7 +1085,9 @@ mark means "needs you":
   scale rather than another row's worth of space.
 - A project shows at most five rows, including Teams, with **Show more** and
   **Show less**. A selected row beyond the first five takes the fifth slot;
-  an expanded project stays expanded for the UI session. Pinned loose
+  an expanded project stays expanded for the UI session. (Changed by
+  [the 2026-12-28 decision](#the-list-fills-its-room-before-it-hides-a-conversation--2026-12-28):
+  five is the least it shows, and the expansion is remembered.) Pinned loose
   conversations remain uncapped above the projects.
 - The original attention/error-only trailing-mark rule is superseded by
   [the 2026-10-18 owner decision](#team-seats-nest-under-their-team-and-running-rows-spin--2026-10-18-owner),

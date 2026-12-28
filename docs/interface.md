@@ -714,14 +714,21 @@ The sidebar lists conversations started or continued in HarnessDesk. It reads
 the desk's local index, fifty at a time, and loads another page on reaching the
 end. A runtime filter pages that runtime's accounts, and **Load more conversations**
 also reaches the next page when the rows do not fill the column. Each project
-normally shows five rows, counting Teams and loose conversations together.
+shows as many rows as the column has room for, the topmost project first, and at
+least five, counting Teams and loose conversations together. A taller or shorter
+window shows more or fewer; opening another project takes no row away, and no
+row is added under the pointer.
 The selected row, running conversations (including quiet ones), conversations
-with an unread reply or waiting for you, and Teams with Seats in those states stay in view,
-even when that takes more than five rows. **Show more** expands the whole list
-and **Show less** folds it again. This expansion
-lasts for the UI session; project group folds are remembered. Pinned rows are
+with an unread reply or waiting for you, conversations whose work is only in
+their worktree, and Teams with Seats in those states stay in view,
+even when that takes more than five rows. A worktree keeps one conversation in
+view: the one it was made for, or the newest in it once that one is archived. Its
+work counts as merged when the main checkout's branch or that branch's remote has
+it, squashed or not, and nothing in it is uncommitted. **Show more** expands the whole list
+and **Show less** folds it again; one row left over is shown instead of **Show more**.
+This expansion is remembered across a reload, as project group folds are. Pinned rows are
 uncapped. Team conversations live under their Team's row and do not count toward the
-five-row allowance. A hidden Team hides its Seats too.
+rows a project shows. A hidden Team hides its Seats too.
 
 Clones with the same remote and linked worktrees share one project. A checkout
 you opened leads; among several, the one worked in first keeps the name.

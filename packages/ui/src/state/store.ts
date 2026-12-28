@@ -2377,6 +2377,7 @@ export class AppStore {
             if (this.#markedUnread.has(String(sessionKey(row.runtime, row.id)))) continue
             void this.transport.request('session/opened', { runtime: row.runtime, sessionId: row.id }).catch(error => this.resultNotice('error', describe(error)))
           }
+          this.#worktreesWorked(notification.params.upserted)
           this.#changeHistory(notification.params.upserted, notification.params.removed, notification.params.firstPageCursor)
           // A Team's member and imported history are in no list: their archive is said beside the removal.
           for (const row of [...notification.params.upserted, ...notification.params.removed]) if (row.archived) this.#closeArchiving(sessionKey(row.runtime, row.id))
@@ -3810,6 +3811,12 @@ export class AppStore {
   }
 
   /** Whether the "Other projects" fold is open. */
+  /** Shows every conversation of a project, or its first few again. `folders` is the project under each of its names, its own first. */
+  setProjectExpanded(folders: readonly string[], expanded: boolean): void {
+    const rest = (this.#snapshot.listPrefs.expandedProjects ?? []).filter((entry) => !folders.includes(entry))
+    this.setListPrefs({ expandedProjects: expanded ? [...rest, folders[0]!] : rest })
+  }
+
   setOthersOpen(open: boolean): void {
     this.setListPrefs({ othersOpen: open })
   }
@@ -10814,12 +10821,45 @@ export class AppStore {
       this.#patch({ worktrees: [] })
       return
     }
-    const worktrees = await this.transport.request('worktree/list', { root, ...(expectedFolder ? { expectedFolder } : {}) }).catch(() => [])
+    const worktrees = await this.transport.request('worktree/list', { root, ...(expectedFolder ? { expectedFolder } : {}) }).catch(() => []) ?? []
     const current = this.#snapshot.workspace
     if (current?.path === workspace?.path && current?.realPath === workspace?.realPath && sameWorkspaceFolderIdentity(current?.folderIdentity, workspace?.folderIdentity)) {
       this.#patch({ worktrees })
     }
   }
+
+  /** Reads the worktrees of projects other than the open one. A project whose list cannot be read says nothing. */
+  async readProjectWorktrees(roots: readonly string[]): Promise<void> {
+    await Promise.all(roots.map(async (root) => {
+      const read = (this.#projectWorktreeReads.get(root) ?? 0) + 1
+      this.#projectWorktreeReads.set(root, read)
+      const worktrees = await this.transport.request('worktree/list', { root }).catch(() => [])
+      if (this.#projectWorktreeReads.get(root) !== read) return
+      this.#patch({ projectWorktrees: new Map([...this.#snapshot.projectWorktrees, [root, worktrees ?? []]]) })
+    }))
+  }
+  readonly #projectWorktreeReads = new Map<string, number>()
+
+  /** A turn that ended in a worktree may have left work there, or merged it: its project's list is read again, once for a burst. */
+  #worktreesWorked(rows: readonly SessionSummary[]): void {
+    const known = new Map(this.#snapshot.history.map((row) => [sessionKey(row.runtime, row.id), row]))
+    const main = this.#snapshot.worktrees.find((tree) => tree.isMain)?.path
+    for (const row of rows) {
+      const root = row.repo?.root
+      if (!root || !row.worktree || (row.lastCompletedAt ?? 0) <= (known.get(sessionKey(row.runtime, row.id))?.lastCompletedAt ?? 0)) continue
+      if (root === main || this.#snapshot.projectWorktrees.has(root)) this.#workedProjects.add(root)
+    }
+    if (this.#workedProjects.size === 0 || this.#workedTimer !== undefined) return
+    this.#workedTimer = setTimeout(() => {
+      const roots = [...this.#workedProjects]
+      this.#workedProjects.clear()
+      this.#workedTimer = undefined
+      if (roots.some((root) => this.#snapshot.worktrees.some((tree) => tree.isMain && tree.path === root))) void this.loadWorktrees()
+      void this.readProjectWorktrees(roots.filter((root) => this.#snapshot.projectWorktrees.has(root)))
+    }, 1000)
+  }
+  readonly #workedProjects = new Set<string>()
+  #workedTimer: ReturnType<typeof setTimeout> | undefined
 
   /** What stands between a worktree's work and the main checkout's branch. */
   async mergeState(path: string): Promise<WorktreeMergeState> {
@@ -12163,6 +12203,9 @@ export class AppStore {
           : [],
         panelsExpanded: Array.isArray(rawList?.panelsExpanded)
           ? rawList.panelsExpanded.filter((entry): entry is string => typeof entry === 'string')
+          : [],
+        expandedProjects: Array.isArray(rawList?.expandedProjects)
+          ? rawList.expandedProjects.filter((entry): entry is string => typeof entry === 'string')
           : [],
         othersOpen: rawList?.othersOpen === true,
         forgottenFolders: Array.isArray(rawList?.forgottenFolders)

@@ -658,6 +658,8 @@ export interface Worktree {
   readonly managed: boolean
   /** The conversation it was made for, archived or not. Absent when none is recorded. */
   readonly chat?: WorktreeChat
+  /** It holds work the main checkout's branch does not have: commits, or files not committed. Absent otherwise. */
+  readonly unmerged?: true
 }
 
 /** Whose a worktree is, in what names it: a worktree's own folder and branch may be named by an id. */

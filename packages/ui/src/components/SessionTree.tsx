@@ -3,6 +3,8 @@ import { sessionVisible } from '../state/session-visible'
 import { isChatFolder, requiresWorkspaceOpen } from '../lib/chats'
 import { conversationOrder, type ConversationAttention } from '../lib/conversation-order'
 import { useHeldOrder } from '../lib/held-order'
+import { useRowRoom, type FoldedList } from '../lib/row-room'
+import { unmergedChats } from '../lib/unmerged-chats'
 import { selectOnFocus } from '../lib/select-on-focus'
 import { teamsInput } from '../lib/teams-snapshot'
 import { goneProjectFolders, roomsByProjectFor } from '../lib/room-folders'
@@ -816,7 +818,7 @@ const GoneFolders = ({ folders }: { folders: readonly string[] }) => {
   )
 }
 
-/** How many sessions a workspace shows before "Show more". */
+/** How many rows a project shows before "Show more" when the column has no room for more (`useRowRoom`). */
 const COLLAPSED_LIMIT = 5
 
 type ProjectRow =
@@ -1694,7 +1696,6 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
     setFilterExpansion(current => current.key === filterKey ? current : { key: filterKey, teams: new Map() })
   }, [filterKey])
   const historyByKey = useMemo(() => new Map(snapshot.history.map(one => [String(sessionKey(one.runtime, one.id)), one])), [snapshot.history])
-  const [expandedProjects, setExpandedProjects] = useState<ReadonlySet<string>>(() => new Set())
   const { groups, noFolder, chatFolders, hiddenPinned, gone } = useProjectList({ searching, query: filter })
   const noFolderGroup = useMemo<ProjectGroup>(() => ({ root: 'no-folder', name: 'Chats', sessions: noFolder, folders: chatFolders, updatedAt: 0 }), [noFolder, chatFolders])
   const [noFolderOpen, setNoFolderOpen] = useState(false)
@@ -1719,6 +1720,11 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
     if (same(pinned, snapshot.listPrefs.pinned) && same(folded, snapshot.listPrefs.collapsed)) return
     store.setListPrefs({ pinned: [...pinned], collapsed: [...folded] })
   }, [groups, listIsWhole, snapshot.listPrefs.collapsed, snapshot.listPrefs.pinned, store])
+
+  const expandedProjects = useMemo(
+    () => new Set(migratedRoots(snapshot.listPrefs.expandedProjects ?? [], snapshot.workspace, groups)),
+    [snapshot.listPrefs.expandedProjects, snapshot.workspace, groups],
+  )
 
   const toggle = useMemo(
     () => projectToggleAction(store, groups.map(({ root, folders }) => ({ root, folders: [...folders] }))),
@@ -1867,6 +1873,19 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
   const [announcement, setAnnouncement] = useState('')
   // What the person changed outside the list's own events lets the hold go: the open conversation, the pins.
   const hold = useHeldOrder(JSON.stringify([activeKey, snapshot.listPrefs.pinned, snapshot.listPrefs.pinnedSessions]))
+  const rowRoom = useRowRoom(treeRef, hold.held)
+
+  // Work that is only in a worktree keeps its conversation in sight, in the open project and in the others.
+  const unmerged = useMemo(
+    () => unmergedChats([...snapshot.worktrees, ...[...snapshot.projectWorktrees.values()].flat()], groups.flatMap(group => group.sessions)),
+    [snapshot.worktrees, snapshot.projectWorktrees, groups],
+  )
+  const askWorktrees = JSON.stringify(groups.filter(group => group !== currentGroup && !collapsed.has(group.root) && (othersOpen || !far.includes(group))
+    && group.sessions.length > COLLAPSED_LIMIT && group.sessions.some(summary => summary.worktree)).map(group => group.root))
+  useEffect(() => {
+    const roots = JSON.parse(askWorktrees) as string[]
+    if (roots.length > 0) void store.readProjectWorktrees(roots)
+  }, [askWorktrees, store])
 
   const arrange = useArrangeProjects(groups, near, snapshot.listPrefs.pinned, snapshot.workspace, store, setAnnouncement)
   const drag = projectDragHandlers(dragging, over, near, arrange, setDragging, setOver)
@@ -1882,6 +1901,7 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
     if (pins.length > 0) pinnedIn.set(group, pins)
   }
   const differencesIn = new Map<ProjectGroup, ReadonlyMap<SessionKey, number>>()
+  const foldedLists: FoldedList[] = []
   const renderGroup = (group: ProjectGroup, folderless = false) => {
     const open = folderless ? noFolderOpen : !collapsed.has(group.root)
     const allRooms = (folderless ? chatFolders : projectRoots(group))
@@ -1961,12 +1981,17 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
       if (row.kind === 'room') {
         const team = teamRows.get(row.room.id)
         return team?.state === 'needs-you' || team?.seats.some(seat => seat.state === 'working' || seat.state === 'unread')
+          || unmerged.size > 0 && roomMembers(row.room, group.sessions, snapshot, liftedKeys, historyByKey).some(one => unmerged.has(String(sessionKey(one.runtime, one.id))))
       }
-      const activity = sessionActivity(snapshot, sessionKey(row.summary.runtime, row.summary.id), row.summary)
+      const key = sessionKey(row.summary.runtime, row.summary.id)
+      const activity = sessionActivity(snapshot, key, row.summary)
       if (activity.quietSince !== undefined) quietRows.add(row.summary)
-      return activity.needsYou || activity.running || (replyUnread(row.summary) && !sessionVisible(snapshot, activity.key))
+      return activity.needsYou || activity.running || unmerged.has(String(key)) || (replyUnread(row.summary) && !sessionVisible(snapshot, activity.key))
     }))
-    let spare = COLLAPSED_LIMIT - kept.size
+    const few = Math.max(COLLAPSED_LIMIT, kept.size)
+    const extra = Math.min(rowRoom.extra.get(group.root) ?? 0, Math.max(0, allRows.length - few))
+    // One left over takes the place of the row that would say so.
+    let spare = (few + extra >= allRows.length - 1 ? allRows.length : few + extra) - kept.size
     const foldedRows = allRows.filter(row => {
       if (!kept.has(row)) {
         if (spare <= 0) return false
@@ -1975,6 +2000,7 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
       if (row.kind === 'session') quietRows.delete(row.summary)
       return true
     })
+    if (open && !expanded) foldedLists.push({ id: group.root, hidden: allRows.length - foldedRows.length, extra })
     const rows = expanded ? allRows : foldedRows
     // A lifted pin is still visible and belongs to this project.
     const shown = open ? rows.flatMap(row => row.kind === 'session' ? [row.summary] : []) : []
@@ -2016,12 +2042,7 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
                 if (firstNewIndex !== null && list && event.currentTarget === document.activeElement) {
                   setNavigationTarget({ root: group.root, index: firstNewIndex, from: event.currentTarget, list })
                 }
-                setExpandedProjects(current => {
-                  const next = new Set(current)
-                  if (expanded) next.delete(group.root)
-                  else next.add(group.root)
-                  return next
-                })
+                store.setProjectExpanded([group.root, ...group.folders], !expanded)
               }} /> : undefined}
             renderRow={(row, index) => {
               if (row.kind === 'session') return <SessionRow key={row.summary.id} summary={row.summary} now={now} onDelete={setDeleting} suppressSelection={suppressSelection} multiSelected={selection.size ? selection.has(String(sessionKey(row.summary.runtime, row.summary.id))) : undefined} onSelectionMenu={selection.size > 1 ? selectionMenu.open : undefined} onPick={pickSession} virtualKey={`session:${row.summary.runtime}:${row.summary.id}`} virtualIndex={index} virtualCount={rows.length} repeat={repeats.get(String(sessionKey(row.summary.runtime, row.summary.id)))} tell={tells.get(String(sessionKey(row.summary.runtime, row.summary.id)))}
@@ -2081,6 +2102,7 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
   const farContent = othersOpen ? hold.order('far', far, group => group.root).map(group => renderGroup(group)) : null
 
   const noFolderContent = (hasChatRooms || noFolder.some(summary => !teamKeys.has(String(sessionKey(summary.runtime, summary.id))) && !liftedKeys.has(String(sessionKey(summary.runtime, summary.id))))) ? renderGroup(noFolderGroup, true) : null
+  rowRoom.lists.current = foldedLists
   const selectedRows = selectionOrder.filter(row => selection.has(String(sessionKey(row.runtime, row.id))))
   const linkedSelection = selectedRows.some(row => Boolean(row.conversation))
   const archiveTitle = linkedSelection ? 'Linked sessions are kept together.' : 'Hide them from the sidebar; restore them from Archive'
