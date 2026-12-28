@@ -637,6 +637,20 @@ export interface SessionWorktree {
   readonly path: string
   readonly branch: string | null
   readonly state: 'present' | 'removed' | 'kept'
+  /** Known to hold nothing more to merge: committed, and in the branch it was made from. Absent also while that is not known. */
+  readonly done?: true
+  /** The conversation it was made for, when that is another one: this one came to it later. */
+  readonly madeFor?: WorktreeChat
+}
+
+/** Whose a worktree is, in what names it: a worktree's own folder and branch may be named by an id. */
+export interface WorktreeChat {
+  readonly runtime: RuntimeId
+  readonly sessionId: SessionId
+  readonly title: string | null
+  readonly preview: string | null
+  /** When it started; once it was deleted, when it was last used, or null where not even that is left. */
+  readonly createdAt: number | null
 }
 
 /** The lightweight row shown in the sidebar; never carries a transcript. */

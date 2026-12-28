@@ -493,8 +493,8 @@ const WorktreeRow = ({
 }) => {
   const gone = entry.prunable !== null
   const dirty = entry.dirty ?? 0
-  const sessions = useSessionBranches()
-  const name = entry.branch ? sessions.label(entry.branch) : entry.head ? `detached at ${shortSha(entry.head)}` : 'no commits yet'
+  const sessions = useSessionBranches(null)
+  const name = sessions.place(entry) ?? (entry.branch ? entry.branch : entry.head ? `detached at ${shortSha(entry.head)}` : 'no commits yet')
 
   const canManage = !entry.isMain && !readOnly
   return (

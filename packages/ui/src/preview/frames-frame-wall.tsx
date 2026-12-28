@@ -54,6 +54,7 @@ import { overviewTeamStore } from './team-overview-fixture'
 import { teamsPageStore } from './teams-page-fixture'
 import { usagePreviewStore } from './usage-fixture'
 import { libraryAuditFixtureStore } from './library-audit-fixture'
+import { installNamesFixture } from './names-fixture'
 
 /**
  * The frame wall: the real workbench and sidebar, with one destination in
@@ -1237,6 +1238,9 @@ export const FrameWall = () => {
       next.showViewIn('right', { kind: 'plugin', contribution: contribution.id, label: contribution.label, mounts: contribution.mounts! })
     }
     if (query.get('frame-terminal') === '1') void next.openTerminal()
+    // Many chats, most in worktrees named by an id (frame-names=draft|chat|list).
+    const names = query.get('frame-names')
+    if (names) installNamesFixture(next, names)
     // The page's App reads its theme from this store, not the outer one: a
     // `?theme=` that only reached the outer store left a destination on
     // "system", which a capture's emulated scheme answered and an embedded

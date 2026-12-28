@@ -3703,6 +3703,12 @@ export class AppStore {
   }
 
   /** Whether the "Other projects" fold is open. */
+  /** Shows every conversation of a project, or its first few again. `folders` is the project under each of its names, its own first. */
+  setProjectExpanded(folders: readonly string[], expanded: boolean): void {
+    const rest = (this.#snapshot.listPrefs.expandedProjects ?? []).filter((entry) => !folders.includes(entry))
+    this.setListPrefs({ expandedProjects: expanded ? [...rest, folders[0]!] : rest })
+  }
+
   setOthersOpen(open: boolean): void {
     this.setListPrefs({ othersOpen: open })
   }
@@ -3859,7 +3865,7 @@ export class AppStore {
       failed > 0 && `${failed} could not be archived.`,
       kept > 0 && `${kept} worktree${kept === 1 ? '' : 's'} stayed for review.`, archiveReadFailure].filter(Boolean).join(' '), {
       label: 'Undo',
-      run: () => void (async () => { for (const { id, runtime } of done) await this.unarchiveSession(id, runtime) })(),
+      run: () => void (async () => { for (const { id, runtime } of done) await this.#undoArchive(id, runtime) })(),
     }, this.#inArchive(done.length))
     return failed === 0
   }
@@ -4898,6 +4904,7 @@ export class AppStore {
         else if (!row) identity.delete(key)
       }
       this.#historyRows = history
+      const asked = !options.reconcile || this.#historyAgent !== this.#snapshot.listPrefs.agent
       this.#historyAgent = this.#snapshot.listPrefs.agent
       const nextFoldersGone = measureSessionFolders(this.#snapshot, history)
       this.#historyCapacity = capacity
@@ -4918,6 +4925,7 @@ export class AppStore {
         historyIdentity: [...identity.values()].filter(row => !this.#historyRemovedRuntimes.has(row.runtime)),
         ...(!this.#historyQuery ? { history, historyCursor: this.#historyCursor } : {}),
         historyLoaded: true,
+        ...(asked ? { historyPages: this.#snapshot.historyPages + 1 } : {}),
         ...([...history, ...identity.values()].some(row => row.lastCompletedAt !== undefined) ? { deskWorked: true } : {}),
       })
     } catch (error) {
@@ -4960,6 +4968,12 @@ export class AppStore {
   ): void {
     const changes = new Map<SessionKey, SessionSummary | null>()
     this.#rememberConversations(upserted)
+    // A worktree keeps its chat's name when that chat leaves the list, so it follows a rename here.
+    const worktrees = this.#snapshot.worktrees.map(tree => {
+      const row = tree.chat && upserted.find(row => row.id === tree.chat!.sessionId && row.runtime === tree.chat!.runtime)
+      return !row || row.title === undefined || row.title === tree.chat!.title ? tree : { ...tree, chat: { ...tree.chat!, title: row.title } }
+    })
+    if (worktrees.some((tree, index) => tree !== this.#snapshot.worktrees[index])) this.#patch({ worktrees })
     for (const row of upserted.filter(row => !this.#historyRemovedRuntimes.has(row.runtime))) changes.set(sessionKey(row.runtime, row.id), row.archived ? null : row)
     for (const row of removed) changes.set(sessionKey(row.runtime, row.id), null)
     for (const [key, row] of changes) {
@@ -6873,11 +6887,26 @@ export class AppStore {
       // where the conversation had gone (blind test round 19, G14).
       this.resultNotice('info', [label ? `Archived "${label}".` : 'Archived.', result?.warning].filter(Boolean).join(' '), {
         label: 'Undo',
-        run: () => void this.unarchiveSession(id, owner),
+        run: () => void this.#undoArchive(id, owner),
       }, this.#inArchive(), `archived:${key}`)
     } catch (error) {
       this.resultNotice('error', describe(error))
     }
+  }
+
+  /** Undo puts the row back where it was seen: a project that left the list with it comes back open. */
+  async #undoArchive(id: SessionId, owner: RuntimeId): Promise<void> {
+    this.#bringBack(id, owner)
+    if (!await this.unarchiveSession(id, owner)) this.broughtBackShown([sessionKey(owner, id)])
+  }
+
+  #bringBack(id: SessionId, owner: RuntimeId): void {
+    this.#patch({ broughtBack: [...new Set([...this.#snapshot.broughtBack, sessionKey(owner, id)])] })
+  }
+
+  /** The list has opened what holds these: folding it again is the person's. */
+  broughtBackShown(keys: readonly SessionKey[]): void {
+    this.#patch({ broughtBack: this.#snapshot.broughtBack.filter((key) => !keys.includes(key)) })
   }
 
   /** Puts one back in the index; the host pushes the restored summary. */
@@ -6911,8 +6940,12 @@ export class AppStore {
   }
 
   async undoRemoveSession(id: SessionId, owner: RuntimeId): Promise<void> {
+    this.#bringBack(id, owner)
     try { await this.transport.request('session/remove', { runtime: owner, sessionId: id, removed: false }) }
-    catch (error) { this.resultNotice('error', describe(error)) }
+    catch (error) {
+      this.broughtBackShown([sessionKey(owner, id)])
+      this.resultNotice('error', describe(error))
+    }
   }
 
   /**
@@ -10694,7 +10727,10 @@ export class AppStore {
       .finally(() => this.#seatAgentReads.delete(key))
   }
 
+  #worktreeReads = 0
+
   async loadWorktrees(): Promise<void> {
+    const read = ++this.#worktreeReads
     const workspace = this.#snapshot.workspace
     const expectedFolder = workspaceFolderAt(workspace)
     const root = expectedFolder?.path ?? workspace?.path
@@ -10702,9 +10738,10 @@ export class AppStore {
       this.#patch({ worktrees: [] })
       return
     }
-    const worktrees = await this.transport.request('worktree/list', { root, ...(expectedFolder ? { expectedFolder } : {}) }).catch(() => [])
+    const worktrees = await this.transport.request('worktree/list', { root, ...(expectedFolder ? { expectedFolder } : {}) }).catch(() => []) ?? []
     const current = this.#snapshot.workspace
-    if (current?.path === workspace?.path && current?.realPath === workspace?.realPath && sameWorkspaceFolderIdentity(current?.folderIdentity, workspace?.folderIdentity)) {
+    // One asked later has the newer answer, whichever comes first.
+    if (read === this.#worktreeReads && current?.path === workspace?.path && current?.realPath === workspace?.realPath && sameWorkspaceFolderIdentity(current?.folderIdentity, workspace?.folderIdentity)) {
       this.#patch({ worktrees })
     }
   }
@@ -12051,6 +12088,9 @@ export class AppStore {
           : [],
         panelsExpanded: Array.isArray(rawList?.panelsExpanded)
           ? rawList.panelsExpanded.filter((entry): entry is string => typeof entry === 'string')
+          : [],
+        expandedProjects: Array.isArray(rawList?.expandedProjects)
+          ? rawList.expandedProjects.filter((entry): entry is string => typeof entry === 'string')
           : [],
         othersOpen: rawList?.othersOpen === true,
         forgottenFolders: Array.isArray(rawList?.forgottenFolders)

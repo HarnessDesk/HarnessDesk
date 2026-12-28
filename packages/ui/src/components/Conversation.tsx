@@ -5,6 +5,7 @@ import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo,
 
 import { editorConversation, QuoteReply } from '../editor'
 import { folderName } from '../lib/projects'
+import { namedById, usePlaceName } from '../lib/session-branches'
 import { sanitizeText } from '../lib/sanitize'
 import { useWriting } from '../lib/use-writing'
 import { selectOnFocus } from '../lib/select-on-focus'
@@ -390,7 +391,7 @@ const ConversationEmpty = ({
     <ConversationEmptyState height={height}>
       <EmptyTitle>What should we build?</EmptyTitle>
       <EmptyBody>
-        {session ? `Describe what you want done in ${folder}.` : 'Describe a task.'}
+        {session ? `Describe what you want done in ${namedById(folder) ? 'this worktree' : folder}.` : 'Describe a task.'}
       </EmptyBody>
       {/* This pane already knows its folder — the front door reads the same
           root. With none chosen yet there is no catalogue to read, so the
@@ -1121,6 +1122,7 @@ export const GitControl = ({
 } & ({ menu: true; menuClose: () => void; onCreateBranch: (root: string) => void } | { menu?: false; menuClose?: never; onCreateBranch?: (root: string) => void })) => {
   const store = useStore()
   const snapshot = useSnapshot()
+  const placeName = usePlaceName()
   const session = useActiveSession()
   // This control's own conversation — a room column's member, not whichever
   // one the window has focused — so a review is of the changes it names.
@@ -1203,7 +1205,7 @@ export const GitControl = ({
     : `${branch ?? folder}${linked ? ' · worktree' : ''} — ${cwd}`
 
   const menuBody = (close: () => void) => <>
-            <MenuLabel>{folder}</MenuLabel>
+            <MenuLabel><span title={cwd}>{placeName({ path: cwd, branch }) ?? folder}</span></MenuLabel>
             {session && (
               <MenuItem
                 icon={<DiffIcon size={16} />}

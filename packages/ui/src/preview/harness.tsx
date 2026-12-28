@@ -2037,6 +2037,10 @@ class PreviewStore {
     if (toIndex < 0 || toIndex > pinned.length) return this.setListPrefs({ pinned })
     this.setListPrefs({ pinned: [...pinned.slice(0, toIndex), root, ...pinned.slice(toIndex)] })
   }
+  setProjectExpanded = (folders: readonly string[], expanded: boolean): void => {
+    const rest = (this.#snapshot.listPrefs.expandedProjects ?? []).filter((entry) => !folders.includes(entry))
+    this.setListPrefs({ expandedProjects: expanded ? [...rest, folders[0]!] : rest })
+  }
   setOthersOpen = (othersOpen: boolean): void => this.setListPrefs({ othersOpen })
   forgetFolders = async (folders: readonly string[]): Promise<void> =>
     this.setListPrefs({ forgottenFolders: [...new Set([...(this.#snapshot.listPrefs.forgottenFolders ?? []), ...folders])] })

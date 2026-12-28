@@ -17,9 +17,13 @@ export const shortWhen = (at: number, now: number): string => {
   if (at >= midnight(0) && at < midnight(1)) return time
   if (at >= midnight(-1) && at < midnight(0)) return `Yesterday ${time}`
   if (at >= midnight(-6) && at < midnight(-1)) return `${date.toLocaleDateString(undefined, { weekday: 'short' })} ${time}`
-  return date.getFullYear() === today.getFullYear()
-    ? date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
-    : date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+  return dayOf(at, now)
+}
+
+/** The day alone, wherever it falls: "Nov 14" this year, "Nov 14, 2025" before that. */
+export const dayOf = (at: number, now: number): string => {
+  const date = new Date(at)
+  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...(date.getFullYear() === new Date(now).getFullYear() ? {} : { year: 'numeric' }) })
 }
 
 export const fullWhen = (at: number): string => new Date(at).toLocaleString(undefined, { dateStyle: 'full', timeStyle: 'short' })

@@ -519,6 +519,8 @@ export interface AppSnapshot {
    */
   readonly deskWorked: boolean | null
   readonly historyCursor: string | null
+  /** How many times the person had the list read on: at the start, for older conversations, for one agent's. Not a reread on reconnect. */
+  readonly historyPages: number
   /**
    * Where everything is: the sidebar's stack, the split tree, the right and
    * bottom panels, and which area has been given the room. One model for every
@@ -598,6 +600,8 @@ export interface AppSnapshot {
   readonly boundFolderStates: ReadonlyMap<string, ReadonlyMap<string, string | null>>
   /** Worktrees of the open workspace's repository, refreshed with git status. */
   readonly worktrees: readonly Worktree[]
+  /** Conversations an Undo put back, until the list has opened what holds each one. */
+  readonly broughtBack: readonly SessionKey[]
   /**
    * Each room's team surface — the board and the channel — keyed by the
    * **room's own id**, not by the workspace root. It was keyed by root while a
@@ -958,6 +962,8 @@ export interface AppSnapshot {
      */
     readonly panelsCollapsed: readonly string[]
     readonly panelsExpanded: readonly string[]
+    /** Projects showing every conversation ("Show more"), until "Show less". Persisted for the same reason. */
+    readonly expandedProjects?: readonly string[]
     /** Whether the "Other projects" fold is open. */
     readonly othersOpen: boolean
     /**
@@ -1189,6 +1195,7 @@ const EMPTY: AppSnapshot = {
   historyLoaded: false,
   deskWorked: null,
   historyCursor: null,
+  historyPages: 0,
   usage: [],
   scan: null,
   scanRefresh: 0,
@@ -1207,6 +1214,7 @@ const EMPTY: AppSnapshot = {
   retainedFolderSessions: new Set(),
   browserRunFailures: new Map(),
   worktrees: [],
+  broughtBack: [],
   teams: new Map(),
   seatActivities: new Map(),
   goals: new Map(),

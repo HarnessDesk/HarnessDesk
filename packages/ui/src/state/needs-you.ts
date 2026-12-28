@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { splitSessionKey, type Approval, type ApprovalDecision, type ApprovalId, type FlowExecution, type Intent, type SessionKey } from '@harnessdesk/protocol'
 import { approvalDoor, stepDoor, type ApprovalRefusal, type NeedsYouAnswers } from '../lib/needs-you'
+import { usePlaceName } from '../lib/session-branches'
 import { useSnapshot, useStore } from './context'
 import type { AppStore } from './store'
 
@@ -38,6 +39,7 @@ export const useNeedsYouAnswers = ({ room, execution, cards, pickAttempt }: {
 }): NeedsYouAnswers => {
   const store = useStore()
   const snapshot = useSnapshot()
+  const placeName = usePlaceName()
   const [refusals, setRefusals] = useState<readonly (ApprovalRefusal & { key: SessionKey; approval: Approval })[]>([])
   return useMemo((): NeedsYouAnswers => ({
     stepDoor: (card) => {
@@ -50,7 +52,9 @@ export const useNeedsYouAnswers = ({ room, execution, cards, pickAttempt }: {
       const runtime = snapshot.runtimes.find((one) => one.id === splitSessionKey(entry.key).runtime)
       // The docked card's own condition for wording a board tool's grants.
       const words = runtime?.capabilities.perToolMcpApproval && runtime.presentation.boardToolApproval ? runtime.presentation.boardToolApproval : null
-      return { key: entry.key, approval: entry.approval, ...approvalDoor(entry.approval, words) }
+      const door = approvalDoor(entry.approval, words)
+      const folderCalled = door.detail.folder ? placeName({ path: door.detail.folder }) : null
+      return { key: entry.key, approval: entry.approval, ...door, ...(folderCalled ? { detail: { ...door.detail, folderCalled } } : {}) }
     },
     answerStep: (card, outcome, note) => answerStep(store, room, card, outcome, note),
     ...(execution ? { sendBack: async (card: number, feedback: string) => { await store.reviewFlowAgain(execution.id, card, feedback) } } : {}),
@@ -67,5 +71,5 @@ export const useNeedsYouAnswers = ({ room, execution, cards, pickAttempt }: {
       })
     },
     pickAttempt,
-  }), [store, snapshot.approvals, snapshot.runtimes, room, execution, cards, pickAttempt, refusals])
+  }), [store, snapshot.approvals, snapshot.runtimes, placeName, room, execution, cards, pickAttempt, refusals])
 }

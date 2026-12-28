@@ -146,6 +146,7 @@ import type {
   SessionQueue,
   SessionSettings,
   SessionSummary,
+  WorktreeChat,
 } from './session.js'
 import type { Intent, PersonNotice, Plan, TeamInbound, TeamPeerInfo, TeamState } from './team.js'
 import type { TriggerDecision, TriggerDecisionsPage, TriggerMode, TriggerUnconfirmedStop } from './intake.js'
@@ -656,6 +657,8 @@ export interface Worktree {
   readonly head: string | null
   readonly isMain: boolean
   readonly managed: boolean
+  /** The conversation it was made for, archived or not. Absent when none is recorded. */
+  readonly chat?: WorktreeChat
 }
 
 /** Storage reads never start an agent. Counts are logical bytes on disk. */

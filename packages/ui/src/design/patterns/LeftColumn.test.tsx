@@ -43,13 +43,23 @@ test('the column top stays clear and the quiet seat has a separator hairline', (
   expect(bars.map(bar => bar.getAttribute('data-rule'))).toEqual([null, 'top'])
 })
 
-test('a conversation name can yield its beginning while keeping the whole name on hover', () => {
-  const name = 'Review checkout recovery · attempt 3'
-  const title = `${name} · Draft`
-  mount(<LeftColumnRow label={name} title={title} keepLabelEnd onClick={() => {}} />)
-  const row = button(name)
-  expect(row.getAttribute('title')).toBe(title)
-  expect(row.querySelector('bdi')?.textContent).toBe(name)
+test('a name too long for the row is cut between words, and is still the whole name to everything else', () => {
+  const name = 'Checkout summary on small phones held upright'
+  // The row is thirty letters wide, and a letter is one pixel.
+  const box = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    return { width: this.dataset.part === 'ruler' ? this.textContent!.length : 30 } as DOMRect
+  })
+  try {
+    mount(<><LeftColumnRow label={name} title={`${name} · Draft`} differsAt={name.indexOf('upright')} onClick={() => {}} /><LeftColumnRow label="Short name" /></>)
+    const row = button(name)
+    expect(row.querySelector('[data-cut]')?.getAttribute('data-cut')).toBe('Checkout summary on … upright')
+    expect(row.textContent).toBe(name)
+    expect(row.getAttribute('title')).toBe(`${name} · Draft`)
+    // The name's own direction, so a right-to-left one ends in its ellipsis on the left.
+    expect(row.querySelector('[data-cut]')?.getAttribute('dir')).toBe('auto')
+    expect(button('Short name').querySelector('[data-cut]')).toBeNull()
+    expect(container.querySelector('bdi')).toBeNull()
+  } finally { box.mockRestore() }
 })
 
 test('Settings keeps only the sidebar toggle in the column top row', () => {

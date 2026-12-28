@@ -46,7 +46,7 @@ const mount = async (seatRecord: (runtime: string, sessionId: string) => Promise
       ],
     ]),
     teams: new Map([
-      [EVIDENCE_ROOM, { id: EVIDENCE_ROOM, name: 'Checkout hardening' } as unknown as TeamState],
+      [EVIDENCE_ROOM, { id: EVIDENCE_ROOM, name: 'Checkout hardening', intents: [] } as unknown as TeamState],
     ]),
   } as AppSnapshot
   const store = {

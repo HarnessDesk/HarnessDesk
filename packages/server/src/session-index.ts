@@ -1,6 +1,6 @@
 import type { DatabaseSync, StatementSync } from 'node:sqlite'
 
-import { sameWorkspaceFolderIdentity, browserProfileStorageName, sessionBrowserProfile, sessionIndexCursorOf, type HistoryImportState, type HistorySummary, type HostParams, type HostResult, type Page, type RepoInfo, type RuntimeId, type SessionId, type SessionSummary, type WorkspaceFolderBinding } from '@harnessdesk/protocol'
+import { sameWorkspaceFolderIdentity, browserProfileStorageName, sessionBrowserProfile, sessionIndexCursorOf, type HistoryImportState, type HistorySummary, type HostParams, type HostResult, type Page, type RepoInfo, type RuntimeId, type SessionId, type SessionSummary, type WorkspaceFolderBinding, type WorktreeChat } from '@harnessdesk/protocol'
 import { arrayOf, isBoolean, isNumber, isString, literalUnion, optional, optionalNullable, shape, tryParse, userContentValidator, type SessionQueue } from '@harnessdesk/protocol'
 
 import { dropSessionBody, openSessionDatabase } from './session-database.js'
@@ -40,6 +40,8 @@ interface Row {
   worktree_path: string | null
   worktree_branch: string | null
   worktree_state: SessionWorktreeRecord['state'] | null
+  worktree_work: string | null
+  made_for: string | null
   status: string
   git: string | null
   folder_pending: number
@@ -66,6 +68,12 @@ export interface TestCheckout {
   readonly path: string
   readonly identity: string
 }
+
+/**
+ * What is known of the work in a worktree: the branch it was made from, the commit it was at with nothing uncommitted when
+ * its last turn ended (null while a turn runs, and when that is not known), and whether that branch has that commit.
+ */
+export interface WorktreeWork { readonly from: string | null; readonly clean: string | null; readonly done: boolean }
 
 export interface SessionWorktreeRecord {
   runtime: RuntimeId; id: SessionId; path: string; branch: string | null; root: string
@@ -110,7 +118,17 @@ const TOUCHED_SINCE = `s.origin='desk' AND s.removed_at IS NULL AND s.team_id IS
 export const lastActivity = (summary: Pick<SessionSummary, 'updatedAt' | 'lastCompletedAt'>): number =>
   Math.max(summary.updatedAt, summary.lastCompletedAt ?? 0)
 
+/** The conversation a worktree's path was made for: the first its mark named, else the oldest recorded there. */
+const CHATS = `SELECT o.runtime,o.id AS sessionId,COALESCE(n.title,o.title) AS title,n.preview,COALESCE(n.created_at,o.updated_at) AS createdAt
+  FROM session_worktrees o LEFT JOIN sessions n USING(runtime,id) WHERE`
+const MADE_FOR = `${CHATS} o.state<>'removed' AND`
+const OLDEST = 'n.created_at IS NULL,n.created_at,o.rowid'
+
 const SELECT = `SELECT s.*,
+  (SELECT value FROM meta WHERE key='worktree-work:'||${worktreeKey}) AS worktree_work,
+  (SELECT json_object('runtime',m.runtime,'sessionId',m.sessionId,'title',m.title,'preview',m.preview,'createdAt',m.createdAt)
+    FROM (${MADE_FOR} o.path=s.worktree_path
+      ORDER BY json_array(o.runtime,o.id) IS NOT (SELECT json_extract(value,'$[0]') FROM meta WHERE key='worktree-names:'||s.worktree_path),${OLDEST} LIMIT 1) m) AS made_for,
   (SELECT json_object('udid',c.udid,'name',c.name,'managed',json(CASE WHEN m.udid IS NULL THEN 'false' ELSE 'true' END),
       'count',(SELECT count(*) FROM simulator_claims n WHERE n.runtime=s.runtime AND n.id=s.id))
     FROM simulator_claims c LEFT JOIN created_simulators m ON m.udid=c.udid
@@ -138,6 +156,12 @@ const storedDollars = (usage: string | null): number | null => {
     return cost && cost.currency === 'USD' && typeof cost.amount === 'number' && Number.isFinite(cost.amount) ? cost.amount : null
   } catch { return null }
 }
+const worktreeOf = (row: Row, path: string, state: SessionWorktreeRecord['state']): SessionSummary['worktree'] => {
+  const madeFor = row.made_for ? JSON.parse(row.made_for) as WorktreeChat : null
+  return { path, branch: row.worktree_branch, state,
+    ...(row.worktree_work && (JSON.parse(row.worktree_work) as WorktreeWork).done ? { done: true as const } : {}),
+    ...(madeFor && (madeFor.runtime !== row.runtime || madeFor.sessionId !== row.id) ? { madeFor } : {}) }
+}
 const eligible = (row: Row): boolean => row.origin === 'desk' && row.removed_at === null && row.team_id === null
 const summaryOf = (row: Row): SessionSummary => ({
   ...(row.simulator ? { simulator: JSON.parse(row.simulator) as SessionSummary['simulator'] } : {}),
@@ -152,7 +176,7 @@ const summaryOf = (row: Row): SessionSummary => ({
     : row.worktree_root && row.worktree_path && worktreePathWithin(row.worktree_path, row.cwd)
       ? { root: row.worktree_root, worktree: true }
       : null,
-  ...(row.worktree_path && row.worktree_state ? { worktree: { path: row.worktree_path, branch: row.worktree_branch, state: row.worktree_state } } : {}),
+  ...(row.worktree_path && row.worktree_state ? { worktree: worktreeOf(row, row.worktree_path, row.worktree_state) } : {}),
   ...(row.last_opened_at === null ? {} : { lastOpenedAt: row.last_opened_at }),
   ...(row.last_completed_at === null ? {} : { lastCompletedAt: row.last_completed_at }),
   pinned: row.pinned_order !== null,
@@ -840,6 +864,9 @@ export class SessionIndex {
     const line = this.conversations.read({ runtime, sessionId: id })
     if (line?.segments[0]?.runtime === runtime && line.segments[0].sessionId === id)
       for (const segment of line.segments.slice(1)) this.#notify(segment.runtime, segment.sessionId, false)
+    // Those that came to its worktree later name the worktree by it.
+    const own = this.worktree(runtime, id)
+    if (own) for (const other of this.worktreesAt(own.path)) if (other.id !== id || other.runtime !== runtime) this.#notify(other.runtime, other.id, false)
   }
 
   setArchived(runtime: RuntimeId, id: SessionId, archived: boolean, resolveRepos = true): void {
@@ -1078,6 +1105,20 @@ export class SessionIndex {
     return this.#db.prepare('SELECT * FROM session_worktrees WHERE path=?').all(path) as unknown as SessionWorktreeRecord[]
   }
 
+  /**
+   * The conversation the worktree at a path was made for, archived or deleted
+   * ones too. `first` is the conversation its mark names first; without one,
+   * the oldest recorded there is taken for it. A worktree that was moved took
+   * its mark along, so the one named there is its own wherever it is recorded.
+   */
+  worktreeChat(path: string, first?: string): WorktreeChat | undefined {
+    const indexedPath = windowsPaths ? 'worktree_path_key(o.path)' : 'o.path'
+    const rows = this.#db.prepare(`${MADE_FOR} ${indexedPath}=? ORDER BY ${OLDEST}`).all(worktreePathKey(path)) as unknown as WorktreeChat[]
+    const found = rows.find(row => JSON.stringify([row.runtime, row.sessionId]) === first) ?? rows[0]
+      ?? (first ? this.#db.prepare(`${CHATS} json_array(o.runtime,o.id)=?`).get(first) as unknown as WorktreeChat | undefined : undefined)
+    return found && { ...found }
+  }
+
   /** Every conversation still in the worktree moves together. One whose worktree has ended is not in it, even at the same path. */
   worktreeState(path: string, state: SessionWorktreeRecord['state'], branch?: string | null): void {
     for (const record of this.worktreesAt(path)) if (record.state !== 'removed') this.rememberWorktree({ ...record, state, ...(branch === undefined ? {} : { branch }) })
@@ -1088,7 +1129,27 @@ export class SessionIndex {
    * ended, and so has a branch of its name: a new worktree only takes free ones.
    */
   endWorktrees(tree: { readonly path: string; readonly branch: string | null }): void {
+    this.#db.prepare('DELETE FROM meta WHERE key=?').run(`worktree-work:${worktreePathKey(tree.path)}`)
     for (const record of this.worktreesAt(tree.path)) this.rememberWorktree({ ...record, state: 'removed', branch: record.branch === tree.branch ? null : record.branch })
+  }
+
+  /** The worktrees that conversations of one repository are in, each once. */
+  worktreesOf(root: string): readonly Pick<SessionWorktreeRecord, 'path' | 'branch'>[] {
+    return this.#db.prepare(`SELECT DISTINCT path,branch FROM session_worktrees WHERE root=? AND state='present'`).all(root) as unknown as Pick<SessionWorktreeRecord, 'path' | 'branch'>[]
+  }
+
+  worktreeWork(path: string): WorktreeWork {
+    const value = this.#db.prepare('SELECT value FROM meta WHERE key=?').get(`worktree-work:${worktreePathKey(path)}`)?.['value']
+    return typeof value === 'string' ? JSON.parse(value) as WorktreeWork : { from: null, clean: null, done: false }
+  }
+
+  /** Kept with the index, so the list says it after a restart without asking git. */
+  setWorktreeWork(path: string, change: Partial<WorktreeWork>): void {
+    const before = this.worktreeWork(path), work = { ...before, ...change }
+    if (work.from === before.from && work.clean === before.clean && work.done === before.done) return
+    this.#db.prepare('INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value')
+      .run(`worktree-work:${worktreePathKey(path)}`, JSON.stringify(work))
+    if (work.done !== before.done) for (const record of this.worktreesAt(path)) if (record.state !== 'removed') this.#notify(record.runtime, record.id, false)
   }
 
   /** The conversations the mark of the last worktree at this path named, kept for when that worktree is put back. */

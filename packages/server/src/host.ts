@@ -78,6 +78,7 @@ import { LoadoutStore, LoadoutRecorder } from './loadouts.js'
 import { readKeptTranscriptFile } from './kept-transcript.js'
 import { Storage } from './storage.js'
 import { SessionWorktrees } from './session-worktrees.js'
+import { WorktreesWithChats } from './worktree-chats.js'
 import { Walkthroughs } from './walkthrough.js'
 import { ReviewBase } from './review-base.js'
 import { queueTurn, sendTurn } from './methods/turns.js'
@@ -418,7 +419,7 @@ import { transcriptSessionFacts, TranscriptSaveRefusedError, TranscriptStore } f
 import { conflictsWithRunningPrompt, reconcileProseReplay, replayDifferences } from './reconcile-prose.js'
 import { adoptNativeReplay, replayCoversPeople } from './adopt-replay.js'
 import { HistoryImport } from './history-import.js'
-import { SESSION_REMOVE_UNDO_MS, SessionIndex } from './session-index.js'
+import { SESSION_REMOVE_UNDO_MS, SessionIndex, type SessionWorktreeRecord } from './session-index.js'
 import { SessionIndexRepos } from './session-index-repos.js'
 import { InsightPlane } from './insight/plane.js'
 import { IntakePlane, type IntakeTimers } from './intake/plane.js'
@@ -1239,6 +1240,8 @@ export class Host {
   readonly #proposedApi: ProposedApiSwitch
   readonly #pluginReload: PluginReloadSwitch
   readonly #worktrees: Worktrees
+  /** The same worktrees as a window lists them, with whose each is and what is known of its work. */
+  readonly #listedWorktrees: WorktreesWithChats
   readonly #laneStore: LaneStore
   readonly #lanes: LaneAllocator
   readonly #harnessDeskAccount: HarnessDeskAccount
@@ -1721,7 +1724,7 @@ export class Host {
       this.#logger.warn('runtime observations could not be saved or read', { error: String(error) })
     })
     this.#goalStore = new GoalStore(this.#state.directory)
-    this.#worktrees = new Worktrees(this.#state.directory, tree => this.#sessionIndex.endWorktrees(tree))
+    this.#worktrees = new Worktrees(this.#state.directory)
     this.#laneStore = new LaneStore(this.#state.directory)
     this.#lanes = new LaneAllocator({
       list: () => this.#laneStore.list(),
@@ -1732,7 +1735,7 @@ export class Host {
         /* A Goal pinned to a commit cuts every lane from that commit, never from whatever the project has checked out;
            a card handed one predecessor's finished work cuts its lane from that work's commit instead (#1053). */
         const from = base ?? document.goal.at
-        const checkout = await this.#worktrees.create(document.goal.cwd, { name: `lane-${id}`, ...(from ? { base: from } : {}) })
+        const checkout = await this.#listedWorktrees.create(document.goal.cwd, { name: `lane-${id}`, ...(from ? { base: from } : {}) })
         if (!checkout.branch) throw new Error('The lane checkout has no branch. Its reservation was kept.')
         return { cwd: checkout.path, branch: checkout.branch }
       },
@@ -1852,6 +1855,7 @@ export class Host {
       if (change.resolveRepos !== false) this.#measureSessionFolders(firstPage.data)
       this.#push({ method: 'session/indexChanged', params: { pinnedSessions: this.#sessionIndex.pins(), upserted: change.upserted.filter(row => this.#runtimes.has(row.runtime)).map(row => this.#indexStatus(row)), removed: change.removed, firstPageCursor: firstPage.nextCursor ?? null } })
     })
+    this.#listedWorktrees = new WorktreesWithChats(this.#state.directory, this.#sessionIndex)
     this.#sessionWorktrees = new SessionWorktrees(this.#sessionIndex, this.#state.directory, path =>
       this.registry.all().some(({ session, running }) => (isBusy(session) || running.size > 0) &&
         worktreePathWithin(path, canonicalPath(session.cwd))),
@@ -9051,7 +9055,7 @@ export class Host {
         this.#flushSessionIndex(runtime, id)
         return this.#sessionIndex.allowServers(runtime, id) && 'always'
       },
-      worktrees: this.#worktrees,
+      worktrees: this.#listedWorktrees,
       sessionWorktrees: this.#sessionWorktrees,
       reviewBase: this.#reviewBase,
       walkthroughs: this.#walkthroughs,
@@ -12116,6 +12120,35 @@ export class Host {
     }
     this.#runRecordWrite(write()
       .catch((error: unknown) => this.#logger.warn('a turn\'s changed files could not be added to the run record', { error: describeError(error) })))
+  }
+
+  /**
+   * The worktree a conversation works in. One sent to at once has no record of its own yet: the nearest worktree its
+   * folder is in, as another conversation there has it on record, is the same one.
+   */
+  #presentWorktree(record: SessionRecord): SessionWorktreeRecord | null {
+    const own = this.#sessionIndex.worktree(record.runtime, record.session.id)
+    if (own) return own.state === 'present' ? own : null
+    for (let at = record.session.cwd; isAbsolute(at); at = dirname(at)) {
+      const other = this.#sessionIndex.worktreesAt(at).find(one => one.state === 'present')
+      if (other || at === dirname(at)) return other ?? null
+    }
+    return null
+  }
+
+  /**
+   * What a turn does to what is known of the work in its worktree: nothing is while it runs, and it is looked at once
+   * when it ends. A turn anywhere in a project may have merged what another worktree holds, so that is asked as well.
+   */
+  #worktreeTurn(record: SessionRecord, now: 'started' | 'ended'): void {
+    const tree = this.#presentWorktree(record)
+    if (now === 'started') { if (tree) this.#listedWorktrees.turnStarted(tree); return }
+    const shared = tree && this.registry.all().some(other => other !== record && isBusy(other.session) &&
+      this.#presentWorktree(other)?.path === tree.path)
+    const root = tree?.root ?? this.#sessionIndex.get(record.runtime, record.session.id)?.repo?.root
+    // The last conversation to end its turn in a worktree is the one that asks.
+    const asked = tree && !shared ? this.#listedWorktrees.turnEnded(tree) : root ? this.#listedWorktrees.settled(root) : null
+    void asked?.catch((error: unknown) => this.#logger.warn('what a turn left in its worktree could not be read', { error: describeError(error) }))
   }
 
   /** A run record line on its way, held until it is written so the quit can wait for it. */
@@ -17432,6 +17465,7 @@ export class Host {
       // The opened row already owns its Team facts. Promotion publishes it immediately;
       // ordinary metadata follows the settle window without another dispatch lookup.
       this.#sessionIndex.promote(runtime, record.session.id)
+      this.#worktreeTurn(record, 'started')
       this.#openedToRead.delete(recordKey(record))
       this.#rememberPicks(record)
       const key = recordKey(record), pending = this.#sendingNow.get(key)
@@ -17487,7 +17521,10 @@ export class Host {
       this.#recordSessionIndex(record.session, event.type === 'turn/completed' || event.type === 'session/started' || event.type === 'session/title')
       // last_completed_turn makes replayed completion observations inert.
       if (event.type === 'turn/completed') this.#sessionIndex.completed(runtime, record.session.id, Date.now(), String(event.turn.id))
-      if (ranHere && event.type === 'turn/completed') this.#recordTurnFiles(record, String(event.turn.id))
+      if (ranHere && event.type === 'turn/completed') {
+        this.#recordTurnFiles(record, String(event.turn.id))
+        this.#worktreeTurn(record, 'ended')
+      }
     }
     // The numbers moved because a turn just spent some: re-read that agent
     // only, and only when someone could be looking. Cheaper and fresher than

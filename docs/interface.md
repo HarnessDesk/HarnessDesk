@@ -714,14 +714,27 @@ The sidebar lists conversations started or continued in HarnessDesk. It reads
 the desk's local index, fifty at a time, and loads another page on reaching the
 end. A runtime filter pages that runtime's accounts, and **Load more conversations**
 also reaches the next page when the rows do not fill the column. Each project
-normally shows five rows, counting Teams and loose conversations together.
+shows as many rows as the column has room for, the topmost project first, and at
+least five, counting Teams and loose conversations together. A taller or shorter
+window shows more or fewer; opening another project takes no row away. While the
+pointer is over the list its rows stay the same ones and a new conversation or
+project waits until it leaves; the row that has the
+keyboard stays when the window gets lower.
 The selected row, running conversations (including quiet ones), conversations
-with an unread reply or waiting for you, and Teams with Seats in those states stay in view,
-even when that takes more than five rows. **Show more** expands the whole list
-and **Show less** folds it again. This expansion
-lasts for the UI session; project group folds are remembered. Pinned rows are
+with an unread reply or waiting for you, conversations whose worktree is not
+known to be done, and Teams with Seats in those states stay in view,
+even when that takes more than five rows. A worktree keeps one conversation in
+view: the one it was made for, or those that came to it later once that one is archived. Its
+work is done when its last turn left nothing uncommitted and the branch it was made from
+has its commits; a squash merge is not seen as done, so that conversation stays. Whether the branch
+has them is asked again when the window comes back to the front and when **Show more** opens the
+open project's list. **Show more** expands the whole list
+and **Show less** folds it again; one row left over is shown instead of **Show more**.
+This expansion is remembered across a reload, as project group folds are. A conversation
+that **Undo** puts back after it was archived or removed opens what holds it, once: its project,
+**Other projects** or **Chats**. Pinned rows are
 uncapped. Team conversations live under their Team's row and do not count toward the
-five-row allowance. A hidden Team hides its Seats too.
+rows a project shows. A hidden Team hides its Seats too.
 
 Clones with the same remote and linked worktrees share one project. A checkout
 you opened leads; among several, the one worked in first keeps the name.
@@ -756,10 +769,12 @@ A conversation is named by its title or the first thing you asked, passing
 over an agent's summary of its compacted history. A Team's Seat with no words
 of yours to name it is called by its job and Team, such as
 **Implementer · Fix the retry bug**.
-Conversation rows show the beginning of long titles. Visible rows in the same
-project, including pinned conversations, show the ending when they share the
-first 20 characters, ignoring case.
-The full title is available on hover.
+A name too long for its row ends after its last whole word that fits. Where
+that would leave two visible rows of the same project reading alike, pinned
+conversations included, the words they share give way and the part that differs
+stays: **Checkout summary … upright** beside **Checkout … sideways**. A name is
+never cut inside a word unless one word is wider than the row. The full title
+is on hover.
 
 Inline plugin panels share a scroll area below Projects. It uses at most
 40 percent of the sidebar and leaves room for the project list. Each plugin has
@@ -2027,6 +2042,16 @@ Escape, Tab or a click outside leave it on the picker.
   folder's name a second time. Once the conversation exists the control is
   gone; the header says where it runs, and the side panel's Workspace marks a
   conversation in a worktree with a **worktree** chip beside its folder.
+- **A chat's worktree is called by that chat.** The desk names the folder and
+  branch it cuts by an id, so the composer, the **Starts in** and **Workspace**
+  cards, **Continue earlier work**, the sidebar's **Existing worktrees**,
+  Settings, History's worktree list, the review dialog and **Remove worktree**
+  all say the title of the chat the worktree was made for. A chat that came to
+  it later, as a reviewer does, never names it; archiving the chat keeps the
+  name, and renaming it renames the worktree. A chat with no title is said by
+  its day and first words (**Dec 12 · why is the cart count wrong**). The
+  folder and the branch are on hover, and the card's branch row says the branch
+  itself. In the composer the folder chip then says the project.
 - **+** attaches images, adds files (@), opens slash commands (/), attaches
   plugin context providers, or changes the project folder.
 - **Issue or pull request** under **+** lists open items for the draft’s
