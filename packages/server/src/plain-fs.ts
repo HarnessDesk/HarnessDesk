@@ -18,6 +18,7 @@ export const access: typeof files.access = (...args) => files.access(...args)
 export const lstat = ((...args: Parameters<typeof files.lstat>) => files.lstat(...args)) as typeof files.lstat
 export const opendir: typeof files.opendir = (...args) => files.opendir(...args)
 export const readdir = ((...args: Parameters<typeof files.readdir>) => files.readdir(...args)) as typeof files.readdir
+export const readFile = ((...args: Parameters<typeof files.readFile>) => files.readFile(...args)) as typeof files.readFile
 export const realpath = ((...args: Parameters<typeof files.realpath>) => files.realpath(...args)) as typeof files.realpath
 export const rm: typeof files.rm = (...args) => files.rm(...args)
 export const rmdir: typeof files.rmdir = (...args) => files.rmdir(...args)

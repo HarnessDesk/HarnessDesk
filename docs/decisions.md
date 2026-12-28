@@ -275,6 +275,46 @@ nothing is deleted.**
 
 ---
 
+## What a worktree holds decides whether it goes without a question — 2026-12-28
+
+A worktree somebody is done with almost always holds installed packages and
+build output, and Git ignores both. Archive took any ignored file for a reason
+to keep the folder, so a desk filled with kept worktrees. The batch in Archive
+took any ignored file for something that could go, so one press could take an
+`.env`. Both now ask one helper (`worktree-contents.ts`), and it has three
+answers: only packages and build output, something of the person's own, by name,
+or it cannot be told, and why.
+
+- **What counts as packages and build output.** What Git ignores as a whole
+  folder, when the file that makes it stands beside it: `node_modules`, `dist`
+  and `build` beside `package.json`, `.build` beside `Package.swift`, `target`
+  beside `Cargo.toml`, `.venv` with its `pyvenv.cfg`. Also the files
+  `*.tsbuildinfo` and `.DS_Store`. The list is in our code and a project cannot
+  add to it, because an agent can write in the project.
+- **Everything else is the person's own**, and is named: `.env`, logs, a folder
+  of pictures, any name we do not know.
+- **Build output is read through.** An `.env*`, a key or certificate, a
+  database, a repository, an installer or an archive inside it is the person's
+  own. `node_modules` is looked at on top only, for a repository, a patch being
+  written (`.pnpm_patches`) and files put there. Two kinds of file with such a
+  name are shown to be a tool's: the database and entitlements a Swift build
+  writes for itself, at the exact places it writes them, and a file in `.venv`
+  that is byte for byte the one the package's own record lists. Without these,
+  no `.build` and no `.venv` would ever count.
+- **What Git keeps quiet about is asked for**: a repository inside a tracked
+  folder, files in a submodule's folder, a file Git was told not to look at.
+- **Not known means own.** A read that fails, a list cut short, or twenty
+  seconds gone: the folder stays and says why. Links are never followed. A
+  linked `node_modules` or `dist` is only a link, and only the link goes.
+- **Why it is quick.** Git answers folder by folder (`status --ignored`), so the
+  files of `node_modules` are not listed. That list, and a size for every file
+  in it, was the wait of ten seconds and more.
+
+**The known limit:** an `.env` put deep inside `node_modules` is not seen.
+
+**The rule: only what is shown to be packages or build output goes without a
+question. When it is unclear, the folder stays and says why.**
+
 ## A worktree merges back into the branch it started from — 2026-12-15
 
 A desk tester's new-worktree draft said **From main · 2702078**, and after the turn the merge offered **line-tally-since**, the feature branch the project's checkout was on, at the same commit. The worktree was cut from the default branch by the 2026-10-19 rule, so independent sessions do not carry each other's work; the merge went wherever the main checkout happened to be.
