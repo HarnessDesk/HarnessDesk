@@ -207,6 +207,10 @@ complete: { accept: [accepted] }
   assert.deepEqual([waiting.state, waiting.reason, waiting.rounds.at(-1)!.state], ['running', null, 'opening'])
   assert.equal(rig.events.filter(event => event.startsWith('open:') || event.startsWith('order:')).length, before)
   released = true
+  // Nor does the Lead's own resume open it: only its owner does.
+  await rig.flows.resume('lead'); await rig.flows.flush()
+  assert.equal(rig.flows.executionOf(run.id)!.rounds.at(-1)!.state, 'opening')
+  assert.equal(rig.events.filter(event => event.startsWith('open:') || event.startsWith('order:')).length, before)
   await (rig.flows as any).releaseLeadRepair(op)
   await rig.flows.flush()
   const current = rig.flows.executionOf(run.id)!
@@ -214,6 +218,17 @@ complete: { accept: [accepted] }
   assert.deepEqual(current.rounds.at(-1)!.seats, [String(writer.id)], JSON.stringify(current))
   await (rig.flows as any).prepareLeadRepair(op)
   assert.equal(rig.flows.executionOf(run.id)!.rounds.length, 3)
+  // The Lead's own resume leaves a repair to its owner, held or refused.
+  const sent = () => rig.events.filter(event => event.startsWith('order:')).length
+  released = false
+  await rig.restart(); await rig.flows.resume('person'); await rig.flows.resume('lead')
+  assert.equal(rig.flows.executionOf(run.id)!.state, 'running', 'the person still has the Lead to resume')
+  released = true
+  const resumedAt = sent()
+  await rig.flows.resume('lead')
+  assert.equal(sent(), resumedAt + 1)
+  await (rig.flows as any).releaseLeadRepair(op)
+  assert.equal(sent(), resumedAt + 1, 'its owner does not send the same card again')
   released = false
   await rig.restart(); await rig.flows.resume()
   const orders = rig.events.filter(event => event.startsWith('order:')).length

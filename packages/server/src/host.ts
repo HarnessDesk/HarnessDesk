@@ -5527,6 +5527,10 @@ export class Host {
     try {
       this.#leadRestoring = this.#leadAssembly.restore()
       await this.#leadRestoring
+      // The desk's own resume ran before the Lead's record was back, so its Runs were refused then.
+      void this.#flows.resume('lead').catch((error: unknown) => {
+        this.#logger.warn('the Lead’s runs could not resume', { error: error instanceof Error ? error.message : String(error) })
+      })
     } catch (error) {
       this.#leadReady = false
       await this.#closeLead()
