@@ -14,6 +14,7 @@ import { StateStore } from '../src/state.js'
 import { createChatFolder, rememberChatFolder } from '../src/chats.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
 import { silent, until } from './fixtures/harness.js'
+import { WORK } from './fixtures/work-folder.js'
 import { tempDir } from './scratch.js'
 
 /** A real host over a fake agent and an index seeded the way a desk's own is, asked the phone's way. */
@@ -398,6 +399,7 @@ test('the host reads one conversation for the phone as what was said and done, a
 
 test('the host lets a phone answer an approval through the window’s own path, and shows what it answered', async t => {
   const { host, root, runtime } = await desk(t)
+  await mkdir(join(root, 'acme-api'), { recursive: true })
   const created = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: join(root, 'acme-api') } })
   const id = `${runtime.info.id}:${created.id}`
   const live = runtime.sessions.get(created.id)!
@@ -479,6 +481,7 @@ test('phone project names follow repository metadata while live cwd alone grants
   index.close()
   await host.call('workspace/session/start', { text: 'Use displayed repository', project: 'acme-api' })
   assert.equal(runtime.lastCreateOptions?.cwd, admitted)
+  await mkdir(join(root, 'unadmitted-seat'))
   await host.call('session/create', { runtime: runtime.info.id, options: { cwd: join(root, 'unadmitted-seat') } })
   await assert.rejects(host.call('workspace/session/start', { text: 'No', project: 'unadmitted-seat' }), /not available/i)
 })
@@ -1089,7 +1092,7 @@ test('phone history controls preserve every segment of a switched conversation',
 // working on, until the agent's own `turn/started` and its echo of the first words arrived, which can be seconds later.
 test('a message handed to the agent counts as running and names its conversation before the agent says the turn started', async t => {
   const { host, runtime } = await desk(t)
-  const session = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: '/w' } })
+  const session = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: WORK } })
   const live = runtime.sessions.get(session.id)!
   live.sendDelayMs = 400
   const id = `${runtime.info.id}:${session.id}`

@@ -8,6 +8,7 @@ import type { Session } from '@harnessdesk/protocol'
 
 import { FAKE_RUNTIME_ID, type FakeSession } from './fixtures/fake-runtime.js'
 import { Client, halt, start } from './fixtures/harness.js'
+import { WORK } from './fixtures/work-folder.js'
 
 /**
  * #156: a rollback is the conversation dropping its last turns, and the host's
@@ -39,7 +40,7 @@ const lastRead = (client: Client): Session['turns'] | null => {
 const threeTurns = async () => {
   const harness = await start()
   const client = await Client.connect(harness.server)
-  const session = (await client.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: '/w' } })) as Session
+  const session = (await client.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: WORK } })) as Session
   const live = harness.runtime.sessions.get(session.id) as FakeSession
   // The fake keeps no history of its own to undo: what a rollback trims here is the host's copy and its store.
   ;(live as unknown as { rollback(turns: number): Promise<void> }).rollback = async () => {}
@@ -70,7 +71,7 @@ const threeTurns = async () => {
 const reopened = async (stateDir: string, session: Session, past?: Session['turns']): Promise<Session> => {
   const again = await start({}, stateDir)
   try {
-    again.runtime.minted.set(String(session.id), '/w')
+    again.runtime.minted.set(String(session.id), WORK)
     if (past) again.runtime.stored.set(session.id, past)
     const client = await Client.connect(again.server)
     try {

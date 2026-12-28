@@ -4,6 +4,7 @@ import { sessionId } from '@harnessdesk/protocol'
 import type { ConversationLoadouts, HostMethodName, Session, RuntimeLoadout } from '@harnessdesk/protocol'
 import { start, stop, halt, Client } from './fixtures/harness.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
+import { WORK } from './fixtures/work-folder.js'
 
 const readMethod = 'session/loadout' as HostMethodName
 const absent = (what: string) => ({ reported: false, reason: `This agent does not report its ${what}.` })
@@ -30,7 +31,7 @@ test('MCP connection status survives host capture and a later connected observat
   t.after(() => stop(harness))
   const client = await Client.connect(harness.server)
   t.after(() => client.close())
-  const session = await client.call('session/create', { runtime: 'fake', options: { cwd: '/home/jane/project' } }) as Session
+  const session = await client.call('session/create', { runtime: 'fake', options: { cwd: WORK } }) as Session
   const part = (await recorded(client, session.id)).epochs[0]!.mcp
   assert.ok(part.reported)
   assert.deepEqual((part.items[0] as { status?: unknown }).status, status)
@@ -49,7 +50,7 @@ test('asked and answered: create records skills without inventing memory; equal 
   t.after(() => stop(harness))
   const client = await Client.connect(harness.server)
   t.after(() => client.close())
-  const session = await client.call('session/create', { runtime: 'fake', options: { cwd: '/home/jane/project' } }) as Session
+  const session = await client.call('session/create', { runtime: 'fake', options: { cwd: WORK } }) as Session
   const first = await recorded(client, session.id)
   assert.equal(first.seat, null)
   assert.equal(first.epochs[0]!.skills.reported, true)
@@ -72,7 +73,7 @@ test('not able to be asked: an ordinary conversation still opens and records not
   t.after(() => stop(harness))
   const client = await Client.connect(harness.server)
   t.after(() => client.close())
-  const session = await client.call('session/create', { runtime: 'fake', options: { cwd: '/home/jane/project' } }) as Session
+  const session = await client.call('session/create', { runtime: 'fake', options: { cwd: WORK } }) as Session
   const value = await recorded(client, session.id)
   assert.deepEqual(value.epochs[0]!.skills, absent('skills'))
   assert.equal(value.epochs[0]!.memory.reported, false)
@@ -85,7 +86,7 @@ test('asked and failed: the agent failure is recorded and open is unchanged', as
   t.after(() => stop(harness))
   const client = await Client.connect(harness.server)
   t.after(() => client.close())
-  const session = await client.call('session/create', { runtime: 'fake', options: { cwd: '/home/jane/project' } }) as Session
+  const session = await client.call('session/create', { runtime: 'fake', options: { cwd: WORK } }) as Session
   assert.deepEqual((await recorded(client, session.id)).epochs[0]!.skills, { reported: false, reason: 'Catalogue unavailable.' })
 })
 
@@ -96,7 +97,7 @@ test('fork and automatic reopen each record a fresh observation and deletion rem
   t.after(() => stop(harness))
   const client = await Client.connect(harness.server)
   t.after(() => client.close())
-  const original = await client.call('session/create', { runtime: 'fake', options: { cwd: '/home/jane/project' } }) as Session
+  const original = await client.call('session/create', { runtime: 'fake', options: { cwd: WORK } }) as Session
   await recorded(client, original.id)
   const fork = await client.call('session/fork', { runtime: 'fake', sessionId: original.id }) as Session
   assert.equal((await recorded(client, fork.id)).epochs[0]!.skills.reported, true)
@@ -123,9 +124,9 @@ test('loadout ids held by two runtimes require a runtime and name both choices',
   await second.start()
   const client = await Client.connect(harness.server)
   t.after(() => client.close())
-  const a = await client.call('session/create', { runtime: 'fake', options: { cwd: '/home/jane/project' } }) as Session
+  const a = await client.call('session/create', { runtime: 'fake', options: { cwd: WORK } }) as Session
   // The fake issues the same opaque first id for each account.
-  const b = await client.call('session/create', { runtime: 'other', options: { cwd: '/home/jane/project' } }) as Session
+  const b = await client.call('session/create', { runtime: 'other', options: { cwd: WORK } }) as Session
   assert.equal(a.id, b.id)
   await assert.rejects(client.call(readMethod, { session: a.id }), error => (error as { code?: string }).code === 'ambiguous' && /fake/.test(String(error)) && /other/.test(String(error)))
   assert.equal((await client.call(readMethod, { session: a.id, runtime: 'other' }) as ConversationLoadouts).runtime, 'other')
@@ -142,7 +143,7 @@ test('opening does not wait for a loadout read and a first completed turn retrie
   t.after(() => stop(harness))
   const client = await Client.connect(harness.server)
   t.after(() => client.close())
-  const session = await client.call('session/create', { runtime: 'fake', options: { cwd: '/home/jane/project' } }) as Session
+  const session = await client.call('session/create', { runtime: 'fake', options: { cwd: WORK } }) as Session
   assert.equal(reads, 1)
   assert.deepEqual((await client.call('session/loadout', { session: session.id, runtime: 'fake' }) as ConversationLoadouts).epochs, [])
   release({ ...answer(), skills: { reported: false, reason: 'No first response yet.', notReady: true } } as RuntimeLoadout)
@@ -158,7 +159,7 @@ test('recorded loadouts survive a host restart and read without asking the repla
   const runtime = Object.assign(new FakeRuntime(), { loadout: async () => answer() })
   const first = await start({}, undefined, runtime)
   const client = await Client.connect(first.server)
-  const session = await client.call('session/create', { runtime: 'fake', options: { cwd: '/home/jane/project' } }) as Session
+  const session = await client.call('session/create', { runtime: 'fake', options: { cwd: WORK } }) as Session
   const before = await recorded(client, session.id)
   client.close()
   await halt(first)
@@ -181,7 +182,7 @@ test('ordinary history resume records once without waiting, then dedupes or appe
     return reads === 1 ? new Promise<RuntimeLoadout>(done => { release = done }) : result
   } })
   const id = sessionId('history-only')
-  runtime.minted.set(id, '/home/jane/project')
+  runtime.minted.set(id, WORK)
   const harness = await start({}, undefined, runtime)
   t.after(() => stop(harness))
   const client = await Client.connect(harness.server)

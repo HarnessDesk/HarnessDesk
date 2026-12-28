@@ -281,7 +281,8 @@ export const failedStartValidator = shape({
   text: isString,
   input: arrayOf(userContentValidator),
   place: shape({ cwd: stringOrNull, worktree: optional(isString), base: optional(isString),
-    fromDefault: optional(isBoolean), isolated: optional(isBoolean), testCommit: optional(isString) }),
+    fromDefault: optional(isBoolean), isolated: optional(isBoolean), testCommit: optional(isString),
+    whole: optional((value: unknown, path?: string) => literalTrue(value, path)) }),
   runtime: optional(isString),
   routeId: stringOrNull,
   approvals: optional(shape({ runtime: isString, value: literalUnion('ask', 'allow') })),
@@ -290,7 +291,9 @@ export const failedStartValidator = shape({
   sendAt: optional(isNumber),
   session: optional(isString),
   delivery: optional(literalUnion('ready', 'unconfirmed')),
+  project: optional(isString),
   detail: isString,
+  needs: optional(literalUnion('picture', 'place')),
 }) as Validator<FailedStart>
 
 const nonEmptyUserContent: Validator<UserContent[]> = (value, path = '') => {
@@ -1939,6 +1942,8 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'session/startRecovery/save': failedStartValidator,
   'session/startRecovery/send': shape({ id: failedStartId, runtime: isString, sessionId: isString }),
   'session/startRecovery/remove': shape({ id: failedStartId }),
+  'session/startRecovery/claim': shape({ id: failedStartId, window: isString }),
+  'session/startRecovery/takeBack': shape({ chat: optional(shape({ runtime: isString, sessionId: isString })), worktree: optional(isString) }),
   'session/resume': shape({ runtime: isString, sessionId: isString, options: optional(withoutHostOnly(isObject)), reading: optional(onlyTrue) }),
   'session/fork': shape({ runtime: isString, sessionId: isString, options: optional(withoutHostOnly(isObject)) }),
   'session/worktreePreview': shape({ runtime: isString, sessionId: isString }),
@@ -1957,7 +1962,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'session/pins': shape({}),
   'session/pin': shape({ runtime: isString, sessionId: isString, pinned: isBoolean }),
   'session/archive': shape({ runtime: isString, sessionId: isString, archived: isBoolean }),
-  'session/remove': shape({ runtime: isString, sessionId: isString, removed: isBoolean, unsent: optional((value: unknown, path?: string) => literalTrue(value, path)) }),
+  'session/remove': shape({ runtime: isString, sessionId: isString, removed: isBoolean }),
   'session/delete': shape({ runtime: isString, sessionId: isString }),
   'session/close': shape({ runtime: isString, sessionId: isString, keepWorking: optional(isBoolean) }),
   'session/setTitle': shape({ runtime: isString, sessionId: isString, title: isString }),

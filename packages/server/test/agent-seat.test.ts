@@ -73,6 +73,7 @@ import { SEAT_READ_DEADLINE_MS } from '../src/seat-reads.js'
 import { StateStore } from '../src/state.js'
 import { FAKE_RUNTIME_ID, FakeRuntime } from './fixtures/fake-runtime.js'
 import { Client, shippedAgentsCopy, start, stop } from './fixtures/harness.js'
+import { WORK } from './fixtures/work-folder.js'
 import { tempDir } from './scratch.js'
 
 /**
@@ -1990,7 +1991,7 @@ test('a renderer cannot make a conversation wear an Agent the host never seated 
   } as const
   const session = (await client.call('session/create', {
     runtime: FAKE_RUNTIME_ID,
-    options: { cwd: '/w', ...forged },
+    options: { cwd: WORK, ...forged },
   })) as Session
   const theirs = harness.runtime.sessions.get(String(session.id))?.settings()
   assert.deepEqual(

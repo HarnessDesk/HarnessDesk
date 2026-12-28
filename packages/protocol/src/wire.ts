@@ -2224,6 +2224,10 @@ export interface HostMethods {
     result: import('./failed-start.js').FailedStartDelivery
   }
   'session/startRecovery/remove': { params: { readonly id: string }; result: null }
+  /** Asked before a window makes anything for a saved message. `window` names the asking window, also after its reload. */
+  'session/startRecovery/claim': { params: { readonly id: string; readonly window: string }; result: import('./failed-start.js').FailedStartClaim }
+  /** Takes away what a stopped start made, and nothing that anybody else has used since: checked and removed in one go. */
+  'session/startRecovery/takeBack': { params: import('./failed-start.js').StartMade; result: import('./failed-start.js').StartTakenBack }
   /**
    * `reading` says the conversation is opened to be read and nothing is asked
    * of its agent yet: a handle opened only for that is let go soon (`Host`'s
@@ -2259,11 +2263,7 @@ export interface HostMethods {
   }
   /** Remove the desk's copy, or Undo during the body retention window. */
   'session/remove': {
-    /**
-     * `unsent`: a chat whose first message never left. What the host made for it goes with it, a worktree that was there
-     * before it stays, and it is refused once the chat is in use.
-     */
-    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly removed: boolean; readonly unsent?: true }
+    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly removed: boolean }
     result: { readonly undoUntil: number | null; readonly warning?: string }
   }
   'session/worktreePreview': {

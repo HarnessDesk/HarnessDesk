@@ -28,6 +28,7 @@ import { invokeForBridge } from '../src/tool-gateway.js'
 import { Host, StateStore } from '../src/index.js'
 import { FAKE_RUNTIME_ID, FakeRuntime } from './fixtures/fake-runtime.js'
 import { silent } from './fixtures/harness.js'
+import { WORK } from './fixtures/work-folder.js'
 import { tempDir } from './scratch.js'
 
 const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 60))
@@ -245,7 +246,7 @@ test('through the host: a read seat may read and speak, and may not publish', as
 
 test('through the host: a plain conversation, and a call no conversation can be named for, are what they always were', async (t) => {
   const { host, ran, call } = await desk(t)
-  const plain = (await host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: '/w' } })) as Session
+  const plain = (await host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: WORK } })) as Session
   assert.equal((await call('pr_merge', scopeOf(plain))).ok, true)
   assert.equal((await call('pr_merge', {})).ok, true)
   assert.deepEqual(ran, ['pr_merge', 'pr_merge'])

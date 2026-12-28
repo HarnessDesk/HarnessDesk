@@ -9,6 +9,7 @@ import { approvalId, sessionId, splitContext, turnId, type Session, type Session
 import { QUEUE_LIMIT } from '../src/registry.js'
 import { FAKE_RUNTIME_ID, FakeRuntime, type FakeSession } from './fixtures/fake-runtime.js'
 import { Client, start, stop } from './fixtures/harness.js'
+import { WORK } from './fixtures/work-folder.js'
 
 /**
  * Typing while the agent works.
@@ -39,7 +40,7 @@ const busySession = async (
 ): Promise<{ session: Session; live: FakeSession }> => {
   const session = (await client.call('session/create', {
     runtime: FAKE_RUNTIME_ID,
-    options: { cwd: '/w' },
+    options: { cwd: WORK },
   })) as Session
   await client.call('turn/send', {
     runtime: FAKE_RUNTIME_ID,
@@ -210,7 +211,7 @@ test('Dismiss publishes the held queue and explains why a newly due reply stays 
   t.after(() => stop(harness))
   const client = await Client.connect(harness.server)
   t.after(() => client.close())
-  const session = await client.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: '/w' } }) as Session
+  const session = await client.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: WORK } }) as Session
   const target = { runtime: FAKE_RUNTIME_ID, sessionId: session.id }
   const record = harness.host.registry.get(target.runtime, target.sessionId)!
   const now = Date.now(), sendAt = now + 60_000
@@ -392,7 +393,7 @@ test('queueing on an idle conversation sends at once', async (t) => {
 
   const session = (await client.call('session/create', {
     runtime: FAKE_RUNTIME_ID,
-    options: { cwd: '/w' },
+    options: { cwd: WORK },
   })) as Session
   const result = (await client.call('turn/queue', {
     runtime: FAKE_RUNTIME_ID,
@@ -572,7 +573,7 @@ test('turn/queue does not send two immediate turns when send resolves before tur
 
   const session = (await client.call('session/create', {
     runtime: FAKE_RUNTIME_ID,
-    options: { cwd: '/w' },
+    options: { cwd: WORK },
   })) as Session
 
   const live = harness.runtime.sessions.get(session.id) as FakeSession

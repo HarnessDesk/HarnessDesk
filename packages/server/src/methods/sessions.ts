@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
-import { rmdir, stat } from 'node:fs/promises'
+import { rmdir } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import {
   folderGoneOf,
@@ -29,18 +29,18 @@ import {
 
 import type { EffectStarted } from '../dispatch-admission.js'
 import { createChatFolder, rememberChatFolder } from '../chats.js'
-import { listFailedStarts, removeFailedStart, saveFailedStart, sendFailedStart } from '../failed-starts.js'
+import { claimFailedStart, listFailedStarts, removeFailedStart, saveFailedStart, sendFailedStart } from '../failed-starts.js'
 import * as gitOps from '../git-ops.js'
 import { HomeFileReadError } from '../home-file.js'
 import { StartRefused } from '../phone-work.js'
 import { projectRootsWith } from '../project-repositories.js'
 import { readKeptTranscriptFile } from '../kept-transcript.js'
 import { resumeSeatSession } from '../session-resume.js'
+import { folderIsGone, startFolderIsGone, takeBackStart } from '../start-take-back.js'
 import { OpenUnavailableError } from '../open-coordinator.js'
 import { laneEnvironmentFor } from '../goals/lane-environment.js'
 import type { TestCheckout } from '../session-index.js'
 import { grantedSession } from '../grants/settings.js'
-import { canonicalPath, pathWithin } from '../path-identity.js'
 import { assertAbsoluteCwd, CONFINE_DEADLINE_MS, workspaceActionPath } from '../workspace.js'
 import type { HostContext, MethodsUnder } from './context.js'
 import { checkOption } from './runtimes.js'
@@ -294,8 +294,6 @@ export const leaveArchiveToSend = async (ctx: HostContext, params: { runtime: Ru
   await leaveArchive(ctx, params.runtime, params.sessionId)
 }
 
-const isMissing = (path: string): Promise<boolean> => stat(path).then(() => false, (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT')
-
 /** Shared allocation path; the optional receipt is host-only and marks the runtime effect. */
 export async function createConversation(ctx: HostContext, params: HostParams<'session/create'>, effectStarted?: EffectStarted,
   /** The handle the creation attached, handed over the moment it is attached, before any later await. */
@@ -334,16 +332,14 @@ export async function createConversation(ctx: HostContext, params: HostParams<'s
     await ctx.runtimes.ensureStarted(runtime)
     // An explicit start can wait for the disk longer than the passive folder status shown in a menu.
     const source = await workspaceActionPath(rest.cwd ?? allocated!, params.expectedFolder, CONFINE_DEADLINE_MS)
+    // An agent handed a folder that is gone starts all the same.
+    if (rest.cwd !== undefined && await folderIsGone(source)) throw new Error('The folder this chat would start in is no longer there. Choose another place for it.')
     const control = params.mode === 'test' ? ctx.runtimes.infoOf(runtime).ceilings?.read : undefined
     if (params.mode === 'test') {
       if (!control) throw new Error('Choose an agent with a read-only mode to test a commit.')
       test = await ctx.sessionWorktrees.createTest(source, params.commit)
     }
     const cwd = test?.path ?? source
-    // The desk takes its own worktrees away once their chats are gone, and an agent handed such a folder starts all the same.
-    if (pathWithin(canonicalPath(join(ctx.state.directory, 'worktrees')), canonicalPath(cwd)) && await isMissing(cwd)) {
-      throw new Error('This worktree is no longer there. Choose another place for the chat to start.')
-    }
     // Asked only now that the runtime has started: one that is not up yet reports no capabilities.
     const derived = !test && runtime.info.capabilities.workspaceRoots ? await projectRootsWith(ctx.state, path => ctx.workspaces.realPath(path), cwd, rest.workspaceRoots) : undefined
     // A person's own chat is never offered the Flow seat's ask_agent tool.
@@ -519,12 +515,15 @@ export const sessionMethods = {
   'session/startRecovery/list': ctx => listFailedStarts(ctx.state.directory),
   'session/startRecovery/save': (ctx, params) => saveFailedStart(ctx.state.directory, params),
   'session/startRecovery/send': (ctx, { id, ...target }) =>
-    sendFailedStart(ctx.state.directory, id, sessionKey(target.runtime, target.sessionId), (start, began) => {
+    sendFailedStart(ctx.state.directory, id, sessionKey(target.runtime, target.sessionId), async (start, began) => {
       if (start.runtime && start.runtime !== target.runtime) throw new Error('The saved message belongs to a different agent.')
+      if (await startFolderIsGone(ctx, { ...start, session: sessionKey(target.runtime, target.sessionId) })) throw new Error('The folder of this chat is no longer there.')
       const sendAt = start.sendAt !== undefined && start.sendAt > Date.now() ? start.sendAt : undefined
       return queueTurn(ctx, { ...target, input: start.input, sendAt }, began, undefined, true)
     }),
   'session/startRecovery/remove': (ctx, { id }) => removeFailedStart(ctx.state.directory, id),
+  'session/startRecovery/claim': (ctx, { id, window }) => claimFailedStart(ctx.state.directory, id, window, start => startFolderIsGone(ctx, start)),
+  'session/startRecovery/takeBack': (ctx, params) => takeBackStart(ctx, params, removeUnsent),
 
   'session/resume': async (ctx, params) => {
     assertAbsoluteCwd(params.options)
@@ -692,11 +691,6 @@ export const sessionMethods = {
   'session/remove': async (ctx, params) => {
     const runtime = ctx.runtimes.resolve(params)
     const id = makeSessionId(params.sessionId)
-    if (params.removed && params.unsent) {
-      if (!await removeUnsent(ctx, { runtime: runtime.info.id, sessionId: id })) throw new Error('This chat is in use, so it was kept.')
-      await ctx.sessionWorktrees.leave(runtime.info.id, id)
-      return { undoUntil: null }
-    }
     if (params.removed) return (await removeConversation(ctx, { runtime: runtime.info.id, sessionId: id }))!
     const result = ctx.sessionIndex.setRemoved(runtime.info.id, id, false)
     await ctx.sessionWorktrees.prepare(runtime.info.id, id)

@@ -1259,38 +1259,3 @@ test('Team wrap archives idle members and reports a working member that stayed',
   assert.equal(runtime.archived.has(String(working.id)), false)
   assert.equal(await exists(tree.path), true)
 })
-
-test('a chat taken back before its first message leaves a worktree that was there before it, and only then', async t => {
-  for (const unsent of [true, false]) await t.test(String(unsent), async t => {
-    const { host, pointer, tree, home } = await fixture(t)
-    await host.call('session/remove', { ...pointer, removed: true, ...(unsent ? { unsent } : {}) })
-    assert.deepEqual((await host.call('session/index', {})).data, [])
-    // What the sweep does once the time to undo is over.
-    const index = new SessionIndex(join(home, 'sessions.sqlite'))
-    try {
-      assert.equal(index.expiredWorktrees(Number.MAX_SAFE_INTEGER).length, unsent ? 0 : 1)
-      await new SessionWorktrees(index, home, () => false).cleanup(pointer.runtime, pointer.sessionId)
-    } finally { index.close() }
-    assert.equal(await exists(tree.path), unsent)
-  })
-})
-
-test('a chat in use is not taken back as unsent', async t => {
-  const { host, pointer, runtime } = await fixture(t)
-  await host.call('turn/send', { ...pointer, input: [{ type: 'text', text: 'Fix the parser' }] })
-  await assert.rejects(host.call('session/remove', { ...pointer, removed: true, unsent: true }), /in use, so it was kept/)
-  assert.deepEqual((await host.call('session/index', {})).data.map(row => row.id), [pointer.sessionId])
-  assert.ok(runtime)
-})
-
-test('a new chat is refused in a worktree of the desk that is gone, and its agent is not asked', async t => {
-  const { host, pointer, tree, runtime, repo } = await fixture(t)
-  await host.call('workspace/open', { path: repo })
-  await host.call('session/remove', { ...pointer, removed: true, unsent: true })
-  await host.call('worktree/remove', { path: tree.path })
-  let asked = false
-  t.mock.method(runtime, 'createSession', async () => { asked = true; throw new Error('Synthetic') })
-  await assert.rejects(host.call('session/create', { runtime: runtime.info.id, options: { cwd: tree.path } }),
-    { message: 'This worktree is no longer there. Choose another place for the chat to start.' })
-  assert.equal(asked, false)
-})

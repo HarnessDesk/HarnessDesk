@@ -6,6 +6,7 @@ import type { BackgroundTask, FlowRun, GoalReceipt, GoalView, Session, SessionQu
 import { reportedProvider } from '../src/host.js'
 import { FAKE_RUNTIME_ID, FakeRuntime, type FakeSession } from './fixtures/fake-runtime.js'
 import { Client, start, stop } from './fixtures/harness.js'
+import { WORK } from './fixtures/work-folder.js'
 import { tempDir } from './scratch.js'
 
 /**
@@ -45,7 +46,7 @@ test('hello → create → send-or-queue → tasks → confined read → routes 
 
   const session = (await client.call('session/create', {
     runtime: FAKE_RUNTIME_ID,
-    options: { cwd: '/w' },
+    options: { cwd: WORK },
   })) as Session
   const address = { runtime: FAKE_RUNTIME_ID, sessionId: session.id }
 
@@ -75,7 +76,8 @@ test('hello → create → send-or-queue → tasks → confined read → routes 
   assert.deepEqual(tasks.map((entry) => entry.id), ['bg-1'])
 
   // A file inside the conversation's folder reads; one outside every open root does not.
-  const read = (await client.call('workspace/readFile', { runtime: FAKE_RUNTIME_ID, path: '/w/README.md' })) as {
+  harness.runtime.files.tree[`${WORK}/README.md`] = 'from the fake runtime'
+  const read = (await client.call('workspace/readFile', { runtime: FAKE_RUNTIME_ID, path: `${WORK}/README.md` })) as {
     kind: 'text'
     content: string
     hash: string
@@ -118,7 +120,7 @@ test('two messages typed in the same breath on an idle conversation: one goes ou
 
   const session = (await client.call('session/create', {
     runtime: FAKE_RUNTIME_ID,
-    options: { cwd: '/w' },
+    options: { cwd: WORK },
   })) as Session
   const address = { runtime: FAKE_RUNTIME_ID, sessionId: session.id }
   const live = harness.runtime.sessions.get(session.id) as FakeSession
@@ -151,7 +153,7 @@ test('a send the agent never accepts stops counting as busy after the deadline, 
 
   const session = (await client.call('session/create', {
     runtime: FAKE_RUNTIME_ID,
-    options: { cwd: '/w' },
+    options: { cwd: WORK },
   })) as Session
   const address = { runtime: FAKE_RUNTIME_ID, sessionId: session.id }
   const live = harness.runtime.sessions.get(session.id) as FakeSession
@@ -188,7 +190,7 @@ test('the deadline on a send never holds the process open once the agent has tak
 
   const session = (await client.call('session/create', {
     runtime: FAKE_RUNTIME_ID,
-    options: { cwd: '/w' },
+    options: { cwd: WORK },
   })) as Session
   const sent = await client.call('turn/queue', { runtime: FAKE_RUNTIME_ID, sessionId: session.id, input: say('one') })
   assert.deepEqual(sent, { queuedId: null, sent: true })
@@ -275,12 +277,12 @@ test('wrapped or restored Goal cannot dispatch', async (t) => {
  * whatever its adapter says, since its endpoint can serve anyone's models.
  */
 test('the provider a flow checks independence against is the one the adapter reports', async () => {
-  assert.equal(await reportedProvider(new FakeRuntime({ provider: 'vendor-a' }), '/w', false), 'vendor-a')
-  assert.equal(await reportedProvider(new FakeRuntime({ provider: 'vendor-a' }), '/w', true), null, 'an account paying through a gateway')
-  assert.equal(await reportedProvider(new FakeRuntime({ id: 'codex' as never }), '/w', false), null, 'no report is unknown, whatever the runtime is called')
+  assert.equal(await reportedProvider(new FakeRuntime({ provider: 'vendor-a' }), WORK, false), 'vendor-a')
+  assert.equal(await reportedProvider(new FakeRuntime({ provider: 'vendor-a' }), WORK, true), null, 'an account paying through a gateway')
+  assert.equal(await reportedProvider(new FakeRuntime({ id: 'codex' as never }), WORK, false), null, 'no report is unknown, whatever the runtime is called')
   const scoped = Object.assign(new FakeRuntime({ provider: 'vendor-a' }), {
     providerAt: async (cwd: string) => (cwd === '/overridden' ? null : 'vendor-a'),
   })
   assert.equal(await reportedProvider(scoped, '/overridden', false), null, 'a project whose own configuration points it elsewhere')
-  assert.equal(await reportedProvider(scoped, '/w', false), 'vendor-a')
+  assert.equal(await reportedProvider(scoped, WORK, false), 'vendor-a')
 })
