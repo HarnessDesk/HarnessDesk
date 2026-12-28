@@ -42,7 +42,7 @@ test('registration broadcasts early notices to a window that missed their arriva
   const opened = events.at(-1)
   assert.ok(opened?.type === 'session/started')
   assert.deepEqual(opened.session.turns.flatMap(turn => turn.items).filter(item => item.type === 'notice').map(item => [item.text, item.count]), [['No tools declared', 3]])
-  assert.deepEqual(host.registry.snapshot(), [opened.session], 'registration and cold hydration carry the same host state')
+  assert.deepEqual(host.syncPayload().params.sessions, [opened.session], 'registration and cold hydration carry the same host state')
 })
 
 

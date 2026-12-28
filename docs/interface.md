@@ -1203,6 +1203,8 @@ main checkout and says so.
 it to go on in it, typing in it, or a message sent to it. A window that comes
 back with it on screen, a Team that draws it as a member, a preview and Back or
 Forward read it where it is, and its worktree stays as the archive left it.
+Reloading the window or losing the connection does not list it again either,
+also when its agent is still at work.
 When its agent says it was archived in the agent's own window, the row moves to
 Archive here too.
 

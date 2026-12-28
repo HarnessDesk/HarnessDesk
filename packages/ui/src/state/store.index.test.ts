@@ -338,6 +338,21 @@ it('mirrors archive state to a held conversation so it cannot become a loose liv
   expect(store.getSnapshot().sessions.get(sessionKey(runtime, held.id))?.archived).toBe(false)
 })
 
+it('follows the archive of a held conversation the index does not list', () => {
+  const held = session('member'), key = sessionKey(runtime, held.id)
+  const said = (archived?: boolean) => handlers().onNotification({ method: 'session/indexChanged', params: {
+    upserted: [], removed: [{ runtime, id: held.id, ...(archived === undefined ? {} : { archived }) }] } } as WireNotification)
+  handlers().onEvent(runtime, { type: 'session/started', session: { ...held, archived: true } })
+  // A change that says nothing about it changes nothing.
+  said()
+  expect(store.getSnapshot().sessions.get(key)?.archived).toBe(true)
+  said(false)
+  expect(store.getSnapshot().sessions.get(key)?.archived).toBe(false)
+  said(true)
+  expect(store.getSnapshot().sessions.get(key)?.archived).toBe(true)
+  expect(ids()).toEqual([])
+})
+
 it('does not revive an excluded Team row from an action response', async () => {
   await store.selectRuntime(runtime)
   request.mockImplementation((async (method: HostMethodName) => {
