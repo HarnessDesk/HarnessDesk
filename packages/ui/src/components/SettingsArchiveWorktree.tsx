@@ -61,7 +61,7 @@ export const ArchiveWorktreeSection = () => {
 
   const disabled = mode === null || busy
   return (
-    <Section title="When a conversation is archived, its worktree" description="One with uncommitted work, or that another conversation uses, always stays.">
+    <Section title="When a conversation is archived, its worktree" description="One with uncommitted work or files of its own, or that another conversation uses, always stays.">
       <Rows role="radiogroup" aria-label="What archiving does with a conversation's worktree">
         {ARCHIVE_WORKTREE_CHOICES.map((choice) => (
           <RowChoice

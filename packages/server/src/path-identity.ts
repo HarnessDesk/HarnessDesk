@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { realpathSync, statSync } from 'node:fs'
-import { isAbsolute, relative, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 import { errnoOf, NOTHING_HERE } from './errno.js'
 
@@ -57,6 +57,13 @@ export const canonicalPath = (path: string): string => {
   return canonical
 }
 
+/** The same for a folder that may be gone or moved aside for a moment: what is left of its path is resolved. */
+export const canonicalPlace = (path: string): string => {
+  const whole = resolve(path), up = dirname(whole)
+  if (up === whole) return whole
+  try { return realpathSync.native(whole) } catch { return join(canonicalPlace(up), basename(whole)) }
+}
+
 export const sameCanonicalPath = (left: string, right: string): boolean =>
   left === right || canonicalPath(left) === canonicalPath(right)
 
@@ -68,6 +75,9 @@ export const pathWithin = (root: string, path: string): boolean => {
 /** Worktree metadata contains canonical paths. Git's Windows spelling can vary. */
 export const worktreePathKey = (path: string): string =>
   process.platform === 'win32' ? path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase() : path
+
+/** Canonical POSIX paths are exact; only Windows folds separators and casing. */
+export const samePath = (a: string, b: string): boolean => worktreePathKey(a) === worktreePathKey(b)
 
 /** Whether `path` is `root` or inside it, compared as worktree metadata is: separators and case on Windows. */
 export const worktreePathWithin = (root: string, path: string): boolean => {

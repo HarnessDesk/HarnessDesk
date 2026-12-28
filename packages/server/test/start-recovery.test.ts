@@ -243,7 +243,7 @@ test('a worktree the person chose stays when only the chat is taken back, also a
   const index = new SessionIndex(join(root, 'home', 'sessions.sqlite'))
   try {
     assert.deepEqual(index.expiredWorktrees(Number.MAX_SAFE_INTEGER).map(row => row.id), [chat.sessionId])
-    await new SessionWorktrees(index, join(root, 'home'), () => false).cleanup(mine.runtime, mine.sessionId)
+    await new SessionWorktrees(index, join(root, 'home'), () => []).cleanup(mine.runtime, mine.sessionId)
   } finally { index.close() }
   assert.equal(await exists(tree.path), true)
 })

@@ -1,11 +1,13 @@
 import { useCallback, useSyncExternalStore } from 'react'
 import type { SessionSummary } from '@harnessdesk/protocol'
+import { countOf } from '../lib/archived'
 import { sanitizeText } from '../lib/sanitize'
 import type { AppStore } from './store'
 
 /** A kept worktree as its review read it. The stamp is what the desk checks again before it removes one. */
-export type KeptWorktree = { readonly summary: SessionSummary; readonly path: string; readonly stamp: string; readonly bytes: number }
-export type DiscardProblem = { readonly candidate: KeptWorktree; readonly reason: string; readonly outcome: 'checking' | 'kept' | 'unconfirmed' | 'not-sent' }
+export type KeptWorktree = { readonly summary: SessionSummary; /** Every conversation it was kept for. */ readonly label: string; readonly path: string; readonly stamp: string; /** Null until it is measured. */ readonly bytes: number | null }
+/** `refused`: the desk answered, and the folder stays for the reason it gave. */
+export type DiscardProblem = { readonly candidate: KeptWorktree; readonly reason: string; readonly outcome: 'checking' | 'refused' | 'kept' | 'unconfirmed' | 'not-sent' }
 /**
  * Kept worktrees discarded together. A folder of installed packages takes many
  * seconds to remove and a batch takes minutes, so the batch belongs to the
@@ -16,11 +18,12 @@ export type DiscardBatch = {
   readonly discarded: ReadonlySet<string>
   readonly problems: readonly DiscardProblem[]
   readonly running: boolean
+  /** The person pressed Stop: those in hand are finished, the rest are left as they are. */
+  readonly stopped: boolean
 }
 
-export const countOf = (count: number): string => `${count} ${count === 1 ? 'worktree' : 'worktrees'}`
-export const saidOf = ({ worktrees, discarded, problems }: DiscardBatch): string =>
-  problems.length ? `${discarded.size} of ${countOf(worktrees.length)} discarded` : `${countOf(discarded.size)} discarded`
+export const saidOf = ({ worktrees, discarded, stopped }: DiscardBatch): string => `${stopped ? 'Stopped. ' : ''}${
+  discarded.size < worktrees.length ? `${discarded.size} of ${countOf(worktrees.length)} discarded` : `${countOf(discarded.size)} discarded`}`
 export const pointerOf = (summary: SessionSummary) => ({ runtime: summary.runtime, sessionId: summary.id })
 
 type Held = { batch: DiscardBatch | null; readonly readers: Set<() => void>; pages: number }
@@ -56,24 +59,38 @@ export const showDiscardBatch = (store: AppStore): (() => void) => {
   }
 }
 
+/** Ends the batch after the folders in hand. */
+export const stopDiscarding = (store: AppStore): void => {
+  const { batch } = heldBy(store)
+  if (batch?.running && !batch.stopped) setDiscardBatch(store, { ...batch, stopped: true })
+}
+
+/** Asked for at the same time. The desk decides how many of them it works on, by its processors. */
+export const AT_ONCE = 6
+
 export const discardKept = async (store: AppStore, worktrees: readonly KeptWorktree[]): Promise<void> => {
   const one = heldBy(store)
   if (one.batch?.running) return
-  let batch: DiscardBatch = { worktrees, discarded: new Set(), problems: [], running: true }
-  const put = (more: Partial<DiscardBatch>): void => setDiscardBatch(store, batch = { ...batch, ...more })
+  let batch: DiscardBatch = { worktrees, discarded: new Set(), problems: [], running: true, stopped: false }
+  const put = (more: Partial<DiscardBatch>): void => setDiscardBatch(store, batch = { ...batch, stopped: one.batch?.stopped === true, ...more })
   const problem = (candidate: KeptWorktree, outcome: DiscardProblem['outcome'], reason: string): void =>
     put({ problems: [...batch.problems, { candidate, outcome, reason }] })
-  put({})
-  for (const candidate of worktrees) {
-    if (store.getSnapshot().status !== 'open') { problem(candidate, 'not-sent', 'The desk is disconnected.'); continue }
-    try {
+  put({ stopped: false })
+  const waiting = [...worktrees]
+  const work = async (): Promise<void> => {
+    const candidate = one.batch?.stopped ? undefined : waiting.shift()
+    if (!candidate) return
+    if (store.getSnapshot().status !== 'open') problem(candidate, 'not-sent', 'The desk is disconnected.')
+    else try {
       await store.transport.request('session/discardIgnoredWorktree', { ...pointerOf(candidate.summary), stamp: candidate.stamp })
       put({ discarded: new Set([...batch.discarded, candidate.path]) })
     } catch (error) {
-      problem(candidate, (error as { unanswered?: boolean } | null)?.unanswered === true ? 'checking' : 'unconfirmed',
+      problem(candidate, (error as { unanswered?: boolean } | null)?.unanswered === true ? 'checking' : 'refused',
         sanitizeText(error instanceof Error ? error.message : String(error)))
     }
+    return work()
   }
+  await Promise.all(Array.from({ length: AT_ONCE }, work))
   put({ running: false })
   if (one.pages) return
   // The desk may have finished one whose answer never came. The Archive page asks again; a notice can only say so.

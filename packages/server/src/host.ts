@@ -78,12 +78,13 @@ import { LoadoutStore, LoadoutRecorder } from './loadouts.js'
 import { readKeptTranscriptFile } from './kept-transcript.js'
 import { Storage } from './storage.js'
 import { SessionWorktrees } from './session-worktrees.js'
+import { StillRunning, type RunningRecord } from './still-running.js'
 import { WorktreesWithChats } from './worktree-chats.js'
 import { Walkthroughs } from './walkthrough.js'
 import { ReviewBase } from './review-base.js'
 import { queueTurn, sendTurn } from './methods/turns.js'
 import { startLogin } from './methods/runtimes.js'
-import { archiveConversation, createConversation, leaveArchive, removeUnsent, unplacedHelper } from './methods/sessions.js'
+import { archiveConversation, createConversation, endIdleTerminals, leaveArchive, removeUnsent, unplacedHelper } from './methods/sessions.js'
 import { createSessionWorktree } from './methods/worktrees.js'
 import { readProcessParents, startedByAgent } from './own-agents.js'
 import { AgentDownError, isRuntimeDown } from './reopen-again.js'
@@ -106,6 +107,7 @@ import type { BrowserAccess, BrowserIdentity, BrowserSettings } from '@harnessde
 import { GatewaySupervisor } from '@harnessdesk/responses-gateway'
 
 import {
+  archiveWorktreeOf,
   brandForRuntime,
   brandKeyField,
   browserProfileStorageName,
@@ -334,9 +336,10 @@ import * as gitHistory from './git-history.js'
 import { FolderAbsentError, folderAbsenceIn } from './folder-absence.js'
 import { hasGitHubRemote, isAncestor, landedRevision, mergeVerified, verifyMerge } from './git-actions.js'
 import { canonicalDestination } from './git-worktree.js'
-import { canonicalPath, pathWithin, withCanonicalPaths, worktreePathKey, worktreePathWithin } from './path-identity.js'
+import { canonicalPath, pathWithin, withCanonicalPaths, worktreePathKey } from './path-identity.js'
 import { extraRoots, openProjectLinks, projectRootsFor, projectRootsWith, readLinkedRepository, rememberedSpellings, requestedRoots, withoutGifts, type ProjectRoot } from './project-repositories.js'
 import { dropFlowBase, fetchFlowBase } from './flow-base.js'
+import { finishRemovals, removalsSettled } from './worktree-removal.js'
 import { samePath, shellCheckoutIdentity, Worktrees, createDetached, hasRegisteredCheckout, managedWorktreePath, worktreeHomePath, openRepositoryRoot, remove as removeWorktree, removeCheckoutsLeftBehind, removeRunCheckCheckout, repositoryOf } from './worktree.js'
 import { commitCardWork } from './card-commit.js'
 import type { InventoryAgent } from '@harnessdesk/agent-inventory'
@@ -1102,6 +1105,26 @@ const findingDecisionRefusal = (store: GoalStore, goal: string): string | null =
 /** A conversation an agent's program held as it went away, and whether it was in a turn. */
 interface OpenConversation { readonly id: string; readonly cutOff: boolean; readonly runningTurns: readonly TurnId[] }
 
+/** Where a seat opens, and how it is held. */
+type SeatPlace = {
+  readonly cwd: string
+  readonly project?: string
+  readonly expectedFolder?: WorkspaceFolderBinding
+  readonly title: string
+  readonly environment?: Readonly<Record<string, string>>
+  readonly ceiling?: CeilingLevel
+  readonly runtimeServers?: readonly string[]
+  readonly attachments?: SessionAttachments
+  /** Asks a runtime that can to keep no history of it (Codex); ignored by the rest. */
+  readonly ephemeral?: boolean
+  /** An `ask_agent` consult: hidden from every window from the moment it has an id, and never named. */
+  readonly consult?: boolean
+  /** Plugin tools not offered to this conversation; absent, `ask_agent` is withheld. */
+  readonly withheldTools?: readonly string[]
+  /** Limits narrow it (the ones a Seat is carried): its agent is told so as it opens, and answers none of its own requests. */
+  readonly narrowed?: true
+}
+
 /** One explicit Send now owns its row until it is tried or withdrawn. */
 type QueuedNow = { readonly id: string; ready: boolean }
 
@@ -1335,6 +1358,7 @@ export class Host {
   #cacheEvictionTimer: ReturnType<typeof setTimeout> | undefined
   readonly #storage: Storage
   readonly #sessionWorktrees: SessionWorktrees
+  readonly #stillRunning: StillRunning
   readonly #quietRuns: QuietRuns
   readonly #sessionIndex: SessionIndex
   readonly #reviewBase: ReviewBase
@@ -1866,13 +1890,13 @@ export class Host {
       this.#push({ method: 'session/indexChanged', params: { pinnedSessions: this.#sessionIndex.pins(), upserted: change.upserted.filter(row => this.#runtimes.has(row.runtime)).map(row => this.#indexStatus(row)), removed: change.removed, firstPageCursor: firstPage.nextCursor ?? null } })
     })
     this.#listedWorktrees = new WorktreesWithChats(this.#state.directory, this.#sessionIndex)
-    this.#sessionWorktrees = new SessionWorktrees(this.#sessionIndex, this.#state.directory, path =>
-      this.registry.all().some(({ session, running }) => (isBusy(session) || running.size > 0) &&
-        worktreePathWithin(path, canonicalPath(session.cwd))),
+    this.#stillRunning = new StillRunning(() => this.registry.all(), this.#terminals, record => this.#onItsWay(record), (runtime, id) => this.#sessionTitle(runtime, id))
+    this.#sessionWorktrees = new SessionWorktrees(this.#sessionIndex, this.#state.directory, path => this.#stillRunning.in(path),
       (runtime, id) => { const entry = this.registry.get(runtime, id); return !!entry && (entry.live !== null || entry.running.size > 0 || isBusy(entry.session)) },
       undefined,
       path => this.registry.all().some(({ session, live }) => live !== null &&
-        pathWithin(path, canonicalPath(session.cwd))))
+        pathWithin(path, canonicalPath(session.cwd))),
+      { idle: path => this.#stillRunning.terminalsIdle(path), closingTakesFolder: () => archiveWorktreeOf(this.#state.state.preferences) !== 'keep' })
     this.#storage = new Storage(this.#sessionIndex, this.#state.directory, usage => this.#push({ method: 'storage/usageChanged', params: usage }))
     this.#reviewBase = new ReviewBase(this.#sessionIndex)
     this.#sessionIndexRepos = new SessionIndexRepos(this.#sessionIndex, { savedFolder: cwd => {
@@ -2537,27 +2561,7 @@ export class Host {
       },
       turnCutOff: (seat) =>
         this.registry.get(seat.session.runtime as RuntimeId, makeSessionId(seat.session.sessionId))?.session.turns.at(-1)?.error?.code === 'runtimeUnavailable',
-      settleApprovals: async (seat, reason) => {
-        const runtime = runtimeId(seat.session.runtime), id = makeSessionId(seat.session.sessionId)
-        const record = this.registry.get(runtime, id)
-        if (!record) return
-        for (const approval of [...record.approvals.values()]) {
-          // Revoke before asking the runtime: a delayed reply must neither
-          // leave Allow usable nor hold up interruption of this or later Seats.
-          this.#onEvent(runtime, {
-            type: 'approval/resolved', sessionId: id, approvalId: approval.id,
-            resolution: { outcome: 'abandoned', reason },
-          })
-          this.#abandonedApprovals.add(`${runtime}\u0000${id}\u0000${approval.id}`)
-          if (this.#abandonedApprovals.size > 2000) this.#abandonedApprovals.delete(this.#abandonedApprovals.values().next().value!)
-          const held = this.#heldAnswers.get(approvalKey(runtime, id, approval.id))
-          if (held) {
-            held.answer('refused')
-          } else {
-            void Promise.resolve().then(() => record.live?.respondToApproval(approval.id, { type: 'cancel' })).catch(() => {})
-          }
-        }
-      },
+      settleApprovals: async (seat, reason) => this.#withdrawQuestions(runtimeId(seat.session.runtime), makeSessionId(seat.session.sessionId), reason),
       // A trigger's run interrupts each Seat it lets go, closed or not: no turn it started outlives it.
       interrupt: async (seat) => {
         this.options.computer?.engine.stop(JSON.stringify([String(seat.session.runtime), String(seat.session.sessionId)]))
@@ -3107,8 +3111,7 @@ export class Host {
       flow: (goal: string) => this.#flows.runsFor(goal).find((run) => run.state === 'running' || run.state === 'stalled'),
       busy: (session) => {
         const record = this.registry.get(session.runtime as RuntimeId, makeSessionId(session.sessionId))
-        const key = String(sessionKey(session.runtime, session.sessionId))
-        return this.#dispatching.has(key) || this.#draining.has(key) || (record ? this.#queueBusy(record) : false)
+        return record ? this.#onItsWay(record) : this.#dispatching.has(String(sessionKey(session.runtime, session.sessionId)))
       },
       unreadAt: (sessions) => {
         const inbox = this.#state.state.preferences['inbox']
@@ -4305,6 +4308,13 @@ export class Host {
         error: error instanceof Error ? error.message : String(error),
       })
     })
+    // Before anything looks at these folders: one set aside is put back under its name, or is no worktree any more.
+    await finishRemovals(this.#state.directory).then(async ({ removed, restored }) => {
+      if (removed.length || restored.length) this.#logger.info('worktree removals that were cut off were finished', { removed: removed.length, restored: restored.length })
+      for (const path of removed) await this.#sessionWorktrees.removalFinished(path)
+    }).catch((error: unknown) => {
+      this.#logger.warn('a worktree removal that was cut off could not be finished', { error: error instanceof Error ? error.message : String(error) })
+    })
     // Recover registered `run_check` checkouts before this launch starts any checks (#1082).
     await removeCheckoutsLeftBehind(this.#state.directory).catch((error: unknown) => {
       this.#logger.warn('a run_check checkout left behind could not be removed', {
@@ -5494,6 +5504,8 @@ export class Host {
     await this.#sessionIndexRepos.close()
     await this.#storage.close()
     await this.#sessionWorktrees.settled()
+    // A quit does not wait for files to be deleted; the next start goes on with them.
+    await Promise.race([removalsSettled(), new Promise(resolve => { setTimeout(resolve, 1_000).unref() })])
     await this.#walkthroughs.settled()
     await assistantsClosed
     this.#sessionIndex.close()
@@ -7510,7 +7522,9 @@ export class Host {
         }
         this.#assertDispatchable(params)
       }
-      return await work()
+      const cwd = this.registry.get(params.runtime, params.sessionId)?.session.cwd ?? this.#sessionIndex.get(params.runtime, params.sessionId)?.cwd
+      // Its agent works in that folder from the first word on.
+      return await (cwd ? this.#stillRunning.starting(cwd, { runtime: params.runtime, sessionId: params.sessionId }, work) : work())
     } finally {
       const remaining = this.#dispatching.get(key)! - 1
       if (remaining) this.#dispatching.set(key, remaining)
@@ -9040,6 +9054,7 @@ export class Host {
           this.#sessionIndex.setTitle(runtime, id, title)
         },
         archived: (runtime, id) => this.#sessionIndex.get(runtime, id)?.archived === true,
+        title: (runtime, id) => this.#sessionTitle(runtime, id),
         confirmArchived: (runtime, id, archived) => this.#sessionIndex.confirmArchived(runtime, id, archived),
         setArchived: (runtime, id, archived) => {
           this.#flushSessionIndex(runtime, id)
@@ -9140,6 +9155,7 @@ export class Host {
       },
       worktrees: this.#listedWorktrees,
       sessionWorktrees: this.#sessionWorktrees,
+      stillRunning: this.#stillRunning,
       reviewBase: this.#reviewBase,
       walkthroughs: this.#walkthroughs,
       storage: this.#storage,
@@ -9453,6 +9469,7 @@ export class Host {
       },
       sessions: {
         interrupt: (runtime, live) => this.#interruptLive(runtime, live),
+        withdrawQuestions: async (runtime, id, reason) => this.#withdrawQuestions(runtime, id, reason),
         archive: params => this.call('session/archive', params),
         delete: params => this.call('session/delete', params),
         terminalFolder: (runtime, id, cwd, expected) => this.#terminalFolder(runtime, id, cwd, expected),
@@ -12356,6 +12373,24 @@ export class Host {
     return this.#browserSites.download({ runtime: String(owner.runtime), sessionId: String(owner.sessionId) }, url, signal)
   }
 
+  /** Takes back what a conversation waits on, so that nobody is asked any more, and tells its agent. */
+  #withdrawQuestions(runtime: RuntimeId, id: SessionId, reason: string): void {
+    const record = this.registry.get(runtime, id)
+    for (const approval of [...record?.approvals.values() ?? []]) {
+      // Revoke before asking the runtime: a delayed reply must neither
+      // leave Allow usable nor hold up interruption of this or later Seats.
+      this.#onEvent(runtime, {
+        type: 'approval/resolved', sessionId: id, approvalId: approval.id,
+        resolution: { outcome: 'abandoned', reason },
+      })
+      this.#abandonedApprovals.add(`${runtime}\u0000${id}\u0000${approval.id}`)
+      if (this.#abandonedApprovals.size > 2000) this.#abandonedApprovals.delete(this.#abandonedApprovals.values().next().value!)
+      const held = this.#heldAnswers.get(approvalKey(runtime, id, approval.id))
+      if (held) held.answer('refused')
+      else void Promise.resolve().then(() => record?.live?.respondToApproval(approval.id, { type: 'cancel' })).catch(() => {})
+    }
+  }
+
   /** Withdraw the remaining agent requests before a lost handle clears its queue. */
   #expireApprovals(runtime: RuntimeId, sessionId?: SessionId): void {
     const records = sessionId === undefined ? this.registry.all() : [this.registry.get(runtime, sessionId)]
@@ -15007,7 +15042,13 @@ export class Host {
     }
   }
 
-  #queueBusy(record: SessionRecord): boolean {
+  /** A message was handed over, or is just being: work before any turn shows. */
+  #onItsWay(record: RunningRecord): boolean {
+    const key = sessionKey(record.runtime, record.session.id)
+    return this.#dispatching.has(String(key)) || this.#draining.has(key) || this.#queueBusy(record)
+  }
+
+  #queueBusy(record: Pick<SessionRecord, 'runtime' | 'session' | 'queue'>): boolean {
     const key = recordKey(record)
     // A drain whose message was taken back has nothing on its way, so the next words need not wait for it.
     return isBusy(record.session) || this.#sendingNow.has(key) ||
@@ -15674,27 +15715,12 @@ export class Host {
    * runtime would hear it as theirs. The failure is noted `alreadyHeld`, so the
    * seating passes the candidate over as that; a flow's seat fails in its words.
    */
-  async #openSeat(
-    seat: FlowSeat,
-    where: {
-      readonly cwd: string
-      readonly project?: string
-      readonly expectedFolder?: WorkspaceFolderBinding
-      readonly title: string
-      readonly environment?: Readonly<Record<string, string>>
-      readonly ceiling?: CeilingLevel
-      readonly runtimeServers?: readonly string[]
-      readonly attachments?: SessionAttachments
-      /** Asks a runtime that can to keep no history of it (Codex); ignored by the rest. */
-      readonly ephemeral?: boolean
-      /** An `ask_agent` consult: hidden from every window from the moment it has an id, and never named. */
-      readonly consult?: boolean
-      /** Plugin tools not offered to this conversation; absent, `ask_agent` is withheld. */
-      readonly withheldTools?: readonly string[]
-      /** Limits narrow it (the ones a Seat is carried): its agent is told so as it opens, and answers none of its own requests. */
-      readonly narrowed?: true
-    },
-  ): Promise<OpenedSeat> {
+  #openSeat(seat: FlowSeat, where: SeatPlace): Promise<OpenedSeat> {
+    // Until the desk holds the conversation, only this says that its folder is in use.
+    return this.#stillRunning.starting(where.cwd, null, () => this.#openSeatIn(seat, where))
+  }
+
+  async #openSeatIn(seat: FlowSeat, where: SeatPlace): Promise<OpenedSeat> {
     const requestedCwd = await realpath(where.cwd).catch(() => '')
     const requested = await shellCheckoutIdentity(requestedCwd)
     const requestedRoot = requested?.checkoutRoot ?? requestedCwd
@@ -16561,6 +16587,10 @@ export class Host {
     return read
   }
 
+  #sessionTitle(runtime: RuntimeId, id: SessionId): string | null {
+    return this.#sessionIndex.called(runtime, id)
+  }
+
   #sweepRemoved(before: number): Promise<void> {
     if (!this.#startCalled || this.#disposed) return Promise.resolve()
     if (this.#removalSweepWork) return this.#removalSweepWork
@@ -16571,8 +16601,12 @@ export class Host {
         if (this.#disposed) return
         if (!this.#sessionIndex.isRemoved(row.runtime, row.id)) continue
         this.#sessionIndex.forgetStartCommit(row.runtime, row.id)
-        const warning = await this.#sessionWorktrees.cleanup(row.runtime, row.id)
-        if (warning) this.#push({ method: 'session/worktreeKept', params: { runtime: row.runtime, sessionId: row.id, message: warning } })
+        await endIdleTerminals(this.#context, row.runtime, row.id)
+        const { warning, went, aside } = await this.#sessionWorktrees.cleanup(row.runtime, row.id)
+        // Said long after Remove, so it names the conversation: nothing on screen does any more.
+        const title = this.#sessionTitle(row.runtime, row.id)
+        const message = warning ?? (title ? went?.replace('Its worktree', `The worktree of “${title}”`) : went)
+        if (message) this.#push({ method: 'session/worktreeKept', params: { runtime: row.runtime, sessionId: row.id, message, ...(aside ? { aside } : {}) } })
       }
     })().finally(() => { this.#removalSweepWork = null })
     return this.#removalSweepWork
@@ -20649,7 +20683,7 @@ const collectIndexFolderKeys = (rows: readonly SessionSummary[], keys = new Set<
   return keys
 }
 
-const recordKey = (record: SessionRecord): string => sessionKey(record.runtime, record.session.id)
+const recordKey = (record: Pick<SessionRecord, 'runtime' | 'session'>): string => sessionKey(record.runtime, record.session.id)
 /** Whether something in the conversation's queue may go now; a message timed for later is not work yet. */
 const hasDueQueued = (record: SessionRecord, now = Date.now()): boolean =>
   record.queue.messages.some((message) => isDueQueued(message, now))

@@ -82,3 +82,16 @@ test('a test that replaces a function of `node:fs/promises` is seen', async t =>
   t.mock.method(fsPromises, 'lstat', async () => { throw refusal })
   await assert.rejects(lstat('/'), refusal)
 })
+
+test('a new packed app can be discarded from Changes, since it is one file', () => {
+  const dir = tempDir('hd-plain-fs-'), git = (...args: string[]): string => execFileSync('git', ['-C', dir,
+    '-c', 'user.name=Jane Doe', '-c', 'user.email=dev@example.com', ...args], { encoding: 'utf8' })
+  git('init', '-q', '-b', 'main')
+  git('commit', '-qm', 'Start', '--allow-empty')
+  writeFileSync(join(dir, 'app.asar'), 'packed')
+  assert.deepEqual(inElectron(`
+    import { discardFiles } from '${built('git-actions')}'
+    const said = await discardFiles(${JSON.stringify(dir)}, ['app.asar'], async () => {}).catch(error => error.message)
+    console.log(JSON.stringify(said))
+  `), { restored: [], trashed: ['app.asar'] })
+})

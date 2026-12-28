@@ -126,6 +126,7 @@ import {
   type AgentTemplateInfo,
   type InstallInfo,
   type InstallationCheck,
+  type RunsUnseen,
   type RuntimeId,
   type RuntimeInboxEntry,
   type Session,
@@ -250,6 +251,8 @@ import {
 import { readColumnWidths } from '../lib/git-columns'
 import { readSystemNotifications } from '../lib/system-notifications'
 import { indexedSessionLabel, sessionLabel, shortLabel } from '../lib/sessions'
+import { laterSaid, runsCounted } from '../lib/runs-unseen'
+import { asSentence, countOf, namesOfArchived, wentWithPackages, type Archived } from '../lib/archived'
 import { seatLabelsOf } from '../lib/seat-names'
 import { goalRunOf } from '../lib/goal-run'
 import { hasConversation, teamSeats } from '../lib/team-seats'
@@ -444,6 +447,7 @@ import {
   type DraftPlace,
   type Notice,
   type NoticeAction,
+  type ArchivedRunning,
   type PendingApproval,
   type PolicyRule,
   type RouteInfo,
@@ -2319,6 +2323,12 @@ export class AppStore {
           this.#changeHistory(notification.params.upserted, notification.params.removed, notification.params.firstPageCursor)
           // A Team's member and imported history are in no list: their archive is said beside the removal.
           for (const row of [...notification.params.upserted, ...notification.params.removed]) if (row.archived) this.#closeArchiving(sessionKey(row.runtime, row.id))
+          for (const row of notification.params.upserted) if (row.archived === false) this.#leftArchive(sessionKey(row.runtime, row.id))
+          // Archived in another window: what runs for it is known a moment after the row has gone.
+          if ([...notification.params.upserted, ...notification.params.removed].some(row => row.archived)) {
+            clearTimeout(this.#archivedRunningTimer)
+            this.#archivedRunningTimer = setTimeout(() => void this.#readArchivedRunning(), 1_500)
+          }
         }
         if (notification.method === 'session/removed') {
           this.#transcriptChange++
@@ -2405,7 +2415,10 @@ export class AppStore {
           const { incident, key, resolvedByReply } = notification.params
           this.#carryOnChanged(incident, key, undefined, resolvedByReply)
         }
-        if (notification.method === 'session/worktreeKept') this.resultNotice('info', notification.params.message)
+        if (notification.method === 'session/worktreeKept') {
+          const { runtime, sessionId, message, aside } = notification.params
+          this.resultNotice(aside ? 'warning' : 'info', message, aside ? this.#openFolder(runtime, sessionId) : undefined)
+        }
         if (notification.method === 'session/startRecovery/changed') void this.#restoreFailedStarts()
         if (notification.method === 'person/notice') {
           this.#personNotice(notification.params.notice)
@@ -2554,7 +2567,7 @@ export class AppStore {
           this.seatCarryOn.reset()
         } else {
           this.#patch({ status })
-          if (previous !== 'open') void this.#restoreFailedStarts()
+          if (previous !== 'open') { void this.#restoreFailedStarts(); void this.#readArchivedRunning(); void this.#readAside() }
           if (previous === 'reconnecting') {
             this.#invalidateFlowCatalog()
             void this.#negotiateClock()
@@ -3793,6 +3806,31 @@ export class AppStore {
       .catch(error => this.resultNotice('error', describe(error)))
   }
 
+  /** Shows a conversation's worktree in the file browser, wherever its folder stands. */
+  async revealWorktree(runtime: RuntimeId, sessionId: SessionId): Promise<void> {
+    try {
+      await this.transport.request('session/revealWorktree', { runtime, sessionId })
+    } catch (error) {
+      this.resultNotice('error', describe(error))
+    }
+  }
+
+  #openFolder(runtime: RuntimeId, id: SessionId): NoticeAction {
+    return { label: 'Open folder', run: () => void this.revealWorktree(runtime, id) }
+  }
+
+  readonly #asideSaid = new Set<string>()
+  /** Worktrees whose folder could not be put back, also at the last start. Said once in a window. */
+  async #readAside(): Promise<void> {
+    const rows = await this.transport.request('session/worktreesAside', {}).catch(() => null)
+    if (!Array.isArray(rows)) return
+    for (const { runtime, sessionId, title, path, folder } of rows as HostResult<'session/worktreesAside'>) {
+      if (this.#asideSaid.has(folder)) continue
+      this.#asideSaid.add(folder)
+      this.resultNotice('warning', `The worktree${title ? ` of “${title}”` : ''} could not be put back at ${path}, because something else stands there. All its files are in ${folder}.`, this.#openFolder(runtime, sessionId))
+    }
+  }
+
   /** Shows a folder in the OS file browser. The desktop shell supplies the hand-off. */
   async revealWorkspace(path: string): Promise<void> {
     try {
@@ -3884,14 +3922,18 @@ export class AppStore {
   async archiveSessions(
     sessions: readonly SessionSummary[], canArchive: (row: SessionSummary) => boolean = () => true,
   ): Promise<boolean> {
-    const done: SessionSummary[] = []
-    let kept = 0
+    const done: SessionSummary[] = [], running: SessionSummary[] = [], runs: (RunsUnseen | undefined)[] = []
+    const aside: { readonly summary: SessionSummary; readonly said: string }[] = []
+    let kept = 0, went = 0
     let archiveReadFailure: string | undefined
     const one = async (summary: SessionSummary): Promise<void> => {
       if (!canArchive(summary)) return
       try {
         const outcome = await this.#archive(summary.runtime, summary.id)
-        if (outcome?.warning) kept++
+        if (outcome?.aside) aside.push({ summary, said: outcome.warning! })
+        else if (outcome?.warning) kept++
+        if (outcome?.went) went++
+        if (outcome?.running) { running.push(summary); runs.push(outcome.runs) }
         this.#changeHistory([{ ...summary, archived: true }])
         const key = sessionKey(summary.runtime, summary.id)
         // At once: by the end of a long list the person may be somewhere else.
@@ -3912,12 +3954,18 @@ export class AppStore {
         (failed === 1 ? 'The session could not be archived.' : `None of the ${failed} sessions could be archived.`))
       return failed === 0
     }
+    const nameOf = (row: SessionSummary): Archived => ({ runtime: row.runtime, id: row.id, label: sessionLabel(row.title, row.preview) })
+    const all = done.map(nameOf), subject = `archived:${all.length}:${Date.now()}`
+    this.#aboutArchived(subject, all)
     this.resultNotice(failed > 0 ? 'warning' : 'info', [`Archived ${done.length} session${done.length === 1 ? '' : 's'}.`,
       failed > 0 && `${failed} could not be archived.`,
-      kept > 0 && `${kept} worktree${kept === 1 ? '' : 's'} stayed for review.`, archiveReadFailure].filter(Boolean).join(' '), {
+      runsCounted(runs),
+      kept > 0 && `${countOf(kept)} stayed for review.`, went > 0 && wentWithPackages(went), archiveReadFailure].filter(Boolean).join(' '), {
       label: 'Undo',
-      run: () => void (async () => { for (const { id, runtime } of done) await this.#undoArchive(id, runtime) })(),
-    }, this.#inArchive(done.length))
+      run: () => this.#undoArchived(subject),
+    }, this.#inArchive(done.length), subject, running.length === 0 ? undefined : this.#stopAction('Stop', running.map(nameOf), subject))
+    for (const { summary, said } of aside) this.resultNotice('warning', said, this.#openFolder(summary.runtime, summary.id))
+    if (running.length) void this.#readArchivedRunning()
     return failed === 0
   }
 
@@ -7239,13 +7287,127 @@ export class AppStore {
       // And says where it went, with the way there: the row just leaves the
       // list, and a person who did not see the toast's Undo could not tell
       // where the conversation had gone (blind test round 19, G14).
-      this.resultNotice('info', [label ? `Archived "${label}".` : 'Archived.', result?.warning].filter(Boolean).join(' '), {
-        label: 'Undo',
-        run: () => void this.#undoArchive(id, owner),
-      }, this.#inArchive(), `archived:${key}`)
+      this.#sayArchived(label, id, owner, result)
     } catch (error) {
       this.resultNotice('error', describe(error))
     }
+  }
+
+  /** What still goes on for it is said in the same breath, with Stop beside Undo: its row and its pane are gone, so nothing else shows it. */
+  #sayArchived(label: string | undefined, id: SessionId, owner: RuntimeId, result: HostResult<'session/archive'>): void {
+    const subject = `archived:${sessionKey(owner, id)}`, one = { runtime: owner, id, label }
+    this.#aboutArchived(subject, [one])
+    this.resultNotice('info', [label ? `Archived "${label}".` : 'Archived.', result?.running, laterSaid(result?.runs), result?.warning, result?.went].filter(Boolean).join(' '), result?.aside ? this.#openFolder(owner, id) : {
+      label: 'Undo',
+      run: () => void this.#undoArchive(id, owner),
+    }, this.#inArchive(), subject, result?.running ? this.#stopAction('Stop', [one], subject) : undefined)
+    if (result?.running) void this.#readArchivedRunning()
+  }
+
+  /**
+   * What the notices of an archive are about, by their subject. One that is
+   * back in the list, from here or from another window, is taken off, and a
+   * notice about nothing else goes: its Undo is done and its Stop is not for it.
+   */
+  readonly #archiveNotices = new Map<string, Map<SessionKey, Archived>>()
+
+  #aboutArchived(subject: string, rows: readonly Archived[]): void {
+    this.#archiveNotices.set(subject, new Map(rows.map(row => [sessionKey(row.runtime, row.id), row])))
+    // The oldest left the screen long ago.
+    for (const old of [...this.#archiveNotices.keys()].slice(0, -50)) this.#archiveNotices.delete(old)
+  }
+
+  #leftArchive(key: SessionKey): void {
+    for (const [subject, rows] of this.#archiveNotices) {
+      if (!rows.delete(key) || rows.size) continue
+      this.#archiveNotices.delete(subject)
+      this.#withdrawNotice(subject)
+    }
+    if (this.#snapshot.archivedRunning.some(row => sessionKey(row.runtime, row.sessionId) === key)) {
+      this.#patch({ archivedRunning: this.#snapshot.archivedRunning.filter(row => sessionKey(row.runtime, row.sessionId) !== key) })
+    }
+  }
+
+  /** What a notice is about and is not back in the list yet: all that its Undo is for. */
+  #stillArchived(subject: string): readonly Archived[] { return [...this.#archiveNotices.get(subject)?.values() ?? []] }
+
+  #undoArchived(subject: string): void {
+    const rows = this.#stillArchived(subject)
+    void (async () => { for (const { id, runtime } of rows) await this.#undoArchive(id, runtime) })()
+  }
+
+  /** Stop, on a notice. One that is back in the list since is somebody's to go on with, and is left alone. */
+  #stopAction(label: string, running: readonly Archived[], subject: string): NoticeAction {
+    return { label, run: () => {
+      const all = this.#stillArchived(subject), here = new Set(all.map(row => sessionKey(row.runtime, row.id)))
+      const left = running.filter(row => here.has(sessionKey(row.runtime, row.id)))
+      if (left.length) void this.#stopArchived(left, all)
+    } }
+  }
+
+  /** Stop, from the inbox or the row of a worktree it keeps in use. Settles once the desk has answered. */
+  async stopArchived(row: Pick<ArchivedRunning, 'runtime' | 'sessionId' | 'title'>, terminal = false): Promise<void> {
+    const one = { runtime: row.runtime, id: row.sessionId, label: sessionLabel(row.title, null) }
+    this.#withdrawNotice(`archived:${sessionKey(row.runtime, row.sessionId)}`)
+    await this.#stopArchived([one], [one], terminal)
+  }
+
+  /**
+   * Ends what still runs for these and says so in one notice, which first says
+   * that Stop was taken: an agent can need seconds. `all` is everything the
+   * notice was about and is still in the archive: its Restore brings all of it back.
+   * What did not end gets Stop again beside it, except a question that stays:
+   * that is answered in the conversation. `terminal`: all there is to end is a
+   * terminal that runs nothing.
+   */
+  async #stopArchived(running: readonly Archived[], all: readonly Archived[], terminal = false): Promise<void> {
+    const keys = running.map(row => sessionKey(row.runtime, row.id)), subject = `stopped:${Date.now()}:${keys.join(' ')}`
+    if (all.length) this.#aboutArchived(subject, all)
+    for (const key of keys) this.#stopping.add(key)
+    this.#patch({ archivedRunning: this.#snapshot.archivedRunning.map(row => keys.includes(sessionKey(row.runtime, row.sessionId)) ? { ...row, stopping: true } : row) })
+    this.resultNotice('info', terminal ? `Closing the terminal of ${namesOfArchived(running)}…` : `Stopping ${running.length === 1 ? namesOfArchived(running) || 'it' : `${running.length} sessions`}…`, undefined, undefined, subject, undefined, true)
+    const answers = await Promise.all(running.map(({ runtime, id }) => this.transport.request('session/archive', { runtime, sessionId: id, archived: true, stop: true })
+      .then(result => ({ result, error: null }), (error: unknown) => ({ result: null, error: describe(error) }))))
+    for (const key of keys) this.#stopping.delete(key)
+    const which = (test: (at: number) => boolean): readonly Archived[] => running.filter((_, at) => test(at))
+    const failed = which(at => answers[at]!.error !== null), still = which(at => !!answers[at]!.result?.running)
+    const ended = which(at => answers[at]!.error === null && !answers[at]!.result?.running)
+    const again = which(at => answers[at]!.error !== null || !!answers[at]!.result?.running && answers[at]!.result?.runs?.kind !== 'waits')
+    const count = (what: 'went' | 'warning') => answers.filter(({ result }) => result?.[what]).length
+    const named = (rows: readonly Archived[]) => running.length === 1 ? namesOfArchived(rows) || 'It' : namesOfArchived(rows)
+    // Restored meanwhile, all of it: there is nothing left to restore or to stop.
+    const back = this.#archiveNotices.has(subject)
+    const only = running.length === 1 ? answers[0]!.result : null
+    this.resultNotice(failed.length ? 'error' : 'info', [
+      ended.length > 0 && (terminal ? `Closed the terminal of ${namesOfArchived(ended)}.` : running.length === 1 && !namesOfArchived(ended) ? 'Stopped.' : `Stopped ${namesOfArchived(ended)}.`),
+      still.length > 0 && `${named(still)} did not stop yet.`,
+      failed.length > 0 && `${terminal ? `The terminal of ${named(failed)}` : named(failed)} could not be ${terminal ? 'closed' : 'stopped'}. ${asSentence(answers.find(({ error }) => error)!.error!)}`,
+      ...(running.length === 1 ? [still.length > 0 && only?.running, still.length > 0 && laterSaid(only?.runs), only?.warning, only?.went]
+        : [count('went') > 0 && wentWithPackages(count('went')), count('warning') > 0 && `${countOf(count('warning'))} stayed for review.`]),
+    ].filter(Boolean).join(' '), back ? { label: 'Restore', run: () => this.#undoArchived(subject) } : undefined, back ? this.#inArchive(all.length) : undefined, subject,
+      back && again.length ? this.#stopAction('Stop again', again, subject) : undefined)
+    void this.#readArchivedRunning()
+  }
+
+  readonly #stopping = new Set<SessionKey>()
+  #archivedRunningTimer: ReturnType<typeof setTimeout> | undefined
+  #archivedRunningRead = 0
+
+  /**
+   * What still runs for archived conversations: no row and no pane shows them,
+   * so the inbox does, for as long as it is so. Asked again every few seconds
+   * while there is any, and never otherwise.
+   */
+  async #readArchivedRunning(): Promise<void> {
+    clearTimeout(this.#archivedRunningTimer)
+    const mine = ++this.#archivedRunningRead
+    if (this.#snapshot.status !== 'open') return
+    const rows = await this.transport.request('session/archivedRunning', {}).catch(() => null)
+    if (mine !== this.#archivedRunningRead) return
+    if (Array.isArray(rows) && (rows.length || this.#snapshot.archivedRunning.length)) {
+      this.#patch({ archivedRunning: rows.map((row: ArchivedRunning) => ({ ...row, stopping: this.#stopping.has(sessionKey(row.runtime, row.sessionId)) })) })
+    }
+    if (this.#snapshot.archivedRunning.length) this.#archivedRunningTimer = setTimeout(() => void this.#readArchivedRunning(), 5_000)
   }
 
   /** Undo puts the row back where it was seen: a project that left the list with it comes back open. */
@@ -7267,10 +7429,12 @@ export class AppStore {
   async unarchiveSession(id: SessionId, owner: RuntimeId): Promise<boolean> {
     try {
       const result = await this.transport.request('session/archive', { runtime: owner, sessionId: id, archived: false })
+      this.#leftArchive(sessionKey(owner, id))
       if (result?.warning) this.resultNotice('info', result.warning)
       return true
     } catch (error) {
-      this.resultNotice('error', describe(error))
+      const aside = (error as { code?: unknown } | null)?.code === 'worktreeAside'
+      this.resultNotice('error', describe(error), aside ? this.#openFolder(owner, id) : undefined)
       return false
     }
   }
@@ -14003,7 +14167,7 @@ export class AppStore {
     this.resultNotice(level, message, action)
   }
 
-  resultNotice(level: NoticeLevel, message: string, action?: NoticeAction, place?: Notice['place'], subject?: string): void {
+  resultNotice(level: NoticeLevel, message: string, action?: NoticeAction, place?: Notice['place'], subject?: string, stop?: NoticeAction, working = false): void {
     // The same failure often reaches us twice — once as the turn's error and
     // once as the runtime's error notification. One toast is information;
     // two identical toasts is a bug report about the toasts. A toast that
@@ -14028,8 +14192,10 @@ export class AppStore {
       message,
       at: now,
       ...(action ? { action } : {}),
+      ...(stop ? { stop } : {}),
       ...(place ? { place } : {}),
       ...(subject ? { subject } : {}),
+      ...(working ? { working: true as const } : {}),
     }
     this.#patch({ notices: [...this.#snapshot.notices.slice(-4), notice] })
   }

@@ -51,19 +51,35 @@ export const HARDENED_GIT_CONFIG: readonly string[] = [
 const run = promisify(execFile)
 type ReadOptions = { readonly env?: NodeJS.ProcessEnv; readonly signal?: AbortSignal }
 
-/** Configuration is read as Git sees it, including included and global drivers. */
-export const gitFiltersOff = async (cwd: string, options: ReadOptions = {}): Promise<string[]> => {
-  let listed: string
+/** The names of the settings that match, as Git sees them: included files and the person's own as well. */
+const settingNames = async (cwd: string, pattern: string, options: ReadOptions): Promise<string[]> => {
   try {
-    listed = (await run('git', ['-C', cwd, ...HARDENED_GIT_CONFIG,
-      'config', '--null', '--name-only', '--get-regexp', '^filter\\.',
-    ], { ...options, timeout: 20_000, maxBuffer: 1024 * 1024 })).stdout
+    return (await run('git', ['-C', cwd, ...HARDENED_GIT_CONFIG,
+      'config', '--null', '--name-only', '--get-regexp', pattern,
+    ], { ...options, timeout: 20_000, maxBuffer: 1024 * 1024 })).stdout.split('\0').filter(Boolean)
   } catch (error) {
     if ((error as { code?: unknown }).code === 1) return [] // no matching settings
     throw error
   }
+}
+
+/** The repository's own commands off, for a write the host starts by itself. */
+export const gitCommandsOff = async (cwd: string, options: ReadOptions = {}): Promise<string[]> =>
+  commandsOff(await settingNames(cwd, COMMANDS, options))
+const COMMANDS = '^hook\\.'
+const commandsOff = (keys: readonly string[]): string[] => {
+  const names = new Set(keys.filter(key => key.startsWith('hook.') && key.lastIndexOf('.') > 'hook.'.length).map(key => key.slice('hook.'.length, key.lastIndexOf('.'))))
+  // -c splits at the first equals sign, as for the filters below.
+  if ([...names].some(name => name.includes('='))) throw new Error('This git command name cannot be disabled for an automatic write.')
+  return [...names].flatMap(name => ['-c', `hook.${name}.enabled=false`])
+}
+
+/** Configuration is read as Git sees it, including included and global drivers. */
+export const gitFiltersOff = async (cwd: string, options: ReadOptions = {}): Promise<string[]> => filtersOff(await settingNames(cwd, FILTERS, options))
+const FILTERS = '^filter\\.'
+const filtersOff = (keys: readonly string[]): string[] => {
   const drivers = new Set<string>()
-  for (const key of listed.split('\0').filter(Boolean)) {
+  for (const key of keys.filter(key => key.startsWith('filter.'))) {
     const last = key.lastIndexOf('.')
     if (last >= 'filter.'.length) {
       const name = key.slice('filter.'.length, last)
@@ -104,10 +120,11 @@ export const gitMergeDriversOff = async (cwd: string, options: ReadOptions = {})
 }
 
 /** Automatic mutations keep their existing runner and configured-filter refusals. */
-export const automaticMutationConfig = async (cwd: string, args: readonly string[], options: ReadOptions = {}): Promise<readonly string[]> =>
-  args.includes('worktree') && args.includes('remove')
-    ? [...HARDENED_GIT_CONFIG, ...await gitFiltersOff(cwd, options)]
-    : HARDENED_GIT_CONFIG
+export const automaticMutationConfig = async (cwd: string, args: readonly string[], options: ReadOptions = {}): Promise<readonly string[]> => {
+  if (!args.includes('worktree') || !args.includes('remove')) return HARDENED_GIT_CONFIG
+  const keys = await settingNames(cwd, `${FILTERS}|${COMMANDS}`, options)
+  return [...HARDENED_GIT_CONFIG, ...commandsOff(keys), ...filtersOff(keys)]
+}
 /** Read the configured destination without applying url.* rewrite rules. */
 export const rawPushUrl = async (cwd: string, remote: string): Promise<string> => {
   const read = async (key: string) => {

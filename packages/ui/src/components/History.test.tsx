@@ -328,6 +328,25 @@ it('keeps loaded history and scroll when chat ownership changes', async () => {
   expect(scroll.scrollTop).toBe(0)
 })
 
+it('says Reading only the first time: a later read leaves the page as it is', async () => {
+  for (const rows of [[row('Imported')], []]) {
+    let snapshot = { ...emptySnapshot(), runtimes: [info], historyImports: { [info.id]: done }, historyRevision: 1 }, answer!: (page: unknown) => void
+    const listeners = new Set<() => void>()
+    const listing = vi.fn(async (method: string) => method === 'history/list' ? new Promise(resolve => { answer = resolve }) : null)
+    const store = { getSnapshot: () => snapshot, subscribe: (tell: () => void) => { listeners.add(tell); return () => listeners.delete(tell) },
+      loadHistoryImport: vi.fn(async () => {}), transport: { request: listing } } as unknown as AppStore
+    await act(async () => root.render(<StoreProvider store={store}><HistorySection onOpen={onOpen} onOpenAgent={onOpenAgent} /></StoreProvider>))
+    expect(box.textContent).toContain('Reading history…')
+    await act(async () => answer({ data: rows, nextCursor: null }))
+    const before = box.textContent
+    expect(before).not.toContain('Reading history…')
+    await act(async () => { snapshot = { ...snapshot, historyRevision: 2 }; listeners.forEach(tell => tell()) })
+    expect(box.textContent).toBe(before)
+    act(() => root.unmount())
+    root = createRoot(box)
+  }
+})
+
 it.each(['chat only', 'ordinary row', 'workspace'] as const)('filters a nested managed chat by cwd while retaining %s project evidence', async evidence => {
   const store = new AppStore('ws://localhost:0/')
   const nested = '/work/project/chats/a'

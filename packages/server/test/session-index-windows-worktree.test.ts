@@ -82,7 +82,7 @@ test('Windows worktree ownership recognizes live folder aliases and their subfol
   assert.equal(index.worktreeInUse(path), false)
   index.upsert(summary('open', 'c:\\Desk\\X'), { origin: 'imported' })
   assert.equal(index.worktreeInUse(path), true)
-  await assert.rejects(new SessionWorktrees(index, root, () => false).preview(runtime, id), /A conversation still uses this worktree/)
+  await assert.rejects(new SessionWorktrees(index, root, () => []).preview(runtime, id), /A conversation still uses this worktree/)
   index.setArchived(runtime, sessionId('open'), true)
   assert.equal(index.worktreeInUse(path), false)
   index.upsert(summary('subfolder', 'C:\\desk\\x\\src'), { origin: 'imported' })

@@ -21,8 +21,10 @@ const keptWorktrees = [
 const StorageFrame = ({ scene }: { scene: string }) => {
   const own = useMemo(() => {
     const store = previewStore({ runtimes: [alpha], activeRuntime: alpha.id, workspaces: [], accountsByRuntime: {}, history: [] })
-    const usage: StorageUsage = { database: { bytes: 148 * 1024 ** 2, computing: false }, snapshots: { count: 3, bytes: 420 * 1024 ** 2, computing: false },
-      cachedPreviews: { count: 18, bytes: 86 * 1024 ** 2 }, worktrees: { count: 24, bytes: 8.6 * 1024 ** 3, kept: 2, computing: scene === 'measuring' } }
+    const usage: StorageUsage = { database: { bytes: 148 * 1024 ** 2 },
+      snapshots: { count: 3, bytes: 420 * 1024 ** 2, files: ['2026-10-09', '2026-10-08', '2026-10-07'].map(day => ({ name: `sessions-${day}.sqlite`, bytes: 140 * 1024 ** 2 })) },
+      cachedPreviews: { count: 18, bytes: 86 * 1024 ** 2 },
+      worktrees: { count: 24, bytes: 8.6 * 1024 ** 3, kept: 14, computing: scene === 'measuring', unmeasured: scene === 'measuring' ? 3 : 0, sizes: [] } }
     store.subscribeStorageUsage = () => () => {}
     const original = store.transport.request
     store.transport.request = (async (method, params) => {

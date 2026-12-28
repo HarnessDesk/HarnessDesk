@@ -1717,6 +1717,17 @@ pre.mono:not([data-block])[data-wrap] {
   min-width: 0;
 }
 
+/* A record's name comes first. Chips that no longer fit beside it wrap below. */
+.rowRecord .rowTitleWithChip {
+  flex-wrap: wrap;
+  row-gap: var(--hd-space-1);
+}
+
+.rowRecord .rowTitleChip {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
 .rowTitleChip {
   flex: none;
   display: inline-flex;
