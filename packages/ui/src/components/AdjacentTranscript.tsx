@@ -6,6 +6,7 @@ import { fileLink } from '../lib/file-link'
 import { useSnapshot, useStore } from '../state/context'
 import { activeLineage, ConversationHistory } from './ConversationHistory'
 import { ItemView, ReadOnlyTranscript } from './Items'
+import { MissingFromCopy } from './MissingFromCopy'
 
 /** The shared transcript items, without the conversation's composer or controls. */
 export const AdjacentTranscript = ({ session }: { session: Session }) => {
@@ -73,6 +74,7 @@ export const AdjacentTranscript = ({ session }: { session: Session }) => {
         {index > 0 && <Separator />}
         {turn.items.map(item => <ItemView key={item.id} item={item} root={session.cwd} sentAt={turn.startedAt ?? undefined} />)}
       </div>)}
+      <MissingFromCopy sessionKey={identity} />
       </div>
     </ConversationThread></ConversationShell>
   </ReadOnlyTranscript>

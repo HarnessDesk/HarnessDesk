@@ -132,10 +132,10 @@ it.each([['wrong-generation', true], ['other-memory', true], ['out-of-order', tr
     handlers.onEvent(runtime, failure === 'other-memory' ? { type: 'session/memory', sessionId: first, enabled: true } : { type: 'session/title', sessionId: first, title: 'Synthetic title' }, { ...fence, sequence: 2, revision: 2 })
     handlers.onEvent(runtime, { type: 'turn/started', sessionId: first, turn: started }, { ...fence, sequence: failure === 'out-of-order' ? 2 : failure === 'sequence-gap' ? 4 : 3, revision: failure === 'out-of-order' ? 2 : failure === 'sequence-gap' ? 4 : 3 })
     if (failure === 'diff-left-out') handlers.onEvent(runtime, { type: 'turn/diff', sessionId: first, turnId: turn, diff: 'Synthetic diff' }, { ...fence, sequence: 4, revision: 4 })
-    release({ session: updated, watermark: { ...fence, generation: failure === 'wrong-generation' ? 'other' : fence.generation, sequence: 5, revision: 5 }, identity: digest(updated) })
+    release({ session: updated, watermark: { ...fence, generation: failure === 'wrong-generation' ? 'other' : fence.generation, sequence: failure === 'missing-turn' ? 3 : 5, revision: failure === 'missing-turn' ? 3 : 5 }, identity: digest(updated) })
     await Promise.resolve()
-    await store.restoreTranscript(runtime, first) // settle any response started before the final event
-    expect(await store.restoreTranscript(runtime, first)).toBe(opened)
+    await store.restoreTranscript(runtime, first, false) // settle any response started before the final event
+    expect(await store.restoreTranscript(runtime, first, false)).toBe(opened)
     expect(store.getSnapshot().sessions.get(key)).toMatchObject({ itemsLoaded: opened, turns: !opened ? [] : failure === 'diff-left-out' ? [{ ...started, diff: 'Synthetic diff' }] : updated.turns })
   },
 )
@@ -160,7 +160,7 @@ it('does not retire captured item order when a covering snapshot reverses it', a
   expect(await store.unloadTranscript(runtime, first)).toBe(true)
   handlers.onEvent(runtime, { type: 'turn/started', sessionId: first, turn }, { ...fence, sequence: 2, revision: 2 })
   release({ session: reversed, watermark: { ...fence, sequence: 2, revision: 2 }, identity: digest(reversed) })
-  expect(await store.restoreTranscript(runtime, first)).toBe(false)
+  expect(await store.restoreTranscript(runtime, first, false)).toBe(false)
   expect(store.getSnapshot().sessions.get(key)).toMatchObject({ itemsLoaded: false, turns: [] })
 })
 
@@ -202,7 +202,7 @@ it('does not mistake text already in the released body for a newly observed delt
   expect(await store.unloadTranscript(runtime, first)).toBe(true)
   handlers.onEvent(runtime, { type: 'item/delta', sessionId: first, turnId: turnId('turn'), itemId: itemId('item'), delta: { kind: 'assistantText', text: 'echo' } }, { ...fence, sequence: 2, revision: 2 })
   release({ session: original, watermark: { ...fence, sequence: 2, revision: 2 }, identity: digest(original) })
-  expect(await store.restoreTranscript(runtime, first)).toBe(false)
+  expect(await store.restoreTranscript(runtime, first, false)).toBe(false)
   expect(store.getSnapshot().sessions.get(key)).toMatchObject({ itemsLoaded: false, turns: [] })
 })
 
@@ -224,7 +224,7 @@ it('does not replace the original released history with only a newly observed tu
   expect(await store.unloadTranscript(runtime, first)).toBe(true)
   handlers.onEvent(runtime, { type: 'turn/started', sessionId: first, turn }, { ...fence, sequence: 2, revision: 2 })
   release({ session: truncated, watermark: { ...fence, sequence: 2, revision: 2 }, identity: digest(truncated) })
-  expect(await store.restoreTranscript(runtime, first)).toBe(false)
+  expect(await store.restoreTranscript(runtime, first, false)).toBe(false)
   expect(store.getSnapshot().sessions.get(key)).toMatchObject({ itemsLoaded: false, turns: [] })
 })
 
@@ -333,7 +333,7 @@ it.each(['key-order', 'array-order'] as const)('uses canonical wire equality for
   handlers.onEvent(runtime, { type: 'session/started', session: original });expect(await store.unloadTranscript(runtime, first)).toBe(true)
   handlers.onEvent(runtime, { type: 'session/started', session: observed }, { ...fence, sequence: 2, revision: 2 })
   release({ session: snapshot, watermark: { ...fence, sequence: 2, revision: 2 }, identity: digest(snapshot) })
-  expect(await store.restoreTranscript(runtime, first)).toBe(kind === 'key-order')
+  expect(await store.restoreTranscript(runtime, first, false)).toBe(kind === 'key-order')
   expect(store.getSnapshot().sessions.get(key)?.itemsLoaded).toBe(kind === 'key-order')
 })
 
@@ -429,10 +429,12 @@ it.each([
   handlers.onEvent(runtime, { type: 'turn/started', sessionId: first, turn: { id: tid, status: 'inProgress', items: [] } }, { ...fence, sequence: 2, revision: 2 })
   handlers.onEvent(runtime, { type: 'item/started', sessionId: first, turnId: tid, item: initial }, { ...fence, sequence: 3, revision: 3 })
   handlers.onEvent(runtime, { type: 'item/delta', sessionId: first, turnId: tid, itemId: iid, delta: fixture.delta as ItemDelta }, { ...fence, sequence: 4, revision: 4 })
-  await store.restoreTranscript(runtime, first)
-  expect(await store.restoreTranscript(runtime, first)).toBe(fixture.nothingToLose ?? false)
+  await store.restoreTranscript(runtime, first, false)
+  expect(await store.restoreTranscript(runtime, first, false)).toBe(fixture.nothingToLose ?? false)
   expect(store.getSnapshot().sessions.get(key)?.itemsLoaded).toBe(fixture.nothingToLose ?? false)
   handlers.onEvent(runtime, { type: 'item/completed', sessionId: first, turnId: tid, item: completed }, { ...fence, sequence: 5, revision: 5 })
+  await store.restoreTranscript(runtime, first)
+  expect(store.getSnapshot().missingFromCopy.size).toBe(0)
   await vi.waitFor(() => expect(store.getSnapshot().sessions.get(key)?.turns).toEqual(updated.turns))
 })
 
@@ -448,7 +450,7 @@ it('keeps a mismatched item completion and preceding reasoning delta protected',
   handlers.onEvent(runtime, { type: 'turn/started', sessionId: first, turn: { id: tid, status: 'inProgress', items: [] } }, { ...fence, sequence: 2, revision: 2 })
   handlers.onEvent(runtime, { type: 'item/delta', sessionId: first, turnId: tid, itemId: iid, delta: { kind: 'reasoningSummary', index: 0, text: 'Synthetic' } }, { ...fence, sequence: 3, revision: 3 })
   handlers.onEvent(runtime, { type: 'item/completed', sessionId: first, turnId: tid, item }, { ...fence, sequence: 4, revision: 4 })
-  await store.restoreTranscript(runtime, first); expect(await store.restoreTranscript(runtime, first)).toBe(false)
+  await store.restoreTranscript(runtime, first, false); expect(await store.restoreTranscript(runtime, first, false)).toBe(false)
   expect(store.getSnapshot().sessions.get(key)).toMatchObject({ itemsLoaded: false, turns: [] })
 })
 
@@ -495,7 +497,7 @@ it('does not treat turn completion as a rich item completion barrier', async () 
   handlers.onEvent(runtime, { type: 'turn/started', sessionId: first, turn: { id: tid, status: 'inProgress', items: [] } }, { ...fence, sequence: 2, revision: 2 })
   handlers.onEvent(runtime, { type: 'item/delta', sessionId: first, turnId: tid, itemId: iid, delta: { kind: 'reasoningSummary', index: 0, text: 'old' } }, { ...fence, sequence: 3, revision: 3 })
   handlers.onEvent(runtime, { type: 'turn/completed', sessionId: first, turn: updated.turns[0]! }, { ...fence, sequence: 4, revision: 4 })
-  await store.restoreTranscript(runtime, first); expect(await store.restoreTranscript(runtime, first)).toBe(false)
+  await store.restoreTranscript(runtime, first, false); expect(await store.restoreTranscript(runtime, first, false)).toBe(false)
   expect(store.getSnapshot().sessions.get(key)?.itemsLoaded).toBe(false)
 })
 
@@ -510,7 +512,7 @@ it('protects an old replay item when the later delta has a different family', as
   handlers.onEvent(runtime, { type: 'session/started', session: original }, { ...fence, sequence: 2, revision: 2 })
   handlers.onEvent(runtime, { type: 'item/delta', sessionId: first, turnId: tid, itemId: iid, delta: { kind: 'reasoningSummary', index: 0, text: 'Synthetic conflict' } }, { ...fence, sequence: 3, revision: 3 })
   handlers.onEvent(runtime, { type: 'item/completed', sessionId: first, turnId: tid, item: { id: iid, type: 'reasoning', summary: ['Synthetic conflict'], content: [] } }, { ...fence, sequence: 4, revision: 4 })
-  await store.restoreTranscript(runtime, first); expect(await store.restoreTranscript(runtime, first)).toBe(false)
+  await store.restoreTranscript(runtime, first, false); expect(await store.restoreTranscript(runtime, first, false)).toBe(false)
   expect(store.getSnapshot().sessions.get(key)?.itemsLoaded).toBe(false)
 })
 
@@ -543,7 +545,7 @@ it.each(['item-start', 'item-complete', 'turn-complete', 'session-replay'] as co
   if (kind === 'item-start' || kind === 'item-complete') handlers.onEvent(runtime, { type: kind === 'item-start' ? 'item/started' : 'item/completed', sessionId: first, turnId: tid, item: command }, { ...fence, sequence: 3, revision: 3 })
   else if (kind === 'turn-complete') handlers.onEvent(runtime, { type: 'turn/completed', sessionId: first, turn: final }, { ...fence, sequence: 3, revision: 3 })
   else handlers.onEvent(runtime, { type: 'session/started', session: updated }, { ...fence, sequence: 3, revision: 3 })
-  await store.restoreTranscript(runtime, first); expect(await store.restoreTranscript(runtime, first)).toBe(false)
+  await store.restoreTranscript(runtime, first, false); expect(await store.restoreTranscript(runtime, first, false)).toBe(false)
   expect(store.getSnapshot().sessions.get(key)?.itemsLoaded).toBe(false)
 })
 
@@ -620,7 +622,7 @@ it.each(['notice', 'existing preview'] as const)('compares the notices of a copy
   handlers.onEvent(runtime, { type: 'turn/started', sessionId: first, turn: { ...added, status: 'inProgress' } }, { ...fence, sequence: 3, revision: 3 })
   handlers.onEvent(runtime, { type: 'turn/completed', sessionId: first, turn: added }, { ...fence, sequence: 4, revision: 4 })
   resolve({ session: updated, watermark: { ...fence, sequence: 4, revision: 4 }, identity: digest(updated) })
-  expect(await store.restoreTranscript(runtime, first)).toBe(mismatch === 'existing preview')
+  expect(await store.restoreTranscript(runtime, first, false)).toBe(mismatch === 'existing preview')
   expect(store.getSnapshot().sessions.get(key)?.itemsLoaded).toBe(mismatch === 'existing preview')
 })
 
@@ -642,8 +644,8 @@ const turnElsewhere = async (events: readonly AgentEvent[], amend: (kept: Sessio
   expect(await store.unloadTranscript(runtime, first)).toBe(true)
   events.forEach((event, at) => handlers.onEvent(runtime, event, { ...fence, sequence: at + 2, revision: at + 2 }))
   release(covering)
-  await store.restoreTranscript(runtime, first) // settle the read the first event asked for
-  return { opened: await store.restoreTranscript(runtime, first), kept, held: () => store.getSnapshot().sessions.get(key) }
+  await store.restoreTranscript(runtime, first, false) // settle the read the first event asked for
+  return { opened: await store.restoreTranscript(runtime, first, false), kept, store, held: () => store.getSnapshot().sessions.get(key) }
 }
 const ranTurn = (...middle: AgentEvent[]): AgentEvent[] => [
   { type: 'turn/started', sessionId: first, turn: { id: turnId('new'), status: 'inProgress', items: [] } }, ...middle]
@@ -657,6 +659,7 @@ it.each<[string, AgentEvent[]]>([
   ['whose closing summary times the answer a moment later', ranTurn(about('item/completed', answer('Answer', { completedAt: 5 })), endedTurn(answer('Answer', { completedAt: 6 })))],
   ['whose closing summary has more than was streamed', ranTurn(about('item/completed', answer('Answer', { completedAt: 5 })), endedTurn(answer('Answer', { completedAt: 6 }), { id: itemId('more'), type: 'assistantMessage', text: 'More' }))],
   ['whose answer is completed only by its closing summary', ranTurn(about('item/started', answer('')), said('Ans'), said('wer'), endedTurn(answer('Answer')))],
+  ['whose closing summary has more, and the answer without its last line break', ranTurn(about('item/started', answer('')), said('Answer\n'), endedTurn(answer('Answer'), { id: itemId('more'), type: 'assistantMessage', text: 'More' }))],
   ['whose thinking is completed only by its closing summary', ranTurn(about('item/started', thought()), { type: 'item/delta', sessionId: first, turnId: turnId('new'), itemId: itemId('thought'), delta: { kind: 'reasoningText', index: 0, text: 'Thought' } }, endedTurn(thought({ content: ['Thought'] })))],
 ])('opens with the newer messages after a turn elsewhere %s', async (_name, events) => {
   const { opened, kept, held } = await turnElsewhere(events)
@@ -830,8 +833,9 @@ it('opens a renamed chat whose items another read named otherwise, and refuses i
   const reworded = (text: string): Session => ({ ...body(first), title: 'Renamed', turns: [{ id: turnId('old'), status: 'completed', items: [{ id: itemId('item-1'), type: 'assistantMessage', text }] }] })
   const here = await unloaded(nth => again(nth === 1 ? 'Other' : 'Saved'))
   here.emit({ type: 'session/title', sessionId: first, title: 'Renamed' }, 2)
-  expect(await here.store.restoreTranscript(runtime, first)).toBe(false)
+  expect(await here.store.restoreTranscript(runtime, first, false)).toBe(false)
   expect(await here.store.restoreTranscript(runtime, first)).toBe(true)
+  expect(here.store.getSnapshot().missingFromCopy.size).toBe(0)
   expect(here.held()).toMatchObject({ title: 'Renamed', turns: [{ id: 'old', items: [{ id: 'item-1', text: 'Saved' }] }] })
 })
 
@@ -881,4 +885,198 @@ it('keeps the words that a running turn wrote while the chat was still opening',
   here.emit(said(' three'))
   await here.opening
   expect(here.held()?.turns.at(-1)).toMatchObject({ id: 'new', status: 'inProgress', items: [{ text: 'One two three' }] })
+})
+
+const tick = () => new Promise(resolve => setTimeout(resolve))
+
+it('asks once for a refused copy while its turn runs, once more when it has ended, and again when somebody asks', async () => {
+  const here: Awaited<ReturnType<typeof unloaded>> = await unloaded(() => here.copy({ ...here.original, turns: [{ ...here.original.turns[0]!, items: [answer('Other')] }] }, sequence))
+  let sequence = 1
+  const tell = async (event: AgentEvent) => { here.emit(event, ++sequence); await tick() }
+  for (const event of ranTurn(about('item/started', answer('')))) await tell(event)
+  for (let word = 0; word < 100; word++) await tell(said('word '))
+  here.handlers.onNotification({ method: 'session/cache-invalidated', params: { runtime, sessionId: first, watermark: { ...fence, sequence: ++sequence, revision: sequence } } })
+  await tick()
+  expect(here.asked()).toBe(1)
+  await tell(endedTurn())
+  await tell({ type: 'session/status', sessionId: first, status: { type: 'idle' } })
+  expect(here.asked()).toBe(2)
+  await here.store.restoreTranscript(runtime, first)
+  expect(here.asked()).toBe(3)
+})
+
+it('asks once more when the turn ended while a copy that is refused was on its way', async () => {
+  let release!: () => void
+  const slow = new Promise<void>(resolve => { release = resolve })
+  const here: Awaited<ReturnType<typeof unloaded>> = await unloaded(async nth => {
+    if (nth === 1) { await slow; return here.copy({ ...here.original, turns: [] }, 4) }
+    return here.copy(reduceAll(here.original, events), 4)
+  })
+  const events = [...ranTurn(about('item/completed', answer('Answer'))), endedTurn()]
+  events.forEach((event, at) => here.emit(event, at + 2))
+  release()
+  await vi.waitFor(() => expect(here.held()?.turns).toMatchObject([{ id: 'old' }, { id: 'new', items: [{ text: 'Answer' }] }]))
+  expect(here.asked()).toBe(2)
+})
+
+it('goes on asking while the host has no settled copy to give', async () => {
+  const here: Awaited<ReturnType<typeof unloaded>> = await unloaded(nth => nth < 4 ? null : here.copy(reduceAll(here.original, events), 4))
+  const events = [...ranTurn(about('item/completed', answer('Answer'))), endedTurn()]
+  for (const [at, event] of events.entries()) { here.emit(event, at + 2); await tick() }
+  expect(here.held()?.itemsLoaded).toBe(false)
+  here.handlers.onNotification({ method: 'session/cache-invalidated', params: { runtime, sessionId: first, watermark: { ...fence, sequence: 4, revision: 4 } } })
+  await vi.waitFor(() => expect(here.held()?.itemsLoaded).toBe(true))
+})
+
+const calling = (more: object = {}) => ({ ...called({ status: 'inProgress', args: null, ...more }), id: itemId('command') }) as AgentItem
+const changed = (diff: string): AgentItem => ({ id: itemId('command'), type: 'fileChange', status: 'completed', changes: [{ path: '/example/a', kind: { type: 'update' }, diff }] })
+const reply = (text: string) => ({ args: { command: 'synthetic' }, result: [{ type: 'text', text }] })
+const chunk = (text: string): AgentEvent => ({ type: 'item/delta', sessionId: first, turnId: turnId('new'), itemId: itemId('command'), delta: { kind: 'commandOutput', stream: 'stdout', chunk: text } })
+
+it.each<[string, AgentEvent[]]>([
+  ['a command', [about('item/started', calling()), about('item/started', lookedUp('')), about('item/completed', lookedUp('Output'))]],
+  ['a command that prints what the call had answered', [about('item/started', calling(reply('```console\nOutput\n```'))), about('item/completed', lookedUp('Output'))]],
+  ['a file change', [about('item/started', calling()), about('item/completed', changed('+new'))]],
+  ['a file change, after a reply that no file change shows', [about('item/completed', calling(reply('The file was updated'))), about('item/completed', changed('+new'))]],
+  ['a command and then a file change', [about('item/started', calling()), about('item/started', lookedUp('')), about('item/completed', changed('+new'))]],
+  ['a command, and back to a call that holds its output', [about('item/completed', lookedUp('Output')), about('item/completed', calling(reply('Output')))]],
+])('opens a chat where one item was told as a tool call and then as %s', async (_name, events) => {
+  const { opened, kept, held } = await turnElsewhere(ranTurn(...events, endedTurn()))
+  expect(opened).toBe(true)
+  expect(held()?.turns).toEqual(kept.turns)
+})
+
+it.each<[string, AgentEvent[], AgentItem]>([
+  ['the kind told last', [about('item/started', calling()), about('item/completed', lookedUp('Output'))], calling()],
+  ['the content told last', [about('item/started', calling()), about('item/completed', lookedUp('Output'))], lookedUp('')],
+  ['the content told first', [about('item/completed', calling(reply('Reply'))), about('item/completed', lookedUp('Output'))], lookedUp('Output')],
+  ['words added as another kind', [about('item/started', calling()), chunk('Output')], calling()],
+])('refuses a copy of an item told as two kinds that lacks %s', async (_name, events, item) => {
+  const { opened } = await turnElsewhere(ranTurn(...events, endedTurn()), kept => ({ ...kept, turns: kept.turns.map(turn => turn.id === turnId('new') ? { ...turn, items: [item] } : turn) }))
+  expect(opened).toBe(false)
+})
+
+const taken = (text: string): AgentItem => ({ id: itemId(`asked-${text}`), type: 'userMessage', content: [{ type: 'text', text }] })
+const wholeTurn = (id: string, question: string, text: string): AgentEvent[] => {
+  const turn = turnId(id)
+  return [{ type: 'turn/started', sessionId: first, turn: { id: turn, status: 'inProgress', items: [] } }, { type: 'item/completed', sessionId: first, turnId: turn, item: { ...taken(question), id: itemId(`${id}-asked`) } as AgentItem },
+    { type: 'item/completed', sessionId: first, turnId: turn, item: { id: itemId(`${id}-answer`), type: 'assistantMessage', text } }, { type: 'turn/completed', sessionId: first, turn: { id: turn, status: 'completed', items: [] } }]
+}
+const without = (session: Session, ...ids: string[]): Session => ({ ...session, turns: session.turns.filter(turn => !ids.includes(turn.id)) })
+
+it.each(['Fixed', 'Typo'])('opens a chat whose message was taken back and sent again as "%s" while its copy was slow', async again => {
+  const one = wholeTurn('typo', 'Typo', 'First'), original: Session = { ...body(first), turns: [{ id: turnId('old'), status: 'completed', items: [{ id: itemId('old'), type: 'assistantMessage', text: 'Saved' }] }] }
+  const { opened, kept, held } = await turnElsewhere([...one, { type: 'session/started', session: original }, ...wholeTurn('sent', again, 'Second')])
+  expect(opened).toBe(true)
+  expect(held()?.turns).toEqual(kept.turns)
+  expect(kept.turns.map(turn => turn.id)).toEqual(['old', 'sent'])
+})
+
+it.each<[string, AgentEvent[], string[], boolean]>([
+  ['a turn it held', [], ['old'], true],
+  ['a turn it had heard', wholeTurn('typo', 'Typo', 'First'), ['typo'], true],
+])('opens a chat after this window slept while %s was taken back', async (_name, before, gone) => {
+  const here: Awaited<ReturnType<typeof unloaded>> = await unloaded(nth => nth < 2 && before.length ? null : here.copy(now, 20))
+  const status: AgentEvent = { type: 'session/status', sessionId: first, status: { type: 'idle' } }
+  const later = wholeTurn('later', 'Later', 'Last')
+  const now = without(reduceAll(here.original, [...before, ...later]), ...gone)
+  before.forEach((event, at) => here.emit(event, at + 2))
+  await tick()
+  here.handlers.onStatus('reconnecting'); here.handlers.onStatus('open')
+  here.emit(status, 20)
+  expect(await here.store.restoreTranscript(runtime, first)).toBe(true)
+  expect(here.held()?.turns).toEqual(now.turns)
+  expect(here.store.getSnapshot().missingFromCopy.size).toBe(0)
+})
+
+it('opens a chat after a turn it had heard was taken back while this window slept, though nothing was said since', async () => {
+  const before = wholeTurn('typo', 'Typo', 'First')
+  const here: Awaited<ReturnType<typeof unloaded>> = await unloaded(nth => nth === 1 ? null : here.copy(here.original, 9))
+  before.forEach((event, at) => here.emit(event, at + 2))
+  await tick()
+  here.handlers.onStatus('reconnecting'); here.handlers.onStatus('open')
+  expect(await here.store.restoreTranscript(runtime, first)).toBe(true)
+  expect(here.store.getSnapshot().missingFromCopy.size).toBe(0)
+})
+
+it.each<[string, (turn: Session['turns'][number]) => Session['turns'][number]]>([
+  ['lost a message of a turn it still names', turn => ({ ...turn, items: turn.items.slice(0, 1) })],
+  ['lost the question of a turn it names otherwise', turn => ({ ...turn, id: turnId('renamed'), items: turn.items.slice(1).map(item => ({ ...item, id: itemId('renamed') })) })],
+])('says so after a sleep when the copy %s', async (_name, damage) => {
+  const before = wholeTurn('typo', 'Typo', 'First')
+  const here: Awaited<ReturnType<typeof unloaded>> = await unloaded(nth => { const whole = reduceAll(here.original, before); return nth === 1 ? null : here.copy({ ...whole, turns: whole.turns.map(turn => turn.id === 'typo' ? damage(turn) : turn) }, 20) })
+  before.forEach((event, at) => here.emit(event, at + 2))
+  await tick()
+  here.emit({ type: 'session/status', sessionId: first, status: { type: 'idle' } }, 20)
+  await tick()
+  expect(here.held()?.itemsLoaded).toBe(false)
+  expect(await here.store.restoreTranscript(runtime, first)).toBe(true)
+  expect(here.store.getSnapshot().missingFromCopy.size).toBe(1)
+})
+
+/** The unloaded chat again, with a turn as the test wants it. */
+const unloadedAs = async (held: Session['turns'][number], copied: Session['turns'][number]) => {
+  const original: Session = { ...body(first), turns: [held] }, now: Session = { ...body(first), turns: [copied] }, store = new AppStore('ws://localhost:0/')
+  let asked = 0
+  await store.disableTranscriptCache()
+  vi.spyOn(store.transport, 'request').mockImplementation((async (method: string) => method === 'session/prepare-eviction' ? { ...fence, identity: digest(original) } :
+    method !== 'session/cache-snapshot' ? null : ++asked === 1 ? { session: original, watermark: fence, identity: digest(original) } : { session: now, watermark: { ...fence, sequence: 2, revision: 2 }, identity: digest(now) }) as never)
+  const handlers = (store.transport as unknown as { handlers: TransportEvents }).handlers
+  handlers.onEvent(runtime, { type: 'session/started', session: original })
+  expect(await store.unloadTranscript(runtime, first)).toBe(true)
+  handlers.onEvent(runtime, { type: 'session/status', sessionId: first, status: { type: 'idle' } }, { ...fence, sequence: 2, revision: 2 })
+  return store.restoreTranscript(runtime, first, false)
+}
+const old = (more: object = {}): Session['turns'][number] => ({ id: turnId('old'), status: 'completed', items: [answer('Saved')], ...more })
+
+it.each<[string, object, object, boolean]>([
+  ['the changes', { diff: '+held' }, {}, false],
+  ['the steps', { plan: [{ step: 'Held', status: 'pending' }] }, {}, false],
+  ['neither, and has newer ones', { diff: '+held', plan: [{ step: 'Held', status: 'pending' }] }, { diff: '+newer', plan: [{ step: 'Newer', status: 'pending' }] }, true],
+])('looks for the changes and the steps a turn had when its messages were unloaded: the copy lacks %s', async (_name, held, copied, opened) => {
+  expect(await unloadedAs(old(held), old(copied))).toBe(opened)
+})
+
+it.each<[string, AgentItem[], boolean]>([
+  ['both', [answer('One'), answer('Two')], true],
+  ['one of them twice', [answer('One'), answer('One')], false],
+  ['one of them', [answer('Two')], false],
+])('opens a chat that has one id for two items when the copy has %s', async (_name, items, opened) => {
+  expect(await unloadedAs(old({ items: [answer('One'), answer('Two')] }), old({ items }))).toBe(opened)
+})
+
+it('shows what the host has when somebody asks, and keeps the words that are not in there to be copied', async () => {
+  const here: Awaited<ReturnType<typeof unloaded>> = await unloaded(() => here.copy(kept, 5))
+  const events = [...ranTurn(about('item/completed', asked({ type: 'text', text: 'Question' })), about('item/completed', answer('Answer'))), endedTurn()]
+  const whole = reduceAll(here.original, events), kept: Session = { ...whole, turns: whole.turns.map(turn => ({ ...turn, items: turn.items.filter(item => item.id !== itemId('answer')) })) }
+  events.forEach((event, at) => here.emit(event, at + 2))
+  await tick()
+  expect(here.held()).toMatchObject({ itemsLoaded: false, turns: [] })
+  expect(await here.store.restoreTranscript(runtime, first)).toBe(true)
+  expect(here.held()?.turns).toEqual(kept.turns)
+  const key = sessionKey(runtime, first)
+  expect(here.store.getSnapshot().missingFromCopy.get(key)).toBe('Answer')
+  here.store.dismissMissingFromCopy(key)
+  expect(here.store.getSnapshot().missingFromCopy.size).toBe(0)
+})
+
+it('says that something is gone when only its fingerprint was kept, and nothing when only the order differs', async () => {
+  const gone = await unloaded(() => gone.copy({ ...gone.original, turns: [{ ...gone.original.turns[0]!, items: [answer('Other')] }] }, 2))
+  gone.emit({ type: 'session/status', sessionId: first, status: { type: 'idle' } }, 2)
+  expect(await gone.store.restoreTranscript(runtime, first)).toBe(true)
+  expect([...gone.store.getSnapshot().missingFromCopy.values()]).toEqual([''])
+  const here: Awaited<ReturnType<typeof unloaded>> = await unloaded(() => here.copy({ ...here.original, turns: [...here.original.turns, { id: turnId('new'), status: 'inProgress', items: [more, answer('Answer')] }] }, 4))
+  ranTurn(about('item/completed', answer('Answer')), about('item/completed', more)).forEach((event, at) => here.emit(event, at + 2))
+  await tick()
+  expect(here.held()?.itemsLoaded).toBe(false)
+  expect(await here.store.restoreTranscript(runtime, first)).toBe(true)
+  expect(here.store.getSnapshot().missingFromCopy.size).toBe(0)
+})
+
+it('refuses an older copy and an empty one, whoever asks', async () => {
+  const here: Awaited<ReturnType<typeof unloaded>> = await unloaded(nth => nth === 1 ? here.copy(here.original, 1) : here.copy({ ...here.original, turns: [] }, 2))
+  here.emit({ type: 'session/status', sessionId: first, status: { type: 'idle' } }, 2)
+  expect(await here.store.restoreTranscript(runtime, first)).toBe(false)
+  expect(await here.store.restoreTranscript(runtime, first)).toBe(false)
+  expect(here.held()).toMatchObject({ itemsLoaded: false, turns: [] })
 })

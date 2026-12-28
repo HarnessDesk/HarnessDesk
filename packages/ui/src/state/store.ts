@@ -1231,8 +1231,9 @@ export class AppStore {
   // Only an unbroken, verified-cursor invalidation chain may be re-proved.
   readonly #transcriptReproof = new Map<SessionKey, { watermark: TranscriptWatermark; change: number; connection: number; removal: number; draftRevision: number; body: WeakRef<Session>; fingerprint: string; owners: Set<symbol> }>()
   readonly #transcriptOrphans = new Set<PendingTranscript>()
-  /** `watermark`: of the copy it was unloaded against. `latest`: the newest this window heard of the chat. `titled`: a name was told since. */
-  readonly #releasedTranscripts = new Map<SessionKey, { watermark: TranscriptWatermark; latest: TranscriptWatermark; connection: number; removal: number; hostTitle: string | null; titled: boolean; heard: HeardTranscript; changed: number; lastEvent?: { fence: TranscriptWatermark; text: string }; asked: boolean; inFlight?: Promise<boolean>; flightConnection?: number }>()
+  /** `watermark`: of the copy it was unloaded against. `latest`: the newest this window heard of the chat. `titled`: a name was told since.
+   * `ends`: how many turns ended since. `refused`: how many had when a copy was last refused. */
+  readonly #releasedTranscripts = new Map<SessionKey, { watermark: TranscriptWatermark; latest: TranscriptWatermark; connection: number; removal: number; hostTitle: string | null; titled: boolean; heard: HeardTranscript; changed: number; ends: number; refused?: number; lastEvent?: { fence: TranscriptWatermark; text: string }; asked: boolean; inFlight?: Promise<boolean>; flightConnection?: number }>()
   /** Released chats removed while it was unclear what they held. Nothing is unloaded over them. */
   readonly #releasedOrphans: { watermark: TranscriptWatermark; heard: HeardTranscript }[] = []
   readonly #transcriptPending = new Map<SessionKey, { owner: object; capture: PendingTranscript; base: TranscriptWatermark; connection: number; removal: number; inFlight: boolean; dirty: boolean; eligible: boolean }>()
@@ -1602,7 +1603,7 @@ export class AppStore {
         receipt.draftRevision !== this.drafts.revision || this.#transcriptProtected(key, session) || this.#transcriptRecoveryBlocked.has(key) ||
         this.#transcriptPending.has(key) || !session.itemsLoaded || transcriptSessionFingerprint(session) !== authority.sessionFingerprint) return false
     this.#releasedTranscripts.set(key, { watermark: authority.watermark, latest: authority.watermark, connection: this.#chatConnectionGeneration,
-      removal: this.#sessionRemovalRevisions.get(key) ?? 0, hostTitle: authority.hostTitle, titled: false, heard: new HeardTranscript(session.turns), changed: 0, asked: false })
+      removal: this.#sessionRemovalRevisions.get(key) ?? 0, hostTitle: authority.hostTitle, titled: false, heard: new HeardTranscript(session.turns), changed: 0, ends: 0, asked: false })
     const sessions = new Map(this.#snapshot.sessions)
     sessions.set(key, { ...session, turns: [], itemsLoaded: false })
     this.#transcriptReceipts.delete(key)
@@ -1615,17 +1616,22 @@ export class AppStore {
   /**
    * Puts the messages of an unloaded chat back from the host's copy of them, which has to hold every word, output,
    * attachment and item this window held and heard. A chat that moved on while it was asked for is asked for again.
-   * A chat somebody `asked` for is read as opening it reads it when the host has no settled copy to give.
+   * A chat somebody `asked` for is read as opening it reads it when the host has no settled copy to give, and shown as
+   * the host has it, with a sentence that says so, when part of what was here is not in there. Unasked, a refused copy
+   * is asked for again only once a turn has ended.
    */
   async restoreTranscript(runtime: RuntimeId, id: SessionId, asked = true): Promise<boolean> {
     const key = sessionKey(runtime, id), released = this.#releasedTranscripts.get(key)
     if (!released) return true
     const connection = this.#chatConnectionGeneration
+    if (!asked && released.refused === released.ends) return false
     released.asked ||= asked
     if (released.inFlight && released.flightConnection === connection) return released.inFlight
     const release = this.retainTranscript(runtime, id)
-    const attempt = async (): Promise<boolean | 'moved'> => {
+    let ends = released.ends
+    const attempt = async (): Promise<boolean | 'moved' | 'refused'> => {
       const { latest, changed } = released
+      ends = released.ends
       const snapshot = await this.transport.request('session/cache-snapshot', { runtime, sessionId: id })
       if (!snapshot && !released.asked) return false
       const { keptArchived: _kept, ...session } = snapshot ? { ...snapshot.session, keptArchived: undefined } : await this.transport.request('session/read', { runtime, sessionId: id })
@@ -1633,24 +1639,34 @@ export class AppStore {
       if (!held || held.itemsLoaded || this.#releasedTranscripts.get(key) !== released || connection !== this.#chatConnectionGeneration ||
           released.removal !== (this.#sessionRemovalRevisions.get(key) ?? 0) ||
           session.runtime !== runtime || session.id !== id || !session.itemsLoaded || session.partialHistory) return false
+      const { heard } = released
+      let newer = false, advanced = false
       if (snapshot) {
         const { watermark, identity } = snapshot, newest = released.latest
         if (!this.#validTranscriptFence(watermark) || !/^[a-f0-9]{64}$/.test(identity) ||
-            transcriptFingerprint(canonicalTranscriptBody(session.turns).canonical) !== identity) return false
+            transcriptFingerprint(canonicalTranscriptBody(session.turns).canonical) !== identity) return 'refused'
         const known = watermark.epoch === newest.epoch && watermark.generation === newest.generation
-        if (known && (watermark.sequence < newest.sequence || watermark.revision < newest.revision)) return newest !== latest && 'moved'
+        if (known && (watermark.sequence < newest.sequence || watermark.revision < newest.revision)) return newest !== latest ? 'moved' : 'refused'
+        newer = known && watermark.sequence > newest.sequence
         // The host moved on from the copy this body was, and told nothing of the chat: what it has now is the chat.
-        const advanced = known && !released.changed && watermark.sequence > released.watermark.sequence
-        if (!advanced && !released.heard.heldBy(session.turns)) return false
-      } else if (!released.heard.heldBy(session.turns)) return released.changed !== changed && 'moved'
+        advanced = newer && !released.changed
+      }
+      let missing: string | null = null
+      if (!advanced && !heard.heldBy(session.turns, newer)) {
+        if (!snapshot && released.changed !== changed) return 'moved'
+        // Nothing is written by showing it, and what it lacks is not on the screen either way. An empty copy shows nothing.
+        if (!released.asked || !session.turns.length) return 'refused'
+        missing = heard.missingFrom(session.turns, newer)
+      }
       // The last thing said wins, whoever said it. What was told here stands in the held conversation, and only fills
       // what the copy leaves out.
-      const { title, ...rest } = held, copy = { ...factsOf(held), ...session, turns: released.heard.fill(session.turns),
+      const { title, ...rest } = held, copy = { ...factsOf(held), ...session, turns: heard.fill(session.turns),
         ...(snapshot || released.changed === changed ? {} : { status: held.status }) }
       const sessions = new Map(this.#snapshot.sessions)
       // A window still showing the name the host's copy had was told no other: a newer one on that copy is news to it.
       sessions.set(key, withListFactsOf(copy, !released.titled && (title ?? null) === released.hostTitle ? rest : held))
-      this.#patch({ sessions })
+      this.#patch({ sessions, ...(missing === null ? {} : { missingFromCopy: new Map(this.#snapshot.missingFromCopy).set(key,
+        [this.#snapshot.missingFromCopy.get(key), missing].filter(Boolean).join('\n\n')) }) })
       this.#releasedTranscripts.delete(key)
       this.#transcriptRecoveryBlocked.delete(key)
       if (snapshot) this.#transcriptCursors.set(key, { watermark: snapshot.watermark, lastFingerprint: null })
@@ -1660,21 +1676,35 @@ export class AppStore {
       try {
         let result = await attempt()
         for (let again = 0; result === 'moved' && again < 2; again++) result = await attempt()
+        if (result === 'moved' || result === 'refused') released.refused = ends
         return result === true
       } catch { return false }
       finally { release() }
     })()
     released.inFlight = run
     released.flightConnection = connection
-    void run.then(() => { if (released.inFlight === run) { released.inFlight = undefined; released.flightConnection = undefined; released.asked = false } })
+    void run.then(opened => {
+      if (released.inFlight === run) { released.inFlight = undefined; released.flightConnection = undefined; released.asked = false }
+      // Its turn ended while the refused copy was on its way.
+      if (!opened && released.refused === ends && released.ends !== ends) void this.restoreTranscript(runtime, id, false)
+    })
     return run
   }
 
-  /** Moves the newest this window heard of an unloaded chat to `fence`. False when something was missed before it. */
-  #heardOfReleased(released: { latest: TranscriptWatermark }, fence: TranscriptWatermark): boolean {
+  /** The person has read that part of a chat is not in the saved conversation. */
+  dismissMissingFromCopy(key: SessionKey): void {
+    if (!this.#snapshot.missingFromCopy.has(key)) return
+    const missingFromCopy = new Map(this.#snapshot.missingFromCopy)
+    missingFromCopy.delete(key)
+    this.#patch({ missingFromCopy })
+  }
+
+  /** Moves the newest this window heard of an unloaded chat to `fence`, and notes whether something was missed before it. */
+  #heardOfReleased(released: { latest: TranscriptWatermark; heard: HeardTranscript }, fence: unknown): void {
+    if (!this.#validTranscriptFence(fence)) { released.heard.missed(false); return }
     const { latest } = released, same = fence.epoch === latest.epoch && fence.generation === latest.generation
     if (!same || fence.sequence > latest.sequence) released.latest = fence
-    return same && fence.sequence === latest.sequence + 1
+    if (!same || fence.sequence !== latest.sequence + 1) released.heard.missed(same && fence.sequence > latest.sequence)
   }
 
   #validTranscriptFence(value: unknown): value is TranscriptWatermark {
@@ -1745,8 +1775,9 @@ export class AppStore {
       if (valid && last?.text === text && last.fence.epoch === fence.epoch && last.fence.generation === fence.generation &&
           last.fence.sequence === fence.sequence && last.fence.revision === fence.revision) return
       released.lastEvent = valid ? { fence, text } : undefined
-      if (!valid || !this.#heardOfReleased(released, fence)) released.heard.missed()
+      this.#heardOfReleased(released, fence)
       released.changed++
+      if (event.type === 'turn/completed' || event.type === 'session/detached') released.ends++
       this.#transcriptChange++
       this.#transcriptRecoveryBlocked.add(key)
       this.#transcriptCursors.delete(key)
@@ -1919,8 +1950,7 @@ export class AppStore {
             } catch { this.#transcriptReproof.delete(key) }
           } else this.#transcriptReproof.delete(key)
           if (released) {
-            const watermark = notification.params.watermark
-            if (!this.#validTranscriptFence(watermark) || !this.#heardOfReleased(released, watermark)) released.heard.missed()
+            this.#heardOfReleased(released, notification.params.watermark)
             if (released.changed) void this.restoreTranscript(notification.params.runtime, notification.params.sessionId, false)
             this.#transcriptRecoveryBlocked.add(key)
           }
@@ -1984,7 +2014,7 @@ export class AppStore {
               // window already shows. A full sync still replaces it outright.
               // What the list says of it is not the body's, and may have changed while this window was away.
               const released = this.#releasedTranscripts.get(key)
-              released?.heard.missed()
+              released?.heard.missed(false)
               const synced = held && (released || this.#transcriptPending.has(key))
                 ? withListFactsOf(released ? { ...held, ...factsOf(session) } : held, session)
                 : !session.itemsLoaded && held
@@ -6915,7 +6945,7 @@ export class AppStore {
    */
   #dropRemoved(key: SessionKey, deleted: boolean): void {
     // Notes on its diff wait in this window: Undo and Archive can bring the conversation back.
-    if (deleted) lineNotes.clear(key)
+    if (deleted) { lineNotes.clear(key); this.dismissMissingFromCopy(key) }
     if (this.#snapshot.adjacentSession?.key === key) this.closeAdjacentSession()
     const released = this.#releasedTranscripts.get(key)
     const removal = this.#sessionRemovalRevisions.get(key) ?? 0

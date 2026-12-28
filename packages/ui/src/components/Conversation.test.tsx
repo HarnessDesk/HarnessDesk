@@ -1192,6 +1192,24 @@ it('continues a refused chat with its retained transcript on the same runtime', 
   expect(store.handOff).toHaveBeenCalledWith(one.runtime, 'transcript', KEY)
 })
 
+it.each(['Synthetic answer', ''])('says that part of a chat is not in the saved conversation, and copies the words it has of it: "%s"', async words => {
+  const one = session({ turns: [{ id: turnId('kept-turn'), status: 'completed', items: [{ id: itemId('kept-answer'), type: 'assistantMessage', text: 'Kept answer' }] }] })
+  const { store } = rig(one, new Map(), { missingFromCopy: new Map([[KEY, words]]) })
+  const writeText = vi.fn(async () => {})
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+  store.dismissMissingFromCopy = vi.fn()
+  render(store)
+  const text = container.querySelector('[data-live-transcript]')?.textContent ?? ''
+  expect(text.indexOf('Part of what this window showed earlier is not in the saved conversation.')).toBeGreaterThan(text.indexOf('Kept answer'))
+  const copy = container.querySelector<HTMLButtonElement>('button[aria-label="Copy missing text"]')
+  expect(!!copy).toBe(!!words)
+  if (copy) await act(async () => copy.click())
+  expect(writeText.mock.calls).toEqual(words ? [[words]] : [])
+  act(() => container.querySelector<HTMLButtonElement>('[data-live-transcript] button[aria-label="Dismiss"]')!.click())
+  expect(store.dismissMissingFromCopy).toHaveBeenCalledWith(KEY)
+  vi.unstubAllGlobals()
+})
+
 it('shows pending history with its retained answer and one quiet saving note', () => {
   const one = session({ turns: [{ id: turnId('pending-turn'), status: 'completed', items: [{ id: itemId('pending-answer'), type: 'assistantMessage', text: 'Retained answer' }] }], ...({ historyPending: true } as Partial<Session>) })
   render(rig(one).store)

@@ -102,6 +102,7 @@ import { TurnWork } from './TurnWork'
 import { GoalBar, JobsBar } from './SessionBars'
 import { ConversationMap } from './ConversationMap'
 import { MessageQueue } from './MessageQueue'
+import { MissingFromCopy } from './MissingFromCopy'
 import { RemoveWorktree } from './RemoveWorktree'
 import { BringHome } from './BringHome'
 import { measuredSessionFolder, missingSessionFolder, sessionFolderRecord } from '../lib/session-folders'
@@ -1025,6 +1026,7 @@ export const Conversation = ({
                 </div>
               )
             })}
+            {key && <MissingFromCopy sessionKey={key} />}
             <ConversationFindings key={key} session={session} />
             </Page></div>
             {pane && key && keyboardHere !== false && <QuoteReply transcript={scroll} paneId={pane.paneId} sessionKey={key} />}

@@ -1686,7 +1686,7 @@ it.each([['cross-generation', true], ['stale-invalidation', true], ['missing-seq
     if (cause === 'stale-invalidation') handlers.onNotification({ method: 'session/cache-invalidated', params: { runtime, sessionId: id, watermark: oldWatermark } })
     if (cause === 'missing-sequence') handlers.onNotification({ method: 'session/cache-invalidated', params: { runtime, sessionId: id, watermark: { epoch: 'epoch', generation: 'generation', revision: 2 } } } as never)
     if (cause === 'pending-event') handlers.onEvent(runtime, { type: 'item/delta', sessionId: id, turnId: turnId('old'), itemId: itemId('item'), delta: { kind: 'assistantText', text: 'Synthetic unacknowledged' } }, undefined)
-    const restoring = store.restoreTranscript(runtime, id)
+    const restoring = store.restoreTranscript(runtime, id, opened) // unasked, a copy that lost something stays away
     if (cause === 'local-metadata') (store.getSnapshot().sessions.get(key)! as { preview?: string | null }).preview = 'Synthetic local edit'
     finish({ session: newer, watermark: cause.startsWith('cross-generation') ? { ...next, generation: 'other' } : next, identity: digest(newer) })
     expect(await restoring).toBe(opened)
