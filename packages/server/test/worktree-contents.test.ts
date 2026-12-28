@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import fsPromises from 'node:fs/promises'
 import { delimiter, dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import { worktreeContents, worktreeKey } from '../src/worktree-contents.js'
+import { whyKept, worktreeContents, worktreeKey } from '../src/worktree-contents.js'
 import { tempDir } from './scratch.js'
 
 // On macOS /usr/bin/git launches the developer-tool shim for every call. Use the same Git directly here.
@@ -32,8 +32,11 @@ const checkout = () => {
   put(repo, '.gitignore', 'node_modules\ndist\nbuild/\n.build/\ntarget/\n.venv\n*.tsbuildinfo\n.DS_Store\n.env*\n*.log\nlogs/\noutput/\nsecret-stuff\n')
   git(repo, 'add', '-A'); git(repo, 'commit', '-qm', 'Start')
   git(repo, 'worktree', 'add', '-q', '-b', 'work', path)
-  return { base, repo, path, put: (file: string, text?: string | Uint8Array) => put(path, file, text) }
+  return { base, repo, path, put: (file: string, text: string | Uint8Array = 'made here\n') => put(path, file, text) }
 }
+/** A package's own list of the files it installed. */
+const installed = (files: readonly (readonly [string, string])[]): string => files.map(([file, text]) =>
+  `${file.includes(',') ? `"${file}"` : file},sha256=${createHash('sha256').update(text).digest('base64url')},${Buffer.byteLength(text)}\n`).join('')
 const own = async (path: string): Promise<readonly string[]> => {
   const read = await worktreeContents(path)
   assert.equal(read.holds, 'own', JSON.stringify(read))
@@ -99,7 +102,7 @@ describe('what a worktree holds', { concurrency: 2 }, () => {
     for (const file of files) put(`dist/deep/${file}`)
     for (const folder of ['crate/target/debug', 'native/.build', '.venv']) put(`${folder}/prod.env`)
     put('.venv/pyvenv.cfg'); put('.venv/notes.md'); put('.venv/todo.txt'); put('.venv/lib/notes.txt')
-    assert.deepEqual([...await own(path)].sort(), [...files.map(file => `dist/deep/${file}`), '.venv/notes.md', '.venv/prod.env', '.venv/todo.txt', 'crate/target/debug/prod.env', 'native/.build/prod.env'].sort())
+    assert.deepEqual([...await own(path)].sort(), [...files.map(file => `dist/deep/${file}`), '.venv/lib/notes.txt', '.venv/notes.md', '.venv/prod.env', '.venv/todo.txt', 'crate/target/debug/prod.env', 'native/.build/prod.env'].sort())
     for (const kind of ['.hg', '.svn']) for (const at of ['dist/clone', 'node_modules/a']) {
       const { path, put } = checkout()
       put('dist/index.js'); put(`${at}/${kind}/store`)
@@ -114,6 +117,7 @@ describe('what a worktree holds', { concurrency: 2 }, () => {
       'crate/target/debug/deps/env_logger-0123456789abcdef.d', 'crate/target/debug/deps/libenv_logger-0123456789abcdef.rlib',
       'crate/target/debug/.fingerprint/env_logger-0123456789abcdef/dep-lib-env_logger', 'crate/target/debug/incremental/token-1abc/s-1/dep-graph.bin',
       'native/.build/checkouts/secrets/Sources/Token.swift', '.venv/pyvenv.cfg', '.venv/lib/python3/site-packages/a/token.py', '.venv/lib/python3/site-packages/a/__pycache__/env.cpython-313.pyc']) put(file)
+    put('.venv/lib/python3/site-packages/a-1.dist-info/RECORD', installed([['a/token.py', 'made here\n']]))
     assert.deepEqual((await worktreeContents(path)).own, [])
   })
 
@@ -121,10 +125,10 @@ describe('what a worktree holds', { concurrency: 2 }, () => {
     const { repo, path, put } = checkout()
     const mine = ['env.js', 'secrets.js', '.env.js.gz', 'passwords.txt', '.npmrc', '.netrc', '.pgpass', 'service-account.json', 'apikey.txt', 'accessToken.json', 'credentials/aws.d', 'keys.map', 'secret.html',
       'results.csv', 'notes.md', 'notes.txt', 'screen.png', 'talk.mp4', 'todo', 'config.yml', 'my-script.sh', 'HEAD']
-    const built = ['index.js', 'index.d.ts.map', 'style.css', 'index.html', 'manifest.json', 'app.wasm', 'font.woff2', 'icon-a1B2c3D4.png', 'main.js.LICENSE.txt', '.gitkeep', 'copied.yml', 'logo.png']
-    for (const [file, text] of [['src/copied.yml', 'as it is'], ['src/logo.png', 'a picture']] as const) { mkdirSync(dirname(join(repo, file)), { recursive: true }); writeFileSync(join(repo, file), text); put(file, text) }
+    const built = ['index.js', 'index.d.ts.map', 'style.css', 'index.html', 'manifest.json', 'app.wasm', 'font.woff2', 'icon-a1B2c3D4.png', 'data-a1B2c3D4.json', 'main.js.LICENSE.txt', '.gitkeep', 'copied.yml', 'logo.png']
+    for (const [file, text] of [['src/copied.yml', 'as it is'], ['src/logo.png', 'a picture'], ['src/index.html', 'a page']] as const) { mkdirSync(dirname(join(repo, file)), { recursive: true }); writeFileSync(join(repo, file), text); put(file, text) }
     git(path, 'add', 'src'); git(path, 'commit', '-qm', 'Add files that are copied')
-    for (const file of [...mine, ...built]) put(`dist/${file}`, file === '.gitkeep' ? '' : file === 'copied.yml' ? 'as it is' : file === 'logo.png' ? 'a picture' : 'text')
+    for (const file of [...mine, ...built]) put(`dist/${file}`, file === '.gitkeep' ? '' : file === 'copied.yml' ? 'as it is' : /\.png$/.test(file) && file !== 'screen.png' ? 'a picture' : file.startsWith('data-') ? 'as it is' : 'text')
     assert.deepEqual([...await own(path)].sort(), mine.map(file => `dist/${file}`).sort())
     put('dist/copied.yml', 'with my own value')
     assert.ok((await own(path)).includes('dist/copied.yml'))
@@ -143,7 +147,7 @@ describe('what a worktree holds', { concurrency: 2 }, () => {
     for (const file of ['token.js', 'token.js.map', 'token.d.ts', 'env.d.ts', 'env.d.ts.map', 'assets/env-a1B2c3D4.js', 'token.3f2a9c1b.js.gz', 'tokens.css', 'keys/index.mjs', 'icons/key.svg']) put(`dist/${file}`)
     put('native/.build/debug/App.build/Token.swiftdeps'); put('native/.build/debug/App.build/Token.swift.o')
     assert.deepEqual((await worktreeContents(path)).own, [])
-    for (const file of ['secrets.js', 'keys/prod.js', 'token.txt', 'env.json']) put(`dist/${file}`)
+    for (const file of ['secrets.js', 'keys/prod.js', 'token.txt', 'env.json', 'token.js']) put(`dist/${file}`, 'another text\n')
     assert.deepEqual([...await own(path)].sort(), ['dist/env.json', 'dist/keys/prod.js', 'dist/secrets.js', 'dist/token.txt'])
     git(path, 'rm', '-q', 'src/token.ts'); git(path, 'commit', '-qm', 'Take the source away')
     assert.ok((await own(path)).includes('dist/token.js'))
@@ -268,12 +272,61 @@ describe('what a worktree holds', { concurrency: 2 }, () => {
     assert.deepEqual(await own(path), [`${site}/certs/cacert.pem`])
   })
 
+  test('in .venv only what an installer wrote goes', async () => {
+    const { path, put } = checkout(), site = '.venv/lib/python3.14/site-packages', script = '#!/bin/sh\n'
+    for (const file of ['pyvenv.cfg', 'CACHEDIR.TAG', 'bin/python3.14', 'bin/activate', 'bin/activate.fish', 'bin/Activate.ps1']) put(`.venv/${file}`)
+    put('.venv/.gitignore', '# made by the tool\n*\n'); put('.venv/.lock', '')
+    for (const file of ['a/data.csv', 'a/notes.md', 'a/config.json', '../../../bin/tool', '../../../share/a/one, two.md', '../../../include/site/a.h']) put(`${site}/${file}`, script)
+    put(`${site}/a-1.dist-info/RECORD`, `${installed(['a/data.csv', 'a/notes.md', 'a/config.json', '../../../bin/tool', '../../../share/a/one, two.md', '../../../include/site/a.h'].map(file => [file, script]))}a-1.dist-info/RECORD,,\n`)
+    const read = await worktreeContents(path)
+    assert.equal(read.holds, 'output', JSON.stringify(read))
+    const mine = ['analysis.ipynb', 'data.csv', 'scratch.py', 'work/thesis.docx', 'bin/deploy.sh', 'bin/postactivate', 'src/mine/app.py', 'lib/python3.14/site-packages/mine/app.py', 'lib/python3.14/site-packages/a/extra.py', 'share/notes.md']
+    for (const file of mine) put(`.venv/${file}`)
+    // As large as before, and written after the package's own list.
+    put(`${site}/a-1.dist-info/RECORD`, `${installed([['a/data.csv', script], ['a/notes.md', script], ['../../../bin/tool', '#!/bin/zz\n'], ['a/config.json', script], ['../../../share/a/one, two.md', script], ['../../../include/site/a.h', script]])}`)
+    await new Promise(resolve => setTimeout(resolve, 2_100))
+    put('.venv/bin/tool', '#!/bin/xy\n')
+    assert.deepEqual([...await own(path)].sort(), [...mine, 'bin/tool'].map(file => `.venv/${file}`).sort())
+  })
+
+  test('an activate file changed after its environment was made is the person’s own', async () => {
+    const { path, put } = checkout()
+    put('.venv/pyvenv.cfg')
+    for (const file of ['activate', 'activate.csh', 'activate.fish', 'Activate.ps1']) put(`.venv/bin/${file}`)
+    assert.equal((await worktreeContents(path)).holds, 'output')
+    await new Promise(resolve => setTimeout(resolve, 2_100))
+    appendFileSync(join(path, '.venv/bin/activate'), 'export API_KEY=placeholder\n')
+    assert.deepEqual(await own(path), ['.venv/bin/activate'])
+  })
+
+  test('JSON, pictures and pages in build output go only when it is known where they come from', async () => {
+    const { path, put } = checkout()
+    put('src/state.json', '{"a":1}'); put('src/logo.png', 'a picture'); put('src/sign.svg', '<svg/>'); put('index.html', '<p>'); git(path, 'add', '-A'); git(path, 'commit', '-qm', 'Add what is copied')
+    for (const file of ['package.json', 'manifest.json', '.vite/manifest.json', 'asset-manifest.json', 'app.webmanifest', 'index.js.map', 'a.tsbuildinfo', 'index.html']) put(`dist/${file}`)
+    put('dist/deep/state-B2c3D4e5.json', '{"a":1}'); put('dist/logo-a1B2c3D4.png', 'a picture'); put('dist/other-name.svg', '<svg/>'); put('dist/state.json', '{"a":1}'); put('dist/state.json.gz')
+    put('native/.build/workspace-state.json'); put('native/.build/debug/description.json'); put('crate/target/.rustc_info.json')
+    const read = await worktreeContents(path)
+    assert.equal(read.holds, 'output', JSON.stringify(read))
+    const mine = ['dist/storageState.json', 'dist/results.json', 'dist/data-a1B2c3D4.json', 'dist/screen-1280x720.png', 'dist/IMG-20261224.jpg', 'dist/sketch-Final2026.svg', 'dist/report.html',
+      'native/.build/results.json', 'crate/target/results.json', 'crate/target/report.html']
+    for (const file of mine) put(file, 'mine')
+    assert.deepEqual([...await own(path)].sort(), mine.sort())
+  })
+
   test('uncommitted and untracked files are changes', async () => {
     const { path, put } = checkout()
     put('package.json', 'edited'); put('new.txt')
     const read = await worktreeContents(path)
     assert.equal(read.holds, 'own')
     assert.deepEqual([...read.changed].sort(), ['new.txt', 'package.json'])
+  })
+
+  test('an .env, a key or a database in a new folder is named, ahead of the folder', async () => {
+    const { path, put } = checkout()
+    for (const file of ['config/app/.env', 'config/server.key', 'config/notes.md', 'logs/data.sqlite', 'logs/today', 'logs/node_modules/a/.env']) put(file)
+    const read = await worktreeContents(path)
+    assert.deepEqual([[...read.changed].sort(), read.own], [['config/', 'config/server.key'], ['config/app/.env', 'logs/', 'logs/data.sqlite']])
+    assert.equal(whyKept(read), 'it has changes that are not committed: config/server.key and config/. It also holds config/app/.env, logs/data.sqlite and logs/')
   })
 
   test('what Git does not report is found: a repository in a tracked folder, a file it was told not to look at', async () => {

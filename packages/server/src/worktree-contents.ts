@@ -7,9 +7,9 @@ import { GitWarning, readCheckout, type CheckoutReader } from './git-read.js'
 import { lstat, readdir, readFile, rm } from './plain-fs.js'
 import { parsePorcelain } from './porcelain.js'
 import { holdRoots, rootHeld } from './workspace.js'
-import { worktreeEntryOf, type Checkout } from './worktree-entry.js'
-import { each, ownOnTop, ownWithin, Tracked, type Found } from './worktree-output.js'
-import { rewritten, trackedFile, unnamedCommits, type Disk, type TrackedFile } from './worktree-written.js'
+import { HistoryUnread, worktreeEntryOf, type Checkout } from './worktree-entry.js'
+import { each, isWorst, ownOnTop, ownWithin, Tracked, worstFirst, type Found } from './worktree-output.js'
+import { rewritten, shortCommit, trackedFile, unnamedCommits, type Disk, type TrackedFile } from './worktree-written.js'
 
 /**
  * What a worktree holds, for a removal nobody is asked about.
@@ -44,6 +44,8 @@ export interface WorktreeContents {
   readonly repository: boolean
   /** Why it cannot be told, as the end of "because …". */
   readonly reason?: string
+  /** That reason is its history of commits. */
+  readonly historyUnread?: true
 }
 
 /** At most three names, in words. */
@@ -55,8 +57,8 @@ const named = (names: readonly string[]): string => {
 
 /** Why a worktree stays, as the end of "because …": with the names of what is only there. */
 export const whyKept = ({ changed, own, reason }: WorktreeContents): string => reason ?? (
-  !changed.length ? `it holds ${named(own)}`
-  : `it has changes that are not committed: ${named([...changed].sort())}${own.length ? `. It also holds ${named(own)}` : ''}`)
+  !changed.length ? `it holds ${named(worstFirst([], own))}`
+  : `it has changes that are not committed: ${named(worstFirst([...changed].sort(), []))}${own.length ? `. It also holds ${named(worstFirst([], own))}` : ''}`)
 
 /** Refuses a removal nobody was asked about: the folder holds something of the person's, or it cannot be told. */
 export class WorktreeHeldError extends Error {
@@ -83,6 +85,8 @@ export interface LookOptions {
   readonly deadlineMs?: number
   /** The answer is only shown, and nothing is removed on the strength of it: Git's status is not read a second time. */
   readonly toShow?: boolean
+  /** The branch is deleted after the worktree, and its history of commits with it. */
+  readonly branchGoes?: boolean
 }
 
 /**
@@ -92,6 +96,7 @@ export interface LookOptions {
  */
 export const worktreeKey = async (at: string | Checkout): Promise<string> => {
   const { contents, key } = await worktreeLook(at)
+  if (contents.historyUnread) throw new HistoryUnread(contents.reason!)
   if (contents.holds === 'unknown') throw new Error(`The worktree at ${typeof at === 'string' ? at : at.folder} could not be checked, because ${contents.reason}.`)
   return key
 }
@@ -219,6 +224,7 @@ const read = async (at: string | Checkout, options: { readonly deadlineMs?: numb
       if (pending.size) holdRoots([resolve(path)], [...pending])
       return unknown(late)
     }
+    if (error instanceof HistoryUnread) return { ...unknown(error.reason), historyUnread: true }
     const file = (error as NodeJS.ErrnoException).path
     const name = typeof file === 'string' ? relative(path, file) : ''
     return unknown(error instanceof Unreadable ? error.message
@@ -240,7 +246,7 @@ const readContents = async (git: CheckoutReader, disk: Disk, options: LookOption
   own.push(...unseen.own)
   let repository = unseen.repository
   const entries = parsePorcelain(status), changed = entries.filter(entry => entry.index !== '!').map(entry => entry.path)
-  const tracked = new Tracked(git.root, unseen.files.map(file => file.path), disk)
+  const tracked = new Tracked(git.root, unseen.files, disk)
   for (const entry of entries) {
     if (entry.index !== '!') continue
     const found = await ignoredEntry(git.root, entry.path.replace(/\/$/, ''), tracked, disk, seen)
@@ -248,9 +254,13 @@ const readContents = async (git: CheckoutReader, disk: Disk, options: LookOption
     else if (found.own.length) { own.push(...found.own); repository ||= found.repository }
     else output.push(entry.path)
   }
-  const known = new Set([...changed, ...own]), [written, commits] = await Promise.all([rewritten(git, unseen.files, disk), unnamedCommits(git, disk)])
+  // Git names a new folder and not what is in it. An .env in there is what the person has to hear of.
+  const [inChanged, inOwn] = await Promise.all([changed, own].map(paths => worstWithin(git.root, paths.filter(path => path.endsWith('/')), disk)))
+  // One that Git ignores is among those already.
+  changed.push(...inChanged!.filter(path => !own.includes(path))); own.push(...inOwn!)
+  const known = new Set([...changed, ...own]), [written, commits] = await Promise.all([rewritten(git, unseen.files, disk), unnamedCommits(git, disk, options.branchGoes)])
   changed.push(...written.changed.filter(path => !known.has(path)))
-  own.push(...commits)
+  own.push(...commits.map(id => `commit ${shortCommit(id)}`))
   const untold = written.untold.filter(path => !known.has(path))
   if (untold.length && (own.length || changed.length)) own.push(...untold)
   else if (untold.length) throw new Unreadable(`only the Git filter of ${named(untold)} can tell whether it holds more than the commit`)
@@ -301,6 +311,21 @@ const unreported = async (git: CheckoutReader, disk: Disk): Promise<Found & { re
   const kept = !repository && await kindAt(modules, disk) === 'folder' ? await disk(() => readdir(modules)) : []
   if (kept.length) { own.push(...kept.map(name => `${name}/`)); repository = true }
   return { own, repository, files }
+}
+
+const LOOKED_THROUGH = 5_000, WORST_NAMED = 20
+/** The settings, keys and databases in folders that stay whole anyway. It only names them, so it ends after so many files. */
+const worstWithin = async (root: string, folders: readonly string[], disk: Disk): Promise<readonly string[]> => {
+  const found: string[] = [], left = folders.map(folder => folder.replace(/\/$/, ''))
+  for (let seen = 0; left.length && seen < LOOKED_THROUGH && found.length < WORST_NAMED;) {
+    const folder = left.shift()!, entries = await disk(() => readdir(join(root, folder), { withFileTypes: true }))
+    seen += entries.length
+    for (const entry of entries) {
+      if (entry.isDirectory()) { if (entry.name !== 'node_modules' && entry.name !== '.git') left.push(`${folder}/${entry.name}`) }
+      else if (isWorst(entry.name)) found.push(`${folder}/${entry.name}`)
+    }
+  }
+  return found.sort().slice(0, WORST_NAMED)
 }
 
 /** An entry Git ignores: null when it is the person's own, otherwise what of theirs is inside. */

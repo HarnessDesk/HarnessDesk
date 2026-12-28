@@ -20,10 +20,10 @@ import { gitReason, gitSaid } from './git-reason.js'
 import { mergeBack, mergeState } from './merge-back.js'
 import { pathWithin, samePath, worktreePathKey } from './path-identity.js'
 import { access, existsSync, lstat, lstatSync, readdir, readFile, readFileSync, realpath, realpathNativeSync, rm, rmdir, stat } from './plain-fs.js'
-import { CHECKOUT_TIMEOUT_MS, gitLink, worktreeEntryOf, type Checkout } from './worktree-entry.js'
+import { CHECKOUT_TIMEOUT_MS, gitLink, HistoryUnread, worktreeEntryOf, type Checkout } from './worktree-entry.js'
 import { cutOffContents, worktreeContents, WorktreeHeldError, worktreeLook, whyKept, type WorktreeLook } from './worktree-contents.js'
 import { prepareRemoval } from './worktree-removal.js'
-import { noteWritten, rewritten, trackedFile, unnamedCommits, type TrackedFile } from './worktree-written.js'
+import { noteWritten, rewritten, shortCommit, trackedFile, unnamedCommits, unnamedOnBranch, type TrackedFile } from './worktree-written.js'
 
 export { samePath } from './path-identity.js'
 
@@ -1033,6 +1033,26 @@ export const changes = async (path: string, held?: GitWorktreeInventory): Promis
   return summarizeChanges(entries, ignored, held?.ignoredCount ?? ignored.length, unpushedCommits)
 }
 
+/** The same with the commits that go with the folder, for the questions before a removal. */
+export const changesWithCommits = async (path: string, held?: GitWorktreeInventory): Promise<WorktreeChanges> => {
+  const [pending, history] = await Promise.all([changes(path, held), commitsOnlyAt(await worktreeEntryOf(path))])
+  return { ...pending, ...(history.commits.length ? { commits: history.commits } : {}), ...(history.unread ? { commitsUnread: history.unread } : {}) }
+}
+
+/** The commits only the worktree names, each with its first line; or why that cannot be told, as the end of "because …". */
+export const commitsOnlyAt = async (at: Checkout): Promise<{ readonly commits: readonly string[]; readonly unread?: string }> => {
+  try {
+    return await readCheckout(at, { timeout: 30_000, maxBuffer: 8 * 1024 * 1024 }, async view => {
+      const commits = await unnamedCommits(view, read => read())
+      const said = commits.length ? (await view.run(['log', '--no-walk=unsorted', '--format=%H %s', ...commits])).split('\n').filter(Boolean) : []
+      return { commits: said.map(line => `${shortCommit(line)} ${line.slice(line.indexOf(' ') + 1)}`.trim()) }
+    })
+  } catch (error) {
+    if (error instanceof HistoryUnread) return { commits: [], unread: error.reason }
+    throw error
+  }
+}
+
 const summarizeChanges = (
   entries: GitWorktreeInventory['changes'], ignored: readonly string[], ignoredCount: number, unpushedCommits = 0,
 ): WorktreeChanges => {
@@ -1140,6 +1160,8 @@ interface RemoveOptions {
   /** For a removal nobody confirms: refuses unless the folder holds only packages and build output, looked at last. */
   readonly onlyOutput?: boolean
   readonly keepDetached?: boolean
+  /** The branch is deleted next, if it is merged. Then its history of commits goes as well, and counts with what the folder holds. */
+  readonly dropsMerged?: boolean
   readonly testHash?: string
   readonly manual?: boolean
   /** Whose worktree it has to be, checked first and again at the end of the last look. */
@@ -1180,7 +1202,7 @@ export const remove = async (path: string, asked: RemoveOptions): Promise<Remove
 
 const removeInRepository = async (main: string, path: string, options: RemoveOptions): Promise<RemovedWorktree> => {
   const target = await canonical(path)
-  const entry = (await list(main, options.stateDir)).find((candidate) => samePath(candidate.path, target))
+  const trees = await list(main, options.stateDir), entry = trees.find((candidate) => samePath(candidate.path, target))
   if (!entry) throw new Error(`${path} is not a worktree of ${main}.`)
   if (entry.isMain) throw new Error(`${path} is the main checkout and cannot be removed.`)
   if (!entry.managed) {
@@ -1191,6 +1213,8 @@ const removeInRepository = async (main: string, path: string, options: RemoveOpt
   if (options.testHash && (entry.branch !== null || entry.head !== options.testHash)) throw new Error('The tested checkout changed.')
   if (options.keepDetached && !options.testHash && !entry.branch) throw new Error('The detached worktree has no branch retaining its commits. Create or check out a branch at its current commit before discarding it.')
 
+  const base = options.dropsMerged && entry.branch && entry.head ? await currentBranchOf(trees.find(tree => tree.isMain)?.path ?? main) : null
+  const branchGoes = base !== null && await containedIn(main, entry.head!, base)
   const removeFolder = await prepareRemoval(main, target)
   let packages = false
   /** All that decides. It is asked in the renamed folder, where nothing can be added by the old path any more. */
@@ -1198,7 +1222,7 @@ const removeInRepository = async (main: string, path: string, options: RemoveOpt
     const held = await options.reviewedInventory?.(at)
     if (!options.force && held && held.changeCount > 0) throw new WorktreeDirtyError(target, summarizeChanges(held.changes, held.ignored, held.ignoredCount))
     if (options.onlyOutput) {
-      const found: WorktreeLook = options.verifyRemoval ? await worktreeLook(at) : { contents: await worktreeContents(at, { toShow: !last }), key: '' }
+      const found: WorktreeLook = options.verifyRemoval ? await worktreeLook(at, { branchGoes }) : { contents: await worktreeContents(at, { toShow: !last, branchGoes }), key: '' }
       if (found.contents.holds !== 'output') throw new WorktreeHeldError(found.contents)
       packages = found.contents.output.length > 0
       await options.verifyRemoval?.(entry, at, found)
@@ -1256,7 +1280,7 @@ export const assertGitWouldRemove = async (target: string, at: Checkout): Promis
     if (!entries.length) entries.push(...(await rewritten(git, files, read => read())).changed.map(path => ({ path, status: ' M' })))
     if (entries.length) throw new WorktreeDirtyError(target, summarizeChanges(entries, [], 0))
     const commits = await unnamedCommits(git, read => read())
-    if (commits.length) throw new Error(`The worktree at ${target} has ${plural(commits.length, 'commit')} that no branch has (${named(commits.map(commit => commit.replace(/^commit /, '')))}), so nothing was deleted. Make a branch or a tag for ${commits.length === 1 ? 'it' : 'them'} first.`)
+    if (commits.length) throw new Error(`The worktree at ${target} has ${plural(commits.length, 'commit')} that no branch has (${named(commits.map(shortCommit))}), so nothing was deleted. Make a branch or a tag for ${commits.length === 1 ? 'it' : 'them'} first.`)
     if (submodules) throw new Error(`The worktree at ${target} contains submodules, so nothing was deleted.`)
   }).catch((error: unknown) => {
     throw error instanceof GitWarning ? new Error(`Git could not read all of the worktree at ${target}, so nothing was deleted. ${gitSaid(error)}`, { cause: error }) : error
@@ -1450,7 +1474,9 @@ export const sessionBranchFacts = async (root: string, names: readonly string[],
 export const deleteSessionBranch = async (
   root: string,
   branch: { readonly name: string; readonly tip?: string },
-  options: { readonly force?: boolean; readonly stateDir: string; readonly isSession: (name: string) => boolean },
+  options: { readonly force?: boolean; readonly stateDir: string; readonly isSession: (name: string) => boolean
+    /** Nobody was asked: it stays as well while only its own history names a commit, or that cannot be read. */
+    readonly keepsCommits?: boolean },
 ): Promise<void> => {
   const main = await repositoryRoot(root)
   if (!main) throw new Error(`${root} is not a git repository.`)
@@ -1469,6 +1495,11 @@ export const deleteSessionBranch = async (
       const base = await currentBranchOf(listed.find((entry) => entry.isMain)?.path ?? main)
       if (base === null) throw new Error(`The main checkout is not on a branch, so whether ${name} is merged cannot be told. It stays.`)
       if (!await containedIn(main, tip, base)) throw new Error(`${name} has commits ${base} does not have, so it stays unless you delete it anyway.`)
+    }
+    if (options.keepsCommits) {
+      const common = await commonDir(main)
+      const left = common === null ? null : await readCheckout({ folder: main, entry: common }, { timeout: 30_000 }, view => unnamedOnBranch(view, common, name))
+      if (!left || left.length) throw new Error(`Only ${name} still has ${left ? named(left.map(shortCommit)) : 'its history'}, so it stays.`)
     }
     await git(main, [...await gitCommandsOff(main), 'update-ref', '-d', `refs/heads/${name}`, tip]).catch((error: unknown) => {
       throw new Error(`Git would not delete ${name}. ${gitSaid(error)}`)

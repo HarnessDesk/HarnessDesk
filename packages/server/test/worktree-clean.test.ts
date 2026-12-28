@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { delimiter, dirname, join } from 'node:path'
 import { test } from 'node:test'
 
@@ -130,6 +130,80 @@ test('a commit only the worktree’s own history names keeps it; one a branch, a
   assert.equal((await worktreeContents(path)).holds, 'output')
   await automatic()
   assert.equal(existsSync(path), false)
+})
+
+test('when the merged branch goes too, a commit only its history has keeps the folder and the branch', async t => {
+  const { repo, path, commit, state, tree } = await fixture(t)
+  const both = () => remove(path, { stateDir: state, onlyOutput: true, keepDetached: true, dropsMerged: true })
+  const dropped = () => deleteSessionBranch(repo, { name: tree.branch! }, { stateDir: state, isSession: () => true, keepsCommits: true })
+  commit({ 'tracked.txt': 'taken back\n' })
+  const sha = git(path, 'rev-parse', 'HEAD')
+  git(path, 'reset', '-q', '--hard', 'HEAD~1')
+  assert.equal((await worktreeContents(path)).holds, 'output', 'the branch’s own history has it')
+  await assert.rejects(both(), new RegExp(`it holds commit ${sha.slice(0, 10)}`))
+  assert.equal(existsSync(path), true)
+  // Its folder can have gone another way. The branch still stays.
+  git(repo, 'worktree', 'remove', '--force', path)
+  await assert.rejects(dropped(), new RegExp(`still has ${sha.slice(0, 10)}`))
+  assert.equal(git(repo, 'branch', '--list', tree.branch!), tree.branch)
+  rmSync(join(repo, '.git', 'logs', 'refs', 'heads', tree.branch!))
+  await assert.rejects(dropped(), /no record of the commits/)
+  git(repo, 'update-ref', '--create-reflog', '-m', 'again', `refs/heads/${tree.branch}`, tree.head!)
+  await deleteSessionBranch(repo, { name: tree.branch! }, { stateDir: state, isSession: () => true })
+})
+
+test('a merged branch whose history is all in the main one goes with its worktree', async t => {
+  const { repo, path, commit, state } = await fixture(t)
+  commit({ 'tracked.txt': 'work\n' })
+  git(repo, 'merge', '-q', '--ff-only', git(path, 'rev-parse', 'HEAD'))
+  await remove(path, { stateDir: state, onlyOutput: true, keepDetached: true, dropsMerged: true })
+  assert.equal(existsSync(path), false)
+})
+
+test('a worktree whose own history of commits cannot be read stays', async t => {
+  const { path, entry, state, automatic } = await fixture(t)
+  const gone = readFileSync(join(entry, 'logs', 'HEAD'))
+  for (const without of [() => writeFileSync(join(entry, 'logs', 'HEAD'), ''), () => rmSync(join(entry, 'logs', 'HEAD'))]) {
+    without()
+    const read = await worktreeContents(path)
+    assert.deepEqual([read.holds, read.reason], ['unknown', 'Git has no record of the commits it was at'])
+    await assert.rejects(automatic(), /because Git has no record of the commits it was at/)
+    await assert.rejects(remove(path, { stateDir: state }), /because Git has no record of the commits it was at/)
+    await assert.rejects(bringHome(path, { stateDir: state }), /because Git has no record of the commits it was at/)
+  }
+  assert.equal(existsSync(path), true)
+  writeFileSync(join(entry, 'logs', 'HEAD'), gone)
+  await automatic()
+})
+
+test('a worktree of a repository that keeps its history in another form stays', async t => {
+  const base = realpathSync(tempDir('hd-clean-')), repo = join(base, 'repo'), state = join(base, 'state')
+  try { execFileSync(real, ['init', '-q', '-b', 'main', '--ref-format=reftable', repo], { stdio: 'ignore' }) } catch { return t.skip('This Git has no such form') }
+  put(repo, { 'package.json': '{}' }); git(repo, 'add', '-A'); git(repo, 'commit', '-qm', 'Start')
+  const { path } = await new Worktrees(state).create(repo, { name: 'Task' })
+  const read = await worktreeContents(path)
+  assert.deepEqual([read.holds, read.reason], ['unknown', 'its repository keeps its history in a form that HarnessDesk does not read'])
+  await assert.rejects(remove(path, { stateDir: state, onlyOutput: true, keepDetached: true }), /in a form that HarnessDesk does not read/)
+  assert.equal(existsSync(path), true)
+})
+
+test('what a reset, a stopped merge or a ref of its own still names keeps it, and so does a changed executable bit', async t => {
+  const { repo, path, entry, automatic } = await fixture(t, { 'run.sh': '#!/bin/sh\n' })
+  const made = git(repo, 'commit-tree', '-m', 'Set aside', 'HEAD^{tree}'), name = `commit ${made.slice(0, 10)}`
+  for (const file of ['ORIG_HEAD', 'MERGE_AUTOSTASH', 'refs/worktree/mine']) {
+    const before = existsSync(join(entry, file)) ? readFileSync(join(entry, file)) : null
+    put(entry, { [file]: `${made}\n` })
+    assert.deepEqual((await worktreeContents(path)).own, [name], file)
+    if (before) writeFileSync(join(entry, file), before); else rmSync(join(entry, file))
+  }
+  if (process.platform !== 'win32') {
+    git(repo, 'config', 'core.fileMode', 'false')
+    chmodSync(join(path, 'run.sh'), 0o755)
+    assert.equal(git(path, 'status', '--porcelain'), '')
+    assert.deepEqual((await worktreeContents(path)).changed, ['run.sh'])
+    chmodSync(join(path, 'run.sh'), 0o644)
+  }
+  await automatic()
 })
 
 test('the repository’s settings cannot make an edit or a new name invisible', async t => {

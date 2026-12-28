@@ -3,8 +3,8 @@ import { utimes, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 
 import type { CheckoutReader } from './git-read.js'
-import { lstat, readFile } from './plain-fs.js'
-import { worktreeEntryOf } from './worktree-entry.js'
+import { lstat, readdir, readFile } from './plain-fs.js'
+import { HistoryUnread, worktreeEntryOf } from './worktree-entry.js'
 
 /**
  * Whether a checkout would write a worktree again as it is.
@@ -17,7 +17,7 @@ import { worktreeEntryOf } from './worktree-entry.js'
  * program. A filter that needs its program to write a file gives no answer.
  *
  * The same goes for commits: one that only the worktree's own history names
- * goes with the worktree.
+ * goes with the worktree. Where Git has no such history, it cannot be told.
  */
 
 /** One read of the disk, for a caller that counts them. */
@@ -61,19 +61,21 @@ const converted = async (git: CheckoutReader, files: readonly TrackedFile[]): Pr
 
 export const rewritten = async (git: CheckoutReader, files: readonly TrackedFile[], disk: Disk): Promise<Rewritten> => {
   const noted = await disk(() => readFile(join(git.gitDir, WRITTEN), 'utf8')).catch(() => ''), until = /^\d+$/.test(noted) ? BigInt(noted) : null
-  const plain = files.filter(file => file.mode.startsWith('100')), since: TrackedFile[] = []
+  const plain = files.filter(file => file.mode.startsWith('100')), since: TrackedFile[] = [], flipped = new Set<string>()
   for (let at = 0; at < plain.length; at += AT_ONCE) {
     const found = await Promise.all(plain.slice(at, at + AT_ONCE).map(async file => {
       const info = await disk(() => lstat(join(git.root, file.path), { bigint: true })).catch(() => null) // Missing or unreadable is Git's to say.
       // Nobody can set this time back: a rename, a copy put over it or an edit with the old time all move it.
-      return info?.isFile() && (until === null || info.ctimeNs > until)
+      if (!info?.isFile() || until !== null && info.ctimeNs <= until) return false
+      // Git can be told not to look at this either (`core.fileMode`).
+      if (process.platform !== 'win32' && (info.mode & 0o100n) !== 0n !== (file.mode === '100755')) flipped.add(file.path)
+      return true
     }))
     since.push(...plain.slice(at, at + AT_ONCE).filter((_, index) => found[index]))
   }
   const differ = await differing(git, since.length > FEW ? await converted(git, since) : since, disk)
-  if (!differ.length) return { changed: [], untold: [] }
-  const programs = await withPrograms(git, differ)
-  return { changed: differ.filter(path => !programs.has(path)), untold: differ.filter(path => programs.has(path)) }
+  const programs = differ.length ? await withPrograms(git, differ) : new Set<string>()
+  return { changed: [...new Set([...flipped, ...differ.filter(path => !programs.has(path))])], untold: differ.filter(path => programs.has(path) && !flipped.has(path)) }
 }
 
 /** `cat-file` takes one question on a line, and drops blanks before a name and a line end after it. */
@@ -133,28 +135,56 @@ const withPrograms = async (git: CheckoutReader, paths: readonly string[]): Prom
 }
 
 const COMMITS_NAMED = 20
+const textAt = (path: string, disk: Disk): Promise<string> => disk(() => readFile(path, 'utf8')).catch((error: NodeJS.ErrnoException) => {
+  if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return ''
+  throw error
+})
+const COMMIT = /^[0-9a-f]{40,64}$/
+const isCommit = (id: string): boolean => COMMIT.test(id) && !/^0+$/.test(id)
+/** Every commit one of Git's logs names. Git writes one from the first commit on, so an empty one has lost what it had. */
+const loggedIn = async (path: string, whose: string, disk: Disk): Promise<Set<string>> => {
+  const named = new Set((await textAt(path, disk)).split('\n').flatMap(line => /^(\S+) (\S+) /.exec(line)?.slice(1) ?? []).filter(isCommit))
+  if (!named.size) throw new HistoryUnread(`Git has no record of the commits ${whose} was at`)
+  return named
+}
+/** What Git writes in an entry beside its log: where the last reset or rebase began, and changes it set aside for a moment. */
+const NAMED_BESIDE = ['ORIG_HEAD', 'MERGE_AUTOSTASH', 'rebase-merge/autostash', 'rebase-apply/autostash']
+/** The refs only this worktree has (`refs/worktree`, `refs/bisect`). */
+const ownRefs = async (folder: string, disk: Disk): Promise<string[]> => {
+  const entries = await disk(() => readdir(folder, { withFileTypes: true })).catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return []; throw error })
+  return (await Promise.all(entries.map(entry => entry.isDirectory() ? ownRefs(join(folder, entry.name), disk) : [join(folder, entry.name)]))).flat()
+}
+
+/** Of these commits, the ones no branch, tag or remote has, nor any of `kept`: the newest first. */
+const unnamedOf = async (git: CheckoutReader, commits: readonly string[], kept: readonly string[]): Promise<string[]> => commits.length
+  ? (await git.run(['rev-list', '--ignore-missing', `--max-count=${COMMITS_NAMED}`, '--not', '--branches', '--tags', '--remotes', '--not', '--stdin'],
+    [...commits, ...kept.map(id => `^${id}`)].map(id => `${id}\n`).join(''))).split('\n').filter(Boolean) : []
+
 /**
- * The commits the worktree's own history has and no branch, tag or remote
- * does, the newest first. The history of the branch it is on stays with the
- * branch, so what that names, such as a commit that was made again with better
- * words, does not go. Git is asked only when something is left after that.
+ * The commits that go with the worktree. The history of the branch it is on
+ * stays with the branch, so what that names, such as a commit that was made
+ * again with better words, does not go, unless the branch goes as well
+ * (`branchGoes`). Git is asked only when something is left after that.
  */
-export const unnamedCommits = async (git: CheckoutReader, disk: Disk): Promise<string[]> => {
-  const text = (path: string): Promise<string> => disk(() => readFile(path, 'utf8')).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return ''
-    throw error
-  })
-  const named = (log: string): Set<string> => new Set(log.split('\n').flatMap(line => /^([0-9a-f]{40,64}) ([0-9a-f]{40,64}) /.exec(line)?.slice(1) ?? []).filter(id => !/^0+$/.test(id)))
-  const own = named(await text(join(git.gitDir, 'logs', 'HEAD')))
-  if (!own.size) return []
-  const [common, head] = await Promise.all([text(join(git.gitDir, 'commondir')), text(join(git.gitDir, 'HEAD'))])
-  const branch = /^ref: (refs\/heads\/.+)$/m.exec(head)?.[1]
-  const kept = branch ? named(await text(join(resolve(git.gitDir, common.replace(/\r?\n$/, '')), 'logs', branch))) : new Set<string>()
+export const unnamedCommits = async (git: CheckoutReader, disk: Disk, branchGoes = false): Promise<string[]> => {
+  const beside = [...NAMED_BESIDE.map(name => join(git.gitDir, name)), ...await ownRefs(join(git.gitDir, 'refs'), disk)]
+  const [own, common, head, ...more] = await Promise.all([loggedIn(join(git.gitDir, 'logs', 'HEAD'), 'it', disk),
+    ...['commondir', 'HEAD'].map(name => textAt(join(git.gitDir, name), disk)), ...beside.map(path => textAt(path, disk))]) as [Set<string>, string, string, ...string[]]
+  for (const id of more.map(text => text.trim())) if (isCommit(id)) own.add(id)
+  const branch = /^ref: (refs\/heads\/.+)$/m.exec(head)?.[1], kept = new Set<string>()
   // Without a branch, whoever removes the worktree is asked about the commit it is at: another one may hold that too.
   if (!branch) kept.add(head.trim())
-  const left = [...own].filter(id => !kept.has(id))
-  if (!left.length) return []
-  const found = await git.run(['rev-list', '--ignore-missing', `--max-count=${COMMITS_NAMED}`, '--not', '--branches', '--tags', '--remotes', '--not', '--stdin'],
-    [...left, ...[...kept].map(id => `^${id}`)].map(id => `${id}\n`).join(''))
-  return found.split('\n').filter(Boolean).map(id => `commit ${id.slice(0, 10)}`)
+  else {
+    const log = join(resolve(git.gitDir, common.replace(/\r?\n$/, '')), 'logs', branch)
+    if (branchGoes) for (const id of await loggedIn(log, 'its branch', disk)) own.add(id)
+    // One that is lost names nothing that would stay.
+    else for (const id of await loggedIn(log, 'its branch', disk).catch((error: unknown) => { if (error instanceof HistoryUnread) return []; throw error })) kept.add(id)
+  }
+  return unnamedOf(git, [...own].filter(id => !kept.has(id)), [...kept])
 }
+
+/** The commits only a branch's own history names. `common` is the repository's own Git folder. */
+export const unnamedOnBranch = async (git: CheckoutReader, common: string, branch: string): Promise<string[]> =>
+  unnamedOf(git, [...await loggedIn(join(common, 'logs', 'refs', 'heads', branch), 'the branch', read => read())], [])
+
+export const shortCommit = (id: string): string => id.slice(0, 10)

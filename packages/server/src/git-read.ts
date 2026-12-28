@@ -6,7 +6,7 @@ import { promisify } from 'node:util'
 
 import { HARDENED_GIT_CONFIG, automaticMutationConfig } from './git-hardening.js'
 import { parsePorcelain, type PorcelainEntry } from './porcelain.js'
-import { gitLink, type Checkout } from './worktree-entry.js'
+import { gitLink, HistoryUnread, type Checkout } from './worktree-entry.js'
 
 const execute = promisify(execFile)
 const commandAt = (args: readonly string[]): number => {
@@ -313,6 +313,8 @@ const withView = async <T>(
     via.trusted ?? userFilters(cwd, options),
   ])
   const settings = settingsOf(listed)
+  // The view has no HEAD of such a worktree, and would answer with another commit's files.
+  if (entry && settings.some(({ key, value }) => key === 'extensions.refstorage' && value !== 'files')) throw new HistoryUnread('its repository keeps its history in a form that HarnessDesk does not read')
   const config = sanitizedConfig(settings, via.commands === true) + trustedConfig(trusted, via.materialize === true)
   const home = await mkdtemp(join(tmpdir(), 'hd-git-read-'))
   try {

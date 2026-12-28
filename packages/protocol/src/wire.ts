@@ -712,6 +712,9 @@ export interface StorageCleanupParams {
   readonly exclude: readonly StorageConversation[]
 }
 
+/** What a conversation nobody sees does: it works, it waits for the person's answer, or it has a message that goes out at `at`. */
+export interface RunsUnseen { readonly kind: 'working' | 'waits' | 'later'; readonly at?: number }
+
 /** What removing a worktree would lose. */
 export interface WorktreeChanges {
   readonly modified: number
@@ -731,6 +734,10 @@ export interface WorktreeChanges {
    */
   readonly ignored: readonly string[]
   readonly ignoredCount: number
+  /** For the questions before a removal: the commits that go with the folder, because no branch, tag or remote has them. Each is its short id and first line, at most twenty. */
+  readonly commits?: readonly string[]
+  /** Why it cannot be told whether such commits go, as the end of "because …". */
+  readonly commitsUnread?: string
 }
 
 export interface SessionWorktreePreview {
@@ -2277,16 +2284,20 @@ export interface HostMethods {
   'session/archive': {
     /** `stop`: end what still runs for it, then do with its worktree what Archive does. It never archives: one that is out of the archive by then is only stopped. */
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly archived: boolean; readonly stop?: boolean }
-    /** Sentences for the notice. `warning`: why its worktree stays. `went`: what went with its worktree. `running`: what goes on unseen, which Stop ends. `aside`: where its folder stands, when it could not be put back. */
-    result: { readonly warning?: string; readonly went?: string; readonly running?: string; readonly aside?: string } | null
+    /**
+     * Sentences for the notice. `warning`: why its worktree stays. `went`: what went with its worktree. `running`: what
+     * goes on unseen, which Stop ends, and `runs` what kind of thing that is. `aside`: where its folder stands, when it
+     * could not be put back.
+     */
+    result: { readonly warning?: string; readonly went?: string; readonly running?: string; readonly runs?: RunsUnseen; readonly aside?: string } | null
   }
   /**
    * Archived conversations that still work, or whose background tasks or terminals still run something. Nothing else on
-   * screen shows them. `detail`: what there is to say of one besides that it is still working.
+   * screen shows them. `title` is what the list calls it. `detail`: what there is to say of one besides its kind.
    */
   'session/archivedRunning': {
     params: Record<string, never>
-    result: readonly { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly title: string | null; readonly running: string; readonly detail?: string }[]
+    result: readonly { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly title: string | null; readonly running: string; readonly runs: RunsUnseen; readonly detail?: string }[]
   }
   /** Remove the desk's copy, or Undo during the body retention window. */
   'session/remove': {
@@ -2310,8 +2321,13 @@ export interface HostMethods {
       readonly aside?: string
       readonly holdsRepository: boolean
       readonly detached: boolean
-      /** The conversations that keep it in use. One on the lists can be opened; what an `archived` one still runs can be stopped. */
-      readonly usedBy: readonly { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly title: string | null; readonly archived: boolean }[]
+      /**
+       * The conversations that keep it in use, by the name the list has for them. One on the lists can be opened; what
+       * an `archived` one still runs can be stopped. `runs` is absent while one is only open on it.
+       */
+      readonly usedBy: readonly { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly title: string | null; readonly archived: boolean; readonly runs?: RunsUnseen }[]
+      /** Nothing uses it but terminals that wait at their prompt. `goes`: closing them takes the folder away too, as Archive would. */
+      readonly terminal?: { readonly goes: boolean }
       /** Present only when the folder is eligible for batch discard. It says what was seen, and holds until that has changed on the disk. */
       readonly stamp: string | null
     }

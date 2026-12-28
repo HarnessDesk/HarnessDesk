@@ -12,6 +12,11 @@ export interface Checkout {
   readonly entry: string
 }
 
+/** Which commits only a worktree names cannot be told, so it stays. `reason` is the end of "because …". */
+export class HistoryUnread extends Error {
+  constructor(readonly reason: string) { super(`The worktree stays, because ${reason}.`) }
+}
+
 /** What a `.git` file or an entry's `gitdir` file leads to. */
 export const gitLink = (file: string, text: string): string => resolve(dirname(file), text.replace(/^gitdir: /, '').replace(/\r?\n$/, ''))
 
