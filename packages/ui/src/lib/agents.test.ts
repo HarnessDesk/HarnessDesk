@@ -34,6 +34,8 @@ import {
   stateWords,
   wordList,
   wordOf,
+  passedOver,
+  seatGap,
 } from './agents'
 
 describe('the seat a conversation is on', () => {
@@ -165,7 +167,7 @@ describe('agents in words', () => {
       'Claude cannot enforce read-only access. Choose another runtime that supports this access.',
     )
     expect(reasonWords({ kind: 'unheld', level: 'edit', detail: 'Sandbox reads back as Full access' }, 'Alpha')).toBe(
-      'Alpha cannot enforce local-only editing and commits: Sandbox reads back as Full access. Choose another runtime that supports this access.',
+      'Alpha can’t write here, because HarnessDesk can’t keep its changes inside this project: Sandbox reads back as Full access. Choose another agent, or add one.',
     )
     expect(fixWords({ kind: 'ceilings' }, 'Claude')).toBe('Change what happens when a ceiling cannot be held')
   })
@@ -175,10 +177,10 @@ describe('agents in words', () => {
     // level, or reads back holding a different one — never "not running",
     // and never this Mac's own setting, which is not what refused it here.
     expect(reasonWords({ kind: 'unheld', level: 'edit', detail: null, required: true }, 'Alpha')).toBe(
-      'Alpha cannot enforce local-only editing and commits. Choose another runtime that supports this access.',
+      'Alpha can’t write here, because HarnessDesk can’t keep its changes inside this project. Choose another agent, or add one.',
     )
     expect(reasonWords({ kind: 'unheld', level: 'edit', detail: 'reads back holding read, not edit', required: true }, 'Alpha')).toBe(
-      'Alpha cannot enforce local-only editing and commits: reads back holding read, not edit. Choose another runtime that supports this access.',
+      'Alpha can’t write here, because HarnessDesk can’t keep its changes inside this project: reads back holding read, not edit. Choose another agent, or add one.',
     )
     expect(fixWords({ kind: 'seats' }, 'Codex')).toBe('Edit seats for this Mac')
   })
@@ -597,4 +599,26 @@ it('explains a required read ceiling with a way forward, using the supplied pres
     'Runtime Alpha can be asked to stay read-only here but cannot be held to it. Choose another runtime, or start from /race.',
   )
   expect(reasonWords({ kind: 'unheld', level: 'read', detail: 'The native guard is unavailable', required: true }, 'Runtime Beta')).toContain('The native guard is unavailable')
+})
+
+it('says what a seat waits for only where none of the added agents can take it, by what every seat’s check learned', () => {
+  const over = (runtime: string, reason: SeatReason, fix: SeatCandidate['fix'] = null) => ({ seat: { runtime }, label: runtime, runtimeName: runtime, state: 'passed', reason, fix }) as SeatCandidate
+  const plan = (...candidates: SeatCandidate[]) => ({ id: 'writer', from: 'prefer', winner: null, blocked: null, ceiling: null, candidates }) as unknown as SeatPlan
+  const runtime = (id: string, ceilings?: object) => ({ id, presentation: { name: id }, ...(ceilings ? { ceilings } : {}) }) as unknown as RuntimeInfo
+  const missing = over('Alpha', { kind: 'notInstalled', added: true }, { kind: 'install', runtime: 'Alpha' })
+  const unheld = over('Beta', { kind: 'unheld', level: 'edit', detail: null, required: true })
+  const desk = [runtime('Alpha'), runtime('Beta', { read: {} })]
+
+  // The first attempt's check asked Alpha, the second one's only Beta: both wait for Alpha.
+  const [first, second] = [plan(missing), plan(unheld)]
+  expect(seatGap(passedOver(first, [first, second]), 'edit', desk)).toEqual({ mend: missing })
+  expect(seatGap(passedOver(second, [first, second]), 'edit', desk)).toEqual({ mend: missing })
+  // Nothing to install: one has to be added.
+  expect(seatGap(passedOver(second), 'edit', [desk[1]!])).toEqual({ mend: null })
+  // An agent nobody has asked yet, or one that can be held to it, is still there to choose.
+  expect(seatGap(passedOver(second), 'edit', desk)).toBeNull()
+  expect(seatGap(passedOver(first), 'edit', [...desk, runtime('Gamma', { edit: {} })])).toBeNull()
+  // What an agent can be held to is each seat's own, and a model it lacks does not rule it out.
+  expect(passedOver(plan(), [second]).size).toBe(0)
+  expect(passedOver(plan(over('Alpha', { kind: 'noModel', model: 'one', available: [] }))).size).toBe(0)
 })

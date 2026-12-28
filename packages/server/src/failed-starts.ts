@@ -277,7 +277,7 @@ export function sendFirst<T>(home: string, id: string, session: SessionKey, wind
 const OPEN_MS = 60_000
 
 /** Whether something was done while the window that asked was there, and within its time. What comes later is for nobody. */
-async function inTime(work: Promise<unknown>, window: AbortSignal | undefined, ms: number): Promise<boolean> {
+export async function inTime(work: Promise<unknown>, window: AbortSignal | undefined, ms: number): Promise<boolean> {
   let end!: () => void
   const ended = new Promise<false>(resolve => { end = () => resolve(false) })
   const timer = setTimeout(end, ms)

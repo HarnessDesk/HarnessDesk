@@ -205,6 +205,7 @@ export interface FindingsPort {
     readonly at: string | null
     readonly dirty: boolean
     readonly dirtyPaths?: readonly string[] | null
+    readonly gonePaths?: readonly string[] | null
     readonly trackedDirty?: boolean
   }>
   /** What was already dirty in a card's checkout when it was claimed (`IntentClaim.dirtyPaths`). */

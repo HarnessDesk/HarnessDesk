@@ -835,6 +835,40 @@ it('answers the waiting finding directly from the Team’s Work page', async () 
     action: { kind: 'decide-findings', back: [], dismiss: [finding.id] }, reason: '' })
 })
 
+it.each([
+  ['its round limit', 'This run reached its limit of 10 rounds.', true],
+  ['rounds with nothing new', '2 rounds ended without new evidence.', false],
+])('offers the next round where a Run says that it stopped at %s', async (_name, reason, ceiling) => {
+  const stopped = { round: 10, reason, ceiling, budget: { which: ceiling ? 'rounds' as const : 'without-progress' as const, used: ceiling ? 10 : 2 } }
+  const execution: FlowExecution = { version: 2, id: 'limit-stop', goal: ROOM, document: FLOW_DOCUMENT,
+    state: 'stalled', end: { kind: 'budget', ...stopped.budget }, rounds: [], operations: [], legacyRun: null, reason,
+    findings: { version: 1, budget: { rounds: 10, withoutProgress: 2 }, closedRounds: [], idleRounds: 0, progress: [], series: [], stopped, extraRound: null, overrides: [], lastDecision: null } }
+  const { store } = rig(undefined, undefined, {}, GOAL, new Map([[execution.id, execution]]))
+  const view: FindingRunView = { run: execution.id, goal: ROOM, round: 10, finished: 1, total: 1, embargoed: false, open: 2, blocking: 2, reason,
+    ceilingStop: ceiling, stamp: 'read', publication: 'local', rounds: [], reviewersFinished: 1, reviewersTotal: 1,
+    pendingExceptions: [], repair: null, boundPr: null, unbound: null, undecidable: null }
+  let snapshot = { ...store.getSnapshot(), findingRuns: new Map([[execution.id, view]]) }
+  const decideFindingRun = vi.fn(async () => view)
+  Object.assign(store, { getSnapshot: () => snapshot, decideFindingRun })
+  await render(store)
+  const need = () => [...container.querySelectorAll('[data-slot="run-need"] button')] as HTMLButtonElement[]
+  expect(need().map(one => one.textContent)).toEqual(['Decide this run…', 'Run again…'])
+  await act(async () => need()[0]!.click())
+  const dialog = document.querySelector('[role="dialog"]')!
+  const words = dialog.querySelector('textarea')!
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(words, 'One more look.')
+    words.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => [...dialog.querySelectorAll('button')].find(one => one.textContent === 'Authorise another round')!.click())
+  expect(decideFindingRun).toHaveBeenCalledWith({ goal: ROOM, run: execution.id, round: 10, stamp: 'read', action: { kind: 'another-round' }, reason: 'One more look.' })
+
+  // Nothing is offered where nothing more is decided.
+  snapshot = { ...snapshot, findingRuns: new Map([[execution.id, { ...view, undecidable: 'This run already stopped.' }]]) }
+  await render(store)
+  expect(need().map(one => one.textContent)).toEqual(['Run again…'])
+})
+
 it('shows a stalled Run as history after a newer Run continues it', async () => {
   const definition: FlowExecution['document'] = { ...FLOW_DOCUMENT, flow: { ...FLOW_DOCUMENT.flow,
     roles: [{ id: 'reviewer', kind: 'agent', uses: ['reviewer'], seats: [], isolate: false, grant: 'read', independentOf: [] }],
@@ -3537,6 +3571,36 @@ it('keeps a stopped Seat’s agent on its row, and does not offer to stop it aga
   seatMenu(row('Reviewer'))
   expect(menuRow('Open conversation').disabled).toBe(false)
   expect(menuRows().some(one => one.textContent?.includes('Stop this seat'))).toBe(false)
+})
+
+it('says Done of a Seat that had finished its card when the Run was stopped, and Stopped of the one at work', async () => {
+  const card = state.intents[0]!
+  const execution: FlowExecution = { version: 2, id: 'stopped-run', goal: ROOM, document: FLOW_DOCUMENT, state: 'stopped', end: { kind: 'stopped', by: 'person' },
+    reason: 'You stopped this Run.', operations: [], legacyRun: null, rounds: [
+      { n: 1, role: 'writer', cards: [81], seats: ['seat-1'], state: 'closed', cause: 'seed', evidence: [] },
+      { n: 2, role: 'reviewer', cards: [82], seats: ['seat-2'], state: 'running', cause: 'rule', evidence: [] },
+    ] }
+  const { store } = rig(undefined, undefined, { intents: [{ ...card, id: 81, state: 'done' }, { ...card, id: 82, state: 'claimed' }] },
+    { ...stoppedGoal(), members: stoppedGoal().members.map(one => ({ ...one, closed: { at: 3 } })) } as unknown as GoalView, new Map([[execution.id, execution]]))
+  await render(store)
+  const said = (name: string) => row(name).closest('[data-slot="list-row"]')?.getAttribute('aria-label')
+  expect(said('Writer')).toMatch(/· Done$/)
+  expect(said('Reviewer')).toMatch(/· Stopped$/)
+})
+
+it('says Done of the Seat that took a card over from one out of quota, and not of the one that left it', async () => {
+  const card = state.intents[0]!
+  const execution: FlowExecution = { version: 2, id: 'stopped-run', goal: ROOM, document: FLOW_DOCUMENT, state: 'stopped', end: { kind: 'stopped', by: 'person' },
+    reason: 'You stopped this Run.', operations: [{ key: 'seat:1', kind: 'seat', state: 'finished', card: 81, seat: 'seat-2' }], legacyRun: null, rounds: [
+      // The Seat that takes over is added behind the one it takes over from.
+      { n: 1, role: 'writer', cards: [81], seats: ['seat-1', 'seat-2'], state: 'closed', cause: 'seed', evidence: [] },
+    ] }
+  const { store } = rig(undefined, undefined, { intents: [{ ...card, id: 81, state: 'done' }] },
+    { ...stoppedGoal(), members: stoppedGoal().members.map(one => ({ ...one, closed: { at: 3 } })) } as unknown as GoalView, new Map([[execution.id, execution]]))
+  await render(store)
+  const said = (name: string) => row(name).closest('[data-slot="list-row"]')?.getAttribute('aria-label')
+  expect(said('Writer')).toMatch(/· Stopped$/)
+  expect(said('Reviewer')).toMatch(/· Done$/)
 })
 
 it('keeps the question open and says why when a Seat could not be stopped', async () => {

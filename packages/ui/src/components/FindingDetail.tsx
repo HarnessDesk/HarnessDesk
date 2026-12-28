@@ -4,7 +4,7 @@ import type { FindingDetailPage, FindingOrigin, FindingRecord, FindingRunView, F
 
 import { Banner, Button, Chip, CodeText, Dialog, Fieldset, KeyValue, KeyValueRow, Note, Text, Textarea } from '../design'
 import { openExternal } from '../lib/desktop'
-import { acceptedFindingEvidence, blockingWords, postWords } from '../lib/findings'
+import { acceptedFindingEvidence, blockingWords, CATEGORY_WORDS, postWords } from '../lib/findings'
 import { isRecord, RECORD_REASON } from '../lib/team-record'
 import { roundWords } from '../lib/team-run-facts'
 import { useSnapshotSelector, useStore } from '../state/context'
@@ -19,7 +19,6 @@ import { SeatRecordView } from './SeatRecordBlock'
  * and never sends a message or touches an embargo: this is a read.
  */
 
-const CATEGORY_WORDS: Readonly<Record<string, string>> = { ordinary: 'Ordinary', regression: 'Regression', security: 'Security' }
 
 /** Who did this, in the reader's own words — never a raw Seat id standing in for a name. */
 const actorWords = (record: FindingRecord, origin: FindingOrigin): string => {

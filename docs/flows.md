@@ -949,9 +949,23 @@ opens exactly one role, so no two roles run at once.
 Such a writer commits on whatever branch the project's checkout is on: the
 desk never moves that checkout, and an agent cannot make a branch there, since
 its sandbox may keep `.git` read-only, so `commit_work` commits for it. The dry
-run says which branch before Start (a warning, "The first step commits in this
-project's own checkout, on main"), and the shipped Write and review tells its
-writer to commit there rather than make a branch of its own.
+run says which branch before Start (a warning, "Any commits the first step
+makes will go on main, the branch checked out in this project."), and the
+shipped Write and review tells its writer to commit there rather than make a
+branch of its own. What is already uncommitted in that checkout when a card is
+claimed is not the card's work, so `commit_work` leaves it out, even if the card
+changes it. The dry run says so in a second warning, with their number (a folder
+that is new as a whole counts as one) and, for three or fewer, their names, with
+a renamed file's old name beside its new one. Past
+the 500 the desk keeps track of, it says instead that the desk cannot commit the
+first step's work. Start is refused, to be reviewed again, when a file is
+uncommitted that was not when the dry run read the checkout. A folder the dry
+run counted as one covers what is in it, so a file there does not refuse Start,
+whether it is listed by itself since (once staged, say) or was added after the
+dry run. Where the dry run had already warned that there are too many, Start
+goes on. A Team pinned to a commit (a start on a branch, a pull request or a
+diff, and Run again on such a Team) seats nobody in the project's checkout, so
+it is told neither.
 
 One lane the file does not spell out is taken on purpose: a card handed one
 earlier step's commit that was written in another checkout opens in a

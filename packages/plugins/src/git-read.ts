@@ -39,7 +39,7 @@ export const withoutProjectFilters = (listed: string, keeps: boolean): readonly 
     // Git looks at `process` first, and goes by it even where it is said to be nothing.
     const cleans = set.has('process') ? own('process') : own('process') ?? own('clean')
     const wouldClean = set.get('process') ?? own('process') ?? set.get('clean') ?? own('clean')
-    said.push(['required', !keeps ? 'false' : cleans ? own('required') ?? 'false' : wouldClean ? 'true' : 'false'])
+    said.push(['required', !keeps ? 'false' : cleans ? own('required') ?? 'false' : wouldClean ? 'true' : set.get('required') ?? own('required') ?? 'false'])
     return said.flatMap(([variable, value]) => ['-c', `filter.${name}.${variable}=${value}`])
   })
 }

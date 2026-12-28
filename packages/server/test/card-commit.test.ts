@@ -2,13 +2,13 @@ import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { promisify } from 'node:util'
 
 import { commitCardWork } from '../src/card-commit.js'
 import { diff as diffOf } from '../src/git.js'
-import { pathsAddedSince, revisionOf } from '../src/evidence/revision.js'
+import { dirtyAtClaim, pathsAddedSince, revisionOf } from '../src/evidence/revision.js'
 import { repositoryOf } from '../src/worktree.js'
 
 /**
@@ -49,7 +49,7 @@ const repo = async (t: TestContext): Promise<string> => {
 }
 
 /** The claim's snapshot, read the way the desk reads it at claim. */
-const snapshot = async (cwd: string): Promise<readonly string[]> => (await revisionOf(cwd))!.dirtyPaths!
+const snapshot = async (cwd: string): Promise<readonly string[]> => dirtyAtClaim((await revisionOf(cwd))!)!
 
 /** What `complete_claim` counts as this card's uncommitted files. */
 const uncommitted = async (cwd: string, before: readonly string[]): Promise<readonly string[]> => pathsAddedSince(await snapshot(cwd), before)
@@ -78,6 +78,84 @@ test('commit_work commits only what changed since the claim, and leaves what was
   assert.deepEqual(await commitCardWork(root, before, 'Again'), {
     refused: 'Nothing to commit: no file changed since this card was claimed is uncommitted.',
   })
+})
+
+test('commit_work leaves out both halves of a rename staged before the claim, though it is unstaged since', async (t) => {
+  const root = await repo(t)
+  await git(root, 'mv', 'a.txt', 'renamed.txt')
+  const before = await snapshot(root)
+  await writeFile(join(root, 'notes.md'), '# Notes\n')
+  await git(root, 'reset', '-q')
+  const done = await commitCardWork(root, before, 'Write the notes')
+  assert.ok('commit' in done, JSON.stringify(done))
+  assert.deepEqual(done.paths, ['notes.md'])
+  assert.equal(await git(root, 'status', '--porcelain=v1'), ' D a.txt\n?? renamed.txt\n', 'the rename is still the person’s to commit')
+})
+
+for (const unstaged of [false, true]) {
+  test(`commit_work commits a file the card writes at the old name of a rename staged before the claim${unstaged ? ', unstaged since' : ''}`, async (t) => {
+    const root = await repo(t)
+    await git(root, 'mv', 'a.txt', 'renamed.txt')
+    const before = await snapshot(root)
+    if (unstaged) await git(root, 'reset', '-q')
+    const still = (await revisionOf(root))!
+    assert.deepEqual(pathsAddedSince(still.dirtyPaths!, before, still.gonePaths), [], 'the rename alone holds nothing up')
+    await writeFile(join(root, 'a.txt'), 'export the new name\n')
+    const now = (await revisionOf(root))!
+    assert.deepEqual(pathsAddedSince(now.dirtyPaths!, before, now.gonePaths), ['a.txt'], 'a card cannot finish without it')
+    const done = await commitCardWork(root, before, 'Keep the old name')
+    assert.ok('commit' in done, JSON.stringify(done))
+    assert.deepEqual(done.paths, ['a.txt'])
+    assert.equal(await git(root, 'show', 'HEAD:a.txt'), 'export the new name\n')
+    assert.equal(await git(root, 'status', '--porcelain=v1'), `${unstaged ? '??' : 'A '} renamed.txt\n`, 'the new name is still the person’s')
+  })
+}
+
+for (const unstaged of [false, true]) {
+  test(`commit_work commits a folder the card makes at the old name of a rename staged before the claim${unstaged ? ', unstaged since' : ''}`, async (t) => {
+    const root = await repo(t)
+    await git(root, 'mv', 'a.txt', 'renamed.txt')
+    const before = await snapshot(root)
+    if (unstaged) await git(root, 'reset', '-q')
+    await mkdir(join(root, 'a.txt'))
+    await writeFile(join(root, 'a.txt', 'part.txt'), 'part\n')
+    const now = (await revisionOf(root))!
+    assert.equal(pathsAddedSince(now.dirtyPaths!, before, now.gonePaths).length, 1, 'a card cannot finish without it')
+    const done = await commitCardWork(root, before, 'Split the file')
+    assert.ok('commit' in done, JSON.stringify(done))
+    assert.equal((await git(root, 'ls-tree', '-r', '--name-only', 'HEAD', 'a.txt/')).trim(), 'a.txt/part.txt')
+    assert.equal(await git(root, 'status', '--porcelain=v1'), `${unstaged ? '??' : 'A '} renamed.txt\n`, 'the new name is still the person’s')
+  })
+}
+
+test('commit_work leaves out both halves of a rename whose names hold arrows, though it is unstaged since', async (t) => {
+  const root = await repo(t)
+  await writeFile(join(root, 'a -> b.md'), 'a person’s\n')
+  await git(root, 'add', '-A')
+  await git(root, 'commit', '-qm', 'Named')
+  await git(root, 'mv', 'a -> b.md', 'c -> d.md')
+  const before = await snapshot(root)
+  await writeFile(join(root, 'notes.md'), '# Notes\n')
+  await git(root, 'reset', '-q')
+  const now = (await revisionOf(root))!
+  assert.deepEqual(pathsAddedSince(now.dirtyPaths!, before, now.gonePaths), ['notes.md'])
+  const done = await commitCardWork(root, before, 'Write the notes')
+  assert.ok('commit' in done, JSON.stringify(done))
+  assert.deepEqual(done.paths, ['notes.md'])
+  assert.equal(await git(root, 'status', '--porcelain=v1'), ' D "a -> b.md"\n?? "c -> d.md"\n')
+})
+
+test('commit_work leaves out a rename staged before a claim already on disk, though its old name holds an arrow', async (t) => {
+  const root = await repo(t)
+  await writeFile(join(root, 'a -> b.md'), 'a person’s\n')
+  await git(root, 'add', '-A')
+  await git(root, 'commit', '-q', '-m', 'arrow')
+  await git(root, 'mv', 'a -> b.md', 'new.md')
+  await writeFile(join(root, 'notes.md'), '# Notes\n')
+  // What a claim taken by an earlier desk recorded for that rename, and a resumed card still holds.
+  const done = await commitCardWork(root, ['b.md" -> new.md'], 'Write the notes')
+  assert.ok('commit' in done, JSON.stringify(done))
+  assert.deepEqual(done.paths, ['notes.md'])
 })
 
 test('commit_work leaves staged renames of pre-card edits out of ordinary commits', async (t) => {
@@ -719,6 +797,23 @@ test('commit_work keeps existing co-author credit once using Git’s trailer for
   }
 })
 
+test('an agent that signed with another name at the same address is credited once', async (t) => {
+  const root = await repo(t)
+  const before = await snapshot(root)
+  await writeFile(join(root, 'notes.md'), 'x\n')
+  const done = await commitCardWork(root, before, 'Write the notes\n\nCo-Authored-By: HarnessDesk Agent Large <Agent@harnessdesk.app>')
+  assert.ok('commit' in done, JSON.stringify(done))
+  assert.equal((await git(root, 'log', '-1', '--format=%(trailers:key=Co-authored-by,valueonly)')).trim(), 'HarnessDesk Agent Large <Agent@harnessdesk.app>')
+  await writeFile(join(root, 'notes.md'), 'z\n')
+  const own = await commitCardWork(root, before, 'Write again\n\nCo-Authored-By: Agent Large 5 <agent@example.com>', { name: 'Agent', email: 'agent@example.com' })
+  assert.ok('commit' in own, JSON.stringify(own))
+  assert.equal((await git(root, 'log', '-1', '--format=%(trailers:key=Co-authored-by,valueonly)')).trim(), 'Agent Large 5 <agent@example.com>\nHarnessDesk Agent <agent@harnessdesk.app>')
+  await writeFile(join(root, 'notes.md'), 'y\n')
+  const other = await commitCardWork(root, before, 'Write more\n\nCo-Authored-By: Jane Doe <dev@example.com>')
+  assert.ok('commit' in other, JSON.stringify(other))
+  assert.equal((await git(root, 'log', '-1', '--format=%(trailers:key=Co-authored-by,valueonly)')).trim(), 'Jane Doe <dev@example.com>\nHarnessDesk Agent <agent@harnessdesk.app>')
+})
+
 test('mentioning the co-author text inside the body does not replace the trailer', async (t) => {
   const root = await repo(t)
   const before = await snapshot(root)
@@ -1069,6 +1164,80 @@ test('commit_work commits inside a worktree lane, on the lane’s branch', async
   assert.equal((await git(root, 'rev-parse', 'lane')).trim(), done.commit, 'the lane’s branch moved')
   assert.equal((await git(root, 'rev-parse', 'main')).trim(), main, 'and the main checkout’s did not')
   assert.deepEqual((await git(lane, 'show', '--name-only', '--format=', 'HEAD')).trim(), 'docs/answer.md')
+})
+
+test('commit_work knows the desk’s own lane by a relative record, and beside a tag of its branch’s name', async (t) => {
+  const root = await repo(t)
+  const lane = join(root, '..', 'lane')
+  await git(root, 'worktree', 'add', '-q', '-b', 'lane', lane)
+  await git(root, 'tag', 'lane')
+  // As Git writes it under `worktree.useRelativePaths`.
+  const record = join(root, '.git', 'worktrees', 'lane')
+  await writeFile(join(record, 'gitdir'), `${relative(await realpath(record), join(await realpath(lane), '.git'))}\n`)
+  const before = await snapshot(lane)
+  await writeFile(join(lane, 'notes.md'), '# Notes\n')
+  const done = await commitCardWork(lane, before, 'Write the notes', null, null, { project: root, lane: true, branches: ['lane'] })
+  assert.ok('commit' in done, JSON.stringify(done))
+  assert.equal((await git(root, 'rev-parse', 'refs/heads/lane')).trim(), done.commit)
+})
+
+test('commit_work refuses a lane whose folder no longer is the worktree and branch the desk made for it', async (t) => {
+  const root = await repo(t)
+  const lane = join(root, '..', 'lane')
+  await git(root, 'worktree', 'add', '-q', '-b', 'lane', lane)
+  const pointer = await readFile(join(lane, '.git'), 'utf8')
+  const heads = async () => (await git(root, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads')).trim()
+  const made = { project: root, lane: true, branches: ['lane'] }
+  const before = await snapshot(lane)
+  await writeFile(join(lane, 'notes.md'), '# Notes\n')
+  const commit = () => commitCardWork(lane, before, 'Write the notes', null, null, made)
+
+  // The pointer named the main checkout's own repository: without the check the next commit moved `main`.
+  const was = await heads()
+  await writeFile(join(lane, '.git'), `gitdir: ${join(root, '.git')}\n`)
+  assert.match(JSON.stringify(await commit()), /no longer the worktree the desk made/)
+  assert.equal(await heads(), was, 'no branch moved')
+
+  // Another worktree of the same repository is not this one either.
+  const other = join(root, '..', 'other')
+  await git(root, 'worktree', 'add', '-q', '-b', 'other', other)
+  const then = await heads()
+  await writeFile(join(lane, '.git'), await readFile(join(other, '.git'), 'utf8'))
+  assert.match(JSON.stringify(await commit()), /no longer the worktree the desk made/)
+
+  // Nor is a repository of its own in the same folder.
+  await rm(join(lane, '.git'))
+  await run('git', ['init', '-q', '-b', 'lane', lane])
+  await git(lane, 'config', 'user.name', 'Jane Doe')
+  await git(lane, 'config', 'user.email', 'dev@example.com')
+  assert.match(JSON.stringify(await commit()), /no longer the worktree the desk made/)
+  await rm(join(lane, '.git'), { recursive: true })
+  await writeFile(join(lane, '.git'), pointer)
+
+  // The worktree is the desk's again, on another branch, then on none.
+  await git(lane, 'switch', '-q', '-c', 'elsewhere')
+  assert.match(JSON.stringify(await commit()), /it is on .{0,3}elsewhere.{0,3}, not .{0,3}lane/)
+  await git(lane, 'switch', '-q', '--detach')
+  assert.match(JSON.stringify(await commit()), /on no branch, not .{0,3}lane/)
+  await git(lane, 'switch', '-q', 'lane')
+  await git(root, 'branch', '-q', '-D', 'elsewhere')
+  assert.equal(await heads(), then, 'nothing was committed anywhere')
+
+  const done = await commit()
+  assert.ok('commit' in done, JSON.stringify(done))
+  assert.equal((await git(root, 'rev-parse', 'lane')).trim(), done.commit)
+})
+
+test('commit_work in the project’s own folder asks only that it is still that project, on whatever branch', async (t) => {
+  const root = await repo(t)
+  const stranger = await repo(t)
+  const before = await snapshot(root)
+  await writeFile(join(root, 'notes.md'), '# Notes\n')
+  await git(root, 'switch', '-q', '-c', 'topic')
+  assert.match(JSON.stringify(await commitCardWork(root, before, 'Notes', null, null, { project: stranger, lane: false, branches: [] })), /no longer the project the desk opened/)
+  const done = await commitCardWork(root, before, 'Notes', null, null, { project: root, lane: false, branches: [] })
+  assert.ok('commit' in done, JSON.stringify(done))
+  assert.equal((await git(root, 'rev-parse', 'topic')).trim(), done.commit)
 })
 
 test('commit_work refuses an empty or oversized message, and a checkout with no author', async (t) => {

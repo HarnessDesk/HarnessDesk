@@ -2,10 +2,12 @@ import { useState } from 'react'
 
 import type { FindingDecisionAction, FindingRunView } from '@harnessdesk/protocol'
 
-import { Banner, Button, DecisionCardContent, Dialog, Field, Input, MiddleTruncate, Note, Text, Textarea } from '../design'
+import { Banner, Button, Chip, DecisionCardContent, Dialog, Field, Input, MiddleTruncate, Note, Text, Textarea } from '../design'
+import { CATEGORY_WORDS } from '../lib/findings'
 import { sanitizeText } from '../lib/sanitize'
 import { isRecord, RECORD_REASON } from '../lib/team-record'
 import { useSnapshotSelector, useStore } from '../state/context'
+import { Markdown } from './Markdown'
 
 /**
  * The person's bounded controls on a stopped or stoppable run: one or more
@@ -72,11 +74,12 @@ const WaitingFindings = ({ goal, view, onClose }: FindingDecisionProps) => {
       const title = sanitizeText(finding.title) || 'Untitled finding'
       const file = finding.anchor ? `${sanitizeText(finding.anchor.path)}:${finding.anchor.line}` : null
       return <section key={finding.id} aria-label={title}>
-        <DecisionCardContent heading={<Text role="subject">{title}</Text>} actions={<>
+        <DecisionCardContent heading={<Text role="subject">{title}</Text>} aside={<Chip tone="neutral">{CATEGORY_WORDS[finding.category] ?? sanitizeText(finding.category)}</Chip>} actions={<>
           <Button size="sm" disabled={saving || Boolean(closed)} onClick={() => void decide(finding.id, true)}>Send back to the writer</Button>
           <Button size="sm" variant="outline" disabled={saving || Boolean(closed)} onClick={() => void decide(finding.id, false)}>Not a problem</Button>
         </>}>
           {file && <Text role="meta"><MiddleTruncate>{file}</MiddleTruncate></Text>}
+          <Markdown text={finding.body} />
         </DecisionCardContent>
       </section>
     })}

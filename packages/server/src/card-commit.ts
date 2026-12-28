@@ -1,14 +1,16 @@
 import { execFile } from 'node:child_process'
-import { copyFile, lstat, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { copyFile, lstat, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 
 import { DEFAULT_COMMIT_COAUTHOR } from '@harnessdesk/plugins'
 import type { RuntimePresentation } from '@harnessdesk/protocol'
 
+import { renamesAtClaim } from './evidence/revision.js'
 import { HARDENED_GIT_CONFIG, gitFiltersOff } from './git-hardening.js'
 import { readGit } from './git-read.js'
+import { samePath, shellCheckoutIdentity } from './worktree.js'
 
 /**
  * The commit the host makes for an agent: `commit_work` (#1074).
@@ -71,12 +73,14 @@ const attributedMessage = async (
   // this checkout's scissors cutoff even with a global or system prefix.
   // The message is ended first: Git 2.43 puts the credit on the very next line
   // of one with no final newline, where it reads as part of the subject.
-  return gitWithInput(cwd, [
-    '--git-dir=/dev/null', ...comments, 'interpret-trailers',
-    '--where=end', '--if-exists=addIfDifferent', '--if-missing=add',
-    ...(credit ? ['--trailer', `Co-authored-by: ${credit.name} <${credit.email}>`] : []),
-    ...(deskCredit ? ['--trailer', deskCredit] : []),
-  ], message.endsWith('\n') ? message : `${message}\n`, isolatedEnv())
+  const input = message.endsWith('\n') ? message : `${message}\n`
+  const trailers = (...args: string[]): Promise<string> => gitWithInput(cwd, ['--git-dir=/dev/null', ...comments, 'interpret-trailers', ...args], input, isolatedEnv())
+  // An agent may sign with its model's name, at the address the desk would credit: that is the same author, once.
+  const address = (line: string): string | undefined => /^co-authored-by:.*<([^<>]+)>\s*$/i.exec(line)?.[1]?.toLowerCase()
+  const signed = new Set((await trailers('--parse')).split('\n').map(address))
+  const credits = [...(credit ? [`Co-authored-by: ${credit.name} <${credit.email}>`] : []), ...(deskCredit ? [deskCredit] : [])]
+    .filter((line) => { const at = address(line); return at === undefined || !signed.has(at) })
+  return trailers('--where=end', '--if-exists=addIfDifferent', '--if-missing=add', ...credits.flatMap((line) => ['--trailer', line]))
 }
 
 export type CardCommit =
@@ -231,6 +235,40 @@ const zEntries = (out: string): { readonly status: string; readonly path: string
   return entries
 }
 
+/** The checkout the desk gave a Seat, as the desk recorded it: what a commit is held to, whatever the folder says of itself now. */
+export interface MadeCheckout {
+  readonly project: string
+  /** The desk made this folder a worktree of the project, on a branch of its own. */
+  readonly lane: boolean
+  /** The branch it was made on; more than one where the desk recorded it twice. Empty for a folder that is not a lane. */
+  readonly branches: readonly string[]
+}
+
+/**
+ * Why `cwd` is not the checkout the desk made, or null when it is. A worktree is found through the one-line `.git` file in it, and an
+ * agent that can write the folder may be able to write that file: named to the main checkout, or to another worktree, the desk's own
+ * commit would move a branch nobody gave this Seat. So what the folder says of itself is compared with what the desk recorded, and
+ * with what the repository says of the worktree, which is kept outside the folder.
+ */
+const strayed = async (cwd: string, made: MadeCheckout): Promise<string | null> => {
+  const [here, project] = await Promise.all([shellCheckoutIdentity(cwd), shellCheckoutIdentity(made.project)])
+  const gone = made.lane ? 'this Seat’s folder is no longer the worktree the desk made for it' : 'this Seat’s folder is no longer the project the desk opened'
+  // Neither is a repository: the refusal below says that, in its own words.
+  if (!here && !project) return null
+  if (!here || !project || !samePath(here.gitCommonDir, project.gitCommonDir)) return gone
+  if (!made.lane) return null
+  const folder = await realpath(cwd).catch(() => null)
+  if (folder === null || !samePath(here.checkoutRoot, folder) || !samePath(dirname(dirname(here.gitDir)), here.gitCommonDir) || basename(dirname(here.gitDir)) !== 'worktrees') return gone
+  // The repository's own record of where this worktree is: another worktree's record names another folder. Git may keep it relative to that record.
+  const recorded = await readFile(join(here.gitDir, 'gitdir'), 'utf8').then((text) => realpath(dirname(resolve(here.gitDir, text.trim()))), () => null).catch(() => null)
+  if (recorded === null || !samePath(recorded, folder)) return gone
+  if (made.branches.length === 0) return null
+  // The whole name: Git shortens a branch to `heads/…` when a tag has its name too.
+  const branch = (await git(folder, ['symbolic-ref', '--quiet', 'HEAD']).catch(() => '')).trim().replace(/^refs\/heads\//, '')
+  if (made.branches.includes(branch)) return null
+  return `this Seat’s worktree was made on ${made.branches[0]}: it is on ${branch || 'no branch'}, not ${made.branches[0]}`
+}
+
 /** The folders one raw comparison (`-z --raw`) adds as repositories of their own: new there, or something else before. */
 const repositoriesAdded = async (top: string, compare: readonly string[], env: NodeJS.ProcessEnv): Promise<readonly string[]> => {
   const [command = '', ...rest] = compare
@@ -285,6 +323,8 @@ const refusedRepositories = async (top: string, paths: readonly string[]): Promi
  * one. `deskCredit` is the desk's line, the attribution the checkout's
  * configured identity shares the commit with: one well-formed
  * `Co-authored-by:` line (`commitCoAuthorOf` makes it), or null for none.
+ * `made` is the checkout the desk gave the Seat: a folder that is no longer it
+ * is refused, before anything is read and again just before the commit.
  */
 export const commitCardWork = async (
   cwd: string,
@@ -292,12 +332,19 @@ export const commitCardWork = async (
   message: string,
   credit: RuntimePresentation['coAuthor'] = null,
   deskCredit: string | null = DEFAULT_COMMIT_COAUTHOR,
+  made: MadeCheckout | null = null,
 ): Promise<CardCommit> => {
   if (message.trim() === '') return { refused: 'Refused: a commit needs a message, so nothing was committed.' }
   if (message.length > COMMIT_MESSAGE_LIMIT) {
     return { refused: `Refused: the message is longer than ${COMMIT_MESSAGE_LIMIT} characters, so nothing was committed.` }
   }
   if (message.includes('\0')) return { refused: 'Refused: the message contains a NUL character, so nothing was committed.' }
+  const stray = async (): Promise<CardCommit | null> => {
+    const why = made && await strayed(cwd, made)
+    return why ? { refused: `Refused: ${why}, so nothing was committed. Put it back, or ask the person to.` } : null
+  }
+  const atFirst = await stray()
+  if (atFirst) return atFirst
   let top: string
   try {
     top = (await git(cwd, ['rev-parse', '--show-toplevel'], { env: readEnv() })).trim()
@@ -327,7 +374,16 @@ export const commitCardWork = async (
   if (shown.length !== entries.length) {
     return { refused: 'Refused: the checkout changed while it was being read, so nothing was committed. Call commit_work again.' }
   }
-  const seen = new Set(before)
+  const renames = renamesAtClaim(before)
+  const seen = new Set([...before, ...renames.map(({ to }) => displayPath(`   ${to}`))])
+  const left = new Set(renames.map(({ from }) => displayPath(`   ${from}`)))
+  // A folder made at a renamed file's old name: Git names only the deletion while that is unstaged.
+  const folders = new Set((await Promise.all(entries.filter((entry) => entry.status.includes('D') && dirtyAtClaim(entry.path, left))
+    .map(async ({ path }) => await isFolder(join(top, path)) ? [path] : []))).flat())
+  // A rename staged before the claim, and unstaged since, is a deletion and a new file, both the person's. What is written at the old name since is not.
+  const beside = (entry: { readonly status: string; readonly path: string; readonly from: string | null }, spelled: string): boolean =>
+    seen.has(spelled) || dirtyAtClaim(entry.path, seen) || (entry.status.includes('D') && !folders.has(entry.path) && dirtyAtClaim(entry.path, left))
+    || (entry.from !== null && (dirtyAtClaim(entry.from, seen) || dirtyAtClaim(entry.from, left)))
   if (merging) {
     const conflicts = shown.filter((_path, index) => /U|AA|DD/.test(entries[index]!.status))
     if (conflicts.length) {
@@ -336,8 +392,7 @@ export const commitCardWork = async (
     const stagedBefore = entries.filter((entry, index) => {
       const staged = entry.status[0] !== ' ' && entry.status[0] !== '?'
       // A staged rename must not hide a pre-card edit under a new name.
-      return staged && (seen.has(shown[index]!) || dirtyAtClaim(entry.path, seen)
-        || (entry.from !== null && dirtyAtClaim(entry.from, seen)))
+      return staged && beside(entry, shown[index]!)
     }).map((entry) => entry.path)
     if (stagedBefore.length) {
       return { refused: `Refused: these files were already dirty when this card was claimed and are staged: ${stagedBefore.join(', ')}, so the merge would commit the person’s own edits.` }
@@ -345,8 +400,7 @@ export const commitCardWork = async (
   }
   let own = entries.filter((entry, index) => merging
     ? entry.status[0] !== ' ' && entry.status[0] !== '?'
-    : !seen.has(shown[index]!) && !dirtyAtClaim(entry.path, seen)
-      && (entry.from === null || !dirtyAtClaim(entry.from, seen)))
+    : !beside(entry, shown[index]!))
   if (!merging && own.some((entry) => !unmoved.has(entry.path))) {
     // A project may say to ignore a submodule that moved. Git then stages nothing for it, and complete_claim does not count it.
     try {
@@ -416,6 +470,9 @@ export const commitCardWork = async (
       // The copy holds whatever is staged. What somebody else staged is not in this commit, and stays staged.
       if (!merging) inner = inner.filter((path) => paths.some((one) => `${path}/`.startsWith(one.endsWith('/') ? one : `${one}/`)))
       if (inner.length) return refusedRepositories(top, inner)
+      // Reading the checkout took a while, and the agent may still be working in it.
+      const since = await stray()
+      if (since) return since
       if (staging) await git(top, add(unstaged), { config, env })
       // What Git makes of `commit <paths>` itself: the last commit with these paths over it, apart from whatever else is staged.
       const apart = replaced ? { ...env, GIT_INDEX_FILE: join(scratch, 'apart') } : null

@@ -341,7 +341,7 @@ import { extraRoots, openProjectLinks, projectRootsFor, projectRootsWith, readLi
 import { dropFlowBase, fetchFlowBase } from './flow-base.js'
 import { finishRemovals, removalsSettled } from './worktree-removal.js'
 import { samePath, shellCheckoutIdentity, Worktrees, createDetached, hasRegisteredCheckout, managedWorktreePath, worktreeHomePath, openRepositoryRoot, remove as removeWorktree, removeCheckoutsLeftBehind, removeRunCheckCheckout, repositoryOf } from './worktree.js'
-import { commitCardWork } from './card-commit.js'
+import { commitCardWork, type MadeCheckout } from './card-commit.js'
 import type { InventoryAgent } from '@harnessdesk/agent-inventory'
 import { LibrarySources, type LibrarySourcesOptions } from './library-sources.js'
 import { LibraryUpdates } from './library-updates.js'
@@ -367,7 +367,7 @@ import { AttachmentsPlane, receiptFrom, type AttachmentSubject as PlaneAttachmen
 import { ATTACHMENT_TRUST_FILE, AttachmentTrust } from './attachments/trust.js'
 import { resolveAttachmentDeclarations } from './attachments/catalog.js'
 import { ghInCheckout, type GhInCheckout } from './evidence/forge.js'
-import { checkoutMarkOf, projectOf, revisionOf, tipOf, upstreamTipOf } from './evidence/revision.js'
+import { checkoutMarkOf, dirtyAtClaim, projectOf, revisionOf, tipOf, upstreamTipOf } from './evidence/revision.js'
 import { consultUsageOf, type SeatOpening } from './evidence/records.js'
 import { incarnationOf, SEEN_FILE } from './evidence/seen.js'
 import { DevelopmentServers } from './servers.js'
@@ -2268,7 +2268,7 @@ export class Host {
         const [revision, upstream, checkoutMark, identity] = await Promise.all([
           revisionOf(physical), upstreamTipOf(physical), checkoutMarkOf(physical), shellCheckoutIdentity(physical),
         ])
-        return revision ? { head: revision.head, branch: revision.branch, upstream, dirtyPaths: revision.dirtyPaths, checkoutMark,
+        return revision ? { head: revision.head, branch: revision.branch, upstream, dirtyPaths: dirtyAtClaim(revision), checkoutMark,
           checkoutRoot: identity?.checkoutRoot ?? physical } : null
       },
       cwdOf: (runtime, sessionId) => this.#sessionCwd(runtime, sessionId),
@@ -2617,13 +2617,14 @@ export class Host {
       headOf: async (cwd) => {
         const revision = await revisionOf(cwd)
         return revision
-          ? { at: revision.head, branch: revision.branch, dirty: revision.dirty, dirtyFiles: revision.dirtyFiles, dirtyPaths: revision.dirtyPaths, trackedDirty: revision.trackedDirty }
+          ? { at: revision.head, branch: revision.branch, dirty: revision.dirty, dirtyFiles: revision.dirtyFiles, dirtyPaths: revision.dirtyPaths, gonePaths: revision.gonePaths, trackedDirty: revision.trackedDirty }
           : { at: null, dirty: false, dirtyFiles: null, dirtyPaths: null }
       },
       // The host commits a card's own work for its Seat, git hardened (`commit_work`, #1074).
       // The agent's native credit always; the desk's own line as Settings › Extensions › Git sets it.
       commitWork: (cwd, before, message, seat) => commitCardWork(
         cwd, before, message, this.#runtimes.get(seat.session.runtime)?.info.presentation.coAuthor ?? null, this.#commitCoAuthor(),
+        this.#madeCheckout(seat),
       ),
       runCheck: (command, where, card) => this.#evidence.runFlowCheck(command, where, card),
       checkResults: (goal, card) => this.#evidence.checkResults(goal, card),
@@ -2801,7 +2802,7 @@ export class Host {
       headOf: async (cwd) => {
         const revision = await revisionOf(cwd)
         return revision
-          ? { at: revision.head, dirty: revision.dirty, dirtyPaths: revision.dirtyPaths, trackedDirty: revision.trackedDirty }
+          ? { at: revision.head, dirty: revision.dirty, dirtyPaths: revision.dirtyPaths, gonePaths: revision.gonePaths, trackedDirty: revision.trackedDirty }
           : { at: null, dirty: false }
       },
       dirtyPathsOf: (goal, card) => this.#team.dirtyPathsOf(goal, card),
@@ -2966,8 +2967,8 @@ export class Host {
       providerOf: (runtime, cwd) => this.#providerOf(runtime, cwd),
       checkoutPath: previewCheckout,
       seatProjectProblem: (root, cwd, isolate, commits) => this.#teamSeatProjectProblem(root, cwd, isolate, commits === true),
-      checkoutBranch: async (cwd) => {
-        try { const revision = await revisionOf(await realpath(cwd)); return revision ? revision.branch : undefined } catch { return undefined }
+      checkoutState: async (cwd) => {
+        try { return await revisionOf(await realpath(cwd)) } catch { return null }
       },
       pluginToolsProblem: async (runtimeName, root, lane) => {
         const runtime = this.#runtimes.get(runtimeId(runtimeName))
@@ -2989,7 +2990,8 @@ export class Host {
         if (!sameCanonicalPath(board.root, root)) throw new Error('This Team belongs to another project.')
         const dispatch = this.#goals.canDispatch(earlier.goal)
         if (!dispatch.ok) throw new Error(dispatch.reason)
-        return { team: earlier.goal, cwd: board.cwd ?? board.root }
+        const pinned = this.#goalStore.read(earlier.goal).goal.at !== undefined
+        return { team: earlier.goal, cwd: board.cwd ?? board.root, ...(pinned ? { pinned: true as const } : {}) }
       },
       // A front-door token's target, read again from git and the forge at Start: never the facts the preview saw.
       resolveTarget: async (context) => {
@@ -7452,7 +7454,7 @@ export class Host {
     const at = state.updatedAt || Date.now()
     const intents = state.intents
     await this.#seatHeldCards.observe(this.#evidence.seats.all(), state, (card) => this.#flows.bindingOf(state.id, card)?.session)
-    await this.#goalStore.save({
+    const next: GoalDocument = {
       ...document,
       ...(retiredWork.length ? { retiredWork } : {}),
       goal: {
@@ -7475,7 +7477,12 @@ export class Host {
           roster: legacy.roster,
         },
       } : {}),
-    }, document.goal.revision)
+    }
+    /* A read of who is here remembers their names, which only a Team kept since before Goals has a place for. On any
+       other nothing changed, and a new revision would tell a person that the receipt they are reviewing is stale. */
+    const same = at <= document.goal.updatedAt && isDeepStrictEqual(
+      { ...next, goal: { ...next.goal, revision: document.goal.revision, updatedAt: document.goal.updatedAt } }, document)
+    if (!same) await this.#goalStore.save(next, document.goal.revision)
     this.#team.restoreCheckoutRetirements(state.id, this.#goalStore.checkoutRetirements(state.id))
     await this.#refreshTeamProjection(state.id)
   }
@@ -8055,7 +8062,7 @@ export class Host {
     const physical = canonicalPath(opening.checkout.cwd)
     const [upstream, dirtyPaths, checkoutMark, identity] = await Promise.all([
       upstreamTipOf(physical).catch(() => null),
-      revisionOf(physical).then((revision) => revision?.dirtyPaths ?? null).catch(() => null),
+      revisionOf(physical).then((revision) => revision && dirtyAtClaim(revision)).catch(() => null),
       checkoutMarkOf(physical).catch(() => null),
       shellCheckoutIdentity(physical),
     ])
@@ -15963,6 +15970,16 @@ export class Host {
       // The signal goes on into the send, which looks at it after its own waits.
       { recordAs: 'notice', ...(noticeKind ? { noticeKind } : {}), ...(signal ? { signal } : {}) },
     )
+  }
+
+  /** The checkout the desk gave a Seat, from the desk's own records: what the commit it makes for the Seat is held to. */
+  #madeCheckout(seat: SeatRecord): MadeCheckout {
+    const lane = this.#lanes.list().find((one) => one.cwd !== '' && samePath(one.cwd, seat.checkout.cwd))
+    return {
+      project: seat.checkout.project,
+      lane: lane !== undefined,
+      branches: lane ? [...new Set([lane.branch, seat.checkout.branch].filter((name): name is string => !!name))] : [],
+    }
   }
 
   /** Closes a conversation a seating opened and will not use, and lets it go — the seating's hold with it. */

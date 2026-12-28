@@ -100,3 +100,49 @@ it('starts every card of a declined plan and of the stopped Runs before it undec
   const complete = { ...runs[2]!, end: { kind: 'complete' as const }, reason: null }
   expect(wrapDraft(view, complete, undefined, [complete]).cards.get(3)?.resolution).toBe('finished')
 })
+
+it('takes a stopped Run’s cards as accepted once the Run that went on from it finished', () => {
+  const roles = [
+    { id: 'writer', kind: 'agent' as const, uses: ['implementer'], seats: [], isolate: false, grant: 'edit' as const, independentOf: [] },
+    { id: 'reviewer', kind: 'agent' as const, uses: ['code-reviewer'], seats: [], isolate: false, grant: 'read' as const, independentOf: [] },
+  ]
+  const run = (id: string, startedAt: number, cards: [number, number], more: Partial<FlowExecution>): FlowExecution => ({
+    version: 2, id, goal: PREVIEW_GOAL.goal.id, state: 'settled', startedAt, legacyRun: null, operations: [], reason: null, end: { kind: 'complete' },
+    rounds: roles.map(({ id: role }, index) => ({ n: index + 1, role, cards: [cards[index]!], seats: [], evidence: [], state: 'closed', cause: index ? 'rule' : 'seed' })),
+    document: { format: 'agents', flow: { version: 2, name: 'Write and review', inputs: [], roles, rules: [], seed: { role: 'writer', title: 'Write' }, messaging: 'board-only', wait: 1 } },
+    ...more,
+  } as unknown as FlowExecution)
+  const intents = [1, 2, 3, 4].map(id => ({ id, title: `Card ${id}`, state: 'done' as const, role: id % 2 ? 'writer' : 'reviewer', files: [], dependsOn: [], createdAt: 1, updatedAt: 1, claim: null }))
+  const view = { ...PREVIEW_GOAL, board: { ...PREVIEW_GOAL.board, intents } } as GoalView
+  const stopped = run('run-1', 1, [1, 2], { state: 'stalled', end: null, reason: 'A Seat stopped without finishing its card.' })
+  const resolutions = (draft: ReturnType<typeof wrapDraft>) => [1, 2, 3, 4].map(id => draft.cards.get(id)?.resolution)
+
+  const wentOn = run('run-2', 2, [3, 4], { continues: 'run-1' })
+  const draft = wrapDraft(view, wentOn, undefined, [stopped, wentOn])
+  expect(draft.interrupted).toBeNull()
+  expect(resolutions(draft)).toEqual(['finished', 'finished', 'finished', 'finished'])
+
+  // Through a Run between them that stopped too.
+  const third = wrapDraft(view, run('run-3', 3, [3, 4], { continues: 'run-2' }), undefined, [stopped, run('run-2', 2, [3, 4], { continues: 'run-1', state: 'stalled', end: null, reason: 'Stopped again.' })])
+  expect(resolutions(third)).toEqual(['finished', 'finished', 'finished', 'finished'])
+
+  // A separate Run accepts nothing of the stopped one, and the question names which Run it is about.
+  const apart = run('run-2', 2, [3, 4], {})
+  const separate = wrapDraft(view, apart, undefined, [stopped, apart])
+  expect(separate).toMatchObject({ interrupted: 'Run needs attention', earlier: true })
+  expect(resolutions(separate)).toEqual([null, null, 'finished', 'finished'])
+
+  // Nor does a Run that itself stopped, or one that went on from an answer that ended the plan.
+  const again = run('run-2', 2, [3, 4], { continues: 'run-1', state: 'stalled', end: null, reason: 'Stopped again.' })
+  expect(wrapDraft(view, again, undefined, [stopped, again])).toMatchObject({ interrupted: 'Run needs attention', earlier: false })
+  expect(resolutions(wrapDraft(view, again, undefined, [stopped, again]))).toEqual([null, null, null, null])
+  // Nor for an attempt in a worktree of its own, which the next one can leave behind.
+  const isolated = (one: FlowExecution, role = 'writer'): FlowExecution => ({ ...one, document: { format: 'agents', flow: { ...(one.document as { flow: object }).flow,
+    roles: roles.map(each => ({ ...each, grant: each.id === 'writer' ? 'edit' : 'read', isolate: each.id === role })) } } }) as unknown as FlowExecution
+  expect(resolutions(wrapDraft(view, isolated(wentOn), undefined, [isolated(stopped), isolated(wentOn)]))).toEqual([null, null, 'finished', 'finished'])
+  // A reviewer's worktree holds nobody's work.
+  expect(resolutions(wrapDraft(view, isolated(wentOn, 'reviewer'), undefined, [isolated(stopped, 'reviewer'), isolated(wentOn, 'reviewer')]))).toEqual(['finished', 'finished', 'finished', 'finished'])
+  expect(resolutions(wrapDraft({ ...view, goal: { ...view.goal, at: 'a'.repeat(40) } } as GoalView, wentOn, undefined, [stopped, wentOn]))).toEqual([null, null, 'finished', 'finished'])
+  const declined = run('run-1', 1, [1, 2], { end: { kind: 'unrouted', card: 2, outcome: 'disagree' } })
+  expect(resolutions(wrapDraft(view, wentOn, undefined, [declined, wentOn]))).toEqual([null, null, 'finished', 'finished'])
+})

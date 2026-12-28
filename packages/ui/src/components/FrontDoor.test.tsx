@@ -515,17 +515,22 @@ it('keeps optional completion and dry-run controls folded without adding another
 })
 
 it.each([
-  ['with other agents to choose', ['alpha', 'delta'], 'Choose another agent for Reviews.'],
-  ['with only one agent added', ['delta'], 'This Flow needs another agent for Reviews. Add one in Settings › Runtimes, or change the Flow.'],
+  // Alpha has not started, so whether it can be held is not known yet.
+  ['with an agent to choose', ['alpha', 'delta'], 'Choose another agent for Reviews.'],
+  ['with only one agent added', ['delta'], 'No agent you have can take Reviews yet. Add one that can in Settings › Runtimes.'],
+  ['with one that only has to be installed', ['epsilon', 'gamma'], 'No agent you have can take Reviews yet. Install Epsilon in Settings › Runtimes.'],
+  ['with several, none of which can be held to it', ['delta', 'gamma'], 'No agent you have can take Reviews yet. Add one that can in Settings › Runtimes.'],
 ])('says a seat no agent can take once, at that seat: not again above the roles, and the footer names the seat, %s', async (_name, added, footer) => {
   const store = new AppStore('ws://localhost:0/')
-  Object.assign(store.getSnapshot(), { runtimes: added.map(id => ({ id, presentation: { name: id === 'delta' ? 'Delta' : 'Alpha' }, capabilities: {} })) })
-  const refusal = 'No seat could be opened for “reviewer”.\nDelta: Delta cannot enforce local-only editing and commits. Choose another agent that supports this access.'
+  Object.assign(store.getSnapshot(), { runtimes: added.map(id => ({ id, presentation: { name: id.replace(/^./, first => first.toUpperCase()) }, capabilities: {}, ...(id === 'gamma' ? { ceilings: { read: { settings: [], how: 'A fixture.' } } } : {}) })) })
+  const refusal = 'No seat could be opened for “reviewer”.\nDelta: Delta cannot write here, because HarnessDesk cannot keep its changes inside this project. Choose another agent, or add one.'
   const base = emptyFlow('token')
   const document = { ...base.compiled.document, flow: { ...base.compiled.document.flow, roles: [{ id: 'reviewer', kind: 'agent', uses: [], seats: [], isolate: false, grant: 'edit', independentOf: [] }] } } as FlowPreview['compiled']['document']
   const flow: FlowPreview = { ...base, compiled: { ...base.compiled, document },
     seats: [{ role: 'reviewer', index: 0, agent: 'reviewer', isolate: false, reviews: true, plan: { id: 'reviewer', from: 'prefer', winner: null, blocked: null, ceiling: null,
-      candidates: [{ seat: { runtime: 'delta' }, label: 'Delta', runtimeName: 'Delta', state: 'passed', reason: { kind: 'unheld', level: 'edit', detail: null, required: true }, fix: null }] } as never }],
+      candidates: added.includes('epsilon')
+        ? [{ seat: { runtime: 'epsilon' }, label: 'Epsilon', runtimeName: 'Epsilon', state: 'passed', reason: { kind: 'notInstalled', added: true }, fix: { kind: 'install', runtime: 'epsilon' } }]
+        : [{ seat: { runtime: 'delta' }, label: 'Delta', runtimeName: 'Delta', state: 'passed', reason: { kind: 'unheld', level: 'edit', detail: null, required: true }, fix: null }] } as never }],
     problems: [{ level: 'error', at: 'roles.reviewer.seat[0]', text: refusal, availability: true }] }
   requestSpy(store, {
     'flow/catalog': () => [ENTRY('review', 'Review')], 'agent/list': () => [],
@@ -539,7 +544,7 @@ it.each([
   expect([...globalThis.document.querySelectorAll('[data-slot="alert"]')].some(el => el.textContent?.includes('This will not run yet'))).toBe(false)
   expect(globalThis.document.getElementById('team-start-reason')?.textContent).toBe(footer)
   // The seat's own row says why.
-  expect(globalThis.document.querySelector('[data-slot="fieldset"]')?.textContent).toContain('Delta cannot enforce local-only editing and commits.')
+  expect(globalThis.document.querySelector('[data-slot="fieldset"]')?.textContent).toContain(added.includes('epsilon') ? 'Epsilon is not installed on this Mac' : 'Delta can’t write here, because HarnessDesk can’t keep its changes inside this project.')
   expect(button('Start Team').disabled).toBe(true)
 })
 
@@ -1356,6 +1361,29 @@ it.each(['replacement', 'removal'] as const)('Just a Team requires an explicit c
   await act(async () => button('Start Team').click())
   if (change === 'replacement') expect(rig.seat).toHaveBeenCalledExactlyOnceWith({ goal: 'team', agent: second.id, expected: expectedAgent(second) })
   else expect(rig.seat).not.toHaveBeenCalled()
+})
+
+it('Just a Team says by name why an agent was not added, and brings that into view again once the list is back', async () => {
+  const writer = teamAgent('writer', 'Writer', 'writer')
+  const rig = await plainSeats([writer])
+  rig.seat.mockRejectedValue(Object.assign(new Error('No seat could be opened for this Agent:\n  gamma — gamma is not installed'), { code: 'seatRefused', data: { candidates: [
+    { seat: { runtime: 'gamma' }, label: 'Gamma', runtimeName: 'Gamma', state: 'passed', reason: { kind: 'notInstalled', added: true }, fix: { kind: 'install', runtime: 'gamma' } },
+  ] } }))
+  let answerRoster!: (entries: readonly AgentEntry[]) => void
+  const roster = new Promise<readonly AgentEntry[]>(resolve => { answerRoster = resolve })
+  requestSpy(rig.store, { 'agent/list': () => roster, 'agent/seat/dry': () => [] })
+  // Whether the list stood over the refusal, each time the refusal was brought into view.
+  const listed: boolean[] = []
+  const scroll = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) { if (this.textContent?.includes('was not added')) listed.push(teamChoice('Writer') !== null) })
+  await act(async () => teamChoice('Writer')!.click())
+  await act(async () => button('Start Team').click())
+  expect(document.body.textContent).toContain('Writer was not added: Gamma is not installed on this Mac. Install Gamma in Settings › Runtimes.')
+  expect(document.body.textContent).not.toContain('gamma — gamma')
+  expect(teamChoice('Writer')).toBeNull()
+  await act(async () => answerRoster([writer]))
+  await vi.waitFor(() => expect(teamChoice('Writer')).not.toBeNull())
+  expect(listed.at(-1)).toBe(true)
+  scroll.mockRestore()
 })
 
 it('Just a Team sends the checked definition without a refresh and retries only the unfinished seat after an identity refusal', async () => {

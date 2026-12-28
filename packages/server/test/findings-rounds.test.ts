@@ -29,7 +29,7 @@ test('ceiling wins over green merge', () => {
   assert.deepEqual(decideLoop(sample({ closed: 2 })), { idle: 0, next: 'merge-card', reason: null, ceiling: false })
   const third = decideLoop(sample({ closed: 3 }))
   assert.equal(third.next, 'person', 'the third closed round stops at the person even with every guard green')
-  assert.equal(third.reason, 'Round 3 ended with 0 open findings. To let it continue, open Findings and choose Authorise another round.')
+  assert.equal(third.reason, 'Round 3 ended with 0 open findings. To let it continue, choose Decide this run, then Authorise another round.')
   assert.equal(third.ceiling, true, 'the round-ceiling stop is the one a count past one may answer at once')
   assert.equal(decideLoop(sample({ closed: 1, unresolved: 2 })).next, 'continue')
 })

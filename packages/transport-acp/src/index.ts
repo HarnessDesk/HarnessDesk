@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createInterface } from 'node:readline'
 
@@ -21,6 +22,15 @@ export * from './launch.js'
  * conforming agent never asks this client to touch the machine — the backend
  * owns execution, always.
  */
+
+/**
+ * The context this module was loaded in, which belongs to no call. A seat
+ * opened by another agent's tool call starts its own agent from inside that call and
+ * outlives it by hours. A process's events keep the context it was spawned
+ * in, so without this every tool it asked for later was read as part of the
+ * call that had started it, and was refused once that call was over.
+ */
+const outsideAnyCall = AsyncLocalStorage.snapshot()
 
 // ------------------------------------------------------------------- schema
 
@@ -1106,7 +1116,11 @@ export class AcpConnection {
    * — but a caller that treats `false` as "the agent is down" is reading more
    * into it than it says.
    */
-  async start(): Promise<boolean> {
+  start(): Promise<boolean> {
+    return outsideAnyCall(() => this.#start())
+  }
+
+  async #start(): Promise<boolean> {
     if (this.alive) return true
     if (this.#reaping.size > 0) {
       const epoch = this.#stopEpoch

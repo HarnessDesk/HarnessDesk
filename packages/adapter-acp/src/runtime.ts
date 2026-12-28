@@ -6463,6 +6463,9 @@ const noticeOf = (update: Extract<AcpSessionUpdate, { sessionUpdate: 'user_messa
   return text.length > 0 ? text : null
 }
 
+/** How long a pick waits for the agent's own word on it (`#ownWord`). */
+const OWN_WORD_MS = 500
+
 /** Whether `work` settled, either way, before `ms` had passed. */
 const settledWithin = async (work: Promise<unknown>, ms: number): Promise<boolean> => {
   let timer: NodeJS.Timeout | undefined
@@ -6608,6 +6611,12 @@ class AcpSession implements AgentSession {
    * value that was asked for (`setOption`).
    */
   readonly #announced = { options: 0, model: 0, mode: 0 }
+  /**
+   * Picks the agent took with an answer and nothing else. Some agents say where a pick landed only after that answer,
+   * so the word on one may arrive while the call for the next is open and read as the word on that.
+   */
+  readonly #unsaid = { model: 0, mode: 0 }
+  readonly #listening = new Set<() => void>()
   #turns: Turn[] = []
   #currentTurn: MutableTurn | null = null
   #turnCompletion: Promise<void> | null = null
@@ -7072,12 +7081,15 @@ class AcpSession implements AgentSession {
       (this.#host.isUnifiedGrok && id === 'effort' ? this.#configOptions.find(entry => entry.id === 'reasoning_effort') : undefined)
     const configId = declared?.id ?? id
     if (id === 'mode' && this.#modes && !declared) {
-      const before = this.#announced.mode
+      const before = this.#announced.mode, unsaid = this.#unsaid.mode
       await this.#host.connectionFor(this.id).request('session/set_mode', {
         sessionId: this.id,
         modeId: value,
       })
-      if (this.#announced.mode === before) this.#modes = { ...this.#modes, currentModeId: value as string }
+      if (this.#announced.mode === before) {
+        this.#modes = { ...this.#modes, currentModeId: value as string }
+        this.#unsaid.mode++
+      } else if (unsaid) await this.#ownWord(() => this.#modes?.currentModeId === value)
     } else if (id === 'model') {
       // Picking the model a session already runs is a no-op worth skipping:
       // Claude Code records every model change as a `/model` command in its
@@ -7085,7 +7097,7 @@ class AcpSession implements AgentSession {
       const modelOption = this.#configOptions.find((entry) => entry.id === 'model')
       const currentModel = modelOption ? modelIn(this.#configOptions) : this.#models?.currentModelId
       if (currentModel === value) return
-      const before = { ...this.#announced }
+      const before = { ...this.#announced }, unsaid = this.#unsaid.model
       const response = await this.#host.connectionFor(this.id).request<{
         configOptions?: readonly AcpConfigOption[] | null
         models?: AcpModelState | null
@@ -7104,6 +7116,8 @@ class AcpSession implements AgentSession {
          that is its claim, as for every other control. */
       const optionsSaid = response?.configOptions != null || this.#announced.options !== before.options
       const listSaid = response?.models != null || this.#announced.model !== before.model
+      if (!optionsSaid && !listSaid) this.#unsaid.model++
+      else if (unsaid && !optionsSaid && response?.models == null) await this.#ownWord(() => this.#models?.currentModelId === value)
       const announced =
         (this.#announced.options !== before.options ? modelIn(this.#configOptions) : null) ??
         (this.#announced.model !== before.model ? (this.#models?.currentModelId ?? null) : null)
@@ -7142,6 +7156,20 @@ class AcpSession implements AgentSession {
       }
     }
     this.#emit({ type: 'session/options', sessionId: this.id, options: this.options() })
+  }
+
+  /**
+   * Gives the agent a moment to say where this pick landed, when what it said during the call was another value and an
+   * earlier pick had gone without a word. What it said last is kept either way: never the value asked for over its word.
+   */
+  async #ownWord(landed: () => boolean): Promise<void> {
+    if (landed()) return
+    await new Promise<void>((resolve) => {
+      const done = (): void => { clearTimeout(timer); this.#listening.delete(heard); resolve() }
+      const heard = (): void => { if (landed()) done() }
+      const timer = setTimeout(done, OWN_WORD_MS)
+      this.#listening.add(heard)
+    })
   }
 
   /**
@@ -8071,6 +8099,8 @@ class AcpSession implements AgentSession {
         if (this.#models) {
           this.#models = { ...this.#models, currentModelId: update.currentModelId }
           this.#announced.model += 1
+          this.#unsaid.model = Math.max(0, this.#unsaid.model - 1)
+          for (const heard of this.#listening) heard()
           this.#emit({ type: 'session/settings', sessionId: this.id, settings: this.settings() })
           this.#emit({ type: 'session/options', sessionId: this.id, options: this.options() })
         }
@@ -8080,6 +8110,8 @@ class AcpSession implements AgentSession {
         if (this.#modes) {
           this.#modes = { ...this.#modes, currentModeId: update.currentModeId }
           this.#announced.mode += 1
+          this.#unsaid.mode = Math.max(0, this.#unsaid.mode - 1)
+          for (const heard of this.#listening) heard()
           this.#emit({ type: 'session/options', sessionId: this.id, options: this.options() })
         }
         return
