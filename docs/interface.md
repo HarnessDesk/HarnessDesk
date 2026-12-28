@@ -3776,6 +3776,9 @@ to the writer** and **Not a problem**. The reason is optional. The Run continues
 the last choice when the next step is within the Run's allowance or is part
 of a pass you requested. Other findings waits, including an
 unreadable ledger, lead to Findings.
+When the review rounds stop at their limit, or because they brought nothing new,
+**Decide this run…** stands before **Run again…** on Work. It asks for a reason and
+offers another round, a merge anyway or a drop, the same choices as in Findings.
 A checkout that needs attention raises **Needs you** and shows how to continue.
 Other evidence waits read **Waiting** with their recorded reason in the Run strip. A review waiting
 to be posted keeps its own reason and Findings action, alongside any evidence

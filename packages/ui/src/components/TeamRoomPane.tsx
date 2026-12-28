@@ -1350,12 +1350,18 @@ export const TeamRoomPane = ({
   }
   const [decidingFindings, setDecidingFindings] = useState<{ room: string; run: string } | null>(null)
   const findingDecision = decidingFindings?.room === room ? snapshot.findingRuns.get(decidingFindings.run) : undefined
+  // Its review rounds ended without an answer: at their limit, with nothing new, or in repairs that keep failing.
+  const stoppedForPerson = Boolean(flowExecution?.findings?.stopped)
   useEffect(() => {
-    if (findingDecision && !findingDecision.pendingExceptions.length) setDecidingFindings(null)
-  }, [findingDecision])
+    if (findingDecision && !findingDecision.pendingExceptions.length && !stoppedForPerson) setDecidingFindings(null)
+  }, [findingDecision, stoppedForPerson])
   const canDecideFindings = (run: string): boolean => {
     const view = snapshot.findingRuns.get(run)
     return !record && run === flowExecution?.id && Boolean(view && !view.undecidable && view.waitingFindings?.length)
+  }
+  const canDecideRun = (run: string): boolean => {
+    const view = snapshot.findingRuns.get(run)
+    return !record && run === flowExecution?.id && stoppedForPerson && Boolean(view && !view.undecidable && !view.pendingExceptions.length)
   }
   const openFindingsDecision = (run: string) => setDecidingFindings({ room, run })
   const decidingCard = deciding?.room === room ? intents.find(one => one.id === deciding.card) : undefined
@@ -1427,7 +1433,7 @@ export const TeamRoomPane = ({
       {/* Over whichever view is showing, so opening a decision never needs a trip through another tab first. */}
       {comparison?.kind === 'waiting' && pickingComparison === comparison.id && <PersonStepDialog key={comparison.id}
         room={room} intent={comparison.card} role={comparison.step} mode="review" onClose={() => setPickingComparison(null)} />}
-      {findingDecision?.pendingExceptions.length ? <FindingDecision goal={room} view={findingDecision} onClose={() => setDecidingFindings(null)} /> : null}
+      {findingDecision && (findingDecision.pendingExceptions.length || stoppedForPerson) ? <FindingDecision goal={room} view={findingDecision} onClose={() => setDecidingFindings(null)} /> : null}
       {decidingCard && decidingStep && <PersonStepDialog key={`decide-${decidingCard.id}`}
         room={room} intent={decidingCard} role={decidingStep} mode={decidingStep.review || decidingStep.unchanged ? 'review' : 'answer'}
         initialAnswer={decidingDoor?.kind === 'review' && decidingDoor.merge ? 'merged' : undefined} onClose={() => setDeciding(null)} />}
@@ -1480,6 +1486,7 @@ export const TeamRoomPane = ({
                 onStop={!record && !continuation ? () => setStoppingRun(timelineRun.id) : undefined}
                 continuesNumber={timelineRun.continues ? runs.findIndex(one => one.id === timelineRun.continues) + 1 || undefined : undefined}
                 onDecideFindings={canDecideFindings(timelineRun.id) ? () => openFindingsDecision(timelineRun.id) : undefined}
+                onDecideRun={canDecideRun(timelineRun.id) ? () => openFindingsDecision(timelineRun.id) : undefined}
                 onRunAgain={goal?.goal.state === 'open' ? () => setAgain(timelineRun) : undefined}
                 onWrap={!wrapDisabled ? () => setWrapping(true) : undefined}
                 branchRoot={!record && goal?.goal.state === 'open' && timelineRun.id === flowExecution?.id ? goal.goal.cwd ?? goal.goal.root : undefined}
