@@ -18,8 +18,8 @@ import { Pricing, defaultPricingPaths, type ModelRates } from './pricing.js'
 import { canonicalPath, sameCanonicalPath, withCanonicalPaths } from '../path-identity.js'
 import { safeLedgerDiagnostic } from './diagnostics.js'
 import type { RemoteEventsSource } from './remote.js'
-import { HOUR_CAPABLE_KINDS, corpusCursorCurrent, listTargets, scanFile, transcriptIdentity, wholeFile, type CorpusSpec, type EventOwners, type ScanResult, type ScanTarget } from './scan.js'
-import { LedgerStore, type UsageRow } from './store.js'
+import { HOUR_CAPABLE_KINDS, corpusCursorCurrent, cursorCallPrefix, isCallEvent, listTargets, scanFile, wholeFile, type CorpusSpec, type EventOwners, type ScanResult, type ScanTarget } from './scan.js'
+import { LedgerStore, type FileCursor, type UsageRow } from './store.js'
 import { INSIGHT_BYTE_LIMIT, INSIGHT_BYTE_LIMIT_MESSAGE, InsightBudgetExceededError, InsightSourceChangedError, type UsageDetail, type UsageSample } from './insight.js'
 import { InsightCache, InsightCacheUnavailableError, type InsightReference } from './insight-cache.js'
 
@@ -823,12 +823,9 @@ export class Ledger {
     // the Dashboard's last thirty days waited behind last year. Read by
     // recency, the window people look at is counted within seconds and the
     // rest of the history fills in behind it.
-    const pending = targets.filter((target) => {
-      if (full) return true
-      const cursor = this.#store.cursor(target.path)
-      if (!cursor) return true
-      return target.size !== cursor.size || target.mtime !== cursor.mtime || !corpusCursorCurrent(target.kind, cursor.tail)
-    }).sort((a, b) => b.mtime - a.mtime)
+    const needsRead = (target: ScanTarget, cursor: FileCursor | null): boolean =>
+      cursor === null || target.size !== cursor.size || target.mtime !== cursor.mtime || !corpusCursorCurrent(target.kind, cursor.tail)
+    const pending = targets.filter((target) => full || needsRead(target, this.#store.cursor(target.path))).sort((a, b) => b.mtime - a.mtime)
     const bytesTotal = pending.reduce((sum, target) => sum + target.size, 0)
     this.#report({
       running: true,
@@ -851,38 +848,66 @@ export class Ledger {
     let unreadFrom = Number.NEGATIVE_INFINITY
     let reportedAt = Date.now()
     for (const target of pending) {
-      const cursor = full ? null : this.#store.cursor(target.path)
-      // A file that shrank was rewritten, not appended to: its rows go and it
-      // is read from the start, which the file-keyed rows make safe. A kind
-      // that is always rewritten is always read that way.
-      const rewritten = (cursor !== null && target.size < cursor.offset) || wholeFile(target.kind)
-      const from = rewritten || cursor === null ? 0 : cursor.offset
-      const tail = rewritten || cursor === null ? [] : cursor.tail
       try {
+        const cursor = this.#store.cursor(target.path)
+        const prefix = cursorCallPrefix(target.kind)
+        const legacyEvents = new Map<string, string[]>()
+        const legacyOwners = new Map<string, string>()
+        if (prefix !== null) {
+          for (const { path, ids } of this.#store.legacyCandidates(target.path, target.runtime, present)) {
+            const events = ids.map((id) => prefix + id)
+            legacyEvents.set(path, events)
+            for (const event of events) {
+              if (!legacyOwners.has(event)) legacyOwners.set(event, path)
+            }
+          }
+        }
+        const readOwners: EventOwners = legacyOwners.size === 0 ? owners : {
+          ownerOf: (runtime, event) => owners.ownerOf(runtime, event) ?? legacyOwners.get(event) ?? null,
+        }
+        // A changed backup can acquire a missing call, so reconsider its
+        // entire inventory while a legacy transcript is still a candidate.
+        const restart = full || legacyOwners.size > 0 || cursor === null || target.size < cursor.offset || wholeFile(target.kind)
+        const from = restart ? 0 : cursor.offset
+        const tail = restart ? [] : cursor.tail
         // A read from the start replaces whatever the file held, a file with
         // no cursor included: a ledger migrated to event identities keeps the
         // rows of every file it is about to read again.
-        const result = await scanFile(target, from, tail, undefined, owners)
+        const result = await scanFile(target, from, tail, undefined, readOwners)
         // Another file that is gone, every event of which this one holds, was
         // an earlier copy of it (a home folder renamed, a history moved): this
         // file is read again counting those events itself, and the gone
         // file's rows go in the same commit, so the copy that is still here
         // is the one that counts — at its newest figures, for a database
         // whose sessions kept growing after the move.
-        const superseded = [...(result.elsewhere ?? [])]
-          .filter(([owner, count]) => !present.has(owner) && count === this.#store.eventCount(owner))
-          .map(([owner]) => owner)
+        const candidates = new Map(legacyEvents)
+        const seen = legacyEvents.size > 0 ? new Set(result.events) : null
+        for (const [path, ids] of result.elsewhere ?? []) {
+          if (seen) for (const id of ids) seen.add(id)
+          if (!present.has(path) && !legacyEvents.has(path) && ids.size === this.#store.eventCount(path)) {
+            candidates.set(path, [...ids])
+          }
+        }
+        for (const [path, ids] of legacyEvents) {
+          if (ids.some((id) => !seen?.has(id))) candidates.delete(path)
+        }
+        const superseded = [...candidates].filter(([path, ids]) =>
+          ids.filter(isCallEvent).length === this.#store.requestCount(path))
         if (superseded.length === 0) {
-          this.#commit(target, result, full || from === 0)
+          this.#commit(target, result, from === 0, [])
         } else {
-          const gone = new Set(superseded)
+          const gone = new Set(superseded.map(([path]) => path))
           const again = await scanFile(target, 0, [], undefined, {
             ownerOf: (runtime, event) => {
-              const owner = this.#store.ownerOf(runtime, event)
+              const owner = readOwners.ownerOf(runtime, event)
               return owner !== null && gone.has(owner) ? null : owner
             },
           })
-          this.#commit(target, again, true, superseded)
+          const counted = new Set(again.events)
+          if (superseded.some(([, ids]) => ids.some((id) => !counted.has(id)))) {
+            throw new Error('The usage source changed while counting its restored events.')
+          }
+          this.#commit(target, again, true, [...gone])
         }
       } catch (error) {
         readFailures += 1
@@ -922,7 +947,6 @@ export class Ledger {
 
     await remoteSync
     this.#readThrough = null
-    this.#store.reconcileLegacy(transcriptIdentity, readFailures === 0 && discoveryFailures === 0)
     this.#store.setMeta('scannedAt', String(this.#now()))
     // A scan just reached its own end, having read every pending target this
     // pass found (a fresh cursor for every file the migration's reset left
@@ -943,14 +967,14 @@ export class Ledger {
     })
   }
 
-  #commit(target: ScanTarget, result: ScanResult, replace: boolean, superseded: readonly string[] = []): void {
+  #commit(target: ScanTarget, result: ScanResult, replace: boolean, superseded: readonly string[]): void {
     this.#store.commit(
       { path: target.path, size: target.size, mtime: target.mtime, offset: result.offset, tail: result.tail },
       result.rows,
       this.#now(),
       replace,
       result.hours,
-      result.events ? { runtime: target.runtime, events: result.events, calls: result.calls ?? 0 } : undefined,
+      result.events ? { runtime: target.runtime, events: result.events } : undefined,
       superseded,
     )
   }
