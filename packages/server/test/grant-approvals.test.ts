@@ -88,6 +88,18 @@ test('through the host: an approve rule answers a command in a chat with no gran
   assert.deepEqual(await waiting, { type: 'option', optionId: 'opt-1' }, 'the person answered, not the rule')
 })
 
+test('the copy an unloaded chat is put back from says the limits it is held to', async (t) => {
+  const h = await start()
+  t.after(() => stop(h))
+  const work = await realpath(tempDir('grant-copy-'))
+  const limited = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: work } }), at = { runtime: FAKE_RUNTIME_ID, sessionId: limited.id }
+  await h.host.call('session/grant/set', { ...at, grant: { ...NO_LIMITS, write: [work] } })
+  h.runtime.emit({ type: 'session/settings', sessionId: limited.id, settings: { cwd: work, model: 'fake-1' } })
+  const told = await h.host.call('session/grant', at)
+  assert.deepEqual(told.grant?.write, [work])
+  assert.deepEqual((await h.host.call('session/cache-snapshot', at))?.session.settings?.grant, told)
+})
+
 test('through the host: a deny rule still answers in a chat with a grant', async (t) => {
   const h = await start()
   t.after(() => stop(h))

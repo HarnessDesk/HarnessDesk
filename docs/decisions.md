@@ -1300,11 +1300,24 @@ keeps no names. Only a window still showing the name that copy had takes a newer
 one from it.
 
 Work done elsewhere while the messages are away is no reason to refuse the
-host's copy. A turn's end tells its items a second time, often a moment later or
-in other words, and the host keeps one of the two tellings: the window accepts
-either. A later read of the agent's own history can leave the settings out of
-the copy, and the window keeps the ones it was last told of. A copy that is
-older, or lacks something the window heard, is still refused.
+host's copy. What must never be lost is what a person would miss: text, output,
+attachments and the items themselves. The window keeps a fingerprint of each item
+it held and everything it has heard since, and takes a copy only when all of that
+is in it; a text may have grown, and a turn's end that tells an item more poorly
+than it was streamed does not stand in for it. Nothing else is compared. Status,
+settings, options, usage, a name and the times belong to whoever said them last:
+the copy when it has them, and otherwise the window's last word on them. A list
+of allowed differences came first, and each one missing from it, a warning or a
+rate limit during the turn, refused a sound chat for good. A copy older than the
+last thing heard is asked for again, three times at most and only when this chat
+moved meanwhile; one that lacks something is refused at once. When the host has
+no settled copy to give, because it doubts the saved history, a chat somebody
+opens or writes in is read as opening reads it, under the same comparison.
+
+An answer can also be older than what the window already shows. Pressing a chat
+asks for it, and a message sent before that answer lands starts a turn the answer
+does not know. What was told while an answer was on its way therefore stays, the
+turn and its status included.
 
 ## Removing a worktree reads what it holds within a deadline, and holds ignored files to names, sizes and modes
 

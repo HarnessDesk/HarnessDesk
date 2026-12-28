@@ -1066,7 +1066,7 @@ it('never unloads when the Host receipt has no sequence even if the session is i
   expect(store.getSnapshot().sessions.get(key)?.turns).toEqual(body.turns)
 })
 
-it('does not read or resume an unloaded session when its cache snapshot is unavailable', async () => {
+it('does not resume an unloaded session when the host has no snapshot and a read lacks its messages', async () => {
   const runtime = runtimeId('example'), id = sessionId('one'), key = sessionKey(runtime, id)
   const body: Session = { id, runtime, cwd: '/example', status: { type: 'idle' }, createdAt: 0, updatedAt: 0, itemsLoaded: true,
     turns: [{ id: turnId('turn'), status: 'completed', items: [{ id: itemId('item'), type: 'assistantMessage', text: 'Synthetic saved text' }] }] }
@@ -1074,12 +1074,12 @@ it('does not read or resume an unloaded session when its cache snapshot is unava
   const identity = fixtureHash(canonicalTranscriptBody(body.turns).canonical)
   let snapshots = 0
   const store = new AppStore('ws://localhost:0/')
-  const request = vi.spyOn(store.transport, 'request').mockImplementation((async (method: string) => method === 'session/cache-snapshot' ? ++snapshots === 1 ? { session: body, watermark, identity } : null : method === 'session/prepare-eviction' ? { ...watermark, identity } : null) as never)
+  const request = vi.spyOn(store.transport, 'request').mockImplementation((async (method: string) => method === 'session/cache-snapshot' ? ++snapshots === 1 ? { session: body, watermark, identity } : null : method === 'session/prepare-eviction' ? { ...watermark, identity } : method === 'session/read' ? { ...body, turns: [] } : null) as never)
   ;(store.transport as unknown as { handlers: TransportEvents }).handlers.onEvent(runtime, { type: 'session/started', session: body })
   const cache = store as unknown as { unloadTranscript(r: typeof runtime, i: typeof id): Promise<boolean> }
   expect(await cache.unloadTranscript(runtime, id)).toBe(true)
   expect(await store.openSession(id, { runtime, reveal: false })).toBe(false)
-  expect(request.mock.calls.some(([method]) => method === 'session/read' || method === 'session/resume')).toBe(false)
+  expect(request.mock.calls.some(([method]) => method === 'session/resume')).toBe(false)
   expect(store.getSnapshot().sessions.get(key)).toMatchObject({ itemsLoaded: false, turns: [] })
 })
 
@@ -1124,7 +1124,7 @@ it('restores a released body from a newer covering snapshot after a sequenced as
   expect(snapshots).toBe(2)
 })
 
-it.each(['null', 'old', 'wrong-identity', 'missing-delta', 'other-generation'] as const)('keeps a released body protected when a late-event snapshot is %s', async (failure) => {
+it.each(['null', 'old', 'wrong-identity', 'missing-delta'] as const)('keeps a released body protected when a late-event snapshot is %s', async (failure) => {
   const runtime = runtimeId('example'), id = sessionId('one'), key = sessionKey(runtime, id)
   const body: Session = { id, runtime, cwd: '/example', status: { type: 'idle' }, createdAt: 0, updatedAt: 0, itemsLoaded: true,
     turns: [{ id: turnId('turn'), status: 'completed', items: [{ id: itemId('item'), type: 'assistantMessage', text: 'Synthetic saved text' }] }] }
@@ -1139,7 +1139,7 @@ it.each(['null', 'old', 'wrong-identity', 'missing-delta', 'other-generation'] a
     if (++snapshots === 1) return { session: body, watermark, identity: digest(body) }
     if (failure === 'null') return null
     const session = failure === 'missing-delta' ? body : newer
-    return { session, watermark: { ...watermark, generation: failure === 'other-generation' ? 'other' : watermark.generation, sequence: failure === 'old' ? 1 : 2, revision: failure === 'old' ? 1 : 2 }, identity: failure === 'wrong-identity' ? '0'.repeat(64) : digest(session) }
+    return { session, watermark: { ...watermark, sequence: failure === 'old' ? 1 : 2, revision: failure === 'old' ? 1 : 2 }, identity: failure === 'wrong-identity' ? '0'.repeat(64) : digest(session) }
   }) as never)
   const handlers = (store.transport as unknown as { handlers: TransportEvents }).handlers
   handlers.onEvent(runtime, { type: 'session/started', session: body })
@@ -1666,12 +1666,12 @@ it.each(['reconnect', 'invalidation'] as const)('restores an unmodified released
   expect(store.getSnapshot().sessions.get(key)).toMatchObject({ title: 'Synthetic new', turns: newer.turns })
 })
 
-it.each(['cross-generation', 'stale-invalidation', 'missing-sequence', 'local-metadata', 'pending-event'] as const)(
-  'does not adopt an advanced released snapshot after %s', async (cause) => {
+it.each([['cross-generation', true], ['stale-invalidation', true], ['missing-sequence', true], ['local-metadata', true], ['cross-generation-loss', false], ['pending-event', false]] as const)(
+  'adopts an advanced released snapshot after %s only when nothing is lost: %s', async (cause, opened) => {
     const runtime = runtimeId('example'), id = sessionId('one'), key = sessionKey(runtime, id)
     const body: Session = { id, runtime, cwd: '/example', title: 'Synthetic original', status: { type: 'idle' }, createdAt: 0, updatedAt: 1, itemsLoaded: true,
       turns: [{ id: turnId('old'), status: 'completed', items: [{ id: itemId('item'), type: 'assistantMessage', text: 'Synthetic saved' }] }] }
-    const newer: Session = { ...body, title: 'Synthetic remote', updatedAt: 2, turns: [...body.turns, { id: turnId('new'), status: 'completed', items: [] }] }
+    const newer: Session = { ...body, title: 'Synthetic remote', updatedAt: 2, turns: [...(cause === 'cross-generation-loss' ? [] : body.turns), { id: turnId('new'), status: 'completed', items: [] }] }
     const oldWatermark = { epoch: 'epoch', generation: 'generation', revision: 1, sequence: 1 }, next = { ...oldWatermark, revision: 2, sequence: 2 }
     const digest = (session: Session) => fixtureHash(canonicalTranscriptBody(session.turns).canonical)
     let reads = 0, finish!: (value: unknown) => void
@@ -1682,20 +1682,20 @@ it.each(['cross-generation', 'stale-invalidation', 'missing-sequence', 'local-me
     const handlers = (store.transport as unknown as { handlers: TransportEvents }).handlers
     handlers.onEvent(runtime, { type: 'session/started', session: body })
     expect(await store.unloadTranscript(runtime, id)).toBe(true)
-    if (cause === 'cross-generation') { handlers.onStatus('reconnecting'); handlers.onStatus('open') }
+    if (cause.startsWith('cross-generation')) { handlers.onStatus('reconnecting'); handlers.onStatus('open') }
     if (cause === 'stale-invalidation') handlers.onNotification({ method: 'session/cache-invalidated', params: { runtime, sessionId: id, watermark: oldWatermark } })
     if (cause === 'missing-sequence') handlers.onNotification({ method: 'session/cache-invalidated', params: { runtime, sessionId: id, watermark: { epoch: 'epoch', generation: 'generation', revision: 2 } } } as never)
     if (cause === 'pending-event') handlers.onEvent(runtime, { type: 'item/delta', sessionId: id, turnId: turnId('old'), itemId: itemId('item'), delta: { kind: 'assistantText', text: 'Synthetic unacknowledged' } }, undefined)
     const restoring = store.restoreTranscript(runtime, id)
     if (cause === 'local-metadata') (store.getSnapshot().sessions.get(key)! as { preview?: string | null }).preview = 'Synthetic local edit'
-    finish({ session: newer, watermark: cause === 'cross-generation' ? { ...next, generation: 'other' } : next, identity: digest(newer) })
-    expect(await restoring).toBe(false)
-    expect(store.getSnapshot().sessions.get(key)?.itemsLoaded).toBe(false)
+    finish({ session: newer, watermark: cause.startsWith('cross-generation') ? { ...next, generation: 'other' } : next, identity: digest(newer) })
+    expect(await restoring).toBe(opened)
+    expect(store.getSnapshot().sessions.get(key)?.itemsLoaded).toBe(opened)
     if (cause === 'local-metadata') expect(store.getSnapshot().sessions.get(key)?.preview).toBe('Synthetic local edit')
   },
 )
 
-it.each(['snapshot-before-invalidation', 'event-at-invalidation'] as const)('keeps a released body protected when %s violates the invalidation floor', async (cause) => {
+it.each(['snapshot-before-invalidation', 'event-at-invalidation'] as const)('refuses a copy older than the last invalidation, and takes one that has what was heard: %s', async (cause) => {
   const runtime = runtimeId('example'), id = sessionId('one'), key = sessionKey(runtime, id)
   const body: Session = { id, runtime, cwd: '/example', status: { type: 'idle' }, createdAt: 0, updatedAt: 0, itemsLoaded: true, turns: [] }
   const newer: Session = { ...body, updatedAt: 1, turns: [{ id: turnId('new'), status: 'completed', items: [{ id: itemId('item'), type: 'assistantMessage', text: 'Synthetic remote' }] }] }
@@ -1710,8 +1710,8 @@ it.each(['snapshot-before-invalidation', 'event-at-invalidation'] as const)('kee
   expect(await store.unloadTranscript(runtime, id)).toBe(true)
   handlers.onNotification({ method: 'session/cache-invalidated', params: { runtime, sessionId: id, watermark: next } })
   if (cause === 'event-at-invalidation') handlers.onEvent(runtime, { type: 'item/delta', sessionId: id, turnId: turnId('new'), itemId: itemId('item'), delta: { kind: 'assistantText', text: 'Synthetic remote' } }, next)
-  expect(await store.restoreTranscript(runtime, id)).toBe(false)
-  expect(store.getSnapshot().sessions.get(key)?.itemsLoaded).toBe(false)
+  expect(await store.restoreTranscript(runtime, id)).toBe(cause === 'event-at-invalidation')
+  expect(store.getSnapshot().sessions.get(key)?.itemsLoaded).toBe(cause === 'event-at-invalidation')
 })
 
 it.each([false, true])('opens a released conversation while an empty composer draft is saved: write=%s', async writeDraft => {
@@ -1772,8 +1772,8 @@ it.each(['target-held', 'target-released', 'other-held', 'other-released'] as co
   },
 )
 
-it.each(['invalidation', 'gap', 'removal', 'connection', 'metadata', 'draft-aba'] as const)(
-  'keeps the restore fence for %s despite an owner change', async cause => {
+it.each([['invalidation', false], ['gap', false], ['removal', false], ['connection', false], ['metadata', true], ['draft-aba', true]] as const)(
+  'puts a copy back after %s only when it is still of this chat as it is: %s', async (cause, opened) => {
     const runtime = runtimeId('example'), id = sessionId('material-fence'), key = sessionKey(runtime, id)
     const body: Session = { id, runtime, cwd: '/example', title: 'Synthetic original', status: { type: 'idle' }, createdAt: 0, updatedAt: 0, itemsLoaded: true,
       turns: [{ id: turnId('turn'), status: 'completed', items: [{ id: itemId('item'), type: 'assistantMessage', text: 'Synthetic saved' }] }] }
@@ -1784,7 +1784,7 @@ it.each(['invalidation', 'gap', 'removal', 'connection', 'metadata', 'draft-aba'
     const store = new AppStore('ws://localhost:0/')
     await store.disableTranscriptCache()
     vi.spyOn(store.transport, 'request').mockImplementation((async (method: string) => {
-      if (method === 'session/cache-snapshot') return ++reads === 1 ? { session: body, watermark, identity } : reads === 2 ? blocked : new Promise(() => {})
+      if (method === 'session/cache-snapshot') return ++reads === 1 ? { session: body, watermark, identity } : reads === 2 ? blocked : { session: body, watermark, identity }
       if (method === 'session/prepare-eviction') return { ...watermark, identity }
       return null
     }) as never)
@@ -1802,8 +1802,8 @@ it.each(['invalidation', 'gap', 'removal', 'connection', 'metadata', 'draft-aba'
     if (cause === 'draft-aba') { store.drafts.setLive(key, { text: 'Synthetic draft', attachments: [] }); store.drafts.setLive(key, { text: '', attachments: [] }) }
     release()
     finish({ session: body, watermark, identity })
-    expect(await restoring).toBe(false)
-    expect(store.getSnapshot().sessions.get(key)?.itemsLoaded).not.toBe(true)
+    expect(await restoring).toBe(opened)
+    expect(store.getSnapshot().sessions.get(key)?.itemsLoaded ?? false).toBe(opened)
     if (cause === 'metadata') expect(store.getSnapshot().sessions.get(key)?.preview).toBe('Synthetic local edit')
   },
 )
@@ -1833,8 +1833,8 @@ it('keeps a captured event through an owner change and a stale in-flight restore
   handlers.onEvent(runtime, { type: 'session/title', sessionId: id, title: newer.title! }, next)
   release()
   finish({ session: body, watermark, identity })
-  expect(await restoring).toBe(false)
-  await vi.waitFor(() => expect(store.getSnapshot().sessions.get(key)).toMatchObject({ itemsLoaded: true, title: newer.title, turns: body.turns }))
+  expect(await restoring).toBe(true)
+  expect(store.getSnapshot().sessions.get(key)).toMatchObject({ itemsLoaded: true, title: newer.title, turns: body.turns })
 })
 
 it('keeps captured streamed output through an owner change and a stale in-flight restore', async () => {
@@ -1862,8 +1862,8 @@ it('keeps captured streamed output through an owner change and a stale in-flight
   handlers.onEvent(runtime, { type: 'item/delta', sessionId: id, turnId: turnId('turn'), itemId: itemId('item'), delta: { kind: 'assistantText', text: ' later' } }, next)
   release()
   finish({ session: body, watermark, identity })
-  expect(await restoring).toBe(false)
-  await vi.waitFor(() => expect(store.getSnapshot().sessions.get(key)).toMatchObject({ itemsLoaded: true, turns: newer.turns }))
+  expect(await restoring).toBe(true)
+  expect(store.getSnapshot().sessions.get(key)).toMatchObject({ itemsLoaded: true, turns: newer.turns })
 })
 
 it('defers same-session seat and task reads until the existing restore settles', async () => {
@@ -1932,7 +1932,7 @@ it('continues metadata reads after a refused restore without losing captured tra
   const store = new AppStore('ws://localhost:0/')
   await store.disableTranscriptCache()
   const request = vi.spyOn(store.transport, 'request').mockImplementation((async (method: string) => {
-    if (method === 'session/cache-snapshot') return ++snapshots === 1 ? { session: body, watermark, identity } : snapshots === 2 ? first : second
+    if (method === 'session/cache-snapshot') return ++snapshots === 1 ? { session: body, watermark, identity } : snapshots === 2 ? first : snapshots === 3 ? second : { session: newer, watermark: next, identity }
     if (method === 'session/prepare-eviction') return { ...watermark, identity }
     if (method === 'evidence/seat') return seat
     if (method === 'tasks/list') return []
@@ -1947,15 +1947,13 @@ it('continues metadata reads after a refused restore without losing captured tra
   await Promise.resolve()
   expect(request.mock.calls.some(([method]) => method === 'evidence/seat' || method === 'tasks/list')).toBe(false)
   handlers.onEvent(runtime, { type: 'session/title', sessionId: id, title: newer.title! }, next)
-  firstFinish({ session: body, watermark, identity })
+  firstFinish({ session: body, watermark, identity }) // Taken before the name was told: asked for again.
+  await vi.waitFor(() => expect(snapshots).toBe(3))
+  secondFinish({ session: { ...newer, turns: [] }, watermark: next, identity: fixtureHash(canonicalTranscriptBody([]).canonical) })
   expect(await restoring).toBe(false)
   expect(await seatRead).toBe(seat)
   expect(await taskRead).toBe('loaded')
   expect(store.getSnapshot().sessions.get(key)?.itemsLoaded).toBe(false)
-  await vi.waitFor(() => expect(snapshots).toBeGreaterThanOrEqual(3))
-  const retry = store.restoreTranscript(runtime, id)
-  secondFinish({ session: newer, watermark: next, identity })
-  expect(await retry).toBe(false) // The task-list update also crossed this snapshot.
   expect(await store.restoreTranscript(runtime, id)).toBe(true)
   expect(store.getSnapshot().sessions.get(key)).toMatchObject({ itemsLoaded: true, title: newer.title, turns: body.turns })
 })

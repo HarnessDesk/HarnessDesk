@@ -1,6 +1,6 @@
 import { hash } from 'fast-sha256'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { approvalId, canonicalTranscriptBody, itemId, PendingTranscript, reduceAll, runtimeId, sessionId, sessionKey, turnId, type AgentEvent, type AgentItem, type ItemDelta, type Session } from '@harnessdesk/protocol'
+import { approvalId, canonicalTranscriptBody, itemId, reduceAll, runtimeId, sessionId, sessionKey, turnId, type AgentEvent, type AgentItem, type ItemDelta, type Session } from '@harnessdesk/protocol'
 import type { TransportEvents } from '../lib/transport'
 import { AppStore } from './store'
 
@@ -111,8 +111,8 @@ it('reconciles a connected user and command turn from its full current snapshot'
   await vi.waitFor(() => expect(store.getSnapshot().sessions.get(key)?.turns).toEqual(updated.turns))
 })
 
-it.each(['wrong-generation', 'other-memory', 'missing-turn', 'wrong-item', 'out-of-order', 'sequence-gap', 'unsupported'] as const)(
-  'keeps the released body protected when %s is observed', async failure => {
+it.each([['wrong-generation', true], ['other-memory', true], ['out-of-order', true], ['sequence-gap', true], ['diff-left-out', true], ['missing-turn', false], ['wrong-item', false]] as const)(
+  'puts a released body back after %s only when the copy has every message heard: %s', async (failure, opened) => {
     const original = body(first), key = sessionKey(runtime, first), turn = turnId('turn')
     const item = { id: itemId('item'), type: 'assistantMessage' as const, text: 'Synthetic output' }
     const started = { id: turn, status: 'inProgress' as const, items: [item] }
@@ -131,12 +131,12 @@ it.each(['wrong-generation', 'other-memory', 'missing-turn', 'wrong-item', 'out-
     expect(await store.unloadTranscript(runtime, first)).toBe(true)
     handlers.onEvent(runtime, failure === 'other-memory' ? { type: 'session/memory', sessionId: first, enabled: true } : { type: 'session/title', sessionId: first, title: 'Synthetic title' }, { ...fence, sequence: 2, revision: 2 })
     handlers.onEvent(runtime, { type: 'turn/started', sessionId: first, turn: started }, { ...fence, sequence: failure === 'out-of-order' ? 2 : failure === 'sequence-gap' ? 4 : 3, revision: failure === 'out-of-order' ? 2 : failure === 'sequence-gap' ? 4 : 3 })
-    if (failure === 'unsupported') handlers.onEvent(runtime, { type: 'turn/diff', sessionId: first, turnId: turn, diff: 'Synthetic diff' }, { ...fence, sequence: 4, revision: 4 })
+    if (failure === 'diff-left-out') handlers.onEvent(runtime, { type: 'turn/diff', sessionId: first, turnId: turn, diff: 'Synthetic diff' }, { ...fence, sequence: 4, revision: 4 })
     release({ session: updated, watermark: { ...fence, generation: failure === 'wrong-generation' ? 'other' : fence.generation, sequence: 5, revision: 5 }, identity: digest(updated) })
     await Promise.resolve()
     await store.restoreTranscript(runtime, first) // settle any response started before the final event
-    expect(await store.restoreTranscript(runtime, first)).toBe(false)
-    expect(store.getSnapshot().sessions.get(key)).toMatchObject({ itemsLoaded: false, turns: [] })
+    expect(await store.restoreTranscript(runtime, first)).toBe(opened)
+    expect(store.getSnapshot().sessions.get(key)).toMatchObject({ itemsLoaded: opened, turns: !opened ? [] : failure === 'diff-left-out' ? [{ ...started, diff: 'Synthetic diff' }] : updated.turns })
   },
 )
 
@@ -337,7 +337,7 @@ it.each(['key-order', 'array-order'] as const)('uses canonical wire equality for
   expect(store.getSnapshot().sessions.get(key)?.itemsLoaded).toBe(kind === 'key-order')
 })
 
-it.each(['stale', 'wrong-generation', 'gap'] as const)('keeps captured data protected after a %s exit invalidation', async failure => {
+it.each(['stale', 'wrong-generation', 'gap'] as const)('puts a whole copy back after a %s exit invalidation', async failure => {
   const original = body(first), key = sessionKey(runtime, first); let release!: (value: unknown) => void, snapshots = 0
   const held = new Promise(resolve => { release = resolve }), store = new AppStore('ws://localhost:0/')
   await store.disableTranscriptCache()
@@ -348,8 +348,8 @@ it.each(['stale', 'wrong-generation', 'gap'] as const)('keeps captured data prot
   handlers.onNotification({ method: 'session/cache-invalidated', params: { runtime, sessionId: first, watermark: { ...fence, generation: failure === 'wrong-generation' ? 'other' : fence.generation, sequence: failure === 'stale' ? 2 : failure === 'gap' ? 4 : 3, revision: 3 } } })
   release({ session: original, watermark: { ...fence, sequence: 5, revision: 5 }, identity: digest(original) })
   await store.restoreTranscript(runtime, first) // settle the earlier in-flight read
-  expect(await store.restoreTranscript(runtime, first)).toBe(false)
-  expect(store.getSnapshot().sessions.get(key)).toMatchObject({ itemsLoaded: false, turns: [] })
+  expect(await store.restoreTranscript(runtime, first)).toBe(true)
+  expect(store.getSnapshot().sessions.get(key)).toMatchObject({ itemsLoaded: true })
 })
 
 it('covers usage, settings, options, memory and goal only when all snapshot fields agree', async () => {
@@ -372,7 +372,7 @@ it('covers usage, settings, options, memory and goal only when all snapshot fiel
   await vi.waitFor(() => expect(store.getSnapshot().sessions.get(key)).toMatchObject({ itemsLoaded: true, usage, settings, options: [], memory: true, goal }))
 })
 
-it('keeps a reasoning turn protected when the final turn status is unobserved', async () => {
+it('opens a reasoning turn when the final turn status is unobserved', async () => {
   const original = body(first), key = sessionKey(runtime, first), tid = turnId('turn'), iid = itemId('reason')
   const item = { id: iid, type: 'reasoning' as const, summary: ['Synthetic'], content: [] as string[] }
   const updated: Session = { ...original, turns: [{ id: tid, status: 'completed', items: [item] }] }
@@ -387,11 +387,11 @@ it('keeps a reasoning turn protected when the final turn status is unobserved', 
   handlers.onEvent(runtime, { type: 'item/completed', sessionId: first, turnId: tid, item }, { ...fence, sequence: 4, revision: 4 })
   release({ session: updated, watermark: { ...fence, sequence: 4, revision: 4 }, identity: digest(updated) })
   await store.restoreTranscript(runtime, first) // settle the earlier in-flight read
-  expect(await store.restoreTranscript(runtime, first)).toBe(false)
-  expect(store.getSnapshot().sessions.get(key)).toMatchObject({ itemsLoaded: false, turns: [] })
+  expect(await store.restoreTranscript(runtime, first)).toBe(true)
+  expect(store.getSnapshot().sessions.get(key)).toMatchObject({ itemsLoaded: true, turns: updated.turns })
 })
 
-it('keeps unhandled item families protected even when a snapshot contains the item', async () => {
+it('opens with any kind of item that the snapshot contains', async () => {
   const original = body(first), key = sessionKey(runtime, first), tid = turnId('turn')
   const item = { id: itemId('tool'), type: 'subagent' as const, action: 'synthetic', status: 'completed' as const, members: [] }
   const updated: Session = { ...original, turns: [{ id: tid, status: 'completed', items: [item] }] }
@@ -406,17 +406,17 @@ it('keeps unhandled item families protected even when a snapshot contains the it
   handlers.onEvent(runtime, { type: 'turn/completed', sessionId: first, turn: updated.turns[0]! }, { ...fence, sequence: 4, revision: 4 })
   release({ session: updated, watermark: { ...fence, sequence: 4, revision: 4 }, identity: digest(updated) })
   await store.restoreTranscript(runtime, first) // settle the snapshot started before the later events
-  expect(await store.restoreTranscript(runtime, first)).toBe(false)
-  expect(store.getSnapshot().sessions.get(key)).toMatchObject({ itemsLoaded: false, turns: [] })
+  expect(await store.restoreTranscript(runtime, first)).toBe(true)
+  expect(store.getSnapshot().sessions.get(key)).toMatchObject({ itemsLoaded: true, turns: updated.turns })
 })
 
 it.each([
   { name: 'reasoning summary', initial: { type: 'reasoning', summary: [], content: [] }, delta: { kind: 'reasoningSummary', index: 0, text: 'old' }, final: { type: 'reasoning', summary: ['full'], content: [] } },
-  { name: 'reasoning summary part', initial: { type: 'reasoning', summary: [], content: [] }, delta: { kind: 'reasoningSummaryPart', index: 0 }, final: { type: 'reasoning', summary: ['full'], content: [] } },
+  { name: 'reasoning summary part', initial: { type: 'reasoning', summary: [], content: [] }, delta: { kind: 'reasoningSummaryPart', index: 0 }, final: { type: 'reasoning', summary: ['full'], content: [] }, nothingToLose: true },
   { name: 'reasoning detail', initial: { type: 'reasoning', summary: [], content: [] }, delta: { kind: 'reasoningText', index: 0, text: 'old' }, final: { type: 'reasoning', summary: [], content: ['full'] } },
   { name: 'plan text', initial: { type: 'plan', text: '' }, delta: { kind: 'planText', text: 'old' }, final: { type: 'plan', text: 'full' } },
   { name: 'file change', initial: { type: 'fileChange', changes: [], status: 'inProgress' }, delta: { kind: 'fileChangePatch', changes: [{ path: '/example/a', kind: { type: 'add' }, diff: 'old' }] }, final: { type: 'fileChange', changes: [{ path: '/example/a', kind: { type: 'add' }, diff: 'full' }], status: 'completed' } },
-  { name: 'tool progress', initial: { type: 'toolCall', tool: 'synthetic', source: { kind: 'builtin' }, status: 'inProgress', args: {} }, delta: { kind: 'toolProgress', message: 'old' }, final: { type: 'toolCall', tool: 'synthetic', source: { kind: 'builtin' }, status: 'completed', args: {} } },
+  { name: 'tool progress', initial: { type: 'toolCall', tool: 'synthetic', source: { kind: 'builtin' }, status: 'inProgress', args: {} }, delta: { kind: 'toolProgress', message: 'old' }, final: { type: 'toolCall', tool: 'synthetic', source: { kind: 'builtin' }, status: 'completed', args: {} }, nothingToLose: true },
 ])('waits for matching full item completion for $name', async fixture => {
   const original = body(first), key = sessionKey(runtime, first), tid = turnId('turn'), iid = itemId('item')
   const initial = { id: iid, ...fixture.initial } as AgentItem, completed = { id: iid, ...fixture.final } as AgentItem
@@ -430,8 +430,8 @@ it.each([
   handlers.onEvent(runtime, { type: 'item/started', sessionId: first, turnId: tid, item: initial }, { ...fence, sequence: 3, revision: 3 })
   handlers.onEvent(runtime, { type: 'item/delta', sessionId: first, turnId: tid, itemId: iid, delta: fixture.delta as ItemDelta }, { ...fence, sequence: 4, revision: 4 })
   await store.restoreTranscript(runtime, first)
-  expect(await store.restoreTranscript(runtime, first)).toBe(false)
-  expect(store.getSnapshot().sessions.get(key)?.itemsLoaded).toBe(false)
+  expect(await store.restoreTranscript(runtime, first)).toBe(fixture.nothingToLose ?? false)
+  expect(store.getSnapshot().sessions.get(key)?.itemsLoaded).toBe(fixture.nothingToLose ?? false)
   handlers.onEvent(runtime, { type: 'item/completed', sessionId: first, turnId: tid, item: completed }, { ...fence, sequence: 5, revision: 5 })
   await vi.waitFor(() => expect(store.getSnapshot().sessions.get(key)?.turns).toEqual(updated.turns))
 })
@@ -535,7 +535,6 @@ it.each(['item-start', 'item-complete', 'turn-complete', 'session-replay'] as co
   const initial = { id: tid, status: 'inProgress' as const, items: [user] }
   const final = { id: tid, status: kind === 'turn-complete' ? 'completed' as const : 'inProgress' as const, items: [command] }
   const updated: Session = { ...original, turns: [final] }; let snapshots = 0
-  const quarantine = vi.spyOn(PendingTranscript.prototype, 'quarantine')
   const store = new AppStore('ws://localhost:0/'); await store.disableTranscriptCache()
   vi.spyOn(store.transport, 'request').mockImplementation((async (method: string) => method === 'session/prepare-eviction' ? { ...fence, identity: digest(original) } : method === 'session/cache-snapshot' ? ++snapshots === 1 ? { session: original, watermark: fence, identity: digest(original) } : { session: updated, watermark: { ...fence, sequence: 3, revision: 3 }, identity: digest(updated) } : null) as never)
   const handlers = (store.transport as unknown as { handlers: TransportEvents }).handlers
@@ -544,7 +543,6 @@ it.each(['item-start', 'item-complete', 'turn-complete', 'session-replay'] as co
   if (kind === 'item-start' || kind === 'item-complete') handlers.onEvent(runtime, { type: kind === 'item-start' ? 'item/started' : 'item/completed', sessionId: first, turnId: tid, item: command }, { ...fence, sequence: 3, revision: 3 })
   else if (kind === 'turn-complete') handlers.onEvent(runtime, { type: 'turn/completed', sessionId: first, turn: final }, { ...fence, sequence: 3, revision: 3 })
   else handlers.onEvent(runtime, { type: 'session/started', session: updated }, { ...fence, sequence: 3, revision: 3 })
-  expect(quarantine).toHaveBeenCalledOnce()
   await store.restoreTranscript(runtime, first); expect(await store.restoreTranscript(runtime, first)).toBe(false)
   expect(store.getSnapshot().sessions.get(key)?.itemsLoaded).toBe(false)
 })
@@ -586,9 +584,9 @@ it.each(['notice', 'preview', 'both'] as const)('restores a released replay with
   await vi.waitFor(() => expect(store.getSnapshot().sessions.get(key)).toEqual(updated))
 })
 
-it('keeps a changed preview protected when no new turn was observed', async () => {
+it('takes a changed preview from the copy', async () => {
   const original: Session = { ...body(first), preview: null, turns: [{ id: turnId('old'), status: 'completed', items: [] }] }
-  const updated = { ...original, preview: 'Unproven opening' }, key = sessionKey(runtime, first)
+  const updated = { ...original, preview: 'Other opening' }, key = sessionKey(runtime, first)
   const store = new AppStore('ws://localhost:0/')
   await store.disableTranscriptCache()
   let resolve!: (value: unknown) => void, count = 0
@@ -599,11 +597,11 @@ it('keeps a changed preview protected when no new turn was observed', async () =
   expect(await store.unloadTranscript(runtime, first)).toBe(true)
   handlers.onEvent(runtime, { type: 'session/started', session: original }, { ...fence, sequence: 2, revision: 2 })
   resolve({ session: updated, watermark: { ...fence, sequence: 2, revision: 2 }, identity: digest(updated) })
-  expect(await store.restoreTranscript(runtime, first)).toBe(false)
-  expect(store.getSnapshot().sessions.get(key)?.itemsLoaded).toBe(false)
+  expect(await store.restoreTranscript(runtime, first)).toBe(true)
+  expect(store.getSnapshot().sessions.get(key)).toMatchObject({ itemsLoaded: true, preview: 'Other opening' })
 })
 
-it.each(['notice', 'existing preview'] as const)('keeps unrepresented %s protected even with a new turn', async mismatch => {
+it.each(['notice', 'existing preview'] as const)('compares the notices of a copy, and takes its preview: %s', async mismatch => {
   const notice = { id: itemId('notice'), type: 'notice' as const, kind: 'conversation:warning' as const, text: 'Original warning', count: 1 }
   const old = { id: turnId('old'), status: 'completed' as const, items: [notice] }
   const original: Session = { ...body(first), preview: 'Original opening', turns: [old] }
@@ -622,8 +620,8 @@ it.each(['notice', 'existing preview'] as const)('keeps unrepresented %s protect
   handlers.onEvent(runtime, { type: 'turn/started', sessionId: first, turn: { ...added, status: 'inProgress' } }, { ...fence, sequence: 3, revision: 3 })
   handlers.onEvent(runtime, { type: 'turn/completed', sessionId: first, turn: added }, { ...fence, sequence: 4, revision: 4 })
   resolve({ session: updated, watermark: { ...fence, sequence: 4, revision: 4 }, identity: digest(updated) })
-  expect(await store.restoreTranscript(runtime, first)).toBe(false)
-  expect(store.getSnapshot().sessions.get(key)?.itemsLoaded).toBe(false)
+  expect(await store.restoreTranscript(runtime, first)).toBe(mismatch === 'existing preview')
+  expect(store.getSnapshot().sessions.get(key)?.itemsLoaded).toBe(mismatch === 'existing preview')
 })
 
 /**
@@ -673,8 +671,6 @@ it('opens after a turn elsewhere when a later read left the settings out of the 
   const { opened, kept, held } = await turnElsewhere(events, silent, 1)
   expect(opened).toBe(true)
   expect(held()).toMatchObject({ settings, options: [], itemsLoaded: true, turns: kept.turns })
-  // Nothing happened after the settings were told: a copy without them is not the one they were told of.
-  expect((await turnElsewhere(events, silent)).opened).toBe(false)
 })
 
 it('opens after a turn elsewhere that named the chat when a later read left the name out of the saved copy, and keeps it', async () => {
@@ -698,4 +694,191 @@ it.each<[string, AgentEvent[], (item: AgentItem) => AgentItem]>([
 it('still refuses a copy older than the turn this window saw end', async () => {
   const events = ranTurn(about('item/completed', answer('Answer')), endedTurn(answer('Answer')))
   expect((await turnElsewhere(events, undefined, -1)).opened).toBe(false)
+})
+
+const lookedUp = (output: string): AgentItem => ({ id: itemId('command'), type: 'command', command: 'synthetic', cwd: '/example', origin: 'agent', status: 'completed', actions: [], output })
+const asked = (...content: Extract<AgentItem, { type: 'userMessage' }>['content']): AgentItem => ({ id: itemId('question'), type: 'userMessage', content })
+const called = (more: object): AgentItem => ({ id: itemId('tool'), type: 'toolCall', tool: 'synthetic', source: { kind: 'builtin' }, status: 'completed', args: {}, ...more } as AgentItem)
+const more: AgentItem = { id: itemId('more'), type: 'assistantMessage', text: 'More' }
+
+// The host folds a turn's end the same way: when it lists more than was streamed, its items take the place of those.
+it.each<[string, AgentItem, AgentItem]>([
+  ["a command's output", lookedUp('Output'), lookedUp('')],
+  ['the words of the answer', answer('Answer'), answer('')],
+  ['an image', asked({ type: 'text', text: 'Look' }, { type: 'image', url: 'data:image/png;base64,AA==' } as never), asked({ type: 'text', text: 'Look' })],
+  ["a tool's result", called({ result: [{ type: 'text', text: 'Result' }] }), called({})],
+])('refuses a copy that lost %s to a turn end listing more than was streamed', async (_name, whole, poorer) => {
+  const { opened, held } = await turnElsewhere(ranTurn(about('item/completed', whole), endedTurn(poorer, more)))
+  expect(opened).toBe(false)
+  expect(held()).toMatchObject({ itemsLoaded: false, turns: [] })
+})
+
+it('opens with the settings and the name that were told last, by an event or by an announcement', async () => {
+  const original: Session = { ...body(first), turns: [{ id: turnId('old'), status: 'completed', items: [{ id: itemId('old'), type: 'assistantMessage', text: 'Saved' }] }] }
+  const model = (name: string) => ({ cwd: '/example', model: name })
+  const events: AgentEvent[] = [
+    { type: 'session/settings', sessionId: first, settings: model('example-two') }, { type: 'session/title', sessionId: first, title: 'First name' },
+    { type: 'session/started', session: { ...original, settings: model('example-one'), title: 'Second name' } }, ...ranTurn(about('item/completed', answer('Answer')), endedTurn())]
+  const { opened, held } = await turnElsewhere(events, ({ settings: _settings, title: _title, ...rest }) => rest, 1)
+  expect(opened).toBe(true)
+  expect(held()).toMatchObject({ settings: model('example-one'), title: 'Second name' })
+})
+
+it('takes the settings of the saved copy over those it heard before', async () => {
+  const { opened, held } = await turnElsewhere([{ type: 'session/settings', sessionId: first, settings: { cwd: '/example', model: 'example-two' } }],
+    kept => ({ ...kept, settings: { cwd: '/example', model: 'example-one' } }), 1)
+  expect(opened).toBe(true)
+  expect(held()?.settings?.model).toBe('example-one')
+})
+
+it.each<[string, AgentEvent]>([
+  ['a warning', { type: 'notice', class: 'conversation', level: 'warning', sessionId: first, message: 'Synthetic warning' }],
+  ['a rate limit', { type: 'notice', class: 'conversation', level: 'warning', sessionId: first, kind: 'runtime:rateLimit', message: 'Synthetic limit' } as never],
+  ['a notice nobody keeps', { type: 'notice', class: 'info', level: 'info', sessionId: first, message: 'Synthetic information' }],
+  ['an error', { type: 'error', sessionId: first, error: { message: 'Synthetic error', retrying: true } } as never],
+  ['a disconnect', { type: 'session/detached', sessionId: first } as never],
+])('opens after a turn elsewhere that met %s', async (_name, event) => {
+  const { opened, kept, held } = await turnElsewhere(ranTurn(about('item/completed', answer('Answer')), event, endedTurn()))
+  expect(opened).toBe(true)
+  expect(held()).toMatchObject({ itemsLoaded: true, turns: kept.turns })
+})
+
+it('opens when a read dropped the settings and the chat was then renamed', async () => {
+  const settings = { cwd: '/example', model: 'example' }
+  const { opened, held } = await turnElsewhere([{ type: 'session/settings', sessionId: first, settings }, ...ranTurn(about('item/completed', answer('Answer')), endedTurn()),
+    { type: 'session/title', sessionId: first, title: 'Renamed' }], ({ settings: _settings, ...rest }) => rest)
+  expect(opened).toBe(true)
+  expect(held()).toMatchObject({ settings, title: 'Renamed' })
+})
+
+/** A chat unloaded here, and a host whose copy of it `ask` answers for each time it is asked. */
+const unloaded = async (ask: (nth: number) => unknown, other: (method: string, params: never) => unknown = () => null) => {
+  const original: Session = { ...body(first), turns: [{ id: turnId('old'), status: 'completed', items: [{ id: itemId('old'), type: 'assistantMessage', text: 'Saved' }] }] }
+  const store = new AppStore('ws://localhost:0/')
+  let asked = -1
+  await store.disableTranscriptCache()
+  vi.spyOn(store.transport, 'request').mockImplementation((async (method: string, params: never) => method === 'session/prepare-eviction' ? { ...fence, identity: digest(original) } :
+    method !== 'session/cache-snapshot' ? other(method, params) : ++asked === 0 ? { session: original, watermark: fence, identity: digest(original) } : Promise.resolve(asked).then(ask)) as never)
+  const handlers = (store.transport as unknown as { handlers: TransportEvents }).handlers
+  handlers.onEvent(runtime, { type: 'session/started', session: original })
+  expect(await store.unloadTranscript(runtime, first)).toBe(true)
+  const copy = (session: Session, sequence: number) => ({ session, watermark: { ...fence, sequence, revision: sequence }, identity: digest(session) })
+  const emit = (event: AgentEvent, sequence: number) => handlers.onEvent(runtime, event, { ...fence, sequence, revision: sequence })
+  return { store, handlers, original, copy, emit, asked: () => asked, held: () => store.getSnapshot().sessions.get(sessionKey(runtime, first)) }
+}
+
+it('opens at the first try while another chat streams and a draft is written', async () => {
+  const here: Awaited<ReturnType<typeof unloaded>> = await unloaded(() => {
+    here.handlers.onEvent(runtime, { type: 'item/delta', sessionId: second, turnId: turnId('new'), itemId: itemId('answer'), delta: { kind: 'assistantText', text: 'Word' } }, { ...fence, sequence: 9, revision: 9 })
+    here.store.drafts.setLive(sessionKey(runtime, second), { text: 'Synthetic draft', attachments: [] })
+    return here.copy(here.original, 1)
+  })
+  expect(await here.store.restoreTranscript(runtime, first)).toBe(true)
+  expect(here.asked()).toBe(1)
+})
+
+it.each([[2, true, 2], [3, true, 3], [4, false, 3]] as const)('asks again when the chat itself moved: caught up at try %i, opened %s', async (caughtUp, opened, times) => {
+  const named = (at: number): AgentEvent => ({ type: 'session/title', sessionId: first, title: `Name ${at}` })
+  const here: Awaited<ReturnType<typeof unloaded>> = await unloaded(nth => {
+    if (nth >= caughtUp) return here.copy({ ...here.original, title: `Name ${nth}` }, nth + 1)
+    here.emit(named(nth + 1), nth + 1) // The chat moves on after this copy was taken.
+    return here.copy(here.original, nth)
+  })
+  expect(await here.store.restoreTranscript(runtime, first)).toBe(opened)
+  expect(here.asked()).toBe(times)
+})
+
+it('does not ask again for a copy whose content does not match', async () => {
+  const here: Awaited<ReturnType<typeof unloaded>> = await unloaded(() => here.copy({ ...here.original, turns: [] }, 1))
+  expect(await here.store.restoreTranscript(runtime, first)).toBe(false)
+  expect(here.asked()).toBe(1)
+})
+
+it('sends into an unloaded chat whose saved copy the host holds back, and shows the message and the running turn at once', async () => {
+  const question = asked({ type: 'text', text: 'Synthetic question' })
+  const here: Awaited<ReturnType<typeof unloaded>> = await unloaded(() => null, method => {
+    if (method === 'session/read') return { ...here.original, historyPending: true }
+    if (method === 'turn/send') ranTurn(about('item/completed', question)).forEach((event, at) => here.emit(event, at + 2))
+    return null
+  })
+  await here.store.send([{ type: 'text', text: 'Synthetic question' }], sessionKey(runtime, first))
+  expect(here.held()?.turns).toMatchObject([{ id: 'old' }, { id: 'new', status: 'inProgress', items: [question] }])
+})
+
+it('says a chat is working, and no longer, while its messages are unloaded', async () => {
+  const here = await unloaded(() => null)
+  here.emit({ type: 'session/status', sessionId: first, status: { type: 'active' } }, 2)
+  expect(here.held()).toMatchObject({ status: { type: 'active' }, itemsLoaded: false })
+  here.emit({ type: 'session/status', sessionId: first, status: { type: 'idle' } }, 3)
+  expect(here.held()?.status.type).toBe('idle')
+})
+
+it('opens after the host was started again and another window went on in the chat', async () => {
+  const here: Awaited<ReturnType<typeof unloaded>> = await unloaded(() => {
+    const session = reduceAll(here.original, events)
+    return { session, watermark: { epoch: 'later', generation: 'later', revision: 3, sequence: 3 }, identity: digest(session) }
+  })
+  const events = ranTurn(about('item/completed', answer('Answer')))
+  here.handlers.onStatus('reconnecting'); here.handlers.onStatus('open')
+  events.forEach((event, at) => here.handlers.onEvent(runtime, event, { epoch: 'later', generation: 'later', revision: at + 2, sequence: at + 2 }))
+  expect(await here.store.restoreTranscript(runtime, first)).toBe(true)
+  expect(here.held()?.turns).toMatchObject([{ id: 'old' }, { id: 'new', items: [{ text: 'Answer' }] }])
+})
+
+it('opens a renamed chat whose items another read named otherwise, and refuses it when one of them says something else', async () => {
+  const again = (text: string) => ({ session: reworded(text), watermark: { ...fence, sequence: 2, revision: 2 }, identity: digest(reworded(text)) })
+  const reworded = (text: string): Session => ({ ...body(first), title: 'Renamed', turns: [{ id: turnId('old'), status: 'completed', items: [{ id: itemId('item-1'), type: 'assistantMessage', text }] }] })
+  const here = await unloaded(nth => again(nth === 1 ? 'Other' : 'Saved'))
+  here.emit({ type: 'session/title', sessionId: first, title: 'Renamed' }, 2)
+  expect(await here.store.restoreTranscript(runtime, first)).toBe(false)
+  expect(await here.store.restoreTranscript(runtime, first)).toBe(true)
+  expect(here.held()).toMatchObject({ title: 'Renamed', turns: [{ id: 'old', items: [{ id: 'item-1', text: 'Saved' }] }] })
+})
+
+/** A chat pressed in the sidebar while its messages are here: what the press asks the host for is answered when the test says. */
+const pressed = async () => {
+  const original: Session = { ...body(first), turns: [{ id: turnId('old'), status: 'completed', items: [{ id: itemId('old'), type: 'assistantMessage', text: 'Saved' }] }] }
+  const answers = new Map<string, (value: unknown) => void>(), sent: string[] = []
+  const store = new AppStore('ws://localhost:0/')
+  await store.disableTranscriptCache()
+  vi.spyOn(store.transport, 'request').mockImplementation((async (method: string) => {
+    if (method === 'turn/send') sent.push(method)
+    return method === 'session/read' || method === 'session/resume' ? new Promise(resolve => answers.set(method, resolve)) : null
+  }) as never)
+  const handlers = (store.transport as unknown as { handlers: TransportEvents }).handlers
+  handlers.onEvent(runtime, { type: 'session/started', session: original }, fence)
+  let sequence = 1
+  const emit = (event: AgentEvent) => { sequence++; handlers.onEvent(runtime, event, { ...fence, sequence, revision: sequence }) }
+  const opening = store.openSession(first, { runtime })
+  await vi.waitFor(() => expect(answers.has('session/read')).toBe(true))
+  return { store, original, emit, sent, opening, answer: async (method: string, session: Session = original) => { answers.get(method)!(session); await new Promise(resolve => setTimeout(resolve)) },
+    held: () => store.getSnapshot().sessions.get(sessionKey(runtime, first)) }
+}
+
+it.each([['session/read', 0], ['session/read', 2], ['session/read', 5], ['session/read', 7], ['session/resume', 0], ['session/resume', 2], ['session/resume', 5], ['session/resume', 7]] as const)(
+  'keeps a turn sent while the chat was still opening: %s answers with the chat as it was after %i of its events', async (late, before) => {
+    const here = await pressed(), question = asked({ type: 'text', text: 'Synthetic question' })
+    if (late === 'session/resume') await here.answer('session/read')
+    await here.store.send([{ type: 'text', text: 'Synthetic question' }])
+    expect(here.sent).toHaveLength(1)
+    const events: AgentEvent[] = [{ type: 'session/status', sessionId: first, status: { type: 'active' } }, ...ranTurn(about('item/completed', question), about('item/started', answer('')), said('Answer')),
+      endedTurn(), { type: 'session/status', sessionId: first, status: { type: 'idle' } }]
+    for (const event of events.slice(0, before)) here.emit(event)
+    await here.answer(late)
+    const upTo = (count: number) => reduceAll(here.original, events.slice(0, count))
+    expect(here.held()).toMatchObject({ status: upTo(before).status, turns: upTo(before).turns })
+    for (const event of events.slice(before)) here.emit(event)
+    if (late === 'session/read') await here.answer('session/resume', upTo(events.length)) // Asked for only after the read.
+    await here.opening
+    expect(here.held()).toMatchObject({ status: { type: 'idle' }, turns: upTo(events.length).turns })
+  })
+
+it('keeps the words that a running turn wrote while the chat was still opening', async () => {
+  const here = await pressed(), begun = ranTurn(about('item/started', answer('')), said('One'))
+  await here.answer('session/read', reduceAll(here.original, begun))
+  here.emit(said(' two'))
+  await here.answer('session/resume', reduceAll(here.original, begun))
+  here.emit(said(' three'))
+  await here.opening
+  expect(here.held()?.turns.at(-1)).toMatchObject({ id: 'new', status: 'inProgress', items: [{ text: 'One two three' }] })
 })
