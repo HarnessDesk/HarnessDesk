@@ -73,6 +73,7 @@ test('opening in a folder without runtime board tools sends a session-linked not
       prepareReopenTranscript: async () => {},
     },
     registry: {
+      get: () => ({ session }),
       forReopen: () => null,
       opening: () => () => {},
       upsert: (opened: unknown) => ({ session: opened }),
