@@ -289,6 +289,60 @@ test('a saved Flow with checks of its own takes a change back from the person, a
   ])
 })
 
+/** A Flow whose first check may skip the review, or names the diff it reads. */
+const SKIPS_REVIEW = `version: 2
+name: Review what needs it
+roles:
+  write: { kind: agent, uses: [implementer], grant: edit, isolate: true, independentOf: [] }
+  scope: { kind: check, run: "grep -q small attempt.txt", exits: { 0: skip }, otherwise: pass }
+  review: { kind: agent, uses: [code-reviewer], grant: read, independentOf: [write] }
+  merge: { kind: person, outcomes: [merged, dropped], review: true }
+complete: { merge: [merged, dropped] }
+seed: { role: write, title: Write the change }
+rules:
+  - { id: scope-it, on: write, when: { every: [committed] }, then: { role: scope, title: Look at its scope } }
+  - { id: small, on: scope, when: { every: [skip] }, then: { role: merge, title: Merge a small change } }
+  - { id: review-it, on: scope, when: { every: [pass] }, then: { role: review, title: Review the change } }
+  - { id: repair-work, on: review, when: { any: [request-changes] }, then: { role: write, title: Answer the review } }
+  - { id: handoff, on: review, when: { every: [approve], evidence: [{ review: approve }] }, then: { role: merge, title: Merge into main } }
+budget: { rounds: 8, without-progress: 8 }
+`
+const NAMES_DIFF = SKIPS_REVIEW
+  .replace('scope: { kind: check, run: "grep -q small attempt.txt", exits: { 0: skip }, otherwise: pass }', 'scope: { kind: check, run: "test -s attempt.txt", exits: { 0: pass }, otherwise: fail }')
+  .replace(/^ {2}- \{ id: small,.*\n/m, '')
+  .replace('when: { every: [committed] }, then: { role: scope, title: Look at its scope }', 'when: { every: [committed], evidence: [{ diff: true }] }, then: { role: scope, title: "Look at {{evidence.diff.to}}" }')
+
+const ASKS_FIRST = SKIPS_REVIEW
+  .replace('  merge: {', '  look: { kind: person, outcomes: [go, stop] }\n  merge: {')
+  .replace('then: { role: merge, title: Merge a small change } }', 'then: { role: look, title: Look at a small change } }\n  - { id: looked, on: look, when: { every: [go] }, then: { role: merge, title: Merge a small change } }')
+
+for (const [name, flow] of [['whose check may skip the review', SKIPS_REVIEW], ['whose check may ask a person instead', ASKS_FIRST], ['whose check names the diff it reads', NAMES_DIFF]] as const) {
+  test(`Review again on a Flow ${name} always brings the reviewer`, E2E, async t => {
+    const d = await desk(t, undefined, { beforeHost: async stateDir => {
+      await writeFile(join(stateDir, 'agents', 'implementer', 'AGENT.md'),
+        '---\nname: implementer\nceiling: edit\nanswers: [committed]\nproduces: [diff]\nprefer: [fake]\n---\nWrite and commit the change.\n')
+    } })
+    const run = await start(d, flow, TASK)
+    const gate = () => whenChanged(d, async () => (await board(d, run.goal)).find(card => card.role === 'merge' && card.state === 'open') ?? null, 'the person’s merge decision')
+    const [writer] = await claimed(d, run.goal, 'write', 1)
+    const lane = cwdOf(d, writer!)
+    const approved = await write(d, writer!, 'first change', 'committed')
+    await review(d, (await claimed(d, run.goal, 'review', 1))[0]!, 'approve', approved)
+    const first = await gate()
+
+    await writeFile(join(lane, 'attempt.txt'), 'a small change by hand\n')
+    await git(lane, 'commit', '-qam', 'a small change by hand')
+    const moved = await git(lane, 'rev-parse', 'HEAD')
+    await d.host.call('flow/review/again', { run: run.id, card: first.id })
+    await review(d, (await claimed(d, run.goal, 'review', 1))[0]!, 'approve', moved)
+    const second = await gate()
+    const [attempt] = await d.host.call('flow/review/candidates', { run: run.id, card: second.id })
+    assert.deepEqual([attempt?.at, attempt?.unreviewed], [moved, undefined])
+    await d.host.call('flow/review/decide', { run: run.id, card: second.id, candidate: attempt!.id, verdict: 'dropped' })
+    assert.deepEqual((await settled(d, run.id)).rounds.map(round => round.role), ['write', 'scope', 'review', 'merge', 'review', 'merge'])
+  })
+}
+
 test('a paired phone starts built-in Write and review with the check it previewed', E2E, async (t) => {
   let link: Awaited<ReturnType<typeof startPhoneLink>> | undefined
   let phone: PhoneSim | undefined

@@ -1367,8 +1367,10 @@ round of the role that reviewed, with the same title, brief and dependencies
 as the round that approved, on the moved head. An approve there opens a fresh
 person card. Every step that led there from the writer runs again on the moved
 head, in the same order: a Flow's own checks, or the command set in Write and
-review, then the review. The Run saves the request and replays the same round
-after a restart.
+review, then the review. Only the review runs again when a rule lets one of
+those steps reach a person, or the end, without it, and when the first of
+them names the evidence it read last time. The Run saves the request and
+replays the same round after a restart.
 
 On the merge step, **Send back to the writer…** takes up to 1,000 characters of
 feedback. The writer receives those words on a card starting from the approved

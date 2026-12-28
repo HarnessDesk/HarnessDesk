@@ -3138,11 +3138,34 @@ export class FlowExecutions {
     const reviewed = approval ? run.rounds.find((one) => one.n === approval.round) : undefined
     if (!reviewed) throw new Error('The review this step was opened on can no longer be read, so it cannot be repeated.')
     const way = this.#wayTo(run, step)
-    const [repeat = reviewed, ...after] = way.some(round => round.role === reviewed.role) ? way : [reviewed]
+    const first = way[0] && this.#thenOf(run, way[0])
+    // A first step that names what the last pass read, such as its diff, has nothing current to name yet.
+    const whole = first && !namesEvidence(first.title) && !namesEvidence(first.detail) && this.#keepsReview(run, way, reviewed.role)
+    const [repeat = reviewed, ...after] = whole ? way : [reviewed]
     const then = this.#thenOf(run, repeat)
     if (!then) throw new Error('The step this review repeats can no longer be read.')
     return { card, then, dependsOn: this.#dependenciesOf(run, repeat), evidence: repeat.evidence,
       ...(after.length ? { follow: after.map(round => round.role) } : {}) }
+  }
+
+  /**
+   * Whether the steps before the reviewer on this way reach a person, or the
+   * end, only through that reviewer or a new version by the writer. A Flow may
+   * let a check skip the review, and a person who asks for a review gets one.
+   */
+  #keepsReview(run: StoredFlowExecution, way: readonly FlowRoundState[], reviewer: string): boolean {
+    if (!way.some(round => round.role === reviewer)) return false
+    const { roles, rules, complete } = policyOf(run)
+    const seen = new Set([reviewer, ...run.rounds.filter(round => round.cards.some(card => this.#writer(run, card))).map(round => round.role)])
+    const reached = [way[0]!.role]
+    for (const id of reached) {
+      if (seen.has(id)) continue
+      seen.add(id)
+      const next = rules.filter(rule => rule.on === id)
+      if (roles.find(role => role.id === id)?.kind === 'person' || Object.hasOwn(complete ?? {}, id) || next.length === 0) return false
+      reached.push(...next.map(rule => rule.then.role))
+    }
+    return true
   }
 
   #dependenciesOf(run: StoredFlowExecution, round: FlowRoundState): number[] {
