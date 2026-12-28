@@ -308,6 +308,8 @@ export interface BrowserRunFailure {
 export interface FirstSend {
   readonly text: string
   readonly attached?: readonly UserContent[]
+  /** Sent, while what goes with it is still being read: the words are in the composer until then. */
+  readonly preparing?: true
 }
 
 export interface AppSnapshot {

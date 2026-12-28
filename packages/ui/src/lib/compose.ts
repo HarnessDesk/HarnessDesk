@@ -14,7 +14,7 @@
 export interface ComposeAttachment {
   readonly name: string
   readonly path: string
-  readonly kind: 'image' | 'note'
+  readonly kind: 'image' | 'note' | 'file' | 'skill'
   /** Note chips only: the block the chip carries. */
   readonly text?: string
 }

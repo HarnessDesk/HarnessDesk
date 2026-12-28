@@ -21,6 +21,8 @@ export interface Draft {
   readonly attachments: readonly DraftAttachment[]
   /** True when an image is present in memory but omitted from the reload mirror. */
   readonly imagesWillBeLostOnReload?: boolean
+  /** Why this message is back in the box after it was sent. It goes where the message goes, a reload included. */
+  readonly refusal?: string
 }
 
 export type RecoverableAttachment = Omit<DraftAttachment, 'id'> & { readonly id?: string }
@@ -35,6 +37,8 @@ export interface RecoverableDraft {
   readonly text: string
   readonly attachments: readonly RecoverableAttachment[]
   readonly detail: string
+  /** See `Draft.refusal`: shown again beside the words once they are restored. */
+  readonly refusal?: string
 }
 
 export type NewRecoverableDraft = Omit<RecoverableDraft, 'id' | 'createdAt' | 'reason' | 'attachments'> & {
@@ -88,6 +92,7 @@ const copyDraft = (draft: Draft): Draft => ({
   text: draft.text,
   attachments: [...draft.attachments],
   ...(draft.imagesWillBeLostOnReload ? { imagesWillBeLostOnReload: true } : {}),
+  ...(draft.refusal ? { refusal: draft.refusal } : {}),
 })
 
 const parseDraft = (value: unknown): Draft | null => {
@@ -103,6 +108,7 @@ const parseDraft = (value: unknown): Draft | null => {
         : [],
     ),
     ...(candidate.imagesWillBeLostOnReload === true ? { imagesWillBeLostOnReload: true } : {}),
+    ...(typeof candidate.refusal === 'string' ? { refusal: candidate.refusal } : {}),
   }
 }
 
@@ -122,6 +128,7 @@ const parseRecoverable = (value: unknown, nextId: () => number): RecoverableDraf
     reason: candidate.reason === 'saved' || candidate.reason === 'edit' ? candidate.reason : 'refused',
     text: draft.text,
     attachments: draft.attachments,
+    ...(draft.refusal ? { refusal: draft.refusal } : {}),
     detail: imageWasDropped && !candidate.detail.toLowerCase().includes('image')
       ? `${candidate.detail} Images are not kept across a reload.`
       : candidate.detail,
@@ -232,6 +239,7 @@ export class Drafts {
                 text: live.text,
                 attachments,
                 ...(live.imagesWillBeLostOnReload || imageOmitted ? { imagesWillBeLostOnReload: true } : {}),
+                ...(live.refusal ? { refusal: live.refusal } : {}),
               },
             }
           : {}),
@@ -257,9 +265,8 @@ export class Drafts {
       this.#storage.setItem(STORAGE_KEY, JSON.stringify(this.#serialized()))
       try { this.#storage.removeItem(LEGACY_STORAGE_KEY) } catch { /* best effort migration cleanup */ }
     } catch {
-      // Never leave an older draft looking current when the latest one failed.
-      try { this.#storage.removeItem(STORAGE_KEY) } catch { /* storage may be unavailable */ }
-      try { this.#storage.removeItem(LEGACY_STORAGE_KEY) } catch { /* clear the old mirror too */ }
+      // What was kept before stays: it is every other draft as well, and an
+      // older version of this one is better than none after a reload.
       if (!this.#memoryOnly) {
         this.#memoryOnly = true
         for (const entry of this.#entries.values()) {
@@ -411,6 +418,7 @@ export class Drafts {
       ...(selected.attachments.some((attachment) => attachment.kind === 'image')
         ? { imagesWillBeLostOnReload: true }
         : {}),
+      ...(selected.refusal ? { refusal: selected.refusal } : {}),
     }
     entry.recoverable = entry.recoverable.filter((draft) => draft.id !== id)
     const target = this.#entry(destination.key ?? UNSCOPED_RECOVERY_KEY)
@@ -422,7 +430,8 @@ export class Drafts {
         reason: 'saved',
         text: displaced.text,
         attachments: [...displaced.attachments],
-        detail: 'Restore it to swap with the current draft.',
+        detail: displaced.refusal ?? 'Restore it to swap with the current draft.',
+        ...(displaced.refusal ? { refusal: displaced.refusal } : {}),
       })
     }
     this.#prune(key, entry)

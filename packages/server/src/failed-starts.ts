@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { failedStartValidator, isFailedStartId, type FailedStart, type FailedStartDelivery, type SessionKey } from '@harnessdesk/protocol'
+import { failedStartValidator, hasContent, isFailedStartId, type FailedStart, type FailedStartClaim, type FailedStartDelivery, type SessionKey } from '@harnessdesk/protocol'
 import { ensureDirectory, syncDirectory } from './directory-sync.js'
 import { agentRefused } from './phone-acts.js'
 
@@ -69,7 +69,27 @@ export function saveFailedStart(home: string, start: FailedStart): Promise<null>
     const current = await read(path)
     // A replay of an old save cannot undo a delivery or a discard.
     if (!current || (!('resolved' in current) && !current.session)) await write(home, path, start)
+    // A save is how a window says how far it got: from here another one may go on with it.
+    claims.delete(path)
     return null
+  })
+}
+
+/** A window that went away does not hold a message for longer than this. */
+const CLAIM_MS = 2 * 60_000
+/** The windows sending a saved message at this moment, by its file. */
+const claims = new Map<string, { readonly window: string; readonly until: number }>()
+
+/** Whose a saved message is. `gone` looks whether the folder it would go to is still there. */
+export function claimFailedStart(home: string, id: string, window: string, gone: (start: FailedStart) => Promise<boolean>): Promise<FailedStartClaim> {
+  const path = file(home, id)
+  return change<FailedStartClaim>(path, async () => {
+    const current = await read(path)
+    if (current && 'resolved' in current) return current.resolved === 'accepted' ? { outcome: 'sent', session: current.session } : { outcome: 'discarded' }
+    const held = claims.get(path)
+    if (held && held.window !== window && held.until > Date.now()) return { outcome: 'busy' }
+    claims.set(path, { window, until: Date.now() + CLAIM_MS })
+    return { outcome: 'yours', start: current, folderGone: current !== null && await gone(current) }
   })
 }
 
@@ -78,6 +98,7 @@ export function removeFailedStart(home: string, id: string): Promise<null> {
   return change(path, async () => {
     const current = await read(path)
     if (!current || !('resolved' in current)) await write(home, path, { resolved: 'discarded' })
+    claims.delete(path)
     return null
   })
 }
@@ -86,11 +107,13 @@ export function sendFailedStart(home: string, id: string, session: SessionKey,
   send: (start: FailedStart, began: () => void) => Promise<unknown>): Promise<FailedStartDelivery> {
   const path = file(home, id)
   return change<FailedStartDelivery>(path, async () => {
+    claims.delete(path)
     const start = await read(path)
     if (!start) return { outcome: 'unconfirmed' }
     if ('resolved' in start) return start.resolved === 'accepted' ? { outcome: 'accepted', session: start.session } : { outcome: 'unconfirmed' }
     if (start.session && (start.session !== session || start.delivery !== 'ready')) return { outcome: 'unconfirmed', session: start.session }
 
+    if (!hasContent(start.input)) return { outcome: 'refused', detail: 'There is nothing in this message to send.' }
     // Leave a durable fence even if the host stops between dispatch and its reply.
     const attempt = { ...start, session, delivery: 'unconfirmed' } as const
     await write(home, path, attempt)

@@ -6,17 +6,18 @@ import type { EffectStarted } from '../dispatch-admission.js'
 import { inventory, WorktreeInventoryChanged } from '../git-worktree.js'
 import { assertWorktreeInPlace, confineToOpenRepository, openRepositoryRoot, repositoryRoot, worktreeRemovalBlock } from '../worktree.js'
 import { canonicalPath, pathWithin } from '../path-identity.js'
+import { noteMadeWorktree } from '../start-take-back.js'
 import { assertAbsolute, confineWorkspaceAction, workspaceActionPath } from '../workspace.js'
 import type { HostContext, MethodsUnder } from './context.js'
 
 export const createSessionWorktree = async (ctx: HostContext, params: HostParams<'worktree/create'>, effectStarted?: EffectStarted) => {
   const root = await confineWorkspaceAction(params.root, params.expectedFolder, ctx.workspaces.confineGitRoot)
-  return ctx.worktrees.create(root, {
+  return noteMadeWorktree(ctx, root, await ctx.worktrees.create(root, {
     name: params.name,
     ...(params.base ? { base: params.base } : {}),
     ...(params.fromDefault ? { fromDefault: true } : {}),
     ...(effectStarted ? { beforeAdd: effectStarted } : {}),
-  })
+  }))
 }
 
 /**

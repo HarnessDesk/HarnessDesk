@@ -269,20 +269,31 @@ const failedStartId: Validator<string> = (value, path = '') => {
   return id
 }
 const stringOrNull: Validator<string | null> = (value, path) => value === null ? null : isString(value, path)
+const optionValueValidator: Validator<string | boolean> = (value, path = '') =>
+  typeof value === 'string' || typeof value === 'boolean'
+    ? value
+    : (() => {
+        throw new ValidationError(path, `expected string or boolean, got ${typeof value}`)
+      })()
+
 export const failedStartValidator = shape({
   id: failedStartId,
   text: isString,
   input: arrayOf(userContentValidator),
   place: shape({ cwd: stringOrNull, worktree: optional(isString), base: optional(isString),
-    fromDefault: optional(isBoolean), testCommit: optional(isString) }),
+    fromDefault: optional(isBoolean), isolated: optional(isBoolean), testCommit: optional(isString),
+    whole: optional((value: unknown, path?: string) => literalTrue(value, path)) }),
   runtime: optional(isString),
   routeId: stringOrNull,
   approvals: optional(shape({ runtime: isString, value: literalUnion('ask', 'allow') })),
   carried: optional(shape({ runtime: isString, values: recordOf(isString) })),
+  values: optional(recordOf(optionValueValidator)),
   sendAt: optional(isNumber),
   session: optional(isString),
   delivery: optional(literalUnion('ready', 'unconfirmed')),
+  project: optional(isString),
   detail: isString,
+  needs: optional(literalUnion('picture', 'place')),
 }) as Validator<FailedStart>
 
 const nonEmptyUserContent: Validator<UserContent[]> = (value, path = '') => {
@@ -300,13 +311,6 @@ const reviewRequestValidator: Validator<ReviewRequest> = taggedUnion('type', {
   commit: shape({ type: literalUnion('commit'), sha: isString, delivery }) as Validator<ReviewRequest>,
   custom: shape({ type: literalUnion('custom'), instructions: isString, delivery }) as Validator<ReviewRequest>,
 })
-
-const optionValueValidator: Validator<string | boolean> = (value, path = '') =>
-  typeof value === 'string' || typeof value === 'boolean'
-    ? value
-    : (() => {
-        throw new ValidationError(path, `expected string or boolean, got ${typeof value}`)
-      })()
 
 /**
  * Typed answers, keyed by question id: strings only, each within
@@ -1938,6 +1942,8 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'session/startRecovery/save': failedStartValidator,
   'session/startRecovery/send': shape({ id: failedStartId, runtime: isString, sessionId: isString }),
   'session/startRecovery/remove': shape({ id: failedStartId }),
+  'session/startRecovery/claim': shape({ id: failedStartId, window: isString }),
+  'session/startRecovery/takeBack': shape({ chat: optional(shape({ runtime: isString, sessionId: isString })), worktree: optional(isString) }),
   'session/resume': shape({ runtime: isString, sessionId: isString, options: optional(withoutHostOnly(isObject)), reading: optional(onlyTrue) }),
   'session/fork': shape({ runtime: isString, sessionId: isString, options: optional(withoutHostOnly(isObject)) }),
   'session/worktreePreview': shape({ runtime: isString, sessionId: isString }),

@@ -6,6 +6,7 @@ import { sessionId, splitContext, type Session, type SessionQueue, type UserCont
 import { SEND_LATER_CHECK_MS, SendLaterAlarm } from '../src/send-later.js'
 import { FAKE_RUNTIME_ID, type FakeSession } from './fixtures/fake-runtime.js'
 import { Client, halt, start, stop } from './fixtures/harness.js'
+import { WORK } from './fixtures/work-folder.js'
 
 /**
  * Send later: a message the person wrote now, to go at a time they chose.
@@ -53,7 +54,7 @@ const setUp = async (t: TestContext, wallClock = false) => {
   t.after(() => stop(harness))
   const client = await Client.connect(harness.server)
   t.after(() => client.close())
-  const session = (await client.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: '/w' } })) as Session
+  const session = (await client.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: WORK } })) as Session
   // Off for the socket's own teardown: `stop` closes it with real timers.
   t.after(() => t.mock.timers.reset())
   t.mock.timers.enable({ apis: wallClock ? ['setTimeout'] : ['setTimeout', 'Date'], now: Date.now() })
@@ -200,7 +201,7 @@ test('deleting the conversation takes its timed messages and their alarm with it
 test('the queue lives in memory: a timed message does not survive a host restart', async (t) => {
   const first = await start()
   const client = await Client.connect(first.server)
-  const session = (await client.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: '/w' } })) as Session
+  const session = (await client.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: WORK } })) as Session
   await client.call('turn/queue', {
     runtime: FAKE_RUNTIME_ID, sessionId: session.id, input: [{ type: 'text', text: 'while closed' }], sendAt: Date.now() + 60_000,
   })

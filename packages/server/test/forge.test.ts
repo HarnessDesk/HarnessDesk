@@ -10,6 +10,7 @@ import { FORGE_INSTRUCTION, ForgePlane, type GhRunner } from '../src/forge.js'
 import { StateStore } from '../src/index.js'
 import { FAKE_RUNTIME_ID, type FakeSession } from './fixtures/fake-runtime.js'
 import { Client, start, stop } from './fixtures/harness.js'
+import { WORK } from './fixtures/work-folder.js'
 
 /**
  * The forge plane: the seat a publication is signed as, the record of it in
@@ -43,7 +44,7 @@ test('the seat is read off the host: the agent’s name and version, the model b
   const client = await Client.connect(harness.server)
   t.after(() => client.close())
 
-  const session = (await client.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: '/w' } })) as Session
+  const session = (await client.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: WORK } })) as Session
   const scope = { runtime: String(FAKE_RUNTIME_ID), sessionId: session.id, plugin: 'git' }
   const seat = await harness.host.forgePlane.seat(scope)
   assert.deepEqual(seat, {
@@ -72,7 +73,7 @@ test('a publication lands in the running turn, reaches every window, and outlive
   const client = await Client.connect(harness.server)
   t.after(() => client.close())
 
-  const session = (await client.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: '/w' } })) as Session
+  const session = (await client.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: WORK } })) as Session
   await client.call('turn/send', { runtime: FAKE_RUNTIME_ID, sessionId: session.id, input: [{ type: 'text', text: 'open the PR' }] })
   await client.until(() => client.events.some((event) => event.type === 'turn/started'))
 
@@ -118,7 +119,7 @@ test('a publication after the turn ended goes into the last turn, never nowhere'
   const client = await Client.connect(harness.server)
   t.after(() => client.close())
 
-  const session = (await client.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: '/w' } })) as Session
+  const session = (await client.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: WORK } })) as Session
   await client.call('turn/send', { runtime: FAKE_RUNTIME_ID, sessionId: session.id, input: [{ type: 'text', text: 'go' }] })
   const live = harness.runtime.sessions.get(session.id) as FakeSession
   live.finish()
@@ -141,7 +142,7 @@ test('a publication keeps its place when the runtime’s account of the turn is 
   const client = await Client.connect(harness.server)
   t.after(() => client.close())
 
-  const session = (await client.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: '/w' } })) as Session
+  const session = (await client.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: WORK } })) as Session
   await client.call('turn/send', { runtime: FAKE_RUNTIME_ID, sessionId: session.id, input: [{ type: 'text', text: 'go' }] })
   await client.until(() => client.events.some((event) => event.type === 'turn/started'))
   await harness.host.forgePlane.publish(reference, { runtime: String(FAKE_RUNTIME_ID), sessionId: session.id, plugin: 'git' })
@@ -177,7 +178,7 @@ test('a publication keeps its place when the runtime’s account of the turn is 
 test('a publication survives a restart and a read the backend answers with as much as the host knew', async (t) => {
   const first = await start()
   const client = await Client.connect(first.server)
-  const session = (await client.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: '/w' } })) as Session
+  const session = (await client.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: WORK } })) as Session
   await client.call('turn/send', { runtime: FAKE_RUNTIME_ID, sessionId: session.id, input: [{ type: 'text', text: 'go' }] })
   await client.until(() => client.events.some((event) => event.type === 'turn/started'))
   await first.host.forgePlane.publish(reference, { runtime: String(FAKE_RUNTIME_ID), sessionId: session.id, plugin: 'git' })

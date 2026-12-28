@@ -163,6 +163,11 @@ export class SessionWorktrees {
     return this.#serial(async () => this.index.worktreesAt(path).filter(row => row.state !== 'removed').map(nameOf))
   }
 
+  /** A chat that never got its first message lets go of the worktree it was started in, which was there before it. */
+  leave(runtime: RuntimeId, id: SessionId): Promise<void> {
+    return this.#serial(async () => { if (!this.test(runtime, id)) this.index.forgetWorktree(runtime, id) })
+  }
+
   /** The person removed the worktree at this path themselves, so every conversation it was kept for has none now. */
   removedByHand(path: string): Promise<void> {
     return this.#serial(async () => {
