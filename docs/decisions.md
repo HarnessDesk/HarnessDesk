@@ -12743,3 +12743,12 @@ Agents on Windows write a link the way the system writes the path: `C:\work\demo
 - **The sanitizer is told the chat's folder, and only a drive folder changes anything.** A drive letter followed by one slash or backslash, or a relative path with backslashes, is read by the same rule as every other file link and rewritten: a drive path to a local `file:` URL, a relative one with slashes. No drive letter stays in the page as a scheme, and the click handlers need no second rule. A `file:` address is left as written and read as one, backslashes and all, and a result that would begin with a drive letter is refused. A link the sanitizer cannot read is stripped, never an error: it runs while a chat is drawn. `c:name`, `c://host`, a server path and a path from the drive's root stay stripped.
 - **Rejected:** allowing a one-letter scheme in the list of safe addresses, which lets through anything spelled like one on every platform; and teaching each click handler the Windows spellings, which leaves three places to keep in step.
 
+## Board-only is said by its chip and its switch — 2026-12-28
+
+Issue #2969, the owner's call. In a split Chat the message box floats over the
+open pages, and a standing line above it, saying agents could not message each
+other and the person still could, covered more of them. The box keeps floating
+and the line is gone, from the plain Chat too. The **Board-only** chip in the
+box and the switch in Send to still say it, each with its title, and the box and
+Send stay open to the person. This replaces the messaging notice in “Team runs
+use plain words and Wrap starts from the result”.

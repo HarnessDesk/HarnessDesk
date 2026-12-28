@@ -1755,8 +1755,7 @@ A completed turn keeps its work summary in neutral ink even when a sub-step
 failed; the count remains visible and each step keeps its own result in details.
 Board tools use plain action labels (for example, **Pick up a task** and
 **Check who is editing these files**), with their tool identifiers inside the
-opened row. The messaging notice says **Agents cannot message each other.
-You still can.** An agent's own verdict, including “Committed”, stays verbatim.
+opened row. An agent's own verdict, including “Committed”, stays verbatim.
 
 Opening any step shows the command under a prompt mark, then what it printed;
 the sentence never has the command glued to it, because a sentence in monospace
@@ -4056,7 +4055,7 @@ use the same compact identity and one trailing setting value, then open that
 member's existing option menu.
 Empty Board and Chat content keeps one quiet sentence in the reading column.
 The Board toolbar keeps **New job**; an empty Goal also offers **Start with a team** there.
-Board-only Chat keeps the consequence of its messaging mode on screen: agents cannot message each other, while claims and signals continue. Chat’s Send to menu changes the mode; refused messages are never queued for release.
+Board-only Chat marks its mode with a **Board-only** chip in the message box, whose title says agents cannot message each other. Chat’s Send to menu changes the mode, and its **Board-only** switch adds in its title that claims and signals continue. The person can always write there. No line stands above the box for it, in a split Chat or a plain one; refused messages are never queued for release.
 
 Work has no count; Chat's count reflects actual pending replies and held
 messages. Unchecked cards do not add to it. When done cards have no observed check,
