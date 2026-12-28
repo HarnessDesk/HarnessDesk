@@ -523,6 +523,7 @@ interface QueuedSave {
   readonly undo: (() => void)[]
   /** Acquisitions are acknowledged individually: a carry can omit one while saving the rest. */
   readonly claims: Map<string, { receipt: CheckoutClaim; undo: CardUndo }>
+  rosterOnly: boolean
   settled: boolean
   readonly outcome: Promise<Error | null>
   readonly resolve: (error: Error | null) => void
@@ -1509,9 +1510,7 @@ export class Team {
          mode that will actually be applied rather than only the override. */
       inbound: this.inboundFor(peer.runtime, peer.sessionId),
     }))
-    // Naming is a write, and so is remembering: persist lazy roster state, but
-    // do not treat this read as room activity or move the room in the tree.
-    this.#commit(board, false)
+    this.#saveRoster(board)
     return info
   }
 
@@ -3194,9 +3193,7 @@ export class Team {
         ? `On this board:\n${lines.join('\n')}`
         : 'Nobody else is in this room.'
     const counts = board ? ` ${this.#counts(board)}.` : ' The board is empty.'
-    // Status may lazily remember a member's name, so persist it without
-    // treating the read as room activity or moving the room in the tree.
-    if (board) this.#commit(board, false)
+    if (board) this.#saveRoster(board)
     // A Seat that reads its board before its order arrives learns what the Team is for here, not only its card titles.
     const named = board.name?.trim() ? `Team: ${board.name.trim()}\n` : ''
     return `${named}${team}\n${counts} Address a message by its room name with agent_message; list work with list_intents.`
@@ -4003,6 +4000,15 @@ export class Team {
     if (held) throw new Error(held)
     const allowed = this.#port.canMutateBoard?.(board.id)
     if (allowed && !allowed.ok) throw new Error(allowed.reason)
+  }
+
+  #canSaveRoster(board: Board): boolean {
+    return !this.#holds.has(board.id) && this.#port.canMutateBoard?.(board.id).ok !== false
+  }
+
+  /** A roster read remembers names on writable Teams without counting as activity. */
+  #saveRoster(board: Board): void {
+    if (this.#canSaveRoster(board)) this.#commit(board, false, undefined, true)
   }
 
   /**
@@ -5794,7 +5800,7 @@ export class Team {
    * never landed. `undo` puts the change back should that save fail, before
    * any later save is built, so nothing refused is ever written afterwards.
    */
-  #commit(board: Board, touchActivity = true, undo?: () => void): Promise<Error | null> | undefined {
+  #commit(board: Board, touchActivity = true, undo?: () => void, rosterOnly = false): Promise<Error | null> | undefined {
     if (touchActivity) board.updatedAt = Date.now()
     this.#trim(board)
     const state = this.#stateOf(board)
@@ -5802,18 +5808,21 @@ export class Team {
       const queued = this.#queuedSave.get(board.id)
       if (queued) {
         if (undo) queued.undo.push(undo)
+        if (!rosterOnly) queued.rosterOnly = false
         return queued.outcome
       }
       let resolve!: (error: Error | null) => void
       const entry: QueuedSave = {
         undo: undo ? [undo] : [],
         claims: new Map(),
+        rosterOnly,
         settled: false,
         outcome: new Promise<Error | null>((done) => { resolve = done }),
         resolve: (error) => resolve(error),
       }
       this.#queuedSave.set(board.id, entry)
       let saved: TeamState | null = null
+      let skippedRoster = false
       const begin = (): TeamState | null => {
         // From here on a change joins the next save, not this one.
         if (this.#queuedSave.get(board.id) === entry) this.#queuedSave.delete(board.id)
@@ -5821,6 +5830,12 @@ export class Team {
            field of it and answered it: there is nothing of its own left, and
            a run of it now could only fail where nobody is listening. */
         if (entry.settled) return null
+        // A wrap can finish while a roster save waits for the Goal queue.
+        if (entry.rosterOnly && !this.#canSaveRoster(board)) {
+          skippedRoster = true
+          this.#settleSave(entry, null)
+          return null
+        }
         saved = this.#stateOf(this.#boards.get(board.id) ?? board)
         return saved
       }
@@ -5836,6 +5851,7 @@ export class Team {
         .then(() => this.#port.mutate!(begin, refused))
         .then(
           () => {
+            if (skippedRoster) return
             if (this.#queuedSave.get(board.id) === entry) this.#queuedSave.delete(board.id)
             if (saved) this.#settleCheckout(saved, null)
             this.#settleSave(entry, null)

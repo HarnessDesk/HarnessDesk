@@ -890,10 +890,12 @@ it('shows each latest shared copy as delivered, queued or refused with the host 
 })
 
 
-it('a wrapped Team disables the room composer with its reason', () => {
- Object.assign(snapshot,{goals:new Map([[ROOM,{goal:{id:ROOM,state:'wrapped'}} as never]])})
- try { rig();expect(box().disabled).toBe(true);expect(box().placeholder).toBe('This Team is wrapped') }
- finally {Object.assign(snapshot,{goals:new Map()})}
+it('a wrapped Team shows its disabled composer without a note about reopening Seats', () => {
+  const view = { ...snapshot, goals: new Map([[ROOM, { goal: { id: ROOM, state: 'wrapped' } } as never]]) }
+  rig([OPUS, member({ ...GPT.peer, here: false })], true, undefined, view)
+  expect(box().disabled).toBe(true)
+  expect(box().placeholder).toBe('This Team is wrapped')
+  expect(container.querySelector('[data-slot="room-composer-notice"]')).toBeNull()
 })
 
 const tileLabels = new Map([[OPUS.key, 'A'], [GPT.key, 'B']])

@@ -2,6 +2,7 @@ import { isRecord, RECORD_REASON } from '../lib/team-record'
 import {
   useCallback,
   useEffect,
+  useId,
   useImperativeHandle,
   useLayoutEffect,
   useMemo,
@@ -261,6 +262,8 @@ export const RoomComposer = ({
   const shell = useRef<HTMLDivElement>(null)
   const [localDraft, setLocalDraft] = useState<RoomComposerDraft>(EMPTY_ROOM_DRAFT)
   const { text: draft, to, selection } = draftState?.value ?? localDraft
+  const wrappedWithDraft = record && draft.length > 0
+  const wrapReasonId = useId()
   const keptSelection = useRef(selection)
   keptSelection.current = selection
   const updateDraft = draftState?.onChange ?? setLocalDraft
@@ -618,7 +621,7 @@ export const RoomComposer = ({
     <>
     {/* Over tiles the line crosses whatever a browser shows, so it brings its
         own ground; over the transcript it reads as one more line of it. */}
-    <ComposerTail variant={tileLabels ? 'floating' : 'plain'}>
+    {!record && <ComposerTail variant={tileLabels ? 'floating' : 'plain'}>
     {typeof statusLine === 'function' ? statusLine(notice?.queue === true) : statusLine}
     {tileLabels && defaults.some(one => one.busy) && !suspended && <Text role="meta">Waits for their turns</Text>}
     {outcomes.length > 0 && <TurnWorkLive settled data-slot="room-composer-outcomes" role="status">
@@ -644,7 +647,12 @@ export const RoomComposer = ({
         {notice.tone === 'warn' ? <Text role="prose" tone="warning">{notice.text}</Text> : <span>{notice.text}</span>}
       </TurnWorkLive>
     )}
-    </ComposerTail>
+    </ComposerTail>}
+    {wrappedWithDraft && !suspended && (
+      <ComposerTail variant={tileLabels ? 'floating' : 'plain'}>
+        <TurnWorkLive id={wrapReasonId} settled>{RECORD_REASON}</TurnWorkLive>
+      </ComposerTail>
+    )}
     {/* The box and what is stacked over it are hidden under an approval's card,
         on a plain wrapper: `ComposerShell` is `display: flex`, which beats the
         `hidden` attribute, so hiding the shell itself left the textarea on
@@ -713,7 +721,9 @@ export const RoomComposer = ({
         ref={textarea}
         value={draft}
         disabled={record}
-        placeholder={record ? RECORD_REASON : tilePrompt ?? (defaultAudience ? 'Describe a task — @ to address someone' : 'Message the Team — @ to address someone')}
+        aria-label={wrappedWithDraft ? 'Team message' : undefined}
+        aria-describedby={wrappedWithDraft ? wrapReasonId : undefined}
+        placeholder={record ? (wrappedWithDraft ? undefined : RECORD_REASON) : tilePrompt ?? (defaultAudience ? 'Describe a task — @ to address someone' : 'Message the Team — @ to address someone')}
         onChange={(event) => change(event.target.value)}
         onSelect={event => keepSelection(event.currentTarget)}
         onBlur={event => keepSelection(event.currentTarget)}

@@ -1122,6 +1122,33 @@ it('a failed post keeps the words in the box and says so', async () => {
   expect(container.textContent).toContain('still here')
 })
 
+it('keeps a refused send and its draft visible when the Team wraps in another window', async () => {
+  const { store } = rig([CODEX], undefined, {}, GOAL)
+  vi.mocked(store.teamPost).mockRejectedValueOnce(new Error('This Team is closing or wrapped.'))
+  await render(store)
+  await act(async () => row('Chat').click())
+
+  const box = container.querySelector<HTMLTextAreaElement>('textarea')!
+  const send = container.querySelector<HTMLButtonElement>('[data-slot="composer-send"]')!
+  act(() => type(box, 'Please review the notes.'))
+  await act(async () => send.click())
+  const refusal = 'The host did not take that. Your words are still here.'
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain(refusal)
+  expect(box.value).toBe('Please review the notes.')
+
+  const snapshot = { ...store.getSnapshot(), goals: new Map([[ROOM, receiptGoal(['kept'], KEPT)]]) }
+  Object.assign(store, { getSnapshot: () => snapshot })
+  await render(store)
+
+  expect(box.value).toBe('Please review the notes.')
+  expect(box.disabled).toBe(true)
+  expect(send.disabled).toBe(true)
+  expect.soft(container.querySelector('[role="alert"]')?.textContent ?? '').toContain(refusal)
+  expect.soft(container.textContent).toContain('This Team is wrapped')
+  const reason = document.getElementById(box.getAttribute('aria-describedby') ?? '')
+  expect.soft(reason?.textContent).toBe('This Team is wrapped')
+})
+
 it('re-reads the roster when the room’s membership moves', async () => {
   /* Joining takes neither a new conversation nor a message, so a fetch keyed
      only on those two was stale for the life of the pane: the rail said
@@ -1186,6 +1213,14 @@ it('the host’s own problem with the board is said on the surface', async () =>
   const alert = [...container.querySelectorAll('[role="alert"]')].find((one) => one.textContent?.includes('could not be saved'))
   expect(alert?.getAttribute('data-slot')).toBe('alert')
   expect(alert?.getAttribute('data-tone')).toBe('danger')
+})
+
+it('keeps a desk-wide board save error out of a wrapped Team’s Chat', async () => {
+  const { store } = rig([], undefined, { problem: 'The board could not be saved.' }, receiptGoal([], []))
+  await render(store)
+  await act(async () => row('Chat').click())
+  expect(container.querySelector('textarea')?.placeholder).toBe('This Team is wrapped')
+  expect(container.textContent).not.toContain('The board could not be saved.')
 })
 
 it('says a press that did not land as a spoken failure, in the danger tone', async () => {
@@ -4753,6 +4788,18 @@ it('a receipt that kept no Seat at all shows its zero count', async () => {
    made by a person, never given a Flow. */
 const showing = (): string | null => container.querySelector('[data-team-page][aria-selected="true"]')?.getAttribute('data-team-page') ?? null
 const KEPT = [{ seat: 'kept', agent: 'Writer', seatLabel: 'Alpha', session: { runtime: 'codex', sessionId: 'c1' } }]
+
+it.each([true, false])('an empty wrapped Chat makes no delivery promise to a kept Seat (messaging: %s)', async messaging => {
+  const { store } = rig([], undefined, { members: [], channel: [], messaging }, receiptGoal(['kept'], KEPT))
+  await render(store)
+  await act(async () => row('Chat').click())
+
+  expect(memberList().textContent).toContain('Writer')
+  expect.soft(container.textContent).not.toContain('Talk to')
+  expect.soft(container.textContent).not.toContain('reads what you write here')
+  expect.soft(container.textContent).not.toContain('Turn messaging back on')
+  expect.soft(container.textContent).toContain('No messages')
+})
 
 it('a wrapped Team without a Run opens Work and retains secondary Receipt access', async () => {
  const { store } = rig([], undefined, { members: [] }, receiptGoal(['kept'], KEPT))

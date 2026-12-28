@@ -1379,7 +1379,7 @@ export class GoalPlane {
     const ready = this.port.ready()
     if (!ready.ok) throw new Error(ready.reason)
     if (document.restored || document.goal.state !== 'open' || (document.operation && document.operation.id !== resuming)) {
-      throw new Error('This Goal is read-only or is finishing an operation. Start another Goal for new work.')
+      throw new Error('This Team is read-only or is finishing an operation. Start another Team for new work.')
     }
   }
 

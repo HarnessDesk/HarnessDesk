@@ -2207,7 +2207,7 @@ export class Host {
           }
           return !document.restored && document.goal.state === 'open' && document.operation === null
             ? { ok: true as const }
-            : { ok: false as const, readOnly: Boolean(document.restored || document.goal.state !== 'open' || document.operation?.kind === 'wrap'), reason: 'This Goal is closing or wrapped. Start another Goal for new work.' }
+            : { ok: false as const, readOnly: Boolean(document.restored || document.goal.state !== 'open' || document.operation?.kind === 'wrap'), reason: 'This Team is closing or wrapped. Start another Team for new work.' }
         } catch {
           // A legacy room has no Goal document and retains the Team engine's
           // standalone behaviour until migration gives it one.
@@ -7272,7 +7272,7 @@ export class Host {
       return
     }
     if (document.restored || document.goal.state !== 'open' || document.operation) {
-      throw new Error('This Goal is read-only or is finishing an operation. Start another Goal for new work.')
+      throw new Error('This Team is read-only or is finishing an operation. Start another Team for new work.')
     }
     const at = state.updatedAt || Date.now()
     const intents = state.intents
