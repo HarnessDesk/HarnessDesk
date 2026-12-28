@@ -566,3 +566,106 @@ test('a review released after binding is refused at the evidence append', E2E, a
   t.after(() => { EvidencePlane.prototype.appendReview = append })
   await assert.rejects(d.host.teamPlane.recordReview({ intent: card.id, candidate: candidate!.id, verdict: 'approve' }, scope), /do not hold this card/)
 })
+
+/** A person looks before anything checks the change. One pass, five steps, is the whole budget. */
+const LOOKS_FIRST = `version: 2
+name: Look, check and review
+roles:
+  write: { kind: agent, uses: [implementer], grant: edit, isolate: true, independentOf: [] }
+  look: { kind: person, outcomes: [go, stop] }
+  lint: { kind: check, run: "test -s attempt.txt", exits: { 0: pass }, otherwise: fail }
+  review: { kind: agent, uses: [code-reviewer], grant: read, independentOf: [write] }
+  merge: { kind: person, outcomes: [merged, dropped], review: true }
+complete: { merge: [merged, dropped], look: [stop] }
+seed: { role: write, title: Write the change }
+rules:
+  - { id: look-at-it, on: write, when: { every: [committed] }, then: { role: look, title: Look at the change } }
+  - { id: lint-it, on: look, when: { every: [go] }, then: { role: lint, title: Lint it } }
+  - { id: review-it, on: lint, when: { every: [pass] }, then: { role: review, title: Review the change } }
+  - { id: repair-work, on: review, when: { any: [request-changes] }, then: { role: write, title: Answer the review } }
+  - { id: handoff, on: review, when: { every: [approve], evidence: [{ review: approve }] }, then: { role: merge, title: Merge into main } }
+budget: { rounds: 5, without-progress: 5 }
+`
+
+/** The check can bring a person instead of the reviewer, whose card names the commit that was checked. One step stands between the reviewer and the person. */
+const NAMES_CHECK = `version: 2
+name: Check, review and measure
+roles:
+  write: { kind: agent, uses: [implementer], grant: edit, isolate: true, independentOf: [] }
+  lint: { kind: check, run: "test -s attempt.txt", exits: { 0: pass }, otherwise: fail }
+  look: { kind: person, outcomes: [stop] }
+  review: { kind: agent, uses: [code-reviewer], grant: read, independentOf: [write] }
+  size: { kind: check, run: "test $(wc -c < attempt.txt) -lt 100", exits: { 0: pass }, otherwise: fail }
+  merge: { kind: person, outcomes: [merged, dropped], review: true }
+complete: { merge: [merged, dropped], look: [stop] }
+seed: { role: write, title: Write the change }
+rules:
+  - { id: lint-it, on: write, when: { every: [committed] }, then: { role: lint, title: Lint it } }
+  - { id: look-at-it, on: lint, when: { any: [fail] }, then: { role: look, title: Look at a change that fails } }
+  - { id: review-it, on: lint, when: { every: [pass], evidence: [{ check: lint }] }, then: { role: review, title: "Review {{evidence.check.at}}", detail: "The check passed at {{evidence.check.at}}. Look at the error paths." } }
+  - { id: repair-work, on: review, when: { any: [request-changes] }, then: { role: write, title: Answer the review } }
+  - { id: size-it, on: review, when: { every: [approve], evidence: [{ review: approve }] }, then: { role: size, title: Look at its size } }
+  - { id: handoff, on: size, when: { every: [pass] }, then: { role: merge, title: Merge into main } }
+budget: { rounds: 5, without-progress: 5 }
+`
+
+const committing = async (stateDir: string): Promise<void> => writeFile(join(stateDir, 'agents', 'implementer', 'AGENT.md'),
+  '---\nname: implementer\nceiling: edit\nanswers: [committed]\nproduces: [diff]\nprefer: [fake]\n---\nWrite and commit the change.\n')
+
+test('a change sent back goes past the person who looks before the checks, and is asked of them again', E2E, async t => {
+  const d = await desk(t, undefined, { beforeHost: committing })
+  const run = await start(d, LOOKS_FIRST, TASK)
+  const open = (role: string) => whenChanged(d, async () => (await board(d, run.goal)).find(card => card.role === role && card.state === 'open') ?? null, `the person’s ${role} card`)
+  const pass = async (text: string) => {
+    const at = await write(d, (await claimed(d, run.goal, 'write', 1))[0]!, text, 'committed')
+    await d.host.call('team/intent', { room: run.goal, id: (await open('look')).id, action: 'done', outcome: 'go' })
+    await review(d, (await claimed(d, run.goal, 'review', 1))[0]!, 'approve', at)
+    return { at, asked: await open('merge') }
+  }
+  const first = await pass('first change')
+  await d.host.call('flow/review/again', { run: run.id, card: first.asked.id, feedback: 'Handle retries before merging.' })
+  assert.equal((await claimed(d, run.goal, 'write', 1))[0]!.personAdditions, 'Handle retries before merging.')
+  const second = await pass('revised change')
+  const [attempt] = await d.host.call('flow/review/candidates', { run: run.id, card: second.asked.id })
+  assert.equal(attempt?.at, second.at)
+  await d.host.call('flow/review/decide', { run: run.id, card: second.asked.id, candidate: attempt!.id, verdict: 'dropped' })
+  assert.deepEqual((await settled(d, run.id)).rounds.map(round => [round.role, round.personRequested ?? null]), [
+    ['write', null], ['look', null], ['lint', null], ['review', null], ['merge', 5],
+    ['write', 5], ['look', 5], ['lint', 5], ['review', 5], ['merge', 5],
+  ])
+})
+
+test('Review again alone opens on the branch as it is now, and what follows belongs to the same request', E2E, async t => {
+  const d = await desk(t, undefined, { beforeHost: committing })
+  const run = await start(d, NAMES_CHECK, TASK)
+  const gate = () => whenChanged(d, async () => (await board(d, run.goal)).find(card => card.role === 'merge' && card.state === 'open') ?? null, 'the person’s merge decision')
+  const [writer] = await claimed(d, run.goal, 'write', 1)
+  const lane = cwdOf(d, writer!)
+  let approved = await write(d, writer!, 'first change', 'committed')
+  const [reader] = await claimed(d, run.goal, 'review', 1)
+  assert.equal(reader!.title, `Review ${approved}`)
+  await review(d, reader!, 'approve', approved)
+  let asked = await gate()
+  const checked = approved
+  for (const text of ['moved by hand', 'moved again']) {
+    await writeFile(join(lane, 'attempt.txt'), `${text}\n`)
+    await git(lane, 'commit', '-qam', text)
+    const moved = await git(lane, 'rev-parse', 'HEAD')
+    await d.host.call('flow/review/again', { run: run.id, card: asked.id })
+    const [again] = await claimed(d, run.goal, 'review', 1)
+    assert.equal(again!.title, 'Review the change as it is now')
+    assert.match(again!.detail ?? '', new RegExp(`has moved since ${approved.slice(0, 7)} was approved`))
+    // What the card named stays true of the commit it was said of.
+    assert.match(again!.detail ?? '', new RegExp(`The check passed at ${checked}\\. Look at the error paths\\.`))
+    await review(d, again!, 'approve', moved)
+    asked = await gate()
+    approved = moved
+  }
+  const [attempt] = await d.host.call('flow/review/candidates', { run: run.id, card: asked.id })
+  assert.deepEqual([attempt?.at, attempt?.unreviewed], [approved, undefined])
+  await d.host.call('flow/review/decide', { run: run.id, card: asked.id, candidate: attempt!.id, verdict: 'dropped' })
+  assert.deepEqual((await settled(d, run.id)).rounds.map(round => [round.role, round.personRequested ?? null]), [
+    ['write', null], ['lint', null], ['review', null], ['size', null], ['merge', 5],
+    ['review', 5], ['size', 5], ['merge', 5], ['review', 8], ['size', 8], ['merge', 8],
+  ])
+})

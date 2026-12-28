@@ -20,6 +20,7 @@ export const RuntimeStartFrames = () => {
       capabilities: { ...NO_CAPABILITIES, account: true }, presentation: { name },
     }))
     const store = previewStore({
+      theme: new URLSearchParams(window.location.search).get('theme') === 'dark' ? 'dark' : 'light',
       status: 'open', runtimes, activeRuntime: runtimeId('alpha'), activeSessionKey: null, sessions: new Map(),
       health: { state: 'ready' }, draftOptions: null,
       healthByRuntime: { alpha: { state: 'ready' }, beta: state === 'unavailable'

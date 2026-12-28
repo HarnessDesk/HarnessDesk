@@ -71,7 +71,7 @@ import { committedSince, pathsAddedSince } from './evidence/revision.js'
 import { cardVars, guardHolds } from './flow.js'
 import { SeatBusyRefusal } from './goals/plane.js'
 import {
-  AMBIGUOUS_REVIEWS, evidenceValues, namesEvidence, readyGuard, renderCardTemplate, reviewGap, type FindingsGate, type FlowEvidenceContext, type FlowSubject,
+  AMBIGUOUS_REVIEWS, evidenceValues, namesEvidence, readyGuard, renderCardTemplate, renderEvidence, reviewGap, type FindingsGate, type FlowEvidenceContext, type FlowSubject,
   PERSON_REVIEWER_ID, unchangedRefusal, WAITING_LEDGER,
 } from './flow-evidence.js'
 import { decideLoop, FINDINGS_PAUSE, QUESTION_STOP, roundLimit } from './findings/rounds.js'
@@ -3136,16 +3136,51 @@ export class FlowExecutions {
     const approval = binding.reviewed?.filter((record) => record.fact.kind === 'review' && record.fact.by !== PERSON_REVIEWER_ID &&
       binding.subjects.some((subject) => reviewGap(subject, [record], facts))).at(-1)
     const reviewed = approval ? run.rounds.find((one) => one.n === approval.round) : undefined
-    if (!reviewed) throw new Error('The review this step was opened on can no longer be read, so it cannot be repeated.')
+    const approved = approval?.fact.kind === 'review' ? approval.fact.at : null
+    if (!reviewed || !approved) throw new Error('The review this step was opened on can no longer be read, so it cannot be repeated.')
     const way = this.#wayTo(run, step)
     const first = way[0] && this.#thenOf(run, way[0])
     // A first step that names what the last pass read, such as its diff, has nothing current to name yet.
     const whole = first && !namesEvidence(first.title) && !namesEvidence(first.detail) && this.#keepsReview(run, way, reviewed.role)
-    const [repeat = reviewed, ...after] = whole ? way : [reviewed]
+    const repeat = whole ? way[0]! : reviewed
+    // Everything up to this person's step is one pass that they asked for, whichever step it starts at.
+    const all = whole ? way : this.#wayTo(run, step, true)
+    const after = all.slice(all.findIndex(round => round.role === repeat.role) + 1 || all.length)
     const then = this.#thenOf(run, repeat)
     if (!then) throw new Error('The step this review repeats can no longer be read.')
-    return { card, then, dependsOn: this.#dependenciesOf(run, repeat), evidence: repeat.evidence,
+    const opened = whole ? { then, evidence: repeat.evidence } : await this.#reviewAsItIsNow(run, reviewed, then, approved, facts)
+    return { card, ...opened, dependsOn: this.#dependenciesOf(run, repeat),
       ...(after.length ? { follow: after.map(round => round.role) } : {}) }
+  }
+
+  /**
+   * A reviewer asked again without the steps before it. A card that names what
+   * those read, such as the commit that was checked, takes the facts of the
+   * moved branch when there are any. Without them it says that the branch
+   * moved, and its own words go on naming the commit they were true of.
+   */
+  async #reviewAsItIsNow(run: StoredFlowExecution, reviewed: FlowRoundState, then: FlowThen, approved: string,
+    facts: readonly EvidenceView[]): Promise<Pick<ReviewAgain, 'then' | 'evidence'>> {
+    // The Flow's own words, not those of an earlier request, which name the approval before.
+    const own = run.rounds.findLast(round => round.role === reviewed.role && round.n <= reviewed.n && !round.cause.endsWith(`:${REVIEW_AGAIN_RULE}`)) ?? reviewed
+    const words = this.#thenOf(run, own) ?? then
+    if (!namesEvidence(words.title) && !namesEvidence(words.detail)) return { then: words, evidence: reviewed.evidence }
+    const filled = (ids: readonly string[]): string | null | undefined => {
+      const values = evidenceValues(facts.filter(view => ids.includes(view.record.id)).map(view => view.record))
+      try {
+        renderEvidence(words.title, values)
+        return words.detail ? renderEvidence(words.detail, values) : null
+      } catch { return undefined }
+    }
+    const cause = /^after:(\d+):(.+)$/.exec(own.cause)
+    const before = cause && run.rounds.find(round => round.n === Number(cause[1]))
+    const rule = before && policyOf(run).rules.find(one => one.id === cause[2] && one.on === before.role)
+    const now = rule ? await this.#guard(run, before, rule) : null
+    if (now?.state === 'matched' && filled(now.evidence) !== undefined) return { then: words, evidence: now.evidence }
+    return { evidence: reviewed.evidence, then: { ...words, title: 'Review the change as it is now', detail: [
+      `The branch has moved since ${approved.slice(0, 7)} was approved. Review the commit it is at now. A commit named below is an earlier one.`,
+      filled(own.evidence),
+    ].filter(Boolean).join('\n\n') } }
   }
 
   /**
@@ -3176,18 +3211,19 @@ export class FlowExecutions {
   /**
    * The rounds that led to a person's step, first to last, as this Run went:
    * a saved Flow names its own checks and helpers. The way starts after the
-   * writer, or after another person's step when that came later. Where it went
-   * round in a circle it is read without the circle, and a step that such a
-   * request opened stands where the step before it stood.
+   * writer, or after another person's step when that came later, unless the
+   * people on it are asked for too. Where it went round in a circle it is read
+   * without the circle, and a step that such a request opened stands where the
+   * step before it stood.
    */
-  #wayTo(run: StoredFlowExecution, step: FlowRoundState): FlowRoundState[] {
+  #wayTo(run: StoredFlowExecution, step: FlowRoundState, people = false): FlowRoundState[] {
     const roles = policyOf(run).roles, way: FlowRoundState[] = []
     for (let at = step; ;) {
       const cause = /^after:(\d+):(.+)$/.exec(at.cause)
       const before = cause ? run.rounds.find(round => round.n === Number(cause[1]) && round.n < at.n) : undefined
       if (!before || before.cards.some(card => this.#writer(run, card))) return way
       if (cause![2] !== REVIEW_AGAIN_RULE) {
-        if (roles.find(role => role.id === before.role)?.kind === 'person') return way
+        if (!people && roles.find(role => role.id === before.role)?.kind === 'person') return way
         way.splice(0, way.findIndex(round => round.role === before.role) + 1, before)
       }
       at = before
@@ -3206,7 +3242,8 @@ export class FlowExecutions {
       !this.#writer(run, subject.card) || bindingsFor(run, writer.round.role).length !== 1) {
       throw new Error('The desk could not verify one approved change and a writer that can send its revision back to this reviewer.')
     }
-    const way = this.#wayTo(run, step).map(round => round.role)
+    // A person who stands between the writer and this step is asked again, as the Flow's own rules ask them.
+    const way = this.#wayTo(run, step, true).map(round => round.role)
     const follow = way.includes(reader.role) ? way : [reader.role]
     const route = [writer.round.role, ...follow]
     const rules = policyOf(run).rules
