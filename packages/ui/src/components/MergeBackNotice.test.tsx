@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { Worktree, WorktreeMergeBack, WorktreeMergeState } from '@harnessdesk/protocol'
 
 import { commitPrompt, resolvePrompt } from '../lib/merge-back'
+import { mergeBackOffer } from '../lib/merge-back-offer'
 import { TREE_POLL_MS } from '../lib/tree-refresh'
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
@@ -403,4 +404,17 @@ it('a refresh while the turn-end read is on its way does not drop the armed merg
   await act(async () => answer())
   expect(store.mergeWorktreeBack).toHaveBeenCalledWith(TREE.path, 'main')
   expect(text()).toContain('Merged into main.')
+})
+
+it('keeps Done the filled answer after a merge, so Push is never the one pressed by reflex', async () => {
+  const { store } = await rig()
+  await act(async () => button('Merge into main')!.click())
+
+  const answers = [...document.querySelectorAll<HTMLButtonElement>('[data-slot="decision-notice"] button')]
+  expect(answers.map((entry) => entry.textContent)).toEqual(['Done', 'Push main', 'Remove the worktree…'])
+  expect(button('Done')!.getAttribute('data-variant')).toBe('default')
+  expect(button('Push main')!.getAttribute('data-variant')).toBe('outline')
+  // ⌘K still reaches the push by its name, and offers no command called "Done".
+  expect(mergeBackOffer(KEY as never)?.label).toBe('Push main')
+  expect(store.transport.request).not.toHaveBeenCalled()
 })

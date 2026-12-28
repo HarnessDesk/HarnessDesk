@@ -1539,7 +1539,8 @@ made, so a merge that would conflict never touches the main checkout — the
 person may have edits open there. It merges main into the worktree instead and
 stops there, where **Let the agent resolve it** hands the agent the files and
 merges once its turn ends, **Resolve myself** opens Changes, and **Abort
-merge** puts the worktree back. Merged: **Push main** or **Remove the
+merge** puts the worktree back. Merged: **Done** (the filled button, because
+nobody asked to send anything out), **Push main**, or **Remove the
 worktree…**, which is the removal dialog. **Not now** keeps the notice away
 until there is new work. It waits while a conversation in the worktree is
 working. The Git pane's conflict bar also offers **Abort merge**. When the main

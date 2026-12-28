@@ -11,7 +11,7 @@ import type { WorktreeMergeBack, WorktreeMergeState } from '@harnessdesk/protoco
  *   asked to merge, so the notice offers the step rather than poses it;
  * - a merge stopped on conflicts in the worktree: the agent resolves them,
  *   the person does, or the merge is aborted;
- * - merged: push, or remove the worktree.
+ * - merged: done, push, or remove the worktree.
  */
 
 export type MergeBackChoiceId = 'commit' | 'review' | 'later' | 'merge' | 'bring' | 'agent' | 'self' | 'abort' | 'push' | 'remove' | 'done'
@@ -44,10 +44,11 @@ export const mergeBackView = (state: WorktreeMergeState, merged?: Extract<Worktr
       tone: 'success',
       message: merged.upToDate ? `${merged.base} already has this work.` : `Merged into ${merged.base}.`,
       detail: merged.upToDate ? undefined : `As ${merged.commit.slice(0, 7)}, not pushed`,
+      // Done is the filled one: a push sends the work out, and nobody has asked to send it.
       choices: [
-        ...(merged.upToDate || merged.pushable === false ? [] : [{ id: 'push' as const, label: `Push ${merged.base}`, primary: true }]),
+        { id: 'done', label: 'Done', primary: true },
+        ...(merged.upToDate || merged.pushable === false ? [] : [{ id: 'push' as const, label: `Push ${merged.base}` }]),
         { id: 'remove', label: 'Remove the worktree…' },
-        { id: 'done', label: 'Done' },
       ],
     }
   }

@@ -247,8 +247,9 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
     }
   }
 
-  const primary = working ? undefined : view.choices.find((choice) => choice.primary)
-  if (primary) offered.current = { label: primary.label, ...(primary.title ? { title: primary.title } : {}), run: () => choose(primary.id) }
+  // After a merge the filled button is Done, which is no command to look for: ⌘K keeps the push, by name.
+  const step = working ? undefined : view.choices.find((choice) => view.kind === 'merged' ? choice.id === 'push' : choice.primary)
+  if (step) offered.current = { label: step.label, ...(step.title ? { title: step.title } : {}), run: () => choose(step.id) }
 
   return (
     <>
