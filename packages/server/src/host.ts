@@ -8964,6 +8964,7 @@ export class Host {
           this.#sessionIndex.setTitle(runtime, id, title)
         },
         archived: (runtime, id) => this.#sessionIndex.get(runtime, id)?.archived === true,
+        title: (runtime, id) => this.#sessionTitle(runtime, id),
         confirmArchived: (runtime, id, archived) => this.#sessionIndex.confirmArchived(runtime, id, archived),
         setArchived: (runtime, id, archived) => {
           this.#flushSessionIndex(runtime, id)
@@ -16399,6 +16400,11 @@ export class Host {
     return read
   }
 
+  #sessionTitle(runtime: RuntimeId, id: SessionId): string | null {
+    const row = this.#sessionIndex.get(runtime, id)
+    return row?.title ?? row?.preview ?? null
+  }
+
   #sweepRemoved(before: number): Promise<void> {
     if (!this.#startCalled || this.#disposed) return Promise.resolve()
     if (this.#removalSweepWork) return this.#removalSweepWork
@@ -16410,8 +16416,11 @@ export class Host {
         if (!this.#sessionIndex.isRemoved(row.runtime, row.id)) continue
         this.#sessionIndex.forgetStartCommit(row.runtime, row.id)
         await endIdleTerminals(this.#context, row.runtime, row.id)
-        const { warning } = await this.#sessionWorktrees.cleanup(row.runtime, row.id)
-        if (warning) this.#push({ method: 'session/worktreeKept', params: { runtime: row.runtime, sessionId: row.id, message: warning } })
+        const { warning, went } = await this.#sessionWorktrees.cleanup(row.runtime, row.id)
+        // Said long after Remove, so it names the conversation: nothing on screen does any more.
+        const title = this.#sessionTitle(row.runtime, row.id)
+        const message = warning ?? (title ? went?.replace('Its worktree', `The worktree of “${title}”`) : went)
+        if (message) this.#push({ method: 'session/worktreeKept', params: { runtime: row.runtime, sessionId: row.id, message } })
       }
     })().finally(() => { this.#removalSweepWork = null })
     return this.#removalSweepWork

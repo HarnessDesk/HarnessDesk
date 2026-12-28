@@ -1956,6 +1956,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'session/pins': shape({}),
   'session/pin': shape({ runtime: isString, sessionId: isString, pinned: isBoolean }),
   'session/archive': shape({ runtime: isString, sessionId: isString, archived: isBoolean, stop: optional(isBoolean) }),
+  'session/archivedRunning': shape({}),
   'session/remove': shape({ runtime: isString, sessionId: isString, removed: isBoolean }),
   'session/delete': shape({ runtime: isString, sessionId: isString }),
   'session/close': shape({ runtime: isString, sessionId: isString, keepWorking: optional(isBoolean) }),

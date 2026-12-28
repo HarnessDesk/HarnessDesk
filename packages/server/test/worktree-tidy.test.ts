@@ -3,6 +3,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import { access, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 
 import type { RuntimeProcess } from '@harnessdesk/protocol'
@@ -233,6 +234,113 @@ test('a terminal at its prompt ends with the worktree; one that still runs somet
   await shell(served.chat, served.tree.path, 'sleep 63')
   assert.equal((await host.call('session/archive', { ...served.chat, archived: true }))?.running, 'Its terminal still runs sleep 63.')
   await host.call('terminal/attach', { terminalId: elsewhere })
+})
+
+test('a review stays good for as long as nothing on the disk changes, and no longer', async t => {
+  const { host, keep } = await fixture(t), HOUR = 60 * 60_000
+  const slow = await keep('Slow', PACKAGES), edited = await keep('Edited', PACKAGES), moved = await keep('Moved', PACKAGES)
+  const stampOf = async (chat: typeof slow.chat) => (await host.call('session/keptWorktreeReview', chat)).stamp!
+  const stamps = [await stampOf(slow.chat), await stampOf(edited.chat), await stampOf(moved.chat)]
+  const now = Date.now
+  Date.now = () => now() + HOUR
+  try {
+    await stampOf(slow.chat)
+    await host.call('session/discardIgnoredWorktree', { ...slow.chat, stamp: stamps[0]! })
+  } finally { Date.now = now }
+  assert.equal(await exists(slow.tree.path), false, 'an hour later, and read again meanwhile')
+  await put(edited.tree.path, { 'dist/app.js': 'built, then changed by hand' })
+  await assert.rejects(host.call('session/discardIgnoredWorktree', { ...edited.chat, stamp: stamps[1]! }), { message: 'The worktree changed. Review it again.' })
+  assert.equal(await readFile(join(edited.tree.path, 'dist/app.js'), 'utf8'), 'built, then changed by hand')
+  await put(moved.tree.path, { 'tracked.txt': 'a commit since\n' }); git(moved.tree.path, 'commit', '-qam', 'Since the review')
+  await assert.rejects(host.call('session/discardIgnoredWorktree', { ...moved.chat, stamp: stamps[2]! }), { message: 'The worktree changed. Review it again.' })
+  await host.call('session/discardIgnoredWorktree', { ...edited.chat, stamp: await stampOf(edited.chat) })
+  assert.equal(await exists(edited.tree.path), false)
+})
+
+test('the same batch in two windows: what the other one discarded is done', async t => {
+  const { host, keep } = await fixture(t)
+  const { tree, chat } = await keep('Built', PACKAGES), later = await keep('Later', PACKAGES)
+  const { stamp } = await host.call('session/keptWorktreeReview', chat)
+  await Promise.all([1, 2].map(() => host.call('session/discardIgnoredWorktree', { ...chat, stamp: stamp! })))
+  assert.equal(await exists(tree.path), false)
+  await host.call('session/discardIgnoredWorktree', { ...chat, stamp: stamp! })
+  // Somebody has a folder there again: nothing about it is done, and it is not ours to take.
+  await put(tree.path, { 'notes.md': 'mine' })
+  await assert.rejects(host.call('session/discardIgnoredWorktree', { ...chat, stamp: stamp! }))
+  assert.equal(await readFile(join(tree.path, 'notes.md'), 'utf8'), 'mine')
+  assert.equal(await exists(later.tree.path), true)
+})
+
+test('many are discarded side by side, each still looked at right before', async t => {
+  const { root, host, keep, repo } = await fixture(t), many = [], shim = join(root, 'shim'), log = join(root, 'log')
+  for (let at = 0; at < 8; at++) many.push(await keep(`Tree ${at}`, PACKAGES))
+  const stamps = await Promise.all(many.map(({ chat }) => host.call('session/keptWorktreeReview', chat).then(review => review.stamp!)))
+  await put(many[3]!.tree.path, { '.env': 'KEY=one' })
+  // Every removal by Git notes when it began and ended.
+  await put(shim, { git: `#!${process.execPath}
+const args = process.argv.slice(2), fs = require('node:fs'), ours = args.includes('worktree') && args.includes('remove')
+if (ours) { fs.appendFileSync(${JSON.stringify(log)}, '+'); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200) }
+const { status } = require('node:child_process').spawnSync(${JSON.stringify(real)}, args, { stdio: 'inherit' })
+if (ours) fs.appendFileSync(${JSON.stringify(log)}, '-')
+process.exit(status ?? 1)
+` })
+  execFileSync('chmod', ['755', join(shim, 'git')])
+  const before = process.env['PATH']
+  process.env['PATH'] = `${shim}${delimiter}${before}`
+  let ends
+  try { ends = await Promise.allSettled(many.map(({ chat }, at) => host.call('session/discardIgnoredWorktree', { ...chat, stamp: stamps[at]! }))) }
+  finally { process.env['PATH'] = before }
+  assert.deepEqual(ends.flatMap((end, at) => end.status === 'rejected' ? [[at, String(end.reason)]] : []), [[3, 'Error: The worktree was kept, because it holds .env.']])
+  assert.deepEqual(await Promise.all(many.map(({ tree }) => exists(tree.path))), many.map((_, at) => at === 3))
+  assert.match(await readFile(log, 'utf8'), /\+\+/, 'two at the same time')
+  assert.equal(git(repo, 'worktree', 'list').split('\n').length, 2, 'Git lists the project and the one that stays')
+  for (const { tree } of many) assert.equal(git(repo, 'rev-parse', tree.branch!), tree.head)
+})
+
+test('Stop on a conversation that is out of the archive by then only stops it', async t => {
+  const { host, open, state } = await fixture(t)
+  const { tree, chat } = await open('Working', PACKAGES)
+  await host.call('turn/send', { ...chat, input: [{ type: 'text', text: 'Keep working' }] })
+  await host.call('session/archive', { ...chat, archived: true })
+  assert.deepEqual((await host.call('session/archivedRunning', {})).map(({ sessionId, running }) => [sessionId, running]), [[chat.sessionId, 'It is still working.']])
+  await host.call('session/archive', { ...chat, archived: false })
+  assert.deepEqual(await host.call('session/archivedRunning', {}), [], 'the list shows it again')
+  assert.equal(await host.call('session/archive', { ...chat, archived: true, stop: true }), null)
+  assert.equal(await state(chat), undefined, 'it is not in the archive')
+  assert.equal((await host.call('session/index', {})).data.some(row => row.id === chat.sessionId), true)
+  assert.equal(await exists(join(tree.path, 'node_modules')), true)
+  assert.equal(await host.call('session/archive', { ...chat, archived: true }).then(result => result?.running), undefined, 'and it was stopped')
+})
+
+test('what runs for an archived conversation is listed until it ends', async t => {
+  const { host, open } = await fixture(t)
+  assert.deepEqual(await host.call('session/archivedRunning', {}), [])
+  const { chat } = await open('Working', PACKAGES)
+  await host.call('session/setTitle', { ...chat, title: 'Tidy the shelf' })
+  await host.call('turn/send', { ...chat, input: [{ type: 'text', text: 'Keep working' }] })
+  await host.call('session/archive', { ...chat, archived: true })
+  assert.deepEqual(await host.call('session/archivedRunning', {}), [{ ...chat, title: 'Tidy the shelf', running: 'It is still working.' }])
+  await host.call('session/archive', { ...chat, archived: true, stop: true })
+  assert.deepEqual(await host.call('session/archivedRunning', {}), [])
+})
+
+test('Delete everywhere and Remove say what went with the worktree', async t => {
+  const { root, home, hosts, host, desk, open } = await fixture(t)
+  const deleted = await open('Deleted', PACKAGES), removed = await open('Removed', PACKAGES), clean = await open('Clean')
+  assert.match((await host.call('session/delete', deleted.chat)).went ?? '', /^Its worktree was removed with its packages and build output; the branch stays\.$/)
+  assert.equal((await host.call('session/delete', clean.chat)).went, undefined)
+  await host.call('session/setTitle', { ...removed.chat, title: 'Tidy the shelf' })
+  await host.call('session/remove', { ...removed.chat, removed: true })
+  await host.dispose()
+  const db = new DatabaseSync(join(home, 'sessions.sqlite'))
+  db.prepare('UPDATE sessions SET removed_at=1 WHERE id=?').run(removed.chat.sessionId); db.close()
+  const again = desk(), said: string[] = []; hosts.push(again)
+  again.addBroadcaster(event => { if (event.method === 'session/worktreeKept') said.push(event.params.message) })
+  await again.start()
+  await until('the sentence', () => said.length > 0)
+  assert.deepEqual(said, ['The worktree of “Tidy the shelf” was removed with its packages and build output; the branch stays.'])
+  assert.equal(await exists(removed.tree.path), false)
+  assert.equal(await exists(root), true)
 })
 
 test('closing HarnessDesk in the middle of a batch leaves every folder whole or gone', async t => {

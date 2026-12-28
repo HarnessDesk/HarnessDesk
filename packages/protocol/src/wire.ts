@@ -2266,10 +2266,15 @@ export interface HostMethods {
   'session/pins': { params: Record<string, never>; result: readonly string[] }
   'session/pin': { params: { readonly runtime: RuntimeId; readonly sessionId: string; readonly pinned: boolean }; result: null }
   'session/archive': {
-    /** `stop`: end what still runs for it, then do with its worktree what Archive does. */
+    /** `stop`: end what still runs for it, then do with its worktree what Archive does. It never archives: one that is out of the archive by then is only stopped. */
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly archived: boolean; readonly stop?: boolean }
     /** Sentences for the notice. `warning`: why its worktree stays. `went`: what went with its worktree. `running`: what goes on unseen, which Stop ends. */
     result: { readonly warning?: string; readonly went?: string; readonly running?: string } | null
+  }
+  /** Archived conversations that still work, or whose terminals still run something. Nothing else on screen shows them. */
+  'session/archivedRunning': {
+    params: Record<string, never>
+    result: readonly { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly title: string | null; readonly running: string }[]
   }
   /** Remove the desk's copy, or Undo during the body retention window. */
   'session/remove': {
@@ -2292,10 +2297,11 @@ export interface HostMethods {
       readonly holdsRepository: boolean
       readonly detached: boolean
       readonly inUse: boolean
-      /** Present only when the folder is eligible for batch discard. */
+      /** Present only when the folder is eligible for batch discard. It says what was seen, and holds until that has changed on the disk. */
       readonly stamp: string | null
     }
   }
+  /** Discards one the batch may take. One that is gone already is answered as done. */
   'session/discardIgnoredWorktree': {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly stamp: string }
     result: null
@@ -4608,7 +4614,7 @@ export type WireNotification =
       readonly params: { readonly room: string; readonly evidence: BoardEvidence }
     }
   | {
-      /** A deferred Remove sweep kept the conversation's worktree. */
+      /** What a deferred Remove sweep did with the conversation's worktree: kept it, or removed it with its packages. */
       readonly method: 'session/worktreeKept'
       readonly params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly message: string }
     }

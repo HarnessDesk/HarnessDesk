@@ -211,6 +211,8 @@ export interface HostContext {
     markUnread(runtime: RuntimeId, id: SessionId): void
     setTitle(runtime: RuntimeId, id: SessionId, title: string | null): void
     archived(runtime: RuntimeId, id: SessionId): boolean
+    /** What a conversation is called in the list. */
+    title(runtime: RuntimeId, id: SessionId): string | null
     setArchived(runtime: RuntimeId, id: SessionId, archived: boolean): void
     /** What the agent's own archive says about a conversation already on the list. */
     confirmArchived(runtime: RuntimeId, id: SessionId, archived: boolean): void

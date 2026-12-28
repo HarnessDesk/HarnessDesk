@@ -1189,7 +1189,8 @@ there is nothing in it but what Git has, installed packages and build output;
 Remove waits until Undo ends, and Delete everywhere removes it after the runtime
 accepts. A branch always stays. When packages went too, the notice says "Its
 worktree was removed with its packages and build output; the branch stays", and
-Undo brings the worktree back without them. Uncommitted work, a file Git ignores
+Undo brings the worktree back without them. Delete everywhere says the same, and
+so does Remove once its Undo has ended, with the conversation's name. Uncommitted work, a file Git ignores
 that is not packages or build output (an `.env`, a log, a folder of pictures), a
 key or settings file inside build output, a
 detached checkout or another active conversation keeps the checkout, and the
@@ -1209,9 +1210,10 @@ conversations used is one row with all their names. A row shows the files that a
 only there. The batch button counts the folders that hold only packages and build
 output and shows their total size, "at least 28 GB" while some are not measured. It keeps the branches, including their local
 commits. Every other folder requires an individual review. Folders in use stay.
-Archive looks into each folder again before discarding it, and names any it could
-not discard with the reason. "Discarding 12 of 32…" counts them as they go, and
-**Stop** ends the batch after the folder in hand. Nobody has to wait there: the
+A review holds until something in the folder changes, however long the question
+stays open. Archive looks into each folder again before discarding it, and names any it could
+not discard with the reason. One that another window discarded first counts as discarded. "Discarding 12 of 32…" counts them as they go, and
+**Stop** ends the batch after the folders in hand. Nobody has to wait there: the
 batch goes on in any other page, and says at the end how many went. Archiving a
 conversation also closes the browser it worked in.
 **Review** opens the individual confirmation, which names what will be lost

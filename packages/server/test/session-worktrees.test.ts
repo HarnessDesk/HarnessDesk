@@ -868,7 +868,7 @@ describe('conversation-owned worktrees', { concurrency: 4 }, () => {
     assert.equal(git(repo, 'rev-parse', committed.checkout.branch!), head)
     assert.equal(await host.call('session/discardWorktreeStatus', { ...committed.owner, path: committed.checkout.path }), 'removed')
     const individual = await host.call('session/worktreePreview', dirty.owner)
-    await assert.rejects(discard(dirty.owner, individual.stamp), /Review/)
+    await assert.rejects(discard(dirty.owner, individual.stamp), /was kept, because it has changes that are not committed: untracked\.txt\./)
     const changed = await keep('Changed')
     const confirmed = await review(changed.owner)
     assert.ok(confirmed.stamp)
@@ -921,8 +921,8 @@ describe('conversation-owned worktrees', { concurrency: 4 }, () => {
       const index = new SessionIndex(join(home, 'sessions.sqlite'))
       try {
         const trees = new SessionWorktrees(index, home, () => false, () => false, (path, options) => remove(path, { ...options,
-          verifyRemoval: async (entry, at) => {
-            await options.verifyRemoval?.(entry, at)
+          verifyRemoval: async (entry, at, look) => {
+            await options.verifyRemoval?.(entry, at, look)
             reads++
             if (when === 'after the last read' && reads === 1) await writeFile(file, another)
           } }))
@@ -963,7 +963,7 @@ describe('conversation-owned worktrees', { concurrency: 4 }, () => {
       assert.deepEqual(review.own, ['ignored/'])
       const individual = await host.call('session/worktreePreview', pointer)
       assert.equal(individual.holdsRepository, true)
-      await assert.rejects(host.call('session/discardIgnoredWorktree', { ...pointer, stamp: individual.stamp }), /Review/)
+      await assert.rejects(host.call('session/discardIgnoredWorktree', { ...pointer, stamp: individual.stamp }), /was kept, because it holds ignored\/\./)
       assert.equal(git(folder, 'rev-parse', 'HEAD'), head)
     })
   })
@@ -1030,18 +1030,18 @@ describe('conversation-owned worktrees', { concurrency: 4 }, () => {
     assert.equal(review.stamp, null)
   })
 
-  test('reuses the review on a second visit but invalidates it after a discard refusal', async t => {
+  test('a review asked for again looks again, and names what came in between', async t => {
     const { host, pointer, tree } = await fixture(t)
     const file = join(tree.path, '.env')
     await keepWithPackages(host, pointer, tree.path)
     const first = await host.call('session/keptWorktreeReview', pointer)
     assert.ok(first.stamp)
+    assert.deepEqual(await host.call('session/keptWorktreeReview', pointer), first, 'nothing changed, so it says the same')
     await writeFile(file, 'a larger value')
-    assert.deepEqual(await host.call('session/keptWorktreeReview', pointer), first)
-    await assert.rejects(host.call('session/discardIgnoredWorktree', { ...pointer, stamp: first.stamp }), /was kept, because it holds \.env/)
     const refreshed = await host.call('session/keptWorktreeReview', pointer)
     assert.equal(refreshed.stamp, null)
     assert.deepEqual(refreshed.own, ['.env'])
+    await assert.rejects(host.call('session/discardIgnoredWorktree', { ...pointer, stamp: first.stamp }), /was kept, because it holds \.env/)
   })
 
   test('automatic cleanup keeps a detached checkout and its unique HEAD', async t => {

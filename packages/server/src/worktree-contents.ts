@@ -96,8 +96,14 @@ const AT_ONCE = 32
 class Unreadable extends Error {}
 
 /** `at` is a worktree's path, or its two halves where a removal has moved the folder aside. */
-export const worktreeContents = (at: string | Checkout, options: { readonly deadlineMs?: number } = {}): Promise<WorktreeContents> =>
-  read(at, options, (git, disk) => readContents(git, disk))
+export const worktreeContents = (at: string | Checkout, options: LookOptions = {}): Promise<WorktreeContents> =>
+  read(at, options, (git, disk) => readContents(git, disk, options))
+
+export interface LookOptions {
+  readonly deadlineMs?: number
+  /** The answer is only shown, and nothing is removed on the strength of it: Git's status is not read a second time. */
+  readonly toShow?: boolean
+}
 
 /**
  * What a worktree holds, down to each file's identity, size and times, so that
@@ -105,15 +111,22 @@ export const worktreeContents = (at: string | Checkout, options: { readonly dead
  * `node_modules` it holds what lies on top, as the rule itself reads it.
  */
 export const worktreeKey = async (at: string | Checkout): Promise<string> => {
-  let key = ''
-  const { holds, reason } = await read(at, {}, async (git, disk) => {
-    const inside: string[] = []
-    const contents = await readContents(git, disk, path => { inside.push(path) })
-    key = await keyOf(git, contents, inside, disk)
-    return contents
-  })
-  if (holds === 'unknown') throw new Error(`The worktree at ${typeof at === 'string' ? at : at.folder} could not be checked, because ${reason}.`)
+  const { contents, key } = await worktreeLook(at)
+  if (contents.holds === 'unknown') throw new Error(`The worktree at ${typeof at === 'string' ? at : at.folder} could not be checked, because ${contents.reason}.`)
   return key
+}
+
+/** Both answers from one reading. The key says nothing when the contents could not be told. */
+export interface WorktreeLook { readonly contents: WorktreeContents; readonly key: string }
+export const worktreeLook = async (at: string | Checkout, options: LookOptions = {}): Promise<WorktreeLook> => {
+  let key = ''
+  const contents = await read(at, options, async (git, disk) => {
+    const inside: string[] = []
+    const found = await readContents(git, disk, options, path => { inside.push(path) })
+    key = await keyOf(git, found, inside, disk)
+    return found
+  })
+  return { contents, key }
 }
 
 const keyOf = async (git: CheckoutReader, contents: WorktreeContents, inside: readonly string[], disk: Disk): Promise<string> => {
@@ -242,7 +255,7 @@ type Disk = <T>(read: () => Promise<T>) => Promise<T>
 const STATUS = ['status', '--porcelain=v1', '-z', '--ignored=matching', '--untracked-files=normal', '--ignore-submodules=none']
 
 /** `seen` hears of every file and folder looked at in packages and build output. */
-const readContents = async (git: CheckoutReader, disk: Disk, seen?: (path: string) => void): Promise<WorktreeContents> => {
+const readContents = async (git: CheckoutReader, disk: Disk, options: LookOptions, seen?: (path: string) => void): Promise<WorktreeContents> => {
   const output: string[] = [], own: string[] = []
   // `matching` names a folder only when a rule ignores the folder itself, and Git does not look into it.
   const [status, unseen] = await Promise.all([git.run(STATUS), unreported(git, disk)])
@@ -257,9 +270,9 @@ const readContents = async (git: CheckoutReader, disk: Disk, seen?: (path: strin
     else output.push(entry.path)
   }
   // Going through build output can take seconds. Work saved meanwhile is what must not go, so Git looks last.
-  if (output.length && !own.length && !changed.length) {
+  if (!options.toShow && output.length && !own.length && !changed.length) {
     const again = await git.run(STATUS)
-    if (again !== status) return await readContents(git, disk, seen)
+    if (again !== status) return await readContents(git, disk, options, seen)
   }
   own.sort()
   return { holds: own.length || changed.length ? 'own' : 'output', output, own, changed, repository }

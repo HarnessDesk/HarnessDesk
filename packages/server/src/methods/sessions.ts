@@ -245,9 +245,10 @@ export const archiveConversation = async (ctx: HostContext, params: HostParams<'
   const runtime = ctx.runtimes.resolve(params)
   const id = makeSessionId(params.sessionId)
   // Stop comes from the notice of an archive that found something running: the conversation is in the archive already.
-  if (params.archived && params.stop && ctx.sessionIndex.archived(runtime.info.id, id)) {
+  // Restored since, in this window or another, it is only stopped: Stop never archives.
+  if (params.archived && params.stop) {
     await stopRunning(ctx, runtime.info.id, id)
-    return settleArchived(ctx, runtime.info.id, id)
+    return ctx.sessionIndex.archived(runtime.info.id, id) ? settleArchived(ctx, runtime.info.id, id) : null
   }
   if (runtime.historyAuthorityKnown?.() === false) await ctx.runtimes.ensureStarted(runtime)
   check()
@@ -310,6 +311,9 @@ const settleArchived = async (ctx: HostContext, runtime: RuntimeId, id: SessionI
   const mode = archiveWorktreeOf(ctx.state.state.preferences)
   const { ids, running } = await stillRunning(ctx, runtime, id)
   if (running) {
+    let left = leftRunning.get(ctx)
+    if (!left) leftRunning.set(ctx, left = new Map())
+    left.set(sessionKey(runtime, id), { runtime, sessionId: id })
     const stays = mode !== 'keep' && await ctx.sessionWorktrees.holdRunning(runtime, id)
     return { running, ...(stays ? { warning: 'Its worktree stays.' } : {}) }
   }
@@ -320,6 +324,18 @@ const settleArchived = async (ctx: HostContext, runtime: RuntimeId, id: SessionI
   if (ctx.sessionWorktrees.endingFolder(runtime, id)) await Promise.all(ids.map(terminal => ctx.terminals.close(terminal)))
   const outcome = await ctx.sessionWorktrees.cleanup(runtime, id, unread, mode === 'removeAndDeleteMerged')
   return outcome.warning || outcome.went ? outcome : null
+}
+
+/** Archived with something still running: where to look, not what is true by now. */
+const leftRunning = new WeakMap<HostContext, Map<string, { readonly runtime: RuntimeId; readonly sessionId: SessionId }>>()
+const archivedRunning = async (ctx: HostContext): Promise<HostResult<'session/archivedRunning'>> => {
+  const left = leftRunning.get(ctx), found: HostResult<'session/archivedRunning'>[number][] = []
+  for (const [key, at] of left ?? []) {
+    const { running } = ctx.sessionIndex.archived(at.runtime, at.sessionId) ? await stillRunning(ctx, at.runtime, at.sessionId) : {}
+    if (running) found.push({ ...at, title: ctx.sessionIndex.title(at.runtime, at.sessionId), running })
+    else left!.delete(key)
+  }
+  return found
 }
 
 const leavingArchive = new WeakMap<HostContext, Map<string, Promise<void>>>()
@@ -708,6 +724,7 @@ export const sessionMethods = {
     return null
   },
   'session/archive': archiveConversation,
+  'session/archivedRunning': archivedRunning,
   'session/restoreWorktree': async (ctx, params) => {
     const runtime = ctx.runtimes.resolve(params)
     const id = makeSessionId(params.sessionId)
@@ -775,7 +792,7 @@ export const sessionMethods = {
     await ctx.loadouts.forget(runtime.info.id, id)
     ctx.sessionIndex.deleted(runtime.info.id, id)
     await endIdleTerminals(ctx, runtime.info.id, id)
-    const { warning: worktreeWarning } = await ctx.sessionWorktrees.cleanup(runtime.info.id, id, !remembered)
+    const { warning: worktreeWarning, went } = await ctx.sessionWorktrees.cleanup(runtime.info.id, id, !remembered)
     let archiveWarning: string | undefined
     try { await ctx.archive.forget(runtime.info.id, id) }
     catch (error) {
@@ -797,6 +814,7 @@ export const sessionMethods = {
     ctx.push({ method: 'session/removed', params: { runtime: runtime.info.id, sessionId: id, deleted: true } })
     return {
       ...(warning ? { warning } : {}),
+      ...(went ? { went } : {}),
       disposition: outcome?.disposition ?? 'trash',
       ...(outcome?.removed !== undefined ? { removed: outcome.removed } : {}),
     }

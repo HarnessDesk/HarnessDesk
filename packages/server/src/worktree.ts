@@ -21,7 +21,7 @@ import { mergeBack, mergeState } from './merge-back.js'
 import { pathWithin, samePath, worktreePathKey } from './path-identity.js'
 import { access, existsSync, lstat, lstatSync, readdir, readFile, readFileSync, realpath, realpathNativeSync, rm, rmdir, stat } from './plain-fs.js'
 import { CHECKOUT_TIMEOUT_MS, gitLink, worktreeEntryOf, type Checkout } from './worktree-entry.js'
-import { cutOffContents, worktreeContents, WorktreeHeldError, whyKept } from './worktree-contents.js'
+import { cutOffContents, worktreeContents, WorktreeHeldError, worktreeLook, whyKept, type WorktreeLook } from './worktree-contents.js'
 import { prepareRemoval } from './worktree-removal.js'
 
 export { samePath } from './path-identity.js'
@@ -212,6 +212,8 @@ export interface WorktreeClaim {
   readonly names: readonly string[]
   /** Another conversation is recorded at the same path: without a mark, nothing says whose the worktree is. */
   readonly contested?: boolean
+  /** The project's Git folder, when it was asked for already. */
+  readonly common?: string | null
 }
 
 /**
@@ -223,13 +225,13 @@ export interface WorktreeClaim {
  * empty mark counts by the same rule. `at` is where a removal has moved the
  * folder: its path leads nowhere then, and its entry is already known.
  */
-export const assertOwnWorktree = async (path: string, { root, names, contested }: WorktreeClaim, at?: Checkout): Promise<void> => {
+export const assertOwnWorktree = async (path: string, { root, names, contested, common }: WorktreeClaim, at?: Checkout): Promise<void> => {
   const found = lstatSync(resolve(path), { throwIfNoEntry: false })
   if (!found && !at) return // Nothing there to mistake for it. The caller says what it finds.
   if (found && !found.isSymbolicLink()) assertProjectInPlace(path)
   const own = async (): Promise<boolean> => {
     const { folder, entry } = at ? { folder: resolve(path), entry: at.entry } : await worktreeEntryOf(path), mark = await markIn(entry)
-    if (!samePath(dirname(entry), join((await commonDir(root))!, 'worktrees'))) return false
+    if (!samePath(dirname(entry), join((common ?? await commonDir(root))!, 'worktrees'))) return false
     if (mark?.length) return names.some(name => mark.includes(name))
     if (mark && names.length) return false // Made for a conversation that has not signed it: not known to be this one.
     return !contested && samePath(basename(entry), basename(folder))
@@ -1145,9 +1147,10 @@ interface RemoveOptions {
   /**
    * The same for a kept worktree, whose review holds its branch and commit as
    * well. Somebody has looked at what goes, so it is asked once, as the last
-   * look, and not before the folder is moved aside too.
+   * look, and not before the folder is moved aside too. With `onlyOutput` it
+   * is handed what that look read.
    */
-  readonly verifyRemoval?: (entry: Worktree, at: Checkout) => Promise<void>
+  readonly verifyRemoval?: (entry: Worktree, at: Checkout, look?: WorktreeLook) => Promise<void>
   readonly stateDir: string
 }
 
@@ -1158,9 +1161,12 @@ export interface RemovedWorktree {
 }
 
 /** Removes a managed worktree, keeping its branch and requiring force to discard uncommitted work. */
-export const remove = async (path: string, options: RemoveOptions): Promise<RemovedWorktree> => {
+export const remove = async (path: string, asked: RemoveOptions): Promise<RemovedWorktree> => {
+  // The project's own Git folder is the same at every question about whose this is.
+  const options = asked.ownedBy ? { ...asked, ownedBy: { ...asked.ownedBy, common: await commonDir(asked.ownedBy.root) } } : asked
   if (options.ownedBy) await assertOwnWorktree(path, options.ownedBy)
-  const main = await repositoryRoot(path)
+  // Git's entry for a folder just proved to be a conversation's own is the project's, so which project it belongs to is known.
+  const main = options.ownedBy?.common && existsSync(path) ? options.ownedBy.root : await repositoryRoot(path)
   if (!main) throw new Error(`${path} is not a git worktree.`)
   // Manual removals share the main checkout's queue: two removals must not
   // each rely on the other checkout to keep the same detached commit.
@@ -1185,30 +1191,33 @@ const removeInRepository = async (main: string, path: string, options: RemoveOpt
   const removeFolder = await prepareRemoval(main, target)
   let packages = false
   /** All that decides. It is asked in the renamed folder, where nothing can be added by the old path any more. */
-  const look = async (at: Checkout): Promise<void> => {
+  const look = async (at: Checkout, last = true): Promise<void> => {
     const held = await options.reviewedInventory?.(at)
     if (!options.force && held && held.changeCount > 0) throw new WorktreeDirtyError(target, summarizeChanges(held.changes, held.ignored, held.ignoredCount))
-    await options.verifyRemoval?.(entry, at)
     if (options.onlyOutput) {
-      const contents = await worktreeContents(at)
-      if (contents.holds !== 'output') throw new WorktreeHeldError(contents)
-      packages = contents.output.length > 0
-    } else if (!options.force) await assertGitWouldRemove(target, at)
+      const found: WorktreeLook = options.verifyRemoval ? await worktreeLook(at) : { contents: await worktreeContents(at, { toShow: !last }), key: '' }
+      if (found.contents.holds !== 'output') throw new WorktreeHeldError(found.contents)
+      packages = found.contents.output.length > 0
+      await options.verifyRemoval?.(entry, at, found)
+    } else await options.verifyRemoval?.(entry, at)
+    if (options.onlyOutput) { /* Looked at above, for more than Git asks. */ } else if (!options.force) await assertGitWouldRemove(target, at)
     if (options.manual) {
       const blocked = await worktreeRemovalBlock(main, target, options.stateDir)
       if (blocked) throw new Error(blocked)
     }
+    // Before the rename, the listing HEAD would be compared with was read a moment ago.
+    if (!last) return
     // HEAD can move while the files are read, and none of the readings above holds it.
     await assertHead(entry, at)
     if (options.ownedBy) await assertOwnWorktree(path, options.ownedBy, at)
   }
   if (!options.verifyRemoval) {
-    // What would be refused is refused where it stands, and its folder never moves.
+    // What would be refused is refused where it stands, and its folder never moves. Nothing goes on the strength of this one.
     const pending = options.reviewedInventory || options.onlyOutput ? null : await changes(target)
     if (!options.force && pending && (pending.modified > 0 || pending.untracked > 0)) throw new WorktreeDirtyError(target, pending)
-    await look(await worktreeEntryOf(target))
+    await look(await worktreeEntryOf(target), false)
   }
-  await removeFolder(look, () => {
+  await removeFolder(at => look(at), () => {
     // The live owner is asked with nothing between this and the rename.
     options.assertUnused?.(target)
     assertWorktreeInPlace(path, target)
@@ -1219,7 +1228,9 @@ const removeInRepository = async (main: string, path: string, options: RemoveOpt
 /** Refuses when a worktree has left the branch and commit it was listed with. One with no commit yet has none to lose. */
 export const assertHead = async (listed: { readonly head: string | null; readonly branch: string | null }, { folder, entry }: Checkout): Promise<void> => {
   if (!listed.head || /^0+$/.test(listed.head)) return
-  const { stdout } = await readGit(folder, ['rev-parse', 'HEAD', '--symbolic-full-name', 'HEAD'], { entry }).catch(() => ({ stdout: '' }))
+  // One program: naming a commit reads no setting that could run another, so it needs no private view of the repository.
+  const { stdout } = await run('git', ['-C', entry, `--git-dir=${entry}`, `--work-tree=${folder}`, ...HARDENED_GIT_CONFIG, 'rev-parse', 'HEAD', '--symbolic-full-name', 'HEAD'], { timeout: 30_000 })
+    .catch(() => ({ stdout: '' }))
   if (stdout.trim().replace(/\r\n/g, '\n') !== `${listed.head}\n${listed.branch ? `refs/heads/${listed.branch}` : 'HEAD'}`) {
     throw new Error('The worktree changed branches or commits. Review it again.')
   }

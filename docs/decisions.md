@@ -331,8 +331,30 @@ or it cannot be told, and why.
   refuses those. Archive and the batch may take one when it holds only packages
   and build output and every conversation recorded there is archived with none at
   work. The list names them all. With anything of its own in it the refusal stands.
+- **A review holds for as long as nothing has changed, not for some minutes.** It
+  used to run out after five minutes, and with it every row of a long batch,
+  while asking again showed the old answer. Now asked again means looked again,
+  and the review carries a stamp made of what was seen: which folder, its branch
+  and commit, and every file in it but the inside of `node_modules`. The last look
+  makes that stamp again. The look protects, not the clock.
+- **Gone is done.** Two windows can run the same batch. A folder the other one
+  took is answered as discarded, unless something stands at its place again.
+- **Several at a time, up to half the processors and never more than six**, for
+  the looks and for the removals of a batch. Different folders do not wait for
+  each other, everything else that touches a worktree waits for all of them. The
+  time goes into starting Git, about ten programs for a look and sixteen for a
+  removal, so what is already known is not asked again: which
+  project a folder belongs to, a size measured for a review nothing has changed
+  since, and the second reading of the status when an answer is only shown. Git
+  dropping its entries once at the end was not worth it: that is one of the sixteen,
+  and a batch cut off in the middle would leave folders Git still lists.
+- **Stop only stops.** It comes from the notice of an archive. A conversation
+  restored since is stopped and stays where it is.
+- **Whoever takes packages says so**: Archive, Delete everywhere, and Remove when
+  its Undo has ended, which names the conversation, because by then nothing on the
+  screen does.
 - **The batch ends where the person says.** One folder that stays does not stop
-  the rest, Stop ends it after the folder in hand, and closing HarnessDesk leaves
+  the rest, Stop ends it after the folders in hand, and closing HarnessDesk leaves
   each folder whole or gone.
 
 **The known limits:** an `.env` put deep inside `node_modules` is not seen, and
