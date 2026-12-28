@@ -1118,7 +1118,6 @@ interface RemoveOptions {
   readonly keepDetached?: boolean
   readonly testHash?: string
   readonly manual?: boolean
-  readonly expectedInventory?: string
   /** Whose worktree it has to be, checked first and again after the last read. */
   readonly ownedBy?: WorktreeClaim
   readonly assertUnused?: (target: string) => void
@@ -1162,7 +1161,6 @@ const removeInRepository = async (main: string, path: string, options: RemoveOpt
   if (!options.force && pending && (pending.modified > 0 || pending.untracked > 0 || options.keepIgnored && pending.ignoredCount > 0)) {
     throw new WorktreeDirtyError(target, pending)
   }
-  if (options.expectedInventory !== undefined && await worktreeInventoryKey(target) !== options.expectedInventory) throw new Error('The worktree changed. Review it again before discarding.')
   const held = options.reviewedInventory ? await options.reviewedInventory(target) : null
   if (!options.force && held && (held.changeCount > 0 || options.keepIgnored && held.ignoredCount > 0)) {
     throw new WorktreeDirtyError(target, summarizeChanges(held.changes, held.ignored, held.ignoredCount))
@@ -1462,16 +1460,6 @@ export const clearHalfRestored = async (main: string, path: string): Promise<boo
   if (Date.now() - (await stat(join(found.entry, 'locked'))).mtimeMs < CHECKOUT_TIMEOUT_MS) throw new Error('The worktree is still being put back. Try again in a few minutes.')
   await discardHalfMade(main, target)
   return !await access(target).then(() => true, () => false)
-}
-
-/** Full inventory, including entries beyond the display cap. */
-export const worktreeInventoryKey = async (path: string): Promise<string> => {
-  const status = await git(path, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignored=matching'])
-  // Status may collapse a directory ignored as a whole. Include every ignored
-  // file too, so adding one there invalidates a confirmation just like adding
-  // an untracked file. NUL boundaries preserve whitespace in Git paths.
-  const ignored = await git(path, ['ls-files', '--others', '--ignored', '--exclude-standard', '-z'])
-  return createHash('sha256').update(status).update('\0').update(ignored).digest('hex')
 }
 
 /**

@@ -2413,6 +2413,8 @@ discard choice reveals their inventory. The confirm names how many worktrees go.
 Conversations and branches stay; reopening recreates the checkout. Open, pinned and running
 conversations and their shared worktrees stay. A toast counts removals and space
 freed; refused checkouts and their reasons remain in path order in the review dialog.
+What goes is what was shown: a file edited, staged or added since the review keeps
+its checkout, which can be reviewed again.
 **Clear cached previews** asks first and explains that previews are read again
 from the runtime next time. Live and full conversation bodies remain.
 

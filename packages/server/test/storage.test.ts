@@ -261,7 +261,7 @@ test('the removal spy sees force only after Discard or confirmed dirty cleanup; 
   const confirmed = await manager.cleanupPreview(params)
   await manager.cleanupInactive({ ...params, includeDirty: true, inventoryToken: confirmed.inventoryToken })
   assert.equal(calls.at(-1)?.force, true)
-  assert.ok(calls.at(-1)?.expectedInventory)
+  assert.ok(calls.at(-1)?.verifyRemoval)
   const own = join(home, 'person-checkout')
   git(repo, 'worktree', 'add', '-b', 'person-branch', own)
   index.rememberWorktree({ runtime: dirty.pointer.runtime, id: dirty.pointer.sessionId, root: repo, path: own, branch: 'person-branch', state: 'present' })
@@ -270,6 +270,43 @@ test('the removal spy sees force only after Discard or confirmed dirty cleanup; 
   const refused = await manager.cleanupInactive({ ...params, includeDirty: true, inventoryToken: unmanaged.inventoryToken })
   assert.match(refused.refused[0]?.reason ?? '', /not created by HarnessDesk/)
   assert.equal(await exists(own), true)
+})
+
+test('a file edited again after the review keeps its worktree, whatever kind of file it is', async t => {
+  const { create, preview, cleanup, repo } = await fixture(t)
+  await writeFile(join(repo, '.git', 'info', 'exclude'), 'output/\nnode_modules/\n')
+  const edits = { 'tracked.txt': 'changed!\n', 'draft.txt': 'a draft', 'notes/deep/page.txt': 'a page', '.env': 'KEY=one', 'output/run.log': 'line one' }
+  const trees = new Map<string, string>()
+  for (const [file, text] of Object.entries(edits)) {
+    const { tree } = await create(`Edits ${file.replace(/\W+/g, ' ')}`)
+    await mkdir(dirname(join(tree.path, file)), { recursive: true })
+    await writeFile(join(tree.path, file), text)
+    trees.set(file, tree.path)
+  }
+  const { tree: staged } = await create('Staged twice')
+  await writeFile(join(staged.path, 'tracked.txt'), 'staged 1\n'); git(staged.path, 'add', '-A')
+  const { tree: same } = await create('Left alone')
+  await writeFile(join(same.path, 'draft.txt'), 'a draft')
+  await mkdir(join(same.path, 'node_modules', 'some'), { recursive: true }); await writeFile(join(same.path, 'package.json'), '{}')
+  await writeFile(join(same.path, 'node_modules', 'some', 'cache.js'), 'one')
+
+  const shown = await preview()
+  assert.equal(shown.candidates.length, 7)
+  // The same name, state and length: only what is in it is new.
+  for (const [file, text] of Object.entries(edits)) await writeFile(join(trees.get(file)!, file), text.replace(/.$/m, '#'))
+  const blob = execFileSync('git', ['-C', staged.path, 'hash-object', '-w', '--stdin'], { input: 'staged 2\n', encoding: 'utf8' }).trim()
+  git(staged.path, 'update-index', '--cacheinfo', `100644,${blob},tracked.txt`)
+  await writeFile(join(same.path, 'node_modules', 'some', 'cache.js'), 'two')
+
+  const result = await cleanup(shown, true)
+  for (const [file, path] of trees) assert.equal(await exists(join(path, file)), true, `${file} was edited again`)
+  assert.equal(await exists(staged.path), true, 'what is staged is new')
+  assert.equal(await exists(same.path), false, 'a package rewritten by a tool is not the person’s edit')
+  assert.equal(result.removed, 1)
+  assert.deepEqual(result.refused.map(row => row.path).sort(), [...trees.values(), staged.path].sort())
+  for (const row of result.refused) assert.match(row.reason, /changed since you looked/)
+  // Shown again, it goes.
+  assert.equal((await cleanup(await preview(), true)).removed, 6)
 })
 
 test('a shown non-clean checkout is not selected without discard even if it becomes clean', async t => {

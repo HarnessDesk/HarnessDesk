@@ -3,9 +3,10 @@ import { join, resolve, relative, sep } from 'node:path'
 import { findOption, SessionFolderGoneError, type AgentSession, type CeilingControl } from '@harnessdesk/protocol'
 import type { HostParams, HostResult, RuntimeId, SessionBranches, SessionId, SessionReopenFolder, StorageCandidate, StorageKeptWorktree, Worktree } from '@harnessdesk/protocol'
 import { SessionIndex, type TestCheckout, type IndexedWorktree, type SessionWorktreeRecord } from './session-index.js'
-import { assertOwnWorktree, clearHalfRestored, createDetached, testCommitOf, changes, list, remove, restore, repositoryRoot, samePath, shellCheckoutIdentity, worktreeEntryPath, worktreeInventoryKey, worktreeMark, markWorktree, WorktreeDirtyError, branchExists, deleteSessionBranch, sessionBranchFacts, type WorktreeClaim } from './worktree.js'
+import { assertOwnWorktree, clearHalfRestored, createDetached, testCommitOf, changes, list, remove, restore, repositoryRoot, samePath, shellCheckoutIdentity, worktreeEntryPath, worktreeMark, markWorktree, WorktreeDirtyError, branchExists, deleteSessionBranch, sessionBranchFacts, type WorktreeClaim } from './worktree.js'
 import { holdCeiling } from './ceilings/hold.js'
 import { diskBytes } from './storage-walk.js'
+import { worktreeKey } from './worktree-contents.js'
 import { inventory } from './git-worktree.js'
 import { isMissingWorkspaceFileError, measureWorkspaceFolder, readWorkspaceFolder, sameWorkspaceFolder } from './workspace.js'
 import { canonicalPath, pathWithin, worktreePathKey } from './path-identity.js'
@@ -338,9 +339,9 @@ export class SessionWorktrees {
         // Another folder at its path is not this conversation's to offer.
         if (!await assertOwnWorktree(row.path, this.#claim(row)).then(() => true, () => false)) continue
         // Inventory read failure aborts the preview; it never means clean.
-        const key = await worktreeInventoryKey(row.path), pending = await changes(row.path)
+        const key = await worktreeKey(row.path), pending = await changes(row.path)
         const bytes = await diskBytes(row.path)
-        if (key !== await worktreeInventoryKey(row.path)) throw new Error('A worktree changed while reading it. Review again.')
+        if (key !== await worktreeKey(row.path)) throw new Error('A worktree changed while reading it. Review again.')
         const clean = pending.modified === 0 && pending.untracked === 0 && pending.ignoredCount === 0
         inventories.set(row.path, { key, clean })
         candidates.push({ runtime: row.runtime, sessionId: row.id, title: row.title,
@@ -373,12 +374,15 @@ export class SessionWorktrees {
           const pending = await changes(row.path)
           const dirty = pending.modified > 0 || pending.untracked > 0 || pending.ignoredCount > 0
           if (dirty && (approved.clean || !params.includeDirty)) { kept++; continue }
-          const key = await worktreeInventoryKey(row.path)
-          if (dirty && key !== approved.key) throw new Error('The worktree changed since you looked. Review it again.')
+          // What goes is what was shown, to the last edit: asked now, and again as the last look at the files.
+          const asShown = async (): Promise<void> => {
+            if (await worktreeKey(row.path) !== approved.key) throw new Error('The worktree changed since you looked. Review it again.')
+          }
+          if (dirty) await asShown()
           // Count what actually goes now, never the earlier size estimate.
           const bytes = await diskBytes(row.path)
           const result = await this.removeWorktree(row.path, { stateDir: this.stateDir, keepIgnored: true, keepDetached: true,
-            ...(dirty ? { force: true, expectedInventory: approved.key } : {}),
+            ...(dirty ? { force: true, verifyRemoval: asShown } : {}),
             ownedBy: this.#claim(row),
             assertUnused: target => {
               if (!samePath(target, row.path) || !this.#inactive(params, row.path).length) throw new Error('A conversation now uses this worktree.')

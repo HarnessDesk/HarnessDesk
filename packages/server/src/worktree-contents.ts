@@ -57,7 +57,47 @@ const AT_ONCE = 32
 
 class Unreadable extends Error {}
 
-export const worktreeContents = async (path: string, options: { readonly deadlineMs?: number } = {}): Promise<WorktreeContents> => {
+export const worktreeContents = (path: string, options: { readonly deadlineMs?: number } = {}): Promise<WorktreeContents> => read(path, options, readContents)
+
+/**
+ * What of the person's a worktree holds, down to each file's identity, size and
+ * times, so that a file edited again after somebody looked is told from the one
+ * they saw. Packages and build output count by name: tools rewrite them.
+ */
+export const worktreeKey = async (path: string): Promise<string> => {
+  let key = ''
+  const { holds, reason } = await read(path, {}, async (root, disk, signal) => {
+    const contents = await readContents(root, disk, signal)
+    key = await keyOf(root, contents, disk, signal)
+    return contents
+  })
+  if (holds === 'unknown') throw new Error(`The worktree at ${path} could not be checked, because ${reason}.`)
+  return key
+}
+
+const keyOf = async (root: string, contents: WorktreeContents, disk: Disk, signal: AbortSignal): Promise<string> => {
+  const limits = { signal, killSignal: 'SIGKILL' as const, timeout: 0 }
+  // What is staged can differ from the file beside it, and only Git has it.
+  const [head, staged] = await Promise.all([
+    readGit(root, ['rev-parse', 'HEAD'], limits),
+    readGit(root, ['diff', '--cached', '--raw', '--no-abbrev', '--no-renames', '--no-ext-diff', '--no-textconv', '-z'], limits),
+  ])
+  const key = createHash('sha256').update(JSON.stringify([head.stdout, staged.stdout, contents.output]))
+  const add = async (path: string): Promise<void> => {
+    const info = await disk(() => lstat(join(root, path), { bigint: true })).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null
+      throw error
+    })
+    const folder = info?.isDirectory() === true
+    // A folder is its names; its size and times say no more than they do.
+    key.update(JSON.stringify([path, ...!info ? [] : [info.mode, info.dev, info.ino, ...folder ? [] : [info.size, info.mtimeNs, info.ctimeNs]].map(String)]))
+    if (folder) for (const name of (await disk(() => readdir(join(root, path)))).sort()) await add(`${path}/${name}`)
+  }
+  for (const path of new Set([...contents.changed, ...contents.own].map(path => path.replace(/\/$/, '')).sort())) await add(path)
+  return key.digest('hex')
+}
+
+const read = async (path: string, options: { readonly deadlineMs?: number }, work: (root: string, disk: Disk, signal: AbortSignal) => Promise<WorktreeContents>): Promise<WorktreeContents> => {
   const unknown = (reason: string): WorktreeContents => ({ holds: 'unknown', output: [], own: [], changed: [], repository: false, reason })
   const late = 'its files could not be read in time'
   if (rootHeld(path)) return unknown(late)
@@ -75,7 +115,7 @@ export const worktreeContents = async (path: string, options: { readonly deadlin
     return call
   }
   try {
-    const reading = readContents(path, disk, deadline.signal)
+    const reading = work(path, disk, deadline.signal)
     reading.catch(() => {}) // What the stopped work says on its way down has no one to hear it.
     return await Promise.race([reading, ended])
   } catch (error) {
