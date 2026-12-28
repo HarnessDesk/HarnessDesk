@@ -303,6 +303,18 @@ it('names what a kept folder holds of its own, and leaves it out of the batch', 
   expect(button('Discard 1 · 1 KB…')).toBeTruthy()
 })
 
+it('a folder that could not be put back says so, and opens where it is', async () => {
+  const row = { ...summary('moved', 'fake'), worktree: { path: '/synthetic/worktrees/moved', branch: 'harnessdesk/moved', state: 'kept' as const } }
+  const aside = '/synthetic/worktrees/.hd-checking-0123456789abcdef-moved', unread = `its folder could not be put back at /synthetic/worktrees/moved. All its files are in ${aside}`
+  const { store } = await mount([runtime('fake', 'Demo Agent')], { fake: [row] }, {}, async () => ({ modified: false, holdsRepository: false, detached: false, inUse: false, own: [], ownCount: 0, unread, aside, stamp: null }))
+  const reveal = store.revealWorktree = vi.fn(async () => {})
+  const section = container.querySelector('section[aria-label="Kept worktrees"]')!
+  expect(section.querySelector(`[title="${unread}"]`)?.textContent).toBe('Could not be put back')
+  expect(section.querySelector('button[aria-label^="Review"]')).toBeNull()
+  await act(async () => button('Open folder')!.click())
+  expect(reveal).toHaveBeenCalledWith('fake', 'moved')
+})
+
 it('lists a folder a writer and its reader shared once, with both names', async () => {
   const worktree = { path: '/synthetic/worktrees/shared', branch: 'harnessdesk/shared', state: 'kept' as const }
   await mount([runtime('fake', 'Demo Agent')], { fake: [{ ...summary('writer', 'fake'), worktree }, { ...summary('reader', 'fake'), worktree }] }, {}, async () => ({

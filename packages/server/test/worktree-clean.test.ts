@@ -1,0 +1,171 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { delimiter, dirname, join } from 'node:path'
+import { test } from 'node:test'
+
+import { cutOffContents, worktreeContents, worktreeKey } from '../src/worktree-contents.js'
+import { finishRemovals, removalsSettled } from '../src/worktree-removal.js'
+import { bringHome, createDetached, deleteSessionBranch, remove, removeCheckoutsLeftBehind, restore, Worktrees } from '../src/worktree.js'
+import { tempDir } from './scratch.js'
+
+/*
+ * Clean, for a removal nobody is asked about: what is on the disk is what a
+ * checkout would write again, and every commit made there has a name that stays.
+ */
+const real = process.platform === 'darwin' ? execFileSync('xcrun', ['--find', 'git'], { encoding: 'utf8' }).trim()
+  : execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
+process.env['PATH'] = `${dirname(real)}${delimiter}${process.env['PATH'] ?? ''}`
+Object.assign(process.env, { GIT_AUTHOR_NAME: 'Jane Doe', GIT_AUTHOR_EMAIL: 'dev@example.com', GIT_COMMITTER_NAME: 'Jane Doe', GIT_COMMITTER_EMAIL: 'dev@example.com', GIT_CONFIG_NOSYSTEM: '1' })
+const git = (cwd: string, ...args: string[]): string => execFileSync(real, ['-C', cwd, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+const put = (root: string, files: Readonly<Record<string, string | Uint8Array>>): void => {
+  for (const [file, text] of Object.entries(files)) { mkdirSync(dirname(join(root, file)), { recursive: true }); writeFileSync(join(root, file), text) }
+}
+type T = { after(fn: () => Promise<void> | void): void }
+
+/** A worktree of ours. `person` is the text of the person's own Git settings, given the folder everything is in. */
+const fixture = async (t: T, files: Readonly<Record<string, string | Uint8Array>> = {}, person: (base: string) => string = () => '') => {
+  const base = realpathSync(tempDir('hd-clean-')), repo = join(base, 'repo'), state = join(base, 'state'), before = process.env['GIT_CONFIG_GLOBAL']
+  writeFileSync(join(base, 'person'), person(base))
+  process.env['GIT_CONFIG_GLOBAL'] = join(base, 'person')
+  t.after(async () => { await removalsSettled(); if (before === undefined) delete process.env['GIT_CONFIG_GLOBAL']; else process.env['GIT_CONFIG_GLOBAL'] = before })
+  mkdirSync(repo)
+  git(repo, 'init', '-q', '-b', 'main')
+  put(repo, { 'package.json': '{}', 'tracked.txt': 'original\n', '.gitignore': 'dist\n', ...files })
+  git(repo, 'add', '-A'); git(repo, 'commit', '-qm', 'Start')
+  const tree = await new Worktrees(state).create(repo, { name: 'Task' })
+  return { base, repo, state, tree, path: tree.path, entry: join(repo, '.git', 'worktrees', 'task'),
+    commit: (next: Readonly<Record<string, string | Uint8Array>>) => { put(tree.path, next); git(tree.path, 'commit', '-qam', 'Work') },
+    automatic: () => remove(tree.path, { stateDir: state, onlyOutput: true, keepDetached: true }) }
+}
+const STRIP = `[filter "strip"]\n\tclean = sed -e 's/OUTPUT:.*/OUTPUT:/'\n\tsmudge = cat\n`
+
+test('a part of a file that the person’s own filter keeps out of the commits is work, and Git calls the file clean', async t => {
+  const { path, state, commit, automatic } = await fixture(t, { '.gitattributes': '*.ipynb filter=strip\n', 'run.ipynb': 'code\nOUTPUT:\n' }, () => STRIP)
+  assert.equal((await worktreeContents(path)).holds, 'output')
+  commit({ 'run.ipynb': 'better code\nOUTPUT: six hours of results\n' })
+  assert.equal(git(path, 'status', '--porcelain'), '')
+  assert.deepEqual((await worktreeContents(path)).changed, ['run.ipynb'])
+  await assert.rejects(automatic(), /changes that are not committed: run\.ipynb/)
+  await assert.rejects(remove(path, { stateDir: state }), /1 modified file/)
+  await assert.rejects(bringHome(path, { stateDir: state }), /1 modified file/)
+  assert.match(readFileSync(join(path, 'run.ipynb'), 'utf8'), /six hours/)
+  // Without the results it is what a checkout writes, whenever it was saved.
+  commit({ 'run.ipynb': 'even better code\nOUTPUT:\n' })
+  assert.equal((await worktreeContents(path)).holds, 'output')
+})
+
+test('a filter the repository brings itself hides nothing either', async t => {
+  const { repo, path, commit } = await fixture(t, { 'run.ipynb': 'code\nOUTPUT:\n' })
+  put(repo, { '.git/info/attributes': '*.ipynb filter=strip\n' })
+  git(repo, 'config', 'filter.strip.clean', `sed -e 's/OUTPUT:.*/OUTPUT:/'`); git(repo, 'config', 'filter.strip.smudge', 'cat')
+  commit({ 'run.ipynb': 'better code\nOUTPUT: six hours of results\n' })
+  assert.deepEqual((await worktreeContents(path)).changed, ['run.ipynb'])
+})
+
+test('where only a program could tell what a checkout writes, it is not run, and the answer is that it cannot be told', async t => {
+  const { base, path, state, repo, tree, commit } = await fixture(t, { '.gitattributes': '*.bin filter=turn\n', 'a.bin': 'abc\n' }, base =>
+    `[filter "turn"]\n\tclean = tr a-m n-z\n\tsmudge = "echo ran >> '${join(base, 'ran')}'; tr n-z a-m"\n`)
+  const ran = (): boolean => { const yes = existsSync(join(base, 'ran')); rmSync(join(base, 'ran'), { force: true }); return yes }
+  assert.equal(ran(), true, 'the checkout itself runs it')
+  assert.equal(readFileSync(join(path, 'a.bin'), 'utf8'), 'abc\n')
+  assert.equal((await worktreeContents(path)).holds, 'output', 'nobody has written the file since the checkout did')
+  commit({ 'a.bin': 'abd\n' })
+  const read = await worktreeContents(path)
+  assert.deepEqual([read.holds, read.reason], ['unknown', 'only the Git filter of a.bin can tell whether it holds more than the commit'])
+  put(path, { 'dist/.env': 'mine' })
+  assert.deepEqual((await worktreeContents(path)).own, ['a.bin', 'dist/.env'], 'beside something of the person’s own it is named with it')
+  assert.equal(ran(), false)
+  // Put back, the files are the checkout’s own again.
+  await remove(path, { stateDir: state, force: true })
+  await restore(repo, path, tree.branch!, state)
+  assert.equal((await worktreeContents(path)).holds, 'output')
+})
+
+test('line ends, an expanded id and another encoding count when a checkout would write them another way', async t => {
+  const { path, commit } = await fixture(t, { '.gitattributes': '*.txt text eol=lf\n*.id ident\n*.wide text working-tree-encoding=UTF-16LE\n', 'ends.txt': 'one\n', 'my.id': '$Id$\n', 'my.wide': Buffer.from('one\n', 'utf16le') })
+  commit({ 'ends.txt': 'one\r\ntwo\r\n' })
+  assert.equal(git(path, 'status', '--porcelain'), '')
+  assert.deepEqual((await worktreeContents(path)).changed, ['ends.txt'])
+  commit({ 'ends.txt': 'one\ntwo\nthree\n', 'my.id': '$Id: my own note $\nmore\n' })
+  assert.deepEqual((await worktreeContents(path)).changed, ['my.id'])
+  git(path, 'rm', '-q', 'my.id'); commit({ 'my.wide': Buffer.from('one\ntwo\n', 'utf16le') })
+  assert.equal((await worktreeContents(path)).holds, 'output')
+})
+
+test('in a worktree with many files made before there was a note of its checkout, the ones Git converts are still compared', async t => {
+  const { repo, path, entry, commit } = await fixture(t, { ...Object.fromEntries(Array.from({ length: 150 }, (_, at) => [`many/${at}.md`, `${at}\n`])), '.gitattributes': '*.txt text eol=lf\n', 'a b/ends é.txt': 'one\n' })
+  rmSync(join(entry, 'harnessdesk-written'))
+  assert.equal((await worktreeContents(path)).holds, 'output')
+  commit({ 'a b/ends é.txt': 'one\r\ntwo\r\n' })
+  assert.deepEqual((await worktreeContents(path)).changed, ['a b/ends é.txt'])
+  commit({ 'a b/ends é.txt': 'one\nmore\n', 'many/1.md': 'by another program\r\n' })
+  assert.equal((await worktreeContents(path)).holds, 'output')
+  git(repo, 'config', 'core.autocrlf', 'input'); commit({ 'many/2.md': 'ends\r\n' })
+  assert.deepEqual((await worktreeContents(path)).changed, ['many/2.md'])
+})
+
+test('a commit only the worktree’s own history names keeps it; one a branch, a tag, a remote or the branch’s history has does not', async t => {
+  const { repo, path, automatic, state, tree } = await fixture(t)
+  const alone = (text: string): string => {
+    git(path, 'checkout', '-q', '--detach'); put(path, { 'tracked.txt': text }); git(path, 'commit', '-qam', 'Experiment')
+    const sha = git(path, 'rev-parse', 'HEAD')
+    git(path, 'checkout', '-q', tree.branch!)
+    return sha
+  }
+  const sha = alone('an experiment\n'), name = `commit ${sha.slice(0, 10)}`
+  assert.deepEqual((await worktreeContents(path)).own, [name])
+  await assert.rejects(automatic(), new RegExp(`it holds ${name}`))
+  await assert.rejects(bringHome(path, { stateDir: state }), new RegExp(sha.slice(0, 10)))
+  await assert.rejects(remove(path, { stateDir: state }), new RegExp(sha.slice(0, 10)))
+  for (const ref of ['refs/heads/kept', 'refs/tags/kept', 'refs/remotes/origin/kept']) {
+    git(repo, 'update-ref', ref, sha)
+    assert.equal((await worktreeContents(path)).holds, 'output', ref)
+    git(repo, 'update-ref', '-d', ref)
+  }
+  git(repo, 'branch', 'kept', sha)
+  // Ordinary work: a commit made again and one taken back. The branch stays, and its history names both.
+  put(path, { 'tracked.txt': 'work\n' }); git(path, 'commit', '-qam', 'Work'); git(path, 'commit', '-q', '--amend', '-m', 'Better words')
+  put(path, { 'tracked.txt': 'more\n' }); git(path, 'commit', '-qam', 'More'); git(path, 'reset', '-q', '--hard', 'HEAD~1')
+  assert.equal((await worktreeContents(path)).holds, 'output')
+  await automatic()
+  assert.equal(existsSync(path), false)
+})
+
+test('the repository’s settings cannot make an edit or a new name invisible', async t => {
+  for (const [key, value] of [['core.trustctime', 'false'], ['core.checkStat', 'minimal']] as const) {
+    const { repo, path } = await fixture(t), file = join(path, 'tracked.txt')
+    git(repo, 'config', key, value)
+    // A time in the past, so that Git does not look again only because the file is as new as its list.
+    utimesSync(file, 1_700_000_000, 1_700_000_000); git(path, 'add', 'tracked.txt'); git(path, 'status')
+    const before = await worktreeKey(path)
+    writeFileSync(file, 'ORIGINAL\n'); utimesSync(file, 1_700_000_000, 1_700_000_000)
+    assert.equal(lstatSync(file).size, 9)
+    assert.deepEqual((await worktreeContents(path)).changed, ['tracked.txt'], key)
+    assert.notEqual(await worktreeKey(path), before, key)
+  }
+  const { repo, path } = await fixture(t)
+  git(repo, 'config', 'core.ignorecase', 'true')
+  renameSync(join(path, 'tracked.txt'), join(path, 'TRACKED.txt'))
+  assert.ok((await worktreeContents(path)).changed.includes('TRACKED.txt'))
+})
+
+test('reads, removals and the start leave the repository’s own commands alone', async t => {
+  const { base, repo, path, state, tree, entry, automatic } = await fixture(t)
+  const ran = (): string => { const text = existsSync(join(base, 'ran')) ? readFileSync(join(base, 'ran'), 'utf8') : ''; rmSync(join(base, 'ran'), { force: true }); return text }
+  const quiet = (what: string): void => assert.equal(ran(), '', what)
+  writeFileSync(join(base, 'own.sh'), `#!/bin/sh\necho "$1" >> '${join(base, 'ran')}'\n`, { mode: 0o755 })
+  for (const event of ['post-checkout', 'post-index-change', 'reference-transaction', 'pre-commit']) for (const [key, value] of [['event', event], ['command', `${join(base, 'own.sh')} ${event}`]]) git(repo, 'config', `hook.own-${event}.${key}`, value!)
+  git(repo, 'update-ref', 'refs/heads/try', 'HEAD')
+  if (!ran()) return t.skip('this Git has no commands of that kind')
+  await worktreeContents(path); await worktreeKey(path); quiet('the check')
+  const at = git(repo, 'rev-parse', 'HEAD'), check = () => createDetached(repo, { name: `check-${at.slice(0, 12)}`, at, stateDir: state, runCheck: true })
+  await check(); quiet('a checkout for a check is made')
+  assert.equal((await removeCheckoutsLeftBehind(state)).length, 1); quiet('and cleared away at the start')
+  writeFileSync(join(entry, 'locked'), 'initializing'); renameSync(join(entry, 'index'), join(base, 'index'))
+  assert.equal((await cutOffContents({ folder: path, entry })).holds, 'output'); quiet('a half restored folder is looked at')
+  renameSync(join(base, 'index'), join(entry, 'index')); rmSync(join(entry, 'locked'))
+  await automatic(); await finishRemovals(state); quiet('the removal')
+  await deleteSessionBranch(repo, { name: tree.branch! }, { stateDir: state, isSession: () => true }); quiet('the branch goes')
+  assert.equal(git(repo, 'branch', '--list', tree.branch!), '')
+})

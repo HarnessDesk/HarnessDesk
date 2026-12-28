@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { access, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import fsPromises, { access, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -39,8 +39,8 @@ const fixture = async (t: T, runtime = new FakeRuntime()) => {
   execFileSync(real, ['init', '-q', '-b', 'main', repo])
   await put(repo, { 'tracked.txt': 'original\n', 'package.json': '{}', '.gitignore': 'node_modules\ndist\n*.tsbuildinfo\n.env\n*.log\noutput/\n' })
   git(repo, 'add', '.'); git(repo, 'commit', '-qm', 'Start')
-  const desk = () => {
-    const host = new Host({ state: new StateStore(join(home, 'state.json')), builtinAgents: join(home, 'agents'),
+  const desk = (revealPath?: (path: string) => Promise<void>) => {
+    const host = new Host({ ...(revealPath ? { revealPath } : {}), state: new StateStore(join(home, 'state.json')), builtinAgents: join(home, 'agents'),
       libraryHome: join(home, 'library'), logger: new Logger('test', { level: 'error', console: false }) })
     host.register(runtime)
     return host
@@ -372,4 +372,49 @@ process.exit(require('node:child_process').spawnSync(${JSON.stringify(real)}, ar
   const rows = (await again.call('session/index', { archived: 'only' })).data
   assert.deepEqual(trees.map(({ chat }) => rows.find(row => row.id === chat.sessionId)?.worktree?.state), ['removed', 'removed', 'kept'])
   assert.equal(await exists(home), true)
+})
+
+test('a worktree whose folder could not be put back is told where it stands, opens there, and Restore does not pretend', async t => {
+  const { host, hosts, desk, repo, open, state } = await fixture(t), { tree, chat } = await open('Task', PACKAGES), home = dirname(tree.path)
+  const revealed: string[] = [], readdirNow = fsPromises.readdir as unknown as (...args: unknown[]) => Promise<unknown>
+  let made = false
+  t.mock.method(fsPromises, 'readdir', async (...args: unknown[]) => {
+    if (!made && /\.hd-checking-[^/]*\/dist$/.test(String(args[0]))) {
+      made = true
+      await writeFile(join(dirname(String(args[0])), 'tracked.txt'), 'an hour of work\n')
+      await put(tree.path, { 'dist/app.js': 'built again' })
+    }
+    return readdirNow(...args)
+  })
+  const said = await host.call('session/archive', { ...chat, archived: true })
+  const folder = join(home, (await readdir(home)).find(name => name.startsWith('.hd-checking-'))!)
+  assert.equal(said?.aside, folder)
+  assert.ok(said!.warning!.includes(folder) && said!.warning!.includes('tracked.txt'), said!.warning!)
+  assert.equal(await state(chat), 'kept')
+
+  const review = await host.call('session/keptWorktreeReview', chat)
+  assert.deepEqual([review.aside, review.stamp, review.inUse], [folder, null, false])
+  assert.ok(review.unread!.includes('could not be put back'), review.unread!)
+  const [row, ...more] = await host.call('storage/kept', {})
+  assert.deepEqual([more.length, row!.sessionId, row!.path, row!.aside], [0, chat.sessionId, tree.path, folder])
+  assert.deepEqual(await host.call('session/worktreesAside', {}), [{ ...chat, title: row!.title, path: tree.path, folder }])
+  await assert.rejects(host.call('session/revealWorktree', chat), /needs the desktop app/)
+
+  const refused = await host.call('session/archive', { ...chat, archived: false }).then(() => '', (error: Error) => error.message)
+  assert.ok(refused.includes(folder) && refused.includes(tree.path), refused)
+  assert.equal((await host.call('session/index', { archived: 'only' })).data.some(row => row.id === chat.sessionId), true, 'it is still in the archive')
+
+  // The next start says it again, and shows the folder where it is.
+  await host.dispose()
+  const next = desk(path => { revealed.push(path); return Promise.resolve() }); hosts.push(next); await next.start()
+  assert.equal((await next.call('session/worktreesAside', {}))[0]?.folder, folder)
+  await next.call('session/revealWorktree', chat)
+  assert.deepEqual(revealed, [folder])
+
+  await rm(tree.path, { recursive: true })
+  assert.equal(await next.call('session/archive', { ...chat, archived: false }), null)
+  assert.equal(await readFile(join(tree.path, 'tracked.txt'), 'utf8'), 'an hour of work\n')
+  assert.deepEqual(await readdir(home), ['task'])
+  assert.deepEqual(await next.call('session/worktreesAside', {}), [])
+  assert.equal(git(repo, 'worktree', 'list', '--porcelain').includes('locked'), false)
 })

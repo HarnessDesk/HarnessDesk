@@ -693,6 +693,8 @@ export interface StorageCleanupPreview {
 export interface StorageKeptWorktree extends StorageConversation {
   readonly title: string | null
   readonly path: string
+  /** Where its folder stands instead, when it could not be put back at `path`. */
+  readonly aside?: string
   readonly changes?: WorktreeChanges
   readonly reason?: string
 }
@@ -2268,8 +2270,8 @@ export interface HostMethods {
   'session/archive': {
     /** `stop`: end what still runs for it, then do with its worktree what Archive does. It never archives: one that is out of the archive by then is only stopped. */
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly archived: boolean; readonly stop?: boolean }
-    /** Sentences for the notice. `warning`: why its worktree stays. `went`: what went with its worktree. `running`: what goes on unseen, which Stop ends. */
-    result: { readonly warning?: string; readonly went?: string; readonly running?: string } | null
+    /** Sentences for the notice. `warning`: why its worktree stays. `went`: what went with its worktree. `running`: what goes on unseen, which Stop ends. `aside`: where its folder stands, when it could not be put back. */
+    result: { readonly warning?: string; readonly went?: string; readonly running?: string; readonly aside?: string } | null
   }
   /** Archived conversations that still work, or whose terminals still run something. Nothing else on screen shows them. */
   'session/archivedRunning': {
@@ -2294,12 +2296,24 @@ export interface HostMethods {
       readonly ownCount: number
       /** Why it cannot be told what the folder holds. */
       readonly unread?: string
+      /** Where the folder stands instead, when it could not be put back at its own path. */
+      readonly aside?: string
       readonly holdsRepository: boolean
       readonly detached: boolean
       readonly inUse: boolean
       /** Present only when the folder is eligible for batch discard. It says what was seen, and holds until that has changed on the disk. */
       readonly stamp: string | null
     }
+  }
+  /** The kept worktrees whose folder could not be put back at `path`, and where each stands. */
+  'session/worktreesAside': {
+    params: Record<string, never>
+    result: readonly { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly title: string | null; readonly path: string; readonly folder: string }[]
+  }
+  /** Shows a conversation's worktree in the file browser, wherever its folder stands. */
+  'session/revealWorktree': {
+    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }
+    result: null
   }
   /** Discards one the batch may take. One that is gone already is answered as done. */
   'session/discardIgnoredWorktree': {
@@ -4616,7 +4630,7 @@ export type WireNotification =
   | {
       /** What a deferred Remove sweep did with the conversation's worktree: kept it, or removed it with its packages. */
       readonly method: 'session/worktreeKept'
-      readonly params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly message: string }
+      readonly params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly message: string; readonly aside?: string }
     }
   | {
       /**

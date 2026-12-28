@@ -6,7 +6,7 @@ import { delimiter, dirname, join } from 'node:path'
 import { test } from 'node:test'
 
 import { bringHome, clearHalfRestored, list, putBack, remove, restore, Worktrees } from '../src/worktree.js'
-import { finishRemovals, removalsSettled } from '../src/worktree-removal.js'
+import { finishRemovals, putBackAside, removalsSettled, setAsideOf, WorktreeAsideError } from '../src/worktree-removal.js'
 import { worktreeContents } from '../src/worktree-contents.js'
 import { tempDir } from './scratch.js'
 
@@ -242,7 +242,7 @@ test('an edit saved between the look and the rename stays, and the folder with i
 
 test('a program that still has a file open, and saves while it is looked at, keeps the folder', async t => {
   const { state, tree, names } = await fixture(t), file = join(tree.path, 'src', '1.txt')
-  mkdirSync(join(tree.path, 'node_modules')); writeFileSync(join(tree.path, 'node_modules', 'a.js'), 'a')
+  mkdirSync(join(tree.path, 'node_modules', 'a'), { recursive: true }); writeFileSync(join(tree.path, 'node_modules', 'a', 'index.js'), 'a')
   const open = openSync(file, 'r+')
   t.after(() => closeSync(open))
   // After the first look at the packages, so after Git has read the files once.
@@ -266,6 +266,39 @@ test('a folder a program makes again while the old one is looked at is left alon
   assert.equal(readFileSync(join(tree.path, 'notes.md'), 'utf8'), PERSON)
   assert.deepEqual(names(), ['task'])
   assert.equal(listed(), false)
+})
+
+test('a folder that cannot be put back is said to be where it is, and every start tries and says it again', async t => {
+  const { repo, state, tree, names, whole } = await fixture(t), entry = join(repo, '.git', 'worktrees', 'task')
+  mkdirSync(join(tree.path, 'node_modules'))
+  const readdir = fsPromises.readdir as unknown as (...args: unknown[]) => Promise<unknown>
+  let made = false
+  t.mock.method(fsPromises, 'readdir', async (...args: unknown[]) => {
+    if (!made && /\.hd-checking-[^/]*\/node_modules$/.test(String(args[0]))) {
+      made = true
+      writeFileSync(join(dirname(String(args[0])), 'node_modules', 'notes.txt'), 'mine')
+      mkdirSync(join(tree.path, 'node_modules'), { recursive: true }) // A watcher makes the folder it knew again.
+    }
+    return readdir(...args)
+  })
+  const error = await remove(tree.path, { stateDir: state, onlyOutput: true, keepDetached: true }).then(() => assert.fail('removed'), (error: unknown) => error as WorktreeAsideError)
+  const folder = join(dirname(tree.path), names().find(name => name.startsWith('.hd-checking-'))!)
+  assert.ok(error instanceof WorktreeAsideError, String(error))
+  assert.equal(error.folder, folder)
+  assert.ok(error.message.includes('notes.txt') && error.message.includes(tree.path) && error.message.includes(folder), error.message)
+  assert.equal(existsSync(join(entry, 'locked')), true, 'so that Git’s clean-up leaves its entry')
+  assert.equal(await setAsideOf(tree.path), folder)
+  for (let start = 0; start < 2; start++) {
+    assert.deepEqual(await finishRemovals(state), { removed: [], restored: [] })
+    assert.equal(existsSync(join(entry, 'locked')), true)
+  }
+  await assert.rejects(putBackAside(tree.path), (error: unknown) => error instanceof WorktreeAsideError && error.folder === folder)
+  rmSync(tree.path, { recursive: true })
+  await putBackAside(tree.path)
+  assert.equal(await setAsideOf(tree.path), null)
+  assert.equal(existsSync(join(entry, 'locked')), false)
+  whole()
+  assert.equal(readFileSync(join(tree.path, 'node_modules', 'notes.txt'), 'utf8'), 'mine')
 })
 
 test('Git’s settings cannot point the look at another folder', async t => {

@@ -1943,6 +1943,8 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'session/worktreePreview': shape({ runtime: isString, sessionId: isString }),
   'session/restoreWorktree': shape({ runtime: isString, sessionId: isString }),
   'session/keptWorktreeReview': shape({ runtime: isString, sessionId: isString }),
+  'session/worktreesAside': shape({}),
+  'session/revealWorktree': shape({ runtime: isString, sessionId: isString }),
   'session/discardIgnoredWorktree': shape({ runtime: isString, sessionId: isString, stamp: isString }),
   'session/discardWorktreeStatus': shape({ runtime: isString, sessionId: isString, path: isString }),
   'session/discardWorktree': shape({ runtime: isString, sessionId: isString, stamp: isString }),

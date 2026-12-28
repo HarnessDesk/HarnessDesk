@@ -174,7 +174,7 @@ const entryOf = (key: string, value: string | null): string => {
  * none of the repository's filter definitions: the ones it may use are the
  * person's own (`userFilters`), added by `withView`.
  */
-const sanitizedConfig = (settings: readonly Setting[]): string => settings.map(({ key, value }) => {
+const sanitizedConfig = (settings: readonly Setting[], commands: boolean): string => settings.map(({ key, value }) => {
   const first = key.indexOf('.')
   const last = key.lastIndexOf('.')
   const section = key.slice(0, first).toLowerCase()
@@ -183,6 +183,8 @@ const sanitizedConfig = (settings: readonly Setting[]): string => settings.map((
     if (key.slice(first + 1, last).includes('=')) throw new Error('This git filter name cannot be disabled for an automatic read.')
     return ''
   }
+  // Reads leave the repository's own commands alone.
+  if (section === 'hook' && !commands) return ''
   if (section === 'include' || section === 'includeif' || key.toLowerCase() === 'extensions.worktreeconfig') return ''
   return entryOf(key, value)
 }).join('')
@@ -292,7 +294,7 @@ const commonDirOf = async (entry: string): Promise<string> => {
  */
 const withView = async <T>(
   cwd: string, options: ReadOptions, consume: (view: View) => Promise<T>,
-  via: { readonly trusted?: Trusted; readonly materialize?: boolean } = {},
+  via: { readonly trusted?: Trusted; readonly materialize?: boolean; readonly commands?: boolean } = {},
 ): Promise<T> => {
   const { entry } = options
   const original = (args: readonly string[]) => exec('git', [
@@ -308,7 +310,7 @@ const withView = async <T>(
     via.trusted ?? userFilters(cwd, options),
   ])
   const settings = settingsOf(listed)
-  const config = sanitizedConfig(settings) + trustedConfig(trusted, via.materialize === true)
+  const config = sanitizedConfig(settings, via.commands === true) + trustedConfig(trusted, via.materialize === true)
   const home = await mkdtemp(join(tmpdir(), 'hd-git-read-'))
   try {
     await writeFile(join(home, 'config'), config, { mode: 0o600 })
@@ -333,8 +335,10 @@ const withView = async <T>(
     })
     const argv = (args: readonly string[]) => [
       '-C', cwd, `--git-dir=${home}`, `--work-tree=${root}`, ...HARDENED_GIT_CONFIG, '-c', 'core.bare=false',
-      // Kept for the folder's old name, Git warns that it cannot use it.
-      ...(entry ? ['-c', 'core.untrackedCache=false'] : []), ...args,
+      // What tells an edited file from an untouched one is not the repository's to choose.
+      '-c', 'core.trustctime=true', '-c', 'core.checkStat=default',
+      // Kept for the folder's old name, Git warns that it cannot use the cache. A name in other letters is another name.
+      ...(entry ? ['-c', 'core.untrackedCache=false', '-c', 'core.ignorecase=false'] : []), ...args,
     ]
     const timeout = options.timeout ?? 20_000
     return await consume({ root: root!, gitDir: dir!, settings, trusted, command: args => ({ argv: argv(args), env }), run: async (args, input, extra) => {
@@ -462,7 +466,7 @@ const refuseLiteralDrivers = async (view: View, paths: readonly Buffer[], scratc
 
 /** Validate and optionally materialize a tree using one private configuration and index. */
 export const automaticCheckout = async (
-  cwd: string, revision: string, options: ReadOptions & { readonly materialize?: boolean } = {},
+  cwd: string, revision: string, options: ReadOptions & { readonly materialize?: boolean; /** The person asked for this one, and what they set up for it runs. */ readonly commands?: boolean } = {},
 ): Promise<{ readonly at: string; readonly config: readonly string[] }> => {
   const scratch = await mkdtemp(join(tmpdir(), 'hd-checkout-index-'))
   const index = join(scratch, 'index')
@@ -481,7 +485,7 @@ export const automaticCheckout = async (
         finally { await rm(lock, { force: true }) }
       }
       return { at, config: HARDENED_GIT_CONFIG }
-    }, { materialize: options.materialize === true })
+    }, { materialize: options.materialize === true, commands: options.commands === true })
   } finally {
     await rm(scratch, { recursive: true, force: true })
   }
@@ -605,24 +609,29 @@ export const readGit = async (cwd: string, args: readonly string[], options: Rea
 export interface CheckoutReader {
   readonly root: string
   readonly gitDir: string
+  /** Every setting as Git has it for this checkout, the repository's own filters included. */
+  readonly settings: readonly Setting[]
+  /** For a command that converts a file: as a checkout would, but starting no program for it. */
+  readonly programsOff: readonly string[]
   /** The output of one command. A status looks into submodules as `readGit` does. */
-  run(args: readonly string[]): Promise<string>
+  run(args: readonly string[], input?: string): Promise<string>
   fields(args: readonly string[], onField: (field: string) => void): Promise<void>
-  stream(args: readonly string[], onData: ChunkReader): Promise<void>
+  stream(args: readonly string[], onData: ChunkReader, input?: Buffer): Promise<void>
   command: View['command']
 }
 
 export const readCheckout = <T>({ folder, entry }: Checkout, options: Omit<ReadOptions, 'entry'>, work: (git: CheckoutReader) => Promise<T>): Promise<T> => {
   const own = { ...options, entry }
   return withView(folder, own, view => work({
-    root: view.root, gitDir: view.gitDir, command: view.command,
-    run: async args => (args[commandAt(args)] === 'status' ? await statusInView(view, args, own, new Set()) : await view.run(args)).stdout,
+    root: view.root, gitDir: view.gitDir, command: view.command, settings: view.settings,
+    programsOff: [...new Set(view.trusted.settings.map(({ name }) => name))].flatMap(name => ['-c', `filter.${name}.smudge=`, '-c', `filter.${name}.process=`]),
+    run: async (args, input) => (args[commandAt(args)] === 'status' ? await statusInView(view, args, own, new Set()) : await view.run(args, input)).stdout,
     fields: async (args, onField) => {
       const fields = nulFields(field => onField(field.toString('utf8')))
       await view.stream(args, fields.push)
       if (!fields.ended()) throw new Error('Git ended its listing in the middle of a record.')
     },
-    stream: (args, onData) => view.stream(args, onData),
+    stream: (args, onData, input) => view.stream(args, onData, input ? { input } : {}),
   }))
 }
 

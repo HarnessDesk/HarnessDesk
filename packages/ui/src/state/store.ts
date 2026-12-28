@@ -2474,7 +2474,10 @@ export class AppStore {
           const { incident, key, resolvedByReply } = notification.params
           this.#carryOnChanged(incident, key, undefined, resolvedByReply)
         }
-        if (notification.method === 'session/worktreeKept') this.resultNotice('info', notification.params.message)
+        if (notification.method === 'session/worktreeKept') {
+          const { runtime, sessionId, message, aside } = notification.params
+          this.resultNotice(aside ? 'warning' : 'info', message, aside ? this.#openFolder(runtime, sessionId) : undefined)
+        }
         if (notification.method === 'person/notice') {
           this.#personNotice(notification.params.notice)
         }
@@ -2622,7 +2625,7 @@ export class AppStore {
           this.seatCarryOn.reset()
         } else {
           this.#patch({ status })
-          if (previous !== 'open') { void this.#restoreFailedStarts(); void this.#readArchivedRunning() }
+          if (previous !== 'open') { void this.#restoreFailedStarts(); void this.#readArchivedRunning(); void this.#readAside() }
           if (previous === 'reconnecting') {
             this.#invalidateFlowCatalog()
             void this.#negotiateClock()
@@ -3851,6 +3854,31 @@ export class AppStore {
       .catch(error => this.resultNotice('error', describe(error)))
   }
 
+  /** Shows a conversation's worktree in the file browser, wherever its folder stands. */
+  async revealWorktree(runtime: RuntimeId, sessionId: SessionId): Promise<void> {
+    try {
+      await this.transport.request('session/revealWorktree', { runtime, sessionId })
+    } catch (error) {
+      this.resultNotice('error', describe(error))
+    }
+  }
+
+  #openFolder(runtime: RuntimeId, id: SessionId): NoticeAction {
+    return { label: 'Open folder', run: () => void this.revealWorktree(runtime, id) }
+  }
+
+  readonly #asideSaid = new Set<string>()
+  /** Worktrees whose folder could not be put back, also at the last start. Said once in a window. */
+  async #readAside(): Promise<void> {
+    const rows = await this.transport.request('session/worktreesAside', {}).catch(() => null)
+    if (!Array.isArray(rows)) return
+    for (const { runtime, sessionId, title, path, folder } of rows as HostResult<'session/worktreesAside'>) {
+      if (this.#asideSaid.has(folder)) continue
+      this.#asideSaid.add(folder)
+      this.resultNotice('warning', `The worktree${title ? ` of “${title}”` : ''} could not be put back at ${path}, because something else stands there. All its files are in ${folder}.`, this.#openFolder(runtime, sessionId))
+    }
+  }
+
   /** Shows a folder in the OS file browser. The desktop shell supplies the hand-off. */
   async revealWorkspace(path: string): Promise<void> {
     try {
@@ -3943,13 +3971,15 @@ export class AppStore {
     sessions: readonly SessionSummary[], canArchive: (row: SessionSummary) => boolean = () => true,
   ): Promise<boolean> {
     const done: SessionSummary[] = [], running: SessionSummary[] = []
+    const aside: { readonly summary: SessionSummary; readonly said: string }[] = []
     let kept = 0, went = 0
     let archiveReadFailure: string | undefined
     const one = async (summary: SessionSummary): Promise<void> => {
       if (!canArchive(summary)) return
       try {
         const outcome = await this.#archive(summary.runtime, summary.id)
-        if (outcome?.warning) kept++
+        if (outcome?.aside) aside.push({ summary, said: outcome.warning! })
+        else if (outcome?.warning) kept++
         if (outcome?.went) went++
         if (outcome?.running) running.push(summary)
         this.#changeHistory([{ ...summary, archived: true }])
@@ -3982,6 +4012,7 @@ export class AppStore {
       label: 'Undo',
       run: () => this.#undoArchived(subject),
     }, this.#inArchive(done.length), subject, running.length === 0 ? undefined : { label: 'Stop', run: () => void this.#stopArchived(running.map(nameOf), this.#stillArchived(subject)) })
+    for (const { summary, said } of aside) this.resultNotice('warning', said, this.#openFolder(summary.runtime, summary.id))
     if (running.length) void this.#readArchivedRunning()
     return failed === 0
   }
@@ -7003,7 +7034,7 @@ export class AppStore {
   #sayArchived(label: string | undefined, id: SessionId, owner: RuntimeId, result: HostResult<'session/archive'>): void {
     const subject = `archived:${sessionKey(owner, id)}`, one = { runtime: owner, id, label }
     this.#aboutArchived(subject, [one])
-    this.resultNotice('info', [label ? `Archived "${label}".` : 'Archived.', result?.running, result?.warning, result?.went].filter(Boolean).join(' '), {
+    this.resultNotice('info', [label ? `Archived "${label}".` : 'Archived.', result?.running, result?.warning, result?.went].filter(Boolean).join(' '), result?.aside ? this.#openFolder(owner, id) : {
       label: 'Undo',
       run: () => void this.unarchiveSession(id, owner),
     }, this.#inArchive(), subject, result?.running ? { label: 'Stop', run: () => void this.#stopArchived([one], this.#stillArchived(subject)) } : undefined)
@@ -7111,7 +7142,8 @@ export class AppStore {
       if (result?.warning) this.resultNotice('info', result.warning)
       return true
     } catch (error) {
-      this.resultNotice('error', describe(error))
+      const aside = (error as { code?: unknown } | null)?.code === 'worktreeAside'
+      this.resultNotice('error', describe(error), aside ? this.#openFolder(owner, id) : undefined)
       return false
     }
   }

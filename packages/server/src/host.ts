@@ -16416,11 +16416,11 @@ export class Host {
         if (!this.#sessionIndex.isRemoved(row.runtime, row.id)) continue
         this.#sessionIndex.forgetStartCommit(row.runtime, row.id)
         await endIdleTerminals(this.#context, row.runtime, row.id)
-        const { warning, went } = await this.#sessionWorktrees.cleanup(row.runtime, row.id)
+        const { warning, went, aside } = await this.#sessionWorktrees.cleanup(row.runtime, row.id)
         // Said long after Remove, so it names the conversation: nothing on screen does any more.
         const title = this.#sessionTitle(row.runtime, row.id)
         const message = warning ?? (title ? went?.replace('Its worktree', `The worktree of “${title}”`) : went)
-        if (message) this.#push({ method: 'session/worktreeKept', params: { runtime: row.runtime, sessionId: row.id, message } })
+        if (message) this.#push({ method: 'session/worktreeKept', params: { runtime: row.runtime, sessionId: row.id, message, ...(aside ? { aside } : {}) } })
       }
     })().finally(() => { this.#removalSweepWork = null })
     return this.#removalSweepWork

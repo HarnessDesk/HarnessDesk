@@ -293,20 +293,42 @@ or it cannot be told, and why.
   add to it, because an agent can write in the project.
 - **Everything else is the person's own**, and is named: `.env`, logs, a folder
   of pictures, any name we do not know.
-- **Build output is read through.** An `.env*`, a key or certificate, a
-  database or a copy of one (`.bak`, `.old`), a repository, an installer or an
-  archive inside it is the person's own. So is a file with env, key, secret,
-  token or credential as a word of its name (`prod.env`, `api-token.txt`), or in
-  a folder named so, and a `.md` or `.txt` directly in `.venv`. Code named after
-  what it does is not (`token.js`, `env.d.ts`, what Cargo names after the crate
-  `env_logger`), nor the compressed copy a web build makes of a page or script
-  (`index.js.gz`): with those on the list many projects would keep every
-  worktree. `node_modules` is looked at on top only, for a repository, a patch being
-  written (`.pnpm_patches`) and files put there. Two kinds of file with such a
-  name are shown to be a tool's: the database and entitlements a Swift build
-  writes for itself, at the exact places it writes them, and a file in `.venv`
-  that is byte for byte the one the package's own record lists. Without these,
-  no `.build` and no `.venv` would ever count.
+- **Build output is read through, and only what a build writes goes**
+  (`worktree-output.ts`). That is a kind of file that compilers and bundlers write
+  (code and its maps, styles, pages, JSON, fonts, compiled code), a picture with a
+  bundler's hash in its name, a file in a place only the tool writes in (Swift's
+  index and intermediates, Cargo's fingerprints), an empty file, or a file that is
+  byte for byte one Git has. Everything else in there is named: notes, a table of
+  results, a screenshot, a script, settings, a database, an archive, a repository.
+  It was the other way round at first, a list of names that keep a folder, and
+  `passwords.txt`, `.npmrc` and `service-account.json` were not on it.
+- **A name that says secret is not output because of its ending.** With env, secret,
+  password, token, credential, key or account in its name or its folder's, a file
+  goes only when it is code and a source of the same name is tracked: `token.js`
+  beside a tracked `token.ts` goes, `secrets.js` without one is named. The name alone
+  used to decide that `token.js` is code. Asked of 269 real worktrees of this project,
+  the rule kept one for its build output, over a file Apple's tools had left there.
+- `node_modules` is looked at on top only, for a repository, a patch being written
+  (`.pnpm_patches`) and files put there. `.venv` holds packages with files of any
+  kind, so there the names decide, and a file with such a name counts as a package's
+  when it is byte for byte the one the package's own record lists.
+- **Clean is what a checkout would write again** (`worktree-written.ts`), and not what
+  Git calls clean. Git compares what it would commit. A filter that strips the results
+  from a notebook makes six hours of them invisible, and an Undo brings the notebook
+  back without them. Line ends, an expanded id and another encoding are the same
+  question. So files written since the checkout are compared with what a checkout
+  writes, converted as Git does it and without starting a program. Where only the
+  filter's program could tell, the answer is that it cannot be told. When a checkout
+  of ours ends, the time is noted in Git's entry, so what nobody has touched since is
+  not compared. A time of change cannot be set back, unlike the time in the file.
+- **Its own commits count.** One made without a branch and left again is named only by
+  the worktree's own history, which goes with it. Such a commit keeps the folder and is
+  named. The other way was a ref of ours that Undo would bring back: more to keep, more
+  to clean up, and commits nobody asked for in every list of the project. The history of
+  the branch stays with the branch, so a commit made again with better words does not
+  keep anything, and Git is asked only when something is left after that.
+- **What tells an edit from no edit is ours to set**, and not the repository's: times and
+  the letters of a name count in full. Reads leave the repository's own commands alone.
 - **What Git keeps quiet about is asked for**: a repository inside a tracked
   folder, files in a submodule's folder, a file Git was told not to look at.
 - **Not known means own.** A read that fails, a list cut short, a warning from
@@ -399,6 +421,12 @@ characters of Git's progress.
 - **It goes back when anything is found, or Git refuses**, and the message says so.
   When the rename itself fails (a folder in use on Windows), nothing was touched.
   Where a program has made the old folder again meanwhile, that one is left alone.
+- **When it cannot go back, everybody says where it is.** That same program can stand in
+  the way of a folder that stays. Then all the work is under our name for it, while
+  Archive said it was kept, the list called it no worktree of this conversation, and
+  Restore opened the program's empty folder and reported success. Now the notice, the row
+  in Archive, Storage and every start name the folder and open it, Restore refuses until
+  the place is free and then puts it back first, and Git's entry stays locked.
 - **What was cut off is settled at the next start**, before anything looks at
   these folders. Only a folder with the second name was judged, so only that one
   is ever deleted, and only when its entry is gone. Every other gets its own

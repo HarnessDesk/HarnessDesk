@@ -18,7 +18,7 @@ const preview: StorageCleanupPreview = { inventoryToken: 'confirmed', cleanBytes
   { runtime: info.id, sessionId: sessionId('dirty'), title: 'Kept task', path: '/preview/worktrees/dirty', bytes: 1024, changes: { ...changes, ignoredCount: 1, ignored: ['.env'] }, clean: false },
 ] }
 let root: Root, box: HTMLDivElement, request: ReturnType<typeof vi.fn>, notice: ReturnType<typeof vi.fn>, openDestination: ReturnType<typeof vi.fn>, waiting: Promise<never> | null = null
-let snapshot: AppSnapshot
+let snapshot: AppSnapshot, mounted: AppStore
 let listener: (usage: StorageUsage) => void
 const button = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('button')].filter(el => el.textContent?.trim() === name).at(-1)!
 const mount = async (reading = usage) => {
@@ -34,6 +34,7 @@ const mount = async (reading = usage) => {
   snapshot = { ...emptySnapshot(), runtimes: [info] }
   const own = { getSnapshot: () => snapshot, subscribe: () => () => {},
     subscribeStorageUsage: (fn: typeof listener) => { listener = fn; return () => {} }, notice, openDestination, transport: { request } } as unknown as AppStore
+  mounted = own
   await act(async () => root.render(<StoreProvider store={own}><StorageSection /></StoreProvider>))
 }
 beforeEach(() => { box = document.createElement('div'); document.body.append(box); root = createRoot(box) })
@@ -71,6 +72,17 @@ it('opens the kept worktrees in Archive from their count', async () => {
   expect([...box.querySelectorAll('button')].filter(el => el.textContent?.trim() === 'Review…')).toHaveLength(1)
   await act(async () => button('Show in Archive').click())
   expect(openDestination).toHaveBeenCalledWith({ kind: 'settings', route: { kind: 'section', section: 'archive', focus: 'kept-worktrees' } })
+})
+it('shows where a worktree stands that could not be put back, and opens it there', async () => {
+  const aside = '/preview/worktrees/.hd-checking-0123456789abcdef-moved', revealWorktree = vi.fn(async () => {})
+  waiting = Promise.resolve([{ runtime: info.id, sessionId: sessionId('moved'), title: 'Moved task', path: '/preview/worktrees/moved', aside, reason: `Its folder could not be put back at /preview/worktrees/moved. All its files are in ${aside}.` }]) as never
+  await mount()
+  Object.assign(mounted, { revealWorktree })
+  expect(box.textContent).toContain('Could not be put back')
+  expect(box.querySelector(`span[title="${aside}"]`)).not.toBeNull()
+  expect(button('Discard worktree…')).toBeUndefined()
+  act(() => button('Open folder').click())
+  expect(revealWorktree).toHaveBeenCalledWith(info.id, 'moved')
 })
 it('offers no review when nothing is kept', async () => {
   await mount({ ...usage, worktrees: { ...usage.worktrees, kept: 0 } })

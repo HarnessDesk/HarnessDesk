@@ -12,6 +12,7 @@ import { inventory } from './git-worktree.js'
 import { isMissingWorkspaceFileError, measureWorkspaceFolder, readWorkspaceFolder, sameWorkspaceFolder } from './workspace.js'
 import { canonicalPath, pathWithin, worktreePathKey } from './path-identity.js'
 import { access, lstat, realpath, stat } from './plain-fs.js'
+import { putBackAside, setAsideOf, WorktreeAsideError } from './worktree-removal.js'
 
 /** Folders looked into, or removed, at the same time. Each is a few Git programs and a walk; half the processors stay with the person. */
 const AT_ONCE = Math.min(6, Math.max(2, Math.floor(availableParallelism() / 2)))
@@ -29,7 +30,7 @@ const atMost = (most: number) => {
 const OWN_SHOWN = 20
 
 /** What became of a conversation's worktree, in sentences for a notice. */
-export interface WorktreeCleanup { readonly warning?: string; readonly went?: string }
+export interface WorktreeCleanup { readonly warning?: string; readonly went?: string; /** Where its folder stands, when it could not be put back. */ readonly aside?: string }
 const kept = (why: string): WorktreeCleanup => ({ warning: `The session’s separate copy of the project was kept, because ${why}.` })
 
 /** A conversation, as a worktree's mark names it. */
@@ -254,7 +255,7 @@ export class SessionWorktrees {
     return this.#serial(async () => {
       await this.#remember(runtime, id).catch(() => {})
       const record = this.index.worktree(runtime, id)
-      if (!record || record.state === 'removed') return
+      if (!record || record.state === 'removed' || await setAsideOf(record.path)) return
       if (!await access(record.path).then(() => true, () => false)) this.index.worktreeState(record.path, 'removed')
     })
   }
@@ -272,6 +273,7 @@ export class SessionWorktrees {
         }
         return {}
       }
+      try { await putBackAside(record.path) } catch (error) { return this.#aside(record.path, error) }
       // Removed by hand while the conversation stayed (History › Worktrees ›
       // Remove): nothing is left to keep, and the branch is, so it is in the
       // state Archive itself would leave, and a return puts it back.
@@ -301,6 +303,7 @@ export class SessionWorktrees {
         return removed.packages ? { went: `Its worktree was removed with its packages and build output${merged || !removed.branch ? '' : '; the branch stays'}.` } : {}
       } catch (error) {
         // Git failures, unreadable folders and what is the person's own all keep the verb successful.
+        if (error instanceof WorktreeAsideError) return this.#aside(record.path, error)
         this.index.worktreeState(record.path, 'kept')
         const because = error instanceof WorktreeHeldError ? `, because ${whyKept(error.contents)}` : ''
         return { warning: `The session’s separate copy of the project was kept${because}. Check it in Archive on the computer before deleting it.` }
@@ -308,6 +311,32 @@ export class SessionWorktrees {
     }).finally(() => {
       if (this.index.isDeleted(runtime, id)) this.index.forgetTest(runtime, id)
     })
+  }
+
+  /** Its folder is under one of our names and cannot go back yet. It is kept, and the person is told where it is. */
+  #aside(path: string, error: unknown): WorktreeCleanup {
+    this.index.worktreeState(path, 'kept')
+    return { warning: error instanceof Error ? error.message : String(error), ...(error instanceof WorktreeAsideError ? { aside: error.folder } : {}) }
+  }
+
+  /** The kept worktrees whose folder stands under another name (`session/worktreesAside`). */
+  async aside(): Promise<HostResult<'session/worktreesAside'>> {
+    const found = new Map<string, HostResult<'session/worktreesAside'>[number]>()
+    for (const row of this.index.storageWorktrees()) {
+      if (row.state !== 'kept' || found.has(row.path)) continue
+      const folder = await setAsideOf(row.path)
+      if (folder) found.set(row.path, { runtime: row.runtime, sessionId: row.id, title: row.title, path: row.path, folder })
+    }
+    return [...found.values()]
+  }
+
+  /** Where the folder of a conversation's worktree stands now. */
+  async whereIs(runtime: RuntimeId, id: SessionId): Promise<string> {
+    const record = this.index.worktree(runtime, id)
+    if (!record || record.state === 'removed') throw new Error('That conversation has no worktree.')
+    const folder = await setAsideOf(record.path) ?? await worktreeEntryPath(record.path)
+    if (!await lstat(folder).then(info => info.isDirectory(), () => false)) throw new Error(`There is no folder at ${folder}.`)
+    return folder
   }
 
   /**
@@ -368,11 +397,15 @@ export class SessionWorktrees {
 
   kept(): Promise<readonly StorageKeptWorktree[]> {
     return this.#serial(async () => {
-      const rows = this.index.storageWorktrees().filter(row => row.state === 'kept' && row.hidden)
+      const aside = new Map((await this.aside()).map(({ path, folder }) => [path, folder]))
+      // The archive lists its own. One whose folder could not be put back is here as well, where space is looked for.
+      const rows = this.index.storageWorktrees().filter(row => row.state === 'kept' && (row.hidden || aside.has(row.path)))
       const seen = new Set<string>(), result: StorageKeptWorktree[] = []
       for (const row of rows) {
         if (seen.has(row.path)) continue
         seen.add(row.path)
+        const folder = aside.get(row.path)
+        if (folder) { result.push({ runtime: row.runtime, sessionId: row.id, title: row.title, path: row.path, aside: folder, reason: `Its folder could not be put back at ${row.path}. All its files are in ${folder}.` }); continue }
         try { await assertOwnWorktree(row.path, this.#claim(row)); result.push({ runtime: row.runtime, sessionId: row.id, title: row.title, path: row.path, changes: await changes(row.path) }) }
         catch (error) { result.push({ runtime: row.runtime, sessionId: row.id, title: row.title, path: row.path, reason: error instanceof Error ? error.message : String(error) }) }
       }
@@ -483,6 +516,9 @@ export class SessionWorktrees {
       const record = this.index.worktree(runtime, id)
       if (!record) return {}
       if (record.state === 'removed') return this.#putBack(runtime, id, record, check)
+      // It never opens in what else stands there, and says so instead of opening.
+      await putBackAside(record.path)
+      check()
       const test = this.test(runtime, id)
       if (test) {
         await this.verifyTest(test, reopen?.cwd ?? record.path)
@@ -538,6 +574,7 @@ export class SessionWorktrees {
       check()
       const record = this.index.worktree(runtime, id)
       if (!record) throw new Error('This conversation has no worktree of its own to recreate.')
+      if (record.state !== 'removed') await putBackAside(record.path)
       if (record.state !== 'removed' && await access(record.path).then(() => true, () => false)) {
         throw new Error('The worktree is already there. Reopen the conversation to carry on.')
       }
@@ -682,6 +719,8 @@ export class SessionWorktrees {
 
   async reviewKept(runtime: RuntimeId, id: SessionId): Promise<HostResult<'session/keptWorktreeReview'>> {
     const record = this.#archivedKept(runtime, id)
+    const aside = await setAsideOf(record.path)
+    if (aside) return { modified: false, own: [], ownCount: 0, unread: `its folder could not be put back at ${record.path}. All its files are in ${aside}`, aside, holdsRepository: false, detached: false, inUse: false, stamp: null }
     // Asked at every visit, not kept with the reading: another worktree can be put at its path since.
     await assertOwnWorktree(record.path, this.#folderClaim(record))
     // Asked again means looked again. Nothing read before is answered with.

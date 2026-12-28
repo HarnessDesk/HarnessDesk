@@ -137,9 +137,10 @@ export const StorageSection = () => {
     </Rows>
     {!!kept?.length && <>
       <SectionHead level="label" name="Kept worktrees" />
-      <Rows>{kept.map(row => <Row key={row.path} title={<span title={inventoryTitle(row)}>{sessionLabel(row.title, null)}</span>} control={<>
-        <RowValue><span title={row.path}><MiddleTruncate>{row.path}</MiddleTruncate></span></RowValue>
-        <Button variant="outline" size="sm" title={row.reason ?? 'Review the inventory before discarding this worktree'} onClick={() => setDiscarding(row)}>Discard worktree…</Button>
+      <Rows>{kept.map(row => <Row key={row.path} title={<span title={inventoryTitle(row)}>{sessionLabel(row.title, null)}</span>} titleChip={row.aside ? <Chip size="sm" tone="warning" title={row.reason}>Could not be put back</Chip> : undefined} control={<>
+        <RowValue><span title={row.aside ?? row.path}><MiddleTruncate>{row.aside ?? row.path}</MiddleTruncate></span></RowValue>
+        {row.aside ? <Button variant="outline" size="sm" onClick={() => void store.revealWorktree(row.runtime, row.sessionId)}>Open folder</Button>
+          : <Button variant="outline" size="sm" title={row.reason ?? 'Review the inventory before discarding this worktree'} onClick={() => setDiscarding(row)}>Discard worktree…</Button>}
       </>} />)}</Rows>
     </>}
     {usage && (usage.snapshots.count > 0 || usage.snapshots.error) && <>

@@ -255,6 +255,43 @@ it('says where an archived conversation went, with Undo and a link there (round 
   expect(open).toHaveBeenCalledWith({ kind: 'settings', route: { kind: 'section', section: 'archive', focus: null } })
 })
 
+it('says where a worktree stands that could not be put back, and opens it there', async () => {
+  const folder = '/desk/worktrees/repo/.hd-checking-0123456789abcdef-one', opens = () => {
+    const { action } = store.getSnapshot().notices.at(-1)!
+    expect(action?.label).toBe('Open folder')
+    request.mockClear(); action!.run()
+    expect(request).toHaveBeenCalledWith('session/revealWorktree', { runtime, sessionId: 'one' })
+  }
+  const said = `The folder could not be put back at /desk/worktrees/repo/one: Something else stands there now. All its files are in ${folder}.`
+  let known: unknown[] = []
+  request.mockImplementation((async (method: HostMethodName, params: { archived?: boolean }) => {
+    if (method === 'session/worktreesAside') return known
+    if (method === 'session/archive' && !params.archived) throw Object.assign(new Error(said), { code: 'worktreeAside' })
+    return method === 'session/archive' ? { warning: said, aside: folder } : null
+  }) as never)
+  change([row('one'), row('two')])
+  await store.archiveSession(sessionId('one'), runtime, 'Greeting test')
+  expect(store.getSnapshot().notices.at(-1)!.message).toContain(folder)
+  opens()
+  // Restore says it instead of a success.
+  expect(await store.unarchiveSession(sessionId('one'), runtime)).toBe(false)
+  expect(store.getSnapshot().notices.at(-1)).toMatchObject({ level: 'error', message: expect.stringContaining(folder) })
+  opens()
+  await store.archiveSessions([row('one')])
+  expect(store.getSnapshot().notices.at(-1)).toMatchObject({ level: 'warning', message: said })
+  // And a window that connects after the start is told once.
+  known = [{ runtime, sessionId: 'one', title: 'Greeting test', path: '/desk/worktrees/repo/one', folder }]
+  handlers().onStatus('open')
+  await vi.waitFor(() => expect(store.getSnapshot().notices.at(-1)!.message).toBe(`The worktree of “Greeting test” could not be put back at /desk/worktrees/repo/one, because something else stands there. All its files are in ${folder}.`))
+  opens()
+  const count = store.getSnapshot().notices.length
+  handlers().onStatus('reconnecting'); handlers().onStatus('open')
+  await vi.waitFor(() => expect(request.mock.calls.some(([method]: readonly unknown[]) => method === 'session/worktreesAside')).toBe(true))
+  await Promise.resolve()
+  expect(store.getSnapshot().notices.filter(notice => notice.message.startsWith('The worktree of')).length).toBe(1)
+  expect(count).toBeGreaterThan(0)
+})
+
 it('says what still runs for an archived conversation, with Stop beside Undo, and what became of its worktree', async () => {
   change([row('one')])
   request.mockImplementation((async (method: HostMethodName, params: { stop?: boolean }) => method !== 'session/archive' ? null

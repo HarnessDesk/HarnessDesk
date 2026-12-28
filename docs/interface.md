@@ -1214,8 +1214,8 @@ once. A folder several
 conversations used is one row with all their names. A row shows the files that are
 only there; its name comes first, and what does not fit beside it goes below. The
 batch button says "Checking 5 of 40…" until every folder has been looked into. Then
-it counts the folders that hold only packages and build
-output and shows their total size, "at least 28 GB" while some are not measured. It keeps the branches, including their local
+it counts the folders that hold only packages and what a build writes,
+and shows their total size, "at least 28 GB" while some are not measured. It keeps the branches, including their local
 commits. Every other folder requires an individual review. Folders in use stay, and
 a row is looked into again when a turn in its conversation has ended.
 A review holds until something in the folder changes, however long the question
@@ -1251,6 +1251,15 @@ of the way and Git has let go of it; its files are deleted after that, however
 long it takes. When Git refuses, the folder is put back and the message says so.
 Closing HarnessDesk in the middle is safe: the next start finishes the removal
 or puts the folder back.
+When something else has taken its place meanwhile, such as a folder a program
+made again, the notice names where the folder with your files is, with **Open
+folder**. Its row in Archive and in Storage says **Could not be put back** and
+opens it too, and so does a notice after the next start. Restore is refused with
+the same words until the place is free, and then puts the folder back first.
+
+A file that Git calls clean is still named when a checkout would write it another
+way, such as a notebook whose results a filter keeps out of the commits. So is a
+commit that no branch, tag or remote has, as "commit" and the start of its number.
 
 **Only a person takes a conversation out of the archive**: Unarchive, choosing
 it to go on in it, typing in it, or a message sent to it. A window that comes
@@ -2442,7 +2451,7 @@ beside the number of kept worktrees opens Settings › Archive at **Kept
 worktrees**. Kept worktrees of removed or
 deleted conversations are listed in path order and stay reachable here through
 **Discard worktree…**, with change counts on hover and the same inventory
-confirmation as Archive.
+confirmation as Archive. One whose folder could not be put back is listed as well.
 
 **Clean up inactive conversations** offers 30, 60 or 90 days and **Review…**.
 The review lists clean checkouts and their space, and lists unsaved or ignored

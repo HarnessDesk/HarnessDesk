@@ -1204,7 +1204,7 @@ test('batch discard looks into the folder again after Git prepares the removal',
 const { spawnSync } = require('node:child_process')
 const { writeFileSync } = require('node:fs')
 const args = process.argv.slice(2)
-if (args.includes(${JSON.stringify('^filter\\.')})) writeFileSync(${JSON.stringify(file)}, 'replaced')
+if (args.some(arg => arg.startsWith('^filter'))) writeFileSync(${JSON.stringify(file)}, 'replaced')
 const result = spawnSync(${JSON.stringify(gitBinary)}, args, { stdio: 'inherit' })
 process.exit(result.status ?? 1)
 `, { mode: 0o755 })

@@ -11,7 +11,7 @@ import { defaultStateDir } from './state.js'
 import { assertAbsolute } from './workspace.js'
 
 import { parsePorcelain } from './porcelain.js'
-import { HARDENED_GIT_CONFIG } from './git-hardening.js'
+import { gitCommandsOff, HARDENED_GIT_CONFIG } from './git-hardening.js'
 import { assertIgnoredFilesPreserved } from './git-ignored.js'
 import { automaticCheckout, GitWarning, readCheckout, readGit } from './git-read.js'
 import { commonDir } from './git-ops.js'
@@ -23,6 +23,7 @@ import { access, existsSync, lstat, lstatSync, readdir, readFile, readFileSync, 
 import { CHECKOUT_TIMEOUT_MS, gitLink, worktreeEntryOf, type Checkout } from './worktree-entry.js'
 import { cutOffContents, worktreeContents, WorktreeHeldError, worktreeLook, whyKept, type WorktreeLook } from './worktree-contents.js'
 import { prepareRemoval } from './worktree-removal.js'
+import { noteWritten, rewritten, trackedFile, unnamedCommits, type TrackedFile } from './worktree-written.js'
 
 export { samePath } from './path-identity.js'
 
@@ -701,7 +702,7 @@ export const create = async (
   await mkdir(home, { recursive: true })
 
   const base = await chooseBase(main, options)
-  const target = await automaticCheckout(main, base).catch(async (error: unknown) => {
+  const target = await automaticCheckout(main, base, { commands: true }).catch(async (error: unknown) => {
     const branchLike = options.base && base !== 'HEAD' && !/^[0-9a-f]{4,64}$/i.test(base)
     if (branchLike && gitReason(error) === 'Needed a single revision') {
       const validName = await git(main, ['check-ref-format', `refs/heads/${base}`]).then(() => true, () => false)
@@ -765,7 +766,8 @@ export const create = async (
   try {
     await markWorktree(path, [])
     // Conditional includes can select different attributes in the new worktree.
-    await automaticCheckout(path, target.at, { materialize: true, timeout: CHECKOUT_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024 })
+    await automaticCheckout(path, target.at, { materialize: true, commands: true, timeout: CHECKOUT_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024 })
+    await noteWritten(path)
   } catch (error) {
     const gone = await discardHalfMade(main, path, { admin }).then(() => true, () => false)
     // With something else in it the folder stays, and its branch with it.
@@ -922,7 +924,7 @@ export const createDetached = async (
     existed = await stat(path).then(() => true, () => false)
     if (existed) throw new Error('The worktree path is occupied.')
     const lock = options.runCheck ? ['--lock', '--reason', runCheckLock(path, target.at)] : []
-    await execute('git', ['-C', main, ...target.config, 'worktree', 'add', '--quiet', '--no-checkout', '--detach', ...lock, path, target.at], {
+    await execute('git', ['-C', main, ...target.config, ...await gitCommandsOff(main), 'worktree', 'add', '--quiet', '--no-checkout', '--detach', ...lock, path, target.at], {
       timeout, maxBuffer: 8 * 1024 * 1024, ...(options.signal ? { signal: options.signal } : {}),
     })
     added = true
@@ -931,6 +933,7 @@ export const createDetached = async (
     await automaticCheckout(path, target.at, {
       materialize: true, timeout, maxBuffer: 8 * 1024 * 1024, ...(options.signal ? { signal: options.signal } : {}),
     })
+    await noteWritten(path)
   } catch (error) {
     // The child has exited. Cleanup must run even when the caller's signal
     // is aborted, and even when add left too little metadata for remove.
@@ -1237,16 +1240,23 @@ export const assertHead = async (listed: { readonly head: string | null; readonl
 }
 
 /**
- * What `git worktree remove` checks itself without `--force`. It is asked to
- * forget a folder that has already been moved aside, so it no longer looks.
+ * What `git worktree remove` checks itself without `--force`, and two things it
+ * does not: a file that a checkout would write another way, and a commit only
+ * the worktree's own history names. It is asked to forget a folder that has
+ * already been moved aside, so it no longer looks. A file whose filter alone
+ * could tell goes as Git lets it: this is a removal the person asked for.
  * `target` is the path the person knows, and `at` where the folder stands now.
  */
 export const assertGitWouldRemove = async (target: string, at: Checkout): Promise<void> => {
   await readCheckout(at, { timeout: 30_000, maxBuffer: 8 * 1024 * 1024 }, async git => {
     let submodules = (await readdir(join(at.entry, 'modules')).catch(() => [])).length > 0
-    await git.fields(['ls-files', '--stage', '-z'], line => { submodules ||= line.startsWith('160000 ') })
-    const entries = parsePorcelain(await git.run(['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=none']))
-    if (entries.length) throw new WorktreeDirtyError(target, summarizeChanges(entries.map(entry => ({ path: entry.path, status: `${entry.index}${entry.worktree}` })), [], 0))
+    const files: TrackedFile[] = []
+    await git.fields(['ls-files', '--stage', '-z'], line => { const file = trackedFile(line); if (file) files.push(file); submodules ||= line.startsWith('160000 ') })
+    const entries = parsePorcelain(await git.run(['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=none'])).map(entry => ({ path: entry.path, status: `${entry.index}${entry.worktree}` }))
+    if (!entries.length) entries.push(...(await rewritten(git, files, read => read())).changed.map(path => ({ path, status: ' M' })))
+    if (entries.length) throw new WorktreeDirtyError(target, summarizeChanges(entries, [], 0))
+    const commits = await unnamedCommits(git, read => read())
+    if (commits.length) throw new Error(`The worktree at ${target} has ${plural(commits.length, 'commit')} that no branch has (${named(commits.map(commit => commit.replace(/^commit /, '')))}), so nothing was deleted. Make a branch or a tag for ${commits.length === 1 ? 'it' : 'them'} first.`)
     if (submodules) throw new Error(`The worktree at ${target} contains submodules, so nothing was deleted.`)
   }).catch((error: unknown) => {
     throw error instanceof GitWarning ? new Error(`Git could not read all of the worktree at ${target}, so nothing was deleted. ${gitSaid(error)}`, { cause: error }) : error
@@ -1460,7 +1470,7 @@ export const deleteSessionBranch = async (
       if (base === null) throw new Error(`The main checkout is not on a branch, so whether ${name} is merged cannot be told. It stays.`)
       if (!await containedIn(main, tip, base)) throw new Error(`${name} has commits ${base} does not have, so it stays unless you delete it anyway.`)
     }
-    await git(main, ['update-ref', '-d', `refs/heads/${name}`, tip]).catch((error: unknown) => {
+    await git(main, [...await gitCommandsOff(main), 'update-ref', '-d', `refs/heads/${name}`, tip]).catch((error: unknown) => {
       throw new Error(`Git would not delete ${name}. ${gitSaid(error)}`)
     })
     // What `git branch -d` also drops: the branch's upstream and merge settings.
@@ -1479,7 +1489,7 @@ export const restore = async (root: string, path: string, branch: string, stateD
   if (!isManagedWorktree(target, home)) throw new Error('That path is not a managed worktree.')
   await mkdir(home, { recursive: true })
   const free = await isFree(target)
-  await personGit(root, ['worktree', 'add', target, branch], timeoutMs).catch(async (error: unknown) => {
+  await personGit(root, ['worktree', 'add', target, branch], timeoutMs).then(() => noteWritten(target), async (error: unknown) => {
     const left = free && !await isComplete(target) ? await leftAfter(root, target) : ''
     throw new Error(`The worktree could not be put back: ${gitSaid(error)}${left}`, { cause: error })
   })
@@ -1552,7 +1562,7 @@ export const putBack = async (
   const free = await isFree(target)
   let left = ''
   const failed = await personGit(main, ['worktree', 'add', target, branch], CHECKOUT_TIMEOUT_MS).then(
-    () => null,
+    () => noteWritten(target).then(() => null),
     async (error: unknown) => {
       if (!free) left = ` A folder stands at ${target} and was left as it is.`
       else if (!await isComplete(target)) left = await leftAfter(main, target)

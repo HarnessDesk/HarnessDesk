@@ -201,19 +201,20 @@ export const ArchiveKeptWorktrees = ({ sessions, active, arrive, onReview, onDis
         {kept.map(({ path, label, summary }) => {
           const review = byPath.get(path), bytes = sizes.get(path)
           const status = review === undefined ? 'Checking…' : review === null ? 'Unavailable'
-            : review.unread ? review.unread[0]!.toUpperCase() + review.unread.slice(1) : (review.modified ? 'Uncommitted changes' : review.detached ? 'Detached' : null)
+            : review.aside ? 'Could not be put back' : review.unread ? review.unread[0]!.toUpperCase() + review.unread.slice(1) : (review.modified ? 'Uncommitted changes' : review.detached ? 'Detached' : null)
           const chips = (status || review?.ownCount || review?.inUse || review?.holdsRepository) && <InlineParts>
-            {status && <Chip size="sm" tone={review ? 'warning' : 'neutral'}>{status}</Chip>}
+            {status && <Chip size="sm" tone={review ? 'warning' : 'neutral'} title={review?.aside && review.unread}>{status}</Chip>}
             {!!review?.ownCount && <Chip size="sm" tone="warning" title={`Only here: ${review.own.join(', ')}${review.ownCount > review.own.length ? ` and ${review.ownCount - review.own.length} more` : ''}`}>{ownOf(review)}</Chip>}
             {review?.holdsRepository && <Chip size="sm" tone="warning">Holds another repository</Chip>}
             {review?.inUse && <Chip size="sm" tone="neutral">In use</Chip>}
           </InlineParts>
-          return <Row key={path} kind="record" layout="record" title={label} tooltip={path}
+          return <Row key={path} kind="record" layout="record" title={label} tooltip={review?.aside ?? path}
             titleChip={chips} control={<>
               <RowValue numeric>{bytes !== undefined ? storageSize(bytes)
                 : <span title={!usage || usage.computing ? 'Measuring size' : 'Size unavailable'}>—</span>}</RowValue>
-              <Button variant="outline" size="sm" aria-label={`Review ${label} worktree`}
-                disabled={held.has(path) || review?.inUse} onClick={() => onReview(summary)}>Review</Button>
+              {review?.aside ? <Button variant="outline" size="sm" aria-label={`Open the folder of ${label}`} onClick={() => void store.revealWorktree(summary.runtime, summary.id)}>Open folder</Button>
+                : <Button variant="outline" size="sm" aria-label={`Review ${label} worktree`}
+                  disabled={held.has(path) || review?.inUse} onClick={() => onReview(summary)}>Review</Button>}
             </>} />
         })}
       </Rows>

@@ -110,12 +110,60 @@ describe('what a worktree holds', { concurrency: 2 }, () => {
 
   test('names that only look alike stay build output', async () => {
     const { path, put } = checkout()
-    for (const file of ['dist/environment.js', 'dist/keyboard.js', 'dist/zip.js', 'dist/db.js', 'dist/index.js.gz', 'dist/HEAD', 'node_modules/lodash.zip/index.js',
-      'dist/env.js', 'dist/env.d.ts', 'dist/token.js.map', 'dist/tokens.css', 'dist/keys/index.mjs', 'dist/icons/key.svg', 'dist/tokenizer.txt', 'dist/monkey.txt',
+    for (const file of ['dist/environment.js', 'dist/keyboard.js', 'dist/zip.js', 'dist/db.js', 'dist/index.js.gz', 'node_modules/lodash.zip/index.js',
       'crate/target/debug/deps/env_logger-0123456789abcdef.d', 'crate/target/debug/deps/libenv_logger-0123456789abcdef.rlib',
       'crate/target/debug/.fingerprint/env_logger-0123456789abcdef/dep-lib-env_logger', 'crate/target/debug/incremental/token-1abc/s-1/dep-graph.bin',
       'native/.build/checkouts/secrets/Sources/Token.swift', '.venv/pyvenv.cfg', '.venv/lib/python3/site-packages/a/token.py', '.venv/lib/python3/site-packages/a/__pycache__/env.cpython-313.pyc']) put(file)
     assert.deepEqual((await worktreeContents(path)).own, [])
+  })
+
+  test('in a build folder only the kinds of file a build writes go unasked', async () => {
+    const { repo, path, put } = checkout()
+    const mine = ['env.js', 'secrets.js', '.env.js.gz', 'passwords.txt', '.npmrc', '.netrc', '.pgpass', 'service-account.json', 'apikey.txt', 'accessToken.json', 'credentials/aws.d', 'keys.map', 'secret.html',
+      'results.csv', 'notes.md', 'notes.txt', 'screen.png', 'talk.mp4', 'todo', 'config.yml', 'my-script.sh', 'HEAD']
+    const built = ['index.js', 'index.d.ts.map', 'style.css', 'index.html', 'manifest.json', 'app.wasm', 'font.woff2', 'icon-a1B2c3D4.png', 'main.js.LICENSE.txt', '.gitkeep', 'copied.yml', 'logo.png']
+    for (const [file, text] of [['src/copied.yml', 'as it is'], ['src/logo.png', 'a picture']] as const) { mkdirSync(dirname(join(repo, file)), { recursive: true }); writeFileSync(join(repo, file), text); put(file, text) }
+    git(path, 'add', 'src'); git(path, 'commit', '-qm', 'Add files that are copied')
+    for (const file of [...mine, ...built]) put(`dist/${file}`, file === '.gitkeep' ? '' : file === 'copied.yml' ? 'as it is' : file === 'logo.png' ? 'a picture' : 'text')
+    assert.deepEqual([...await own(path)].sort(), mine.map(file => `dist/${file}`).sort())
+    put('dist/copied.yml', 'with my own value')
+    assert.ok((await own(path)).includes('dist/copied.yml'))
+    for (const file of ['crate/target/debug/results.csv', 'crate/target/debug/passwords.txt', 'native/.build/release/results.csv', 'native/.build/token.txt']) {
+      const { path, put } = checkout()
+      put(file)
+      assert.deepEqual(await own(path), [file])
+    }
+  })
+
+  test('a name that says secret goes out of a build folder only when a source of that name is tracked', async () => {
+    const { path, put } = checkout()
+    const sources = ['src/token.ts', 'src/env.ts', 'src/theme/tokens.scss', 'src/keys/index.ts', 'src/icons/key.svg', 'native/Sources/Token.swift']
+    for (const file of sources) put(file)
+    git(path, 'add', 'src', 'native'); git(path, 'commit', '-qm', 'Add sources')
+    for (const file of ['token.js', 'token.js.map', 'token.d.ts', 'env.d.ts', 'env.d.ts.map', 'assets/env-a1B2c3D4.js', 'token.3f2a9c1b.js.gz', 'tokens.css', 'keys/index.mjs', 'icons/key.svg']) put(`dist/${file}`)
+    put('native/.build/debug/App.build/Token.swiftdeps'); put('native/.build/debug/App.build/Token.swift.o')
+    assert.deepEqual((await worktreeContents(path)).own, [])
+    for (const file of ['secrets.js', 'keys/prod.js', 'token.txt', 'env.json']) put(`dist/${file}`)
+    assert.deepEqual([...await own(path)].sort(), ['dist/env.json', 'dist/keys/prod.js', 'dist/secrets.js', 'dist/token.txt'])
+    git(path, 'rm', '-q', 'src/token.ts'); git(path, 'commit', '-qm', 'Take the source away')
+    assert.ok((await own(path)).includes('dist/token.js'))
+  })
+
+  test('what Swift and Cargo write in their own places goes, whatever it is called', async () => {
+    const { path, put } = checkout()
+    for (const file of ['native/.build/out/v5/records/1I/SecKey.h-10DRJMOZ2M01I', 'native/.build/index/store/v5/units/Token.o-1ABC', 'native/.build/out/Intermediates.noindex/XCBuildData/a.xcbuilddata/attachments/509bef0a',
+      'native/.build/out/CompilationCache.noindex/generic/v1.1/data.v1', 'native/.build/out/ExplicitPrecompiledModules/SecurityToken-1ABC.pcm', 'native/.build/debug.yaml', 'native/.build/workspace-state.json', 'native/.build/CACHEDIR.TAG', 'native/.build/.lock',
+      'crate/target/debug/build/secrets-0123456789abcdef/out/token.rs', 'crate/target/debug/build/secrets-0123456789abcdef/stderr', 'crate/target/debug/libsecrets.rlib', 'crate/target/debug/libsecrets.d', 'crate/target/.rustc_info.json', 'crate/target/CACHEDIR.TAG', 'crate/target/debug/.cargo-lock']) put(file)
+    put('crate/target/debug/key-tool'); put('crate/target/debug/key-tool.d'); chmodSync(join(path, 'crate/target/debug/key-tool'), 0o755)
+    assert.deepEqual((await worktreeContents(path)).own, [])
+  })
+
+  test('a file on top of node_modules is no package', async () => {
+    const { path, put } = checkout()
+    for (const file of ['.package-lock.json', '.modules.yaml', '.yarn-integrity', 'a/index.js']) put(`node_modules/${file}`)
+    assert.equal((await worktreeContents(path)).holds, 'output')
+    put('node_modules/notes.txt'); put('node_modules/.npmrc')
+    assert.deepEqual([...await own(path)].sort(), ['node_modules/.npmrc', 'node_modules/notes.txt'])
   })
 
   test('a line break in a name hides nothing', { skip: process.platform === 'win32' }, async () => {
@@ -156,7 +204,7 @@ describe('what a worktree holds', { concurrency: 2 }, () => {
     put('dist/index.js'); put('dist/deep/a.js'); put('node_modules/a/index.js'); put('dist/clone/.git/HEAD'); put('dist/clone/src/a.txt')
     let key = await worktreeKey(path)
     assert.equal(await worktreeKey(path), key)
-    for (const [file, text] of [['dist/report.md', 'mine'], ['dist/deep/a.js', 'edited'], ['dist/clone/src/b.txt', 'mine'], ['node_modules/notes.md', 'mine'], ['notes.md', 'mine']] as const) {
+    for (const [file, text] of [['dist/report.md', 'mine'], ['dist/deep/a.js', 'edited'], ['dist/clone/src/b.txt', 'mine'], ['node_modules/notes.md', 'mine'], ['node_modules/@acme/new/index.js', 'mine'], ['node_modules/@acme/newer/index.js', 'mine'], ['notes.md', 'mine']] as const) {
       put(file, text)
       const now = await worktreeKey(path)
       assert.notEqual(now, key, file)

@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto'
-import type { Dirent } from 'node:fs'
 import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative, resolve } from 'node:path'
@@ -9,16 +8,20 @@ import { lstat, readdir, readFile, rm } from './plain-fs.js'
 import { parsePorcelain } from './porcelain.js'
 import { holdRoots, rootHeld } from './workspace.js'
 import { worktreeEntryOf, type Checkout } from './worktree-entry.js'
+import { each, ownOnTop, ownWithin, Tracked, type Found } from './worktree-output.js'
+import { rewritten, trackedFile, unnamedCommits, type Disk, type TrackedFile } from './worktree-written.js'
 
 /**
  * What a worktree holds, for a removal nobody is asked about.
  *
  * Git answers folder by folder. A folder it ignores as a whole counts as
  * packages or build output only when its name is on the list below and the
- * file that makes it stands beside it. Everything else Git ignores is the
- * person's own and is named, and whatever cannot be read, or not in time, is
- * not an answer. The list is ours alone: a project cannot add to it, since an
- * agent can write in the project.
+ * file that makes it stands beside it, and what is in it is then looked at as
+ * well (`worktree-output.ts`). Everything else Git ignores is the person's own
+ * and is named, and whatever cannot be read, or not in time, is not an answer.
+ * The lists are ours alone: a project cannot add to them, since an agent can
+ * write in the project. Nor is a file clean because Git says so: it is what a
+ * checkout would write again (`worktree-written.ts`).
  *
  * Links are never followed. The known limits: `node_modules` is looked at on
  * top only, so neither an `.env` put deep inside it nor an edit in a package
@@ -66,32 +69,9 @@ const MADE_BY: Readonly<Record<string, string>> = {
 }
 const ENVIRONMENT = '.venv', ENVIRONMENT_FILE = 'pyvenv.cfg'
 
-/** Settings, keys and certificates, databases and their copies, installers and archives: never only build output. */
-const DATABASE = '(?:sqlite3?|db3?|mdb|realm|duckdb)(?:-wal|-shm|-journal)?'
-const OWN_NAME = new RegExp(`^(?:\\.env.*|id_(?:rsa|dsa|ecdsa|ed25519).*|.*\\.(?:${[
-  'pem|key|p8|p12|pfx|crt|cer|der|csr|jks|keystore|kdbx|ppk|mobileprovision|provisionprofile',
-  DATABASE, `${DATABASE}(?:[._-](?:bak|old|orig|backup|copy|\\d+)|~)+`,
-  'dmg|pkg|ipa|apk|aab|exe|msi|deb|rpm|appimage|zip|7z|rar|gz|xz|tar(?:\\.[^.]+)?|tgz|txz',
-].join('|')}))$`, 'is')
-
-/** Words that say a file holds settings or secrets: `env.local`, `prod.env`, `api-token.txt`, `apiKey.json`. */
-const OWN_WORD = /^(?:env|keys?|secrets?|tokens?|credentials?)$/
-const saysOwn = (name: string): boolean =>
-  name.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/).some(word => OWN_WORD.test(word))
-/** Code a build writes is named after what it does: `token.js`, `env.d.ts`, `libsecrets.rlib`. */
-const CODE = /\.(?:[cm]?jsx?|d\.[cm]?ts|map|s?css|html?|svg|wasm|py[ciod]?|class|o|d|a|so|dylib|dll|lib|pdb|rlib|rmeta|swift|swift(?:module|doc|deps|sourceinfo|interface)|h|hpp|cc?|cpp|mm?|modulemap|dia)(?:\.gz)?$/is
-/** The copy a web server sends, beside or instead of the page or script it was made from. */
-const COMPRESSED = /\.(?:[cm]?js|css|html?|svg|wasm|map)\.gz$/is
-/** Cargo names every folder and file after the crate and a hash of it: `env_logger-0123456789abcdef`. */
-const CARGO = /\/(?:\.fingerprint|incremental)\/|-[0-9a-f]{16}(?:\.[^/]*)?$/
-
-/** What a Swift build writes for itself, at the places it writes them: every `.build` has its database. */
-const SWIFT_OWN = /^(?:[^/]+-[^/]+-[^/]+\/)?build\.db$|\/XCBuildData\/build\.db$|^out\/Intermediates\.noindex\/.*\.xcent\.der$/
-
 const CONTENTS_DEADLINE_MS = 20_000
 /** Reads every file it finds, for a folder that is in nobody's way meanwhile. */
 const CUT_OFF_DEADLINE_MS = 120_000
-const AT_ONCE = 32
 
 class Unreadable extends Error {}
 
@@ -157,7 +137,7 @@ const keyOf = async (git: CheckoutReader, contents: WorktreeContents, inside: re
 }
 
 /** What Git leaves in an entry whose checkout it did not finish. Anything else came from work in it. */
-const UNFINISHED = new Set(['HEAD', 'ORIG_HEAD', 'commondir', 'gitdir', 'locked', 'index', 'index.lock', 'logs', 'refs', 'info', 'config.worktree', 'harnessdesk'])
+const UNFINISHED = new Set(['HEAD', 'ORIG_HEAD', 'commondir', 'gitdir', 'locked', 'index', 'index.lock', 'logs', 'refs', 'info', 'config.worktree', 'harnessdesk', 'harnessdesk-written'])
 
 /**
  * Whether a folder holds nothing but what a checkout that was cut off wrote in
@@ -250,8 +230,6 @@ const read = async (at: string | Checkout, options: { readonly deadlineMs?: numb
   }
 }
 
-type Disk = <T>(read: () => Promise<T>) => Promise<T>
-
 const STATUS = ['status', '--porcelain=v1', '-z', '--ignored=matching', '--untracked-files=normal', '--ignore-submodules=none']
 
 /** `seen` hears of every file and folder looked at in packages and build output. */
@@ -262,13 +240,20 @@ const readContents = async (git: CheckoutReader, disk: Disk, options: LookOption
   own.push(...unseen.own)
   let repository = unseen.repository
   const entries = parsePorcelain(status), changed = entries.filter(entry => entry.index !== '!').map(entry => entry.path)
+  const tracked = new Tracked(git.root, unseen.files.map(file => file.path), disk)
   for (const entry of entries) {
     if (entry.index !== '!') continue
-    const found = await ignoredEntry(git.root, entry.path.replace(/\/$/, ''), disk, seen)
+    const found = await ignoredEntry(git.root, entry.path.replace(/\/$/, ''), tracked, disk, seen)
     if (found === null) own.push(entry.path)
     else if (found.own.length) { own.push(...found.own); repository ||= found.repository }
     else output.push(entry.path)
   }
+  const known = new Set([...changed, ...own]), [written, commits] = await Promise.all([rewritten(git, unseen.files, disk), unnamedCommits(git, disk)])
+  changed.push(...written.changed.filter(path => !known.has(path)))
+  own.push(...commits)
+  const untold = written.untold.filter(path => !known.has(path))
+  if (untold.length && (own.length || changed.length)) own.push(...untold)
+  else if (untold.length) throw new Unreadable(`only the Git filter of ${named(untold)} can tell whether it holds more than the commit`)
   // Going through build output can take seconds. Work saved meanwhile is what must not go, so Git looks last.
   if (!options.toShow && output.length && !own.length && !changed.length) {
     const again = await git.run(STATUS)
@@ -283,12 +268,14 @@ const readContents = async (git: CheckoutReader, disk: Disk, options: LookOption
  * submodule's folder with files in it or its data in Git's own entry, and an
  * edited file Git was told not to look at.
  */
-const unreported = async (git: CheckoutReader, disk: Disk): Promise<{ readonly own: string[]; readonly repository: boolean }> => {
-  const { root } = git
+const unreported = async (git: CheckoutReader, disk: Disk): Promise<Found & { readonly own: string[]; readonly files: readonly TrackedFile[] }> => {
+  const { root } = git, files: TrackedFile[] = []
   const folders = new Set<string>(), links: string[] = [], own: string[] = [], skipped: string[] = []
   await git.fields(['ls-files', '-v', '--stage', '-z'], record => {
     const tab = record.indexOf('\t'), path = record.slice(tab + 1), tag = record[0]!
-    if (tab < 0) throw new Error('Git’s list of files could not be read.')
+    const file = trackedFile(record)
+    if (tab < 0 || !file) throw new Error('Git’s list of files could not be read.')
+    files.push(file)
     if (record.startsWith('160000 ', 2)) { links.push(path); return }
     if (tag >= 'a' && tag <= 'z') own.push(path)
     else if (tag === 'S') skipped.push(path)
@@ -313,100 +300,18 @@ const unreported = async (git: CheckoutReader, disk: Disk): Promise<{ readonly o
   const modules = join(git.gitDir, 'modules')
   const kept = !repository && await kindAt(modules, disk) === 'folder' ? await disk(() => readdir(modules)) : []
   if (kept.length) { own.push(...kept.map(name => `${name}/`)); repository = true }
-  return { own, repository }
+  return { own, repository, files }
 }
 
 /** An entry Git ignores: null when it is the person's own, otherwise what of theirs is inside. */
-const ignoredEntry = async (root: string, path: string, disk: Disk, seen?: (path: string) => void): Promise<{ readonly own: readonly string[]; readonly repository: boolean } | null> => {
+const ignoredEntry = async (root: string, path: string, tracked: Tracked, disk: Disk, seen?: (path: string) => void): Promise<Found | null> => {
   const name = basename(path), kind = await kindAt(join(root, path), disk), nothing = { own: [], repository: false }
   if (kind === 'file') return name === '.DS_Store' || name.endsWith('.tsbuildinfo') ? nothing : null
   if (kind !== 'folder' && kind !== 'link') return null
   const maker = Object.hasOwn(MADE_BY, name) ? join(dirname(path), MADE_BY[name]!) : name === ENVIRONMENT && kind === 'folder' ? join(path, ENVIRONMENT_FILE) : null
   if (!maker || await kindAt(join(root, maker), disk) !== 'file') return null
   if (kind === 'link') return nothing // Only the link goes.
-  return name === 'node_modules' ? ownOnTop(root, path, disk, seen) : ownWithin(root, path, disk, seen)
-}
-
-const entriesOf = (root: string, folder: string, disk: Disk): Promise<Dirent[]> =>
-  disk(() => readdir(join(root, folder), { withFileTypes: true }))
-
-const isRepository = (entries: readonly Dirent[]): boolean => {
-  const names = new Set(entries.map(entry => entry.name.toLowerCase()))
-  // A bare one has no `.git`.
-  return names.has('.git') || names.has('.hg') || names.has('.svn') || names.has('head') && names.has('objects')
-}
-
-const ownWithin = async (root: string, top: string, disk: Disk, seen?: (path: string) => void): Promise<{ readonly own: string[]; readonly repository: boolean }> => {
-  const own: string[] = [], environment = basename(top) === ENVIRONMENT, cargo = basename(top) === 'target'
-  let repository = false
-  // A folder called `secrets` says what its files are, whatever they are called.
-  for (let level = [{ folder: top, said: false }]; level.length;) {
-    const next: typeof level = []
-    await each(level, async ({ folder, said }) => {
-      const entries = await entriesOf(root, folder, disk)
-      if (isRepository(entries)) { own.push(`${folder}/`); repository = true; return }
-      for (const entry of entries) {
-        const path = `${folder}/${entry.name}`, says = said || saysOwn(entry.name) && !(cargo && CARGO.test(path.slice(top.length)))
-        seen?.(path)
-        const theirs = OWN_NAME.test(entry.name) && !COMPRESSED.test(entry.name)
-          || !entry.isDirectory() && says && !CODE.test(entry.name)
-          || environment && folder === top && /\.(?:md|txt)$/i.test(entry.name)
-        if (theirs && !await madeByTool(root, top, path, entry, disk)) own.push(entry.isDirectory() ? `${path}/` : path)
-        else if (entry.isDirectory()) next.push({ folder: path, said: says })
-      }
-    })
-    level = next
-  }
-  return { own, repository }
-}
-
-/** Packages are many and are not read. Only what lies on top is: a clone, a patch being written, a file put there. */
-const ownOnTop = async (root: string, top: string, disk: Disk, seen?: (path: string) => void): Promise<{ readonly own: string[]; readonly repository: boolean }> => {
-  const entries = await entriesOf(root, top, disk)
-  if (isRepository(entries)) return { own: [`${top}/`], repository: true }
-  const own: string[] = [], packages: string[] = []
-  let repository = false
-  for (const entry of entries) {
-    const path = `${top}/${entry.name}`
-    seen?.(path)
-    if (entry.name === '.pnpm_patches') own.push(`${path}/`)
-    // A package may be called `lodash.zip`, so a folder's name says nothing here.
-    else if (/^\.env/i.test(entry.name) || entry.isFile() && OWN_NAME.test(entry.name)) own.push(path)
-    else if (entry.isDirectory() && entry.name.startsWith('@')) {
-      for (const scoped of await entriesOf(root, path, disk)) if (scoped.isDirectory()) packages.push(`${path}/${scoped.name}`)
-    } else if (entry.isDirectory() && !entry.name.startsWith('.')) packages.push(path)
-  }
-  await each(packages, async path => {
-    if (!(await Promise.all(['.git', '.hg', '.svn'].map(name => kindAt(join(root, path, name), disk)))).some(Boolean) &&
-      !(await kindAt(join(root, path, 'HEAD'), disk) && await kindAt(join(root, path, 'objects'), disk))) return
-    own.push(`${path}/`)
-    repository = true
-  })
-  return { own, repository }
-}
-
-/**
- * A file with such a name that its tool can be shown to have written: Swift's
- * own database, or a file of a Python package that is byte for byte the one
- * its record of installed files lists. Every environment with pip in it holds
- * certificates and small programs of that kind.
- */
-const madeByTool = async (root: string, top: string, path: string, entry: Dirent, disk: Disk): Promise<boolean> => {
-  if (!entry.isFile()) return false
-  if (basename(top) === '.build') return SWIFT_OWN.test(path.slice(top.length + 1))
-  const site = basename(top) === ENVIRONMENT ? /^(.*\/site-packages)\/(.+)$/s.exec(path) : null
-  if (!site) return false
-  const [, packages, file] = site
-  for (const installed of await entriesOf(root, packages!, disk)) {
-    if (!installed.isDirectory() || !installed.name.endsWith('.dist-info')) continue
-    const record = join(root, packages!, installed.name, 'RECORD')
-    if (await kindAt(record, disk) !== 'file') continue
-    const listed = (await disk(() => readFile(record, 'utf8'))).split(/\r?\n/).find(line => line.startsWith(`${file},sha256=`))
-    if (!listed) continue
-    const digest = createHash('sha256').update(await disk(() => readFile(join(root, path)))).digest('base64url')
-    return listed.slice(file!.length + ',sha256='.length).split(',')[0]!.replace(/=+$/, '') === digest
-  }
-  return false
+  return name === 'node_modules' ? ownOnTop(root, path, disk, seen) : ownWithin(root, path, tracked, disk, seen)
 }
 
 const absent = (error: NodeJS.ErrnoException): null => {
@@ -419,8 +324,4 @@ type Kind = 'file' | 'folder' | 'link' | 'other'
 const kindAt = async (path: string, disk: Disk): Promise<Kind | null> => {
   const info = await disk(() => lstat(path)).catch(absent)
   return info && (info.isSymbolicLink() ? 'link' : info.isDirectory() ? 'folder' : info.isFile() ? 'file' : 'other')
-}
-
-const each = async <T>(all: readonly T[], work: (one: T) => Promise<void>): Promise<void> => {
-  for (let at = 0; at < all.length; at += AT_ONCE) await Promise.all(all.slice(at, at + AT_ONCE).map(work))
 }

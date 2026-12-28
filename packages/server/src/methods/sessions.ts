@@ -740,6 +740,13 @@ export const sessionMethods = {
     return restored
   },
   'session/worktreePreview': (ctx, params) => ctx.sessionWorktrees.preview(params.runtime, makeSessionId(params.sessionId)),
+  'session/worktreesAside': ctx => ctx.sessionWorktrees.aside(),
+  'session/revealWorktree': async (ctx, params) => {
+    if (!ctx.options.revealPath) throw new Error('Showing a folder in the file browser needs the desktop app.')
+    // The conversation is named and never a path: the folder is one of ours, under its own name or one we gave it.
+    await ctx.options.revealPath(await ctx.sessionWorktrees.whereIs(params.runtime, makeSessionId(params.sessionId)))
+    return null
+  },
   'session/keptWorktreeReview': (ctx, params) => ctx.sessionWorktrees.reviewKept(params.runtime, makeSessionId(params.sessionId)),
   'session/discardWorktreeStatus': (ctx, params) =>
     ctx.sessionWorktrees.discardStatus(params.runtime, makeSessionId(params.sessionId), params.path),
