@@ -14014,7 +14014,10 @@ export class AppStore {
       return
     }
     const next = reduceSession(existing, event)
-    if (next !== existing) this.#setSession(next)
+    // A streamed piece already sits in the one item it belongs to, and the rest
+    // of the body is what this window held. Merging the two again walked the
+    // whole history for every piece, so a long conversation answered slowly.
+    if (next !== existing) this.#setSession(next, event.type === 'item/delta' && existing.itemsLoaded)
     if (event.type === 'turn/completed') this.#noteModelOutcome(runtime, next, event.turn)
     if (event.type === 'session/options' && Object.keys(this.#draftsByRuntime[runtime] ?? {}).length > 0) {
       void this.newSessionDefaultsFor(runtime).catch(error => this.#tellDraftOptionsFailure(runtime, error, 'live'))
@@ -14077,6 +14080,7 @@ export class AppStore {
 
   readonly #pendingConversationNotices = new PendingConversationNotices()
 
+  /** `reconciled`: the body is already built on the held one, so it is put in place without the read merge. */
   #setSession(session: Session, reconciled = false): void {
     this.#transcriptChange++
     this.#transcriptAuthority.delete(sessionKey(session.runtime, session.id))
