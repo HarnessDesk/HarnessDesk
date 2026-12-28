@@ -68,7 +68,8 @@ export const NOT_SHIPPED = [/^packages\/ui\/src\/preview\//, /^packages\/ui\/src
 export const SIGN_IN_FILES = [
   { name: 'auth.json', vendors: ['codex', 'opencode'] },
   { name: '.claude.json', vendors: ['claude'] },
-  { name: '.credentials.json', vendors: ['claude'] },
+  // Codex keeps its tool servers' sign-ins in a file of the same name, where it keeps them in a file.
+  { name: '.credentials.json', vendors: ['claude', 'codex'] },
   { name: 'oauth_creds.json', vendors: ['gemini'] },
   { name: 'google_accounts.json', vendors: ['gemini'] },
   { name: 'acp_token.json', vendors: ['antigravity'] },
@@ -94,6 +95,8 @@ export const READERS = new Map([
     vendors: ['codex'], role: 'reads',
     derives: 'a local fingerprint of the Codex sign-in, compared between account slots on this machine and never sent',
   }],
+  // Names them so that removing an account deletes them first.
+  ['packages/adapter-codex/src/account-links.ts', { vendors: ['codex'], role: 'names' }],
   ['packages/server/src/installs/identity.ts', { vendors: ['gemini', 'opencode', 'cline', 'devin'], role: 'reads' }],
   ['packages/server/src/installs/known-agents.ts', { vendors: ['*'], role: 'names' }],
   ['packages/server/src/usage/claude-file.ts', { vendors: ['claude'], role: 'reads' }],
