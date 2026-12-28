@@ -329,10 +329,49 @@ it('stops several with one notice: at once that Stop was taken, then what stoppe
   answer.resolve()
   await vi.waitFor(() => expect(last().message).toBe('Stopped "Task one" and "Task three". "Task four" did not stop yet. 2 worktrees were removed with their packages and build output. 1 worktree stayed for review.'))
   expect(new Set(store.getSnapshot().notices.slice(before).map(one => one.subject)).size).toBe(1)
-  expect([last().action?.label, last().stop]).toEqual(['Stop again', undefined])
+  expect([last().action?.label, last().stop?.label, last().place?.label]).toEqual(['Restore', 'Stop again', 'Settings › Archive'])
+  request.mockClear()
+  last().stop!.run()
+  expect(stops()).toEqual(['four'])
+})
+
+it('Restore after a Stop of several brings back all of the batch, also the ones that did not run', async () => {
+  const rows = ['one', 'two', 'three'].map(id => row(id, { title: `Task ${id}` }))
+  change(rows)
+  request.mockImplementation((async (method: HostMethodName, params: { sessionId: string; archived?: boolean; stop?: boolean }) => {
+    if (method !== 'session/archive' || !params.archived) return null
+    if (params.stop && params.sessionId === 'two') throw new Error('the agent is not responding')
+    return params.stop || params.sessionId === 'three' ? null : { running: 'It is still working.', runs: { kind: 'working' } }
+  }) as never)
+  await store.archiveSessions(rows)
+  last().stop!.run()
+  await vi.waitFor(() => expect(last().message).toBe('Stopped "Task one". "Task two" could not be stopped. The agent is not responding.'))
+  expect([last().action?.label, last().stop?.label, last().place?.label]).toEqual(['Restore', 'Stop again', 'Settings › Archive'])
   request.mockClear()
   last().action!.run()
-  expect(stops()).toEqual(['four'])
+  const restored = () => request.mock.calls.filter(([method, params]: readonly unknown[]) => method === 'session/archive' && (params as { archived?: boolean }).archived === false)
+    .map(([, params]: readonly unknown[]) => (params as { sessionId: string }).sessionId)
+  await vi.waitFor(() => expect(restored().sort()).toEqual(['one', 'three', 'two']))
+  expect(stops()).toEqual([])
+})
+
+it('says of each archived conversation what it is, and does not offer Stop again for a question that stays', async () => {
+  const at = new Date(); at.setDate(at.getDate() + 1); at.setHours(9, 0, 0, 0)
+  const runs: Record<string, object> = { one: { running: 'It is still working.', runs: { kind: 'working' } }, two: { running: 'It waits for your answer.', runs: { kind: 'waits' } }, three: { running: 'It has a message set for later.', runs: { kind: 'later', at: at.getTime() } } }
+  const rows = ['one', 'two', 'three'].map(id => row(id, { title: `Task ${id}` }))
+  request.mockImplementation((async (method: HostMethodName, params: { sessionId: string; archived?: boolean }) => method === 'session/archive' && params.archived ? runs[params.sessionId] : null) as never)
+  change(rows)
+  await store.archiveSessions(rows)
+  expect(last().message).toBe('Archived 3 sessions. 1 is still running. 1 waits for your answer. 1 has a message set for later.')
+  change([row('three')])
+  await store.archiveSession(sessionId('three'), runtime, 'Task three')
+  expect(last().message).toMatch(/^Archived "Task three"\. It has a message set for later\. Sends tomorrow, 9:00.AM\.$/)
+  change([row('two')])
+  await store.archiveSession(sessionId('two'), runtime, 'Task two')
+  expect(last().message).toBe('Archived "Task two". It waits for your answer.')
+  last().stop!.run()
+  await vi.waitFor(() => expect(last().message).toBe('"Task two" did not stop yet. It waits for your answer.'))
+  expect([last().action?.label, last().stop, last().place?.label]).toEqual(['Restore', undefined, 'Settings › Archive'])
 })
 
 it('stops only what is still in the archive when Stop on the notice of several is pressed', async () => {
@@ -347,7 +386,7 @@ it('stops only what is still in the archive when Stop on the notice of several i
   expect(stops()).toEqual(['one'])
 })
 
-it('says in two sentences that a Stop failed, with Stop again as the button', async () => {
+it('says in two sentences that a Stop failed, with Restore, the way to the archive and Stop again', async () => {
   let refuse = true
   request.mockImplementation((async (method: HostMethodName, params: { stop?: boolean }) => {
     if (method !== 'session/archive') return null
@@ -357,9 +396,9 @@ it('says in two sentences that a Stop failed, with Stop again as the button', as
   await store.archiveSession(sessionId('one'), runtime, 'Greeting test')
   last().stop!.run()
   await vi.waitFor(() => expect(last().message).toBe('"Greeting test" could not be stopped. The agent is not responding.'))
-  expect([last().level, last().action?.label, last().stop, last().place]).toEqual(['error', 'Stop again', undefined, undefined])
+  expect([last().level, last().action?.label, last().stop, last().place]).toEqual(['error', 'Restore', expect.objectContaining({ label: 'Stop again' }), expect.objectContaining({ label: 'Settings › Archive' })])
   refuse = false
-  last().action!.run()
+  last().stop!.run()
   await vi.waitFor(() => expect(last().message).toBe('Stopped "Greeting test".'))
   expect(last().action?.label).toBe('Restore')
 })
@@ -383,7 +422,7 @@ it('takes the notice away once its conversation is back in the list, from here o
 it('keeps what runs for archived conversations at hand until it ends, and shows at once that Stop was taken', async () => {
   vi.useFakeTimers()
   try {
-    let running = [{ runtime, sessionId: 'one', title: 'Greeting test', running: 'It is still working.' }]
+    let running = [{ runtime, sessionId: 'one', title: 'Greeting test', running: 'It is still working.', runs: { kind: 'working' } }]
     const answer = deferred<void>()
     request.mockImplementation((async (method: HostMethodName, params: { stop?: boolean }) => {
       if (method === 'session/archivedRunning') return running

@@ -92,7 +92,7 @@ it('offers no review when nothing is kept', async () => {
 it('reviews two groups and exposes inventories only after the separate discard choice', async () => {
   await mount(); await act(async () => button('Review…').click())
   expect(document.body.textContent).toContain('Clean worktrees')
-  expect(document.body.textContent).toContain('Worktrees with unsaved or ignored content')
+  expect(document.body.textContent).toContain('Worktrees with content of their own')
   expect(document.body.textContent).not.toContain('.env')
   expect(button('Remove 1 worktree')).toBeTruthy()
   await act(async () => document.querySelector<HTMLButtonElement>('[role="switch"]')!.click())
@@ -131,6 +131,17 @@ it('keeps cleanup candidates directly in their row cards so neighboring candidat
   expect(dirty.nextElementSibling?.textContent).toContain('.env')
   expect(button('Remove 3 worktrees').getAttribute('data-variant')).toBe('danger')
   expect(request.mock.calls.some(([method]) => method === 'storage/cleanup')).toBe(false)
+})
+it('names the commits that would go with a worktree', async () => {
+  await mount()
+  const kept = { ...preview.candidates[1]!, changes: { ...changes, commits: ['0123456789 Tidy the shelf'] } }
+  request.mockImplementation(async (method: string) => method === 'storage/cleanupPreview' ? { ...preview, candidates: [kept] } : null)
+  await act(async () => button('Review…').click())
+  expect(document.body.textContent).not.toContain('Tidy the shelf')
+  await act(async () => document.querySelector<HTMLButtonElement>('[role="switch"]')!.click())
+  expect(document.body.textContent).toContain('This also deletes 1 commit that is on no branch0123456789 Tidy the shelfPut a branch on it first to keep it.')
+  expect(document.body.textContent).toContain('Unsaved and ignored content and commits that are on no branch go with the folders.')
+  expect(document.body.textContent).not.toContain('0 modified')
 })
 it('requires confirmation before clearing cached previews', async () => {
   await mount(); await act(async () => button('Clear').click())

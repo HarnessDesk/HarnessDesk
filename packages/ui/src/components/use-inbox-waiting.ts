@@ -4,6 +4,7 @@ import type { InboxRunning, InboxWaiting } from '../design'
 import { useSnapshot, useStore } from '../state/context'
 import type { AppSnapshot, AppStore } from '../state/store'
 import { sanitizeText } from '../lib/sanitize'
+import { runsSaid } from '../lib/runs-unseen'
 import { indexedSessionLabel, sessionLabel } from '../lib/sessions'
 import { backgroundFailureLabel } from '../lib/tasks'
 
@@ -108,7 +109,8 @@ export const useInboxWaiting = (consent?: (id: string) => void, reviewStart?: (i
     })
   }), [tasks, sessions, history, historyIdentity, store])
   const running = useMemo(() => (archivedRunning ?? []).map(row => ({ id: `${row.runtime}:${row.sessionId}`, title: sessionLabel(row.title, null),
-    ...(row.detail ? { detail: row.detail } : {}), stopping: row.stopping === true, onStop: () => void store.stopArchived(row) })), [archivedRunning, store])
+    state: runsSaid(row.runs), ...(row.detail ? { detail: row.detail } : {}), stopping: row.stopping === true,
+    onOpen: () => void store.openSession(row.sessionId, { runtime: row.runtime }), onStop: () => void store.stopArchived(row) })), [archivedRunning, store])
   return useMemo(() => {
     const starts = reviewStart ? failedStarts.map(start => ({
       id: `failed-start:${start.id}`,

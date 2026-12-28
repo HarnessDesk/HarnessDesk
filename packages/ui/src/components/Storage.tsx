@@ -9,6 +9,7 @@ import { mountedViews } from '../state/workbench'
 import { sessionLabel } from '../lib/sessions'
 import { storageSize as bytes } from '../lib/storage-size'
 import { DiscardWorktree } from './DiscardWorktree'
+import { LostCommits } from './WorktreeAlerts'
 
 const countOf = (count: number): string => `${count} ${count === 1 ? 'worktree' : 'worktrees'}`
 const inventoryTitle = (row: StorageKeptWorktree): string => row.reason ?? (row.changes
@@ -110,13 +111,14 @@ export const StorageSection = () => {
       <RowValue>{snapshot.runtimes.find(info => info.id === row.runtime)?.presentation.name ?? 'Unavailable runtime'}</RowValue>
       <RowValue>{bytes(row.bytes)}</RowValue>
     </>} />
-    {inventory && <Alert tone="warning"><AlertContent><AlertTitle>
+    {inventory && row.changes.modified + row.changes.untracked + row.changes.ignoredCount > 0 && <Alert tone="warning"><AlertContent><AlertTitle>
       {row.changes.modified} modified · {row.changes.untracked} untracked · {row.changes.ignoredCount} ignored
       </AlertTitle><NoteList>
         {row.changes.files.map(file => <li key={file}>{file}</li>)}
         {row.changes.ignored.map(file => <li key={file}><span>{file}</span> <Chip size="sm" tone="warning">Ignored</Chip></li>)}
         {row.changes.ignoredCount > row.changes.ignored.length && <li>and {row.changes.ignoredCount - row.changes.ignored.length} more ignored entries</li>}
       </NoteList></AlertContent></Alert>}
+    {inventory && <LostCommits changes={row.changes} />}
   </Fragment>
   useEffect(() => { if (!destinationActive) { setReviewing(false); setClearing(false); setDiscarding(null) } }, [destinationActive])
 
@@ -155,7 +157,7 @@ export const StorageSection = () => {
       <Button variant="outline" size="sm" disabled={busy} onClick={() => void review()}>Review…</Button>
     </>} /></Rows>
     {destinationActive && reviewing && <Dialog title="Clean up inactive conversations" size="lg" onClose={() => { if (!busy) { setReviewing(false); setProblem(null) } }}
-      description={includeDirty ? 'Unsaved and ignored content goes with the folders. Conversations and branches stay. There is no undo.' : 'Conversations and branches stay. Reopening a conversation recreates its worktree.'}
+      description={includeDirty ? `Unsaved and ignored content ${dirty.some(row => row.changes.commits?.length) ? 'and commits that are on no branch go' : 'goes'} with the folders. Conversations and branches stay. There is no undo.` : 'Conversations and branches stay. Reopening a conversation recreates its worktree.'}
       footer={<>
         {result || !preview ? <Button variant="default" disabled={busy} onClick={() => void review()}>Review again</Button> : <Button variant={includeDirty ? 'danger' : 'default'} disabled={busy || !selected.length} onClick={() => void cleanup()}>{busy ? 'Removing…' : `Remove ${countOf(selected.length)}`}</Button>}
         <Button variant="secondary" disabled={busy} onClick={() => { setReviewing(false); setProblem(null) }}>Close</Button>
@@ -166,9 +168,9 @@ export const StorageSection = () => {
         <SectionHead level="label" name="Clean worktrees" action={<RowValue>{bytes(preview.cleanBytes)}</RowValue>} />
         <Rows>{clean.map(row => candidate(row))}{!clean.length && <Row title="No clean worktrees to remove" />}</Rows>
         {!!dirty.length && <>
-          <SectionHead level="label" name="Worktrees with unsaved or ignored content" />
+          <SectionHead level="label" name="Worktrees with content of their own" />
           <Rows>
-            <Row title="Also discard unsaved and ignored content" control={<Switch aria-label="Also discard unsaved and ignored content" checked={includeDirty} disabled={busy} onCheckedChange={setIncludeDirty} />} />
+            <Row title="Also discard what only they have" control={<Switch aria-label="Also discard what only they have" checked={includeDirty} disabled={busy} onCheckedChange={setIncludeDirty} />} />
             {dirty.map(row => candidate(row, includeDirty))}
           </Rows>
         </>}

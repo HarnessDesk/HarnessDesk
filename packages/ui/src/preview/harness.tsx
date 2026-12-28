@@ -2547,7 +2547,7 @@ class PreviewStore {
       if (method === 'storage/usage') return { database: { bytes: 0 }, snapshots: { count: 0, bytes: 0, files: [] }, cachedPreviews: { count: 0, bytes: 0 },
         worktrees: { count: 1, kept: 1, bytes: 3_854_732, unmeasured: 0, computing: false, sizes: [{ path: '/synthetic/worktrees/storefront/review-settings', bytes: 3_854_732 }] } }
       if (method === 'session/keptWorktreeReview') return {
-        modified: true, own: ['src/settings.ts', 'notes.txt', '.env'], ownCount: 3, holdsRepository: true, detached: false, inUse: false, stamp: null,
+        modified: true, own: ['src/settings.ts', 'notes.txt', '.env'], ownCount: 3, holdsRepository: true, detached: false, usedBy: [], stamp: null,
       }
       if (method === 'session/worktreePreview') return { changes: {
         modified: 1, untracked: 1, unpushedCommits: 2, files: ['src/settings.ts', 'notes.txt'],

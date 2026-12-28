@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { HostResult, SessionSummary, StorageUsage } from '@harnessdesk/protocol'
 import { Button, Chip, ConfirmDialog, InlineName, InlineParts, Note, NoteList, Row, Rows, RowValue, Section } from '../design'
 import { countOf } from '../lib/archived'
+import { runsSaid } from '../lib/runs-unseen'
 import { sessionLabel } from '../lib/sessions'
 import { storageSize } from '../lib/storage-size'
 import { useSnapshot, useStore } from '../state/context'
@@ -14,16 +15,19 @@ const titleOf = ({ title }: { readonly title: string | null }) => sessionLabel(t
 const PATIENCE_MS = 5_000
 const FIRST = 2
 /** Why one stays, in the words of a count: `5 with an .env`. */
-const staysFor = (review: Review | null): string => !review ? 'that could not be read' : review.usedBy.length ? 'in use'
+const usedFor = (runs: Review['usedBy'][number]['runs']): string => !runs ? 'in use' : runs.kind === 'waits' ? 'waiting for your answer' : runs.kind === 'later' ? 'with a message set for later' : 'still running'
+const staysFor = (review: Review | null): string => !review ? 'that could not be read' : review.usedBy.length ? usedFor(review.usedBy[0]!.runs)
+  : review.terminal?.goes ? 'with an open terminal'
   : review.aside ? 'that could not be put back' : review.own.some(path => /(?:^|\/)\.env[^/]*$/i.test(path)) ? 'with an .env'
-  : review.modified ? 'with uncommitted work' : review.ownCount ? 'with files only there'
-  : review.holdsRepository ? 'with another repository' : review.detached ? 'on no branch' : 'that could not be read'
-/** The reasons with their numbers, the most common first. */
+  : review.modified ? 'with uncommitted work' : review.ownCount ? review.own.every(name => name.startsWith('commit ')) ? 'with commits on no branch' : 'with files only there'
+  : review.holdsRepository ? 'with another repository' : review.detached ? 'on no branch' : review.terminal ? 'with an open terminal' : 'that could not be read'
+/** The reasons with their numbers, the most common first. Each row says its own, so three are enough here. */
 const reasonsOf = (reviews: readonly (Review | null)[]): string => {
   if (reviews.length === 1) return `1 stays: ${staysFor(reviews[0]!)}`
   const counts = new Map<string, number>()
   for (const why of reviews.map(staysFor)) counts.set(why, (counts.get(why) ?? 0) + 1)
-  return `${reviews.length} stay: ${[...counts].sort((a, b) => b[1] - a[1]).map(([why, count]) => `${count} ${why}`).join(', ')}`
+  const sorted = [...counts].sort((a, b) => b[1] - a[1]), others = sorted.slice(3).reduce((sum, [, count]) => sum + count, 0)
+  return `${reviews.length} stay: ${[...sorted.slice(0, 3).map(([why, count]) => `${count} ${why}`), ...(others ? [`${others} for other reasons`] : [])].join(', ')}`
 }
 /** What they take together, as far as it is known. */
 const totalOf = (rows: readonly KeptWorktree[]): { readonly size: string; readonly all: boolean } | null => {
@@ -205,13 +209,13 @@ export const ArchiveKeptWorktrees = ({ sessions, active, arrive, onReview, onDis
   const [onlyStaying, setOnlyStaying] = useState(false)
   const filtered = onlyStaying && staying.length > 0
   const lateSaid = late.length === 1 ? `“${late[0]!.label}” is still being checked` : late.length ? `${late.length} are still being checked` : ''
-  const staySaid = [staying.length > 0 && reasonsOf(staying.map(({ path }) => byPath.get(path) ?? null)), lateSaid].filter(Boolean).join('. ')
+  const staySaid = [staying.length > 0 && reasonsOf(staying.map(({ path }) => byPath.get(path) ?? null)), staying.length > 0 && late.length === 1 ? '1 is still being checked' : lateSaid].filter(Boolean).join('. ')
 
   /** Stop was pressed on their row, and the desk has not answered yet. */
   const [ending, setEnding] = useState<ReadonlySet<string>>(new Set())
-  const stopUse = async (row: Kept[number], user: Review['usedBy'][number]): Promise<void> => {
+  const stopUse = async (row: Kept[number], user: Parameters<typeof store.stopArchived>[0], terminal = false): Promise<void> => {
     setEnding(was => new Set(was).add(row.path))
-    await store.stopArchived(user)
+    await store.stopArchived(user, terminal)
     // Whatever it left, the row says what is true now.
     await look(row, AbortSignal.timeout(30_000))
     setEnding(was => new Set([...was].filter(one => one !== row.path)))
@@ -248,22 +252,28 @@ export const ArchiveKeptWorktrees = ({ sessions, active, arrive, onReview, onDis
           const mine = user?.sessionId === summary.id && user.runtime === summary.runtime
           const status = review === undefined ? 'Checking…' : review === null ? 'Unavailable'
             : review.aside ? 'Could not be put back' : review.unread ? review.unread[0]!.toUpperCase() + review.unread.slice(1) : (review.modified ? 'Uncommitted changes' : review.detached ? 'Detached' : null)
-          const chips = (status || review?.ownCount || user || review?.holdsRepository) && <InlineParts>
+          const said = user?.runs && runsSaid(user.runs), others = review && review.usedBy.length > 1 ? `+${review.usedBy.length - 1}` : '', closes = user ? undefined : review?.terminal
+          const chips = (status || review?.ownCount || user || closes || review?.holdsRepository) && <InlineParts>
             {status && <Chip size="sm" tone={review ? 'warning' : 'neutral'} title={review?.aside && review.unread}>{status}</Chip>}
             {!!review?.ownCount && <Chip size="sm" tone="warning" title={`Only here: ${review.own.join(', ')}${review.ownCount > review.own.length ? ` and ${review.ownCount - review.own.length} more` : ''}`}>
               <InlineName trail={review.ownCount > 2 && <span>+{review.ownCount - 2}</span>}>{review.own.slice(0, 2).join(', ')}</InlineName></Chip>}
             {review?.holdsRepository && <Chip size="sm" tone="warning">Holds another repository</Chip>}
-            {user && <Chip size="sm" tone="neutral">{mine ? 'Still running'
-              : <InlineName trail={review.usedBy.length > 1 && <span>+{review.usedBy.length - 1}</span>}>{`In use by “${titleOf(user)}”`}</InlineName>}</Chip>}
+            {user && <Chip size="sm" tone={user.runs?.kind === 'waits' ? 'warning' : 'neutral'}>{mine ? said ?? 'In use'
+              : <InlineName trail={(said || others) && <span>{[said && `· ${said}`, others].filter(Boolean).join(' ')}</span>}>{said ? `“${titleOf(user)}”` : `In use by “${titleOf(user)}”`}</InlineName>}</Chip>}
+            {closes && <Chip size="sm" tone="neutral">Terminal open</Chip>}
           </InlineParts>
           return <Row key={path} kind="record" layout="record" title={label} tooltip={review?.aside ?? path}
             titleChip={chips} control={<>
               <RowValue numeric>{bytes !== undefined ? storageSize(bytes)
                 : <span title={!usage || usage.computing ? 'Measuring size' : 'Size unavailable'}>—</span>}</RowValue>
               {review?.aside ? <Button variant="outline" size="sm" aria-label={`Open the folder of ${label}`} onClick={() => void store.revealWorktree(summary.runtime, summary.id)}>Open folder</Button>
-                : user?.archived ? <Button variant="outline" size="sm" aria-label={`Stop ${titleOf(user)}`} focusableWhenDisabled disabled={ending.has(path)}
-                  onClick={() => void stopUse(row, user)}>{ending.has(path) ? 'Stopping…' : 'Stop'}</Button>
-                : user ? <Button variant="outline" size="sm" aria-label={`Open ${titleOf(user)}`} onClick={() => void store.openSession(user.sessionId, { runtime: user.runtime })}>Open</Button>
+                : user ? <>
+                  <Button variant="outline" size="sm" aria-label={`Open ${titleOf(user)}`} onClick={() => void store.openSession(user.sessionId, { runtime: user.runtime })}>Open</Button>
+                  {user.archived && <Button variant="outline" size="sm" aria-label={`Stop ${titleOf(user)}`} focusableWhenDisabled disabled={ending.has(path)}
+                    onClick={() => void stopUse(row, user)}>{ending.has(path) ? 'Stopping…' : 'Stop'}</Button>}
+                </>
+                : closes ? <Button variant="outline" size="sm" focusableWhenDisabled disabled={ending.has(path)}
+                  onClick={() => void stopUse(row, { ...pointerOf(summary), title: labelOf(summary) }, true)}>{ending.has(path) ? 'Closing…' : closes.goes ? 'Close terminal and discard' : 'Close terminal'}</Button>
                 : review !== undefined && <Button variant="outline" size="sm" aria-label={`Review ${label} worktree`}
                   disabled={held.has(path)} onClick={() => onReview(summary)}>Review</Button>}
             </>} />

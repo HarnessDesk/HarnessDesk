@@ -660,13 +660,16 @@ export interface InboxWaiting {
   readonly onOpen?: () => void
 }
 
-/** An archived conversation that still runs something. The inbox is the one place that shows it, and the way to stop it. */
+/** An archived conversation that is not finished. The inbox shows what it does, and the ways on. */
 export interface InboxRunning {
   readonly id: string
   readonly title: string
-  /** What there is to say besides that it still runs, which the group's heading says for all of them. */
+  /** What it does, in two or three words: it runs, it waits for an answer, or when its message goes out. */
+  readonly state: string
+  /** What there is to say besides that. */
   readonly detail?: string
   readonly stopping: boolean
+  readonly onOpen: () => void
   readonly onStop: () => void
 }
 
@@ -799,7 +802,7 @@ export const InboxPanel = ({
   /** How many things need the person, as the desk counts them; a row can stand for more than one. Defaults to the rows. */
   needs?: number }) => {
   const unread = list.messages.filter((message) => !message.read).length, needs = list.needs ?? list.waiting?.length ?? 0
-  const said = [needs ? `${needs} need${needs === 1 ? 's' : ''} you` : '', unread ? `${unread} unread` : '', list.failures?.length ? `${list.failures.length} with failed background tasks` : '', list.running?.length ? `${list.running.length} archived and still running` : ''].filter(Boolean).join(', ')
+  const said = [needs ? `${needs} need${needs === 1 ? 's' : ''} you` : '', unread ? `${unread} unread` : '', list.failures?.length ? `${list.failures.length} with failed background tasks` : '', list.running?.length ? `${list.running.length} archived and not finished` : ''].filter(Boolean).join(', ')
   const name = said ? `Inbox, ${said}` : 'Inbox'
   return (
     <Popover

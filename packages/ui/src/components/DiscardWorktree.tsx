@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import type { HostResult, SessionSummary } from '@harnessdesk/protocol'
 import { useStore } from '../state/context'
-import { Button, ConfirmDialog, MiddleTruncate, Note, Text } from '../design'
-import { IgnoredEntries, UncommittedFiles, describeUncommitted } from './WorktreeAlerts'
+import { Button, ConfirmDialog, FormStack, MiddleTruncate, Note, Text } from '../design'
+import { IgnoredEntries, LostCommits, UncommittedFiles, describeUncommitted } from './WorktreeAlerts'
 
 const said = (thrown: unknown): string => thrown instanceof Error ? thrown.message : String(thrown)
 
@@ -41,8 +41,11 @@ export const DiscardWorktree = ({ summary, onClose }: { summary: Pick<SessionSum
     }}>Review again</Button>}
     {!changes && !error && <p>Checking for unsaved work…</p>}
     {preview?.holdsRepository && <Note tone="warn">This folder holds another repository. Discarding it can delete that repository and its local commits.</Note>}
-    {changes && changes.modified + changes.untracked > 0 && <UncommittedFiles className="mb-3" changes={changes}
-      title={`This would discard ${describeUncommitted(changes)}`}>Commit or stash them first to keep them.</UncommittedFiles>}
-    {changes && <IgnoredEntries changes={changes} />}
+    {changes && <FormStack>
+      {changes.modified + changes.untracked > 0 && <UncommittedFiles changes={changes}
+        title={`This would discard ${describeUncommitted(changes)}`}>Commit or stash them first to keep them.</UncommittedFiles>}
+      <LostCommits changes={changes} />
+      <IgnoredEntries changes={changes} />
+    </FormStack>}
   </ConfirmDialog>
 }

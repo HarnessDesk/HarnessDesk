@@ -126,6 +126,7 @@ import {
   type AgentTemplateInfo,
   type InstallInfo,
   type InstallationCheck,
+  type RunsUnseen,
   type RuntimeId,
   type Session,
   type Turn,
@@ -249,6 +250,7 @@ import {
 import { readColumnWidths } from '../lib/git-columns'
 import { readSystemNotifications } from '../lib/system-notifications'
 import { indexedSessionLabel, sessionLabel, shortLabel } from '../lib/sessions'
+import { laterSaid, runsCounted } from '../lib/runs-unseen'
 import { asSentence, countOf, namesOfArchived, wentWithPackages, type Archived } from '../lib/archived'
 import { seatLabelsOf } from '../lib/seat-names'
 import { goalRunOf } from '../lib/goal-run'
@@ -3918,7 +3920,7 @@ export class AppStore {
   async archiveSessions(
     sessions: readonly SessionSummary[], canArchive: (row: SessionSummary) => boolean = () => true,
   ): Promise<boolean> {
-    const done: SessionSummary[] = [], running: SessionSummary[] = []
+    const done: SessionSummary[] = [], running: SessionSummary[] = [], runs: (RunsUnseen | undefined)[] = []
     const aside: { readonly summary: SessionSummary; readonly said: string }[] = []
     let kept = 0, went = 0
     let archiveReadFailure: string | undefined
@@ -3929,7 +3931,7 @@ export class AppStore {
         if (outcome?.aside) aside.push({ summary, said: outcome.warning! })
         else if (outcome?.warning) kept++
         if (outcome?.went) went++
-        if (outcome?.running) running.push(summary)
+        if (outcome?.running) { running.push(summary); runs.push(outcome.runs) }
         this.#changeHistory([{ ...summary, archived: true }])
         const key = sessionKey(summary.runtime, summary.id)
         // At once: by the end of a long list the person may be somewhere else.
@@ -3955,7 +3957,7 @@ export class AppStore {
     this.#aboutArchived(subject, all)
     this.resultNotice(failed > 0 ? 'warning' : 'info', [`Archived ${done.length} session${done.length === 1 ? '' : 's'}.`,
       failed > 0 && `${failed} could not be archived.`,
-      running.length > 0 && `${running.length} ${running.length === 1 ? 'is' : 'are'} still running.`,
+      runsCounted(runs),
       kept > 0 && `${countOf(kept)} stayed for review.`, went > 0 && wentWithPackages(went), archiveReadFailure].filter(Boolean).join(' '), {
       label: 'Undo',
       run: () => this.#undoArchived(subject),
@@ -7231,11 +7233,11 @@ export class AppStore {
     }
   }
 
-  /** What still runs for it is said in the same breath, with Stop beside Undo: its row and its pane are gone, so nothing else shows it. */
+  /** What still goes on for it is said in the same breath, with Stop beside Undo: its row and its pane are gone, so nothing else shows it. */
   #sayArchived(label: string | undefined, id: SessionId, owner: RuntimeId, result: HostResult<'session/archive'>): void {
     const subject = `archived:${sessionKey(owner, id)}`, one = { runtime: owner, id, label }
     this.#aboutArchived(subject, [one])
-    this.resultNotice('info', [label ? `Archived "${label}".` : 'Archived.', result?.running, result?.warning, result?.went].filter(Boolean).join(' '), result?.aside ? this.#openFolder(owner, id) : {
+    this.resultNotice('info', [label ? `Archived "${label}".` : 'Archived.', result?.running, laterSaid(result?.runs), result?.warning, result?.went].filter(Boolean).join(' '), result?.aside ? this.#openFolder(owner, id) : {
       label: 'Undo',
       run: () => void this.#undoArchive(id, owner),
     }, this.#inArchive(), subject, result?.running ? this.#stopAction('Stop', [one], subject) : undefined)
@@ -7284,43 +7286,46 @@ export class AppStore {
   }
 
   /** Stop, from the inbox or the row of a worktree it keeps in use. Settles once the desk has answered. */
-  async stopArchived(row: Pick<ArchivedRunning, 'runtime' | 'sessionId' | 'title'>): Promise<void> {
+  async stopArchived(row: Pick<ArchivedRunning, 'runtime' | 'sessionId' | 'title'>, terminal = false): Promise<void> {
     const one = { runtime: row.runtime, id: row.sessionId, label: sessionLabel(row.title, null) }
     this.#withdrawNotice(`archived:${sessionKey(row.runtime, row.sessionId)}`)
-    await this.#stopArchived([one], [one])
+    await this.#stopArchived([one], [one], terminal)
   }
 
   /**
    * Ends what still runs for these and says so in one notice, which first says
    * that Stop was taken: an agent can need seconds. `all` is everything the
    * notice was about and is still in the archive: its Restore brings all of it back.
-   * What did not end is worth one button, and that is Stop again.
+   * What did not end gets Stop again beside it, except a question that stays:
+   * that is answered in the conversation. `terminal`: all there is to end is a
+   * terminal that runs nothing.
    */
-  async #stopArchived(running: readonly Archived[], all: readonly Archived[]): Promise<void> {
+  async #stopArchived(running: readonly Archived[], all: readonly Archived[], terminal = false): Promise<void> {
     const keys = running.map(row => sessionKey(row.runtime, row.id)), subject = `stopped:${Date.now()}:${keys.join(' ')}`
     if (all.length) this.#aboutArchived(subject, all)
     for (const key of keys) this.#stopping.add(key)
     this.#patch({ archivedRunning: this.#snapshot.archivedRunning.map(row => keys.includes(sessionKey(row.runtime, row.sessionId)) ? { ...row, stopping: true } : row) })
-    this.resultNotice('info', `Stopping ${running.length === 1 ? namesOfArchived(running) || 'it' : `${running.length} sessions`}…`, undefined, undefined, subject, undefined, true)
+    this.resultNotice('info', terminal ? `Closing the terminal of ${namesOfArchived(running)}…` : `Stopping ${running.length === 1 ? namesOfArchived(running) || 'it' : `${running.length} sessions`}…`, undefined, undefined, subject, undefined, true)
     const answers = await Promise.all(running.map(({ runtime, id }) => this.transport.request('session/archive', { runtime, sessionId: id, archived: true, stop: true })
       .then(result => ({ result, error: null }), (error: unknown) => ({ result: null, error: describe(error) }))))
     for (const key of keys) this.#stopping.delete(key)
     const which = (test: (at: number) => boolean): readonly Archived[] => running.filter((_, at) => test(at))
     const failed = which(at => answers[at]!.error !== null), still = which(at => !!answers[at]!.result?.running)
     const ended = which(at => answers[at]!.error === null && !answers[at]!.result?.running)
+    const again = which(at => answers[at]!.error !== null || !!answers[at]!.result?.running && answers[at]!.result?.runs?.kind !== 'waits')
     const count = (what: 'went' | 'warning') => answers.filter(({ result }) => result?.[what]).length
     const named = (rows: readonly Archived[]) => running.length === 1 ? namesOfArchived(rows) || 'It' : namesOfArchived(rows)
     // Restored meanwhile, all of it: there is nothing left to restore or to stop.
     const back = this.#archiveNotices.has(subject)
     const only = running.length === 1 ? answers[0]!.result : null
     this.resultNotice(failed.length ? 'error' : 'info', [
-      ended.length > 0 && (running.length === 1 && !namesOfArchived(ended) ? 'Stopped.' : `Stopped ${namesOfArchived(ended)}.`),
+      ended.length > 0 && (terminal ? `Closed the terminal of ${namesOfArchived(ended)}.` : running.length === 1 && !namesOfArchived(ended) ? 'Stopped.' : `Stopped ${namesOfArchived(ended)}.`),
       still.length > 0 && `${named(still)} did not stop yet.`,
-      failed.length > 0 && `${named(failed)} could not be stopped. ${asSentence(answers.find(({ error }) => error)!.error!)}`,
-      ...(running.length === 1 ? [still.length > 0 && only?.running, only?.warning, only?.went]
+      failed.length > 0 && `${terminal ? `The terminal of ${named(failed)}` : named(failed)} could not be ${terminal ? 'closed' : 'stopped'}. ${asSentence(answers.find(({ error }) => error)!.error!)}`,
+      ...(running.length === 1 ? [still.length > 0 && only?.running, still.length > 0 && laterSaid(only?.runs), only?.warning, only?.went]
         : [count('went') > 0 && wentWithPackages(count('went')), count('warning') > 0 && `${countOf(count('warning'))} stayed for review.`]),
-    ].filter(Boolean).join(' '), !back ? undefined : failed.length || still.length ? this.#stopAction('Stop again', [...failed, ...still], subject)
-      : { label: 'Restore', run: () => this.#undoArchived(subject) }, back && !failed.length ? this.#inArchive(all.length) : undefined, subject)
+    ].filter(Boolean).join(' '), back ? { label: 'Restore', run: () => this.#undoArchived(subject) } : undefined, back ? this.#inArchive(all.length) : undefined, subject,
+      back && again.length ? this.#stopAction('Stop again', again, subject) : undefined)
     void this.#readArchivedRunning()
   }
 

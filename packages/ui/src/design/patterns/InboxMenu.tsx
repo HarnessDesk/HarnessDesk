@@ -27,8 +27,20 @@ export const InboxMenu = ({ messages, waiting = [], failures = [], running = [],
       {(messages.length > 0 || failures.length > 0 || running.length > 0) && <MenuSeparator />}
     </>}
     {running.length > 0 && <>
-      <MenuLabel>Archived, still running</MenuLabel>
-      {running.map(item => <MenuItem key={item.id} label={item.stopping ? `Stopping “${item.title}”…` : `Stop “${item.title}”`} hint={item.detail} busy={item.stopping} keepOpen onSelect={item.onStop} />)}
+      <MenuLabel>Archived, not finished</MenuLabel>
+      {running.map(item => {
+        // One by itself shows its ways on at once.
+        const open = (running.length === 1) !== expanded.has(item.id)
+        return <Fragment key={item.id}>
+          <MenuItem label={item.title} value={item.stopping ? 'Stopping…' : item.state} expanded={open} keepOpen
+            onSelect={() => setExpanded(current => { const next = new Set(current); if (next.has(item.id)) next.delete(item.id); else next.add(item.id); return next })} />
+          {open && <>
+            {item.detail && <MenuNote>{item.detail}</MenuNote>}
+            <MenuItem label="Open the conversation" onSelect={item.onOpen} />
+            <MenuItem label="Stop" busy={item.stopping} keepOpen onSelect={item.onStop} />
+          </>}
+        </Fragment>
+      })}
       {(messages.length > 0 || failures.length > 0) && <MenuSeparator />}
     </>}
     {failures.length > 0 && <>

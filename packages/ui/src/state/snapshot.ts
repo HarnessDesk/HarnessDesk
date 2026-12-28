@@ -34,6 +34,7 @@ import type {
   RuntimeHealth,
   RuntimeId,
   RuntimeInfo,
+  RunsUnseen,
   SeatCandidate,
   SeatFix,
   SeatPlan,
@@ -235,14 +236,15 @@ export interface Notice {
   readonly working?: true
 }
 
-/** An archived conversation that still works, or whose background task or terminal still runs something. `stopping`: Stop was pressed in this window. */
+/** An archived conversation that works, waits for an answer or has a message set for later. `stopping`: Stop was pressed in this window. */
 export interface ArchivedRunning {
   readonly runtime: RuntimeId
   readonly sessionId: SessionId
   readonly title: string | null
   /** The desk's sentence about what runs. */
   readonly running: string
-  /** What there is to say of it besides that it is still working. */
+  readonly runs: RunsUnseen
+  /** What there is to say of it besides its kind. */
   readonly detail?: string
   readonly stopping?: boolean
 }

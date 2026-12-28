@@ -396,7 +396,7 @@ it('says so when the answer for a discarded worktree never came and nobody is on
   expect(notice.mock.calls).toEqual([['warning', '0 of 2 worktrees discarded. The answer for 2 did not arrive. Settings › Archive checks again.']])
 })
 
-const uses = (id: string, archived: boolean) => ({ runtime: 'fake', sessionId: id, title: `Conversation ${id}`, archived })
+const uses = (id: string, archived: boolean, kind?: 'working' | 'waits' | 'later') => ({ runtime: 'fake', sessionId: id, title: `Conversation ${id}`, archived, ...(kind ? { runs: { kind } } : {}) })
 
 it('says which conversation keeps a worktree in use, with the way to end that', async () => {
   let running = true
@@ -404,20 +404,60 @@ it('says which conversation keeps a worktree in use, with the way to end that', 
   const answered = new Promise<void>(resolve => { answer = resolve })
   const { store } = await mount([runtime('fake', 'Demo Agent')], { fake: keptRows('own', 'shared', 'served') }, {}, async (_method, { sessionId }) => ({
     ...await onlyPackages('', { sessionId }), stamp: null,
-    usedBy: sessionId === 'own' ? running ? [uses('own', true)] : [] : sessionId === 'shared' ? [uses('reader', false), uses('writer', false)] : [uses('server', true)] }))
+    usedBy: sessionId === 'own' ? running ? [uses('own', true, 'working')] : [] : sessionId === 'shared' ? [uses('reader', false), uses('writer', false)] : [uses('server', true, 'waits')] }))
   const openSession = vi.fn(async () => {}), stopArchived = vi.fn(() => answered)
   Object.assign(store, { openSession, stopArchived })
-  expect(rowOf('Conversation own').textContent).toBe('Conversation ownStill running1 KBStop')
+  expect(rowOf('Conversation own').textContent).toBe('Conversation ownStill running1 KBOpenStop')
   expect(rowOf('Conversation shared').textContent).toBe('Conversation sharedIn use by “Conversation reader”+11 KBOpen')
-  expect(rowOf('Conversation served').textContent).toBe('Conversation servedIn use by “Conversation server”1 KBStop')
+  expect(rowOf('Conversation served').textContent).toBe('Conversation served“Conversation server”· Waits for your answer1 KBOpenStop')
   await act(async () => rowOf('Conversation shared').querySelector('button')!.click())
   expect(openSession).toHaveBeenCalledWith('reader', { runtime: 'fake' })
-  await act(async () => rowOf('Conversation own').querySelector('button')!.click())
-  expect(stopArchived.mock.calls).toEqual([[uses('own', true)]])
+  await act(async () => rowOf('Conversation own').querySelector<HTMLButtonElement>('button[aria-label^="Stop"]')!.click())
+  expect(stopArchived.mock.calls).toEqual([[uses('own', true, 'working'), false]])
   expect(rowOf('Conversation own').textContent).toContain('Stopping…')
   running = false
   await act(async () => answer())
   expect(rowOf('Conversation own').textContent).toBe('Conversation own1 KBReview')
+})
+
+it('says what waits as that, with the time of a message set for later, and never that it runs', async () => {
+  const at = new Date(); at.setDate(at.getDate() + 1); at.setHours(9, 0, 0, 0)
+  await mount([runtime('fake', 'Demo Agent')], { fake: keptRows('asks', 'later', 'works') }, {}, async (_method, { sessionId }) => ({
+    ...await onlyPackages('', { sessionId }), stamp: null,
+    usedBy: [sessionId === 'later' ? { ...uses('later', true), runs: { kind: 'later', at: at.getTime() } } : uses(sessionId, true, sessionId === 'asks' ? 'waits' : 'working')] }))
+  expect(rowOf('Conversation asks').textContent).toBe('Conversation asksWaits for your answer1 KBOpenStop')
+  expect(rowOf('Conversation later').textContent).toMatch(/^Conversation laterSends tomorrow, 9:00.AM1 KBOpenStop$/)
+  expect(keptSection().querySelector('[data-slot="section-head"]')!.textContent).toBe('Kept worktrees3 stay: 1 waiting for your answer, 1 with a message set for later, 1 still running')
+})
+
+it('an idle terminal is not a reason of its own: the button closes it, and says when the folder goes too', async () => {
+  const { store } = await mount([runtime('fake', 'Demo Agent')], { fake: keptRows('idle', 'own') }, {}, async (_method, { sessionId }) => ({
+    ...await onlyPackages('', { sessionId }), stamp: null, terminal: { goes: sessionId === 'idle' }, ...(sessionId === 'own' ? { own: ['.env'], ownCount: 1 } : {}) }))
+  const stopArchived = vi.fn(async () => {})
+  Object.assign(store, { stopArchived })
+  expect(rowOf('Conversation idle').textContent).toBe('Conversation idleTerminal open1 KBClose terminal and discard')
+  expect(rowOf('Conversation own').textContent).toBe('Conversation own.envTerminal open1 KBClose terminal')
+  await act(async () => button('Close terminal and discard')!.click())
+  expect(stopArchived).toHaveBeenCalledWith({ runtime: 'fake', sessionId: 'idle', title: 'Conversation idle' }, true)
+})
+
+it('says why one stays as soon as its row is read, while another check hangs', async () => {
+  vi.useFakeTimers()
+  try {
+    await mount([runtime('fake', 'Demo Agent')], { fake: keptRows('stuck', 'env') }, {}, (method, params) => params.sessionId === 'stuck'
+      ? new Promise(() => {}) : onlyPackages(method, params).then(review => ({ ...review, own: ['config/.env'], ownCount: 1, stamp: null })))
+    await act(async () => vi.advanceTimersByTimeAsync(100))
+    expect(keptSection().textContent).toContain('1 stays: with an .env')
+    expect(rowOf('Conversation env').textContent).toContain('config/.env')
+  } finally { vi.useRealTimers() }
+})
+
+it('names the commits that would go in the question', async () => {
+  const { request } = await mount([runtime('fake', 'Demo Agent')], { fake: keptRows('kept') })
+  request.mockImplementation(async (method: string) => method === 'session/keptWorktreeReview' ? unread : method === 'session/worktreePreview'
+    ? { changes: { modified: 0, untracked: 0, unpushedCommits: 0, files: [], ignored: [], ignoredCount: 0, commits: ['0123456789 Tidy the shelf', 'abcdef0123 Paint it'] }, stamp: 'preview-1' } : null)
+  await act(async () => button('Review')!.click())
+  expect(document.querySelector('[role="alertdialog"]')!.textContent).toContain('This also deletes 2 commits that are on no branch0123456789 Tidy the shelfabcdef0123 Paint itPut a branch on them first to keep them.')
 })
 
 it('offers no review before a folder has been looked into', async () => {
@@ -440,6 +480,13 @@ it('says beside the button what stays and why, and leads to it; nothing greyed i
   expect(rows()).toBe(5)
   await act(async () => button('Discard 1 · 1 KB…')!.click())
   expect(document.querySelector('[role="alertdialog"]')!.textContent).toContain('It holds only packages and build output, about 1 KB. Its branch is kept.')
+})
+
+it('names the three most common reasons, and counts the others together', async () => {
+  const kinds: Record<string, object> = { env1: { own: ['.env'], ownCount: 1 }, env2: { own: ['.env'], ownCount: 1 }, commit: { own: ['commit 0123456789'], ownCount: 1 },
+    asks: { usedBy: [uses('asks', true, 'waits')] }, used: { usedBy: [uses('reader', false)] }, work: { modified: true } }
+  await mount([runtime('fake', 'Demo Agent')], { fake: keptRows(...Object.keys(kinds)) }, {}, async (_method, { sessionId }) => ({ ...await onlyPackages('', { sessionId }), ...kinds[sessionId], stamp: null }))
+  expect(keptSection().textContent).toContain('6 stay: 2 with an .env, 1 with commits on no branch, 1 waiting for your answer, 2 for other reasons')
 })
 
 it('shows no button that does nothing when every worktree stays', async () => {
