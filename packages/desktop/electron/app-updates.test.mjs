@@ -329,6 +329,80 @@ test('the beta line says when it is up to date or could not look, and can look a
   down.flow.dispose()
 })
 
+/** A release list that can be read or not, with the line changing under one app, as Settings changes it. */
+const listRig = (first = 'stable') => {
+  const updater = fakeUpdater(), dialogs = []
+  const state = { line: first, status: 200 }
+  const flow = attachAppUpdates({ updater, env: {}, packaged: true, version: '0.8.0', line: () => state.line,
+    onMenu: () => {}, showDialog: async (request) => { dialogs.push(request.message); return 0 },
+    fetch: async () => ({ ok: state.status === 200, status: state.status, text: async () => '' }) })
+  const settle = async () => { for (let turn = 0; turn < 8; turn += 1) await new Promise((resolve) => setImmediate(resolve)) }
+  const change = (next) => { state.line = next; flow.follow() }
+  /** What Settings is told: when this line last found nothing newer, and whether the last check could not be made. */
+  const told = () => ({ checkedAt: flow.checkedAt(), couldNotCheck: flow.couldNotCheck?.() })
+  return { updater, dialogs, flow, state, settle, change, told }
+}
+
+test('a change of line drops the old line’s time, and a check that could not be made is told', async () => {
+  const rig = listRig()
+  // Stable works.
+  rig.flow.check(false)
+  rig.updater.emit('checking-for-update')
+  rig.updater.emit('update-not-available')
+  assert.ok(rig.told().checkedAt > 0)
+  assert.equal(rig.told().couldNotCheck, false)
+  // Beta fails.
+  rig.state.status = 503
+  rig.change('beta')
+  assert.equal(rig.told().checkedAt, null, 'Stable’s time is not Beta’s')
+  await rig.settle()
+  assert.deepEqual(rig.told(), { checkedAt: null, couldNotCheck: true })
+  assert.deepEqual(rig.dialogs, [], 'nobody asked for this check, so no dialog')
+  // Beta works.
+  rig.state.status = 200
+  rig.flow.check(false)
+  assert.equal(rig.told().couldNotCheck, false, 'a new check is under way')
+  await rig.settle()
+  const good = rig.told().checkedAt
+  assert.ok(good > 0)
+  assert.equal(rig.told().couldNotCheck, false)
+  // The same line fails: its last good time stands.
+  rig.state.status = 503
+  rig.flow.check(false)
+  await rig.settle()
+  assert.deepEqual(rig.told(), { checkedAt: good, couldNotCheck: true })
+  rig.flow.follow()
+  assert.equal(rig.told().checkedAt, good, 'the line did not change')
+  rig.flow.dispose()
+})
+
+test('a check still under way when the line changes answers for neither time nor failure on the new one', async () => {
+  for (const answer of ['update-not-available', 'error']) {
+    const rig = listRig()
+    rig.flow.check(false)
+    rig.updater.emit('checking-for-update')
+    rig.state.status = 503
+    rig.change('beta')
+    rig.updater.emit(answer, new Error('synthetic'))
+    assert.deepEqual(rig.told(), { checkedAt: null, couldNotCheck: false }, `${answer}: that was Stable’s answer`)
+    await rig.settle()
+    assert.deepEqual(rig.told(), { checkedAt: null, couldNotCheck: true }, `${answer}: Beta could not be read`)
+    rig.flow.dispose()
+  }
+})
+
+test('a download that fails is not told as a check that could not be made', () => {
+  const rig = listRig()
+  rig.flow.check(false)
+  rig.updater.emit('checking-for-update')
+  rig.updater.emit('update-available', { version: '0.9.0' })
+  // macOS's own updater can say one failed download twice.
+  rig.updater.emit('error', new Error('synthetic download'))
+  rig.updater.emit('error', new Error('synthetic download'))
+  assert.deepEqual(rig.told(), { checkedAt: null, couldNotCheck: false })
+  rig.flow.dispose()
+})
+
 test('a beta is published under the feed name every install reads', () => {
   // electron-builder would write beta-mac.yml for a beta: the staple step repairs and the recipe uploads latest-mac.yml,
   // which electron-updater falls back to.

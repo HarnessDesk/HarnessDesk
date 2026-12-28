@@ -171,7 +171,7 @@ let repairCheckStatus = null
 let appUpdates = null
 const updateLine = createUpdateLine({ directory: stateDir, version: app.getVersion(), log: (message, data) => logger?.warn(message, data) })
 const appUpdateBridge = attachAppUpdateBridge({ ipcMain, currentWindow: () => mainWindow, currentMenu: () => updateMenuItem,
-  facts: () => ({ version: app.getVersion(), line: updateLine.get(), checkedAt: appUpdates?.checkedAt() ?? null, ready: appUpdates?.ready() ?? null }),
+  facts: () => ({ version: app.getVersion(), line: updateLine.get(), checkedAt: appUpdates?.checkedAt() ?? null, couldNotCheck: appUpdates?.couldNotCheck() ?? false, ready: appUpdates?.ready() ?? null }),
   setLine: async line => { await updateLine.set(line); appUpdates?.follow() } })
 
 /** A prompt link waits here until the app window's renderer takes it, once. */

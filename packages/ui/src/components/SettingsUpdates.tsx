@@ -23,10 +23,11 @@ export const UpdatesSection = () => {
   const [joining, setJoining] = useState(false)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
-  const { version, line, checkedAt, ready } = update ?? {}
+  const { version, line, checkedAt, couldNotCheck, ready } = update ?? {}
   if (!update || !version || !line) return null
   // What is downloaded cannot be taken back, so a person who has just left the beta hears that it still arrives.
-  const about = ready ? `${ready} is downloaded and installs when you quit.` : checkedAt ? `Up to date when checked ${formatAge(checkedAt, Date.now())}.` : null
+  const checked = [couldNotCheck && 'Could not check for updates.', checkedAt && `Up to date when checked ${formatAge(checkedAt, Date.now())}.`].filter(Boolean).join(' ')
+  const about = ready ? `${ready} is downloaded and installs when you quit.` : checked
   const follow = async (next: UpdateLine) => {
     setBusy(true)
     setProblem(null)

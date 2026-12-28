@@ -101,7 +101,7 @@ export const attachAppUpdates = ({
 }) => {
   if (!updatesAllowed({ packaged, env, platform })) {
     onMenu(null)
-    return { check: () => {}, menu: () => null, follow: () => {}, installing: () => false, checkedAt: () => null, ready: () => null, dispose: () => {} }
+    return { check: () => {}, menu: () => null, follow: () => {}, installing: () => false, checkedAt: () => null, couldNotCheck: () => false, ready: () => null, dispose: () => {} }
   }
 
   // Downloads start on their own; a downloaded update installs on quit even
@@ -134,8 +134,12 @@ export const attachAppUpdates = ({
   // answers a failed one with an `error` event, and nothing sets `interactive`
   // on the way to an install (review of #221, round 2).
   let installing = false
-  // When a check last found nothing newer, for Settings to say.
+  // For Settings to say: when a check last found nothing newer, and whether the last one could not be made.
   let checkedAt = null
+  let couldNotCheck = false
+  // The line the latest check asked, which both are about, and whether that check still waits for its answer.
+  let asked = line()
+  let unanswered = false
   // Whether the last check asked the beta line, so the next one on the finished line points the updater back.
   let onBetaFeed = false
   // The release list is being read for the beta line: nothing is asked of the updater yet.
@@ -222,6 +226,9 @@ export const attachAppUpdates = ({
   const checkFailed = (error) => {
     // A downloaded update stays downloaded; anything earlier starts over.
     if (phase !== 'ready') phase = 'idle'
+    // A download that fails comes this way too, after its check was answered.
+    if (unanswered && asked === line()) couldNotCheck = true
+    unanswered = false
     reportedGeneration = checkGeneration
     onCheckResult('failed')
     log('app update check failed', { error: String(error?.message ?? error) })
@@ -249,6 +256,9 @@ export const attachAppUpdates = ({
       return
     }
     interactive = Boolean(wanted)
+    asked = line()
+    unanswered = true
+    couldNotCheck = false
     const generation = ++checkGeneration
     const failed = (error) => {
       if (generation === checkGeneration && reportedGeneration !== generation) checkFailed(error)
@@ -301,6 +311,11 @@ export const attachAppUpdates = ({
 
   /** The person chose the other line: what was under way for the first one stops, and theirs is asked. */
   const follow = () => {
+    // What was found out about the other line says nothing about this one.
+    if (line() !== asked) {
+      checkedAt = null
+      couldNotCheck = false
+    }
     if (reading) {
       checkGeneration += 1
       reading = false
@@ -322,6 +337,7 @@ export const attachAppUpdates = ({
 
   updater.on('update-available', (info) => {
     phase = 'downloading'
+    unanswered = false
     found = info?.version ?? null
     checkedAt = null
     again = false
@@ -330,7 +346,9 @@ export const attachAppUpdates = ({
   })
 
   const upToDate = () => {
-    checkedAt = Date.now()
+    // A check begun before the line changed still ends here, and its answer is the other line's.
+    if (asked === line()) checkedAt = Date.now()
+    unanswered = false
     reportedGeneration = checkGeneration
     onCheckResult('up-to-date')
     phase = 'idle'
@@ -356,6 +374,7 @@ export const attachAppUpdates = ({
 
   updater.on('update-downloaded', (info) => {
     onCheckResult('ready')
+    unanswered = false
     reportedGeneration = checkGeneration
     phase = 'ready'
     readyVersion = info?.version ?? 'update'
@@ -392,6 +411,8 @@ export const attachAppUpdates = ({
     installing: () => installing,
     /** When a check last found nothing newer; null before one has. */
     checkedAt: () => checkedAt,
+    /** Whether the last check on this line could not be made. */
+    couldNotCheck: () => couldNotCheck,
     /** The version downloaded and waiting for the next quit; null when there is none. */
     ready: () => (phase === 'ready' ? readyVersion : null),
     dispose: () => {

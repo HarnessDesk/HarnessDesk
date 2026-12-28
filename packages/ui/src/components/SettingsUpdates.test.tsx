@@ -17,7 +17,7 @@ const mount = async (first: AppUpdateFact | null, save: (line: string) => Promis
   ;(window as { harnessdesk?: unknown }).harnessdesk = { readAppUpdate: async () => first,
     onAppUpdate: (receive: typeof push) => { push = receive; return () => {} }, setUpdateLine, appUpdateAction }
   await act(async () => root.render(<UpdatesSection />))
-  return { setUpdateLine, appUpdateAction }
+  return { setUpdateLine, appUpdateAction, push: (fact: AppUpdateFact) => act(async () => push(fact)) }
 }
 const button = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent?.trim() === name)!
 const choose = async (name: string) => {
@@ -67,4 +67,26 @@ it('says when it was up to date, offers the update, and keeps a choice that was 
   await choose('Stable')
   expect(host.textContent).toContain('Could not save which updates to get.')
   expect(host.textContent).toContain('You get betas')
+})
+
+/** The words under the version, on the row that holds the update button. */
+const versionRow = () => [...host.querySelectorAll('*')].filter(one => one.textContent?.startsWith('HarnessDesk 0.8.0')).at(-2)?.textContent
+
+it('says on the version’s own row that it could not check, and keeps that line’s last good time', async () => {
+  const fiveMinutesAgo = Date.now() - 5 * 60_000
+  // Stable works.
+  const { push } = await mount({ ...FACT, checkedAt: fiveMinutesAgo, couldNotCheck: false })
+  expect(versionRow()).toBe('HarnessDesk 0.8.0Up to date when checked 5m ago.')
+  // Beta fails.
+  await push({ ...FACT, line: 'beta', checkedAt: null, couldNotCheck: true })
+  expect(versionRow()).toBe('HarnessDesk 0.8.0Could not check for updates.')
+  // Beta works.
+  await push({ ...FACT, line: 'beta', checkedAt: Date.now(), couldNotCheck: false })
+  expect(versionRow()).toBe('HarnessDesk 0.8.0Up to date when checked just now.')
+  // Beta fails again.
+  await push({ ...FACT, line: 'beta', checkedAt: fiveMinutesAgo, couldNotCheck: true })
+  expect(versionRow()).toBe('HarnessDesk 0.8.0Could not check for updates. Up to date when checked 5m ago.')
+  // A download already here still comes first.
+  await push({ ...FACT, line: 'beta', couldNotCheck: true, ready: '0.8.1' })
+  expect(versionRow()).toBe('HarnessDesk 0.8.00.8.1 is downloaded and installs when you quit.')
 })
