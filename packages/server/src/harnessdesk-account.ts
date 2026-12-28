@@ -14,7 +14,7 @@ import {
 import { RelayUnavailableError } from '@harnessdesk/phone-link'
 import { accountUserActor, type HarnessDeskAccountStatus, type HostParams } from '@harnessdesk/protocol'
 import { accountCloudUrl, accountRecordFile, accountSecretsFile } from './cloud-origin.js'
-import { HomeFileReadError, readHomeFile } from './home-file.js'
+import { HomeFileReadError, readSavedFile, refuseNewerFile, writeHomeFile } from './home-file.js'
 import type { CredentialCipher } from './credentials.js'
 import type { StateStore } from './state.js'
 
@@ -235,11 +235,7 @@ export class HarnessDeskAccount {
     if (this.#storageBlocked) throw new Error(this.#blocked())
     const blob = this.#encrypted().encrypt(JSON.stringify(data))
     const file = this.#file
-    const writing = this.#writes.catch(() => {}).then(async () => {
-      await mkdir(this.#options.state.directory, { recursive: true })
-      await writeFile(`${file}.tmp`, blob, { mode: 0o600 })
-      await rename(`${file}.tmp`, file)
-    })
+    const writing = this.#writes.catch(() => {}).then(() => writeHomeFile(file, blob, 0o600))
     this.#writes = writing
     await writing
   }
@@ -296,7 +292,7 @@ export class HarnessDeskAccount {
         }
         if (legacy) {
           // Only a validated, decryptable blob moves. Never replace an existing origin's file.
-          await writeFile(this.#file, bytes, { flag: 'wx', mode: 0o600 })
+          await writeFile(this.#file, bytes, { flag: 'wx', mode: 0o600, flush: true })
           await unlink(join(this.#options.state.directory, 'account.sealed')).catch(() => {})
         }
       } catch {
@@ -355,12 +351,21 @@ export class HarnessDeskAccount {
    * be opened still has them. Signing in again names that record (`StartDeskLinkRequest.replaces`) and shows the
    * secret, and the account reuses the record rather than add a second one of the same computer. The service keeps
    * only the secret's hash and decides; a record of another account is never reused.
+   *
+   * A damaged one is put aside and the computer signs in as a new one, except where `certain` asks for the record as it
+   * was: then nothing is moved, and the action is refused.
    */
-  async #readRecord(file = this.#recordFile, origin = this.#base.origin): Promise<DeskRecordFile> {
-    const raw = await readHomeFile(file)
-    if (raw === undefined) return {}
-    try {
+  async #readRecord(file = this.#recordFile, origin = this.#base.origin, certain = false): Promise<DeskRecordFile> {
+    return await readSavedFile(file, 'This computer’s sign-in record', raw => {
+      try { return parseRecord(raw) }
+      catch (error) {
+        if (!certain || error instanceof HomeFileReadError) throw error
+        throw new HomeFileReadError(file, undefined, 'is damaged, so it is not certain whose account this is. Sign out, sign in again, then try again.')
+      }
+    }) ?? {}
+    function parseRecord(raw: string): DeskRecordFile {
       const data = JSON.parse(raw) as (DeskRecordFile & { version?: unknown; origin?: unknown }) | null
+      refuseNewerFile(file, data?.version, 1)
       if (data?.version !== 1 || data.origin !== origin ||
           (data.deskId !== undefined && !DeskId.safeParse(data.deskId).success) ||
           (data.secret !== undefined && !Secret32.safeParse(data.secret).success)) {
@@ -368,8 +373,6 @@ export class HarnessDeskAccount {
       }
       const { deskId, secret } = data
       return { ...(deskId !== undefined ? { deskId } : {}), ...(secret !== undefined ? { secret } : {}) }
-    } catch (error) {
-      throw new HomeFileReadError(file, error)
     }
   }
   /** Changes the record file one change at a time, best effort: a desk that cannot write it signs in as it did before. */
@@ -387,9 +390,7 @@ export class HarnessDeskAccount {
       }
       if (next.deskId === current.deskId && next.secret === current.secret) return current
       try {
-        await mkdir(this.#options.state.directory, { recursive: true })
-        await writeFile(`${file}.tmp`, JSON.stringify({ version: 1, origin, ...next }), { mode: 0o600 })
-        await rename(`${file}.tmp`, file)
+        await writeHomeFile(file, JSON.stringify({ version: 1, origin, ...next }), 0o600)
         return next
       } catch { return current }
     })
@@ -1034,9 +1035,10 @@ export class HarnessDeskAccount {
     }
     assertConfirmed()
     try {
+      // Before the session is renewed, which may put a damaged record aside and start another.
+      await this.#readRecord(this.#recordFile, this.#base.origin, true)
       const session = await this.#session(generation)
       if (!session) throw new Error('Sign in to HarnessDesk first.')
-      await this.#readRecord()
       assertConfirmed()
       this.#parse(Ok, await this.#request('/account/delete', {}, session.token))
     } catch (error) {

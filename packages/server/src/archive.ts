@@ -1,8 +1,5 @@
-import { mkdir, rename, writeFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
-
 import type { RuntimeId, SessionId } from '@harnessdesk/protocol'
-import { HomeFileReadError, readHomeFile } from './home-file.js'
+import { HomeFileReadError, readSavedFile, refuseNewerFile, writeHomeFile } from './home-file.js'
 
 /**
  * The archive for agents that keep none.
@@ -72,11 +69,10 @@ export class SessionArchive {
   }
 
   async #readEntries(): Promise<Map<string, Entry>> {
-    const entries = new Map<string, Entry>()
-    const raw = await readHomeFile(this.file)
-    if (raw === undefined) return entries
-    try {
-      const parsed = JSON.parse(raw) as Partial<Stored> | null
+    return await readSavedFile(this.file, 'Archived marks', text => {
+      const entries = new Map<string, Entry>()
+      const parsed = JSON.parse(text) as Partial<Stored> | null
+      refuseNewerFile(this.file, parsed?.version, FORMAT)
       if (parsed?.version !== FORMAT || !Array.isArray(parsed.entries)) throw new TypeError('Invalid archive')
       for (const entry of parsed.entries) {
         if (typeof entry?.runtime !== 'string' || typeof entry?.sessionId !== 'string') continue
@@ -87,9 +83,7 @@ export class SessionArchive {
         })
       }
       return entries
-    } catch (error) {
-      throw new HomeFileReadError(this.file, error)
-    }
+    }) ?? new Map<string, Entry>()
   }
 
   /** Check before restoring a worktree for a conversation being unarchived. */
@@ -144,10 +138,6 @@ export class SessionArchive {
       null,
       2,
     )
-    await mkdir(dirname(this.file), { recursive: true })
-    // Write-then-rename, so a crash mid-write leaves the saved marks intact.
-    const temp = `${this.file}.${process.pid}.tmp`
-    await writeFile(temp, `${snapshot}\n`)
-    await rename(temp, this.file)
+    await writeHomeFile(this.file, `${snapshot}\n`)
   }
 }

@@ -731,15 +731,16 @@ export const sessionMethods = {
     await ctx.loadouts.forget(runtime.info.id, id)
     ctx.sessionIndex.deleted(runtime.info.id, id)
     const worktreeWarning = await ctx.sessionWorktrees.cleanup(runtime.info.id, id, !remembered)
-    let archiveWarning: string | undefined
-    try { await ctx.archive.forget(runtime.info.id, id) }
-    catch (error) {
-      if (!(error instanceof HomeFileReadError)) throw error
-      archiveWarning = error.shortMessage
+    // The conversation is gone by now: a file that cannot be read is said, and the rest of the delete goes on.
+    const kept: string[] = []
+    for (const store of [ctx.archive, ctx.names, ctx.lastPicks]) {
+      try { await store.forget(runtime.info.id, id) }
+      catch (error) {
+        if (!(error instanceof HomeFileReadError)) throw error
+        kept.push(error.shortMessage)
+      }
     }
-    const warning = [worktreeWarning, archiveWarning].filter(Boolean).join(' ')
-    await ctx.names.forget(runtime.info.id, id)
-    await ctx.lastPicks.forget(runtime.info.id, id)
+    const warning = [worktreeWarning, ...kept].filter(Boolean).join(' ')
     const record = ctx.registry.get(runtime.info.id, id)
     if (record) {
       await record.live?.close().catch(() => {})

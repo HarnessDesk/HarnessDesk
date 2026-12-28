@@ -1,8 +1,6 @@
-import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
-
 import { HOST_APPROVALS_OPTION_ID, type RuntimeId, type SessionId } from '@harnessdesk/protocol'
+
+import { HomeFileReadError, readSavedFile, refuseNewerFile, writeHomeFile } from './home-file.js'
 
 /**
  * The model and effort a conversation last ran a turn on, and the host's own
@@ -78,32 +76,39 @@ export class SessionPicks {
   readonly #pending = new Set<Promise<unknown>>()
   /** The last write failed, so memory is ahead of the file. */
   #dirty = false
+  /** Let go of while the file could not be read, so reading it later does not bring them back. */
+  readonly #gone = new Set<string>()
 
   constructor(path: string) {
     this.#path = path
   }
 
-  /** A file nobody can read means no remembered picks, never a failed open. */
+  /** While the file cannot be read there are no remembered picks, never a failed open; the next use asks it again. */
   async load(): Promise<void> {
+    await this.#read().catch(error => { if (!(error instanceof HomeFileReadError)) throw error })
+  }
+
+  async #read(): Promise<void> {
     if (this.#loaded) return
-    if (this.#loading) return this.#loading
-    this.#loading = (async () => {
-      try {
-        const raw = JSON.parse(await readFile(this.#path, 'utf8')) as Partial<Stored>
-        if (raw.version !== FORMAT || !Array.isArray(raw.entries)) return
-        for (const entry of raw.entries) {
-          if (typeof entry?.runtime !== 'string' || typeof entry.sessionId !== 'string') continue
-          if (!isStrings(entry.picks) || !isStrings(entry.labels)) continue
-          this.#entries.set(keyOf(entry.runtime, entry.sessionId), { picks: entry.picks, labels: entry.labels,
-            ...(isStrings(entry.categories) ? { categories: Object.fromEntries(Object.entries(entry.categories).filter((pair): pair is [string, 'model' | 'thought_level'] => pair[1] === 'model' || pair[1] === 'thought_level')) } : {}) })
-        }
-      } catch {
-        // No file yet, or one written by something else: nothing is remembered.
-      } finally {
-        this.#loaded = true
-        this.#loading = null
+    this.#loading ??= (async () => {
+      const entries = await readSavedFile(this.#path, 'What each conversation last ran on', text => {
+        const raw = JSON.parse(text) as Partial<Stored> | null
+        refuseNewerFile(this.#path, raw?.version, FORMAT)
+        if (raw?.version !== FORMAT || !Array.isArray(raw.entries)) throw new TypeError('Not a list of picks')
+        return raw.entries
+      })
+      for (const entry of entries ?? []) {
+        if (typeof entry?.runtime !== 'string' || typeof entry.sessionId !== 'string') continue
+        if (!isStrings(entry.picks) || !isStrings(entry.labels)) continue
+        const key = keyOf(entry.runtime, entry.sessionId)
+        // Chosen or let go of since, while the file could not be read: the later one stands.
+        if (this.#entries.has(key) || this.#gone.has(key)) continue
+        this.#entries.set(key, { picks: entry.picks, labels: entry.labels,
+          ...(isStrings(entry.categories) ? { categories: Object.fromEntries(Object.entries(entry.categories).filter((pair): pair is [string, 'model' | 'thought_level'] => pair[1] === 'model' || pair[1] === 'thought_level')) } : {}) })
       }
-    })()
+      this.#gone.clear()
+      this.#loaded = true
+    })().finally(() => { this.#loading = null })
     return this.#loading
   }
 
@@ -129,6 +134,7 @@ export class SessionPicks {
     // An unchanged answer writes nothing, unless the file is behind memory.
     if (before && !this.#dirty && JSON.stringify(before) === JSON.stringify(entry)) return
     this.#entries.set(key, entry)
+    this.#gone.delete(key)
     await this.#write()
   }
 
@@ -151,7 +157,9 @@ export class SessionPicks {
 
   async forget(runtime: RuntimeId, id: SessionId): Promise<void> {
     await this.load()
-    if (!this.#entries.delete(keyOf(String(runtime), String(id)))) return
+    const key = keyOf(String(runtime), String(id))
+    if (!this.#loaded) this.#gone.add(key)
+    if (!this.#entries.delete(key) && this.#loaded) return
     await this.#write()
   }
 
@@ -171,31 +179,25 @@ export class SessionPicks {
   }
 
   async #write(): Promise<void> {
-    const document: Stored = {
-      version: FORMAT,
-      entries: [...this.#entries].map(([key, entry]) => {
-        const gap = key.indexOf(' ')
-        return { runtime: key.slice(0, gap), sessionId: key.slice(gap + 1), ...entry }
-      }),
-    }
-    const previous = this.#writes
-    const current = (async () => {
-      await previous.catch(() => {})
-      const scratch = `${this.#path}.${process.pid}.${randomUUID()}.tmp`
+    const current = this.#writes.then(async () => {
       try {
-        await mkdir(dirname(this.#path), { recursive: true })
-        await writeFile(scratch, `${JSON.stringify(document, null, 2)}\n`, 'utf8')
-        await rename(scratch, this.#path)
+        // What the file holds is read before it is replaced, or the save fails with the file as it was.
+        await this.#read()
+        const document: Stored = {
+          version: FORMAT,
+          entries: [...this.#entries].map(([key, entry]) => {
+            const gap = key.indexOf(' ')
+            return { runtime: key.slice(0, gap), sessionId: key.slice(gap + 1), ...entry }
+          }),
+        }
+        await writeHomeFile(this.#path, `${JSON.stringify(document, null, 2)}\n`)
         this.#dirty = false
       } catch (error) {
-        // The file is behind memory until a write lands, so an unchanged
-        // answer must try again; and a half-written scratch file is not left
-        // to pile up beside the real one.
+        // The file is behind memory until a write lands, so an unchanged answer must try again.
         this.#dirty = true
-        await rm(scratch, { force: true }).catch(() => {})
         throw error
       }
-    })()
+    })
     this.#writes = current.catch(() => {})
     await current
   }

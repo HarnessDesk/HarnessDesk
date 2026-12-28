@@ -295,6 +295,11 @@ export interface BackupFile {
    * Absent in a backup from before the projects list travelled with it.
    */
   readonly projects?: readonly { readonly path: string; readonly name: string; readonly lastOpenedAt: number }[]
+  /**
+   * What this desk keeps and could not put in the file, with the reason and what to do, in words a person reads:
+   * a backup made while a file could not be read is not whole. Absent when nothing was left out. Not read on restore.
+   */
+  readonly missing?: readonly { readonly what: string; readonly why: string }[]
 }
 
 /**
@@ -4327,6 +4332,11 @@ export type WireNotification =
   | { readonly method: 'app/features/changed'; readonly params: DeskFeatureState }
   | { readonly method: 'chats/rootsChanged'; readonly params: ChatRootsSnapshot }
   | { readonly method: 'app/approvals/changed'; readonly params: ApprovalsFoldersSnapshot }
+  /**
+   * The host kept something in the Inbox itself: a damaged file it put aside, with where it is. The row is already in
+   * the saved Inbox; this shows it in the windows that are open.
+   */
+  | { readonly method: 'app/inbox/kept'; readonly params: { readonly entry: RuntimeInboxEntry } }
   | {
       /** The window's current Lead chat holders, verification keys and control-read problem. */
       readonly method: 'lead/chats/controlChanged'

@@ -356,7 +356,7 @@ test('a store file the desk cannot read is set aside, never written over', async
   await writeFile(join(dir, 'memory-store.json'), '{"version":1,"revision":"x"}')
   const store = await LeadMemoryStore.open({ dir })
   assert.equal(store.entries().length, 0)
-  assert.ok((await readdir(dir)).some(name => name.startsWith('memory-store.unreadable-')))
+  assert.ok((await readdir(dir)).some(name => name.startsWith('memory-store.json.damaged-')))
 })
 
 test('search finds a fact from a summarised epoch, from the conversation the desk kept and from the summary', async () => {

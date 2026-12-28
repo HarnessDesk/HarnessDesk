@@ -8,6 +8,10 @@ import type { Library, LibrarySkillOrigin, LibrarySkillUpdate } from '@harnessde
 
 import { gitFiltersOff, HARDENED_GIT_CONFIG } from './git-hardening.js'
 import type { LibrarySources } from './library-sources.js'
+import { readSavedFile, writeHomeFile } from './home-file.js'
+
+// The Library's own list follows the one rule for every file this desk keeps for the person.
+LibraryManifest.files = { read: readSavedFile, write: writeHomeFile }
 
 const run = promisify(execFile)
 

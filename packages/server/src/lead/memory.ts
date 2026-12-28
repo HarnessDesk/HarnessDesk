@@ -1,4 +1,3 @@
-import { rename } from 'node:fs/promises'
 import { join } from 'node:path'
 import { leadMemoryBytes, type LeadMemoryCore, type LeadMemoryProposalState, type LeadMemoryProposalStatus, type LeadMemoryStatus } from '@harnessdesk/lead'
 import { LEAD_MEMORY_LIMITS, LEAD_SCHEDULE_LIMITS, parseLeadMemoryCandidate, parseLeadMemoryEntry, type LeadMemory, type LeadMemoryCandidate, type LeadMemoryChange,
@@ -7,6 +6,7 @@ import { LEAD_MEMORY_LIMITS, LEAD_SCHEDULE_LIMITS, parseLeadMemoryCandidate, par
 import { readBoundedJsonResult, writeAtomicJson } from './bounded-json.js'
 import { leadRefusal } from './controls.js'
 import { leadMemoryFold, leadMemoryHasSecret, leadMemoryKey, leadMemoryNear, leadMemoryScan, leadMemoryTokens } from './memory-scan.js'
+import { setFileAside } from '../home-file.js'
 
 /**
  * The Lead's memory, kept by the host in `<home>/lead/memory-store.json`. Entries sit in Core (always in the Lead's
@@ -233,7 +233,7 @@ export class LeadMemoryStore {
     }
     if (read.kind === 'io') throw new Error('lead-memory-unreadable')
     // A file the desk cannot read is set aside rather than written over, so nothing in it is lost.
-    if (read.kind !== 'missing') await rename(file, join(this.options.dir, `memory-store.unreadable-${this.#now()}.json`)).catch(() => {})
+    if (read.kind !== 'missing') try { setFileAside(file, 'What the Lead remembers') } catch { throw new Error('lead-memory-unreadable') }
     await this.#migrate()
   }
   /** Today's person-edited lines become the person's entries, in their order and numbering, Core first until it is

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import fs, { mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import fs, { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -185,7 +185,7 @@ test('an unreadable state file keeps the installation id, workspaces and prefere
 
   assert.equal(await readFile(file, 'utf8'), original, 'startup left the saved state byte-for-byte intact')
   assert.ok(failure instanceof Error)
-  assert.equal(failure.message, `HarnessDesk could not read ${file}.`)
+  assert.equal(failure.message, `HarnessDesk could not read ${file}. Give your user access to it, then try again.`)
   assert.equal((failure as NodeJS.ErrnoException).code, 'STATE_FILE_UNREADABLE')
   assert.equal(failure.cause, denied)
   await assert.rejects(store.setPreferences({ theme: 'light' }), /refused/)
@@ -204,11 +204,11 @@ test('a file in place of the state directory refuses startup', async (t) => {
   await writeFile(parent, 'saved data')
   const file = join(parent, 'state.json')
 
-  await assert.rejects(new StateStore(file).load(), { message: `HarnessDesk could not read ${file}.` })
+  await assert.rejects(new StateStore(file).load(), { message: `HarnessDesk could not read ${file}. A file is where its folder belongs. Move that file away, then try again.` })
   assert.equal(await readFile(parent, 'utf8'), 'saved data')
 })
 
-test('a corrupt file still starts fresh', async (t) => {
+test('a corrupt file is put aside under a dated name before a new one is started', async (t) => {
   const dir = await dirFor()
   t.after(() => rm(dir, { recursive: true, force: true }))
   const file = join(dir, 'state.json')
@@ -217,6 +217,9 @@ test('a corrupt file still starts fresh', async (t) => {
   const state = await store.load()
   assert.deepEqual(state.workspaces, [])
   assert.ok(store.installId)
+  const aside = (await readdir(dir)).filter(name => name.startsWith('state.json.damaged-'))
+  assert.equal(aside.length, 1)
+  assert.equal(await readFile(join(dir, aside[0]!), 'utf8'), '{ not json')
 })
 
 test('a preference is replaced whole — the merge is one level deep — and a reload reads the same', async (t) => {

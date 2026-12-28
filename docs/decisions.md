@@ -7,6 +7,46 @@ the rule is the last line of its section.
 
 ---
 
+## A saved file is never replaced by a guess — 2026-12-28
+
+Keys, conversation names and other stores took a file they could not read for
+no file. The next save then wrote one entry over all the others. A cut-short
+`state.json` became an empty one the same way.
+
+One rule, in `home-file.ts`, answers for these files. Missing means new. There
+and not readable means nothing is written over it, and the action says which file
+and what to do; the next try reads it again. Damaged means it is moved to a dated
+name before anything new is written, and the Inbox says once where it is. A file
+from a newer HarnessDesk is left alone. A save is a new file, flushed and renamed.
+
+- **Refused at the save, not at the start.** A desk that cannot read its names
+  still lists conversations under the agent's titles. Only `state.json` stops the
+  start: without it every screen would be a guess, and the first change would be
+  saved over it.
+- **A file written by hand stays where it is.** `agents.json`, `seating.json` and
+  `plans.json` hold a person's own typing. A missing comma is theirs to fix, and
+  moving the file away would hide it, so a save is refused until then.
+- **Deleting an account asks for more than signing in.** Signing in may put a
+  damaged computer record aside, since the worst case is a second row for the
+  computer. Deletion does not, because it must be sure whose account it is.
+- **What spends or allows stays off.** While the trigger settings cannot be read,
+  or are damaged, triggers are paused.
+- **A backup says what it lacks.** It is still made, since most of it is better
+  than none, and its first sentence is that it is not complete.
+- **An account is added only when the list of accounts is saved.** It used to
+  appear and be gone after a restart.
+- **The text is never quoted.** A JSON parser puts part of the text in its error,
+  and here that can be a key, so a failed parse is never logged or passed on.
+
+Rejected: repairing a cut-short file, which guesses at what was cut; keeping only
+a copy and working on in the damaged file; and a switch for the notice, since a
+person who missed it would not know that the old file exists.
+
+**The rule:** a store reads through `readSavedFile` and saves through
+`writeHomeFile`. A `catch` that turns a failed read into an empty list is a bug.
+
+---
+
 ## A worktree is called by the chat it was made for — 2026-12-28
 
 The desk names a chat's worktree and branch by an id, which is right on disk

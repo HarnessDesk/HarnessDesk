@@ -2357,6 +2357,10 @@ feature not yet chosen stays absent; an uncertain or changing feature snapshot
 is left out. Restore validates these choices before writing and applies them
 through the same live controls; a failure reports an error rather than a
 successful restore. Older backups preserve this desk's feature choices.
+An export that had to leave something out begins with "This backup is not
+complete." and names each part, the file that could not be read and what to do.
+The backup file carries the same list. Restore checks that the names and runtime
+configurations it adds to can be read before it changes anything.
 
 Both enable controls show Starting or Stopping while a change is pending and
 On or Off only after the host acknowledges it. Damaged or interrupted feature
@@ -3126,6 +3130,12 @@ and Don't show this again. Settings › Notifications offers Inbox only or Off.
 When a standing condition ends and later returns, its Inbox row is unread again;
 an older read or clear from another window affects only the occurrence that
 window saw.
+
+When a file the desk keeps is damaged, the desk moves it aside under a dated name
+and starts a new one. The Inbox says once what the file held and where it is now;
+an open window also shows it as a toast. This row has no Off in Settings ›
+Notifications. A file that is there and cannot be opened is left alone, and only
+the action that needed to save to it says so, with the file and what to do.
 
 A Team step waiting for the person also appears in the Inbox, with the Team
 name, the step or approval, and **Open the Team**. The row follows the same

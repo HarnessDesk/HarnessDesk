@@ -2105,3 +2105,47 @@ test('backup omits choices while a live feature activation is waiting', async t 
   } finally { release(); await changing }
   assert.deepEqual((await desk.host.call('backup/export', {})).features!.choices, { lead: false, mobile: true })
 })
+
+/** What an export said it left out; absent when it left nothing out. */
+const missingFrom = async (host: Host) =>
+  (await host.call('backup/export', {}) as { missing?: readonly { readonly what: string; readonly why: string }[] }).missing
+
+test('a backup says what it left out, and why, for each file it could not read', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'hd-backup-missing-'))
+  const dispose = disposeHostsThenRemove(t, [dir])
+  const { host, store } = await hostAt(dir); dispose(host)
+  store.add({ id: 'fixture-agent', name: 'Fixture Agent', command: 'fixture-agent' } as never)
+  assert.equal(await missingFrom(host), undefined, 'a whole backup says nothing')
+  await host.dispose()
+
+  for (const name of ['agents.json', 'names.json']) { await rm(join(dir, name), { force: true }); await mkdir(join(dir, name)) }
+  await writeFile(join(dir, 'seating.json'), '{"code-rev')
+  const next = await hostAt(dir); dispose(next.host)
+  const missing = await missingFrom(next.host) ?? []
+  assert.deepEqual(missing.map(one => one.what), ['Runtime configurations', 'Conversation names', 'Seat choices'])
+  assert.match(missing[0]!.why, /could not read agents\.json\. A folder is in its place\. Move the folder away/)
+  assert.match(missing[1]!.why, /could not read names\.json/)
+  assert.match(missing[2]!.why, /seating\.json is not valid JSON\. Fix or remove it/)
+})
+
+test('a backup names an Agent of yours it could not carry whole', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'hd-backup-missing-agent-'))
+  const dispose = disposeHostsThenRemove(t, [dir])
+  const { host } = await hostAt(dir); dispose(host)
+  const notes = join(dir, 'agents', 'code-reviewer', 'notes.md')
+  await mkdir(dirname(notes), { recursive: true })
+  await writeFile(join(dir, 'agents', 'code-reviewer', 'AGENT.md'), '---\nname: Code reviewer\ndescription: Reads a change.\n---\nRead it.\n')
+  await writeFile(notes, 'notes'); await chmod(notes, 0)
+  t.after(() => chmod(notes, 0o600).catch(() => {}))
+  assert.deepEqual(await missingFrom(host), [{ what: 'Part of your Agent code-reviewer', why: 'HarnessDesk could not read notes.md.' }])
+})
+
+test('a restore that could not add names changes nothing', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'hd-backup-names-locked-'))
+  const dispose = disposeHostsThenRemove(t, [dir])
+  const { host } = await hostAt(dir); dispose(host)
+  await mkdir(join(dir, 'names.json'))
+  await assert.rejects(host.call('backup/import', { backup: { ...backupWith([]), preferences: { theme: 'dark' },
+    names: [{ runtime: 'fake', sessionId: 's1', name: 'Release plan' }] } }), /could not read .*names\.json/)
+  assert.equal((await host.call('app/state/get', {}))['theme'], undefined)
+})

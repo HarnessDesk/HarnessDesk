@@ -8,6 +8,7 @@ import {
   type RuntimeLoadoutPart, type RuntimeId, type SeatId, type SessionId,
 } from '@harnessdesk/protocol'
 import { LoadoutDigests } from './loadout-digests.js'
+import { readHomeFile, setFileAside } from './home-file.js'
 
 const PARTS = ['skills', 'mcp', 'memory', 'agents'] as const
 const MAX_RECORD_BYTES = 2 * 1024 * 1024
@@ -90,6 +91,7 @@ export class LoadoutStore {
   async append(input: Omit<ConversationLoadout, 'epoch'>): Promise<void> {
     return this.#write(async () => {
       const old = await this.history(input.runtime, input.session)
+      const lines = (await readHomeFile(this.#path(input.runtime, input.session)))?.split('\n').filter(line => line.trim()).length ?? 0
       const record: ConversationLoadout = { ...input, epoch: (old.at(-1)?.epoch ?? -1) + 1 }
       if (!validRecord(record)) throw new Error('Invalid conversation loadout.')
       if (old.length && sameParts(old.at(-1)!, record)) return
@@ -104,6 +106,8 @@ export class LoadoutStore {
         const handle = await open(temporary, 'wx', 0o600)
         try { await handle.writeFile(kept.map(value => JSON.stringify(value)).join('\n') + '\n'); await handle.sync() }
         finally { await handle.close() }
+        // Reading stops at a damaged line. What follows it is not carried over, so the file as it was is kept.
+        if (lines > old.length) setFileAside(path, 'What a conversation was started with')
         await rename(temporary, path)
       } finally { await rm(temporary, { force: true }) }
     })

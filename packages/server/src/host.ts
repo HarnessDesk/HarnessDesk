@@ -88,7 +88,9 @@ import { createSessionWorktree } from './methods/worktrees.js'
 import { readProcessParents, startedByAgent } from './own-agents.js'
 import { AgentDownError, isRuntimeDown } from './reopen-again.js'
 import { readProcessTable, resourcesFromProcessTable } from './runtime-resources.js'
-import { retainRuntimeNotice } from './runtime-notices.js'
+import { HomeFileReadError, onFileSetAside, type FileSetAside } from './home-file.js'
+import type { RuntimeInboxEntry } from '@harnessdesk/protocol'
+import { keepRuntimeInboxEntry, retainRuntimeNotice } from './runtime-notices.js'
 import { AccountReads } from './account-reads.js'
 import { resumeSeatSession } from './session-resume.js'
 import { SeatActivities, deriveSeatActivity } from './seat-activity.js'
@@ -1372,6 +1374,7 @@ export class Host {
   readonly #names: SessionNames
   /** What each conversation's last turn ran on, so a restart reopens it there (#2349). */
   readonly #lastPicks: SessionPicks
+  #unsubscribeFilesAside: () => void = () => {}
   /**
    * The team plane: the shared board and inter-agent messages. Held here for
    * the reason the editor plane is — it is the host that owns every session,
@@ -4224,6 +4227,8 @@ export class Host {
     }
     await this.#state.load()
     if (this.#disposed) return
+    // From here a row can be kept: what was put aside before now, the settings themselves among it, is told first.
+    this.#unsubscribeFilesAside = onFileSetAside(this.#state.directory, one => { void this.#tellFileSetAside(one) })
     const shellFolder = this.#state.state.workspaces[0]?.realPath ?? this.#state.state.workspaces[0]?.path
     // Restore the captured grant before a plugin can start a job in the open project.
     const shellIdentity = this.#state.state.workspaces[0]?.shellIdentity
@@ -5219,9 +5224,29 @@ export class Host {
     return this.registry.all().filter((record) => this.#turnInFlight(record)).length
   }
 
+  /** Says once, in the Inbox and to the windows that are open, that a damaged file was put aside and where it is. */
+  async #tellFileSetAside(one: FileSetAside): Promise<void> {
+    this.#logger.warn('a damaged file was put aside and a new one was started', { file: one.file, kept: one.kept })
+    const id = `files:${basename(one.kept)}`
+    const entry: RuntimeInboxEntry = {
+      id, contentKey: `content:${id}`, kind: 'files:set-aside', tone: 'warning', at: one.at, count: 1,
+      title: `${one.what}: the file was damaged, so a new one was started.`,
+      body: `The damaged file is kept as ${one.kept}.`,
+    }
+    try {
+      const patch = keepRuntimeInboxEntry(this.#state.state.preferences, entry)
+      if (!patch) return
+      await this.#state.setPreferences(patch)
+      this.#push({ method: 'app/inbox/kept', params: { entry } })
+    } catch (error) {
+      this.#logger.warn('the Inbox could not keep where a damaged file is', { kept: one.kept, error: String(error) })
+    }
+  }
+
   dispose(): Promise<void> {
     if (this.#shutdown) return this.#shutdown
     this.#disposed = true
+    this.#unsubscribeFilesAside()
     this.#sendLater.clear()
     this.#quietRuns.dispose()
     this.#shutdown = this.#finishShutdown()
@@ -10269,20 +10294,41 @@ export class Host {
   async #backupExport(): Promise<BackupFile> {
     await this.#goalStore.flush()
     const limits = this.#limitsForBackup()
+    const missing: { what: string; why: string }[] = []
+    /** What a store holds, or `none` with a word on what is missing: one unreadable file does not end the backup. */
+    const orMissing = async <T>(what: string, read: () => T | Promise<T>, none: T): Promise<T> => {
+      try { return await read() } catch (error) {
+        if (!(error instanceof HomeFileReadError)) throw error
+        missing.push({ what, why: error.shortMessage })
+        return none
+      }
+    }
+    const agents = await orMissing('Runtime configurations', () => this.options.agents?.entries(true) ?? [], [])
+    const names = await orMissing('Conversation names', () => this.#names.entries(), [])
+    const seating = await orMissing('Seat choices', () => this.#machineSeating.raw(true), null)
+    const partial = new Map<string, string[]>()
+    const agentFolders = await exportAgentFolders(join(this.#state.directory, 'agents'), (message, details) => {
+      this.#logger.warn(message, details)
+      const { id, path } = details as { id: string; path?: string }
+      partial.set(id, [...partial.get(id) ?? [], path ?? 'its folder'])
+    })
+    for (const [id, paths] of partial) {
+      const whole = !agentFolders.some(copy => copy.id === id)
+      missing.push({ what: whole ? `Your Agent ${id}` : `Part of your Agent ${id}`,
+        why: whole ? 'HarnessDesk could not read its AGENT.md or its folder.' : `HarnessDesk could not read ${paths.join(', ')}.` })
+    }
     const backup: BackupFile = {
       kind: 'harnessdesk-backup',
       version: 1,
       exportedAt: Date.now(),
       hostVersion: this.options.version ?? '0.1.0',
-      agents: this.options.agents?.entries() ?? [],
+      agents,
       // Allow proposed APIs, Reload from the command line and the plugin index are choices about this machine, and never travel.
       preferences: Object.fromEntries(Object.entries(this.#state.state.preferences).filter(([key]) => !MACHINE_PREFERENCES.has(key))),
       transcripts: await this.#transcripts.exportAll(),
       ...(limits.length === 0 ? {} : { limits }),
-      agentFolders: await exportAgentFolders(join(this.#state.directory, 'agents'), (message, details) =>
-        this.#logger.warn(message, details),
-      ),
-      seating: await this.#machineSeating.raw(),
+      agentFolders,
+      seating,
       evidence: await this.#evidence.backup(),
       provenance: await this.#provenance.backup(),
       goals: {
@@ -10294,12 +10340,13 @@ export class Host {
         lanes: this.#laneStore.loaded ? this.#lanes.list() : [],
       },
       memory: await exportMemory(this.#memoryBackupPort()),
-      names: await this.#names.entries(),
+      names,
       projects: this.#state.portableWorkspaces(),
     }
     // Read the acknowledged snapshot last: other export stores may have awaited a live transition.
     const choices = this.#features.choices()
-    return { ...backup, ...(choices === null ? {} : { features: { version: 1, choices } }) }
+    if (choices === null && this.#features.read().problem) missing.push({ what: 'Whether the Lead and Mobile are on', why: 'Repair that setting in Settings, then try again.' })
+    return { ...backup, ...(choices === null ? {} : { features: { version: 1, choices } }), ...(missing.length ? { missing } : {}) }
   }
 
   /** Accept a piece through the window socket's own upload buffer. */
@@ -10359,6 +10406,10 @@ export class Host {
         laneIds.add(lane.id)
       }
     }
+
+    // A file this restore adds to and cannot read stops it here, before anything is changed.
+    if (Array.isArray(file.names) && file.names.length > 0) await this.#names.entries()
+    if (Array.isArray(file.agents) && file.agents.length > 0) this.options.agents?.entries(true)
 
     // The list of access limits is read before anything is written too, and no desk holds more than this: one entry for each conversation
     // it keeps limits for. Anything that is not a list is no limits at all, and is left as that, as it always was.
@@ -15680,7 +15731,11 @@ export class Host {
       await live.setTitle(where.title).catch(() => {})
       // A consult is never named: a name is a row somewhere.
       if (!where.consult) {
-        await this.#names.set(runtime.info.id, live.id, where.title)
+        // Without its saved name the Seat still opens, under the title the index keeps.
+        await this.#names.set(runtime.info.id, live.id, where.title).catch((error: unknown) => {
+          if (!(error instanceof HomeFileReadError)) throw error
+          this.#logger.warn('a Seat was opened without its saved name', { error: error.message })
+        })
         this.#sessionIndex.setTitle(runtime.info.id, live.id, where.title)
       }
       await this.#applySeatPicks(live, seat)

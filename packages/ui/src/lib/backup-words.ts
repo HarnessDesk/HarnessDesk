@@ -27,10 +27,14 @@ const namesAndProjects = (names: number, projects: number): string =>
   [names > 0 ? count(names, 'conversation name') : '', projects > 0 ? count(projects, 'project') : '']
     .filter(Boolean).join(' and ')
 
+/** What the export left out, said before everything it carried: a person keeps a backup to rely on it. */
+const missingFrom = (backup: BackupFile): string =>
+  backup.missing?.length ? `This backup is not complete. ${backup.missing.map(({ what, why }) => `${what}: ${why}`).join(' ')} ` : ''
+
 export const exportedSentence = (backup: BackupFile): string => {
   const left = unreadableIn(backup)
   const listed = namesAndProjects(backup.names?.length ?? 0, backup.projects?.length ?? 0)
-  return `Exported ${count(backup.agents.length, 'runtime configuration')}, ${count(backup.agentFolders?.length ?? 0, 'Agent')} of yours, ${count(backup.transcripts.length, 'conversation')} and ${count(recordsIn(backup), 'record')} of seats and work evidence.${left > 0 ? ` ${count(left, 'record')} this build cannot read ${left === 1 ? 'was' : 'were'} left out.` : ''}${listed ? ` It also carries ${listed}.` : ''}`
+  return `${missingFrom(backup)}Exported ${count(backup.agents.length, 'runtime configuration')}, ${count(backup.agentFolders?.length ?? 0, 'Agent')} of yours, ${count(backup.transcripts.length, 'conversation')} and ${count(recordsIn(backup), 'record')} of seats and work evidence.${left > 0 ? ` ${count(left, 'record')} this build cannot read ${left === 1 ? 'was' : 'were'} left out.` : ''}${listed ? ` It also carries ${listed}.` : ''}`
 }
 
 export const restoredSentence = (report: BackupReport): string => {

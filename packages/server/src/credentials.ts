@@ -1,8 +1,7 @@
 import { signInSite, type NewSignIn, type PluginSecretDeclaration, type PluginSecretKind, type PluginSecretOwner, type PluginSecretStatus, type PluginSecretValue, type PluginSecretsView, type SavedSignIn, type SignInsView } from '@harnessdesk/protocol'
 import { decodeSeed } from './time-code.js'
 import { randomUUID, randomBytes } from 'node:crypto'
-import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { readSavedFile, writeHomeFile } from './home-file.js'
 
 /**
  * The credential broker.
@@ -154,6 +153,8 @@ export class CredentialBroker {
   readonly #path: string
   readonly #cipher: CredentialCipher
   #entries: Map<string, StoredEntry> | null = null
+  /** Entries of a shape this build does not know. Saved back as they were read. */
+  #others: Record<string, unknown> = {}
   #loading: Promise<Map<string, StoredEntry>> | null = null
   #writes: Promise<void> = Promise.resolve()
 
@@ -648,47 +649,31 @@ export class CredentialBroker {
     return value
   }
 
+  /** The stored keys. A file that cannot be read throws and is asked again next time: no key is called gone for it. */
   async #load(): Promise<Map<string, StoredEntry>> {
     if (this.#entries) return this.#entries
-    if (this.#loading) return this.#loading
-    this.#loading = (async () => {
-      try {
-        const raw = JSON.parse(await readFile(this.#path, 'utf8')) as unknown
-        const entries = new Map<string, StoredEntry>()
-        if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
-          for (const [ref, entry] of Object.entries(raw)) {
-            if (
-              entry &&
-              typeof entry === 'object' &&
-              typeof (entry as StoredEntry).name === 'string' &&
-              typeof (entry as StoredEntry).blob === 'string'
-            ) {
-              entries.set(ref, entry as StoredEntry)
-            }
-          }
+    this.#loading ??= (async () => {
+      const others: Record<string, unknown> = {}
+      const entries = await readSavedFile(this.#path, 'Saved keys', text => {
+        const raw = JSON.parse(text) as unknown
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new TypeError('Not a list of keys')
+        const read = new Map<string, StoredEntry>()
+        for (const [ref, entry] of Object.entries(raw) as [string, Partial<StoredEntry> | null][]) {
+          if (typeof entry?.name === 'string' && typeof entry.blob === 'string') read.set(ref, entry as StoredEntry)
+          else others[ref] = entry
         }
-        this.#entries = entries
-      } catch {
-        this.#entries = new Map()
-      } finally {
-        this.#loading = null
-      }
-      return this.#entries
-    })()
+        return read
+      }) ?? new Map<string, StoredEntry>()
+      this.#others = others
+      this.#entries = entries
+      return entries
+    })().finally(() => { this.#loading = null })
     return this.#loading
   }
 
   async #persist(entries: Map<string, StoredEntry>): Promise<void> {
-    const snapshot = JSON.stringify(Object.fromEntries(entries), null, 2)
-    const previous = this.#writes
-    const current = (async () => {
-      await previous.catch(() => {})
-      await mkdir(dirname(this.#path), { recursive: true })
-      const temp = `${this.#path}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`
-      await writeFile(temp, snapshot, { mode: 0o600 })
-      await chmod(temp, 0o600)
-      await rename(temp, this.#path)
-    })()
+    const snapshot = JSON.stringify({ ...this.#others, ...Object.fromEntries(entries) }, null, 2)
+    const current = this.#writes.then(() => writeHomeFile(this.#path, snapshot, 0o600))
     this.#writes = current.catch(() => {})
     await current
   }

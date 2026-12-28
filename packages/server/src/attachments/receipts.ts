@@ -9,6 +9,7 @@ import type {
   SeatAttachmentsRecord,
   SeatId,
 } from '@harnessdesk/protocol'
+import { readHomeFile, setFileAside } from '../home-file.js'
 
 /**
  * Append-only, per-Seat attachment history.
@@ -121,6 +122,7 @@ export class AttachmentReceipts {
       await mkdir(this.folder, { recursive: true, mode: 0o700 })
       const path = join(this.folder, key)
       const existing = await this.#historyOf(path)
+      const lines = (await readHomeFile(path))?.split('\n').filter(one => one.trim()).length ?? 0
       check()
       const nextEpoch = existing.length === 0 ? 0 : existing[existing.length - 1]!.epoch + 1
       const record = build(nextEpoch)
@@ -146,6 +148,8 @@ export class AttachmentReceipts {
         // Once dispatched while authorized, this records an actual readback
         // even if the caller is revoked before the filesystem settles.
         check()
+        // Reading stops at a damaged line. What follows it is not carried over, so the file as it was is kept.
+        if (lines > existing.length) setFileAside(path, 'What a Seat was given')
         await rename(temporary, path)
       } finally {
         await rm(temporary, { force: true })

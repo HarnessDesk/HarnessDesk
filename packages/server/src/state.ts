@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto'
-import { lstat, mkdir, readFile, realpath, rename, writeFile } from 'node:fs/promises'
+import { lstat, realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { gitWritePreferences, HOST_APPROVALS_FOLDERS_PREFERENCE, lanePreferences, sameWorkspaceFolderIdentity, type ApprovalsFoldersSnapshot } from '@harnessdesk/protocol'
 import { withoutAccountRules } from './carry-on/retired-rules.js'
 import { isManagedChatFolder } from './chats.js'
+import { HomeFileReadError, readHomeFile, setFileAside, writeHomeFile } from './home-file.js'
 import { isWithinPath } from './path-confinement.js'
 
 /**
@@ -209,13 +210,12 @@ export class StateStore {
 
   async load(): Promise<AppState> {
     if (this.#loaded) return this.#state
-    const raw = await readFile(this.file, 'utf8').catch((error: NodeJS.ErrnoException) => {
-      if (error.code === 'ENOENT') return '{}'
+    // A desk that could not read its settings does not start: everything it showed would be a guess.
+    const unreadable = (error: unknown): Error => {
       this.#refused = true
-      throw Object.assign(new Error(`HarnessDesk could not read ${this.file}.`, { cause: error }), {
-        code: 'STATE_FILE_UNREADABLE',
-      })
-    })
+      return Object.assign(error instanceof Error ? error : new HomeFileReadError(this.file, error), { code: 'STATE_FILE_UNREADABLE' })
+    }
+    const raw = await readHomeFile(this.file).catch(error => { throw unreadable(error) }) ?? '{}'
     this.#refused = false
     this.#worktreeRoots = await Promise.all([
       realpath(this.directory).then(home => join(home, 'worktrees')), realpath(join(this.directory, 'worktrees')),
@@ -225,7 +225,8 @@ export class StateStore {
       const parsed = JSON.parse(raw) as Partial<AppState> & {
         version?: unknown
         installId?: unknown
-      }
+      } | null
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new TypeError('Not the settings')
       if (typeof parsed.version === 'number' && parsed.version > FORMAT) {
         // Refusing is the point: opening would rewrite tomorrow's schema as
         // today's on the next persist. The file is left exactly as it is.
@@ -255,7 +256,8 @@ export class StateStore {
       this.#state = { workspaces: listed, preferences: listed.length < workspaces.length ? keptApprovalsFolders(preferences, listed) : preferences }
     } catch (error) {
       if (this.#refused) throw error
-      // Keep the existing recovery for a corrupt file that was read successfully.
+      // Damaged: the desk starts new, and what the file held stays beside it.
+      try { setFileAside(this.file, 'Settings and the list of projects') } catch (failure) { throw unreadable(failure) }
       this.#state = { ...EMPTY, workspaces: [], preferences: {} }
     }
     if (!this.#installId) {
@@ -473,10 +475,6 @@ export class StateStore {
       null,
       2,
     )
-    await mkdir(dirname(this.file), { recursive: true })
-    // Write-then-rename so a crash mid-write cannot truncate the file.
-    const temp = `${this.file}.${process.pid}.tmp`
-    await writeFile(temp, `${snapshot}\n`)
-    await rename(temp, this.file)
+    await writeHomeFile(this.file, `${snapshot}\n`)
   }
 }

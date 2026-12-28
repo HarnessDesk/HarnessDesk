@@ -1,8 +1,6 @@
-import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
-
 import type { RuntimeId, SessionId } from '@harnessdesk/protocol'
+
+import { HomeFileReadError, readSavedFile, refuseNewerFile, writeHomeFile } from './home-file.js'
 
 /**
  * The names for agents that keep none.
@@ -65,30 +63,30 @@ export class SessionNames {
   }
 
   /**
-   * Reads the file once. A name nobody can read is a name nobody set, which
-   * is a worse listing than the agent's own — never a reason to fail the
-   * listing itself.
+   * For a listing, which goes on without names while their file cannot be read: the agents' own titles stand, and the
+   * next listing asks the file again.
    */
   async load(): Promise<void> {
+    await this.requireReadable().catch(error => { if (!(error instanceof HomeFileReadError)) throw error })
+  }
+
+  /** For a change, or anything that says what the names are. Throws while the file is there and cannot be read. */
+  async requireReadable(): Promise<void> {
     if (this.#loaded) return
-    if (this.#loading) return this.#loading
-    this.#loading = (async () => {
-      try {
-        const raw = JSON.parse(await readFile(this.#path, 'utf8')) as Partial<Stored>
-        if (raw.version !== FORMAT || !Array.isArray(raw.entries)) return
-        for (const entry of raw.entries) {
-          if (typeof entry?.runtime !== 'string' || typeof entry.sessionId !== 'string') continue
-          if (typeof entry.name !== 'string' || entry.name === '') continue
-          this.#entries.set(keyOf(entry.runtime, entry.sessionId), entry.name)
-        }
-      } catch {
-        // No file yet, or one written by something else. Either way there are
-        // no names, and the agents' own titles stand.
-      } finally {
-        this.#loaded = true
-        this.#loading = null
+    this.#loading ??= (async () => {
+      const entries = await readSavedFile(this.#path, 'Conversation names', text => {
+        const raw = JSON.parse(text) as Partial<Stored> | null
+        refuseNewerFile(this.#path, raw?.version, FORMAT)
+        if (raw?.version !== FORMAT || !Array.isArray(raw.entries)) throw new TypeError('Not a list of names')
+        return raw.entries
+      })
+      for (const entry of entries ?? []) {
+        if (typeof entry?.runtime !== 'string' || typeof entry.sessionId !== 'string') continue
+        if (typeof entry.name !== 'string' || entry.name === '') continue
+        this.#entries.set(keyOf(entry.runtime, entry.sessionId), entry.name)
       }
-    })()
+      this.#loaded = true
+    })().finally(() => { this.#loading = null })
     return this.#loading
   }
 
@@ -99,7 +97,7 @@ export class SessionNames {
 
   /** Names a conversation, or — with an empty name — hands it back its own. */
   async set(runtime: RuntimeId, id: SessionId, name: string): Promise<void> {
-    await this.load()
+    await this.requireReadable()
     const key = keyOf(String(runtime), String(id))
     const trimmed = name.trim()
     if (trimmed === '') this.#entries.delete(key)
@@ -109,14 +107,14 @@ export class SessionNames {
 
   /** Drops a name, for a conversation being deleted for good. */
   async forget(runtime: RuntimeId, id: SessionId): Promise<void> {
-    await this.load()
+    await this.requireReadable()
     if (!this.#entries.delete(keyOf(String(runtime), String(id)))) return
     await this.#write()
   }
 
   /** Every name set here, for a backup. */
   async entries(): Promise<Entry[]> {
-    await this.load()
+    await this.requireReadable()
     return [...this.#entries].map(([key, name]) => {
       const gap = key.indexOf(' ')
       return { runtime: key.slice(0, gap), sessionId: key.slice(gap + 1), name }
@@ -131,7 +129,7 @@ export class SessionNames {
    */
   /** `accepts` refuses a runtime before anything is stored: one that keeps its own names is never shadowed by ours. */
   async restore(raw: unknown, accepts: (runtime: string) => boolean = () => true): Promise<{ restored: Entry[]; skipped: number }> {
-    await this.load()
+    await this.requireReadable()
     const restored: Entry[] = []
     let skipped = 0
     for (const entry of Array.isArray(raw) ? raw.slice(0, NAMES_LIMIT) : []) {
@@ -164,16 +162,7 @@ export class SessionNames {
         return { runtime: key.slice(0, gap), sessionId: key.slice(gap + 1), name }
       }),
     }
-    const previous = this.#writes
-    const current = (async () => {
-      await previous.catch(() => {})
-      await mkdir(dirname(this.#path), { recursive: true })
-      // Written beside and moved into place: a half-written names file read at
-      // the next start would lose every name at once.
-      const scratch = `${this.#path}.${process.pid}.${randomUUID()}.tmp`
-      await writeFile(scratch, `${JSON.stringify(document, null, 2)}\n`, 'utf8')
-      await rename(scratch, this.#path)
-    })()
+    const current = this.#writes.then(() => writeHomeFile(this.#path, `${JSON.stringify(document, null, 2)}\n`))
     this.#writes = current.catch(() => {})
     await current
   }

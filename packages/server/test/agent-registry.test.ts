@@ -236,7 +236,7 @@ test('saved agents survive when the registry cannot be read', async (t) => {
     syncBuiltinESMExports()
   }
   assert.equal(await readFile(file, 'utf8'), original)
-  assert.deepEqual(failures.map(error => (error as Error).message), Array(3).fill(`HarnessDesk could not read ${file}.`))
+  assert.deepEqual(failures.map(error => (error as Error).message), Array(3).fill(`HarnessDesk could not read ${file}. Give your user access to it, then try again.`))
   assert.deepEqual(store.configs(), [saved])
   store.add(added)
   assert.deepEqual(new AgentRegistryStore(file).entries(), [saved, added])
@@ -594,7 +594,7 @@ test('removal and update name the unreadable registry without stopping the regis
   })
   syncBuiltinESMExports()
   try {
-    const message = { message: `HarnessDesk could not read ${file}.` }
+    const message = { message: `HarnessDesk could not read ${file}. Give your user access to it, then try again.` }
     await assert.rejects(host.call('acp/remove', { runtime }), message)
     await assert.rejects(host.call('acp/update', { runtime }), message)
     assert.ok(host.hasRuntime(runtime))

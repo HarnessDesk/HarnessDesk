@@ -50,7 +50,59 @@ const keyOf = (kind: LibraryKind, path: string, name: string): string =>
   // text file that git can diff and review.
   kind === 'mcp' ? JSON.stringify(['mcp', path, name]) : JSON.stringify(['skill', path])
 
+/** Every entry in the file that is one, or a throw for a file that is not the manifest. */
+const entriesOf = (raw: string): Map<string, ManifestEntry> => {
+  const parsed = JSON.parse(raw) as Partial<ManifestFile> | null
+  if (!Array.isArray(parsed?.entries)) throw new TypeError('Not a list of what the Library installed')
+  const entries = new Map<string, ManifestEntry>()
+  for (const entry of parsed.entries) {
+    if (
+      (entry?.kind === 'skill' || entry?.kind === 'mcp') &&
+      typeof entry?.name === 'string' &&
+      typeof entry?.path === 'string' &&
+      typeof entry?.digest === 'string' &&
+      (entry.bundle === undefined || typeof entry.bundle === 'string')
+    ) {
+      const { origin, ...rest } = entry
+      const validOrigin = origin && typeof origin.url === 'string' && typeof origin.ref === 'string' &&
+        typeof origin.commit === 'string' && /^[a-f0-9]{40}$/i.test(origin.commit) && typeof origin.path === 'string'
+      let storedOrigin = origin
+      if (validOrigin && origin) {
+        const { installedAt, ...source } = origin
+        storedOrigin = { ...source, ...(typeof installedAt === 'number' && Number.isFinite(installedAt) && installedAt > 0 ? { installedAt } : {}) }
+      }
+      entries.set(keyOf(entry.kind, entry.path, entry.name), { ...rest, ...(validOrigin ? { origin: storedOrigin } : {}) })
+    }
+  }
+  return entries
+}
+
+/** How the host reads and writes a file it keeps for the person: see the server's `home-file.ts`, which it hands in. */
+export interface SavedFiles {
+  /** Undefined for a missing file, and for a damaged one once it is put aside. Throws for one that cannot be read. */
+  read<T>(file: string, what: string, parse: (text: string) => T): Promise<T | undefined>
+  write(file: string, data: string): Promise<void>
+}
+
 export class LibraryManifest {
+  /** Without a host nothing is put aside: a file that is there and cannot be used is an error, never an empty list. */
+  static files: SavedFiles = {
+    read: async (file, _what, parse) => {
+      const text = await readFile(file, 'utf8').catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return undefined; throw error })
+      return text === undefined ? undefined : parse(text)
+    },
+    write: async (file, data) => {
+      await mkdir(dirname(file), { recursive: true })
+      const temporary = `${file}.harnessdesk-tmp-${randomUUID()}`
+      try {
+        await writeFile(temporary, data, { flag: 'wx', flush: true })
+        await rename(temporary, file)
+      } finally {
+        await rm(temporary, { force: true }).catch(() => {})
+      }
+    },
+  }
+
   readonly #file: string
   readonly #entries = new Map<string, ManifestEntry>()
 
@@ -60,37 +112,7 @@ export class LibraryManifest {
 
   static async load(directory: string): Promise<LibraryManifest> {
     const manifest = new LibraryManifest(join(directory, 'manifest.json'))
-    let raw: string
-    try {
-      raw = await readFile(manifest.#file, 'utf8')
-    } catch {
-      return manifest
-    }
-    try {
-      const parsed = JSON.parse(raw) as Partial<ManifestFile>
-      for (const entry of parsed.entries ?? []) {
-        if (
-          (entry?.kind === 'skill' || entry?.kind === 'mcp') &&
-          typeof entry?.name === 'string' &&
-          typeof entry?.path === 'string' &&
-          typeof entry?.digest === 'string' &&
-          (entry.bundle === undefined || typeof entry.bundle === 'string')
-        ) {
-          const { origin, ...rest } = entry
-          const validOrigin = origin && typeof origin.url === 'string' && typeof origin.ref === 'string' &&
-            typeof origin.commit === 'string' && /^[a-f0-9]{40}$/i.test(origin.commit) && typeof origin.path === 'string'
-          let storedOrigin = origin
-          if (validOrigin && origin) {
-            const { installedAt, ...source } = origin
-            storedOrigin = { ...source, ...(typeof installedAt === 'number' && Number.isFinite(installedAt) && installedAt > 0 ? { installedAt } : {}) }
-          }
-          manifest.#entries.set(keyOf(entry.kind, entry.path, entry.name), { ...rest, ...(validOrigin ? { origin: storedOrigin } : {}) })
-        }
-      }
-    } catch {
-      // A manifest that cannot be parsed vouches for nothing — which is safe:
-      // every copy then reads as foreign and the install path stands back.
-    }
+    for (const [key, entry] of await LibraryManifest.files.read(manifest.#file, 'What the Library installed', entriesOf) ?? []) manifest.#entries.set(key, entry)
     return manifest
   }
 
@@ -112,13 +134,6 @@ export class LibraryManifest {
       version: 1,
       entries: [...this.#entries.values()].sort((a, b) => a.path.localeCompare(b.path)),
     }
-    await mkdir(dirname(this.#file), { recursive: true })
-    const tmp = `${this.#file}.harnessdesk-tmp-${randomUUID()}`
-    try {
-      await writeFile(tmp, `${JSON.stringify(body, null, 2)}\n`, { flag: 'wx' })
-      await rename(tmp, this.#file)
-    } finally {
-      await rm(tmp, { force: true }).catch(() => {})
-    }
+    await LibraryManifest.files.write(this.#file, `${JSON.stringify(body, null, 2)}\n`)
   }
 }

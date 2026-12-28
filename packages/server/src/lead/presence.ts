@@ -3,8 +3,8 @@ import { LEAD_AUTONOMY_LABELS, LEAD_AUTONOMY_MODE_LABELS, LEAD_DIGEST_GROUP_LABE
   type LeadAsk, type LeadAskState, type LeadProactive, type LeadBriefSettings, type LeadBriefUpdate, type LeadDeviceRef, type LeadDigest, type LeadDigestItem,
   type LeadDigestKind, type LeadDigestRef, type LeadPresenceView, type LeadWorkBoard, type LeadWorkCard,
   type LeadAutonomyChange, type LeadAutonomyMode, type LeadDeskSummary, type LeadMemoryEntry } from '@harnessdesk/protocol'
-import { rename } from 'node:fs/promises'
 import { readBoundedJsonResult, writeAtomicJson } from './bounded-json.js'
+import { setFileAside } from '../home-file.js'
 
 /** The most the observer model may cost in a day, in micro-dollars: one short paragraph is a fraction of a cent. */
 export const LEAD_DIGEST_OBSERVER_DAILY_MICROS = 20_000
@@ -361,7 +361,7 @@ export class LeadPresenceStore {
   /** A file whose content cannot be understood is moved beside itself and the record starts empty, as the work ledger does. */
   async #setAside(): Promise<void> {
     this.#stored = fresh()
-    try { await rename(this.ports.file, `${this.ports.file}.corrupt-${this.ports.now()}`) } catch { this.#unreadable = true }
+    try { setFileAside(this.ports.file, 'The Lead’s brief settings') } catch { this.#unreadable = true }
   }
   /**
    * Keeps the spend as it moves: a new entry when it changed. A rise inside the same minute folds into the last entry,

@@ -1,10 +1,10 @@
-import { rename } from 'node:fs/promises'
 import { isWaitingOnYou, LEAD_WORK_GROUPS, LEAD_WORK_LIMITS, leadStopTally, leadWorkGroup, quoteLeadWorkText, type LeadStage, type LeadStopActor, type LeadWorkBoard, type LeadWorkCard, type LeadWorkStop,
   type LeadAsk,
   type LeadWorkClose, type LeadWorkDetail, type LeadWorkFact, type LeadWorkLinks, type LeadWorkNote, type LeadWorkOrigin, type LeadWorkStage,
   LEAD_PROOF_LIMITS, leadProofOpen, parseLeadProof, type LeadProof, type LeadProofAsk, type LeadProofMark, type LeadReminder, type LeadReminderSet } from '@harnessdesk/protocol'
 import { isLeadWorkStart, type LeadWorkStart } from './work-version.js'
 import { readBoundedJsonResult, writeAtomicJson } from './bounded-json.js'
+import { setFileAside } from '../home-file.js'
 
 /** A link's stage in the phone's waiting-on-whom words, with the host's reason for it. */
 /** A link's live state. `turn` names a chat's latest turn, when the host knows it, so a stop is matched to the turn it was for. */
@@ -323,7 +323,7 @@ export class LeadWorkLedger {
 
   /**
    * Reads the ledger. A missing file is an empty ledger. A file that is not a ledger is moved aside as
-   * `work.json.corrupt-<time>` and the ledger starts empty, with a line in the desk's log. A read that failed for a
+   * `work.json.damaged-<date>` and the ledger starts empty, with a line in the desk's log. A read that failed for a
    * passing reason (a locked or busy file) leaves the ledger unloaded: reads show nothing, writes refuse, and the next
    * call reads again.
    */
@@ -334,9 +334,8 @@ export class LeadWorkLedger {
     let value: Partial<Stored> | undefined
     if (read.kind === 'value' && (read.value as Partial<Stored> | null)?.version === 1 && Array.isArray((read.value as Partial<Stored>).items)) value = read.value as Partial<Stored>
     else if (read.kind !== 'missing') {
-      const aside = `${this.ports.file}.corrupt-${this.ports.now()}`
-      try { await rename(this.ports.file, aside) } catch { return }
-      this.ports.noted?.(`The Lead's work ledger could not be read and was set aside as ${aside}; it starts empty.`)
+      try { setFileAside(this.ports.file, 'The Lead’s work') } catch { return }
+      this.ports.noted?.('The Lead\'s work ledger could not be read and was set aside; it starts empty.')
     }
     const items = (value?.items ?? []).filter(isItem)
     // Lines that cannot be read back leave one for the person in their place, so their work never ends by itself as done.

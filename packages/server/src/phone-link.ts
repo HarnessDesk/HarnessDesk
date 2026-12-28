@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto'
-import { readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -22,6 +21,7 @@ import { folderName, scrub } from './phone-redact.js'
 import { LEAD_AGENT_REFUSAL_TEXT, phoneAlertsOf } from '@harnessdesk/protocol'
 import type { Approval, LeadCard, LeadProject, LeadSchedule, LeadWindowProjection, LeadWorkBoard, LeadWorkCard, LeadWorkProved, PhoneTeamRun } from '@harnessdesk/protocol'
 import { phoneTeamRunLight } from './phone-team-run.js'
+import { readSavedFile, writeHomeFile } from './home-file.js'
 
 /** What the wire methods under `phone/` reach: the window decides, the service obeys. */
 export interface PhoneLinkControl {
@@ -1070,22 +1070,31 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
  * removed; this only stops the account handing it new tickets for the relay, so it waits for the account when that
  * cannot be reached, and survives a restart.
  */
-class UnlinkOutbox {
-  #ids: Set<string>
+export class UnlinkOutbox {
+  readonly #ids = new Set<string>()
+  /** False while the file cannot be read: nothing is written over it, and the next use reads it again. */
+  #read = false
   #flushing: Promise<void> = Promise.resolve()
   /** Every replacement of the file, in order; each writes the list as it is when its turn comes. */
   #writing: Promise<void> = Promise.resolve()
 
-  private constructor(private readonly file: string, private readonly account: PhoneRelayAccount, private readonly log: Logger, ids: readonly string[]) {
-    this.#ids = new Set(ids)
-  }
+  private constructor(private readonly file: string, private readonly account: PhoneRelayAccount, private readonly log: Logger) {}
 
   static async open(file: string, account: PhoneRelayAccount, log: Logger): Promise<UnlinkOutbox> {
-    const ids = await readFile(file, 'utf8').then(text => {
+    const outbox = new UnlinkOutbox(file, account, log)
+    await outbox.#load().catch(error => log.warn('phones waiting to be unlinked could not be read', { error: String(error) }))
+    return outbox
+  }
+
+  async #load(): Promise<void> {
+    if (this.#read) return
+    const ids = await readSavedFile(this.file, 'Removed phones waiting to be unlinked from the account', text => {
       const value: unknown = JSON.parse(text)
-      return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string').slice(0, MAX_UNLINKS) : []
-    }).catch(() => [])
-    return new UnlinkOutbox(file, account, log, ids)
+      if (!Array.isArray(value)) throw new TypeError('Not a list of phones')
+      return value.filter((id): id is string => typeof id === 'string').slice(0, MAX_UNLINKS)
+    })
+    for (const id of ids ?? []) this.#ids.add(id)
+    this.#read = true
   }
 
   /**
@@ -1116,6 +1125,7 @@ class UnlinkOutbox {
   }
 
   async #flush(): Promise<void> {
+    await this.#load().catch(() => {})
     if (this.#ids.size === 0) return
     let status: HarnessDeskAccountStatus
     try { status = await this.account.status() } catch { return }
@@ -1145,14 +1155,8 @@ class UnlinkOutbox {
   }
 
   async #replace(): Promise<void> {
-    const temporary = `${this.file}.${process.pid}.${randomUUID()}.tmp`
-    try {
-      await writeFile(temporary, JSON.stringify([...this.#ids]), { mode: 0o600 })
-      await rename(temporary, this.file)
-    } catch (error) {
-      await unlink(temporary).catch(() => {})
-      throw error
-    }
+    await this.#load()
+    await writeHomeFile(this.file, JSON.stringify([...this.#ids]), 0o600)
   }
 }
 

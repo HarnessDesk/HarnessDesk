@@ -1,12 +1,12 @@
 import { execFile } from 'node:child_process'
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
-import { mkdir, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { readFile, realpath, stat } from 'node:fs/promises'
 import { promisify } from 'node:util'
 
 import { plainCipher, type CredentialCipher } from '../credentials.js'
 import { errnoOf, NOTHING_YET } from '../errno.js'
 import { HARDENED_GIT_CONFIG } from '../git-hardening.js'
+import { setFileAside, writeHomeFile, writeNewKey } from '../home-file.js'
 
 /**
  * The commands a person has approved on this machine.
@@ -236,10 +236,7 @@ export class CommandsSeen {
       if (key === null) return
       const changed = next(read.key ? read.seen : { approvals: [], before: [] }, key)
       if (changed === null) return
-      await mkdir(dirname(this.#file), { recursive: true })
-      const temp = `${this.#file}.${process.pid}.tmp`
-      await writeFile(temp, `${JSON.stringify({ version: FORMAT, ...changed }, null, 2)}\n`, { mode: 0o600 })
-      await rename(temp, this.#file)
+      await writeHomeFile(this.#file, `${JSON.stringify({ version: FORMAT, ...changed }, null, 2)}\n`, 0o600)
     })
     this.#writes = write.catch(() => {})
     return write
@@ -256,14 +253,14 @@ export class CommandsSeen {
       if (NOTHING_YET.has(errnoOf(error))) return { seen: empty, key, refused: null }
       return { seen: empty, key, refused: `${this.#file} could not be read: ${error instanceof Error ? error.message : String(error)}` }
     }
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(raw)
-    } catch {
+    let parsed: unknown = null
+    try { parsed = JSON.parse(raw) } catch { /* Damaged, as below. */ }
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      try { setFileAside(this.#file, 'Commands you approved') }
+      catch { return { seen: empty, key, refused: `${this.#file} is damaged and could not be put aside` } }
       return { seen: empty, key, refused: null }
     }
-    const file = parsed as { version?: unknown; approvals?: unknown; before?: unknown } | null
-    if (typeof file !== 'object' || file === null) return { seen: empty, key, refused: null }
+    const file = parsed as { version?: unknown; approvals?: unknown; before?: unknown }
     if (typeof file.version === 'number' && file.version > FORMAT) {
       return {
         seen: empty,
@@ -294,10 +291,7 @@ export class CommandsSeen {
   /** A new key, sealed and kept — replacing one this machine cannot unseal, whose entries could never verify again. */
   async #mintKey(): Promise<Buffer> {
     const key = randomBytes(32)
-    await mkdir(dirname(this.#keyFile), { recursive: true })
-    const temp = `${this.#keyFile}.${process.pid}.tmp`
-    await writeFile(temp, this.#cipher.encrypt(key.toString('hex')), { mode: 0o600 })
-    await rename(temp, this.#keyFile)
+    await writeNewKey(this.#keyFile, 'The key for commands you approved', this.#cipher.encrypt(key.toString('hex')))
     return key
   }
 
