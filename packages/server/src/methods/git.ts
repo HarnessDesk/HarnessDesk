@@ -3,6 +3,7 @@ import * as gitOps from '../git-ops.js'
 import * as gitHistory from '../git-history.js'
 import * as gitActions from '../git-actions.js'
 import * as gitWorktree from '../git-worktree.js'
+import { canonicalPath } from '../path-identity.js'
 import { confineWorkspaceAction } from '../workspace.js'
 import type { MethodsUnder } from './context.js'
 
@@ -210,14 +211,18 @@ export const gitMethods = {
   'git/worktreeInventory': async (ctx, params) =>
     gitWorktree.inventoryOf(await ctx.workspaces.confineGitRoot(params.root), params.path, ctx.state.directory),
 
-  'git/worktreeRemove': async (ctx, params) =>
-    gitWorktree.remove(
+  'git/worktreeRemove': async (ctx, params) => {
+    const target = canonicalPath(params.path)
+    const removed = await gitWorktree.remove(
       await ctx.workspaces.confineGitRoot(params.root),
       params.path,
       params.force === true,
       params.expect,
       ctx.state.directory,
-    ),
+    )
+    await ctx.sessionWorktrees.removedByHand(target)
+    return removed
+  },
 
   'git/worktreePrune': async (ctx, params) =>
     gitWorktree.prune(await ctx.workspaces.confineGitRoot(params.root), ctx.state.directory),

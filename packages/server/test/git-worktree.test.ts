@@ -102,6 +102,7 @@ for (const route of ['History', 'conversation'] as const) {
       workspaces: { confineGitRoot: async () => repo, openRoots: async () => [repo] },
       worktrees: new Worktrees(state),
       registry: { snapshot: () => [] },
+      sessionWorktrees: { removedByHand: async () => {} },
     } as unknown as HostContext
     const read = async () => {
       const held = route === 'History'
