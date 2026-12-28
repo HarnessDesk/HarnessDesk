@@ -5,6 +5,7 @@ import { asksThePerson } from './switch-permissions.js'
 import {
   emptyQueue,
   isDueQueued,
+  queueAt,
   mergeRead,
   PendingConversationNotices,
   permissionOfCeiling,
@@ -538,11 +539,11 @@ export class SessionRegistry {
       approvals: new Map(),
       watched: new Set(),
       running: new Set(),
-      get queue() { return heldQueue },
+      get queue() { return queueAt(heldQueue, Date.now()) },
       set queue(next: SessionQueue) {
         if (heldQueue === next) return
         const previous = heldQueue
-        heldQueue = next
+        heldQueue = next.byReplies ? { messages: next.messages, status: 'waiting', reason: null } : next
         bodyRevision++
         registry.#bodyChanged?.(record)
         registry.#queueChanged?.(record, previous)
@@ -783,11 +784,14 @@ export class SessionRegistry {
       throw new Error('The queue for this conversation is full. Send or clear some of it first.')
     }
     admitLive?.assertDispatch?.()
+    const ahead = queue.messages.find(one => one.held && isDueQueued(one, Date.now()))
     const message: QueuedMessage = {
       id, input, queuedAt: Date.now(), state: 'queued',
       ...(person ? { person: true } : {}),
       ...(admitLive?.fixedQueueEntry ? { fixed: true } : {}),
       ...(sendAt === undefined ? {} : { sendAt }),
+      // Typed behind a held reply, it keeps its place there.
+      ...(ahead?.held && sendAt === undefined ? { held: ahead.held } : {}),
     }
     effectStarted?.()
     if (admitLive) {
@@ -871,11 +875,17 @@ export class SessionRegistry {
     // An unconfirmed delivery still needs a person after its message leaves the queue.
     const now = Date.now()
     if (!options?.afterUnconfirmedSend && (record.queue.unconfirmedSend || !record.queue.messages.some((message) => isDueQueued(message, now)))) return
-    record.queue = { ...record.queue, status: 'paused', reason, ...(options?.afterUnconfirmedSend ? { unconfirmedSend: true } : {}) }
+    record.queue = { messages: record.queue.messages, status: 'paused', reason, ...(options?.afterUnconfirmedSend ? { unconfirmedSend: true } : {}) }
   }
 
-  resumeQueue(record: SessionRecord): void {
-    record.queue = { messages: record.queue.messages, status: 'waiting', reason: null }
+  /** Ends a pause of the whole queue. A reply's own hold ends only for those the person `lets` go. */
+  resumeQueue(record: SessionRecord, lets: (message: QueuedMessage) => boolean = () => false): void {
+    record.queue = { messages: record.queue.messages.map(one => lets(one) ? { ...one, held: null } : one), status: 'waiting', reason: null }
+  }
+
+  /** The agent refused a message sent straight out: what came after it (not `older`) waits, unless the person let it go. */
+  holdBehind(record: SessionRecord, older: ReadonlySet<string>, reason: string): void {
+    record.queue = { ...record.queue, messages: record.queue.messages.map(one => older.has(one.id) || one.held !== undefined ? one : { ...one, held: reason || 'The agent refused the message before this one.' }) }
   }
 
   /**
@@ -886,7 +896,7 @@ export class SessionRegistry {
    */
   markSending(record: SessionRecord): QueuedMessage | null {
     const now = Date.now()
-    const index = record.queue.messages.findIndex((message) => isDueQueued(message, now))
+    const index = record.queue.messages.findIndex((message) => !message.held && isDueQueued(message, now))
     const head = record.queue.messages[index]
     // A head already going is not handed out twice: the drain holds a lock,
     // and this is the belt to that braces.

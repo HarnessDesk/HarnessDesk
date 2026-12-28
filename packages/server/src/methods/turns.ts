@@ -164,7 +164,7 @@ export const turnMethods = {
       throw new Error('A turn is still running. Stop it first, or add to it instead.')
     }
     ctx.registry.releaseHolds(record)
-    ctx.registry.resumeQueue(record)
+    ctx.registry.resumeQueue(record, () => true)
     ctx.queue.push(record)
     await ctx.queue.drain(record)
     return null

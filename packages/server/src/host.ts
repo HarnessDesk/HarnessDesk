@@ -1657,15 +1657,18 @@ export class Host {
       this.#rootsJudge.judge(record)
     })
     this.registry.onQueueChanged((record, previous) => {
-      if (this.#disposed || (record.queue.status !== 'paused' && previous.status !== 'paused')) return
+      const { byReplies: _, ...queue } = record.queue
+      if (this.#disposed || ![queue, previous].some(one => one.status === 'paused' || one.messages.some(message => message.held))) return
       // Dispatch admissions belong to the original process. Only replies from the person can be kept.
-      const messages = record.queue.messages.filter(message => message.person && message.state === 'queued' &&
+      const messages = queue.messages.filter(message => message.person && message.state === 'queued' &&
         !message.fixed && !this.registry.queuedAdmission(record, message.id))
       const held = messages.flatMap(({ id }) => {
         const hold = this.registry.queuedHold(record, id)
         return hold ? [{ id, ...(hold.sender === undefined ? {} : { sender: hold.sender }) }] : []
       })
-      try { this.#sessionIndex.savePausedReplies(record.runtime, record.session.id, { ...record.queue, messages }, held) }
+      // A held reply is kept while an older one still goes. After a restart they all wait for the person.
+      const reason = messages.find(message => message.held)?.held
+      try { this.#sessionIndex.savePausedReplies(record.runtime, record.session.id, { ...queue, messages, ...(queue.status === 'waiting' && reason ? { status: 'paused', reason } : {}) }, held) }
       catch { this.#logger.warn('a paused reply could not be saved') }
     })
     this.registry.onHandleRetired((record, hadTasks) => {
@@ -14760,7 +14763,11 @@ export class Host {
    * waiting time (`SendLaterAlarm`); it lives in memory with the queue, so a
    * timed message is sent only while the host is running.
    */
-  readonly #sendLater = new SendLaterAlarm(() => this.#sendLaterRang())
+  readonly #sendLater = new SendLaterAlarm(() => {
+    this.#sendLaterRang()
+    // A held reply whose time has come goes nowhere, and the windows are told that it waits for the person.
+    for (const record of this.registry.all()) if (record.queue.byReplies) this.#pushQueue(record)
+  })
 
   /** When the alarm rings next, or null while nothing is timed. For tests and diagnostics. */
   get sendLaterAt(): number | null { return this.#sendLater.at }
@@ -14865,7 +14872,7 @@ export class Host {
     admitLive?: DispatchAdmission<AgentSession>, personSeat: string | null = null): Promise<TurnId> {
     if (this.#sendingNow.get(recordKey(record))?.queued) throw new Error('A queued reply is still starting. Wait for it before sending.')
     // Words already waiting wait for the turn before this message, not for this one.
-    const first = !hasDueQueued(record)
+    const older = new Set(record.queue.messages.map(message => message.id))
     const pending = this.#markSendPending(record, false)
     this.#nameByOpening(record, input)
     let sendStarted = false
@@ -14904,7 +14911,13 @@ export class Host {
     } catch (error) {
       pending.release()
       // Only a definite refusal: words that may have arrived can still start their turn.
-      if (!sendStarted || agentRefused(error)) this.#afterRefusedSend(record, sendStarted && first ? describeError(error) : null)
+      if (!sendStarted || agentRefused(error)) {
+        if (sendStarted && record.queue.messages.length > 0) {
+          this.registry.holdBehind(record, older, describeError(error))
+          this.#pushQueue(record)
+        }
+        this.#afterRefusedSend(record, null)
+      }
       if (sendStarted) await admitLive?.dispatchUnconfirmed?.().catch(() => this.#logger.warn('Lead chat recovery could not settle an unconfirmed send'))
       throw error
     }
@@ -15178,6 +15191,7 @@ export class Host {
   async #drain(record: SessionRecord): Promise<void> {
     const key = recordKey(record)
     let cancelled = false
+    let reconsider = false
     let accepted: TurnId | undefined
     let explicitRefusal: string | null = null
     const stop = this.#queueStops.get(record)
@@ -15217,6 +15231,7 @@ export class Host {
       // Reopening awaited, so read the queue again before taking a message.
       if (stopped() || !canSend()) return
       const priority = this.#priorityReply(record)
+      const heldFor = record.queue.reason
       const sending = priority === undefined ? this.registry.markSending(record) : this.#markQueuedSending(record, priority)
       if (!sending) return
       // One try each: a reason that could not be sent waits with the rest.
@@ -15232,7 +15247,6 @@ export class Host {
       this.#pushQueue(record)
       let sendStarted = false
       let releaseSend: (() => void) | undefined
-      let reconsider = false
       let sendingAdmission: DispatchAdmission<AgentSession> | undefined
       try {
         await this.#dispatch({ runtime: record.runtime, sessionId: record.session.id }, async current => {
@@ -15270,7 +15284,8 @@ export class Host {
         })
         if (accepted && explicit && !stopped() && !record.queue.unconfirmedSend) {
           const ended = record.session.turns.find(turn => turn.id === accepted && turn.status !== 'inProgress')
-          if (!ended || ended.status === 'completed') this.registry.resumeQueue(record)
+          // The rest follow where the queue was shown as held. A hold nobody has seen yet stays.
+          if (!ended || ended.status === 'completed') this.registry.resumeQueue(record, one => one.held === heldFor && isDueQueued(one, Date.now()))
         }
         if (sendStarted || cancelled) this.registry.cancelQueued(record, sending.id)
         this.#pushQueue(record)
@@ -15339,7 +15354,7 @@ export class Host {
       if (!this.#disposed) void this.#carryOn.reachable(String(record.runtime), String(record.session.id)).catch(() => {})
       const ended = accepted && record.session.turns.some(turn => turn.id === accepted && turn.status !== 'inProgress')
       // After a message taken back, the rest waits while the agent still reports work: its idle signal drains then.
-      const next = (cancelled || stopped() || this.#priorityReply(record) !== undefined) && !this.#queueBusy(record)
+      const next = (cancelled || reconsider || stopped() || this.#priorityReply(record) !== undefined) && !this.#queueBusy(record)
       if (ended || (!accepted && next)) void this.#drain(record)
       else if (explicitRefusal !== null) this.#afterRefusedSend(record, explicitRefusal)
       // An accepted reply's own turn looks again when it ends.
@@ -15356,9 +15371,8 @@ export class Host {
   }
 
   /**
-   * A message sent straight out, and refused. What was queued behind it was waiting for its turn, and none is coming:
-   * after the agent's own `refusal` it is held with that reason, as behind a refused reply. Without one the refusal
-   * was that message's alone, and the next one goes.
+   * A message that went past the queue, and was refused: no turn of its own is coming. After a refused Send now the
+   * queue is held with the `refusal`. Without one the next reply goes, past those held behind a message sent straight out.
    */
   #afterRefusedSend(record: SessionRecord, refusal: string | null): void {
     if (this.#disposed) return
@@ -19994,7 +20008,7 @@ export class Host {
           // asked about as it goes, and the person's own are the person's, whoever lets them go on.
           if (effectStarted?.whenDelivered) this.registry.answerForRestored(record, effectStarted.whenDelivered)
           else this.registry.releaseHolds(record)
-          this.registry.resumeQueue(record)
+          this.registry.resumeQueue(record, () => true)
           this.#pushQueue(record)
           if (!this.#queueBusy(record)) void this.#drain(record)
         }
@@ -20023,7 +20037,7 @@ export class Host {
           effectStarted?.()
           if (effectStarted?.whenDelivered) this.registry.answerForRestored(record, effectStarted.whenDelivered)
           else this.registry.releaseHolds(record)
-          this.registry.resumeQueue(record)
+          this.registry.resumeQueue(record, () => true)
           this.#pushQueue(record)
           // Mid-turn, the turn's end sends the head; idle, it goes now, as the desk's Send now on a held queue does.
           if (!this.#queueBusy(record)) void this.#drain(record)

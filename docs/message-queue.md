@@ -44,6 +44,7 @@ real keystrokes and mouse clicks.
 | Several are waiting | One per turn, in the order typed — never merged ✓ |
 | The turn is **stopped** | The queue **holds**. If a reply is already with the agent and its turn has not appeared, Stop asks you to try again once it starts. |
 | The turn **fails** — a limit, a crash | The same hold, carrying the backend's own reason |
+| A message sent **straight out** is refused | Replies queued behind it are held with the agent's reason until you let them go. Replies that were already waiting before it still go, each at its usual time. |
 | A queued send begins but its confirmation is lost | A Lead follow-up leaves the queue. The conversation keeps its words and attachment names so you can check before sending it again. The chat waits for you, and any other queued messages stay held. Your own message goes back into the held queue. |
 | The agent goes down | Held, not dropped |
 | You **deny** a request **with a reason** | Where the agent can steer, the reason joins the running turn at once. Otherwise it goes next, even if the refusal ended the turn. It goes past a hold while the other replies stay held. A Stop you press before delivery holds the reason too. |
@@ -58,6 +59,7 @@ real keystrokes and mouse clicks.
 | Click **✕** (Remove) on a row | That one is gone; the rest keep their order and the queue keeps its status ✓ |
 | Click **✕** on the last row | The strip disappears unless there is an unconfirmed send to review. The removed message is never sent. |
 | **Send now** on a held queue | The chosen reply goes out and the queue resumes. An unconfirmed delivery keeps the queue held for review. |
+| **Send now** while a reply behind a refused message is held, and the queue does not show as held yet | Only the chosen reply goes. The held one still waits for you, even after its scheduled time. |
 | **Send now** is refused | The reply keeps its place and scheduled time. A held queue stays held. If delivery could not be confirmed, the reply stays held for review and cannot send at its scheduled time. |
 | **Discard** / **Discard all** | The whole queue is thrown away ✓ |
 | **Dismiss** when an unconfirmed send has no replies due | Clears the warning above the composer. Later replies keep their scheduled times, and the transcript keeps the attempted message. |
@@ -112,8 +114,10 @@ individual replies the person wrote.
 **Ordering rule.** The drain sends the first message in queue order that is
 *due*: an untimed message is always due, a timed one from its `sendAt` on.
 Messages not yet due are passed over, never waited for. A held (paused) queue
-holds every due message. Removing the last due message normally releases the
-hold. If the Lead's send could not be confirmed, the hold is set even when no
+holds every due message. A reply behind a refused message carries its own hold
+and the agent's reason (`QueuedMessage.held`): it is passed over like one not
+yet due, and the queue reads as held while every due reply is held that way
+(`queueAt`). Removing the last due message normally releases the hold. If the Lead's send could not be confirmed, the hold is set even when no
 other message is due.
 
 **One alarm.** The host keeps a single timer (`SendLaterAlarm`) for the
