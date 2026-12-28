@@ -118,11 +118,13 @@ export class LeadBudgets implements FlowLeadGuard {
     await this.#untilStopped(journal, this.meter(journal))
     const state = journal.state, consent = state.consent, budget = state.budget!, roundId = leadRoundId(run.id, round)
     const owned = state.runs.some(owned => owned.runId === run.id && owned.teamId === run.goal && owned.correlationId === run.lead!.startId)
+    const previous = state.secondLooks.find(look => look.stopKey === key)
+    // A restart leaves the Lead waiting for the person. A round it claimed before that is under way and finishes; a new one waits.
+    const phased = state.phase === 'running' || previous !== undefined && state.phase === 'waiting-for-user'
     if (!owned || state.contract?.digest !== contract.digest || !consent || consent.contractDigest !== contract.digest ||
       consent.contractRevision !== contract.revision || consent.policyRevision !== state.policy?.revision || consent.expiresAt <= this.port.now() ||
-      consent.renewalCardRevision !== undefined || state.phase !== 'running' || state.recoveryBlocked || budget.stop ||
+      consent.renewalCardRevision !== undefined || !phased || state.recoveryBlocked || budget.stop ||
       state.stopEffectsPending !== null || leadWorkerDispatchBlockedByOpenPr(state, run.id)) throw new Error('lead-second-look-not-approved')
-    const previous = state.secondLooks.find(look => look.stopKey === key)
     if (previous) {
       // Recovery may finish an opening round, never spend a second round.
       if (previous.runId !== run.id || !budget.rounds.some(item => item.executionId === run.id && item.roundId === roundId) ||
