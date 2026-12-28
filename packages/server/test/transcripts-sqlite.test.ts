@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { isDeepStrictEqual as isDeepSession } from 'node:util'
 import { createHash } from 'node:crypto'
 import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
-import { existsSync, renameSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { existsSync, renameSync, statSync, unlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -1545,13 +1546,13 @@ test('a timed sweep that finds the body reopened drops nothing and confirms no f
 })
 
 /** A generation-owned conversation with one saved turn, ready for the next one to be settled. */
-const ownedFixture = async (t: TestContext, onWrite: (home: string) => void = () => {}) => {
+const ownedFixture = async (t: TestContext, onWrite: (home: string) => void = () => {}, later = 'later') => {
   const home = await mkdtemp(join(tmpdir(), 'hd-one-readback-'))
   let armed = false
   const store = new TranscriptStore(join(home, 'transcripts'), undefined, () => { if (armed) { armed = false; onWrite(home) } })
   t.after(async () => { await store.close().catch(() => {}); await rm(home, { recursive: true, force: true }) })
   const first = session([turn('one', [message('answer', 'first')])])
-  const next = { ...first, turns: [...first.turns, turn('two', [message('second', 'later')])] }
+  const next = { ...first, turns: [...first.turns, turn('two', [message('second', later)])] }
   store.record(first); await store.flush()
   const base = store.observeBase(first, false); assert.ok(base)
   store.bindBase(first, 'g', base)
@@ -1568,8 +1569,11 @@ const damageItem = (home: string, id: string) => {
   } finally { db.close() }
 }
 
-test('a settled save reads its body back once and never spells it out twice when nothing else wrote', async t => {
-  const { store, next, home, settle } = await ownedFixture(t)
+/** Past SQLite's automatic checkpoint, so the commit itself moves the turn into the database file. */
+const LARGE = 'x'.repeat(5_000_000)
+
+for (const [size, later] of [['short', 'later'], ['large', LARGE]] as const) test(`a settled save of a ${size} turn reads its body back once and never spells it out twice when nothing else wrote`, async t => {
+  const { store, next, home, settle } = await ownedFixture(t, () => {}, later)
   const observe = t.mock.method(TranscriptDatabase.prototype, 'observe')
   const spelled = t.mock.method(JSON, 'stringify')
   await settle()
@@ -1654,4 +1658,57 @@ test('a save whose database file is moved away after the first readback is refus
   assert.equal(store.protectedPressure().bodies, 1)
   assert.ok(existsSync(join(home, 'moved.sqlite')))
   await store.forget(next.runtime, next.id).catch(() => {})
+})
+
+/** `cp` by another program: the same file, with other bytes in it. */
+const overwriteInPlace = (from: string, to: string) => {
+  const { ino } = statSync(to, { bigint: true })
+  execFileSync(process.execPath, ['-e', "require('node:fs').copyFileSync(process.argv[1],process.argv[2])", from, to])
+  assert.equal(statSync(to, { bigint: true }).ino, ino, 'the fixture must keep the file and change only its bytes')
+}
+/** Copy the saved transcripts aside, as a backup kept by hand. */
+const backup = (home: string) => {
+  const db = new DatabaseSync(join(home, 'sessions.sqlite'))
+  try { db.prepare('VACUUM INTO ?').run(join(home, 'older.sqlite')) } finally { db.close() }
+}
+/** Move what the -wal holds into the database file. A passive checkpoint moves none of the counters. */
+const checkpoint = (file: string) => {
+  const db = new DatabaseSync(file)
+  try { db.exec('PRAGMA wal_checkpoint(PASSIVE)') } finally { db.close() }
+}
+
+for (const [name, later, act, skip] of [
+  ['an older file is copied over it, after a large turn', LARGE, (home: string) => {
+    overwriteInPlace(join(home, 'older.sqlite'), join(home, 'sessions.sqlite'))
+  }, false],
+  ['an older file is copied over it, after a short turn that had reached it', 'later', (home: string) => {
+    checkpoint(join(home, 'sessions.sqlite'))
+    overwriteInPlace(join(home, 'older.sqlite'), join(home, 'sessions.sqlite'))
+  }, false],
+  ['its -wal is removed', 'later', (home: string) => unlinkSync(join(home, 'sessions.sqlite-wal')),
+    process.platform === 'win32' && 'Windows does not let an open file be removed'],
+] as const) test(`a save is read again and refused when, after the first readback, ${name}`, { skip }, async t => {
+  const { store, next, home, settle } = await ownedFixture(t, home => queueMicrotask(() => act(home)), later)
+  backup(home)
+  const observe = t.mock.method(TranscriptDatabase.prototype, 'observe')
+  await assert.rejects(settle(), /protected/i)
+  assert.equal(observe.mock.callCount(), 2)
+  t.mock.restoreAll()
+  assert.equal(store.protectedPressure().bodies, 1)
+  await store.forget(next.runtime, next.id).catch(() => {})
+})
+
+test('a file copied over while a short turn is still in the -wal is read again, and accepted with the turn still there', async t => {
+  const { store, next, home, settle } = await ownedFixture(t, home => queueMicrotask(() => {
+    overwriteInPlace(join(home, 'older.sqlite'), join(home, 'sessions.sqlite'))
+  }))
+  backup(home)
+  const observe = t.mock.method(TranscriptDatabase.prototype, 'observe')
+  await settle()
+  assert.equal(observe.mock.callCount(), 2)
+  t.mock.restoreAll()
+  assert.equal(store.protectedPressure().bodies, 0)
+  await store.close()
+  const db = new TranscriptDatabase(join(home, 'sessions.sqlite'))
+  try { assert.deepEqual(db.read(next.runtime, next.id)?.turns, next.turns) } finally { db.close() }
 })
