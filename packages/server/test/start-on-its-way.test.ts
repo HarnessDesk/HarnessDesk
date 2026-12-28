@@ -6,20 +6,26 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { access, cp, mkdir, readdir, writeFile } from 'node:fs/promises'
+import { cpSync, realpathSync } from 'node:fs'
+import { access, cp, mkdir, readdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
 
 import { sessionKey, type FailedStart, type HostMethodName, type Session, type Worktree } from '@harnessdesk/protocol'
 
 import { FakeRuntime, FAKE_RUNTIME_ID, type FakeSession } from './fixtures/fake-runtime.js'
-import { Client, halt, start, stop, until, type Harness } from './fixtures/harness.js'
+import { Client, halt, start, stop, until as waitFor, type Harness } from './fixtures/harness.js'
+import { SessionWorktrees } from '../src/session-worktrees.js'
 import { Worktrees } from '../src/worktree.js'
 import { tempDir } from './scratch.js'
 
 const WORDS = [{ type: 'text' as const, text: 'Fix the parser' }, { type: 'image' as const, url: 'data:image/png;base64,iVBORw0KGgo=', name: 'Parser output' }]
 const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-C', cwd, ...args], {
   env: { ...process.env, GIT_AUTHOR_NAME: 'Jane Doe', GIT_AUTHOR_EMAIL: 'dev@example.com', GIT_COMMITTER_NAME: 'Jane Doe', GIT_COMMITTER_EMAIL: 'dev@example.com' } })
+
+/** The limit is only for what never happens. Making a worktree is dozens of Git starts, and other tests run beside these. */
+const until = (done: () => boolean, ms = 30_000, what?: string) => waitFor(done, ms, what)
 
 /** A gate a fake waits at, and whether it was reached. */
 const gate = () => {
@@ -34,6 +40,12 @@ const NOTHING = { asks: 0, finishes: 0, needsItsWindow: 0 }
 /** Asked about, and not waited for in the menu bar: the window that brings it there is closed by then. */
 const STARTING = { asks: 1, finishes: 0, needsItsWindow: 1 }
 
+/** The chats a state folder has a worktree saved for, or the folder they were started in. */
+const recorded = (stateDir: string, what: 'worktrees' | 'folders' = 'worktrees'): string[] => {
+  const db = new DatabaseSync(join(stateDir, 'sessions.sqlite'), { readOnly: true })
+  try { return db.prepare(`SELECT id FROM session_${what}`).all().map(row => String(row['id'])) } finally { db.close() }
+}
+
 async function desk(t: TestContext) {
   const repo = join(tempDir('hd-first-message-'), 'repo')
   await mkdir(repo)
@@ -42,7 +54,8 @@ async function desk(t: TestContext) {
   git(repo, 'add', '.'); git(repo, 'commit', '-qm', 'Synthetic initial commit')
   const runtime = new FakeRuntime()
   runtime.onSend = () => {}
-  const h = await start({ catalogRefreshMs: 0 }, undefined, runtime)
+  // By its own name, as on a person's computer: the folder for temporary files is a link on a Mac.
+  const h = await start({ catalogRefreshMs: 0 }, realpathSync(tempDir('harnessdesk-test-')), runtime)
   let up = true
   t.after(async () => { if (up) await stop(h) })
   const window = async (on: Harness = h) => {
@@ -61,11 +74,28 @@ async function desk(t: TestContext) {
     place: { cwd: repo, worktree: 'parser fix', whole: true }, detail: 'HarnessDesk was closed or reloaded before this message was sent.', ...change })
   const chatIn = (from: typeof one, start: string | undefined, cwd: string) =>
     from.call<Session>('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd }, ...(start ? { start } : {}) })
-  /** The desk as the next launch finds it when this one ended at this moment, with no time to put anything in order. The agent keeps its own chats. */
-  const afterKill = async () => {
-    const at = tempDir('hd-first-message-after-')
-    await cp(h.stateDir, at, { recursive: true, filter: path => !/\.sock$|desk-writer\.lock|provenance-view-/.test(path) })
-    return launch(at)
+  /**
+   * The desk as the next launch finds it when this one ended at this moment, with no time to put anything in order. The
+   * agent keeps its own chats. What is on disk is taken in one go, so nothing of this process comes between, and goes back
+   * to the same place once this desk has stopped: what it wrote while stopping is not there. The worktrees are not moved,
+   * because a chat's folder is known by its place and by being that very folder. `release` ends what a test holds, which
+   * would hold the stop as well; `meanwhile` is what the person does before the next launch.
+   */
+  const afterKill = async (release: () => unknown = () => {}, meanwhile: () => unknown = () => {}) => {
+    const at = tempDir('hd-first-message-kill-'), options = { recursive: true, preserveTimestamps: true, verbatimSymlinks: true }
+    const parts = [[h.stateDir, join(at, 'state')], [join(repo, '.git'), join(at, 'git')]] as const
+    const worktrees = join(h.stateDir, 'worktrees')
+    for (const [from, to] of parts) cpSync(from, to, { ...options, filter: path => path !== worktrees && !/\.sock$|desk-writer\.lock|provenance-view-/.test(path) })
+    const onDisk = recorded(join(at, 'state'))
+    up = false
+    await release()
+    await halt(h)
+    for (const [from, to] of parts) {
+      for (const name of await readdir(from)) if (join(from, name) !== worktrees) await rm(join(from, name), { recursive: true, force: true })
+      await cp(to, from, options)
+    }
+    await meanwhile()
+    return { onDisk, ...await launch(h.stateDir) }
   }
   const afterQuit = async () => { up = false; await halt(h); return launch(h.stateDir) }
   const launch = async (at: string) => {
@@ -143,6 +173,73 @@ for (const [when, made] of [['before anything was made', 0], ['after its worktre
   }
 }
 
+/** Every save of a chat's worktree waits for `before` first, until it is let go. */
+const savingWaits = (t: TestContext, before: () => Promise<unknown>) => {
+  const remember = SessionWorktrees.prototype.remember
+  return t.mock.method(SessionWorktrees.prototype, 'remember', async function (this: SessionWorktrees, ...asked: Parameters<typeof remember>) {
+    await before()
+    return remember.apply(this, asked)
+  }).mock
+}
+
+test('killed with the chat\u2019s worktree saved, Retry goes on in that chat', async t => {
+  const { h, repo, one, message, chatIn, retry, afterKill } = await desk(t)
+  const first = message()
+  await one.call('session/startRecovery/begin', first)
+  const tree = await one.call<Worktree>('worktree/create', { root: repo, name: 'parser fix', start: first.id })
+  const chat = await chatIn(one, first.id, tree.path)
+  await until(() => recorded(h.stateDir).length === 1)
+  const { onDisk, window, got } = await afterKill()
+  assert.deepEqual(onDisk, [chat.id])
+  const { sessionId, answer } = await retry(window, first.id)
+  assert.deepEqual([answer.outcome, sessionId, got], ['accepted', chat.id, [`${chat.id}: Fix the parser`]])
+})
+
+test('killed with the chat\u2019s worktree not saved yet, the message is sent once, and the next start saves it', async t => {
+  const { h, runtime, repo, one, message, chatIn, retry, afterKill } = await desk(t)
+  const saving = gate(), waits = savingWaits(t, saving.wait), first = message()
+  await one.call('session/startRecovery/begin', first)
+  const tree = await one.call<Worktree>('worktree/create', { root: repo, name: 'parser fix', start: first.id })
+  chatIn(one, first.id, tree.path).catch(() => {})
+  // The agent names the chat before the desk has its folder. Without that the next start could not tell whose the worktree is.
+  await until(() => saving.reached && recorded(h.stateDir, 'folders').length === 1)
+  const [chat] = [...runtime.sessions.keys()]
+  const { onDisk, next, window, got } = await afterKill(() => { waits.restore(); saving.open() })
+  assert.deepEqual(onDisk, [], 'nor by the desk that was stopping')
+  await until(() => recorded(h.stateDir).includes(String(chat)))
+  const { sessionId, cwd, answer } = await retry(window, first.id)
+  assert.deepEqual([answer.outcome, cwd, got], ['accepted', tree.path, [`${sessionId}: Fix the parser`]])
+  next.runtime.sessions.get(sessionId as never)!.finish()
+  await until(() => next.host.workInProgress() === 0)
+  for (const id of [sessionId, chat]) await window.call('session/archive', { runtime: FAKE_RUNTIME_ID, sessionId: id, archived: true })
+  await assert.rejects(access(tree.path), 'Archive takes the worktree away')
+})
+
+test('a chat the window was told of is known by its worktree after a kill, also when that worktree went meanwhile', async t => {
+  const { h, repo, one, message, chatIn, afterKill } = await desk(t)
+  // A busy disk: the save is under way when the chat is there.
+  const waits = savingWaits(t, () => new Promise(resolve => setTimeout(resolve, 400))), first = message()
+  await one.call('session/startRecovery/begin', first)
+  const tree = await one.call<Worktree>('worktree/create', { root: repo, name: 'parser fix', start: first.id })
+  const chat = await chatIn(one, first.id, tree.path), at = { runtime: FAKE_RUNTIME_ID, sessionId: chat.id }
+  const { window } = await afterKill(() => waits.restore(), () => git(repo, 'worktree', 'remove', tree.path))
+  await assert.rejects(window.call('session/resume', at), /The worktree folder no longer exists\. Recreate it before reopening\./)
+  await window.call('session/restoreWorktree', at)
+  await access(join(tree.path, 'tracked.txt'))
+  assert.deepEqual(recorded(h.stateDir), [chat.id])
+})
+
+test('a chat in a worktree is answered though its save has to wait long', async t => {
+  const { repo, one, message, chatIn } = await desk(t)
+  const saving = gate(), first = message()
+  const waits = savingWaits(t, saving.wait)
+  t.after(() => { waits.restore(); saving.open() })
+  await one.call('session/startRecovery/begin', first)
+  const tree = await one.call<Worktree>('worktree/create', { root: repo, name: 'parser fix', start: first.id })
+  const answer = await Promise.race([chatIn(one, first.id, tree.path), new Promise(resolve => setTimeout(resolve, 30_000, 'no answer'))])
+  assert.notEqual(answer, 'no answer')
+})
+
 test('killed while the agent was being handed it, it says so and is not sent a second time', async t => {
   const { runtime, repo, one, message, chatIn, afterKill } = await desk(t)
   const first = message({ place: { cwd: repo, whole: true } })
@@ -152,13 +249,11 @@ test('killed while the agent was being handed it, it says so and is not sent a s
   live.send = async (...args: Parameters<FakeSession['send']>) => { await accepting.wait(); return send(...args) }
   const sending = one.call('turn/queue', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id, input: WORDS, start: first.id })
   await until(() => accepting.reached)
-  const { next, window } = await afterKill()
+  const { next, window } = await afterKill(async () => { accepting.open(); await sending })
   const session = sessionKey(FAKE_RUNTIME_ID, chat.id)
   assert.deepEqual(await window.list(), [{ ...first, session, delivery: 'unconfirmed' }])
   assert.deepEqual(await window.call('session/startRecovery/send', { id: first.id, runtime: FAKE_RUNTIME_ID, sessionId: chat.id }), { outcome: 'unconfirmed', session })
   assert.equal(next.runtime.sessions.size, 0)
-  accepting.open()
-  await sending
 })
 
 test('a stopped start leaves nothing, also when what it asked for comes later', async t => {
@@ -287,7 +382,7 @@ for (const what of ['worktree', 'chat'] as const) {
     await until(() => made.reached)
     const trees = () => git(repo, 'worktree', 'list', '--porcelain').toString().split('\n').filter(line => line.startsWith('worktree ')).length
     // Some thirty Git starts, on a Mac each through the developer-tool shim.
-    await until(() => trees() === 2, 20_000, 'the late worktree to go')
+    await until(() => trees() === 2, 30_000, 'the late worktree to go')
     await access(cwd)
     assert.deepEqual(got, [sessionId])
   })
