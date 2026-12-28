@@ -1,4 +1,4 @@
-import type { ConfigOption, FailedStart, OptionValue, RuntimeId, SessionKey } from '@harnessdesk/protocol'
+import { hasContent, type ConfigOption, type FailedStart, type OptionValue, type RuntimeId, type SessionKey, type StartMade } from '@harnessdesk/protocol'
 import type { AppSnapshot, DraftPlace } from './snapshot'
 
 /** One pick for the next session, from the moment it is made until the runtime has answered it. */
@@ -25,6 +25,21 @@ export class SettingsRefused extends Error {
 
 /** The person pressed Stop before the chat had started. */
 export class StartStopped extends Error {}
+
+/** How long a stopped start may stay without an answer before the person is told what it still holds. */
+export const STOP_PATIENCE_MS = 10_000
+
+/** How the store clears up behind a stopped start. */
+export interface ClearingUp {
+  takeAway(made: StartMade): Promise<unknown>
+  /** The step Stop came in has not answered, or never will (`lost`). */
+  unanswered(made: StartMade, lost: boolean): void
+}
+
+/** What a saved message lacks before it can be sent. A record without its whole place is of a version that kept only the folder. */
+export const startNeeds = ({ needs, input, place, session }: FailedStart): 'picture' | 'place' | 'content' | null =>
+  needs ?? (!hasContent(input) ? 'content'
+    : session || place.whole || place.cwd === null || place.worktree || place.testCommit || place.isolated ? null : 'place')
 
 /** What stood on the page when Send was pressed. */
 export interface StartPage {
@@ -55,8 +70,9 @@ export interface StartPage {
 export class FirstStart {
   readonly #stop = new AbortController()
   readonly #back: (() => void)[] = []
-  readonly #made: (() => unknown)[] = []
-  #last: Promise<unknown> = Promise.resolve()
+  #made: StartMade = {}
+  /** The last step, answering whether what it made is not known because its answer was lost. */
+  #last: Promise<boolean> = Promise.resolve(false)
   /** The message as it is kept for a reload, once it has been put together. */
   record: FailedStart | null = null
   /** The place this start put on the page: the worktree it is making, then the one it made. */
@@ -72,28 +88,30 @@ export class FirstStart {
   /**
    * The page is as it was at once. What was made goes after the step that Stop
    * came in, so that nothing is taken from under a request still being
-   * answered, and the newest goes first: a chat before the folder it is in.
+   * answered, and in one question.
    */
-  stop(): void {
+  stop(clear: ClearingUp): void {
     if (this.stopped) return
     this.#stop.abort()
     for (const back of this.#back.splice(0)) back()
-    void this.#last.then(async () => {
-      for (const takeAway of this.#made.splice(0).reverse()) {
-        try { await takeAway() } catch { /* The host kept it, and lists it. */ }
-      }
+    const late = setTimeout(() => clear.unanswered(this.#made, false), STOP_PATIENCE_MS)
+    void this.#last.then((lost) => {
+      clearTimeout(late)
+      if (lost) clear.unanswered(this.#made, true)
+      else if (this.#made.chat || this.#made.worktree) void clear.takeAway(this.#made)
     })
   }
 
   /**
    * One wait. It is not begun after Stop, and ends with `StartStopped` the
-   * moment Stop is pressed. `takeAway` undoes what the wait made, also when
-   * that arrives after Stop.
+   * moment Stop is pressed. `made` says what of its answer is to be taken away
+   * then, also when it arrives after Stop.
    */
-  step<T>(work: () => Promise<T>, takeAway?: (made: T) => unknown): Promise<T> {
+  step<T>(work: () => Promise<T>, made?: (answer: T) => StartMade): Promise<T> {
     if (this.stopped) return Promise.reject(new StartStopped())
     const working = work()
-    this.#last = working.then((made) => { if (takeAway) this.#made.push(() => takeAway(made)) }, () => {})
+    this.#last = working.then((answer) => { this.#made = { ...this.#made, ...made?.(answer) }; return false },
+      (error: unknown) => made !== undefined && (error as { unanswered?: unknown } | null)?.unanswered === true)
     return new Promise<T>((resolve, reject) => {
       const { signal } = this.#stop
       const stop = (): void => reject(new StartStopped())

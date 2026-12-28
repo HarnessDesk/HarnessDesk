@@ -66,6 +66,7 @@ const calls = (method: HostMethodName): unknown[] =>
 beforeEach(async () => {
   store = new AppStore('ws://localhost:0/')
   answers = {
+    'session/startRecovery/claim': { outcome: 'yours', start: null, folderGone: false },
     'runtime/sessionDefaults': [],
     'workspace/open': (params: { path: string }) => (params.path === OTHER.path ? OTHER : REPO),
     'workspace/recent': [REPO, OTHER],

@@ -4,7 +4,7 @@ import { isBusy, isDueQueued, type UserContent } from '@harnessdesk/protocol'
 
 import { useActiveSession, useQueue, useRuntime, useSessionKey, useStore, useSnapshot } from '../state/context'
 import { noteKey, wrapContext } from '../lib/context-envelope'
-import { describeQueued, queuedLabel, sendAtLabel } from '../lib/queue'
+import { describeQueued, queuedChips, queuedLabel, sendAtLabel } from '../lib/queue'
 import { fullWhen } from '../lib/when'
 import {
   Alert,
@@ -89,19 +89,7 @@ export const MessageQueue = () => {
       sourceId: id,
       originQueueRowId: id,
       text: view.text,
-      attachments: [
-        ...view.attachments.map((attachment) => ({
-          name: attachment.name,
-          path: attachment.path,
-          kind: attachment.kind === 'mention' ? 'file' as const : attachment.kind,
-        })),
-        ...view.context.map((block) => ({
-          name: block.label,
-          path: noteKey(block.label, block.text),
-          kind: 'note' as const,
-          text: wrapContext(block.label, block.text),
-        })),
-      ],
+      attachments: queuedChips(view),
       detail,
     })
   }, [key, store])

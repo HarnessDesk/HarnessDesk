@@ -228,5 +228,5 @@ it('shows nothing of a chat whose start was stopped while the window was moving 
   await rest()
   expect(store.getSnapshot().activeSessionKey).toBeNull()
   expect(box().value).toBe('Fix the parser')
-  expect(asked('session/remove')).toHaveLength(1)
+  expect(asked('session/startRecovery/takeBack')).toEqual([{ chat: { runtime: AGENT, sessionId: 'first' } }])
 })

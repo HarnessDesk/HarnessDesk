@@ -2133,12 +2133,16 @@ Escape, Tab or a click outside leave it on the picker.
   not sent, and one notice names each. Until the chat is open its draft takes no
   other pick, and the controls say why on hover. **Stop** or Escape ends the
   start at any wait before the message is handed over: the page is as it was
-  when Send was pressed, and the chat and worktree made for it are taken away. A
-  worktree that was there before is left alone. A message that was not sent,
+  when Send was pressed, and the chat, worktree and branch made for it are taken
+  away. Anything that is not only that start's stays: a chat that has a message,
+  a worktree another chat was started in or that holds work, a worktree that was
+  there before. When something stays, or the desk does not answer, one notice
+  says so and names where it is. A message that was not sent,
   stopped or refused, is back in the box with its attachments; when newer words
   are there, they stay and the message waits beside them under **Restore**. The
   reason, such as that it may have arrived, stays with the message until it is
-  sent or cleared, also after a reload.
+  sent or cleared, also after a reload. When the window has no room to keep the
+  message while its chat starts, a notice says that a reload would lose it.
   The Permissions chip names the choice the person moved off the adapter's
   `recommendedValue` (Codex's approvals rather than its sandbox, once changed),
   else the first permission option.
@@ -3116,6 +3120,14 @@ its settings, the row names the ones Retry uses instead: the last the agent
 took. A first message still on its way when the window reloads waits there too,
 with its attachments; images too large to keep are named. Closing the window or
 quitting loses it, as it loses unsent drafts.
+When Retry could not send the message as it was meant, the row offers **Open in
+message box** instead and says why: its folder is gone, the desk no longer knows
+where it was to start, or a picture has to be added again and nothing else is
+left of it. The words and attachments go into the box of a new chat in that
+project, or of the chat already made for them, and anything already in that box
+waits under **Restore**. Before Retry makes anything, the desk is asked whose
+the message is: when another window sent, discarded or is sending it, this one
+says so and makes nothing.
 The Inbox shows when a local copy is still waiting for the desk to save it.
 If the desk cannot confirm whether a retry was accepted, it opens the
 conversation so the person can check what arrived.

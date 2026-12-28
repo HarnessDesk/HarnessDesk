@@ -237,6 +237,7 @@ import { coalesce } from '../lib/coalesce'
 import { acceptedFindingEvidence, emptyFindingsState, type FindingFilter, type FindingsListState } from '../lib/findings'
 import { openExternal, setDockIcon, type PromptLink } from '../lib/desktop'
 import { handOverToComposer, joinBlock } from '../lib/compose'
+import { describeQueued, queuedChips } from '../lib/queue'
 import { matchPromptLinkProject, promptLinkContext, promptLinkRepoText } from '../lib/prompt-link'
 import { splitContext, wrapContext } from '../lib/context-envelope'
 import {
@@ -252,7 +253,7 @@ import { goalRunOf } from '../lib/goal-run'
 import { hasConversation, teamSeats } from '../lib/team-seats'
 import { isStale } from '../lib/versions'
 import { atWindow } from '../lib/window-return'
-import { isPathInside } from '../lib/paths'
+import { homeRelativeText, isPathInside } from '../lib/paths'
 import { buildHandoff, type Carry } from '../lib/handoff'
 import { livePlanEdits, withPlanEdit, type PlanEdit } from '../lib/plan-edits'
 import type { Todo } from '../lib/todos'
@@ -466,9 +467,9 @@ export type {
   StoredCredential,
 } from './snapshot'
 import { Drafts, newSessionDraftKey, UNSCOPED_RECOVERY_KEY, type NewRecoverableDraft, type RecoverableDraft } from './drafts'
-import type { DraftStartPlace, FailedStart } from '@harnessdesk/protocol'
-import { cacheFailedStart, clearCachedFailedStart, dropStart, interruptedStarts, keepStart, pendingFailedStarts } from './failed-start-cache'
-import { FirstStart, SettingsRefused, STARTING_PICK, StartStopped, type DraftPick } from './first-start'
+import type { DraftStartPlace, FailedStart, StartMade } from '@harnessdesk/protocol'
+import { cacheFailedStart, clearCachedFailedStart, dropStart, interruptedStarts, keepStart, pendingFailedStarts, windowName } from './failed-start-cache'
+import { FirstStart, SettingsRefused, STARTING_PICK, startNeeds, StartStopped, type DraftPick } from './first-start'
 export type { RecoverableDraft } from './drafts'
 export { defaultRuntimeOf, emptySnapshot } from './snapshot'
 
@@ -6025,7 +6026,7 @@ export class AppStore {
     const navigation = options.start?.page.navigation ?? this.#navigationEpoch
     const start = options.start
     // Every wait below is a step of the start, where there is one: after Stop nothing further down runs.
-    const step: FirstStart['step'] = start ? (work, takeAway) => start.step(work, takeAway) : (work) => work()
+    const step: FirstStart['step'] = start ? (work, made) => start.step(work, made) : (work) => work()
     const candidate = (options.draft && findPane(this.#snapshot.layout, options.draft.pane)) || focusedPane(this.#snapshot.layout)
     const draftPane = options.reveal !== false && options.split === undefined && (!options.area || options.area === 'main')
       && candidate.view.kind === 'conversation' && candidate.view.session === null ? candidate : null
@@ -6061,7 +6062,7 @@ export class AppStore {
           name: worktree!,
           ...(options.base ? { base: options.base } : {}),
           ...(fromDefault ? { fromDefault: true } : {}),
-        }), (tree) => this.#takeWorktreeBack(tree)).catch((error: unknown) => {
+        }), (tree) => ({ worktree: tree.path })).catch((error: unknown) => {
           // Failed allocation made no usable checkout. Restore only this
           // automatic choice; a newer or explicitly armed place belongs to
           // the person. Successful allocations still survive runtime refusal.
@@ -6104,7 +6105,7 @@ export class AppStore {
           ...(Object.keys(values).length > 0 ? { options: values } : {}),
           ...(routeId ? { routeId } : {}),
         } as never,
-      }), (chat) => this.#takeChatBack(chat))
+      }), ({ id }) => ({ chat: { runtime, sessionId: id } }))
       if (!cwd && !this.#chatRootsVersion) this.#patch({ chatsFolderRoots: [...new Set([...this.#snapshot.chatsFolderRoots, session.cwd])] })
       this.#setSession(session)
       const key = sessionKey(runtime, session.id)
@@ -6213,16 +6214,24 @@ export class AppStore {
     }
   }
 
-  /** The worktree a stopped start made, which nothing has been in. The host keeps one that holds anything git does not have. */
-  async #takeWorktreeBack(tree: Worktree): Promise<void> {
-    await this.transport.request('worktree/remove', { path: tree.path })
-    await this.loadWorktrees()
+  /** What a stopped start made goes again, unless somebody has used it since: the host judges that, and says what it kept. */
+  async #takeStartBack(made: StartMade): Promise<void> {
+    try {
+      const { chatGone, kept } = await this.transport.request('session/startRecovery/takeBack', made)
+      if (made.chat && chatGone) this.#dropRemoved(sessionKey(made.chat.runtime, made.chat.sessionId), false)
+      if (kept) this.resultNotice('warning', homeRelativeText(kept, this.#snapshot.home))
+      if (made.worktree) await this.loadWorktrees()
+    } catch (error) {
+      this.resultNotice('warning', `What the stopped start made could not be taken away and is still ${made.worktree ? `at ${homeRelativeText(made.worktree, this.#snapshot.home)}` : 'in the sidebar'}: ${describe(error)}`)
+    }
   }
 
-  /** The chat a stopped start made. Nothing was said in it, so it leaves the lists again; the host keeps one already in use. */
-  async #takeChatBack({ runtime, id }: Session): Promise<void> {
-    await this.transport.request('session/remove', { runtime, sessionId: id, removed: true, unsent: true })
-    this.#dropRemoved(sessionKey(runtime, id), false)
+  /** The step a start was stopped in has no answer yet, or its answer was lost: what may be left is named rather than forgotten. */
+  #sayStopUnanswered({ worktree }: StartMade, lost: boolean): void {
+    const where = worktree && homeRelativeText(worktree, this.#snapshot.home)
+    const start = lost ? 'The connection was lost before the start you stopped answered' : 'The start you stopped has not answered yet'
+    this.resultNotice('warning', where ? `${start}, so the worktree it made is still at ${where}.`
+      : lost ? `${start}. If it made a chat or a worktree, it is in the sidebar or in History › Worktrees.` : `${start}. What it still makes is taken away when it does.`)
   }
 
   /** Undoes the window's move to a new chat's folder, with the panes and tools as they stood before it. */
@@ -6548,7 +6557,11 @@ export class AppStore {
    * either wastes a trip finding it or, worse, answers about the folder it
    * is actually in.
    */
-  #chosenPlace({ place: page }: FirstStart['page'], text: string): FailedStart['place'] {
+  #chosenPlace(page: FirstStart['page'], text: string): FailedStart['place'] {
+    return { ...this.#placeOn(page.place, text), whole: true }
+  }
+
+  #placeOn(page: FirstStart['page']['place'], text: string): FailedStart['place'] {
     // A place the person chose outranks the one the packet names: the
     // packet says where the work *was*, the choice says where it goes next.
     // The folder is read where the composer's Approvals value reads it
@@ -6585,7 +6598,7 @@ export class AppStore {
       }
       settled = this.#chosenPlace({ ...start.page, place: { ...page, workspace: { ...page.workspace!, git } } }, text)
       // Git has answered that there is none, or no commit yet: the folder itself is the place.
-      if (settled.isolated) settled = { cwd: place.cwd }
+      if (settled.isolated) settled = { cwd: place.cwd, whole: true }
     }
     // Keep the choice before allocation so a failed runtime start retries
     // in the checkout already made for this draft.
@@ -6626,7 +6639,10 @@ export class AppStore {
 
   /** The person no longer wants a draft's first message sent. It goes back to the composer; nothing more is said. */
   stopStart(draft: number): void {
-    this.#starts.get(draft)?.stop()
+    this.#starts.get(draft)?.stop({
+      takeAway: (made) => this.#takeStartBack(made),
+      unanswered: (made, lost) => this.#sayStopUnanswered(made, lost),
+    })
   }
 
   /** A press is over, whatever came of it: its draft may send again, and nothing is kept for a reload. */
@@ -6643,6 +6659,15 @@ export class AppStore {
     if (!start.record) return
     start.record = { ...start.record, ...change }
     keepStart(start.record)
+  }
+
+  #saidNoRoom = false
+  /** The first copy of a message on its way. Without one a reload loses it, which is said once and not at every message. */
+  #keepNewStart(start: FirstStart, record: FailedStart): void {
+    start.record = record
+    if (keepStart(record) || this.#saidNoRoom) return
+    this.#saidNoRoom = true
+    this.resultNotice('warning', 'This window has no room to keep your message while its chat starts. A reload before it is sent would lose it.')
   }
 
   /**
@@ -6664,10 +6689,11 @@ export class AppStore {
     const attached = input.filter((part) => part.type !== 'text')
     const mine: FirstSend = { text: messageText(input), ...(attached.length > 0 ? { attached } : {}) }
     const settings = { ...(approvals ? { approvals } : {}), ...(carried ? { carried } : {}), values }
-    start.record = { id: crypto.randomUUID(), text: mine.text, input, place: this.#chosenPlace(start.page, mine.text),
+    this.#keepNewStart(start, { id: crypto.randomUUID(), text: mine.text, input, place: this.#chosenPlace(start.page, mine.text),
       ...(runtime ? { runtime } : {}), routeId, ...settings, ...(sendAt === undefined ? {} : { sendAt }),
-      detail: 'HarnessDesk was reloaded before this message was sent.' }
-    keepStart(start.record)
+      detail: 'HarnessDesk was reloaded before this message was sent.',
+      // Kept from the start on in the project it was written in, where the box is if it comes back.
+      ...(start.page.place.workspace ? { project: start.page.place.workspace.path } : {}) })
     this.#patch({ draftsStarting: new Map(this.#snapshot.draftsStarting).set(id, mine) })
     let key: SessionKey | null = null
     try {
@@ -6682,12 +6708,12 @@ export class AppStore {
         if (!left()) this.resultNotice('warning', detail)
         return null
       }
-      const place = await this.#settledPlace(start, start.record.place, mine.text)
+      const place = await this.#settledPlace(start, start.record!.place, mine.text)
       if (!place) return null
       this.#keepStart(start, { place })
-      key = await this.newSession({ ...start.record.place, ...settings, start, ...(runtime ? { runtime } : {}), routeId,
+      key = await this.newSession({ ...start.record!.place, ...settings, start, ...(runtime ? { runtime } : {}), routeId,
         draft: { pane, id, text: mine.text, key: draftKey },
-        onCheckout: tree => this.#keepStart(start, { place: { cwd: tree.path } }),
+        onCheckout: tree => this.#keepStart(start, { place: { cwd: tree.path, whole: true } }),
         onFailure: (message, error) => {
           detail = message
           if (error instanceof SettingsRefused) taken = error.taken
@@ -6790,24 +6816,111 @@ export class AppStore {
     await this.#changeFailedStart(id, null)
   }
 
+  /**
+   * Asks the desk whose a saved message is, before anything is made for it:
+   * this window's card can be older than what another one did. Null when there
+   * is nothing left to do here, which is said.
+   */
+  async #claimFailedStart(id: string): Promise<FailedStart | null> {
+    if (this.#failedStartChanges.has(id)) await this.#flushFailedStarts()
+    const card = this.#snapshot.failedStarts.find(one => one.id === id)
+    if (!card || this.#failedStartChanges.has(id)) return null
+    const claim = await this.transport.request('session/startRecovery/claim', { id, window: windowName() })
+      .catch((error: unknown) => { this.resultNotice('warning', describe(error)); return null })
+    switch (claim?.outcome) {
+      case 'sent': {
+        this.#showFailedStart(id, null)
+        const { runtime, id: session } = splitSessionKey(claim.session)
+        this.resultNotice('info', 'Your saved message was already sent', { label: 'Open', run: () => void this.openSession(session, { runtime }) })
+        return null
+      }
+      case 'discarded':
+        this.#showFailedStart(id, null)
+        this.resultNotice('info', 'This message was discarded in another window.')
+        return null
+      case 'busy':
+        this.resultNotice('info', 'Another window is sending this message.')
+        return null
+      case 'yours': {
+        let start = claim.start ?? card
+        if (claim.folderGone) {
+          start = { ...start, needs: 'place', detail: start.session ? 'The folder of this chat is no longer there.' : 'The folder this chat would start in is no longer there.' }
+        } else if (startNeeds(start) === 'place') start = { ...start, needs: 'place', detail: 'HarnessDesk no longer knows where this chat was to start.' }
+        if (start !== card) this.#showFailedStart(id, start)
+        // The desk was never given this one, so it takes it before anything is made for it.
+        if (!claim.start) await this.#saveFailedStart(start)
+        return this.#failedStartChanges.has(id) ? null : start
+      }
+      default: return null
+    }
+  }
+
+  /** Puts a saved message back into a message box: the one of its chat, or a new chat's in its project. Answers whether it is there. */
+  async openFailedStart(id: string): Promise<boolean> {
+    if (this.#retryingStarts.has(id)) return false
+    this.#retryingStarts.add(id)
+    try {
+      const start = await this.#claimFailedStart(id)
+      if (!start) return false
+      if (start.session && start.delivery !== 'ready') { this.#inspectFirstSend(start.session); return false }
+      const chosen = start.needs === 'place' ? null : start.place
+      const chat = chosen && start.session ? start.session : null
+      if (chat) {
+        const { runtime, id: session } = splitSessionKey(chat)
+        await this.openSession(session, { runtime })
+        if (this.#snapshot.activeSessionKey !== chat) return false
+      } else {
+        const project = start.project
+        if (!project || project === this.#snapshot.workspace?.path || !await this.startSessionIn(project)) this.newDraft()
+        const place = chosen && this.#draftPlaceOf(chosen)
+        if (place) this.startDraftIn(place, { remember: false })
+      }
+      const key = chat ?? newSessionDraftKey(this.#snapshot)
+      const view = describeQueued(start.input)
+      const draft = { text: view.text, attachments: queuedChips(view).map((chip, index) => ({ ...chip, id: `saved-${id}-${index}` })) }
+      const held = this.drafts.live(key)
+      if (held) this.addRecoverableDraft(key, { ...held, reason: 'saved', detail: 'Saved when a message from the Inbox took its place.' })
+      this.drafts.setLive(key, draft)
+      // A box already on screen holds its own copy.
+      void handOverToComposer({ ...draft, ...(chat ? { replace: true, sessionKey: chat } : { newDraft: true }), paneId: this.#snapshot.layout.focused },
+        { live: () => (this.#snapshot.activeSessionKey ?? newSessionDraftKey(this.#snapshot)) === key })
+      await this.#changeFailedStart(id, null)
+      return true
+    } finally {
+      this.#retryingStarts.delete(id)
+    }
+  }
+
+  /** A kept place as the page's own choice. */
+  #draftPlaceOf(place: FailedStart['place']): DraftPlace | null {
+    if (place.cwd === null) return { kind: 'chats' }
+    if (place.testCommit) return { kind: 'test', root: place.cwd, commit: place.testCommit }
+    if (place.worktree) return { kind: 'worktree', root: place.cwd, name: place.worktree, ...(place.base ? { base: place.base } : {}), ...(place.fromDefault ? { fromDefault: true } : {}) }
+    return place.isolated ? null : { kind: 'existing', path: place.cwd, branch: null }
+  }
+
   async retryFailedStart(id: string): Promise<void> {
     const saved = this.#snapshot.failedStarts.find(one => one.id === id)
     if (!saved || this.#retryingStarts.has(id)) return
-    let start = saved
     this.#retryingStarts.add(id)
     try {
+      if (saved.session && saved.delivery !== 'ready') {
+        this.#inspectFirstSend(saved.session)
+        return
+      }
+      const claimed = await this.#claimFailedStart(id)
+      if (!claimed || startNeeds(claimed)) return
+      let start = claimed
       if (start.session && start.delivery !== 'ready') {
         this.#inspectFirstSend(start.session)
         return
       }
-      if (this.#failedStartChanges.has(id)) await this.#flushFailedStarts()
-      if (this.#failedStartChanges.has(id)) return
       let detail = start.detail
       let taken: Readonly<Record<string, OptionValue>> | undefined
       const key = start.session ?? await this.newSession({ ...start.place, runtime: start.runtime, routeId: start.routeId,
         approvals: start.approvals, carried: start.carried, values: start.values, reveal: false,
         onCheckout: async tree => {
-          start = { ...start, place: { cwd: tree.path } }
+          start = { ...start, place: { cwd: tree.path, whole: true } }
           await this.#saveFailedStart(start)
         },
         onFailure: (message, error) => { detail = message; if (error instanceof SettingsRefused) taken = error.taken; return true },

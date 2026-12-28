@@ -41,20 +41,45 @@ const STARTING = 'harnessdesk:starting-first-message:'
 export const STARTING_ROOM = 1_000_000
 
 /**
- * Keeps a first message for a reload of this window while its chat is still being made. In this window's own storage:
- * another window must not take a message that is on its way for one that failed. Images that would take the room of the
- * drafts are left out, and named.
+ * Keeps a first message for a reload of this window while its chat is still being made, and answers whether it is kept.
+ * In this window's own storage: another window must not take a message that is on its way for one that failed. Images
+ * that would take the room of the drafts are left out, and named.
  */
-export function keepStart(start: FailedStart): void {
+export function keepStart(start: FailedStart): boolean {
+  const key = STARTING + start.id
   const images = start.input.flatMap(part => part.type === 'image' ? [part.name ?? 'an image'] : [])
-  const words = { ...start, input: start.input.filter(part => part.type !== 'image'),
-    detail: `${start.detail} Too large to keep: ${images.join(', ')}.` }
+  const whole = JSON.stringify(start)
+  const small = images.length === 0 ? whole : JSON.stringify({ ...start, input: start.input.filter(part => part.type !== 'image'), needs: 'picture',
+    detail: `${start.detail} Too large to keep: ${images.join(', ')}. Add ${images.length === 1 ? 'it' : 'them'} again to send this.` } satisfies FailedStart)
+  const write = (value: string): boolean => {
+    try { sessionStorage.setItem(key, value); return true } catch { return false }
+  }
+  if (images.length === 0 || startsKept(start.id) + whole.length <= STARTING_ROOM ? write(whole) || (small !== whole && write(small)) : write(small)) return true
+  // An older copy of a message that has not left is better than none. Of one that is being handed over it would say
+  // that it was never sent, so that one goes.
+  if (start.delivery !== 'unconfirmed') return false
+  dropStart(start.id)
+  return write(small)
+}
+
+/** The room the other messages on their way take. */
+function startsKept(but: string): number {
   try {
-    let used = 0
-    for (const key of Object.keys(sessionStorage)) if (key.startsWith(STARTING) && key !== STARTING + start.id) used += sessionStorage.getItem(key)?.length ?? 0
-    const whole = JSON.stringify(start)
-    sessionStorage.setItem(STARTING + start.id, images.length > 0 && used + whole.length > STARTING_ROOM ? JSON.stringify(words) : whole)
-  } catch { /* Full or unavailable: what is kept already stays. */ }
+    return Object.keys(sessionStorage).reduce((used, key) => key.startsWith(STARTING) && key !== STARTING + but ? used + (sessionStorage.getItem(key)?.length ?? 0) : used, 0)
+  } catch { return 0 }
+}
+
+const WINDOW = 'harnessdesk:window'
+let unnamed: string | undefined
+/** This window's name for the desk, the same after a reload. */
+export function windowName(): string {
+  try {
+    const held = sessionStorage.getItem(WINDOW)
+    if (held) return held
+    const name = crypto.randomUUID()
+    sessionStorage.setItem(WINDOW, name)
+    return name
+  } catch { return unnamed ??= crypto.randomUUID() }
 }
 
 export function dropStart(id: string): void {
