@@ -302,3 +302,184 @@ test('an uncapped second look can retry a cleared blocker despite stale worker u
     spend: 'stale' as const }, budgetWorkHeld: false }
   assert.equal(decideLeadSecondLook(candidate)?.action, 'restart')
 })
+
+/** The desk stops right after the second look's round is saved as opening, and before any of its cards is added. */
+const stoppedWhileReopening = async (t: Parameters<typeof goalRig>[0]) => {
+  const { leadRig } = await import('./fixtures/lead.js')
+  const s = await leadRig(t, 'recipe-2', { realAcceptance: true }), run = await s.start(), key = leadSecondLookKey(input().stop)
+  Object.assign(s.budgets.port, { seats: () => [...s.rig.seats.values()], delegation: () => 'none', usage: async () => ({ complete: true, samples: [] }) })
+  const first = run.rounds[0]!
+  await s.rig.team.complete(first.cards[0]!, { outcome: 'blocked', handoff: 'Blocked on #231' }, s.rig.sessionOf(first.seats[0]!))
+  await s.rig.flows.flush(); await s.observe(0)
+  const save = s.rig.files.save.bind(s.rig.files), files = s.rig.files
+  files.save = async (value: StoredFlowExecution) => { await save(value); if (value.rounds.at(-1)?.cause === `cause:lead:${key}`) { files.dead = true; throw new Error('the desk is gone') } }
+  await s.rig.executions.restartLeadStopped(run.id, key).catch(() => {})
+  await s.rig.restart()
+  const saved = s.rig.executions.stored(run.id)!
+  assert.deepEqual([saved.state, saved.rounds.at(-1)!.state, saved.rounds.at(-1)!.cause, saved.rounds.at(-1)!.cards], ['running', 'opening', `cause:lead:${key}`, []])
+  assert.equal(s.rig.board(run.goal).intents.length, 1, 'no card of the new round was added')
+  return { s, run, key }
+}
+/** The desk's own start: its Runs resume while the Lead still refuses, then the Lead's record is back, waiting for the person. */
+const deskStart = async (s: Awaited<ReturnType<typeof stoppedWhileReopening>>['s'], back: () => void = () => {}): Promise<void> => {
+  Object.assign(s.budgets.port, { available: () => false })
+  await s.rig.flows.resume('person'); await s.rig.flows.flush().catch(() => {})
+  if (s.journal.state.phase === 'running') await s.journal.setManagementPhase('waiting-for-user', 'lead-host-shutdown')
+  Object.assign(s.budgets.port, { available: () => true }); back()
+  await s.rig.flows.resume('lead'); await s.rig.flows.flush().catch(() => {})
+}
+const orders = (events: readonly string[]): number => events.filter(event => event.startsWith('order:')).length
+
+/** One round's worth of everything, whatever was asked again: the card, its order, the claim and the charge. */
+const openedOnce = (s: Awaited<ReturnType<typeof stoppedWhileReopening>>['s'], runId: string, key: string, sent: number) => {
+  const stored = s.rig.executions.stored(runId)!, last = stored.rounds.at(-1)!
+  assert.deepEqual([stored.state, stored.rounds.length, last.state, last.cause, last.cards], ['running', 2, 'running', `cause:lead:${key}`, [2]])
+  assert.equal(s.rig.board(stored.goal).intents.length, 2, 'one new card')
+  assert.equal(sent, 1, 'one order')
+  assert.deepEqual([s.journal.state.secondLooks.length, s.journal.state.budget!.rounds.length], [1, 2], 'claimed and charged once')
+}
+
+test('a second look the desk stopped while opening goes on after the restart, once', async t => {
+  const { s, run, key } = await stoppedWhileReopening(t), before = orders(s.rig.events)
+  await s.rig.flows.resume(); await s.rig.flows.flush()
+  openedOnce(s, run.id, key, orders(s.rig.events) - before)
+  await assert.doesNotReject(s.rig.executions.restartLeadStopped(run.id, key))
+  await s.rig.flows.resume('lead'); await s.rig.flows.flush()
+  openedOnce(s, run.id, key, orders(s.rig.events) - before)
+})
+
+test('it waits for the Lead’s record, and goes on although the restart left the Lead waiting for the person', async t => {
+  const { s, run, key } = await stoppedWhileReopening(t), before = orders(s.rig.events)
+  Object.assign(s.budgets.port, { available: () => false })
+  await s.rig.flows.resume('person'); await s.rig.flows.flush()
+  const waiting = s.rig.executions.stored(run.id)!
+  assert.deepEqual([waiting.state, waiting.reason, waiting.rounds.at(-1)!.state, orders(s.rig.events) - before], ['running', null, 'opening', 0])
+  await s.journal.setManagementPhase('waiting-for-user', 'lead-host-shutdown')
+  Object.assign(s.budgets.port, { available: () => true })
+  await s.rig.flows.resume('lead'); await s.rig.flows.flush()
+  openedOnce(s, run.id, key, orders(s.rig.events) - before)
+  assert.equal(s.journal.state.phase, 'waiting-for-user', 'the Lead itself still waits')
+})
+
+test('a desk stopped again at any save of that recovery still opens the round once', async t => {
+  let finished = false, went = 0
+  for (let at = 1; !finished; at += 1) {
+    assert.ok(at < 40, 'the recovery ends')
+    const { s, run, key } = await stoppedWhileReopening(t), before = orders(s.rig.events), files = s.rig.files, save = files.save.bind(files)
+    let saves = 0
+    // Written, and the desk is gone before it hears so.
+    files.save = async (value: StoredFlowExecution) => { await save(value); if (++saves === at) { files.dead = true; throw new Error('the desk is gone') } }
+    await deskStart(s)
+    finished = saves < at
+    const delivered = orders(s.rig.events) - before
+    await s.rig.restart(); await deskStart(s)
+    const stored = s.rig.executions.stored(run.id)!, sent = orders(s.rig.events) - before
+    if (stored.state === 'stalled') {
+      // An order or a Seat cut off in the middle is for the person to look at, as in every other round.
+      assert.match(stored.reason ?? '', /may not have reached its Seat|was interrupted while the desk was stopped/, `save ${at}`)
+      assert.ok(sent <= 1 && s.rig.board(run.goal).intents.length === 2, `save ${at}`)
+      assert.deepEqual([s.journal.state.secondLooks.length, s.journal.state.budget!.rounds.length], [1, 2], `save ${at}`)
+    } else {
+      // An order delivered before that stop lost its turn with the desk: its card goes back to the same Seat once, as after any quit.
+      assert.ok(delivered <= 1, `save ${at}`)
+      openedOnce(s, run.id, key, sent - delivered); went += 1
+      if (finished) assert.equal(delivered, 1, 'the last pass stops after the order was sent')
+    }
+  }
+  assert.ok(went > 3, 'most of those stops go on by themselves')
+})
+
+for (const [why, refuse] of [
+  ['the plan’s approval has run out', s => s.setNow(2_000)],
+  ['the project was taken from the Lead', s => s.setMember(false)],
+] as readonly (readonly [string, (s: Awaited<ReturnType<typeof stoppedWhileReopening>>['s']) => void])[]) {
+  test(`a second look that may not go on after the restart stops the run and says so: ${why}`, async t => {
+    const { s, run } = await stoppedWhileReopening(t), before = orders(s.rig.events)
+    refuse(s)
+    await s.rig.flows.resume('lead'); await s.rig.flows.flush()
+    const stored = s.rig.executions.stored(run.id)!
+    assert.equal(stored.state, 'stalled')
+    assert.match(stored.reason ?? '', /plan, budget or project no longer allows it\. Choose Run again to go on\.$/)
+    assert.deepEqual([s.rig.board(run.goal).intents.length, orders(s.rig.events) - before, s.journal.state.budget!.rounds.length], [1, 0, 2])
+  })
+}
+
+test('a Lead’s ordinary step stopped while opening is taken up once the Lead’s record is back, or says why not', async t => {
+  const { leadRig } = await import('./fixtures/lead.js')
+  for (const allowed of [true, false]) {
+    const s = await leadRig(t, 'recipe-2', { realAcceptance: true }), at = 'c'.repeat(40)
+    s.rig.beforeClaim = n => { const seat = s.rig.seats.get(`seat-${n}`)!; Object.assign(seat.checkout, { head: at }); s.rig.heads.set(seat.checkout.cwd, { at, dirty: false }) }
+    const run = await s.start(), first = run.rounds[0]!, files = s.rig.files, save = files.save.bind(files)
+    Object.assign(s.budgets.port, { seats: () => [...s.rig.seats.values()], delegation: () => 'none', usage: async () => ({ complete: true, samples: [] }) })
+    files.save = async (value: StoredFlowExecution) => { await save(value); if (value.rounds.length === 2) { files.dead = true; throw new Error('the desk is gone') } }
+    await s.rig.team.complete(first.cards[0]!, { outcome: 'committed' }, s.rig.sessionOf(first.seats[0]!))
+    await s.rig.flows.flush().catch(() => {}); await s.rig.restart()
+    Object.assign(s.budgets.port, { available: () => false })
+    await s.rig.flows.resume('person'); await s.rig.flows.flush()
+    const waiting = s.rig.executions.stored(run.id)!
+    assert.deepEqual([waiting.state, waiting.rounds.at(-1)!.role, waiting.rounds.at(-1)!.state], ['running', 'review', 'opening'])
+    Object.assign(s.budgets.port, { available: () => true }); s.setMember(allowed)
+    await s.rig.flows.resume('lead'); await s.rig.flows.flush()
+    const stored = s.rig.executions.stored(run.id)!
+    assert.deepEqual([stored.state, stored.rounds.length, stored.rounds.at(-1)!.state], allowed ? ['running', 2, 'running'] : ['stalled', 2, 'opening'])
+    if (!allowed) assert.match(stored.reason ?? '', /Choose Run again to go on\.$/)
+  }
+})
+
+/** A Lead's Run whose first worker was inside its turn when the desk stopped. */
+const stoppedAtWork = async (t: Parameters<typeof goalRig>[0]) => {
+  const { leadRig } = await import('./fixtures/lead.js')
+  const s = await leadRig(t, 'recipe-2', { realAcceptance: true }), run = await s.start()
+  Object.assign(s.budgets.port, { seats: () => [...s.rig.seats.values()], delegation: () => 'none', usage: async () => ({ complete: true, samples: [] }) })
+  await s.observe(0); await s.rig.restart()
+  return { s, run, seat: run.rounds[0]!.seats[0]!, before: orders(s.rig.events) }
+}
+
+test('a Lead’s worker cut off in the first round is handed its card back once the Lead is back', async t => {
+  const { s, run, before } = await stoppedAtWork(t)
+  await deskStart(s)
+  const stored = s.rig.executions.stored(run.id)!
+  assert.deepEqual([stored.state, stored.rounds.length, orders(s.rig.events) - before], ['running', 1, 1])
+  await s.rig.flows.resume('lead'); await s.rig.flows.flush()
+  assert.equal(orders(s.rig.events) - before, 1, 'and never again')
+})
+
+test('what the desk’s own resume already sent is not sent again when the Lead is back', async t => {
+  for (const begun of [false, true]) {
+    const { s, run, seat, before } = await stoppedAtWork(t)
+    await s.rig.flows.resume('person'); await s.rig.flows.flush()
+    assert.equal(orders(s.rig.events) - before, 1)
+    if (begun) { s.rig.busySeats.add(seat); s.rig.lastTurns.set(seat, 'turn-1') }
+    await s.rig.flows.resume('lead'); await s.rig.flows.flush()
+    assert.deepEqual([orders(s.rig.events) - before, s.rig.executions.stored(run.id)!.state], [1, 'running'], begun ? 'in its turn' : 'not begun yet')
+  }
+})
+
+test('a Lead’s Run at work that is refused after the restart says so, unless its worker is in a turn', async t => {
+  for (const busy of [false, true]) {
+    const { s, run, seat, before } = await stoppedAtWork(t)
+    if (busy) s.rig.busySeats.add(seat)
+    await deskStart(s, () => s.setMember(false))
+    const stored = s.rig.executions.stored(run.id)!
+    assert.deepEqual([stored.state, orders(s.rig.events) - before], [busy ? 'running' : 'stalled', 0])
+    if (!busy) assert.equal(stored.reason, 'HarnessDesk stopped while card #1 was being worked on, and the Run could not go on afterwards: the Lead’s plan, budget or project no longer allows it. Choose Run again to go on.')
+  }
+})
+
+test('Stop pressed during the recovery is the only thing recorded', async t => {
+  // While the gate is read, before the second look looks at the run, and while that look is being admitted.
+  for (const during of ['gate', 'admission'] as const) {
+    const { s, run } = await stoppedWhileReopening(t), saved: string[] = [], files = s.rig.files, save = files.save.bind(files)
+    files.save = async (value: StoredFlowExecution) => { saved.push(`${value.state}: ${value.reason}`); await save(value) }
+    let stopping: Promise<unknown> | null = null
+    const stop = () => { stopping ??= s.rig.executions.stop(run.id) }
+    const gate = s.budgets.gate.bind(s.budgets), prepare = s.budgets.prepareSecondLook.bind(s.budgets)
+    if (during === 'gate') s.budgets.gate = async value => { const answer = await gate(value); stop(); return answer }
+    else s.budgets.prepareSecondLook = async (...args) => { stop(); await prepare(...args); throw new Error('lead-second-look-not-approved') }
+    await s.rig.flows.resume('lead'); await stopping; await s.rig.flows.flush()
+    assert.ok(stopping, `${during}: Stop was pressed`)
+    assert.equal(s.rig.executions.stored(run.id)!.state, 'stopped')
+    assert.deepEqual(saved.filter(one => one.startsWith('stalled')), [], during)
+    assert.equal(s.rig.board(run.goal).intents.length, 1)
+  }
+})

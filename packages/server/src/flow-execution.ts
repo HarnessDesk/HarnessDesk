@@ -249,6 +249,19 @@ export const UNREACHABLE = (cards: readonly number[], predecessor: number, why: 
 export const NOT_AT_BASE = (card: number, base: string): string =>
   `The Seat for card #${card} did not open at ${base.slice(0, 12)}, the commit this card starts from, so it was given no work. Start a new run.`
 
+/** The stop a round reopened by the Lead's second look answers, or null for any other round. */
+const secondLookKeyOf = (round: FlowRoundState): string | null => /^cause:lead:(second-look-[a-f0-9]{64})$/.exec(round.cause)?.[1] ?? null
+
+/** Whether the Lead's repair of its pull request opened this round. Its own owner holds it, and releases it. */
+const repairs = (round: FlowRoundState): boolean => round.cause.startsWith('cause:lead:') && secondLookKeyOf(round) === null
+
+const WHILE_OPENING = 'while the Lead was opening this step'
+
+/** Why a Lead's run could not go on after a restart. The Lead's own refusals are codes, so those are put in words. */
+const LEAD_REFUSED = (when: string, reason: string): string =>
+  `HarnessDesk stopped ${when}, and the Run could not go on afterwards: ${/^lead-[a-z-]+$/.test(reason)
+    ? 'the Lead’s plan, budget or project no longer allows it.' : /[.!?]$/.test(reason) ? reason : `${reason}.`} Choose Run again to go on.`
+
 /** Host-only provenance, persisted before work; no wire parameter can supply it. */
 export interface FlowLeadBinding {
   readonly logicalGoalId: string
@@ -4368,38 +4381,91 @@ export class FlowExecutions {
    * remain terminal, and uncertain effects are never replayed here.
    */
   restartLeadStopped(id: string, stopKey: string): Promise<FlowRoundState> {
-    return this.#queue.within(id, async () => {
-      let run = this.#get(id)
-      if (!/^second-look-[a-f0-9]{64}$/.test(stopKey) || !run.lead || !this.#lead?.prepareSecondLook || this.#continued(run))
-        throw new Error('lead-second-look-run-unavailable')
-      const cause = `cause:lead:${stopKey}`, existing = run.rounds.find(round => round.cause === cause)
-      if (existing && existing.state !== 'opening') return existing
-      const previous = existing ? run.rounds.find(round => round.n === existing.n - 1) : run.rounds.at(-1)
-      const role = previous && policyOf(run).roles.find(role => role.id === previous.role)
-      const cards = previous ? this.#team.stateFor(run.goal).intents.filter(card => previous.cards.includes(card.id)) : []
-      const workerStop = run.state === 'settled' && run.end?.kind === 'unrouted' && run.end.outcome === 'blocked' ||
-        run.state === 'stalled' && run.end?.kind === 'stalled' || run.state === 'stopped' && run.end?.kind === 'stopped' && run.end.by === 'desk'
-      if ((!existing && !workerStop) || !previous || role?.kind !== 'agent' || !cards.length || cards.length !== previous.cards.length ||
-        !cards.every(done) || run.operations.some(operation => operation.state === 'uncertain') || this.#stopRequests.has(id))
-        throw new Error('lead-second-look-run-unavailable')
-      // The guard validates current consent, the journaled stop claim, and the
-      // same contract binding, then admits this round with existing caps.
-      await this.#lead.prepareSecondLook(run, stopKey, existing?.n ?? run.rounds.length + 1)
-      const admission = await this.#leadGate(id)
-      if (!admission.ok) throw new Error(admission.reason)
-      // The claim and the metering took their time, and the person may have left. Once the round is written its work is
-      // under way and finishes, so one found open here is not asked about again.
-      if (!existing && await this.#lead.mayReopen?.(run) === false) throw new Error('lead-second-look-away')
-      if (this.#stopRequests.has(id)) throw new StopPending()
-      run = await this.#put({ ...this.#get(id), state: 'running', reason: null })
-      // Fresh metering after the state change covers this reopened execution.
-      // #openRound rechecks dispatch, records round accounting, then dispatches.
-      const restarted = await this.#openRound(run.id, { role: role.id, title: cards[0]!.title,
-        ...(cards[0]!.detail ? { detail: cards[0]!.detail! } : {}) },
-        { key: cause, evidence: previous.evidence }, [...new Set(cards.flatMap(card => card.dependsOn))])
-      if (restarted.state !== 'running' || this.#get(id).state !== 'running') throw new Error('lead-second-look-restart-refused')
-      return restarted
-    })
+    return this.#queue.within(id, () => this.#restartLeadStopped(id, stopKey))
+  }
+
+  async #restartLeadStopped(id: string, stopKey: string): Promise<FlowRoundState> {
+    let run = this.#get(id)
+    if (!/^second-look-[a-f0-9]{64}$/.test(stopKey) || !run.lead || !this.#lead?.prepareSecondLook || this.#continued(run))
+      throw new Error('lead-second-look-run-unavailable')
+    const cause = `cause:lead:${stopKey}`, existing = run.rounds.find(round => round.cause === cause)
+    if (existing && existing.state !== 'opening') return existing
+    if (this.#stopRequests.has(id)) throw new StopPending()
+    const previous = existing ? run.rounds.find(round => round.n === existing.n - 1) : run.rounds.at(-1)
+    const role = previous && policyOf(run).roles.find(role => role.id === previous.role)
+    const cards = previous ? this.#team.stateFor(run.goal).intents.filter(card => previous.cards.includes(card.id)) : []
+    const workerStop = run.state === 'settled' && run.end?.kind === 'unrouted' && run.end.outcome === 'blocked' ||
+      run.state === 'stalled' && run.end?.kind === 'stalled' || run.state === 'stopped' && run.end?.kind === 'stopped' && run.end.by === 'desk'
+    if ((!existing && !workerStop) || !previous || role?.kind !== 'agent' || !cards.length || cards.length !== previous.cards.length ||
+      !cards.every(done) || run.operations.some(operation => operation.state === 'uncertain'))
+      throw new Error('lead-second-look-run-unavailable')
+    // The guard validates current consent, the journaled stop claim, and the
+    // same contract binding, then admits this round with existing caps.
+    await this.#lead.prepareSecondLook(run, stopKey, existing?.n ?? run.rounds.length + 1)
+    const admission = await this.#leadGate(id)
+    if (!admission.ok) throw new Error(admission.reason)
+    // The claim and the metering took their time, and the person may have left. Once the round is written its work is
+    // under way and finishes, so one found open here is not asked about again.
+    if (!existing && await this.#lead.mayReopen?.(run) === false) throw new Error('lead-second-look-away')
+    if (this.#stopRequests.has(id)) throw new StopPending()
+    run = await this.#put({ ...this.#get(id), state: 'running', reason: null })
+    // Fresh metering after the state change covers this reopened execution.
+    // #openRound rechecks dispatch, records round accounting, then dispatches.
+    const restarted = await this.#openRound(run.id, { role: role.id, title: cards[0]!.title,
+      ...(cards[0]!.detail ? { detail: cards[0]!.detail! } : {}) },
+      { key: cause, evidence: previous.evidence }, [...new Set(cards.flatMap(card => card.dependsOn))])
+    if (restarted.state !== 'running' || this.#get(id).state !== 'running') throw new Error('lead-second-look-restart-refused')
+    return restarted
+  }
+
+  /**
+   * A second look saved as opening before the desk stopped: the same admission finishes the same round, which is
+   * claimed and charged already. While the Lead's record is not back it is left as it is, for `resume('lead')`.
+   */
+  async #recoverSecondLook(id: string, stopKey: string): Promise<void> {
+    if (!(await this.#leadGate(id)).ok) return
+    try {
+      await this.#restartLeadStopped(id, stopKey)
+    } catch (error) {
+      // A Stop ends the run itself, and a write that failed is tried again at the next notice.
+      if (error instanceof StopPending || error instanceof JournalWriteError) return
+      await this.#stallLead(id, WHILE_OPENING, error instanceof Error ? error.message : String(error))
+    }
+  }
+
+  /** A Stop accepted meanwhile ends the run in its own words, so nothing else is recorded ahead of it. */
+  async #stallLead(id: string, when: string, reason: string): Promise<void> {
+    if (this.#stopRequests.has(id)) return
+    this.#port.log('a Lead’s run could not go on after the restart', { run: id, reason })
+    await this.#stall(id, LEAD_REFUSED(when, reason))
+  }
+
+  /**
+   * The Lead's record is back and its gate still refuses this run. Nothing asks for the run again, so one with nobody
+   * at work stops and says so, rather than reading as running for good. A run with a repair in it waits: its owner
+   * releases it once the person resumes the Lead.
+   */
+  async #refusedAfterRestart(id: string): Promise<void> {
+    const run = this.#get(id), last = run.rounds.at(-1)
+    if (run.state !== 'running' || !last || run.rounds.some(repairs)) return
+    const gate = await this.#leadGate(id)
+    // Not a refusal of this run: the Lead was turned off, or the desk is closing.
+    if (gate.ok || gate.reason === 'lead-unavailable' || gate.reason === 'lead-host-shutdown') return
+    if (last.state === 'opening') return this.#stallLead(id, WHILE_OPENING, gate.reason)
+    const open = this.#team.stateFor(run.goal).intents.filter((card) => last.cards.includes(card.id) && !done(card))
+    if (open.length === 0) {
+      // A wait for evidence, or for a check, already says what it waits for.
+      if (last.state !== 'waiting-evidence' && run.reason === null) await this.#stallLead(id, 'between two steps', gate.reason)
+      return
+    }
+    // A person's card is theirs to answer, and a check says its own interruption.
+    if (policyOf(run).roles.find((role) => role.id === last.role)?.kind !== 'agent') return
+    for (const { seat: held } of this.#openCardSeatings(id)) {
+      const seat = held ? this.#port.seatOf(held) : null
+      if (seat && !seat.closed && (this.#port.busy?.(seat) || this.#orderOut(seat) ||
+        await this.#port.carryOnHolds?.(seat.session.runtime, seat.session.sessionId))) return
+    }
+    await this.#stallLead(id, `while card #${open[0]!.id} was being worked on`, gate.reason)
   }
 
   /** A new head cannot inherit a question or leave a running job without its owning round. */
@@ -5956,8 +6022,11 @@ export class FlowExecutions {
       }
       if (last.cause.startsWith('cause:intake:') && run.intake?.again) return reopen(run.intake.again, [])
       if (last.cause === 'seed' || !previous) return reopen(policyOf(run).seed, [])
-      // No rule opened the Lead's repair, its second look or a round for an outside cause. Whoever asked for one opens
-      // it, and a held one is left opening on purpose.
+      // Nobody asks for a second look twice, so one half opened is finished here.
+      const secondLook = secondLookKeyOf(last)
+      if (secondLook !== null) return this.#recoverSecondLook(id, secondLook)
+      // No rule opened the Lead's repair or a round for an outside cause. Whoever asked for one opens it, and a held one
+      // is left opening on purpose.
       if (!last.cause.startsWith(`after:${previous.n}:`)) return
       const kept = this.#team.stateFor(run.goal).intents.find((one) => one.dispatch?.startsWith(`${id}:${last.n}:`))
       /* A person who was already asked keeps the question, whatever the project has checked out by now: the rule fired
@@ -7302,11 +7371,14 @@ export class FlowExecutions {
    * budget: a quit is not a Seat that stopped early. A Seat that cannot be
    * reopened stalls the run with the reason.
    */
-  async resume(which: 'all' | 'person' | 'triggered' = 'all'): Promise<void> {
+  async resume(which: 'all' | 'person' | 'triggered' | 'lead' = 'all'): Promise<void> {
     for (const run of [...this.#runs.values()]) {
       if (run.state !== 'running') continue
+      // Before the Lead's record is back its gate refuses everything, so each run of its is taken up again after. What
+      // went out already is not sent again: its Seat is in a turn, or its order is still to begin.
+      if (which === 'lead' && (!run.lead || run.rounds.some((round) => round.state === 'opening' && repairs(round)))) continue
       // A trigger's run waits for its budget's fresh read and its firing's release; anyone else's does not wait on either.
-      if (which !== 'all' && (which === 'triggered') !== Boolean(run.intake)) continue
+      if (which !== 'all' && which !== 'lead' && (which === 'triggered') !== Boolean(run.intake)) continue
       await this.#queue.within(run.id, async () => {
         if (this.#get(run.id).state !== 'running' || this.#continued(this.#get(run.id))) return
         await this.#reconcileReplacements(run.id)
@@ -7330,6 +7402,7 @@ export class FlowExecutions {
         const handed = (card: number | null): boolean => this.#get(run.id).operations
           .some((one) => one.kind === 'turn' && one.card === card && turns.get(one.key) !== one.state)
         for (const operation of seated) if (!handed(operation.card)) await this.#reArm(run.id, operation, 'relaunched')
+        if (which === 'lead') await this.#refusedAfterRestart(run.id)
       }).catch((error: unknown) => {
         this.#port.log('a flow run could not resume', { run: run.id, error: error instanceof Error ? error.message : String(error) })
       })

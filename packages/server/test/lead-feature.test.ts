@@ -98,6 +98,17 @@ test('only the explicitly enabled host advertises the Lead capability', async t 
   assert.deepEqual((hello as any).capabilities, { hostClock: true, lead: true })
 })
 
+test('a starting desk takes up the Lead’s half-opened rounds after its record is back, not only before', async t => {
+  const { host, home } = rig(t, true), project = tempDir('hd-lead-feature-project-'), order: string[] = []
+  await mkdir(join(home, 'lead'), { recursive: true })
+  await writeFile(join(home, 'lead', 'project.json'), JSON.stringify({ version: 1, path: project }))
+  const register = LeadBudgets.prototype.register
+  t.mock.method(LeadBudgets.prototype, 'register', function (this: LeadBudgets, ...args: Parameters<LeadBudgets['register']>) { order.push('record'); return register.apply(this, args) })
+  t.mock.method(host.flowsPlane, 'resume', async (which: string) => { order.push(which) })
+  await host.start()
+  assert.deepEqual(order.filter(one => one !== 'triggered'), ['person', 'record', 'lead'])
+})
+
 for (const enabled of [false, true]) test(`the private Lead recipe is never in the Flow catalogue (enabled=${enabled})`, async t => {
   const { host } = rig(t, enabled)
   const project = tempDir('hd-lead-feature-project-')
