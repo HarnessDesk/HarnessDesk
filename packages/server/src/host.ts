@@ -419,7 +419,7 @@ import { transcriptSessionFacts, TranscriptSaveRefusedError, TranscriptStore } f
 import { conflictsWithRunningPrompt, reconcileProseReplay, replayDifferences } from './reconcile-prose.js'
 import { adoptNativeReplay, replayCoversPeople } from './adopt-replay.js'
 import { HistoryImport } from './history-import.js'
-import { SESSION_REMOVE_UNDO_MS, SessionIndex } from './session-index.js'
+import { SESSION_REMOVE_UNDO_MS, SessionIndex, type SessionWorktreeRecord } from './session-index.js'
 import { SessionIndexRepos } from './session-index-repos.js'
 import { InsightPlane } from './insight/plane.js'
 import { IntakePlane, type IntakeTimers } from './intake/plane.js'
@@ -12123,15 +12123,28 @@ export class Host {
   }
 
   /**
+   * The worktree a conversation works in. One sent to at once has no record of its own yet: the nearest worktree its
+   * folder is in, as another conversation there has it on record, is the same one.
+   */
+  #presentWorktree(record: SessionRecord): SessionWorktreeRecord | null {
+    const own = this.#sessionIndex.worktree(record.runtime, record.session.id)
+    if (own) return own.state === 'present' ? own : null
+    for (let at = record.session.cwd; isAbsolute(at); at = dirname(at)) {
+      const other = this.#sessionIndex.worktreesAt(at).find(one => one.state === 'present')
+      if (other || at === dirname(at)) return other ?? null
+    }
+    return null
+  }
+
+  /**
    * What a turn does to what is known of the work in its worktree: nothing is while it runs, and it is looked at once
    * when it ends. A turn anywhere in a project may have merged what another worktree holds, so that is asked as well.
    */
   #worktreeTurn(record: SessionRecord, now: 'started' | 'ended'): void {
-    const own = this.#sessionIndex.worktree(record.runtime, record.session.id)
-    const tree = own?.state === 'present' ? own : null
+    const tree = this.#presentWorktree(record)
     if (now === 'started') { if (tree) this.#listedWorktrees.turnStarted(tree); return }
     const shared = tree && this.registry.all().some(other => other !== record && isBusy(other.session) &&
-      this.#sessionIndex.worktree(other.runtime, other.session.id)?.path === tree.path)
+      this.#presentWorktree(other)?.path === tree.path)
     const root = tree?.root ?? this.#sessionIndex.get(record.runtime, record.session.id)?.repo?.root
     // The last conversation to end its turn in a worktree is the one that asks.
     const asked = tree && !shared ? this.#listedWorktrees.turnEnded(tree) : root ? this.#listedWorktrees.settled(root) : null

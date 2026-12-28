@@ -75,3 +75,44 @@ test('a turn that ends asks its own worktree once and no other, and the list hea
   await turn(main.id)
   assert.equal((await row(one.id, found => found.worktree?.done === true)).worktree?.done, true)
 })
+
+test('a chat added to a finished worktree and sent to at once keeps its chats in view', async (t) => {
+  const base = await realpath(await tempDir('worktree-turn-at-once-')), repo = join(base, 'repo'), home = join(base, 'home')
+  await mkdir(repo)
+  await git(repo, 'init', '-q', '-b', 'main')
+  await git(repo, 'commit', '--allow-empty', '-q', '-m', 'fixture')
+  const host = new Host({ state: new StateStore(join(home, 'state.json')), builtinAgents: join(home, 'agents'), libraryHome: join(home, 'library'), logger: new Logger('test', { level: 'error', console: false }) })
+  const runtime = new FakeRuntime()
+  host.register(runtime)
+  t.after(() => host.dispose())
+  await host.start()
+  await host.call('workspace/open', { path: repo })
+  const tree = await host.call('worktree/create', { root: repo, name: 'session-shared' })
+  const make = (cwd = tree.path) => host.call('session/create', { runtime: runtime.info.id, options: { cwd } })
+  const send = (id: SessionId) => host.call('turn/send', { runtime: runtime.info.id, sessionId: id, input: [{ type: 'text', text: 'Work' }] })
+  const worktree = async (id: SessionId) => (await host.call('session/index', {})).data.find(one => one.id === id)?.worktree
+  const until = async (id: SessionId, is: (at: SessionSummary['worktree']) => boolean): Promise<void> => {
+    for (let at = 0; at < 500; at += 1) {
+      if (is(await worktree(id))) return
+      await new Promise(resolve => setTimeout(resolve, 20))
+    }
+    throw new Error('The row never said so.')
+  }
+  const first = await make()
+  await until(first.id, at => at?.state === 'present')
+  await send(first.id)
+  runtime.sessions.get(String(first.id))!.finish('Done')
+  await until(first.id, at => at?.done === true)
+
+  // As a draft's first message is: before the new chat's worktree is on record. A folder inside it is the same worktree.
+  await mkdir(join(tree.path, 'docs'))
+  for (const cwd of [tree.path, join(tree.path, 'docs')]) {
+    const second = await make(cwd)
+    await send(second.id)
+    await until(second.id, at => at?.state === 'present')
+    assert.equal((await worktree(first.id))?.done, undefined, 'the first chat, while the second works')
+    assert.equal((await worktree(second.id))?.done, undefined, 'the second chat')
+    runtime.sessions.get(String(second.id))!.finish('Done')
+    await until(first.id, at => at?.done === true)
+  }
+})
