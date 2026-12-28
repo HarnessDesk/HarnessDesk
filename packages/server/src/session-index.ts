@@ -202,6 +202,7 @@ const savedPausedQueue = shape({
     state: literalUnion('queued'),
     person: isBoolean,
     fixed: optional(isBoolean),
+    held: optionalNullable(isString),
   })),
   held: optional(arrayOf(shape({ id: isString, sender: optional(isString) }))),
 })

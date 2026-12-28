@@ -151,6 +151,36 @@ test('queued Lead replies recheck a tightened policy before the agent receives t
   assert.match(record.queue.reason ?? '', /policy|mode|read/i)
 })
 
+test('a refused direct send leaves an older queued Lead reply admitted', { timeout: 10_000 }, async t => {
+  const r = await rig(t), live = r.runtime.sessions.get(r.session.id)!
+  r.setCwd(r.project.path)
+  const record = restoreLive(r, live)
+  const target = { runtime: r.runtime.info.id, sessionId: r.session.id }
+  const input = (text: string) => [{ type: 'text' as const, text }]
+  await r.host.call('turn/send', { ...target, input: input('First turn') })
+  assert.equal((await r.execute({ method: 'lead/chat/send', params: { id: r.id, text: 'Older Lead reply' } })).outcome, 'succeeded')
+
+  const reason = 'The agent would not take it.'
+  let entered!: () => void, refuse!: () => void
+  const asked = new Promise<void>(resolve => { entered = resolve })
+  t.mock.method(live, 'send', () => new Promise((_resolve, reject) => {
+    refuse = () => reject(Object.assign(new Error(reason), { rpcCode: -32600 }))
+    entered()
+  }), { times: 1 })
+  const direct = assert.rejects(r.host.call('turn/send', { ...target, input: input('Direct message') }), /would not take it/)
+  await asked
+  assert.equal((await r.host.call('turn/queue', { ...target, input: input('Person follow-up') })).sent, false)
+  live.finish()
+  refuse()
+  await direct
+  await until(() => r.sends() === 2 || record.queue.reason?.includes('Earlier replies are paused') ? true : null, 'the older Lead reply admission')
+  assert.equal(r.sends(), 2, record.queue.reason ?? 'the older Lead reply goes')
+  live.finish()
+  await until(() => record.queue.status === 'paused' ? true : null, 'the held person follow-up')
+  assert.equal(record.queue.reason, reason)
+  assert.equal(record.queue.messages.length, 1)
+})
+
 test('disabling Lead holds its accepted queued reply before runtime dispatch', async t => {
   const r = await rig(t), live = r.runtime.sessions.get(r.session.id)!
   await r.service.setEnabled(true)
