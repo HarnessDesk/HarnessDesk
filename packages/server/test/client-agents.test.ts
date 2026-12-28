@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { asSignInRefusal, type ConfigOption, type OptionValue } from '@harnessdesk/protocol'
@@ -333,6 +333,14 @@ test('an assistant is shown an agent as it is in a project it may work in, never
   assert.equal(ok(await helper.call('client/agent', { runtime: 'tuned' })).folder, work)
   assert.equal(ok(await helper.call('client/agent/set', { runtime: 'tuned', set: { effort: 'high' } })).folder, work)
   assert.deepEqual([...new Set(asked)], [work], 'the other folder is not even read')
+  // A project opened through a link stays the folder it was opened on, wherever the link leads later.
+  const [link, linked, elsewhere] = ['link', 'linked', 'elsewhere'].map(name => join(work, '..', name)) as [string, string, string]
+  await mkdir(linked); await mkdir(elsewhere); await symlink(linked, link)
+  await host.call('workspace/open', { path: link })
+  await rm(link); await symlink(elsewhere, link)
+  asked.length = 0
+  assert.equal(ok(await helper.call('client/agent', { runtime: 'tuned' })).folder, linked)
+  assert.deepEqual([...new Set(asked)], [linked], 'nor what the link leads to now')
   const file = await helper.call('client/agent', { runtime: 'tuned', cwd: join(work, 'notes.txt') })
   assert.match(file.error?.message ?? '', /^That folder is not in a project open in HarnessDesk\./, 'a file is not a folder to work in')
 })

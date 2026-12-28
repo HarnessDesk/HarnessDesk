@@ -730,7 +730,8 @@ for (const waiting of [false, true]) {
     assert.deepEqual(await declining, {})
     assert.deepEqual(said, [])
     assert.equal(record.queue.status, 'paused')
-    assert.deepEqual(waitingTexts(record), [...(waiting ? ['Keep waiting'] : []), 'I declined that: use staging'])
+    // First in what is held, as when the reason came before the Stop.
+    assert.deepEqual(waitingTexts(record), ['I declined that: use staging', ...(waiting ? ['Keep waiting'] : [])])
   })
 }
 

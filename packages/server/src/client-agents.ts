@@ -193,12 +193,17 @@ async function folderAsked(ctx: HostContext, path: string): Promise<string> {
 }
 
 /** Where an agent's settings are read when no folder is named: the first project open, for an assistant the first it can work in. */
-const usualFolder = (ctx: HostContext): string | undefined => {
-  const reached = ctx.assistant?.projects()
-  return deskPhoneProjectRoots(ctx.state).find(root => {
+async function usualFolder(ctx: HostContext): Promise<string | undefined> {
+  const roots = deskPhoneProjectRoots(ctx.state), reached = ctx.assistant?.projects()
+  if (!reached) return roots[0]
+  for (const root of roots) {
     const opened = ctx.state.state.workspaces.find(workspace => workspace.path === root)
-    return !reached || reached.includes((opened && savedWorkspaceFolder(opened)) ?? root)
-  })
+    const saved = (opened && savedWorkspaceFolder(opened)) ?? root
+    // Read where the project was opened, never where a link of that name leads now.
+    const folder = reached.includes(saved) ? await realFolder(saved) : null
+    if (folder && projectHolding(folder, reached)) return folder
+  }
+  return undefined
 }
 
 const defaultsReader = (ctx: HostContext, runtime: RuntimeId, cwd: string | undefined) => {
@@ -214,7 +219,7 @@ const unread = (ctx: HostContext, runtime: AgentRuntime) => (error: unknown): ne
 }
 
 /** What new work starts with now: the saved choices the agent still takes, and the controls as they then read. */
-async function starting(ctx: HostContext, runtime: AgentRuntime, cwd = usualFolder(ctx)) {
+async function starting(ctx: HostContext, runtime: AgentRuntime, cwd: string | undefined) {
   await ctx.runtimes.ensureStarted(runtime)
   const read = defaultsReader(ctx, runtime.info.id, cwd)
   const declared = await read({}).catch(unread(ctx, runtime))
@@ -263,7 +268,7 @@ const savedRefusal = async (ctx: HostContext, runtime: RuntimeId, cwd: string | 
 export async function clientAgent(ctx: HostContext, params: { readonly runtime: RuntimeId; readonly cwd?: string }): Promise<ClientAgentDetail> {
   assertAbsoluteCwd(params)
   const runtime = agentCalled(ctx, params.runtime)
-  const cwd = params.cwd === undefined ? usualFolder(ctx) : await folderAsked(ctx, params.cwd)
+  const cwd = params.cwd === undefined ? await usualFolder(ctx) : await folderAsked(ctx, params.cwd)
   if (runtime.health().state === 'unavailable') return { ...await agentOf(ctx, runtime), options: [], folder: null }
   const { options } = await starting(ctx, runtime, cwd)
   return detail(ctx, runtime, options, cwd)
@@ -282,7 +287,8 @@ export function setClientAgent(ctx: HostContext, params: { readonly runtime: Run
 async function changeAgent(ctx: HostContext, runtime: AgentRuntime, params: { readonly set: Readonly<Record<string, OptionValue>> }): Promise<ClientAgentDetail> {
   const id = runtime.info.id
   const name = ctx.runtimes.infoOf(runtime).presentation.name
-  const { read, stored, kept, whole, ...now } = await starting(ctx, runtime)
+  const folder = await usualFolder(ctx)
+  const { read, stored, kept, whole, ...now } = await starting(ctx, runtime, folder)
   if (!whole) return refused(`${name} no longer takes what the person saved for what it may do. They look at its settings in HarnessDesk first.`)
   let { values, options } = now
   for (const [optionId, asked] of Object.entries(modelFirst(params.set, options))) {
@@ -310,7 +316,7 @@ async function changeAgent(ctx: HostContext, runtime: AgentRuntime, params: { re
   const all = ctx.state.state.preferences['draftValues']
   await ctx.state.setPreferences({ draftValues: { ...(all && typeof all === 'object' && !Array.isArray(all) ? all : {}), [id]: values } })
   ctx.push({ method: 'runtime/defaultsChanged', params: { runtime: id, values } })
-  return detail(ctx, runtime, options, usualFolder(ctx))
+  return detail(ctx, runtime, options, folder)
 }
 
 export function clientProjects(ctx: HostContext): readonly ClientProject[] {

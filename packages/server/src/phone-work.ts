@@ -553,6 +553,8 @@ export async function phoneSessionValues(
     }
   }
   const base = await read({})
+  /** The start names a model other than the one it would take anyway. */
+  let another = false
   // A permissions switch turned on (approving everything without asking), or a choice the runtime marks with a risk that `risky` takes.
   const widens = (options: readonly ConfigOption[], id: string, value: OptionValue) => widensStart(findOption(options, id), value)
   // The most widening: a choice marked high risk. What no start made away from the desk takes from a saved default.
@@ -573,7 +575,8 @@ export async function phoneSessionValues(
     // Naming the model a start would take anyway changes nothing, so what was saved beside it stays. A profile brings a model of its own.
     const recommended = recommendedOptionValues(base)
     const profiled = base.some(option => option.category === '_profile' && !option.disabled && Boolean(saved[option.id] ?? recommended[option.id]))
-    if (profiled || (saved[model.id] ?? recommended[model.id] ?? model.currentValue) !== choices.model) {
+    another = profiled || (saved[model.id] ?? recommended[model.id] ?? model.currentValue) !== choices.model
+    if (another) {
       for (const option of base) if (selector(option) || option.category === 'thought_level') delete saved[option.id]
     }
     saved[model.id] = choices.model
@@ -590,6 +593,11 @@ export async function phoneSessionValues(
   Object.assign(selectors, savedSelectors)
   const declared = Object.keys(selectors).length ? await read(selectors) : base
   validate(selectors, declared, true)
+  // A control the first answer did not have came with the model that was saved. Another model leaves its value behind.
+  if (another) for (const id of Object.keys(saved)) {
+    const now = findOption(declared, id)
+    if (!findOption(base, id) && (!now || now.category === 'thought_level')) delete saved[id]
+  }
   if (choices.effort !== undefined) {
     const option = declared.find(option => option.category === 'thought_level' && option.type === 'select')
     const value = option?.type === 'select' ? effortId(option.choices.map(choice => ({ id: choice.value })), choices.effort) : undefined

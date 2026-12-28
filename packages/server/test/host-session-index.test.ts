@@ -713,14 +713,14 @@ test('a conversation archived in the agent’s own window moves with the page th
 
   // The agent now has two in its archive, a page each, and the second page is slow to come.
   const asked: (string | null | undefined)[] = []
-  let second: Promise<void> = new Promise(resolve => { answer = resolve }), fails = true
+  let second: Promise<void> = new Promise(resolve => { answer = resolve }), fails = true, next: string | null = null
   runtime.listSessions = async (query = {}) => {
     if (query.archived !== 'only') return { data: [row('open')], nextCursor: null }
     asked.push(query.cursor)
     if (!query.cursor) return { data: [row('newest')], nextCursor: 'page-2' }
     await second
     if (fails) throw new Error('Synthetic page failed')
-    return { data: [row('older')], nextCursor: null }
+    return { data: [row('older')], nextCursor: next }
   }
   await host.call('session/list', { runtime: runtime.info.id, archived: 'only' })
   await until(async () => (await listed('only')).length > 0)
@@ -731,7 +731,13 @@ test('a conversation archived in the agent’s own window moves with the page th
   await new Promise(resolve => setTimeout(resolve, 50))
   assert.deepEqual([await listed('only'), await listed()], [['newest'], ['older', 'open']], 'the page that failed moved nothing, either way')
 
-  second = Promise.resolve(); fails = false
+  // Nor does one that would only send the check round in a circle.
+  second = Promise.resolve(); fails = false; next = 'page-2'
+  await host.call('session/list', { runtime: runtime.info.id, archived: 'only' })
+  await new Promise(resolve => setTimeout(resolve, 100))
+  assert.deepEqual([await listed('only'), await listed()], [['newest'], ['older', 'open']])
+
+  next = null
   await host.call('session/list', { runtime: runtime.info.id, archived: 'only' })
   await until(async () => (await listed('only')).length === 2)
   assert.deepEqual([await listed('only'), await listed()], [['newest', 'older'], ['open']])

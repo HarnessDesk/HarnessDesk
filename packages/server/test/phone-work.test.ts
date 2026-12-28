@@ -1463,6 +1463,29 @@ test('saved dependent choices incompatible with the selected model refuse before
   assert.deepEqual(calls, [{}, { model: 'two' }])
 })
 
+test('a start that names another model leaves behind what was saved for the one before, also where the first answer has no such control', async () => {
+  // As an agent whose own first model, Auto, has neither an effort nor a thinking switch.
+  const resolve = async (params: { values?: Readonly<Record<string, unknown>> }): Promise<any[]> => {
+    const model = params.values?.['model'] ?? 'auto'
+    return [
+      { id: 'model', type: 'select', category: 'model', label: 'Model', currentValue: model,
+        choices: ['auto', 'one', 'two'].map(value => ({ value, label: value })) },
+      { id: 'voice', type: 'select', category: 'other', label: 'Voice', currentValue: params.values?.['voice'] ?? 'plain', choices: ['plain', 'loud'].map(value => ({ value, label: value })) },
+      ...(model === 'auto' ? [] : [
+        { id: 'effort', type: 'select', category: 'thought_level', label: 'Effort', currentValue: params.values?.['effort'] ?? 'low', choices: ['low', 'high'].map(value => ({ value, label: value })) },
+        { id: 'thinking', type: 'boolean', category: 'thought_level', label: 'Thinking', currentValue: params.values?.['thinking'] === true },
+      ]),
+    ]
+  }
+  const saved = { draftValues: { [RT]: { model: 'one', effort: 'high', thinking: true, voice: 'loud' } } }
+  assert.deepEqual(await phoneSessionValues(RT, undefined, saved, resolve, { model: 'auto' }), { model: 'auto', voice: 'loud' })
+  assert.deepEqual(await phoneSessionValues(RT, undefined, saved, resolve, { model: 'two' }), { model: 'two', voice: 'loud' })
+  assert.deepEqual(await phoneSessionValues(RT, undefined, saved, resolve, { model: 'two', effort: 'high' }), { model: 'two', effort: 'high', voice: 'loud' })
+  assert.deepEqual(await phoneSessionValues(RT, undefined, saved, resolve, { model: 'one' }), { model: 'one', effort: 'high', thinking: true, voice: 'loud' })
+  // What was saved without a model is still held to: only another model makes it another model's.
+  await assert.rejects(phoneSessionValues(RT, undefined, { draftValues: { [RT]: { effort: 'high' } } }, resolve), /saved.*choices/i)
+})
+
 test('a host-pinned start uses the exact root and saved defaults with fresh admission before allocation and send', async () => {
   const seen: unknown[] = []
   const { work } = rig({

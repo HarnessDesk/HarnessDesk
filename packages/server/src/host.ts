@@ -7058,8 +7058,9 @@ export class Host {
     const reason = answered?.reason
     const reasonStop = reason !== undefined && approvalRecord ? this.#queueStops.get(approvalRecord) : undefined
     const request = answered && declinedRequest(pendingApproval, answered.decision)
-    const intent = answered && answered.decision.type === 'option' && pendingApproval && 'options' in pendingApproval
-      ? pendingApproval.options.find(option => option.id === (answered.decision as { readonly optionId: string }).optionId)?.intent : undefined
+    const decided = answered?.decision
+    const intent = decided && pendingApproval && 'options' in pendingApproval ? pendingApproval.options.find(option =>
+      decided.type === 'option' ? option.id === decided.optionId : decided.type === 'cancel' && option.intent === 'cancel')?.intent : undefined
     try {
       if (answered && reason !== undefined && pendingApproval) {
         // Some requests offer no plain refusal, only to cancel the turn: that turns the request down too.
@@ -7093,6 +7094,8 @@ export class Host {
           const message = this.registry.enqueue(approvalRecord, this.#nextQueuedId(), input,
             reasonAdmission, undefined, personSeat ?? undefined, undefined, true)
           if (this.#queueStops.get(approvalRecord) !== reasonStop) {
+            // Held, but still ahead of what was typed before it.
+            this.registry.moveQueued(approvalRecord, message.id, 0)
             this.registry.pauseQueue(approvalRecord, STOPPED_TURN)
             this.#pushQueue(approvalRecord)
           } else {
@@ -16294,6 +16297,9 @@ export class Host {
           if (this.#disposed || this.#runtimes.get(runtime.info.id) !== runtime) return
           const page = (await this.#runtimeHistoryReaders.get(runtime)!({ archived, pageSize: 500, ...(cursor ? { cursor } : {}) }))!
           if (this.#disposed || this.#runtimes.get(runtime.info.id) !== runtime) return
+          cursor = page.nextCursor ?? undefined
+          if (cursor && seen.has(cursor)) throw new Error('Archive listing repeated its cursor')
+          if (cursor) seen.add(cursor)
           // Each page as it comes: it says all there is to say of its own rows, and thousands take most of a minute.
           for (const row of page.data) {
             if (this.#sessionIndex.fillMissingMetadata({ ...row, runtime: runtime.info.id })) this.#sessionIndexRepos.read(row.cwd)
@@ -16301,9 +16307,6 @@ export class Host {
             if (this.#indexArchiveChanges.get(key) !== revisions.get(key)) continue
             this.#sessionIndex.confirmArchived(runtime.info.id, row.id, archived === 'only')
           }
-          cursor = page.nextCursor ?? undefined
-          if (cursor && seen.has(cursor)) throw new Error('Archive listing repeated its cursor')
-          if (cursor) seen.add(cursor)
         } while (cursor)
       }
       // Some native listings omit their own ids. Only a per-thread answer
