@@ -10842,18 +10842,24 @@ export class AppStore {
    * Sets one of the session's declared options. The new option list arrives
    * as a `session/options` event and folds into the session, so nothing is
    * patched here — what the runtime believes is the only state worth showing.
+   *
+   * Quick picks can be answered out of order. One answered after a later pick
+   * was taken says nothing of what the next conversation starts with.
    */
   async setOption(id: string, value: OptionValue, key = this.#snapshot.activeSessionKey): Promise<void> {
     if (!key || !this.#snapshot.sessions.has(key)) {
       await this.#setDraftOption(id, value)
       return
     }
+    const pick = ++this.#optionPicks, control = `${key}\0${id}`
     try {
       await this.transport.request('session/options/set', { ...address(key), optionId: id, value })
     } catch (error) {
       this.resultNotice('warning', `Couldn't change ${this.#agentPossessive(this.#snapshot.sessions.get(key)?.runtime ?? null)} option: ${describe(error)}`)
       return
     }
+    if ((this.#optionTaken.get(control) ?? 0) > pick) return
+    this.#optionTaken.set(control, pick)
     // The host took it: an Approvals choice is the project's from now on.
     const session = this.#snapshot.sessions.get(key)
     if (id === 'model' && typeof value === 'string' && session) this.#rememberConversationPick(key, session, id, value)
@@ -10862,6 +10868,10 @@ export class AppStore {
       if (project) this.#rememberApprovals(project, value)
     } else if (session) this.#rememberLevel(key, session, id, value)
   }
+
+  /** Picks in running conversations, counted, and the newest one the host took of each control. */
+  #optionPicks = 0
+  readonly #optionTaken = new Map<string, number>()
 
   /** The saved project a conversation's choices are kept for (`approvalsProjectOf`), or null. */
   #sessionProject(session: Session): string | null {
