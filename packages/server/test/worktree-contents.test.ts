@@ -37,6 +37,9 @@ const checkout = () => {
 /** A package's own list of the files it installed. */
 const installed = (files: readonly (readonly [string, string])[]): string => files.map(([file, text]) =>
   `${file.includes(',') ? `"${file}"` : file},sha256=${createHash('sha256').update(text).digest('base64url')},${Buffer.byteLength(text)}\n`).join('')
+/** What an installer writes to start an environment, for the one in this worktree. */
+const activate = (path: string, prompt = ''): string => readFileSync(fileURLToPath(new URL('../../test/fixtures/activate.txt', import.meta.url)), 'utf8')
+  .replace('@PATH@', join(path, '.venv')).replaceAll('@PROMPT@', prompt)
 const own = async (path: string): Promise<readonly string[]> => {
   const read = await worktreeContents(path)
   assert.equal(read.holds, 'own', JSON.stringify(read))
@@ -274,29 +277,64 @@ describe('what a worktree holds', { concurrency: 2 }, () => {
 
   test('in .venv only what an installer wrote goes', async () => {
     const { path, put } = checkout(), site = '.venv/lib/python3.14/site-packages', script = '#!/bin/sh\n'
-    for (const file of ['pyvenv.cfg', 'CACHEDIR.TAG', 'bin/python3.14', 'bin/activate', 'bin/activate.fish', 'bin/Activate.ps1']) put(`.venv/${file}`)
-    put('.venv/.gitignore', '# made by the tool\n*\n'); put('.venv/.lock', '')
+    for (const file of ['pyvenv.cfg', 'CACHEDIR.TAG', 'bin/python3.14']) put(`.venv/${file}`)
+    put('.venv/bin/activate', activate(path)); put('.venv/.gitignore', '# made by the tool\n*\n'); put('.venv/.lock', '')
     for (const file of ['a/data.csv', 'a/notes.md', 'a/config.json', '../../../bin/tool', '../../../share/a/one, two.md', '../../../include/site/a.h']) put(`${site}/${file}`, script)
     put(`${site}/a-1.dist-info/RECORD`, `${installed(['a/data.csv', 'a/notes.md', 'a/config.json', '../../../bin/tool', '../../../share/a/one, two.md', '../../../include/site/a.h'].map(file => [file, script]))}a-1.dist-info/RECORD,,\n`)
     const read = await worktreeContents(path)
     assert.equal(read.holds, 'output', JSON.stringify(read))
     const mine = ['analysis.ipynb', 'data.csv', 'scratch.py', 'work/thesis.docx', 'bin/deploy.sh', 'bin/postactivate', 'src/mine/app.py', 'lib/python3.14/site-packages/mine/app.py', 'lib/python3.14/site-packages/a/extra.py', 'share/notes.md']
     for (const file of mine) put(`.venv/${file}`)
-    // As large as before, and written after the package's own list.
+    // As large as before, and written in the same moment as the package's own list.
     put(`${site}/a-1.dist-info/RECORD`, `${installed([['a/data.csv', script], ['a/notes.md', script], ['../../../bin/tool', '#!/bin/zz\n'], ['a/config.json', script], ['../../../share/a/one, two.md', script], ['../../../include/site/a.h', script]])}`)
-    await new Promise(resolve => setTimeout(resolve, 2_100))
     put('.venv/bin/tool', '#!/bin/xy\n')
     assert.deepEqual([...await own(path)].sort(), [...mine, 'bin/tool'].map(file => `.venv/${file}`).sort())
   })
 
-  test('an activate file changed after its environment was made is the person’s own', async () => {
-    const { path, put } = checkout()
-    put('.venv/pyvenv.cfg')
-    for (const file of ['activate', 'activate.csh', 'activate.fish', 'Activate.ps1']) put(`.venv/bin/${file}`)
+  test('an activate file goes only when it is what an installer writes, whenever it was written', async () => {
+    const { path, put } = checkout(), script = activate(path)
+    put('.venv/pyvenv.cfg'); put('.venv/bin/activate', script)
     assert.equal((await worktreeContents(path)).holds, 'output')
-    await new Promise(resolve => setTimeout(resolve, 2_100))
-    appendFileSync(join(path, '.venv/bin/activate'), 'export API_KEY=placeholder\n')
+    put('.venv/bin/activate', script.replaceAll('\n', '\r\n'))
+    assert.equal((await worktreeContents(path)).holds, 'output')
+    // With a prompt that the environment tells itself, as each of the two installers writes it there.
+    put('.venv/bin/activate', activate(path, 'acme'))
     assert.deepEqual(await own(path), ['.venv/bin/activate'])
+    for (const told of ['acme', "'acme'"]) {
+      put('.venv/pyvenv.cfg', `home = /placeholder\nprompt = ${told}\n`)
+      assert.equal((await worktreeContents(path)).holds, 'output', told)
+    }
+    put('.venv/pyvenv.cfg')
+    // Changed in the same moment, made for another folder, or written by something nobody here knows.
+    for (const text of [`${script}export API_KEY=placeholder\n`, script.replace("alias pydoc", "export API_KEY=placeholder; alias pydoc"), activate('/another/place'), 'made here\n']) {
+      put('.venv/bin/activate', text)
+      assert.deepEqual(await own(path), ['.venv/bin/activate'])
+    }
+    put('.venv/bin/activate', script); put('.venv/bin/activate.fish')
+    assert.deepEqual(await own(path), ['.venv/bin/activate.fish'])
+  })
+
+  test('a file a package lists goes by its content, and one listed without its content is named', async () => {
+    const { path, put } = checkout(), site = '.venv/lib/python3.14/site-packages'
+    put('.venv/pyvenv.cfg'); put(`${site}/a/code.py`, 'one = 1\n'); put(`${site}/a/settings.toml`, 'a = 1\n')
+    put(`${site}/a-1.dist-info/RECORD`, installed([['a/code.py', 'one = 1\n'], ['a/settings.toml', 'a = 1\n']]))
+    assert.equal((await worktreeContents(path)).holds, 'output')
+    put(`${site}/a/code.py`, 'one = 2\n'); put(`${site}/a/mine.py`, 'x')
+    put(`${site}/a-1.dist-info/RECORD`, `${installed([['a/code.py', 'one = 1\n'], ['a/settings.toml', 'a = 1\n']])}a/mine.py,,\n`)
+    assert.deepEqual([...await own(path)].sort(), [`${site}/a/code.py`, `${site}/a/mine.py`])
+  })
+
+  test('a page goes only with a page of that name, or the same content, in Git', async () => {
+    const { path, put } = checkout()
+    for (const file of ['src/index.ts', 'scripts/report.py', 'src/Card.vue', 'src/logo.svg', 'docs/guide.html', 'pages/start.astro', 'views/terms.html.ejs', 'src/copied.html']) put(file, `source of ${file}`)
+    git(path, 'add', '-A'); git(path, 'commit', '-qm', 'Add sources')
+    for (const file of ['dist/guide.html', 'dist/deep/start.html', 'dist/terms.html', 'crate/target/doc/one/index.html']) put(file)
+    put('dist/another-name.html', 'source of src/copied.html')
+    const read = await worktreeContents(path)
+    assert.equal(read.holds, 'output', JSON.stringify(read))
+    const mine = ['dist/index.html', 'dist/mockup/index.html', 'build/report/index.html', 'dist/report.html', 'dist/Card.html', 'dist/logo.htm']
+    for (const file of mine) put(file, '<h1>drawn by hand</h1>')
+    assert.deepEqual([...await own(path)].sort(), mine.sort())
   })
 
   test('JSON, pictures and pages in build output go only when it is known where they come from', async () => {
@@ -380,7 +418,7 @@ describe('what a worktree holds', { concurrency: 2 }, () => {
   test('a time limit reached, or no worktree there, is not an answer', async () => {
     const { base, path, put } = checkout()
     put('dist/index.js')
-    assert.deepEqual(await worktreeContents(path, { deadlineMs: 0 }), { holds: 'unknown', output: [], own: [], changed: [], repository: false, reason: 'its files could not be read in time' })
+    assert.deepEqual(await worktreeContents(path, { deadlineMs: 0 }), { holds: 'unknown', output: [], own: [], changed: [], repository: false, reason: 'its files could not be read in time', late: true })
     assert.equal((await worktreeContents(base)).holds, 'unknown')
   })
 

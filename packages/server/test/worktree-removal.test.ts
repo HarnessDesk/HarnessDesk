@@ -3,11 +3,13 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { appendFileSync, chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync, writeSync } from 'node:fs'
 import fsPromises from 'node:fs/promises'
 import { delimiter, dirname, join } from 'node:path'
-import { test } from 'node:test'
+import { mock, test } from 'node:test'
 
 import { bringHome, clearHalfRestored, list, putBack, remove, restore, Worktrees } from '../src/worktree.js'
 import { finishRemovals, putBackAside, removalsSettled, setAsideOf, WorktreeAsideError } from '../src/worktree-removal.js'
 import { worktreeContents } from '../src/worktree-contents.js'
+import { inventory } from '../src/git-worktree.js'
+import { until } from './fixtures/tidy-desk.js'
 import { tempDir } from './scratch.js'
 
 /*
@@ -88,6 +90,75 @@ test('a folder that takes longer than any limit goes, and nobody waits for it', 
   } finally { let_go() }
   await removalsSettled()
   assert.deepEqual(names(), [])
+})
+
+/** Holds every look at `tree` at its first read, until it is let go. */
+const holdLook = (t: { mock: typeof mock }, tree: string) => {
+  let letGo = (): void => {}, begun = (): void => {}
+  const readFile = fsPromises.readFile, held = new Promise<void>(resolve => { letGo = resolve }), began = new Promise<void>(resolve => { begun = resolve })
+  t.mock.method(fsPromises, 'readFile', async (...args: Parameters<typeof readFile>) => { if (args[0] === join(tree, '.git')) { begun(); await held } return readFile(...args) })
+  return { letGo, began }
+}
+const under = (folder: string): number => readdirSync(folder, { recursive: true }).length
+
+test('the files of what is gone wait while a worktree is looked at, also half-way through a folder', async t => {
+  // The look of Archive and its batch, and the one of a single Discard and of Storage.
+  for (const [name, lookInto] of [['a look', worktreeContents], ['an inventory', inventory]] as const) await t.test(name, async t => {
+    const { repo, state, worktrees, tree, home, names } = await fixture(t), other = await worktrees.create(repo, { name: 'Other' }), looked = await worktrees.create(repo, { name: 'Looked at' })
+    const look = holdLook(t, looked.path), unlink = fsPromises.unlink
+    // The look begins when the first file of the first folder goes.
+    let looking: Promise<unknown> | undefined
+    t.mock.method(fsPromises, 'unlink', async (path: string) => { await unlink(path); if (path.includes('.hd-removing-')) { looking ??= lookInto(looked.path); await look.began } })
+    await remove(tree.path, { stateDir: state }); await remove(other.path, { stateDir: state })
+    await until('the look', () => !!looking)
+    await new Promise(resolve => setTimeout(resolve, 100))
+    const waiting = names().filter(name => name.startsWith('.hd-removing-')), left = waiting.map(name => under(join(home, name)))
+    assert.equal(waiting.length, 2)
+    await new Promise(resolve => setTimeout(resolve, 400))
+    assert.deepEqual(waiting.map(name => under(join(home, name))), left, 'nothing goes meanwhile')
+    assert.ok(left.every(count => count > FILES / 2), String(left))
+    look.letGo()
+    await looking
+    await removalsSettled()
+    assert.deepEqual(names(), ['looked-at'])
+  })
+})
+
+test('a link in a folder that goes is taken away, and what it leads to stays', async t => {
+  const { base, state, tree, names } = await fixture(t), mine = join(base, 'mine')
+  mkdirSync(mine); writeFileSync(join(mine, 'notes.md'), 'mine')
+  mkdirSync(join(tree.path, 'node_modules')); symlinkSync(mine, join(tree.path, 'node_modules', 'linked')); symlinkSync(join(mine, 'notes.md'), join(tree.path, 'node_modules', 'one'))
+  await remove(tree.path, { stateDir: state })
+  await removalsSettled()
+  assert.deepEqual(names(), [])
+  assert.equal(readFileSync(join(mine, 'notes.md'), 'utf8'), 'mine')
+})
+
+test('what waited to be deleted when the app was quit goes after the next start, which does not wait for it', async t => {
+  const { repo, state, worktrees, tree, home, names } = await fixture(t), trees = [tree, await worktrees.create(repo, { name: 'Second' }), await worktrees.create(repo, { name: 'Third' })]
+  const looked = await worktrees.create(repo, { name: 'Looked at' })
+  // Quit with the first folder half gone and two in the line.
+  assert.equal(spawnSync(process.execPath, ['--input-type=module', '--eval', `
+    import fs from 'node:fs/promises'
+    import { remove } from '${new URL('../src/worktree.js', import.meta.url).href}'
+    const unlink = fs.unlink
+    let gone = 0
+    fs.unlink = async path => { if (gone >= 20) await new Promise(() => {}); await unlink(path); gone++ }
+    const alive = setInterval(() => {}, 1000), end = Date.now() + 20_000
+    for (const path of ${JSON.stringify(trees.map(({ path }) => path))}) await remove(path, { stateDir: ${JSON.stringify(state)} })
+    while (gone < 20 && Date.now() < end) await new Promise(resolve => setImmediate(resolve))
+    process.kill(process.pid, 'SIGKILL')`], { env: process.env, encoding: 'utf8' }).signal, 'SIGKILL')
+  const left = names().filter(name => name.startsWith('.hd-removing-'))
+  assert.equal(left.length, 3)
+  const files = left.map(name => under(join(home, name))).sort((a, b) => a - b)
+  assert.ok(files[0]! < files[1]! && files[1] === files[2], `one half gone, two whole: ${files}`)
+  const look = holdLook(t, looked.path), looking = worktreeContents(looked.path)
+  await look.began
+  assert.deepEqual([...(await finishRemovals(state)).removed].sort(), trees.map(({ path }) => path).sort())
+  assert.equal(names().length, 4, 'the start is through and the files are still there')
+  look.letGo(); await looking
+  await removalsSettled()
+  assert.deepEqual(names(), ['looked-at'])
 })
 
 test('killed after the folder was set aside, before Git’s part: it is put back whole at the next start', async t => {

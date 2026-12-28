@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 
 import { ASSISTANT_PERMISSIONS, ASSISTANT_PERMISSION_WORDS as PERMISSIONS, ASSISTANT_PLACES, MCP_DAILY_STARTS_DEFAULT, type Assistant, type AssistantAsk as Ask, type AssistantMay, type AssistantPage as AskedPage, type AssistantPermission, type AssistantWhere, type McpStartsView, type PhoneLinkState } from '@harnessdesk/protocol'
 
-import { Banner, Button, Checkbox, Chip, CodeText, ConfirmDialog, Dialog, Fieldset, FormStack, InlineParts, NativeSelect, Row, Rows, Section, Text } from '../design'
+import { Banner, Button, Checkbox, Chip, CodeText, ConfirmDialog, Dialog, DialogBoundary, Fieldset, FormStack, InlineParts, NativeSelect, Row, Rows, Section, Text } from '../design'
 import { sanitizeText } from '../lib/sanitize'
 import { fullWhen, shortWhen } from '../lib/when'
 import { useDestinationActive } from '../panels/destination-page'
@@ -92,7 +92,7 @@ export const AssistantAsk = () => {
   // Two questions are never stacked: a phone's is answered first, and this one keeps waiting at the desk.
   if (!ask || phoneAsking(phones)) return null
   // A new question is a new page: what was ticked for the one before does not carry into it.
-  return <AssistantPage key={ask.id} ask={ask} />
+  return <DialogBoundary subject={ask.id} onClose={() => { void store.assistants.refuse(ask.id).catch(() => {}) }}><AssistantPage key={ask.id} ask={ask} /></DialogBoundary>
 }
 
 /** Said on the install page when an assistant asked for it: the source came from there, and the choice does not. */
@@ -120,7 +120,7 @@ export const AssistantProject = () => {
   const { page, asking } = useSyncExternalStore(store.assistants.subscribe, () => store.assistants.state)
   const phones = useSyncExternalStore(store.phone.subscribe, () => store.phone.state)
   if (page?.page !== 'addProject' || asking.length > 0 || phoneAsking(phones)) return null
-  return <ProjectPage key={page.id} page={page} />
+  return <DialogBoundary subject={page.id} onClose={() => { void store.assistants.pageOpened(page.id).catch(() => {}) }}><ProjectPage key={page.id} page={page} /></DialogBoundary>
 }
 
 const ProjectPage = ({ page: { id, folder, show } }: { readonly page: FolderPage }) => {

@@ -111,7 +111,7 @@ it('brings it back with one confirmation when the main checkout has unrelated ig
 })
 
 it('keeps the question open and names an ignored file the main checkout would lose', async () => {
-  const said = 'Ignored files in repo would be overwritten: .env. Move them before trying again.'
+  const said = 'Files in repo would be overwritten: .env. Move them before trying again.'
   const { onClose } = await rig({ refusal: said, mainChanges: { ...CLEAN, ignored: ['.env'], ignoredCount: 1 } })
 
   await act(async () => button('Bring it back')!.click())

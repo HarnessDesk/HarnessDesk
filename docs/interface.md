@@ -192,9 +192,30 @@ raises no lasting notice: the Git pane's conflict bar says it in git's words
 and goes on the next read once nothing is conflicted and no merge,
 cherry-pick or revert is waiting to be concluded; a merge started from the
 Merge dialog says its outcome once, as a passing line, and opens Changes.
-When a checkout, pull or merge finds an ignored local file it would
-overwrite, the action stops and names the path. The same check applies when
-applying or replaying changes.
+When a checkout, pull or merge would write over a file of the person's that Git
+does not track, ignored or not, the action stops and names it. The same check
+applies when applying or replaying changes, stashing, discarding, aborting a
+merge, and committing one whose automatic stash comes back; with
+`submodule.recurse` on it looks inside the submodules too. A file that already
+has the very content Git would write is named like any other. Where a rebase
+cannot tell which files go into a folder renamed on the way, it names the
+folder. Only a hard reset can go on: its dialog names the files, lists them all
+when there are more than five, and its button becomes **Overwrite and reset**.
+A press within the first moments of that question is not taken, nor is a held
+key: a double click on the button before it is no answer. It is a yes to those
+files as they were: one that is new or has changed is asked about again.
+
+When Git sets uncommitted changes aside by itself for a merge, pull or rebase
+and cannot put them back cleanly, the outcome says that they conflicted, names
+the stash that has them and says how to apply it. A merge that landed is a
+success all the same: a Team's merge is saved as one, and that sentence stands
+beside it, on the notice after a merge back, in the Run's answer and in the
+comparison's summary. Nothing drops the stash but the person. A rebase that
+stops says "nothing changed" only after the disk was read again, ignored files
+included.
+
+With `submodule.recurse` on, Pull also moves the submodules to the commits the
+project names, as `git pull` does, and says which it updated and which not.
 
 The bar follows the checkout, not the pane's own verbs: History opened on a
 checkout that is mid-merge — a merge run in a terminal, by an agent, or before
@@ -1247,7 +1268,8 @@ row answers as soon as its folder has been looked into. The
 batch button says "Checking 5 of 40…" until then. One check that hangs holds it for
 five seconds; the others can go then, and the page says which one is left out. Then
 it counts the folders that hold only packages and what a build writes,
-and shows their total size, "at least 28 GB" while some are not measured. It keeps the branches, including their local
+and shows their total size, "at least 28 GB" while some are not measured. A folder that comes into use leaves the number, and an open question,
+within two seconds. It keeps the branches, including their local
 commits. Beside it the page says how many stay and why, the three most common reasons
 first, "10 stay: 5 with an .env, 3
 with uncommitted work, 2 in use"; pressing that shows only those. Each of them
@@ -1259,7 +1281,7 @@ folder would stay. A row is looked into again when a
 turn in its conversation has ended.
 A review holds until something in the folder changes, however long the question
 stays open. Archive looks into each folder again before discarding it, and names any it could
-not discard with the reason. One that another window discarded first counts as discarded. "Discarding 12 of 32…" counts them as they go, and
+not discard with the reason, a reason that several share once. One that could not be read in time is tried once more at the end. One that another window discarded first counts as discarded. "Discarding 12 of 32…" counts them as they go, and
 **Stop** ends the batch after the folders in hand. Nobody has to wait there: the
 batch goes on in any other page, and says at the end how many went. The keyboard
 stays on that one button from Discard to Stop and back. Archiving a
@@ -1547,7 +1569,7 @@ checkout has moved to another branch, the merge leaves it there: the start
 branch only fast-forwards (main is merged into the worktree first when it has
 moved on), **Push** is not offered from a checkout on another branch, and a
 start branch another worktree has checked out is merged there instead.
-If a merge would overwrite an ignored file, the refusal names the file and
+If a merge would overwrite a file Git does not track, the refusal names it and
 keeps the checkouts in place.
 
 **A worktree comes back as a branch.** "Bring it back to the main checkout"
@@ -1559,7 +1581,7 @@ it — the dialog **names those entries**, because `git status` counts none of
 them and a category ("such as an `.env`") is not something a person can copy
 out; a file git never had is said apart from a folder that can be built again.
 It waits while a conversation in the worktree is still working, asked again right before the folder goes. Uncommitted work stops it: the dialog lists the files and offers to ask the agent to commit them.
-If the incoming branch would overwrite an ignored file in the main checkout,
+If the incoming branch would overwrite a file Git does not track in the main checkout,
 the dialog names the file and leaves both checkouts in place. Both checkouts
 also stay in place if Git cannot finish checking the incoming paths.
 If Git refuses the switch after the worktree has been removed, its message says why. The
@@ -2558,10 +2580,8 @@ copies by name with their size. Counts and the sizes known from before are there
 at once. The others are measured one after the other, and the row says "at least"
 until all are known; **Measuring…** is only for when no size is known. **Show in Archive**
 beside the number of kept worktrees opens Settings › Archive at **Kept
-worktrees**. Kept worktrees of removed or
-deleted conversations are listed in path order and stay reachable here through
-**Discard worktree…**, with change counts on hover and the same inventory
-confirmation as Archive. One whose folder could not be put back is listed as well.
+worktrees**, the one place that lists every one that is counted, also of a removed or
+deleted conversation and of an agent that is not on the desk now.
 
 **Clean up inactive conversations** offers 30, 60 or 90 days and **Review…**.
 The review lists clean checkouts and their space, and lists unsaved or ignored
@@ -3309,6 +3329,40 @@ the sidebar's failure state; an automatic retry keeps the conversation working.
 A failed send still reports the result of that action. Inbox rows expand to show
 the complete message text and destination-labelled actions, grouped by day beneath
 Inbox · N new · Mark all read.
+
+## When a part cannot be shown
+
+Something the window cannot draw costs only its own place. **This part couldn’t
+be shown.** stands there with **Try again**, and everything beside it goes on.
+The smallest of three sizes says it: one message, turn or card; one area (the
+sidebar, a conversation, the right panel, a Settings page, what is in a dialog);
+or, last, the whole window, which says **This window couldn’t be shown.** with
+**Reload**. A page whose file is gone after an update offers **Reload** too.
+
+Another conversation or page is tried again by itself, and so is a part whose
+content changes; while an answer streams, those tries come further apart each
+time one fails. A part that is drawn and fails again at once has failed: it is
+good when it has stood for three seconds.
+
+A request that waits on the person never goes away. **This request couldn’t be
+shown.** stands at the top of the conversation with **Try again**, it still counts
+in Needs you, no key or button allows or rejects it, and the composer’s Stop
+stays free. In a Team’s chat it also names who asks and offers **Open
+conversation**, and the next member’s request stands under it. A dialog keeps its
+cross but not the buttons that answer it, and closing it gives the focus back.
+
+The desk’s own question, such as a push, the bars over the composer and **Stop**
+stay when the composer cannot be shown. When a whole conversation cannot, in its
+own pane, in a grid or as a Team’s one member, its question and **Stop** stand
+under the notice.
+
+What was typed stays, in a chat, for the Lead and in a Team, through a fault
+elsewhere and through a reload. A Team’s message comes back with the members it
+is for, and can be sent once the Team’s members are known. It never gets more
+readers than it was written for: a member who has left stays named, as **Alpha ·
+left**, and Send and Enter wait until the person chooses again. The cross takes
+that name off when others remain, and the message is then for those; choosing
+another member takes its place; **Everyone in the Team** is there to be chosen.
 
 ## Type and rhythm
 

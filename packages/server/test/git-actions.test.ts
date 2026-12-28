@@ -139,10 +139,7 @@ test('a merge over untracked files says which files and what to do, not just the
   for (const name of ['one.txt', 'two.txt', 'three.txt']) await writeFile(join(dir, name), `${name} here, untracked\n`)
   await assert.rejects(merge(dir, 'side'), (error: unknown) => {
     assert.ok(error instanceof Error)
-    assert.match(error.message, /^Could not merge side: The following untracked working tree files would be overwritten by merge: /)
-    assert.match(error.message, /one\.txt/)
-    assert.match(error.message, /three\.txt/)
-    assert.match(error.message, /Move, commit or delete those files in the checkout being merged into, then merge again\.$/)
+    assert.match(error.message, /^Files in .* would be overwritten: one\.txt, three\.txt, two\.txt\. Move them before trying again\.$/)
     return true
   })
   // Refused, not half-done: the files are as they were.
@@ -801,7 +798,7 @@ for (const collides of [false, true]) test(collides
   const incoming = await treeOf(`040000 tree ${subtree}`, collides ? `100644 blob ${blob}\t.env\n` : '')
 
   const checked = assertIgnoredFilesPreserved(dir, [incoming])
-  if (collides) await assert.rejects(checked, /Ignored files .* would be overwritten: \.env\./)
+  if (collides) await assert.rejects(checked, /Files in .* would be overwritten: \.env\./)
   else await checked
   assert.equal(await readFile(join(dir, '.env'), 'utf8'), 'local settings\n')
 })
@@ -1026,9 +1023,9 @@ test('merge returns the destination commit even when another checkout changes HE
 for (const move of ['checkout before merge', 'reset after merge'] as const) {
   test(`merge captures its receipt before a competing ${move}`, async () => {
     const dir = await seedRepo()
-    const initial = 'a'.repeat(40)
-    const merged = 'b'.repeat(40)
-    const other = 'c'.repeat(40)
+    // Real commits with nothing in them to write: the look at the checkout is not scripted.
+    const initial = await sha(dir, 'HEAD')
+    const [merged, other] = await Promise.all(['merged', 'other'].map(async (name) => (await git(dir, 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', name)).trim())) as [string, string]
     let branch: string | null = 'main'
     let current = initial
     const refs = new Map([['main', initial]])
@@ -1066,6 +1063,8 @@ for (const move of ['checkout before merge', 'reset after merge'] as const) {
         }
         return ''
       }
+      // Nothing is configured here; Git says so with exit code 1.
+      if (args[0] === 'config') throw Object.assign(new Error('unset'), { code: 1 })
       throw new Error(`Unexpected Git command: ${args.join(' ')}`)
     })
     try {

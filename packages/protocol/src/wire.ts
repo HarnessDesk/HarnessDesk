@@ -521,11 +521,19 @@ export interface FlowBranchWork {
   readonly base: string
 }
 
+/** A merge that is on its branch. */
+export interface LandedMerge {
+  readonly branch: string
+  readonly commit: string
+  /** Said beside the success: the person's own uncommitted changes did not go back, where they are kept, and how to get them. */
+  readonly note?: string
+}
+
 export interface GitMergeOutcome {
   readonly summary: string
   readonly conflicts: readonly string[]
   /** The destination and commit observed by the completed merge itself. */
-  readonly merged?: { readonly branch: string; readonly commit: string }
+  readonly merged?: LandedMerge
   /**
    * A merge that stopped on its conflicts, as it stopped: the branch it was
    * made on and its `MERGE_HEAD`. An abort names it, so a stale button cannot
@@ -700,13 +708,18 @@ export interface StorageCleanupPreview {
   readonly cleanBytes: number
   readonly inventoryToken: string
 }
+/** A conversation that keeps a kept worktree in use. */
+export interface KeptWorktreeUser {
+  readonly runtime: RuntimeId
+  readonly sessionId: SessionId
+  readonly title: string | null
+  readonly archived: boolean
+  readonly runs?: RunsUnseen
+}
+/** A kept worktree, by a conversation it was kept for. One that several used is there for each. */
 export interface StorageKeptWorktree extends StorageConversation {
   readonly title: string | null
   readonly path: string
-  /** Where its folder stands instead, when it could not be put back at `path`. */
-  readonly aside?: string
-  readonly changes?: WorktreeChanges
-  readonly reason?: string
 }
 export interface StorageCleanupResult {
   readonly removed: number
@@ -825,6 +838,8 @@ export type WorktreeMergeBack =
       /** False when `base` is not the branch `root` has checked out, so pushing it from there is not offered. */
       readonly pushable?: boolean
       readonly summary: string
+      /** As in `LandedMerge`. */
+      readonly note?: string
     }
   | { readonly kind: 'conflicts'; readonly base: string; readonly conflicts: readonly string[]; readonly summary: string }
 
@@ -2132,7 +2147,10 @@ export interface HostMethods {
   'history/status': { params: { readonly runtime: RuntimeId }; result: HistoryImportState | null }
   'history/removeImported': { params: { readonly runtime: RuntimeId }; result: { readonly removed: number } }
   'storage/usage': { params: Record<string, never>; result: StorageUsage }
+  /** Every kept worktree `storage/usage` counts, also of a conversation that is gone or of an agent that is not on the desk now. */
   'storage/kept': { params: Record<string, never>; result: readonly StorageKeptWorktree[] }
+  /** How many folders of worktrees that are gone still have files to delete. */
+  'storage/deletionsWaiting': { params: Record<string, never>; result: number }
   'storage/cleanupPreview': { params: StorageCleanupParams; result: StorageCleanupPreview }
   'storage/cleanup': { params: StorageCleanupParams & { readonly includeDirty: boolean; readonly inventoryToken: string }; result: StorageCleanupResult }
   'history/clearCached': { params: Record<string, never>; result: { readonly count: number; readonly bytes: number } }
@@ -2339,12 +2357,17 @@ export interface HostMethods {
        * The conversations that keep it in use, by the name the list has for them. One on the lists can be opened; what
        * an `archived` one still runs can be stopped. `runs` is absent while one is only open on it.
        */
-      readonly usedBy: readonly { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly title: string | null; readonly archived: boolean; readonly runs?: RunsUnseen }[]
+      readonly usedBy: readonly KeptWorktreeUser[]
       /** Nothing uses it but terminals that wait at their prompt. `goes`: closing them takes the folder away too, as Archive would. */
       readonly terminal?: { readonly goes: boolean }
       /** Present only when the folder is eligible for batch discard. It says what was seen, and holds until that has changed on the disk. */
       readonly stamp: string | null
     }
+  }
+  /** The kept worktrees that are in use right now, by the rule of the review. It reads no folder and waits for nothing. */
+  'session/keptWorktreesInUse': {
+    params: Record<string, never>
+    result: readonly { readonly path: string; readonly usedBy: readonly KeptWorktreeUser[] }[]
   }
   /** The kept worktrees whose folder could not be put back at `path`, and where each stands. */
   'session/worktreesAside': {
@@ -3205,7 +3228,7 @@ export interface HostMethods {
   /** The person confirmed the revision and destination shown on the finished Run. */
   'flow/branch-work/merge': {
     params: FlowBranchWork & { readonly run: string }
-    result: { readonly branch: string; readonly commit: string }
+    result: LandedMerge
   }
   /** The frozen outcomes and observed evidence that opened a person card. */
   'flow/person-card': {
@@ -3734,7 +3757,8 @@ export interface HostMethods {
    */
   'git/commitAll': {
     params: { readonly root: string; readonly message: string; readonly paths?: readonly string[] }
-    result: { readonly sha: string }
+    /** `note` says where edits are that Git set aside for the merge and could not put back. */
+    result: { readonly sha: string; readonly note?: string }
   }
   /** Stages the named files — a new file, an edit or a deletion — and nothing else. Paths are repository-relative. */
   'git/stage': { params: { readonly root: string; readonly paths: readonly string[] }; result: null }
@@ -3796,10 +3820,14 @@ export interface HostMethods {
   'git/deleteTag': { params: { readonly root: string; readonly name: string }; result: null }
   /**
    * Moves the current branch to a commit. `hard` erases uncommitted work;
-   * the dialog that sends it says so in red and asks again.
+   * the dialog that sends it says so in red and asks again. A hard reset that
+   * would replace files Git does not track is refused with
+   * `ignoredFilesInTheWay`: `data.files` names every one, and `data.seen` sent
+   * back as `overwriteIgnored` is the person's yes to exactly those as they
+   * were. One that is new or has changed asks again.
    */
   'git/reset': {
-    params: { readonly root: string; readonly to: string; readonly mode: GitResetMode }
+    params: { readonly root: string; readonly to: string; readonly mode: GitResetMode; readonly overwriteIgnored?: string }
     result: null
   }
   /** Reverts one commit (a merge against its first parent); conflicts stay, named. */

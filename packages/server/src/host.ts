@@ -1024,8 +1024,12 @@ export interface AccountFactory {
   /** Undo a failed allocation after setup or commit, without touching its competitor. */
   rollbackAdd?(runtime: AgentRuntime): Promise<void>
   remove(runtime: RuntimeId): Promise<void>
-  /** Persist first; finish cleanup only after the exact owner has stopped. */
-  prepareRemove?(runtime: AgentRuntime): (((purge: boolean, stopped: boolean) => void) & { rollback?: () => void }) | null
+  /**
+   * Persist first; finish cleanup only after the exact owner has stopped.
+   * `clears` says the account's folder is to be cleared then, so that a desk
+   * that ends in between can finish it at its next start.
+   */
+  prepareRemove?(runtime: AgentRuntime, clears?: boolean): (((purge: boolean, stopped: boolean) => void) & { rollback?: () => void }) | null
   /**
    * Who this account is signed in as, as a string the host only ever compares
    * with another of its own. Opaque on purpose: what makes two credentials the
@@ -1898,7 +1902,7 @@ export class Host {
       undefined,
       path => this.registry.all().some(({ session, live }) => live !== null &&
         pathWithin(path, canonicalPath(session.cwd))),
-      { idle: path => this.#stillRunning.terminalsIdle(path), closingTakesFolder: () => archiveWorktreeOf(this.#state.state.preferences) !== 'keep' })
+      { idle: async path => await this.#stillRunning.idleTerminals(path) !== null, closingTakesFolder: () => archiveWorktreeOf(this.#state.state.preferences) !== 'keep' })
     this.#storage = new Storage(this.#sessionIndex, this.#state.directory, usage => this.#push({ method: 'storage/usageChanged', params: usage }))
     this.#reviewBase = new ReviewBase(this.#sessionIndex)
     this.#sessionIndexRepos = new SessionIndexRepos(this.#sessionIndex, { savedFolder: cwd => {
@@ -5265,7 +5269,8 @@ export class Host {
     for (const one of await filesSetAside(this.#state.directory)) await this.#tellFileSetAside(one)
     for (const { what, file, since, error } of await filesUnreadable(this.#state.directory)) {
       // Triggers say it themselves, with what it means for them.
-      if (basename(file) !== TRIGGER_PREFERENCES_FILE) await this.#keepFileNotice('unreadable', file, since, `${what} could not be read.`, error.message)
+      const name = basename(file)
+      if (name !== TRIGGER_PREFERENCES_FILE) await this.#keepFileNotice('unreadable', file, since, `${what} could not be read.`, error.message)
     }
   }
 
@@ -12306,8 +12311,10 @@ export class Host {
   #worktreeTurn(record: SessionRecord, now: 'started' | 'ended'): void {
     const tree = this.#presentWorktree(record)
     if (now === 'started') { if (tree) this.#listedWorktrees.turnStarted(tree); return }
-    const shared = tree && this.registry.all().some(other => other !== record && isBusy(other.session) &&
-      this.#presentWorktree(other)?.path === tree.path)
+    const shared = tree && this.registry.all().some(other => {
+      const its = other !== record && isBusy(other.session) ? this.#presentWorktree(other) : null
+      return its !== null && samePath(its.path, tree.path)
+    })
     const root = tree?.root ?? this.#sessionIndex.get(record.runtime, record.session.id)?.repo?.root
     // The last conversation to end its turn in a worktree is the one that asks.
     const asked = tree && !shared ? this.#listedWorktrees.turnEnded(tree) : root ? this.#listedWorktrees.settled(root) : null
@@ -18599,7 +18606,7 @@ export class Host {
     const identity = accounts.identityOf?.(runtime.info) ?? null
     const forgetOnly = slot.forgetUnknown === true && identity === null
     const source = this.#runtimeSources.get(String(id)) ?? runtime
-    const finish = accounts.prepareRemove?.(source) ?? null
+    const finish = accounts.prepareRemove?.(source, !forgetOnly) ?? null
     if (slot.forgetUnknown && !finish) throw new Error('This account no longer has its registered owner.')
     // A gateway account has no vendor session to end — its credential is ours
     // to destroy. The gateway process goes first, so nothing is left holding

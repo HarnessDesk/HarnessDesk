@@ -1,6 +1,6 @@
 import { escapeControls, terminalInputShown } from '../lib/escape-controls'
 import { TYPED_THROUGH_MS, TYPING, useApprovalKeys } from './use-approval-keys'
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 
 import { declinedWithReason, networkDestination, splitSessionKey, TYPED_ANSWER_MAX, type ActionSentencePart, type Approval, type ApprovalOption } from '@harnessdesk/protocol'
 
@@ -24,6 +24,7 @@ import {
   ApprovalReason,
   Button,
   CodeText,
+  FaultBoundary,
   ComposerChip,
   ComposerChips,
   DisclosureChevron,
@@ -328,6 +329,17 @@ const UserInputBody = ({
 /** The reason typed for a deny still on its way, by request: a request that comes back brings its words with it. */
 const unsentReasons = new WeakMap<AppSnapshot['approvals'][number], string>()
 
+interface ApprovalsProps {
+  requester?: { name: string; mark?: ReactNode; open: () => void }
+  /** Told when the request in front cannot be drawn, and when it can again. */
+  onFault?: (held: boolean) => void
+  /** Gateway questions are rendered in the conversation's existing dock. */
+  gatewayOnly?: boolean
+  placement?: 'overlay' | 'docked'
+  /** Docked only: explicitly transfer focus when replacing a focused control. Inline chat leaves this false. */
+  takeFocus?: boolean
+}
+
 /**
  * Rendered inside a pane, for that pane's conversation only: an approval
  * belongs to the agent that asked, and the dialog sits over its transcript so
@@ -344,18 +356,8 @@ const unsentReasons = new WeakMap<AppSnapshot['approvals'][number], string>()
  * visible and leaves that false. For a caller replacing a focused composer,
  * a key already on its way from that sentence is not an answer (`TYPED_THROUGH_MS`).
  */
-export const Approvals = ({ placement = 'overlay', takeFocus = false, requester, gatewayOnly = false }: {
-  requester?: { name: string; mark?: ReactNode; open: () => void }
-  /** Gateway questions are rendered in the conversation's existing dock. */
-  gatewayOnly?: boolean
-  placement?: 'overlay' | 'docked'
-  /** Docked only: explicitly transfer focus when replacing a focused control. Inline chat leaves this false. */
-  takeFocus?: boolean
-} = {}) => {
-  const store = useStore()
-  const { approvals, contributions, home, sessions, workspace } = useSnapshot()
-  const sentences = useMemo(() => toolSentences(contributions), [contributions])
-  const runtime = useRuntime()
+export const Approvals = ({ placement = 'overlay', takeFocus = false, requester, onFault, gatewayOnly = false }: ApprovalsProps = {}) => {
+  const { approvals } = useSnapshot()
   const key = useSessionKey()
   /* The focused pane, or the main area's while a side panel holds the focus (#2382). */
   const focused = useAnswersApprovalKeys()
@@ -371,6 +373,65 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
     }),
     [approvals, key, gatewayOnly, placement, handoffsShown],
   )
+  /* Until when a key reaching a card that took the focus mid-sentence is
+     still the sentence's. Focus alone cannot tell the two apart — the
+     keystroke in flight lands on the card exactly as a deliberate one does —
+     so this is the one window it cannot close; a press on the card itself
+     is deliberate and closes it at once. Both times are kept outside the
+     card, so one drawn in place of a card that broke knows them too. */
+  const typedThrough = useRef(0)
+  /* When the person last typed into a field: a dialog can open in the middle of
+     any sentence, not only the composer's. */
+  const lastTyped = useRef(0)
+  useEffect(() => {
+    const typing = (event: KeyboardEvent): void => {
+      if (event.key.length !== 1) return
+      const now = Date.now()
+      if (event.target instanceof Element && event.target.closest(TYPING)) lastTyped.current = now
+      // The sentence goes on in the moment between one card and the next, where no card is up to see its keys.
+      if (now < typedThrough.current) typedThrough.current = now + TYPED_THROUGH_MS
+    }
+    window.addEventListener('keydown', typing, true)
+    return () => window.removeEventListener('keydown', typing, true)
+  }, [])
+  const request = mine[0]
+  /* A request that cannot be drawn is still a request: it keeps its turn in
+     the queue, and nothing on it answers. Since it cannot be refused either,
+     the composer's Stop is the one way on, so the card keeps clear of it. */
+  return (
+    <FaultBoundary part="approval" subject={request && `${key}:${request.approval.id}`} content={request} onFault={onFault} fallback={({ label, again }) => request && (
+      <ApprovalDialog
+        title="This request couldn’t be shown."
+        icon={<AlertIcon />}
+        queue={mine.length > 1 ? `1 of ${mine.length}` : undefined}
+        focused={placement === 'docked' ? takeFocus : focused}
+        focusKey={request.approval.id}
+        actions={[{ id: 'again', label, placement: 'safe', onSelect: again }]}
+        placement={placement}
+        clearComposer
+      >{requester && <Requester {...requester} />}</ApprovalDialog>
+    )}>
+      <ApprovalCard placement={placement} takeFocus={takeFocus} requester={requester} mine={mine} focused={focused} typedThrough={typedThrough} lastTyped={lastTyped} />
+    </FaultBoundary>
+  )
+}
+
+/** Who asks, where the card stands among several agents. */
+const Requester = ({ name, mark, open }: NonNullable<ApprovalsProps['requester']>) => (
+  <ApprovalMeta label={mark ? <>{mark}<span className="sr-only">From</span></> : 'From'} kind="person"><Text>{sanitizeText(name)}</Text><Button variant="link" size="inline-link" onClick={open}>Open conversation</Button></ApprovalMeta>
+)
+
+const ApprovalCard = ({ placement, takeFocus, requester, mine, focused, typedThrough, lastTyped }: Required<Pick<ApprovalsProps, 'placement' | 'takeFocus'>> & Pick<ApprovalsProps, 'requester'> & {
+  readonly mine: AppSnapshot['approvals']
+  readonly focused: boolean
+  readonly typedThrough: RefObject<number>
+  readonly lastTyped: RefObject<number>
+}) => {
+  const store = useStore()
+  const { contributions, home, sessions, workspace } = useSnapshot()
+  const sentences = useMemo(() => toolSentences(contributions), [contributions])
+  const runtime = useRuntime()
+  const key = useSessionKey()
   const request = mine[0]
   const approval = request?.approval
   const TITLES = titles(runtime.presentation.name)
@@ -412,26 +473,6 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
   const sendBlocked = isQuestion && answerSendBlocked(approval, pendingAnswer, imageInput)
   const scope = useRef<HTMLDivElement>(null)
   const docked = placement === 'docked'
-  /* Until when a key reaching a card that took the focus mid-sentence is
-     still the sentence's. Focus alone cannot tell the two apart — the
-     keystroke in flight lands on the card exactly as a deliberate one does —
-     so this is the one window it cannot close; a press on the card itself
-     is deliberate and closes it at once. */
-  const typedThrough = useRef(0)
-  /* When the person last typed into a field: a dialog can open in the middle of
-     any sentence, not only the composer's. */
-  const lastTyped = useRef(0)
-  useEffect(() => {
-    const typing = (event: KeyboardEvent): void => {
-      if (event.key.length !== 1) return
-      const now = Date.now()
-      if (event.target instanceof Element && event.target.closest(TYPING)) lastTyped.current = now
-      // The sentence goes on in the moment between one card and the next, where no card is up to see its keys.
-      if (now < typedThrough.current) typedThrough.current = now + TYPED_THROUGH_MS
-    }
-    window.addEventListener('keydown', typing, true)
-    return () => window.removeEventListener('keydown', typing, true)
-  }, [])
   useLayoutEffect(() => {
     // With no card up the time stands, for one that opens in the same breath.
     if (!approval) return
@@ -657,7 +698,7 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
       /* A grant of browser access has no default answer: every answer is drawn alike (blind test K13). */
       emphasis={approval.type === 'permission' && approval.browser && approval.browser.kind !== 'handoff' ? 'even' : 'primary'}
     >
-          {requester && <ApprovalMeta label={requester.mark ? <>{requester.mark}<span className="sr-only">From</span></> : 'From'} kind="person"><Text>{sanitizeText(requester.name)}</Text><Button variant="link" size="inline-link" onClick={requester.open}>Open conversation</Button></ApprovalMeta>}
+          {requester && <Requester {...requester} />}
           {approval.extraGrants?.map((fact, index) => <div key={`grant-${index}`}><ApprovalReason>{sanitizeText(fact.label)}</ApprovalReason><ApprovalCode>{sanitizeText(fact.value)}</ApprovalCode></div>)}
           {approval.type === 'command' && (
             <CommandBody

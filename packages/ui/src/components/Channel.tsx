@@ -13,7 +13,7 @@ import type {
 
 import { useSnapshotSelector, useStore } from '../state/context'
 import type { AppSnapshot } from '../state/store'
-import { Button, ChannelMessage, ChannelNotice, ChannelSignal, PersonFace, ChannelDayDivider } from '../design'
+import { Button, FaultBoundary, ChannelMessage, ChannelNotice, ChannelSignal, PersonFace, ChannelDayDivider } from '../design'
 import { brandForRuntime } from '../lib/brands'
 import { Markdown } from './Markdown'
 import { sanitizeText } from '../lib/sanitize'
@@ -390,7 +390,7 @@ export const ChannelStream = memo(function ChannelStream({
           <ChannelDayDivider key={`day-${row.entry.at}`} label={dayLabel(row.entry.at)} />,
         )
       }
-      nodes.push(
+      nodes.push(<FaultBoundary key={row.entry.id} part="message" subject={row.entry.id} content={row.entry}>{() =>
         row.kind === 'notice' ? (
           <ChannelNotice
             key={row.entry.id}
@@ -455,7 +455,7 @@ export const ChannelStream = memo(function ChannelStream({
                 }
               : {})}
           />
-        ),
+        )}</FaultBoundary>,
       )
     }
     return nodes

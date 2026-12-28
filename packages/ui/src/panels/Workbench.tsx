@@ -20,7 +20,7 @@ import {
 
 import { MainDestination, FRAME, FixedShell, ShellNoticeHost, FixedPanelFrame, FixedPanelBody, FixedToolLayer, TerminalShellTabs, Button, EmptyState, ToolBody, ToolBodySections, ToolFooterProvider, ToolFooterScope, ToolFooterOutlet, WorkbenchRail, WorkbenchScrim, useEscapeSurface } from '../design'
 import { ArrowLeftIcon, CommentIcon, CrossIcon, ExpandIcon, PanelRightIcon, SettingsIcon, SwapIcon, TerminalIcon } from '../components/Icons'
-import { Chip, DockPanel, DockPanelBody, PanelSeam } from '../design'
+import { Chip, DockPanel, DockPanelBody, FaultBoundary, PanelSeam } from '../design'
 import { indexedSessionLabel, markOpeningCut } from '../lib/sessions'
 import { transcriptKeyboardFocus } from '../lib/transcript-focus'
 import { dismissOverlays } from '../design'
@@ -332,7 +332,7 @@ export const Workbench = ({ sidebar, suspended = false, pages, pageActive = fals
           <Button ref={closeChat} variant="ghost" size="icon-sm" aria-label={pageActive ? 'Close pane' : 'Close Chat'} title={pageActive ? 'Close pane' : 'Close Chat'}
             onClick={() => pageActive ? store.toggleWorkPanel() : setHiddenChat(subject)}><CrossIcon size={16} /></Button>
         </> : undefined}><ShellNoticeHost ref={mainRef} />{!(pageActive && workbench.navigation.current.kind === 'dashboard') && <NoticeStripFallback area="main" />}<MainDestination page={pageActive} heading={workHeading} work={<KeyboardHereContext.Provider value={pageActive ? false : null}><Panes /></KeyboardHereContext.Provider>} pages={<PageRailHost value>{pages}</PageRailHost>} /></FixedPanelBody></div>}
-      rail={<RailLeaveProvider value={leaveRail}>{pageActive ? <PageRail owner={pageOwner} drawn={railOpen} /> : <WorkRail drawn={railOpen} />}</RailLeaveProvider>}
+      rail={<RailLeaveProvider value={leaveRail}><FaultBoundary part="details" size="area" subject={pageActive ? pageOwner : subject} content={snapshot.sessions}>{pageActive ? <PageRail owner={pageOwner} drawn={railOpen} /> : <WorkRail drawn={railOpen} />}</FaultBoundary></RailLeaveProvider>}
       right={<RailBesideContext.Provider value={railOpen && !(paneActive && rightPanelOverlay)}><RightWorkActive.Provider value={paneActive}><RightPanel expandPane={expandPane} expanded={expanded} pageActive={pageActive}
         restoreChat={chatHidden ? restoreChat : undefined} restoreChatRef={showChat} /></RightWorkActive.Provider></RailBesideContext.Provider>} bottom={null}>
       {narrow && <WorkbenchScrim className={styles.scrim} {...(floating ? { 'data-open': '' } : {})} aria-hidden
@@ -506,6 +506,7 @@ const RightPanel = ({ expandPane, expanded, pageActive, restoreChat, restoreChat
         </PaneProvider>
       )}
 
+      <FaultBoundary part="right-panel" size="area" subject={adjacent?.key ?? `${subject}:${intent?.tool}`} content={snapshot.sessions}>
       {adjacent ? <AdjacentPanel /> : <div data-shell-tool-bodies id={panelId} role={empty ? 'region' : 'tabpanel'} aria-label={empty ? 'Tools' : title} aria-labelledby={!empty && intent && drawn ? panelId + '-' + intent.tool : undefined}>
         {empty && drawn && <EmptyState fill title="No open tabs"><Button variant="outline" size="sm" onClick={() => store.chooseWorkTool('terminal')}><TerminalIcon />Open Terminal</Button></EmptyState>}
         <div className={styles.layer} {...(terminal || empty ? { 'data-hidden': '', inert: true } : {})}>
@@ -514,6 +515,7 @@ const RightPanel = ({ expandPane, expanded, pageActive, restoreChat, restoreChat
         </div>
         <div className={styles.layer} {...(terminal && drawn ? {} : { 'data-hidden': '', inert: true })}><BottomPanel drawn={drawn && terminal} /></div>
       </div>}
+      </FaultBoundary>
     </FixedPanelFrame>
   </>
 }

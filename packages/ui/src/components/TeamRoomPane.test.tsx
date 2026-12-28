@@ -61,8 +61,10 @@ import { emptyFindingsState } from '../lib/findings'
 
 /* The real conversation is the app's largest component and needs a live host;
    what this surface owes it is a scope, so the double reports the scope. */
+const undrawable = vi.hoisted(() => ({ parts: new Set<string>() }))
 vi.mock('./Conversation', () => ({
   Conversation: ({ header = true, teamMenuOwner }: { header?: boolean; teamMenuOwner?: string }) => {
+    if (undrawable.parts.has('conversation')) throw new TypeError('no')
     const pane = usePane()
     useTopBar(pane?.paneId ?? '', { place: `Member ${String(pane?.sessionKey)}`, more: () => <span>Member actions</span> }, header && pane !== null)
     useTopBarMore(teamMenuOwner ?? '', () => <span>Member actions</span>, Boolean(teamMenuOwner))
@@ -88,6 +90,8 @@ let root: Root
 // by TopBar's measurement tests and frame-contract, not the body rig's viewport.
 let restoreBarGeometry = () => {}
 beforeEach(() => {
+  // Words one test left in the box are not the next one's.
+  sessionStorage.clear()
   const bounds = HTMLElement.prototype.getBoundingClientRect
   const geometry = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
     if (this.matches('[data-topbar-title]')) return new DOMRect(0, 0, FRAME.bar.titleMin, FRAME.bar.height)
@@ -436,6 +440,115 @@ const type = (box: HTMLTextAreaElement, text: string): void => {
   setter.call(box, text)
   box.dispatchEvent(new Event('input', { bubbles: true }))
 }
+
+it('gives back the message being written after the window reloads', async () => {
+  sessionStorage.clear()
+  await render(rig().store)
+  await act(async () => row('Chat').click())
+  act(() => type(container.querySelector('textarea')!, 'Half a sentence'))
+  window.dispatchEvent(new Event('pagehide'))
+  act(() => root.unmount())
+  root = createRoot(container)
+  await render(rig().store)
+  await act(async () => row('Chat').click())
+  expect(container.querySelector('textarea')!.value).toBe('Half a sentence')
+  act(() => type(container.querySelector('textarea')!, ''))
+  window.dispatchEvent(new Event('pagehide'))
+})
+
+const TWO_SEATS = ['alpha', 'beta'].map((id, index) => ({ id, session: index ? { runtime: 'claude', sessionId: 'k1' } : { runtime: 'codex', sessionId: 'c1' },
+  agent: { name: index ? 'Beta' : 'Alpha' }, openedAt: index + 1, closed: null })) as unknown as GoalView['members']
+
+for (const reloaded of [false, true]) it(`keeps a message for one member from the others when that Seat closes ${reloaded ? 'during a reload' : 'while the person looks elsewhere'}`, async () => {
+  sessionStorage.clear()
+  const first = rig([], undefined, { members: [] }, { ...GOAL, members: TWO_SEATS }).store
+  await render(first)
+  await act(async () => row('Chat').click())
+  act(() => audience().click())
+  act(() => menuRow('Alpha').click())
+  act(() => type(container.querySelector('textarea')!, 'Delete the old ledger'))
+  if (reloaded) window.dispatchEvent(new Event('pagehide'))
+  act(() => root.unmount())
+  root = createRoot(container)
+  const closed = [{ ...TWO_SEATS[0]!, closed: { at: 9, why: 'released' } }, TWO_SEATS[1]!] as unknown as GoalView['members']
+  const later = reloaded ? rig([], undefined, { members: [] }, { ...GOAL, members: closed }).store : first
+  if (!reloaded) {
+    const now = { ...first.getSnapshot(), goals: new Map([[ROOM, { ...GOAL, members: closed }]]) } as AppSnapshot
+    Object.assign(first, { getSnapshot: () => now })
+  }
+  await render(later)
+  await act(async () => row('Chat').click())
+  const field = container.querySelector('textarea')!
+  expect(field.value).toBe('Delete the old ledger')
+  expect(audience().textContent).toContain('Alpha')
+  expect(container.textContent).toContain('Alpha has left this Team. Choose who this message is for.')
+  expect(container.querySelector<HTMLButtonElement>('[data-slot="composer-send"]')!.disabled).toBe(true)
+  await act(async () => { field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })) })
+  expect(later.teamPost).not.toHaveBeenCalled()
+  expect(later.teamHandout).not.toHaveBeenCalled()
+  sessionStorage.clear()
+})
+
+it('says who asks when a request cannot be drawn, opens that conversation, and shows the next request too', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const options = [{ id: 'yes', label: 'Allow', intent: 'approve' }, { id: 'no', label: 'Reject', intent: 'deny' }]
+  const { store } = rig()
+  const now = { ...store.getSnapshot(), approvals: [
+    { key: sessionKey('codex', 'c1'), approval: { id: 'a1', type: 'fileChange', changes: null, options } },
+    { key: sessionKey('claude', 'k1'), approval: { id: 'a2', type: 'command', kind: 'shell', command: 'make test', cwd: '/repo', options } },
+  ] as never }
+  Object.assign(store, { getSnapshot: () => now })
+  await render(store)
+  await act(async () => row('Chat').click())
+  const cards = [...container.querySelectorAll<HTMLElement>('[data-slot="approval-card"]')]
+  expect(cards).toHaveLength(2)
+  expect(cards[0]!.textContent).toContain('This request couldn’t be shown.')
+  expect(cards[0]!.textContent).toContain('Codex')
+  expect([...cards[0]!.querySelectorAll('button')].map(one => one.textContent)).toEqual(['Open conversation', 'Try again'])
+  expect(cards[1]!.textContent).toContain('make test')
+  expect([...cards[1]!.querySelectorAll('button')].some(one => one.textContent!.startsWith('Allow'))).toBe(true)
+  await act(async () => cards[0]!.querySelector('button')!.click())
+  expect(container.querySelector('[data-testid="conversation"]')?.textContent).toContain(String(sessionKey('codex', 'c1')))
+})
+
+for (const reading of [false, true]) it(`${reading ? 'offers a way down to' : 'scrolls to'} the next request, which comes under the one that cannot be drawn`, async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const options = [{ id: 'yes', label: 'Allow', intent: 'approve' }]
+  const good = { key: sessionKey('claude', 'k1'), approval: { id: 'a2', type: 'command', kind: 'shell', command: 'make test', cwd: '/repo', options } }
+  const { store } = rig()
+  let now = store.getSnapshot()
+  Object.assign(store, { getSnapshot: () => now })
+  const ask = async (...approvals: unknown[]) => { now = { ...now, approvals: approvals as never }; await render(store) }
+  await render(store)
+  await act(async () => row('Chat').click())
+  const stream = container.querySelector<HTMLDivElement>('[data-slot="room-stream"]')!
+  Object.defineProperty(stream, 'clientHeight', { value: 400, configurable: true })
+  Object.defineProperty(stream, 'scrollHeight', { get: () => 1000 + 100 * stream.querySelectorAll('[data-slot="approval-card"]').length, configurable: true })
+  await ask({ key: sessionKey('codex', 'c1'), approval: { id: 'a1', type: 'fileChange', changes: null, options } })
+  expect(stream.scrollTop).toBe(1100)
+  if (reading) {
+    stream.scrollTop = 120
+    act(() => stream.dispatchEvent(new Event('scroll', { bubbles: true })))
+  }
+  await ask(...now.approvals, good)
+  expect(stream.querySelectorAll('[data-slot="approval-card"]')).toHaveLength(2)
+  expect(stream.scrollTop).toBe(reading ? 120 : 1200)
+  expect([...container.querySelectorAll('button')].some(one => one.textContent === 'Approval waiting')).toBe(reading)
+})
+
+it('keeps one member’s request when that member’s conversation cannot be drawn', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const { store } = rig()
+  const now = { ...store.getSnapshot(), approvals: [{ key: sessionKey('codex', 'c1'), approval: { id: 'a1', type: 'command', kind: 'shell', command: 'make test', cwd: '/repo', options: [{ id: 'yes', label: 'Allow', intent: 'approve' }] } }] as never }
+  Object.assign(store, { getSnapshot: () => now })
+  undrawable.parts.add('conversation')
+  try {
+    await render(store)
+    await act(async () => row('Codex').click())
+    expect(container.querySelector('[data-slot="fault"]')?.textContent).toBe('This part couldn’t be shown.Try again')
+    expect(container.querySelector('[data-slot="approval-dialog-scope"] [role="dialog"]')?.textContent).toContain('make test')
+  } finally { undrawable.parts.clear() }
+})
 
 /* The audience anchor, and the menu it opens. The menu is portalled to the
    body — a fixed panel inside an overflowing pane is a panel with a scrollbar
@@ -1058,7 +1171,7 @@ it('a post goes to the conversation the audience names', async () => {
   expect(store.teamHandout).not.toHaveBeenCalled()
 })
 
-it('an agent that leaves the board leaves the rail and the audience', async () => {
+it('an agent that leaves the board leaves the rail, and a message for it waits for another choice', async () => {
   const { store, leaves } = rig()
   await render(store)
   await act(async () => row('Chat').click())
@@ -1068,20 +1181,17 @@ it('an agent that leaves the board leaves the rail and the audience', async () =
   act(() => menuRow('Codex').click())
   expect(audience().textContent).toContain('Codex')
 
-  // Codex ends its session. Both places that named it must stop naming it —
-  // a rail still listing an agent that has gone is a room you cannot trust,
-  // and an audience holding it is a message with nowhere to land.
+  // Codex ends its session. A rail still listing an agent that has gone is a
+  // room you cannot trust; the audience says it has gone, and does not widen.
   leaves(CODEX)
   await render(store)
 
   expect(memberList().querySelectorAll('[data-slot="list-row"]')).toHaveLength(1)
   expect(container.textContent).not.toContain('API migration — Codex')
   expect(() => row('API migration')).toThrow()
-  /* Back to everyone rather than to a name that has gone. The chip goes with
-     it: an audience the reader can still see but the host cannot reach is the
-     one state this guard exists to prevent. */
-  expect(audience().textContent).toContain('Everyone')
-  expect(container.querySelector('[data-slot="composer-chip"]')).toBeNull()
+  expect(audience().textContent).toContain('Codex')
+  expect(container.querySelector('[data-slot="composer-chip"]')?.textContent).toBe('Codex · left')
+  expect(container.querySelector<HTMLButtonElement>('[data-slot="composer-send"]')!.disabled).toBe(true)
 })
 
 /* ---------------------------------------------------------------------------
@@ -5417,7 +5527,7 @@ it('shows where the finished work stays and merges only after confirmation', asy
   let merged = false
   const merge = vi.fn().mockRejectedValueOnce(new Error('The destination moved.')).mockImplementationOnce(async () => {
     merged = true
-    return { branch: 'main', commit: work.revision }
+    return { branch: 'main', commit: work.revision, note: 'Your own changes are in stash@{0}.' }
   })
   const request = vi.fn(async (method: string, params: unknown) => {
     if (method === 'flow/branch-work') return merged ? null : work
@@ -5442,7 +5552,7 @@ it('shows where the finished work stays and merges only after confirmation', asy
   expect(container.textContent).not.toContain('The Team’s revision is on main.')
   await click('Merge')
   expect(merge).toHaveBeenLastCalledWith({ run: execution.id, ...work })
-  expect(container.textContent).toContain('The Team’s revision is on main.')
+  expect(container.textContent).toContain('The Team’s revision is on main. Your own changes are in stash@{0}.')
   expect(container.textContent).not.toContain('Merge into main…')
 })
 

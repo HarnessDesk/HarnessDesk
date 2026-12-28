@@ -2,7 +2,9 @@ import { CustomizeNavigation } from '../panels/customize-navigation'
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 
 import {
+  comparePluginVersions,
   comparePluginVersionText,
+  parsePluginVersion,
   describePermissions,
   HARNESSDESK_PLUGIN_INDEX,
   indexSpecifier,
@@ -249,6 +251,29 @@ const originLabel = (plugin: PluginInstance): string =>
 const versionName = (side: { readonly version?: string; readonly commit?: string } | undefined): string | null =>
   side?.version ? `v${side.version}` : side?.commit ? side.commit.slice(0, 7) : null
 
+/**
+ * Whether the kept copy is newer than the installed one, as it is after a roll
+ * back. False when either has no version to order: a commit alone does not say.
+ */
+const keptIsNewer = (plugin: PluginInstance): boolean => {
+  const kept = parsePluginVersion(plugin.installed?.previous?.version ?? '')
+  const current = parsePluginVersion(plugin.identity.version ?? '')
+  return kept !== null && current !== null && comparePluginVersions(kept, current) > 0
+}
+
+/** What putting the kept copy back is called: Roll back to an older one, Return to a newer one. */
+const putBackLabel = (plugin: PluginInstance): string => {
+  const back = versionName(plugin.installed?.previous)
+  return !back ? 'Roll back' : keptIsNewer(plugin) ? `Return to ${back}` : `Roll back to ${back}`
+}
+
+/** What putting the kept copy back does, as its button's title says it. */
+const putBackTitle = (plugin: PluginInstance): string => {
+  const back = versionName(plugin.installed?.previous)
+  if (keptIsNewer(plugin)) return `Put back ${back}, the newer copy that was kept`
+  return back ? `Put back ${back}, the copy the last update replaced` : 'Put back the copy the last update replaced'
+}
+
 /** What the last update check found for one plugin: something newer, nothing, or why its source did not answer. */
 const updateFor = (updates: readonly PluginUpdate[] | undefined, plugin: PluginInstance): PluginUpdate | undefined =>
   updates?.find(update => update.pluginId === plugin.identity.id)
@@ -265,7 +290,10 @@ interface Opened {
  * Update and Roll back, beside the switch at a plugin's row's end: Update when
  * the last check found something newer, which opens the dialog of what it
  * changes; Roll back when the last update kept the copy it replaced, in one
- * click. A row with neither has only its switch.
+ * click. After a roll back the kept copy is the newer one, so the button says
+ * Return, and steps aside when Update already offers that very commit. Without
+ * a commit the two may be different packages (a folder build and the published
+ * one can share a version), so both stay. A row with neither has only its switch.
  */
 const UpdateActions = ({ plugin, update, onUpdate }: {
   plugin: PluginInstance
@@ -273,10 +301,12 @@ const UpdateActions = ({ plugin, update, onUpdate }: {
   onUpdate: (opened: Opened) => void
 }) => {
   const store = useStore()
-  const [busy, setBusy] = useState(false)
+  // Said at the press: the copies change places while it is still working.
+  const [busy, setBusy] = useState<string | null>(null)
   const available = update?.available
   const previous = plugin.installed?.previous
-  const back = versionName(previous)
+  const newer = keptIsNewer(plugin)
+  const sameAsUpdate = newer && available?.commit !== undefined && !available.moved && available.commit === previous?.commit
   return <>
     {available && <Button variant="outline" size="sm"
       title={available.moved ? `Its tag now names commit ${available.commit?.slice(0, 7) ?? ''}` : `Review what ${versionName(available) ?? 'the new version'} changes`}
@@ -286,14 +316,14 @@ const UpdateActions = ({ plugin, update, onUpdate }: {
       }}>
       {available.moved ? 'Review' : `Update to ${versionName(available) ?? 'newest'}`}
     </Button>}
-    {previous && <Button variant="ghost" size="sm" disabled={busy}
-      title={back ? `Put back ${back}, the copy the last update replaced` : 'Put back the copy the last update replaced'}
+    {previous && !sameAsUpdate && <Button variant="ghost" size="sm" disabled={busy !== null}
+      title={putBackTitle(plugin)}
       onClick={(event) => {
         event.stopPropagation()
-        setBusy(true)
-        void store.rollbackPlugin(plugin.identity.id).finally(() => setBusy(false))
+        setBusy(newer ? 'Returning…' : 'Rolling back…')
+        void store.rollbackPlugin(plugin.identity.id).finally(() => setBusy(null))
       }}>
-      {busy ? 'Rolling back…' : back ? `Roll back to ${back}` : 'Roll back'}
+      {busy ?? putBackLabel(plugin)}
     </Button>}
   </>
 }
@@ -601,9 +631,9 @@ const PluginPage = ({ plugin, onBack }: { plugin: PluginInstance; onBack: () => 
             title="Writes its version range, build and source into this project's .harnessdesk/plugins.json, so another computer installs the same one"
             onSelect={() => { void store.pinPluginToProject(plugin.identity.id); close() }} />}
           {plugin.installed?.previous && <MenuItem
-            label={versionName(plugin.installed.previous) ? `Roll back to ${versionName(plugin.installed.previous)}` : 'Roll back'}
+            label={putBackLabel(plugin)}
             icon={<HistoryIcon size={16} />}
-            title="Put back the copy the last update replaced"
+            title={putBackTitle(plugin)}
             onSelect={() => { void store.rollbackPlugin(plugin.identity.id); close() }} />}
           {plugin.identity.source.kind !== 'builtin' && <MenuItem label="Uninstall…" icon={<TrashIcon size={16} />} danger
             onSelect={() => { setUninstalling(true); close() }} />}

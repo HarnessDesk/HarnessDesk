@@ -1,19 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { HostResult, SessionSummary, StorageUsage } from '@harnessdesk/protocol'
+import type { HostResult, StorageUsage } from '@harnessdesk/protocol'
 import { Button, Chip, ConfirmDialog, InlineName, InlineParts, Note, NoteList, Row, Rows, RowValue, Section } from '../design'
 import { countOf } from '../lib/archived'
 import { runsSaid } from '../lib/runs-unseen'
 import { sessionLabel } from '../lib/sessions'
 import { storageSize } from '../lib/storage-size'
 import { useSnapshot, useStore } from '../state/context'
-import { AT_ONCE, discardKept, pointerOf, saidOf, setDiscardBatch, showDiscardBatch, stopDiscarding, useDiscardBatch, type DiscardProblem, type KeptWorktree } from '../state/kept-worktrees'
+import { AT_ONCE, discardKept, keptInUse, pointerOf, saidOf, setDiscardBatch, showDiscardBatch, stopDiscarding, useDiscardBatch, type DiscardProblem, type KeptFor, type KeptWorktree } from '../state/kept-worktrees'
 
 type Review = HostResult<'session/keptWorktreeReview'>
-const labelOf = (summary: SessionSummary) => sessionLabel(summary.title, summary.preview)
+type InUse = HostResult<'session/keptWorktreesInUse'>
+const labelOf = (summary: KeptFor) => sessionLabel(summary.title, summary.preview)
 const titleOf = ({ title }: { readonly title: string | null }) => sessionLabel(title, null)
 /** How long one check may hold the button that waits for all of them. */
 const PATIENCE_MS = 5_000
 const FIRST = 2
+/** How often the desk is asked which of them are in use. It knows without looking into a folder. */
+const IN_USE_MS = 2_000
 /** Why one stays, in the words of a count: `5 with an .env`. */
 const usedFor = (runs: Review['usedBy'][number]['runs']): string => !runs ? 'in use' : runs.kind === 'waits' ? 'waiting for your answer' : runs.kind === 'later' ? 'with a message set for later' : 'still running'
 const staysFor = (review: Review | null): string => !review ? 'that could not be read' : review.usedBy.length ? usedFor(review.usedBy[0]!.runs)
@@ -29,6 +32,14 @@ const reasonsOf = (reviews: readonly (Review | null)[]): string => {
   const sorted = [...counts].sort((a, b) => b[1] - a[1]), others = sorted.slice(3).reduce((sum, [, count]) => sum + count, 0)
   return `${reviews.length} stay: ${[...sorted.slice(0, 3).map(([why, count]) => `${count} ${why}`), ...(others ? [`${others} for other reasons`] : [])].join(', ')}`
 }
+const whyOf = ({ outcome, reason }: DiscardProblem): string => outcome === 'refused' ? reason : outcome === 'checking' ? 'Checking discard' : outcome === 'kept' ? 'Kept'
+  : outcome === 'not-sent' ? 'Not sent' : 'Discard unconfirmed'
+/** A reason that many have is said once, with their names. */
+const byReason = (problems: readonly DiscardProblem[]): readonly (readonly [string, readonly DiscardProblem[]])[] => {
+  const groups = new Map<string, DiscardProblem[]>()
+  for (const problem of problems) groups.set(whyOf(problem), [...groups.get(whyOf(problem)) ?? [], problem])
+  return [...groups]
+}
 /** What they take together, as far as it is known. */
 const totalOf = (rows: readonly KeptWorktree[]): { readonly size: string; readonly all: boolean } | null => {
   const known = rows.flatMap(row => row.bytes === null ? [] : [row.bytes])
@@ -36,17 +47,17 @@ const totalOf = (rows: readonly KeptWorktree[]): { readonly size: string; readon
 }
 const amountOf = (rows: readonly KeptWorktree[]): string => { const total = totalOf(rows); return total ? ` · ${total.all ? '' : 'at least '}${total.size}` : '' }
 const sizeOf = (rows: readonly KeptWorktree[]): string => { const total = totalOf(rows); return total ? `, ${total.all ? 'about' : 'at least'} ${total.size}` : '' }
-type Kept = readonly { readonly path: string; readonly summary: SessionSummary; readonly label: string; readonly steps: string }[]
+type Kept = readonly { readonly path: string; readonly summary: KeptFor; readonly label: string; readonly steps: string }[]
 /** What tells that its conversations have gone on since: a turn began or ended. */
-const stepsOf = (rows: readonly SessionSummary[]): string => JSON.stringify(rows.map(({ status, updatedAt, lastCompletedAt }) => [status.type, updatedAt, lastCompletedAt]))
+const stepsOf = (rows: readonly KeptFor[]): string => JSON.stringify(rows.map(({ status, updatedAt, lastCompletedAt }) => [status?.type, updatedAt, lastCompletedAt]))
 const namesOf = (kept: Kept): string => JSON.stringify(kept.map(({ path, label, summary }) => [path, label, summary.runtime, summary.id]))
 
 export const ArchiveKeptWorktrees = ({ sessions, active, arrive, onReview, onDiscarded }: {
-  sessions: readonly SessionSummary[]
+  sessions: readonly KeptFor[]
   active: boolean
   /** Somebody asked for this list: bring it into view. */
   arrive: boolean
-  onReview: (summary: SessionSummary) => void
+  onReview: (summary: KeptFor) => void
   onDiscarded: (paths: ReadonlySet<string>) => void
 }) => {
   const store = useStore()
@@ -54,14 +65,20 @@ export const ArchiveKeptWorktrees = ({ sessions, active, arrive, onReview, onDis
   const last = useRef<Kept>([]), steps = useRef<ReadonlyMap<string, string>>(new Map())
   const kept = useMemo((): Kept => {
     // A writer and its reader share one folder, and it is discarded for both.
-    const folders = new Map<string, SessionSummary[]>()
+    const folders = new Map<string, KeptFor[]>()
     for (const row of sessions) if (row.worktree?.state === 'kept') folders.set(row.worktree.path, [...folders.get(row.worktree.path) ?? [], row])
     const next = [...folders].map(([path, rows]) => ({ path, summary: rows[0]!, label: rows.map(labelOf).join(', '), steps: stepsOf(rows) }))
     // The archive is read again on every change of the index. The same folders are not looked into again for that.
     steps.current = new Map(next.map(({ path, steps }) => [path, steps]))
     return last.current = namesOf(next) === namesOf(last.current) ? last.current : next
   }, [sessions])
-  const [byPath, setReviews] = useState<ReadonlyMap<string, Review | null>>(new Map())
+  const [reviews, setReviews] = useState<ReadonlyMap<string, Review | null>>(new Map())
+  const [inUse, setInUse] = useState<InUse>([])
+  /** What each folder holds as it was read, and who uses it as it is now. */
+  const byPath = useMemo((): ReadonlyMap<string, Review | null> => {
+    const users = new Map(inUse.map(({ path, usedBy }) => [path, usedBy]))
+    return new Map([...reviews].map(([path, review]) => [path, review && !review.terminal && !review.aside && users.has(path) ? { ...review, usedBy: users.get(path)!, stamp: null } : review]))
+  }, [reviews, inUse])
   const [usage, setUsage] = useState<StorageUsage['worktrees'] | null>(null)
   const sizes = useMemo(() => new Map(usage?.sizes.map(({ path, bytes }) => [path, bytes])), [usage])
   /** Moves when the window comes back: the person may have changed a folder elsewhere. */
@@ -86,6 +103,17 @@ export const ArchiveKeptWorktrees = ({ sessions, active, arrive, onReview, onDis
     window.addEventListener('focus', focus)
     return () => { live = false; off(); window.removeEventListener('focus', focus) }
   }, [active, any, store])
+
+  // A new chat, a terminal or a Team in one of these folders changes nothing in the archive, so the desk is asked.
+  const askInUse = useCallback((): void => {
+    void keptInUse(store).then(rows => setInUse(was => JSON.stringify(was) === JSON.stringify(rows) ? was : rows)).catch(() => {})
+  }, [store])
+  useEffect(() => {
+    if (!active || !any || running) return
+    askInUse()
+    const every = setInterval(askInUse, IN_USE_MS)
+    return () => clearInterval(every)
+  }, [active, any, running, sessions, askInUse])
 
   const here = useRef<HTMLElement>(null), action = useRef<HTMLButtonElement>(null), ended = useRef<HTMLParagraphElement>(null), arrived = useRef(false)
   useEffect(() => {
@@ -168,9 +196,29 @@ export const ArchiveKeptWorktrees = ({ sessions, active, arrive, onReview, onDis
     return () => { lifetime.abort(); for (const path of open) readAt.current.delete(path) }
   }, [sessions]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // One that came into use is read again, and so is one that was let go: something may have been left in it.
+  useEffect(() => {
+    if (!active) return
+    const lifetime = new AbortController(), users = new Set(inUse.map(({ path }) => path))
+    for (const row of kept) {
+      const review = known.current.get(row.path)
+      if (review && !held.has(row.path) && (users.has(row.path) ? review.stamp : review.usedBy.length || review.terminal)) void look(row, lifetime.signal)
+    }
+    return () => lifetime.abort()
+  }, [inUse]) // eslint-disable-line react-hooks/exhaustive-deps
+
   useEffect(() => {
     if (!active) setConfirmed(null)
   }, [active])
+
+  // An open question loses what may not go any more. It never grows: that would be another question.
+  useEffect(() => {
+    const may = new Set(kept.filter(({ path }) => byPath.get(path)?.stamp).map(({ path }) => path))
+    setConfirmed(was => {
+      const left = was?.filter(({ path }) => may.has(path))
+      return !left || left.length === was!.length ? was : left.length ? left : null
+    })
+  }, [byPath, kept])
 
   const discarded = batch?.discarded
   useEffect(() => { if (discarded?.size) onDiscarded(discarded) }, [discarded, onDiscarded])
@@ -232,7 +280,7 @@ export const ArchiveKeptWorktrees = ({ sessions, active, arrive, onReview, onDis
       {(running || looking || candidates.length > 0) && <Button ref={action} variant="outline" size="sm" focusableWhenDisabled
         disabled={running ? batch.stopped : looking || result?.problems.some(problem => problem.outcome === 'checking')}
         title={running ? 'The folders in hand are finished first' : undefined}
-        onClick={() => running ? stopDiscarding(store) : setConfirmed(candidates)}>
+        onClick={() => { if (running) stopDiscarding(store); else { askInUse(); setConfirmed(candidates) } }}>
         {running ? batch.stopped ? 'Stopping…' : 'Stop' : looking ? `Checking ${looked} of ${kept.length}…`
           : `Discard ${candidates.length}${amountOf(candidates)}…`}
       </Button>}
@@ -240,9 +288,8 @@ export const ArchiveKeptWorktrees = ({ sessions, active, arrive, onReview, onDis
       {result && <Note ref={ended} tabIndex={-1} tone={result.problems.length ? 'warn' : undefined} role="status">
         {saidOf(result)}
         {result.problems.length > 0 && <NoteList>
-          {result.problems.map(({ candidate, reason, outcome }) => <li key={candidate.path} title={outcome === 'refused' ? candidate.path : reason}>
-            {candidate.label} · {outcome === 'refused' ? reason : outcome === 'checking' ? 'Checking discard' : outcome === 'kept' ? 'Kept'
-              : outcome === 'not-sent' ? 'Not sent' : 'Discard unconfirmed'}
+          {byReason(result.problems).map(([why, problems]) => <li key={why} title={problems.map(({ candidate, outcome, reason }) => outcome === 'refused' ? candidate.path : reason).join('\n')}>
+            {problems.map(({ candidate }) => candidate.label).join(', ')} · {why}
           </li>)}
         </NoteList>}
       </Note>}

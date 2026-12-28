@@ -43,7 +43,7 @@ export const mergeBackView = (state: WorktreeMergeState, merged?: Extract<Worktr
       kind: 'merged',
       tone: 'success',
       message: merged.upToDate ? `${merged.base} already has this work.` : `Merged into ${merged.base}.`,
-      detail: merged.upToDate ? undefined : `As ${merged.commit.slice(0, 7)}, not pushed`,
+      detail: merged.upToDate ? undefined : `As ${merged.commit.slice(0, 7)}, not pushed${merged.note ? `. ${merged.note}` : ''}`,
       choices: [
         ...(merged.upToDate || merged.pushable === false ? [] : [{ id: 'push' as const, label: `Push ${merged.base}`, primary: true }]),
         { id: 'remove', label: 'Remove the worktree…', opens: true },

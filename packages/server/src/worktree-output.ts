@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto'
 import type { Dirent } from 'node:fs'
-import { basename, join, posix } from 'node:path'
+import { basename, dirname, join, posix } from 'node:path'
 
 import { lstat, readdir, readFile } from './plain-fs.js'
+import { isActivateScript } from './worktree-activate.js'
+import { gitLink } from './worktree-entry.js'
 import type { Disk, TrackedFile } from './worktree-written.js'
 
 /**
@@ -12,14 +14,16 @@ import type { Disk, TrackedFile } from './worktree-written.js'
  * is named. In a build folder that is code of a kind that builds write, a place
  * only the tool writes in, or the same content as a file Git has. JSON and
  * pictures are what people keep as well, so for those the content decides, or
- * one of the few names builds give their own lists; a page has to have a source
- * of its name. A hash in a name proves nothing. A name that says it holds
- * settings or secrets goes only when it is code that comes from a source of the
- * same name, and that source is tracked.
+ * one of the few names builds give their own lists; a page has to have a page or
+ * a page's template of its name in Git, since code called `index` makes none. A
+ * hash in a name proves nothing. A name that says it holds settings or secrets
+ * goes only when it is code that comes from a source of the same name, and that
+ * source is tracked.
  *
  * `.venv` holds other people's packages, whose files are of any kind. There a
  * package's own record of what it installed decides, and the few files that
- * whatever made the environment writes itself.
+ * whatever made the environment writes itself. When a file was written decides
+ * nothing: a person can write one in the same second.
  */
 export interface Found { readonly own: readonly string[]; readonly repository: boolean }
 
@@ -63,6 +67,8 @@ const BINARY = /\.(?:wasm|py[cod]|class|o|a|so|dylib|dll|lib|pdb|rlib|rmeta|node
 /** What a compiler or a bundler writes as text. Of these the kind is enough. */
 const TEXT = /\.(?:[cm]?jsx?|d\.[cm]?ts|map|css|d|h|hpp|tsbuildinfo|timestamp|swift(?:deps|constvalues|filelist)?|modulemap)(?:\.(?:gz|br))?$|\.license\.txt$|(?:^|\/)contents\/info\.plist$|(?:^|\/)cachedir\.tag$/is
 const PAGE = /\.html?$/i
+/** What a page is made from: a page, or a template that makes nothing else. */
+const PAGE_SOURCE = /(?:\.html?)?\.(?:html?|astro|ejs|hbs|liquid|njk|pug)$/i
 /** The lists a build writes about itself. Any other JSON has to be the same as a file Git has. */
 const LISTS = /^(?:package|(?:asset-|ssr-)?manifest)\.json$|\.webmanifest$/i
 /** A bundler's name for a file it copies: `logo-a1B2c3D4.png`, `token.3f2a9c1b.js`. */
@@ -104,6 +110,7 @@ const READ_WHOLE = 16 * 1024 * 1024
 export class Tracked {
   #named: Map<string, string[]> | null = null
   #stems: Map<string, string[]> | null = null
+  #pages: Map<string, string[]> | null = null
   #contents: Set<string> | null = null
   constructor(private readonly root: string, private readonly files: readonly TrackedFile[], private readonly disk: Disk) {}
   get #paths(): readonly string[] { return this.files.map(file => file.path) }
@@ -111,7 +118,13 @@ export class Tracked {
   /** `tail` is the name without its endings, after the folders above it whose names count as well. */
   hasSource(tail: string): boolean {
     this.#stems ??= group(this.#paths.filter(path => SOURCE.test(path)).map(path => path.slice(0, path.lastIndexOf('/') + 1) + stem(basename(path))))
-    return [tail, tail.replace(HASHED, '')].some(name => this.#stems!.get(basename(name))?.some(source => source === name || source.endsWith(`/${name}`)))
+    return [tail, tail.replace(HASHED, '')].some(name => isIn(this.#stems!, name))
+  }
+
+  /** The same for a page, which only another page or its template is a source of. */
+  hasPage(tail: string): boolean {
+    this.#pages ??= group(this.#paths.filter(path => PAGE_SOURCE.test(path)).map(path => path.replace(PAGE_SOURCE, '')))
+    return isIn(this.#pages, tail)
   }
 
   /** Whether Git has this very content, under whatever name. */
@@ -133,6 +146,8 @@ export class Tracked {
     return false
   }
 }
+const isIn = (sources: ReadonlyMap<string, readonly string[]>, name: string): boolean =>
+  sources.get(basename(name))?.some(source => source === name || source.endsWith(`/${name}`)) === true
 const group = (paths: readonly string[]): Map<string, string[]> => {
   const found = new Map<string, string[]>()
   for (const path of paths) { const name = basename(path), there = found.get(name); if (there) there.push(path); else found.set(name, [path]) }
@@ -142,10 +157,10 @@ const group = (paths: readonly string[]): Map<string, string[]> => {
 /** Mach-O in its four forms, one for several processors, and ELF. */
 const PROGRAM = /^(?:feedfac[ef]|c[ef]faedfe|cafebabe|7f454c46)/
 
-/** Looks through all of a build folder or an environment. `seen` hears of every file and folder in it. */
-export const ownWithin = async (root: string, top: string, tracked: Tracked, disk: Disk, seen?: (path: string) => void): Promise<Found> => {
+/** Looks through all of a build folder or an environment. `entry` is Git's own for the worktree. `seen` hears of every file and folder in it. */
+export const ownWithin = async (root: string, entry: string, top: string, tracked: Tracked, disk: Disk, seen?: (path: string) => void): Promise<Found> => {
   const own: string[] = [], tool = basename(top), place = PLACES[tool]
-  const isInstalled = tool === '.venv' ? await installedIn(root, top, disk) : null
+  const isInstalled = tool === '.venv' ? await installedIn(root, entry, top, disk) : null
   let repository = false
 
   /** Whether a file in a build folder is one a build writes. `said` is where in its path the words begin. */
@@ -156,8 +171,8 @@ export const ownWithin = async (root: string, top: string, tracked: Tracked, dis
     if (tool === 'target' && (CARGO.test(name) || /\.d$/.test(name) && [name.slice(0, -2), name.replace(/\.d$/, '.rlib')].some(other => beside.has(other)) || beside.has(`${name}.d`))) return true
     // Beside the file it was packed from, which is looked at itself.
     if (said < 0 && (TEXT.test(inside) || LISTS.test(name) || COMPRESSED_COPY.test(name) && beside.has(name.replace(COMPRESSED_COPY, '')))) return true
-    if ((PAGE.test(name) || said >= 0 && TEXT.test(name) && ENDING.test(name)) &&
-      tracked.hasSource((said < 0 ? '' : path.slice(said, path.length - name.length)) + stem(name))) return true
+    const above = said < 0 ? '' : path.slice(said, path.length - name.length)
+    if (PAGE.test(name) ? tracked.hasPage(above + name.replace(PAGE, '')) : said >= 0 && TEXT.test(name) && ENDING.test(name) && tracked.hasSource(above + stem(name))) return true
     const info = await disk(() => lstat(join(root, path)))
     if (info.size === 0 || await tracked.hasCopy(path, info.size)) return true
     return said < 0 && !name.includes('.') && PROGRAM.test((await disk(() => readFile(join(root, path)))).subarray(0, 4).toString('hex'))
@@ -187,68 +202,52 @@ export const ownWithin = async (root: string, top: string, tracked: Tracked, dis
 
 /** What makes an environment writes these itself: its settings, and the names Python has in it. */
 const ENVIRONMENT_OWN = /^(?:pyvenv\.cfg|cachedir\.tag|(?:bin|scripts)\/(?:pythonw?[\d.]*t?|𝜋thon)(?:\.exe)?|lib\/(?:[^/]+\/)?site-packages\/_virtualenv\.(?:py|pth))$/iu
-/** And these, all in the same moment. People put their own settings in them. */
-const ACTIVATE = /^(?:activate(?:\.(?:csh|fish|nu|ps1|bat)|_this\.py)?|deactivate\.bat|pydoc\.bat)$/i
-/** Two files written one after the other are no further apart, in nanoseconds. */
-const SAME_MOMENT = 2_000_000_000n
-interface Listed { readonly size: string; readonly hash: string; /** When the package's record was written, after all its files. */ readonly at: bigint }
+interface Listed { readonly size: string; readonly hash: string }
 
 /**
  * Whether an installer wrote a file in a Python environment: it is in the
- * record of a package there, as that says it is, or it is the environment's
- * own. Read again to the last byte is only a file written after the record, or
- * one whose name says that it holds a secret.
+ * record of a package there, with the content that says, or it is the
+ * environment's own. Of code for a machine the size is enough: it is most of
+ * an environment, and nobody edits it.
  */
-const installedIn = async (root: string, top: string, disk: Disk): Promise<(path: string) => Promise<boolean>> => {
-  const at = (path: string) => disk(() => lstat(join(root, path), { bigint: true }))
+const installedIn = async (root: string, entry: string, top: string, disk: Disk): Promise<(path: string) => Promise<boolean>> => {
+  const at = (path: string) => disk(() => lstat(join(root, path)))
+  const textOf = (path: string) => disk(() => readFile(join(root, path), 'utf8'))
   const foldersIn = (folder: string): Promise<readonly string[]> => entriesOf(root, folder, disk)
     .then(entries => entries.filter(entry => entry.isDirectory()).map(entry => entry.name), error => { absent(error); return [] })
   const listed = new Map<string, Listed[]>(), sites = [`${top}/Lib/site-packages`]
   for (const lib of ['lib', 'lib64']) if (await at(`${top}/${lib}`).then(info => info.isDirectory(), absent)) sites.push(...(await foldersIn(`${top}/${lib}`)).map(name => `${top}/${lib}/${name}/site-packages`))
   for (const site of sites) await each((await foldersIn(site)).filter(name => name.endsWith('.dist-info')), async name => {
-    const record = `${site}/${name}/RECORD`, written = await at(record).catch(error => absent(error))
-    if (!written) return
-    for (const line of (await disk(() => readFile(join(root, record), 'utf8'))).split(/\r?\n/)) {
+    for (const line of (await textOf(`${site}/${name}/RECORD`).catch(error => absent(error)) || '').split(/\r?\n/)) {
       const [, quoted, bare, hash, size] = /^(?:"((?:[^"]|"")*)"|([^,]*)),([^,]*),(\d*)$/.exec(line) ?? []
       const file = quoted?.replaceAll('""', '"') ?? bare
       if (!file) continue
-      const path = posix.join(site, process.platform === 'win32' ? file.replaceAll('\\', '/') : file), there = listed.get(path), one = { size: size!, hash: hash!, at: written.ctimeNs }
+      const path = posix.join(site, process.platform === 'win32' ? file.replaceAll('\\', '/') : file), there = listed.get(path), one = { size: size!, hash: hash! }
       if (there) there.push(one); else listed.set(path, [one])
     }
   })
-  /** When the first of the scripts that start an environment was written, by folder. */
-  const begun = new Map<string, Promise<bigint>>()
-  const beganIn = async (folder: string): Promise<bigint> => {
-    const scripts = (await entriesOf(root, folder, disk)).filter(entry => ACTIVATE.test(entry.name))
-    const times = (await Promise.all(scripts.map(({ name }) => at(`${folder}/${name}`)))).flatMap(info => info.birthtimeNs > 0n ? [info.birthtimeNs, info.ctimeNs] : [info.ctimeNs])
-    // One script alone, on a disk that does not know when it was made: nothing shows that it was not changed.
-    return times.length < 2 ? 0n : times.reduce((first, time) => time < first ? time : first)
-  }
-  const isAsListed = async (path: string, info: { readonly size: bigint; readonly ctimeNs: bigint }, { size, hash, at }: Listed): Promise<boolean> => {
-    const name = basename(path), later = info.ctimeNs > at + SAME_MOMENT
-    if (!hash) return !later
-    if (size && size !== String(info.size)) return false
-    if (size && (BINARY.test(name) || !later && !isOwnName(name) && !(saysOwn(name) && !PACKAGE_CODE.test(name)))) return true
+  const isAsListed = async (path: string, found: number, { size, hash }: Listed): Promise<boolean> => {
+    if (size && size !== String(found)) return false
+    if (size && hash && BINARY.test(path)) return true
     const [kind, digest] = hash.split('=', 2) as [string, string]
     if (!/^sha(?:256|384|512)$/.test(kind)) return false
     return createHash(kind).update(await disk(() => readFile(join(root, path)))).digest('base64url') === digest
   }
+  /** The environment by its own path. A removal has the folder under another name for as long as it looks. */
+  const isActivate = async (path: string): Promise<boolean> => {
+    const file = join(entry, 'gitdir'), home = await disk(() => readFile(file, 'utf8')).then(text => dirname(gitLink(file, text)), error => { absent(error); return root })
+    return isActivateScript(await textOf(path), join(home, top), await textOf(`${top}/pyvenv.cfg`))
+  }
   return async path => {
-    const inside = path.slice(top.length + 1), name = basename(path), folder = path.slice(0, path.lastIndexOf('/'))
-    if (/\.py[co]$/.test(name) || ENVIRONMENT_OWN.test(inside) || sites.some(site => path === `${site}/${basename(folder)}/RECORD`)) return true
-    const info = await at(path)
-    if (inside === '.lock') return info.size === 0n
-    if (inside === '.gitignore') return (await disk(() => readFile(join(root, path), 'utf8'))).split(/\r?\n/).every(line => /^(?:\*|#.*|)$/.test(line))
-    if (/^(?:bin|scripts)\/[^/]+$/i.test(inside) && ACTIVATE.test(name)) {
-      if (!begun.has(folder)) begun.set(folder, beganIn(folder))
-      return info.ctimeNs <= await begun.get(folder)! + SAME_MOMENT
-    }
-    for (const one of listed.get(path) ?? []) if (await isAsListed(path, info, one)) return true
-    return false
+    const inside = path.slice(top.length + 1), name = basename(path)
+    if (/\.py[co]$/.test(name) || ENVIRONMENT_OWN.test(inside) || sites.some(site => path === `${site}/${basename(dirname(path))}/RECORD`)) return true
+    const { size } = await at(path)
+    if (inside === '.lock') return size === 0
+    if (inside === '.gitignore') return (await textOf(path)).split(/\r?\n/).every(line => /^(?:\*|#.*|)$/.test(line))
+    for (const one of listed.get(path) ?? []) if (await isAsListed(path, size, one)) return true
+    return /^(?:bin|scripts)\/[^/]+$/i.test(inside) && size < 64 * 1024 && await isActivate(path)
   }
 }
-/** Code in a package is called after what it does: `token.py`. */
-const PACKAGE_CODE = /\.(?:pyi?|[cm]?jsx?|d\.[cm]?ts|map|s?css|html?|svg|h|hpp|cc?|cpp)$/is
 
 /** Packages are many and are not read. Only what lies on top is: a clone, a patch being written, a file put there. */
 export const ownOnTop = async (root: string, top: string, disk: Disk, seen?: (path: string) => void): Promise<Found> => {

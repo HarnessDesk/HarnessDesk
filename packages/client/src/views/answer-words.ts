@@ -11,6 +11,8 @@ export interface ComparisonMergeReceipt {
   readonly at: number
   /** The change was made on this branch, so the answer approved it there and merged nothing. */
   readonly already?: true
+  /** The desk's sentence about the person's own uncommitted changes, when the merge landed and they did not go back. */
+  readonly note?: string
 }
 export const encodeComparisonMerge = (receipt: ComparisonMergeReceipt): string => JSON.stringify({ comparisonMerge: receipt })
 const mergeReceipt = (card: Partial<Pick<Intent, 'state' | 'outcome' | 'handoff'>>): ComparisonMergeReceipt | null => {
@@ -24,7 +26,8 @@ const mergeReceipt = (card: Partial<Pick<Intent, 'state' | 'outcome' | 'handoff'
     if (one.version === 1 && typeof one.run === 'string' && Number.isSafeInteger(one.card) && one.card! > 0 &&
       typeof one.revision === 'string' && /^[a-f0-9]{40,64}$/.test(one.revision) &&
       typeof one.commit === 'string' && /^[a-f0-9]{40,64}$/.test(one.commit) &&
-      typeof one.branch === 'string' && one.branch.length > 0 && typeof one.at === 'number' && Number.isFinite(one.at) && one.at >= 0) return one as ComparisonMergeReceipt
+      typeof one.branch === 'string' && one.branch.length > 0 && typeof one.at === 'number' && Number.isFinite(one.at) && one.at >= 0 &&
+      (one.note === undefined || typeof one.note === 'string')) return one as ComparisonMergeReceipt
   } catch { /* An ordinary handoff is prose, and carries no receipt. */ }
   return null
 }

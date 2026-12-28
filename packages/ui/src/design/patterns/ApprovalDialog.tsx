@@ -126,6 +126,8 @@ export const ApprovalDialog = forwardRef<HTMLDivElement, {
   placement?: 'overlay' | 'docked'
   /** `even`: no answer is filled; a grant of access has no default answer. */
   emphasis?: 'primary' | 'even'
+  /** Stand at the pane's top edge: a request nobody can answer must not lie over the composer's Stop. */
+  clearComposer?: boolean
   surfaceEvents?: Pick<ComponentProps<'div'>, 'onPaste' | 'onDragEnter' | 'onDragOver' | 'onDragLeave' | 'onDrop'>
   children: ReactNode
 }>(({
@@ -138,6 +140,7 @@ export const ApprovalDialog = forwardRef<HTMLDivElement, {
   beforeActions,
   placement = 'overlay',
   emphasis = 'primary',
+  clearComposer,
   dockPrimaryAction,
   review,
   surfaceEvents,
@@ -228,7 +231,7 @@ export const ApprovalDialog = forwardRef<HTMLDivElement, {
           {/* Merge out the primitive's fixed utility: a pane-local scrim must
               stay inside its scope even when utilities are bundled last. */}
           <DialogOverlay className={`absolute ${styles.backdrop}`} />
-          <DialogViewport className={styles.viewport}>
+          <DialogViewport className={styles.viewport} data-clear-composer={clearComposer || undefined}>
             <DialogPopup
               {...surfaceEvents}
               ref={setSurface}

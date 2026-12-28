@@ -12,6 +12,7 @@ import type {
   Flow,
   FlowCheck,
   FlowBranchWork,
+  LandedMerge,
   FlowExecution,
   FlowExecutionSummary,
   FlowRoundState,
@@ -139,7 +140,7 @@ export interface FlowPort {
   /** Reads Git on the Goal's destination; never accepts a renderer's merge receipt. */
   verifyPersonMerge?(goal: string, revision: string, expectedBranch: string): Promise<{ readonly branch: string; readonly commit: string }>
   /** Merges only after preparation revalidates the subject and its final live-state check allows it. */
-  mergePersonAttempt?(goal: string, revision: string, expectedBranch: string, prepare: () => Promise<() => void>): Promise<{ readonly branch: string; readonly commit: string }>
+  mergePersonAttempt?(goal: string, revision: string, expectedBranch: string, prepare: () => Promise<() => void>): Promise<LandedMerge>
   /**
    * Runs a check's command. Resolves with its exit status, or null if it ran
    * over. `card` says which card and round it is for, so the desk can record
@@ -504,7 +505,7 @@ export class Flows implements TeamFlows {
     return this.#executions?.branchWork(run) ?? Promise.resolve(null)
   }
 
-  async mergeBranchWork(run: string, work: FlowBranchWork): Promise<{ branch: string; commit: string }> {
+  async mergeBranchWork(run: string, work: FlowBranchWork): Promise<LandedMerge> {
     const stored = this.#executions?.stored(run)
     if (!stored || !this.#port.mergePersonAttempt) throw new Error('This Run cannot merge its branch here.')
     const check = (): void => {

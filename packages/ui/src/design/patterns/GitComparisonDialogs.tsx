@@ -73,7 +73,8 @@ export const MergeDialog = ({
       if (performMerge) { await performMerge(); onDone(true); return }
       const outcome = await store.transport.request('git/merge', { root, ref, ...(expectedBranch ? {expectedBranch} : {}) })
       settle(store, root, outcome)
-      if (outcome.conflicts.length === 0) await onMerged?.(outcome)
+      // Once it landed, conflicts are those of the person's own edits coming back.
+      if (outcome.merged || outcome.conflicts.length === 0) await onMerged?.(outcome)
       onDone(true)
     } catch (raised) {
       setError(reason(raised))

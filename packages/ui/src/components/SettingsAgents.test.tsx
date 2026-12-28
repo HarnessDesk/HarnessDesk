@@ -1602,6 +1602,19 @@ it('a signed-in removable account warns that credentials may remain', async () =
   expect(removeAccount).not.toHaveBeenCalled()
 })
 
+it('says that an account with its own conversations takes them with it', async () => {
+  const extra = runtime({ id: 'alpha#2', name: 'Alpha', slot: { agent: 'alpha', home: '/tmp/alpha-2', removable: true, ownSessions: true } })
+  await mountList({ runtimes: ROSTER.runtimes.map(entry => entry.id === extra.id ? extra : entry), store: { limitsFor: async () => null } })
+  await act(async () => line('Alpha').click())
+  const account = [...container.querySelectorAll('button')].find(node => node.textContent?.includes('grace@example.com'))!
+  await act(async () => account.click())
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label^="grace actions"]')!.click())
+  await act(async () => document.body.querySelector<HTMLElement>('[role="menuitem"]')!.click())
+  const question = document.body.querySelector('[role="alertdialog"]')?.textContent
+  expect(question).toContain('Its conversations are its own and go with it.')
+  expect(question).not.toContain('stay with the runtime')
+})
+
 it('unanswered extra account menus name the credential homes that distinguish them', async () => {
   const accounts = { ...ROSTER.accountsByRuntime }
   delete (accounts as Record<string, unknown>)['alpha#2']

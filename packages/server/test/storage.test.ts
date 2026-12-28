@@ -194,7 +194,7 @@ test('deferred close observations cannot make a 40-day-old conversation eligible
   } finally { t.mock.timers.reset() }
 })
 
-test('kept worktrees are ordered by path after shared-owner deduplication, including unreadable inventories', async t => {
+test('kept worktrees are ordered by path, with every conversation that used one, also where the folder is gone', async t => {
   const { create, host, runtime, db } = await fixture(t)
   const a = await create('Apple'), z = await create('Zebra')
   const shared = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: a.tree.path } })
@@ -208,9 +208,8 @@ test('kept worktrees are ordered by path after shared-owner deduplication, inclu
   })
   await rm(z.tree.path, { recursive: true })
   const kept = await call<import('@harnessdesk/protocol').StorageKeptWorktree[]>(host, 'storage/kept')
-  assert.deepEqual(kept.map(row => row.path), [a.tree.path, z.tree.path])
-  assert.ok(kept[0]?.changes)
-  assert.ok(kept[1]?.reason)
+  assert.deepEqual(kept.map(row => row.path), [a.tree.path, a.tree.path, z.tree.path])
+  assert.deepEqual(kept.map(row => row.sessionId).sort(), [a.session.id, shared.id, z.session.id].sort())
 })
 
 test('cleanup refusals are ordered by path with reversed inventory input', async t => {

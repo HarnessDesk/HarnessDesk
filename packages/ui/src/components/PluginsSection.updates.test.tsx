@@ -140,6 +140,73 @@ it('a row offers Update when the check found something newer, and Roll back when
   expect(document.querySelector('[role="dialog"] [data-slot="dialog-head"]')!.textContent).toContain('Update Word count')
 })
 
+/** Release notes after a roll back: 1.0.0 runs, and the newer 1.1.0 is the copy kept. */
+const rolledBack = (previous: { version?: string; commit?: string }, version = '1.0.0'): PluginInstance => ({
+  ...releaseNotes, identity: { ...releaseNotes.identity, version }, installed: { previous },
+})
+const offering = (available: PluginUpdatesResult['updates'][number]['available']): PluginUpdatesResult =>
+  ({ ...updates, updates: [{ pluginId: 'release-notes', installed: { version: '1.0.0' }, available }] })
+const actions = () => [...rowOf('Release notes')!.querySelectorAll('button')].map((one) => one.textContent)
+  .filter((text) => /^(Update to|Review|Roll back|Return)/.test(text ?? ''))
+
+it('after a roll back the kept newer copy is offered as Return, not as another roll back', async () => {
+  const { store } = mount({ plugins: [rolledBack({ version: '1.1.0' })], pluginUpdates: { ...updates, updates: [] } })
+  expect(actions()).toEqual(['Return to v1.1.0'])
+  const back = button('Return to v1.1.0', rowOf('Release notes')!)!
+  expect(back.title).toBe('Put back v1.1.0, the newer copy that was kept')
+  await act(async () => back.click())
+  expect(store.rollbackPlugin).toHaveBeenCalledWith('release-notes')
+})
+
+it('says what was pressed until it is done, though the copies change places meanwhile', async () => {
+  let done = (): void => {}
+  const row = (plugin: PluginInstance) => {
+    const mounted = mount({ plugins: [plugin], pluginUpdates: { ...updates, updates: [] } })
+    mounted.store.rollbackPlugin.mockImplementation(() => new Promise<void>((resolve) => { done = resolve }))
+  }
+  row(rolledBack({ version: '1.0.0' }, '1.1.0'))
+  await act(async () => button('Roll back to v1.0.0', rowOf('Release notes')!)!.click())
+  row(rolledBack({ version: '1.1.0' }))
+  expect(button('Rolling back…', rowOf('Release notes')!)!.disabled).toBe(true)
+  await act(async () => done())
+  expect(actions()).toEqual(['Return to v1.1.0'])
+  await act(async () => button('Return to v1.1.0', rowOf('Release notes')!)!.click())
+  row(rolledBack({ version: '1.0.0' }, '1.1.0'))
+  expect(button('Returning…', rowOf('Release notes')!)!.disabled).toBe(true)
+  await act(async () => done())
+})
+
+it('a row shows one button when Update and Return name the same commit, and both when they differ', () => {
+  const specifier = 'git+https://example.com/acme/plugins.git#v1.1.0:release-notes'
+  const other = 'b'.repeat(40)
+  const shown = (previous: { version?: string; commit?: string }, available: PluginUpdatesResult['updates'][number]['available'], version?: string) => {
+    mount({ plugins: [rolledBack(previous, version)], pluginUpdates: offering(available) })
+    return actions()
+  }
+  expect(shown({ version: '1.1.0', commit: COMMIT }, { version: '1.1.0', commit: COMMIT, specifier })).toEqual(['Update to v1.1.0'])
+  // One commit is one copy, however its tag and its manifest write the version.
+  expect(shown({ version: '1.1.0', commit: COMMIT }, { version: '1.1', commit: COMMIT, specifier })).toEqual(['Update to v1.1'])
+  // Without a commit the kept copy may be a folder build that only shares the published version.
+  expect(shown({ version: '1.1.0' }, { version: '1.1.0', specifier: '@acme/release-notes@1.1.0' })).toEqual(['Update to v1.1.0', 'Return to v1.1.0'])
+  // The same version at another commit is a different copy, and so is one whose commit is not known.
+  expect(shown({ version: '1.1.0', commit: COMMIT }, { version: '1.1.0', commit: other, specifier })).toEqual(['Update to v1.1.0', 'Return to v1.1.0'])
+  expect(shown({ version: '1.1.0' }, { version: '1.1.0', commit: COMMIT, specifier })).toEqual(['Update to v1.1.0', 'Return to v1.1.0'])
+  expect(shown({ version: '1.1.0' }, { version: '1.2.0', specifier })).toEqual(['Update to v1.2.0', 'Return to v1.1.0'])
+  // A pre-release comes before its release; a commit alone cannot be ordered.
+  expect(shown({ version: '1.0.0-beta.1' }, undefined)).toEqual(['Roll back to v1.0.0-beta.1'])
+  expect(shown({ commit: COMMIT }, undefined)).toEqual([`Roll back to ${COMMIT.slice(0, 7)}`])
+})
+
+it('a plugin’s page names the kept newer copy the same way in its More menu', async () => {
+  mount({ plugins: [rolledBack({ version: '1.1.0' })] })
+  const opener = [...container.querySelectorAll('button[class*="_rowButton_"]')].find((one) => one.textContent?.includes('Release notes'))!
+  await act(async () => (opener as HTMLButtonElement).click())
+  await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="More"]')!.click())
+  const items = [...document.querySelectorAll('[role="menuitem"]')].map((one) => one.textContent)
+  expect(items).toContain('Return to v1.1.0')
+  expect(items.some((text) => text?.startsWith('Roll back'))).toBe(false)
+})
+
 it('the index lists the newest version of each plugin, says why one is unavailable, and installs through the dialog', async () => {
   const { request } = mount()
   const section = container.querySelector('[data-plugin-section="index"]')!

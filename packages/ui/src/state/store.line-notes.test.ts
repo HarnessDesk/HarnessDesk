@@ -2,8 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 
 import { runtimeId, sessionId, sessionKey, type HostMethodName, type SessionSummary } from '@harnessdesk/protocol'
 
-import { parseDiff, type DiffLine } from '../editor/diff'
-import { quoteDiffLines } from '../editor/quote'
+import { parseDiff, quoteDiffLines, type DiffLine } from '../editor'
 import { lineNotes } from '../lib/line-notes'
 import type { TransportEvents } from '../lib/transport'
 import { AppStore } from './store'

@@ -14,10 +14,6 @@ const candidates: StorageCleanupPreview['candidates'] = [
     changes: { ...changes, modified: 1, untracked: 1, files: ['src/draft.ts', 'notes.txt'], ignoredCount: 2, ignored: ['.env', 'node_modules/'] }, clean: false },
   { runtime: alpha.id, sessionId: sessionId('clean-a'), title: 'Trace the slow startup', path: '/preview/worktrees/startup', bytes: 1.8 * 1024 ** 3, changes, clean: true },
 ]
-const keptWorktrees = [
-  { runtime: alpha.id, sessionId: sessionId('removed'), title: 'Document the import flow', path: '/preview/worktrees/import-flow', changes: { ...changes, modified: 2, files: ['README.md', 'src/import.ts'], ignoredCount: 1, ignored: ['.env'] } },
-  { runtime: alpha.id, sessionId: sessionId('deleted'), title: 'Check the saved draft', path: '/preview/worktrees/saved-draft', changes: { ...changes, untracked: 1, files: ['notes.txt'], ignoredCount: 1, ignored: ['node_modules/'] } },
-]
 const StorageFrame = ({ scene }: { scene: string }) => {
   const own = useMemo(() => {
     const store = previewStore({ runtimes: [alpha], activeRuntime: alpha.id, workspaces: [], accountsByRuntime: {}, history: [] })
@@ -29,10 +25,8 @@ const StorageFrame = ({ scene }: { scene: string }) => {
     const original = store.transport.request
     store.transport.request = (async (method, params) => {
       if (method === 'storage/usage') return usage
-      if (method === 'storage/kept') return keptWorktrees
       if (method === 'storage/cleanupPreview') return { candidates, cleanBytes: 2.5 * 1024 ** 3, inventoryToken: 'synthetic-confirmation' } // hd-secrets-ok: synthetic preview inventory stamp
       if (method === 'storage/cleanup') return { removed: 2, kept: 1, freedBytes: 2.5 * 1024 ** 3, refused: [{ path: '/preview/worktrees/saved-draft', reason: 'changed since you looked' }] }
-      if (method === 'session/worktreePreview') return { changes: keptWorktrees.find(row => row.sessionId === (params as { sessionId: string }).sessionId)!.changes, stamp: 'synthetic-discard' }
       return original(method, params as never)
     }) as typeof store.transport.request
     return store

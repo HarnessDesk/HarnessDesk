@@ -3,7 +3,7 @@ import { WorkChangesView, WorkActivityView } from '../components/WorkToolContent
 import { RunDetailsView } from './run-dock'
 import { Approvals } from '../components/Approvals'
 import { BrowserPane } from '../components/BrowserPane'
-import { Conversation } from '../components/Conversation'
+import { HeldConversation } from '../components/HeldConversation'
 import { AgentsView, TrajectoryView } from '../components/Details'
 import { FilePane } from '../components/FilePane'
 import { GitPane } from '../components/GitPane'
@@ -94,7 +94,8 @@ const ConversationView = () => {
 
   return (
     <>
-      <Conversation
+      {/* Held apart from the request beside it: one that waits on the person stays when the chat cannot be drawn. */}
+      <HeldConversation
         header={mount?.area !== 'right'}
         mainContent={editor && key ? <EditorMain key={key} subject={`session:${key}`} runtime={session.runtime} root={session.cwd} /> : undefined}
         onChooseProject={shell.chooseProject}

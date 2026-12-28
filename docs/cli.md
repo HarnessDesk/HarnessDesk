@@ -6,7 +6,7 @@
 
 ## Install
 
-The command line ships inside the HarnessDesk app. To use it from a terminal, choose **HarnessDesk › Install command-line tool…** in the app's menu. That puts a small launcher called `harnessdesk` in a folder you own that is already on your `PATH`: `~/.local/bin`, or else `~/bin`. It never asks for an administrator's password and never edits a shell file. If neither folder is on your `PATH` it installs in `~/.local/bin` anyway, says where the file is, and gives you the one line that adds that folder to your `PATH`. If the app cannot tell what your terminal’s `PATH` is, it says only where the file is.
+The command line ships inside the HarnessDesk app. To use it from a terminal, choose **HarnessDesk › Install command-line tool…** in the app's menu. That puts a small launcher called `harnessdesk` in a folder you own that is already on your `PATH`: `~/.local/bin`, or else `~/bin`. It never asks for an administrator's password and never edits a shell file. If neither folder is on your `PATH` it installs in `~/.local/bin` anyway, says where the file is, and gives you the one line that adds that folder to your `PATH`.
 
 The launcher runs the command line bundled in the app, on the app's own runtime, so you do not need Node. It finds the app again each time it runs, so updating or moving the app does not break it; if it cannot find the app it says so and exits 127. It never replaces a `harnessdesk` that HarnessDesk did not put there. Choose the menu item again, once it is installed, and it offers to remove the launcher. It is not offered on Windows yet.
 

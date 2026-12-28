@@ -44,6 +44,8 @@
   container: hd-approval / inline-size;
 }
 
+.viewport[data-clear-composer] { place-items: start center; }
+
 .dialog {
   grid-row: 2;
   padding: var(--approval-edge-inset);
