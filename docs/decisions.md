@@ -1429,6 +1429,56 @@ messages are away, and the host's copy may never learn it, as with an agent that
 keeps no names. Only a window still showing the name that copy had takes a newer
 one from it.
 
+Work done elsewhere while the messages are away is no reason to refuse the
+host's copy. What must never be lost is what a person would miss: text, output,
+attachments and the items themselves. The window keeps a fingerprint of each item
+it held and everything it has heard since, and takes a copy only when all of that
+is in it; a text may have grown, and a turn's end that tells an item more poorly
+than it was streamed does not stand in for it. Nothing else is compared. Status,
+settings, options, usage, a name and the times belong to whoever said them last:
+the copy when it has them, and otherwise the window's last word on them. A list
+of allowed differences came first, and each one missing from it, a warning or a
+rate limit during the turn, refused a sound chat for good. A copy older than the
+last thing heard is asked for again, three times at most and only when this chat
+moved meanwhile. When the host has no settled copy to give, because it doubts
+the saved history, a chat somebody opens or writes in is read as opening reads
+it, under the same comparison.
+
+Three things that look like a loss are none. One id is one item: a tool call
+that becomes a command or a file change once its input or its diff arrives is
+looked for as the kind told last, and what only an earlier kind said is let go,
+because a loaded window would have replaced it too. A turn the host took back is
+gone on purpose: an announcement of the whole chat that no longer names it says
+so, and after a gap in what this window heard, so does a newer copy from the
+same running host. A turn's changes and steps may be replaced, so a copy must
+have some where the window had some, and which ones is the host's to say.
+
+A copy that does lack something ends in one of two ways. The window alone leaves
+it: it keeps what it heard and asks again only once a turn has ended, because
+asking at every event had a long chat sent over a hundred times in one answer.
+When a person asks, the chat opens as the host has it, with one sentence, "Part
+of what this window showed earlier is not in the saved conversation", after the
+last turn there was when it was opened. The sentence goes when it is dismissed,
+or when a later copy holds everything.
+
+An empty page protected nothing: the missing words were not on it, showing a
+copy writes nothing to the host, and the words heard since the unload stay in
+the window as long as the sentence does. A button copies them, and the copied
+text holds commands' output as it was heard. Of what was held before the unload
+only fingerprints are left, so there the sentence comes without the button.
+
+A newer copy from the same host that lost a whole turn by a fault opens without
+the sentence, because the window cannot tell that from a turn taken back. A copy
+whose items are all there in another order opens without it too. Two copies are
+still refused whoever asks: one older than what was heard, because a newer one
+exists, and one without any turn while something is missing, because it is the
+empty page again.
+
+An answer can also be older than what the window already shows. Pressing a chat
+asks for it, and a message sent before that answer lands starts a turn the answer
+does not know. What was told while an answer was on its way therefore stays, the
+turn and its status included.
+
 ## Removing a worktree reads what it holds within a deadline, and holds ignored files to names, sizes and modes
 
 "Remove this worktree…" confirms against an inventory of everything the removal
