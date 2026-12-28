@@ -25,6 +25,10 @@ const inboxOccurrenceAt = (row: Record<string, unknown>): number | undefined => 
 // recent cleared ids prioritized; a sufficiently old cleared receipt expires.
 const INBOX_OCCURRENCE_LIMIT = 200
 
+/** Whether the Inbox was told this before, also when the row was cleared since. */
+export const isInboxRowKept = (preferences: Readonly<Record<string, unknown>>, contentKey: string): boolean =>
+  strings(object(preferences['noticePolicy'])['kept']).includes(contentKey)
+
 /** Apply only the new occurrence; a window never supplies read or policy state. */
 export const keepRuntimeInboxEntry = (preferences: Readonly<Record<string, unknown>>, entry: RuntimeInboxEntry): Record<string, unknown> | null => {
   const policy = object(preferences['noticePolicy'])
@@ -40,6 +44,20 @@ export const keepRuntimeInboxEntry = (preferences: Readonly<Record<string, unkno
   return { inbox: [row, ...inbox.filter(row => row['id'] !== entry.id)].slice(0, 100), noticePolicy }
 }
 
+
+const aboutFiles = (row: Record<string, unknown>): boolean => typeof row['id'] === 'string' && row['id'].startsWith('files:')
+const fileKey = (key: string): boolean => key.startsWith('content:files:')
+
+/** For a restore: the incoming Inbox and its kept keys, with this desk's own words about its saved files in place of the other's. */
+export const keepFileNotices = (preferences: Readonly<Record<string, unknown>>, patch: Readonly<Record<string, unknown>>): Record<string, unknown> => {
+  const kept = (policy: unknown): string[] => strings(object(policy)['kept'])
+  const rows = (value: unknown): Record<string, unknown>[] => Array.isArray(value) ? value.map(object) : []
+  return {
+    ...('inbox' in patch ? { inbox: [...rows(preferences['inbox']).filter(aboutFiles), ...rows(patch['inbox']).filter(row => !aboutFiles(row))].slice(0, 100) } : {}),
+    ...('noticePolicy' in patch ? { noticePolicy: { ...object(patch['noticePolicy']),
+      kept: [...kept(preferences['noticePolicy']).filter(fileKey), ...kept(patch['noticePolicy']).filter(key => !fileKey(key))] } } : {}),
+  }
+}
 
 /** Merge the edits a window made, rather than replacing another window's memory. */
 export const mergeNoticePreferences = (preferences: Readonly<Record<string, unknown>>, patch: Readonly<Record<string, unknown>>, base?: Readonly<Record<string, unknown>>): Record<string, unknown> => {

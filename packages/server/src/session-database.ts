@@ -1,8 +1,10 @@
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, renameSync, statSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
 import { splitContext } from '@harnessdesk/protocol'
+
+import { setFileAside } from './home-file.js'
 
 const SCHEMA_VERSION = 18
 const newerSchemaError = () => Object.assign(new Error('Session index is from a newer schema'), { code: 'SESSION_INDEX_TOO_NEW' })
@@ -14,8 +16,24 @@ export const transaction = <T>(db: DatabaseSync, write: () => T): T => {
   catch (error) { db.exec('ROLLBACK'); throw error }
 }
 
+/**
+ * A database that is there with nothing in it lost what it held: SQLite would take it for a new one and say nothing. It
+ * is put aside as any damaged file is, with what goes with it, before SQLite deletes that.
+ */
+const setEmptyAside = (file: string): void => {
+  if (statSync(file, { throwIfNoEntry: false })?.size !== 0) return
+  const kept = setFileAside(file)
+  for (const part of kept === undefined ? [] : ['-wal', '-shm']) {
+    try { renameSync(`${file}${part}`, `${kept}${part}`) }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
+  }
+}
+
 export function openSessionDatabase(file: string): DatabaseSync {
-  if (file !== ':memory:') mkdirSync(dirname(file), { recursive: true })
+  if (file !== ':memory:') {
+    mkdirSync(dirname(file), { recursive: true })
+    setEmptyAside(file)
+  }
   const db = new DatabaseSync(file)
   try {
     // A reader can briefly hold the cold file while WAL is enabled.

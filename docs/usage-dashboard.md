@@ -500,7 +500,9 @@ transcript cursor when they account for every recorded call. A copy with
 the same session filename passes over calls the missing transcript already
 counted and replaces its rows once the copy contains all those calls. With
 missing or incomplete IDs, both histories stay, so a restored transcript or
-a moved multi-session database can count twice.
+a moved multi-session database can count twice. A call that another file still
+holds, such as a fork read before the original, stays counted there and does not
+stop the original from replacing its older copy.
 `docs/decisions.md`, 2026-12-12.
 
 Pricing resolves user overlay (`~/.harnessdesk/pricing.json`) → models.dev

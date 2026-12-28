@@ -127,6 +127,7 @@ import {
   type InstallInfo,
   type InstallationCheck,
   type RuntimeId,
+  type RuntimeInboxEntry,
   type Session,
   type Turn,
   type SessionQueue,
@@ -2028,6 +2029,7 @@ export class AppStore {
         }
         if (notification.method === 'chats/rootsChanged') this.#applyChatRoots(notification.params)
         if (notification.method === 'app/approvals/changed') this.#applyApprovals(notification.params)
+        if (notification.method === 'app/inbox/kept') this.#keptByHost(notification.params.entry)
         if (notification.method === 'command/questionClosed') {
           const { ask } = notification.params
           const commandWithdrawals = new Set([...this.#snapshot.commandWithdrawals, ask].slice(-64))
@@ -14081,6 +14083,14 @@ export class AppStore {
     const { read: _read, ...entry } = inbox[0]!
     const revision = ++this.#noticeRevision
     void this.transport.request('app/inbox/keepInfo', { entry: { ...entry, tone, contentKey: key, kind, count: event.count ?? entry.count ?? 1 } }).then(preferences => this.#applyNoticePreferences(preferences, revision)).catch(() => {})
+  }
+
+  /** The host saved this row itself; it is painted here, and said once since something of the person's was moved. */
+  #keptByHost(entry: RuntimeInboxEntry): void {
+    if (this.#snapshot.inbox.some(one => one.id === entry.id)) return
+    this.#patch({ inbox: keptInInbox(this.#snapshot.inbox, entry), noticePolicy: withKept(this.#snapshot.noticePolicy, entry.contentKey) })
+    this.resultNotice(entry.tone === 'danger' ? 'error' : entry.tone === 'warning' ? 'warning' : 'info',
+      homeRelativeText([entry.title, entry.body].filter(Boolean).join(' '), this.#snapshot.home))
   }
 
   dismissNotice(id: string): void {

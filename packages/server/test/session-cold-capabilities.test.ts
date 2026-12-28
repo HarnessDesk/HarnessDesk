@@ -52,6 +52,7 @@ const laneContext = (supported: boolean) => {
     id, runtime: runtime.info.id, cwd: lane.cwd, status: { type: 'idle' }, createdAt: 1, updatedAt: 1, turns: [], itemsLoaded: true,
   }
   const ctx = {
+    state: { directory: WORK },
     conversations: { project: (session: Session) => session },
     grants: { view: () => ({ grant: null, source: 'none', editable: true, pending: false, dims: {} }), carry: () => {}, hold: async () => {} },
     loadouts: { observe: () => {} },

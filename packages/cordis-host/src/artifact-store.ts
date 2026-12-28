@@ -125,6 +125,8 @@ interface Project {
   readonly artifacts: Map<string, ArtifactFacts>
   /** Why this folder's record could not be trusted; a damaged folder is never swept. */
   damaged?: string
+  /** Its record could neither be read nor copied, so nothing is written over it. */
+  unkept?: boolean
 }
 
 export class ArtifactStore {
@@ -177,6 +179,7 @@ export class ArtifactStore {
       project.damaged = problem
       const saved = join(project.folder, `${DAMAGED_PREFIX}${this.#now}`)
       const copied = await copyFile(file, saved).then(() => true, () => false)
+      if (!copied) project.unkept = true
       this.#tell({ folder: project.folder, reason: problem, ...(copied ? { saved } : {}) })
       return
     }
@@ -276,6 +279,7 @@ export class ArtifactStore {
     // queue a cleanup also waits in, so no sweep sees the one without the other.
     await this.#serially(async () => {
       try {
+        this.#refuseUnkept(project)
         await rename(temporary, join(blobs, sha256))
       } catch (error) {
         await rm(temporary, { force: true }).catch(() => undefined)
@@ -381,11 +385,16 @@ export class ArtifactStore {
     }
   }
 
+  #refuseUnkept(project: Project): void {
+    if (project.unkept) throw new Error(`The list of what was kept here could not be read or copied, so it was left as it is. Give your user access to ${join(project.folder, 'artifacts.json')}, then start HarnessDesk again.`)
+  }
+
   async #write(project: Project): Promise<void> {
+    this.#refuseUnkept(project)
     await mkdir(project.folder, { recursive: true })
     const file = join(project.folder, 'artifacts.json')
     const temporary = `${file}.${process.pid}.tmp`
-    await writeFile(temporary, JSON.stringify({ version: FILE_VERSION, artifacts: [...project.artifacts.values()] }))
+    await writeFile(temporary, JSON.stringify({ version: FILE_VERSION, artifacts: [...project.artifacts.values()] }), { flush: true })
     await rename(temporary, file)
   }
 }

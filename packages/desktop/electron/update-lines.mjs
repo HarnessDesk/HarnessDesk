@@ -70,11 +70,14 @@ export const createUpdateLine = ({ directory, version, log = () => {} }) => {
   const path = join(directory, 'update-line.json')
   let line = isBeta(version) ? 'beta' : 'stable'
   let kept = false
+  // A choice that is there and cannot be read is never written over by the app itself, only by the person's next one.
+  let unread = false
   try {
     const saved = JSON.parse(readFileSync(path, 'utf8'))?.line
-    if (UPDATE_LINES.includes(saved)) { line = saved; kept = true }
+    if (UPDATE_LINES.includes(saved)) { line = saved; kept = true } else unread = true
   } catch (error) {
-    if (error?.code !== 'ENOENT') log('update line could not be read', { error: String(error?.message ?? error) })
+    unread = error?.code !== 'ENOENT'
+    if (unread) log('update line could not be read', { error: String(error?.message ?? error) })
   }
   const set = async (next) => {
     if (!UPDATE_LINES.includes(next)) throw new Error('That is not an update line.')
@@ -90,7 +93,7 @@ export const createUpdateLine = ({ directory, version, log = () => {} }) => {
     set,
     /** Installing a beta is the choice: written down, so the finished release that follows it does not undo it. */
     keep: async () => {
-      if (kept || line !== 'beta') return
+      if (kept || unread || line !== 'beta') return
       try { await set(line) } catch (error) { log('update line could not be kept', { error: String(error?.message ?? error) }) }
     },
   }

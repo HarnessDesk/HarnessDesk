@@ -1,6 +1,5 @@
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { readFile } from 'node:fs/promises'
 
 import { CEILING_LEVELS, reaches } from '@harnessdesk/protocol'
 import type {
@@ -18,6 +17,7 @@ import { verifyWorkspaceSelection } from '../workspace.js'
 import { plainCipher, type CredentialCipher } from '../credentials.js'
 import { errnoOf, NOTHING_YET } from '../errno.js'
 import type { AttachmentSubject, ResolvedAttachment } from './catalog.js'
+import { HomeFileReadError, readSavedFile, savedRecord, writeHomeFile, writeNewKey } from '../home-file.js'
 
 /**
  * The person's own local answer to "may this be loaded", per machine.
@@ -378,41 +378,31 @@ export class AttachmentTrust {
     const write = this.#writes.then(async () => {
       await verifyWorkspaceSelection(expectedFolder)
       const read = await this.#read()
+      if (read.refused) throw read.refused
       const key = read.key ?? (await this.#mintKey())
       const changed = next(read.file, key)
       await verifyWorkspaceSelection(expectedFolder)
-      await mkdir(dirname(this.#file), { recursive: true })
-      const temp = `${this.#file}.${process.pid}.tmp`
-      await writeFile(temp, `${JSON.stringify({ version: FORMAT, ...changed }, null, 2)}\n`, { mode: 0o600 })
-      await rename(temp, this.#file)
+      await writeHomeFile(this.#file, `${JSON.stringify({ version: FORMAT, ...changed }, null, 2)}\n`, 0o600)
     })
     this.#writes = write.catch(() => {})
     return write
   }
 
-  async #read(): Promise<{ readonly file: GrantFile; readonly key: Buffer | null }> {
+  async #read(): Promise<{ readonly file: GrantFile; readonly key: Buffer | null; readonly refused?: HomeFileReadError }> {
     const empty: GrantFile = { grants: [] }
     const key = await this.#readKey()
-    let raw: string
     try {
-      raw = await readFile(this.#file, 'utf8')
+      const file = await readSavedFile(this.#file, (raw): GrantFile => {
+        const { grants } = savedRecord(this.#file, raw, FORMAT)
+        if (!Array.isArray(grants)) throw new TypeError('Not a list of approvals')
+        return { grants: grants.filter(isGrant) }
+      })
+      return { file: file ?? empty, key }
     } catch (error) {
-      if (NOTHING_YET.has(errnoOf(error))) return { file: empty, key }
-      throw error
+      if (!(error instanceof HomeFileReadError)) throw error
+      // Permits nothing, and nothing is written over it.
+      return { file: empty, key: null, refused: error }
     }
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(raw)
-    } catch {
-      return { file: empty, key }
-    }
-    const record = parsed as { version?: unknown; grants?: unknown } | null
-    if (typeof record !== 'object' || record === null) return { file: empty, key }
-    if (typeof record.version === 'number' && record.version > FORMAT) {
-      // Written by a newer build than this one: fail closed rather than misreading it.
-      return { file: empty, key: null }
-    }
-    return { file: { grants: Array.isArray(record.grants) ? record.grants.filter(isGrant) : [] }, key }
   }
 
   async #readKey(): Promise<Buffer | null> {
@@ -426,10 +416,7 @@ export class AttachmentTrust {
 
   async #mintKey(): Promise<Buffer> {
     const key = randomBytes(32)
-    await mkdir(dirname(this.#keyFile), { recursive: true })
-    const temp = `${this.#keyFile}.${process.pid}.tmp`
-    await writeFile(temp, this.#cipher.encrypt(key.toString('hex')), { mode: 0o600 })
-    await rename(temp, this.#keyFile)
+    await writeNewKey(this.#keyFile, this.#cipher.encrypt(key.toString('hex')))
     return key
   }
 }

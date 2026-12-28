@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { chmod, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -442,4 +442,27 @@ test('six-digit time codes follow all SHA-1 examples in RFC 6238', async () => {
   for (const [seconds, expected] of [[59, '287082'], [1111111109, '081804'], [1111111111, '050471'], [1234567890, '005924'], [2000000000, '279037'], [20000000000, '353130']] as const) {
     assert.equal(timeCode('GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ', seconds * 1000), expected)
   }
+})
+
+test('a key that could not be saved or deleted is said so, and the list is what the disk holds', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'hd-creds-refused-'))
+  t.after(async () => { await chmod(dir, 0o700); await rm(dir, { recursive: true, force: true }) })
+  const broker = new CredentialBroker(join(dir, 'credentials.json'))
+  const kept = await broker.store('First key', 'one', ENDPOINT)
+  const names = async (): Promise<string[]> => (await broker.describe()).map(one => one.name)
+  await chmod(dir, 0o500)
+  await assert.rejects(broker.store('Second key', 'two', ENDPOINT))
+  assert.deepEqual(await names(), ['First key'], 'a key that was not saved is not listed')
+  await assert.rejects(broker.delete(kept))
+  assert.deepEqual(await names(), ['First key'], 'a key that is still on the disk is still listed')
+  assert.equal(await broker.resolve(kept), 'one')
+  await assert.rejects(broker.put('agent:fake:KEY', 'three', 'fake'))
+  assert.equal(broker.peek('agent:fake:KEY'), undefined, 'nor given to an agent that is started')
+  const both = await Promise.allSettled([broker.delete(kept), broker.store('Third key', 'three', ENDPOINT)])
+  assert.deepEqual(both.map(one => one.status), ['rejected', 'rejected'])
+  assert.deepEqual(await names(), ['First key'])
+  await chmod(dir, 0o700)
+  await broker.delete(kept)
+  assert.deepEqual(await names(), [])
+  assert.deepEqual(JSON.parse(await readFile(join(dir, 'credentials.json'), 'utf8')), {})
 })

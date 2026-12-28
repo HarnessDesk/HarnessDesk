@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -238,7 +238,7 @@ test('saved archive marks survive when the archive file cannot be read', async (
     assert.equal(archive.count(runtime), 0)
     const failure = await archive.set(runtime, added, true).catch((error: unknown) => error)
     assert.equal(await realRead(file, 'utf8'), original)
-    const message = { message: `HarnessDesk could not read ${file}.` }
+    const message = { message: `HarnessDesk could not read ${file}. Give your user access to it, then try again.` }
     assert.equal((failure as Error | undefined)?.message, message.message)
     assert.equal(archive.has(runtime, added), false)
 
@@ -260,7 +260,7 @@ test('saved archive marks survive when the archive file cannot be read', async (
   }
 })
 
-test('an invalid archive file is kept until its contents can be read', async () => {
+test('an invalid archive file is put aside, and a mark made afterwards is saved', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'hd-archive-store-'))
   try {
     const file = join(dir, 'archive.json')
@@ -270,9 +270,9 @@ test('an invalid archive file is kept until its contents can be read', async () 
     await broken.load()
     assert.equal(broken.count(runtimeId('claude-code')), 0)
 
-    await assert.rejects(broken.set(runtimeId('claude-code'), sessionId('x'), true), /could not read .*archive\.json/)
-    assert.equal(await readFile(file, 'utf8'), 'not json at all')
-    await writeFile(file, '{"version":1,"entries":[]}')
+    const aside = (await readdir(dir)).filter(name => name.startsWith('archive.json.damaged-'))
+    assert.equal(aside.length, 1)
+    assert.equal(await readFile(join(dir, aside[0]!), 'utf8'), 'not json at all')
     await broken.set(runtimeId('claude-code'), sessionId('x'), true)
     // Setting the same mark twice is not two entries.
     await broken.set(runtimeId('claude-code'), sessionId('x'), true)
@@ -322,15 +322,14 @@ test('a write failure in session archive rejects the caller and does not poison 
   const dir = await mkdtemp(join(tmpdir(), 'hd-archive-fail-'))
   try {
     const file = join(dir, 'archive.json')
-    const temporary = `${file}.${process.pid}.tmp`
     const archive = new SessionArchive(file)
     await archive.load()
 
-    await mkdir(temporary)
+    await chmod(dir, 0o500)
     await assert.rejects(archive.set(runtimeId('fake'), sessionId('s1'), true))
     assert.equal(archive.has(runtimeId('fake'), sessionId('s1')), false)
 
-    await rm(temporary, { recursive: true })
+    await chmod(dir, 0o700)
     await assert.doesNotReject(archive.set(runtimeId('fake'), sessionId('s2'), true))
     assert.equal(archive.has(runtimeId('fake'), sessionId('s2')), true)
 

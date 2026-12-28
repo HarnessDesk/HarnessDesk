@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -51,6 +51,17 @@ test('installing a beta is a choice that the finished release after it does not 
   await left.set('stable')
   await left.keep()
   assert.equal(createUpdateLine({ directory, version: '0.8.0-beta.1' }).get(), 'stable')
+})
+
+test('a choice that cannot be read is not replaced by the app itself', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'hd-update-line-')), file = join(directory, 'update-line.json')
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  await createUpdateLine({ directory, version: '0.8.0' }).set('stable')
+  const saved = await readFile(file, 'utf8')
+  await chmod(file, 0)
+  await createUpdateLine({ directory, version: '0.8.0-beta.1' }).keep()
+  await chmod(file, 0o600)
+  assert.equal(await readFile(file, 'utf8'), saved)
 })
 
 test('the choice is kept on this computer; without one a beta follows the betas and everything else the finished releases', async (t) => {
