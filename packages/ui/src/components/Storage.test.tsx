@@ -17,7 +17,7 @@ const preview: StorageCleanupPreview = { inventoryToken: 'confirmed', cleanBytes
   { runtime: info.id, sessionId: sessionId('clean'), title: 'Clean task', path: '/preview/worktrees/clean', bytes: 2048, changes, clean: true },
   { runtime: info.id, sessionId: sessionId('dirty'), title: 'Kept task', path: '/preview/worktrees/dirty', bytes: 1024, changes: { ...changes, ignoredCount: 1, ignored: ['.env'] }, clean: false },
 ] }
-let root: Root, box: HTMLDivElement, request: ReturnType<typeof vi.fn>, notice: ReturnType<typeof vi.fn>, openDestination: ReturnType<typeof vi.fn>, waiting: Promise<never> | null = null
+let root: Root, box: HTMLDivElement, request: ReturnType<typeof vi.fn>, notice: ReturnType<typeof vi.fn>, openDestination: ReturnType<typeof vi.fn>
 let snapshot: AppSnapshot, mounted: AppStore
 let listener: (usage: StorageUsage) => void
 const button = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('button')].filter(el => el.textContent?.trim() === name).at(-1)!
@@ -25,7 +25,6 @@ const mount = async (reading = usage) => {
   request = vi.fn(async (method: string) => {
     if (method === 'storage/usage') return reading
     if (method === 'storage/cleanupPreview') return preview
-    if (method === 'storage/kept') return waiting ?? [{ runtime: info.id, sessionId: sessionId('gone'), title: 'Deleted task', path: '/preview/worktrees/kept', changes: { ...changes, ignoredCount: 1 } }]
     if (method === 'storage/cleanup') return { removed: 1, kept: 1, freedBytes: 2048, refused: [{ path: '/preview/worktrees/dirty', reason: 'changed since you looked' }] }
     if (method === 'history/clearCached') return { count: 5, bytes: 1024 }
     return null
@@ -38,12 +37,11 @@ const mount = async (reading = usage) => {
   await act(async () => root.render(<StoreProvider store={own}><StorageSection /></StoreProvider>))
 }
 beforeEach(() => { box = document.createElement('div'); document.body.append(box); root = createRoot(box) })
-afterEach(() => { act(() => root.unmount()); box.remove(); waiting = null })
-it('shows the usage rows, counts, sizes and kept worktrees without second lines', async () => {
+afterEach(() => { act(() => root.unmount()); box.remove() })
+it('shows the usage rows, counts and sizes without second lines', async () => {
   await mount()
-  for (const text of ['Conversation database', 'Daily database copies', 'Cached previews', 'Worktrees', '2 KB', '2 files · 4 KB', 'sessions-2026-10-09.sqlite', 'sessions-2026-10-08.sqlite', '5 files · 1 KB', '8 worktrees · 8 KB', '2 kept', 'Deleted task']) expect(box.textContent).toContain(text)
+  for (const text of ['Conversation database', 'Daily database copies', 'Cached previews', 'Worktrees', '2 KB', '2 files · 4 KB', 'sessions-2026-10-09.sqlite', 'sessions-2026-10-08.sqlite', '5 files · 1 KB', '8 worktrees · 8 KB', '2 kept']) expect(box.textContent).toContain(text)
   expect(box.querySelector('[data-slot="row-desc"]')).toBeNull()
-  expect(box.querySelector('[title*="1 ignored"]')).not.toBeNull()
 })
 it('names the unit and omits Clear when no previews are cached', async () => {
   await mount({ ...usage, cachedPreviews: { count: 0, bytes: 0 } })
@@ -59,30 +57,12 @@ it('shows the count at once and Measuring… only while no size is known', async
   act(() => listener(usage))
   expect(box.textContent).not.toContain('Measuring…')
 })
-it('shows the figures while the kept worktrees are still being read', async () => {
-  waiting = new Promise(() => {})
+it('opens the kept worktrees in Archive from their count, and lists none itself', async () => {
   await mount()
-  expect(box.textContent).toContain('8 worktrees · 8 KB')
-  expect(box.textContent).toContain('2 kept')
-  // Whether Archive lists any of them is not known yet, and a button that comes and goes is worse than none.
-  expect(button('Show in Archive')).toBeUndefined()
-})
-it('opens the kept worktrees in Archive from their count', async () => {
-  await mount()
+  expect(box.textContent).not.toContain('Kept worktrees')
   expect([...box.querySelectorAll('button')].filter(el => el.textContent?.trim() === 'Review…')).toHaveLength(1)
   await act(async () => button('Show in Archive').click())
   expect(openDestination).toHaveBeenCalledWith({ kind: 'settings', route: { kind: 'section', section: 'archive', focus: 'kept-worktrees' } })
-})
-it('shows where a worktree stands that could not be put back, and opens it there', async () => {
-  const aside = '/preview/worktrees/.hd-checking-0123456789abcdef-moved', revealWorktree = vi.fn(async () => {})
-  waiting = Promise.resolve([{ runtime: info.id, sessionId: sessionId('moved'), title: 'Moved task', path: '/preview/worktrees/moved', aside, reason: `Its folder could not be put back at /preview/worktrees/moved. All its files are in ${aside}.` }]) as never
-  await mount()
-  Object.assign(mounted, { revealWorktree })
-  expect(box.textContent).toContain('Could not be put back')
-  expect(box.querySelector(`span[title="${aside}"]`)).not.toBeNull()
-  expect(button('Discard worktree…')).toBeUndefined()
-  act(() => button('Open folder').click())
-  expect(revealWorktree).toHaveBeenCalledWith(info.id, 'moved')
 })
 it('offers no review when nothing is kept', async () => {
   await mount({ ...usage, worktrees: { ...usage.worktrees, kept: 0 } })
@@ -161,21 +141,19 @@ it('sends open and pinned conversations again at confirmation, including a pane 
   expect(request).toHaveBeenCalledWith('storage/cleanup', { olderThanDays: 30, exclude: [{ runtime: info.id, sessionId: 'opened' }, { runtime: info.id, sessionId: 'pinned' }], includeDirty: false, inventoryToken: 'confirmed' })
 })
 
-it('retains a completed measurement delivered while the post-cleanup kept list is loading', async () => {
+it('retains a completed measurement delivered while the figures are read again after a clean-up', async () => {
   await mount(); await act(async () => button('Review…').click())
-  let finish!: (value: unknown[]) => void
-  const held = new Promise<unknown[]>(resolve => { finish = resolve })
+  let finish!: (value: StorageUsage) => void
+  const held = new Promise<StorageUsage>(resolve => { finish = resolve })
   request.mockImplementation(async (method: string) => {
     if (method === 'storage/cleanup') return { removed: 1, kept: 0, freedBytes: 2048, refused: [] }
-    if (method === 'storage/usage') return { ...usage, worktrees: { ...usage.worktrees, computing: true } }
-    if (method === 'storage/kept') return held
+    if (method === 'storage/usage') return held
     return null
   })
   await act(async () => button('Remove 1 worktree').click())
   act(() => listener(usage))
-  await act(async () => finish([]))
+  await act(async () => finish({ ...usage, worktrees: { ...usage.worktrees, bytes: 0, computing: true, unmeasured: 8 } }))
   expect(box.textContent).not.toContain('Measuring…')
-  expect(box.textContent).not.toContain('Deleted task')
 })
 
 it.each(['pane', 'dock'] as const)('excludes settled room tiles, watching and tile pins from the %s at preview and confirmation', async place => {

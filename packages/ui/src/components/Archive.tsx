@@ -2,17 +2,20 @@ import { useDestinationActive } from '../panels/destination-page'
 import { PageExplanation, PageControls } from '../design'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { sessionKey, type RuntimeId, type RuntimeInfo, type SessionId, type SessionSummary } from '@harnessdesk/protocol'
+import { sessionKey, type HostResult, type RuntimeId, type RuntimeInfo, type SessionId, type SessionSummary } from '@harnessdesk/protocol'
 
 import { groupByProject, projectNamer, seatProjectsOf } from '../lib/projects'
 import { sessionLabel } from '../lib/sessions'
 import { useSnapshot, useStore } from '../state/context'
+import type { KeptFor } from '../state/kept-worktrees'
 import { DeleteSession } from './DeleteSession'
 import { FolderIcon, SearchIcon, UndoIcon } from './Icons'
 import { BoardMenuButton, DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, Button, EmptyState, Note, Row, Rows, Search, Section, Chip } from '../design'
 import { DiscardWorktree } from './DiscardWorktree'
 import { ArchiveWorktreeSection } from './SettingsArchiveWorktree'
 import { ArchiveKeptWorktrees } from './ArchiveKeptWorktrees'
+
+const NONE: readonly KeptFor[] = []
 
 /**
  * The archive: everything taken out of the session list, and the two things
@@ -50,7 +53,9 @@ export const ArchiveSection = ({ focus = null }: { readonly focus?: string | nul
   const [query, setQuery] = useState('')
   /** It was read once. From then on the rows stay until the new ones are there. */
   const [loaded, setLoaded] = useState(false)
-  const [discarding, setDiscarding] = useState<SessionSummary | null>(null)
+  /** Every kept worktree that Storage counts. Null until it was asked. */
+  const [counted, setCounted] = useState<HostResult<'storage/kept'> | null>(null)
+  const [discarding, setDiscarding] = useState<KeptFor | null>(null)
   const [deleting, setDeleting] = useState<SessionSummary | null>(null)
 
   const runtimes = snapshot.runtimes
@@ -99,10 +104,25 @@ export const ArchiveSection = ({ focus = null }: { readonly focus?: string | nul
   useEffect(() => destinationActive ? () => { reading.current = null } : undefined, [destinationActive])
   useEffect(() => { if (destinationActive) void load() }, [destinationActive, load, runtimes, snapshot.historyIdentity])
 
+  useEffect(() => {
+    if (!destinationActive || !loaded) return
+    let live = true
+    void store.transport.request('storage/kept', {}).then(rows => { if (live) setCounted(was => JSON.stringify(was) === JSON.stringify(rows) ? was : rows) }, () => { if (live) setUnreachable(true) })
+    return () => { live = false }
+  }, [destinationActive, loaded, sessions, store])
+  /** Those of conversations the archive does not list: deleted since, or of an agent that is not on the desk now. */
+  const unlisted = useMemo((): readonly KeptFor[] => {
+    const listed = new Set(sessions.map(row => sessionKey(row.runtime, row.id)))
+    const rows = (counted ?? []).filter(row => !listed.has(sessionKey(row.runtime, row.sessionId)))
+    return rows.length ? rows.map(({ runtime, sessionId, title, path }) => ({ runtime, id: sessionId, title, preview: null, worktree: { path, branch: null, state: 'kept' } })) : NONE
+  }, [counted, sessions])
+  const keptFor = useMemo(() => [...sessions, ...unlisted], [sessions, unlisted])
+
   const onDiscarded = useCallback((paths: ReadonlySet<string>) => {
     setSessions(current => current.map(row => row.worktree && paths.has(row.worktree.path)
       ? { ...row, worktree: { ...row.worktree, state: 'removed' } }
       : row))
+    setCounted(current => current && current.filter(row => !paths.has(row.path)))
     reload()
   }, [reload])
 
@@ -165,13 +185,13 @@ export const ArchiveSection = ({ focus = null }: { readonly focus?: string | nul
 
       {!loaded && !unreachable && <Note>Reading the archive…</Note>}
 
-      <ArchiveKeptWorktrees sessions={sessions} active={destinationActive} arrive={focus === 'kept-worktrees'} onReview={setDiscarding} onDiscarded={onDiscarded} />
+      <ArchiveKeptWorktrees sessions={keptFor} active={destinationActive} arrive={focus === 'kept-worktrees'} onReview={setDiscarding} onDiscarded={onDiscarded} />
 
       {sessions.length > 0 && (
         <PageControls search={{label:"Search archived conversations",placeholder:"Search the archive",value:query,change:setQuery}}/>
       )}
 
-      {loaded && !unreachable && shown.length === 0 && <Empty query={query.trim()} />}
+      {loaded && !unreachable && shown.length === 0 && (needle !== '' || counted !== null && !unlisted.length) && <Empty query={query.trim()} />}
 
       {groups.map(({ runtime, rows }) => (
           <Section key={runtime.id} title={`${runtime.presentation.name} · ${rows.length}`}>

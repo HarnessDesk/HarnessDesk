@@ -700,13 +700,10 @@ export interface StorageCleanupPreview {
   readonly cleanBytes: number
   readonly inventoryToken: string
 }
+/** A kept worktree, by a conversation it was kept for. One that several used is there for each. */
 export interface StorageKeptWorktree extends StorageConversation {
   readonly title: string | null
   readonly path: string
-  /** Where its folder stands instead, when it could not be put back at `path`. */
-  readonly aside?: string
-  readonly changes?: WorktreeChanges
-  readonly reason?: string
 }
 export interface StorageCleanupResult {
   readonly removed: number
@@ -2132,6 +2129,7 @@ export interface HostMethods {
   'history/status': { params: { readonly runtime: RuntimeId }; result: HistoryImportState | null }
   'history/removeImported': { params: { readonly runtime: RuntimeId }; result: { readonly removed: number } }
   'storage/usage': { params: Record<string, never>; result: StorageUsage }
+  /** Every kept worktree `storage/usage` counts, also of a conversation that is gone or of an agent that is not on the desk now. */
   'storage/kept': { params: Record<string, never>; result: readonly StorageKeptWorktree[] }
   /** How many folders of worktrees that are gone still have files to delete. */
   'storage/deletionsWaiting': { params: Record<string, never>; result: number }

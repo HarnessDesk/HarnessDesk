@@ -4,8 +4,10 @@ import { countOf } from '../lib/archived'
 import { sanitizeText } from '../lib/sanitize'
 import type { AppStore } from './store'
 
+/** A conversation a worktree was kept for. Of one that is gone, or of an agent that is not on the desk, only this is known. */
+export type KeptFor = Pick<SessionSummary, 'runtime' | 'id' | 'title' | 'preview' | 'worktree'> & Partial<Pick<SessionSummary, 'status' | 'updatedAt' | 'lastCompletedAt'>>
 /** A kept worktree as its review read it. The stamp is what the desk checks again before it removes one. */
-export type KeptWorktree = { readonly summary: SessionSummary; /** Every conversation it was kept for. */ readonly label: string; readonly path: string; readonly stamp: string; /** Null until it is measured. */ readonly bytes: number | null }
+export type KeptWorktree = { readonly summary: KeptFor; /** Every conversation it was kept for. */ readonly label: string; readonly path: string; readonly stamp: string; /** Null until it is measured. */ readonly bytes: number | null }
 /** `refused`: the desk answered, and the folder stays for the reason it gave. */
 export type DiscardProblem = { readonly candidate: KeptWorktree; readonly reason: string; readonly outcome: 'checking' | 'refused' | 'kept' | 'unconfirmed' | 'not-sent' }
 /**
@@ -24,7 +26,7 @@ export type DiscardBatch = {
 
 export const saidOf = ({ worktrees, discarded, stopped }: DiscardBatch): string => `${stopped ? 'Stopped. ' : ''}${
   discarded.size < worktrees.length ? `${discarded.size} of ${countOf(worktrees.length)} discarded` : `${countOf(discarded.size)} discarded`}`
-export const pointerOf = (summary: SessionSummary) => ({ runtime: summary.runtime, sessionId: summary.id })
+export const pointerOf = (summary: Pick<SessionSummary, 'runtime' | 'id'>) => ({ runtime: summary.runtime, sessionId: summary.id })
 
 type Held = { batch: DiscardBatch | null; readonly readers: Set<() => void>; pages: number }
 const held = new WeakMap<AppStore, Held>()

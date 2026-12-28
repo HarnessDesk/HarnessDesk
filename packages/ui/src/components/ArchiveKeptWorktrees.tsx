@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { HostResult, SessionSummary, StorageUsage } from '@harnessdesk/protocol'
+import type { HostResult, StorageUsage } from '@harnessdesk/protocol'
 import { Button, Chip, ConfirmDialog, InlineName, InlineParts, Note, NoteList, Row, Rows, RowValue, Section } from '../design'
 import { countOf } from '../lib/archived'
 import { runsSaid } from '../lib/runs-unseen'
 import { sessionLabel } from '../lib/sessions'
 import { storageSize } from '../lib/storage-size'
 import { useSnapshot, useStore } from '../state/context'
-import { AT_ONCE, discardKept, pointerOf, saidOf, setDiscardBatch, showDiscardBatch, stopDiscarding, useDiscardBatch, type DiscardProblem, type KeptWorktree } from '../state/kept-worktrees'
+import { AT_ONCE, discardKept, pointerOf, saidOf, setDiscardBatch, showDiscardBatch, stopDiscarding, useDiscardBatch, type DiscardProblem, type KeptFor, type KeptWorktree } from '../state/kept-worktrees'
 
 type Review = HostResult<'session/keptWorktreeReview'>
-const labelOf = (summary: SessionSummary) => sessionLabel(summary.title, summary.preview)
+const labelOf = (summary: KeptFor) => sessionLabel(summary.title, summary.preview)
 const titleOf = ({ title }: { readonly title: string | null }) => sessionLabel(title, null)
 /** How long one check may hold the button that waits for all of them. */
 const PATIENCE_MS = 5_000
@@ -44,17 +44,17 @@ const totalOf = (rows: readonly KeptWorktree[]): { readonly size: string; readon
 }
 const amountOf = (rows: readonly KeptWorktree[]): string => { const total = totalOf(rows); return total ? ` · ${total.all ? '' : 'at least '}${total.size}` : '' }
 const sizeOf = (rows: readonly KeptWorktree[]): string => { const total = totalOf(rows); return total ? `, ${total.all ? 'about' : 'at least'} ${total.size}` : '' }
-type Kept = readonly { readonly path: string; readonly summary: SessionSummary; readonly label: string; readonly steps: string }[]
+type Kept = readonly { readonly path: string; readonly summary: KeptFor; readonly label: string; readonly steps: string }[]
 /** What tells that its conversations have gone on since: a turn began or ended. */
-const stepsOf = (rows: readonly SessionSummary[]): string => JSON.stringify(rows.map(({ status, updatedAt, lastCompletedAt }) => [status.type, updatedAt, lastCompletedAt]))
+const stepsOf = (rows: readonly KeptFor[]): string => JSON.stringify(rows.map(({ status, updatedAt, lastCompletedAt }) => [status?.type, updatedAt, lastCompletedAt]))
 const namesOf = (kept: Kept): string => JSON.stringify(kept.map(({ path, label, summary }) => [path, label, summary.runtime, summary.id]))
 
 export const ArchiveKeptWorktrees = ({ sessions, active, arrive, onReview, onDiscarded }: {
-  sessions: readonly SessionSummary[]
+  sessions: readonly KeptFor[]
   active: boolean
   /** Somebody asked for this list: bring it into view. */
   arrive: boolean
-  onReview: (summary: SessionSummary) => void
+  onReview: (summary: KeptFor) => void
   onDiscarded: (paths: ReadonlySet<string>) => void
 }) => {
   const store = useStore()
@@ -62,7 +62,7 @@ export const ArchiveKeptWorktrees = ({ sessions, active, arrive, onReview, onDis
   const last = useRef<Kept>([]), steps = useRef<ReadonlyMap<string, string>>(new Map())
   const kept = useMemo((): Kept => {
     // A writer and its reader share one folder, and it is discarded for both.
-    const folders = new Map<string, SessionSummary[]>()
+    const folders = new Map<string, KeptFor[]>()
     for (const row of sessions) if (row.worktree?.state === 'kept') folders.set(row.worktree.path, [...folders.get(row.worktree.path) ?? [], row])
     const next = [...folders].map(([path, rows]) => ({ path, summary: rows[0]!, label: rows.map(labelOf).join(', '), steps: stepsOf(rows) }))
     // The archive is read again on every change of the index. The same folders are not looked into again for that.

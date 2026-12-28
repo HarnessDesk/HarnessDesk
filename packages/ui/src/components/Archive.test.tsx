@@ -2,7 +2,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-import type { RuntimeInfo, SessionSummary, StorageUsage } from '@harnessdesk/protocol'
+import type { HostResult, RuntimeInfo, SessionSummary, StorageUsage } from '@harnessdesk/protocol'
 
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
@@ -67,14 +67,14 @@ const mount = async (
   rows: Readonly<Record<string, readonly SessionSummary[]>>,
   more: Partial<AppSnapshot> = {},
   reviewRequest?: (method: string, params: { sessionId: string }) => Promise<unknown>,
-  { sizes, focus = null }: { readonly sizes?: Readonly<Record<string, number>>; readonly focus?: string | null } = {},
+  { sizes, focus = null, kept = [] }: { readonly sizes?: Readonly<Record<string, number>>; readonly focus?: string | null; readonly kept?: HostResult<'storage/kept'> } = {},
 ): Promise<{ request: ReturnType<typeof vi.fn>; store: AppStore; connectAs: (status: AppSnapshot['status']) => void; change: (next: Partial<AppSnapshot>) => void; measured: (sizes: Readonly<Record<string, number>>) => void }> => {
   const keptPaths = [...new Set(Object.values(rows).flat().flatMap(row => row.worktree?.state === 'kept' ? [row.worktree.path] : []))]
   const usageOf = (known: Readonly<Record<string, number>>): StorageUsage => ({ database: { bytes: 0 }, snapshots: { count: 0, bytes: 0, files: [] }, cachedPreviews: { count: 0, bytes: 0 },
     worktrees: { count: keptPaths.length, kept: keptPaths.length, bytes: 0, unmeasured: keptPaths.length - Object.keys(known).length, computing: Object.keys(known).length < keptPaths.length,
       sizes: Object.entries(known).map(([path, bytes]) => ({ path, bytes })) } })
   const usageListeners = new Set<(usage: StorageUsage) => void>()
-  const request = vi.fn(async (method: string, params: { runtimes?: string[]; runtime?: string; sessionId: string }) => method === 'storage/usage'
+  const request = vi.fn(async (method: string, params: { runtimes?: string[]; runtime?: string; sessionId: string }) => method === 'storage/kept' ? [...kept] : method === 'storage/usage'
     ? usageOf(sizes ?? Object.fromEntries(keptPaths.map(path => [path, 1024]))) : method !== 'session/index' && reviewRequest
     ? reviewRequest(method, params).then(answer => method === 'session/keptWorktreeReview' && answer ? { own: [], ownCount: 0, usedBy: [], ...answer } : answer) : method === 'session/keptWorktreeReview' ? unread : ({
     data: (params.runtimes ?? [params.runtime!]).flatMap(runtime => rows[runtime] ?? []),
@@ -403,6 +403,34 @@ it('Stop ends the wait for one that was not read in time, and leaves it as it is
     expect(keptSection().textContent).toContain('Stopped. 1 of 2 worktrees discarded')
     expect(keptSection().querySelector('li')).toBeNull()
   } finally { vi.useRealTimers() }
+})
+
+it('lists every kept worktree that is counted, also of an agent that is not on the desk and of a conversation that is gone', async () => {
+  const here = keptRows('here'), kept = [
+    { runtime: here[0]!.runtime, sessionId: here[0]!.id, title: 'Conversation here', path: here[0]!.worktree.path },
+    { runtime: 'off' as never, sessionId: 'off' as never, title: 'Of an agent turned off', path: '/synthetic/worktrees/off' },
+    { runtime: 'fake' as never, sessionId: 'gone' as never, title: 'Deleted since', path: '/synthetic/worktrees/gone' }]
+  const { request } = await mount([runtime('fake', 'Demo Agent')], { fake: here }, {}, async (method, params) => {
+    if (method !== 'session/discardIgnoredWorktree') return onlyPackages(method, params)
+    kept.splice(kept.findIndex(row => row.sessionId === params.sessionId), 1)
+    if (params.sessionId === 'here') here.splice(0)
+    return null
+  }, { kept })
+  expect([...keptSection().querySelectorAll('[data-slot="row-title"]')].map(title => title.textContent)).toEqual(['Conversation here', 'Of an agent turned off', 'Deleted since'])
+  await act(async () => button('Discard 3')!.click())
+  await act(async () => dialogButton('Discard 3')!.click())
+  expect(request.mock.calls.filter(([method]) => method === 'session/discardIgnoredWorktree').map(([, params]) => [params.runtime, params.sessionId]))
+    .toEqual([['fake', 'here'], ['off', 'off'], ['fake', 'gone']])
+  expect(keptSection().textContent).toContain('3 worktrees discarded')
+  expect(keptSection().querySelectorAll('[data-slot="row"]')).toHaveLength(0)
+})
+
+it('does not say that nothing is archived over the kept worktrees of an agent that is off', async () => {
+  await mount([runtime('fake', 'Demo Agent')], {}, {}, onlyPackages, { focus: 'kept-worktrees', kept: [{ runtime: 'off' as never, sessionId: 'off' as never, title: 'Of an agent turned off', path: '/synthetic/worktrees/off' }] })
+  expect(container.textContent).toContain('Of an agent turned off')
+  expect(container.textContent).not.toContain('Nothing is archived')
+  await act(async () => button('Review')!.click())
+  expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain('/synthetic/worktrees/off')
 })
 
 it('says a reason that many have once, with their names', async () => {
@@ -747,7 +775,7 @@ it('shows a read failure without claiming the archive is empty, then recovers on
   } as AppSnapshot
   const request = vi.fn()
     .mockRejectedValueOnce(new Error('not started'))
-    .mockResolvedValue({ data: [], nextCursor: null })
+    .mockImplementation(async (method: string) => method === 'storage/kept' ? [] : { data: [], nextCursor: null })
   const store = {
     subscribe: () => () => {},
     getSnapshot: () => snapshot,
@@ -766,7 +794,7 @@ it('shows a read failure without claiming the archive is empty, then recovers on
   expect(document.body.textContent).not.toContain('Nothing here matches')
 
   await act(async () => button('Try again')!.click())
-  expect(request).toHaveBeenCalledTimes(2)
+  expect(request.mock.calls.filter(([method]) => method === 'session/index')).toHaveLength(2)
   expect(document.body.textContent).not.toContain('could not be read')
   expect(document.body.textContent).toContain('Nothing is archived')
   expect(document.body.textContent).not.toContain('Nothing here matches')

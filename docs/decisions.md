@@ -674,6 +674,11 @@ or it cannot be told, and why.
   since, and the second reading of the status when an answer is only shown. Git
   dropping its entries once at the end was not worth it: that is one of the sixteen,
   and a batch cut off in the middle would leave folders Git still lists.
+- **What is counted is in one list.** Storage said "40 kept" and Archive said that
+  nothing was archived, because Archive lists the conversations of the agents that are
+  on the desk, and Storage listed only those of conversations that are gone. Now Archive
+  asks for the very rows that are counted, whatever became of the conversation or its
+  agent, and the same press takes them. Storage has the number and the way there.
 - **A look goes before a deletion.** The files of what went are deleted one folder at
   a time, but Node was handed a whole folder at once, sixty thousand files, and every
   read of the disk stood behind them. A look has twenty seconds, so of 24 folders of
@@ -1697,7 +1702,7 @@ states. Live, busy, open and pinned conversations are excluded, as is a shared
 worktree when any owner is ineligible. Deleted conversations retain their title
 and last-active time with their checkout inventory; an older inventory whose
 activity is unknown is kept. Only present checkouts are bulk candidates; kept
-checkouts of removed or deleted conversations have their own Discard action.
+checkouts are discarded in Archive, also those of removed or deleted conversations.
 Age follows the latest observed conversation activity. Deferred metadata writes
 cannot move that time backwards, and reviewing cleanup does not change it.
 

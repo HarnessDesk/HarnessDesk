@@ -2537,10 +2537,8 @@ copies by name with their size. Counts and the sizes known from before are there
 at once. The others are measured one after the other, and the row says "at least"
 until all are known; **Measuring…** is only for when no size is known. **Show in Archive**
 beside the number of kept worktrees opens Settings › Archive at **Kept
-worktrees**. Kept worktrees of removed or
-deleted conversations are listed in path order and stay reachable here through
-**Discard worktree…**, with change counts on hover and the same inventory
-confirmation as Archive. One whose folder could not be put back is listed as well.
+worktrees**, the one place that lists every one that is counted, also of a removed or
+deleted conversation and of an agent that is not on the desk now.
 
 **Clean up inactive conversations** offers 30, 60 or 90 days and **Review…**.
 The review lists clean checkouts and their space, and lists unsaved or ignored

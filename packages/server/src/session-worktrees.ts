@@ -4,7 +4,7 @@ import { join, resolve, relative, sep } from 'node:path'
 import { findOption, SessionFolderGoneError, type AgentSession, type CeilingControl } from '@harnessdesk/protocol'
 import type { HostParams, HostResult, RunsUnseen, RuntimeId, SessionBranches, SessionId, SessionReopenFolder, StorageCandidate, StorageKeptWorktree, Worktree, WorktreeChanges } from '@harnessdesk/protocol'
 import { SessionIndex, type TestCheckout, type IndexedWorktree, type SessionWorktreeRecord } from './session-index.js'
-import { assertOwnWorktree, clearHalfRestored, createDetached, testCommitOf, changes, changesWithCommits, commitsOnlyAt, list, remove, restore, repositoryRoot, samePath, shellCheckoutIdentity, worktreeEntryPath, worktreeMark, markWorktree, branchExists, deleteSessionBranch, sessionBranchFacts, type WorktreeClaim } from './worktree.js'
+import { assertOwnWorktree, clearHalfRestored, createDetached, testCommitOf, changesWithCommits, commitsOnlyAt, list, remove, restore, repositoryRoot, samePath, shellCheckoutIdentity, worktreeEntryPath, worktreeMark, markWorktree, branchExists, deleteSessionBranch, sessionBranchFacts, type WorktreeClaim } from './worktree.js'
 import { holdCeiling } from './ceilings/hold.js'
 import { diskBytes } from './storage-walk.js'
 import { whyKept, WorktreeHeldError, worktreeKey, worktreeLook } from './worktree-contents.js'
@@ -409,22 +409,10 @@ export class SessionWorktrees {
     })
   }
 
+  /** Whatever became of its conversation: what is counted can be found. What each holds is for its review. */
   kept(): Promise<readonly StorageKeptWorktree[]> {
-    return this.#serial(async () => {
-      const aside = new Map((await this.aside()).map(({ path, folder }) => [path, folder]))
-      // The archive lists its own. One whose folder could not be put back is here as well, where space is looked for.
-      const rows = this.index.storageWorktrees().filter(row => row.state === 'kept' && (row.hidden || aside.has(row.path)))
-      const seen = new Set<string>(), result: StorageKeptWorktree[] = []
-      for (const row of rows) {
-        if (seen.has(row.path)) continue
-        seen.add(row.path)
-        const folder = aside.get(row.path)
-        if (folder) { result.push({ runtime: row.runtime, sessionId: row.id, title: row.title, path: row.path, aside: folder, reason: `Its folder could not be put back at ${row.path}. All its files are in ${folder}.` }); continue }
-        try { await assertOwnWorktree(row.path, this.#claim(row)); result.push({ runtime: row.runtime, sessionId: row.id, title: row.title, path: row.path, changes: await changes(row.path) }) }
-        catch (error) { result.push({ runtime: row.runtime, sessionId: row.id, title: row.title, path: row.path, reason: error instanceof Error ? error.message : String(error) }) }
-      }
-      return result.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
-    })
+    return this.#serial(async () => this.index.storageWorktrees().filter(row => row.state === 'kept')
+      .map(({ runtime, id, title, path }) => ({ runtime, sessionId: id, title, path })).sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
   }
 
   #eligible(params: HostParams<'storage/cleanupPreview'>) {
@@ -665,9 +653,15 @@ export class SessionWorktrees {
     return this.#serial(() => this.#preview(this.#kept(runtime, id)))
   }
 
-  #kept(runtime: RuntimeId, id: SessionId): SessionWorktreeRecord {
+  /** Archived, removed or deleted since, and of any agent: what says that it is in use is asked of the folder. */
+  #keptRecord(runtime: RuntimeId, id: SessionId): SessionWorktreeRecord {
     const record = this.index.worktree(runtime, id)
     if (!record || record.state !== 'kept') throw new Error('That conversation has no kept worktree.')
+    return record
+  }
+
+  #kept(runtime: RuntimeId, id: SessionId): SessionWorktreeRecord {
+    const record = this.#keptRecord(runtime, id)
     this.#assertUnused(record.path)
     return record
   }
@@ -725,15 +719,6 @@ export class SessionWorktrees {
     } }
   }
 
-  #archivedKept(runtime: RuntimeId, id: SessionId): SessionWorktreeRecord {
-    const record = this.index.worktree(runtime, id)
-    if (!record || record.state !== 'kept') throw new Error('That conversation has no kept worktree.')
-    if (this.index.get(runtime, id)?.archived !== true || this.index.isRemoved(runtime, id)) {
-      throw new Error('That conversation is no longer in the archive.')
-    }
-    return record
-  }
-
   async #archiveEntry(record: SessionWorktreeRecord): Promise<Worktree> {
     const target = await worktreeEntryPath(record.path)
     const entry = (await list(record.root, this.stateDir)).find(tree =>
@@ -767,14 +752,14 @@ export class SessionWorktrees {
   }
 
   async reviewKept(runtime: RuntimeId, id: SessionId): Promise<HostResult<'session/keptWorktreeReview'>> {
-    const record = this.#archivedKept(runtime, id)
+    const record = this.#keptRecord(runtime, id)
     const aside = await setAsideOf(record.path)
     if (aside) return { modified: false, own: [], ownCount: 0, unread: `its folder could not be put back at ${record.path}. All its files are in ${aside}`, aside, holdsRepository: false, detached: false, usedBy: [], stamp: null }
     // Asked at every visit, not kept with the reading: another worktree can be put at its path since.
     await assertOwnWorktree(record.path, this.#folderClaim(record))
     // Asked again means looked again. Nothing read before is answered with.
     const facts = await this.#looks(async () => this.#archiveFacts(await this.#archiveEntry(record)))
-    if (!samePath(this.#archivedKept(runtime, id).path, record.path)) throw new Error('The worktree changed. Review it again.')
+    if (!samePath(this.#keptRecord(runtime, id).path, record.path)) throw new Error('The worktree changed. Review it again.')
     const folder = canonicalPath(record.path), open = (): boolean => this.running(folder).some(({ kind }) => kind === 'terminal')
     const idle = open() && await this.terminals.idle(folder)
     const usedBy = this.#usedBy(record, idle)
@@ -790,7 +775,7 @@ export class SessionWorktrees {
       // Another window was quicker. Gone is what was asked for.
       const now = this.index.worktree(runtime, id)
       if (now?.state === 'removed' && !await access(now.path).then(() => true, () => false)) return
-      const record = this.#archivedKept(runtime, id)
+      const record = this.#keptRecord(runtime, id)
       this.#assertUnused(record.path)
       const { ownedBy, assertUnused } = this.#asFolder(record)
       const removed = await this.removeWorktree(record.path, { stateDir: this.stateDir, keepDetached: true, onlyOutput: true, ownedBy,
@@ -798,7 +783,7 @@ export class SessionWorktrees {
           if (await this.#stampOf(entry, at.folder, look!.key) !== stamp) throw new Error('The worktree changed. Review it again.')
         },
         assertUnused: target => {
-          if (!samePath(this.#archivedKept(runtime, id).path, record.path)) throw new Error('The worktree changed.')
+          if (!samePath(this.#keptRecord(runtime, id).path, record.path)) throw new Error('The worktree changed.')
           assertUnused(target)
         },
       })

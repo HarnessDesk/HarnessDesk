@@ -227,6 +227,38 @@ process.exit(require('node:child_process').spawnSync(${JSON.stringify(real)}, ar
   assert.equal(await exists(tree.path), false)
 })
 
+test('every kept worktree that is counted is listed, reviewed and discarded the same way, whatever became of its conversation', async t => {
+  const { host, hosts, home, open, keep } = await fixture(t)
+  const kept = async () => (await host.call('storage/usage', {})).worktrees.kept
+  const archived = await keep('Archived', PACKAGES), gone = []
+  for (const [name, method] of [['Removed', 'session/remove'], ['Deleted', 'session/delete']] as const) {
+    const one = await open(name, { 'server.log': 'a line' })
+    await host.call('session/archive', { ...one.chat, archived: true })
+    if (method === 'session/remove') await host.call(method, { ...one.chat, removed: true }); else await host.call(method, one.chat)
+    await rm(join(one.tree.path, 'server.log')); await put(one.tree.path, PACKAGES)
+    gone.push(one)
+  }
+  const all = [archived, ...gone], paths = all.map(({ tree }) => tree.path).sort()
+  // What the clean-up of a removed conversation leaves, once its Undo has run out.
+  const db = new DatabaseSync(join(home, 'sessions.sqlite'))
+  try { db.prepare("UPDATE session_worktrees SET state='kept'").run() } finally { db.close() }
+  assert.equal(await kept(), 3)
+  assert.deepEqual((await host.call('storage/kept', {})).map(({ path }) => path), paths)
+  // The next start has no agent at all.
+  await host.dispose()
+  const next = new Host({ state: new StateStore(join(home, 'state.json')), builtinAgents: join(home, 'agents'), libraryHome: join(home, 'library'), logger: new Logger('test', { level: 'error', console: false }) })
+  hosts.push(next); await next.start()
+  const rows = await next.call('storage/kept', {})
+  assert.deepEqual(rows.map(({ path }) => path), paths)
+  for (const { runtime, sessionId } of rows) {
+    const { stamp } = await next.call('session/keptWorktreeReview', { runtime, sessionId })
+    assert.ok(stamp, sessionId)
+    await next.call('session/discardIgnoredWorktree', { runtime, sessionId, stamp })
+  }
+  for (const path of paths) assert.equal(await exists(path), false)
+  assert.deepEqual([await next.call('storage/kept', {}), (await next.call('storage/usage', {})).worktrees.kept], [[], 0])
+})
+
 test('the desk tells how many folders are still to be deleted', async t => {
   const { host, keep } = await fixture(t), { chat } = await keep('Built', PACKAGES)
   let letGo = (): void => {}
@@ -433,7 +465,7 @@ test('a worktree whose folder could not be put back is told where it stands, ope
   assert.deepEqual([review.aside, review.stamp, review.usedBy], [folder, null, []])
   assert.ok(review.unread!.includes('could not be put back'), review.unread!)
   const [row, ...more] = await host.call('storage/kept', {})
-  assert.deepEqual([more.length, row!.sessionId, row!.path, row!.aside], [0, chat.sessionId, tree.path, folder])
+  assert.deepEqual([more.length, row!.sessionId, row!.path], [0, chat.sessionId, tree.path])
   assert.deepEqual(await host.call('session/worktreesAside', {}), [{ ...chat, title: row!.title, path: tree.path, folder }])
   await assert.rejects(host.call('session/revealWorktree', chat), /needs the desktop app/)
 
