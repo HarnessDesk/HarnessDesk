@@ -2466,6 +2466,40 @@ describe('the first-run welcome (#2346)', () => {
     expect(beta()?.textContent).toBe('Sign in needed')
   })
 
+  it('asks a runtime as soon as Use picks it, and says so until it answers', async () => {
+    const runtimes = [
+      { id: 'codex', name: 'OpenAI Codex', presentation: { name: 'Codex' }, capabilities: { account: false } },
+      { id: 'beta', name: 'Beta', presentation: { name: 'Beta' }, capabilities: { account: true } },
+    ]
+    const { store } = rig(null, new Map(), { historyLoaded: true, deskWorked: false, runtimes: runtimes as never, activeRuntime: runtimeId('codex') })
+    let current = store.getSnapshot()
+    const listeners = new Set<() => void>()
+    const publish = (next: Partial<AppSnapshot>) => act(() => {
+      current = { ...current, ...next }
+      for (const listener of listeners) listener()
+    })
+    Object.assign(store, {
+      getSnapshot: () => current,
+      subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener) },
+    })
+    let answer!: () => void
+    vi.mocked(store.checkRuntime).mockReturnValue(new Promise<void>(resolve => { answer = resolve }))
+    render(store, null)
+    await act(async () => {})
+    const beta = () => [...container.querySelectorAll<HTMLElement>('[aria-label="Runtimes"] [data-slot="row"]')].find(row => row.textContent?.includes('Beta'))!
+    const state = () => beta().querySelector('[data-slot="chip"]')?.textContent
+    expect(state()).toBe('Not checked yet')
+    await act(async () => beta().querySelector<HTMLButtonElement>('button[aria-label="Use Beta"]')!.click())
+    expect(store.selectRuntime).toHaveBeenCalledWith('beta')
+    expect(store.checkRuntime).toHaveBeenCalledWith('beta')
+    expect(state()).toBe('Checking…')
+    // The answer settles the row on what the runtime said.
+    publish({ accountsByRuntime: { [runtimeId('beta')]: { accounts: [], signInMethods: [] } } })
+    expect(state()).toBe('Sign in needed')
+    await act(async () => answer())
+    expect(state()).toBe('Sign in needed')
+  })
+
   it('uses the installed template’s brand on a first-run offer', async () => {
     const { store } = rig(null, new Map(), { historyLoaded: true, deskWorked: false })
     vi.mocked(store.agentCatalog).mockResolvedValue([{ ...installedTemplate('grok-build', 'Grok Build'), brand: 'cursor' }])
@@ -2630,7 +2664,7 @@ describe('the first-run welcome (#2346)', () => {
       expect(welcome()?.textContent).not.toContain('Gamma')
       await act(async () => add.click())
       expect(store.addAgent).toHaveBeenCalledWith({ template: 'beta' })
-      expect(store.selectRuntime).toHaveBeenCalledWith(runtimeId('beta'), { remember: false })
+      expect(store.selectRuntime).toHaveBeenCalledWith(runtimeId('beta'), { remember: false, background: false })
     })
 
     it('promises nothing to install only when the host says this build carries the copy', async () => {
@@ -2729,7 +2763,7 @@ describe('the first-run welcome (#2346)', () => {
     const add = container.querySelector<HTMLButtonElement>('button[aria-label="Add Beta"]')!
     expect(add.textContent).toBe('Add and use')
     await act(async () => add.click())
-    expect(store.selectRuntime).toHaveBeenCalledWith(runtimeId('beta'), { remember: false })
+    expect(store.selectRuntime).toHaveBeenCalledWith(runtimeId('beta'), { remember: false, background: false })
   })
 
   it('says who runs the tasks while another runtime is out of quota', async () => {

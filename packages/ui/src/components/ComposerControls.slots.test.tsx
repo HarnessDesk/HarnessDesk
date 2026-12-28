@@ -303,6 +303,7 @@ it('names no guessed default while a new conversation waits for its agent, and o
   // then the agent's own default for this folder replaced it on its own.
   const waiting = {
     health: { state: 'ready' },
+    draftsBeingRead: new Set([agent.id]),
     models: [
       { id: 'small', displayName: 'Small model', reasoningLevels: [], supportsImages: false },
       { id: 'large', displayName: 'Large model', reasoningLevels: [], supportsImages: false, isDefault: true },
@@ -342,7 +343,7 @@ it('says plainly that the agent has no models when it refused to open a conversa
 // offered meanwhile; a pick goes through the draft setter and names itself, with no default marked.
 it('offers the known models while the folder’s list is read, and a pick does not wait for it', async () => {
   const setOption = vi.fn(async () => {})
-  const state = { ...snapshot(), health: { state: 'ready' }, hiddenModels: { 'agent-one': ['hidden'] }, models: [
+  const state = { ...snapshot(), health: { state: 'ready' }, draftsBeingRead: new Set([agent.id]), hiddenModels: { 'agent-one': ['hidden'] }, models: [
     { id: 'small', displayName: 'Small model', reasoningLevels: [], supportsImages: false },
     { id: 'large', displayName: 'Large model', reasoningLevels: [], supportsImages: false, isDefault: true },
     { id: 'hidden', displayName: 'Hidden model', reasoningLevels: [], supportsImages: false },
@@ -364,7 +365,7 @@ it('forgets an early pick when the folder changes, so another folder starts with
     { id: 'small', displayName: 'Small model', reasoningLevels: [], supportsImages: false },
     { id: 'large', displayName: 'Large model', reasoningLevels: [], supportsImages: false },
   ]
-  let state = { ...snapshot(), health: { state: 'ready' }, workspace: { path: '/work/one' }, models } as unknown as AppSnapshot
+  let state = { ...snapshot(), health: { state: 'ready' }, draftsBeingRead: new Set([agent.id]), workspace: { path: '/work/one' }, models } as unknown as AppSnapshot
   const listeners = new Set<() => void>()
   const store = { subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener) }, getSnapshot: () => state, setOption: vi.fn(async () => {}) } as unknown as AppStore
   act(() => root.render(<StoreProvider store={store}><ModelControl /></StoreProvider>))
@@ -389,7 +390,7 @@ it('keeps an open waiting menu as it is when the list arrives, and lists each na
     { id: 'large', displayName: 'Large model', reasoningLevels: [], supportsImages: false },
     { id: 'small', displayName: 'Small model', reasoningLevels: [], supportsImages: false },
   ]
-  let state = { ...snapshot(), health: { state: 'ready' }, models } as unknown as AppSnapshot
+  let state = { ...snapshot(), health: { state: 'ready' }, draftsBeingRead: new Set([agent.id]), models } as unknown as AppSnapshot
   const listeners = new Set<() => void>()
   const store = { subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener) }, getSnapshot: () => state, setOption } as unknown as AppStore
   act(() => root.render(<StoreProvider store={store}><ModelControl /></StoreProvider>))
