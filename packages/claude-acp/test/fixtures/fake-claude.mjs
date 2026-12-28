@@ -123,7 +123,8 @@ const MODELS = [
     displayName: 'Sonnet 5.5',
     description: 'Sonnet 5.5',
     supportsEffort: true,
-    supportedEffortLevels: ['low', 'medium', 'high'],
+    // FAKE_CLAUDE_SONNET_LEVELS gives Sonnet the levels a newer one has.
+    supportedEffortLevels: process.env.FAKE_CLAUDE_SONNET_LEVELS?.split(',') ?? ['low', 'medium', 'high'],
   },
   { value: 'haiku', resolvedModel: 'claude-haiku-4-5', displayName: 'Haiku', description: 'Haiku 4.5' },
 ]
