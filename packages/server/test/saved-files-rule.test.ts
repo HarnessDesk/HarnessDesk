@@ -7,7 +7,7 @@ import { runtimeId, sessionId } from '@harnessdesk/protocol'
 
 import { LibraryUpdates } from '../src/library-updates.js'
 import { Host, Logger, StateStore } from '../src/index.js'
-import { setFileAside } from '../src/home-file.js'
+import { clearHalfSaves, setFileAside } from '../src/home-file.js'
 import { SessionNames } from '../src/names.js'
 import { FIRST, LINES, MORE, QUIET, type Store } from './fixtures/saved-stores.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
@@ -235,4 +235,36 @@ test('a first start makes its file of conversations and says nothing', async t =
   await host.start()
   assert.deepEqual(await settled(host, 0), [])
   assert.deepEqual(await asides(join(dir, 'sessions.sqlite')), [])
+})
+
+test('a copy that was told of is not told again in another time zone', async t => {
+  const dir = home(), zone = process.env['TZ']
+  t.after(() => { if (zone === undefined) delete process.env['TZ']; else process.env['TZ'] = zone })
+  process.env['TZ'] = 'Asia/Tokyo'
+  await new StateStore(join(dir, 'state.json')).load()
+  for (const name of ['names.json', 'archive.json']) { await writeFile(join(dir, name), '{"cut'); setFileAside(join(dir, name)) }
+  const first = desk(t, dir)
+  await first.start()
+  const told = await settled(first, 2)
+  assert.equal(told.length, 2)
+  // One is cleared and one still stands.
+  await first.call('app/state/set', { patch: { inbox: told.slice(1) } })
+  await first.dispose()
+  process.env['TZ'] = 'America/Los_Angeles'
+  const second = desk(t, dir)
+  await second.start()
+  assert.deepEqual(await settled(second, 1), told.slice(1))
+})
+
+test('a whole new file beside one that is missing or empty is left: it may be the only good one', async () => {
+  const dir = home(), tmp = '.4242.0c7e6a52-6f0e-4b5c-9d6e-0f6f8f1f2a3b.tmp'
+  const files = { 'credentials.json': null, 'names.json': '', 'archive.json': '{"version":1}', 'session-picks.json': null, 'commands-seen.key': null }
+  for (const [name, text] of Object.entries(files)) {
+    if (text !== null) await writeFile(join(dir, name), text)
+    await writeFile(join(dir, name + tmp), name === 'session-picks.json' ? '{"cut' : name.endsWith('.key') ? 'sealed' : '{"version":1}')
+    await utimes(join(dir, name + tmp), 1, 1)
+  }
+  await clearHalfSaves(dir)
+  assert.deepEqual((await readdir(dir)).filter(name => name.endsWith('.tmp')).sort(),
+    ['commands-seen.key', 'credentials.json', 'names.json'].map(name => name + tmp))
 })

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { lstatSync, readFileSync, readlinkSync, realpathSync, renameSync } from 'node:fs'
-import { lstat, mkdir, readFile, readdir, readlink, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readFile, readdir, readlink, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 
 import { syncDirectory } from './directory-sync.js'
@@ -194,23 +194,35 @@ const stamp = (at: Date): string => {
   return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}-${two(at.getHours())}${two(at.getMinutes())}${two(at.getSeconds())}`
 }
 
+/** Whether a new file has all of its text. Only JSON can tell; any other counts as whole unless it is empty. */
+const isWhole = async (file: string, of: string): Promise<boolean> => {
+  try {
+    const text = await readFile(file, 'utf8')
+    if (of.endsWith('.json')) JSON.parse(text)
+    return text !== ''
+  } catch (error) { return !(error instanceof SyntaxError) }
+}
+
 /**
  * Clears what a save leaves when the desk is killed in it: the new file beside the saved one, which can hold a whole
  * list of keys. Only names this rule and the account list give them, only for the files kept here, and only from before
- * this desk ran. The keys' go first.
+ * this desk ran. The keys' go first. A whole one stays where the file itself is missing or empty: it may be the only
+ * good one there is.
  */
 export async function clearHalfSaves(home: string): Promise<void> {
-  const left: string[] = []
+  const left: { file: string; of: string }[] = []
   for (const folder of await savedFolders(home)) {
     for (const name of await readdir(folder).catch((): string[] => [])) {
       const [, of] = /^(.+?)(?:(?:\.\d+)?\.[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.tmp|\.tmp-\d+)$/.exec(name) ?? []
-      if (of !== undefined && whatIsIn(join(folder, of)) !== undefined) left.push(join(folder, name))
+      if (of !== undefined && whatIsIn(join(folder, of)) !== undefined) left.push({ file: join(folder, name), of: join(folder, of) })
     }
   }
   const keys = (file: string): number => Number(!basename(file).startsWith('credentials.json.'))
-  for (const file of left.sort((a, b) => keys(a) - keys(b))) {
+  for (const { file, of } of left.sort((a, b) => keys(a.file) - keys(b.file))) {
     const at = await lstat(file).catch(() => null)
-    if (at?.isFile() && at.mtimeMs < performance.timeOrigin) await rm(file, { force: true }).catch(() => {})
+    if (!at?.isFile() || at.mtimeMs >= performance.timeOrigin) continue
+    if (!await stat(of).then(one => one.size, () => 0) && await isWhole(file, of)) continue
+    await rm(file, { force: true }).catch(() => {})
   }
 }
 

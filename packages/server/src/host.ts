@@ -90,7 +90,7 @@ import { AgentDownError, isRuntimeDown } from './reopen-again.js'
 import { readProcessTable, resourcesFromProcessTable } from './runtime-resources.js'
 import { changedAt, clearHalfSaves, filesSetAside, filesUnreadable, HomeFileReadError, onFileSetAside, type FileSetAside, type Missing } from './home-file.js'
 import type { RuntimeInboxEntry } from '@harnessdesk/protocol'
-import { keepFileNotices, keepRuntimeInboxEntry, retainRuntimeNotice } from './runtime-notices.js'
+import { isInboxRowKept, keepFileNotices, keepRuntimeInboxEntry, retainRuntimeNotice } from './runtime-notices.js'
 import { AccountReads } from './account-reads.js'
 import { resumeSeatSession } from './session-resume.js'
 import { SeatActivities, deriveSeatActivity } from './seat-activity.js'
@@ -5259,11 +5259,13 @@ export class Host {
 
   /**
    * Says something about a saved file once, in the Inbox and to the windows that are open. The Inbox remembers what it
-   * was told, so each start can say all there is; `at` is part of what is said, so the same trouble later is told again.
+   * was told, so each start can say all there is. A copy is known by its name alone: the time in it reads as another
+   * moment in another time zone. For a file that cannot be read `at` is part of it, so the same trouble later is told again.
    */
   async #keepFileNotice(kind: 'set-aside' | 'unreadable', file: string, at: number, title: string, body: string): Promise<void> {
     if (this.#disposed) return
-    const id = `files:${relative(this.#state.directory, file)}:${at}`
+    const id = `files:${relative(this.#state.directory, file)}${kind === 'set-aside' ? '' : `:${at}`}`
+    if (kind === 'set-aside' && isInboxRowKept(this.#state.state.preferences, `content:${id}`)) return
     const entry: RuntimeInboxEntry = { id, contentKey: `content:${id}`, kind: `files:${kind}`, tone: 'warning', at: kind === 'set-aside' ? at : Date.now(), count: 1, title, body }
     const patch = keepRuntimeInboxEntry(this.#state.state.preferences, entry)
     if (!patch) return

@@ -25,6 +25,10 @@ const inboxOccurrenceAt = (row: Record<string, unknown>): number | undefined => 
 // recent cleared ids prioritized; a sufficiently old cleared receipt expires.
 const INBOX_OCCURRENCE_LIMIT = 200
 
+/** Whether the Inbox was told this before, also when the row was cleared since. */
+export const isInboxRowKept = (preferences: Readonly<Record<string, unknown>>, contentKey: string): boolean =>
+  strings(object(preferences['noticePolicy'])['kept']).includes(contentKey)
+
 /** Apply only the new occurrence; a window never supplies read or policy state. */
 export const keepRuntimeInboxEntry = (preferences: Readonly<Record<string, unknown>>, entry: RuntimeInboxEntry): Record<string, unknown> | null => {
   const policy = object(preferences['noticePolicy'])

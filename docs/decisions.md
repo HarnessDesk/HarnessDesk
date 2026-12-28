@@ -54,7 +54,8 @@ renamed.
 - **The list of keys is what the disk holds.** A key that was not saved is not
   listed, and one that was not deleted still is.
 - **What a killed save leaves is cleared at the next start, the keys' first.** It
-  can hold every key. A damaged copy is kept, so its notice says that a key
+  can hold every key. A whole one stays while the file itself is missing or empty,
+  since it may be the only good one. A damaged copy is kept, so its notice says that a key
   deleted later stays in it until the person moves it to the Trash.
 - **An account is added only when the list of accounts is saved.** It used to
   appear and be gone after a restart.
