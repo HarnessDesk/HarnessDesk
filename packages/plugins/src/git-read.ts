@@ -16,27 +16,30 @@ interface Shell {
 
 /**
  * The arguments that take a project's own filters out. `listed` is what Git says of its filter settings, each with where it
- * is from. A file that needs one of these is compared as it is; with `keeps`, where Git writes the file down, it fails instead.
+ * is from. A file that needs one of these is compared as it is; with `keeps`, where Git writes the file down, it fails instead,
+ * unless Git would have passed it through nothing either.
  */
 export const withoutProjectFilters = (listed: string, keeps: boolean): readonly string[] => {
   const persons = new Map<string, string>()
-  const projects = new Map<string, Set<string>>()
+  const projects = new Map<string, Map<string, string>>()
   const fields = listed.split('\0')
   for (let at = 0; at + 1 < fields.length; at += 2) {
     const [key = '', ...value] = fields[at + 1]!.split('\n')
     const end = key.lastIndexOf('.'), name = key.slice('filter.'.length, end)
     // A setting with no value is a yes.
-    if (fields[at] !== 'local' && fields[at] !== 'worktree') persons.set(key, value.length ? value.join('\n') : 'true')
+    const says = value.length ? value.join('\n') : 'true'
+    if (fields[at] !== 'local' && fields[at] !== 'worktree') persons.set(key, says)
     // Git takes the name of a setting up to the first `=`, so this one cannot be said again.
     else if (name.includes('=')) throw new Error(`Git was not asked: this project has a filter named ${name}, which cannot be left out.`)
-    else projects.set(name, (projects.get(name) ?? new Set()).add(key.slice(end + 1)))
+    else projects.set(name, (projects.get(name) ?? new Map<string, string>()).set(key.slice(end + 1), says))
   }
   return [...projects].flatMap(([name, set]) => {
     const own = (variable: string): string | undefined => persons.get(`filter.${name}.${variable}`)
     const said = ['clean', 'smudge', 'process'].filter((variable) => set.has(variable)).map((variable) => [variable, own(variable) ?? ''])
     // Git looks at `process` first, and goes by it even where it is said to be nothing.
     const cleans = set.has('process') ? own('process') : own('process') ?? own('clean')
-    said.push(['required', !keeps ? 'false' : cleans ? own('required') ?? 'false' : 'true'])
+    const wouldClean = set.get('process') ?? own('process') ?? set.get('clean') ?? own('clean')
+    said.push(['required', !keeps ? 'false' : cleans ? own('required') ?? 'false' : wouldClean ? 'true' : 'false'])
     return said.flatMap(([variable, value]) => ['-c', `filter.${name}.${variable}=${value}`])
   })
 }

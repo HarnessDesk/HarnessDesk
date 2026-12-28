@@ -78,7 +78,7 @@ export const checkpointPlugin: HarnessPlugin = {
         const result = await gitRead(ctx.shell, args, true)
         if (result.exitCode === 0) return
         throw new Error(/ filter '.*' failed/.test(result.stderr)
-          ? 'No checkpoint was taken: Git could not pass a changed file through its filter. A filter that only the project’s own settings name is not used here.'
+          ? 'No checkpoint was taken: Git could not pass a changed file through its filter. A filter that only the project’s own settings name is not used here: set it up for all your projects (for Git LFS, git lfs install).'
           : NOT_RECORDED)
       }
 
@@ -88,7 +88,7 @@ export const checkpointPlugin: HarnessPlugin = {
         if (!head) return null
         const staged = await git(['write-tree'])
         if (!staged) {
-          throw new Error(await git(['ls-files', '--unmerged'])
+          throw new Error(await git(['ls-files', '--unmerged', '--', ':/'])
             ? 'No checkpoint was taken: this merge still has conflicts.'
             : 'No checkpoint was taken: Git could not read what is staged. Another Git command may be at work in this project; try again.')
         }

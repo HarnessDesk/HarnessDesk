@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
@@ -112,6 +112,10 @@ test('a checkpoint holds the changes there are, or says that none was taken', as
   git(root, 'commit', '-qam', 'Theirs')
   assert.throws(() => git(root, 'merge', '-q', 'main'))
   assert.equal(await run('create_checkpoint'), '!No checkpoint was taken: this merge still has conflicts.')
+  // Also where the desk is opened in a folder of the project that has none itself.
+  mkdirSync(join(root, 'sub'), { recursive: true })
+  const below = await kernelFor(t, join(root, 'sub'), checkpointPlugin)
+  assert.equal(await below.run('create_checkpoint'), '!No checkpoint was taken: this merge still has conflicts.')
 
   // Two at once share what they write to, and each is taken.
   git(root, 'merge', '--abort')
