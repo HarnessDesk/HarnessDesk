@@ -97,7 +97,7 @@ const between = (root: string, from: string | null, to: string): Promise<Writes>
   ? treeOf(root, to)
   : compared(root, ['diff-tree', '-r', '--no-commit-id', ...RAW, '--ignore-submodules=none', from, to, '--'], 'new')
 
-/** A switch, or the reset that aborts a merge: every path the index has otherwise. */
+/** The reset that aborts a merge, or a submodule's move: every path the index has otherwise. */
 const switched = (root: string, tree: string): Promise<Writes> =>
   compared(root, ['diff-index', '--cached', ...RAW, '--ignore-submodules=none', tree, '--'], 'old')
 
@@ -375,7 +375,8 @@ export const assertIgnoredFilesPreserved = (cwd: string, revisions: readonly str
   const names = new Set<string>()
   const recurse = await recursesSubmodules(root)
   for (const revision of revisions) {
-    const writes = await switched(root, revision)
+    // Git writes what differs from HEAD, and refuses staged work of its own accord.
+    const writes = await between(root, await headOf(root), revision)
     const index = await readIndex(root)
     for (const name of await standing(root, writes, index)) names.add(name)
     if (!recurse) continue
