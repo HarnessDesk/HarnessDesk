@@ -207,6 +207,12 @@ const bodyShowsSignIn = (standing: Standing | null, conversation: boolean, key: 
 const draftShowsHealth = (standing: Standing | null, conversation: boolean, key: string | null): boolean =>
   conversation && !key && standing?.identity.kind === 'agent:health'
 
+const conversationBodyVisible = ({ windowMode, workbench }: AppSnapshot): boolean => {
+  if (effectiveWindowMode(windowMode, workbench) !== 'editor') return true
+  const subject = fixedSubject(workbench.main)
+  return rightPanelDrawn(workbench) && subject !== null && workbench.frameTools[subject]?.tool === 'conversation'
+}
+
 /** The incident states in which carry-on, not the banner, answers for the conversation. */
 const CARRY_ON_LIVE: ReadonlySet<CarryOnState> = new Set<CarryOnState>(['deciding', 'asked', 'waiting-reset', 'sending'])
 
@@ -219,6 +225,11 @@ const useStanding = (): Standing | null => {
   const account = useRuntimeAccount()
   // The conversation this banner sits over: its pane's, not whichever one has focus.
   const conversation = useSessionKey()
+  const pane = usePane()
+  const incident = conversation ? snapshot.carryOnIncidents.get(conversation) : undefined
+  const chatAsks = conversationBodyVisible(snapshot) &&
+    (pane ? pane.view.kind === 'conversation' : snapshot.workbench.navigation.current.kind === 'work') &&
+    incident?.runtime === runtime.id && incident.owner === 'chat' && incident.state === 'asked'
   const agent = agentKey(runtime)
   const pool = snapshot.accountPools[agent]
   const nameFor = (id: RuntimeId): string => snapshot.runtimes.find((entry) => entry.id === id)?.presentation.name ?? String(id)
@@ -243,11 +254,9 @@ const useStanding = (): Standing | null => {
     // desk that keeps conversations inside their agent offers no other one.
     // Another account of the same agent is not offered here: the person picks
     // it from the list, on the card or the seat.
-    // While a carry-on incident owns this conversation's answer (its card is
-    // asking, or a wait or a send is under way), the banner states the
-    // condition and offers no way out of its own beside the card's.
+    // The decision card owns the spent notice while it asks. During a wait
+    // or send, the banner can state the condition without another way out.
     const rule = carryOnFor(snapshot.carryOnPolicy, pool)
-    const incident = conversation ? snapshot.carryOnIncidents.get(conversation) : undefined
     const deciding = incident !== undefined && CARRY_ON_LIVE.has(incident.state)
     const activeReports = snapshot.usage.filter(report => report.runtime === runtime.id)
     const selected = activeReports[0]
@@ -267,7 +276,7 @@ const useStanding = (): Standing | null => {
     const stableWarning = lower && upper && JSON.stringify(withoutHandoff(lower)) === JSON.stringify(withoutHandoff(upper))
     const stableHandoff = lower && upper && JSON.stringify(upper.handoff) === JSON.stringify(lower.handoff)
     const condition = stableWarning ? { ...lower, handoff: stableHandoff ? lower.handoff : null } : null
-    if (condition) {
+    if (condition && !(chatAsks && condition.kind === 'usage:spent')) {
       const elsewhere = condition.handoff
       return {
         key: condition.key,
@@ -291,8 +300,8 @@ const useStanding = (): Standing | null => {
     }
     return null
   }, [
-    clockKey, store, shell, runtime, agent, pool, conversation,
-    snapshot.carryOnPolicy, snapshot.carryOnIncidents, snapshot.usage, snapshot.runtimes,
+    clockKey, store, shell, runtime, agent, pool, incident, chatAsks,
+    snapshot.carryOnPolicy, snapshot.usage, snapshot.runtimes,
     snapshot.healthByRuntime, snapshot.accountsByRuntime, snapshot.accountPrefs, snapshot.hideAccountAddresses,
     snapshot.activeRuntime, snapshot.activeSessionKey,
   ])
@@ -337,7 +346,7 @@ const useStanding = (): Standing | null => {
     const lowerLimits = runtime.capabilities.metered && !snapshot.usage.some(report => report.runtime === runtime.id) ? hostLimits(snapshot.limits, hostTime) : null
     const upperLimits = hostTime && lowerLimits ? describeLimits(snapshot.limits, hostTime.upperMs) : null
     const blocked = lowerLimits && JSON.stringify(lowerLimits.blocked) === JSON.stringify(upperLimits?.blocked) ? lowerLimits.blocked : null
-    if (blocked) {
+    if (blocked && !chatAsks) {
       return {
         key: `limits:${runtime.id}:${blocked.title}`,
         kind: 'usage:limits',
@@ -827,11 +836,8 @@ export const NoticeStripOutlet = ({
   if (!host) return null
   const messages: NoticeMessage[] = []
   const dismissals = new Map<string, () => void>()
-  const subject = fixedSubject(snapshot.workbench.main)
   // Editor replaces the main conversation; only its open Conversation tool can own sign-in.
-  const conversationBodyVisible = effectiveWindowMode(snapshot.windowMode, snapshot.workbench) !== 'editor' ||
-    (rightPanelDrawn(snapshot.workbench) && subject !== null && snapshot.workbench.frameTools[subject]?.tool === 'conversation')
-  const conversationOnPage = conversationBodyVisible && (pane?.view.kind === 'conversation' || Boolean(fallbackPane?.view.kind === 'conversation' && currentDestination.kind === 'work' && currentDestination.view.kind === 'conversation'))
+  const conversationOnPage = conversationBodyVisible(snapshot) && (pane?.view.kind === 'conversation' || Boolean(fallbackPane?.view.kind === 'conversation' && currentDestination.kind === 'work' && currentDestination.view.kind === 'conversation'))
   const signInOnPage = bodyShowsSignIn(standing, conversationOnPage, conversationSessionKey, session)
   const healthOnPage = draftShowsHealth(standing, conversationOnPage, conversationSessionKey)
   if (standing && !bodyShowsStandingHealth && !signInOnPage && !healthOnPage) {

@@ -8514,6 +8514,10 @@ export class Host {
         const at = key(runtime, sessionId)
         return this.registry.get(at.runtime, at.sessionId)?.session.title ?? this.#sessionIndex.get(at.runtime, at.sessionId)?.title ?? 'Conversation'
       },
+      turns: (runtime, sessionId) => {
+        const at = key(runtime, sessionId)
+        return this.registry.get(at.runtime, at.sessionId)?.session.turns ?? []
+      },
       busy: (runtime, sessionId) => {
         const record = this.registry.get(runtimeId(runtime), makeSessionId(sessionId))
         return !!record && (record.running.size > 0 || this.#queueBusy(record))
@@ -8644,8 +8648,18 @@ export class Host {
         recover: (runtime, sessionId) => { if (!this.#disposed) this.#recoverSeat(runtime as RuntimeId, sessionId) },
       },
       record: (runtime, sessionId, item, turnId) => this.#recordCarryOn(runtime, sessionId, item, turnId),
-      publish: (at, incident) => {
-        this.#push({ method: 'carryOn/changed', params: { incident, key: at } })
+      accountRecovered: (runtime, sessionId, turnId) => {
+        const at = key(runtime, sessionId)
+        const record = this.registry.get(at.runtime, at.sessionId)
+        const status = record?.session.status
+        const turn = record?.session.turns.at(-1)
+        // Clear only the live status left by this refusal. The turn still failed.
+        if (this.#disposed || !record || record.running.size > 0 || status?.type !== 'error' ||
+            turn?.id !== turnId || turn.status !== 'failed' || !turn.error || status.message !== turn.error.message) return
+        this.#onEvent(at.runtime, { type: 'session/status', sessionId: at.sessionId, status: { type: 'idle' } })
+      },
+      publish: (at, incident, resolvedByReply) => {
+        this.#push({ method: 'carryOn/changed', params: { incident, key: at, ...(resolvedByReply ? { resolvedByReply } : {}) } })
         // A Seat's card opening or being answered moves its Team in or out of waiting on the person (#2317).
         const goals = new Set(this.#evidence.seats.all()
           .filter((seat) => seat.session.runtime === at.runtime && seat.session.sessionId === at.sessionId)
@@ -17530,7 +17544,8 @@ export class Host {
       const mayTake = carryOnMayTake(event.turn)
       const deciding = carryOnKey(at.runtime, at.sessionId)
       if (mayTake) this.#carryOnDeciding.add(deciding)
-      void this.#carryOn.ended(at.runtime, at.sessionId, { id: String(event.turn.id), status: event.turn.status, error: event.turn.error ?? null })
+      void this.#carryOn.ended(at.runtime, at.sessionId, { id: String(event.turn.id), status: event.turn.status, error: event.turn.error ?? null,
+        ...(ranHere ? { observed: true } : {}) })
         .catch((error: unknown) => { this.#logger.warn('a carry-on incident could not be handled', { error: error instanceof Error ? error.message : String(error) }); return false })
         .then((took) => {
           if (!mayTake) return

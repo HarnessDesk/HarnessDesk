@@ -6,7 +6,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { sessionBrowserProfile, wrapContext, reduceSession, runtimeId, sessionId, sessionKey, turnId, itemId, type AgentEntry, type AgentTemplateInfo, type GoalView, type Session } from '@harnessdesk/protocol'
+import { sessionBrowserProfile, wrapContext, reduceSession, runtimeId, sessionId, sessionKey, turnId, itemId, type AgentEntry, type AgentTemplateInfo, type GoalView, type Session, type Turn, type UsageReport } from '@harnessdesk/protocol'
 
 import { seatAgentKey } from '../lib/agents'
 import { KeyboardHereContext, PaneProvider, StoreProvider } from '../state/context'
@@ -206,6 +206,44 @@ const expectNoticeBelowEmptyState = () => {
   expect(notice).not.toBeNull()
   expect(empty!.compareDocumentPosition(notice!) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
 }
+
+it('offers one decision for a turn refused at a spent account (#2378)', async () => {
+  const now = Date.now()
+  const message = 'You hit your spend cap set in your workspace. Increase your spend cap to continue.'
+  const error = { code: 'credits', message } as const
+  const turn: Turn = {
+    id: turnId('refused'), status: 'inProgress', items: [
+      { id: itemId('request'), type: 'userMessage', content: [{ type: 'text', text: 'Check the timeout path' }] },
+    ],
+  }
+  const running = session({ turns: [turn] })
+  const reported = reduceSession(running, { type: 'error', sessionId: running.id, error })
+  const failed = reduceSession(reported, {
+    type: 'turn/completed', sessionId: running.id, turn: { ...turn, status: 'failed', completedAt: now, error },
+  })
+  const resetsAt = now + 3_600_000
+  const spent: UsageReport = {
+    runtime: failed.runtime, account: 'dev@example.com', plan: null, credits: null, spend: null, reached: 'weekly', error: null,
+    lanes: [{ id: 'weekly', label: 'Weekly', usedPercent: 100, windowMinutes: 10_080, resetsAt: resetsAt + 3_600_000 }],
+    source: { kind: 'api', label: 'Account' }, fetchedAt: now, staleAfterMs: 60_000,
+  }
+  const workbench = emptyWorkbench()
+  const { store } = rig(failed, new Map(), {
+    preferencesLoaded: true, usage: [spent],
+    workbench: { ...workbench, main: { ...workbench.main, focused: 'p1', root: { kind: 'pane', id: 'p1', view: { kind: 'conversation', session: KEY } } } },
+    carryOnIncidents: new Map([[KEY, {
+      incidentId: 'limit', runtime: failed.runtime, sessionId: failed.id, owner: 'chat', state: 'asked', cause: 'credits',
+      from: { name: 'Codex' }, openedAt: now, resetsAt, choices: { wait: true }, others: [], alwaysScope: 'desk',
+    }]]),
+  })
+  store.hostTime = () => ({ lowerMs: now, upperMs: now })
+  render(store)
+  await act(async () => {})
+  expect(container.textContent).not.toContain(message)
+  expect(container.textContent).toContain('Codex reached its usage limit.')
+  expect(container.textContent).toContain('Wait until reset')
+  expect(container.textContent).not.toContain('Codex is out of quota')
+})
 
 it('shows play findings in an individual conversation without a Team', async () => {
   const { store } = rig(session({ turns: [{ id: turnId('play'), status: 'completed', items: [

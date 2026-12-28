@@ -100,11 +100,12 @@ export const TurnTail = ({
   const reportedFailure = turn.status === 'failed' ? turn.error : undefined
   const limit = reportedFailure && reportedUsageLimit(reportedFailure)
   const runtime = snapshot.runtimes.find(entry => entry.id === session.runtime)
-  const wrapsLimit = limit && reportedFailure && (reportedFailure.code !== limit ||
-    isUsageWindowRefusal(reportedFailure.message.replace(/^internal error:\s*/i, '')))
-  const failure = useMemo(() => wrapsLimit
-    ? { ...reportedFailure, code: limit, message: `${runtime?.presentation.name ?? 'The agent'} reached ${limit === 'credits' ? 'its usage limit' : 'a rate limit'}.` }
-    : reportedFailure, [limit, reportedFailure, runtime, wrapsLimit])
+  const failure = useMemo(() => reportedFailure && limit && reportedFailure.code !== limit
+    ? { ...reportedFailure, code: limit }
+    : reportedFailure, [limit, reportedFailure])
+  const providerMessage = reportedFailure?.message.trim()
+  const genericLimit = limit && (!providerMessage || providerMessage === limit ||
+    isUsageWindowRefusal(providerMessage.replace(/^internal error:\s*/i, '')))
   // A turn that was stopped, not one that went wrong: the person's Stop, a
   // quit or a dead process ended it. It says so in a neutral tone and offers
   // no retry — the Continue beside it, or the next message, is the way on.
@@ -208,7 +209,8 @@ export const TurnTail = ({
           {...(failure.code === 'modelUnavailable' && failure.providerReason ? {
             details: { label: 'Provider details', content: sanitizeText(homeRelativeText(failure.providerReason, snapshot.home)) },
           } : {})}>
-          {failure.code === 'modelUnavailable' ? 'This model is not available to your account.' : homeRelativeText(failure.message, snapshot.home)}
+          {genericLimit ? `${runtime?.presentation.name ?? 'The agent'} reached ${limit === 'credits' ? 'its usage limit' : 'a rate limit'}.`
+            : failure.code === 'modelUnavailable' ? 'This model is not available to your account.' : homeRelativeText(failure.message, snapshot.home)}
           {continuation ? (continuation.to ? ` Continued with ${sanitizeText(continuation.to.name)}.` : ' Continued in another conversation.') : sameAsBefore ? ' The same failure as the try before.' : ''}
           {resetLine ? ` ${resetLine}` : ''}
           {failure.retrying && !continuation ? ' Retrying…' : ''}

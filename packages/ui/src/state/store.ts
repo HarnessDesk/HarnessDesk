@@ -987,7 +987,7 @@ export class AppStore {
    * later — of an ordinary chat only, since a seat's question is its Team's
    * notice and a Lead chat's is the Lead's inbox.
    */
-  #carryOnChanged(incident: CarryOnIncidentView | null, key: CarryOnKey, stamp = ++this.#carryOnSeq): void {
+  #carryOnChanged(incident: CarryOnIncidentView | null, key: CarryOnKey, stamp = ++this.#carryOnSeq, resolvedByReply = false): void {
     const at = sessionKey(key.runtime, key.sessionId)
     this.#carryOnTouched.set(at, stamp)
     const previous = this.#snapshot.carryOnIncidents.get(at)
@@ -995,7 +995,7 @@ export class AppStore {
     if (incident) carryOnIncidents.set(at, incident)
     else carryOnIncidents.delete(at)
     this.#patch({ carryOnIncidents })
-    this.#whenInboxReady(() => this.#keepCarryOn(previous, incident))
+    this.#whenInboxReady(() => this.#keepCarryOn(previous, incident, resolvedByReply))
   }
 
   /** Inbox work runs against the kept inbox and the real notice policy, so it waits for the preferences. */
@@ -1004,9 +1004,9 @@ export class AppStore {
     else this.#pendingInboxWork.push(work)
   }
 
-  #keepCarryOn(previous: CarryOnIncidentView | undefined, incident: CarryOnIncidentView | null): void {
-    // An answered question is no longer waiting on anybody.
-    if (previous?.state === 'asked' && (incident?.state !== 'asked' || carryOnKept(incident) !== carryOnKept(previous))) {
+  #keepCarryOn(previous: CarryOnIncidentView | undefined, incident: CarryOnIncidentView | null, resolvedByReply: boolean): void {
+    // A card can go away after a reply without anyone reading the inbox copy.
+    if (!resolvedByReply && previous?.state === 'asked' && (incident?.state !== 'asked' || carryOnKept(incident) !== carryOnKept(previous))) {
       const asked = carryOnKept(previous)
       if (this.#snapshot.inbox.some(entry => entry.id === asked && !entry.read)) this.markInboxRead(asked)
     }
@@ -2443,7 +2443,10 @@ export class AppStore {
           this.#patch({ scan: notification.params.progress })
           this.#scanRefresh(notification.params.progress)
         }
-        if (notification.method === 'carryOn/changed') this.#carryOnChanged(notification.params.incident, notification.params.key)
+        if (notification.method === 'carryOn/changed') {
+          const { incident, key, resolvedByReply } = notification.params
+          this.#carryOnChanged(incident, key, undefined, resolvedByReply)
+        }
         if (notification.method === 'session/worktreeKept') this.resultNotice('info', notification.params.message)
         if (notification.method === 'person/notice') {
           this.#personNotice(notification.params.notice)

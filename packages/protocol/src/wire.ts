@@ -4499,9 +4499,10 @@ export type WireNotification =
       /**
        * One conversation's carry-on incident changed state. Sent whole on
        * every change; `incident: null` means it is over and its card goes.
+       * A reply can clear the card without acknowledging its inbox copy.
        */
       readonly method: 'carryOn/changed'
-      readonly params: { readonly incident: CarryOnIncidentView | null; readonly key: CarryOnKey }
+      readonly params: { readonly incident: CarryOnIncidentView | null; readonly key: CarryOnKey; readonly resolvedByReply?: true }
     }
   | {
       /**
