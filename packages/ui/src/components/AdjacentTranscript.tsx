@@ -73,8 +73,8 @@ export const AdjacentTranscript = ({ session }: { session: Session }) => {
       {session.turns.map((turn, index) => <div key={turn.id}>
         {index > 0 && <Separator />}
         {turn.items.map(item => <ItemView key={item.id} item={item} root={session.cwd} sentAt={turn.startedAt ?? undefined} />)}
+        <MissingFromCopy sessionKey={identity} turn={turn.id} />
       </div>)}
-      <MissingFromCopy sessionKey={identity} />
       </div>
     </ConversationThread></ConversationShell>
   </ReadOnlyTranscript>

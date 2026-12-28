@@ -1234,6 +1234,8 @@ export class AppStore {
   /** `watermark`: of the copy it was unloaded against. `latest`: the newest this window heard of the chat. `titled`: a name was told since.
    * `ends`: how many turns ended since. `refused`: how many had when a copy was last refused. */
   readonly #releasedTranscripts = new Map<SessionKey, { watermark: TranscriptWatermark; latest: TranscriptWatermark; connection: number; removal: number; hostTitle: string | null; titled: boolean; heard: HeardTranscript; changed: number; ends: number; refused?: number; lastEvent?: { fence: TranscriptWatermark; text: string }; asked: boolean; inFlight?: Promise<boolean>; flightConnection?: number }>()
+  /** What the chats in `missingFromCopy` lacked when they were opened, and still lack. */
+  readonly #missingFromCopy = new Map<SessionKey, { heard: HeardTranscript; newer: boolean; lost: ReadonlyMap<string, string> }[]>()
   /** Released chats removed while it was unclear what they held. Nothing is unloaded over them. */
   readonly #releasedOrphans: { watermark: TranscriptWatermark; heard: HeardTranscript }[] = []
   readonly #transcriptPending = new Map<SessionKey, { owner: object; capture: PendingTranscript; base: TranscriptWatermark; connection: number; removal: number; inFlight: boolean; dirty: boolean; eligible: boolean }>()
@@ -1651,7 +1653,7 @@ export class AppStore {
         // The host moved on from the copy this body was, and told nothing of the chat: what it has now is the chat.
         advanced = newer && !released.changed
       }
-      let missing: string | null = null
+      let missing: ReadonlyMap<string, string> | null = null
       if (!advanced && !heard.heldBy(session.turns, newer)) {
         if (!snapshot && released.changed !== changed) return 'moved'
         // Nothing is written by showing it, and what it lacks is not on the screen either way. An empty copy shows nothing.
@@ -1665,8 +1667,9 @@ export class AppStore {
       const sessions = new Map(this.#snapshot.sessions)
       // A window still showing the name the host's copy had was told no other: a newer one on that copy is news to it.
       sessions.set(key, withListFactsOf(copy, !released.titled && (title ?? null) === released.hostTitle ? rest : held))
-      this.#patch({ sessions, ...(missing === null ? {} : { missingFromCopy: new Map(this.#snapshot.missingFromCopy).set(key,
-        [this.#snapshot.missingFromCopy.get(key), missing].filter(Boolean).join('\n\n')) }) })
+      this.#patch({ sessions })
+      if (missing) this.#missingFromCopy.set(key, [...this.#missingFromCopy.get(key) ?? [], { heard, newer, lost: missing }])
+      this.#settleMissing(key, copy.turns, held.turns, !!missing)
       this.#releasedTranscripts.delete(key)
       this.#transcriptRecoveryBlocked.delete(key)
       if (snapshot) this.#transcriptCursors.set(key, { watermark: snapshot.watermark, lastFingerprint: null })
@@ -1691,8 +1694,28 @@ export class AppStore {
     return run
   }
 
+  /**
+   * Says what a chat still lacks, now that it is as `turns` has it: less once a later copy brings some of it back, and
+   * nothing once all of it is there. Its place moves only with a new loss, or when its turn is gone or named otherwise.
+   */
+  #settleMissing(key: SessionKey, turns: readonly Turn[], before: readonly Turn[], found = false): void {
+    const told = this.#missingFromCopy.get(key), shown = this.#snapshot.missingFromCopy.get(key), last = turns[turns.length - 1]
+    if (!told || !last) return
+    const still = told.flatMap(entry => {
+      const now = entry.heard.missingFrom(turns, entry.newer), lost = new Map([...entry.lost].filter(([place]) => now?.has(place)))
+      return lost.size ? [{ ...entry, lost }] : []
+    })
+    if (!still.length) { this.dismissMissingFromCopy(key); return }
+    this.#missingFromCopy.set(key, still)
+    // A piece can be lost to two copies in turn.
+    const words = still.reduce<string[]>((all, { lost }) => [...all, ...[...lost.values()].filter(piece => piece && !all.includes(piece))], []).join('\n\n')
+    const after = found || !shown ? last.id : turns.some(turn => turn.id === shown.after) ? shown.after : (turns[before.findIndex(turn => turn.id === shown.after)] ?? last).id
+    if (shown?.words !== words || shown.after !== after) this.#patch({ missingFromCopy: new Map(this.#snapshot.missingFromCopy).set(key, { words, after }) })
+  }
+
   /** The person has read that part of a chat is not in the saved conversation. */
   dismissMissingFromCopy(key: SessionKey): void {
+    this.#missingFromCopy.delete(key)
     if (!this.#snapshot.missingFromCopy.has(key)) return
     const missingFromCopy = new Map(this.#snapshot.missingFromCopy)
     missingFromCopy.delete(key)
@@ -14084,7 +14107,7 @@ export class AppStore {
     // A streamed piece already sits in the one item it belongs to, and the rest
     // of the body is what this window held. Merging the two again walked the
     // whole history for every piece, so a long conversation answered slowly.
-    if (next !== existing) this.#setSession(next, event.type === 'item/delta' && existing.itemsLoaded)
+    if (next !== existing) this.#setSession(next, event.type === 'item/delta' && existing.itemsLoaded && 'piece')
     if (event.type === 'turn/completed') this.#noteModelOutcome(runtime, next, event.turn)
     if (event.type === 'session/options' && Object.keys(this.#draftsByRuntime[runtime] ?? {}).length > 0) {
       void this.newSessionDefaultsFor(runtime).catch(error => this.#tellDraftOptionsFailure(runtime, error, 'live'))
@@ -14183,8 +14206,8 @@ export class AppStore {
     }
   }
 
-  /** `reconciled`: the body is already built on the held one, so it is put in place without the read merge. */
-  #setSession(session: Session, reconciled = false): void {
+  /** `reconciled`: the body is already built on the held one, so it is put in place without the read merge. A `piece` of an item is no new copy. */
+  #setSession(session: Session, reconciled: boolean | 'piece' = false): void {
     this.#transcriptChange++
     this.#transcriptAuthority.delete(sessionKey(session.runtime, session.id))
     this.#transcriptReceipts.delete(sessionKey(session.runtime, session.id))
@@ -14204,8 +14227,10 @@ export class AppStore {
     const read = existing?.archived !== undefined && session.archived === undefined
       ? { ...session, archived: existing.archived }
       : session
-    sessions.set(key, existing && !reconciled ? mergeRead(existing, read) : read)
+    const next = existing && !reconciled ? mergeRead(existing, read) : read
+    sessions.set(key, next)
     this.#patch({ sessions })
+    if (reconciled !== 'piece' && next.itemsLoaded && next.turns !== existing?.turns) this.#settleMissing(key, next.turns, existing?.turns ?? [])
   }
 
   /**

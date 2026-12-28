@@ -45,21 +45,12 @@ const holds = (whole: AgentItem, part: AgentItem): boolean => whole.type === par
 
 const textsIn = (value: unknown): string[] => typeof value === 'string' ? [value] : value && typeof value === 'object' ? Object.entries(value).flatMap(([name, part]) => name === 'type' ? [] : textsIn(part)) : []
 
-/** The words of an item. A tool's input is none of its own. */
+/** The words of an item, for a person to copy. */
 const wordsOf = (item: AgentItem): string[] => {
   if (item.type === 'userMessage') return item.content.flatMap(part => part.type === 'text' ? [part.text] : [])
   if (item.type !== 'toolCall') return textsIn(contentOf(item)).filter(Boolean)
-  return (item.result ?? []).flatMap(part => part.type === 'text' ? [part.text.trim().replace(/^```[^\n]*\n([^]*?)\n?```$/, '$1')] : textsIn(part.type === 'json' ? part.value : null)).filter(Boolean)
+  return [...(item.result ?? []).flatMap(part => part.type === 'text' ? [part.text] : part.type === 'json' ? textsIn(part.value) : []), item.error ?? ''].filter(Boolean)
 }
-
-/**
- * Whether an item has what was told of it as another kind. A tool call often becomes a command or a file change when its
- * input or its diff comes late: the new kind tells that input again in its own way, takes of a reply with data in it
- * what it shows, and a file change drops the reply.
- */
-const carries = (whole: AgentItem, part: AgentItem): boolean => whole.type === part.type ? holds(whole, part) :
-  whole.type === 'fileChange' && (part.type === 'toolCall' || part.type === 'command') ||
-  part.type === 'toolCall' && !!part.result?.some(({ type }) => type === 'json') || wordsOf(part).every(words => textsIn(contentOf(whole)).some(text => text.includes(words)))
 
 /** Whether a telling of a turn has nothing of its messages that `whole` lacks. */
 export const turnHolds = (whole: Turn, part: Turn): boolean => part.items.every(item => whole.items.some(have => have.id === item.id && holds(have, item)))
@@ -76,13 +67,19 @@ const addedBy = (id: AgentItem['id'], delta: ItemDelta): AgentItem | null => {
   }
 }
 
-/** `item`: as told last. `earlier`: as told before that and not replaced by it. `partial`: only what was added to it was heard. */
-interface HeardItem { item: AgentItem; earlier: AgentItem[]; partial: boolean }
+/** `item`: as told last. `also`: more of it, told before the whole chat was told again with less. `partial`: only what was added to it was heard. */
+interface HeardItem { item: AgentItem; also: AgentItem[]; partial: boolean }
 interface HeardTurn { diff?: string | null; plan?: Turn['plan']; items: Map<string, HeardItem> }
 
-const whole = (item: AgentItem): HeardItem => ({ item, earlier: [], partial: false })
-/** One id is one item: of the kind told last, with the words of every kind it was told as. */
-const isTold = (have: AgentItem, { item, earlier }: HeardItem): boolean => holds(have, item) && earlier.every(part => carries(have, part))
+const whole = (item: AgentItem): HeardItem => ({ item, also: [], partial: false })
+/** One id is one item, of the kind told last: a loaded window shows nothing of the kinds before it either. */
+const isTold = (have: AgentItem, { item, also }: HeardItem): boolean => holds(have, item) && also.every(part => holds(have, part))
+
+/** The words of an item as they were heard, each piece once. */
+const heardWords = ({ item, also }: HeardItem): string => [...also, item].reduce<string[]>((all, telling) => {
+  const next = [...new Set(wordsOf(telling))], kept = all.filter(piece => !next.some(other => other.includes(piece)))
+  return [...kept, ...next.filter(piece => !kept.some(other => other.includes(piece)))]
+}, []).join('\n')
 
 const placeOf = (turn: string, item: string): string => JSON.stringify([turn, item])
 const markOf = (item: AgentItem): string => transcriptSessionFingerprint([item.type, contentOf(item)])
@@ -136,7 +133,7 @@ export class HeardTranscript {
         for (const item of event.turn.items) {
           const known = heard.get(item.id)
           if (!known) turn.items.set(item.id, whole(item))
-          else if (more && known.item.type !== item.type) turn.items.set(item.id, { ...known, item, earlier: [...known.earlier, known.item] })
+          else if (more && known.item.type !== item.type) turn.items.set(item.id, whole(item))
         }
         for (const [id, item] of heard) if (!turn.items.has(id)) turn.items.set(id, item)
         return
@@ -144,18 +141,16 @@ export class HeardTranscript {
       case 'turn/diff': this.#turn(event.turnId).diff = event.diff; return
       case 'turn/plan': this.#turn(event.turnId).plan = event.steps; return
       case 'item/started': case 'item/completed': {
-        const items = this.#turn(event.turnId).items, known = items.get(event.item.id), told = known ? [...known.earlier, known.item] : []
-        items.set(event.item.id, { item: preserveDeskContext([event.item], told)[0] ?? event.item, earlier: told.filter(item => item.type !== event.item.type), partial: false })
+        const items = this.#turn(event.turnId).items, known = items.get(event.item.id)
+        items.set(event.item.id, whole(preserveDeskContext([event.item], known ? [known.item] : [])[0] ?? event.item))
         return
       }
       case 'item/delta': {
         const added = addedBy(event.itemId, event.delta)
         if (!added) return
         const items = this.#turn(event.turnId).items, known = items.get(event.itemId)
-        if (!known) items.set(event.itemId, { item: added, earlier: [], partial: true })
-        else if (known.item.type === added.type) known.item = applyDelta(known.item, event.delta)
-        else if (known.earlier.some(item => item.type === added.type)) known.earlier = known.earlier.map(item => applyDelta(item, event.delta))
-        else known.earlier.push(added)
+        if (!known) items.set(event.itemId, { item: added, also: [], partial: true })
+        else known.item = applyDelta(known.item, event.delta) // Nothing, where the item is of another kind.
         return
       }
       default: return
@@ -177,7 +172,7 @@ export class HeardTranscript {
       return null
     }
     const missing = [...this.#turns].flatMap(([turn, { items }]) => [...items.values()].map(heard => ({ turn, heard })))
-      .filter(({ turn, heard }) => !take(entry => entry.turn === turn && entry.item.id === heard.item.id && isTold(entry.item, heard)))
+      .filter(({ turn, heard }) => !take(entry => entry.turn === turn && entry.item.id === heard.item.id && (entry.item.type !== heard.item.type || isTold(entry.item, heard))))
       .filter(({ turn, heard }) => {
         const found = take(entry => isTold(entry.item, heard))
         if (found && found.item.type !== 'userMessage' && !this.#knows(found.turn)) stays.add(turn)
@@ -190,8 +185,9 @@ export class HeardTranscript {
     for (const { turn, heard } of missing) {
       if (!stays.has(turn)) continue
       const items = this.#turn(turn).items, now = items.get(heard.item.id)
-      if (now) now.earlier.push(...heard.earlier, heard.item)
-      else items.set(heard.item.id, heard)
+      if (!now) items.set(heard.item.id, heard)
+      else if (holds(heard.item, now.item)) items.set(heard.item.id, heard)
+      else now.also = [...heard.also, heard.item].filter(part => !holds(now.item, part))
     }
   }
 
@@ -213,20 +209,20 @@ export class HeardTranscript {
     return !this.#lacking(turns, newer, true)
   }
 
-  /** The words heard since the messages were unloaded that a copy lacks, in any order. Null when it lacks nothing. */
-  missingFrom(turns: readonly Turn[], newer = false): string | null {
-    return this.#lacking(turns, newer, false)?.filter(Boolean).join('\n\n') ?? null
+  /** What a copy lacks, in any order: where it was, and its words where they were heard since the messages were unloaded. */
+  missingFrom(turns: readonly Turn[], newer = false): ReadonlyMap<string, string> | null {
+    return this.#lacking(turns, newer, false)
   }
 
   /** One entry for each thing a copy lacks: its words, or nothing where only its fingerprint was kept. */
-  #lacking(turns: readonly Turn[], newer: boolean, ordered: boolean): string[] | null {
+  #lacking(turns: readonly Turn[], newer: boolean, ordered: boolean): ReadonlyMap<string, string> | null {
     const items = turns.flatMap(turn => turn.items.map(item => ({ turn: turn.id as string, place: placeOf(turn.id, item.id), item })))
     const places = new Map<string, number[]>(), named = new Map(turns.map(turn => [turn.id as string, turn]))
     items.forEach(({ place }, index) => { places.set(place, [...places.get(place) ?? [], index]) })
     const heard = new Map([...this.#turns].flatMap(([turn, { items }]) => [...items].map(([id, item]) => [placeOf(turn, id), item] as const)))
     const own = new Set([...heard.keys(), ...(this.#kept ?? []).flatMap(turn => turn.items.map(({ place }) => place))]), taken = new Set<number>()
     const marks: string[] = [], markAt = (index: number): string => marks[index] ??= markOf(items[index]!.item)
-    const lost: { turn: string; words: string }[] = [], renamed = new Set<string>()
+    const lost: { turn: string; place: string; words: string }[] = [], renamed = new Set<string>()
     /** Looks for items that follow each other, in the copy too. An id may be there twice. */
     const following = () => {
       let last = -1
@@ -234,7 +230,7 @@ export class HeardTranscript {
       return (turn: string, place: string, fits: (item: AgentItem, index: number) => boolean, words = ''): void => {
         const free = (index: number): boolean => (ordered ? index > last : !used.has(index)) && fits(items[index]!.item, index)
         const at = places.get(place)?.find(free) ?? (places.has(place) ? -1 : items.findIndex((entry, index) => !taken.has(index) && !own.has(entry.place) && free(index)))
-        if (at < 0) { lost.push({ turn, words }); return }
+        if (at < 0) { lost.push({ turn, place, words }); return }
         if (!named.has(turn) && items[at]!.item.type !== 'userMessage' && !this.#knows(items[at]!.turn)) renamed.add(turn)
         taken.add(at)
         used.add(at)
@@ -246,9 +242,9 @@ export class HeardTranscript {
     for (const { id, diff, plan, items } of this.#kept ?? []) {
       const have = named.get(id), since = this.#turns.get(id)
       // Which changes and steps a turn has is the host's to say; that it has them is not.
-      if (have && (diff && !have.diff && !since?.diff || plan && !have.plan && !since?.plan)) lost.push({ turn: id, words: '' })
+      if (have && (diff && !have.diff && !since?.diff || plan && !have.plan && !since?.plan)) lost.push({ turn: id, place: id, words: '' })
       for (const { place, deskRow, mark } of items) {
-        if (deskRow) { if (!rows!.has(mark)) lost.push({ turn: id, words: '' }); continue }
+        if (deskRow) { if (!rows!.has(mark)) lost.push({ turn: id, place, words: '' }); continue }
         const since = heard.get(place)
         if (since && !since.partial) continue // Told whole since, and looked for below.
         next(id, place, (item, index) => { const was = before(item, since?.item); return !!was && (was === item ? markAt(index) : markOf(was)) === mark })
@@ -260,11 +256,11 @@ export class HeardTranscript {
       for (const [id, told] of items) {
         // A turn's own error line stands for an error item that says the same.
         if (told.item.type === 'error' && ends.has(told.item.message)) continue
-        follow(turn, placeOf(turn, id), item => isTold(item, told), [...told.earlier, told.item].flatMap(wordsOf).join('\n'))
+        follow(turn, placeOf(turn, id), item => isTold(item, told), heardWords(told))
       }
     }
     const gone = lost.filter(({ turn }) => named.has(turn) || renamed.has(turn) || !newer && !this.#unsure.has(turn))
-    return gone.length ? gone.map(({ words }) => words) : null
+    return gone.length ? new Map(gone.map(({ place, words }) => [place, words])) : null
   }
 
   /** The copy, with the changes and steps heard of a turn where it has none. */

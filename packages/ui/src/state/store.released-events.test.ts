@@ -438,7 +438,7 @@ it.each([
   await vi.waitFor(() => expect(store.getSnapshot().sessions.get(key)?.turns).toEqual(updated.turns))
 })
 
-it('keeps a mismatched item completion and preceding reasoning delta protected', async () => {
+it('takes the kind an item was completed as over a reasoning delta before it', async () => {
   const original = body(first), key = sessionKey(runtime, first), tid = turnId('turn'), iid = itemId('item')
   const item: AgentItem = { id: iid, type: 'command', command: 'synthetic', cwd: '/example', origin: 'agent', status: 'completed', actions: [] }
   const updated: Session = { ...original, turns: [{ id: tid, status: 'inProgress', items: [item] }] }
@@ -450,8 +450,8 @@ it('keeps a mismatched item completion and preceding reasoning delta protected',
   handlers.onEvent(runtime, { type: 'turn/started', sessionId: first, turn: { id: tid, status: 'inProgress', items: [] } }, { ...fence, sequence: 2, revision: 2 })
   handlers.onEvent(runtime, { type: 'item/delta', sessionId: first, turnId: tid, itemId: iid, delta: { kind: 'reasoningSummary', index: 0, text: 'Synthetic' } }, { ...fence, sequence: 3, revision: 3 })
   handlers.onEvent(runtime, { type: 'item/completed', sessionId: first, turnId: tid, item }, { ...fence, sequence: 4, revision: 4 })
-  await store.restoreTranscript(runtime, first, false); expect(await store.restoreTranscript(runtime, first, false)).toBe(false)
-  expect(store.getSnapshot().sessions.get(key)).toMatchObject({ itemsLoaded: false, turns: [] })
+  await store.restoreTranscript(runtime, first, false); expect(await store.restoreTranscript(runtime, first, false)).toBe(true)
+  expect(store.getSnapshot().sessions.get(key)?.turns).toEqual(updated.turns)
 })
 
 it('restores observed turn diff and plan only when the snapshot contains them', async () => {
@@ -530,7 +530,8 @@ it('notifies only once for an exact duplicate quarantined publication completion
   expect(listener).toHaveBeenCalledTimes(1)
 })
 
-it.each(['item-start', 'item-complete', 'turn-complete', 'session-replay'] as const)('protects a known item family against a conflicting %s before any delta', async kind => {
+// A turn's end that lists no more than was heard leaves the item as it was; the others put the new kind in its place.
+it.each([['item-start', true], ['item-complete', true], ['turn-complete', false], ['session-replay', true]] as const)('takes a copy with the kind an item was last told as: %s', async (kind, opened) => {
   const original = body(first), key = sessionKey(runtime, first), tid = turnId('turn'), iid = itemId('item')
   const user: AgentItem = { id: iid, type: 'userMessage', content: [{ type: 'text', text: 'Synthetic user' }] }
   const command: AgentItem = { id: iid, type: 'command', command: 'synthetic', cwd: '/example', origin: 'agent', status: 'completed', actions: [] }
@@ -545,8 +546,8 @@ it.each(['item-start', 'item-complete', 'turn-complete', 'session-replay'] as co
   if (kind === 'item-start' || kind === 'item-complete') handlers.onEvent(runtime, { type: kind === 'item-start' ? 'item/started' : 'item/completed', sessionId: first, turnId: tid, item: command }, { ...fence, sequence: 3, revision: 3 })
   else if (kind === 'turn-complete') handlers.onEvent(runtime, { type: 'turn/completed', sessionId: first, turn: final }, { ...fence, sequence: 3, revision: 3 })
   else handlers.onEvent(runtime, { type: 'session/started', session: updated }, { ...fence, sequence: 3, revision: 3 })
-  await store.restoreTranscript(runtime, first, false); expect(await store.restoreTranscript(runtime, first, false)).toBe(false)
-  expect(store.getSnapshot().sessions.get(key)?.itemsLoaded).toBe(false)
+  await store.restoreTranscript(runtime, first, false); expect(await store.restoreTranscript(runtime, first, false)).toBe(opened)
+  expect(store.getSnapshot().sessions.get(key)?.itemsLoaded).toBe(opened)
 })
 
 it.each(['notice', 'preview', 'both'] as const)('restores a released replay with a covered %s change', async kind => {
@@ -936,6 +937,8 @@ const chunk = (text: string): AgentEvent => ({ type: 'item/delta', sessionId: fi
 it.each<[string, AgentEvent[]]>([
   ['a command', [about('item/started', calling()), about('item/started', lookedUp('')), about('item/completed', lookedUp('Output'))]],
   ['a command that prints what the call had answered', [about('item/started', calling(reply('```console\nOutput\n```'))), about('item/completed', lookedUp('Output'))]],
+  ['a command that prints something else than the call had said', [about('item/started', calling(reply('Running it'))), about('item/completed', lookedUp('Output'))]],
+  ['a call that nothing of another kind can be added to', [about('item/started', calling()), chunk('Output')]],
   ['a file change', [about('item/started', calling()), about('item/completed', changed('+new'))]],
   ['a file change, after a reply that no file change shows', [about('item/completed', calling(reply('The file was updated'))), about('item/completed', changed('+new'))]],
   ['a command and then a file change', [about('item/started', calling()), about('item/started', lookedUp('')), about('item/completed', changed('+new'))]],
@@ -949,8 +952,6 @@ it.each<[string, AgentEvent[]]>([
 it.each<[string, AgentEvent[], AgentItem]>([
   ['the kind told last', [about('item/started', calling()), about('item/completed', lookedUp('Output'))], calling()],
   ['the content told last', [about('item/started', calling()), about('item/completed', lookedUp('Output'))], lookedUp('')],
-  ['the content told first', [about('item/completed', calling(reply('Reply'))), about('item/completed', lookedUp('Output'))], lookedUp('Output')],
-  ['words added as another kind', [about('item/started', calling()), chunk('Output')], calling()],
 ])('refuses a copy of an item told as two kinds that lacks %s', async (_name, events, item) => {
   const { opened } = await turnElsewhere(ranTurn(...events, endedTurn()), kept => ({ ...kept, turns: kept.turns.map(turn => turn.id === turnId('new') ? { ...turn, items: [item] } : turn) }))
   expect(opened).toBe(false)
@@ -1055,7 +1056,7 @@ it('shows what the host has when somebody asks, and keeps the words that are not
   expect(await here.store.restoreTranscript(runtime, first)).toBe(true)
   expect(here.held()?.turns).toEqual(kept.turns)
   const key = sessionKey(runtime, first)
-  expect(here.store.getSnapshot().missingFromCopy.get(key)).toBe('Answer')
+  expect(here.store.getSnapshot().missingFromCopy.get(key)).toEqual({ words: 'Answer', after: 'new' })
   here.store.dismissMissingFromCopy(key)
   expect(here.store.getSnapshot().missingFromCopy.size).toBe(0)
 })
@@ -1064,7 +1065,7 @@ it('says that something is gone when only its fingerprint was kept, and nothing 
   const gone = await unloaded(() => gone.copy({ ...gone.original, turns: [{ ...gone.original.turns[0]!, items: [answer('Other')] }] }, 2))
   gone.emit({ type: 'session/status', sessionId: first, status: { type: 'idle' } }, 2)
   expect(await gone.store.restoreTranscript(runtime, first)).toBe(true)
-  expect([...gone.store.getSnapshot().missingFromCopy.values()]).toEqual([''])
+  expect([...gone.store.getSnapshot().missingFromCopy.values()]).toEqual([{ words: '', after: 'old' }])
   const here: Awaited<ReturnType<typeof unloaded>> = await unloaded(() => here.copy({ ...here.original, turns: [...here.original.turns, { id: turnId('new'), status: 'inProgress', items: [more, answer('Answer')] }] }, 4))
   ranTurn(about('item/completed', answer('Answer')), about('item/completed', more)).forEach((event, at) => here.emit(event, at + 2))
   await tick()
@@ -1079,4 +1080,57 @@ it('refuses an older copy and an empty one, whoever asks', async () => {
   expect(await here.store.restoreTranscript(runtime, first)).toBe(false)
   expect(await here.store.restoreTranscript(runtime, first)).toBe(false)
   expect(here.held()).toMatchObject({ itemsLoaded: false, turns: [] })
+})
+
+/** A chat somebody opened though its copy had lost the answer of the turn heard here. */
+const openedWithout = async (...told: AgentEvent[]) => {
+  const here: Awaited<ReturnType<typeof unloaded>> = await unloaded(() => here.copy(poorer, events.length + 1))
+  const events = [...ranTurn(about('item/completed', asked({ type: 'text', text: 'Question' })), about('item/completed', answer('The answer'))), endedTurn(), ...told]
+  const whole = reduceAll(here.original, ranTurn(about('item/completed', asked({ type: 'text', text: 'Question' })), about('item/completed', answer('The answer')), endedTurn()))
+  const poorer: Session = { ...whole, turns: whole.turns.map(turn => turn.id === 'new' ? { ...turn, items: turn.items.filter(item => item.id !== 'answer') } : turn) }
+  events.forEach((event, at) => here.emit(event, at + 2))
+  await tick()
+  expect(await here.store.restoreTranscript(runtime, first)).toBe(true)
+  return { ...here, whole, poorer, missing: () => here.store.getSnapshot().missingFromCopy.get(sessionKey(runtime, first)) }
+}
+
+it('takes the sentence away when a later copy holds everything, and not before', async () => {
+  const here = await openedWithout()
+  let sequence = 5 // the last event it heard
+  expect(here.missing()).toEqual({ words: 'The answer', after: 'new' })
+  wholeTurn('later', 'Later', 'Last').forEach(event => here.emit(event, ++sequence))
+  here.emit({ type: 'session/started', session: here.poorer }, ++sequence)
+  expect(here.missing()).toEqual({ words: 'The answer', after: 'new' })
+  here.emit({ type: 'session/started', session: here.whole }, ++sequence)
+  expect(here.missing()).toBeUndefined()
+})
+
+it('keeps the sentence where it was when its turn is taken back or named otherwise', async () => {
+  const here = await openedWithout()
+  here.emit({ type: 'session/started', session: { ...here.poorer, turns: here.poorer.turns.map(turn => ({ ...turn, id: turnId(`${turn.id}-again`) })) } }, 6)
+  expect(here.missing()?.after).toBe('new-again')
+  here.emit({ type: 'session/started', session: here.original }, 7)
+  wholeTurn('later', 'Later', 'Last').forEach((event, at) => here.emit(event, at + 8))
+  expect(here.missing()).toEqual({ words: 'The answer', after: 'old' })
+})
+
+it('does not count what was taken back after the chat was opened as missing', async () => {
+  const here = await openedWithout()
+  here.emit({ type: 'session/started', session: here.original }, 6)
+  expect(here.held()?.turns).toEqual(here.original.turns)
+  expect(here.missing()?.words).toBe('The answer')
+})
+
+it.each<[string, (poorer: Session) => AgentEvent[]]>([
+  ['after the chat was announced with less', poorer => [{ type: 'session/started', session: poorer }]],
+  ['after it was announced with less twice', poorer => [{ type: 'session/started', session: poorer }, { type: 'session/started', session: poorer }]],
+])('keeps no words twice to be copied %s', async (_name, announced) => {
+  const original = (await unloaded(() => null)).original
+  const cut = (text: string) => reduceAll(original, [...ranTurn(about('item/completed', answer(text))), endedTurn()])
+  const events = [...ranTurn(about('item/completed', answer('The answer'))), endedTurn(), ...announced(cut('The'))]
+  const here: Awaited<ReturnType<typeof unloaded>> = await unloaded(() => here.copy(cut('The'), events.length + 1))
+  events.forEach((event, at) => here.emit(event, at + 2))
+  await tick()
+  expect(await here.store.restoreTranscript(runtime, first)).toBe(true)
+  expect([...here.store.getSnapshot().missingFromCopy.values()]).toEqual([{ words: 'The answer', after: 'new' }])
 })
