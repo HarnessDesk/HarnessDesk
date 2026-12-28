@@ -118,7 +118,7 @@ const fakeRuntime = (id: string, options: { processes?: boolean; ready?: boolean
 
 const contextWith = (overrides: object): HostContext => ({
   logger: { warn: () => {} }, conversations: { project: (session: unknown) => session }, grants: { view: () => null, hold: async () => {} },
-  briefs: { readOnly: () => false }, ...overrides,
+  briefs: { readOnly: () => false }, sessionWorktrees: { namesAt: async () => [], removedByHand: async () => {} }, ...overrides,
 }) as unknown as HostContext
 
 test('client methods belong only to the client door', async () => {
