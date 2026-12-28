@@ -8,6 +8,7 @@ import { lstat, readdir, readFile, rm } from './plain-fs.js'
 import { parsePorcelain } from './porcelain.js'
 import { holdRoots, rootHeld } from './workspace.js'
 import { HistoryUnread, worktreeEntryOf, type Checkout } from './worktree-entry.js'
+import { mountedIn, otherDiskAt } from './worktree-mounts.js'
 import { whileLooking } from './worktree-removal.js'
 import { each, isWorst, ownOnTop, ownWithin, Tracked, worstFirst, type Found } from './worktree-output.js'
 import { rewritten, shortCommit, trackedFile, unnamedCommits, type Disk, type TrackedFile } from './worktree-written.js'
@@ -49,6 +50,8 @@ export interface WorktreeContents {
   readonly historyUnread?: true
   /** That reason is the time it took. Asked again, it may well be told. */
   readonly late?: true
+  /** That reason is a disk mounted in it. */
+  readonly otherDisk?: true
 }
 
 /** At most three names, in words. */
@@ -226,8 +229,11 @@ const readNow = async (at: string | Checkout, options: { readonly deadlineMs?: n
     return call
   }
   try {
-    const reading = (async () => readCheckout(typeof at === 'string' ? await disk(() => worktreeEntryOf(at)) : at, limitsOf(deadline.signal),
-      git => work(git, disk, deadline.signal)))()
+    const reading = (async () => {
+      const checkout = typeof at === 'string' ? await disk(() => worktreeEntryOf(at)) : at, [place] = await mountedIn(checkout.folder)
+      if (place !== undefined) return { ...unknown(otherDiskAt(place)), otherDisk: true as const }
+      return readCheckout(checkout, limitsOf(deadline.signal), git => work(git, disk, deadline.signal))
+    })()
     reading.catch(() => {}) // What the stopped work says on its way down has no one to hear it.
     return await Promise.race([reading, ended])
   } catch (error) {

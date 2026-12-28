@@ -882,6 +882,21 @@ characters of Git's progress.
   deleted, without a limit, one folder at a time, and never while a worktree is
   looked at. The person's answer comes before that last part, and neither a quit nor
   a start waits for it.
+- **Nothing outside the folder goes with it.** A program may still work in there, and put
+  a link in the place of a folder while its files are deleted, as linking a package does.
+  The link leads to another project, and a deletion that goes by path empties that one. So
+  no folder is gone into under the name it had: it is first moved to a random name, directly
+  in the folder that was set aside, and has to be a real one there. That leaves two folders on
+  the way to any file, and both are looked at again before every step, so it does not matter how
+  long the deletion stood still. A link goes as a link. Handing over the whole folder at once,
+  after the last look of a batch, would have been less code of ours. But without any pause in it
+  Node's own removal emptied the other project in 36 of 36 tries, and the system's in 13
+  of 14. They list a folder and go into what is in it later, by its path. Looking again
+  makes a deletion half as long again, and nobody waits for it.
+- **Another disk keeps the folder.** The system's list of mounts is asked at every look and
+  once more right before the folder is moved, because a disk can come in between, and one
+  whose folder has moved cannot be taken out again. The deletion does not go into a folder of
+  another disk either. Windows has no such list, so there only that second check holds.
 - **Renamed first, looked at after.** The first version looked and then renamed,
   and an edit saved in between went with the folder. Going through build output
   can take seconds, so that happened in three of five tries. After the rename a

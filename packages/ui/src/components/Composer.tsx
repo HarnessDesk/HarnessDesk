@@ -629,7 +629,8 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
     if (!element) return
     const measure = (): void => {
       element.style.height = '0px'
-      element.style.height = `${Math.min(element.scrollHeight, 320)}px`
+      // The room round the text is border, which `scrollHeight` leaves out. The ceiling is the stylesheet's.
+      element.style.height = `${element.scrollHeight + element.offsetHeight - element.clientHeight}px`
     }
     measure()
     // Only a width change can invalidate the measurement; reacting to height
@@ -639,6 +640,8 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
       if (element.clientWidth === lastWidth) return
       lastWidth = element.clientWidth
       measure()
+      // A narrower box wraps into more lines. Whoever was writing at the end still sees the end.
+      if (element.selectionStart === element.value.length) element.scrollTop = element.scrollHeight
     })
     observer.observe(element)
     return () => observer.disconnect()

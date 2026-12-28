@@ -2507,7 +2507,10 @@ edge. The search field is borderless inside the header. Type tabs are **All**,
 **Sessions**, **Projects**, **Teams**, **Agents** and **Commands**; **Include tool output**
 remains a separate filter. With an empty query, **Recents** comes before
 **Actions**. A session result leads with its title in primary ink and puts its
-agent and project at the right edge in secondary ink. The footer shows the
+agent and project at the right edge in secondary ink. A command or skill row
+is its name, whole, then at most one line of its description: beside the name,
+or under it where too little of the line is left, with the full text on hover.
+The footer shows the
 **Close Esc**, **Change type ←→** and **Open ↵** key hints.
 
 The `Palette stays top-centred` frame contract checks the fixed position before

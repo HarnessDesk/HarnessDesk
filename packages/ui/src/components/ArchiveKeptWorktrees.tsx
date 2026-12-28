@@ -21,7 +21,7 @@ const IN_USE_MS = 2_000
 const usedFor = (runs: Review['usedBy'][number]['runs']): string => !runs ? 'in use' : runs.kind === 'waits' ? 'waiting for your answer' : runs.kind === 'later' ? 'with a message set for later' : 'still running'
 const staysFor = (review: Review | null): string => !review ? 'that could not be read' : review.usedBy.length ? usedFor(review.usedBy[0]!.runs)
   : review.terminal?.goes ? 'with an open terminal'
-  : review.aside ? 'that could not be put back' : review.own.some(path => /(?:^|\/)\.env[^/]*$/i.test(path)) ? 'with an .env'
+  : review.aside ? 'that could not be put back' : review.otherDisk ? 'with another disk in it' : review.own.some(path => /(?:^|\/)\.env[^/]*$/i.test(path)) ? 'with an .env'
   : review.modified ? 'with uncommitted work' : review.ownCount ? review.own.every(name => name.startsWith('commit ')) ? 'with commits on no branch' : 'with files only there'
   : review.holdsRepository ? 'with another repository' : review.detached ? 'on no branch' : review.terminal ? 'with an open terminal' : 'that could not be read'
 /** The reasons with their numbers, the most common first. Each row says its own, so three are enough here. */

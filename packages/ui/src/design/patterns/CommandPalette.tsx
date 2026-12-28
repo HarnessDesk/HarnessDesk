@@ -107,15 +107,30 @@ type ResultProps = Omit<ComponentProps<typeof Button>, 'children' | 'size' | 'va
   readonly label: ReactNode
   readonly meta?: ReactNode
   readonly metaInk?: 'secondary' | 'muted'
-  readonly wrapMeta?: boolean
+  /** `meta` describes the thing `label` names: the name is always whole, the description has at most one line. */
+  readonly described?: boolean
   readonly shortcut?: string
   readonly match?: ReactNode
 }
 
 /** A title-led palette result with a trailing, right-aligned fact. The fact is cut to fit, so hover gives it whole. */
 export const CommandPaletteResult = forwardRef<HTMLButtonElement, ResultProps>(
-  ({ className, icon, label, meta, metaInk = 'muted', wrapMeta, shortcut, match, title, ...props }, ref) => (
-    <Button
+  ({ className, icon, label, meta, metaInk = 'muted', described, shortcut, match, title, ...props }, ref) => {
+    const words = <>
+      <Text as="span" role="subject" ink="primary" className={styles.resultTitle} data-palette-result-title="">{label}</Text>
+      {meta != null && (
+        <Text
+          as="span"
+          role={metaInk === 'secondary' ? 'meta' : 'muted'}
+          ink={metaInk}
+          className={styles.resultMeta}
+          data-palette-result-meta=""
+        >
+          {meta}
+        </Text>
+      )}
+    </>
+    return <Button
       {...props}
       title={title ?? (typeof meta === 'string' ? meta : undefined)}
       ref={ref}
@@ -124,26 +139,15 @@ export const CommandPaletteResult = forwardRef<HTMLButtonElement, ResultProps>(
       size="navigation-edge"
       className={cn(styles.result, className)}
       data-palette-result=""
+      data-described={described ? '' : undefined}
       data-follows-highlight=""
     >
       <Text role="meta" className={styles.resultIcon} data-palette-result-icon="">{icon}</Text>
-      <Text as="span" role="subject" ink="primary" className={styles.resultTitle} data-palette-result-title="">{label}</Text>
-      {meta != null && (
-        <Text
-          as="span"
-          role={metaInk === 'secondary' ? 'meta' : 'muted'}
-          ink={metaInk}
-          className={styles.resultMeta}
-          data-wrap={wrapMeta ? '' : undefined}
-          data-palette-result-meta=""
-        >
-          {meta}
-        </Text>
-      )}
+      {described ? <span className={styles.resultText}>{words}</span> : words}
       {shortcut && <Keycap emphasis>{shortcut}</Keycap>}
       {match != null && <Text role="meta" className={styles.resultMatch}>{match}</Text>}
     </Button>
-  ),
+  },
 )
 CommandPaletteResult.displayName = 'CommandPaletteResult'
 

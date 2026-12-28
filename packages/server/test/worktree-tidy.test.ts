@@ -47,7 +47,7 @@ test('a copy with something of its own stays, and the sentence names it', async 
   ] as const) {
     const { tree, chat } = await open(name, { ...PACKAGES, ...files })
     const result = await host.call('session/archive', { ...chat, archived: true })
-    assert.equal(result?.warning, `The session’s separate copy of the project was kept, because ${said} Check it in Archive on the computer before deleting it.`)
+    assert.equal(result?.warning, `The session’s worktree was kept, because ${said} Check it in Archive on the computer before deleting it.`)
     assert.equal(result?.went, undefined)
     for (const file of Object.keys(files)) assert.equal(await exists(join(tree.path, file)), true)
     assert.equal(await exists(join(tree.path, 'node_modules')), true, 'its packages stay with it')

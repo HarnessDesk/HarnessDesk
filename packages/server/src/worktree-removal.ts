@@ -6,8 +6,9 @@ import { promisify } from 'node:util'
 import { automaticMutationConfig } from './git-hardening.js'
 import { gitSaid } from './git-reason.js'
 import { samePath, worktreePathWithin } from './path-identity.js'
-import { existsSync, lstat, readdir, readFile, realpath, renameSync, rm, rmdir, rmSync, unlink, writeFileSync } from './plain-fs.js'
+import { existsSync, lstat, lstatSync, readdir, readFile, realpath, rename, renameSync, rm, rmdir, rmSync, unlink, writeFileSync } from './plain-fs.js'
 import { CHECKOUT_TIMEOUT_MS, gitLink, worktreeEntryOf, type Checkout } from './worktree-entry.js'
+import { assertNoOtherDisk } from './worktree-mounts.js'
 
 /**
  * The one way a worktree of ours is removed.
@@ -158,6 +159,7 @@ const removePrepared = async ({ path, entry, command, locked, look, ready }: {
       await rm(entry, { recursive: true, force: true })
     }
   }
+  await assertNoOtherDisk(path)
   ready?.()
   try {
     renameSync(path, checking)
@@ -225,19 +227,51 @@ export const whileLooking = async <T>(work: () => Promise<T>): Promise<T> => {
 }
 const nobodyLooks = async (): Promise<void> => { while (looks) await looked }
 
+/** A folder as it was found, to tell later whether it still stands there. */
+interface Found { readonly path: string; readonly dev: number; readonly ino: number }
+const folderAt = (path: string): Found | null => {
+  const info = lstatSync(path, { throwIfNoEntry: false })
+  return info?.isDirectory() ? { path, dev: info.dev, ino: info.ino } : null
+}
+const assertSame = (...folders: readonly Found[]): void => {
+  for (const { path, dev, ino } of folders) {
+    const now = folderAt(path)
+    if (now?.dev !== dev || now.ino !== ino) throw new Error(`Something else stands at ${path} now.`)
+  }
+}
+
 /** Two at a time leave threads for whatever else the desk reads. */
 const FILES_AT_ONCE = 2
-/** Everything in a folder of ours, file by file, so that it can stand still anywhere. Links go, and are not followed. What does not go is left. */
-const empty = async (folder: string): Promise<void> => {
-  await nobodyLooks()
+/**
+ * Everything in `folder`, file by file, so that it can stand still anywhere.
+ *
+ * A program the desk does not know may still work in there, and put a link in
+ * the place of a folder at any moment. So no folder is gone into by a name that
+ * anybody else knows: it is first moved to a random one, directly in `aside`,
+ * and only then is it looked at, whether it is a folder and on the same disk.
+ * That leaves two folders on the way to any file, and both are looked at again
+ * before every step, however long it stood still. What is no folder goes by its
+ * last name alone, which never follows a link.
+ */
+const empty = async (folder: Found, aside: Found): Promise<void> => {
+  const ready = async (): Promise<void> => { await nobodyLooks(); assertSame(aside, folder) }
+  await ready()
   const files: string[] = []
-  for (const entry of await readdir(folder, { withFileTypes: true })) {
-    const path = join(folder, entry.name)
-    if (!entry.isDirectory()) files.push(path)
-    else await empty(path).then(() => rmdir(path)).catch(() => {})
+  for (const entry of await readdir(folder.path, { withFileTypes: true })) {
+    const path = join(folder.path, entry.name)
+    if (!entry.isDirectory()) { files.push(path); continue }
+    const own = join(aside.path, randomBytes(16).toString('hex'))
+    await ready()
+    try {
+      await rename(path, own)
+      const inner = folderAt(own)
+      if (!inner) files.push(own)
+      else if (inner.dev !== aside.dev) { assertSame(aside, folder); await rename(own, path) }
+      else { await empty(inner, aside); assertSame(aside); await rmdir(own) }
+    } catch { /* It stays, and the rest goes. */ }
   }
   const next = async (): Promise<void> => {
-    for (let file; (file = files.pop()) !== undefined;) { await nobodyLooks(); await unlink(file).catch(() => {}) }
+    for (let file; (file = files.pop()) !== undefined;) { await ready(); await unlink(file).catch(() => {}) }
   }
   await Promise.all(Array.from({ length: FILES_AT_ONCE }, next))
 }
@@ -245,13 +279,21 @@ const empty = async (folder: string): Promise<void> => {
 let deletions: Promise<void> = Promise.resolve()
 let waiting = 0
 /** One folder at a time, so that a batch leaves the disk to the person. What fails is tried again at the next start. */
-const deleteLater = (aside: string): void => {
+const deleteLater = (path: string): void => {
+  // As it is now: its turn may come a whole batch later.
+  const aside = folderAt(path)
+  if (!aside) return
   waiting++
   deletions = deletions.then(async () => {
+    assertSame(aside)
     // First what leads to Git's entry: a folder of ours without it is one whose removal is through.
-    await rm(join(aside, '.git'), { force: true })
-    await empty(aside)
-    await rm(aside, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 })
+    await rm(join(path, '.git'), { force: true })
+    // Something can be put in there meanwhile, by the program or by the system.
+    for (let left = 3; left; left--) {
+      await empty(aside, aside).catch(() => {})
+      if (await rmdir(path).then(() => true, () => false)) return
+      await new Promise(resolve => setTimeout(resolve, 100))
+    }
   }).catch(() => {}).finally(() => { waiting-- })
 }
 /** Folders already removed whose files are still being deleted. */
