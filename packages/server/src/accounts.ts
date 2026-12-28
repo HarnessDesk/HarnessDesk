@@ -16,7 +16,9 @@ import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 import { runtimeId, type RuntimeId } from '@harnessdesk/protocol'
-import { isAccountFolderName, linkConversations, makeRoomForLink, readLink, type AgentLinks } from './account-links.js'
+import {
+  besideDatabase, isAccountFolderName, isUnfinishedRepair, linkConversations, makeRoomForLink, readLink, realConversations, type AgentLinks,
+} from './account-links.js'
 import { HomeFileReadError, readSavedFileSync, savedAtSync, savedRecord } from './home-file.js'
 
 /** Whether a directory path is strictly a descendant of `parentDir`. */
@@ -150,8 +152,8 @@ export const linkHome = (
   /**
    * Entries that hold conversations (`AgentLinks.conversations`). Shared from
    * the first, like the locks: an account that archives before the agent ever
-   * has would make a folder of its own. One that did keeps it, since replacing
-   * it with a link would delete those conversations.
+   * has would make a folder of its own. One that did keeps it, and a database
+   * of its own too: a link in their place would delete conversations.
    */
   conversations: readonly string[] = [],
 ): readonly string[] => {
@@ -173,9 +175,14 @@ export const linkHome = (
       // next start links it. Never a reason to fail a sign-in.
     }
   }
+  const kept = realConversations(slot, conversations)
+  // The log and index of a database belong to it alone. Beside an account's own
+  // database, links to the shared one's would have SQLite read them into it.
+  const notLinked = new Set([...kept].flatMap(entry => [entry, ...besideDatabase(entry)]))
   const wanted = new Set<string>()
   for (const entry of entries) {
     if (PRIVATE_ENTRIES.has(entry) || alsoPrivate.has(entry)) continue
+    if (notLinked.has(entry) && !(conversations.includes(entry) && makeRoomForLink(join(slot, entry)))) continue
     wanted.add(entry)
     const target = join(primary, entry)
     const link = join(slot, entry)
@@ -184,9 +191,7 @@ export const linkHome = (
       linked.push(entry)
       continue
     }
-    if (conversations.includes(entry)) {
-      if (!makeRoomForLink(link)) continue
-    } else if (current !== null || existsSync(link)) rmSync(link, { recursive: true, force: true })
+    if (current !== null || existsSync(link)) rmSync(link, { recursive: true, force: true })
     try {
       symlinkSync(target, link)
       linked.push(entry)
@@ -332,28 +337,28 @@ const fingerprint = (value: string): string =>
   createHash('sha256').update(value).digest('hex').slice(0, 32)
 
 /**
- * Takes an account out of its folder: the sign-in first, then every link and
- * what is the process's own (its scratch, its locks, a gateway's settings).
- *
- * Whatever else is there and is not a link was made in the account's folder
- * by the agent or the person: the record of a newer version, settings that
- * replaced their link, a folder of conversations. It can be the only copy, so
- * it stays. Returns those entries.
+ * Says that an account's folder is to be cleared, from before its row goes
+ * until that is done. A desk that ends in between finds it at its next start.
+ */
+const REMOVING = '.harnessdesk-removing'
+
+/**
+ * Takes an account out of its folder: the sign-in first, then everything that
+ * does not hold conversations, whatever it is called. Returns what stays
+ * besides the links; see `realConversations`.
  */
 const clearHome = (slot: AccountSlot, links: AgentLinks | undefined, keepLinks: boolean): readonly string[] => {
   const credentials = links?.credentials ?? ['auth.json']
-  const conversations = new Set(links?.conversations)
-  const own = new Set([...PRIVATE_ENTRIES, ...SHARED_ON_DEMAND, ...(slot.gateway ? gatewayPrivateEntries : [])])
   for (const entry of credentials) rmSync(join(slot.home, entry), { recursive: true, force: true })
-  const kept: string[] = []
-  for (const entry of readdirSync(slot.home).sort()) {
+  const conversations = links?.conversations ?? []
+  const kept = realConversations(slot.home, conversations, credentials)
+  for (const entry of readdirSync(slot.home)) {
     const path = join(slot.home, entry)
-    const link = readLink(path) !== null
-    if (link && keepLinks && conversations.has(entry)) continue
-    if (link || own.has(entry)) rmSync(path, { recursive: true, force: true })
-    else kept.push(entry)
+    if (entry === REMOVING || kept.has(entry)) continue
+    if (keepLinks && conversations.includes(entry) && readLink(path) !== null) continue
+    rmSync(path, { recursive: true, force: true })
   }
-  return kept
+  return [...kept].sort()
 }
 
 /**
@@ -484,6 +489,7 @@ export class AccountSlots {
     // A registered owner can select the saved slot object even when another agent's
     // ignored row precedes it. The id-only API forgets just the first match.
     this.#slots = this.#slots.filter((entry) => entry !== slot)
+    if (purge) this.#mark(slot)
     this.#write()
     if (purge) this.purge(slot)
     return slot
@@ -494,8 +500,11 @@ export class AccountSlots {
     if (this.remove(slot.id, false, slot)) this.purge(slot, false)
   }
 
-  /** Persist an exact removal before the host stops its owner. */
-  forgetDurably(id: RuntimeId, selected: AccountSlot): AccountSlot {
+  /**
+   * Persist an exact removal before the host stops its owner. `clears` says that
+   * its folder is to be cleared after that, by this desk or by the next start.
+   */
+  forgetDurably(id: RuntimeId, selected: AccountSlot, clears = false): AccountSlot {
     this.#readForWrite()
     const slot = this.#slots.find(entry => entry === selected && entry.id === id)
       ?? (selected.id === id && this.#uncertainRemovals.has(selected) ? selected : undefined)
@@ -503,10 +512,12 @@ export class AccountSlots {
     const position = this.positionOf(slot)
     const remaining = this.#slots.filter(entry => entry !== slot)
     const body = this.#body(remaining)
-    mkdirSync(dirname(this.file), { recursive: true })
-    const target = savedAtSync(this.file), temporary = `${target}.tmp-${process.pid}`
-    writeFileSync(temporary, body, { encoding: 'utf8', flush: true })
+    if (clears) this.#mark(slot)
+    else this.#unmark(slot.home)
     try {
+      mkdirSync(dirname(this.file), { recursive: true })
+      const target = savedAtSync(this.file), temporary = `${target}.tmp-${process.pid}`
+      writeFileSync(temporary, body, { encoding: 'utf8', flush: true })
       renameSync(temporary, target)
     } catch (error) {
       // Some failures can be reported after the rename took effect. Reconcile
@@ -518,6 +529,7 @@ export class AccountSlots {
           this.#uncertainRemovals.set(slot, position)
         }
       } catch {}
+      if (this.#slots.includes(slot)) this.#unmark(slot.home)
       throw error
     }
     this.#slots = remaining
@@ -538,21 +550,77 @@ export class AccountSlots {
     const target = savedAtSync(this.file), temporary = `${target}.tmp-${process.pid}`
     writeFileSync(temporary, body, { encoding: 'utf8', flush: true })
     try { renameSync(temporary, target) } catch (error) {
-      try { if (readFileSync(this.file, 'utf8') === body) { this.#slots = restored; this.#uncertainRemovals.delete(slot) } } catch {}
+      try { if (readFileSync(this.file, 'utf8') === body) { this.#slots = restored; this.#uncertainRemovals.delete(slot); this.#unmark(slot.home) } } catch {}
       throw error
     }
     this.#slots = restored
     this.#uncertainRemovals.delete(slot)
+    this.#unmark(slot.home)
+  }
+
+  /** Written before the row goes. A folder that cannot be marked can still be removed, as before there were marks. */
+  #mark(slot: AccountSlot): void {
+    if (!this.links.has(slot.agent) || !this.#isOwnFolder(slot.home)) return
+    try { writeFileSync(join(slot.home, REMOVING), slot.agent, { flush: true }) }
+    catch (error) { this.log?.('account folder could not be marked for its removal', { home: slot.home, error: String(error) }) }
+  }
+
+  #unmark(home: string): void {
+    if (!this.#isOwnFolder(home)) return
+    try { rmSync(join(home, REMOVING), { force: true }) }
+    catch (error) { this.log?.('account folder kept the mark of a removal', { home, error: String(error) }) }
+  }
+
+  /** A real folder in the desk's accounts folder, never one reached through a link. */
+  #isOwnFolder(home: string): boolean {
+    return isUnder(home, this.#accountsDir) && lstatSync(home, { throwIfNoEntry: false })?.isDirectory() === true
+  }
+
+  get #accountsDir(): string {
+    return resolve(dirname(this.file), 'accounts')
+  }
+
+  /**
+   * Finishes removals an earlier desk was cut off in: marked folders whose row
+   * is gone. Before anything else reads the folders.
+   *
+   * A mark beside a row, also one this desk cannot use, is of a removal that
+   * never happened. A folder without a mark is left as it is: an account whose
+   * owner could not be read keeps its folder on purpose.
+   */
+  finishRemovals(): void {
+    const accountsDir = this.#accountsDir
+    if (!lstatSync(accountsDir, { throwIfNoEntry: false })?.isDirectory()) return
+    const marked = readdirSync(accountsDir, { withFileTypes: true })
+      .filter(entry => entry.isDirectory() && lstatSync(join(accountsDir, entry.name, REMOVING), { throwIfNoEntry: false })?.isFile())
+    if (marked.length === 0) return
+    this.#readForWrite()
+    const rows = [...this.#slots, ...this.#others] as readonly (Partial<AccountSlot> | null)[]
+    for (const { name } of marked) {
+      const home = join(accountsDir, name)
+      if (rows.some(row => row?.id === name || (typeof row?.home === 'string' && resolve(row.home) === home))) {
+        this.#unmark(home)
+        continue
+      }
+      try {
+        const agent = readFileSync(join(home, REMOVING), 'utf8') as RuntimeId
+        if (!this.links.has(agent)) continue
+        this.purge({ id: runtimeId(name), agent, home, createdAt: 0 })
+        if (!existsSync(join(home, REMOVING))) this.log?.('a removal that was cut off is finished', { home })
+      } catch (error) {
+        this.log?.('a removal that was cut off could not be finished', { home, error: String(error) })
+      }
+    }
   }
 
   /**
    * Purge only after the owner has stopped and the row has been persisted.
    *
-   * The links to the conversations stay, because the agent has their paths
-   * written down as leading through this folder: without them it refuses to
-   * open its own files. What is left is not an account. Accounts are the
-   * roster's rows, never the folders on disk, and `add` takes no name that is
-   * in use here.
+   * What `realConversations` names stays, and so do the links to the
+   * conversations, because the agent has their paths written down as leading
+   * through this folder: without them it refuses to open its own files. What is
+   * left is not an account. Accounts are the roster's rows, never the folders on
+   * disk, and `add` takes no name that is in use here.
    */
   purge(slot: AccountSlot, keepLinks = true): void {
     if (this.#homeStillReferenced(slot.home)) {
@@ -561,15 +629,15 @@ export class AccountSlots {
     }
     // `rm` of a symlink removes the link, never what it points at.
     try {
-      const accountsDir = resolve(dirname(this.file), 'accounts')
-      if (isUnder(slot.home, accountsDir)) {
+      if (isUnder(slot.home, this.#accountsDir)) {
         const links = this.links.get(slot.agent)
         let kept: readonly string[] = []
         // If slot.home itself is a symlink, delete the link without recursing into target
         if (readLink(slot.home) !== null) rmSync(slot.home, { force: true })
         else kept = clearHome(slot, links, keepLinks)
-        if (kept.length > 0) this.log?.('account folder kept what are not links', { home: slot.home, kept })
+        if (kept.length > 0) this.log?.('account folder kept what may hold conversations', { home: slot.home, kept })
         const linked = keepLinks && links ? linkConversations(slot.home, links) : []
+        rmSync(join(slot.home, REMOVING), { force: true })
         if (linked.length === 0 && existsSync(slot.home) && readdirSync(slot.home).length === 0) rmdirSync(slot.home)
       } else {
         this.log?.('account slot home outside accounts directory, skipping removal', { home: slot.home })
@@ -584,23 +652,31 @@ export class AccountSlots {
    * and nothing else, for the names the agent's record still leads through.
    *
    * Older versions deleted those folders whole. Only a name this desk gives an
-   * account is taken, only where nothing is, and only while the links lead to
-   * the agent's own home. Returns the folders made.
+   * account is taken, only where nothing is or where a repair was cut off, and
+   * only while the links lead to the agent's own home. Returns the folders made
+   * or finished, and those nothing could be linked in.
    */
-  restoreConversations(agent: RuntimeId, names: readonly string[]): readonly string[] {
-    if (names.length === 0) return []
+  restoreConversations(agent: RuntimeId, names: readonly string[]): { made: readonly string[]; missing: readonly string[] } {
+    const made: string[] = [], missing: string[] = []
+    if (names.length === 0) return { made, missing }
     const links = this.links.get(agent)
-    const accountsDir = resolve(dirname(this.file), 'accounts')
-    if (!links || !lstatSync(accountsDir, { throwIfNoEntry: false })?.isDirectory() || isUnder(links.home, accountsDir)) return []
+    const accountsDir = this.#accountsDir
+    if (!links || !lstatSync(accountsDir, { throwIfNoEntry: false })?.isDirectory() || isUnder(links.home, accountsDir)) return { made, missing }
     // An unreadable roster cannot say which folders are accounts.
     this.#readForWrite()
-    return names.filter(name => {
+    for (const name of names) {
       const home = join(accountsDir, name)
-      if (!isAccountFolderName(agent, name) || this.find(runtimeId(name)) || lstatSync(home, { throwIfNoEntry: false })) return false
-      if (linkConversations(home, links).length > 0) return true
-      try { rmdirSync(home) } catch {} // Nothing could be linked: leave nothing.
-      return false
-    })
+      if (!isAccountFolderName(agent, name) || this.find(runtimeId(name))) continue
+      const there = lstatSync(home, { throwIfNoEntry: false }) !== undefined
+      if (there && !isUnfinishedRepair(home, links)) continue
+      const before = there ? readdirSync(home).length : 0
+      const linked = linkConversations(home, links).length
+      if (linked > before) made.push(name)
+      // One entry the agent does not have yet is no failure: nothing can lead through it.
+      if (linked === 0 || links.conversations.some(entry => existsSync(join(links.home, entry)) && readLink(join(home, entry)) === null)) missing.push(name)
+      if (linked === 0) try { rmdirSync(home) } catch {} // Leave nothing that leads nowhere.
+    }
+    return { made, missing }
   }
 
   /** A hand-edited roster may share, alias or nest credential homes. */

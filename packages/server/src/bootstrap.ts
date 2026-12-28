@@ -16,7 +16,7 @@ import { ASSISTANTS_COMMAND } from './assistants.js'
 import { attachmentGateway } from './attachments/wiring.js'
 import { builtinPlugins } from '@harnessdesk/plugins'
 
-import { conversationFoldersNamed, type AgentLinks } from './account-links.js'
+import { repairConversationLinks, type AgentLinks } from './account-links.js'
 import { AccountSlots, accountIdentity, codexPrimaryHome, writeGatewayConfig, type AccountSlot } from './accounts.js'
 import { AcpAccounts } from './acp-accounts.js'
 import { ACP_REGISTRY_URL, AcpRegistry, storedAgentPaths } from './acp-registry.js'
@@ -425,6 +425,9 @@ export const createDefaultHost = (
   const codexLinks: AgentLinks = { home: codexHome, ...CODEX_ACCOUNT_LINKS }
   const slots = new AccountSlots(join(stateDir, 'accounts.json'), (message, details) =>
     logger.child('accounts').info(message, details), new Map([[CODEX_RUNTIME_ID, codexLinks]]))
+  // A removal the last desk was cut off in comes first of all.
+  try { slots.finishRemovals() }
+  catch (error) { logger.child('accounts').warn('removals that were cut off could not be finished', { error: String(error) }) }
   // A missing auth file cannot establish that a slot is empty: the agent may
   // keep its credential elsewhere, or the slot may need to be signed in again.
   // Retain it until the person explicitly removes it.
@@ -536,11 +539,11 @@ export const createDefaultHost = (
         if (codexSlots.get(runtime.info.id)?.runtime === runtime) codexSlots.delete(runtime.info.id)
       }
     },
-    prepareRemove: (runtime) => {
+    prepareRemove: (runtime, clears) => {
       const owned = codexSlots.get(runtime.info.id)
       if (!owned || owned.runtime !== runtime) return null
       const position = slots.positionOf(owned.slot)
-      slots.forgetDurably(runtime.info.id, owned.slot)
+      slots.forgetDurably(runtime.info.id, owned.slot, clears)
       const releaseHome = slots.holdHome(owned.slot)
       const finish = (purge: boolean, stopped: boolean) => {
         // Keep an unknown credential home, or any home whose owner did not
@@ -1020,14 +1023,14 @@ export const createDefaultHost = (
 
   // An older version deleted a removed account's folder whole, and Codex then
   // refused every conversation it had recorded through it. Looked for once,
-  // beside everything else, and silent when there is none.
+  // beside everything else, and silent when there is nothing to do.
   let stopped = false
   host.onDispose(() => { stopped = true })
-  void conversationFoldersNamed(CODEX_RUNTIME_ID, codexLinks, join(stateDir, 'accounts')).then(names => {
-    const restored = stopped ? [] : slots.restoreConversations(CODEX_RUNTIME_ID, names)
-    if (restored.length > 0) logger.child('accounts').info('conversations of removed accounts can be opened again', { folders: restored })
+  void repairConversationLinks({
+    agent: CODEX_RUNTIME_ID, links: codexLinks, stateDir, log: logger.child('accounts'), stopped: () => stopped,
+    restore: names => slots.restoreConversations(CODEX_RUNTIME_ID, names),
   }).catch((error: unknown) => {
-    logger.child('accounts').warn('conversations of removed accounts were not looked for', { error: String(error) })
+    if (!stopped) logger.child('accounts').warn('Conversations of removed accounts may still not open. HarnessDesk tries again at the next start.', { error: String(error) })
   })
 
   // Said again, with the file and what to do, by whatever needs a key.

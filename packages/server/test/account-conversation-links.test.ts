@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import {
-  existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync,
+  chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 
 import { linkHome, AccountSlots } from '../src/accounts.js'
-import { conversationFoldersNamed, type AgentLinks } from '../src/account-links.js'
+import { conversationFoldersNamed, repairConversationLinks, type AgentLinks } from '../src/account-links.js'
 import { FAKE_RUNTIME_ID } from './fixtures/fake-runtime.js'
 import { tempDir } from './scratch.js'
 
@@ -110,28 +110,52 @@ test('an account nothing ever ran as is dropped whole', () => {
   assert.deepEqual(slots.list(), [])
 })
 
-test('what is not a link stays when the account goes', () => {
+/** Makes the entry a real file in the account's folder, as one the agent or the person made there. */
+const real = (folder: string, entry: string, text = entry): void => {
+  rmSync(join(folder, entry), { recursive: true, force: true })
+  writeFileSync(join(folder, entry), text)
+}
+
+test('only what may hold conversations stays when the account goes', () => {
   const { primary, root, open, logged } = rig()
-  // Made by the agent in the account's own folder: conversations it archived
-  // there, and the record of a newer version.
   const slots = open()
   const slot = slots.add(FAKE_RUNTIME_ID, primary, root)
   rmSync(join(slot.home, 'archived_sessions'))
   mkdirSync(join(slot.home, 'archived_sessions'))
   writeFileSync(join(slot.home, 'archived_sessions', 'mine.jsonl'), 'mine\n')
-  writeFileSync(join(slot.home, 'state_9.sqlite'), 'newer')
-  rmSync(join(slot.home, 'config.toml'))
-  writeFileSync(join(slot.home, 'config.toml'), 'edited here\n')
-  writeFileSync(join(slot.home, 'auth.json'), '{}')
+  for (const entry of ['state_9.sqlite', 'state_9.sqlite-wal', 'state_9.sqlite-shm']) real(slot.home, entry)
+  // Nothing else does, whatever its name.
+  for (const entry of ['auth.json', '.credentials.json', 'config.toml', 'notes.txt', '.hidden', 'anything', 'alone.sqlite-wal', 'auth_1.sqlite']) real(slot.home, entry)
+  mkdirSync(join(slot.home, 'folder', 'deeper'), { recursive: true })
+  writeFileSync(join(slot.home, 'folder', 'deeper', 'file'), 'x')
+  mkdirSync(join(slot.home, 'named.sqlite'))
 
   slots.remove(slot.id)
 
+  assert.deepEqual(readdirSync(slot.home).sort(), ['archived_sessions', 'sessions', 'state_9.sqlite', 'state_9.sqlite-shm', 'state_9.sqlite-wal'])
   assert.equal(readFileSync(join(slot.home, 'archived_sessions', 'mine.jsonl'), 'utf8'), 'mine\n')
-  assert.equal(readFileSync(join(slot.home, 'state_9.sqlite'), 'utf8'), 'newer')
-  assert.equal(readFileSync(join(slot.home, 'config.toml'), 'utf8'), 'edited here\n')
-  assert.deepEqual(readdirSync(slot.home).sort(), ['archived_sessions', 'config.toml', 'sessions', 'state_9.sqlite'])
-  assert.deepEqual(logged.find(entry => /not links/.test(entry.message))?.details,
-    { home: slot.home, kept: ['archived_sessions', 'config.toml', 'state_9.sqlite'] })
+  assert.equal(readFileSync(join(slot.home, 'state_9.sqlite'), 'utf8'), 'state_9.sqlite')
+  assert.deepEqual(logged.find(entry => /may hold conversations/.test(entry.message))?.details,
+    { home: slot.home, kept: ['archived_sessions', 'state_9.sqlite', 'state_9.sqlite-shm', 'state_9.sqlite-wal'] })
+})
+
+test("a start keeps an account's own database, and never beside another one's log", () => {
+  const { primary, root } = rig()
+  for (const entry of ['state_9.sqlite', 'state_9.sqlite-wal', 'state_9.sqlite-shm', 'other_1.sqlite']) writeFileSync(join(primary, entry), 'shared')
+  const slot = join(root, 'slot')
+  mkdirSync(slot)
+  writeFileSync(join(slot, 'state_9.sqlite'), 'own')
+  writeFileSync(join(slot, 'state_9.sqlite-shm'), 'own')
+  symlinkSync(join(primary, 'state_9.sqlite-wal'), join(slot, 'state_9.sqlite-wal'))
+  writeFileSync(join(slot, 'config.toml'), 'diverged')
+  for (const _start of [1, 2]) {
+    linkHome(primary, slot, undefined, ['sessions', 'archived_sessions'])
+    assert.equal(readFileSync(join(slot, 'state_9.sqlite'), 'utf8'), 'own')
+    assert.equal(readFileSync(join(slot, 'state_9.sqlite-shm'), 'utf8'), 'own')
+    assert.equal(lstatSync(join(slot, 'state_9.sqlite-wal'), { throwIfNoEntry: false }), undefined, "the shared database's log is not this one's")
+    assert.equal(readlinkSync(join(slot, 'other_1.sqlite')), join(primary, 'other_1.sqlite'))
+    assert.equal(readlinkSync(join(slot, 'config.toml')), join(primary, 'config.toml'))
+  }
 })
 
 test("a gateway account's own settings file goes with it", () => {
@@ -169,44 +193,71 @@ test('folders an older version removed are made again with only their conversati
   mkdirSync(join(accounts, id('bbbbbb')))
   const slots = open()
   const named = [id('aaaaaa'), id('bbbbbb'), String(kept.id), 'someone-else', id('xyz'), `../${id('cccccc')}`, '..', '']
-  assert.deepEqual(slots.restoreConversations(FAKE_RUNTIME_ID, named), [id('aaaaaa')])
+  assert.deepEqual(slots.restoreConversations(FAKE_RUNTIME_ID, named), { made: [id('aaaaaa'), id('bbbbbb')], missing: [] })
   assert.deepEqual(readdirSync(join(accounts, id('aaaaaa'))).sort(), ['archived_sessions', 'sessions'])
   assert.equal(readFileSync(join(accounts, id('aaaaaa'), 'sessions', '2026', 'one.jsonl'), 'utf8'), 'one\n')
-  assert.deepEqual(readdirSync(join(accounts, id('bbbbbb'))), [], 'a folder that is there is left alone')
+  assert.deepEqual(readdirSync(join(accounts, id('bbbbbb'))).sort(), ['archived_sessions', 'sessions'], 'an empty folder is one the repair began')
   assert.deepEqual(readdirSync(kept.home).sort(), before)
   assert.deepEqual(readdirSync(accounts).sort(), [id('aaaaaa'), id('bbbbbb'), String(kept.id)].sort())
   assert.deepEqual(slots.list().map(slot => slot.id), [kept.id], 'none of them is an account')
-  assert.deepEqual(slots.restoreConversations(FAKE_RUNTIME_ID, named), [], 'and there is nothing to do twice')
+  assert.deepEqual(slots.restoreConversations(FAKE_RUNTIME_ID, named), NOTHING, 'and there is nothing to do twice')
 })
+
+test('a folder the repair left half-way is finished, and no other', () => {
+  const { primary, accounts, open } = rig()
+  const folder = (hex: string): string => { mkdirSync(join(accounts, id(hex)), { recursive: true }); return join(accounts, id(hex)) }
+  symlinkSync(join(primary, 'sessions'), join(folder('aaaaaa'), 'sessions'))
+  symlinkSync(join(primary, 'skills'), join(folder('bbbbbb'), 'sessions'))
+  symlinkSync(join(primary, 'sessions'), join(folder('cccccc'), 'sessions'))
+  writeFileSync(join(folder('cccccc'), 'auth.json'), '{}')
+  mkdirSync(join(folder('dddddd'), 'sessions'))
+  writeFileSync(join(accounts, id('eeeeee')), 'a file')
+  symlinkSync(folder('ffffff'), join(accounts, id('abcdef')))
+  const names = ['aaaaaa', 'bbbbbb', 'cccccc', 'dddddd', 'eeeeee', 'abcdef'].map(id)
+  assert.deepEqual(open().restoreConversations(FAKE_RUNTIME_ID, names), { made: [id('aaaaaa')], missing: [] })
+  assert.deepEqual(readdirSync(join(accounts, id('aaaaaa'))).sort(), ['archived_sessions', 'sessions'])
+  assert.deepEqual(readdirSync(join(accounts, id('bbbbbb'))), ['sessions'])
+  assert.deepEqual(readdirSync(join(accounts, id('cccccc'))).sort(), ['auth.json', 'sessions'])
+  assert.deepEqual(readdirSync(join(accounts, id('dddddd'))), ['sessions'])
+  assert.deepEqual(readdirSync(join(accounts, id('ffffff'))), [])
+})
+
+const NOTHING = { made: [], missing: [] }
 
 test('nothing is made again on any doubt', () => {
   const nowhere = rig()
-  assert.deepEqual(nowhere.open().restoreConversations(FAKE_RUNTIME_ID, [id('aaaaaa')]), [], 'no accounts folder')
+  assert.deepEqual(nowhere.open().restoreConversations(FAKE_RUNTIME_ID, [id('aaaaaa')]), NOTHING, 'no accounts folder')
   assert.equal(existsSync(nowhere.accounts), false)
 
   const elsewhere = rig()
   mkdirSync(join(elsewhere.root, 'other'))
   symlinkSync(join(elsewhere.root, 'other'), elsewhere.accounts)
-  assert.deepEqual(elsewhere.open().restoreConversations(FAKE_RUNTIME_ID, [id('aaaaaa')]), [], 'an accounts folder that is a link')
+  assert.deepEqual(elsewhere.open().restoreConversations(FAKE_RUNTIME_ID, [id('aaaaaa')]), NOTHING, 'an accounts folder that is a link')
   assert.deepEqual(readdirSync(join(elsewhere.root, 'other')), [])
 
   const empty = rig()
   mkdirSync(empty.accounts)
   rmSync(empty.primary, { recursive: true })
-  assert.deepEqual(empty.open().restoreConversations(FAKE_RUNTIME_ID, [id('aaaaaa')]), [], 'no home to point at')
+  assert.deepEqual(empty.open().restoreConversations(FAKE_RUNTIME_ID, [id('aaaaaa')]), { made: [], missing: [id('aaaaaa')] }, 'no home to point at')
   assert.deepEqual(readdirSync(empty.accounts), [])
 
   const inside = rig()
   mkdirSync(inside.accounts)
   renameSync(inside.primary, join(inside.accounts, 'agent'))
   const slots = new AccountSlots(inside.file, undefined, new Map([[FAKE_RUNTIME_ID, { ...inside.links, home: join(inside.accounts, 'agent') }]]))
-  assert.deepEqual(slots.restoreConversations(FAKE_RUNTIME_ID, [id('aaaaaa')]), [], "a home that is one of the desk's own folders")
+  assert.deepEqual(slots.restoreConversations(FAKE_RUNTIME_ID, [id('aaaaaa')]), NOTHING, "a home that is one of the desk's own folders")
 })
 
 test("the agent's record is read for this desk's folders and nothing is written beside it", async () => {
-  const { primary, links, accounts } = rig()
+  const { primary, links, accounts, root } = rig()
   mkdirSync(accounts)
   const path = join(primary, RECORD.database)
+  const named = async (): Promise<string[]> => {
+    const look = await conversationFoldersNamed(FAKE_RUNTIME_ID, links, accounts, join(root, 'copy'))
+    assert.ok('folders' in look)
+    assert.equal(existsSync(join(root, 'copy')), false, 'its copy is gone')
+    return [...look.folders].sort()
+  }
   const db = record(path, [
     join(primary, 'sessions', '2026', 'one.jsonl'),
     join(accounts, id('aaaaaa'), 'sessions', '2026', 'a.jsonl'),
@@ -225,20 +276,22 @@ test("the agent's record is read for this desk's folders and nothing is written 
   })
   const open = state()
   assert.equal(open.length, 3, 'read while its owner has it open')
-  assert.deepEqual([...await conversationFoldersNamed(FAKE_RUNTIME_ID, links, accounts)].sort(), [id('aaaaaa'), id('bbbbbb')])
+  assert.deepEqual(await named(), [id('aaaaaa'), id('bbbbbb')])
   assert.deepEqual(state(), open)
   db.close()
   const closed = state()
-  assert.deepEqual([...await conversationFoldersNamed(FAKE_RUNTIME_ID, links, accounts)].sort(), [id('aaaaaa'), id('bbbbbb')])
+  assert.deepEqual(await named(), [id('aaaaaa'), id('bbbbbb')])
   assert.deepEqual(state(), closed)
 })
 
 test('a record in another form names nothing', async () => {
   const named = async (make: (path: string, paths: string[]) => void): Promise<readonly string[]> => {
-    const { primary, links, accounts } = rig()
+    const { primary, links, accounts, root } = rig()
     mkdirSync(accounts)
     make(join(primary, RECORD.database), [join(accounts, id('aaaaaa'), 'sessions', 'a.jsonl')])
-    return conversationFoldersNamed(FAKE_RUNTIME_ID, links, accounts)
+    const look = await conversationFoldersNamed(FAKE_RUNTIME_ID, links, accounts, join(root, 'copy'))
+    assert.ok('folders' in look, 'another form is an answer, not a look that failed')
+    return look.folders
   }
   assert.deepEqual(await named((path, paths) => record(path, paths).close()), [id('aaaaaa')], 'the form we know')
   assert.deepEqual(await named(() => {}), [], 'no record')
@@ -246,6 +299,163 @@ test('a record in another form names nothing', async () => {
   assert.deepEqual(await named((path, paths) => record(path, paths, 'conversations').close()), [], 'another table')
   assert.deepEqual(await named((path, paths) => record(path, paths, 'threads', 'rollout_file TEXT').close()), [], 'another column')
   assert.deepEqual(await named((path, paths) => record(path, paths, 'threads', 'rollout_path BLOB').close()), [], 'another type')
+})
+
+/* A removal cut off between the row and the folder. */
+
+const MARK = '.harnessdesk-removing'
+
+test('a removal that was cut off is finished at the next start', () => {
+  const { primary, root, open } = rig()
+  const slots = open()
+  const slot = slots.add(FAKE_RUNTIME_ID, primary, root)
+  writeFileSync(join(slot.home, 'auth.json'), '{"token":"second"}')
+  slots.forgetDurably(slot.id, slot, true)
+  assert.equal(existsSync(join(slot.home, MARK)), true)
+
+  const next = open()
+  next.finishRemovals()
+  assert.deepEqual(readdirSync(slot.home).sort(), ['archived_sessions', 'sessions'])
+  assert.deepEqual(next.list(), [])
+})
+
+test('the mark is there before the row goes, and goes with the clearing', () => {
+  const { primary, root, open, file } = rig()
+  const slots = open()
+  const slot = slots.add(FAKE_RUNTIME_ID, primary, root)
+  writeFileSync(join(slot.home, 'auth.json'), '{}')
+  // The list cannot be saved, so the row does not go: neither does the mark stay.
+  chmodSync(root, 0o500)
+  try { assert.throws(() => slots.forgetDurably(slot.id, slot, true)) } finally { chmodSync(root, 0o700) }
+  assert.equal(existsSync(join(slot.home, MARK)), false)
+  assert.deepEqual(open().list().map(one => one.id), [slot.id])
+
+  slots.forgetDurably(slot.id, slot, true)
+  slots.restoreDurably(slot)
+  assert.equal(existsSync(join(slot.home, MARK)), false, 'an account whose sign-out failed is an account again')
+  slots.forgetDurably(slot.id, slot, true)
+  slots.purge(slot)
+  assert.deepEqual(readdirSync(slot.home).sort(), ['archived_sessions', 'sessions'])
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).accounts, [])
+})
+
+test('only a marked folder without a row is cleared', () => {
+  const { primary, root, open, accounts, file } = rig()
+  const slots = open()
+  const [kept, live, moved, foreign] = [1, 2, 3, 4].map(() => {
+    const slot = slots.add(FAKE_RUNTIME_ID, primary, root)
+    writeFileSync(join(slot.home, 'auth.json'), '{}')
+    return slot
+  }) as [ReturnType<AccountSlots['add']>, ReturnType<AccountSlots['add']>, ReturnType<AccountSlots['add']>, ReturnType<AccountSlots['add']>]
+  slots.forgetDurably(kept.id, kept) // One whose owner cannot be read keeps its folder.
+  assert.equal(existsSync(join(kept.home, MARK)), false)
+  for (const slot of [live, moved]) writeFileSync(join(slot.home, MARK), FAKE_RUNTIME_ID)
+  slots.forgetDurably(foreign.id, foreign)
+  writeFileSync(join(foreign.home, MARK), 'an agent nobody knows')
+  // A row this desk cannot use is a row all the same.
+  const saved = JSON.parse(readFileSync(file, 'utf8')) as { accounts: { id: string; home: string }[] }
+  saved.accounts.find(row => row.id === moved.id)!.home = '/elsewhere/accounts/' + moved.id
+  writeFileSync(file, JSON.stringify(saved))
+
+  const next = open()
+  next.finishRemovals()
+  for (const slot of [kept, live, moved, foreign]) assert.equal(readFileSync(join(slot.home, 'auth.json'), 'utf8'), '{}')
+  assert.equal(existsSync(join(live.home, MARK)), false, 'its removal never happened')
+  // And with a list that cannot be read nobody knows which are accounts.
+  writeFileSync(join(kept.home, MARK), FAKE_RUNTIME_ID)
+  chmodSync(file, 0o000)
+  try { assert.throws(() => open().finishRemovals(), /could not read/) } finally { chmodSync(file, 0o600) }
+  assert.equal(existsSync(join(accounts, String(kept.id), 'auth.json')), true)
+})
+
+/* The look at each start. */
+
+const looking = () => {
+  const desk = rig()
+  mkdirSync(desk.accounts)
+  const said: string[] = [], asked: (readonly string[])[] = []
+  const path = join(desk.primary, RECORD.database)
+  const look = (stopped = () => false) => repairConversationLinks({
+    agent: FAKE_RUNTIME_ID, links: desk.links, stateDir: desk.root, stopped,
+    log: { info: message => said.push(`info ${message}`), warn: message => said.push(`warn ${message}`) },
+    restore: names => { asked.push(names); return desk.open().restoreConversations(FAKE_RUNTIME_ID, names) },
+  })
+  return { ...desk, said, asked, path, look, folder: join(desk.accounts, id('aaaaaa')),
+    paths: [join(desk.accounts, id('aaaaaa'), 'sessions', 'a.jsonl')] }
+}
+
+test('a look that found nothing changed since the last one is not made', async () => {
+  const { path, paths, look, folder, asked, said } = looking()
+  const db = record(path, paths)
+  await look()
+  assert.equal(existsSync(join(folder, 'sessions')), true)
+  assert.equal(said.length, 1)
+  await look()
+  assert.equal(asked.length, 1, 'the database is as it was')
+  db.exec("INSERT INTO threads VALUES ('later', '/x', 't')")
+  await look()
+  assert.equal(asked.length, 2, 'only its log changed, and that counts')
+  db.close()
+  await look()
+  assert.equal(asked.length, 3)
+  await look()
+  assert.equal(asked.length, 3)
+  assert.equal(said.length, 1, 'nothing to do says nothing')
+})
+
+test('a look that could not be made says so, and the next start makes it', async () => {
+  const busy = looking()
+  const db = record(busy.path, busy.paths)
+  db.exec("INSERT INTO threads SELECT 'big' || value, '/x', hex(randomblob(4000)) FROM generate_series(1, 2000)".replace('generate_series(1, 2000)', '(WITH RECURSIVE n(value) AS (SELECT 1 UNION ALL SELECT value + 1 FROM n WHERE value < 2000) SELECT value FROM n)'))
+  let working = true
+  const work = (): void => { if (working) { const now = new Date(); utimesSync(busy.path, now, now); setImmediate(work) } }
+  work()
+  await busy.look()
+  working = false
+  assert.equal(busy.asked.length, 0)
+  assert.equal(busy.said.length, 1)
+  assert.match(busy.said[0]!, /^warn .*kept changing.*next start/)
+  await busy.look()
+  assert.equal(existsSync(join(busy.folder, 'sessions')), true)
+  db.close()
+
+  const broken = looking()
+  record(broken.path, broken.paths).close()
+  const whole = readFileSync(broken.path)
+  writeFileSync(broken.path, Buffer.concat([whole.subarray(0, 100), Buffer.alloc(whole.length - 100, 1)]))
+  await broken.look()
+  assert.match(broken.said[0]!, /^warn .*could not be read.*next start/)
+  writeFileSync(broken.path, whole)
+  await broken.look()
+  assert.equal(existsSync(join(broken.folder, 'sessions')), true)
+
+  // Links that could not be made: the look is not finished either.
+  const nowhere = looking()
+  record(nowhere.path, nowhere.paths).close()
+  for (const entry of ['sessions', 'archived_sessions']) renameSync(join(nowhere.primary, entry), join(nowhere.root, entry))
+  await nowhere.look()
+  assert.match(nowhere.said[0]!, /^warn .*next start/)
+  for (const entry of ['sessions', 'archived_sessions']) renameSync(join(nowhere.root, entry), join(nowhere.primary, entry))
+  await nowhere.look()
+  assert.equal(existsSync(join(nowhere.folder, 'sessions')), true)
+})
+
+test('a copy a quit left is taken away by its own name only, and a quit desk says nothing', async () => {
+  const { root, path, paths, look, said, asked } = looking()
+  const copy = join(root, 'account-links-copy')
+  const left = (): void => { mkdirSync(copy); writeFileSync(join(copy, 'db'), 'conversations') }
+  left()
+  writeFileSync(join(root, 'account-links-copy-of-mine'), 'mine')
+  await look()
+  assert.equal(existsSync(copy), false, 'also when there is no database to look in')
+  assert.equal(readFileSync(join(root, 'account-links-copy-of-mine'), 'utf8'), 'mine')
+  record(path, paths).close()
+  await look(() => true)
+  assert.deepEqual([asked, said], [[], []])
+  await look()
+  left()
+  await look()
+  assert.equal(existsSync(copy), false, 'and when nothing has changed')
 })
 
 /* The real wiring, with the scripted agent and a home of its own. */
@@ -322,4 +532,63 @@ test('a home that is itself a link is let go, and its conversations stay reachab
   assert.equal(lstatSync(slot.home).isSymbolicLink(), false)
   assert.equal(readFileSync(join(slot.home, 'sessions', '2026', 'one.jsonl'), 'utf8'), 'one\n')
   assert.equal(existsSync(join(real, 'config.toml')), true, 'what it pointed at is not touched')
+})
+
+/* Killed the moment the row has left the list, then started again. */
+const KILLED = `
+import fs from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
+import { join } from 'node:path'
+const root = process.env.HD_STATE, codexHome = join(root, 'codex'), again = process.env.HD_AGAIN === '1'
+const { AccountSlots } = await import(process.env.HD_ACCOUNTS)
+let extra
+if (!again) {
+  fs.mkdirSync(join(codexHome, 'sessions'), { recursive: true })
+  extra = new AccountSlots(join(root, 'accounts.json')).add('codex', codexHome, root)
+  fs.writeFileSync(join(extra.home, 'auth.json'), process.env.HD_AUTH)
+}
+const { createDefaultHost } = await import(process.env.HD_BOOTSTRAP)
+const { host, extensions, pathReady } = createDefaultHost({
+  stateDir: root, codexHome, codexBinaryPath: process.env.HD_NATIVE_FIXTURE, console: false, logLevel: 'error',
+})
+await pathReady
+if (!again) {
+  await host.start()
+  const rename = fs.renameSync
+  fs.renameSync = (...args) => {
+    rename(...args)
+    if (String(args[1]) === join(root, 'accounts.json')) process.kill(process.pid, 'SIGKILL')
+  }
+  syncBuiltinESMExports()
+  await host.call('runtime/account/remove', { runtime: extra.id })
+}
+await host.dispose()
+await extensions.dispose()
+`
+
+for (const { name, auth, left } of [
+  { name: 'a desk killed in a removal clears the folder at its next start', auth: '{"OPENAI_API_KEY":"fixture"}', left: ['archived_sessions', 'sessions'] },
+  { name: 'a desk killed while forgetting an account of unknown owner leaves its folder as before', auth: '{}', left: ['archived_sessions', 'auth.json', 'mcp-oauth-locks', 'sessions', 'thread-writer-locks'] },
+]) test(name, { timeout: 40_000 }, async () => {
+  const state = tempDir('hd-links-killed-')
+  const run = async (again: string): Promise<NodeJS.Signals | number | null> => {
+    const env: NodeJS.ProcessEnv = {
+      ...process.env, HOME: tempDir('hd-links-home-'), HARNESSDESK_NO_UPDATE_CHECK: '1', HD_STATE: state, HD_AGAIN: again, HD_AUTH: auth,
+      HD_BOOTSTRAP: new URL('../src/bootstrap.js', import.meta.url).href,
+      HD_ACCOUNTS: new URL('../src/accounts.js', import.meta.url).href,
+      HD_NATIVE_FIXTURE: new URL('../../../adapter-codex/test/fixtures/fake-codex.mjs', import.meta.url).pathname,
+    }
+    delete env['SHELL']
+    delete env['CODEX_HOME']
+    const child = spawn(process.execPath, ['--input-type=module', '-e', KILLED], { env, stdio: 'ignore' })
+    const deadline = setTimeout(() => child.kill('SIGTERM'), 18_000)
+    return new Promise(resolve => child.once('exit', (code, signal) => { clearTimeout(deadline); resolve(signal ?? code) }))
+  }
+  assert.equal(await run('0'), 'SIGKILL')
+  assert.deepEqual(JSON.parse(readFileSync(join(state, 'accounts.json'), 'utf8')).accounts, [])
+  const [folder] = readdirSync(join(state, 'accounts'))
+  const home = join(state, 'accounts', folder!)
+  assert.equal(existsSync(join(home, 'auth.json')), true, 'the kill came before the clearing')
+  assert.equal(await run('1'), 0)
+  assert.deepEqual(readdirSync(home).sort(), left)
 })

@@ -230,9 +230,8 @@ for (const cleanup of ['empty', 'duplicate'] as const) {
         const credentials: (string | null)[] = []
         for (const [index, row] of rows.entries()) {
           await mkdir(row.home, { recursive: true })
+          await writeFile(join(row.home, 'keep.txt'), 'retained home')
           const problem = (index === 0) === problemFirst
-          // Only in the home that stays: a real file is never deleted with an account.
-          if (!problem) await writeFile(join(row.home, 'keep.txt'), 'retained home')
           const credential = problem
             ? cleanup === 'empty' ? null : ownAuth
             : chatgptAuth('fixture-person', 'workspace-b')
@@ -1173,11 +1172,9 @@ test('home leases release only their own token', async t => {
   releaseFirst() // A repeated release cannot consume another owner's token.
   slots.purge(a)
   assert.equal(await readFile(join(nested, 'sentinel'), 'utf8'), 'keep')
-  assert.equal(existsSync(join(parent.home, 'thread-writer-locks')), true, 'a held home is not purged')
   releaseSecond()
   slots.purge(a)
-  assert.deepEqual(await readdir(parent.home), ['nested'], 'the purge runs, and leaves only what is not a link')
-  assert.equal(await readFile(join(nested, 'sentinel'), 'utf8'), 'keep')
+  assert.equal(existsSync(parent.home), false)
 })
 
 test('an uncertain removal retry preserves the original repeated-id ordering on rollback', async t => {

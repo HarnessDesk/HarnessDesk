@@ -82,24 +82,38 @@ them. Measured on 0.173.0: with only the links `sessions` and
 `archived_sessions` back, they are read, opened and archived again. An archived
 conversation is recorded through the second link, so both are needed.
 
-- **The links to the conversations stay; the sign-in and the other links go.**
-  What is left is not an account: accounts are the rows of `accounts.json`, never
-  the folders on disk. A new account never takes a folder that exists.
-- **What is not a link stays.** The old removal deleted the folder with all it
-  held. A newer Codex can make a file there that has no link yet, a settings file
-  can replace its link, and an account that archived before the first one ever did
-  got a folder of its own, with the only copy of those conversations. Only the
-  sign-in, scratch files, locks and a gateway's own settings are deleted.
-- **A start does not delete such a folder either.** Making the links again
-  replaced a real `archived_sessions` as soon as Codex's home had one. It now
-  stays, and both folders are made and shared when the account is added.
-- **Folders an older version deleted are made again.** Once at each start, beside
-  everything else, a reader looks in Codex's state database for paths under this
-  desk's own accounts folder. It reads a copy when Codex has the file open, and
-  never writes to it. Another file name, table or column, another desk's folder,
-  or a name this desk does not give an account: nothing is made. A desk that never
-  had a second account does not read it at all.
+- **Nothing but conversations stays.** What stays is a short list: the two links;
+  a real `sessions` or `archived_sessions` folder, which an account makes when
+  Codex's home has none yet; and a real database (`*.sqlite` with its `-wal` and
+  `-shm`), which a newer Codex can make there. Each may be the only copy.
+  Everything else goes, whatever its name, settings included.
+- **What is left is not an account.** Accounts are the rows of `accounts.json`,
+  never the folders on disk. A new account never takes a folder that exists.
+- **A start keeps the same list.** Making the links again replaced a real
+  `archived_sessions` as soon as Codex's home had one, and a real database. Both
+  now stay, both folders are made and shared when the account is added, and an
+  account's own database never gets a link to another one's `-wal` beside it.
+- **Conversations archived into an account's own real folder can be read, not
+  taken out of the archive.** Codex 0.173.0 refuses that, with the account there
+  as well as after it is removed. HarnessDesk does not move the files into Codex's
+  home: the way out is Codex's to give.
+- **A removal that was cut off is finished at the next start.** The folder is
+  marked before the row leaves the list, and the mark goes with the clearing. A
+  marked folder with no row is cleared before anything reads it. One with a row is
+  still an account, and only loses the mark. A list that cannot be read clears
+  nothing.
+- **Folders an older version deleted are made again**, and one that was made only
+  half-way is finished. At the start, beside everything else, a reader looks in
+  Codex's state database for paths under this desk's own accounts folder. It reads
+  a copy when Codex has the file open, and never writes to it. Another table or
+  column, another desk's folder, or a name this desk does not give an account:
+  nothing is made. A desk that never had a second account does not look.
+- **It looks again only when something changed.** `account-links.json` keeps the
+  size and time of the database and its log from the last finished look. A look
+  that failed says why in the log and is made at the next start. The copy has a
+  name of its own in the desk's folder, so one that a quit left is taken away.
 - **An account whose owner could not be read keeps its whole folder**, as before.
+  It is not marked, so a later start does not clear it either.
 
 Rejected: writing the right path into Codex's database, which is Codex's own;
 moving real files into Codex's home, which can meet a file of the same name; and
