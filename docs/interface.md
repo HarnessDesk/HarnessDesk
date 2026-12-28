@@ -1290,6 +1290,9 @@ nothing can be saved there unseen; with anything of yours in it, it is back at
 its place a moment later and the message names what was found. A removal answers as soon as the folder is out
 of the way and Git has let go of it; its files are deleted after that, however
 long it takes. When Git refuses, the folder is put back and the message says so.
+Nothing outside the folder goes with it, whatever a program puts in there meanwhile.
+A worktree with another disk mounted in it stays, and its row says where: "Another disk
+is mounted in it, at node_modules".
 Closing HarnessDesk in the middle is safe: the next start finishes the removal
 or puts the folder back.
 When something else has taken its place meanwhile, such as a folder a program

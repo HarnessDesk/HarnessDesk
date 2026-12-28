@@ -16,6 +16,7 @@ import { assertGitWouldRemove, assertHead, assertWorktreeInPlace, changes, mainE
 
 import { gitReason } from './git-reason.js'
 import { worktreeEntryOf, type Checkout } from './worktree-entry.js'
+import { assertNoOtherDisk } from './worktree-mounts.js'
 import { prepareRemoval, whileLooking, whileRemoving } from './worktree-removal.js'
 import { parsePorcelain } from './porcelain.js'
 import { isWithinPath } from './path-confinement.js'
@@ -943,6 +944,7 @@ const removeInRepository = async (
   // A folder of the person's own is not renamed, so the files are looked at last, and Git looks once more itself.
   await assertRetained()
   if (!entry.prunable) {
+    await assertNoOtherDisk(target)
     await assertClean()
     await look(null)
     await assertHead(entry, await worktreeEntryOf(target))

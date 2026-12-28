@@ -15,6 +15,7 @@ import type { RunsHere } from './still-running.js'
 import { access, lstat, realpath, stat } from './plain-fs.js'
 import { worstFirst } from './worktree-output.js'
 import { HistoryUnread, worktreeEntryOf, type Checkout } from './worktree-entry.js'
+import { assertNoOtherDisk } from './worktree-mounts.js'
 import { putBackAside, setAsideOf, WorktreeAsideError } from './worktree-removal.js'
 
 /** Folders looked into, or removed, at the same time. Each is a few Git programs and a walk; half the processors stay with the person. */
@@ -739,7 +740,7 @@ export class SessionWorktrees {
     const own = worstFirst([...contents.changed].sort(), contents.own)
     return {
       modified: contents.changed.length > 0, own: own.slice(0, OWN_SHOWN), ownCount: own.length,
-      ...(contents.reason ? { unread: contents.reason } : {}),
+      ...(contents.reason ? { unread: contents.reason } : {}), ...(contents.otherDisk ? { otherDisk: true as const } : {}),
       holdsRepository: contents.repository, detached: entry.branch === null,
       stamp: contents.holds === 'output' && entry.branch !== null ? await this.#stampOf(entry, entry.path, key) : null,
     }
@@ -808,6 +809,7 @@ export class SessionWorktrees {
 
   async #preview(record: SessionWorktreeRecord): Promise<HostResult<'session/worktreePreview'>> {
     await assertOwnWorktree(record.path, this.#claim(record))
+    await assertNoOtherDisk(record.path)
     // One reading for the question and its stamp: what the list names, files inside submodules
     // included, is what the discard is held to. A save after it no longer matches the stamp.
     const held = await inventory(record.path, { exactIgnored: true, allChanges: true })
