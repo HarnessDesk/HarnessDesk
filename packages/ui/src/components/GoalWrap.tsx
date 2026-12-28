@@ -33,7 +33,7 @@ export const choicesOf = (draft: WrapDraft, intents: GoalView['board']['intents'
 /** What still keeps the receipt from being reviewed once the summary is written: a grey button names nothing. */
 const missingOf = (draft: WrapDraft, intents: GoalView['board']['intents']): string | null => {
   if (!draft.summary.trim()) return null
-  const numbers = (rows: typeof intents): string => rows.map(({ id }) => `#${id}`).join(', ')
+  const numbers = (rows: typeof intents): string => rows.length > 6 ? `${rows.length} cards` : rows.map(({ id }) => `#${id}`).join(', ')
   const undecided = intents.filter(({ id }) => !draft.cards.get(id)?.resolution)
   if (undecided.length) return `Still to choose: ${numbers(undecided)}.`
   const unexplained = intents.filter(({ id, state }) => { const card = draft.cards.get(id)!; return needsReason(card.resolution, state) && !card.reason.trim() })
@@ -68,15 +68,26 @@ export const GoalWrap = ({ view, onClose }: { readonly view: GoalView; readonly 
   const choices = choicesOf(draft, view.board.intents)
   const missing = preview || record ? null : missingOf(draft, view.board.intents)
 
-  const changeCard = (id: number, resolution: Resolution | null, reason?: string): void => {
+  const changeCards = (ids: readonly number[], resolution: Resolution | null, reason?: string): void => {
     setDraft(current => {
       const cards = new Map(current.cards)
-      const reasons = cards.get(id)?.reasons ?? {}
-      cards.set(id, { resolution, reasons: resolution && reason !== undefined ? { ...reasons, [resolution]: reason } : reasons })
+      for (const id of ids) {
+        const reasons = cards.get(id)?.reasons ?? {}
+        cards.set(id, { resolution, reasons: resolution && reason !== undefined ? { ...reasons, [resolution]: reason } : reasons })
+      }
       return { ...current, cards }
     })
     setPreview(null)
   }
+  const changeCard = (id: number, resolution: Resolution | null, reason?: string): void => changeCards([id], resolution, reason)
+
+  /* The cards the desk could not answer for, which one choice can answer together: a stopped Team leaves every one of
+     its cards so. The row reads back what they share, so a card changed by itself below shows as no shared choice. */
+  const undecided = view.board.intents.filter(({ id }) => initial.cards.get(id)?.resolution === null)
+  const shared = <T,>(values: readonly T[]): T | null => values.length > 0 && values.every(one => one === values[0]) ? values[0]! : null
+  const together = shared(undecided.map(({ id }) => draft.cards.get(id)?.resolution ?? null))
+  const unexplained = undecided.filter(({ state }) => needsReason(together, state))
+  const togetherReason = shared(unexplained.map(({ id }) => draft.cards.get(id)?.reason ?? '')) ?? ''
   const review = async (): Promise<void> => {
     if (!choices || pending.current || record) return
     pending.current = true
@@ -104,6 +115,8 @@ export const GoalWrap = ({ view, onClose }: { readonly view: GoalView; readonly 
       title={preview ? 'Review receipt' : 'Wrap this Team'}
       size="lg"
       onClose={onClose}
+      // Beside the button it keeps grey, not below cards that may run past the edge.
+      footerAside={missing && <Note role="status">{`${missing}`}</Note>}
       footer={preview ? (
         <>
           <Button disabled={busy || record} title={record ? RECORD_REASON : undefined} onClick={() => void commit()}>Wrap Team</Button>
@@ -116,9 +129,11 @@ export const GoalWrap = ({ view, onClose }: { readonly view: GoalView; readonly 
         </>
       )}
     >
+      {/* First, because a refused wrap comes back to the top of this question. */}
+      {problem ? <Note tone="bad">{problem}</Note> : null}
       {preview ? <GoalReceiptView receipt={preview.receipt} root={view.goal.root} /> : (
         <FormStack>
-          {initial.interrupted && <Note>{`The Run stopped short (${initial.interrupted}), so the cards it did not accept are not marked Finished for you. Choose what each one became.`}</Note>}
+          {initial.interrupted && <Note>{`${initial.earlier ? 'An earlier Run' : 'The Run'} stopped short (${initial.interrupted}), so the cards it did not accept are not marked Finished for you. Choose what each one became.`}</Note>}
           <Field label="What finished">
             {(control) => <Textarea {...control} aria-label="What finished" autoFocus disabled={busy} value={draft.summary} onChange={(event) => {
               const summary = event.target.value
@@ -126,6 +141,23 @@ export const GoalWrap = ({ view, onClose }: { readonly view: GoalView; readonly 
             }} />}
           </Field>
           <Rows>
+            {undecided.length > 1 && (
+              <Row
+                title={`Set ${undecided.length} cards at once`}
+                desc={unexplained.length > 0 ? (
+                  <Input aria-label={`Reason for ${unexplained.length} cards`} placeholder={together === 'dropped' ? 'Why are these cards being dropped?' : 'Why are these cards finished?'}
+                    disabled={busy} value={togetherReason} onChange={(event) => changeCards(unexplained.map(({ id }) => id), together, event.target.value)} />
+                ) : undefined}
+                control={
+                  <NativeSelect value={together ?? ''} disabled={busy} aria-label={`Disposition for ${undecided.length} cards`}
+                    onChange={(event) => changeCards(undecided.map(({ id }) => id), event.target.value === '' ? null : event.target.value as Resolution)}>
+                    <option value="">Choose…</option>
+                    <option value="finished">Finished</option>
+                    <option value="dropped">Dropped</option>
+                  </NativeSelect>
+                }
+              />
+            )}
             {view.board.intents.map((intent) => {
               const choice = draft.cards.get(intent.id)!
               const notKept = initial.notKept.has(intent.id)
@@ -155,8 +187,6 @@ export const GoalWrap = ({ view, onClose }: { readonly view: GoalView; readonly 
       {/* Not while this dialog's own wrap is in flight: the host says the Team is wrapped a moment before it answers,
           and that is this question being answered, not a different one. */}
       {record && !busy ? <Note>{RECORD_REASON}</Note> : null}
-      {missing ? <Note>{missing}</Note> : null}
-      {problem ? <Note tone="bad">{problem}</Note> : null}
     </Dialog>
   )
 }
