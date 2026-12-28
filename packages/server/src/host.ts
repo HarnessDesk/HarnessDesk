@@ -333,7 +333,7 @@ import { canonicalDestination } from './git-worktree.js'
 import { canonicalPath, pathWithin, withCanonicalPaths, worktreePathKey } from './path-identity.js'
 import { extraRoots, openProjectLinks, projectRootsFor, projectRootsWith, readLinkedRepository, rememberedSpellings, requestedRoots, withoutGifts, type ProjectRoot } from './project-repositories.js'
 import { dropFlowBase, fetchFlowBase } from './flow-base.js'
-import { samePath, shellCheckoutIdentity, Worktrees, createDetached, hasRegisteredCheckout, managedWorktreePath, worktreeHomePath, openRepositoryRoot, remove as removeWorktree, removeCheckoutsLeftBehind, repositoryOf } from './worktree.js'
+import { samePath, shellCheckoutIdentity, Worktrees, createDetached, hasRegisteredCheckout, managedWorktreePath, worktreeHomePath, openRepositoryRoot, remove as removeWorktree, removeCheckoutsLeftBehind, removeRunCheckCheckout, repositoryOf } from './worktree.js'
 import { commitCardWork } from './card-commit.js'
 import type { InventoryAgent } from '@harnessdesk/agent-inventory'
 import { LibrarySources, type LibrarySourcesOptions } from './library-sources.js'
@@ -2605,8 +2605,12 @@ export class Host {
       // A fresh detached checkout for one `run_check`, git hardened, removed after (#1082).
       checkoutAt: async (cwd, at, options) => {
         const stateDir = this.#state.directory
-        const path = await createDetached(cwd, { name: `${options?.retained ? 'flow-check' : 'check'}-${at.slice(0, 12)}`, at, stateDir, signal: options?.signal })
-        return { cwd: path, remove: async () => { await removeWorktree(path, { force: true, stateDir }) } }
+        const runCheck = !options?.retained
+        const path = await createDetached(cwd, { name: `${runCheck ? 'check' : 'flow-check'}-${at.slice(0, 12)}`, at, stateDir, signal: options?.signal, runCheck })
+        return { cwd: path, remove: async () => {
+          if (!runCheck) await removeWorktree(path, { force: true, stateDir })
+          else if (!await removeRunCheckCheckout(path, stateDir)) throw new Error('The check checkout changed before cleanup.')
+        } }
       },
     }, {
       /**
@@ -4268,7 +4272,7 @@ export class Host {
         error: error instanceof Error ? error.message : String(error),
       })
     })
-    // A `run_check` checkout a crash left behind goes now: nothing of this launch can be using one yet (#1082).
+    // Recover registered `run_check` checkouts before this launch starts any checks (#1082).
     await removeCheckoutsLeftBehind(this.#state.directory).catch((error: unknown) => {
       this.#logger.warn('a run_check checkout left behind could not be removed', {
         error: error instanceof Error ? error.message : String(error),

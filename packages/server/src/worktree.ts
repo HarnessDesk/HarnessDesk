@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { lstat, mkdir, readdir, realpath, rm, rmdir, stat } from 'node:fs/promises'
+import { lstat, mkdir, readdir, readFile, realpath, rm, rmdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, parse, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
@@ -701,16 +701,16 @@ const checkoutGit: CheckoutGitRunner = async (command, args, options) => {
   try { return await pending } finally { await closed }
 }
 
+const runCheckLock = (path: string, at: string): string => `HarnessDesk run_check ${at} ${JSON.stringify(worktreePathKey(path))}`
+
 /**
  * A detached checkout of the repository at commit `at`, under HarnessDesk's
- * own worktree folder, cut with the hardened floor — no hook the repository
- * configures runs — for one run of a declared check a Seat asked for
- * (`run_check`, #1082). No branch is made; `remove` with `force` takes it
- * away after.
+ * own worktree folder, cut with the hardened floor. Disposable `run_check`
+ * checkouts are identified in Git's registration as part of `worktree add`.
  */
 export const createDetached = async (
   repoPath: string,
-  options: { readonly name: string; readonly at: string; readonly stateDir: string; readonly restorePath?: string; readonly timeoutMs?: number; readonly signal?: AbortSignal },
+  options: { readonly name: string; readonly at: string; readonly stateDir: string; readonly restorePath?: string; readonly timeoutMs?: number; readonly signal?: AbortSignal; readonly runCheck?: boolean },
   execute: CheckoutGitRunner = checkoutGit,
 ): Promise<string> => {
   if (!/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(options.at)) throw new Error(`${options.at} is not a full commit id.`)
@@ -729,7 +729,8 @@ export const createDetached = async (
     const target = await automaticCheckout(main, options.at, { signal: options.signal })
     existed = await stat(path).then(() => true, () => false)
     if (existed) throw new Error('The worktree path is occupied.')
-    await execute('git', ['-C', main, ...target.config, 'worktree', 'add', '--quiet', '--no-checkout', '--detach', path, target.at], {
+    const lock = options.runCheck ? ['--lock', '--reason', runCheckLock(path, target.at)] : []
+    await execute('git', ['-C', main, ...target.config, 'worktree', 'add', '--quiet', '--no-checkout', '--detach', ...lock, path, target.at], {
       timeout, maxBuffer: 8 * 1024 * 1024, ...(options.signal ? { signal: options.signal } : {}),
     })
     added = true
@@ -740,7 +741,9 @@ export const createDetached = async (
   } catch (error) {
     // The child has exited. Cleanup must run even when the caller's signal
     // is aborted, and even when add left too little metadata for remove.
-    if (added || !existed) await discardCreatedWorktree(main, path, admin).catch(() => undefined)
+    if (options.runCheck) {
+      if (!existed) await removeRunCheckCheckout(path, options.stateDir).catch(() => undefined)
+    } else if (added || !existed) await discardCreatedWorktree(main, path, admin).catch(() => undefined)
     if (options.signal?.aborted) throw new Error('Cutting the checkout was stopped.', { cause: error })
     const failure = error as { killed?: boolean; code?: string }
     if (failure?.killed && failure.code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
@@ -752,45 +755,51 @@ export const createDetached = async (
   return path
 }
 
-/** A `run_check` checkout's folder name: `createDetached`'s, for `check-<sha12>`. */
+/** Remove a disposable checkout while both sides of its Git registration still agree. */
+export const removeRunCheckCheckout = async (path: string, stateDir: string): Promise<boolean> => {
+  if (!await lstat(path).then(info => info.isDirectory(), () => false)) return false
+  const checkout = await shellCheckoutIdentity(path)
+  if (!checkout || !samePath(checkout.checkoutRoot, path) ||
+      !samePath(dirname(checkout.gitDir), join(checkout.gitCommonDir, 'worktrees'))) return false
+  const backlink = (await readFile(join(checkout.gitDir, 'gitdir'), 'utf8').catch(() => '')).replace(/\n$/, '')
+  if (!backlink || !samePath(resolve(checkout.gitDir, backlink), join(path, '.git'))) return false
+
+  const main = await mainCheckoutOf(path, checkout.gitCommonDir)
+  if (!main || !samePath(await worktreeHomePath(main, stateDir), dirname(path))) return false
+  const repositoryGit = (args: readonly string[]) => readGit(main, ['--git-dir', checkout.gitCommonDir, ...args], {
+    env: Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_'))),
+  })
+  const { stdout } = await repositoryGit(['worktree', 'list', '--porcelain', '-z'])
+  const fields = stdout.split('\0\0').slice(1).map(record => record.split('\0')).find(([first]) =>
+    first?.startsWith('worktree ') && samePath(first.slice('worktree '.length), path))
+  const head = fields?.find(field => field.startsWith('HEAD '))?.slice('HEAD '.length)
+  if (!head || !fields?.includes('detached') || !fields.includes(`locked ${runCheckLock(path, head)}`)) return false
+
+  // Two force flags let Git remove this registered, deliberately locked checkout.
+  await repositoryGit(['worktree', 'remove', '--force', '--force', path])
+  await rmdir(path).catch(() => undefined)
+  return true
+}
+
+/** A `run_check` checkout's folder name narrows the startup scan. */
 const CHECK_FOLDER = /^check-[0-9a-f]{12}-[0-9a-f]{8}$/
 
 /**
- * The `run_check` checkouts a crash left behind (#1082): every `check-…`
- * folder in HarnessDesk's own worktree folder, removed with hardened git —
- * `worktree remove --force`, then `prune` — and the folder itself taken away
- * if git would not. Nothing else there is touched. Answers what it removed.
+ * Recover disposable `run_check` checkouts left behind by a crash (#1082).
+ * Older checkouts share this directory with conversations and have no
+ * ownership record. Leave them for the person to identify.
  */
 export const removeCheckoutsLeftBehind = async (stateDir: string): Promise<string[]> => {
-  const root = join(stateDir, 'worktrees')
+  const root = await canonical(join(stateDir, 'worktrees'))
   const removed: string[] = []
-  let homes: string[]
-  try {
-    homes = await readdir(root)
-  } catch {
-    return removed
-  }
+  const homes = await readdir(root, { withFileTypes: true }).catch(() => [])
   for (const home of homes) {
-    let entries: string[]
-    try {
-      entries = await readdir(join(root, home))
-    } catch {
-      continue
-    }
-    for (const entry of entries.filter((name) => CHECK_FOLDER.test(name))) {
-      const path = join(root, home, entry)
-      let common: string | null = null
-      try {
-        common = (await git(path, ['rev-parse', '--path-format=absolute', '--git-common-dir'])).trim() || null
-      } catch {
-        common = null
-      }
-      if (common) {
-        await run('git', ['--git-dir', common, ...HARDENED_GIT_CONFIG, 'worktree', 'remove', '--force', path], { timeout: 30_000 }).catch(() => undefined)
-      }
-      await rm(path, { recursive: true, force: true })
-      if (common) await run('git', ['--git-dir', common, ...HARDENED_GIT_CONFIG, 'worktree', 'prune'], { timeout: 30_000 }).catch(() => undefined)
-      removed.push(path)
+    if (!home.isDirectory()) continue
+    const folder = join(root, home.name)
+    const entries = await readdir(folder).catch(() => [])
+    for (const entry of entries.filter(name => CHECK_FOLDER.test(name))) {
+      const path = join(folder, entry)
+      if (await removeRunCheckCheckout(path, stateDir).catch(() => false)) removed.push(path)
     }
   }
   return removed

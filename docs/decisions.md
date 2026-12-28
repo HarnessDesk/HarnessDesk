@@ -1808,11 +1808,12 @@ checkout at the handed commit (the card's seating's base, one of the commits it 
 checkout's committed `HEAD`), with hooks off, and removes it afterwards, on a
 timeout or an abort too. Cutting the tree has its own three-minute limit,
 separate from the thirty seconds for Git reads, and a pause or stop reaches
-that write through the check's signal. A failed write removes and prunes its
-partial checkout immediately; a timeout names the limit rather than showing
-Git's progress. Retained Flow base-check snapshots use the same write limit
-and cancellation — so a writer's uncommitted edits in a shared checkout
-are never what runs. The agent names a declared check and never writes a
+that write through the check's signal. Git records the disposable checkout as
+it creates it. Failed writes and restarts remove only registered checkouts
+whose path and detached revision still match. Older, unmarked checkouts are
+kept. A timeout reports the configured limit. Retained Flow base-check
+snapshots use the same write limit and cancellation and run on the frozen
+base commit. The agent names a declared check and never writes a
 command. Only a check explicitly marked `onRequest: true` is offered; omission
 or `false` leaves it off. Landing, publishing and deployment checks leave it
 off and wait for the Flow's rules. It gets three runs a turn and ten a card,
