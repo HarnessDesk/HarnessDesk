@@ -575,6 +575,46 @@ test('the roster survives a restart, and an unreadable one is not fatal', async 
   assert.deepEqual([...new AccountSlots(file).list()], [])
 })
 
+test('saved account slots survive when the roster cannot be read', async (t) => {
+  const root = await home()
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const primary = join(root, 'agent')
+  await mkdir(primary)
+  const file = join(root, 'accounts.json')
+  const slot = new AccountSlots(file).add(FAKE_RUNTIME_ID, primary, root)
+  const original = await readFile(file, 'utf8')
+
+  const realRead = fs.readFileSync
+  let denied = true
+  const read = t.mock.method(fs, 'readFileSync', (...args: Parameters<typeof realRead>) => {
+    if (denied && args[0] === file) throw Object.assign(new Error('Permission denied'), { code: 'EACCES' })
+    return realRead(...args)
+  })
+  syncBuiltinESMExports()
+  try {
+    const slots = new AccountSlots(file)
+    assert.deepEqual(slots.list(), [])
+    let refusal: unknown
+    try { slots.add(FAKE_RUNTIME_ID, primary, root) } catch (error) { refusal = error }
+    assert.equal(await readFile(file, 'utf8'), original)
+    const message = { message: `HarnessDesk could not read ${file}.` }
+    assert.deepEqual((refusal as Error | undefined)?.message, message.message)
+
+    denied = false
+    assert.deepEqual(slots.list(), [slot])
+    const owned = slots.find(slot.id)!
+    denied = true
+    assert.throws(() => slots.forgetDurably(owned.id, owned), message)
+    assert.equal(await readFile(file, 'utf8'), original)
+    denied = false
+    const added = slots.add(FAKE_RUNTIME_ID, primary, root)
+    assert.deepEqual(new AccountSlots(file).list(), [slot, added])
+  } finally {
+    read.mock.restore()
+    syncBuiltinESMExports()
+  }
+})
+
 /** A host whose fake agent can hold more than one account. */
 const hostWithAccounts = async (options: {
   /**

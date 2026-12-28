@@ -1,7 +1,8 @@
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
 import type { RuntimeId, SessionId } from '@harnessdesk/protocol'
+import { HomeFileReadError, readHomeFile } from './home-file.js'
 
 /**
  * The archive for agents that keep none.
@@ -49,41 +50,51 @@ const FORMAT = 1
 const keyOf = (runtime: string, id: string): string => `${runtime} ${id}`
 
 export class SessionArchive {
-  readonly #entries = new Map<string, Entry>()
+  #entries = new Map<string, Entry>()
   #loaded = false
-  #loading: Promise<void> | null = null
   #writes: Promise<void> = Promise.resolve()
 
   constructor(private readonly file: string) {}
 
-  /**
-   * Reads the file once. A missing or unreadable one is an empty archive:
-   * losing the marks shows conversations that were hidden, which is a
-   * nuisance, and failing to start is not.
-   */
-  async load(): Promise<void> {
-    if (this.#loaded) return
-    if (this.#loading) return this.#loading
-    this.#loading = (async () => {
+  /** Listings can proceed without marks. Only a successful load can confirm them. */
+  async load(): Promise<boolean> {
+    if (this.#loaded) return true
+    await this.#enqueue(async () => {
+      if (this.#loaded) return
       try {
-        const parsed = JSON.parse(await readFile(this.file, 'utf8')) as Partial<Stored>
-        if (parsed.version !== FORMAT || !Array.isArray(parsed.entries)) return
-        for (const entry of parsed.entries) {
-          if (typeof entry?.runtime !== 'string' || typeof entry?.sessionId !== 'string') continue
-          this.#entries.set(keyOf(entry.runtime, entry.sessionId), {
-            runtime: entry.runtime,
-            sessionId: entry.sessionId,
-            archivedAt: typeof entry.archivedAt === 'number' ? entry.archivedAt : 0,
-          })
-        }
-      } catch {
-        // No archive yet, or one this build cannot read. Either is empty.
-      } finally {
+        this.#entries = await this.#readEntries()
         this.#loaded = true
-        this.#loading = null
+      } catch (error) {
+        if (!(error instanceof HomeFileReadError)) throw error
       }
-    })()
-    return this.#loading
+    })
+    return this.#loaded
+  }
+
+  async #readEntries(): Promise<Map<string, Entry>> {
+    const entries = new Map<string, Entry>()
+    const raw = await readHomeFile(this.file)
+    if (raw === undefined) return entries
+    try {
+      const parsed = JSON.parse(raw) as Partial<Stored> | null
+      if (parsed?.version !== FORMAT || !Array.isArray(parsed.entries)) throw new TypeError('Invalid archive')
+      for (const entry of parsed.entries) {
+        if (typeof entry?.runtime !== 'string' || typeof entry?.sessionId !== 'string') continue
+        entries.set(keyOf(entry.runtime, entry.sessionId), {
+          runtime: entry.runtime,
+          sessionId: entry.sessionId,
+          archivedAt: typeof entry.archivedAt === 'number' ? entry.archivedAt : 0,
+        })
+      }
+      return entries
+    } catch (error) {
+      throw new HomeFileReadError(this.file, error)
+    }
+  }
+
+  /** Check before restoring a worktree for a conversation being unarchived. */
+  async requireReadable(): Promise<void> {
+    await this.#readEntries()
   }
 
   has(runtime: RuntimeId, id: SessionId): boolean {
@@ -102,46 +113,41 @@ export class SessionArchive {
     return total
   }
 
-  async set(runtime: RuntimeId, id: SessionId, archived: boolean): Promise<void> {
-    await this.load()
-    const key = keyOf(String(runtime), String(id))
-    if (archived) {
-      if (this.#entries.has(key)) return
-      this.#entries.set(key, {
-        runtime: String(runtime),
-        sessionId: String(id),
-        archivedAt: Date.now(),
-      })
-    } else if (!this.#entries.delete(key)) {
-      return
-    }
-    await this.#persist()
+  set(runtime: RuntimeId, id: SessionId, archived: boolean): Promise<void> {
+    return this.#enqueue(async () => {
+      const entries = await this.#readEntries()
+      const key = keyOf(String(runtime), String(id))
+      if (archived !== entries.has(key)) {
+        if (archived) entries.set(key, { runtime: String(runtime), sessionId: String(id), archivedAt: Date.now() })
+        else entries.delete(key)
+        await this.#persist(entries)
+      }
+      this.#entries = entries
+      this.#loaded = true
+    })
   }
 
   /** Drops the mark without unarchiving anything — what a delete leaves behind. */
-  async forget(runtime: RuntimeId, id: SessionId): Promise<void> {
-    await this.load()
-    if (!this.#entries.delete(keyOf(String(runtime), String(id)))) return
-    await this.#persist()
+  forget(runtime: RuntimeId, id: SessionId): Promise<void> {
+    return this.set(runtime, id, false)
   }
 
-  async #persist(): Promise<void> {
+  #enqueue(run: () => Promise<void>): Promise<void> {
+    const current = this.#writes.then(run)
+    this.#writes = current.catch(() => {})
+    return current
+  }
+
+  async #persist(entries: ReadonlyMap<string, Entry>): Promise<void> {
     const snapshot = JSON.stringify(
-      { version: FORMAT, entries: [...this.#entries.values()] } satisfies Stored,
+      { version: FORMAT, entries: [...entries.values()] } satisfies Stored,
       null,
       2,
     )
-    const previous = this.#writes
-    const current = (async () => {
-      await previous.catch(() => {})
-      await mkdir(dirname(this.file), { recursive: true })
-      // Write-then-rename, like every other file the host owns: a crash
-      // mid-write must not leave an archive that will not parse.
-      const temp = `${this.file}.${process.pid}.tmp`
-      await writeFile(temp, `${snapshot}\n`)
-      await rename(temp, this.file)
-    })()
-    this.#writes = current.catch(() => {})
-    await current
+    await mkdir(dirname(this.file), { recursive: true })
+    // Write-then-rename, so a crash mid-write leaves the saved marks intact.
+    const temp = `${this.file}.${process.pid}.tmp`
+    await writeFile(temp, `${snapshot}\n`)
+    await rename(temp, this.file)
   }
 }

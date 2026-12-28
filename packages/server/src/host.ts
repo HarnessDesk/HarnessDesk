@@ -981,12 +981,12 @@ export interface HostOptions {
  */
 export interface AccountFactory {
   /** Whether one more account of this runtime is possible at all. */
-  canAdd(info: RuntimeInfo): boolean
+  canAdd(info: RuntimeInfo, requireReadable?: boolean): boolean
   /**
    * The primary and credential home. During setup only, allocation identifies
    * the unregistered runtime whose own pending slot may be inspected.
    */
-  slotOf(info: RuntimeInfo, allocation?: AgentRuntime): {
+  slotOf(info: RuntimeInfo, allocation?: AgentRuntime, requireReadable?: boolean): {
     agent: RuntimeId
     home: string | null
     removable: boolean
@@ -10397,14 +10397,14 @@ export class Host {
         transcripts.restored += 1
         const restored = await this.#transcripts.readSummary(runtimeId(entry.runtime), makeSessionId(entry.id))
         if (restored) {
-          await this.#archive.load()
+          const archiveKnown = await this.#archive.load()
           const native = this.#runtimes.get(restored.runtime)?.info.capabilities.archiveHistory
           const title = this.#names.nameOf(restored.runtime, restored.id) ?? restored.title ?? null
           // A verified restore is an explicit metadata replacement, not a listing.
           this.#sessionIndex.setTitle(restored.runtime, restored.id, title)
           this.#sessionIndex.upsert({ ...restored, title }, {
             teamId: this.#indexTeamOf(restored.runtime, restored.id),
-            ...(native !== false ? { archived: null } : { archived: this.#archive.has(restored.runtime, restored.id) }),
+            archived: native === false && archiveKnown ? this.#archive.has(restored.runtime, restored.id) : null,
           })
           const authority = this.#runtimes.get(restored.runtime)
           if (authority) void this.#reconcileIndexArchive(authority)
@@ -16227,10 +16227,12 @@ export class Host {
       await this.#sessionIndexSeed
       if (this.#disposed || this.#runtimes.get(runtime.info.id) !== runtime) return
       if (!runtime.info.capabilities.archiveHistory) {
-        await this.#archive.load()
+        const archiveKnown = await this.#archive.load()
         if (this.#disposed || this.#runtimes.get(runtime.info.id) !== runtime) return
-        for (const id of this.#sessionIndex.unresolvedArchive(runtime.info.id)) {
-          this.#sessionIndex.confirmArchived(runtime.info.id, id, this.#archive.has(runtime.info.id, id))
+        if (archiveKnown) {
+          for (const id of this.#sessionIndex.unresolvedArchive(runtime.info.id)) {
+            this.#sessionIndex.confirmArchived(runtime.info.id, id, this.#archive.has(runtime.info.id, id))
+          }
         }
         if (!runtime.info.capabilities.listHistory || this.#indexFolderBackfills.has(runtime.info.id) || !this.#sessionIndex.hasMissingFolders(runtime.info.id)) return
         // One launch pass, at most 10,000 history rows. It observes ready agents
@@ -17972,7 +17974,7 @@ export class Host {
   ): Promise<{ runtime: RuntimeId; info: RuntimeInfo }> {
     const accounts = this.options.accounts
     const of = this.#runtime({ runtime: id })
-    if (!accounts || !accounts.canAdd(of.info)) {
+    if (!accounts || !accounts.canAdd(of.info, true)) {
       throw new Error(`${of.info.presentation.name} cannot hold more than one account here.`)
     }
     // The key goes to the broker on the way past and is never held here: what
@@ -18255,7 +18257,7 @@ export class Host {
   async #removeAccount(id: RuntimeId): Promise<void> {
     const accounts = this.options.accounts
     const runtime = this.#runtime({ runtime: id })
-    const slot = accounts?.slotOf(runtime.info) ?? null
+    const slot = accounts?.slotOf(runtime.info, undefined, true) ?? null
     if (!accounts || !slot?.removable) {
       throw new Error(`${runtime.info.presentation.name} is this agent's original account and cannot be removed.`)
     }

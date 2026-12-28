@@ -31,6 +31,7 @@ import type { EffectStarted } from '../dispatch-admission.js'
 import { createChatFolder, rememberChatFolder } from '../chats.js'
 import { listFailedStarts, removeFailedStart, saveFailedStart, sendFailedStart } from '../failed-starts.js'
 import * as gitOps from '../git-ops.js'
+import { HomeFileReadError } from '../home-file.js'
 import { StartRefused } from '../phone-work.js'
 import { projectRootsWith } from '../project-repositories.js'
 import { readKeptTranscriptFile } from '../kept-transcript.js'
@@ -243,6 +244,8 @@ export const archiveConversation = async (ctx: HostContext, params: { runtime: R
   const runtime = ctx.runtimes.resolve(params)
   const id = makeSessionId(params.sessionId)
   if (runtime.historyAuthorityKnown?.() === false) await ctx.runtimes.ensureStarted(runtime)
+  check()
+  if (!params.archived && !runtime.info.capabilities.archiveHistory) await ctx.archive.requireReadable()
   check()
   const remembered = await ctx.sessionWorktrees.remember(runtime.info.id, id, true, check).then(() => true, () => false)
   check()
@@ -708,8 +711,14 @@ export const sessionMethods = {
     ctx.sessions.discardConflictOwners(conflictOwners)
     await ctx.loadouts.forget(runtime.info.id, id)
     ctx.sessionIndex.deleted(runtime.info.id, id)
-    const warning = await ctx.sessionWorktrees.cleanup(runtime.info.id, id, !remembered)
-    await ctx.archive.forget(runtime.info.id, id)
+    const worktreeWarning = await ctx.sessionWorktrees.cleanup(runtime.info.id, id, !remembered)
+    let archiveWarning: string | undefined
+    try { await ctx.archive.forget(runtime.info.id, id) }
+    catch (error) {
+      if (!(error instanceof HomeFileReadError)) throw error
+      archiveWarning = error.shortMessage
+    }
+    const warning = [worktreeWarning, archiveWarning].filter(Boolean).join(' ')
     await ctx.names.forget(runtime.info.id, id)
     await ctx.lastPicks.forget(runtime.info.id, id)
     const record = ctx.registry.get(runtime.info.id, id)

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs/promises'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -214,7 +216,51 @@ test('an agent that cannot delete is refused before anything is thrown away', as
   }
 })
 
-test('the archive file survives being unreadable, and reads back what it wrote', async () => {
+test('saved archive marks survive when the archive file cannot be read', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'hd-archive-store-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const file = join(dir, 'archive.json')
+  const runtime = runtimeId('fake')
+  const saved = sessionId('saved')
+  const added = sessionId('added')
+  const original = JSON.stringify({ version: 1, entries: [{ runtime, sessionId: saved, archivedAt: 123 }] }) + '\n'
+  await writeFile(file, original)
+  const realRead = fs.readFile
+  let denied = true
+  const read = t.mock.method(fs, 'readFile', async (...args: Parameters<typeof realRead>) => {
+    if (denied && args[0] === file) throw Object.assign(new Error('Permission denied'), { code: 'EACCES' })
+    return realRead(...args)
+  })
+  syncBuiltinESMExports()
+  try {
+    const archive = new SessionArchive(file)
+    assert.equal(await archive.load(), false, 'an unreadable archive cannot confirm index marks')
+    assert.equal(archive.count(runtime), 0)
+    const failure = await archive.set(runtime, added, true).catch((error: unknown) => error)
+    assert.equal(await realRead(file, 'utf8'), original)
+    const message = { message: `HarnessDesk could not read ${file}.` }
+    assert.equal((failure as Error | undefined)?.message, message.message)
+    assert.equal(archive.has(runtime, added), false)
+
+    denied = false
+    assert.equal(await archive.load(), true, 'a successful retry can confirm index marks')
+    assert.equal(archive.archivedAt(runtime, saved), 123)
+    denied = true
+    await assert.rejects(archive.forget(runtime, saved), message)
+    assert.equal(await realRead(file, 'utf8'), original)
+    denied = false
+    await archive.set(runtime, added, true)
+    const reopened = new SessionArchive(file)
+    await reopened.load()
+    assert.equal(reopened.archivedAt(runtime, saved), 123)
+    assert.equal(reopened.has(runtime, added), true)
+  } finally {
+    read.mock.restore()
+    syncBuiltinESMExports()
+  }
+})
+
+test('an invalid archive file is kept until its contents can be read', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'hd-archive-store-'))
   try {
     const file = join(dir, 'archive.json')
@@ -224,6 +270,9 @@ test('the archive file survives being unreadable, and reads back what it wrote',
     await broken.load()
     assert.equal(broken.count(runtimeId('claude-code')), 0)
 
+    await assert.rejects(broken.set(runtimeId('claude-code'), sessionId('x'), true), /could not read .*archive\.json/)
+    assert.equal(await readFile(file, 'utf8'), 'not json at all')
+    await writeFile(file, '{"version":1,"entries":[]}')
     await broken.set(runtimeId('claude-code'), sessionId('x'), true)
     // Setting the same mark twice is not two entries.
     await broken.set(runtimeId('claude-code'), sessionId('x'), true)
@@ -272,21 +321,21 @@ test('concurrent load calls both await reading and observe populated entries', a
 test('a write failure in session archive rejects the caller and does not poison subsequent writes', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'hd-archive-fail-'))
   try {
-    const sub = join(dir, 'sub')
-    await writeFile(sub, 'blocking-file')
-    const archive = new SessionArchive(join(sub, 'archive.json'))
+    const file = join(dir, 'archive.json')
+    const temporary = `${file}.${process.pid}.tmp`
+    const archive = new SessionArchive(file)
     await archive.load()
 
-    // The write must reject when filesystem fails (#307)
+    await mkdir(temporary)
     await assert.rejects(archive.set(runtimeId('fake'), sessionId('s1'), true))
+    assert.equal(archive.has(runtimeId('fake'), sessionId('s1')), false)
 
-    // Once the obstruction is cleared, subsequent writes succeed and are not poisoned
-    await rm(sub)
+    await rm(temporary, { recursive: true })
     await assert.doesNotReject(archive.set(runtimeId('fake'), sessionId('s2'), true))
     assert.equal(archive.has(runtimeId('fake'), sessionId('s2')), true)
 
     // The control: a reloaded archive reads back the successfully written entry
-    const reloaded = new SessionArchive(join(sub, 'archive.json'))
+    const reloaded = new SessionArchive(file)
     await reloaded.load()
     assert.equal(reloaded.has(runtimeId('fake'), sessionId('s2')), true)
   } finally {
@@ -706,7 +755,7 @@ test('revoking a reopen during archive preparation prevents a later unarchive ef
   const ctx = {
     runtimes: { resolve: () => runtime },
     sessionWorktrees: { remember: async () => { entered(); await gate }, prepare: async () => ({}) },
-    archive: { set: async () => { effects++ } },
+    archive: { requireReadable: async () => {}, set: async () => { effects++ } },
     sessionIndex: { setArchived: () => { effects++ } },
   } as unknown as import('../src/methods/context.js').HostContext
   const operation = archiveConversation(ctx, { runtime: runtimeId('fake'), sessionId: sessionId('old'), archived: false }, () => { if (!current) throw new Error('revoked') })

@@ -16,6 +16,7 @@ import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 import { runtimeId, type RuntimeId } from '@harnessdesk/protocol'
+import { HomeFileReadError, readHomeFileSync } from './home-file.js'
 
 /** Whether a directory path is strictly a descendant of `parentDir`. */
 const isUnder = (candidate: string, parentDir: string): boolean => {
@@ -347,7 +348,8 @@ export const slotConfigured = (slot: AccountSlot): boolean =>
  * tick late would be a runtime the first `sync` did not mention.
  */
 export class AccountSlots {
-  #slots: AccountSlot[]
+  #slots: AccountSlot[] = []
+  #loaded = false
   readonly #uncertainRemovals = new Map<AccountSlot, number>()
   readonly #heldHomes = new Map<symbol, AccountSlot>()
 
@@ -355,19 +357,34 @@ export class AccountSlots {
     private readonly file: string,
     private readonly log?: (message: string, details?: unknown) => void,
   ) {
-    this.#slots = readRoster(file)
+    this.list()
   }
 
   list(): readonly AccountSlot[] {
+    if (!this.#loaded) {
+      try { this.#readForWrite() }
+      catch (error) {
+        if (!(error instanceof HomeFileReadError)) throw error
+      }
+    }
     return this.#slots
   }
 
   find(id: RuntimeId): AccountSlot | null {
-    return this.#slots.find((slot) => slot.id === id) ?? null
+    return this.list().find((slot) => slot.id === id) ?? null
   }
 
   of(agent: RuntimeId): readonly AccountSlot[] {
-    return this.#slots.filter((slot) => slot.agent === agent)
+    return this.list().filter((slot) => slot.agent === agent)
+  }
+
+  #readForWrite(): void {
+    const saved = readRoster(this.file)
+    // Once loaded, the host owns these slot objects. Keep their identities
+    // through a read check so rollback can still find its exact owner.
+    if (this.#loaded) return
+    this.#slots = saved
+    this.#loaded = true
   }
 
   positionOf(slot: AccountSlot): number {
@@ -396,6 +413,7 @@ export class AccountSlots {
     gateway?: AccountSlot['gateway'],
     available: (id: RuntimeId) => boolean = () => true,
   ): AccountSlot {
+    this.#readForWrite()
     let id: RuntimeId | undefined
     for (let attempt = 0; attempt < 64; attempt += 1) {
       const candidate = runtimeId(`${agent}-${randomBytes(3).toString('hex')}`)
@@ -422,6 +440,7 @@ export class AccountSlots {
 
   /** Forgets one saved slot, purging its home only when no retained row uses it. */
   remove(id: RuntimeId, purge = true, selected?: AccountSlot): AccountSlot | null {
+    this.#readForWrite()
     const slot = selected === undefined ? this.find(id)
       : this.#slots.find(entry => entry === selected && entry.id === id) ?? null
     if (!slot) return null
@@ -435,6 +454,7 @@ export class AccountSlots {
 
   /** Persist an exact removal before the host stops its owner. */
   forgetDurably(id: RuntimeId, selected: AccountSlot): AccountSlot {
+    this.#readForWrite()
     const slot = this.#slots.find(entry => entry === selected && entry.id === id)
       ?? (selected.id === id && this.#uncertainRemovals.has(selected) ? selected : undefined)
     if (!slot) throw new Error('The account slot is no longer owned by this runtime.')
@@ -468,6 +488,7 @@ export class AccountSlots {
     if (this.#slots.includes(slot)) return
     // Keep the exact owner retryable even if writing the restoration fails.
     this.#uncertainRemovals.set(slot, position)
+    this.#readForWrite()
     const restored = [...this.#slots]
     restored.splice(Math.max(0, Math.min(position, restored.length)), 0, slot)
     const body = `${JSON.stringify({ accounts: restored }, null, 2)}\n`
@@ -606,17 +627,13 @@ const isGateway = (value: AccountSlot['gateway']): boolean =>
     typeof value.credentialRef === 'string')
 
 const readRoster = (file: string): AccountSlot[] => {
-  let raw: string
+  const raw = readHomeFileSync(file)
+  if (raw === undefined) return []
   try {
-    raw = readFileSync(file, 'utf8')
-  } catch {
-    return [] // No extra accounts is the common case, not an error.
-  }
-  try {
-    const parsed = JSON.parse(raw) as { accounts?: unknown }
-    const list = Array.isArray(parsed.accounts) ? parsed.accounts : []
+    const parsed = JSON.parse(raw) as { accounts?: unknown } | null
+    if (!Array.isArray(parsed?.accounts)) throw new TypeError('Invalid account roster')
     const accountsDir = resolve(dirname(file), 'accounts')
-    return list.filter(
+    return parsed.accounts.filter(
       (entry): entry is AccountSlot =>
         typeof entry === 'object' &&
         entry !== null &&
@@ -629,7 +646,7 @@ const readRoster = (file: string): AccountSlot[] => {
         // to reach. Dropping it here makes it an ordinary abandoned slot.
         isGateway((entry as AccountSlot).gateway),
     )
-  } catch {
-    return []
+  } catch (error) {
+    throw new HomeFileReadError(file, error)
   }
 }

@@ -196,9 +196,16 @@ export class StateStore {
 
   async load(): Promise<AppState> {
     if (this.#loaded) return this.#state
+    const raw = await readFile(this.file, 'utf8').catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return '{}'
+      this.#refused = true
+      throw Object.assign(new Error(`HarnessDesk could not read ${this.file}.`, { cause: error }), {
+        code: 'STATE_FILE_UNREADABLE',
+      })
+    })
+    this.#refused = false
     let minted = false
     try {
-      const raw = await readFile(this.file, 'utf8')
       const parsed = JSON.parse(raw) as Partial<AppState> & {
         version?: unknown
         installId?: unknown
@@ -230,8 +237,7 @@ export class StateStore {
       }
     } catch (error) {
       if (this.#refused) throw error
-      // A missing or corrupt state file is not an error worth failing startup
-      // over — the user loses preferences, not work.
+      // Keep the existing recovery for a corrupt file that was read successfully.
       this.#state = { ...EMPTY, workspaces: [], preferences: {} }
     }
     if (!this.#installId) {

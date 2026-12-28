@@ -166,6 +166,23 @@ it('says how many of a project could not be archived, and undoes only those that
   expect(store.getSnapshot().notices.map(notice => notice.message).slice(-1)).toEqual(['Archived 5 sessions. 1 could not be archived. 1 worktree stayed for review.'])
 })
 
+it.each([false, true])('names the unreadable archive in the project archive notice (partial success: %s)', async (partial) => {
+  const rows = [row('one'), row('two')]
+  change(rows)
+  const message = 'HarnessDesk could not read archive.json.'
+  request.mockImplementation((async (method: HostMethodName, params: { sessionId: string }) => {
+    if (method === 'session/archive' && (!partial || params.sessionId === 'two')) {
+      throw Object.assign(new Error(message), { code: 'homeFileUnreadable' })
+    }
+    return null
+  }) as never)
+  await store.archiveSessions(rows)
+  expect(ids()).toEqual(partial ? ['two'] : ['one', 'two'])
+  const notice = store.getSnapshot().notices.at(-1)
+  expect(notice?.message).toContain(message)
+  expect(notice?.action?.label).toBe(partial ? 'Undo' : undefined)
+})
+
 it('archives, unarchives, renames and deletes with only their action request', async () => {
   change([row('one')])
   await store.renameSession('New title', sessionKey(runtime, sessionId('one')))

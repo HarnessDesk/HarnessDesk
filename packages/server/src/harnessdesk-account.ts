@@ -14,6 +14,7 @@ import {
 import { RelayUnavailableError } from '@harnessdesk/phone-link'
 import { accountUserActor, type HarnessDeskAccountStatus, type HostParams } from '@harnessdesk/protocol'
 import { accountCloudUrl, accountRecordFile, accountSecretsFile } from './cloud-origin.js'
+import { HomeFileReadError, readHomeFile } from './home-file.js'
 import type { CredentialCipher } from './credentials.js'
 import type { StateStore } from './state.js'
 
@@ -149,8 +150,6 @@ export class HarnessDeskAccount {
   #file: string
   /** This computer's record on the account, kept beside the sealed file and outside the keystore (`#readRecord`). */
   #recordFile: string
-  /** What `#recordFile` holds, once read; every change goes through `#updateRecord`, one at a time. */
-  #record: DeskRecordFile | undefined
   #recordWrites: Promise<unknown> = Promise.resolve()
   #storageBlocked = false
   #unreadableFile: string | undefined
@@ -301,9 +300,9 @@ export class HarnessDeskAccount {
       if (!legacy) await this.#removeLegacyDuplicate()
       if (this.#secrets?.session) {
         // A desk signed in before its record was kept outside the keystore keeps it now, while its key still opens.
-        if (this.#identity) await this.#recordDeskId(this.#secrets.deskId ?? await idFromPub(this.#identity.pub))
+        const recordError = this.#identity ? await this.#recordDeskId(this.#secrets.deskId ?? await idFromPub(this.#identity.pub)) : undefined
         const cached = this.#secrets.cached
-        if (cached) this.#emit(this.#signedIn(cached))
+        if (cached) this.#emit({ ...this.#signedIn(cached), ...(recordError ? { error: recordError } : {}) })
         if (!remote) return
         const generation = this.#generation
         try { await this.#refresh(generation) }
@@ -350,17 +349,21 @@ export class HarnessDeskAccount {
    * secret, and the account reuses the record rather than add a second one of the same computer. The service keeps
    * only the secret's hash and decides; a record of another account is never reused.
    */
-  async #readRecord(): Promise<DeskRecordFile> {
-    if (this.#record) return this.#record
-    const record: DeskRecordFile = {}
+  async #readRecord(file = this.#recordFile, origin = this.#base.origin): Promise<DeskRecordFile> {
+    const raw = await readHomeFile(file)
+    if (raw === undefined) return {}
     try {
-      const data = JSON.parse(await readFile(this.#recordFile, 'utf8')) as { version?: unknown; origin?: unknown; deskId?: unknown; secret?: unknown }
-      if (data?.version === 1 && data.origin === this.#base.origin) {
-        if (DeskId.safeParse(data.deskId).success) record.deskId = data.deskId as string
-        if (Secret32.safeParse(data.secret).success) record.secret = data.secret as string
+      const data = JSON.parse(raw) as (DeskRecordFile & { version?: unknown; origin?: unknown }) | null
+      if (data?.version !== 1 || data.origin !== origin ||
+          (data.deskId !== undefined && !DeskId.safeParse(data.deskId).success) ||
+          (data.secret !== undefined && !Secret32.safeParse(data.secret).success)) {
+        throw new TypeError('Invalid saved desk record')
       }
-    } catch { /* No record yet, or one that cannot be read: this computer signs in as it did before. */ }
-    return this.#record ??= record
+      const { deskId, secret } = data
+      return { ...(deskId !== undefined ? { deskId } : {}), ...(secret !== undefined ? { secret } : {}) }
+    } catch (error) {
+      throw new HomeFileReadError(file, error)
+    }
   }
   /** Changes the record file one change at a time, best effort: a desk that cannot write it signs in as it did before. */
   #updateRecord(change: (record: DeskRecordFile) => DeskRecordFile | undefined): Promise<DeskRecordFile> {
@@ -368,30 +371,36 @@ export class HarnessDeskAccount {
     const run = this.#recordWrites.catch(() => {}).then(async () => {
       // A change queued for a service this desk has since left is not made in the file of the one it is on now.
       if (file !== this.#recordFile) return {}
-      const current = await this.#readRecord()
+      const current = await this.#readRecord(file, origin)
+      if (file !== this.#recordFile) return {}
       const next = change(current)
       if (next === undefined) {
         await unlink(file).catch(() => {})
-        return this.#record = {}
+        return {}
       }
       if (next.deskId === current.deskId && next.secret === current.secret) return current
       try {
         await mkdir(this.#options.state.directory, { recursive: true })
         await writeFile(`${file}.tmp`, JSON.stringify({ version: 1, origin, ...next }), { mode: 0o600 })
         await rename(`${file}.tmp`, file)
-        return this.#record = next
+        return next
       } catch { return current }
     })
     this.#recordWrites = run
     return run
   }
-  /** The secret this computer shows for its record, made the first time it is needed; none when it cannot be kept. */
-  async #recordSecret(): Promise<string | undefined> {
-    return (await this.#updateRecord(record => record.secret ? record : { ...record, secret: b64u(randomBytes(32)) })).secret
+  /** The record this computer shows for sign-in, with a secret if it can be kept. */
+  #ensureRecordSecret(): Promise<DeskRecordFile> {
+    return this.#updateRecord(record => record.secret ? record : { ...record, secret: b64u(randomBytes(32)) })
   }
-  /** Keeps `deskId` as this computer's record. */
-  async #recordDeskId(deskId: string) {
-    await this.#updateRecord(record => ({ ...record, deskId, secret: record.secret ?? b64u(randomBytes(32)) }))
+  /** Keeps the desk id, or reports why the record was left alone while the signed-in desk stays usable. */
+  async #recordDeskId(deskId: string): Promise<string | undefined> {
+    try {
+      await this.#updateRecord(record => ({ ...record, deskId, secret: record.secret ?? b64u(randomBytes(32)) }))
+    } catch (error) {
+      if (!(error instanceof HomeFileReadError)) throw error
+      return error.message
+    }
   }
   /** An account deleted takes its records with it, so there is nothing left to reuse. */
   async #forgetRecord() { await this.#updateRecord(() => undefined) }
@@ -546,12 +555,15 @@ export class HarnessDeskAccount {
       if (this.#snapshot.status === 'signedIn' || this.#pending || this.#secrets?.session) return this.#snapshot
       if (!this.#options.openExternal) throw new Error('Sign in is available in the desktop app.')
       const generation = ++this.#generation
+      if (this.#storageBlocked) throw new Error(this.#blocked())
+      this.#encrypted()
+      const record = await this.#ensureRecordSecret()
       const key = await this.#key()
       const deskId = await idFromPub(key.pub)
       // The record this computer had before this key, if it had one, and the secret that shows it is this computer: the
       // account reuses that record when the account that owns it approves.
-      const recordSecret = await this.#recordSecret()
-      const recorded = this.#secrets?.deskId ?? (await this.#readRecord()).deskId
+      const recordSecret = record.secret
+      const recorded = this.#secrets?.deskId ?? record.deskId
       const replaces = recorded !== undefined && recorded !== deskId && recordSecret ? recorded : undefined
       if (!this.#current(generation)) return this.#snapshot
       const { challenge } = this.#parse(DeskChallengeResponse, await this.#request('/desk/challenge', {}))
@@ -603,7 +615,11 @@ export class HarnessDeskAccount {
     if (!fresh && this.#secrets?.session && this.#secrets.session.expiresAt > this.#now() + 60) return this.#secrets.session
     const key = await this.#key(); const own = await idFromPub(key.pub); const deskId = this.#secrets?.deskId ?? own
     // A record approved before this computer kept a secret for it is given one by the key that holds it.
-    const recordSecret = await this.#recordSecret()
+    const record = await this.#ensureRecordSecret().catch(error => {
+      if (!(error instanceof HomeFileReadError)) throw error
+      return undefined
+    })
+    const recordSecret = record?.secret
     const { challenge } = this.#parse(DeskChallengeResponse, await this.#request('/desk/challenge', {}))
     if (!this.#current(generation)) return
     // A reused record is named, since the key no longer names it; a desk on its own record sends what it always sent.
@@ -643,8 +659,8 @@ export class HarnessDeskAccount {
       if (this.#pictureSource !== response.account.pictureUrl) this.#pictureSource = undefined
       await this.#persist()
       if (!this.#current(generation)) return
-      await this.#recordDeskId(response.desk.deskId)
-      this.#emit(this.#signedIn(response))
+      const recordError = await this.#recordDeskId(response.desk.deskId)
+      this.#emit({ ...this.#signedIn(response), ...(recordError ? { error: recordError } : {}) })
       if (response.account.pictureUrl) void this.#loadPicture(response.account.pictureUrl, generation)
       // Nothing schedules the next read: the session is renewed when something uses it, and the phone list is read
       // again when something says it may have moved (docs/decisions.md, "The desk reads its account when something happened").
@@ -1002,7 +1018,6 @@ export class HarnessDeskAccount {
     this.#base = base
     this.#file = accountSecretsFile(this.#options.state.directory, base.origin)
     this.#recordFile = accountRecordFile(this.#options.state.directory, base.origin)
-    this.#record = undefined
   }
   /** Remove this desk's identity after deletion or a cloud rejection of its revoked credentials. */
   deleteAccount({ accountId, signInGeneration }: HostParams<'account/delete'>) { return this.#serialize(async () => {
@@ -1016,21 +1031,22 @@ export class HarnessDeskAccount {
     assertConfirmed()
     try {
       const session = await this.#session(generation)
-      assertConfirmed()
       if (!session) throw new Error('Sign in to HarnessDesk first.')
+      await this.#readRecord()
+      assertConfirmed()
       this.#parse(Ok, await this.#request('/account/delete', {}, session.token))
     } catch (error) {
       assertConfirmed()
       // The first delete may have committed even when its response never reached this desk.
-      if (error instanceof CloudError && error.status === 401) { await this.#forgetRecord(); return this.#clearLocal() }
       if (error instanceof CloudError && error.status === 429) throw new Error('Too many attempts. Try again in a few minutes.')
       if (error instanceof CloudUnreachableError || (error instanceof CloudError && error.status >= 500)) {
         throw new CloudUnreachableError("Can't reach HarnessDesk. Try again when you're online.")
       }
-      throw error
+      if (!(error instanceof CloudError && error.status === 401)) throw error
     }
-    await this.#forgetRecord()
-    return this.#clearLocal()
+    try { await this.#forgetRecord() }
+    finally { await this.#clearLocal() }
+    return this.#snapshot
   }, false) }
   signOut(localOnly = false) { return this.#serialize(async () => {
     if (!localOnly && this.#identity) {

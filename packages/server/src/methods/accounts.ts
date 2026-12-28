@@ -88,7 +88,7 @@ export const accountMethods = {
   'acp/remove': async (ctx, params) => {
     const agents = ctx.options.agents
     const runtime = ctx.runtimes.resolve(params)
-    if (!agents?.owns(runtime.info.id)) {
+    if (!agents?.owns(runtime.info.id, true)) {
       throw new Error(
         `${runtime.info.presentation.name} is not in the agent registry, so there is nothing to unregister.`,
       )
@@ -102,7 +102,7 @@ export const accountMethods = {
       ctx.logger.info('account removed from the interface', { runtime: runtime.info.id })
       return null
     }
-    if (agents.entries().some((row) => row['accountOf'] === runtime.info.id)) {
+    if (agents.entries(true).some((row) => row['accountOf'] === runtime.info.id)) {
       throw new Error('Remove its other accounts first.')
     }
     await ctx.runtimes.unregister(runtime.info.id, () => agents.remove(runtime.info.id))
@@ -122,7 +122,7 @@ export const accountMethods = {
   'runtime/installs/use': async (ctx, params) => {
     const runtime = ctx.runtimes.resolve(params)
     const installs = ctx.options.installs
-    if (!installs || !ctx.options.agents?.owns(runtime.info.id)) {
+    if (!installs || !ctx.options.agents?.owns(runtime.info.id, true)) {
       throw new Error(
         `${runtime.info.presentation.name} is not an agent whose install HarnessDesk chooses.`,
       )
@@ -152,7 +152,7 @@ export const accountMethods = {
   'acp/update': async (ctx, params) => {
     const runtime = ctx.runtimes.resolve(params)
     const agents = ctx.options.agents
-    if (!agents?.owns(runtime.info.id)) {
+    if (!agents?.owns(runtime.info.id, true)) {
       throw new Error(
         `${runtime.info.presentation.name} was not installed by HarnessDesk, so its package manager updates it.`,
       )
@@ -169,7 +169,7 @@ export const accountMethods = {
       restarted = check.changed && check.restarted
       collectable = restarted
     }
-    for (const row of agents.entries()) {
+    for (const row of agents.entries(true)) {
       if (row['accountOf'] !== runtime.info.id || typeof row['id'] !== 'string') continue
       const extra = ctx.runtimes.get(row['id'])
       if (!extra?.checkInstallation) continue

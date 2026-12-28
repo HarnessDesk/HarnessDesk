@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs/promises'
 import { mkdir, mkdtemp, readFile, readdir, writeFile, rm } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
@@ -1360,6 +1362,80 @@ async function recordedId(dir: string): Promise<string | undefined> {
   assert.match(record.secret ?? '', /^[A-Za-z0-9_-]{43}$/, 'the record keeps a 32-byte secret')
   return record.deskId
 }
+test('an unreadable saved desk record survives sign-in and can be reused on retry', async (t) => {
+  const r = await rig()
+  t.after(() => r.service.close())
+  const origin = 'https://cloud.example.com'
+  const file = accountRecordFile(r.dir, origin)
+  const deskId = 'A'.repeat(22)
+  const secret = 'A'.repeat(43)
+  const original = JSON.stringify({ version: 1, origin, deskId, secret }) + '\n'
+  await writeFile(file, original)
+  const realRead = fs.readFile
+  const read = t.mock.method(fs, 'readFile', async (...args: Parameters<typeof realRead>) => {
+    if (args[0] === file) throw Object.assign(new Error('Permission denied'), { code: 'EACCES' })
+    return realRead(...args)
+  })
+  syncBuiltinESMExports()
+  let failure: unknown
+  try {
+    assert.equal((await r.service.status()).status, 'signedOut')
+    failure = await r.service.signIn().catch((error: unknown) => error)
+  } finally {
+    read.mock.restore()
+    syncBuiltinESMExports()
+  }
+  assert.equal(await readFile(file, 'utf8'), original)
+  assert.equal((failure as Error | undefined)?.message, `HarnessDesk could not read ${file}.`)
+  assert.equal(r.calls.length, 0)
+  assert.equal(r.opened.length, 0)
+  const status = await r.service.signIn()
+  assert.equal(status.status, 'pending')
+  const started = r.calls.find(c => c.path === '/v1/desk-link/start')!.body
+  assert.equal(started.replaces, deskId)
+  assert.equal(started.recordSecret, secret)
+  assert.equal(await readFile(file, 'utf8'), original)
+})
+
+test('a signed-in desk still opens while its saved record is unreadable', async (t) => {
+  const r = await rig()
+  t.after(() => r.service.close())
+  await r.service.signIn()
+  r.approve()
+  await r.timers.shift()!()
+  r.service.close()
+  const origin = 'https://cloud.example.com'
+  const file = accountRecordFile(r.dir, origin)
+  const original = await readFile(file, 'utf8')
+  const reopened = new HarnessDeskAccount({ state: r.state, cipher: r.cipher, cloudUrl: origin,
+    now: () => 1_000_000, fetch: r.request, changed: () => {} })
+  t.after(() => reopened.close())
+
+  const realRead = fs.readFile
+  const read = t.mock.method(fs, 'readFile', async (...args: Parameters<typeof realRead>) => {
+    if (args[0] === file) throw Object.assign(new Error('Permission denied'), { code: 'EACCES' })
+    return realRead(...args)
+  })
+  syncBuiltinESMExports()
+  try {
+    const status = await reopened.status()
+    assert.equal(status.status, 'signedIn')
+    assert.equal(status.account?.email, 'jane@example.com')
+    assert.equal(await realRead(file, 'utf8'), original)
+    r.calls.length = 0
+    await assert.rejects(reopened.deleteAccount(), { message: `HarnessDesk could not read ${file}.` })
+    assert.equal(r.calls.some(call => call.path === '/v1/account/delete'), false)
+    assert.equal(await realRead(file, 'utf8'), original)
+  } finally {
+    read.mock.restore()
+    syncBuiltinESMExports()
+  }
+  const refreshed = await reopened.refreshPhones()
+  assert.equal(refreshed.status, 'signedIn')
+  assert.equal(refreshed.error, undefined)
+  assert.equal(await readFile(file, 'utf8'), original)
+})
+
 /** Signs in once, then loses the key the way a keystore does: the sealed file goes, the record beside it stays. */
 async function signedInThenKeyLost() {
   const r = await rig()

@@ -3770,6 +3770,7 @@ export class AppStore {
   async archiveSessions(sessions: readonly SessionSummary[]): Promise<void> {
     const done: SessionSummary[] = []
     let kept = 0
+    let archiveReadFailure: string | undefined
     const one = async (summary: SessionSummary): Promise<void> => {
       try {
         const outcome = await this.transport.request('session/archive', {
@@ -3783,7 +3784,9 @@ export class AppStore {
         // At once: by the end of a long list the person may be somewhere else.
         if (this.#closeArchived(key)) this.newProjectDraft()
         done.push(summary)
-      } catch { /* Counted below: what is not done failed. */ }
+      } catch (error) {
+        if ((error as { code?: unknown } | null)?.code === 'homeFileUnreadable') archiveReadFailure = describe(error)
+      }
     }
     // A few at a time: each waits on its agent, and a project of forty took twenty seconds one by one.
     const waiting = [...sessions]
@@ -3792,12 +3795,13 @@ export class AppStore {
     }))
     const failed = sessions.length - done.length
     if (done.length === 0) {
-      if (failed > 0) this.resultNotice('error', failed === 1 ? 'The session could not be archived.' : `None of the ${failed} sessions could be archived.`)
+      if (failed > 0) this.resultNotice('error', archiveReadFailure ??
+        (failed === 1 ? 'The session could not be archived.' : `None of the ${failed} sessions could be archived.`))
       return
     }
     this.resultNotice(failed > 0 ? 'warning' : 'info', [`Archived ${done.length} session${done.length === 1 ? '' : 's'}.`,
       failed > 0 && `${failed} could not be archived.`,
-      kept > 0 && `${kept} worktree${kept === 1 ? '' : 's'} stayed for review.`].filter(Boolean).join(' '), {
+      kept > 0 && `${kept} worktree${kept === 1 ? '' : 's'} stayed for review.`, archiveReadFailure].filter(Boolean).join(' '), {
       label: 'Undo',
       run: () => void (async () => { for (const { id, runtime } of done) await this.unarchiveSession(id, runtime) })(),
     }, this.#inArchive(done.length))

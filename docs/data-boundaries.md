@@ -1322,6 +1322,8 @@ that can no longer open its sealed file can still ask the account to reuse that
 record when it signs in again; the secret alone signs nothing in, and the file
 holds no key, token or account detail. Interrupted approvals are cleaned up on
 Cancel or startup using the desk key, best effort.
+If the record file cannot be read, a new sign-in or account deletion reports
+the file and leaves it in place. An existing signed-in session remains usable.
 
 **Retention:** the cloud keeps the account's desk registration and phone-link
 revocation records, and the relay keeps the two connection times above for each

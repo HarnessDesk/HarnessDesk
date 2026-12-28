@@ -827,6 +827,10 @@ The desktop and standalone host take `desk-writer.lock` before opening
 the session database or writing application state. A launch refused because
 another desk owns it leaves its writer lock and application state alone.
 
+If an existing `state.json` cannot be read, startup names the file and leaves it in place.
+If the agent registry, account roster, saved desk record or archive marks cannot
+be read, the desk starts with the data it can read. Changes that would replace
+an unreadable file report its name and leave it in place.
 The state store records successful host-created chat folders independently of
 the configured chats location. Their paths, including canonical aliases, are
 host-owned preferences; clients cannot patch them. Recent folders retain fifty

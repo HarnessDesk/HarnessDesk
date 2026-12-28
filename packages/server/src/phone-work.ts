@@ -17,6 +17,7 @@ import {
 import { assessApproval, buildThread, checkoutChanges, questionCard, phoneApprovalId, phoneQueue, type Assessment, type PhoneApprovalTurn, type ThreadContext } from './phone-thread.js'
 import { fallbackValue } from './option-fallback.js'
 import { folderName, phoneAppliesAtDesk, phoneProposalLine, phoneSecretName, scrub, scrubAnswer, scrubText, tidyText } from './phone-redact.js'
+import { HomeFileReadError } from './home-file.js'
 import { isShellProjectIdentity } from './shell-project.js'
 import { isManagedChatFolder } from './chats.js'
 import { canonicalPath } from './path-identity.js'
@@ -672,7 +673,8 @@ const widensStart = (option: ConfigOption | undefined, value: OptionValue): bool
 const guarded = async <T>(work: () => Promise<T>): Promise<T> => {
   try { return await work() } catch (error) {
     if (error instanceof PhoneWorkRefusal) throw error
-    const refusal = Object.assign(new PhoneWorkRefusal(scrub(error instanceof Error ? error.message : '', 200) || 'The desk could not do that.'), { openedNone: openedNone(error) })
+    const message = error instanceof HomeFileReadError ? error.shortMessage : error instanceof Error ? error.message : ''
+    const refusal = Object.assign(new PhoneWorkRefusal(scrub(message, 200) || 'The desk could not do that.'), { openedNone: openedNone(error) })
     const code = wireCodeOf(error)
     if (code !== null && PHONE_KEPT_CODES.has(code)) Object.assign(refusal, { wireCode: code })
     throw refusal

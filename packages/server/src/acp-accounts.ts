@@ -110,14 +110,14 @@ export class AcpAccounts {
     },
   ) {}
 
-  #entry(id: string): Readonly<Record<string, unknown>> | null {
-    return this.options.store.entry(id)
+  #entry(id: string, requireReadable = false): Readonly<Record<string, unknown>> | null {
+    return this.options.store.entry(id, requireReadable)
   }
 
   /** Whether `entry` is Antigravity's own row, or an account of one. */
-  #isAntigravity(entry: Readonly<Record<string, unknown>>): boolean {
+  #isAntigravity(entry: Readonly<Record<string, unknown>>, requireReadable = false): boolean {
     const parent = entry['accountOf']
-    const original = typeof parent === 'string' ? this.#entry(parent) : entry
+    const original = typeof parent === 'string' ? this.#entry(parent, requireReadable) : entry
     // Account links are one hop only. A hand-edited self-link, cycle or
     // account of an account is not an original, even if it names the agent.
     if (!original || original['accountOf'] !== undefined) return false
@@ -138,14 +138,14 @@ export class AcpAccounts {
     return typeof home === 'string' && home !== '' ? home : null
   }
 
-  canAdd(id: string): boolean {
-    const entry = this.#entry(id)
-    return entry !== null && this.#isAntigravity(entry)
+  canAdd(id: string, requireReadable = false): boolean {
+    const entry = this.#entry(id, requireReadable)
+    return entry !== null && this.#isAntigravity(entry, requireReadable)
   }
 
-  slotOf(id: string): AcpAccountSlot | null {
-    const entry = this.#entry(id)
-    if (!entry || !this.#isAntigravity(entry)) return null
+  slotOf(id: string, requireReadable = false): AcpAccountSlot | null {
+    const entry = this.#entry(id, requireReadable)
+    if (!entry || !this.#isAntigravity(entry, requireReadable)) return null
     const originalId = this.#originalId(entry)
     if (originalId === String(entry['id'])) {
       return { agent: runtimeId(originalId), home: this.#homeOf(entry) ?? defaultHome(), removable: false }
@@ -171,12 +171,12 @@ export class AcpAccounts {
    * token there. `0o700` because a credential lands inside it.
    */
   add(id: string, name?: string): AcpAgentConfig {
-    const entry = this.#entry(id)
-    if (!entry || !this.#isAntigravity(entry)) {
+    const entry = this.#entry(id, true)
+    if (!entry || !this.#isAntigravity(entry, true)) {
       throw new Error('This agent cannot hold another account.')
     }
     const originalId = this.#originalId(entry)
-    const original = this.#entry(originalId)
+    const original = this.#entry(originalId, true)
     if (!original || typeof original['command'] !== 'string') {
       throw new Error(`The account ${JSON.stringify(originalId)} is not an agent this desk can run.`)
     }
@@ -229,8 +229,8 @@ export class AcpAccounts {
    * a person who removes the wrong account wants it back.
    */
   async remove(id: string): Promise<void> {
-    const entry = this.#entry(id)
-    if (!entry || !this.#isAntigravity(entry)) {
+    const entry = this.#entry(id, true)
+    if (!entry || !this.#isAntigravity(entry, true)) {
       throw new Error('This is not an account of an agent that holds more than one here.')
     }
     if (this.#originalId(entry) === String(entry['id'])) {

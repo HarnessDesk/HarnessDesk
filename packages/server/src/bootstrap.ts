@@ -31,6 +31,7 @@ import { pluginSecretVault } from './plugin-secrets.js'
 import { consentProject } from './consent/policy.js'
 import { ensureDirectory, syncDirectory } from './directory-sync.js'
 import { Host, type AccountFactory, type HostOptions } from './host.js'
+import { HomeFileReadError } from './home-file.js'
 import { ClaudeFileMeter, claudeAccountFile } from './usage/claude-file.js'
 import { corpusRoot, type CorpusKind, type RemoteEventsSource } from './ledger/index.js'
 import { AgyMeter } from './usage/agy.js'
@@ -431,7 +432,11 @@ export const createDefaultHost = (
   // case — one may have been made by an older build, or by signing the same
   // account in again outside a flow we drive — so the roster is swept here
   // too, before any of it becomes a runtime with a row of its own.
-  slots.pruneDuplicates(CODEX_RUNTIME_ID, codexHome)
+  try { slots.pruneDuplicates(CODEX_RUNTIME_ID, codexHome) }
+  catch (error) {
+    if (!(error instanceof HomeFileReadError)) throw error
+    logger.child('accounts').warn(error.message)
+  }
   slots.relink(CODEX_RUNTIME_ID, codexHome)
   // Only a slot whose exact runtime was registered owns its account metadata.
   // A configured row skipped for a duplicate id must not describe the survivor.
@@ -464,12 +469,12 @@ export const createDefaultHost = (
     })
 
   const accounts: AccountFactory = {
-    canAdd: (info) => isCodex(info) || acpAccounts.canAdd(info.id),
-    slotOf: (info, allocation) => {
+    canAdd: (info, requireReadable) => isCodex(info) || acpAccounts.canAdd(info.id, requireReadable),
+    slotOf: (info, allocation, requireReadable) => {
       const pending = pendingCodexSlots.get(info.id)
       const slot = pending && pending.runtime === allocation ? pending.slot : codexSlotOf(info)
       if (info.id !== CODEX_RUNTIME_ID && !slot) {
-        const slot = acpAccounts.slotOf(info.id)
+        const slot = acpAccounts.slotOf(info.id, requireReadable)
         return slot ? { ...slot, asksName: true, ownSessions: true } : null
       }
       return slot
@@ -532,7 +537,7 @@ export const createDefaultHost = (
     },
     prepareRemove: (runtime) => {
       const owned = codexSlots.get(runtime.info.id)
-      if (!owned || owned.runtime !== runtime || owned.slot.gateway) return null
+      if (!owned || owned.runtime !== runtime) return null
       const position = slots.positionOf(owned.slot)
       slots.forgetDurably(runtime.info.id, owned.slot)
       const releaseHome = slots.holdHome(owned.slot)
@@ -747,7 +752,7 @@ export const createDefaultHost = (
   // behind; so does any update made outside `acp/update`. Nothing runs yet,
   // so every version no row names is collected here, once per start.
   try {
-    const removed = acpRegistry.pruneSuperseded(storedAgentPaths(agentRegistry.entries(), join(stateDir, 'acp-agents')))
+    const removed = acpRegistry.pruneSuperseded(storedAgentPaths(agentRegistry.entries(true), join(stateDir, 'acp-agents')))
     if (removed.length > 0) logger.child('acp-registry').info('superseded agent downloads removed', { removed })
   } catch (error) {
     logger.child('acp-registry').warn('superseded agent downloads were not collected', { error: String(error) })

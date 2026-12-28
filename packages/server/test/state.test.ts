@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import fs, { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -156,7 +157,58 @@ test('a file from a newer format is refused whole and never written', async (t) 
   assert.equal(await readFile(file, 'utf8'), future, 'the newer file is byte-for-byte untouched')
 })
 
-test('a corrupt file still starts fresh — refusal is only for versions', async (t) => {
+test('an unreadable state file keeps the installation id, workspaces and preferences', async (t) => {
+  const dir = await dirFor()
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const file = join(dir, 'state.json')
+  const installId = 'saved-installation'
+  const workspaces = [{ id: 'project', path: '/repo/app', name: 'app', lastOpenedAt: 1 }]
+  const preferences = { theme: 'dark' }
+  const original = JSON.stringify({ installId, workspaces, preferences })
+  await writeFile(file, original, { mode: 0o600 })
+
+  const store = new StateStore(file)
+  const realRead = fs.readFile
+  const denied = Object.assign(new Error('Permission denied'), { code: 'EACCES' })
+  const read = t.mock.method(fs, 'readFile', async (...args: Parameters<typeof realRead>) => {
+    if (args[0] === file) throw denied
+    return realRead(...args)
+  })
+  syncBuiltinESMExports()
+  let failure: unknown
+  try {
+    await store.load().catch((error: unknown) => { failure = error })
+  } finally {
+    read.mock.restore()
+    syncBuiltinESMExports()
+  }
+
+  assert.equal(await readFile(file, 'utf8'), original, 'startup left the saved state byte-for-byte intact')
+  assert.ok(failure instanceof Error)
+  assert.equal(failure.message, `HarnessDesk could not read ${file}.`)
+  assert.equal((failure as NodeJS.ErrnoException).code, 'STATE_FILE_UNREADABLE')
+  assert.equal(failure.cause, denied)
+  await assert.rejects(store.setPreferences({ theme: 'light' }), /refused/)
+  assert.equal(await readFile(file, 'utf8'), original, 'writes after refusal left the saved state intact')
+
+  assert.deepEqual(await store.load(), { workspaces, preferences })
+  assert.equal(store.installId, installId)
+  await store.setPreferences({ theme: 'light' })
+  assert.equal((await new StateStore(file).load()).preferences['theme'], 'light')
+})
+
+test('a file in place of the state directory refuses startup', async (t) => {
+  const dir = await dirFor()
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const parent = join(dir, 'desk')
+  await writeFile(parent, 'saved data')
+  const file = join(parent, 'state.json')
+
+  await assert.rejects(new StateStore(file).load(), { message: `HarnessDesk could not read ${file}.` })
+  assert.equal(await readFile(parent, 'utf8'), 'saved data')
+})
+
+test('a corrupt file still starts fresh', async (t) => {
   const dir = await dirFor()
   t.after(() => rm(dir, { recursive: true, force: true }))
   const file = join(dir, 'state.json')
@@ -194,16 +246,19 @@ test('a write failure rejects the caller, and the queue continues working for su
   const dir = await dirFor()
   t.after(() => rm(dir, { recursive: true, force: true }))
   const sub = join(dir, 'sub')
-  await writeFile(sub, 'blocking-file')
+  const saved = join(dir, 'saved')
 
   const store = new StateStore(join(sub, 'state.json'))
   await store.load()
+  await rename(sub, saved)
+  await writeFile(sub, 'blocking-file')
 
   // The write must reject when the filesystem write fails, not swallow it (#306)
   await assert.rejects(store.setPreferences({ theme: 'dark' }))
 
   // Once the obstruction is removed, the subsequent write must succeed and not be poisoned
   await rm(sub)
+  await rename(saved, sub)
   await assert.doesNotReject(store.setPreferences({ theme: 'light' }))
   assert.equal(store.state.preferences['theme'], 'light')
 

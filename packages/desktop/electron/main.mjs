@@ -1147,6 +1147,7 @@ if (primaryInstance) app.whenReady().then(start).catch(async (error) => {
   const title = 'HarnessDesk could not start'
   const detail = String(error?.stack ?? error)
   const newerSessions = error?.code === 'SESSION_INDEX_TOO_NEW'
+  const unreadableState = error?.code === 'STATE_FILE_UNREADABLE'
   // Written down before the box: the box waits for a click, and a machine with no one at it would never say why.
   try {
     // The session index can refuse to open before the host hands back its logger.
@@ -1161,7 +1162,7 @@ if (primaryInstance) app.whenReady().then(start).catch(async (error) => {
   process.stderr.write(`${title}: ${detail}\n`)
   dialog.showErrorBox(title, newerSessions
     ? 'A newer version of HarnessDesk saved these sessions. Nothing has to be deleted.\n\nOpen that version again or update this copy of HarnessDesk.'
-    : detail)
+    : unreadableState ? error.message : detail)
   app.quit()
 })
 

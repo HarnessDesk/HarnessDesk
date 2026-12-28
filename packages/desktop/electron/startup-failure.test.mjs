@@ -56,6 +56,19 @@ test('startup explains how to reopen sessions saved by a newer HarnessDesk', asy
   ])
 })
 
+test('startup names the unreadable file that holds workspaces and preferences', async () => {
+  const error = Object.assign(new Error('HarnessDesk could not read synthetic-state/state.json.'), {
+    code: 'STATE_FILE_UNREADABLE',
+    stack: 'Error: HarnessDesk could not read synthetic-state/state.json.\n    at load',
+  })
+  assert.deepEqual(await startupFailure(error), [
+    ['log', title, error.stack],
+    ['stderr', `${title}: ${error.stack}\n`],
+    ['dialog', title, error.message],
+    ['quit'],
+  ])
+})
+
 test('a failure before acquiring the writer still shows the full error', async () => {
   const error = Object.assign(new Error('Could not open a file'), {
     stack: 'Error: Could not open a file\n    at start',
