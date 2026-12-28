@@ -2116,8 +2116,14 @@ Escape, Tab or a click outside leave it on the picker.
   expected to start on (a saved pick, else what the agent last answered for
   this project, else just **Model**) and opens to a line saying what it is
   waiting for, with **Manage models…**; it is refused only when the agent is
-  unavailable. A model picked in a draft shows on the
-  control at once and is put back if the agent refuses it.
+  unavailable. A model, effort or other setting picked in a draft shows on
+  its control at once, and no answer asked for before the pick takes it away.
+  An effort picked right after a model is checked against that model. A pick
+  the agent refuses goes back to what was there before it, and one notice says
+  which pick and why. **Send** waits for picks the agent has not answered yet
+  and starts on what the controls say; when one is refused, or the start's
+  folder does not take it, the message is not sent, stays in the composer, and
+  the notice says so.
   The Permissions chip names the choice the person moved off the adapter's
   `recommendedValue` (Codex's approvals rather than its sandbox, once changed),
   else the first permission option.

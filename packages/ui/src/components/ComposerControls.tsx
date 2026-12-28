@@ -1019,7 +1019,12 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
         label={one.label}
         name={one.label}
         title="Applied when the model list for this folder is ready."
-        onSelect={() => { setEarlyPick({ where, id: one.value }); void store.setOption('model', one.value) }}
+        onSelect={() => {
+          const pick = { where, id: one.value }
+          setEarlyPick(pick)
+          // Once the agent has answered, the draft's own picks name it, or it was refused and is not named at all.
+          void Promise.resolve(store.setOption('model', one.value)).finally(() => setEarlyPick(current => current === pick ? null : current))
+        }}
       />
     )
     const starting = !snapshot.health || snapshot.health.state === 'starting'

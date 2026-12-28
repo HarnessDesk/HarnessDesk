@@ -205,8 +205,10 @@ it.each(['refusal', 'transient error'] as const)('keeps a saved non-default mode
   await store.setNewSessionDefault(runtime, 'model', 'current')
   await store.setNewSessionDefault(runtime, 'mode', 'act')
 
-  expect(store.getSnapshot().staleDraftDefaults[runtime]).toMatchObject([{ id: 'mode', value: 'act' }])
-  expect(store.getSnapshot().staleDraftDefaults[runtime]).toHaveLength(1)
+  // Taken back, and said in one sentence: it was never a saved default, so none is marked as gone.
+  expect(store.getSnapshot().staleDraftDefaults[runtime]).toEqual([])
+  expect(store.getSnapshot().notices.map((one) => one.message))
+    .toEqual([`Couldn't set Mode to Act: ${failure === 'refusal' ? 'The agent refused this mode.' : 'Request interrupted.'}`])
   expect(preferences).toMatchObject({ draftValues: { [runtime]: { model: 'current' } } })
   await store.newSession({ runtime, cwd: '/workspace' })
   expect(request.mock.calls.find(([method]) => method === 'session/create')?.[1])
@@ -266,7 +268,7 @@ it('persists rejected picks across reload and clears both the warning and prefer
   expect(afterClear.store.getSnapshot().staleDraftDefaults[runtime]).toEqual([])
 })
 
-it('retains a refused setter value and does not send it in the next defaults request', async () => {
+it('takes a refused pick back and does not send it in the next defaults request', async () => {
   const store = new AppStore('ws://localhost:0/')
   const request = vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName, params: { values?: Record<string, unknown> }) => {
     if (method !== 'runtime/sessionDefaults') return {}
@@ -274,17 +276,19 @@ it('retains a refused setter value and does not send it in the next defaults req
     return declared
   }) as never)
   await store.setNewSessionDefault(runtime, 'model', 'rejected')
-  expect(store.getSnapshot().staleDraftDefaults[runtime]).toMatchObject([{ id: 'model', value: 'rejected' }])
+  expect(store.getSnapshot().staleDraftDefaults[runtime] ?? []).toEqual([])
+  expect(store.getSnapshot().notices.map((one) => one.message)).toEqual(["Couldn't set Model to rejected: The agent refused this model."])
   await store.newSessionDefaultsFor(runtime)
   const last = request.mock.calls.filter(([method]) => method === 'runtime/sessionDefaults').at(-1)
   expect(last?.[1]).toEqual({ runtime })
 })
 
-it('flags an offered pick when the agent answers with another value', async () => {
+it('says so when the agent answers an offered pick with another value', async () => {
   const store = new AppStore('ws://localhost:0/')
   vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName) => method === 'runtime/sessionDefaults' ? declared : {}) as never)
   await store.setNewSessionDefault(runtime, 'model', 'current')
-  expect(store.getSnapshot().staleDraftDefaults[runtime]).toMatchObject([{ id: 'model', value: 'current', reason: 'The runtime returned a different value.' }])
+  expect(store.getSnapshot().staleDraftDefaults[runtime] ?? []).toEqual([])
+  expect(store.getSnapshot().notices.map((one) => one.message)).toEqual(["Couldn't set Model to current: it stays on Old model."])
 })
 
 it('treats a known list replaced by no controls as stale, while first discovery stays unknown', async () => {
@@ -329,7 +333,7 @@ it('orders preference writes so an older pending save cannot overwrite clearing'
     }
     return {}
   }) as never)
-  const picked = store.setNewSessionDefault(runtime, 'model', 'current')
+  const picked = store.setNewSessionDefault(runtime, 'model', 'old')
   await vi.waitFor(() => expect(release).toBeTypeOf('function'))
   const cleared = store.clearNewSessionDefault(runtime, 'model')
   release()
