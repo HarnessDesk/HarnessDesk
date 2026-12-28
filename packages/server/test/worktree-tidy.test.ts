@@ -259,6 +259,31 @@ test('every kept worktree that is counted is listed, reviewed and discarded the 
   assert.deepEqual([await next.call('storage/kept', {}), (await next.call('storage/usage', {})).worktrees.kept], [[], 0])
 })
 
+test('the desk tells at once which kept worktrees are in use, by the rule of the review and also while others are being discarded', async t => {
+  const { host, keep, talk } = await fixture(t, new RealTerminals())
+  const chatted = await keep('Chatted', PACKAGES), typed = await keep('Typed', PACKAGES), free = await keep('Free', PACKAGES), going = await keep('Going', PACKAGES)
+  const inUse = async () => (await host.call('session/keptWorktreesInUse', {})).map(({ path, usedBy }) => [path, usedBy.map(({ sessionId, archived }) => [sessionId, archived])])
+  assert.deepEqual(await inUse(), [])
+  const stamp = (await host.call('session/keptWorktreeReview', going.chat)).stamp!
+  // Nothing else that touches a worktree is answered while this one is looked at.
+  let letGo = (): void => {}, begun = (): void => {}
+  const readdirNow = fsPromises.readdir as unknown as (...args: unknown[]) => Promise<unknown>, held = new Promise<void>(resolve => { letGo = resolve }), began = new Promise<void>(resolve => { begun = resolve })
+  const look = t.mock.method(fsPromises, 'readdir', async (...args: unknown[]) => { if (/\.hd-checking-/.test(String(args[0]))) { begun(); await held } return readdirNow(...args) })
+  const discarding = host.call('session/discardIgnoredWorktree', { ...going.chat, stamp })
+  await began
+  try {
+    const chat = await talk(chatted.tree.path)
+    const { terminalId } = await host.call('terminal/open', { ...typed.chat, cwd: typed.tree.path, size: { cols: 80, rows: 24 } } as never) as { terminalId: string }
+    assert.deepEqual(new Map(await inUse() as [string, unknown][]), new Map<string, unknown>([[chatted.tree.path, [[chat.sessionId, false]]], [typed.tree.path, [[typed.chat.sessionId, true]]]]))
+    await host.call('terminal/close', { terminalId })
+    await until('the terminal is closed', async () => (await inUse()).length === 1)
+  } finally { letGo(); look.mock.restore() }
+  await discarding
+  const review = await host.call('session/keptWorktreeReview', chatted.chat)
+  assert.deepEqual([review.stamp, review.usedBy], [null, (await host.call('session/keptWorktreesInUse', {}))[0]!.usedBy])
+  assert.ok((await host.call('session/keptWorktreeReview', free.chat)).stamp)
+})
+
 test('the desk tells how many folders are still to be deleted', async t => {
   const { host, keep } = await fixture(t), { chat } = await keep('Built', PACKAGES)
   let letGo = (): void => {}

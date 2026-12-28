@@ -67,14 +67,14 @@ const mount = async (
   rows: Readonly<Record<string, readonly SessionSummary[]>>,
   more: Partial<AppSnapshot> = {},
   reviewRequest?: (method: string, params: { sessionId: string }) => Promise<unknown>,
-  { sizes, focus = null, kept = [] }: { readonly sizes?: Readonly<Record<string, number>>; readonly focus?: string | null; readonly kept?: HostResult<'storage/kept'> } = {},
+  { sizes, focus = null, kept = [], inUse = [] }: { readonly inUse?: HostResult<'session/keptWorktreesInUse'>; readonly sizes?: Readonly<Record<string, number>>; readonly focus?: string | null; readonly kept?: HostResult<'storage/kept'> } = {},
 ): Promise<{ request: ReturnType<typeof vi.fn>; store: AppStore; connectAs: (status: AppSnapshot['status']) => void; change: (next: Partial<AppSnapshot>) => void; measured: (sizes: Readonly<Record<string, number>>) => void }> => {
   const keptPaths = [...new Set(Object.values(rows).flat().flatMap(row => row.worktree?.state === 'kept' ? [row.worktree.path] : []))]
   const usageOf = (known: Readonly<Record<string, number>>): StorageUsage => ({ database: { bytes: 0 }, snapshots: { count: 0, bytes: 0, files: [] }, cachedPreviews: { count: 0, bytes: 0 },
     worktrees: { count: keptPaths.length, kept: keptPaths.length, bytes: 0, unmeasured: keptPaths.length - Object.keys(known).length, computing: Object.keys(known).length < keptPaths.length,
       sizes: Object.entries(known).map(([path, bytes]) => ({ path, bytes })) } })
   const usageListeners = new Set<(usage: StorageUsage) => void>()
-  const request = vi.fn(async (method: string, params: { runtimes?: string[]; runtime?: string; sessionId: string }) => method === 'storage/kept' ? [...kept] : method === 'storage/usage'
+  const request = vi.fn(async (method: string, params: { runtimes?: string[]; runtime?: string; sessionId: string }) => method === 'storage/kept' ? [...kept] : method === 'session/keptWorktreesInUse' ? [...inUse] : method === 'storage/usage'
     ? usageOf(sizes ?? Object.fromEntries(keptPaths.map(path => [path, 1024]))) : method !== 'session/index' && reviewRequest
     ? reviewRequest(method, params).then(answer => method === 'session/keptWorktreeReview' && answer ? { own: [], ownCount: 0, usedBy: [], ...answer } : answer) : method === 'session/keptWorktreeReview' ? unread : ({
     data: (params.runtimes ?? [params.runtime!]).flatMap(runtime => rows[runtime] ?? []),
@@ -431,6 +431,61 @@ it('does not say that nothing is archived over the kept worktrees of an agent th
   expect(container.textContent).not.toContain('Nothing is archived')
   await act(async () => button('Review')!.click())
   expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain('/synthetic/worktrees/off')
+})
+
+it('counts only what may go right now: a folder that came into use leaves the button, the question and the batch', async () => {
+  vi.useFakeTimers()
+  try {
+    const inUse: { path: string; usedBy: { runtime: never; sessionId: never; title: string; archived: boolean }[] }[] = []
+    const use = (id: string) => { inUse.push({ path: `/synthetic/worktrees/${id}`, usedBy: [{ runtime: 'fake' as never, sessionId: 'new' as never, title: 'Started since', archived: false }] }) }
+    const usersOf = (id: string) => inUse.find(({ path }) => path.endsWith(`/${id}`))?.usedBy ?? []
+    const { request } = await mount([runtime('fake', 'Demo Agent')], { fake: keptRows('one', 'two', 'three', 'four') }, {}, async (method, params) => method === 'session/discardIgnoredWorktree' ? null
+      : { ...await onlyPackages(method, params), usedBy: usersOf(params.sessionId), stamp: usersOf(params.sessionId).length ? null : params.sessionId }, { inUse })
+    const soon = () => act(async () => { await vi.advanceTimersByTimeAsync(2_000) })
+    const question = () => document.querySelector('[role="alertdialog"]')?.textContent
+    expect(button('Discard 4 · 4 KB…')).toBeTruthy()
+    // No conversation of the archive changed. The desk is asked.
+    use('one'); await soon()
+    expect(button('Discard 3 · 3 KB…')).toBeTruthy()
+    expect(rowOf('Conversation one').textContent).toContain('In use by “Started since”')
+    expect(keptSection().textContent).toContain('1 stays: in use')
+    // It is asked at the press as well, and while the question is open.
+    use('two')
+    await act(async () => button('Discard 3 · 3 KB…')!.click())
+    expect(question()).toContain('Discard 2 worktrees?')
+    use('three'); await soon()
+    expect(question()).toContain('Discard 1 worktree?')
+    // What is free again is no part of a question that was asked without it.
+    inUse.splice(1, 1); await soon()
+    expect(question()).toContain('Discard 1 worktree?')
+    use('two')
+    await act(async () => dialogButton('Discard 1')!.click())
+    expect(request.mock.calls.filter(([method]) => method === 'session/discardIgnoredWorktree').map(([, params]) => params.sessionId)).toEqual(['four'])
+    expect(keptSection().textContent).toContain('1 worktree discarded')
+    // One that is let go counts again.
+    inUse.splice(0); await soon()
+    expect(rowOf('Conversation one').textContent).not.toContain('In use')
+  } finally { vi.useRealTimers() }
+})
+
+it('leaves out what came into use between the last look and the press on the question, and closes a question about nothing', async () => {
+  vi.useFakeTimers()
+  try {
+    const inUse: { path: string; usedBy: never[] }[] = []
+    const { request } = await mount([runtime('fake', 'Demo Agent')], { fake: keptRows('one', 'two') }, {}, async (method, params) => method === 'session/discardIgnoredWorktree' ? null : onlyPackages(method, params), { inUse })
+    const sent = () => request.mock.calls.filter(([method]) => method === 'session/discardIgnoredWorktree').map(([, params]) => params.sessionId)
+    await act(async () => button('Discard 2')!.click())
+    inUse.push({ path: '/synthetic/worktrees/one', usedBy: [] })
+    await act(async () => dialogButton('Discard 2')!.click())
+    expect(sent()).toEqual(['two'])
+    expect(keptSection().textContent).toContain('1 worktree discarded')
+    inUse.splice(0); await act(async () => { await vi.advanceTimersByTimeAsync(2_000) })
+    await act(async () => button('Discard 2')!.click())
+    inUse.push({ path: '/synthetic/worktrees/one', usedBy: [] }, { path: '/synthetic/worktrees/two', usedBy: [] })
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_000) })
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull()
+    expect(sent()).toEqual(['two'])
+  } finally { vi.useRealTimers() }
 })
 
 it('says a reason that many have once, with their names', async () => {

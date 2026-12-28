@@ -1247,7 +1247,8 @@ row answers as soon as its folder has been looked into. The
 batch button says "Checking 5 of 40…" until then. One check that hangs holds it for
 five seconds; the others can go then, and the page says which one is left out. Then
 it counts the folders that hold only packages and what a build writes,
-and shows their total size, "at least 28 GB" while some are not measured. It keeps the branches, including their local
+and shows their total size, "at least 28 GB" while some are not measured. A folder that comes into use leaves the number, and an open question,
+within two seconds. It keeps the branches, including their local
 commits. Beside it the page says how many stay and why, the three most common reasons
 first, "10 stay: 5 with an .env, 3
 with uncommitted work, 2 in use"; pressing that shows only those. Each of them

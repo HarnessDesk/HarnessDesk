@@ -1950,6 +1950,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'session/fork': shape({ runtime: isString, sessionId: isString, options: optional(withoutHostOnly(isObject)) }),
   'session/worktreePreview': shape({ runtime: isString, sessionId: isString }),
   'session/restoreWorktree': shape({ runtime: isString, sessionId: isString }),
+  'session/keptWorktreesInUse': shape({}),
   'session/keptWorktreeReview': shape({ runtime: isString, sessionId: isString }),
   'session/worktreesAside': shape({}),
   'session/revealWorktree': shape({ runtime: isString, sessionId: isString }),

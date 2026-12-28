@@ -710,6 +710,12 @@ export class SessionWorktrees {
     return [...found.values()]
   }
 
+  /** What the list counts by, asked again and again: the index and what runs, no look into a folder, and not in the line of what changes one. */
+  keptInUse(): HostResult<'session/keptWorktreesInUse'> {
+    const rows = new Map(this.index.storageWorktrees().filter(row => row.state === 'kept').map(row => [row.path, row]))
+    return [...rows.values()].map(row => ({ path: row.path, usedBy: this.#usedBy(row, false) })).filter(({ usedBy }) => usedBy.length)
+  }
+
   /** A removal that acts on the folder: whose it may be, and the last look at who is in it. */
   #asFolder(record: SessionWorktreeRecord) {
     const ownedBy = this.#folderClaim(record), shared = ownedBy.names.length > 1

@@ -674,6 +674,12 @@ or it cannot be told, and why.
   since, and the second reading of the status when an answer is only shown. Git
   dropping its entries once at the end was not worth it: that is one of the sixteen,
   and a batch cut off in the middle would leave folders Git still lists.
+- **The number counts only what may go now.** A new chat, a terminal or a Team in one of
+  the folders changes nothing in the archive, so the button went on counting it and the
+  batch then reported it as in use. While the list is open the desk is asked every two
+  seconds which folders are in use, and again at the press on the button and on the
+  question. That reads what the desk knows, no folder. An open question loses what came
+  into use and never grows.
 - **What is counted is in one list.** Storage said "40 kept" and Archive said that
   nothing was archived, because Archive lists the conversations of the agents that are
   on the desk, and Storage listed only those of conversations that are gone. Now Archive

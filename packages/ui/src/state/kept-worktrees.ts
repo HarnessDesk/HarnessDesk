@@ -67,6 +67,9 @@ export const stopDiscarding = (store: AppStore): void => {
   if (batch?.running && !batch.stopped) setDiscardBatch(store, { ...batch, stopped: true })
 }
 
+/** The kept worktrees that are in use right now, as far as the desk knows. */
+export const keptInUse = (store: AppStore) => store.transport.request('session/keptWorktreesInUse', {}, { signal: AbortSignal.timeout(5_000) })
+
 /** Asked for at the same time. The desk decides how many of them it works on, by its processors. */
 export const AT_ONCE = 6
 
@@ -78,6 +81,11 @@ export const discardKept = async (store: AppStore, worktrees: readonly KeptWorkt
   const problem = (candidate: KeptWorktree, outcome: DiscardProblem['outcome'], reason: string): void =>
     put({ problems: [...batch.problems, { candidate, outcome, reason }] })
   put({ stopped: false })
+  // One that came into use since the question is not for this batch. The list says by whom.
+  const inUse = new Set(store.getSnapshot().status === 'open' ? (await keptInUse(store).catch(() => [])).map(({ path }) => path) : [])
+  const free = worktrees.filter(({ path }) => !inUse.has(path))
+  if (!free.length) return setDiscardBatch(store, null)
+  put({ worktrees: free })
   /** Not read in time. Each is asked for once more at the end, and only what fails then is a problem. */
   const late: KeptWorktree[] = []
   const work = async (waiting: KeptWorktree[], again = false): Promise<void> => {
@@ -95,7 +103,7 @@ export const discardKept = async (store: AppStore, worktrees: readonly KeptWorkt
     return work(waiting, again)
   }
   const all = (waiting: KeptWorktree[], again?: boolean): Promise<unknown> => Promise.all(Array.from({ length: AT_ONCE }, () => work(waiting, again)))
-  await all([...worktrees])
+  await all([...free])
   if (late.length) {
     // The desk still deletes the files of those that went. Without that beside it, a look has the disk to itself.
     while (!one.batch?.stopped && await store.transport.request('storage/deletionsWaiting', {}).catch(() => 0)) await new Promise(resolve => setTimeout(resolve, 1_000))

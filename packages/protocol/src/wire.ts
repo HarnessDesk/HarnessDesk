@@ -700,6 +700,14 @@ export interface StorageCleanupPreview {
   readonly cleanBytes: number
   readonly inventoryToken: string
 }
+/** A conversation that keeps a kept worktree in use. */
+export interface KeptWorktreeUser {
+  readonly runtime: RuntimeId
+  readonly sessionId: SessionId
+  readonly title: string | null
+  readonly archived: boolean
+  readonly runs?: RunsUnseen
+}
 /** A kept worktree, by a conversation it was kept for. One that several used is there for each. */
 export interface StorageKeptWorktree extends StorageConversation {
   readonly title: string | null
@@ -2339,12 +2347,17 @@ export interface HostMethods {
        * The conversations that keep it in use, by the name the list has for them. One on the lists can be opened; what
        * an `archived` one still runs can be stopped. `runs` is absent while one is only open on it.
        */
-      readonly usedBy: readonly { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly title: string | null; readonly archived: boolean; readonly runs?: RunsUnseen }[]
+      readonly usedBy: readonly KeptWorktreeUser[]
       /** Nothing uses it but terminals that wait at their prompt. `goes`: closing them takes the folder away too, as Archive would. */
       readonly terminal?: { readonly goes: boolean }
       /** Present only when the folder is eligible for batch discard. It says what was seen, and holds until that has changed on the disk. */
       readonly stamp: string | null
     }
+  }
+  /** The kept worktrees that are in use right now, by the rule of the review. It reads no folder and waits for nothing. */
+  'session/keptWorktreesInUse': {
+    params: Record<string, never>
+    result: readonly { readonly path: string; readonly usedBy: readonly KeptWorktreeUser[] }[]
   }
   /** The kept worktrees whose folder could not be put back at `path`, and where each stands. */
   'session/worktreesAside': {

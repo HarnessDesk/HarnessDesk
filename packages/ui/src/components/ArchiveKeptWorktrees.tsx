@@ -6,14 +6,17 @@ import { runsSaid } from '../lib/runs-unseen'
 import { sessionLabel } from '../lib/sessions'
 import { storageSize } from '../lib/storage-size'
 import { useSnapshot, useStore } from '../state/context'
-import { AT_ONCE, discardKept, pointerOf, saidOf, setDiscardBatch, showDiscardBatch, stopDiscarding, useDiscardBatch, type DiscardProblem, type KeptFor, type KeptWorktree } from '../state/kept-worktrees'
+import { AT_ONCE, discardKept, keptInUse, pointerOf, saidOf, setDiscardBatch, showDiscardBatch, stopDiscarding, useDiscardBatch, type DiscardProblem, type KeptFor, type KeptWorktree } from '../state/kept-worktrees'
 
 type Review = HostResult<'session/keptWorktreeReview'>
+type InUse = HostResult<'session/keptWorktreesInUse'>
 const labelOf = (summary: KeptFor) => sessionLabel(summary.title, summary.preview)
 const titleOf = ({ title }: { readonly title: string | null }) => sessionLabel(title, null)
 /** How long one check may hold the button that waits for all of them. */
 const PATIENCE_MS = 5_000
 const FIRST = 2
+/** How often the desk is asked which of them are in use. It knows without looking into a folder. */
+const IN_USE_MS = 2_000
 /** Why one stays, in the words of a count: `5 with an .env`. */
 const usedFor = (runs: Review['usedBy'][number]['runs']): string => !runs ? 'in use' : runs.kind === 'waits' ? 'waiting for your answer' : runs.kind === 'later' ? 'with a message set for later' : 'still running'
 const staysFor = (review: Review | null): string => !review ? 'that could not be read' : review.usedBy.length ? usedFor(review.usedBy[0]!.runs)
@@ -69,7 +72,13 @@ export const ArchiveKeptWorktrees = ({ sessions, active, arrive, onReview, onDis
     steps.current = new Map(next.map(({ path, steps }) => [path, steps]))
     return last.current = namesOf(next) === namesOf(last.current) ? last.current : next
   }, [sessions])
-  const [byPath, setReviews] = useState<ReadonlyMap<string, Review | null>>(new Map())
+  const [reviews, setReviews] = useState<ReadonlyMap<string, Review | null>>(new Map())
+  const [inUse, setInUse] = useState<InUse>([])
+  /** What each folder holds as it was read, and who uses it as it is now. */
+  const byPath = useMemo((): ReadonlyMap<string, Review | null> => {
+    const users = new Map(inUse.map(({ path, usedBy }) => [path, usedBy]))
+    return new Map([...reviews].map(([path, review]) => [path, review && !review.terminal && !review.aside && users.has(path) ? { ...review, usedBy: users.get(path)!, stamp: null } : review]))
+  }, [reviews, inUse])
   const [usage, setUsage] = useState<StorageUsage['worktrees'] | null>(null)
   const sizes = useMemo(() => new Map(usage?.sizes.map(({ path, bytes }) => [path, bytes])), [usage])
   /** Moves when the window comes back: the person may have changed a folder elsewhere. */
@@ -94,6 +103,17 @@ export const ArchiveKeptWorktrees = ({ sessions, active, arrive, onReview, onDis
     window.addEventListener('focus', focus)
     return () => { live = false; off(); window.removeEventListener('focus', focus) }
   }, [active, any, store])
+
+  // A new chat, a terminal or a Team in one of these folders changes nothing in the archive, so the desk is asked.
+  const askInUse = useCallback((): void => {
+    void keptInUse(store).then(rows => setInUse(was => JSON.stringify(was) === JSON.stringify(rows) ? was : rows)).catch(() => {})
+  }, [store])
+  useEffect(() => {
+    if (!active || !any || running) return
+    askInUse()
+    const every = setInterval(askInUse, IN_USE_MS)
+    return () => clearInterval(every)
+  }, [active, any, running, sessions, askInUse])
 
   const here = useRef<HTMLElement>(null), action = useRef<HTMLButtonElement>(null), ended = useRef<HTMLParagraphElement>(null), arrived = useRef(false)
   useEffect(() => {
@@ -176,9 +196,29 @@ export const ArchiveKeptWorktrees = ({ sessions, active, arrive, onReview, onDis
     return () => { lifetime.abort(); for (const path of open) readAt.current.delete(path) }
   }, [sessions]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // One that came into use is read again, and so is one that was let go: something may have been left in it.
+  useEffect(() => {
+    if (!active) return
+    const lifetime = new AbortController(), users = new Set(inUse.map(({ path }) => path))
+    for (const row of kept) {
+      const review = known.current.get(row.path)
+      if (review && !held.has(row.path) && (users.has(row.path) ? review.stamp : review.usedBy.length || review.terminal)) void look(row, lifetime.signal)
+    }
+    return () => lifetime.abort()
+  }, [inUse]) // eslint-disable-line react-hooks/exhaustive-deps
+
   useEffect(() => {
     if (!active) setConfirmed(null)
   }, [active])
+
+  // An open question loses what may not go any more. It never grows: that would be another question.
+  useEffect(() => {
+    const may = new Set(kept.filter(({ path }) => byPath.get(path)?.stamp).map(({ path }) => path))
+    setConfirmed(was => {
+      const left = was?.filter(({ path }) => may.has(path))
+      return !left || left.length === was!.length ? was : left.length ? left : null
+    })
+  }, [byPath, kept])
 
   const discarded = batch?.discarded
   useEffect(() => { if (discarded?.size) onDiscarded(discarded) }, [discarded, onDiscarded])
@@ -240,7 +280,7 @@ export const ArchiveKeptWorktrees = ({ sessions, active, arrive, onReview, onDis
       {(running || looking || candidates.length > 0) && <Button ref={action} variant="outline" size="sm" focusableWhenDisabled
         disabled={running ? batch.stopped : looking || result?.problems.some(problem => problem.outcome === 'checking')}
         title={running ? 'The folders in hand are finished first' : undefined}
-        onClick={() => running ? stopDiscarding(store) : setConfirmed(candidates)}>
+        onClick={() => { if (running) stopDiscarding(store); else { askInUse(); setConfirmed(candidates) } }}>
         {running ? batch.stopped ? 'Stopping…' : 'Stop' : looking ? `Checking ${looked} of ${kept.length}…`
           : `Discard ${candidates.length}${amountOf(candidates)}…`}
       </Button>}
