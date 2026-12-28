@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { access, mkdtemp, realpath, rm, writeFile, mkdir, symlink, lstat } from 'node:fs/promises'
+import { access, readFile, mkdtemp, realpath, rm, writeFile, mkdir, symlink, lstat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, delimiter, dirname, join } from 'node:path'
 import { test } from 'node:test'
@@ -307,6 +307,26 @@ test('a file edited again after the review keeps its worktree, whatever kind of 
   for (const row of result.refused) assert.match(row.reason, /changed since you looked/)
   // Shown again, it goes.
   assert.equal((await cleanup(await preview(), true)).removed, 6)
+})
+
+test('a file put in the build output after the review keeps the worktree', async t => {
+  const { create, preview, cleanup, repo } = await fixture(t)
+  await writeFile(join(repo, '.git', 'info', 'exclude'), 'dist/\n')
+  const paths = new Map<string, string>()
+  for (const what of ['new', 'edited', 'left alone']) {
+    const { tree } = await create(`Output ${what}`)
+    await writeFile(join(tree.path, 'package.json'), '{}')
+    await mkdir(join(tree.path, 'dist', 'deep'), { recursive: true }); await writeFile(join(tree.path, 'dist', 'deep', 'index.js'), 'one')
+    paths.set(what, tree.path)
+  }
+  const shown = await preview()
+  await writeFile(join(paths.get('new')!, 'dist', 'deep', 'report.md'), 'mine')
+  await writeFile(join(paths.get('edited')!, 'dist', 'deep', 'index.js'), 'two')
+  const result = await cleanup(shown, true)
+  assert.deepEqual([await exists(paths.get('new')!), await exists(paths.get('edited')!), await exists(paths.get('left alone')!)], [true, true, false])
+  assert.equal(await readFile(join(paths.get('new')!, 'dist', 'deep', 'report.md'), 'utf8'), 'mine')
+  assert.equal(result.removed, 1)
+  for (const row of result.refused) assert.match(row.reason, /changed since you looked/)
 })
 
 test('a shown non-clean checkout is not selected without discard even if it becomes clean', async t => {

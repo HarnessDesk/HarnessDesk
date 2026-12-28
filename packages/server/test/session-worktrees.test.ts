@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { cp, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile, access, mkdir } from 'node:fs/promises'
+import { cp, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile, access, mkdir, utimes } from 'node:fs/promises'
 import { symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, delimiter, dirname, join, resolve } from 'node:path'
@@ -86,6 +86,25 @@ test('deleting a test conversation takes its checkout along', async t => {
   assert.equal(await exists(session.cwd), true)
   await host.call('session/delete', { runtime: runtime.info.id, sessionId: session.id })
   assert.equal(await exists(session.cwd), false)
+})
+
+test('Undo keeps a folder that a cut-off put-back left and the person has worked in since', async t => {
+  for (const repaired of [true, false]) await t.test(repaired ? 'repaired' : 'still half there', async t => {
+    const { host, pointer, tree, repo } = await fixture(t)
+    await host.call('session/archive', { ...pointer, archived: true })
+    assert.equal(await exists(tree.path), false)
+    // A computer that went down in the middle of Undo, some minutes ago.
+    git(repo, 'worktree', 'add', '-q', tree.path, tree.branch!)
+    const entry = git(tree.path, 'rev-parse', '--path-format=absolute', '--git-dir'), locked = join(entry, 'locked'), past = new Date(Date.now() - 4 * 60_000)
+    await writeFile(locked, 'initializing'); await utimes(locked, past, past)
+    if (!repaired) await rm(join(entry, 'index'))
+    await writeFile(join(tree.path, 'tracked.txt'), 'an afternoon of work\n'); await writeFile(join(tree.path, 'notes.md'), 'mine')
+    const answer = host.call('session/archive', { ...pointer, archived: false })
+    if (repaired) await answer
+    else await assert.rejects(answer, /was put back only in part, and it stays as it is, because it has changes that are not committed: notes\.md and tracked\.txt\./)
+    assert.equal(await readFile(join(tree.path, 'tracked.txt'), 'utf8'), 'an afternoon of work\n')
+    assert.equal(await readFile(join(tree.path, 'notes.md'), 'utf8'), 'mine')
+  })
 })
 
 async function detachCommit(path: string) {
@@ -902,8 +921,8 @@ describe('conversation-owned worktrees', { concurrency: 4 }, () => {
       const index = new SessionIndex(join(home, 'sessions.sqlite'))
       try {
         const trees = new SessionWorktrees(index, home, () => false, () => false, (path, options) => remove(path, { ...options,
-          verifyRemoval: async entry => {
-            await options.verifyRemoval?.(entry)
+          verifyRemoval: async (entry, at) => {
+            await options.verifyRemoval?.(entry, at)
             reads++
             if (when === 'after the last read' && reads === 1) await writeFile(file, another)
           } }))
@@ -1211,6 +1230,8 @@ test('batch discard leaves a checkout whose HEAD or branch changes during the fi
 
     const change = move === 'detach' ? ['update-ref', '--no-deref', 'HEAD', head]
       : move === 'switch' ? ['symbolic-ref', 'HEAD', 'refs/heads/alternate'] : ['update-ref', 'HEAD', next]
+    // By its path nothing reaches the folder during the look. Through the project's own Git folder something still can.
+    const entry = git(tree.path, 'rev-parse', '--path-format=absolute', '--git-dir')
     const gitBinary = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
     const shim = join(root, 'git-shim')
     await mkdir(shim)
@@ -1219,7 +1240,7 @@ const { spawnSync } = require('node:child_process')
 const git = ${JSON.stringify(gitBinary)}
 const args = process.argv.slice(2)
 if (args.includes('--ignored=matching')) {
-  const moved = spawnSync(git, ${JSON.stringify(['-C', tree.path, ...change])}, { stdio: 'inherit' })
+  const moved = spawnSync(git, ${JSON.stringify([`--git-dir=${entry}`, ...change])}, { stdio: 'inherit' })
   if (moved.status !== 0) process.exit(moved.status ?? 1)
 }
 const called = spawnSync(git, args, { stdio: 'inherit' })

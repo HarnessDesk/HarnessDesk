@@ -92,8 +92,8 @@ export const worktreeMethods = {
     const removed = await ctx.worktrees.remove(target, {
       force: params.force,
       assertUnused,
-      reviewedInventory: async (path) => {
-        const held = await inventory(path, { allChanges: true })
+      reviewedInventory: async ({ folder, entry }) => {
+        const held = await inventory(folder, { allChanges: true, entry })
         if (params.expect === undefined) {
           if (params.force || held.changeCount > 0 || held.ignoredCount > 0) {
             throw new Error('Reload the window and try again.')

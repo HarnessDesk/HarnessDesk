@@ -1,11 +1,12 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
-import { access, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { access, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 
 import { HARDENED_GIT_CONFIG, automaticMutationConfig } from './git-hardening.js'
 import { parsePorcelain, type PorcelainEntry } from './porcelain.js'
+import { gitLink, type Checkout } from './worktree-entry.js'
 
 const execute = promisify(execFile)
 const commandAt = (args: readonly string[]): number => {
@@ -21,6 +22,14 @@ interface ReadOptions {
   readonly signal?: AbortSignal
   readonly killSignal?: NodeJS.Signals
   readonly env?: NodeJS.ProcessEnv
+  /**
+   * Git's own folder for the checkout in `cwd`, when the caller knows it. Git
+   * then looks for neither: a folder that was renamed is not written into its
+   * entry, and no setting (`core.worktree`) puts another folder in its place.
+   * Such a read decides about a removal, so a warning is a failure: Git warns
+   * about a folder it may not open, leaves it out, and reports success.
+   */
+  readonly entry?: string
 }
 /** Apply the requested abort signal even when execFile uses killSignal only for its own timeout. */
 const exec = (file: string, args: readonly string[], options: ReadOptions & { readonly cwd?: string }) => {
@@ -62,6 +71,8 @@ interface View {
   readonly trusted: Trusted
   /** One command, its output held and bounded by the caller's `maxBuffer`. */
   run(args: readonly string[], input?: string, env?: NodeJS.ProcessEnv): Promise<Output>
+  /** The same command for a caller that starts Git itself. */
+  command(args: readonly string[]): { readonly argv: readonly string[]; readonly env: NodeJS.ProcessEnv }
   /**
    * One command whose output is handed over as it arrives and never held, so
    * none of it counts against `maxBuffer`. That limit bounds what the host
@@ -73,6 +84,10 @@ interface View {
 
 const STDERR_KEPT = 64 * 1024
 
+/** A successful command that warned did not read everything. */
+export class GitWarning extends Error {}
+const refuseWarning = (stderr: string): void => { if (stderr.trim()) throw new GitWarning(stderr.trim()) }
+
 /**
  * Start git, and settle at its `close` the way `exec` does: quietly after a
  * clean exit, otherwise with an error that carries the exit `code`, or `killed`
@@ -81,7 +96,7 @@ const STDERR_KEPT = 64 * 1024
  */
 const launch = (
   argv: readonly string[],
-  limits: { readonly env: NodeJS.ProcessEnv; readonly timeout: number; readonly signal?: AbortSignal; readonly killSignal?: NodeJS.Signals },
+  limits: { readonly env: NodeJS.ProcessEnv; readonly timeout: number; readonly signal?: AbortSignal; readonly killSignal?: NodeJS.Signals; readonly strict?: boolean },
   stdin: { readonly mode: 'ignore' | 'pipe'; readonly input?: string | Buffer },
   onData?: ChunkReader,
 ): { readonly child: ChildProcess; readonly closed: Promise<void> } => {
@@ -107,6 +122,7 @@ const launch = (
     if (code !== 0) {
       throw Object.assign(new Error(`Command failed: git ${argv.join(' ')}\n${stderr}`), { code, signal, killed: child.killed, stderr })
     }
+    if (limits.strict) refuseWarning(stderr)
   })
   if (stdin.mode === 'pipe') {
     child.stdin!.on('error', () => {}) // the process result owns a refusal
@@ -197,6 +213,7 @@ const userFilters = async (cwd: string, options: ReadOptions): Promise<Trusted> 
   const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(source).filter(([key]) =>
     !key.startsWith('GIT_') || key === 'GIT_CONFIG_GLOBAL' || key === 'GIT_CONFIG_SYSTEM'))
   env['LC_ALL'] = 'C' // the wording of an absent file below
+  if (options.entry) Object.assign(env, { GIT_DIR: options.entry, GIT_WORK_TREE: cwd })
   const settings: Trusted['settings'][number][] = []
   for (const scope of ['--system', '--global']) {
     // `--system` reads its file whatever GIT_CONFIG_NOSYSTEM says, so the switch is honoured here.
@@ -204,7 +221,7 @@ const userFilters = async (cwd: string, options: ReadOptions): Promise<Trusted> 
     let listed: string
     try {
       listed = (await exec('git', [...HARDENED_GIT_CONFIG, 'config', scope, '--null', '--list', '--includes'], {
-        cwd, env, signal: options.signal, killSignal: options.killSignal,
+        cwd: options.entry ?? cwd, env, signal: options.signal, killSignal: options.killSignal,
         timeout: options.timeout ?? 20_000, maxBuffer: options.maxBuffer ?? 32 * 1024 * 1024,
       })).stdout
     } catch (error) {
@@ -247,6 +264,21 @@ const trustedConfig = (trusted: Trusted, materialize: boolean): string => {
   return materialize ? kept : kept + [...names].map((name) => entryOf(`filter.${name}.required`, 'false')).join('')
 }
 
+/** Where a checkout's own Git folder is, read from the checkout as Git would. */
+export const gitDirOf = async (folder: string): Promise<string> => {
+  const file = join(folder, '.git')
+  return (await lstat(file)).isDirectory() ? file : gitLink(file, await readFile(file, 'utf8'))
+}
+
+/** The folder a worktree's entry shares with its repository. Any other checkout has only its own. */
+const commonDirOf = async (entry: string): Promise<string> => {
+  const named = await readFile(join(entry, 'commondir'), 'utf8').catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return ''
+    throw error
+  })
+  return resolve(entry, named.replace(/\r?\n$/, ''))
+}
+
 /**
  * Share repository data, never its configuration. A private Git directory
  * keeps refs, objects and the index readable without consulting config again.
@@ -262,18 +294,20 @@ const withView = async <T>(
   cwd: string, options: ReadOptions, consume: (view: View) => Promise<T>,
   via: { readonly trusted?: Trusted; readonly materialize?: boolean } = {},
 ): Promise<T> => {
-  const original = (args: readonly string[]) => exec('git', ['-C', cwd, ...HARDENED_GIT_CONFIG, ...args], {
+  const { entry } = options
+  const original = (args: readonly string[]) => exec('git', [
+    ...(entry ? ['-C', entry, `--git-dir=${entry}`, `--work-tree=${cwd}`] : ['-C', cwd]), ...HARDENED_GIT_CONFIG, ...args,
+  ], {
     ...options, timeout: options.timeout ?? 20_000, maxBuffer: options.maxBuffer ?? 32 * 1024 * 1024,
   })
-  const [[root, dir, common, listed], trusted] = await Promise.all([
-    Promise.all([
-      ...['--show-toplevel', '--git-dir', '--git-common-dir'].map(async flag =>
-        (await original(['rev-parse', '--path-format=absolute', flag])).stdout.replace(/\n$/, '')),
-      original(['config', '--null', '--list', '--includes']).then(result => result.stdout),
-    ]),
+  const [[root, dir, common], listed, trusted] = await Promise.all([
+    entry ? Promise.all([realpath(cwd), entry, commonDirOf(entry)])
+      : Promise.all(['--show-toplevel', '--git-dir', '--git-common-dir'].map(async flag =>
+        (await original(['rev-parse', '--path-format=absolute', flag])).stdout.replace(/\n$/, ''))),
+    original(['config', '--null', '--list', '--includes']).then(result => result.stdout),
     via.trusted ?? userFilters(cwd, options),
   ])
-  const settings = settingsOf(listed!)
+  const settings = settingsOf(listed)
   const config = sanitizedConfig(settings) + trustedConfig(trusted, via.materialize === true)
   const home = await mkdtemp(join(tmpdir(), 'hd-git-read-'))
   try {
@@ -298,10 +332,12 @@ const withView = async <T>(
       ...(options.env?.GIT_INDEX_FILE ? { GIT_INDEX_FILE: options.env.GIT_INDEX_FILE } : {}),
     })
     const argv = (args: readonly string[]) => [
-      '-C', cwd, `--git-dir=${home}`, `--work-tree=${root}`, ...HARDENED_GIT_CONFIG, '-c', 'core.bare=false', ...args,
+      '-C', cwd, `--git-dir=${home}`, `--work-tree=${root}`, ...HARDENED_GIT_CONFIG, '-c', 'core.bare=false',
+      // Kept for the folder's old name, Git warns that it cannot use it.
+      ...(entry ? ['-c', 'core.untrackedCache=false'] : []), ...args,
     ]
     const timeout = options.timeout ?? 20_000
-    return await consume({ root: root!, gitDir: dir!, settings, trusted, run: async (args, input, extra) => {
+    return await consume({ root: root!, gitDir: dir!, settings, trusted, command: args => ({ argv: argv(args), env }), run: async (args, input, extra) => {
       const pending = exec('git', argv(args), {
         ...options, env: extra ? { ...env, ...extra } : env, timeout, maxBuffer: options.maxBuffer ?? 32 * 1024 * 1024,
       })
@@ -311,9 +347,13 @@ const withView = async <T>(
         pending.child.stdin?.end(input)
       }
       // Keep the private view until an aborted process has finished writing.
-      try { return await pending } finally { await closed }
+      try {
+        const output = await pending
+        if (entry) refuseWarning(output.stderr)
+        return output
+      } finally { await closed }
     }, stream: async (args, onData, streamOptions = {}) => {
-      const limits = { env: streamOptions.env ? { ...env, ...streamOptions.env } : env, timeout, signal: options.signal, killSignal: options.killSignal }
+      const limits = { env: streamOptions.env ? { ...env, ...streamOptions.env } : env, timeout, signal: options.signal, killSignal: options.killSignal, strict: entry !== undefined }
       const piped = streamOptions.feed !== undefined || streamOptions.input !== undefined
       const reader = launch(argv(args), limits, { mode: piped ? 'pipe' : 'ignore', input: streamOptions.input }, onData)
       const writer = streamOptions.feed ? launch(argv(streamOptions.feed), limits, { mode: 'ignore' }) : undefined
@@ -522,7 +562,7 @@ const statusInView = async (view: View, args: readonly string[], options: ReadOp
       }
       const child = join(view.root, path)
       if (!await access(join(child, '.git')).then(() => true, () => false)) continue
-      const changed = await withView(child, options, async childView => {
+      const changed = await withView(child, options.entry ? { ...options, entry: await gitDirOf(child) } : options, async childView => {
         if (await realpath(childView.root) !== await realpath(child)) throw new Error('The submodule checkout root changed.')
         const head = (await childView.run(['rev-parse', '--verify', 'HEAD'])).stdout.trim()
         if (head !== indexed) return true
@@ -555,9 +595,35 @@ export const readGit = async (cwd: string, args: readonly string[], options: Rea
     flags.splice(command + 1, 0, '--ignore-submodules=dirty', '--submodule=short', '--no-ext-diff', '--no-textconv')
     return view.run(flags)
   })
+  if (options.entry) return withView(cwd, options, view => view.run(args))
   return exec('git', ['-C', cwd, ...await automaticMutationConfig(cwd, args, options), ...args], {
     ...options, timeout: options.timeout ?? 20_000, maxBuffer: options.maxBuffer ?? 32 * 1024 * 1024,
   })
+}
+
+/** Several reads of one checkout whose Git folder is known, over one private view. */
+export interface CheckoutReader {
+  readonly root: string
+  readonly gitDir: string
+  /** The output of one command. A status looks into submodules as `readGit` does. */
+  run(args: readonly string[]): Promise<string>
+  fields(args: readonly string[], onField: (field: string) => void): Promise<void>
+  stream(args: readonly string[], onData: ChunkReader): Promise<void>
+  command: View['command']
+}
+
+export const readCheckout = <T>({ folder, entry }: Checkout, options: Omit<ReadOptions, 'entry'>, work: (git: CheckoutReader) => Promise<T>): Promise<T> => {
+  const own = { ...options, entry }
+  return withView(folder, own, view => work({
+    root: view.root, gitDir: view.gitDir, command: view.command,
+    run: async args => (args[commandAt(args)] === 'status' ? await statusInView(view, args, own, new Set()) : await view.run(args)).stdout,
+    fields: async (args, onField) => {
+      const fields = nulFields(field => onField(field.toString('utf8')))
+      await view.stream(args, fields.push)
+      if (!fields.ended()) throw new Error('Git ended its listing in the middle of a record.')
+    },
+    stream: (args, onData) => view.stream(args, onData),
+  }))
 }
 
 /** Read a NUL-delimited listing one field at a time. Status callers supply explicit submodule handling. */

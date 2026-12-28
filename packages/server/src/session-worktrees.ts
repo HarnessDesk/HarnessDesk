@@ -416,14 +416,13 @@ export class SessionWorktrees {
           const pending = await changes(row.path)
           const dirty = pending.modified > 0 || pending.untracked > 0 || pending.ignoredCount > 0
           if (dirty && (approved.clean || !params.includeDirty)) { kept++; continue }
-          // What goes is what was shown, to the last edit: asked now, and again as the last look at the files.
-          const asShown = async (): Promise<void> => {
-            if (await worktreeKey(row.path) !== approved.key) throw new Error('The worktree changed since you looked. Review it again.')
-          }
-          if (dirty) await asShown()
           // Count what actually goes now, never the earlier size estimate.
           const bytes = await diskBytes(row.path)
-          const result = await this.removeWorktree(row.path, { stateDir: this.stateDir, keepDetached: true, verifyRemoval: asShown,
+          const result = await this.removeWorktree(row.path, { stateDir: this.stateDir, keepDetached: true,
+            // What goes is what was shown, to the last edit.
+            verifyRemoval: async (_entry, at) => {
+              if (await worktreeKey(at) !== approved.key) throw new Error('The worktree changed since you looked. Review it again.')
+            },
             ...(dirty ? { force: true } : { onlyOutput: true }),
             ownedBy: this.#claim(row),
             assertUnused: target => {
@@ -687,8 +686,8 @@ export class SessionWorktrees {
       this.#archiveReviews.delete(key)
       const { ownedBy, assertUnused } = this.#asFolder(record)
       const removed = await this.removeWorktree(record.path, { stateDir: this.stateDir, keepDetached: true, onlyOutput: true, ownedBy,
-        verifyRemoval: async entry => {
-          const identity = await lstat(entry.path, { bigint: true })
+        verifyRemoval: async (entry, at) => {
+          const identity = await lstat(at.folder, { bigint: true })
           if (JSON.stringify([entry.path, String(identity.dev), String(identity.ino), entry.head, entry.branch]) !== approved.state) {
             throw new Error('The worktree changed. Review it again.')
           }
@@ -738,8 +737,8 @@ export class SessionWorktrees {
       // Discard and confirmed dirty Storage cleanup are the two lifecycle paths that force removal.
       const removed = await this.removeWorktree(record.path, { stateDir: this.stateDir, force: true, keepDetached: true,
         ownedBy: this.#claim(record),
-        verifyRemoval: async entry => {
-          if ((await inventory(entry.path, { exactIgnored: true })).stateId !== approved.inventory) throw new Error('The worktree changed. Review it again before discarding.')
+        verifyRemoval: async (_entry, at) => {
+          if ((await inventory(at.folder, { exactIgnored: true, entry: at.entry })).stateId !== approved.inventory) throw new Error('The worktree changed. Review it again before discarding.')
         },
         assertUnused: target => { this.#assertUnused(this.#kept(runtime, id).path, target) } })
       this.index.worktreeState(record.path, 'removed', removed.branch)

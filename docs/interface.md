@@ -1191,6 +1191,7 @@ accepts. A branch always stays. When packages went too, the notice says "Its
 worktree was removed with its packages and build output; the branch stays", and
 Undo brings the worktree back without them. Uncommitted work, a file Git ignores
 that is not packages or build output (an `.env`, a log, a folder of pictures), a
+key or settings file inside build output, a
 detached checkout or another active conversation keeps the checkout, and the
 notice names the files. What cannot be read keeps it too, with the reason.
 
@@ -1228,8 +1229,13 @@ was moved, it points to Git's worktree repair, which joins the two again.
 Returning to the conversation puts the worktree back from its branch; if the
 branch is gone, it opens in the main checkout and says so. A return that is cut
 off leaves nothing half there, says why in one sentence and can be tried again.
+When the computer went down in the middle, the next return clears what was left
+first. If somebody has put something in that folder since, it stays, and the
+message names what is in it.
 
-**A worktree is whole or gone.** A removal answers as soon as the folder is out
+**A worktree is whole or gone.** For the last look its folder is moved aside, so
+nothing can be saved there unseen; with anything of yours in it, it is back at
+its place a moment later and the message names what was found. A removal answers as soon as the folder is out
 of the way and Git has let go of it; its files are deleted after that, however
 long it takes. When Git refuses, the folder is put back and the message says so.
 Closing HarnessDesk in the middle is safe: the next start finishes the removal

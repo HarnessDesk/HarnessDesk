@@ -294,8 +294,14 @@ or it cannot be told, and why.
 - **Everything else is the person's own**, and is named: `.env`, logs, a folder
   of pictures, any name we do not know.
 - **Build output is read through.** An `.env*`, a key or certificate, a
-  database, a repository, an installer or an archive inside it is the person's
-  own. `node_modules` is looked at on top only, for a repository, a patch being
+  database or a copy of one (`.bak`, `.old`), a repository, an installer or an
+  archive inside it is the person's own. So is a file with env, key, secret,
+  token or credential as a word of its name (`prod.env`, `api-token.txt`), or in
+  a folder named so, and a `.md` or `.txt` directly in `.venv`. Code named after
+  what it does is not (`token.js`, `env.d.ts`, what Cargo names after the crate
+  `env_logger`), nor the compressed copy a web build makes of a page or script
+  (`index.js.gz`): with those on the list many projects would keep every
+  worktree. `node_modules` is looked at on top only, for a repository, a patch being
   written (`.pnpm_patches`) and files put there. Two kinds of file with such a
   name are shown to be a tool's: the database and entitlements a Swift build
   writes for itself, at the exact places it writes them, and a file in `.venv`
@@ -303,15 +309,19 @@ or it cannot be told, and why.
   no `.build` and no `.venv` would ever count.
 - **What Git keeps quiet about is asked for**: a repository inside a tracked
   folder, files in a submodule's folder, a file Git was told not to look at.
-- **Not known means own.** A read that fails, a list cut short, or twenty
-  seconds gone: the folder stays and says why. Links are never followed. A
+- **Not known means own.** A read that fails, a list cut short, a warning from
+  Git, or twenty seconds gone: the folder stays and says why. Of a folder it may
+  not open Git only warns, leaves it out and reports success. Links are never followed. A
   linked `node_modules` or `dist` is only a link, and only the link goes.
 - **Why it is quick.** Git answers folder by folder (`status --ignored`), so the
   files of `node_modules` are not listed. That list, and a size for every file
   in it, was the wait of ten seconds and more.
 
-- **Asked again right before the folder goes.** An answer given to a list or a
-  question is only for showing. The removal reads the folder itself, last.
+- **Asked again when the folder has been moved aside** (the next section). An
+  answer given to a list or a question is only for showing.
+- **Git is told what to read**: this folder, and its own entry for it. It finds
+  neither itself, so no setting (`core.worktree`) can have another folder judged
+  in its place.
 - **What still runs keeps the folder.** A turn at work, or a terminal that runs
   something, is said in the archive's notice with Stop beside Undo, because the
   row and the pane are gone and nothing else shows it. A terminal at its prompt
@@ -325,7 +335,9 @@ or it cannot be told, and why.
   the rest, Stop ends it after the folder in hand, and closing HarnessDesk leaves
   each folder whole or gone.
 
-**The known limits:** an `.env` put deep inside `node_modules` is not seen. What a
+**The known limits:** an `.env` put deep inside `node_modules` is not seen, and
+neither is a change somebody made by hand to a file in an installed package. Both
+go with the packages. A change to keep belongs in a patch file in the project. What a
 terminal runs is read from the system's list of processes. Where that says
 nothing, on Windows for one, an open terminal counts as one that runs something.
 
@@ -342,35 +354,55 @@ same. Putting a worktree back ran into the same limit and showed six thousand
 characters of Git's progress.
 
 - **One way for every removal** (`worktree-removal.ts`): Archive, the batch,
-  Discard, Remove, Storage, Bring back and a check's own checkout. After the last
-  check the folder is renamed, in one step, to a name of ours beside it. Git then
-  drops its entry, which it does for a folder that is not there. Only then are
-  the files deleted, without a limit, one folder at a time. The person's answer
-  comes before that last part.
-- **It goes back when Git refuses**, and the message says so. When the rename
-  itself fails (a folder in use on Windows), nothing was touched.
-- **What was cut off is finished at the next start**, before anything looks at
-  these folders. A renamed folder whose entry is gone is deleted. One whose entry
-  still names the old path gets its old name back. Only names of ours, directly in
-  our own worktrees folder, never a link. While the project is away, or something
-  else stands at the old path, it stays.
-- **No Git command runs in the renamed folder.** Some versions of Git write the
-  folder they are run in into their entry. If that happened, the start puts it
+  Discard, Remove, Storage, Bring back, a put-back that was cut off and a check's
+  own checkout. The folder is renamed, in one step, to a name of ours beside it
+  (`.hd-checking-…`). Then comes the look that decides. With nothing of the
+  person's in it, it gets its second name (`.hd-removing-…`), and Git drops its
+  entry, which it does for a folder that is not there. Only then are the files
+  deleted, without a limit, one folder at a time. The person's answer comes
+  before that last part.
+- **Renamed first, looked at after.** The first version looked and then renamed,
+  and an edit saved in between went with the folder. Going through build output
+  can take seconds, so that happened in three of five tries. After the rename a
+  program that saves by the old path is told that it failed. One that still has
+  the file open, or works inside the folder, writes into it, and the look sees
+  that, because Git's status is its last step. What such a program writes after
+  the look goes, as it does with any deleted folder. The look is the same one
+  the list or the question had, not a smaller one. What would be refused
+  anyway is refused before the rename, so that a folder that stays does not move.
+- **It goes back when anything is found, or Git refuses**, and the message says so.
+  When the rename itself fails (a folder in use on Windows), nothing was touched.
+  Where a program has made the old folder again meanwhile, that one is left alone.
+- **What was cut off is settled at the next start**, before anything looks at
+  these folders. Only a folder with the second name was judged, so only that one
+  is ever deleted, and only when its entry is gone. Every other gets its own
+  name back, also when Git no longer knows it. Only names of ours, directly in
+  our own worktrees folder, never a link.
+- **Its entry is locked while it is looked at**, because `git worktree prune`,
+  which Git also runs itself, drops every entry whose folder is missing.
+- **No Git command finds the renamed folder itself.** Some versions of Git write
+  the folder they are run in into their entry. If that happened, the start puts it
   right.
-- **A folder that is half gone is the person's**, unless our own record in Git's
-  entry says a removal had begun. Folders left half gone before this change have
-  no such record, so they stay and are listed.
+- **A folder that is half gone is the person's.** For one day our own record in
+  Git's entry said that a removal had begun, and that missing files were our
+  work. Since the rename nothing of ours leaves a folder half gone, so the record
+  could only be wrong: killed right after writing it, the desk took the person's
+  later deletions for its own.
 - **A checkout made by the person** is not renamed. Git removes it where it is
   and is given all the time it needs.
 - **Putting back has the limit that creating has**, three minutes. One that is cut
   off leaves nothing and can be tried again, and the person reads one sentence.
+  What it left is only cleared away when it is proved to hold nothing else: files
+  as their commit has them, or the beginning of one. With anything more the
+  folder stays. Once the person has finished the checkout it is used as it is.
 
 This changes one choice of 2026-12-27, which rejected moving folders aside
 because it reports as gone what still fills the disk. The files are already being
 deleted when the answer comes, and a folder that is whole or gone is worth more
 than a number that is right a minute sooner.
 
-**The rule: a worktree is whole or gone. Nothing may leave one half there.**
+**The rule: a worktree is whole or gone, and nothing goes that was not looked at
+after the last moment somebody could write there by its path.**
 
 ## A worktree merges back into the branch it started from — 2026-12-15
 
@@ -1294,7 +1326,7 @@ untracked and ignored inventory before including those checkouts. Confirmation
 is bound to a host-held token over the non-clean inventories. The host recomputes
 eligibility and inventory immediately before removal and checks ownership again
 at the existing Git mutation boundary. A newly dirty tree stays; an inventory
-changed since review is refused. A refusal on one checkout does not stop the rest,
+changed since review is refused, a file put in build output included. A refusal on one checkout does not stop the rest,
 and its reason stays in the result dialog. No worktree is removed in the background,
 no unmanaged checkout is removed, and no branch or conversation is deleted.
 

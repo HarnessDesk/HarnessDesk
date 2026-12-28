@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, symlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync, writeSync } from 'node:fs'
 import fsPromises from 'node:fs/promises'
 import { delimiter, dirname, join } from 'node:path'
 import { test } from 'node:test'
 
-import { list, putBack, remove, restore, Worktrees } from '../src/worktree.js'
+import { bringHome, clearHalfRestored, list, putBack, remove, restore, Worktrees } from '../src/worktree.js'
 import { finishRemovals, removalsSettled } from '../src/worktree-removal.js'
 import { worktreeContents } from '../src/worktree-contents.js'
 import { tempDir } from './scratch.js'
@@ -207,16 +207,189 @@ test('a folder set aside whose new name Git has written down is not lost', async
   assert.equal(git(repo, 'worktree', 'list', '--porcelain').includes(`worktree ${tree.path}\n`), true)
 })
 
-test('a folder that was half gone counts as empty only when a removal of ours had begun', async t => {
-  const { repo, tree } = await fixture(t)
+test('deleted files are always the person’s, also after a removal that was cut off before it began', async t => {
+  const { repo, state, tree } = await fixture(t)
+  const killed = spawnSync(process.execPath, ['--input-type=module', '--eval', `
+    import fs from 'node:fs'
+    import { syncBuiltinESMExports } from 'node:module'
+    fs.renameSync = () => process.kill(process.pid, 'SIGKILL')
+    syncBuiltinESMExports()
+    const { remove } = await import('${new URL('../src/worktree.js', import.meta.url).href}')
+    await remove(${JSON.stringify(tree.path)}, { stateDir: ${JSON.stringify(state)}, onlyOutput: true })`])
+  assert.equal(killed.signal, 'SIGKILL')
+  await finishRemovals(state)
+  unlinkSync(join(tree.path, 'src', '1.txt'))
+  assert.deepEqual((await worktreeContents(tree.path)).changed, ['src/1.txt'])
+  await assert.rejects(remove(tree.path, { stateDir: state, onlyOutput: true }), /it has changes that are not committed: src\/1\.txt/)
+  assert.equal(git(repo, 'worktree', 'list', '--porcelain').includes(tree.path), true)
+})
+
+const PERSON = 'an hour of work\n'
+/** The ways a removal is asked for that must not take an edit saved after everything was looked at. */
+const UNFORCED = { 'nobody is asked': { onlyOutput: true }, 'Remove, not forced': {} } as const
+
+test('an edit saved between the look and the rename stays, and the folder with it', async t => {
+  for (const [way, options] of Object.entries(UNFORCED)) await t.test(way, async t => {
+    const { state, tree, names, listed } = await fixture(t), file = join(tree.path, 'src', '1.txt')
+    let asked = 0
+    await assert.rejects(remove(tree.path, { ...options, stateDir: state, assertUnused: () => { if (!asked++) writeFileSync(file, PERSON) } }),
+      way === 'nobody is asked' ? /it has changes that are not committed: src\/1\.txt/ : (error: Error) => error.name === 'WorktreeDirtyError')
+    assert.equal(readFileSync(file, 'utf8'), PERSON)
+    assert.deepEqual(names(), ['task'])
+    assert.equal(listed(), true)
+  })
+})
+
+test('a program that still has a file open, and saves while it is looked at, keeps the folder', async t => {
+  const { state, tree, names } = await fixture(t), file = join(tree.path, 'src', '1.txt')
   mkdirSync(join(tree.path, 'node_modules')); writeFileSync(join(tree.path, 'node_modules', 'a.js'), 'a')
-  for (let at = 0; at < 300; at++) await fsPromises.rm(join(tree.path, 'src', `${at}.txt`))
-  await fsPromises.rm(join(tree.path, 'package.json'))
-  assert.equal((await worktreeContents(tree.path)).holds, 'own', 'without a record the deletions are the person’s')
-  writeFileSync(join(repo, '.git', 'worktrees', 'task', 'harnessdesk-removing'), '')
-  assert.equal((await worktreeContents(tree.path)).holds, 'output')
-  writeFileSync(join(tree.path, 'src', '399.txt'), 'edited')
-  assert.equal((await worktreeContents(tree.path)).holds, 'own', 'an edit is still the person’s')
+  const open = openSync(file, 'r+')
+  t.after(() => closeSync(open))
+  // After the first look at the packages, so after Git has read the files once.
+  const real = fsPromises.readdir as unknown as (...args: unknown[]) => Promise<unknown>
+  t.mock.method(fsPromises, 'readdir', async (...args: unknown[]) => {
+    if (/\.hd-checking-[^/]*\/node_modules$/.test(String(args[0]))) writeSync(open, PERSON, 0)
+    return real(...args)
+  })
+  await assert.rejects(remove(tree.path, { stateDir: state, onlyOutput: true }), /src\/1\.txt/)
+  assert.equal(readFileSync(file, 'utf8'), PERSON)
+  assert.deepEqual(names(), ['task'])
+})
+
+test('a folder a program makes again while the old one is looked at is left alone', async t => {
+  const { state, tree, names, listed } = await fixture(t)
+  let asked = 0
+  await remove(tree.path, { stateDir: state, onlyOutput: true, assertUnused: () => {
+    if (asked++) { mkdirSync(tree.path); writeFileSync(join(tree.path, 'notes.md'), PERSON) }
+  } })
+  await removalsSettled()
+  assert.equal(readFileSync(join(tree.path, 'notes.md'), 'utf8'), PERSON)
+  assert.deepEqual(names(), ['task'])
+  assert.equal(listed(), false)
+})
+
+test('Git’s settings cannot point the look at another folder', async t => {
+  const { base, repo, state, tree } = await fixture(t), other = join(base, 'other')
+  git(repo, 'worktree', 'add', '-q', '--detach', other, 'main')
+  writeFileSync(join(tree.path, 'src', '1.txt'), PERSON); writeFileSync(join(tree.path, '.env'), 'KEY=value')
+  git(repo, 'config', 'extensions.worktreeConfig', 'true')
+  git(tree.path, 'config', '--worktree', 'core.worktree', other)
+  assert.deepEqual((await worktreeContents(tree.path)).changed, ['src/1.txt'])
+  for (const options of Object.values(UNFORCED)) await assert.rejects(remove(tree.path, { ...options, stateDir: state }))
+  assert.equal(readFileSync(join(tree.path, 'src', '1.txt'), 'utf8'), PERSON)
+  assert.equal(readFileSync(join(tree.path, '.env'), 'utf8'), 'KEY=value')
+})
+
+test('a folder Git may not open is not nothing: the worktree stays, now and at the next start', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async t => {
+  for (const [way, options] of Object.entries(UNFORCED)) await t.test(way, async t => {
+    const { state, tree, names } = await fixture(t), closed = join(tree.path, 'private')
+    mkdirSync(closed); writeFileSync(join(closed, 'mine.txt'), PERSON); chmodSync(closed, 0)
+    t.after(() => { if (existsSync(closed)) chmodSync(closed, 0o755) })
+    await assert.rejects(remove(tree.path, { ...options, stateDir: state }), /private/)
+    assert.deepEqual(names(), ['task'])
+    await finishRemovals(state); await removalsSettled()
+    chmodSync(closed, 0o755)
+    assert.equal(readFileSync(join(closed, 'mine.txt'), 'utf8'), PERSON)
+  })
+})
+
+test('killed while the renamed folder is looked at: it is back at the next start, also when Git has dropped its entry', async t => {
+  for (const lost of [false, true]) await t.test(lost ? 'its entry is gone' : 'pruned meanwhile, which leaves it', async t => {
+    const { repo, state, tree, names, whole, listed } = await fixture(t)
+    writeFileSync(join(tree.path, '.env'), 'KEY=value')
+    const killed = spawnSync(process.execPath, ['--input-type=module', '--eval', `
+      import { remove } from '${new URL('../src/worktree.js', import.meta.url).href}'
+      await remove(${JSON.stringify(tree.path)}, { stateDir: ${JSON.stringify(state)}, force: true, verifyRemoval: async () => process.kill(process.pid, 'SIGKILL') })`])
+    assert.equal(killed.signal, 'SIGKILL')
+    assert.equal(existsSync(tree.path), false)
+    git(repo, 'worktree', 'prune')
+    if (lost) rmSync(join(repo, '.git', 'worktrees', 'task'), { recursive: true })
+    assert.deepEqual(await finishRemovals(state), { removed: [], restored: lost ? [] : [tree.path] })
+    await removalsSettled()
+    assert.deepEqual(names(), ['task'])
+    assert.equal(readFileSync(join(tree.path, '.env'), 'utf8'), 'KEY=value')
+    assert.equal(readdirSync(join(tree.path, 'src')).length, FILES)
+    if (lost) return
+    whole(); assert.equal(listed(), true)
+    await remove(tree.path, { stateDir: state, force: true })
+    assert.equal(existsSync(tree.path), false, 'nothing keeps it locked')
+  })
+})
+
+test('Git’s clean-up while the renamed folder is looked at does not cost it its entry', async t => {
+  const { repo, state, tree, whole, listed } = await fixture(t)
+  await assert.rejects(remove(tree.path, { stateDir: state, force: true, verifyRemoval: async () => { git(repo, 'worktree', 'prune'); throw new Error('Changed.') } }), /Changed\./)
+  whole(); assert.equal(listed(), true)
+  assert.doesNotMatch(git(repo, 'worktree', 'list', '--porcelain'), /locked/)
+})
+
+/** A put-back that a crash cut off some minutes ago: some files whole, one begun, no index, and Git's own word for it. */
+const halfRestored = async (t: Parameters<typeof fixture>[0]) => {
+  const made = await fixture(t), { repo, state, tree } = made
+  const file = join(tree.path, 'src', '1.txt')
+  writeFileSync(join(tree.path, 'long.txt'), 'line\n'.repeat(500)); git(tree.path, 'add', '-A'); git(tree.path, 'commit', '-qm', 'Long')
+  await remove(tree.path, { stateDir: state }); await removalsSettled()
+  await restore(repo, tree.path, tree.branch!, state)
+  const entry = join(repo, '.git', 'worktrees', 'task'), locked = join(entry, 'locked')
+  for (let at = 200; at < FILES; at++) unlinkSync(join(tree.path, 'src', `${at}.txt`))
+  writeFileSync(join(tree.path, 'long.txt'), 'line\n'.repeat(200))
+  unlinkSync(join(entry, 'index'))
+  const age = () => { const past = new Date(Date.now() - 4 * 60_000); writeFileSync(locked, 'initializing'); utimesSync(locked, past, past) }
+  age()
+  return { ...made, file, entry, locked }
+}
+
+test('what a cut-off put-back left goes when it holds nothing else', async t => {
+  const { repo, state, tree, names, listed } = await halfRestored(t)
+  assert.equal(await clearHalfRestored(repo, tree.path), true)
+  await removalsSettled()
+  assert.deepEqual(names(), []); assert.equal(listed(), false)
+  await restore(repo, tree.path, tree.branch!, state)
+  assert.equal(git(tree.path, 'status', '--porcelain'), '')
+})
+
+test('what a cut-off put-back left stays once somebody worked in it', async t => {
+  await t.test('repaired and worked in: it is used as it stands', async t => {
+    const { repo, tree, file, locked } = await halfRestored(t)
+    git(tree.path, 'reset', '-q', '--hard')
+    writeFileSync(file, PERSON); writeFileSync(join(tree.path, '.env'), 'KEY=value')
+    assert.equal(await clearHalfRestored(repo, tree.path), false)
+    assert.equal(readFileSync(file, 'utf8'), PERSON)
+    assert.equal(readFileSync(join(tree.path, '.env'), 'utf8'), 'KEY=value')
+    assert.equal(existsSync(locked), false, 'it is a worktree like any other again')
+  })
+  const works: Record<string, (at: { path: string; file: string; entry: string }) => void> = {
+    'an edited file': ({ file }) => writeFileSync(file, PERSON),
+    'a new file': ({ path }) => writeFileSync(join(path, 'notes.md'), PERSON),
+    'an ignored file': ({ path }) => writeFileSync(join(path, '.env'), PERSON),
+    'packages': ({ path }) => { mkdirSync(join(path, 'node_modules')); writeFileSync(join(path, 'node_modules', 'a.js'), PERSON) },
+    'a longer beginning than the commit has': ({ path }) => appendFileSync(join(path, 'long.txt'), PERSON),
+    'a commit in progress': ({ entry }) => writeFileSync(join(entry, 'MERGE_HEAD'), PERSON),
+    'a repository in a folder of the project': ({ path }) => { git(path, 'init', '-q', join(path, 'src')) },
+  }
+  for (const [what, work] of Object.entries(works)) await t.test(what, async t => {
+    const { repo, tree, file, entry, names } = await halfRestored(t)
+    work({ path: tree.path, file, entry })
+    await assert.rejects(clearHalfRestored(repo, tree.path), /was put back only in part, and it stays as it is, because /)
+    assert.deepEqual(names(), ['task'])
+    assert.equal(readdirSync(join(tree.path, 'src')).filter(name => name.endsWith('.txt')).length, 200)
+  })
+})
+
+test('a failed put-back leaves a folder that a program made again', async t => {
+  const { repo, state, tree } = await fixture(t), notes = join(tree.path, 'notes.md')
+  writeFileSync(join(tree.path, 'src', '1.txt'), 'on the branch\n'); git(tree.path, 'commit', '-qam', 'Work')
+  writeFileSync(join(repo, 'src', '1.txt'), 'an edit in the main checkout\n')
+  let asked = 0
+  await assert.rejects(bringHome(tree.path, { stateDir: state, assertUnused: () => {
+    // The third time is the last: the folder is aside, and has been looked at.
+    if (++asked === 3) { mkdirSync(tree.path); writeFileSync(notes, PERSON) }
+  } }), new RegExp(`the worktree is gone; the branch keeps every commit\\. A folder stands at ${tree.path} and was left as it is\\.`))
+  assert.equal(asked, 3)
+  assert.equal(readFileSync(notes, 'utf8'), PERSON)
+  assert.equal(git(repo, 'show', `${tree.branch}:src/1.txt`), 'on the branch')
+  await assert.rejects(restore(repo, tree.path, tree.branch!, state), /already exists/)
+  assert.equal(readFileSync(notes, 'utf8'), PERSON)
 })
 
 test('bringing a worktree back takes longer than an ordinary read may, and a slow one is not cut off', async t => {

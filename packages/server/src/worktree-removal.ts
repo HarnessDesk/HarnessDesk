@@ -7,30 +7,46 @@ import { automaticMutationConfig } from './git-hardening.js'
 import { gitSaid } from './git-reason.js'
 import { samePath } from './path-identity.js'
 import { existsSync, lstat, readdir, readFile, realpath, renameSync, rm, rmSync, writeFileSync } from './plain-fs.js'
-import { CHECKOUT_TIMEOUT_MS, gitLink, worktreeEntryOf } from './worktree-entry.js'
+import { CHECKOUT_TIMEOUT_MS, gitLink, worktreeEntryOf, type Checkout } from './worktree-entry.js'
 
 /**
  * The one way a worktree of ours is removed.
  *
- * Deleting its files can take minutes and can be cut off anywhere. So the
- * folder is first renamed, in one step, to a name of ours beside it: from then
- * on nothing is half there. Git then drops its entry, which it does for a
- * folder that is not there, and the person has their answer. The files are
- * deleted afterwards, without a limit. What is cut off in between is finished
- * at the next start (`finishRemovals`).
+ * Two things can go wrong: something is saved between the last look and the
+ * removal, and the deletion, which can take minutes, is cut off anywhere. So
+ * the folder is first renamed, in one step, to a name of ours beside it. Whoever
+ * knows its old path can no longer write there, and only now comes the look
+ * that decides. Anything of the person's, or a look that fails: it is renamed
+ * back. Otherwise it gets the second name, which says that it was judged, Git
+ * drops its entry, and the person has their answer. The files are deleted
+ * afterwards, without a limit. What is cut off in between is settled at the
+ * next start (`finishRemovals`): only a folder with the second name is deleted.
  *
- * No Git command runs inside the renamed folder: some versions of Git write
- * the folder they are run in into an entry they have not looked at for a day.
+ * The look is told the folder and the entry (`Checkout`). No Git command finds
+ * them itself in the renamed folder: some versions of Git write the folder
+ * they are run in into an entry they have not looked at for a day.
  */
 
 const run = promisify(execFile)
 
-/** `.hd-removing-<random>-<the folder's own name>`. No worktree of ours starts with a dot (`slugify`). */
-const ASIDE = /^\.hd-removing-[0-9a-f]{16}-(.+)$/
+/**
+ * `.hd-checking-<random>-<the folder's own name>` until it has been looked at,
+ * `.hd-removing-…` from then on. No worktree of ours starts with a dot (`slugify`).
+ */
+const ASIDE = /^\.hd-(checking|removing)-[0-9a-f]{16}-(.+)$/s
 export const isSetAside = (name: string): boolean => ASIDE.test(name)
 
-/** In Git's entry: a removal has begun, so files that are missing now need not be the person's own deletions. */
-export const REMOVING = 'harnessdesk-removing'
+/**
+ * What Git's lock on an entry says while its folder is looked at under the
+ * first name: `git worktree prune`, the person's or Git's own, drops every
+ * entry whose folder is missing, but not a locked one. It is written after the
+ * folder has moved and taken away before it moves again, so that wherever this
+ * is cut off, a folder at its own path never has it.
+ */
+const LOCK = 'HarnessDesk is looking at this worktree before removing it'
+const unlock = async (entry: string): Promise<void> => {
+  if (await readFile(join(entry, 'locked'), 'utf8').catch(() => '') === LOCK) await rm(join(entry, 'locked'), { force: true })
+}
 
 const present = (path: string): Promise<boolean> => lstat(path).then(() => true, error => {
   if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
@@ -41,42 +57,61 @@ const present = (path: string): Promise<boolean> => lstat(path).then(() => true,
 const isWhole = async (entry: string): Promise<boolean> =>
   (await Promise.all(['gitdir', 'HEAD', 'commondir'].map(name => present(join(entry, name))))).every(Boolean)
 
+/** The look that decides, at a folder nobody can reach by its own path. It throws when anything of the person's is in it, or it cannot tell. */
+export type LastLook = (moved: Checkout) => Promise<void>
+
 /**
  * Prepares the removal of the worktree at `path`, a canonical path in our own
- * folder, and answers with what does it. All that asks Git comes here, before
- * the caller checks what the folder holds and whose it is. `ready` is the last
- * check, with nothing between it and the rename. `locked` is for a checkout we
- * locked ourselves.
+ * folder, and answers with what does it. What asks Git about the project comes
+ * here. `look` decides, `ready` is asked with nothing between it and each
+ * rename. `locked` is for a checkout we locked ourselves.
  */
-export const prepareRemoval = async (main: string, path: string, locked = false): Promise<(ready?: () => void) => Promise<void>> => {
+export const prepareRemoval = async (main: string, path: string, locked = false): Promise<(look: LastLook, ready?: () => void) => Promise<void>> => {
   const { entry } = await worktreeEntryOf(path)
   const args = ['worktree', 'remove', '--force', ...(locked ? ['--force'] : []), path]
   const command = ['-C', main, ...await automaticMutationConfig(main, args), ...args]
-  return ready => removePrepared({ path, entry, command, locked, ready })
+  return (look, ready) => removePrepared({ path, entry, command, locked, look, ready })
 }
 
-const removePrepared = async ({ path, entry, command, locked, ready }: {
-  readonly path: string; readonly entry: string; readonly command: readonly string[]; readonly locked: boolean; readonly ready?: (() => void) | undefined
+const removePrepared = async ({ path, entry, command, locked, look, ready }: {
+  readonly path: string; readonly entry: string; readonly command: readonly string[]; readonly locked: boolean; readonly look: LastLook; readonly ready?: (() => void) | undefined
 }): Promise<void> => {
   if (!locked && existsSync(join(entry, 'locked'))) throw new Error(`Git has the worktree at ${path} locked, so nothing was deleted. Unlock it first.`)
-  const aside = join(dirname(path), `.hd-removing-${randomBytes(8).toString('hex')}-${basename(path)}`)
+  const random = randomBytes(8).toString('hex')
+  const checking = join(dirname(path), `.hd-checking-${random}-${basename(path)}`), aside = join(dirname(path), `.hd-removing-${random}-${basename(path)}`)
+  /** Back to its own path, or a sentence that says where it is. */
+  const back = (from: string, error: unknown): void => {
+    try { putBack(from, path) } catch (failure) {
+      const said = error instanceof Error ? error.message : String(error)
+      throw new Error(`${said} The folder could not be put back at ${path}: ${failure instanceof Error ? failure.message : String(failure)} All its files are in ${from}.`, { cause: error })
+    }
+  }
   ready?.()
   try {
-    writeFileSync(join(entry, REMOVING), '')
-    renameSync(path, aside)
+    renameSync(path, checking)
   } catch (error) {
-    rmSync(join(entry, REMOVING), { force: true })
     throw new Error(`The worktree at ${path} could not be moved aside, so nothing was deleted. ${error instanceof Error ? error.message : String(error)}`, { cause: error })
+  }
+  try {
+    if (!locked) writeFileSync(join(entry, 'locked'), LOCK, { flag: 'wx' })
+    await look({ folder: checking, entry })
+    ready?.()
+    renameSync(checking, aside)
+    await unlock(entry)
+  } catch (error) {
+    await unlock(entry)
+    back(existsSync(checking) ? checking : aside, error)
+    throw error
   }
   try {
     await run('git', command, { timeout: CHECKOUT_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024 })
   } catch (error) {
-    // Cut off with the entry already in pieces, there is no worktree to go back to.
-    if (await isWhole(entry)) {
-      try { putBack(aside, path, entry) } catch {
-        throw new Error(`Git would not remove the worktree at ${path}, and its folder could not be put back. Its files are in ${aside}. ${gitSaid(error)}`, { cause: error })
-      }
-      throw new Error(`Git would not remove the worktree at ${path}, so it was put back. ${gitSaid(error)}`, { cause: error })
+    // Cut off with the entry already in pieces, there is no worktree to go back to. Nor is there where a program has made
+    // the folder again meanwhile: Git refuses that one, it stays as it is, and what goes was judged. The entry goes without Git.
+    if (await isWhole(entry) && !existsSync(path)) {
+      const refused = (then: string) => new Error(`Git would not remove the worktree at ${path}${then}. ${gitSaid(error)}`, { cause: error })
+      back(aside, refused(''))
+      throw refused(', so it was put back')
     }
     await rm(entry, { recursive: true, force: true })
   }
@@ -84,11 +119,10 @@ const removePrepared = async ({ path, entry, command, locked, ready }: {
   deleteLater(aside)
 }
 
-const putBack = (aside: string, path: string, entry: string): void => {
+const putBack = (aside: string, path: string): void => {
   // A rename over an empty folder succeeds, and that folder is not ours.
   if (existsSync(path)) throw new Error('Something else stands there now.')
   renameSync(aside, path)
-  rmSync(join(entry, REMOVING), { force: true })
 }
 
 let deletions: Promise<void> = Promise.resolve()
@@ -107,7 +141,8 @@ export const removalsWaiting = (): number => waiting
 export const removalsSettled = (): Promise<void> => deletions
 
 /** What a folder set aside is: its removal is through, it is to be put back, or it cannot be told and stays. */
-const settle = async (aside: string, path: string): Promise<'removed' | 'restored' | null> => {
+const settle = async (aside: string, path: string, judged: boolean): Promise<'removed' | 'restored' | null> => {
+  if (!judged) return settleUnjudged(aside, path)
   const file = join(aside, '.git')
   if (!await present(file)) return 'removed'
   const entry = gitLink(file, await readFile(file, 'utf8')), entries = dirname(entry)
@@ -117,10 +152,25 @@ const settle = async (aside: string, path: string): Promise<'removed' | 'restore
     await rm(entry, { recursive: true, force: true })
     return 'removed'
   }
+  await unlock(entry)
   const back = join(entry, 'gitdir'), named = dirname(gitLink(back, await readFile(back, 'utf8')))
   if (!samePath(named, path) && !samePath(named, aside)) return null
-  putBack(aside, path, entry)
+  putBack(aside, path)
   if (!samePath(named, path)) writeFileSync(back, `${join(path, '.git')}\n`)
+  return 'restored'
+}
+
+/** Nobody had finished looking at it, so it goes back to its own path, with its entry or without. Never deleted. */
+const settleUnjudged = async (aside: string, path: string): Promise<'restored' | null> => {
+  const file = join(aside, '.git')
+  const link = await readFile(file, 'utf8').then(text => gitLink(file, text), () => null)
+  const entry = link && basename(dirname(link)) === 'worktrees' ? link : null
+  if (entry) await unlock(entry)
+  putBack(aside, path)
+  if (!entry || !await isWhole(entry)) return null
+  const back = join(entry, 'gitdir')
+  // Git may have written the folder's other name down.
+  if (samePath(dirname(gitLink(back, await readFile(back, 'utf8'))), aside)) writeFileSync(back, `${join(path, '.git')}\n`)
   return 'restored'
 }
 
@@ -135,10 +185,10 @@ export const finishRemovals = async (stateDir: string): Promise<{ readonly remov
   for (const home of await readdir(root, { withFileTypes: true })) {
     if (!home.isDirectory()) continue
     for (const found of await readdir(join(root, home.name), { withFileTypes: true }).catch(() => [])) {
-      const name = ASIDE.exec(found.name)?.[1]
+      const [, stage, name] = ASIDE.exec(found.name) ?? []
       if (!name || !found.isDirectory()) continue
       const aside = join(root, home.name, found.name), path = join(root, home.name, name)
-      const state = await settle(aside, path).catch(() => null)
+      const state = await settle(aside, path, stage === 'removing').catch(() => null)
       // One put back since then, by Undo, stands at the old path again and is not what went.
       if (state === 'restored' || state === 'removed' && !await present(path).catch(() => true)) done[state].push(path)
       if (state === 'removed') deleteLater(aside)

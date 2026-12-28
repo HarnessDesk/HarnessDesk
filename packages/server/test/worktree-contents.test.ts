@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import fsPromises from 'node:fs/promises'
 import { delimiter, dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import { worktreeContents } from '../src/worktree-contents.js'
+import { worktreeContents, worktreeKey } from '../src/worktree-contents.js'
 import { tempDir } from './scratch.js'
 
 // On macOS /usr/bin/git launches the developer-tool shim for every call. Use the same Git directly here.
@@ -91,10 +91,88 @@ describe('what a worktree holds', { concurrency: 2 }, () => {
     assert.deepEqual(await own(path), ['dist/mirror/'])
   })
 
+  test('settings, secrets, copies of a database, more archives and other repositories in build output are too', async () => {
+    const files = ['env.local', 'prod.env', 'my-env.txt', 'env', 'apiKey.json', 'API_KEY', 'api-token.txt', 'client_secret.json', 'secrets.yaml', 'credentials', 'secrets/prod.txt',
+      'data.sqlite.bak', 'data.db.old', 'data.db-journal.bak', 'data.sqlite3.2', 'site.7z', 'site.rar', 'site.gz', 'dump.sql.gz', 'site.xz', 'site.tar.xz']
+    const { path, put } = checkout()
+    put('dist/index.js')
+    for (const file of files) put(`dist/deep/${file}`)
+    for (const folder of ['crate/target/debug', 'native/.build', '.venv']) put(`${folder}/prod.env`)
+    put('.venv/pyvenv.cfg'); put('.venv/notes.md'); put('.venv/todo.txt'); put('.venv/lib/notes.txt')
+    assert.deepEqual([...await own(path)].sort(), [...files.map(file => `dist/deep/${file}`), '.venv/notes.md', '.venv/prod.env', '.venv/todo.txt', 'crate/target/debug/prod.env', 'native/.build/prod.env'].sort())
+    for (const kind of ['.hg', '.svn']) for (const at of ['dist/clone', 'node_modules/a']) {
+      const { path, put } = checkout()
+      put('dist/index.js'); put(`${at}/${kind}/store`)
+      const read = await worktreeContents(path)
+      assert.deepEqual([read.own, read.repository], [[`${at}/`], true], `${at}/${kind}`)
+    }
+  })
+
   test('names that only look alike stay build output', async () => {
     const { path, put } = checkout()
-    for (const file of ['dist/environment.js', 'dist/keyboard.js', 'dist/zip.js', 'dist/db.js', 'dist/index.js.gz', 'dist/HEAD', 'node_modules/lodash.zip/index.js']) put(file)
-    assert.equal((await worktreeContents(path)).holds, 'output')
+    for (const file of ['dist/environment.js', 'dist/keyboard.js', 'dist/zip.js', 'dist/db.js', 'dist/index.js.gz', 'dist/HEAD', 'node_modules/lodash.zip/index.js',
+      'dist/env.js', 'dist/env.d.ts', 'dist/token.js.map', 'dist/tokens.css', 'dist/keys/index.mjs', 'dist/icons/key.svg', 'dist/tokenizer.txt', 'dist/monkey.txt',
+      'crate/target/debug/deps/env_logger-0123456789abcdef.d', 'crate/target/debug/deps/libenv_logger-0123456789abcdef.rlib',
+      'crate/target/debug/.fingerprint/env_logger-0123456789abcdef/dep-lib-env_logger', 'crate/target/debug/incremental/token-1abc/s-1/dep-graph.bin',
+      'native/.build/checkouts/secrets/Sources/Token.swift', '.venv/pyvenv.cfg', '.venv/lib/python3/site-packages/a/token.py', '.venv/lib/python3/site-packages/a/__pycache__/env.cpython-313.pyc']) put(file)
+    assert.deepEqual((await worktreeContents(path)).own, [])
+  })
+
+  test('a line break in a name hides nothing', { skip: process.platform === 'win32' }, async () => {
+    for (const name of ['server\nkey.pem', 'server\r.key', '.env\nlocal', 'data\n.sqlite', 'data\r\n.db-wal', 'id_rsa\n2', 'site\n.zip', 'api\ntoken']) for (const at of ['dist/deep', 'node_modules']) {
+      if (at === 'node_modules' && name === 'api\ntoken') continue // Words are for build output: on top of the packages any name may be a package's.
+      const { path, put } = checkout()
+      put('dist/index.js'); put(`${at}/${name}`)
+      assert.deepEqual(await own(path), [`${at}/${name}`])
+    }
+  })
+
+  test('a folder Git may not open is not an answer: Git leaves it out and only warns', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async t => {
+    const { path, put } = checkout()
+    put('private/mine.txt'); chmodSync(join(path, 'private'), 0)
+    t.after(() => chmodSync(join(path, 'private'), 0o755))
+    const read = await worktreeContents(path)
+    assert.equal(read.holds, 'unknown')
+    assert.match(read.reason!, /^Git could not read all of it \(could not open directory 'private\/'/)
+    await assert.rejects(worktreeKey(path), /private/)
+  })
+
+  test('a folder that was moved aside is read by its new path and Git’s entry, which keeps the old one', async () => {
+    const { base, repo, path, put } = checkout(), folder = join(base, 'aside'), entry = join(repo, '.git', 'worktrees', 'tree')
+    put('dist/index.js')
+    // Git keeps this one for a path, and warns at another.
+    git(path, 'update-index', '--untracked-cache'); git(path, 'status')
+    const before = await worktreeKey(path)
+    renameSync(path, folder)
+    assert.equal((await worktreeContents({ folder, entry })).holds, 'output')
+    assert.equal(await worktreeKey({ folder, entry }), before, 'the same files are the same after a rename')
+    writeFileSync(join(folder, 'package.json'), 'edited')
+    assert.deepEqual((await worktreeContents({ folder, entry })).changed, ['package.json'])
+    assert.equal(readFileSync(join(entry, 'gitdir'), 'utf8').trim(), join(path, '.git'))
+  })
+
+  test('what somebody looked at is told from what is there now, in build output too', async () => {
+    const { path, put } = checkout()
+    put('dist/index.js'); put('dist/deep/a.js'); put('node_modules/a/index.js'); put('dist/clone/.git/HEAD'); put('dist/clone/src/a.txt')
+    let key = await worktreeKey(path)
+    assert.equal(await worktreeKey(path), key)
+    for (const [file, text] of [['dist/report.md', 'mine'], ['dist/deep/a.js', 'edited'], ['dist/clone/src/b.txt', 'mine'], ['node_modules/notes.md', 'mine'], ['notes.md', 'mine']] as const) {
+      put(file, text)
+      const now = await worktreeKey(path)
+      assert.notEqual(now, key, file)
+      key = now
+    }
+  })
+
+  test('work saved while the build output is gone through is seen', async t => {
+    const { path, put } = checkout()
+    put('dist/index.js')
+    const real = fsPromises.readdir as unknown as (...args: unknown[]) => Promise<unknown>
+    t.mock.method(fsPromises, 'readdir', async (...args: unknown[]) => {
+      if (String(args[0]).endsWith(`${path}/dist`)) put('package.json', 'saved meanwhile')
+      return real(...args)
+    })
+    assert.deepEqual((await worktreeContents(path)).changed, ['package.json'])
   })
 
   test('node_modules is looked at on top: a repository or a patch being written there is the person’s own', async () => {
