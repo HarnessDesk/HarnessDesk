@@ -2362,6 +2362,7 @@ export class AppStore {
             void this.transport.request('session/opened', { runtime: row.runtime, sessionId: row.id }).catch(error => this.resultNotice('error', describe(error)))
           }
           this.#changeHistory(notification.params.upserted, notification.params.removed, notification.params.firstPageCursor)
+          for (const row of notification.params.upserted) if (row.archived) this.#closeArchiving(sessionKey(row.runtime, row.id))
         }
         if (notification.method === 'session/removed') {
           this.#transcriptChange++
@@ -3858,17 +3859,13 @@ export class AppStore {
     const one = async (summary: SessionSummary): Promise<void> => {
       if (!canArchive(summary)) return
       try {
-        const outcome = await this.transport.request('session/archive', {
-          runtime: summary.runtime,
-          sessionId: summary.id,
-          archived: true,
-        })
+        const outcome = await this.#archive(summary.runtime, summary.id)
         if (outcome?.warning) kept++
         this.#changeHistory([{ ...summary, archived: true }])
         const key = sessionKey(summary.runtime, summary.id)
         lineNotes.clear(key)
         // At once: by the end of a long list the person may be somewhere else.
-        if (this.#closeArchived(key)) this.newProjectDraft()
+        this.#closeArchiving(key)
         done.push(summary)
       } catch { /* Counted below: what is not done failed. */ }
     }
@@ -3889,6 +3886,25 @@ export class AppStore {
       run: () => void (async () => { for (const { id, runtime } of done) await this.unarchiveSession(id, runtime) })(),
     }, this.#inArchive(done.length))
     return failed === 0
+  }
+
+  /** Archives asked for in this window whose conversation is still on the screen. */
+  readonly #archiving = new Set<SessionKey>()
+
+  async #archive(runtime: RuntimeId, sessionId: SessionId): Promise<HostResult<'session/archive'>> {
+    const key = sessionKey(runtime, sessionId)
+    this.#archiving.add(key)
+    try { return await this.transport.request('session/archive', { runtime, sessionId, archived: true }) }
+    catch (error) { this.#archiving.delete(key); throw error }
+  }
+
+  /**
+   * Closes the conversation with its row. The answer comes only when its
+   * worktree is gone, which takes seconds, and until then the page would still
+   * invite a reply. Once: one opened again from Archive meanwhile stays.
+   */
+  #closeArchiving(key: SessionKey): void {
+    if (this.#archiving.delete(key) && this.#closeArchived(key)) this.newProjectDraft()
   }
 
   /** Closes an archived conversation's pane, and says whether that left a new-session page in its worktree. */
@@ -6839,10 +6855,10 @@ export class AppStore {
    */
   async archiveSession(id: SessionId, owner: RuntimeId, label?: string): Promise<void> {
     try {
-      const result = await this.transport.request('session/archive', { runtime: owner, sessionId: id, archived: true })
+      const result = await this.#archive(owner, id)
       this.#archiveHistory(owner, id)
       const key = sessionKey(owner, id)
-      if (this.#closeArchived(key)) this.newProjectDraft()
+      this.#closeArchiving(key)
       // And says where it went, with the way there: the row just leaves the
       // list, and a person who did not see the toast's Undo could not tell
       // where the conversation had gone (blind test round 19, G14).
