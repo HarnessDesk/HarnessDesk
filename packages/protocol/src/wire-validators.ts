@@ -651,7 +651,7 @@ const goalValidators = {
     surface: optional(literalUnion('mcp')), ask: optional(goalShape({ needs: assistantNeeds, waitMs: assistantWait })),
   }),
   'client/agents': goalShape({}),
-  'client/agent': goalShape({ runtime: clientRuntime }),
+  'client/agent': goalShape({ runtime: clientRuntime, cwd: optional(atMost(4096, isFilled)) }),
   'client/agent/set': goalShape({ runtime: clientRuntime, set: clientSettings }),
   'client/agent/signIn': goalShape({ runtime: clientRuntime }),
   'client/projects': goalShape({}),

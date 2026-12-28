@@ -1417,7 +1417,7 @@ export interface HostMethods {
   /** The agents on this desk as another program may see them: never an account's address. */
   'client/agents': { params: Record<string, never>; result: readonly ClientAgent[] }
   /** One agent, with the options new work starts with and which of them an assistant may change. */
-  'client/agent': { params: { readonly runtime: RuntimeId }; result: ClientAgentDetail }
+  'client/agent': { params: { readonly runtime: RuntimeId; readonly cwd?: string }; result: ClientAgentDetail }
   /** What new work starts with. Refused whole when any part of it is the person's to choose. */
   'client/agent/set': { params: { readonly runtime: RuntimeId; readonly set: Readonly<Record<string, OptionValue>> }; result: ClientAgentDetail }
   'client/agent/signIn': { params: { readonly runtime: RuntimeId }; result: { readonly opened: true } }

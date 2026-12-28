@@ -311,6 +311,41 @@ test('a task starts with the settings the agent is shown with, whether or not it
   assert.equal(read(await started(terminal, { seat: { runtime: 'tuned', thinking: false } }))['thinking'], false, 'what the start says itself goes first')
 })
 
+test('an agent is shown as it is in the folder a task is for, and says when a task there would not start', async t => {
+  const { host, agent, peer, assistant, work } = await rig(t)
+  const other = join(work, '..', 'other'), closed = join(work, '..', 'closed')
+  await mkdir(join(other, 'inner'), { recursive: true }); await mkdir(closed)
+  await host.call('workspace/open', { path: other }); await host.call('workspace/open', { path: work })
+  const read = agent.defaultSessionOptions.bind(agent)
+  // One project has its own list of voices, and a saved choice is not on it.
+  agent.defaultSessionOptions = async (cwd?: string, values: Values = {}) => (await read(cwd, values)).map(option =>
+    option.id === 'voice' && option.type === 'select' && cwd?.startsWith(other) ? { ...option, currentValue: 'quiet', choices: [{ value: 'quiet', label: 'Quiet' }] } : option)
+  const helper = await assistant({ start: true }), terminal = await peer()
+  await terminal.hello()
+  const first = ok(await helper.call('client/projects', {}))[0].path
+  for (const client of [helper, terminal]) {
+    const show = async (cwd?: string) => {
+      const shown = ok(await client.call('client/agent', { runtime: 'tuned', ...(cwd ? { cwd } : {}) }))
+      return [shown.folder, shown.options.find((one: any) => one.id === 'voice').value, shown.startRefused]
+    }
+    await host.call('app/state/set', { patch: { draftValues: {} } })
+    assert.deepEqual(await show(work), [work, 'plain', undefined])
+    assert.deepEqual(await show(join(other, 'inner')), [join(other, 'inner'), 'quiet', undefined])
+    assert.ok([work, other].includes((await show())[0]), `with none named it says which it read; the first is ${first}`)
+    await host.call('app/state/set', { patch: { draftValues: { tuned: { voice: 'loud' } } } })
+    assert.deepEqual(await show(work), [work, 'loud', undefined])
+    const [folder, , why] = await show(other)
+    assert.equal(folder, other)
+    const start = await client.call('brief/start', { brief: 'Fix it', cwd: other, mode: 'read', seat: { runtime: 'tuned' } })
+    assert.equal(start.error?.message, why, 'the reason is the one a start gives')
+    assert.match(why, /^Saved new-session choices need attention/)
+    for (const cwd of [closed, join(closed, 'gone')]) {
+      const outside = await client.call('client/agent', { runtime: 'tuned', cwd })
+      assert.match(outside.error?.message ?? '', /^That folder is not in a project open in HarnessDesk\./, cwd)
+    }
+  }
+})
+
 test('a Team seat starts with the switches nobody asked for off', async t => {
   const { host, agent, work } = await rig(t)
   agent.more = switches

@@ -7,7 +7,7 @@ import { MCP_EXCLUDED, MCP_RUN_WAIT_MAX, ToolInputError, toolsOf } from '../src/
 const TOOL_TABLE: readonly (readonly [name: string, tier: string, properties: readonly string[], required: readonly string[]])[] = [
   ['connect', 'read', ['folder', 'start', 'settings'], []],
   ['agents', 'read', [], []],
-  ['agent_show', 'read', ['agent'], ['agent']],
+  ['agent_show', 'read', ['agent', 'cwd'], ['agent']],
   ['agent_set', 'settings', ['agent', 'set'], ['agent', 'set']],
   ['agent_sign_in', 'settings', ['agent'], ['agent']],
   ['projects', 'read', [], []],

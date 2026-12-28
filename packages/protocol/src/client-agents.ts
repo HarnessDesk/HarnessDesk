@@ -55,6 +55,10 @@ export interface ClientAgentOption {
 /** One agent with the options new work starts with. */
 export interface ClientAgentDetail extends ClientAgent {
   readonly options: readonly ClientAgentOption[]
+  /** The folder the options were read in, since an agent can have other ones in another project. Null when they were read in none. */
+  readonly folder: string | null
+  /** Why a task in that folder would not start on what the person saved. Absent when nothing stands in its way. */
+  readonly startRefused?: string
 }
 
 export interface ClientProject {

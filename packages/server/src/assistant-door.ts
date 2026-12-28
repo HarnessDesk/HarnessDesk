@@ -103,7 +103,7 @@ const inFolder = async <P extends { readonly cwd?: string }>(ground: AssistantGr
  */
 const REACH: Reach = {
   'client/hello': 'desk', 'client/subscribe': 'desk',
-  'client/agents': 'desk', 'client/agent': 'desk', 'client/agent/set': 'desk', 'client/agent/signIn': 'desk',
+  'client/agents': 'desk', 'client/agent': inFolder, 'client/agent/set': 'desk', 'client/agent/signIn': 'desk',
   'client/projects': 'desk', 'client/plugins': 'desk', 'client/plugin': 'desk', 'client/plugin/set': 'desk', 'client/plugin/install': 'desk',
   'client/plugin/use': async (ground, params) =>
     params.project === undefined ? params : { ...params, project: (await held(ground, params.project)).project },

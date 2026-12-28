@@ -7,10 +7,12 @@ import {
 } from '@harnessdesk/protocol'
 
 import { readRuntimeAccount } from './account-reads.js'
+import { projectHolding, realFolder } from './assistant-door.js'
 import type { HostContext } from './methods/context.js'
 import { runtimeMethods } from './methods/runtimes.js'
-import { deskPhoneProjectRoots } from './phone-work.js'
+import { deskPhoneProjectRoots, phoneSessionValues, PhoneWorkRefusal } from './phone-work.js'
 import { savedWorkspaceFolder } from './state.js'
+import { assertAbsoluteCwd } from './workspace.js'
 
 /**
  * The desk's agents and projects as another program sees them through the
@@ -182,8 +184,18 @@ const agreed = (values: Readonly<Record<string, OptionValue>>, options: readonly
   options.length === 0 ? { ...values } : Object.fromEntries(Object.entries(values).filter(([id, value]) =>
     findOption(options, id)?.currentValue === value && takes(options, id, value)))
 
-const defaultsReader = (ctx: HostContext, runtime: RuntimeId) => {
-  const cwd = deskPhoneProjectRoots(ctx.state)[0]
+/** The folder a program named, as its real path. Only one in an open project is read: reading a project's settings is not opening it. */
+async function folderAsked(ctx: HostContext, path: string): Promise<string> {
+  const folder = await realFolder(path)
+  const projects = ctx.assistant?.projects() ?? ctx.state.state.workspaces.map(workspace => savedWorkspaceFolder(workspace) ?? workspace.path)
+  return folder && projectHolding(folder, projects) ? folder
+    : refused(`That folder is not in a project open in HarnessDesk. ${called('projects', ctx.assistant !== undefined)} lists the ones that are.`)
+}
+
+/** Where an agent's settings are read when no folder is named: the first project open. */
+const usualFolder = (ctx: HostContext): string | undefined => deskPhoneProjectRoots(ctx.state)[0]
+
+const defaultsReader = (ctx: HostContext, runtime: RuntimeId, cwd: string | undefined) => {
   return async (values: Readonly<Record<string, OptionValue>>): Promise<readonly ConfigOption[]> => runtimeMethods['runtime/sessionDefaults'](ctx, {
     runtime, ...(cwd ? { cwd } : {}), ...(Object.keys(values).length > 0 ? { values } : {}),
   })
@@ -196,9 +208,9 @@ const unread = (ctx: HostContext, runtime: AgentRuntime) => (error: unknown): ne
 }
 
 /** What new work starts with now: the saved choices the agent still takes, and the controls as they then read. */
-async function starting(ctx: HostContext, runtime: AgentRuntime) {
+async function starting(ctx: HostContext, runtime: AgentRuntime, cwd = usualFolder(ctx)) {
   await ctx.runtimes.ensureStarted(runtime)
-  const read = defaultsReader(ctx, runtime.info.id)
+  const read = defaultsReader(ctx, runtime.info.id, cwd)
   const declared = await read({}).catch(unread(ctx, runtime))
   const stored = savedDefaults(ctx, runtime.info.id)
   const saved = modelFirst(stored, declared)
@@ -226,11 +238,33 @@ function inTurn<T>(ctx: HostContext, runtime: RuntimeId, work: () => Promise<T>)
   return next
 }
 
-export async function clientAgent(ctx: HostContext, params: { readonly runtime: RuntimeId }): Promise<ClientAgentDetail> {
+/** The settings as they are answered, with where they were read and what stands in the way of a task there. */
+async function detail(ctx: HostContext, runtime: AgentRuntime, options: readonly ConfigOption[], cwd: string | undefined): Promise<ClientAgentDetail> {
+  // A project an assistant cannot work in is not named to it.
+  const opened = ctx.state.state.workspaces.find(workspace => workspace.path === cwd)
+  const real = (opened && savedWorkspaceFolder(opened)) ?? cwd
+  const folder = cwd !== undefined && (!ctx.assistant || projectHolding(real!, ctx.assistant.projects()) !== null) ? cwd : null
+  const startRefused = await savedRefusal(ctx, runtime.info.id, cwd)
+  return { ...await agentOf(ctx, runtime), options: options.map(option => optionOf(options, option)), folder, ...(startRefused ? { startRefused } : {}) }
+}
+
+/** Why a task would refuse the saved choices, worked out the way a start does. A read that fails is not a refusal. */
+const savedRefusal = async (ctx: HostContext, runtime: RuntimeId, cwd: string | undefined): Promise<string | null> => {
+  const all = ctx.state.state.preferences['draftValues']
+  if (!all || typeof all !== 'object' || !Object.hasOwn(all, runtime)) return null
+  try {
+    await phoneSessionValues(runtime, cwd, ctx.state.state.preferences, async query => runtimeMethods['runtime/sessionDefaults'](ctx, query), {}, true)
+    return null
+  } catch (error) { return error instanceof PhoneWorkRefusal ? error.message : null }
+}
+
+export async function clientAgent(ctx: HostContext, params: { readonly runtime: RuntimeId; readonly cwd?: string }): Promise<ClientAgentDetail> {
+  assertAbsoluteCwd(params)
   const runtime = agentCalled(ctx, params.runtime)
-  if (runtime.health().state === 'unavailable') return { ...await agentOf(ctx, runtime), options: [] }
-  const { options } = await starting(ctx, runtime)
-  return { ...await agentOf(ctx, runtime), options: options.map(option => optionOf(options, option)) }
+  const cwd = params.cwd === undefined ? usualFolder(ctx) : await folderAsked(ctx, params.cwd)
+  if (runtime.health().state === 'unavailable') return { ...await agentOf(ctx, runtime), options: [], folder: null }
+  const { options } = await starting(ctx, runtime, cwd)
+  return detail(ctx, runtime, options, cwd)
 }
 
 /**
@@ -274,7 +308,7 @@ async function changeAgent(ctx: HostContext, runtime: AgentRuntime, params: { re
   const all = ctx.state.state.preferences['draftValues']
   await ctx.state.setPreferences({ draftValues: { ...(all && typeof all === 'object' && !Array.isArray(all) ? all : {}), [id]: values } })
   ctx.push({ method: 'runtime/defaultsChanged', params: { runtime: id, values } })
-  return { ...await agentOf(ctx, runtime), options: options.map(option => optionOf(options, option)) }
+  return detail(ctx, runtime, options, usualFolder(ctx))
 }
 
 export function clientProjects(ctx: HostContext): readonly ClientProject[] {
