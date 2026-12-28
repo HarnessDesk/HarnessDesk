@@ -5,11 +5,15 @@ import { runtimeId, sessionId, sessionKey, type Session, type SessionSummary, ty
 
 import { previewStore, PREVIEW_SESSION_KEY } from '../preview/harness'
 import { ConversationDetails } from '../panels/work-details'
+import type { NeedsYouItem } from '../lib/team-overview'
 import { StoreProvider } from '../state/context'
+import { useNeedsYouAnswers } from '../state/needs-you'
 import { AppStore, type AppSnapshot } from '../state/store'
 import { PlaceControl } from './ComposerControls'
 import { ConversationReview } from './ConversationReview'
+import { NeedsYouRow } from './NeedsYouRow'
 import { RemoveWorktree } from './RemoveWorktree'
+import { SeatRecordView } from './SeatRecordBlock'
 import { Sidebar } from './Sidebar'
 
 /*
@@ -115,4 +119,43 @@ it('follows a rename of an archived chat’s worktree, and an archive after a re
   expect(store.getSnapshot().worktrees.find(one => one.path === at(id).path)?.chat?.title).toBe('Try the payment twice')
   expect(store.getSnapshot().worktrees.find(one => one.path === at(other).path)?.chat?.title).toBe('Hold the summary upright')
   expect(sessionKey(AGENT, made.id)).not.toBe(PREVIEW_SESSION_KEY)
+})
+
+it('keeps the newest list of worktrees when an older one answers last', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  Object.assign(store.getSnapshot(), desk, { worktrees: [], workspace: { path: ROOT, name: 'storefront', lastOpenedAt: 1 } })
+  const answers: ((trees: readonly Worktree[]) => void)[] = []
+  store.transport.request = (() => new Promise((resolve) => { answers.push(resolve) })) as never
+  const older = store.loadWorktrees(), newer = store.loadWorktrees()
+  answers[1]!(TREES)
+  await newer
+  answers[0]!(TREES.slice(0, 1))
+  await older
+  expect(store.getSnapshot().worktrees).toEqual(TREES)
+})
+
+const lane = 'lane-0c5e2f7d-53ea-4c1e-9a77-1a10b090c229'
+it('names the folder a request is about for its chat, with the folder on hover', async () => {
+  const approval = { id: 'a', type: 'command', command: 'pnpm test', cwd: at(id).path, options: [] } as unknown as AppSnapshot['approvals'][number]['approval']
+  const Asked = () => {
+    const answers = useNeedsYouAnswers({ room: 'room', execution: null, cards: [], pickAttempt: () => {} })
+    return <NeedsYouRow item={{ kind: 'approval', summary: 'Run a command', card: null, seat: null, approval: approval.id, sessionKey: PREVIEW_SESSION_KEY } as unknown as NeedsYouItem} name="Reviewer" answers={answers} />
+  }
+  const container = await show(previewStore({ ...seed, ...desk, approvals: [{ key: PREVIEW_SESSION_KEY, approval }] } as unknown as AppSnapshot), <Asked />)
+  const folder = container.querySelector(`[title="${at(id).path}"]`)
+  expect(folder?.textContent).toContain('Try the payment again')
+  expect(container.textContent).not.toMatch(/session-[0-9a-f]{8}/)
+})
+
+it('names a seat’s folder and branch for its chat or Team, with their own names on hover', async () => {
+  const seat = { id: 'seat', agent: null, role: null, seatLabel: 'Sample', board: null, passedOver: [], standing: { kind: 'unknown' }, ceiling: null, openedAt: 1, closed: null, restored: null, attachments: [],
+    session: { runtime: AGENT, sessionId: 's' }, checkout: { ...at(id), cwd: at(id).path, project: ROOT, head: 'b'.repeat(40) } } as unknown as Parameters<typeof SeatRecordView>[0]['seat']
+  const container = await show(previewStore({ ...seed, ...desk } as AppSnapshot), <SeatRecordView seat={seat} presentation="content" />)
+  expect(container.textContent).toContain('Try the payment again')
+  expect(container.textContent).not.toMatch(/session-[0-9a-f]{8}/)
+  expect(container.querySelector(`[title*="${at(id).branch}"]`)).not.toBeNull()
+  // A lane nothing names is a worktree, not an id.
+  const nameless = { ...seat, checkout: { ...seat.checkout, cwd: `/desk/worktrees/storefront-1a/${lane}`, branch: `harnessdesk/${lane}` } }
+  const other = await show(previewStore({ ...seed, ...desk } as AppSnapshot), <SeatRecordView seat={nameless} presentation="content" />)
+  expect(other.textContent).not.toMatch(/lane-[0-9a-f]{8}/)
 })

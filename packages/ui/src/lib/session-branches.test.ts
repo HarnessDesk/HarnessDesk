@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import { runtimeId, sessionId, sessionKey, type FlowExecution, type GoalView, type SessionSummary, type TeamState, type Worktree } from '@harnessdesk/protocol'
 
-import { laneNames, lanesAwaitingRuns, sessionBranches, tellApart } from './session-branches'
+import { laneNames, lanesAwaitingRuns, sessionBranches, tellApart, worktreeRowNames } from './session-branches'
 
 const AGENT = runtimeId('sample-agent')
 const row = (id: string, title: string | null, branch: string | null, state: 'present' | 'removed' | 'kept' = 'present'): SessionSummary => ({
@@ -33,8 +33,8 @@ it('finds the focused conversation\'s branch, or nothing', () => {
 
 it('names the agent a session branch was for', () => {
   const { agent } = sessionBranches(history, null)
-  expect(agent('harnessdesk/session-aaa')).toBe(AGENT)
-  expect(agent('main')).toBeNull()
+  expect(agent('/w/a')).toBe(AGENT)
+  expect(agent('/w/main')).toBeNull()
 })
 
 // Three worktrees of one race read the same in the picker.
@@ -74,7 +74,7 @@ it('names a worktree for the chat it was made for, not the newest chat in it', (
   // The host knows who was first where the dates do not say.
   const { place, agent } = sessionBranches(both, null, [tree({ chat: { ...chat('review', 'Look it over'), runtime: runtimeId('other-agent') } })])
   expect(place(tree())).toBe('Look it over')
-  expect(agent(`harnessdesk/${ID}`)).toBe('other-agent')
+  expect(agent(`/w/${ID}`)).toBe('other-agent')
 })
 
 it('keeps the name when that chat is archived, and follows a rename', () => {
@@ -88,6 +88,37 @@ it('says a date and the first words where no title is known, and never an id', (
   expect(place(chat('maker', null, 'why is the cart count wrong'))).toBe('Dec 12, 2020 · why is the cart count wrong')
   expect(place(chat('maker', null))).toBe('Chat from Dec 12, 2020')
   expect(place()).toBe('Worktree without a chat')
+})
+
+it('names a worktree for its archived chat where only the reviewer is listed, in any project', () => {
+  const review = { ...inTree('review', 'Look it over', 20), worktree: { path: `/w/${ID}`, branch: `harnessdesk/${ID}`, state: 'present' as const, madeFor: chat('maker', 'Retry the payment') } }
+  // No list of worktrees was read: the project is not the open one.
+  expect(sessionBranches([review], null).place(tree())).toBe('Retry the payment')
+  expect(sessionBranches([review], null).label(`harnessdesk/${ID}`)).toBe('Retry the payment')
+  // Listed after all, its row has the newer title.
+  expect(sessionBranches([review, inTree('maker', 'Retry it twice', 30)], null).place(tree())).toBe('Retry it twice')
+})
+
+it('lets no chat of another project name a worktree or a branch that is called the same', () => {
+  const branch = 'harnessdesk/checkout-retry'
+  const at = (project: string, title: string): SessionSummary => ({ ...row(title, title, branch), cwd: `/trees/${project}/checkout-retry`,
+    repo: { root: `/work/${project}`, worktree: true }, worktree: { path: `/trees/${project}/checkout-retry`, branch, state: 'present' } })
+  const site = at('site', 'Rebuild the site')
+  expect(sessionBranches([site], null, [], '/work/shop').place({ path: '/trees/shop/checkout-retry', branch })).toBeNull()
+  expect(sessionBranches([site], null, [], '/work/shop').label(branch)).toBe(branch)
+  expect(sessionBranches([site], sessionKey(AGENT, site.id), [], '/work/shop').focused).toBeNull()
+  // Its own project, also when the folder asked about is one of its worktrees.
+  const shop = at('shop', 'Retry the payment')
+  for (const root of ['/work/shop', '/trees/shop/checkout-retry']) expect(sessionBranches([site, shop], null, [], root).label(branch)).toBe('Retry the payment')
+})
+
+it('tells two deleted chats without a title apart, and by no commit', () => {
+  const trees = ['one', 'two', 'three'].map((name) => tree({ path: `/w/session-${name}`, branch: `harnessdesk/${ID.replace('b090', name === 'one' ? 'b091' : name === 'two' ? 'b092' : 'b093')}`,
+    chat: { ...chat(name, null), createdAt: name === 'three' ? null : DECEMBER_12 } }))
+  const names = worktreeRowNames({ history: [], activeSessionKey: null, worktrees: trees, teams: new Map(), flowExecutions: new Map(), goals: new Map(), runtimes: [], models: [] }, trees)
+  const read = trees.map((entry) => [names.label(entry), names.apart.get(entry.path)].filter(Boolean).join(' / '))
+  expect(read).toEqual(['Chat from Dec 12, 2020 / 1 of 2', 'Chat from Dec 12, 2020 / 2 of 2', 'Untitled chat'])
+  expect(read.join(' ')).not.toContain('aaaaaaa')
 })
 
 it('leaves a worktree somebody named, and the main checkout, their own names', () => {

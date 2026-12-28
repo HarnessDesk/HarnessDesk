@@ -907,7 +907,7 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
   const railControl = (
     <>
       {!fit.rail && refsSummary && <Popover label={<SidebarIcon />} triggerVariant={{ variant: 'ghost', size: 'icon-sm' }} title="Switch the refs rail">
-        {close => <RefsRail refs={refsSummary} worktrees={worktrees} error={railError}
+        {close => <RefsRail root={root} refs={refsSummary} worktrees={worktrees} error={railError}
           onJump={sha => { jumpTo(sha); close() }}
           onCheckout={branch => { void checkout(branch); close() }}
           onSelectSha={sha => { select(sha); close() }}
@@ -1062,6 +1062,7 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
       <div className={styles.body}>
         {fit.rail && railOpen && refsSummary && (
           <RefsRail
+            root={root}
             refs={refsSummary}
             worktrees={worktrees}
             error={railError}
@@ -1972,6 +1973,7 @@ const CommitRow = ({
 // ---------------------------------------------------------------- the rail
 
 const RefsRail = ({
+  root,
   refs,
   worktrees,
   error,
@@ -1980,6 +1982,7 @@ const RefsRail = ({
   onSelectSha,
   onMenu,
 }: {
+  root: string | null
   refs: GitRefsSummary
   worktrees: readonly GitWorktree[]
   error: string | null
@@ -1991,7 +1994,7 @@ const RefsRail = ({
   const [filter, setFilter] = useState('')
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set())
   const needle = filter.trim().toLowerCase()
-  const sessions = useSessionBranches()
+  const sessions = useSessionBranches(root)
 
   const toggle = (key: string): void => {
     setClosed((current) => {

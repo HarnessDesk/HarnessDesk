@@ -1506,7 +1506,7 @@ const WorktreeRows = () => {
             title={names.label(worktree)} tooltip={worktree.branch ?? undefined}
             desc={<MiddleTruncate fit="line" title={worktree.path}>{shortPath(worktree.path, snapshot.home)}</MiddleTruncate>} truncateDesc
             control={
-              <SettingsRowMenu name={names.label(worktree)} location={shortPath(worktree.path, snapshot.home)} onRemove={() => setRemoving(worktree)} />
+              <SettingsRowMenu name={names.label(worktree) === '(detached)' ? 'Worktree' : names.label(worktree)} location={shortPath(worktree.path, snapshot.home)} onRemove={() => setRemoving(worktree)} />
             }
           />
         ))}

@@ -153,6 +153,8 @@ export interface ApprovalDetail {
   readonly reason?: string
   /** The working folder for any command approval. */
   readonly folder?: string
+  /** What a person calls that folder, where only an id names it: the chat or the Team its worktree is for. */
+  readonly folderCalled?: string
   /** For stdin requests, what receives the input. */
   readonly inputTo?: { readonly command: string }
   readonly lists?: readonly { readonly label: string; readonly items: readonly string[] }[]
