@@ -1781,7 +1781,7 @@ test('deleting a room stops active flow runs and allows seats to stand down (#41
   const reason = one.flows.standDown(one.room, seat.runtime, seat.sessionId)
   assert.match(reason ?? '', /the room this flow ran in was deleted/)
 
-  // 3. awaitWork for the seated agent must return stand down, not throw NOT_IN_ROOM:
+  // 3. awaitWork for the seated agent must return stand down, not throw NOT_ON_TEAM:
   const waitResult = await one.team.awaitWork({ runtime: seat.runtime, sessionId: seat.sessionId })
   assert.match(waitResult, /^stand down — the room this flow ran in was deleted/)
 
@@ -1807,10 +1807,10 @@ test('stopping a flow and leaving a room does not cause awaitWork to return stal
   // 2. Member leaves room
   await one.team.leaveRoom(one.room, seat.runtime as never, seat.sessionId)
 
-  // 3. awaitWork must throw NOT_IN_ROOM, not return stale stand down from historical run
+  // 3. awaitWork must throw NOT_ON_TEAM, not return stale stand down from historical run
   await assert.rejects(
     () => one.team.awaitWork({ runtime: seat.runtime, sessionId: seat.sessionId }),
-    /not in a room/i,
+    /not on a Team/,
   )
 })
 

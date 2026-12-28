@@ -858,8 +858,8 @@ const encloses = (outer: string, inner: string): boolean => {
   return above !== below && below.startsWith(`${above}/`)
 }
 
-const NOT_IN_ROOM =
-  'This conversation is not in a room, so there is no shared board for it to read. A room is made by the person, and members are added to it — a conversation working on its own has no board and needs none. Ask to be added to one if the work is shared.'
+const NOT_ON_TEAM =
+  'This conversation is not on a Team. Continue without the board, or ask to join a Team.'
 
 /**
  * What the person can change about how a team works.
@@ -2193,7 +2193,7 @@ export class Team {
     if (!board) {
       const deletedReason = this.#deletedMembers.get(keyOf(caller.runtime, caller.sessionId))
       if (deletedReason) return `stand down — ${deletedReason}`
-      throw new Error(NOT_IN_ROOM)
+      throw new Error(NOT_ON_TEAM)
     }
     const cycle = Number.isFinite(options.cycle) ? Math.max(0, Math.trunc(options.cycle as number)) : 0
     const next = `Call await_work again with cycle: ${cycle + 1}.`
@@ -3161,7 +3161,7 @@ export class Team {
        learn who it may address, and it may address its own members. A caller
        in no room is told so rather than shown the folder. */
     const board = this.#roomOf(caller.runtime, caller.sessionId)
-    if (!board) return NOT_IN_ROOM
+    if (!board) return NOT_ON_TEAM
     const peers = this.#membersOf(board, this.#port.peers())
     const lines: string[] = []
     for (const peer of peers) {
@@ -3268,7 +3268,7 @@ export class Team {
        members and no others, which is what having several rooms in a project
        has to mean. */
     const board = this.#roomOf(caller.runtime, caller.sessionId)
-    if (!board) return NOT_IN_ROOM
+    if (!board) return NOT_ON_TEAM
     this.#assertMutable(board)
     // Declared before the first refusal, not after the last guard. Six paths
     // used to return above the point where this was created — board-only,
@@ -4467,7 +4467,7 @@ export class Team {
    */
   #boardOf(caller: TeamPeer): Board {
     const board = this.#roomOf(caller.runtime, caller.sessionId)
-    if (!board) throw new Error(NOT_IN_ROOM)
+    if (!board) throw new Error(NOT_ON_TEAM)
     return board
   }
 
