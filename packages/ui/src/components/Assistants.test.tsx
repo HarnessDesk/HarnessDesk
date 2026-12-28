@@ -507,6 +507,11 @@ it('says what is missing before an assistant can connect through the account, an
     expect(connect().textContent).toContain(why)
     expect(button(connect(), 'Connect')).toBeUndefined()
   }
+  // The account offers no connection: the same words as the rows in Settings › Mobile, which the button leads to.
+  await act(async () => { link(store, { relay: 'unavailable' }) })
+  expect(connect().textContent).toContain('Your account offers no connection right now; turn Reachable from your phone off and on to ask again.')
+  expect(connect().textContent).not.toContain(CONNECT_STOPPED)
+  expect(button(connect(), 'Connect')).toBeUndefined()
   await press(connect(), 'Mobile settings')
   expect(open).toHaveBeenCalledWith({ kind: 'settings', route: { kind: 'section', section: 'phone', focus: null } })
   for (const relay of ['connecting', 'connected', 'unreachable'] as const) {

@@ -1347,7 +1347,13 @@ towards it, so the first drop after an outage, however long, waits about a
 second. A wait the answer itself asks for (`Retry-After`) is
 obeyed, and an account that says it has had too many tries is left for its
 minute. A socket that never says `ready` is dropped and tried again, and an
-account that names no relay token leaves the link off (`RelayUnavailableError`).
+account that names no usable relay token (none, one that is not plain header
+text, or the desk session's own) stops the link at `unavailable`
+(`RelayUnavailableError`), which is not `off`: the person has it switched on.
+It is not asked again until the link is started again (Reachable or Mobile
+turned off and on, a new sign-in, a restart), even if a later session renewal
+carries the token. Started again, it renews a saved session that has no usable
+token rather than reusing it.
 `phone/state` reports the link's state and each phone's route
 (nearby or through the account), and `phone/pairing` adds an account invite
 when it can make one and the link is still trying. A phone removed on the desk is

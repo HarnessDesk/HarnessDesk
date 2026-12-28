@@ -119,7 +119,10 @@ beforeEach(() => {
   vi.spyOn(store.transport, 'request').mockImplementation((async (method: string) =>
     method === 'terminal/attach' ? { scrollback: '', exitCode: null } : null) as never)
 })
-afterEach(() => { act(() => root.unmount()); container.remove(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+afterEach(() => { act(() => root.unmount()); container.remove(); delete window.harnessdesk; vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+
+/** The desktop shell's word for the machine, read when a key is pressed. */
+const onPlatform = (platform: string) => { window.harnessdesk = { platform } as NonNullable<Window['harnessdesk']> }
 
 const render = async () => {
   await act(async () => root.render(
@@ -260,13 +263,57 @@ it('Control-F stays the shell’s, and ⌘F elsewhere is left to the window', as
   expect(box()).toBeNull()
 })
 
-it('the chord is Command and F alone', () => {
-  const chord = (init: Partial<KeyboardEventInit>) => isTerminalFindChord({ key: 'f', metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...init } as never)
+const chord = (init: Partial<KeyboardEventInit>) => isTerminalFindChord({ key: 'f', metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...init } as never)
+
+it('on macOS the chord is Command and F alone', () => {
+  onPlatform('darwin')
   expect(chord({ metaKey: true })).toBe(true)
   expect(chord({ metaKey: true, key: 'F' })).toBe(true)
   expect(chord({ ctrlKey: true })).toBe(false)
+  expect(chord({ ctrlKey: true, shiftKey: true, key: 'F' })).toBe(false)
   expect(chord({ metaKey: true, shiftKey: true })).toBe(false)
   expect(chord({ metaKey: true, altKey: true })).toBe(false)
+})
+
+it.each(['win32', 'linux'])('on %s Control-Shift-F opens the bar and Control-F stays the shell’s', async (platform) => {
+  await render()
+  onPlatform(platform)
+  expect(key(textarea(), { key: 'f', ctrlKey: true }).defaultPrevented).toBe(false)
+  expect(box()).toBeNull()
+  const seen = vi.fn()
+  document.addEventListener('keydown', seen)
+  try {
+    // Shift makes the reported letter a capital.
+    expect(key(textarea(), { key: 'F', ctrlKey: true, shiftKey: true }).defaultPrevented).toBe(true)
+    expect(seen).not.toHaveBeenCalled()
+  } finally { document.removeEventListener('keydown', seen) }
+  act(() => { vi.advanceTimersByTime(0) })
+  expect(document.activeElement).toBe(box())
+  expect(chord({ ctrlKey: true, shiftKey: true, altKey: true })).toBe(false)
+  expect(chord({ ctrlKey: true, shiftKey: true, metaKey: true })).toBe(false)
+})
+
+it.each(['win32', 'linux'])('on %s Control-F in the find bar stays with the terminal rather than the window', async (platform) => {
+  await render()
+  onPlatform(platform)
+  key(textarea(), { key: 'F', ctrlKey: true, shiftKey: true })
+  act(() => { vi.advanceTimersByTime(0) })
+  type('PASS')
+  const seen = vi.fn()
+  document.addEventListener('keydown', seen)
+  try {
+    for (const init of [{ key: 'f', ctrlKey: true }, { key: 'F', ctrlKey: true, shiftKey: true }]) {
+      expect(key(box()!, init).defaultPrevented).toBe(true)
+    }
+    expect(seen).not.toHaveBeenCalled()
+    expect([box()!.selectionStart, box()!.selectionEnd]).toEqual([0, 4])
+  } finally { document.removeEventListener('keydown', seen) }
+})
+
+it('in a browser on a Mac, with no shell to say so, Control-Shift-F is left to the shell', () => {
+  vi.stubGlobal('navigator', { platform: 'MacIntel' })
+  expect(chord({ ctrlKey: true, shiftKey: true, key: 'F' })).toBe(false)
+  expect(chord({ metaKey: true })).toBe(true)
 })
 
 it('retries public Previous when a search from the final row fails to wrap', async () => {

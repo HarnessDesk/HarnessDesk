@@ -633,12 +633,14 @@ const worktreeRemoval = async (prepare?: (repo: string, git: (...args: string[])
   git('add', '.')
   git('commit', '-q', '-m', 'initial')
   prepare?.(repo, git)
-  const worktrees = new Worktrees(tempDir('hd-methods-removal-state-'))
+  const directory = tempDir('hd-methods-removal-state-')
+  const worktrees = new Worktrees(directory)
   const { path } = await worktrees.create(repo, { name: 'draft' })
   const ctx = contextWith({
     workspaces: { openRoots: () => [repo] },
     registry: { snapshot: () => [] },
     worktrees,
+    state: { directory },
   })
   const review = () => dispatch(ctx, 'worktree/changes', { path, forRemoval: true })
   const remove = (force: boolean, expect?: string) =>

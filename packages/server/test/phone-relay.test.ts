@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { CloseCode, decodePairingOffer } from '@harnessdesk/contract'
+import { RelayUnavailableError } from '@harnessdesk/phone-link'
 import { RelaySim } from '@harnessdesk/phone-link/relay-sim'
 import { PhoneSim } from '@harnessdesk/phone-link/sim'
 import type { HarnessDeskAccountStatus, PhoneLinkState, WireNotification } from '@harnessdesk/protocol'
@@ -18,6 +19,8 @@ const DESK = 'desk-'.padEnd(22, 'x')
 class FakeAccount implements PhoneRelayAccount {
   snapshot: HarnessDeskAccountStatus = { status: 'signedOut', desk: { name: 'Studio Mac', reachable: false }, phones: [] }
   offline = false
+  /** The account answers with a desk session that carries no relay token. */
+  noRelay = false
   readonly unlinked: string[] = []
   readonly #listeners = new Set<(status: HarnessDeskAccountStatus) => void>()
   constructor(private readonly relay: RelaySim) {}
@@ -31,6 +34,7 @@ class FakeAccount implements PhoneRelayAccount {
   onChange(listener: (status: HarnessDeskAccountStatus) => void) { this.#listeners.add(listener); return () => { this.#listeners.delete(listener) } }
   async relayAccess() {
     if (this.offline) throw new Error('offline')
+    if (this.noRelay) throw new RelayUnavailableError('The account did not name a relay this desk can use.')
     return { url: this.relay.url, deskId: DESK, token: 'desk-token', prove: async () => 'proof' }
   }
   async createPhoneInvite() {
@@ -114,6 +118,24 @@ test('the relay runs only while the desk is signed in and reachable, and the pai
   await relayIs('off')
   account.emit({ status: 'signedOut' })
   assert.equal(phone.state().relay, 'off')
+})
+
+test('an account that offers no relay is not shown as switched off, and is asked again only when Reachable is turned off and on', async () => {
+  const phone = await start()
+  account.noRelay = true
+  account.reachable(true)
+  await until(() => phone.state().relay !== 'connecting', 'the link to stop trying')
+  assert.equal(phone.state().relay, 'unavailable')
+  assert.equal((await phone.pairing()).away, false, 'a phone away could not reach this desk')
+  // The account offers it again. A status that changes neither the sign-in nor the switch starts nothing.
+  account.noRelay = false
+  account.reachable(true)
+  await settle()
+  assert.equal(phone.state().relay, 'unavailable')
+  account.reachable(false)
+  await relayIs('off')
+  account.reachable(true)
+  await relayIs('connected')
 })
 
 test('a phone paired through the relay shows as connected through the account', async () => {

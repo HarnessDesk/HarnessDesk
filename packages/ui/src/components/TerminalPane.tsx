@@ -9,6 +9,8 @@ import type { TerminalView } from '../state/layout'
 import { useMount } from '../panels/mount'
 import { useTheme } from '../state/theme'
 import { terminalAppearance } from '../design/adapters/terminal'
+import { hasCommandKey } from '../lib/desktop'
+import { shortcutFor } from '../lib/shortcuts'
 import {
   Button,
   FindBar,
@@ -42,12 +44,14 @@ export { terminalName, terminalPathTitle } from '../lib/terminal-labels'
  */
 
 /**
- * ⌘F, as the terminal takes it: Command alone, never Control. Control-F is
- * the shell's (readline's forward-char), so on a keyboard where the window's
- * chord arrives as Control the terminal keeps the key, as it always has.
+ * Find, as the terminal takes it: ⌘F, and on a keyboard with no Command key
+ * Control-Shift-F. Control-F alone is the shell's (readline's forward-char).
  */
-export const isTerminalFindChord = (event: { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }): boolean =>
-  event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f'
+export const isTerminalFindChord = (event: { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }): boolean => {
+  if (event.altKey || event.key.toLowerCase() !== 'f') return false
+  if (event.metaKey) return !event.ctrlKey && !event.shiftKey
+  return event.ctrlKey && event.shiftKey && !hasCommandKey()
+}
 
 /** What the terminal had selected, as a starting query: one line, not a page. */
 const startingQuery = (selection: string): string => {
@@ -194,10 +198,11 @@ const TerminalScreen = ({ view }: { view: TerminalView }) => {
     term.current?.focus()
   }, [clearFind])
 
-  // ⌘F while the bar has the keyboard goes back to its query rather than to
-  // the window, which would hand it to a conversation's find.
+  // A find chord while the bar has the keyboard goes back to its query rather
+  // than to the window, which would hand it to a conversation's find. With no
+  // Command key that includes Control-F: no shell is listening in this box.
   const onFindKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
-    if (!isTerminalFindChord(event)) return
+    if (!isTerminalFindChord(event) && (hasCommandKey() || shortcutFor(event.nativeEvent)?.action !== 'find')) return
     event.preventDefault()
     event.stopPropagation()
     focusFind()
@@ -206,7 +211,7 @@ const TerminalScreen = ({ view }: { view: TerminalView }) => {
   const onKeyDownCapture = (event: KeyboardEvent<HTMLDivElement>): void => {
     if (isTerminalFindChord(event)) {
       // Taken before xterm and before the window's chord, so neither the shell
-      // nor a conversation beside it sees this ⌘F.
+      // nor a conversation beside it sees this key.
       event.preventDefault()
       event.stopPropagation()
       openFind()

@@ -348,6 +348,49 @@ test('usage sums all database sidecars and snapshots, caches the walk and never 
   assert.equal(storage.usage().worktrees.bytes, result.worktrees.bytes)
   assert.equal(events, 1)
   const refreshed = new Promise<import('@harnessdesk/protocol').StorageUsage>(resolve => { deliver = resolve })
-  await storage.refresh()
+  storage.refresh()
   assert.equal((await refreshed).worktrees.bytes, result.worktrees.bytes + 9)
+})
+
+test('a removal is answered while the disk is still being measured, and the figure that follows counts it', async t => {
+  const { Storage } = await import('../src/storage.js')
+  const home = await realpath(await mkdtemp(join(tmpdir(), 'hd-storage-slow-')))
+  const index = new SessionIndex(join(home, 'sessions.sqlite'))
+  await mkdir(join(home, 'worktrees', 'repo', 'one'), { recursive: true })
+  const walks: ((bytes: number) => void)[] = [], shown: number[] = []
+  const storage = new Storage(index, home, usage => { shown.push(usage.worktrees.bytes) },
+    () => new Promise<number>(resolve => { walks.push(resolve) }))
+  t.after(async () => { for (const end of walks) end(0); await storage.close(); index.close(); await rm(home, { recursive: true, force: true }) })
+  const until = async (done: () => boolean) => { for (let i = 0; i < 200 && !done(); i++) await new Promise(resolve => setTimeout(resolve, 5)); assert.ok(done()) }
+  storage.usage()
+  await until(() => walks.length === 1)
+  // Two removals during one walk: neither waits for it, and one more walk covers both.
+  storage.refresh()
+  storage.refresh()
+  assert.equal(walks.length, 1)
+  walks[0]!(41)
+  await until(() => walks.length === 2)
+  assert.deepEqual(shown, [], 'the figure from before the removal is not shown')
+  assert.equal(storage.usage().worktrees.computing, true)
+  walks[1]!(29)
+  await until(() => shown.length === 1)
+  assert.deepEqual(shown, [29])
+  assert.equal(walks.length, 2)
+})
+
+test('closing during a walk that is out of date starts no other', async t => {
+  const { Storage } = await import('../src/storage.js')
+  const home = await realpath(await mkdtemp(join(tmpdir(), 'hd-storage-close-')))
+  const index = new SessionIndex(join(home, 'sessions.sqlite'))
+  t.after(async () => { index.close(); await rm(home, { recursive: true, force: true }) })
+  const walks: ((bytes: number) => void)[] = []
+  const storage = new Storage(index, home, () => assert.fail('a closed desk shows no figure'), () => new Promise<number>(resolve => { walks.push(resolve) }))
+  storage.usage()
+  for (let i = 0; i < 200 && !walks.length; i++) await new Promise(resolve => setTimeout(resolve, 5))
+  storage.refresh()
+  const closing = storage.close()
+  walks[0]!(1)
+  await closing
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal(walks.length, 1)
 })

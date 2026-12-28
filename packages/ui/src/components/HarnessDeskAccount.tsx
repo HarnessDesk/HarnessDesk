@@ -100,6 +100,9 @@ const HarnessDeskDeleteAccount = ({ expected, name, onClose }: { expected: HostP
   </ConfirmDialog>
 }
 
+/** Said by every row that needs the account's connection when the account offers none, with the way to ask it again. */
+export const ACCOUNT_OFFERS_NO_CONNECTION = 'Your account offers no connection right now; turn Reachable from your phone off and on to ask again.'
+
 /** The desk's relay socket, beside Reachable from your phone. Off draws nothing: the switch already says so. */
 const RELAY_CHIPS: Readonly<Record<Exclude<PhoneRelayState, 'off'>, { readonly word: string; readonly warn: boolean; readonly title?: string }>> = {
   connected: { word: 'Connected', warn: false },
@@ -107,6 +110,8 @@ const RELAY_CHIPS: Readonly<Record<Exclude<PhoneRelayState, 'off'>, { readonly w
   unreachable: { word: 'Can’t reach HarnessDesk', warn: true, title: 'HarnessDesk keeps trying. Phones on this network still connect.' },
   replaced: { word: 'In use elsewhere', warn: true, title: 'Another copy of this desk took over. Turn this off and on to take it back.' },
   refused: { word: 'Refused', warn: true, title: 'Your account did not let this desk in. Sign out and sign in again.' },
+  // The reason and the way out are the row's own description, so the chip has nothing to add on hover.
+  unavailable: { word: 'Not available', warn: true },
 }
 const RelayChip = ({ state }: { state: PhoneRelayState }) => {
   if (state === 'off') return null
@@ -213,7 +218,9 @@ export const HarnessDeskMobileSection = () => {
   return <>
     <Section title="Away from this network"><Rows>
       <Row title="Reachable from your phone" titleChip={status.desk.reachable && phoneLink ? <RelayChip state={relay} /> : undefined}
-        desc="Your phones reach this desk through your account when they are away from its network. Messages stay encrypted end to end."
+        desc={status.desk.reachable && phoneLink && relay === 'unavailable'
+          ? ACCOUNT_OFFERS_NO_CONNECTION
+          : 'Your phones reach this desk through your account when they are away from its network. Messages stay encrypted end to end.'}
         control={<Switch aria-label="Reachable from your phone" checked={status.desk.reachable} disabled={busy}
           onCheckedChange={reachable => void run(() => store.setHarnessDeskReachable(reachable))} />} />
     </Rows>

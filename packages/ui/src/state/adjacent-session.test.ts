@@ -363,7 +363,7 @@ it('reports an uncertain first read when an event arrives before any body is hel
   expect(store.getSnapshot().sessions.has(sessionKey(runtime, id))).toBe(false)
 })
 
-it('uses a covering fenced Host snapshot for a first read while a turn arrives', async () => {
+it.each([undefined, true])('uses a covering fenced Host snapshot for a first read while a turn arrives (archived: %s)', async archived => {
   const store = new AppStore('ws://localhost:0/'), id = sessionId('unseen'), read = deferred<Session>(), snapshot = deferred<unknown>(), snapshotRequested = deferred<void>()
   const stale = body('unseen'), turn = { id: 'new', status: 'completed', items: [{ id: 'answer', type: 'assistantMessage', text: 'Synthetic completed answer' }] }
   const covered = { ...stale, turns: [turn] } as unknown as Session
@@ -378,13 +378,15 @@ it('uses a covering fenced Host snapshot for a first read while a turn arrives',
   const handlers = (store.transport as unknown as { handlers: { onEvent(runtime: unknown, event: unknown, fence?: unknown): void } }).handlers
   const opening = store.openAdjacentSession(id, runtime)
   handlers.onEvent(runtime, { type: 'turn/started', sessionId: id, turn: { ...turn, status: 'inProgress', items: [] } }, { epoch: 'e', generation: 'g', revision: 1, sequence: 1 })
-  read.resolve(stale); await snapshotRequested.promise
+  // The read says whether it is archived; the snapshot is of the body and does not.
+  read.resolve({ ...stale, ...(archived ? { archived } : {}) }); await snapshotRequested.promise
   handlers.onEvent(runtime, { type: 'turn/completed', sessionId: id, turn }, { epoch: 'e', generation: 'g', revision: 2, sequence: 2 })
   snapshot.resolve({ session: covered, identity: transcriptFingerprint(canonicalTranscriptBody(covered.turns).canonical), watermark: { epoch: 'e', generation: 'g', revision: 2, sequence: 2 } })
   await opening
   expect(store.getSnapshot().adjacentSession?.error).toBeNull()
   expect(store.getSnapshot().sessions.get(draftKey)?.turns).toMatchObject([turn])
   expect(store.drafts.live(draftKey)?.text).toBe('synthetic draft')
+  expect(store.getSnapshot().sessions.get(draftKey)?.archived).toBe(archived)
 })
 
 it.each(['null', 'behind', 'gap', 'unsequenced', 'bad-identity', 'generation'] as const)('refuses a first-read snapshot with %s evidence', async mode => {

@@ -97,6 +97,37 @@ it('opens the selected sidebar conversation beside the current subject', async (
   expect(request.mock.calls.some(([method]) => method === 'session/close')).toBe(false)
 })
 
+it('leaves out the open conversations the host says are archived on every connection, and lists a restored one once', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  const runtime = runtimeId('demo')
+  const info = { id: runtime, presentation: { name: 'Demo' }, capabilities: {} } as RuntimeInfo
+  const row = (id: string, archived = false) =>
+    ({ id: sessionId(id), runtime, title: `session-${id}`, preview: null, cwd: '/project', status: { type: 'idle' }, createdAt: 1, updatedAt: 2, archived }) as SessionSummary
+  // The host says so only where it is: an open conversation carries no word about it.
+  const open = (id: string, archived?: true) => {
+    const { archived: _row, ...facts } = row(id)
+    return { ...facts, ...(archived ? { archived } : {}), itemsLoaded: false, turns: [] } as unknown as Session
+  }
+  Object.assign(store.getSnapshot(), { status: 'open', activeRuntime: runtime, workspace: { path: '/project', name: 'project' } })
+  vi.spyOn(store.transport, 'request').mockImplementation((async (method: string) =>
+    method === 'session/index' ? { data: [row('kept')], nextCursor: null } : null) as never)
+  const notify = (store.transport as unknown as { handlers: TransportEvents }).handlers.onNotification
+  const connect = (sessions: readonly Session[]) => act(async () => {
+    notify({ method: 'sync', params: { runtimes: [info], sessions } } as unknown as WireNotification)
+    await store.loadHistory({ reset: true })
+  })
+  // The store wakes the list once a frame.
+  const shows = (...titles: string[]) => vi.waitFor(() => expect(rowTitles(container).sort()).toEqual(titles))
+  await act(async () => root.render(<StoreProvider store={store}><SessionTree now={10} /></StoreProvider>))
+  await connect([open('kept'), open('one', true), open('two')])
+  await shows('session-kept', 'session-two')
+  // Archived in another window while this one was away.
+  await connect([open('kept'), open('one', true), open('two', true)])
+  await shows('session-kept')
+  await act(async () => notify({ method: 'session/indexChanged', params: { upserted: [row('one')], removed: [] } } as unknown as WireNotification))
+  await shows('session-kept', 'session-one')
+})
+
 it('shows a host pin spelled runtime:id as pinned and first, and unpins it from the row menu', async () => {
   const store = new AppStore('ws://localhost:0/')
   const runtime = runtimeId('demo')

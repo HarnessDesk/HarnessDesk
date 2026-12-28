@@ -1,3 +1,4 @@
+import { statSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { canonicalTranscriptBody, typedUserText, type AgentItem, type RuntimeId, type SessionSource, type SessionId, type Turn, type TurnInsightContext } from '@harnessdesk/protocol'
@@ -308,4 +309,42 @@ export class TranscriptDatabase {
   }
 
   close(): void { this.#db?.close(); this.#db = undefined; this.#fingerprints.clear(); this.#dataVersion = -1 }
+}
+
+/**
+ * Reads a save back over a connection of its own, and can tell afterwards whether the file has been written since.
+ *
+ * SQLite's `data_version` moves when any other connection commits, and `total_changes()` when this one does. An open
+ * connection follows a file that is moved away, so which file the path names is compared as well. A file another
+ * program overwrites in place, past SQLite, moves none of those, though a fresh full read can find the turn gone:
+ * the size and change time of the database and of its `-wal` are compared for that. All of it is taken before the
+ * body is read, so an equal reading later means nothing seen here has written since.
+ */
+export class DurableReadback {
+  #before: string | null = null
+  constructor(private readonly database: TranscriptDatabase) {}
+
+  observe(runtime: string, id: string): ReturnType<TranscriptDatabase['observe']> {
+    this.#before = this.#counters()
+    return this.database.observe(runtime, id)
+  }
+
+  /** False also when nothing was read yet or a counter cannot be read: then only another full read can say. */
+  untouched(): boolean {
+    return this.#before !== null && this.#counters() === this.#before
+  }
+
+  #counters(): string | null {
+    try {
+      const version = this.database.db.prepare('PRAGMA data_version').get()?.data_version
+      const changes = this.database.db.prepare('SELECT total_changes() AS changes').get()?.changes
+      const file = statSync(this.database.file, { bigint: true })
+      // SQLite's own name for the file: its -wal lies beside that one, also when the path given is a link.
+      const wal = statSync(`${this.database.db.location()}-wal`, { bigint: true })
+      return Number.isSafeInteger(version) && Number.isSafeInteger(changes)
+        ? [version, changes, file.dev, file.ino, file.size, file.ctimeNs, wal.size, wal.ctimeNs].join(':') : null
+    } catch { return null }
+  }
+
+  close(): void { this.database.close() }
 }

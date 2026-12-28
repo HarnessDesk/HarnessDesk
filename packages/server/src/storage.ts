@@ -8,14 +8,19 @@ import { diskBytes } from './storage-walk.js'
 export class Storage {
   #measured: Omit<StorageUsage, 'cachedPreviews'> | null = null
   #running: Promise<void> | null = null
+  /** Something was removed during the walk that is running: its figure is out of date before it is known. */
+  #outdated = false
   #closed = false
   constructor(private readonly index: SessionIndex, private readonly home: string,
-    private readonly changed: (usage: StorageUsage) => void) {}
+    private readonly changed: (usage: StorageUsage) => void, private readonly walk: (root: string) => Promise<number> = diskBytes) {}
 
   usage(): StorageUsage {
     if (!this.#measured && !this.#running && !this.#closed) {
       // Let the method answer before a directory read or traversal begins.
-      this.#running = new Promise<void>(resolve => setImmediate(resolve)).then(() => this.#measure()).finally(() => { this.#running = null })
+      this.#running = new Promise<void>(resolve => setImmediate(resolve)).then(() => this.#measure()).finally(() => {
+        this.#running = null
+        if (this.#outdated) this.refresh()
+      })
     }
     return { ...(this.#measured ?? {
       database: { bytes: 0, computing: true }, snapshots: { count: 0, bytes: 0, computing: true },
@@ -46,15 +51,20 @@ export class Storage {
         if (!container.isDirectory()) continue
         for (const tree of await readdir(join(home, container.name), { withFileTypes: true })) if (tree.isDirectory()) count++
       }
-      worktrees = { count, kept, bytes: await diskBytes(home), computing: false }
+      worktrees = { count, kept, bytes: await this.walk(home), computing: false }
     } catch (error) { worktrees = { count: 0, bytes: 0, kept, computing: false, error: errorOf(error) } }
-    if (this.#closed) return
+    if (this.#closed || this.#outdated) return
     this.#measured = { database, snapshots, worktrees }
     this.changed(this.usage())
   }
 
-  async refresh(): Promise<void> {
-    await this.#running
+  /**
+   * Measures again after a removal. The removal does not wait for it: a walk over
+   * many checkouts takes minutes, and one that is running is followed by one more.
+   */
+  refresh(): void {
+    this.#outdated = this.#running !== null
+    if (this.#outdated) return
     this.#measured = null
     this.usage()
   }

@@ -790,7 +790,7 @@ it('a held snapshot cannot authorize a removed and recreated session with the sa
   expect(store.transcriptCacheVerified(runtime, id)).toBe(false)
 })
 
-it('a gap followed by a delta for an unseen turn recovers the complete Host snapshot', async () => {
+it.each([undefined, true])('a gap followed by a delta for an unseen turn recovers the complete Host snapshot (archived: %s)', async archived => {
   const runtime = runtimeId('example'), id = sessionId('one'), key = sessionKey(runtime, id)
   const body: Session = { id, runtime, cwd: '/example', status: { type: 'idle' }, createdAt: 0, updatedAt: 0, itemsLoaded: true, turns: [] }
   const next: Session = { ...body, turns: [{ id: turnId('turn'), status: 'completed', items: [{ id: itemId('item'), type: 'assistantMessage', text: 'Synthetic new text' }] }] }
@@ -800,10 +800,11 @@ it('a gap followed by a delta for an unseen turn recovers the complete Host snap
   const store = new AppStore('ws://localhost:0/')
   vi.spyOn(store.transport, 'request').mockImplementation((async (method: string) => method === 'session/cache-snapshot' ? ++calls === 1 ? { session: body, watermark, identity: digest(body) } : { session: next, watermark: { ...watermark, sequence: 3, revision: 3 }, identity: digest(next) } : null) as never)
   const handlers = (store.transport as unknown as { handlers: TransportEvents }).handlers
-  handlers.onEvent(runtime, { type: 'session/started', session: body })
+  handlers.onEvent(runtime, { type: 'session/started', session: { ...body, ...(archived ? { archived } : {}) } })
   expect(await store.verifyTranscriptCache(runtime, id)).toBe(true)
   handlers.onEvent(runtime, { type: 'item/delta', sessionId: id, turnId: turnId('turn'), itemId: itemId('item'), delta: { kind: 'assistantText', text: 'Synthetic new text' } }, { ...watermark, sequence: 3, revision: 3 })
   await vi.waitFor(() => expect(store.getSnapshot().sessions.get(key)?.turns).toEqual(next.turns))
+  expect(store.getSnapshot().sessions.get(key)?.archived).toBe(archived)
 })
 
 it.each(['gap', 'missing', 'epoch', 'generation', 'regression', 'reconnect', 'invalidation'] as const)(
@@ -1373,7 +1374,56 @@ it.each([[undefined, false], [false, undefined]] as const)('accepts archive defa
   expect(store.getSnapshot().sessions.get(key)?.turns).toEqual(base.turns)
 })
 
-it('does not treat a truly archived Host body as the local unarchived default', async () => {
+/** One conversation of a window, its body held by a Host whose snapshot leaves the archive out, as the real one does. */
+const archivable = (mark?: boolean) => {
+  const runtime = runtimeId('example'), id = sessionId('one'), key = sessionKey(runtime, id)
+  const body: Session = { id, runtime, cwd: '/example', status: { type: 'idle' }, createdAt: 0, updatedAt: 0, itemsLoaded: true,
+    turns: [{ id: turnId('turn'), status: 'completed', items: [{ id: itemId('item'), type: 'assistantMessage', text: 'Synthetic saved text' }] }] }
+  const watermark = { epoch: 'epoch', generation: 'generation', revision: 1, sequence: 1 }
+  const identity = fixtureHash(canonicalTranscriptBody(body.turns).canonical)
+  const store = new AppStore('ws://localhost:0/')
+  vi.spyOn(store.transport, 'request').mockImplementation((async (method: string) => method === 'session/cache-snapshot' ? { session: body, watermark, identity }
+    : method === 'session/prepare-eviction' ? { ...watermark, identity } : method === 'session/index' ? { data: [], nextCursor: null } : null) as never)
+  const handlers = (store.transport as unknown as { handlers: TransportEvents }).handlers
+  handlers.onEvent(runtime, { type: 'session/started', session: mark === undefined ? body : { ...body, archived: mark } })
+  const { turns: _turns, itemsLoaded: _loaded, ...row } = body
+  return { store, handlers, runtime, id, key, body, held: () => store.getSnapshot().sessions.get(key),
+    /** The index names a row it lists in full, and any other as removed. */
+    said: (kind: 'a listed chat' | 'a Team member', archived: boolean) => handlers.onNotification({ method: 'session/indexChanged', params: kind === 'a listed chat'
+      ? { upserted: [{ ...row, archived }], removed: [] } : { upserted: [], removed: [{ runtime, id, archived }] } } as never) }
+}
+
+it.each(['a listed chat', 'a Team member'] as const)('opens the messages of %s archived, or restored, after they were unloaded', async kind => {
+  const { store, runtime, id, body, held, said } = archivable()
+  for (const archived of [true, false]) {
+    expect(await store.unloadTranscript(runtime, id)).toBe(true)
+    said(kind, archived)
+    expect(held()).toMatchObject({ archived, itemsLoaded: false })
+    expect(await store.restoreTranscript(runtime, id)).toBe(true)
+    expect(held()).toMatchObject({ archived, itemsLoaded: true, turns: body.turns })
+  }
+})
+
+it('unloads the messages of an archived conversation and keeps it archived when they are put back', async () => {
+  const { store, runtime, id, body, held } = archivable(true)
+  expect(await store.unloadTranscript(runtime, id)).toBe(true)
+  expect(held()).toMatchObject({ archived: true, itemsLoaded: false })
+  expect(await store.restoreTranscript(runtime, id)).toBe(true)
+  expect(held()).toMatchObject({ archived: true, itemsLoaded: true, turns: body.turns })
+})
+
+it('an unloaded conversation archived elsewhere while the window was away is archived here, and still opens', async () => {
+  const { store, handlers, runtime, id, body, held } = archivable(false)
+  expect(await store.unloadTranscript(runtime, id)).toBe(true)
+  handlers.onStatus('reconnecting')
+  handlers.onStatus('open')
+  handlers.onNotification({ method: 'sync', params: { runtimes: [], sessions: [{ ...body, turns: [], itemsLoaded: false, archived: true }] } } as never)
+  expect(held()).toMatchObject({ archived: true, itemsLoaded: false })
+  expect(await store.restoreTranscript(runtime, id)).toBe(true)
+  expect(held()).toMatchObject({ archived: true, turns: body.turns })
+})
+
+it('unloads a body whose Host snapshot differs only in the archive', async () => {
   const runtime = runtimeId('example'), id = sessionId('one'), key = sessionKey(runtime, id)
   const body: Session = { id, runtime, cwd: '/example', status: { type: 'idle' }, createdAt: 0, updatedAt: 0, itemsLoaded: true, turns: [] }
   const watermark = { epoch: 'epoch', generation: 'generation', revision: 1, sequence: 1 }
@@ -1381,8 +1431,8 @@ it('does not treat a truly archived Host body as the local unarchived default', 
   const store = new AppStore('ws://localhost:0/')
   vi.spyOn(store.transport, 'request').mockImplementation((async (method: string) => method === 'session/cache-snapshot' ? { session: { ...body, archived: true }, watermark, identity } : method === 'session/prepare-eviction' ? { ...watermark, identity } : null) as never)
   ;(store.transport as unknown as { handlers: TransportEvents }).handlers.onEvent(runtime, { type: 'session/started', session: body })
-  expect(await store.unloadTranscript(runtime, id)).toBe(false)
-  expect(store.getSnapshot().sessions.get(key)?.itemsLoaded).toBe(true)
+  expect(await store.unloadTranscript(runtime, id)).toBe(true)
+  expect(store.getSnapshot().sessions.get(key)?.itemsLoaded).toBe(false)
 })
 
 it('rejects an in-place local archive change while a Host snapshot is pending', async () => {
@@ -1403,7 +1453,23 @@ it('rejects an in-place local archive change while a Host snapshot is pending', 
   expect(store.getSnapshot().sessions.get(key)?.itemsLoaded).toBe(true)
 })
 
-it('keeps the descriptor when an unchanged-body restore changes archive from false to true', async () => {
+it('restores a released body announced again as not archived, which its snapshot leaves unsaid', async () => {
+  const runtime = runtimeId('example'), id = sessionId('one'), key = sessionKey(runtime, id)
+  const body: Session = { id, runtime, cwd: '/example', status: { type: 'idle' }, createdAt: 0, updatedAt: 0, itemsLoaded: true,
+    turns: [{ id: turnId('turn'), status: 'completed', items: [{ id: itemId('item'), type: 'assistantMessage', text: 'Synthetic saved text' }] }] }
+  let watermark = { epoch: 'epoch', generation: 'generation', revision: 1, sequence: 1 }
+  const identity = fixtureHash(canonicalTranscriptBody(body.turns).canonical)
+  const store = new AppStore('ws://localhost:0/')
+  vi.spyOn(store.transport, 'request').mockImplementation((async (method: string) => method === 'session/cache-snapshot' ? { session: body, watermark, identity } : method === 'session/prepare-eviction' ? { ...watermark, identity } : null) as never)
+  const handlers = (store.transport as unknown as { handlers: TransportEvents }).handlers
+  handlers.onEvent(runtime, { type: 'session/started', session: body })
+  expect(await store.unloadTranscript(runtime, id)).toBe(true)
+  watermark = { ...watermark, revision: 2, sequence: 2 }
+  handlers.onEvent(runtime, { type: 'session/started', session: { ...body, archived: false } }, watermark)
+  await vi.waitFor(() => expect(store.getSnapshot().sessions.get(key)?.turns).toEqual(body.turns))
+})
+
+it('restores an unchanged body whose Host snapshot differs in the archive, and keeps the window’s mark', async () => {
   const runtime = runtimeId('example'), id = sessionId('one'), key = sessionKey(runtime, id)
   const body: Session = { id, runtime, cwd: '/example', archived: false, status: { type: 'idle' }, createdAt: 0, updatedAt: 0, itemsLoaded: true, turns: [] }
   const watermark = { epoch: 'epoch', generation: 'generation', revision: 1, sequence: 1 }
@@ -1413,8 +1479,8 @@ it('keeps the descriptor when an unchanged-body restore changes archive from fal
   vi.spyOn(store.transport, 'request').mockImplementation((async (method: string) => method === 'session/cache-snapshot' ? { session: ++reads === 1 ? body : { ...body, archived: true }, watermark, identity } : method === 'session/prepare-eviction' ? { ...watermark, identity } : null) as never)
   ;(store.transport as unknown as { handlers: TransportEvents }).handlers.onEvent(runtime, { type: 'session/started', session: body })
   expect(await store.unloadTranscript(runtime, id)).toBe(true)
-  expect(await store.restoreTranscript(runtime, id)).toBe(false)
-  expect(store.getSnapshot().sessions.get(key)).toMatchObject({ archived: false, itemsLoaded: false })
+  expect(await store.restoreTranscript(runtime, id)).toBe(true)
+  expect(store.getSnapshot().sessions.get(key)).toMatchObject({ archived: false, itemsLoaded: true })
 })
 
 it('starts the transcript pressure scheduler enabled by default', () => {

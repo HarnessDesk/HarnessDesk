@@ -12,7 +12,8 @@ import { worktreePathKey, worktreePathWithin } from './path-identity.js'
 export interface SessionIndexChange {
   readonly resolveRepos?: boolean
   readonly upserted: readonly SessionSummary[]
-  readonly removed: readonly { runtime: RuntimeId; id: SessionId }[]
+  /** `archived` where a row is still kept and it is known: a Team's member and imported history are not listed, and have an archive. */
+  readonly removed: readonly { runtime: RuntimeId; id: SessionId; archived?: boolean }[]
 }
 
 export interface SessionIndexSeedOptions {
@@ -189,7 +190,7 @@ export class SessionIndex {
   readonly #get: StatementSync
   readonly #write: StatementSync
   readonly #onChange: ((change: SessionIndexChange) => void) | undefined
-  readonly #pending = new Map<string, { runtime: RuntimeId; id: SessionId; summary: SessionSummary | null; resolveRepos: boolean }>()
+  readonly #pending = new Map<string, { runtime: RuntimeId; id: SessionId; summary: SessionSummary | null; archived: boolean | null; resolveRepos: boolean }>()
   #scheduled = false
   #closed = false
   #seeding: Promise<void> | null = null
@@ -344,7 +345,7 @@ export class SessionIndex {
     const row = this.#row(runtime, id)
     if (row) this.#browserProfiles?.set(browserProfileStorageName(sessionBrowserProfile(runtime, id)), { runtime, id })
     if (!this.#onChange) return
-    this.#pending.set(JSON.stringify([runtime, id]), { runtime, id, resolveRepos, summary: row && eligible(row) && row.archived !== null ? summaryOf(row) : null })
+    this.#pending.set(JSON.stringify([runtime, id]), { runtime, id, resolveRepos, archived: this.#archivedOf(row), summary: row && eligible(row) && row.archived !== null ? summaryOf(row) : null })
     if (this.#scheduled) return
     this.#scheduled = true
     queueMicrotask(() => {
@@ -353,7 +354,7 @@ export class SessionIndex {
       const changes = [...this.#pending.values()]
       this.#pending.clear()
       this.#onChange?.({ resolveRepos: changes.some(change => change.resolveRepos), upserted: changes.flatMap((change) => change.summary ? [change.summary] : []),
-        removed: changes.filter((change) => !change.summary).map(({ runtime, id }) => ({ runtime, id })) })
+        removed: changes.filter((change) => !change.summary).map(({ runtime, id, archived }) => ({ runtime, id, ...(archived === null ? {} : { archived }) })) })
     })
   }
 
@@ -836,6 +837,15 @@ export class SessionIndex {
       else this.#db.prepare('UPDATE sessions SET archived=? WHERE runtime=? AND id=? AND removed_at IS NULL').run(Number(archived), runtime, id)
     })
     this.#notify(runtime, id, resolveRepos)
+  }
+
+  #archivedOf(row: Row | undefined): boolean | null {
+    return row && row.removed_at === null && row.archived !== null ? Boolean(row.archived) : null
+  }
+
+  /** Null where the index keeps no such conversation, or its agent has not said yet. */
+  archived(runtime: RuntimeId, id: SessionId): boolean | null {
+    return this.#archivedOf(this.#row(runtime, id))
   }
 
   /** Only an already indexed, retained conversation can receive authority facts. */

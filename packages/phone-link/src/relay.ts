@@ -16,7 +16,7 @@ export interface RelayCredentials {
 
 /**
  * Thrown by `credentials` when the account names no relay this desk can use. That is the account's answer rather than
- * a failure, so the link goes back to off instead of retrying against an account that will keep giving it.
+ * a failure, so the link stops at `unavailable` instead of retrying against an account that will keep giving it.
  */
 export class RelayUnavailableError extends Error {
   override readonly name = 'RelayUnavailableError'
@@ -30,11 +30,11 @@ export interface RelayAttachment {
 
 /**
  * What the window shows beside Reachable from your phone. `connecting` covers the first few failures too, so a Mac
- * waking up or changing networks does not flash a warning; `unreachable` is the warning. The last three mean the
- * desk stopped trying on purpose and will not come back by itself, and so does `off` while Reachable is on: the account
- * named no relay this desk can use.
+ * waking up or changing networks does not flash a warning; `unreachable` is the warning. `off` is a link that was not
+ * started, or was stopped. The last three mean the desk stopped trying on purpose and will not come back until it is
+ * started again; `unavailable` is the account naming no relay this desk can use.
  */
-export type RelayState = 'off' | 'connecting' | 'connected' | 'unreachable' | 'replaced' | 'refused'
+export type RelayState = 'off' | 'connecting' | 'connected' | 'unreachable' | 'replaced' | 'refused' | 'unavailable'
 
 export interface RelayLinkOptions {
   /** Fresh asks for a new desk session rather than the saved one. Throws when the desk cannot use its account. */
@@ -231,7 +231,7 @@ export class RelayLink {
       this.#options.log?.('relay credentials failed', { error: error instanceof Error ? error.name : 'error' })
       if (error instanceof RelayUnavailableError && this.#current(generation)) {
         this.#running = false
-        return this.#set('off')
+        return this.#set('unavailable')
       }
       // The request never reached the account (`neverReached`, said by whoever asked it): this computer had no way
       // out. Nobody was asked, so asking again soon costs nobody, and it is what brings the desk back when its own

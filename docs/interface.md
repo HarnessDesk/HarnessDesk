@@ -506,6 +506,9 @@ the transcript, collapsed work and tool output included (a fold that holds a
 match opens while the bar does, and folds back when it closes), Enter and ⇧Enter
 walk them and Escape closes. A conversation chosen from ⌘K because of a word in
 it opens with that word already found. The Browser pane keeps ⌘F for its page.
+A focused terminal keeps it for its own output and scrollback, in a find bar in
+that pane; on Windows and Linux its key there is Ctrl+Shift+F, and Ctrl+F goes
+to the shell. Settings › Keyboard shortcuts lists it under In the terminal.
 
 **Your messages** is a list button in a conversation's tool area, shown once
 the person has sent six messages or more. It lists each message in order by its
@@ -1045,8 +1048,9 @@ local pairing requires no account link.
 
 **Add a browser** holds one row, **Browser link**, with **Show link**
 ([device kinds](device-kinds.md)). It needs this computer signed in with
-Reachable from your phone on, and says so while it is not; when that
-connection has stopped on this computer it says that instead. The link works
+Reachable from your phone on, and says so while it is not; when the account
+offers no connection, or that connection has stopped on this computer, it says
+that instead. The link works
 once, for ten minutes, and is pasted on the HarnessDesk website; it has no code
 to scan. One code is live at a time: a browser's link replaces a phone's code
 and the other way round. A browser that shows the link is asked about in the
@@ -1094,7 +1098,9 @@ off until turned on, and **Linked phones**. With Reachable on and Mobile
 enabled, paired phones reach this desk through the account relay away from
 its network. A chip says **Connected** or **Connecting…**; warnings say
 **Can’t reach HarnessDesk**, **In use elsewhere**, or **Refused**, with recovery
-in the tooltip. Unlink confirms before removing account access. These controls
+in the tooltip. When the account offers this computer no connection the chip
+says **Not available**, and the row's description says so and to turn
+**Reachable from your phone** off and on to ask again. Unlink confirms before removing account access. These controls
 remain available while local Mobile is off or feature settings need repair,
 so access can still be reduced. Account sign-in and sign-out retain their
 independent lifetime.
@@ -1127,8 +1133,8 @@ legacy profile data stays stored, without Local profile controls.
 
 **Appearance › Text size** is a select under Typography: 80%, 90%, Default,
 110%, 125% and 150%. It zooms the whole window and is remembered; ⌘=, ⌘− and
-⌘0 step the same setting from anywhere, except that a focused browser pane page
-zooms itself.
+⌘0 (Ctrl in place of ⌘ on Windows and Linux) step the same setting from
+anywhere, except that a focused browser pane page zooms itself.
 
 New local room entries carry a recorded account id and safe display name when
 known. Their recorded name stays with the message. Only an id matching the
@@ -1205,6 +1211,8 @@ branch is gone, it opens in the main checkout and says so.
 it to go on in it, typing in it, or a message sent to it. A window that comes
 back with it on screen, a Team that draws it as a member, a preview and Back or
 Forward read it where it is, and its worktree stays as the archive left it.
+Reloading the window or losing the connection does not list it again either,
+also when its agent is still at work.
 When its agent says it was archived in the agent's own window, the row moves to
 Archive here too.
 
@@ -1946,7 +1954,15 @@ signed out and not accountless: its conversation opens normally, its seat stays
 offered and it is listed as Ready, and Sign in keeps the ways in it declared
 below that line. A runtime that has completed a turn is past that: a reply
 came back, so it reads **Ready** everywhere, whether or not its account or plan
-reading has answered, and its account is not called Unverified. When only its
+reading has answered, and its account is not called Unverified. So does one that
+is running and has just named the one account it is signed in as, however old
+its usage figures are: some agents keep them in a file of their own that may
+be any age. That answer counts only when it was asked for since the agent
+started and has come back — one held from before, or kept because a later read
+failed, does not — and not once something has been refused: a usage read turned
+away for its sign-in, or a latest turn that failed for its sign-in, its credit
+or its rate limit. A limit that said when it resets stops counting once that
+time is over. When only the
 usage figures are old, the account row says **Usage not current** and shows no
 reset or limit from them, and its usage cards say **Not current**, not Unverified; a limit read from an old figure is never drawn as
 current. An agent the desk told to use a stored key is not unchecked
@@ -2670,6 +2686,8 @@ offers **New code** when it expires or is replaced; a code that could not be mad
 says why in the row, or in the dialog when **New code** was asked for there. While
 Mobile or Reachable from your phone is off, the row names what is off, its button
 opens Settings › Mobile, and a dialog that was open is gone for good, as its code is.
+When the account offers no connection, the row says so, and how to ask again, in
+the same words as Settings › Mobile.
 
 Under them, **Starts a day** (1, 3, 5, 10, 20 or 50;
 20 unless changed) is one number for all assistants together, counted from local
