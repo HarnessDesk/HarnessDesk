@@ -18,7 +18,7 @@ import type {
 } from '@harnessdesk/protocol'
 import { PendingTranscript, canonicalTranscriptBody, isNoticeTurn, namingOpeningOf, preserveDeskContext, preserveNoticeItems, reduceSession, typedUserText } from '@harnessdesk/protocol'
 
-import { decodeBody, durableStateIdentity, InvalidTranscriptBodyError, NewerTranscriptFormatError, readTranscriptFacts, TranscriptDatabase, TOOL_INDEX_CAP } from './transcript-database.js'
+import { DurableReadback, decodeBody, durableStateIdentity, InvalidTranscriptBodyError, NewerTranscriptFormatError, readTranscriptFacts, TranscriptDatabase, TOOL_INDEX_CAP } from './transcript-database.js'
 import { DailySessionSnapshots } from './session-snapshots.js'
 import { publicationsIn, withPublications } from './publications.js'
 import { mergeReplayItem } from './replay-item.js'
@@ -663,7 +663,7 @@ export class TranscriptStore {
     return identity && this.#matchesStoredRow(session, identity) ? { kind: 'body', identity } : undefined
   }
 
-  async #write(session: Session, insight: readonly TurnInsightContext[] = [], refresh?: { source?: SessionSource | null; preserveSource?: boolean; preserveExactBody?: string; preserveStored?: Stored; expectedBase?: DurableTranscriptBase; current?: () => boolean; prepared?: (identity: string) => void; committed?: (identity: string) => void }): Promise<boolean> {
+  async #write(session: Session, insight: readonly TurnInsightContext[] = [], refresh?: { source?: SessionSource | null; preserveSource?: boolean; preserveExactBody?: string; preserveStored?: Stored; expectedBase?: DurableTranscriptBase; current?: () => boolean; prepared?: (identity: string, turns: readonly Turn[]) => void; committed?: (identity: string) => void }): Promise<boolean> {
     const key = keyOf(session.runtime, session.id)
     if (this.#protectedWrites.has(key) && !refresh?.expectedBase) return false
     const previous = this.#writes.get(key) ?? Promise.resolve()
@@ -703,7 +703,7 @@ export class TranscriptStore {
         // queued write, after any older event write has invalidated it.
         const source = preserveSource ? this.#storedSource(session.runtime, session.id) : refresh?.source ?? null
         const writtenIdentity = durableStateIdentity(stored, source)
-        refresh?.prepared?.(writtenIdentity)
+        refresh?.prepared?.(writtenIdentity, stored.turns)
         this.#database.write(stored, session.runtime, session.id, { reconcile: reconcile || !!refresh, source, preserveExactBody: refresh?.preserveExactBody, expectedBase: refresh?.expectedBase })
         refresh?.committed?.(writtenIdentity)
         // Exact verification of the same semantic row is not a cache change.
@@ -846,14 +846,23 @@ export class TranscriptStore {
   }
 
   #matchesStoredRow(session: Session, identity: string): boolean {
-    const verifier = new TranscriptDatabase(this.#database.file)
+    const readback = new DurableReadback(new TranscriptDatabase(this.#database.file))
+    try { return this.#readsBack(readback, session, identity) }
+    finally { readback.close() }
+  }
+
+  /**
+   * `identity` is compared with a hash made here from the body just read, never with one kept beside it. When that
+   * identity was made from these very turns, an equal hash has already compared the turns.
+   */
+  #readsBack(readback: DurableReadback, session: Session, identity: string, written?: readonly Turn[]): boolean {
     try {
-      const observed = verifier.observe(session.runtime, session.id)
+      const observed = readback.observe(session.runtime, session.id)
       const stored = observed.stored
       return !observed.removed && !!stored && observed.identity === identity &&
-        canonicalTranscriptBody(stored.turns).canonical === canonicalTranscriptBody(session.turns).canonical
+        ((!!written && isDeepStrictEqual(written, session.turns)) ||
+          canonicalTranscriptBody(stored.turns).canonical === canonicalTranscriptBody(session.turns).canonical)
     } catch { return false }
-    finally { verifier.close() }
   }
 
   /** Persist before a closed handle lets go of its body; a failed save keeps it in memory. */
@@ -926,6 +935,12 @@ export class TranscriptStore {
   }
 
   async #settleGeneration(key: string, pending: PendingWrite): Promise<void> {
+    const readback = new DurableReadback(new TranscriptDatabase(this.#database.file))
+    try { await this.#settleVerified(key, pending, readback) }
+    finally { readback.close() }
+  }
+
+  async #settleVerified(key: string, pending: PendingWrite, readback: DurableReadback): Promise<void> {
     const generation = pending.generation!, session = structuredClone(pending.session), authority = this.#authorities.get(key)
     if (!authority) { clearTimeout(pending.timer); this.#unboundWrites.add(key); return }
     const hostNotices = authority.hostNotices
@@ -936,11 +951,11 @@ export class TranscriptStore {
     }
     clearTimeout(pending.timer); this.#pending.delete(key); this.#retryHeld.set(key, pending); this.#protectedWrites.add(key)
     const current = () => this.#authorities.get(key) === authority && this.generationCurrent(session.runtime, session.id, generation, session, pending.revision, pending.authorityEpoch, allowPartial)
-    let prepared: string | undefined, committed: string | undefined
+    let prepared: string | undefined, written: readonly Turn[] | undefined, committed: string | undefined
     const saved = await this.#write(session, pending.insight, { expectedBase: authority.base, current, ...(partial ? { preserveStored: partial } : {}),
-      prepared: identity => { prepared = identity }, committed: identity => {
+      prepared: (identity, turns) => { prepared = identity; written = turns }, committed: identity => {
         if (current() && this.#retryHeld.get(key) === pending && !this.#protectedNotified.has(key) &&
-            !this.#generationConflicts.has(key) && this.#matchesStoredRow(session, identity)) {
+            !this.#generationConflicts.has(key) && this.#readsBack(readback, session, identity, written)) {
           committed = identity
           if (hostNotices) authority.hostNotices = authority.hostNotices?.filter(notice => !hostNotices.includes(notice))
           if (partial) {
@@ -962,7 +977,10 @@ export class TranscriptStore {
       this.generationCurrent(session.runtime, session.id, generation, next.session, next.revision, next.authorityEpoch,
         !!this.#partialAppend(next.session, { ...authority, base: { kind: 'body', identity: committed! } }, next.insight))
     if (saved && this.#retryHeld.get(key) === pending && !this.#protectedNotified.has(key) && !this.#generationConflicts.has(key) &&
-        (current() || followed) && prepared && this.#matchesStoredRow(session, prepared)) {
+        (current() || followed) && prepared &&
+        // The commit was read back in full. Only a file nobody has written since can do without a second read,
+        // which opens the path again: the first connection would follow a file that was moved away.
+        ((committed === prepared && readback.untouched()) || this.#matchesStoredRow(session, prepared))) {
       const base: DurableTranscriptBase = { kind: 'body', identity: prepared }
       authority.base = base
       this.baseAdvanced(session.runtime, session.id, generation, base)
