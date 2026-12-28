@@ -115,7 +115,7 @@ export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeIn
   const [registry, setRegistry] = useState<readonly AcpRegistryAgentInfo[]>([])
   const [reads] = useState(() => ({ templates: newestRead(), registry: newestRead() }))
   const [busy, setBusy] = useState<string | null>(null)
-  /** The runtime an Add just made, while the desk asks it whether it can run. */
+  /** The runtime just picked by Add or Use, while the desk asks it whether it can run. */
   const [checking, setChecking] = useState<RuntimeId | null>(null)
   const pending = useRef(false)
   const mounted = useRef(false)
@@ -166,6 +166,18 @@ export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeIn
       .map(agent => ({ key: agent.id, name: agent.name, ...(agent.alias ? { alias: agent.alias } : {}), ...(agent.brand ? { brand: agent.brand } : {}), source: 'registry' as const })),
   ]
 
+  /**
+   * Asks the runtime just picked now, not on the first send, and names it in
+   * `checking` until it answers: a row that said "Not checked yet" for as long
+   * as nobody sent anything read as an agent that was stuck.
+   */
+  const check = (id: RuntimeId): void => {
+    if (mounted.current) setChecking(id)
+    void store.checkRuntime(id).finally(() => {
+      if (mounted.current) setChecking(current => current === id ? null : current)
+    })
+  }
+
   /** Adds the offer and answers the runtime it became, or null when nothing was added. */
   const add = async (key: string, { selectForDraft = false } = {}): Promise<RuntimeId | null> => {
     if (pending.current) return null
@@ -186,22 +198,12 @@ export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeIn
         const current = snapshot.runtimes.find(runtime => runtime.id === snapshot.activeRuntime)
         const hadNone = !snapshot.runtimes.some(runtime => runtime.id !== added)
         if (selectForDraft) {
-          if (stillHere()) {
-            void store.selectRuntime(added, { thisChat: true }).then(() => {
-              const now = store.getSnapshot()
-              if (stillHere() && now.activeRuntime === added && now.health?.state === 'idle') void store.loadDraftOptions()
-            })
-          }
+          if (stillHere()) void store.selectRuntime(added, { thisChat: true })
           if (offer) store.notice('info', `${offer.name} was added to HarnessDesk.`)
         } else if (hadNone || (current && isBlocking(readinessOfRuntime(current, snapshot)))) {
-          void store.selectRuntime(added, { remember: false })
+          void store.selectRuntime(added, { remember: false, background: false })
         }
-        // Asked now, not on the first send: a row that said "Not checked yet"
-        // for as long as nobody sent anything read as an agent that was stuck.
-        if (mounted.current) setChecking(added)
-        void store.checkRuntime(added).finally(() => {
-          if (mounted.current) setChecking(current => current === added ? null : current)
-        })
+        check(added)
         const ids = new Set([key, ...(templates.find(template => template.key === key)?.catalogAliases ?? [])])
         const scan = scans.get(store)
         for (const id of ids) scan?.added.add(id)
@@ -219,7 +221,7 @@ export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeIn
   // An agent can still be named when its program is no longer on this Mac.
   const nameOf = (key: string) => templates.find(template => template.key === key)?.name
     ?? registry.find(agent => agent.id === key)?.name
-  return { offers, included, busy, checking, add, nameOf }
+  return { offers, included, busy, checking, check, add, nameOf }
 }
 
 /**

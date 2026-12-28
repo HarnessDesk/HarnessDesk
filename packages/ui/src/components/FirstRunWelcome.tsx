@@ -125,7 +125,7 @@ export const FirstRunWelcome = ({
       // As the composer's runtime chooser would: one not yet asked about its account can still take the draft.
       : !isBlocking(state) && info.id !== draftRuntime.id
         ? <Button type="button" size="sm" variant="secondary" aria-label={`Use ${info.presentation.name}`}
-          onClick={() => void store.selectRuntime(info.id)}>Use</Button>
+          onClick={() => { void store.selectRuntime(info.id); installed.check(info.id) }}>Use</Button>
         : null
 
   // The composer's own folder choice, so a carried draft survives it.
@@ -185,7 +185,7 @@ export const FirstRunWelcome = ({
             {shownRows.map(row => row.kind === 'runtime' ? (() => {
               const info = row.info
               const state = states.get(info.id) ?? 'unknown'
-              // Just added and still being asked: say so, rather than "Not checked yet".
+              // Just added or picked and still being asked: say so, rather than "Not checked yet".
               const checking = installed.checking === info.id && (state === 'unknown' || state === 'starting')
               return (
                 <Row key={`runtime:${row.key}`} face={<RuntimeFace runtime={info} />} title={info.presentation.name}

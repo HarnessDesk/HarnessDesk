@@ -2880,9 +2880,11 @@ export class AppStore {
    * Codex model list under a Claude label would be a lie for as long as the
    * request took.
    */
-  async selectRuntime(runtime: RuntimeId, options: { readonly remember?: boolean; readonly save?: boolean; readonly thisChat?: boolean } = {}): Promise<void> {
+  async selectRuntime(runtime: RuntimeId, options: { readonly remember?: boolean; readonly save?: boolean; readonly thisChat?: boolean; readonly background?: boolean } = {}): Promise<void> {
     // A pick the desk made for the person (`remember: false`) is not theirs:
     // it is not saved, and it leaves the first-launch pick free to move again.
+    // It also reads in the background, which starts no idle agent, unless a
+    // press of theirs made it (`background: false`: Add).
     // A pick for one draft (`thisChat`) is the person's, but for that chat
     // alone: it is not saved and the default for new sessions stays (#2421).
     // `save: false` is the person's pick for this one conversation only — a
@@ -2894,6 +2896,7 @@ export class AppStore {
     const replacingRemovedDefault = save && this.#removedDefault !== null
     if (save) this.#removedDefault = null
     const keepsDefault = thisChat || options.save === false
+    const background = options.background ?? options.remember === false
     if (remember) this.#runtimePicked = true
     // A pick that keeps the default keeps the one it leaves, even one never
     // named before: a fresh desk's first agent is the default until someone
@@ -2916,6 +2919,10 @@ export class AppStore {
       // other (#2421).
       if (save && (defaultMoves || replacingRemovedDefault)) void this.#writePreference({ activeRuntime: runtime }, 'The runtime you picked')
       if (crashed) await this.refreshCatalog()
+      // Picking the one the draft already shows asks for controls that never arrived: an idle agent's,
+      // which the launch leaves unread, or a read that failed.
+      else if (!background && !this.#snapshot.draftOptions && !this.#snapshot.draftsBeingRead.has(runtime)
+        && health?.state !== 'starting' && health?.state !== 'unavailable') void this.loadDraftOptions({ fresh: true })
       return
     }
     this.#patch({
@@ -2941,14 +2948,14 @@ export class AppStore {
     // Choosing a crashed agent is also "selecting it again": it comes back
     // up, and its health change re-reads the surface once it is ready.
     if (crashed) void this.refreshCatalog()
-    await this.refreshRuntime({ background: options.remember === false })
+    await this.refreshRuntime({ background, pick: !background })
   }
 
   #activeRuntimeRefresh = 0
   #activeHealthChange = 0
 
   /** Reloads the selected agent's catalogue; the sidebar belongs to the host index. */
-  async refreshRuntime({ background = false }: AccountReadOptions = {}): Promise<void> {
+  async refreshRuntime({ background = false, pick = false }: AccountReadOptions & { readonly pick?: boolean } = {}): Promise<void> {
     const runtime = this.#snapshot.activeRuntime
     if (!runtime) return
     const refresh = ++this.#activeRuntimeRefresh
@@ -2963,11 +2970,15 @@ export class AppStore {
     // The per-agent map is keyed by agent, so this read counts wherever the
     // user has moved to — as one more numbered read, never over a newer one.
     this.#applyAccounts([[runtime, accountRead, accountAnswer]])
-    // Only the latest refresh for the selected runtime owns its catalogue.
-    if (this.#snapshot.activeRuntime !== runtime || refresh !== this.#activeRuntimeRefresh) return
+    if (this.#snapshot.activeRuntime !== runtime) return
     // Discovery can report idle again while cached models are being read.
     // A health notification supersedes only the health sampled by this poll.
     const health = healthChange === this.#activeHealthChange ? polledHealth : this.#snapshot.health
+    // No ready event is coming for an idle agent, so a person's own pick of one asks, with the read that starts it.
+    // Even when a later refresh owns the catalogue: that one is no pick, and would drop it.
+    if (pick && health?.state === 'idle') void this.loadDraftOptions({ fresh: true })
+    // Only the latest refresh for the selected runtime owns its catalogue.
+    if (refresh !== this.#activeRuntimeRefresh) return
     // The per-runtime maps are what every seat, card and pane reads; a
     // poll that answered only the singular slots left them one step behind,
     // and a crash seen here alone was one the seat could not restart.
@@ -3162,23 +3173,33 @@ export class AppStore {
     return name ? `${name}'s` : "the agent's"
   }
 
+  readonly #draftReads = new Map<RuntimeId, number>()
+
+  /** Counted, so reads that overlap leave the runtime named in `draftsBeingRead` until the last is in. */
+  #countDraftRead(runtime: RuntimeId, by: 1 | -1): void {
+    this.#draftReads.set(runtime, (this.#draftReads.get(runtime) ?? 0) + by)
+    this.#patch({ draftsBeingRead: new Set([...this.#draftReads].filter(([, count]) => count > 0).map(([id]) => id)) })
+  }
+
   /**
    * Refreshes what the next session would start with. Draft picks the user
    * already made ride along so the runtime re-declares the list with them
    * applied; picks the runtime now refuses (a model that vanished with an
    * account change) stay visible as warnings and are excluded from starts.
    */
-  async loadDraftOptions(): Promise<void> {
+  async loadDraftOptions({ fresh = false }: { readonly fresh?: boolean } = {}): Promise<void> {
     const runtime = this.#snapshot.activeRuntime
     if (!runtime) return
+    this.#countDraftRead(runtime, 1)
     let failed = false
-    const options = await this.newSessionDefaultsFor(runtime).catch(error => {
+    const options = await this.newSessionDefaultsFor(runtime, undefined, { fresh }).catch(error => {
       failed = true
       // Said once for a failure, not again each time something re-reads the same options: a health change, a
       // folder switch or a settings load would otherwise bring the same toast back over any conversation (#2332).
       this.#tellDraftOptionsFailure(runtime, error, 'draft')
       return []
     })
+    this.#countDraftRead(runtime, -1)
     if (!failed) this.#draftOptionsFailure.delete(runtime)
     if (this.#snapshot.activeRuntime !== runtime) return
     this.#patch({ draftOptions: options.length > 0 ? options : null, draftValues: this.#draftsByRuntime[runtime] ?? {} })
@@ -6105,10 +6126,8 @@ export class AppStore {
    */
   async newChatWith(runtime: RuntimeId): Promise<void> {
     this.newProjectDraft()
-    if (this.#snapshot.activeRuntime === runtime) return
-    await this.selectRuntime(runtime)
-    // A cheap idle agent stays idle; no ready event will load its draft controls.
-    if (this.#snapshot.activeRuntime === runtime && this.#snapshot.health?.state === 'idle') await this.loadDraftOptions()
+    // Already the draft's agent: a pick for this chat alone, so the default stays, and it is asked if nothing has been.
+    await this.selectRuntime(runtime, this.#snapshot.activeRuntime === runtime ? { thisChat: true } : {})
   }
 
   /** The conversation menu's entry; same hand-off, summary carried. */
@@ -10925,7 +10944,8 @@ export class AppStore {
    * controls — Settings and the composer read one answer.
    */
 
-  async newSessionDefaultsFor(runtime: RuntimeId, cwd: string | null | undefined = this.#snapshot.workspace?.path): Promise<readonly ConfigOption[]> {
+  async newSessionDefaultsFor(runtime: RuntimeId, cwd: string | null | undefined = this.#snapshot.workspace?.path,
+    { fresh = false }: { readonly fresh?: boolean } = {}): Promise<readonly ConfigOption[]> {
     // A read must not invalidate a user pick whose answer is still in flight.
     while (this.#pendingDraftSetters[runtime]) await this.#pendingDraftSetters[runtime]
     const revision = this.#nextDraftRevision(runtime)
@@ -10934,8 +10954,11 @@ export class AppStore {
     // Retry discovery through the same resolver; an unread or rejected list
     // is never an accepted set of start values.
     let declared: readonly ConfigOption[]
-    try { declared = await this.transport.request('runtime/sessionDefaults', params) }
-    catch { declared = await this.transport.request('runtime/sessionDefaults', params) }
+    // `fresh` is a person's asking: the host starts an idle runtime for it, which an ordinary read may not.
+    // The reads that follow find it running.
+    const first = fresh ? { ...params, fresh } : params
+    try { declared = await this.transport.request('runtime/sessionDefaults', first) }
+    catch { declared = await this.transport.request('runtime/sessionDefaults', first) }
     if (this.#draftRevisions[runtime] !== revision) return this.#draftOptionsByRuntime[runtime] ?? []
     // Reasoning and other controls can depend on the selected model. Resolve
     // a valid saved model (or profile that chooses one) before judging its
@@ -11869,10 +11892,8 @@ export class AppStore {
         const mine = this.#snapshot.activeRuntime
           ? this.#draftsByRuntime[this.#snapshot.activeRuntime]
           : undefined
-        if (mine && Object.keys(mine).length > 0) {
-          this.#patch({ draftValues: mine })
-          void this.loadDraftOptions()
-        }
+        // Not asked here: that would start an idle agent at launch. The refresh that follows reads a running one.
+        if (mine && Object.keys(mine).length > 0) this.#patch({ draftValues: mine })
       }
       // The host's numbered list, read on every connect; a bare list only
       // from a host that sends none, and only until the host says more. A read

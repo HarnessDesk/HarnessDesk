@@ -298,7 +298,9 @@ describe('picking the agent already picked', () => {
       health: idle, models: [model], runtimeOptions: [option], account, limits, routes: [route],
     })
     expect(calls.filter(call => call.method === 'routes/list')).toEqual([{ method: 'routes/list', params: { runtime: CLAUDE } }])
-    expect(calls.some(call => call.method === 'runtime/sessionDefaults' || call.method === 'runtime/skills')).toBe(false)
+    // Skills wait for a running agent; the draft controls are asked for, since no ready event will ask.
+    expect(calls.some(call => call.method === 'runtime/skills')).toBe(false)
+    expect(calls.filter(call => call.method === 'runtime/sessionDefaults')).toHaveLength(1)
   })
 
   it('keeps a pushed ready over the starting health a slower catalog read sampled first (#2439)', async () => {
@@ -374,6 +376,8 @@ describe('picking the agent already picked', () => {
 
   it('is a no-op for an agent that is up', async () => {
     await seat()
+    answers['runtime/sessionDefaults'] = [{ id: 'fast', label: 'Fast', type: 'boolean', currentValue: true }]
+    await store.loadDraftOptions()
     calls.length = 0
     await store.selectRuntime(CODEX)
     expect(calls).toEqual([])
@@ -809,6 +813,124 @@ describe('switching the agent in an open conversation', () => {
     expect(attempts).toHaveLength(2)
     expect(attempts[1]).not.toBe(attempts[0])
     expect(store.getSnapshot().activeSessionKey).toBe(nextKey)
+  })
+})
+
+describe('an agent nobody has started yet', () => {
+  it('is asked for its draft controls when it is picked, since no ready event will ask', async () => {
+    await seat()
+    push({ method: 'runtime/healthChanged', params: { runtime: CLAUDE, health: { state: 'idle' } } })
+    const controls = [{ id: 'fast', label: 'Fast', type: 'boolean', currentValue: true }]
+    answers['runtime/health'] = { state: 'idle' }
+    answers['runtime/sessionDefaults'] = controls
+
+    await store.selectRuntime(CLAUDE)
+
+    await vi.waitFor(() => expect(store.getSnapshot().draftOptions).toEqual(controls))
+    expect(calls).toContainEqual({ method: 'runtime/sessionDefaults', params: { runtime: CLAUDE, fresh: true } })
+  })
+
+  it('is left alone by a pick the desk made, and asked when the person’s press made the same pick unsaved', async () => {
+    await seat()
+    push({ method: 'runtime/healthChanged', params: { runtime: CLAUDE, health: { state: 'idle' } } })
+    answers['runtime/health'] = { state: 'idle' }
+    const asked = () => calls.filter(call => call.method === 'runtime/sessionDefaults' && (call.params as { runtime: string }).runtime === CLAUDE)
+
+    await store.selectRuntime(CLAUDE, { remember: false })
+    expect(asked()).toEqual([])
+
+    await store.selectRuntime(CLAUDE, { remember: false, background: false })
+    await vi.waitFor(() => expect(asked()).toHaveLength(1))
+  })
+
+  it('is still asked for the person’s pick when a background refresh overtakes it', async () => {
+    await seat()
+    push({ method: 'runtime/healthChanged', params: { runtime: CLAUDE, health: { state: 'idle' } } })
+    answers['runtime/health'] = { state: 'idle' }
+    let finish!: (models: never[]) => void
+    answers['runtime/models'] = new Promise(resolve => { finish = resolve })
+    const pick = store.selectRuntime(CLAUDE)
+    answers['runtime/models'] = []
+    await store.refreshRuntime({ background: true })
+    finish([])
+    await pick
+
+    expect(calls).toContainEqual({ method: 'runtime/sessionDefaults', params: { runtime: CLAUDE, fresh: true } })
+  })
+
+  const asked = () => calls.filter(call => call.method === 'runtime/sessionDefaults' && (call.params as { runtime: string }).runtime === CODEX)
+  /** The draft's agent is resting and has shown the window nothing. */
+  const rest = async (): Promise<void> => {
+    await seat()
+    push({ method: 'runtime/healthChanged', params: { runtime: CODEX, health: { state: 'idle' } } })
+    answers['runtime/health'] = { state: 'idle' }
+    calls.length = 0
+  }
+
+  it.each(['account/changed', 'error'])('is not started by %s, which nobody pressed', async (type) => {
+    await rest()
+    const transport = store.transport as unknown as { handlers: { onEvent(runtime: string, event: unknown): void } }
+    transport.handlers.onEvent(CODEX, type === 'error'
+      ? { type, sessionId: ID, error: { code: 'auth', message: 'Sign in again.' } }
+      : { type, runtime: CODEX })
+
+    await vi.waitFor(() => expect(calls.map(call => call.method)).toContain('routes/list'))
+    expect(asked()).toEqual([])
+  })
+
+  it('is read without fresh, which starts nothing, by a folder or by defaults changed elsewhere', async () => {
+    await rest()
+    await store.loadDraftOptions()
+    push({ method: 'runtime/defaultsChanged', params: { runtime: CODEX, values: { fast: true } } })
+    push({ method: 'runtime/healthChanged', params: { runtime: CLAUDE, health: { state: 'idle' } } })
+    push({ method: 'runtime/defaultsChanged', params: { runtime: CLAUDE, values: { fast: true } } })
+    await new Promise(resolve => setTimeout(resolve, 0))
+
+    const reads = calls.filter(call => call.method === 'runtime/sessionDefaults')
+    expect(reads.length).toBeGreaterThan(0)
+    expect(reads.filter(call => (call.params as { fresh?: boolean }).fresh)).toEqual([])
+  })
+
+  it('is asked by a pick made while the general refresh is still reading', async () => {
+    await rest()
+    let finish!: (limits: null) => void
+    answers['runtime/limits'] = new Promise(resolve => { finish = resolve })
+    const refresh = store.refreshRuntime({ background: true })
+    answers['runtime/limits'] = null
+    await store.selectRuntime(CODEX)
+
+    await vi.waitFor(() => expect(asked()).toHaveLength(1))
+    expect(asked()[0]!.params).toEqual({ runtime: CODEX, fresh: true })
+    finish(null)
+    await refresh
+  })
+
+  it('is asked when the person starts fresh with it, and the default stays', async () => {
+    await rest()
+    const before = store.getSnapshot().defaultRuntime
+    await store.newChatWith(CODEX)
+
+    await vi.waitFor(() => expect(asked()).toHaveLength(1))
+    expect(store.getSnapshot().defaultRuntime).toBe(before)
+  })
+
+  it('that could not list its options is asked again by the next pick, and is said to be read only meanwhile', async () => {
+    await seat()
+    let fail = true
+    answers['runtime/sessionDefaults'] = () => fail
+      ? Promise.reject(new Error('The session could not be opened.'))
+      : [{ id: 'fast', label: 'Fast', type: 'boolean', currentValue: true }]
+    await store.loadDraftOptions()
+    expect(store.getSnapshot().draftOptions).toBeNull()
+    // Seating the two agents started refreshes of its own, which are reads too.
+    await vi.waitFor(() => expect(store.getSnapshot().draftsBeingRead.has(CODEX)).toBe(false))
+
+    fail = false
+    const pick = store.selectRuntime(CODEX)
+    expect(store.getSnapshot().draftsBeingRead.has(CODEX)).toBe(true)
+    await pick
+    await vi.waitFor(() => expect(store.getSnapshot().draftOptions).toHaveLength(1))
+    await vi.waitFor(() => expect(store.getSnapshot().draftsBeingRead.has(CODEX)).toBe(false))
   })
 })
 

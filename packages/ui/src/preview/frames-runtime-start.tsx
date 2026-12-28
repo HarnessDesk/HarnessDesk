@@ -49,7 +49,7 @@ export const RuntimeStartFrames = () => {
       const patch = (store as unknown as { patch: (values: Partial<ReturnType<typeof store.getSnapshot>>) => void }).patch
       store.healthFor = async id => store.getSnapshot().healthByRuntime[id] ?? { state: 'idle' }
       store.newSessionDefaultsFor = async id => controls === 'composer' || store.getSnapshot().healthByRuntime[id]?.state === 'ready' ? declarations : []
-      store.selectRuntime = async id => patch({ activeRuntime: id, health: { state: 'idle' }, draftOptions: null })
+      store.selectRuntime = async id => { patch({ activeRuntime: id, health: { state: 'idle' }, draftOptions: null }); await store.loadDraftOptions() }
       store.loadDraftOptions = async () => patch({ draftOptions: declarations })
       store.transport.request = (async (method: string) => {
         if (method === 'runtime/warm' && controls === 'settings') {
