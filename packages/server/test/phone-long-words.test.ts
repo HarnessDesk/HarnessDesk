@@ -63,7 +63,7 @@ test('a recovery, seed or pass phrase is a secret by its name, also when it is m
     for (const [how, clean] of Object.entries(PROSE)) assert.equal(clean(text), how === 'title' ? shown.replace(/\s+/g, ' ') : shown, `${how}: ${text}`)
   }
   // The strict rule does not take a link or a path apart: what they hide stays hidden, after a cut-off key too.
-  for (const start of ['my seed phrase', '-----BEGIN PRIVATE KEY-----']) for (const [end, hidden] of [
+  for (const start of ['my seed phrase', '-----BEGIN PRIVATE KEY-----']) for (const [end, hidden] of [ // hd-secrets-ok: a header with no key
     ['THE_LINK_FOR_THE_STAGING_ENVIRONMENT_OF_ORDERS=https://example.com/reset?code=hunter2', 'hunter2'], ['MY_PASSWORD=the-staging-bucket-of-the-checkout-service hunter2', 'hunter2'], [`${joined}@example.com`, 'example'],
     [`/Users/jane/${joined}/notes`, 'jane'],
   ] as const) for (const [how, clean] of Object.entries(PROSE)) assert.ok(!clean(`${start} ${end}`).includes(hidden), `${how}: ${start} ${end}`)
@@ -99,7 +99,7 @@ test('a program’s output, a file’s lines and a command to approve keep the r
 })
 
 test('a very long run is read once, not again from each of its letters', () => {
-  for (const text of ['x'.repeat(400_000), 'word-'.repeat(80_000), '-----BEGIN PRIVATE KEY-----\n'.repeat(14_000), 'aB'.repeat(200_000),
+  for (const text of ['x'.repeat(400_000), 'word-'.repeat(80_000), '-----BEGIN PRIVATE KEY-----\n'.repeat(14_000), 'aB'.repeat(200_000), // hd-secrets-ok: headers with no key
     `-----BEGIN ${'PRIVATE KEY '.repeat(33_000)}`, '-----BEGIN PRIVATE KEY'.repeat(18_000), 'seed phrase '.repeat(33_000), 'seed phrase: a\n'.repeat(26_000), `seed phrase:${'\n1. orbit'.repeat(44_000)}!`, ' /a/g'.repeat(80_000)]) {
     const started = performance.now()
     scrubText(text)
