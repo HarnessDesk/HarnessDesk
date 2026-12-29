@@ -140,6 +140,31 @@ it.each([
   await act(async () => button('Open Lead settings').click())
   expect([...document.querySelectorAll('[data-slot="row"]')].some(row => row.textContent?.startsWith('Key'))).toBe(true)
 })
+it('asks for the project folder to be opened again, keeps what is written, and opens it from the page', async () => {
+  const base = leadProjection(), waitReason = 'lead-request-project-closed' as const, words = "Dex's project folder needs to be opened again on this computer."
+  const { store, box, request, update } = await mount()
+  const open = vi.spyOn(store, 'openWorkspace').mockResolvedValue(true)
+  const answer = request.getMockImplementation()!
+  request.mockImplementation(((method: string, params: never) => method === 'lead/thread/send'
+    ? Promise.reject(Object.assign(new Error('lead-project-closed'), { code: 'lead-project-closed' })) : answer(method as never, params)) as never)
+  await input(box.querySelector('textarea')!, 'List my chats')
+  await act(async () => button('Send').click())
+  await update({ wayOut: null, waitReason, failure: leadRequestFailure(waitReason, 'Dex')!, stage: 'you-blocked' })
+  expect(box.querySelector('textarea')!.value).toBe('List my chats')
+  // Said once: the wait's own banner, never a second one for the refusal.
+  expect(box.textContent!.split('project folder needs to be opened again')).toHaveLength(2)
+  expect(box.textContent).toContain(words)
+  expect(box.textContent).not.toMatch(/permission|lead-|wire/)
+  expect(button('Resume')).toBeUndefined()
+  await act(async () => button('Open folder').click())
+  expect(open).toHaveBeenCalledOnce()
+  expect(open.mock.calls[0]![0]).toBe(base.thread!.project!.path)
+  // A plan on the table does not hide it: approving would start nothing.
+  await update({ wayOut: 'decide-plan', thread: { ...base.thread!, state: 'awaiting-plan', cards: [leadPlan] } })
+  expect(button('Open folder')).toBeDefined()
+  await update({ wayOut: null, waitReason: null, failure: undefined, thread: base.thread })
+  expect(button('Open folder')).toBeUndefined()
+})
 it.each([
   ['lead-request-rejected', "The model service refused Dex's request. Try again, or send it in other words."],
   ['lead-request-too-long', "The conversation is too long for the model. Summarise it from Dex's menu, or start a new request."],

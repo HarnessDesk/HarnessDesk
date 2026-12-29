@@ -133,3 +133,16 @@ test('a phone from before agents ran the Lead is never told to look for a key, a
     }
   } finally { await d.done() }
 })
+
+test('a phone says whose project folder needs opening, and why a message was not taken', async () => {
+  const failure = leadRequestFailure('lead-request-project-closed', 'Dex')!
+  assert.deepEqual(failure, { reason: 'lead-request-project-closed', detail: "Dex's project folder needs to be opened again on this computer." })
+  const d = await door(() => { throw Object.assign(new Error('lead-project-closed'), { wireCode: 'lead-project-closed' }) })
+  try {
+    for (const [method, params] of [['lead/thread/send', { idempotencyKey: 'say-1', text: 'Hello' }], ['lead/resume', { expectedRevision: 1 }]] as const) {
+      const answer = await d.phone.request(method, params)
+      assert.equal(answer.error.code, 'lead-project-closed')
+      assert.equal(answer.error.message, 'The project folder needs to be opened again on your computer. Then send this again.')
+    }
+  } finally { await d.done() }
+})

@@ -395,6 +395,8 @@ export const LEAD_MANAGEMENT_REASONS = [
   'lead-request-provider-error', 'lead-request-unreachable', 'lead-request-timed-out',
   // The same, for a Lead that runs on a signed-in agent.
   'lead-request-agent-missing', 'lead-request-agent-signed-out', 'lead-request-agent-limit', 'lead-request-agent-breach', 'lead-request-agent-failed', 'lead-request-agent-away',
+  // The Lead's own project is not a folder open on this computer (closed, or another folder at its path): its tools answer nowhere else.
+  'lead-request-project-closed',
   'lead-worker-audit-failed', 'lead-chat-effect-uncertain', 'lead-run-not-started', 'lead-budget-unknown', 'lead-plan-unseatable', 'lead-plan-not-independent',
 ] as const
 export interface LeadThread {
@@ -639,7 +641,7 @@ export const LEAD_CONTROL_REFUSALS = ['lead-runtime-unsupported', 'lead-unavaila
   'lead-approval-not-live', 'lead-no-person-wait', 'lead-plan-pending', 'lead-card-stale', 'lead-card-decided', 'lead-worker-approval',
   'lead-gate-changed', 'lead-gate-save-failed', 'lead-settings-combination', 'lead-evidence-read-refused',
   'lead-change-pending', 'lead-card-too-large', 'lead-projection-failed', 'lead-key-missing', 'lead-key-unreadable', 'lead-key-locked', 'lead-agent-missing', 'lead-agent-signed-out', 'lead-agent-stopped', 'lead-secret-in-thread',
-  'lead-chat-effect-uncertain', 'lead-thread-closed', 'lead-decision-stopped', 'lead-budget-stopped', 'lead-protection-unavailable', 'lead-request-in-flight', 'lead-project-missing', 'lead-steer-unavailable', 'lead-repeat-missing', 'lead-repeat-quiet', 'lead-repeat-cleanup-pending', 'lead-ask-expired', 'lead-ask-answered', 'lead-slot-reserved', 'lead-rules-stale', 'lead-rule-empty', 'lead-rule-version-missing', 'lead-deadline-goal', 'lead-deadline-past',
+  'lead-chat-effect-uncertain', 'lead-thread-closed', 'lead-decision-stopped', 'lead-budget-stopped', 'lead-protection-unavailable', 'lead-request-in-flight', 'lead-project-missing', 'lead-project-closed', 'lead-steer-unavailable', 'lead-repeat-missing', 'lead-repeat-quiet', 'lead-repeat-cleanup-pending', 'lead-ask-expired', 'lead-ask-answered', 'lead-slot-reserved', 'lead-rules-stale', 'lead-rule-empty', 'lead-rule-version-missing', 'lead-deadline-goal', 'lead-deadline-past',
   'lead-memory-missing', 'lead-memory-stale', 'lead-memory-full', 'lead-memory-core-full', 'lead-memory-instruction-refused', 'lead-ask-replaced',
   'lead-proposal-missing', 'lead-proposal-decided', 'lead-proposal-desk-only'] as const
 export type LeadControlRefusal = typeof LEAD_CONTROL_REFUSALS[number]

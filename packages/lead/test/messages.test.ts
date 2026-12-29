@@ -1269,7 +1269,7 @@ test('a request the host refuses before sending settles at zero instead of being
 test('a request the host never made is settled at zero under its own cause: the key, the lifecycle, the connection', async () => {
   for (const [wireCode, reason] of [
     ['lead-provider-key-missing', 'lead-messages-key-missing'], ['lead-provider-key-unreadable', 'lead-messages-key-unreadable'], ['lead-provider-key-locked', 'lead-messages-key-locked'],
-    ['lead-provider-unreachable', 'lead-messages-unreachable'], ['lead-provider-not-sent', 'lead-messages-unsent'],
+    ['lead-provider-unreachable', 'lead-messages-unreachable'], ['lead-provider-project-closed', 'lead-messages-project-closed'], ['lead-provider-not-sent', 'lead-messages-unsent'],
     ['lead-provider-agent-missing', 'lead-messages-agent-missing'], ['lead-provider-agent-signed-out', 'lead-messages-agent-signed-out'], ['lead-provider-agent-limit', 'lead-messages-agent-limit'],
     ['lead-provider-agent-away', 'lead-messages-agent-away'], ['lead-provider-agent-breach', 'lead-messages-agent-breach'], ['lead-provider-agent-failed', 'lead-messages-agent-failed'],
   ] as const) {
@@ -1282,7 +1282,7 @@ test('a request the host never made is settled at zero under its own cause: the 
     // Nothing was spent, so the next request is admitted and answered.
     assert.equal((await s.client.request(input, new AbortController().signal)).status, 'completed')
   }
-  assert.deepEqual(Object.values(lead.LEAD_PROVIDER_NOT_SENT).sort(), ['lead-completion-stale', 'lead-messages-agent-away', 'lead-messages-agent-breach', 'lead-messages-agent-failed', 'lead-messages-agent-limit', 'lead-messages-agent-missing', 'lead-messages-agent-signed-out', 'lead-messages-held', 'lead-messages-key-locked', 'lead-messages-key-missing', 'lead-messages-key-unreadable', 'lead-messages-unreachable', 'lead-messages-unsent', 'lead-messages-unsent'])
+  assert.deepEqual(Object.values(lead.LEAD_PROVIDER_NOT_SENT).sort(), ['lead-completion-stale', 'lead-messages-agent-away', 'lead-messages-agent-breach', 'lead-messages-agent-failed', 'lead-messages-agent-limit', 'lead-messages-agent-missing', 'lead-messages-agent-signed-out', 'lead-messages-held', 'lead-messages-key-locked', 'lead-messages-key-missing', 'lead-messages-key-unreadable', 'lead-messages-project-closed', 'lead-messages-unreachable', 'lead-messages-unsent', 'lead-messages-unsent'])
 })
 
 test('a request that timed out after it was handed over names the timeout and keeps its billing unknown', async () => {

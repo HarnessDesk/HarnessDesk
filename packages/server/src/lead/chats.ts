@@ -37,6 +37,8 @@ export interface LeadChatsPorts {
   readonly queuedSends?: () => boolean
   readonly context: (call: LeadPermissionCall) => Promise<LeadPermissionContext>
   readonly member: () => Promise<boolean>
+  /** Whether this is the project the Lead itself is on, and not one of the others it works in. */
+  readonly selected?: () => boolean
   readonly testFolder?: (runtime: RuntimeId, id: SessionId, project: string, cwd: string) => Promise<boolean>
   readonly now: () => number
   readonly index: Pick<SessionIndex, 'list' | 'get' | 'isOwn'>
@@ -311,9 +313,9 @@ export class LeadChats {
   }
 
   async #project(): Promise<void> {
-    try {
-      if (!await this.ports.member() || await realpath(this.ports.project.path) !== this.ports.project.path) refuse('Lead project is outside the selected scope.')
-    } catch { refuse('Lead project is outside the selected scope.') }
+    try { if (await this.ports.member() && await realpath(this.ports.project.path) === this.ports.project.path) return } catch { /* Not there, or not read: not in scope. */ }
+    // The Lead's own project has a code of its own: the person can open it again, and nobody else can.
+    throw Object.assign(new Error('Lead project is outside the selected scope.'), this.ports.selected?.() ? { wireCode: 'leadProjectClosed' } : {})
   }
 
   async #checkFolder(id: string, cwd: string, project: string): Promise<void> {

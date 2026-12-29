@@ -4568,7 +4568,13 @@ An empty conversation is one LeadGreeting: the face, "Hi, I'm Dex" (or Lex), and
 empty and the greeting says "Hi there". With no folder open the host has no Lead
 journal yet, so the page shows the name a journal starts with, Dex: the greeting
 says the Lead works inside one project folder and offers **Open folder…**, the
-dock shows no warning for it, and opening a folder reads the Lead again. The
+dock shows no warning for it, and opening a folder reads the Lead again. When
+its own project is not a folder open here any more (it was closed, or another
+folder is at its path), the dock says "Dex's project folder needs to be opened
+again on this computer." with **Open folder**, which opens that folder and stays
+on the page. A phone says the same sentence without the button. While it stands
+there is no Resume, a message that is sent stays in the box, and no model is
+asked anything; once the folder is open a reply it interrupted goes on. The
 composer says Message Dex… or Message Lex…; Enter sends, Shift+Enter adds a
 line, and Send waits for the host's in-flight request. The Lead remains a
 host-owned thread, never a Session.

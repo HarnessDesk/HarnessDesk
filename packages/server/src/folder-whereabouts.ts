@@ -3,6 +3,7 @@ import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { sameWorkspaceFolderIdentity, type FolderWhereabouts, type WorkspaceFolderBinding } from '@harnessdesk/protocol'
 
 import { folderAbsence, folderAbsentMessage } from './folder-absence.js'
+import { savedWorkspaceFolder, type WorkspaceRecord } from './state.js'
 import { measureWorkspaceFolder, readWorkspaceFolder, WORKSPACE_FOLDER_TIMEOUT_MS } from './workspace.js'
 
 /**
@@ -18,6 +19,12 @@ export interface KnownFolder {
   readonly name?: string
   readonly identity?: string
 }
+
+/** The saved projects, as the desk recorded each one when it was opened. */
+export const knownFolders = (workspaces: readonly WorkspaceRecord[]): KnownFolder[] => workspaces.map(entry => {
+  const realPath = savedWorkspaceFolder(entry)
+  return { path: entry.path, name: entry.name, ...(realPath ? { realPath } : {}), ...(entry.folderIdentity ? { identity: entry.folderIdentity } : {}) }
+})
 
 const inside = (base: string, path: string): boolean => {
   const step = relative(base, path)

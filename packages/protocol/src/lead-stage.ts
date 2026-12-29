@@ -45,6 +45,7 @@ export const LEAD_WAIT_STAGES = {
   'lead-request-key-missing': 'you-blocked', 'lead-request-key-unreadable': 'you-blocked', 'lead-request-key-locked': 'you-blocked', 'lead-request-key-refused': 'you-blocked', 'lead-request-rejected': 'you-blocked', 'lead-request-too-long': 'you-blocked',
   'lead-request-provider-error': 'you-blocked', 'lead-request-unreachable': 'you-blocked', 'lead-request-timed-out': 'you-blocked',
   'lead-request-agent-missing': 'you-blocked', 'lead-request-agent-signed-out': 'you-blocked', 'lead-request-agent-limit': 'you-blocked', 'lead-request-agent-breach': 'you-blocked', 'lead-request-agent-failed': 'you-blocked',
+  'lead-request-project-closed': 'you-blocked',
 } as const satisfies Record<typeof LEAD_MANAGEMENT_REASONS[number], 'you-answer' | 'you-blocked' | 'idle'>
 
 type Row = { readonly kind: LeadStageFacts['kind']; readonly when: (facts: LeadStageFacts) => boolean; readonly stage: LeadStage; readonly reason: string }

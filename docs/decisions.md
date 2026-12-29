@@ -7,6 +7,20 @@ the rule is the last line of its section.
 
 ---
 
+## The Lead asks for its project folder, not for permissions — 2026-12-28
+
+After a disk was replaced, the Lead's project was no longer an open folder. Reading the thread still worked, so the Lead looked ready. Every tool of its chats was refused in words without a code, so the model read "could not complete", tried three times, and the thread stopped on "Your computer refused the requested operation. Check its permissions." The permissions had nothing to do with it, Resume repeated it, and the log had no reason. Opening the folder put it right at once.
+
+- **One cause, one sentence.** "Dex's project folder needs to be opened again on this computer." It is the Lead's page and the phone's, with **Open folder** behind it on the computer.
+- **It is said before it costs anything.** The desk looks before every model request, so no turn starts to find it out. It also looks when a window reads the thread, so the page says it as soon as it is up.
+- **What the person writes stays in the box.** A message is refused before it is written down. Queueing it would have sent words into a project the person might not open again.
+- **The button opens that folder, not a picker.** The Lead's project is one path. A picker would let the person choose another folder and leave the Lead waiting. The press is the person's opening of it, with no check loosened: if the folder is gone, the ordinary refusal says so.
+- **It goes on by itself, because opening the folder was the answer.** Only a thread that stopped for this does. One that waits for something else waits as before.
+
+**The rule:** a refusal that only the person can lift names what they have to do, and nothing is asked of a model until they have.
+
+---
+
 ## A folder that is another one now says it changed — 2026-12-28
 
 A disk was replaced and its contents copied back. Every saved project was at its old path with a new identity, so the desk refused to act in it, and rightly: it cannot tell a copy from a stranger's folder. But the refusal had no face. One project in the sidebar read *Folder not found* for a folder that was there, and a second with the same fault showed nothing at all.
