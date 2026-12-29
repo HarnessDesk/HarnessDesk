@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, AppStore } from '../state/store'
-import type { ProjectGroup } from '../lib/projects'
+import { groupByProject, type ProjectGroup } from '../lib/projects'
 import { runtimeId, sessionId, sessionKey, type CaptureHealth, type HostMethodName, type HostParams, type SessionSummary, type WorkspaceEntry } from '@harnessdesk/protocol'
 import { captureHealth } from '../preview/provenance-fixture'
 import { ShellProvider } from '../panels/views'
@@ -611,12 +611,12 @@ it('counts a switched conversation once as staying and archives only the ordinar
     : { data: [{ ...original, conversation }, loose], nextCursor: 'next' })
   await act(async () => row('Remove project…').click())
   const removal = document.querySelector('[aria-label="Remove project"]')!
-  expect(removal.textContent).toContain('1 linked conversation stays.')
-  expect(questionButton('Remove', removal).disabled).toBe(true)
+  expect(removal.textContent).toContain('Files stay. 1 session moves to Archive. 1 chat that changed agents stays, under Other projects.')
+  expect(questionButton('Remove', removal).disabled).toBe(false)
   act(() => questionButton('Cancel', removal).click())
   await act(async () => row('Archive sessions…').click())
   expect(archiveQuestion().textContent).toContain('Archive 1 session?')
-  expect(archiveQuestion().textContent).toContain('1 linked conversation stays.')
+  expect(archiveQuestion().textContent).toContain('1 chat that changed agents stays.')
   await act(async () => questionButton('Archive').click())
   expect(request.mock.calls.filter(([method]) => method === 'session/archive'))
     .toEqual([['session/archive', { sessionId: loose.id, runtime: loose.runtime, archived: true }]])
@@ -672,4 +672,105 @@ it.each([true, false])('waits for subfolder metadata before counting (settles: %
     expect(request.mock.calls.filter(([method]) => method === 'session/archive').map(([, params]) => (params as HostParams<'session/archive'>).sessionId))
       .toEqual([indexed.id, nested.id])
   } finally { vi.useRealTimers() }
+})
+
+describe('Remove project where a chat changed agents', () => {
+  const project = '/projects/alpha'
+  const repo = { root: project, worktree: false }
+  const chat = (name: string) => {
+    const before = reviewRow(`${name}-before`, { repo, title: name })
+    const now = reviewRow(`${name}-now`, { repo, runtime: runtimeId('other-agent'), title: name })
+    const conversation = { conversationId: name, segments: [before, now].map(({ runtime, id }) => ({ runtime, sessionId: id })) }
+    return { before: { ...before, conversation }, now: { ...now, conversation } }
+  }
+  const first = chat('first')
+  const saved = (path: string): WorkspaceEntry => ({ path, name: path.split('/').at(-1)!, lastOpenedAt: 1, repo: { root: path.startsWith(project) ? project : path, worktree: false } })
+
+  const remove = async ({ rows = [first.before, first.now], folders = [saved(project)], pinned = [] as string[],
+    pinnedSessions = [] as string[], live = [] as SessionSummary[], teamHere = false } = {}) => {
+    const store = new AppStore('ws://localhost:0/')
+    const forgotten = new Set<string>()
+    const request = vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName, params: { path: string }) => {
+      if (method === 'session/index') return { data: rows, nextCursor: null }
+      if (method === 'workspace/recent') return folders.filter(folder => !forgotten.has(folder.path))
+      if (method === 'workspace/forget') forgotten.add(params.path)
+      if (method === 'workspace/open') { forgotten.delete(params.path); return folders.find(folder => folder.path === params.path) }
+      return undefined
+    }) as never)
+    await store.loadWorkspaces()
+    await store.loadHistory()
+    store.setListPrefs({ pinned })
+    Object.assign(store.getSnapshot(), {
+      listPrefs: { ...store.getSnapshot().listPrefs, pinnedSessions },
+      sessions: new Map(live.map(one => [sessionKey(one.runtime, one.id), { ...one, turns: [] }])),
+    })
+    const current = store.getSnapshot().workspace
+    const subject = groupByProject(rows.filter(row => row.id === row.conversation?.segments[0]?.sessionId || !row.conversation),
+      folders, current)[0]!
+    await act(async () => root.render(<StoreProvider store={store}>
+      <WorkspaceMenu group={subject} current actualRoot={project} teamHere={teamHere} at={{ x: 10, y: 10 }} onClose={() => {}} onNewWorktree={() => {}} />
+    </StoreProvider>))
+    await act(async () => row('Remove project…').click())
+    const question = () => document.querySelector('[aria-label="Remove project"]')!
+    const called = (name: HostMethodName) => request.mock.calls.filter(([method]) => method === name).map(([, params]) => params)
+    return { store, question, called, button: () => questionButton('Remove', question()) }
+  }
+
+  it('forgets the folder of a project whose only row is such a chat, and leaves the chat', async () => {
+    const { store, question, called, button } = await remove()
+    expect(store.getSnapshot().workspace?.path).toBe(project)
+    expect(question().textContent).toContain('Files stay. 1 chat that changed agents stays, under Other projects.')
+    expect(button().disabled).toBe(false)
+    await act(async () => button().click())
+    expect(called('workspace/forget')).toEqual([{ path: project }])
+    for (const method of ['session/archive', 'session/delete', 'session/remove'] as const) expect(called(method)).toEqual([])
+    expect(store.getSnapshot().history.map(one => one.id)).toEqual(expect.arrayContaining([first.before.id, first.now.id]))
+    // It was the project in front: now no folder is.
+    expect(store.getSnapshot().workspace).toBeNull()
+  })
+
+  it('has the folder back once the kept chat is opened', async () => {
+    const { store, called, button } = await remove()
+    await act(async () => button().click())
+    await act(async () => { void store.openSession(first.before.id, { runtime: first.before.runtime }) })
+    expect(called('workspace/open')[0]).toMatchObject({ path: project })
+  })
+
+  it.each([
+    { where: 'in the desk’s index', rows: [first.before, { ...first.now, status: { type: 'active' as const } }], live: [] },
+    { where: 'in this window', rows: [first.before, first.now], live: [{ ...first.now, status: { type: 'active' as const } }] },
+  ])('waits while the newest part of such a chat is working, as said $where', async ({ rows, live }) => {
+    const { question, button } = await remove({ rows, live })
+    expect(question().textContent).toContain('Finish the work in this project before removing it. 1 in a Team or still working stays.')
+    expect(question().textContent).not.toContain('Other projects')
+    expect(button().disabled).toBe(true)
+  })
+
+  it('forgets every saved folder that names the project, and takes its pin off', async () => {
+    const inside = `${project}/packages/app`, other = '/projects/other'
+    const { store, called, button } = await remove({ folders: [saved(project), saved(inside), saved(other)], pinned: [other, project] })
+    await act(async () => button().click())
+    expect(called('workspace/forget')).toEqual([{ path: project }, { path: inside }])
+    expect(store.getSnapshot().workspaces.map(one => one.path)).toEqual([other])
+    expect(store.getSnapshot().listPrefs.pinned).toEqual([other])
+  })
+
+  const second = chat('second')
+  it.each([
+    { case: 'it is pinned', rows: [first.before, first.now], pins: [first.before], words: '1 chat that changed agents stays, under Pinned.' },
+    { case: 'one of two is pinned', rows: [first.before, first.now, second.before, second.now], pins: [second.before],
+      words: '2 chats that changed agents stay, under Pinned and Other projects.' },
+    { case: 'its folder is gone', rows: [{ ...first.before, folderGone: true }, { ...first.now, folderGone: true }], pins: [],
+      words: '1 chat that changed agents stays; search finds it.' },
+  ])('says where the chat is found when $case', async ({ rows, pins, words }) => {
+    const { question, button } = await remove({ rows, pinnedSessions: pins.map(one => String(sessionKey(one.runtime, one.id))) })
+    expect(question().textContent).toContain(`Files stay. ${words}`)
+    expect(button().disabled).toBe(false)
+  })
+
+  it('waits while an open Team draws a row in the project', async () => {
+    const { question, button } = await remove({ teamHere: true })
+    expect(question().textContent).toContain('Finish the work in this project before removing it.')
+    expect(button().disabled).toBe(true)
+  })
 })

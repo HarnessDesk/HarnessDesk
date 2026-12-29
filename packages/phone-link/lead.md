@@ -398,6 +398,7 @@ The reasons, with their `cause`, whether anything was spent, and the way out:
 | `lead-request-agent-breach` | none | nothing | `null`, `fix: agent` (it reached for more than managing and was stopped) |
 | `lead-request-agent-failed` | `provider` | nothing | `resume` |
 | `lead-request-agent-away` | none | nothing | `null` (nobody was here; the next message goes on) |
+| `lead-request-project-closed` | none | nothing | `null` (the Lead's project folder has to be opened again on the computer; it goes on by itself once it is) |
 | `lead-request-uncertain` | none | unknown; the amount held is counted | `resume` |
 | `lead-request-failed`, `lead-request-refused`, `lead-request-invalid-response`, `lead-request-max-tokens` | none | as settled | `resume` |
 | `lead-request-unsent`, `lead-request-unsent-again`, `lead-request-held`, `lead-request-held-again`, `lead-request-withheld` | none | nothing | `null` |
@@ -405,6 +406,8 @@ The reasons, with their `cause`, whether anything was spent, and the way out:
 A phone that does not know a reason shows `detail`; one that reads no `failure` at all falls back to its own generic sentence for `waitReason`. A desk older than these reasons sends `lead-request-failed` or `lead-request-uncertain` with their older sentences, and no `cause`, `fix` or `retryAt`.
 
 `lead/thread/send` and `lead/resume` refuse at once, with nothing recorded, when the desk has no usable key: `lead-key-missing`; `lead-key-unreadable` when a key is stored and this computer cannot read it, also when its keychain is open and was made anew since (enter it again on the computer); `lead-key-locked` when the computer's keychain did not release the key this time (unlock the computer and try again; the key is fine). While the keychain is locked `lead/thread/read` refuses with `lead-key-locked` too. `settings.key.unreadable` is `true` in the unreadable case only and absent otherwise; `settings.key.configured` stays `true`.
+
+`lead/thread/send` and `lead/resume` refuse the same way with `lead-project-closed` while the Lead's own project is not a folder open on the computer: it was closed there, or another folder is at its path now (the disk was replaced). `lead/thread/read` then carries `failure.reason: "lead-request-project-closed"` in every state of the thread, also before anything was asked, so a phone can say it at once. Show `detail`, keep what the person wrote, and offer no Resume: only the person can open the folder, on the computer. When they have, `lead/changed` arrives without the failure.
 
 The Lead runs on a signed-in agent when no key is stored, or when the person chose one. `settings.runsOn` then says which: `name` (`null` while none can), `problem` (`missing`, `signed-out`, `limit`, `stopped` or `failed`) and `retryAt` with `limit`. A missing key is then no reason to refuse, so never ask for one: read `runsOn` first. `key.configured` is `true` then, so a client that knows only keys asks for none either. A send is refused with `lead-agent-missing`, `lead-agent-signed-out` or `lead-agent-stopped` when no agent can take it, with a sentence for a client that has no words for the code. Say to sign in to an agent on the computer. Which agent runs the Lead, and which may work while nobody is there, is chosen on the computer only.
 

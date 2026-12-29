@@ -334,14 +334,15 @@ import * as gitService from './git.js'
 import * as gitOps from './git-ops.js'
 import * as gitHistory from './git-history.js'
 import { FolderAbsentError, folderAbsenceIn } from './folder-absence.js'
-import { hasGitHubRemote, isAncestor, landedRevision, mergeVerified, verifyMerge } from './git-actions.js'
+import { knownFolders, locateFolders } from './folder-whereabouts.js'
+import { hasGitHubRemote, isAncestor, landedRevision, mergeVerified, renameBranch, verifyMerge } from './git-actions.js'
 import { canonicalDestination } from './git-worktree.js'
 import { canonicalPath, pathWithin, withCanonicalPaths, worktreePathKey } from './path-identity.js'
 import { extraRoots, openProjectLinks, projectRootsFor, projectRootsWith, readLinkedRepository, rememberedSpellings, requestedRoots, withoutGifts, type ProjectRoot } from './project-repositories.js'
 import { dropFlowBase, fetchFlowBase } from './flow-base.js'
 import { finishRemovals, removalsSettled } from './worktree-removal.js'
 import { samePath, shellCheckoutIdentity, Worktrees, createDetached, hasRegisteredCheckout, managedWorktreePath, worktreeHomePath, openRepositoryRoot, remove as removeWorktree, removeCheckoutsLeftBehind, removeRunCheckCheckout, repositoryOf } from './worktree.js'
-import { commitCardWork, type MadeCheckout } from './card-commit.js'
+import { commitCardWork, strayed, type MadeCheckout } from './card-commit.js'
 import type { InventoryAgent } from '@harnessdesk/agent-inventory'
 import { LibrarySources, type LibrarySourcesOptions } from './library-sources.js'
 import { LibraryUpdates } from './library-updates.js'
@@ -2639,6 +2640,7 @@ export class Host {
         cwd, before, message, this.#runtimes.get(seat.session.runtime)?.info.presentation.coAuthor ?? null, this.#commitCoAuthor(),
         this.#madeCheckout(seat),
       ),
+      strayed: (seat, left) => strayed(seat.checkout.cwd, this.#madeCheckout(seat), left),
       runCheck: (command, where, card) => this.#evidence.runFlowCheck(command, where, card),
       checkResults: (goal, card) => this.#evidence.checkResults(goal, card),
       assertCheckCleanup: (goal, card) => this.#evidence.assertFlowCheckCleanup(goal, card),
@@ -5756,6 +5758,23 @@ export class Host {
         throw error
       }
     }
+    // Whether the Lead's own project is a folder open here, by the check its tools make. Asked before every model request:
+    // while it is not, each tool would be refused, and only the person can open it. Said in the log once each time it
+    // changes, by what the disk says of the folder and never by its path.
+    let projectClosed = false
+    const projectOpen = async (): Promise<boolean> => {
+      const { path } = project
+      const open = await this.#leadBudgets.port.member(project) && await realpath(path).then(real => real === path, () => false)
+      if (projectClosed !== open) return open
+      projectClosed = !open
+      if (open) this.#logger.info('Lead project folder is open here again')
+      else {
+        const [where] = await locateFolders([path], { home: homedir(), known: knownFolders(this.#state.state.workspaces) }).catch(() => [])
+        this.#logger.warn('Lead project folder is not open here', { folder: where?.state === 'present' ? 'not-opened' : where?.state ?? 'unknown' })
+      }
+      return open
+    }
+    const mayWake = async () => await projectOpen() && await this.#leadManager().mayWake()
     // One timer for the soonest reminder, armed once the minute tick exists below; every ledger change re-arms it.
     let reminderTimer: LeadReminderTimer | null = null
     // The short names the Lead knows chats by, kept in its journal (`lead/chat-handles.ts`).
@@ -5954,6 +5973,7 @@ export class Host {
       })),
       noteDispatchNotStarted: id => journal.noteDispatchNotStarted(id),
       member: () => this.#leadBudgets.port.member(project),
+      selected: () => this.#leadChatProject?.path === project.path,
       testFolder: async (runtime, id, root, cwd) => {
         const test = this.#sessionIndex.testCheckout(runtime, id)
         if (!test || !samePath(test.source, root) || !samePath(test.path, cwd)) return false
@@ -6202,7 +6222,7 @@ export class Host {
         compactContext: async (trigger: 'due' | 'overflow') => await this.#leadControls?.compactForWake(trigger) ?? false,
       } : {}),
       readMemoryStatus: () => this.#leadMemoryStatusForWake(),
-      mayWake: () => this.#leadManager().mayWake(),
+      mayWake, projectOpen,
       onManagementStopped: reason => {
         if (reason === 'lead-host-shutdown') void this.#leadChats?.close()
         else if (reason === 'lead-disabled' || reason === 'lead-request-cancelled') this.#leadChats?.incidents?.cancel(reason === 'lead-disabled')
@@ -6423,7 +6443,7 @@ export class Host {
         }
         return null
       },
-      mayWake: () => this.#leadManager().mayWake(),
+      mayWake, projectOpen,
       automaticProject: async path => {
         const root = await this.#confineGitRoot(path)
         if (!samePath(root, resolve(path)) || !this.#leadAssembly) throw leadRefusal('lead-project-missing')
@@ -6481,12 +6501,14 @@ export class Host {
     const automatic = new LeadAutomaticGoals({ journal, send: async (input, origin, root, trigger) => { const result = await lifetime.run(() => controls.send(input, origin, root, trigger)); if (!result) throw leadRefusal('lead-unavailable'); return result },
       enabled: leadAvailable,
       quiet: async () => leadQuietAt(await this.#leadPlanner().readSchedule(), new Date()),
+      // Not the project: a firing may be for one of its own, and the send looks at the one it is for.
       mayWake: () => this.#leadManager().mayWake(),
       gateMention: () => autonomy.gate('mention'),
     })
     this.#leadAutomatic = { project, owner: automatic }
     const repeats = new LeadRepeats({ planner: this.#leadPlanner(), journal, now: () => Date.now(),
-      available: leadAvailable, start: (task, slot) => { if (!leadAvailable()) return Promise.reject(leadRefusal('lead-unavailable')); return controls.runScheduled(task, slot) }, gate: () => autonomy.gate('repeat'), mayWake: () => this.#leadManager().mayWake() })
+      available: leadAvailable, start: (task, slot) => { if (!leadAvailable()) return Promise.reject(leadRefusal('lead-unavailable')); return controls.runScheduled(task, slot) }, gate: () => autonomy.gate('repeat'),
+      mayWake: async () => await controls.projectOpenLately() && await this.#leadManager().mayWake() })
     this.#leadRepeats = repeats
     let lastSettled: string | null = null
     const settleRepeat = () => lifetime.run(async () => {
@@ -7263,7 +7285,7 @@ export class Host {
     if (owner && key) {
       if (changesSession) this.#assertSegmentWritable(owner)
       if (this.#switching.has(key)) throw new Error('Wait for the agent switch to finish.')
-      if (['session/delete', 'session/archive', 'session/remove'].includes(method) && this.#sessionIndex.conversations.contains(owner.runtime, owner.sessionId)) throw new Error('This session is part of a switched conversation. Its history is kept with that conversation.')
+      if (['session/delete', 'session/archive', 'session/remove'].includes(method) && this.#sessionIndex.conversations.contains(owner.runtime, owner.sessionId)) throw new Error(`A chat that changed agents can’t be ${method === 'session/archive' ? 'archived' : method === 'session/delete' ? 'deleted' : 'removed'} yet.`)
       this.#segmentChanges.set(key, (this.#segmentChanges.get(key) ?? 0) + 1)
     }
     const finish = method !== 'session/prepare-eviction' && method !== 'session/cache-snapshot' && typeof address?.runtime === 'string' && typeof address.sessionId === 'string'
@@ -9026,6 +9048,7 @@ export class Host {
       personHere: () => this.#personIsHere(),
       hostClock: () => ({ hostNowMs: Date.now(), clockEpoch: this.#clockEpoch }),
       gitGateway: this.#gitGateway,
+      renameBranch: (root, from, to) => this.#renameBranch(root, from, to),
       registry: this.registry,
       state: this.#state,
       logger: this.#logger,
@@ -10065,6 +10088,8 @@ export class Host {
   /** Which repositories are a project's may have changed, and with them which folders a conversation was given from it. */
   #rejudgeRoots(): void {
     for (const record of this.registry.all()) this.#rootsJudge.judge(record, true)
+    // The Lead may have waited for the folder that was opened, or have lost the one that was closed. What it was not woken for is looked at again.
+    void this.#leadControls?.projectChanged().then(open => { if (open) this.#leadService?.evidenceChanged() }).catch(() => {})
   }
 
   /** A first local action can restore the latest direct folder before any window asks for its recents. */
@@ -16057,6 +16082,48 @@ export class Host {
       // The signal goes on into the send, which looks at it after its own waits.
       { recordAs: 'notice', ...(noticeKind ? { noticeKind } : {}), ...(signal ? { signal } : {}) },
     )
+  }
+
+  /** `git/renameBranch`. Asked at once, and again when Git's turn comes: a Team may have started on the branch meanwhile. */
+  async #renameBranch(root: string, from: string, to: string): Promise<void> {
+    const project = await this.#boardRootOf(root) ?? root
+    this.#assertNoTeamOn(project, from)
+    await renameBranch(root, from, to, (branch) => this.#assertNoTeamOn(project, branch))
+  }
+
+  /**
+   * Refuses a branch that a lane, a Seat or a finished card of a Team in this project has on record, until that Team is
+   * wrapped: its record keeps the name for good, and its commits are held to it. Read from what the desk holds in memory; it waits
+   * for nothing, and what it cannot know it says.
+   */
+  #assertNoTeamOn(project: string, branch: string): void {
+    const unknown = (why: string): Error => new Error(`${branch} was not renamed: HarnessDesk ${why}`)
+    const { complete, unread } = this.#evidence.seats
+    if (unread !== null) throw unknown(`could not read ${unread} when it started. That file says which Teams work on which branch, and one may work on this one.`)
+    if (!this.#goalsReady || !complete) throw unknown('is still reading which Teams work here, and one may work on this branch. Try again in a moment.')
+    const spelled = (name: string): string => process.platform === 'linux' ? name : name.toLowerCase()
+    const named = (name: string | null): boolean => name !== null && spelled(name) === spelled(branch)
+    const seats = this.#evidence.seats.all().flatMap((seat) =>
+      !seat.restored && seat.board !== null && named(seat.checkout.branch) && samePath(seat.checkout.project, project) ? [seat.board] : [])
+    // A lane is reserved before its branch is made, and is known by the name the branch will have.
+    const lanes = this.#laneStore.list().flatMap((lane) => named(lane.branch || `harnessdesk/lane-${lane.id}`) ? [lane.goal] : [])
+    let stopping = false
+    for (const id of this.#goalStore.ids()) {
+      const standing = this.#goalStore.standing(id)
+      if (!standing || standing.restored || standing.state === 'wrapped') continue
+      const { goal } = this.#goalStore.read(id)
+      if (!seats.includes(id)) {
+        if (!samePath(goal.root, project)) continue
+        // A card is judged on the branch it finished on, which need not be the one its Seat was recorded on.
+        const finished = this.#team.stateFor(id).intents.some((card) => named(card.untilBranch ?? null))
+        stopping ||= this.#team.stopping(id)
+        if (!lanes.includes(id) && !finished) continue
+      }
+      const line = goal.sentence.trim().split(/[\r\n]/, 1)[0]!.replace(/\s+/g, ' ')
+      throw new Error(`“${line.length > 80 ? `${line.slice(0, 79).trimEnd()}…` : line}” works on this branch. Rename it after you wrap the Team.`)
+    }
+    if (stopping) throw unknown('is recording where a card of a Team here finished, and that may be this branch. Try again in a moment.')
+    if (this.#evidence.seats.recording().some((place) => samePath(place, project))) throw unknown('is recording a Team that starts here, and it may work on this branch. Try again in a moment.')
   }
 
   /** The checkout the desk gave a Seat, from the desk's own records: what the commit it makes for the Seat is held to. */

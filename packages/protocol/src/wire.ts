@@ -941,12 +941,15 @@ export interface WorkspaceEntry {
  * Mac account). Neither is a Git answer, and neither is said as one. `message`
  * is the sentence to show; `found` is a folder that is plausibly the same one
  * now: the folder the desk recorded, moved to another known place, or a folder
- * at the same place under the current home. `unknown` is a disk that did not
- * answer in time, which says nothing.
+ * at the same place under the current home. `changed` is a folder that is there
+ * and is not the one that was opened (another disk, a copy put in its place):
+ * nothing acts in it until the person opens it again, and `found` is what to
+ * open. `unknown` is a disk that did not answer in time, which says nothing.
  */
 export type FolderWhereabouts =
   | { readonly path: string; readonly state: 'present' | 'unknown' }
   | { readonly path: string; readonly state: 'missing' | 'unreachable'; readonly message: string; readonly found: string | null }
+  | { readonly path: string; readonly state: 'changed'; readonly message: string; readonly found: string }
 
 /**
  * One agent the host knows how to register without the user writing JSON.

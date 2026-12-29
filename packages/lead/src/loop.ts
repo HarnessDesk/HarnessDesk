@@ -124,6 +124,7 @@ const REQUEST_CAUSE_WAITS: Readonly<Record<string, string>> = Object.freeze({
   'lead-messages-agent-missing': 'lead-request-agent-missing', 'lead-messages-agent-signed-out': 'lead-request-agent-signed-out',
   'lead-messages-agent-limit': 'lead-request-agent-limit', 'lead-messages-agent-breach': 'lead-request-agent-breach', 'lead-messages-agent-failed': 'lead-request-agent-failed',
   'lead-messages-agent-away': 'lead-request-agent-away',
+  'lead-messages-project-closed': 'lead-request-project-closed',
 })
 export const leadRequestCauseWait = (result: Pick<LeadMessagesResult, 'reason'>): string | null =>
   result.reason !== undefined && Object.hasOwn(REQUEST_CAUSE_WAITS, result.reason) ? REQUEST_CAUSE_WAITS[result.reason]! : null
@@ -641,6 +642,8 @@ export const createLeadLoop = (options: LeadLoopOptions) => {
       }
     }
     if (result.reason === 'lead-predecessor-unavailable' || result.reason === 'lead-predecessor-unverifiable') { await waitForUser(result.reason); return result }
+    // Its project was closed under the turn: another try is refused the same way, and only the person can open it.
+    if (result.reason === 'lead-messages-project-closed') { await waitForUser('lead-request-project-closed'); return result }
     const waitForDesk = !!result.deskActivityTools?.length
     // A tool told to wait for desk activity is owed the next change, whatever the gate makes of it.
     deskOwed = waitForDesk ? stepCause : false

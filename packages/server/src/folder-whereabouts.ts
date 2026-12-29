@@ -3,6 +3,7 @@ import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { sameWorkspaceFolderIdentity, type FolderWhereabouts, type WorkspaceFolderBinding } from '@harnessdesk/protocol'
 
 import { folderAbsence, folderAbsentMessage } from './folder-absence.js'
+import { savedWorkspaceFolder, type WorkspaceRecord } from './state.js'
 import { measureWorkspaceFolder, readWorkspaceFolder, WORKSPACE_FOLDER_TIMEOUT_MS } from './workspace.js'
 
 /**
@@ -18,6 +19,12 @@ export interface KnownFolder {
   readonly name?: string
   readonly identity?: string
 }
+
+/** The saved projects, as the desk recorded each one when it was opened. */
+export const knownFolders = (workspaces: readonly WorkspaceRecord[]): KnownFolder[] => workspaces.map(entry => {
+  const realPath = savedWorkspaceFolder(entry)
+  return { path: entry.path, name: entry.name, ...(realPath ? { realPath } : {}), ...(entry.folderIdentity ? { identity: entry.folderIdentity } : {}) }
+})
 
 const inside = (base: string, path: string): boolean => {
   const step = relative(base, path)
@@ -45,6 +52,9 @@ interface LocateOptions {
   readonly deadlineMs?: number
 }
 
+const changed = (path: string, name: string, open: string): FolderWhereabouts =>
+  ({ path, state: 'changed', message: `${name} at ${open} changed since you opened it. Open it again to use it.`, found: open })
+
 /** Each path, in order. The known folders are measured once, and only when one path is gone. */
 export const locateFolders = async (paths: readonly string[], options: LocateOptions): Promise<FolderWhereabouts[]> => {
   const { home, known = [], reader = readWorkspaceFolder, deadlineMs = WORKSPACE_FOLDER_TIMEOUT_MS } = options
@@ -55,17 +65,23 @@ export const locateFolders = async (paths: readonly string[], options: LocateOpt
     const checked = await measure(entry.realPath ?? entry.path)
     return checked.settled === 'value' ? [{ ...checked.value, path: entry.path }] : []
   })).then(found => found.flat())
-  const recordFor = (path: string) => known.find(entry => entry.path === path || entry.realPath === path)
+  const recordsFor = (path: string) => known.filter(entry => entry.path === path || entry.realPath === path)
 
   return Promise.all(paths.map(async (path): Promise<FolderWhereabouts> => {
     if (!isAbsolute(path)) return { path, state: 'unknown' }
     const checked = await measure(path)
-    if (checked.settled === 'value') return { path, state: 'present' }
+    const [record] = recordsFor(path)
+    const name = record?.name || basename(path) || path
+    if (checked.settled === 'value') {
+      // There, and not the folder that was opened here: the desk refuses it, so it must not read as fine.
+      const opened = recordsFor(path).flatMap(entry => entry.identity ? [entry.identity] : [])
+      const { identity } = checked.value
+      return identity && opened.length > 0 && !opened.some(one => sameWorkspaceFolderIdentity(one, identity))
+        ? changed(path, name, path) : { path, state: 'present' }
+    }
     if (checked.settled === 'late') return { path, state: 'unknown' }
     const absence = folderAbsence(checked.error)
     if (!absence) return { path, state: 'unknown' }
-    const record = recordFor(path)
-    const name = record?.name || basename(path) || path
     let found: string | null = null
     if (record?.identity) {
       const matches = (await knownPresent()).filter(folder => folder.path !== path && sameWorkspaceFolderIdentity(folder.identity, record.identity))
@@ -74,6 +90,8 @@ export const locateFolders = async (paths: readonly string[], options: LocateOpt
         ?? (new Set(matches.map(folder => folder.identity)).size === 1 ? matches[0] : undefined)
       if (moved) found = moved.path
     }
+    // Opened through a link that leads elsewhere now: the folder the person chose is there, and is another one.
+    if (!found && record && record.path !== path && (await measure(record.path)).settled === 'value') return changed(path, name, record.path)
     const samePlace = found ? null : samePlaceUnderHome(path, home)
     if (samePlace) {
       const there = await measure(samePlace)

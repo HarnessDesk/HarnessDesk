@@ -37,6 +37,7 @@ const NOT_SENT: Readonly<Record<string, LeadProviderNotSent>> = Object.freeze({
   'lead-lifecycle-changed': 'lead-provider-not-sent', 'lead-closed': 'lead-provider-not-sent', 'lead-disabled': 'lead-provider-not-sent',
   'lead-agent-missing': 'lead-provider-agent-missing', 'lead-agent-signed-out': 'lead-provider-agent-signed-out', 'lead-agent-limit': 'lead-provider-agent-limit',
   'lead-agent-breach': 'lead-provider-agent-breach', 'lead-agent-failed': 'lead-provider-agent-failed', 'lead-agent-away': 'lead-provider-agent-away',
+  'lead-project-closed': 'lead-provider-project-closed',
   'lead-cleanup-pending': 'lead-provider-not-sent', 'lead-send-cancelled': 'lead-provider-not-sent', 'lead-provider-unreachable': 'lead-provider-unreachable',
 })
 const failureCode = (error: unknown): string => {
@@ -125,6 +126,8 @@ export interface LeadServiceOptions {
   readonly readContext?: LeadSupervisorOptions['readContext']
   readonly readMemoryStatus?: LeadSupervisorOptions['readMemoryStatus']
   readonly mayWake?: LeadSupervisorOptions['mayWake']
+  /** Whether the Lead's project is a folder open here. Asked before every model request: its tools are refused while it is not. */
+  readonly projectOpen?: () => Promise<boolean>
   readonly compactContext?: LeadSupervisorOptions['compactContext']
   /** Where the child failed and its code, for the host log; never content. */
   readonly onFailure?: LeadSupervisorOptions['onFailure']
@@ -314,6 +317,7 @@ export class LeadService {
           if (this.#providerSends.has(requestId) || this.#providerSends.size >= 2) throw sendFailed('lead-send-busy')
           // Hold the slot across key resolution and transport; retries may reuse it only after settlement of this send.
           this.#providerSends.add(requestId); admitted = true
+          if (await options.projectOpen?.() === false) throw sendFailed('lead-project-closed')
           // A key that is missing, or that this build cannot decrypt, is a named cause: the request was never made.
           let key: string
           const agent = this.#agentRun

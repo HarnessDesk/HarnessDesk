@@ -30,6 +30,7 @@ const TOOL_ERROR = Object.freeze({
   uncertain: 'Tool failed: completion could not be confirmed; inspect before retrying.',
   changed: 'Tool failed: desk activity changed; read fresh state.',
   scope: 'Tool failed: the selected project access check failed.',
+  project: 'Tool refused: your project folder is not open on this computer now. Only the person can open it again, and nothing goes on until they have.',
   deadline: 'Tool refused: the time the person set for this goal has run out, so no new work starts for it. Tell the person, and ask whether to extend it.',
   cap: 'Tool refused: runs started without the person asking are limited, the account may be near its limit, or the Lead is still loading after a restart, so the person\'s next follow-up keeps its room. Wait for a run to finish, then try again.',
   away: 'Tool refused: nobody is at the desk, and the person has not let this agent work while they are away. Nothing was started or sent. Offer it when they are back.',
@@ -580,7 +581,7 @@ export const createLeadMessages = (options: LeadMessagesOptions): LeadMessagesCl
       available = LIMIT.bytes - (bytes(body) - bytes(json(messages))) - bytes(safeJson(continuation)) - reserved.reduce((sum, space) => sum + space, 0)
       if (available < 0) fail()
     } catch { return { status: 'invalid-response', reason: 'lead-messages-continuation-limit', usage: used, toolResults: results } }
-    let predecessorReason: string | undefined
+    let predecessorReason: string | undefined, projectClosed = false
     const permissionDeniedTools: string[] = []
     const transientTools: string[] = [], succeededTools: string[] = [], deskActivityTools: string[] = [], deskChangedTools: string[] = []
     for (const [position, { use, index }] of uses.entries()) {
@@ -604,6 +605,7 @@ export const createLeadMessages = (options: LeadMessagesOptions): LeadMessagesCl
           if (executed.outcome === 'succeeded' || executed.outcome === 'uncertain') {
             if (clientTierFor(call.method, call.params) !== 'read' || LEAD_DESK_WRITES.has(call.method)) deskChangedTools.push(use.id)
           }
+          if (dispatchError instanceof WireCallError && dispatchError.code === 'leadProjectClosed') projectClosed = true
           // Gate reasons are policy facts. Dispatch exceptions are not refusals and raw exceptions may contain secrets.
           const errorText = executed.decision.effect !== 'allow'
             ? executed.decision.rule ? policyRefusal(executed.decision.rule.layer) : `Tool was not permitted: ${executed.decision.reason.slice(0, 240)}`
@@ -613,6 +615,8 @@ export const createLeadMessages = (options: LeadMessagesOptions): LeadMessagesCl
               ? TOOL_ERROR.changed
               : dispatchError instanceof WireCallError && dispatchError.code === 'leadScope'
                 ? TOOL_ERROR.scope
+              : dispatchError instanceof WireCallError && dispatchError.code === 'leadProjectClosed'
+                ? TOOL_ERROR.project
               : dispatchError instanceof WireCallError && dispatchError.code === 'leadDeadline'
                 ? TOOL_ERROR.deadline
               : dispatchError instanceof WireCallError && dispatchError.code === 'leadAskOpen'
@@ -693,7 +697,7 @@ export const createLeadMessages = (options: LeadMessagesOptions): LeadMessagesCl
     // Three rounds without progress still end it, and a refused start, stop or message still ends it at once.
     for (const [position, { use }] of uses.entries()) if (results[position]!.is_error && !transientTools.includes(use.id) && leadToolMayTryAgain(use)) transientTools.push(use.id)
     return { status: parsed.stop_reason === 'max_tokens' ? 'max-tokens' : signal.aborted ? 'cancelled' : 'completed', usage: used,
-      ...(predecessorReason ? { reason: predecessorReason } : {}),
+      ...(predecessorReason ? { reason: predecessorReason } : projectClosed ? { reason: 'lead-messages-project-closed' } : {}),
       text: output.text, ...(output.ask ? { ask: output.ask } : {}), ...(output.refs ? { refs: output.refs } : {}), ...(output.proactive ? { proactive: output.proactive } : {}), proposals: { plan: output.plan, cards: output.cards }, toolResults: results, permissionDeniedTools, transientTools, deskActivityTools, succeededTools, deskChangedTools, messages: continuation }
   } }
 }

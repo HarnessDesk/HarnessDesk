@@ -85,7 +85,8 @@ const attributedMessage = async (
 
 export type CardCommit =
   | { readonly commit: string; readonly paths: readonly string[] }
-  | { readonly refused: string }
+  /** `strayed`: the folder is not the checkout and branch the desk recorded, which another try does not change. */
+  | { readonly refused: string; readonly strayed?: Strayed }
 
 /**
  * The environment the checkout is read in: the person's own configuration, as
@@ -244,15 +245,91 @@ export interface MadeCheckout {
   readonly branches: readonly string[]
 }
 
+/** A Seat's folder that is not the checkout the desk made for it: what is wrong, and the one thing that puts it right, with no full stop. */
+export interface Strayed {
+  readonly why: string
+  readonly back: string
+  /** Commits the recorded branch does not have: its card is not finished without them. */
+  readonly lacks: readonly string[]
+}
+
+/** What the agent is told to do about it: by `commit_work`, and by `complete_claim` in the same words. */
+export const strayedAdvice = ({ back }: Strayed): string => `${back}. Then try again. If you cannot, end your turn and say so: the card then waits for the person.`
+
+/** One word of a command somebody will type: quoted unless it is plain, so no name can become another option or command. */
+const word = (value: string): string => /^[\w/.][\w/.:@%+-]*$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`
+
+const branchRef = (name: string): string => `refs/heads/${name}`
+const hasBranch = (folder: string, name: string): Promise<boolean> =>
+  git(folder, ['show-ref', '--verify', '--quiet', branchRef(name)]).then(() => true, () => false)
+
+/** The branch Git says `own` was renamed to, from the branches' own logs: `present` when it is that one, null when none says so. */
+const renamedTo = async (folder: string, own: string, present: string): Promise<string | null> => {
+  const said = await git(folder, ['log', '-g', '--branches', '--fixed-strings', `--grep-reflog=renamed ${branchRef(own)} to refs/heads/`, '--format=%gD']).catch(() => '')
+  const names = [...new Set(said.split('\n').filter(Boolean).map((line) => line.replace(/@\{[^}]*\}$/, '').replace(/^(refs\/)?heads\//, '')))]
+  if (names.includes(present)) return present
+  for (const name of names) if (await hasBranch(folder, name)) return name
+  return null
+}
+
+/** The commits `from` holds that `base` does not, one whose change is there under another name left out. Git not knowing is none. */
+const commitsLacked = async (folder: string, base: string, from: string): Promise<readonly string[]> =>
+  (await git(folder, ['rev-list', '--right-only', '--cherry-pick', `${base}...${from}`, '--']).catch(() => '')).split('\n').filter(Boolean)
+
+/**
+ * What puts a worktree right that is on `branch` ('' for none) and not on `own`, from what Git says now, as one command. It says
+ * only how to go back, never what is allowed. `left` are commits it was found to lack before.
+ */
+const wayBack = async (folder: string, gitDir: string, own: string, branch: string, left: readonly string[]): Promise<Pick<Strayed, 'back' | 'lacks'> & { readonly count: number } | null> => {
+  const at = `git -C ${word(folder)}`
+  const rebasing = await Promise.all(['rebase-merge', 'rebase-apply'].map((name) => isFolder(join(gitDir, name))))
+  // The commits of a rebase that is not over are not anybody's yet.
+  if (branch === '' && rebasing.includes(true)) return { back: `Git is in the middle of a rebase there. Finish it, or undo it with \`${at} rebase --abort\``, lacks: left, count: 0 }
+  const home = await hasBranch(folder, own) ? own : await renamedTo(folder, own, branch)
+  const head = (await git(folder, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']).catch(() => '')).trim()
+  // The commits that are missing, and the fewest places that hold them all.
+  const missing = new Set<string>(), places: string[] = []
+  for (const place of [...new Set([...(branch === own ? [] : [head]), ...left])].filter(Boolean)) {
+    const lacked = await commitsLacked(folder, home === null ? 'HEAD' : branchRef(home), place)
+    if (lacked.some((one) => !missing.has(one))) places.push(place)
+    for (const one of lacked) missing.add(one)
+  }
+  if (branch === own && missing.size === 0) return null
+  const steps: string[] = []
+  const renamed = home !== null && home !== own
+  // Files changed again since those commits would stop a switch. A branch with nothing of its own can be moved up to them instead.
+  const upFirst = home === own && branch !== own && places[0] === head
+    && await git(folder, ['merge-base', '--is-ancestor', branchRef(own), 'HEAD']).then(() => true, () => false)
+    && !await git(folder, ['diff', '--quiet', '--no-ext-diff', '--no-textconv', '--ignore-submodules=all', 'HEAD'], { config: await gitFiltersOff(folder, { env: readEnv() }), env: readEnv() }).then(() => true, () => false)
+  if (home === null) steps.push(`switch -c ${word(own)}`)
+  else if (upFirst) steps.push(`merge-base --is-ancestor ${word(branchRef(own))} HEAD`, `switch -C ${word(own)}`)
+  else {
+    if (home !== branch) steps.push(`switch ${word(home)}`)
+    if (renamed) steps.push(`branch -m ${home.startsWith('-') ? '-- ' : ''}${word(home)} ${word(own)}`)
+  }
+  for (const place of upFirst ? places.slice(1) : places) steps.push(`merge --no-edit ${word(place === head && branch !== '' && branch !== own ? branchRef(branch) : place)}`)
+  const command = `\`${steps.map((step) => `${at} ${step}`).join(' && ')}\``
+  const n = missing.size, commits = `${n} commit${n === 1 ? '' : 's'}`, them = n === 1 ? 'it' : 'them'
+  const gone = renamed ? `That branch was renamed to ${home}. ` : home === null ? `${own} is no longer there. ` : ''
+  const short = n === 0 || branch === own ? '' : home === null ? `${commits} it had before ${n === 1 ? 'is' : 'are'} not there. ` : `${commits} there ${n === 1 ? 'is' : 'are'} not on ${home}. `
+  const what = branch === own ? `Bring ${them} there` : home === null ? 'Make it again from where the worktree stands' : renamed ? 'Give it its name back' : 'Switch back'
+  return { back: `${gone}${short}${what}${n > 0 && branch !== own ? `, and bring ${them}` : ''}: ${command}`, lacks: places, count: n }
+}
+
 /**
  * Why `cwd` is not the checkout the desk made, or null when it is. A worktree is found through the one-line `.git` file in it, and an
  * agent that can write the folder may be able to write that file: named to the main checkout, or to another worktree, the desk's own
  * commit would move a branch nobody gave this Seat. So what the folder says of itself is compared with what the desk recorded, and
- * with what the repository says of the worktree, which is kept outside the folder.
+ * with what the repository says of the worktree, which is kept outside the folder. `left` are commits its branch was found to lack
+ * before: back on that branch, it is still not right while they are missing.
  */
-const strayed = async (cwd: string, made: MadeCheckout): Promise<string | null> => {
+export const strayed = async (cwd: string, made: MadeCheckout, left: readonly string[] = []): Promise<Strayed | null> => {
   const [here, project] = await Promise.all([shellCheckoutIdentity(cwd), shellCheckoutIdentity(made.project)])
-  const gone = made.lane ? 'this Seat’s folder is no longer the worktree the desk made for it' : 'this Seat’s folder is no longer the project the desk opened'
+  const gone: Strayed = {
+    why: made.lane ? 'this Seat’s folder is no longer the worktree the desk made for it' : 'this Seat’s folder is no longer the project the desk opened',
+    back: 'Put that folder back',
+    lacks: left,
+  }
   // Neither is a repository: the refusal below says that, in its own words.
   if (!here && !project) return null
   if (!here || !project || !samePath(here.gitCommonDir, project.gitCommonDir)) return gone
@@ -265,8 +342,18 @@ const strayed = async (cwd: string, made: MadeCheckout): Promise<string | null> 
   if (made.branches.length === 0) return null
   // The whole name: Git shortens a branch to `heads/…` when a tag has its name too.
   const branch = (await git(folder, ['symbolic-ref', '--quiet', 'HEAD']).catch(() => '')).trim().replace(/^refs\/heads\//, '')
-  if (made.branches.includes(branch)) return null
-  return `this Seat’s worktree was made on ${made.branches[0]}: it is on ${branch || 'no branch'}, not ${made.branches[0]}`
+  const right = made.branches.includes(branch)
+  if (right && left.length === 0) return null
+  const own = right ? branch : made.branches[0]!
+  const way = await wayBack(folder, here.gitDir, own, branch, left)
+  if (way === null) return null
+  const { count, ...rest } = way
+  return {
+    why: right
+      ? `this Seat’s worktree is back on ${own}, without ${count} commit${count === 1 ? '' : 's'} it had when it was not`
+      : `this Seat’s worktree belongs on ${own}: it is on ${branch || 'no branch'}, not ${own}`,
+    ...rest,
+  }
 }
 
 /** The folders one raw comparison (`-z --raw`) adds as repositories of their own: new there, or something else before. */
@@ -341,7 +428,7 @@ export const commitCardWork = async (
   if (message.includes('\0')) return { refused: 'Refused: the message contains a NUL character, so nothing was committed.' }
   const stray = async (): Promise<CardCommit | null> => {
     const why = made && await strayed(cwd, made)
-    return why ? { refused: `Refused: ${why}, so nothing was committed. Put it back, or ask the person to.` } : null
+    return why ? { refused: `Refused: ${why.why}, so nothing was committed. ${strayedAdvice(why)}`, strayed: why } : null
   }
   const atFirst = await stray()
   if (atFirst) return atFirst

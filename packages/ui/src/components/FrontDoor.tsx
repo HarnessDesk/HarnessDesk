@@ -840,7 +840,8 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
       const located: unknown = await store.transport.request('workspace/locate', { paths: [root] }).catch(() => null)
       const where = Array.isArray(located) ? absentFolder(located.find(one => one?.path === root)) : null
       if (mine !== sequence.current) return
-      if (where) { setAbsent({ root, where }); return }
+      // One that changed is there: this press is the person opening it again.
+      if (where && where.state !== 'changed') { setAbsent({ root, where }); return }
       if (!await (reopenInPlace ? store.reopenWorkspaceInPlace(root) : store.openWorkspace(root)) || mine !== sequence.current) return
       setProjectBinding({ root: projectRoot, folder: workspaceFolderAt(store.getSnapshot().workspace, projectRoot) })
       setStartProblem(null)

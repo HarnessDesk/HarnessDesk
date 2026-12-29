@@ -913,7 +913,7 @@ export const Conversation = ({
     placeMenu: session ? close => <>
       <MenuItem icon={<PencilIcon />} label="Rename" onSelect={() => { renameOffered.current = session.title?.trim() || session.preview?.trim() || ''; setRename(renameOffered.current); setRenameError(null); setRenaming(true); close() }} />
       <MenuItem icon={<ForkIcon />} label="Fork" title={sessionRuntime && !sessionRuntime.capabilities.fork ? 'This agent cannot branch a conversation, so Fork starts a new one that carries the full transcript.' : undefined} disabled={session.testCommit ? 'Start a new conversation to work outside this read-only test.' : isRecordConversation(goals.values(), key) ? RECORD_REASON : sessionUnavailable({ runtimes, healthByRuntime, activeRuntime, health }, session) ?? false} onSelect={() => { void store.forkSession(key); close() }} />
-      <MenuItem icon={<ArchiveIcon />} label="Archive" title="Hide it from the sidebar; restore it from Archive" disabled={lineage ? 'Linked sessions are kept together.' : false} onSelect={() => { void store.archiveSession(session.id, session.runtime, titleOf(session)); close() }} />
+      <MenuItem icon={<ArchiveIcon />} label="Archive" title="Hide it from the sidebar; restore it from Archive" disabled={lineage ? 'A chat that changed agents can’t be archived yet.' : false} onSelect={() => { void store.archiveSession(session.id, session.runtime, titleOf(session)); close() }} />
     </> : undefined,
     tools: awaitingSession ? undefined : <>{session && <PromptOutline turns={session.turns} onJump={jumpToPrompt} />}<WorkTools draft={!key} /></>,
     terminal: true,

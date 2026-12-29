@@ -353,10 +353,11 @@ in this phase: it still accepts `read`, `publish` and `merge` and does not have 
   ceiling ladder, so the seat may edit and commit in its checkout but may not
   push, merge, reset or force. It remains the default.
 - **`publish`** — may branch, commit, push **its own branch**, and open a pull
-  request. Still refuses merge, the default branch, reset, rebase, amending
-  published history, force, and deleting anything it did not make. A card that
-  appears to ask for one of those must be released as blocked rather than
-  interpreted generously.
+  request. In a worktree the desk made for it, it stays on that worktree's
+  branch, the only one `commit_work` commits on there. Still refuses merge,
+  the default branch, reset, rebase, amending published history, force, and
+  deleting anything it did not make. A card that appears to ask for one of
+  those must be released as blocked rather than interpreted generously.
 - **`merge`** — everything above plus merging what a card names.
 
 Flow seats are *asked*, not claimed as runtime-held. Their level and hold are
@@ -1286,6 +1287,15 @@ the repository's hooks and configuration, which the next unsandboxed git
 runs. When a finish is refused for uncommitted work on turn after turn until
 the run's re-arm budget gives up, the stall says the Seat could not commit its
 work, rather than only that its turns kept ending (#1074).
+
+`commit_work` commits only on the branch the desk recorded for the Seat's own
+worktree. When the worktree is on another one, `complete_claim` does not name
+`commit_work`: both give the one command that puts it right, from what Git says
+then: the branch's name back, a switch back, or a switch and a merge of the commits
+the branch lacks. If the turn ends like that, the Run stops, and the card waits for
+the person and says the same. `complete_claim` then refuses until those commits are
+on the branch, even with nothing left to commit. Once the card's work is there, the
+same Run goes on.
 
 A Goal's checkout is shared by default, and most shipped flows are not
 isolated, so the check is never "is the whole tree clean" — a person's own

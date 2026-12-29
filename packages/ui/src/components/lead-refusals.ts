@@ -34,6 +34,7 @@ export const REFUSALS: Record<LeadControlRefusal, string> = {
   'lead-deadline-goal': 'There is no open goal with that id, so no deadline was set.',
   'lead-deadline-past': 'A deadline has to be in the future.',
   'lead-project-missing': 'Open a folder first, then send your goal.',
+  'lead-project-closed': "The Lead's project folder needs to be opened again on this computer.",
   'lead-memory-missing': 'That note is no longer there.',
   'lead-memory-stale': 'Memory changed since then, so nothing was undone.',
   'lead-memory-full': 'Memory is full. Forget a note first.',

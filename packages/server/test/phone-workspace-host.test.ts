@@ -1118,8 +1118,8 @@ test('phone history controls preserve every segment of a switched conversation',
   const snapshot = await host.call('workspace/read', {})
   for (const segment of line.segments) {
     const id = `${segment.runtime}:${segment.sessionId}`
-    await assert.rejects(host.call('workspace/session/archive', { id, archived: true }), /history is kept/)
-    await assert.rejects(host.call('workspace/session/delete', { id }), /history is kept/)
+    await assert.rejects(host.call('workspace/session/archive', { id, archived: true }), /can’t be archived yet/)
+    await assert.rejects(host.call('workspace/session/delete', { id }), /can’t be deleted yet/)
     for (const rows of [list.items, snapshot.items]) {
       const row = rows.find(one => one.id === id)
       assert.equal(row?.canDelete, false)

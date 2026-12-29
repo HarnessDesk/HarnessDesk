@@ -100,6 +100,8 @@ export const LEAD_PROVIDER_NOT_SENT = Object.freeze({
   'lead-provider-agent-breach': 'lead-messages-agent-breach',
   'lead-provider-agent-failed': 'lead-messages-agent-failed',
   'lead-provider-agent-away': 'lead-messages-agent-away',
+  // The Lead's project is not open on this computer, where its tools would be refused: no turn is started for that.
+  'lead-provider-project-closed': 'lead-messages-project-closed',
   'lead-completion-stale': 'lead-completion-stale',
 } as const)
 export type LeadProviderNotSent = keyof typeof LEAD_PROVIDER_NOT_SENT

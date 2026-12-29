@@ -499,20 +499,56 @@ test('invalid journal decisions preserve the asynchronous refusal contract', asy
   assert.equal(s.journal.state.contract, null)
 })
 
+test('reading the window asks for the project folder once in a while, a press asks each time, and an opened folder shows at once', async () => {
+  let open = true, asked = 0
+  const s = await rig({ configured: true, controls: { projectOpen: async () => { asked++; return open } } })
+  for (let reads = 0; reads < 5; reads++) assert.equal((await s.controls.readThread()).waitReason, null)
+  assert.equal(asked, 1, 'the check starts Git, and a window reads often')
+  open = false
+  await assert.rejects(s.call('lead/thread/send', { idempotencyKey: 'closed', text: 'Hello' }), code('lead-project-closed'))
+  assert.equal((await s.controls.readThread()).waitReason, 'lead-request-project-closed')
+  open = true
+  assert.equal(await s.controls.projectChanged(), true)
+  assert.equal((await s.controls.readThread()).waitReason, null)
+  assert.equal(asked, 3)
+  // A turn that stopped on it is newer than the last answer, whatever that said.
+  open = false
+  await s.journal.setManagementPhase('waiting-for-user', 'lead-request-project-closed')
+  assert.equal((await s.controls.readThread()).waitReason, 'lead-request-project-closed')
+})
+
+test('looking at the project folder never makes a start of its own fail: a message asks first, a scheduled run does not wait', async () => {
+  const task = { id: 'fixture', title: 'Synthetic', goal: 'Synthetic', enabled: true, every: 'daily', at: '09:00', zone: 'UTC' } as any
+  for (const start of ['send', 'runScheduled']) {
+    // The check takes a moment, and the Lead may begin a read of its own meanwhile.
+    let starting = false, busy = false
+    const s = await rig({ configured: true, controls: { readRequestInFlight: () => busy, projectOpen: async () => { busy = starting; return true } } })
+    await s.journal.stop(); await s.journal.runStopEffects(async () => {}); await s.controls.readThread(); await s.controls.idle()
+    starting = true
+    const goal = s.journal.state.budget!.logicalGoalId
+    if (start === 'runScheduled') { assert.notEqual((await s.controls.runScheduled(task, 100)).logicalGoalId, goal); await s.controls.idle(); continue }
+    await assert.rejects(s.controls.send({ idempotencyKey: 'next', text: 'Next' }), code('lead-request-in-flight'))
+    assert.equal(s.journal.state.budget!.logicalGoalId, goal, 'nothing is half begun')
+    assert.equal(s.journal.state.messages.length, 0)
+  }
+})
+
 test('the real HostContext connects window reads and idempotent sends to its Lead owner without starting a disabled child', async t => {
-  const { mkdtemp, rm } = await import('node:fs/promises')
+  const { mkdir, mkdtemp, realpath, rm } = await import('node:fs/promises')
   const { join } = await import('node:path')
   const { Host, StateStore } = await import('../src/index.js')
   const { silent } = await import('./fixtures/harness.js')
-  const home = await mkdtemp('/tmp/hd-lead-window-')
+  const home = await realpath(await mkdtemp('/tmp/hd-lead-window-')), project = join(home, 'project')
+  await mkdir(project)
   const host = new Host({ leadEnabled: true, logger: silent, state: new StateStore(join(home, 'state.json')), catalogRefreshMs: 0 })
   t.after(async () => { await host.dispose(); await rm(home, { recursive: true, force: true }) })
   await host.start()
+  await host.call('workspace/open', { path: project })
   const journal = await createLeadJournal({ async read() { return [] }, async append() {} })
   await journal.setPolicy(policy)
   await journal.updateBudget({ version: 1, type: 'initialize', now: 100, logicalGoalId: 'logical', caps: contract.caps, freshnessMs: 1000 })
   let spawns = 0
-  host.createLeadService({ journal, project: { id: 'demo', path: home }, model: 'fixture-model', prices: {},
+  host.createLeadService({ journal, project: { id: 'demo', path: project }, model: 'fixture-model', prices: {},
     resolveTool: async () => { throw new Error('unused') }, freezePlan: async proposal => proposal,
     readEvidence: async () => { throw new Error('unused') },
     createSupervisor: () => ({ live: false, ensure: async () => { spawns++ }, send: async () => { throw new Error('unused') }, stop: async () => {}, ownershipWithdrawn() {} }) })

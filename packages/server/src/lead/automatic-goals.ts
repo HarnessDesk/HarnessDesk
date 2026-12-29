@@ -138,6 +138,7 @@ export class LeadAutomaticGoals {
           if (code === 'lead-secret-refused' && input.fallbackTexts) continue
           if (code === 'lead-secret-refused') return { delivered: false, final: true, reason: 'Lead refused the firing context: lead-secret-refused.' }
           return { delivered: false, reason: code === 'lead-key-missing' ? 'Lead credentials are missing; this firing waits.' :
+            code === 'lead-project-closed' ? "Lead's project folder is not open; this firing waits until it is." :
             code === 'lead-request-in-flight' ? 'Lead is busy; this firing waits for the active goal.' :
             'Lead could not draft a plan; this firing remains pending.' }
         }

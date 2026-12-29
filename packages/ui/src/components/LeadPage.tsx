@@ -146,6 +146,7 @@ export const LeadPage = ({ initialGoal = '', focus = null, nonce }: { readonly i
   // The Lead's own agent has used up its allowance: when it is back, and who could answer until then.
   const outOfRoom = state.waitReason === 'lead-request-agent-limit', chosen = agents && leadChosenAgent(agents), other = leadCouldTakeOver(agents)
   const backAt = state.failure?.retryAt ?? (chosen?.problem === 'limit' ? chosen.retryAt : undefined)
+  const closedProject = state.waitReason === 'lead-request-project-closed' ? state.thread?.project?.path : undefined
   const setupWait = leadWaitNeedsChange(state.waitReason) || state.waitReason === 'lead-worker-audit-failed' && state.wayOut !== 'resume'
   const canStop = !!state.thread && !['stopped', 'accepted', 'declined'].includes(state.thread.state) &&
     (!!state.thread.contract || !!state.thread.pr || state.requestInFlight || terminalWait)
@@ -423,10 +424,11 @@ export const LeadPage = ({ initialGoal = '', focus = null, nonce }: { readonly i
           {!state.error && <LeadStillRunning chats={chatsLeft} moved={phase !== 'stopped'} />}
           {goalActive && !review && <LeadSlot slot="lead-run-strip"><Banner mark={<LeadAvatar name={name} size="turn" />} actions={stopAction}>{phase === 'following' ? `Following #${pr?.number ?? ''}` : repairActive ? `Repairing ${repair.kind === 'checks' ? 'checks' : 'review comments'} · round ${repair.round}` : phase === 'running' ? `${label} is running 1 goal` : phase === 'awaiting-plan' ? 'A plan is waiting for you' : phase === 'waiting-for-user' ? leadWaitUnsent(state.waitReason) ? `${label}'s last request was not sent` : `${label} is waiting for you` : `${label} is planning`}{state.progress?.since !== undefined ? ` · ${leadElapsed(now - state.progress.since)}` : ''}{phase === 'running' && leadWakeLine(state.presence) ? <Text as="span" role="muted">{` · ${leadWakeLine(state.presence)}`}</Text> : null}</Banner></LeadSlot>}
           {state.keyLocked && <Banner role="alert" tone="warning">{REFUSALS['lead-key-locked']}</Banner>}
-          {(error || state.error && !state.keyLocked) && <Banner role="alert" tone="warning">{error ?? REFUSALS['lead-projection-failed']}</Banner>}
+          {(error || state.error && !state.keyLocked) && !(closedProject && error === REFUSALS['lead-project-closed']) && <Banner role="alert" tone="warning">{error ?? REFUSALS['lead-projection-failed']}</Banner>}
           {terminalWait && <Banner actions={canStop ? stopAction : undefined}>{waitWords(WAITS[state.waitReason!])}</Banner>}
           {state.waitReason === 'lead-renewal-blocked' && <Banner>{WAITS[state.waitReason].replaceAll('{label}', label)}</Banner>}
-          {setupWait && (state.wayOut !== 'decide-plan' || state.waitReason === 'lead-chat-effect-uncertain') && <Banner actions={state.waitReason === 'lead-chat-effect-uncertain' ? <Button disabled={stopping || decisionPending !== null} aria-busy={stopping} onClick={() => void stop()}>Start new request</Button>
+          {setupWait && (state.wayOut !== 'decide-plan' || closedProject || state.waitReason === 'lead-chat-effect-uncertain') && <Banner actions={state.waitReason === 'lead-chat-effect-uncertain' ? <Button disabled={stopping || decisionPending !== null} aria-busy={stopping} onClick={() => void stop()}>Start new request</Button>
+            : closedProject ? <Button onClick={() => { const page = snapshot.workbench.navigation.current; void store.openWorkspace(closedProject, page.kind === 'work' ? {} : { keepPage: page }) }}>Open folder</Button>
             // A key to enter, or an agent to sign in to, is fixed in Settings: that is the action, never a Resume that would fail the same way.
             : leadWaitNeedsAgent(state.waitReason) && needsAgent?.length ? <LeadSignIns agents={needsAgent} onSettings={controls.openSettings} />
             : leadWaitNeedsKey(state.waitReason) || leadWaitNeedsAgent(state.waitReason) ? <Button onClick={controls.openSettings}>Open Lead settings</Button> : undefined}>{auditWait}</Banner>}

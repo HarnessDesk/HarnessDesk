@@ -807,6 +807,11 @@ you opened leads; among several, the one worked in first keeps the name.
 Each conversation's branch still says where it ran. Runtimes that report no git
 join the project another session placed their folder in. The current project
 stays open; the rest fold under **Other projects**.
+A project held only by chats that changed agents, with no saved folder naming it
+and no Team row, is under **Other projects** however few projects there are, and
+does not count toward the two that are always shown. That is where **Remove
+project…** leaves one. Opening its folder again, one of those chats or a new one
+there brings it back.
 
 Conversations in folders created by the host, including under previous chats locations,
 and conversations whose folder is unknown share **Chats**, folded by default
@@ -1442,6 +1447,11 @@ of them, and the way to Settings › Archive. The question a project's menu asks
 names the number that goes and keeps it while the rows leave the list. A
 Team's conversations stay until it is wrapped, and so does one that is still
 working; the question says how many, and Remove project waits for them.
+A chat that changed agents cannot be archived yet. **Remove project…** goes past
+it: the question says how many such chats stay and where (**Other projects**,
+**Pinned** for a pinned one, search for one whose folder is gone). Remove forgets
+every saved folder that names the project and takes its pin off. The files and
+those chats stay as they are.
 
 A worktree removed by hand (History › Worktrees › Remove, or git itself)
 while its conversation stays is different: opening the conversation does not
@@ -1622,6 +1632,12 @@ stays beside the model in the composer, with its own usage card.
   laptop for the main checkout, a branch for a worktree, which also wears a
   **worktree** badge, HarnessDesk's own or not — and in a narrow header the
   words fold away and the glyph stays.
+- **Rename…** on a branch in the Git pane is refused while a Team that is not wrapped
+  works on it, or worked on it: *“Fix the sign-in” works on this branch. Rename it
+  after you wrap the Team.* Every other branch is renamed. A branch renamed in a
+  terminal stops the Team's commits, and its card goes to **Needs you** with the whole
+  command that gives the branch its name back, and how to go on. The branch a card
+  finished on is held in the same way.
 - **Request independent review** opens the built-in review Flow for the conversation's
   committed change, from the commit the conversation started on to the checkout's
   current HEAD. The host records that commit when the conversation's first message
@@ -3360,7 +3376,12 @@ sidebar group carry a *Folder not found* chip (*No access* for another
 account's folder), and its page, its project menu and the New Team sheet's
 *Open* say "<project> isn't at <path> anymore." and offer *Use <path>* when
 the same folder is found (renamed, or at the same place under the current
-home) or *Locate folder…* otherwise. Old Teams and conversations stay with the
+home) or *Locate folder…* otherwise. A folder that is there and is not the
+one that was opened (the disk was replaced, a copy was put in its place) is
+not gone, and is not fine either: the desk does nothing in it until the person
+opens it again. The same places carry *Folder changed*, say "<project> at
+<path> changed since you opened it. Open it again to use it." and offer *Open
+again*. Old Teams and conversations stay with the
 old path (`docs/decisions.md`).
 The page also lists the project's checks. Flows and Triggers live in the
 Flows destination, beside Teams in the left column; workspace preferences
@@ -4755,7 +4776,13 @@ An empty conversation is one LeadGreeting: the face, "Hi, I'm Dex" (or Lex), and
 empty and the greeting says "Hi there". With no folder open the host has no Lead
 journal yet, so the page shows the name a journal starts with, Dex: the greeting
 says the Lead works inside one project folder and offers **Open folder…**, the
-dock shows no warning for it, and opening a folder reads the Lead again. The
+dock shows no warning for it, and opening a folder reads the Lead again. When
+its own project is not a folder open here any more (it was closed, or another
+folder is at its path), the dock says "Dex's project folder needs to be opened
+again on this computer." with **Open folder**, which opens that folder and stays
+on the page. A phone says the same sentence without the button. While it stands
+there is no Resume, a message that is sent stays in the box, and no model is
+asked anything; once the folder is open a reply it interrupted goes on. The
 composer says Message Dex… or Message Lex…; Enter sends, Shift+Enter adds a
 line, and Send waits for the host's in-flight request. The Lead remains a
 host-owned thread, never a Session.

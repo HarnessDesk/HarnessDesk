@@ -42,6 +42,54 @@ A person looked at another app while the desk asked **Allow this phone?**. The p
 
 **The rule:** a dialog that waits for a device offers its yes only while the device is there to be let in.
 
+## The first Resume after a move to an agent failed once: looked for, not found — 2026-12-29
+
+On a real desk the Lead was moved from a model key to a signed-in agent. The first Resume ended in `lead-agent-failed` after 3.5 seconds with nothing spent, and the next message worked. The cause was not found, so nothing was changed.
+
+**What it looks like.** With the scripted agents, one thing gave the same picture: the agent starts, and its session fails twice within the one request. A cold start and two failed sessions took 3.3 seconds, with nothing spent. After the second failure the desk leaves the agent alone for five minutes (`LEFT_ALONE`), and a message sent at once is refused the same way without asking it. It works after the five minutes, or when the agent is chosen again.
+
+**Ruled out by running it**, each time from a key thread that had stopped on refused tools, then the move, then Resume:
+
+- The move itself, to either kind of scripted agent: Resume answers.
+- An agent that had never been started on that desk: it is started first, and Resume answers in 3.1 seconds.
+
+**Ruled out by reading:**
+
+- The old process taking the new session with it. The transport is reset only for a process that ran on an agent, and the next request waits until the old one is gone.
+- A request that was called off. It gets the same code in the log, but only when the Lead's process ends, and the thread then says that instead.
+- An agent that is taken for started because the desk remembers it. What is remembered does not say that it can manage, so it is started.
+- Something in the Lead's own empty folder. That would have failed the next message too.
+
+**What is left** is why a real agent fails twice right after its first start. One candidate is a bridge whose tools are not all listed yet: that fails the session as `tools`, and the second try follows at once. The scripted agent shows that this gives the same picture, not that it happened.
+
+**Where to look next time:** the desk's log has a line for each failure, "the agent that runs the Lead did not answer", with `failure` and `what`, right before "Lead request failed".
+
+---
+
+## The Lead asks for its project folder, not for permissions — 2026-12-28
+
+After a disk was replaced, the Lead's project was no longer an open folder. Reading the thread still worked, so the Lead looked ready. Every tool of its chats was refused in words without a code, so the model read "could not complete", tried three times, and the thread stopped on "Your computer refused the requested operation. Check its permissions." The permissions had nothing to do with it, Resume repeated it, and the log had no reason. Opening the folder put it right at once.
+
+- **One cause, one sentence.** "Dex's project folder needs to be opened again on this computer." It is the Lead's page and the phone's, with **Open folder** behind it on the computer.
+- **It is said before it costs anything.** The desk looks before every model request, so no turn starts to find it out. It also looks when a window reads the thread, so the page says it as soon as it is up.
+- **What the person writes stays in the box.** A message is refused before it is written down. Queueing it would have sent words into a project the person might not open again.
+- **The button opens that folder, not a picker.** The Lead's project is one path. A picker would let the person choose another folder and leave the Lead waiting. The press is the person's opening of it, with no check loosened: if the folder is gone, the ordinary refusal says so.
+- **It goes on by itself, because opening the folder was the answer.** Only a thread that stopped for this does. One that waits for something else waits as before.
+
+**The rule:** a refusal that only the person can lift names what they have to do, and nothing is asked of a model until they have.
+
+---
+
+## A folder that is another one now says it changed — 2026-12-28
+
+A disk was replaced and its contents copied back. Every saved project was at its old path with a new identity, so the desk refused to act in it, and rightly: it cannot tell a copy from a stranger's folder. But the refusal had no face. One project in the sidebar read *Folder not found* for a folder that was there, and a second with the same fault showed nothing at all.
+
+- **`workspace/locate` compares what it measured with what was saved.** A folder that is there under another identity is `changed`, and its sentence says so. It was `present`, which is what every surface reads as fine. A project opened through a link whose old folder is gone, while the link leads to another folder, is `changed` too, not `missing`.
+- **The way back is the same folder, by the person's own press.** *Open again* is an ordinary open, and the only thing that saves the new identity. Nothing is opened for them, and the identity check is as strict as it was.
+- **Any row that matches is enough.** Two saved rows can name one path; the folder is fine while either holds its identity. A row saved without an identity says nothing.
+
+**The rule:** a folder the desk refuses never looks like one it accepts.
+
 ---
 
 ## Git writes over a person's file only when they have read its name — 2026-12-28
@@ -2940,6 +2988,46 @@ publishing Seat's — would run whatever it put there with that process's
 access; in a lane the common directory is the main repository's own `.git`.
 There is no narrower grant that still commits: the index, its lock, `HEAD`
 and `config` all sit at the root of the git directory.
+
+The commit is held to the checkout and the branch the desk recorded for the
+Seat, and to nothing the folder, Git or the agent says of them. That record
+keeps the name it was made with, for good.
+
+- **So the desk does not rename a branch a Team works on.** The person could rename
+  it in the desk's own Git screen, and then every commit was refused on the branch
+  they had just named. `git/renameBranch` now refuses a branch that a lane, a
+  Seat or a finished card of a Team in this project has on record, and says to wrap the Team first. A
+  finished or stopped Team refuses too, until it is wrapped. It is asked from
+  memory, when the rename is asked for and again directly before Git runs, and
+  waits for nothing. When the desk could not read its Teams, it names the file; when
+  it is recording one that starts here, it says so. Either way it renames nothing.
+- **Rejected: carrying the new name.** It was built and taken out. A name can be used
+  again: after two renames and a restart, a Seat could commit on another Team's
+  branch, and a record could follow a branch that was never the Seat's. It also
+  made one rename wait for every Team.
+- **A rename in a terminal cannot be stopped, so the way back is said.** The commit
+  is refused as before. `complete_claim` gives the same answer as `commit_work`,
+  where each used to send the agent to the other: which branch to go back to. When
+  the turn ends like that and the branch is still another, the Run stops with the
+  card in Needs you.
+- **One way back is said, the one that is true, as a whole command.** What Git says at
+  that moment chooses it: give a renamed branch its name back, switch back, or
+  switch back and merge the commits the branch lacks, with their number. The first
+  words advised both of the first two and did neither well: a switch left commits
+  made by hand behind, and `git branch -m` typed in the project's folder renamed
+  its own branch. The command names the folder and both names, quoted. This is
+  only what is said; what may be committed is still decided by the record alone.
+- **A card refused for its branch is not finished without those commits.** With them
+  made, nothing is uncommitted, so the finish used to pass after the switch, and
+  the next card opened without the work. The Run keeps which commits the branch
+  lacked, and `complete_claim` refuses until they are there, also after a restart. A
+  person can still finish the card by hand.
+- **The same Run then goes on.** The next commit on the right branch, or a finish with
+  nothing left to commit, puts it back to running. The stop does not advise Run
+  again: that starts over in a new worktree without this work.
+- **A Seat that may publish stays on the branch of its own worktree.** It was told
+  that it may branch and to commit with `commit_work`, which refuses there. The
+  words now follow the rule: it branches only in a checkout it shares.
 
 That commit runs git with `core.hooksPath=/dev/null`, `core.fsmonitor=false`,
 `core.sshCommand=ssh` and signing off, with every filter driver the
@@ -13371,7 +13459,7 @@ A locked keystore refuses both of the Lead's reads, so the conversation is never
 
 ## A request says when it reaches past the project — 2026-12-28
 
-A person allowed a read of `../../outside/notes.txt`, an append to a file outside the project, or `curl https://example.com`, and the card showed only the path or the line (#2387).
+A person allowed a read of a file two folders above the project, an append to a file outside the project, or `curl https://example.com`, and the card showed only the path or the line (#2387).
 
 - **Marks, not a verdict.** The card names the path outside and the host, under the labels it already had for what an agent sends. It never says a request stays inside, and no mark says nothing. Which requests are asked, allowed or refused is untouched.
 - **A command line is read only for what a known program certainly does with its words.** The first form marked every word shaped like a path or an address. A review ran thirty ordinary commands: eight were marked and all eight marks were wrong (an API route given to `grep`, a `sed` address, a folder inside a container). A mark that is usually wrong is read as noise, and the right ones with it. So: redirect targets, the operands of a short list of file programs, and the addresses a few fetchers are given. Any other program, and any option whose shape is not known, gets nothing. This misses much (`find … -delete`, `python`, a build script), which silence already covers.

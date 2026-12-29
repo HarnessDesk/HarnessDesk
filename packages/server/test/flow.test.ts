@@ -299,6 +299,14 @@ test('a permission rule is about permission, and it travels with anything delega
   }
 })
 
+test('a Seat that may publish is told where commit_work commits, and that it does not branch in its own worktree', () => {
+  for (const permission of ['publish', 'merge'] as const) {
+    assert.match(GIT_RULES[permission], /the branch it is on is already your own: stay on it and commit with `commit_work`, which commits on that branch and refuses on any other/)
+    assert.match(GIT_RULES[permission], /Branch only in a checkout you share/)
+  }
+  assert.doesNotMatch(GIT_RULES.read, /commit_work/)
+})
+
 test('a slot inside a slot is expanded, and an unknown slot is left standing', () => {
   // The git rule is a paragraph that itself says {{repo}}: one pass of
   // String.replace never re-scans what it substituted, and a seat was handed a
