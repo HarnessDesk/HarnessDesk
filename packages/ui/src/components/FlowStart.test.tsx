@@ -367,6 +367,80 @@ it('names what the dry run holds for a role nobody chose a model for, on one lin
   expect(menu).not.toContain('About the strongest.')
 })
 
+/*
+ * The row that picks nothing says what picking it gives. Once a choice is made the dry run holds nothing for the
+ * seat any more, so the dialog remembers what it held (#2979).
+ */
+const afterwards = () => {
+  const theStore = store({ entries: [], source: () => '', preview: emptyPreview,
+    runtimes: [{ id: 'gamma', presentation: { name: 'Gamma' } } as never] })
+  vi.mocked(theStore.modelsFor).mockResolvedValue(['usual', 'picked'].map(id => ({ id, displayName: id === 'usual' ? 'Usual' : 'Picked', hidden: false,
+    supportsImages: false, reasoningLevels: [{ id: 'medium', label: 'Medium' }, { id: 'high', label: 'High' }] })))
+  const configured = { model: 'picked', effort: 'high', effortLabel: 'High', note: null }
+  Object.assign(theStore, { startModelFor: vi.fn().mockResolvedValue(configured) })
+  // As the real store keeps it: a seat that names its model asks nothing and reads this.
+  Object.assign(theStore.getSnapshot(), { startModels: { [JSON.stringify(['gamma', '/repo'])]: configured } })
+  const onPolicy = vi.fn()
+  const base = TEAM_START_POLICIES['fix-and-review']
+  /** The same open dialog, after a dry run of this seat: chosen or not, holding a start or not. */
+  const show = async (chosen: { model?: string; effort?: string }, starts?: { model: string; effort?: string }) => {
+    const spec = { runtime: 'gamma', ...chosen }
+    const policy: FlowPolicy = { ...base, roles: base.roles.map(role => role.id === 'writer' && role.kind === 'agent' ? { ...role, seats: [spec] } : role) }
+    const one = seat('writer', false)
+    const writer = { ...one, plan: { ...one.plan, candidates: one.plan.candidates.map(candidate => ({ ...candidate, seat: spec, ...(starts ? { starts: { ...starts, label: 'Gamma' } } : {}) })) } }
+    await act(async () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" onChange={() => {}} team={{ flow: policy, template: policy,
+      preview: { ...emptyPreview(), seats: [writer] }, roster: new Map(), vars: {}, onVar: () => {}, onReadingChange: () => {}, onPolicy,
+    }} /></StoreProvider>))
+  }
+  const row = (name: string) => document.querySelector(`[aria-label="${name} for Writes"]`)?.textContent
+  const pick = async (control: string, label: string) => {
+    await act(async () => document.querySelector<HTMLButtonElement>(`[aria-label="${control} for Writes"]`)!.click())
+    await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(one => one.textContent === label)!.click())
+  }
+  const seats = () => onPolicy.mock.lastCall?.[0].roles.find((role: FlowPolicy['roles'][number]) => role.id === 'writer').seats
+  return { show, row, pick, seats }
+}
+
+it('names what the dry run held on the row that goes back to it, after a choice (#2979)', async () => {
+  const { show, row, pick, seats } = afterwards()
+  await show({}, { model: 'usual', effort: 'medium' })
+  await openConfiguration('Writes')
+  await show({ model: 'picked' })
+  expect(row('Model')).toBe('Picked')
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Model for Writes"]')!.click())
+  expect(document.querySelector('[role="menuitemradio"]')?.textContent).toBe('As in new conversations · Usual')
+  // The chosen model stays if the effort goes back, so its effort row is the agent's own, as it will run.
+  expect(row('Effort')).toBe('Default · High')
+
+  // An effort picked on the held seat keeps the model the button named; going back lets both go.
+  await show({}, { model: 'usual', effort: 'medium' })
+  await pick('Effort', 'High')
+  expect(seats()).toEqual([{ runtime: 'gamma', model: 'usual', effort: 'high' }])
+  await show({ model: 'usual', effort: 'high' })
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Effort for Writes"]')!.click())
+  expect(document.querySelector('[role="menuitemradio"]')?.textContent).toBe('As in new conversations · Medium')
+  await act(async () => document.querySelector<HTMLElement>('[role="menuitemradio"]')!.click())
+  expect(seats()).toEqual([{ runtime: 'gamma' }])
+})
+
+it('says Default after a choice where the dry run showed it holds nothing (#2979)', async () => {
+  const { show, row } = afterwards()
+  await show({})
+  await openConfiguration('Writes')
+  await show({ model: 'picked' })
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Model for Writes"]')!.click())
+  expect(document.querySelector('[role="menuitemradio"]')?.textContent).toBe('Default · Picked')
+  expect(row('Effort')).toBe('Default · High')
+})
+
+it('names nothing where the choice was made before any dry run of the seat without one (#2979)', async () => {
+  const { show } = afterwards()
+  await show({ model: 'picked' })
+  await openConfiguration('Writes')
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Model for Writes"]')!.click())
+  expect(document.querySelector('[role="menuitemradio"]')?.textContent).toBe('As in new conversations')
+})
+
 it('wraps the held row in a closed picker rather than cutting the name off it (#2979)', async () => {
   const theStore = store({ entries: [], source: () => '', preview: emptyPreview,
     runtimes: [{ id: 'gamma', presentation: { name: 'Gamma' } } as never] })
@@ -500,9 +574,10 @@ it('keeps a seat\'s effort across a model change when the new model offers it, a
   // The default model runs what the agent starts with, unread here: an effort is not carried to it.
   await pick('Model', 'Two')
   await pick('Effort', 'Low')
-  await pick('Model', 'Default')
+  // This seat was chosen before any dry run of it with nothing chosen, so the row has no name to give (#2979).
+  await pick('Model', 'As in new conversations')
   expect(fixer()).toMatchObject({ seats: [{ runtime: 'gamma', model: undefined, effort: undefined }] })
-  expect(document.querySelector('[aria-label="Writes configuration"]')?.textContent).toContain('The default model may not offer Low')
+  expect(document.querySelector('[aria-label="Writes configuration"]')?.textContent).toContain('The model new conversations use may not offer Low')
 })
 
 const openConfiguration = async (label: string): Promise<void> => {

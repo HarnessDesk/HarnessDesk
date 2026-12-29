@@ -3978,7 +3978,11 @@ with that agent in the project would start on: the last ones you chose for the
 agent, else what the agent recommends, else its own setting. The dry run holds
 that value for the role, and it is what runs. The role's button names the model
 and the effort and nothing more, and in the two pickers the row that picks
-nothing reads **As in new conversations · *name***. **Default** is not used for
+nothing reads **As in new conversations · *name***. After a choice
+that row still says what picking it gives: the name held for that seat before,
+remembered while the dialog is open; **Default** where nothing was held; and no
+name where the choice came before any dry run without one. A model you or the
+Flow chose stays when the effort goes back, so its effort row reads **Default**. **Default** is not used for
 it: beside a model or an effort that word means only what the agent starts with
 by itself. The dialog asks each agent once while it is open, again after you
 pick something else for it, and waits a few seconds at most. An agent that could

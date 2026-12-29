@@ -800,7 +800,16 @@ const SeatPreviewRows = ({ seat, name, groupCandidates }: { readonly seat: FlowP
   )
 }
 
+/**
+ * What an open dialog with a dry run has seen of one seat on one agent: what the dry run held for it with nothing
+ * chosen (null: nothing), and the model a pick of an effort put on it along with that effort.
+ */
+export interface SeatMemory { held?: SeatStart | null; pinned?: string }
+export type SeatMemories = Map<string, SeatMemory>
+
 interface TeamFormProps {
+  /** Kept by the dialog for as long as it is open, so it outlasts a change of Flow. */
+  readonly memories?: SeatMemories
   /** The project the Seats open in: what an agent's own configuration is read against. */
   readonly root?: string
   readonly flow: FlowPolicy
@@ -821,7 +830,16 @@ interface TeamFormProps {
 }
 
 /** The compact start form composes the same input and dry-run contracts as a saved Run. */
-const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabled: formDisabled, editingDisabled, validation, done, details, onVar, onReadingChange, onPolicy }: TeamFormProps) => {
+const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabled: formDisabled, editingDisabled, validation, done, details, memories, onVar, onReadingChange, onPolicy }: TeamFormProps) => {
+  const ownMemories = useRef<SeatMemories>(new Map())
+  const memoryOf = (role: string, index: number, seat: FlowSeat | undefined): SeatMemory | undefined => {
+    if (!seat) return undefined
+    const kept = memories ?? ownMemories.current
+    const key = JSON.stringify([role, index, seat.runtime])
+    const memory = kept.get(key) ?? {}
+    kept.set(key, memory)
+    return memory
+  }
   const disabled = formDisabled
   const stepsLocked = formDisabled || editingDisabled
   const snapshot = useSnapshot()
@@ -916,7 +934,12 @@ const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabl
     const alternative = alternativeFor(seat)
     // Taking the judge away is an edit to the steps.
     const optional = hasJudge && role.id === 'judge' && !editingDisabled
-    const controls = { label, root, optional, start: heldFor(configured, automatic), seat: configured, automaticSeat: automatic?.seat, automaticName, needs: seatNeeds(seat.plan) ?? roleCeiling(role, roster), passed: passedOver(seat.plan, preview.seats.map(one => one.plan)) }
+    const memory = memoryOf(role.id, seat.index, picked)
+    // A dry run of this seat with nothing chosen says what it holds for it, or that it holds nothing.
+    if (memory && picked && !picked.model && !picked.effort && automatic && !automatic.seat.model && !automatic.seat.effort && automatic.seat.runtime === picked.runtime) {
+      memory.held = automatic.starts ?? null
+    }
+    const controls = { label, root, optional, memory, start: heldFor(configured, automatic), seat: configured, automaticSeat: automatic?.seat, automaticName, needs: seatNeeds(seat.plan) ?? roleCeiling(role, roster), passed: passedOver(seat.plan, preview.seats.map(one => one.plan)) }
     const mark = picked ? <RuntimeMark runtime={snapshot.runtimes.find(one => one.id === picked.runtime) ?? { id: picked.runtime, presentation: { name: 'Selected runtime' } }} size={16} /> : <AgentIcon size={16} />
     // Whose instructions the seat reads, beside the step's name as the Judge row says it.
     const instructions = previewAgentName(preview, seat, roster)
@@ -976,7 +999,7 @@ const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabl
       return content ? [content] : []
     }).concat(hasJudge && step.id === 'judge' && !judgePreview ? [{
       key: 'judge-pending', title: 'Judge', instructions: null, mark: <AgentIcon size={16} />, badge: undefined, problem: null,
-      picker: <TeamSeatControls label="Judge" root={root} optional seat={judgeSeat} automaticName={null} needs={judgeNeeds} disabled={stepsLocked} onChange={chooseJudge} />,
+      picker: <TeamSeatControls label="Judge" root={root} memory={memoryOf('judge', 0, judgeSeat)} optional seat={judgeSeat} automaticName={null} needs={judgeNeeds} disabled={stepsLocked} onChange={chooseJudge} />,
     }] : []))
   return <div className={styles.flow}>
     <FlowHostPreview preview={preview} />
@@ -1014,7 +1037,7 @@ const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabl
       <Field label="When the review approves">{() => <Segmented label="When the review approves" value={flow.roles.find(one => one.id === 'referee')?.kind === 'agent' ? 'merge' : 'wait'} options={[{ value: 'merge', label: 'Merge it', disabled: stepsLocked }, { value: 'wait', label: 'Wait for me', disabled: stepsLocked }]} onChange={value => onPolicy(withReviewHandoff(flow, value))} />}</Field>
     </div>}
     {hasJudge && !judgeOn && <Rows><Row title={<span className={styles.roleTitle}>Judge<Chip tone="neutral" size="sm">Optional</Chip>{judgePreview && <Text as="span" role="meta">{instructionName(judgePreview)}</Text>}</span>} desc={judgeOn && judgePreview && !judgeAutomatic ? firstReason(judgePreview.plan, snapshot.runtimes) ?? undefined : undefined} control={<div className={styles.roleControls}>
-      <TeamSeatControls label="Judge" root={root} start={heldFor(judgeSeat, judgeAutomatic)} optional seat={judgeSeat} needs={judgeNeeds}
+      <TeamSeatControls label="Judge" root={root} memory={memoryOf('judge', 0, judgeSeat)} start={heldFor(judgeSeat, judgeAutomatic)} optional seat={judgeSeat} needs={judgeNeeds}
         automaticName={null} instructions={judgePreview ? instructionControl(judgePreview) : undefined}
         disabled={stepsLocked} onChange={chooseJudge} />
       {judgeAlternative && <Button variant="secondary" size="sm" disabled={stepsLocked} onClick={() => chooseJudge({ runtime: judgeAlternative.id })}>Use {judgeAlternative.presentation.name}</Button>}
@@ -1083,7 +1106,7 @@ const TeamSeatPicker = ({ label, title, value, choices, addChoices, disabled, on
   </Popover>
 }
 
-export const TeamSeatControls = ({ flowRole, label, root, start: offered, seat, automaticSeat, automaticName, instructions, disabled, optional, display, needs, passed, manual, onChange }: {
+export const TeamSeatControls = ({ flowRole, label, root, start: offered, memory, seat, automaticSeat, automaticName, instructions, disabled, optional, display, needs, passed, manual, onChange }: {
   readonly flowRole?: string
   readonly label: string
   /** The access an unattended seat must hold before its runtime can be selected. */
@@ -1096,6 +1119,8 @@ export const TeamSeatControls = ({ flowRole, label, root, start: offered, seat, 
    * button then names. A dialog with no dry run holds nothing, and everything says the agent's default.
    */
   readonly start?: SeatStart
+  /** Only in a dialog with a dry run. */
+  readonly memory?: SeatMemory
   readonly seat?: FlowSeat
   readonly automaticSeat?: FlowSeat
   readonly automaticName: string | null
@@ -1198,8 +1223,13 @@ export const TeamSeatControls = ({ flowRole, label, root, start: offered, seat, 
   const effortByDefault = !runs || isDefaultModel(byDefault, runs, models.map(one => ({ value: one.id, aliasOf: one.aliasOf })))
     ? byDefault?.effortLabel ?? null : null
   // A held effort the agent itself calls "Default" sends no level, so what runs is the agent's own, where that is known.
-  const levelName = (id: string): string => model?.reasoningLevels.find(one => one.id === id)?.label ?? effortWord(id)
-  const heldEffort = !held?.effort ? null : leavesEffortToAgent(levelName(held.effort)) ? effortByDefault : levelName(held.effort)
+  const effortOf = (start: SeatStart): string | null => {
+    if (!start.effort) return null
+    const name = models.find(one => one.id === start.model)?.reasoningLevels.find(one => one.id === start.effort)?.label ?? effortWord(start.effort)
+    if (!leavesEffortToAgent(name)) return name
+    return isDefaultModel(byDefault, start.model, models.map(one => ({ value: one.id, aliasOf: one.aliasOf }))) ? byDefault?.effortLabel ?? null : null
+  }
+  const heldEffort = held ? effortOf(held) : null
   const defaultEffort = effectiveSeat?.model || effectiveSeat?.effort ? null : effortByDefault
   // A Seat saved with the agent's own "Default" effort picks no level, which is this list's own first row.
   const pickedEffort = leavesEffortToAgent(effectiveSeat?.effort) ? undefined : effectiveSeat?.effort
@@ -1207,11 +1237,21 @@ export const TeamSeatControls = ({ flowRole, label, root, start: offered, seat, 
     ? model?.reasoningLevels.find(one => one.id === effectiveSeat.effort)?.label ?? effectiveSeat.effort
     : held ? heldEffort : defaultEffort
   const chip = [summary, effortName].filter(Boolean).join(' · ')
+  /* The row that picks nothing says what picking it gives. With a choice made the dry run holds nothing any more, so
+     it is what the dry run held before: null where that was nothing, undefined where it never ran without a choice. */
+  const before = memory?.held
+  const goesBack = Boolean(memory && (effectiveSeat?.model || effectiveSeat?.effort)) && before !== null
+  const modelBack = held ?? (goesBack ? before : undefined)
+  // The effort goes back only if the model does too: a model the person or the Flow chose stays, and its effort is the agent's.
+  const effortGoesBack = goesBack && (!effectiveSeat?.model || effectiveSeat.model === memory?.pinned)
+    && !leavesEffortToAgent(effectiveSeat?.effort) && (before === undefined || Boolean(before?.effort))
+  const effortBack = held?.effort ? held : effortGoesBack ? before : undefined
   // A model change keeps the effort the new model also offers; one it does
   // not offer is dropped, and the Effort row says so until the next change.
   const [effortDropped, setEffortDropped] = useState<string | null>(null)
   const changeModel = (value: string) => {
     const effort = pickedEffort
+    if (memory) memory.pinned = undefined
     // "Default" runs what the agent starts with, which a seat that named
     // its model never read and the catalogue's default need not be: an effort
     // is kept only for a model known to offer it.
@@ -1220,8 +1260,18 @@ export const TeamSeatControls = ({ flowRole, label, root, start: offered, seat, 
     const was = model?.reasoningLevels.find(one => one.id === effort)?.label ?? effort
     setEffortDropped(effort && !keeps ? next
       ? `${was} is not offered by ${next.displayName}, so the effort went back to its default.`
+      : !value && goesBack ? `The model new conversations use may not offer ${was}, so the effort was cleared.`
       : `The default model may not offer ${was}, so the effort went back to its default.` : null)
     onChange({ ...effectiveSeat!, model: value || undefined, effort: keeps ? effort : undefined })
+  }
+  const changeEffort = (value: string) => {
+    setEffortDropped(null)
+    // The agent's own "Default" effort is this first row already: picking it changes nothing.
+    if (memory && !value && leavesEffortToAgent(effectiveSeat!.effort)) return
+    // An effort picked on a held seat keeps the model the button named, and lets it go again with the effort.
+    const letGo = !value && Boolean(memory?.pinned) && effectiveSeat!.model === memory?.pinned
+    if (memory && (letGo || value && held)) memory.pinned = letGo ? undefined : held!.model
+    onChange({ ...effectiveSeat!, ...(value && held ? { model: held.model } : {}), ...(letGo ? { model: undefined } : {}), effort: value || undefined })
   }
   // The independence question's No finds this step's agent by its role (IndependentAnswers).
   const tagRole = useCallback((node: HTMLButtonElement | null) => { if (node && flowRole) node.dataset.flowRole = flowRole }, [flowRole])
@@ -1236,15 +1286,15 @@ export const TeamSeatControls = ({ flowRole, label, root, start: offered, seat, 
           onChange={chooseRuntime} onOpenChange={checkUnknown} />} />
         {effectiveSeat && <>
           <Row layout="aligned-control" title="Model" desc={held && held.model !== defaults?.model ? undefined : defaults?.note ?? undefined} control={<TeamSeatPicker label={`Model for ${label}`} disabled={disabled} value={effectiveSeat.model ?? ''}
-            choices={[{ value: '', ...(held ? { label: asNewConversations(modelLabel(held.model)), sentence: true } : { label: defaultNamed(modelLabel(byDefault?.model)) }) },
+            choices={[{ value: '', ...(held || goesBack ? { label: asNewConversations(modelLabel(modelBack?.model)), sentence: true } : { label: defaultNamed(modelLabel(byDefault?.model)) }) },
               ...(effectiveSeat.model && !models.some(one => one.id === effectiveSeat.model) ? [{ value: effectiveSeat.model, label: effectiveSeat.model }] : []),
               ...listedModels.map(one => ({ value: one.value, label: one.label, hint: (modelNames.get(one.label) ?? 0) > 1 ? one.value : undefined }))]}
             onChange={changeModel} />} />
           {(!!model?.reasoningLevels.length || effectiveSeat.effort || effortDropped) && <Row layout="aligned-control" title="Effort" desc={effortDropped ?? undefined} control={<TeamSeatPicker label={`Effort for ${label}`} disabled={disabled} value={pickedEffort ?? ''}
-            choices={[{ value: '', ...(held?.effort ? { label: asNewConversations(heldEffort), sentence: true } : { label: defaultNamed(effortByDefault) }) },
+            choices={[{ value: '', ...(held?.effort || effortGoesBack ? { label: asNewConversations(effortBack ? effortOf(effortBack) : null), sentence: true } : { label: defaultNamed(effortByDefault) }) },
               ...(pickedEffort && !model?.reasoningLevels.some(one => one.id === pickedEffort) ? [{ value: pickedEffort, label: pickedEffort }] : []),
               ...(model?.reasoningLevels.filter(one => !leavesEffortToAgent(one.label)).map(one => ({ value: one.id, label: one.label })) ?? [])]}
-            onChange={value => { setEffortDropped(null); onChange({ ...effectiveSeat, ...(value && held ? { model: held.model } : {}), effort: value || undefined }) }} />} />}
+            onChange={changeEffort} />} />}
         </>}
         {instructions && <Row layout="aligned-control" title="Instructions" control={instructions} />}
       </Rows>
