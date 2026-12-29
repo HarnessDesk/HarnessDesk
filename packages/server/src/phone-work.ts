@@ -334,7 +334,6 @@ const START_DEFAULTS_FRESH = 15_000
 /** The longest agent id a phone start can name (the wire's own bound). */
 const AGENT_ID = 120
 const REMEMBER_DECISIONS = 200
-const SHOW_DECISIONS = 20
 const DECISION_TTL = 24 * 60 * 60 * 1000
 
 /** A refusal the phone shows as it is. */
@@ -826,7 +825,7 @@ export class PhoneWork {
   readonly #checkLooks = new Map<string, { readonly team: string; readonly check: string; readonly run: string; readonly card: number; readonly token: string; readonly expiresAt: number }>()
   readonly #ports: PhoneWorkPorts
   /** What the phone answered lately, so a thread read after the answer still shows it. In memory only. */
-  readonly #decided = new Map<string, { turn: PhoneApprovalTurn; turnId?: string; session: string; at: number }>()
+  readonly #decided = new Map<string, { turn: PhoneApprovalTurn; turnId?: string; itemId?: string; session: string; at: number }>()
   /** Approvals this phone door is answering right now, by session and approval. */
   readonly #answering = new Set<string>()
 
@@ -1119,9 +1118,8 @@ export class PhoneWork {
     const now = this.#ports.now()
     const decided = [...this.#decided.values()]
       .filter(one => one.session === key && now - one.at < DECISION_TTL)
-      .slice(-SHOW_DECISIONS)
       .filter(one => !live.pending.some(approval => String(approval.id) === one.turn.id))
-      .map(one => ({ turn: one.turn, ...(one.turnId !== undefined ? { turnId: one.turnId } : {}) }))
+      .map(({ turn, turnId, itemId }) => ({ turn, turnId, itemId }))
     const control = await this.#ports.chatControl?.(key, read.cwd)
     const { seat } = this.#target(params.id, true, true)
     // Only what the desk already holds: reading a conversation never opens it, and an archived one is not offered.
@@ -2098,7 +2096,7 @@ export class PhoneWork {
         ...(reason === undefined ? {} : { reason }),
       }, maySend ? stillHeld(maySend, undefined, this.#approving(params.phone, runtime, session)) : undefined))
       if (receipt?.outcome === 'expired') return reason === undefined ? {} : { unsentReason: true }
-      this.#remember(key, { ...assessed.turn, state, decidedAt: this.#ports.now() }, approval.turnId === undefined ? undefined : String(approval.turnId))
+      this.#remember(key, { ...assessed.turn, state, decidedAt: this.#ports.now() }, approval)
       return receipt?.outcome === 'reasonUnsent' ? { unsentReason: true } : {}
     } finally { this.#answering.delete(own) }
   }
@@ -2120,13 +2118,13 @@ export class PhoneWork {
     const key = `${runtime}:${session}`
     if (this.#answering.has(`${key}\u0000${String(approval.id)}`) || !this.#ports.isOwn(runtime, session, true)) return
     const assessed = assessApproval(approval, this.#ports.live(runtime, session).cwd, this.#context(runtime), 'answered')
-    if (assessed) this.#remember(key, { ...assessed.turn, decidedAt: this.#ports.now() }, approval.turnId === undefined ? undefined : String(approval.turnId))
+    if (assessed) this.#remember(key, { ...assessed.turn, decidedAt: this.#ports.now() }, approval)
   }
 
-  #remember(session: string, turn: PhoneApprovalTurn, turnId?: string): void {
+  #remember(session: string, turn: PhoneApprovalTurn, { turnId, itemId }: Approval): void {
     const id = `${session}\u0000${turn.id}`
     this.#decided.delete(id)
-    this.#decided.set(id, { turn, ...(turnId !== undefined ? { turnId } : {}), session, at: this.#ports.now() })
+    this.#decided.set(id, { turn, ...(turnId !== undefined ? { turnId: String(turnId) } : {}), ...(itemId !== undefined ? { itemId: String(itemId) } : {}), session, at: this.#ports.now() })
     while (this.#decided.size > REMEMBER_DECISIONS) this.#decided.delete(this.#decided.keys().next().value!)
   }
 }

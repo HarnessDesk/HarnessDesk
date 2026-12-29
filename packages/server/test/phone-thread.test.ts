@@ -735,6 +735,81 @@ test('an answered ask follows the turn it was asked in, in time order, and a wai
   assert.equal(waiting?.type === 'approval' ? waiting.requestedAt : undefined, 40)
 })
 
+const answeredAsk = (name: string, requestedAt: number, decidedAt: number, over: { turnId?: string; itemId?: string } = {}) => ({ turnId: 'turn', ...over,
+  turn: { type: 'approval', id: name, title: 'Make this change?', who: 'Agent', command: name, why: '', highRisk: false, state: 'denied', requestedAt, decidedAt } as const })
+const askedThread = (items: AgentItem[], decided: ReturnType<typeof answeredAsk>[], turn: Partial<Turn> = {}, over: Partial<Parameters<typeof buildThread>[0]> = {}) => buildThread({
+  id, running: false, project: null, pending: [], decided,
+  session: { id: sessionId('chat'), runtime: runtimeId('agent'), cwd, status: { type: 'idle' }, createdAt: 1, updatedAt: 1, itemsLoaded: true,
+    turns: [{ id: turnId('turn'), status: 'completed', startedAt: 1_000, completedAt: 101_000, items, ...turn }] } as Session,
+  ...over,
+}, { home: null, seat: 'Agent' })
+const rowsOf = (result: ReturnType<typeof buildThread>) => result.turns.map(row => row.type === 'approval' ? row.command : row.type === 'agent' ? row.markdown : row.type === 'you' ? row.text : row.type)
+const wrote = (name: string, startedAt?: number, over: Partial<Extract<AgentItem, { type: 'assistantMessage' }>> = {}): AgentItem => ({ id: itemId(name), type: 'assistantMessage', text: name, ...(startedAt !== undefined ? { startedAt } : {}), ...over })
+const told = (name: string, startedAt?: number): AgentItem => ({ id: itemId(name), type: 'userMessage', content: [{ type: 'text', text: name }], ...(startedAt !== undefined ? { startedAt } : {}) })
+const used = (name: string, startedAt?: number, over: Partial<Extract<AgentItem, { type: 'toolCall' }>> = {}): AgentItem => ({ id: itemId(name), type: 'toolCall', tool: 'edit', source: { kind: 'builtin' }, args: {}, status: 'completed', ...(startedAt !== undefined ? { startedAt } : {}), ...over })
+
+test('an answered ask stands where it was asked, before the words that came after it', () => {
+  const items = [
+    told('Add a comment', 1_000), used('look', 2_000, { completedAt: 5_000 }), wrote('I will edit the file', 6_000),
+    used('edit', 10_000, { completedAt: 57_000, status: 'declined' }), told('I declined that'), used('again', 60_000, { completedAt: 62_000 }), wrote('The final answer', 70_000),
+  ]
+  assert.deepEqual(rowsOf(askedThread(items, [answeredAsk('declined', 11_000, 56_000)])),
+    ['Add a comment', 'work', 'I will edit the file', 'work', 'declined', 'I declined that', 'work', 'The final answer'])
+  // Two asks in one stretch of work keep the order they were asked in; one asked while an answer was written follows the whole answer.
+  assert.deepEqual(rowsOf(askedThread(items, [answeredAsk('later', 71_000, 72_000), answeredAsk('second', 12_000, 13_000), answeredAsk('first', 11_000, 14_000)])),
+    ['Add a comment', 'work', 'I will edit the file', 'work', 'first', 'second', 'I declined that', 'work', 'The final answer', 'later'])
+  // Asked before the agent did anything that is timed: after the person's own words, never above them.
+  assert.deepEqual(rowsOf(askedThread([told('Add a comment'), used('edit', 10_000, { completedAt: 20_000 }), wrote('Done', 30_000)], [answeredAsk('early', 9_000, 9_500)])),
+    ['Add a comment', 'early', 'work', 'Done'])
+  // The step it is about counts as before it, even where the agent only named that step once it was answered.
+  assert.deepEqual(rowsOf(askedThread([told('Add a comment'), used('edit', 10_000, { completedAt: 20_000 }), wrote('Done', 30_000)], [answeredAsk('early', 9_000, 9_500, { itemId: 'edit' })])),
+    ['Add a comment', 'work', 'early', 'Done'])
+})
+
+test('what closes a turn stays last, below an ask the person answered in it', () => {
+  const edit: AgentItem = { ...change('src/app.ts', '@@ -1 +1 @@\n-a\n+b'), startedAt: 2_000, completedAt: 3_000 }
+  assert.deepEqual(rowsOf(askedThread([told('Go', 1_000), edit, used('push', 10_000)], [answeredAsk('declined', 11_000, 20_000)], { status: 'interrupted' })).slice(0, 4),
+    ['Go', 'work', 'declined', 'changes'])
+  // The one answer of a turn that shows no step still has its time above it.
+  assert.deepEqual(rowsOf(askedThread([told('Go', 1_000), wrote('Done', 30_000)], [answeredAsk('allowed', 11_000, 20_000)])), ['Go', 'work', 'allowed', 'Done'])
+  assert.deepEqual(rowsOf(askedThread([told('Go', 1_000), wrote('Done', 30_000)], [answeredAsk('allowed', 31_000, 40_000)])), ['Go', 'work', 'Done', 'allowed'])
+})
+
+test('a turn kept without times shows its answered asks after it, and no row changes its id for an ask', () => {
+  const untimed = [told('Go'), used('look'), wrote('First'), used('edit'), wrote('Last')]
+  assert.deepEqual(rowsOf(askedThread(untimed, [answeredAsk('allowed', 11_000, 20_000, { itemId: 'look' })])), ['Go', 'work', 'First', 'work', 'Last', 'allowed'])
+  const items = [told('Go', 1_000), used('look', 2_000), wrote('First', 5_000), used('edit', 10_000), wrote('Last', 50_000)]
+  const plain = askedThread(items, []), asked = askedThread(items, [answeredAsk('allowed', 11_000, 20_000)])
+  assert.deepEqual(asked.turns.filter(row => row.type !== 'approval').map(row => row.id), plain.turns.map(row => row.id))
+  assert.equal(asked.turns.find(row => row.type === 'approval')?.id, askedThread(untimed, [answeredAsk('allowed', 11_000, 20_000)]).turns.at(-1)?.id)
+})
+
+test('an ask of a turn too old to be shown is left out with it', () => {
+  const turns = Array.from({ length: 45 }, (_, at): Turn => ({ id: turnId(`t${at}`), status: 'completed', startedAt: (at + 1) * 1_000, items: [wrote(`answer ${at}`)] }))
+  const result = askedThread([], [answeredAsk('old', 1_500, 1_600, { turnId: 't0' })], {}, { session: { id: sessionId('chat'), runtime: runtimeId('agent'), cwd, status: { type: 'idle' }, createdAt: 1, updatedAt: 1, itemsLoaded: true, turns } as Session })
+  assert.ok(!rowsOf(result).includes('old'))
+  assert.equal(rowsOf(result).at(-1), 'answer 44')
+})
+
+test('time spent waiting for the person is in no stretch of work', () => {
+  const times = (result: ReturnType<typeof buildThread>) => result.turns.flatMap(row => row.type === 'work' ? [row.seconds] : [])
+  const items = [told('Go', 1_000), used('look', 2_000, { completedAt: 5_000 }), wrote('First', 6_000), used('edit', 10_000, { completedAt: 57_000 }), wrote('Last', 58_000)]
+  assert.deepEqual(times(askedThread(items, [])), [3, 47])
+  assert.deepEqual(times(askedThread(items, [answeredAsk('allowed', 11_000, 55_000)])), [3, 3])
+  // Overlapping waits count once, and more of them than the thread lists still count.
+  assert.deepEqual(times(askedThread(items, [answeredAsk('a', 11_000, 40_000), answeredAsk('b', 20_000, 55_000)])), [3, 3])
+  assert.deepEqual(times(askedThread(items, Array.from({ length: 44 }, (_, at) => answeredAsk(`a${at}`, 11_000 + at * 1_000, 12_000 + at * 1_000)))), [3, 3])
+  // An agent that says how long a command ran leaves the wait out of it already: it is not taken off twice.
+  const ran = (name: string, startedAt: number, durationMs: number): AgentItem => ({ id: itemId(name), type: 'command', command: 'ls', cwd, origin: 'agent', status: 'completed', actions: [], exitCode: 0, startedAt, durationMs })
+  assert.deepEqual(times(askedThread([told('Go'), ran('one', 2_000, 3_000), wrote('First'), ran('two', 10_000, 8_000), ran('three', 50_000, 2_000), wrote('Last')], [answeredAsk('allowed', 10_000, 40_000)])), [3, 12])
+  // One still waiting is time spent waiting too.
+  const now = Date.now()
+  const waiting = askedThread([told('Go', now - 60_000), used('look', now - 59_000, { completedAt: now - 50_000 }), used('edit', now - 50_000, { status: 'inProgress' })], [], { status: 'inProgress', startedAt: now - 60_000, completedAt: undefined },
+    { running: true, pending: [{ id: approvalId('waiting'), sessionId: sessionId('chat'), turnId: turnId('turn'), requestedAt: now - 49_000, type: 'command', command: 'ls', cwd, actions: [], options: [] }] })
+  const [spent] = times(waiting)
+  assert.ok(spent! >= 10 && spent! <= 12, `got ${spent}`)
+})
+
 test('a running turn\'s fold is timed by the turn so far and says it is running, so it never reads "Worked for 8s" beside Stop (blind review, round 28)', () => {
   const now = Date.now()
   const ran: AgentItem = { id: itemId('ran'), type: 'command', command: 'ls', cwd, origin: 'agent', status: 'completed', actions: [], output: 'a', exitCode: 0, startedAt: now - 19_000, completedAt: now - 11_000 }

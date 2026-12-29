@@ -9614,14 +9614,17 @@ A diff now outlines each character that passes for a plain one (the hyphen and d
 
 *Blind UX round 25, G9.* Two conversations started side by side were both named "Sleep 20 seconds test" by their agent. Within one project's rows, a later conversation whose label repeats an earlier one's is drawn with " (2)", " (3)" in the order they started; the first keeps its name. Only the sidebar's drawing changes: the agent's own title, the index and rename are untouched (rule 3), so renaming one makes the number go.
 
-## An answered phone ask follows the turn it was asked in — 2026-12-09
+## An answered phone ask stands where it was asked — 2026-12-09, changed 2026-12-29
 
-*Blind test round 26.* `buildThread` put every request the phone had answered after the whole conversation, with no time, so a phone that first saw them already decided drew them out of order.
+*Blind test round 26.* `buildThread` put every request the phone had answered after the whole conversation, with no time, so a phone that first saw them already decided drew them out of order. The first fix put each one after its own turn. That was not enough: a turn holds the person's words and several answers too, so "Declined" stood at the very end, under the answer that came minutes after it.
 
-- **Each answered ask goes after its own turn.** The host remembers the turn the agent named with the decision (`DecidedAsk.turnId`); with none, the ask goes after the last shown turn that had started when it was asked. Within a turn, asks keep the order they were asked in. An ask with no turn shown (it belongs to a turn older than the phone is sent) stays after the conversation, as before; a waiting ask is always last.
+- **Each answered ask goes after the last thing that had begun when it was asked.** The host remembers the turn and the item the agent named with the decision (`DecidedAsk`); with no turn, the ask belongs to the last turn that had started when it was asked. Within the turn it follows the row that holds what had begun, by the times the desk kept, or the row of the item it is about. Asks after the same row keep the order they were asked in. What closes a turn, its files and its "Stopped" line, stays below them.
+- **A row is never split for an ask.** One made while an answer was being written follows the whole answer, and one made during a stretch of work follows that stretch. Splitting a stretch would give its second half a new id, and take it away again when the desk forgets the decision; a phone keeps its place by those ids.
+- **A turn kept without times shows its asks after it,** as before: nothing there says what came first. An ask whose turn is not known stays after the conversation, and one of a turn older than the thread shows is left out with that turn. A waiting ask is always last.
+- **Time spent waiting for the person is in no stretch of work.** The turn's own time left it out, but a turn with several stretches timed each by its steps, so a declined edit read "Worked for 47s". Every wait the desk remembers counts, one still open up to now, and overlapping ones once.
 - **The approval row carries `requestedAt` and `decidedAt`** (epoch ms). Both are optional and additive: an older phone skips a field it does not know, and a desk that recorded no time leaves it out.
 
-Rejected: placing an answered ask at the item that waited on it (the turn's step list is already folded into its work row, so the row is the turn's, not the item's).
+**Rule:** a row about something that happened stands where it happened, never where it was noticed.
 
 ## The phone's pointer is the desk's real pointer — 2026-12-09
 
