@@ -26,7 +26,7 @@ const rig = (made: Made[], options: { starting?: () => Promise<void>; key?: bool
     // Only the desk knows that a runtime is one more account of another: the runtime itself never says so.
     accountOf: runtime => infos.find(info => info.id === String(runtime.info.id))?.slot ?? null,
     start: async runtime => { const one = infos.find(info => info.id === String(runtime.info.id))!; started.push(one.id); await options.starting?.(); one.health = 'ready'; if (one.learns) one.manager = one.learns },
-    usage: runtime => options.usage?.[String(runtime.info.id)] ?? null, keyStored: async () => state.key, here: async () => state.here })
+    usage: runtime => options.usage?.[String(runtime.info.id)] ?? null, keyStored: async () => state.key, keyUnreadable: async () => false, here: async () => state.here })
   return { home, manager, started, opened, state }
 }
 

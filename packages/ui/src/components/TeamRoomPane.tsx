@@ -1418,7 +1418,7 @@ export const TeamRoomPane = ({
               }))}
               timeline={overviewTimeline}
               onStop={!record && flowExecution ? () => setStoppingRun(flowExecution.id) : undefined}
-              statusLine={(now, includeRunReason) => <RoomLiveLine members={roster} snapshot={snapshot} now={now} triggerStatus={originStatus} flowExecution={flowExecution} needsYou={needsYou} room={room} includeRunReason={includeRunReason && flowExecution?.state !== 'stalled'} stoppingSessions={stoppingSessions} suppressWorking={Boolean(timelineRun)} />}
+              statusLine={(now, includeRunReason) => <RoomLiveLine members={roster} snapshot={snapshot} now={now} triggerStatus={originStatus} flowExecution={flowExecution} needsYou={needsYou} room={room} includeRunReason={includeRunReason && flowExecution?.state !== 'stalled'} stoppingSessions={stoppingSessions} suppressWorking={Boolean(timelineRun)} stopSaidBelow={Boolean(timelineRun) && flowExecution?.end?.kind === 'stopped'} />}
               onOpen={id => { const seat = seats.find(one => one.record.id === id); if (seat) show(seat.key) }} />
   )
 
@@ -1837,6 +1837,7 @@ const RoomLiveLine = ({
   includeRunReason = false,
   stoppingSessions,
   suppressWorking = false,
+  stopSaidBelow = false,
 }: {
   readonly members: readonly Member[]
   readonly snapshot: AppSnapshot
@@ -1853,6 +1854,8 @@ const RoomLiveLine = ({
   /** Overview already reads these turns as Stopping on its current-step line. */
   readonly stoppingSessions?: ReadonlySet<SessionKey>
   readonly suppressWorking?: boolean
+  /** The Run's page draws this stop's card under this line: the card says who stopped it and why, beside Run again…. */
+  readonly stopSaidBelow?: boolean
 }) => {
   const store = useStore()
   const runReason = includeRunReason && flowExecution?.reason
@@ -1902,6 +1905,8 @@ const RoomLiveLine = ({
     }
     if (!waiting && stopText && !needsYou) {
       reasonOnLiveLine = stopText === runReason
+      // A trigger's own stop says what the card does not, so that one stays.
+      if (stopSaidBelow && !triggerStatus?.budget?.stop) return null
       return (
         <TurnWorkLive settled data-slot="room-live-line" data-kind="stop">
           {stopText}

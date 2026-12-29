@@ -42,6 +42,8 @@ export interface LeadAgentView {
   /** What a request sent now would go to. */
   readonly runs: 'agent' | 'key'
   readonly keyStored: boolean
+  /** The stored key cannot be read on this computer. Said whatever runs the Lead: on an agent its status says nothing of the key. */
+  readonly keyUnreadable?: boolean
   /** The agent that answers now, or would; null when none can. */
   readonly current: string | null
   /** The model it answers with, as the agent names it to people; null while nobody knows. */

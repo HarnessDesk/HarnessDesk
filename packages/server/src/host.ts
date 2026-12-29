@@ -6691,6 +6691,7 @@ export class Host {
       accountOf: runtime => { const agent = this.options.accounts?.slotOf(runtime.info)?.agent; return agent === undefined ? null : String(agent) },
       usage: runtime => this.#usageService.cached(runtime.info.id) ?? null,
       keyStored: async () => (await this.#credentials.leadStatus('anthropic')).configured,
+      keyUnreadable: async () => (await this.#credentials.leadStatus('anthropic')).readable === false,
       ...(this.options.leadManagerTiming ? { timing: this.options.leadManagerTiming } : {}),
       here: () => this.#leadHere(),
       // A switch turned on may let something that waited go at once.

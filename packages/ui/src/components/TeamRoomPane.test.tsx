@@ -979,6 +979,26 @@ it.each(['Overview', 'Run'])('stops the %s Run with only its open Seats, from ca
   }
 })
 
+it.each([
+  ['no note', 'You stopped this Run. No further step starts.', 'Stopped by you'],
+  ['a note', 'The brief changed.', 'The brief changed. · By you'],
+])('says a stop once on the Run’s page, on the card beside Run again…, with %s', async (_kind, reason, said) => {
+  const execution: FlowExecution = { version: 2, id: 'stopped-run', goal: ROOM, document: FLOW_DOCUMENT, state: 'stopped',
+    reason, end: { kind: 'stopped', by: 'person' }, operations: [], legacyRun: null, rounds: [] }
+  const { store } = rig(undefined, undefined, {}, GOAL, new Map([[execution.id, execution]]))
+  await render(store)
+  act(() => row('Run').click())
+  await act(async () => {})
+  const ending = container.querySelector('[data-slot="run-ending"]')!
+  expect(ending.textContent).toContain(said)
+  expect([...ending.querySelectorAll('button')].map(one => one.textContent)).toContain('Run again…')
+  // Nothing above the Flow says it a second time.
+  const page = container.querySelector('[data-slot="run-scroll"]')!
+  expect(page.querySelector('[data-slot="room-live-line"]')).toBeNull()
+  expect(page.textContent).not.toContain('No further step starts.')
+  if (said.includes(reason)) expect(page.textContent!.split(reason)).toHaveLength(2)
+})
+
 it.each(['Close', 'Escape'])('keeps cleanup retry after a stopped push, late rejection and %s dismissal, even after reopening the pane', async dismissal => {
   const execution: FlowExecution = { version: 2, id: 'stop-me', goal: ROOM, document: FLOW_DOCUMENT, state: 'running',
     reason: null, operations: [], legacyRun: null, rounds: [] }

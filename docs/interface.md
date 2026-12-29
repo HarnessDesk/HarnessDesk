@@ -4652,6 +4652,8 @@ the assistant gave, **By the Lead** or **By the desk**, with their reason. A
 stop of yours from elsewhere adds **From the command line** or **From a phone**.
 A reason that only says who stopped it is left out, so that is said once. With no
 other reason, Details and the line beside **Run again…** say it whole: **Stopped by you**.
+On the Run's page that card under the Flow is where a stop is said: no line
+above the Flow repeats it.
 A claimed card in an ended Run
 reads **Stopping** while its Seat finishes the current turn, then quiet
 **Stopped**. Its time stops at the Run’s end, with no running clock; the
@@ -4930,7 +4932,9 @@ remembers, repeating work, its instructions, and limits and permissions. The cho
 no authority. Only the person can change who runs the Lead and who may work while they are away: the Lead can
 neither do it nor propose it, and a phone can only read it. The API key group is there once a key is stored or
 **Use an API key…** is chosen. A stored key written under another protection, or one an open keychain no longer has the key for, reads **Can't be read on this computer** on the Key
-row, with **Enter again…**, never Configured; a key a locked keychain holds is not
+row, with **Enter again…**, never Configured, also while the Lead runs on an agent: it goes on
+running there, and only while the key is what runs it does the row add that nothing is sent until
+it is entered again. A key a locked keychain holds is not
 called that, however often it is tried. A wait recorded as a locked keychain is shown as the unreadable key
 once that is known. While a locked keychain keeps the conversation and settings from being read, this
 page and the Lead's own page say so and still offer **Runs on** (with **Work when I'm away** here), which need

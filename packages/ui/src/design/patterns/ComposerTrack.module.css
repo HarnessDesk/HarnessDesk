@@ -89,6 +89,15 @@
   max-width: var(--hd-composer-track-agent); /* desk: a fixed 112px place → at most 112px, which left about 20px empty after a short name */
 }
 
+/* The Lead's picker says two things, the agent and its model, and the agent's
+   one-word place cut the model: "GPT-6.2-Sol" read "GPT-6", another model.
+   A roomy track takes what its words need, and yields only when the row has
+   no more to give; its words then end in an ellipsis. */
+.trackContentSized.trackRoomy {
+  flex: 0 1 auto;
+  max-width: none;
+}
+
 /* Only the folder name is allowed to yield its content-sized width. */
 .trackShrinkable {
   flex: 0 1 auto;
