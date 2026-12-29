@@ -190,7 +190,7 @@ and its own count, and a Run it starts says a phone started it).
 | `workspace/team/start` | Run | With the previewed key: starts it once and answers the Team's id and the Run ID. With `flow: 'plan'` and no key: the plan path. |
 | `workspace/team/receipt` | Read | What became of a key this phone sent, for a start whose answer never arrived. |
 | `workspace/team/run/read` | Read | The Team's latest Flow run: what it needs, its steps, the Flow's plan, its checks and reviews, whether it waits for a merge. |
-| `workspace/team/changes` | Read | The writing seat's change, as `workspace/session/changes` answers a session's. |
+| `workspace/team/changes` | Read | The writing seat's change, as `workspace/session/changes` answers a session's. A line is the file's own or carries `‹hidden here›`; its file then has `hidden`. |
 | `workspace/team/stop` | Run | Stops the Run it names (`run`), once per key, with a reason that names the phone. `not-running` when that Run has ended. |
 
 A refusal the person can act on is a result, `{ problem, code }`, with a
@@ -290,7 +290,9 @@ is written out (`\n`, `\t`) before the name or between it and its colon.
 Losing the end of a line is nothing; sending the part of a value no pattern
 foresaw is the fault. One gap is known and stays: a value on the line after
 its name (a header's name at the end of one line and its value on the next)
-is not hidden by its name, only by its own shape if it has one.
+is not hidden by its name, only by its own shape if it has one. A line of a
+changed file is read by a rule of its own, with a mark in the line
+(`docs/data-boundaries.md`).
 
 The rules that could begin again at every word of a long run (an address, a
 name before `=` or `:`, a link's scheme, a link's credentials) are read in

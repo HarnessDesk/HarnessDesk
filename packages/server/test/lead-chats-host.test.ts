@@ -130,7 +130,7 @@ test('Resume after a silent turn that started and then stopped a chat says both,
   await controls.send({ idempotencyKey: 'first-person', text: 'Add a snake case helper, then cancel it' }); await controls.idle()
   await controls.resume({ expectedRevision: r.journal.state.seq }); await controls.idle()
   const words = JSON.stringify(sent[1])
-  assert.match(words, /already started 1 chat and stopped 1 chat/)
+  assert.match(words, /already started 1 chat and asked 1 chat to stop/)
   assert.doesNotMatch(words, /under way/)
 })
 

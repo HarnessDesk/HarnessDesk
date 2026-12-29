@@ -1,6 +1,6 @@
 import { carryOnAskedText, heldCards, pendingFlowCards, QUEUE_PAUSED, RUNTIME_NOT_ADDED, seatsBlockedByHand } from '@harnessdesk/client/views'
 import { QuietRuns, type QuietRunClock } from './quiet-runs.js'
-import { cutChild, cutTurn, cutWorkText, LATE_HELD, QUIT_HELD, UNWRITTEN_HELD } from './cut-turn.js'
+import { cutChild, cutTurn, cutWorkText, LATE_HELD, namedWork, PICTURE_HELD, QUIT_HELD, UNWRITTEN_HELD } from './cut-turn.js'
 import { ConsultAuthorityStore } from './consult-authority-store.js'
 import { LeadLifetime } from './lead/lifetime.js'
 import type { ComputerControl } from './computer-control.js'
@@ -80,6 +80,7 @@ import { readKeptTranscriptFile } from './kept-transcript.js'
 import { Storage } from './storage.js'
 import { SessionWorktrees } from './session-worktrees.js'
 import { StillRunning, type RunningRecord } from './still-running.js'
+import { leftByStop, outlastedTurn } from './stop-reach.js'
 import { WorktreesWithChats } from './worktree-chats.js'
 import { Walkthroughs } from './walkthrough.js'
 import { ReviewBase } from './review-base.js'
@@ -352,7 +353,7 @@ import { LibraryUpdates } from './library-updates.js'
 import { LibraryUsageReader } from './library-usage.js'
 import { McpConnectionTests } from './mcp-test.js'
 import type { Logger } from './log.js'
-import { SessionRegistry, judgedSettings, seatedSession, seatedSettings, withCutTasks, workOutlastsTurn, type SessionRecord } from './registry.js'
+import { SessionRegistry, hasQueuedContent, judgedSettings, seatedSession, seatedSettings, withCutTasks, workOutlastsTurn, type SessionRecord } from './registry.js'
 import { SendLaterAlarm } from './send-later.js'
 import { RootsJudge } from './roots-judge.js'
 import { savedWorkspaceBinding, savedWorkspaceFolder, StateStore, type ShellProjectIdentity, type WorkspaceRecord } from './state.js'
@@ -2641,7 +2642,7 @@ export class Host {
         cwd, before, message, this.#runtimes.get(seat.session.runtime)?.info.presentation.coAuthor ?? null, this.#commitCoAuthor(),
         this.#madeCheckout(seat),
       ),
-      strayed: (seat, left) => strayed(seat.checkout.cwd, this.#madeCheckout(seat), left),
+      strayed: (seat, left, named) => strayed(seat.checkout.cwd, this.#madeCheckout(seat), left, named),
       runCheck: (command, where, card) => this.#evidence.runFlowCheck(command, where, card),
       checkResults: (goal, card) => this.#evidence.checkResults(goal, card),
       assertCheckCleanup: (goal, card) => this.#evidence.assertFlowCheckCleanup(goal, card),
@@ -3287,7 +3288,7 @@ export class Host {
       cards: (goal: string) => this.#goalIntents(goal),
       leftovers: { stateDir: this.#state.directory, keepsWorktrees: () => archiveWorktreeOf(this.#state.state.preferences) === 'keep',
         inUse: (cwd, goal) => this.#sessionWorktrees.inUse(cwd, goal), branchLeft: cwd => this.#sessionWorktrees.branchLeft(cwd),
-        dropBranches: (root, common, branches) => this.#sessionWorktrees.dropLaneBranches(root, common, branches) },
+        dropBranches: (...asked) => this.#sessionWorktrees.dropLaneBranches(...asked) },
       holdBoard: (goal: string, reason: string) => this.#team.holdBoard(goal, reason),
       finish: (goal: string, operation: string) => this.#finishGoalOperation(goal, operation),
       clearWrap: (operation) => this.#clearGoalWrap(operation),
@@ -5309,6 +5310,20 @@ export class Host {
     return this.registry.all().filter((record) => this.#turnInFlight(record) || workOutlastsTurn(record)).length + this.startsInWindows() + this.#withoutTurn(this.#phoneWork?.startsUnderWay())
   }
 
+  /**
+   * What a quit ends for good, since no turn is there to go on with: background tasks and sub-agents by name, from every
+   * conversation, and how many conversations have nothing else going on. Null when there is none.
+   */
+  workLeftRunning(): { readonly chats: number; readonly work: string; readonly several: boolean } | null {
+    const left = this.registry.all().filter(workOutlastsTurn)
+    const names = left.flatMap((record) => {
+      const tasks = record.tasks.filter((task) => task.state === 'running').map((task) => task.label)
+      return [...new Set([...tasks, ...(record.live?.outlasting?.() ?? [])])]
+    })
+    if (left.length === 0) return null
+    return { chats: left.filter((record) => !this.#turnInFlight(record)).length, work: names.length > 0 ? namedWork(names) : 'A sub-agent', several: names.length > 1 }
+  }
+
   /** How many new chats a window is starting: no agent gets their first message once that window has closed. */
   startsInWindows(): number {
     return this.#withoutTurn(startsOnTheirWay(this.#state.directory))
@@ -5444,6 +5459,8 @@ export class Host {
    * go, because the next start would send it a second time. The caller puts it back and holds the queue (`#holdUnwritten`).
    */
   #handOver(record: SessionRecord, message: QueuedMessage): void {
+    // Queued with something in it, so what it had was a picture the disk no longer has.
+    if (!hasQueuedContent(message.input)) throw new Error(PICTURE_HELD)
     this.#handedOver.add(message.id)
     if (!this.#saveReplies(record) && this.#keepsReply(record, message)) throw new UnwrittenReplyError(UNWRITTEN_HELD)
   }
@@ -6070,10 +6087,9 @@ export class Host {
     adoptLeadIncidents(leadFiles)
     this.#leadChats = new LeadDeskChats({
       selected: () => project,
-      projects: async () => this.#phoneWorkView().openProjects(),
+      projects: () => this.#phoneWorkView().listedProjects(),
       folder: id => this.#leadChatFolder(id),
       checkout: id => this.#leadTestFolder(id),
-      realPath: path => this.#realPath(path),
       followed: () => watches.projects(),
       open: (project, lane) => new LeadChats({ project, lane, state: () => journal.state, slots: this.#leadSlots(journal), now: options.recovery?.now ?? Date.now, pacing,
       away: runtime => this.#leadAway([runtime]),
@@ -7448,7 +7464,7 @@ export class Host {
       }
       if (answering && answered) {
         // Bookkeeping for the phone after the answer went: a failure here never fails an answer that was given.
-        try { this.#phoneWork?.answeredElsewhere(answered.runtime, answered.sessionId, answering) }
+        try { this.#phoneWork?.answeredElsewhere(answered.runtime, answered.sessionId, answering, answered.decision) }
         catch (error) { this.#logger.warn('a phone could not be told an approval was answered', { error: error instanceof Error ? error.name : 'error' }) }
       }
       if (answered && reason !== undefined) {
@@ -15938,15 +15954,19 @@ export class Host {
             return
           }
           this.registry.queuedHold(record, sending.id)?.()
+          let taken = false
           const goes = (): string | undefined => {
             // Refused here for its permission, the message is still on the disk: only what goes is taken off.
             // The person's Resume counts for the message at the head as their Send now does, once; a resume by anything else leaves no mark.
             const handoff = this.#beginSegmentSend(record, current, scope, true, this.#ownResumes.delete(record) || explicit)
             this.#handOver(record, sending)
+            taken = true
             return handoff
           }
           // The first message after a switch of agents carries the packet: that it goes is written with it, or neither is.
-          const handoff = scope ? this.#sessionIndex.together(goes) : goes()
+          let handoff: string | undefined
+          try { handoff = scope ? this.#sessionIndex.together(goes) : goes() }
+          catch (error) { throw taken ? new UnwrittenReplyError(UNWRITTEN_HELD) : error }
           admit?.dispatchStarted?.()
           const pending = this.#markSendPending(record, true)
           releaseSend = pending.release
@@ -20691,6 +20711,7 @@ export class Host {
         const known = this.#runtimes.get(runtime)
         return known ? brandForRuntime(this.#infoOf(known)) : null
       },
+      answers: { of: (runtime, id) => this.#sessionIndex.answers(runtime, id), add: (runtime, id, answer) => this.#sessionIndex.addAnswer(runtime, id, answer) },
       isSeat: (runtime, id) => this.#phoneSeat(runtime, id),
       isOwn: (runtime, id, includeArchived) => this.#sessionIndex.isOwn(runtime, id, includeArchived),
       summary: (runtime, id) => {
@@ -20720,6 +20741,7 @@ export class Host {
         const queueKey = record && recordKey(record)
         return { turns: record ? [...record.running].map(String) : [], running: (record?.running.size ?? 0) > 0 || (queueKey !== undefined && this.#sendingNow.has(queueKey)) || !!retrying,
           deliveringReply: !!record && (this.#draining.has(recordKey(record)) || record.queue.messages.some(message => message.state === 'sending')),
+          ...(record ? { helpers: subagentsOutlastTurn(record.session), outlasted: outlastedTurn(record, this.#queueBusy(record)), left: leftByStop(record) } : {}),
           pending: record ? [...record.approvals.values()] : [], cwd: record?.session.cwd ?? null, queued: record?.queue.messages.length ?? 0, ...(record && (record.queue.messages.length || record.queue.unconfirmedSend) ? { queue: record.queue } : {}) }
       },
       respond: (params, admitReason) => this.#call('approval/respond', params, this.#context, admitReason),
@@ -20946,7 +20968,10 @@ export class Host {
         this.#pushQueue(record)
       },
       interrupt: async (params, effectStarted, admitCwd) => {
-        const over = () => params.turn !== undefined && !this.registry.get(params.runtime, params.sessionId)?.running.has(params.turn as TurnId)
+        const over = () => {
+          const held = this.registry.get(params.runtime, params.sessionId)
+          return params.turn !== undefined && (!held || !held.running.has(params.turn as TurnId) && outlastedTurn(held, this.#queueBusy(held)) !== params.turn)
+        }
         if (over()) return 'ended'
         this.#noteReach(params)
         const live = await this.#live(params)
@@ -20962,7 +20987,7 @@ export class Host {
         if (record) this.#personStopHolds(record)
         this.#browserTurnStopped(String(params.runtime), String(params.sessionId))
         this.options.computer?.engine.stop(JSON.stringify([String(params.runtime), String(params.sessionId)]))
-        if (record && record.running.size === 0 && !this.#sendingNow.has(recordKey(record))) return
+        if (record && record.running.size === 0 && !this.#sendingNow.has(recordKey(record)) && !subagentsOutlastTurn(record.session)) return
         await this.#interruptLive(params.runtime, live)
       },
       hasSecret: (text) => leadContainsSecret(text),

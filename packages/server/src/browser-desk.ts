@@ -116,7 +116,7 @@ const sessionsPage = shape<BrowserSessionsPage>({ items: list(deskItem), nextCur
 const hunk = shape<PhoneWorkFileChange['hunks'][number]>({
   header: str, lines: list(shape<PhoneWorkFileChange['hunks'][number]['lines'][number]>({ kind: word('context', 'add', 'remove'), number: num, text: str })),
 })
-const change = shape<PhoneWorkFileChange>({ path: str, added: num, removed: num, hunks: list(hunk) })
+const change = shape<PhoneWorkFileChange>({ path: str, added: num, removed: num, hunks: list(hunk), hidden: maybe(yes) })
 const step = shape<PhoneWorkStep>({
   id: str, kind: word('thought', 'read', 'todo', 'edit', 'run', 'search', 'agent'), title: str, detail: maybe(str), files: list(str), added: maybe(num), removed: maybe(num), failed: bool,
   command: maybe(str), output: list(str), exitCode: maybe(num), seconds: maybe(num), todos: list(shape<PhoneWorkStep['todos'][number]>({ text: str, done: bool, active: bool })),
@@ -150,8 +150,8 @@ const sessionPermission = shape<PhoneSessionPermission>({
   id: str, name: str, value: str, choices: list(shape<PhoneSessionPermission['choices'][number]>({ value: str, name: str, description: maybe(str), risky: maybe(yes) })),
 })
 const thread = shape<BrowserThread>({
-  id: str, title: str, project: maybe(str), agent: agent('model'), status: word('done', 'running', 'asksYou'), turn: maybe(str), turns: list(turn), questions: maybe(list(question)),
-  usedTokens: maybe(num),
+  id: str, title: str, project: maybe(str), worktree: maybe(yes), branch: maybe(str), agent: agent('model'), status: word('done', 'running', 'asksYou'), turn: maybe(str), turns: list(turn), questions: maybe(list(question)),
+  helpersOf: maybe(str), usedTokens: maybe(num),
   context: maybe(shape<{ readonly used: number; readonly size: number }>({ used: num, size: num })), historyPending: maybe(bool), leadChatHolder: maybe(word('lead', 'person')), teamSeat: maybe(yes),
   seatReplies: maybe(yes), permissions: maybe(list(sessionPermission)), model: maybe(shape<PhoneSessionModel>({ value: str, effort: maybe(effort), models: list(model) })), queue: maybe(queue),
 })

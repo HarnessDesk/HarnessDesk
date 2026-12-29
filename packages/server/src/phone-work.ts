@@ -8,20 +8,23 @@ import { PhoneCallError } from '@harnessdesk/phone-link'
 import type { DispatchAdmission, EffectStarted } from './dispatch-admission.js'
 import { brandKeyField, HOST_APPROVALS_OPTION_ID, NO_MODELS_AVAILABLE, openedNone, phonePermissionValues, validPhonePhotos } from '@harnessdesk/protocol'
 import type { BackgroundTask, FindingPage, FlowStoppedVia, FindingView, FindingDecisionRow, FindingRunView, PhoneActRefusal, PhoneFinding, PhoneTask } from '@harnessdesk/protocol'
-import type { LeadAutonomyView, LeadChatControl, LeadInbox, LeadWorkBoard, LeadWorkCard, PhoneLeadMemory, UserContent, ModelInfo, PhoneAgentChoice, PhoneAgentModels, PhoneModelChoice, PhonePermissionControl, PhoneRunNeed, PhoneTeamRunLight, PhoneSessionModel, PhoneSessionPermission, PhoneStartDefaults, PhoneTeamRun, PhoneWorkItem, SessionQueue } from '@harnessdesk/protocol'
+import type { LeadAutonomyView, LeadChatControl, LeadDeskSummary, LeadInbox, LeadWorkBoard, LeadWorkCard, PhoneLeadMemory, UserContent, ModelInfo, PhoneAgentChoice, PhoneAgentModels, PhoneModelChoice, PhonePermissionControl, PhoneRunNeed, PhoneTeamRunLight, PhoneSessionModel, PhoneSessionPermission, PhoneStartDefaults, PhoneTeamRun, PhoneWorkItem, SessionQueue } from '@harnessdesk/protocol'
 import { LEAD_MEMORY_LIMITS, LEAD_RULE_LIMITS } from '@harnessdesk/protocol'
 import {
-  findOption, leadTeamKey, leadWorkWaiting, recommendedOptionValues, refuseOptionValue, runtimeId, sessionId as makeSessionId, sessionKey, wireCodeOf, type ConfigOption, type OptionValue, type Approval, type HostParams, type HostResult, type PhoneActProblem, type PhoneApprovalState, type PhoneDeviceKind, type PhoneWorkCapabilities, type PhoneWorkSnapshot,
+  findOption, leadTeamKey, leadWorkWaiting, recommendedOptionValues, refuseOptionValue, runtimeId, sessionId as makeSessionId, sessionKey, wireCodeOf, type ConfigOption, type OptionValue, type Approval, type ApprovalDecision, type HostParams, type HostResult, type PhoneActProblem, type PhoneApprovalState, type PhoneDeviceKind, type PhoneWorkCapabilities, type PhoneWorkSnapshot,
   type PhoneWorkThread, type RuntimeId, type Session, type SessionId, type SessionKey, type SessionSummary,
 } from '@harnessdesk/protocol'
-import { assessApproval, buildThread, checkoutChanges, questionCard, phoneApprovalId, phoneQueue, phoneTurnId, type Assessment, type PhoneApprovalTurn, type ThreadContext } from './phone-thread.js'
+import { answeredQuestion, assessApproval, buildThread, checkoutChanges, questionCard, phoneApprovalId, phoneQueue, phoneTurnId, type AnsweredQuestion, type Assessment, type PhoneApprovalTurn, type ThreadContext } from './phone-thread.js'
 import { fallbackValue } from './option-fallback.js'
+import { stillWorksLine, type LeftByStop } from './stop-reach.js'
 import { cleanedOnce, folderName, phoneAppliesAtDesk, phoneProposalLine, phoneSecretName, scrub, scrubAnswer, scrubBrief, scrubName, scrubStrict, scrubText, scrubTextStrict, scrubWords, tidyText } from './phone-redact.js'
 import { HomeFileReadError } from './home-file.js'
 import { isShellProjectIdentity } from './shell-project.js'
 import { isManagedChatFolder } from './chats.js'
-import { canonicalPath, sameCanonicalPath } from './path-identity.js'
+import { canonicalPath, sameCanonicalPath, worktreePathWithin } from './path-identity.js'
 import { samePath } from './worktree.js'
+import { folderPlace } from './folder-place.js'
+import type { LeadListedProject } from './lead/chats-desk.js'
 import type { AssistantProjects } from './assistant-device.js'
 import type { CarefulHold } from './careful-change.js'
 import type { StateStore } from './state.js'
@@ -221,8 +224,12 @@ export interface PhoneWorkPorts {
   readonly summary: (runtime: RuntimeId, id: SessionId) => SessionSummary | null
   /** Scoped callers validate the same raw transcript's cwd before display-path normalization. */
   readonly read: (runtime: RuntimeId, id: SessionId, admitCwd?: DispatchAdmission<string>) => Promise<Session>
-  /** What this host holds of a conversation right now. `turns` are the ones that run, by the agent's own ids, newest last. */
-  readonly live: (runtime: RuntimeId, id: SessionId) => { readonly running: boolean; readonly turns?: readonly string[]; readonly deliveringReply?: boolean; readonly pending: readonly Approval[]; readonly cwd: string | null; readonly queued?: number; readonly queue?: SessionQueue }
+  /**
+   * What this host holds of a conversation right now. `turns` are the ones that run, by the agent's own ids, newest last.
+   * `helpers` says its turn is over and sub-agents Stop reaches still work, `outlasted` names that turn while nothing
+   * newer has begun, and `left` is what a Stop leaves at work.
+   */
+  readonly live: (runtime: RuntimeId, id: SessionId) => { readonly running: boolean; readonly turns?: readonly string[]; readonly deliveringReply?: boolean; readonly helpers?: boolean; readonly outlasted?: string; readonly left?: LeftByStop; readonly pending: readonly Approval[]; readonly cwd: string | null; readonly queued?: number; readonly queue?: SessionQueue }
   readonly respond: (params: HostParams<'approval/respond'>, admitReason?: EffectStarted) => Promise<void | HostResult<'approval/respond'>>
   /** The ids of a conversation's requests that its agent stopped waiting on, by the agent's own names. */
   readonly expired?: (runtime: RuntimeId, id: SessionId) => readonly string[]
@@ -303,6 +310,8 @@ export interface PhoneWorkPorts {
   readonly leadHolds?: (runtime: RuntimeId, id: SessionId) => boolean
   /** Whether a piece of text could hold a secret. */
   readonly hasSecret: (text: string) => boolean
+  /** The questions the person answered in a conversation, which the desk keeps with it. */
+  readonly answers?: { readonly of: (runtime: RuntimeId, id: SessionId) => readonly AnsweredQuestion[]; readonly add: (runtime: RuntimeId, id: SessionId, answer: AnsweredQuestion) => void }
   /** The folder the desk's index ties a conversation to: a kept transcript may not carry it. */
   readonly folder?: (runtime: RuntimeId, id: SessionId) => Pick<Session, 'cwd' | 'folderBinding'> | null
   readonly now: () => number
@@ -366,7 +375,6 @@ const PICKED_KEPT = 8
 /** The longest agent id a phone start can name (the wire's own bound). */
 const AGENT_ID = 120
 const REMEMBER_DECISIONS = 200
-const SHOW_DECISIONS = 20
 const DECISION_TTL = 24 * 60 * 60 * 1000
 
 /** A refusal the phone shows as it is. */
@@ -384,8 +392,10 @@ const withTreeLeft = (why: string): string => `${why}${/[.!?…]$/.test(why) ? '
 
 const refuse = (message: string): never => { throw new PhoneWorkRefusal(message) }
 
-/** Wire codes a phone acts on that survive the phone's refusal wrapper; everything else stays `methodFailed`. */
-const PHONE_KEPT_CODES: ReadonlySet<string> = new Set(['historyUnavailable', 'sessionBusy', NO_MODELS_AVAILABLE])
+/** Wire codes that survive the phone's refusal wrapper: the ones a phone acts on, and the ones that tell the Lead, whose
+ * chats go through here too, what the person decided. Everything else stays `methodFailed`. */
+const PHONE_KEPT_CODES: ReadonlySet<string> = new Set(['historyUnavailable', 'sessionBusy', NO_MODELS_AVAILABLE,
+  'leadChatHeld', 'leadChatDeclined', 'leadAnswerNeeded', 'leadPlanNotApproved'])
 
 /** A refusal with a code the phone can act on, its sentence already in product words. */
 const refuseWith = (code: string, message: string): never => { throw Object.assign(new PhoneWorkRefusal(message), { wireCode: code }) }
@@ -918,12 +928,28 @@ export const phoneFindings = (rows: readonly FindingDecisionRow[], waiting: Read
     }
   }).sort((a, b) => Number(Boolean(b.waits)) - Number(Boolean(a.waits)) || Number(b.blocking && b.state === 'open') - Number(a.blocking && a.state === 'open') || Number(b.state === 'open') - Number(a.state === 'open'))
 
+/** The start of every branch the desk makes for a worktree. */
+const DESK_BRANCH = 'harnessdesk/'
+
+/**
+ * That a conversation works in a linked worktree, and the branch it was made on, from what the desk already keeps: no
+ * Git is read for it. The name is cleaned as any text is, and one that cleaning changes is left out: part of a name
+ * names no branch. The desk's own prefix is set aside for that, since with it most names it makes are as long as a key.
+ */
+const worktreeFacts = (summary: SessionSummary | null, session: Pick<Session, 'cwd' | 'git'>): Pick<PhoneWorkThread, 'worktree' | 'branch'> => {
+  if (!summary?.repo?.worktree) return {}
+  const own = summary.worktree && worktreePathWithin(summary.worktree.path, session.cwd) ? summary.worktree : undefined
+  const branch = own ? own.branch : summary.git?.branch ?? session.git?.branch
+  const name = branch?.startsWith(DESK_BRANCH) ? branch.slice(DESK_BRANCH.length) : branch
+  return { worktree: true, ...(branch && name && scrub(name) === name ? { branch } : {}) }
+}
+
 export class PhoneWork {
   /** The looks a phone took at running a check again, by phone and key: the desk's token stays here. */
   readonly #checkLooks = new Map<string, { readonly team: string; readonly check: string; readonly run: string; readonly card: number; readonly token: string; readonly expiresAt: number }>()
   readonly #ports: PhoneWorkPorts
   /** What the phone answered lately, so a thread read after the answer still shows it. In memory only. */
-  readonly #decided = new Map<string, { turn: PhoneApprovalTurn; turnId?: string; session: string; at: number }>()
+  readonly #decided = new Map<string, { turn: PhoneApprovalTurn; turnId?: string; itemId?: string; session: string; at: number }>()
   /** Approvals this phone door is answering right now, by session and approval. */
   readonly #answering = new Set<string>()
 
@@ -976,6 +1002,15 @@ export class PhoneWork {
   /** The person's open projects by the name a call may use, each name one folder. */
   openProjects(): readonly { readonly name: string; readonly root: string }[] {
     return [...this.#projectNames()].flatMap(([name, roots]) => roots.length === 1 ? [{ name, root: roots[0]! }] : [])
+  }
+  /** The same projects with where each folder is now, asked of the disk within a deadline (`folderPlace`). */
+  async listedProjects(): Promise<readonly LeadListedProject[]> {
+    return Promise.all(this.openProjects().map(async ({ name, root }) => { const { state, path } = await folderPlace(root); return { name, root: path, state } }))
+  }
+  /** A desk summary as the Lead reads it: a folder that is gone is no project, so its name is not one a call may use. */
+  async offeredProjects(summary: LeadDeskSummary): Promise<LeadDeskSummary> {
+    const gone = new Set((await this.listedProjects()).filter(one => one.state === 'gone').map(one => one.name))
+    return { ...summary, open: (summary.open ?? []).filter(name => !gone.has(name)) }
   }
   /** The one folder a project's name means for a call that starts in it, or why it means none. */
   #folderOf(project: string): string {
@@ -1291,9 +1326,8 @@ export class PhoneWork {
     const now = this.#ports.now()
     const decided = [...this.#decided.values()]
       .filter(one => one.session === key && now - one.at < DECISION_TTL)
-      .slice(-SHOW_DECISIONS)
       .filter(one => !live.pending.some(approval => String(approval.id) === one.turn.id))
-      .map(one => ({ turn: one.turn, ...(one.turnId !== undefined ? { turnId: one.turnId } : {}) }))
+      .map(({ turn, turnId, itemId }) => ({ turn, turnId, itemId }))
     const control = await this.#ports.chatControl?.(key, read.cwd)
     const { seat } = this.#target(params.id, true, true)
     // Only what the desk already holds: reading a conversation never opens it, and an archived one is not offered.
@@ -1317,8 +1351,9 @@ export class PhoneWork {
       ...(queue ? { queue } : {}),
       // For what a phone sends back; the Lead reads this projection too, and its own stops name no turn.
       ...(showAnswerRoutes && live.turns?.length ? { turn: phoneTurnId(live.turns.at(-1)!) } : {}),
+      ...(showAnswerRoutes && live.outlasted !== undefined ? { helpersOf: phoneTurnId(live.outlasted) } : {}),
       id: key, session: read, running: live.running, pending: live.pending,
-      project: summary?.repo ? folderName(summary.repo.root) : this.#openedProject(read.cwd), title: summary?.title, opening: summary?.preview, decided,
+      project: summary?.repo ? folderName(summary.repo.root) : this.#openedProject(read.cwd), place: worktreeFacts(summary, read), title: summary?.title, opening: summary?.preview, decided, answers: this.#ports.answers?.of(runtime, session),
     }, this.#context(runtime))
     return seat ? { ...thread, teamSeat: true, seatReplies: true } : thread
   }
@@ -2299,23 +2334,38 @@ export class PhoneWork {
     return this.#ports.live(runtime, session).turns?.find(turn => phoneTurnId(turn) === named) ?? null
   }
 
+  /** The same, for a Stop: a turn that is over still has something to stop while the sub-agents it left work. */
+  #turnToStop(runtime: RuntimeId, session: SessionId, named: string | undefined): string | null | undefined {
+    const turn = this.#runningTurn(runtime, session, named)
+    if (turn !== null) return turn
+    const { outlasted } = this.#ports.live(runtime, session)
+    return outlasted !== undefined && phoneTurnId(outlasted) === named ? outlasted : null
+  }
+
   async stop(params: HostParams<'workspace/stop'>, admit?: () => Promise<void>, effectStarted?: () => void, admitCwd?: DispatchAdmission<string>): Promise<HostResult<'workspace/stop'>> {
     const { runtime, session } = this.#target(params.id)
     // For the turn the person saw. One that is over stops nothing: not what runs now, and no wait to try again either.
-    const turn = this.#runningTurn(runtime, session, params.turn)
+    const turn = this.#turnToStop(runtime, session, params.turn)
     if (turn === null) return { ended: true }
     let cancelledRecovery = false
     if (this.#ports.cancelRecovery) { await admit?.(); cancelledRecovery = await this.#ports.cancelRecovery(params.id) }
     const live = this.#ports.live(runtime, session)
-    if (turn !== undefined && this.#runningTurn(runtime, session, params.turn) === null) return { ended: true }
-    if (!live.running && !live.deliveringReply && cancelledRecovery) return live.queued ? { queued: true } : {}
+    if (turn !== undefined && this.#turnToStop(runtime, session, params.turn) === null) return { ended: true }
+    const works = live.running || live.deliveringReply || live.helpers
+    if (!works && cancelledRecovery) return this.#afterStop(runtime, session)
     if (!this.#ports.canInterrupt(runtime)) return refuse('This agent cannot stop a session from the phone.')
-    if (!live.running && !live.deliveringReply) return live.queued ? { queued: true } : {}
+    if (!works) return { ...this.#afterStop(runtime, session), nothingStopped: true }
     await admit?.()
     this.#target(params.id)
     const stopped = await guarded(() => this.#ports.interrupt({ runtime, sessionId: session, ...(turn !== undefined ? { turn } : {}) }, effectStarted, admitCwd))
     if (stopped === 'ended') return { ended: true }
-    return this.#ports.live(runtime, session).queued ? { queued: true } : {}
+    return this.#afterStop(runtime, session)
+  }
+
+  /** What a Stop answers beside whether it stopped something: that replies wait, and what still works. */
+  #afterStop(runtime: RuntimeId, session: SessionId): { queued?: true; stillWorks?: string } {
+    const { queued, left } = this.#ports.live(runtime, session), stillWorks = left && stillWorksLine(left)
+    return { ...(queued ? { queued: true } : {}), ...(stillWorks ? { stillWorks } : {}) }
   }
 
   /**
@@ -2448,7 +2498,7 @@ export class PhoneWork {
         throw error
       }))
       if (receipt?.outcome === 'expired') return ranOut()
-      this.#remember(key, { ...assessed.turn, state, decidedAt: this.#ports.now() }, approval.turnId === undefined ? undefined : String(approval.turnId))
+      this.#remember(key, { ...assessed.turn, state, decidedAt: this.#ports.now() }, approval)
       return receipt?.outcome === 'reasonUnsent' ? { unsentReason: true } : {}
     } finally { this.#answering.delete(own) }
   }
@@ -2465,18 +2515,26 @@ export class PhoneWork {
    * An approval of one of the person's own sessions was answered on the desk (the window, the Lead, anything but this
    * phone's own answer). The thread keeps it as answered, with no word of which way: the step under it says what ran.
    * Without this the card a phone had open simply left, and nothing said the question had been dealt with.
+   *
+   * A question the agent asked is kept with what the person chose, whichever door the answer came through.
    */
-  answeredElsewhere(runtime: RuntimeId, session: SessionId, approval: Approval): void {
+  answeredElsewhere(runtime: RuntimeId, session: SessionId, approval: Approval, decision?: ApprovalDecision): void {
+    if (approval.type === 'userInput') {
+      if (!decision || !(this.#ports.isOwn(runtime, session, true) || this.#ports.isSeat?.(runtime, session))) return
+      const answer = answeredQuestion(approval, decision, this.#ports.now(), this.#ports.hasSecret)
+      if (answer) this.#ports.answers?.add(runtime, session, answer)
+      return
+    }
     const key = `${runtime}:${session}`
     if (this.#answering.has(`${key}\u0000${String(approval.id)}`) || !this.#ports.isOwn(runtime, session, true)) return
     const assessed = assessApproval(approval, this.#ports.live(runtime, session).cwd, this.#context(runtime), 'answered')
-    if (assessed) this.#remember(key, { ...assessed.turn, decidedAt: this.#ports.now() }, approval.turnId === undefined ? undefined : String(approval.turnId))
+    if (assessed) this.#remember(key, { ...assessed.turn, decidedAt: this.#ports.now() }, approval)
   }
 
-  #remember(session: string, turn: PhoneApprovalTurn, turnId?: string): void {
+  #remember(session: string, turn: PhoneApprovalTurn, { turnId, itemId }: Approval): void {
     const id = `${session}\u0000${turn.id}`
     this.#decided.delete(id)
-    this.#decided.set(id, { turn, ...(turnId !== undefined ? { turnId } : {}), session, at: this.#ports.now() })
+    this.#decided.set(id, { turn, ...(turnId !== undefined ? { turnId: String(turnId) } : {}), ...(itemId !== undefined ? { itemId: String(itemId) } : {}), session, at: this.#ports.now() })
     while (this.#decided.size > REMEMBER_DECISIONS) this.#decided.delete(this.#decided.keys().next().value!)
   }
 }

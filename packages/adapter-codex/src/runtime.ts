@@ -518,7 +518,7 @@ export class CodexRuntime implements AgentRuntime {
           const stoppedCommands = seen.method === 'turn/completed' && seen.params.turn.status === 'interrupted'
             ? this.#sessions.get(seen.params.threadId)?.commandsAtInterrupt(seen.params.turn.id)
             : undefined
-          this.#track(seen)
+          this.#track(seen, stoppedCommands)
           const childrenMoved = this.#noteChildWork(seen)
           for (const event of mapNotification(seen, this.#id)) {
             const ended = event.type === 'turn/completed' && stoppedCommands?.length
@@ -2027,7 +2027,7 @@ export class CodexRuntime implements AgentRuntime {
    * which turn is live (needed by steer and interrupt), and which diffs belong
    * to which file-change item (needed when an approval for it arrives later).
    */
-  #track(notification: CodexProtocol.ServerNotification): void {
+  #track(notification: CodexProtocol.ServerNotification, stoppedCommands?: readonly string[]): void {
     switch (notification.method) {
       case 'thread/started': {
         const { id, parentThreadId } = notification.params.thread
@@ -2077,7 +2077,7 @@ export class CodexRuntime implements AgentRuntime {
           if (call.thread === notification.params.threadId && call.turn === notification.params.turn.id) call.controller.abort()
         }
         this.#sessions.get(notification.params.threadId)?.noteTurnEnded(notification.params.turn.id)
-        this.tasks.noteTurnEnded(notification.params.threadId)
+        this.tasks.noteTurnEnded(notification.params.threadId, stoppedCommands)
         // A stopped turn's open permission requests close with it, before the turn's own end is told; its questions stay.
         this.#approvals.endTurn(notification.params.threadId, notification.params.turn.id)
         return

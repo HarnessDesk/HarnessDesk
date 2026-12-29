@@ -1,11 +1,13 @@
 import type { DatabaseSync, StatementSync } from 'node:sqlite'
 
 import { sameWorkspaceFolderIdentity, browserProfileStorageName, hasEveryWord, meaningfulWords, sessionIndexCompare, sessionBrowserProfile, sessionIndexCursorOf, sessionLabel, type HistoryImportState, type HistorySummary, type HostParams, type HostResult, type Page, type RepoInfo, type RuntimeId, type SessionId, type SessionSummary, type WorkspaceFolderBinding, type WorktreeChat } from '@harnessdesk/protocol'
-import { arrayOf, isBoolean, isNumber, isString, literalUnion, optional, optionalNullable, shape, tryParse, userContentValidator, type SessionQueue } from '@harnessdesk/protocol'
+import { arrayOf, isBoolean, isNumber, isString, literalUnion, optional, optionalNullable, shape, revisedQueued, tryParse, userContentValidator, type SessionQueue, type UserContent } from '@harnessdesk/protocol'
 
-import { dropSessionBody, openSessionDatabase } from './session-database.js'
+import { PICTURE_HELD } from './cut-turn.js'
+import { answersKey, dropSessionBody, openSessionDatabase } from './session-database.js'
 
 import { ConversationSegments, type CarriedGrant } from './conversation-segments.js'
+import type { AnsweredQuestion } from './phone-thread.js'
 import { seedSummaries } from './session-index-seed.js'
 import { worktreePathKey, worktreePathWithin } from './path-identity.js'
 
@@ -91,6 +93,8 @@ interface PendingFacts { title?: string | null; archived?: boolean | null; teamI
 const pendingKey = (runtime: RuntimeId, id: SessionId): string => `pending:${JSON.stringify([runtime, id])}`
 const startCommitKey = (runtime: RuntimeId, id: SessionId): string => `start-commit:${JSON.stringify([runtime, id])}`
 const placeKey = (runtime: RuntimeId, id: SessionId): string => `worktree-place:${JSON.stringify([runtime, id])}`
+/** How many answered questions are kept with a conversation, the newest. */
+const ANSWERS_KEPT = 100
 /** A conversation that went on without its own worktree: what its window says of that, and what its agent has still to be told. */
 export interface WorktreePlace { readonly warning: string | null; readonly tell: string | null }
 const removalOriginKey = (runtime: RuntimeId, id: SessionId): string => `removed-origin:${JSON.stringify([runtime, id])}`
@@ -295,7 +299,12 @@ export class SessionIndex {
   #transaction<T>(write: () => T): T {
     this.#db.exec('BEGIN IMMEDIATE')
     try { const result = write(); this.#db.exec('COMMIT'); return result }
-    catch (error) { this.#db.exec('ROLLBACK'); throw error }
+    catch (error) { this.#takeBack('ROLLBACK'); throw error }
+  }
+
+  /** SQLite may have ended the transaction itself, as it does on a full disk. Then this has nothing to undo, and the first error is the one to tell. */
+  #takeBack(sql: string): void {
+    try { this.#db.exec(sql) } catch { /* Undone already. */ }
   }
 
   #row(runtime: RuntimeId, id: SessionId): Row | undefined { return this.#get.get(runtime, id) as Row | undefined }
@@ -827,6 +836,7 @@ export class SessionIndex {
         this.#clearFacts(row.runtime, row.id)
         this.forgetStartCommit(row.runtime, row.id)
         this.setWorktreePlace(row.runtime, row.id, null)
+        this.#forgetAnswers(row.runtime, row.id)
       }
       this.#db.prepare('DELETE FROM imports WHERE runtime=?').run(runtime)
       return rows
@@ -924,6 +934,7 @@ export class SessionIndex {
     this.setPinned(runtime, id, false)
     this.forgetStartCommit(runtime, id)
     this.setWorktreePlace(runtime, id, null)
+    this.#forgetAnswers(runtime, id)
     this.#db.prepare('DELETE FROM brief_runs WHERE runtime=? AND id=?').run(runtime, id)
     // What limited the conversation, and the helpers it started, are gone with it: a removal keeps them, as it can be undone.
     return this.conversations.forget(runtime, id, carry)
@@ -1053,7 +1064,8 @@ export class SessionIndex {
       return { ...part, url: key }
     }) }))
     const kept = { ...queue, messages, ...(held.length > 0 ? { held } : {}) }
-    // A savepoint, because a quit writes every queue in one transaction (`together`).
+    // A savepoint, because a quit writes every queue in one transaction (`together`). Alone it is the transaction itself.
+    const alone = !this.#db.isTransaction
     this.#db.exec('SAVEPOINT replies')
     try {
       this.#db.prepare(`INSERT INTO paused_replies(runtime,id,queue) VALUES(?,?,?)
@@ -1065,23 +1077,33 @@ export class SessionIndex {
       for (const [key, url] of pictures) this.#db.prepare('INSERT INTO paused_pictures(runtime,id,key,url) VALUES(?,?,?,?)').run(runtime, id, key, url)
       this.#db.exec('RELEASE replies')
     } catch (error) {
-      this.#db.exec('ROLLBACK TO replies; RELEASE replies')
+      this.#takeBack(alone ? 'ROLLBACK' : 'ROLLBACK TO replies; RELEASE replies')
       throw error
     }
   }
 
-  /** A kept queue with its pictures in their places again. One whose picture is gone is damaged. */
+  /**
+   * A kept queue with its pictures in their places again. A message whose picture is gone comes back without it, held, and
+   * the queue with it: only the person can say whether what is left is still worth sending.
+   */
   #withPictures(runtime: RuntimeId, id: SessionId, stored: unknown): unknown {
     const kept = (stored as { readonly withPictures?: SessionQueue } | null)?.withPictures
     if (!kept) return stored
     const urls = new Map(this.#db.prepare('SELECT key,url FROM paused_pictures WHERE runtime=? AND id=?').all(runtime, id)
       .map(row => [String(row['key']), String(row['url'])]))
-    return { ...kept, messages: kept.messages.map(message => ({ ...message, input: message.input.map(part => {
-      if (part.type !== 'image' || !part.url.startsWith(PICTURE_KEY)) return part
-      const url = urls.get(part.url)
-      if (url === undefined) throw new Error('A picture of a waiting reply is missing.')
-      return { ...part, url }
-    }) })) }
+    let lost = false
+    const messages = kept.messages.map(message => {
+      const input = message.input.flatMap((part): UserContent[] => {
+        if (part.type !== 'image' || !part.url.startsWith(PICTURE_KEY)) return [part]
+        const url = urls.get(part.url)
+        return url === undefined ? [] : [{ ...part, url }]
+      })
+      if (input.length === message.input.length) return { ...message, input }
+      lost = true
+      // Changed, so under a new number: the pictures that are left stand in other places, and a press for the whole is late.
+      return revisedQueued({ ...message, input, held: PICTURE_HELD })
+    })
+    return { ...kept, messages, ...(lost && !kept.unconfirmedSend ? { status: 'paused', reason: PICTURE_HELD } : {}) }
   }
 
   /** What is kept, for a start to put back. A conversation that was removed took its replies with it. */
@@ -1182,6 +1204,21 @@ export class SessionIndex {
   setWorktreePlace(runtime: RuntimeId, id: SessionId, place: WorktreePlace | null): void {
     if (place) this.#db.prepare('INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(placeKey(runtime, id), JSON.stringify(place))
     else this.#db.prepare('DELETE FROM meta WHERE key=?').run(placeKey(runtime, id))
+  }
+
+  /** The questions the person answered in a conversation, oldest first: what the agent's own history says of them is the agent's to word. */
+  answers(runtime: RuntimeId, id: SessionId): readonly AnsweredQuestion[] {
+    const row = this.#db.prepare('SELECT value FROM meta WHERE key=?').get(answersKey(runtime, id))
+    return row ? JSON.parse(String(row.value)) as AnsweredQuestion[] : []
+  }
+
+  addAnswer(runtime: RuntimeId, id: SessionId, answer: AnsweredQuestion): void {
+    this.#db.prepare('INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value')
+      .run(answersKey(runtime, id), JSON.stringify([...this.answers(runtime, id), answer].slice(-ANSWERS_KEPT)))
+  }
+
+  #forgetAnswers(runtime: RuntimeId, id: SessionId): void {
+    this.#db.prepare('DELETE FROM meta WHERE key=?').run(answersKey(runtime, id))
   }
 
   /** A run identifies one accepted turn. The brief and answer stay in the conversation transcript. */

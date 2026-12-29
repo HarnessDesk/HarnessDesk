@@ -403,7 +403,7 @@ export class SessionWorktrees {
    * at all that are left in that same turn, and it is tried once more if it still may go.
    */
   async dropLaneBranches(root: string, common: string, branches: readonly BranchGrounds[],
-    again: (left: ReadonlySet<string>) => Promise<readonly BranchGrounds[]> = async () => []): Promise<ReadonlySet<string>> {
+    again: (left: ReadonlySet<string>) => Promise<readonly BranchGrounds[]>): Promise<ReadonlySet<string>> {
     const gone = new Set<string>(), left = new Set(branches.map(({ name }) => name)), off = await gitCommandsOff(root)
     let may = branches
     for (const { name } of branches) {

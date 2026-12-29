@@ -159,6 +159,16 @@ it('shows complete permission details for every file and keeps the command verba
   expect(container.querySelector('[data-slot="approval-code"]')?.textContent).toBe('git status')
 })
 
+it('opens a command too long to show at once', () => {
+  mount({ ...boardApproval('Edit src/a.ts', SESSION_SET), facts: [
+    { label: 'File', value: '/sample/work/src/a.ts' },
+    { label: 'Command', value: 'node tool.js \u2026', full: 'node tool.js --to the-end' },
+  ] })
+  const toggle = [...container.querySelectorAll('button')].find(button => button.textContent === 'Show the full value')!
+  act(() => toggle.click())
+  expect(container.querySelector('[data-slot="approval-code"]')?.textContent).toBe('node tool.js --to the-end')
+})
+
 it('keeps a server-wide grant under its own explicit label, so it never reads like the one-tool grant', () => {
   mount(boardApproval(BOARD_TITLE, SESSION_SET), geminiInfo)
   const labels = labelsOf()

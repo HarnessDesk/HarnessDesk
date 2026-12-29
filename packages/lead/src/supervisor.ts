@@ -10,6 +10,7 @@ import { LeadBudgetAdmissionRefused } from './budget.js'
 import { stripLeadOutput } from './envelope.js'
 import type { LeadPermissionCall } from './permissions.js'
 import type { LeadResolvedTool } from './tools.js'
+import { isLeadProjectRefusal } from './project-refusals.js'
 import type { LeadAcceptanceEvidence } from './acceptance.js'
 import type { LeadWithheldPiece } from './credential-screen.js'
 import { LEAD_PROVIDER_REPLIES, type LeadMessagesRequest, type LeadMessagesResult, type MessagesPrice, type MessagesHttpResponse, type MessagesText, type MessagesTurn } from './messages-types.js'
@@ -438,6 +439,8 @@ export class LeadSupervisor {
       void promise.finally(() => running.journalWork.delete(promise)).catch(() => {})
       return promise
     }
+    // True while the host finds what a call is about, before anything is decided on it.
+    let resolving = operation === 'resolveTool'
     try {
       if (!leadRpcArgsFit(operation, args.length)) throw error('protocol')
       let value: unknown = null
@@ -468,7 +471,9 @@ export class LeadSupervisor {
           ipcObject(input, ['id', 'request', 'context', ...(Object.hasOwn(input, 'stepId') ? ['stepId'] : []), ...(Object.hasOwn(input, 'predecessor') ? ['predecessor'] : [])])
           const request = ipcObject(input.request)
           const call = callFrom({ method: request.method, params: request.params })
+          resolving = true
           const scope = await this.options.resolveTool(call)
+          resolving = false
           // The child sends the call its resolution returned, so a handle never reaches execution: one that does is a
           // child that skipped the host's resolution.
           if (scope.call !== undefined) throw error('protocol')
@@ -590,7 +595,9 @@ export class LeadSupervisor {
       const coded = operation === 'offerCard' && (code === 'lead-card-too-large' || code === 'lead-card-stale') ? code
         : operation === 'freezePlan' && (code === 'lead-plan-unseatable' || code === 'lead-plan-not-independent') ? code
         // A handle the desk does not hold is the model's mistake, told back to it, never a broken child.
-        : operation === 'resolveTool' && (code === 'lead-chat-unknown' || code === 'lead-project-unknown') ? code : null
+        : operation === 'resolveTool' && code === 'lead-chat-unknown' ? code
+        // A project the desk does not take this call to: its folder can go between the first look and the call itself.
+        : resolving && isLeadProjectRefusal(code) ? code : null
       if (coded) {
         if (!running.exited) write(running, { type: 'reply', id, ok: false, value: coded, state: journal.state })
         return

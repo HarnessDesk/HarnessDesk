@@ -249,7 +249,7 @@ const PermissionBody = ({ approval, hideSummary = false, sentences, home, projec
       const value = sanitizeText(fact.value), label = sanitizeText(fact.label)
       // A plugin step's fact is keyed by its argument's own name: two that read alike are still two.
       const key = fact.key ? `key:${fact.key}` : `label:${fact.label}`
-      if (approval.asks !== 'action' && fact.label === 'Command') return <ApprovalCode key={key}>{value}</ApprovalCode>
+      if (approval.asks !== 'action' && fact.label === 'Command' && fact.full === undefined) return <ApprovalCode key={key}>{value}</ApprovalCode>
       if (fact.label === 'Expression' && approval.browser?.kind === 'browser') {
         return <div key={key}><ApprovalReason>{label}</ApprovalReason><ApprovalCode>{value}</ApprovalCode></div>
       }

@@ -1,23 +1,25 @@
 import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
-import type { LeadPermissionCall } from '@harnessdesk/lead'
+import { LeadProjectRefusedError, type LeadPermissionCall } from '@harnessdesk/lead'
 import { runtimeId, sessionId, type HostParams, type HostResult, type LeadProject, type RuntimeId, type SessionId, type Turn } from '@harnessdesk/protocol'
 import { leadProjectOf } from './assembly.js'
+import { folderPlace, type FolderPlace } from '../folder-place.js'
 import { LeadChatLane, type LeadChatActivity, type LeadChats } from './chats.js'
 
-/** One of the person's open projects, by the name the Lead calls it. */
-export interface LeadOpenProject { readonly name: string; readonly root: string }
+/** One of the person's projects, by the name the Lead calls it, and where its folder is now (`FolderPlace`). */
+export interface LeadListedProject { readonly name: string; readonly root: string; readonly state: FolderPlace['state'] }
 
 export interface LeadDeskChatsPorts {
   /** Where work goes when nobody names a project. Read at each use: a repeat or a trigger may move it. */
   readonly selected: () => LeadProject
-  /** The person's open projects, each name one real folder. */
-  readonly projects: () => Promise<readonly LeadOpenProject[]>
+  /** The person's list of projects, each name one real folder, the ones that are gone or do not answer included. */
+  readonly projects: () => Promise<readonly LeadListedProject[]>
   /** The folder a chat belongs to: its own, or the checkout a test of it was made from. */
   readonly folder: (id: string) => string | null
   /** The folder a chat really works in, when that is not the project's: the checkout of a test. */
   readonly checkout?: (id: string) => string | null
-  readonly realPath: (path: string) => Promise<string>
+  /** Where a folder is now, within a deadline: `folderPlace`, unless a test has a disk of its own. */
+  readonly place?: (path: string) => Promise<FolderPlace>
   /** The projects whose chats the Lead followed before a restart. */
   readonly followed: () => Promise<readonly string[]>
   readonly open: (project: LeadProject, lane: LeadChatLane) => LeadChats
@@ -36,7 +38,8 @@ const plain = (name: string): string => name.trim().toLowerCase().replace(/\s+/g
  * keeps every one of them alive: work started in a second project does not stop the desk from watching the first.
  *
  * A project is reached by the name of one of the person's open projects, never by a path the model wrote; the host
- * turns the name into the folder in `target`, before any permission is decided.
+ * turns the name into the folder in `target`, before any permission is decided. A project that cannot be worked in now
+ * (its folder is gone, does not answer, or is not open here) is refused there too, by name (`LeadProjectRefusedError`).
  */
 export class LeadDeskChats {
   readonly #lane = new LeadChatLane()
@@ -55,7 +58,7 @@ export class LeadDeskChats {
   async #restore(selected: LeadChats): Promise<void> {
     const followed = await this.ports.followed().catch(() => [])
     // A folder the person has closed since keeps its record and is not watched.
-    const open = new Set((await this.#projects()).map(one => one.root))
+    const open = new Set((await this.#projects()).filter(one => one.state !== 'gone').map(one => one.root))
     if (!this.#closed) for (const root of followed) if (open.has(root)) this.#room(leadProjectOf(root)); else this.#away.add(root)
     await selected.restore()
     await Promise.all([...this.#rooms.values()].map(room => room.restore()))
@@ -72,25 +75,37 @@ export class LeadDeskChats {
   /** The desk moved the selected project. The earlier one is watched as before. */
   select(): void { if (!this.#closed) this.#room(this.ports.selected()) }
 
-  async #projects(): Promise<readonly LeadOpenProject[]> {
-    const open: LeadOpenProject[] = []
-    for (const { name, root } of await this.ports.projects()) {
-      try { const real = await this.ports.realPath(root); open.push({ name, root: real }); this.#names.set(real, name) } catch { /* A folder that is gone is no project. */ }
-    }
-    return open
+  async #projects(): Promise<readonly LeadListedProject[]> {
+    const listed = await this.ports.projects()
+    for (const { name, root } of listed) this.#names.set(root, name)
+    return listed
   }
-  /** The names a call may use, in the order the person has the projects. */
-  async names(): Promise<readonly string[]> { return [...new Set((await this.#projects()).map(one => one.name))] }
 
-  /** The project a chat is in: an open one, or the selected one. Null for a chat in any other folder. */
-  async #home(id: string): Promise<LeadProject | null> {
+  /** The project on the list a chat is in, or the selected one, with where its folder is now. Null for a chat in any other folder. */
+  async #listed(id: string): Promise<{ readonly project: LeadProject; readonly state: FolderPlace['state'] } | null> {
     const folder = this.ports.folder(id)
     if (!folder) return null
-    let root: string
-    try { root = await this.ports.realPath(folder) } catch { return null }
-    const selected = this.ports.selected()
-    if (root === selected.path) return selected
-    return (await this.#projects()).some(one => one.root === root) ? leadProjectOf(root) : null
+    const { state, path } = await (this.ports.place ?? folderPlace)(folder), selected = this.ports.selected()
+    if (path === selected.path) return { project: selected, state }
+    const listed = (await this.#projects()).find(one => one.root === path)
+    return listed ? { project: leadProjectOf(path), state: listed.state } : null
+  }
+  /** The project a chat is in, while its folder is there. */
+  async #home(id: string): Promise<LeadProject | null> {
+    const listed = await this.#listed(id)
+    return listed?.state === 'there' ? listed.project : null
+  }
+  /** Another project than the selected one is worked in only while its folder is there and open here. Why not is said by name. */
+  async #workable(project: LeadProject, state: FolderPlace['state']): Promise<LeadProject> {
+    if (state !== 'there') throw new LeadProjectRefusedError(state === 'gone' ? 'lead-project-gone' : 'lead-project-silent')
+    if (!await this.#room(project).inScope()) throw new LeadProjectRefusedError('lead-project-not-open')
+    return project
+  }
+  /** The project a call about a chat is for. The selected one answers for itself, and for a chat in no project. */
+  async #chatHome(id: string): Promise<LeadProject | null> {
+    const listed = await this.#listed(id)
+    if (!listed || listed.project.path === this.ports.selected().path) return listed?.project ?? null
+    return this.#workable(listed.project, listed.state)
   }
   /** The folder a chat works in, only while that is an open project or the selected one. */
   async folderOf(id: string): Promise<string | null> { return await this.#home(id) ? this.ports.checkout?.(id) ?? this.ports.folder(id) : null }
@@ -102,7 +117,8 @@ export class LeadDeskChats {
   /**
    * The project a call is about, and the call with that project as its folder. A call that names none is about the
    * selected project; one about a chat is about the chat's own. Resolving a resolved call changes nothing, because the
-   * desk asks again at every step. Null for a name no open project has.
+   * desk asks again at every step. Null for a name no project on the list has; a project that is on it and cannot be
+   * worked in now is refused by name.
    */
   async target(call: LeadPermissionCall): Promise<{ readonly project: LeadProject; readonly call: LeadPermissionCall } | null> {
     const selected = this.ports.selected(), params = call.params as Record<string, unknown>
@@ -112,7 +128,7 @@ export class LeadDeskChats {
     }
     switch (call.method) {
       case 'lead/chat/read': case 'lead/chat/send': case 'lead/chat/stop': {
-        const id = String(params['id'] ?? ''), home = await this.#home(id)
+        const id = String(params['id'] ?? ''), home = await this.#chatHome(id)
         if (home) this.#remember(id, home.path)
         // The controller of the selected project refuses a chat in no project, in its own words.
         return about(home ?? selected)
@@ -121,17 +137,20 @@ export class LeadDeskChats {
         const { project: named, ...rest } = params
         // A moved chat stays in the project the work is in, whatever else was said.
         if (typeof params['moveFrom'] === 'string') {
-          const home = await this.#home(params['moveFrom']) ?? selected
+          const home = await this.#chatHome(params['moveFrom']) ?? selected
           if (home.path === selected.path) return about(selected, named === undefined ? params : rest)
           return about(home, named === home.path ? params : { ...rest, project: home.path })
         }
         if (typeof named !== 'string') return about(selected)
-        const open = await this.#projects(), wanted = plain(named)
-        const root = named === selected.path ? named : open.find(one => one.root === named)?.root ??
-          open.find(one => one.name === named)?.root ?? only(open.filter(one => plain(one.name) === wanted))?.root
-        if (root === undefined) return null
+        if (named === selected.path) return about(selected, rest)
+        const listed = await this.#projects(), wanted = plain(named), alike = listed.filter(one => plain(one.name) === wanted)
+        // A name with another spelling is the project that is there before it is one that is gone.
+        const found = listed.find(one => one.root === named) ?? listed.find(one => one.name === named) ??
+          only(alike.filter(one => one.state !== 'gone')) ?? only(alike)
+        if (!found) return null
+        const { root } = found
         if (root === selected.path) return about(selected, rest)
-        return about(leadProjectOf(root), root === named ? params : { ...rest, project: root })
+        return about(await this.#workable(leadProjectOf(root), found.state), root === named ? params : { ...rest, project: root })
       }
       // A look that names no project is about the selected one: a refusal would teach the model nothing.
       case 'goal/list': return about(selected, params['root'] === undefined ? { ...params, root: selected.path } : params)

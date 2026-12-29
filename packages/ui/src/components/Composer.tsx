@@ -15,7 +15,7 @@ import {
   type Ref,
 } from 'react'
 
-import { currentTurn, isBusy, isDueQueued, isStoppable, runningTurnId, sessionKey, type ContextChipIcon, type FileMatch, type RuntimeId, type UserContent } from '@harnessdesk/protocol'
+import { currentTurn, isBusy, isDueQueued, isStoppable, runningTurnId, sessionKey, stoppableTurnId, type ContextChipIcon, type FileMatch, type RuntimeId, type UserContent } from '@harnessdesk/protocol'
 
 import {
   Button,
@@ -423,7 +423,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
     wasStoppable.current = { key, stoppable }
   }, [key, stoppable, settled])
   // Stop and words added now are for the turn on the screen, never for one that took its place meanwhile.
-  const turn = runningTurnId(session)
+  const turn = runningTurnId(session), stopTurn = stoppableTurnId(session)
   const stop = useCallback(() => {
     if (!key) store.stopStart(draftId)
     if (!key || stopping) return
@@ -433,14 +433,14 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
     // turn ends, so the answer is not the end: Stopping lasts until the turn
     // is no longer stoppable (the effect above). A refusal ends it at once,
     // and a turn that ignores the cancel gets its Stop back for another try.
-    void store.interrupt(key, turn).then(
+    void store.interrupt(key, stopTurn).then(
       (accepted) => {
         if (accepted === false) settled(key, ticket)
         else window.setTimeout(() => settled(key, ticket), STOP_RETRY_MS)
       },
       () => settled(key, ticket),
     )
-  }, [draftId, key, settled, stopping, store, turn])
+  }, [draftId, key, settled, stopping, store, stopTurn])
   /* ⌘ held on its own, past a beat, shows what ⌘↵ or ⌘-click would do: Send
      turns into "Add to this turn". The beat keeps ⌘C and ⌘V from flashing
      the corner; any other key, letting go, or leaving the box ends it. */
