@@ -1049,7 +1049,8 @@ export type PhoneWorkTurn =
        * Whether the card carries the warning mark. `highRisk` decides what may be allowed with one tap and is true
        * for anything that is not a known read; the mark is narrower: a command the desk cannot read word for word,
        * one that deletes, reaches the network, changes permissions or runs what it is handed, a write outside the
-       * project or over a file that holds a secret, typed input, a change of what the agent may do. Never true
+       * project or over a file that holds a secret, typed input, a change of what the agent may do. An edit inside
+       * the project goes without it however the agent asks, as a file change or as a permission. Never true
        * where `highRisk` is false. Left out by a desk older than this field: a phone then marks by `highRisk`.
        */
       readonly caution?: boolean

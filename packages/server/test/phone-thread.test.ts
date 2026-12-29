@@ -947,6 +947,11 @@ test('the warning mark is narrower than the one-tap rule: it names what to look 
     'cat ~/.ssh/id_rsa', 'cp notes.txt /etc/hosts', 'cat ../other/secrets.env', 'echo hi > out.txt', 'echo $(whoami)', 'sleep 5 &', 'pnpm test && rm -rf dist',
     'bash deploy.sh', 'chmod +x run.sh', 'kill 123', '/usr/local/bin/tool', 'open https://example.com'])
     assert.deepEqual([ask(marked).highRisk, ask(marked).caution], [true, true], marked)
+  // The project's own folder, written whole, is a place in the project as `.` is. Naming it still allows nothing more.
+  for (const listed of [`ls ${cwd}`, `ls -la ${cwd}/`, `find ${cwd} -name notes.txt`, `cd ${cwd} && ls`, `cd ${cwd} && git status`])
+    assert.deepEqual([ask(listed).highRisk, ask(listed).caution], [true, false], listed)
+  for (const marked of ['ls /Users/jane', 'ls /Users/jane/other', `ls ${cwd}-old`, `ls ${cwd}/..`, 'cd /Users/jane/other && ls', `rm -rf ${cwd}`, `find ${cwd} -delete`, `mv ${cwd} old`])
+    assert.deepEqual([ask(marked).highRisk, ask(marked).caution], [true, true], marked)
   // A write: inside the project it is neither; a deletion and a file outside it are both.
   const write = (changes: unknown[]) => assessApproval({ id: approvalId('w'), type: 'fileChange', changes, options: [] } as never, cwd, { home: '/Users/jane', seat: 'Agent' })!.turn as { highRisk: boolean; caution?: boolean }
   assert.deepEqual([write([{ path: `${cwd}/a.txt`, kind: { type: 'add' }, diff: 'x\n' }]).highRisk, write([{ path: `${cwd}/a.txt`, kind: { type: 'add' }, diff: 'x\n' }]).caution], [false, false])

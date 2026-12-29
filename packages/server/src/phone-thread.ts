@@ -445,7 +445,10 @@ export const commandNeedsCaution = (command: string, cwd: string | null | undefi
     if (CAUTION_PROGRAMS.has(name)) return true
     if (name === 'git') return CAUTION_GIT.has(given.find(word => !word.startsWith('-')) ?? '')
     if (PACKAGE_TOOLS.has(name) && CAUTION_PACKAGES.has(given.find(word => !word.startsWith('-')) ?? '')) return true
-    return given.some(word => !staysPut(word, cwd))
+    if (given.every(word => staysPut(word, cwd))) return false
+    // The project's own folder written whole is `.` said the long way: a command that only reads there earns no mark.
+    const said = given.map(word => cwd && isAbsolute(word) && relative(cwd, word) === '' ? '.' : word)
+    return !(program === 'cd' && said.join(' ') === '.') && lowRiskPlainKind([program, ...said], cwd) !== 'read'
   })
 }
 
@@ -659,11 +662,38 @@ const changeIsLowRisk = (change: FileChange, cwd: string | null | undefined): bo
   return paths.every(path => insideProject(path, cwd) && !SENSITIVE_PATH.test(path.split('\\').join('/')))
 }
 
+/** Words an agent names an edit with, and nothing else. */
+const EDIT_WORDS = /^(?:edit|write|create|update|change|modify|add|replace|patch|apply|str|multi|file|files|to|in|and|the|a)$/i
+
+/** Whether a request's sentence says only that these files are edited. Any other word may be more than the change shown. */
+const saysOnlyTheEdit = (summary: string, changes: readonly FileChange[], cwd: string): boolean => {
+  const names = changes.flatMap(({ path }) => [path, fileOf(path, cwd), basename(path)]).sort((a, b) => b.length - a.length)
+  const rest = names.reduce((text, name) => text.replace(new RegExp(`(?<![\\w./-])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w/-])`, 'g'), ' '), summary)
+  return rest.split(/[\s_,:;.?"'`“”‘’()]+/).every(word => word === '' || EDIT_WORDS.test(word))
+}
+
+/**
+ * Whether an edit asked as a permission is what the same edit is when it is asked as a file change: every file is in
+ * the project, holds no secret and stays, every change is on the card, and the request asks for nothing beside them.
+ * It decides the warning mark alone, never what may be allowed.
+ */
+const isPlainEdit = (approval: Extract<Approval, { type: 'permission' }>, cwd: string | null | undefined): boolean => {
+  const { changes = [], facts = [], reason, filesystem, network, networkAccess, browser, gateway, flowBoardTool, step, command } = approval
+  if (!cwd || (approval.cwd !== undefined && approval.cwd !== cwd)) return false
+  if ([reason, filesystem, network, networkAccess, browser, gateway, flowBoardTool, step, command].some(Boolean)) return false
+  if (!facts.every(({ label, value }) => /^File(?: \d+)?$/.test(label) && changes.some(({ path }) => path === value))) return false
+  return changes.length <= FILES_NAMED && saysOnlyTheEdit(approval.summary, changes, cwd) && changes.every(change =>
+    changeIsLowRisk(change, cwd) && !holdsCredentials(change.path) &&
+    // The card says no new name for a file that moves, and shows no line of a change it cannot read.
+    !(change.kind.type === 'update' && change.kind.movePath) && changesWithHunks([change], cwd, () => {}).some(file => file.hunks.length > 0))
+}
+
 const plural = (count: number, one: string, many = `${one}s`): string => `${count} ${count === 1 ? one : many}`
 
-/** The files a write names, at most six. */
+/** How many of a write's files its card names. */
+const FILES_NAMED = 6
 const changedFileLines = (changes: readonly FileChange[], cwd: string | null | undefined): string => {
-  const lines = changes.slice(0, 6).map(change => {
+  const lines = changes.slice(0, FILES_NAMED).map(change => {
     const verb = change.kind.type === 'add' ? 'add' : change.kind.type === 'delete' ? 'delete' : 'edit'
     return `${verb} ${projectPath(change.path, cwd)}`
   })
@@ -690,7 +720,7 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
   const deny = options.find(option => option.intent === 'deny') ?? options.find(option => option.intent === 'cancel')
   let why = scrub(approval.reason ?? '', 200)
 
-  let title: string, command: string, highRisk: boolean, readable = true, runsChecks = false
+  let title: string, command: string, highRisk: boolean, readable = true, runsChecks = false, plainEdit = false
   let files: PhoneWorkFileChange[] | undefined
   const shell = ((approval.type === 'command' && approval.kind !== 'stdin') ||
     (approval.type === 'permission' && approval.asks === 'command')) ? approval : undefined
@@ -743,6 +773,7 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
       changedFileLines(approval.changes, cwd),
       ...(hidden ? ['Hidden: it may hold a secret. Review it on the desk.'] : approval.changes.every(change => change.diff !== '') ? [] : ['The agent did not send every change to show here.'])].join('\n')
     if (!hidden) files = approvalPreview(approval.changes, cwd)
+    plainEdit = isPlainEdit(approval, cwd)
     highRisk = true
   } else {
     title = approval.asks === 'action' ? 'Approve a step' : 'Change what the agent may do'
@@ -778,9 +809,10 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
     why = 'Extra permissions need review on the desk.'
   }
   // The warning mark: every request that is not a plain command keeps it whenever it needs the closer look (typed
-  // input, a write outside the project or over a secret, a deletion, a change of what the agent may do). A command
-  // keeps it only for what `commandNeedsCaution` names.
-  const caution = highRisk && (!shell || shell.command === undefined || !readable || !!approval.extraGrants?.length || commandNeedsCaution(shell.command, shell.cwd))
+  // input, a write outside the project or over a secret, a deletion, a change of what the agent may do). An edit asked
+  // as a permission goes without it where the same edit asked as a file change does, and is read whole (`isPlainEdit`).
+  // A command keeps it only for what `commandNeedsCaution` names.
+  const caution = highRisk && !(plainEdit && readable) && (!shell || shell.command === undefined || !readable || !!approval.extraGrants?.length || commandNeedsCaution(shell.command, shell.cwd))
 
   return {
     readable,
