@@ -7,7 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
-- **Restart to Update says that it is working.** After the press macOS unpacks the new version, for minutes, with nothing on screen, so the press looked dead. The sidebar, the application menu and Settings now read **Updating, restarts by itself**, and a second press does nothing. Quitting while it unpacks asks about working chats like any quit, and nothing restarts after it. If the install fails, or no restart comes in ten minutes, the offer comes back with the reason and the next press tries again.
+- **Restart to Update says that it is working.** After the press macOS unpacks the new version, for minutes, with nothing on screen, so the press looked dead. The sidebar, the application menu and Settings now read **Updating, restarts by itself**, and a second press does nothing. With chats at work it first asks, as Quit does, also with **Keep agents running** on, since the restart stops them. Quitting while it unpacks asks about working chats like any quit, and nothing restarts after it. If the install fails, or no restart comes in ten minutes, the offer comes back with the reason and the next press tries again.
 
 ## 0.8.0-beta.7 — 2026-12-27
 

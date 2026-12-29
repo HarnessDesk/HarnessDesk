@@ -13105,3 +13105,12 @@ electron-updater calls an update downloaded before macOS has unpacked it. A pres
 - **On macOS only its own updater fails an install.** electron-updater can fail beside a healthy one, for one on a full disk while it copies its block map after macOS has the file.
 - **Limit:** a restart macOS refuses stays armed in Electron, so closing the last window later asks macOS to restart again.
 - **Rejected:** a percentage or a spinner timed by guess, since macOS reports nothing; and a short deadline, which would call a slow unpacking a failure.
+
+## Restart to Update asks before it stops chats — 2026-12-28
+
+The press was taken as consent, so the restart stopped working chats without a word, minutes later.
+
+- **Quit's own question, asked at the press.** The same count, sentence and facts, with the button named Restart to Update, so there is one wording to keep true. Cancel changes nothing. A yes is the only asking: not again at the handover, nor for a chat that starts while macOS unpacks, since the row says what will happen.
+- **With agents kept running it asks the same.** Quit asks nothing about working chats there because it stops none. The install's quit is forced and stops them, so what Quit asks under that setting would promise they go on.
+- **One question at a time.** A quit waits for the open restart question as it does for its own, and a press while a quit question stands does nothing.
+- This replaces “Installing an update … ask nothing” in the entry on new chats a window is starting.

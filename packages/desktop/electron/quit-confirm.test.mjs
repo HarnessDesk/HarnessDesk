@@ -230,3 +230,25 @@ test('every quit but an install’s own is told, and one the person says no to i
     assert.equal(told, expected, name)
   }
 })
+
+test('before a restart the quit question is asked over chats at work, and its answer told', async () => {
+  const make = (options) => attachQuitConfirmation(new EventEmitter(), { working: () => 2, ...options })
+  for (const [response, goes] of [[0, true], [1, false]]) {
+    const prompts = []
+    const confirmation = make({ ask: async (prompt) => { prompts.push(prompt); return response } })
+    assert.equal(await confirmation.askToRestart(), goes)
+    assert.deepEqual(prompts, [{ ...quitPrompt(2), buttons: ['Restart to Update', 'Cancel'] }])
+    assert.equal(confirmation.asking(), false)
+  }
+  assert.equal(make({ working: () => 0, ask: () => assert.fail('nothing to ask') }).askToRestart(), true)
+})
+
+test('a restart question that fails leaves nothing standing, and nothing restarts', async () => {
+  for (const ask of [() => { throw new Error('synthetic') }, () => Promise.reject(new Error('synthetic'))]) {
+    const confirmation = attachQuitConfirmation(new EventEmitter(), { working: () => 1, ask })
+    const answer = confirmation.askToRestart()
+    assert.equal(confirmation.askToRestart(), false, 'one question at a time')
+    await assert.rejects(answer, /synthetic/)
+    assert.equal(confirmation.asking(), false)
+  }
+})

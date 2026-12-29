@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
 import { GIVE_UP_AFTER_MS, attachAppUpdates, feedOverride, updatesAllowed } from './app-updates.mjs'
-import { attachQuitConfirmation } from './quit-confirm.mjs'
+import { attachQuitConfirmation, quitPrompt } from './quit-confirm.mjs'
 
 /**
  * The updater's decisions, exercised against a fake electron-updater. What is
@@ -1040,13 +1040,16 @@ test('the shell waits on macOS’s own updater, and tells the updates of a quit 
     return source.slice(start, end)
   }
   const mac = fakeMac()
-  const run = new Function('attachAppUpdates', 'electronUpdater', 'nativeUpdater', 'app', 'process', 'showMessage', 'net',
+  let asks = 0
+  const run = new Function('attachAppUpdates', 'electronUpdater', 'nativeUpdater', 'app', 'process', 'showMessage', 'net', 'quitConfirmation',
     'let updateLine={get:()=>"stable",keep:async()=>{}}, appUpdates=null, updateMenuItem=null, repairMode=true, repairStopping=false, logger=null;\n' +
     slice('const startAppUpdates = () => {', '/** The repair dialog owns its lifetime') + '\nconst flow = startAppUpdates(); return flow')
   const flow = run(attachAppUpdates, { autoUpdater: mac.updater }, mac.native, { isPackaged: true, getVersion: () => '0.1.0' },
-    { env: {}, platform: 'darwin' }, async () => 1, { fetch: async () => ({ ok: false }) })
+    { env: {}, platform: 'darwin' }, async () => 1, { fetch: async () => ({ ok: false }) },
+    { askToRestart: () => { asks += 1; return true } })
   mac.downloaded()
   flow.menu().click()
+  assert.equal(asks, 1, 'the press goes through the quit question')
   assert.equal(mac.updater.calls.installs, 0, 'the restart is asked for once macOS has unpacked')
   mac.native.emit('update-downloaded')
   assert.equal(mac.native.calls.restarts, 1)
@@ -1070,50 +1073,179 @@ test('the shell waits on macOS’s own updater, and tells the updates of a quit 
 })
 
 /** The real quit question over the real updates, wired as the shell wires them. `answer` presses its button. */
-const askingDesk = ({ working = 2, background = false } = {}) => {
-  const rig = macRig()
-  const app = new EventEmitter(), questions = []
+const askingDesk = ({ working = 2, starting = 0, kept = true, background = false, env = {} } = {}) => {
+  let confirmation = null
+  const rig = macRig({ confirmRestart: () => confirmation.askToRestart() })
+  const app = new EventEmitter(), questions = [], resolves = []
+  const work = { count: working }
   let quits = 0
   app.quit = () => {
     const event = { defaultPrevented: false, preventDefault() { this.defaultPrevented = true } }
     app.emit('before-quit', event)
     if (!event.defaultPrevented) quits += 1
   }
-  attachQuitConfirmation(app, {
-    working: () => working, installing: () => rig.flow.installing(), onStay: () => rig.flow.stay(),
+  confirmation = attachQuitConfirmation(app, {
+    working: () => work.count, starting: () => starting, startsKept: () => kept, env,
+    installing: () => rig.flow.installing(), onStay: () => rig.flow.stay(),
     finishesInBackground: async () => background,
-    ask: () => new Promise((resolve) => questions.push(resolve)),
+    ask: (prompt) => { questions.push(prompt); return new Promise((resolve) => resolves.push(resolve)) },
   })
+  const press = async () => { rig.press(); await turn() }
   const quit = async () => { app.quit(); await turn() }
-  const answer = async (response) => { questions.at(-1)(response); await turn() }
-  return { ...rig, quit, answer, questions, quits: () => quits }
+  const answer = async (response) => { resolves.at(-1)(response); await turn() }
+  return { ...rig, work, press, quit, answer, questions, quits: () => quits, confirmation }
 }
 
-test('a question open at the press is closed by the restart’s own windows, which takes nothing back', async () => {
-  for (const unpackedFirst of [true, false]) {
-    const desk = askingDesk()
+/** What Quit asks, with the button named for what this press does. */
+const restartQuestion = (...facts) => ({ ...quitPrompt(...facts), buttons: ['Restart to Update', 'Cancel'] })
+
+test('with chats at work the press asks what Quit asks, and Cancel leaves everything as it was', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const desk = askingDesk()
+  desk.downloaded()
+  const drawn = desk.menus.length
+  await desk.press()
+  assert.deepEqual(desk.questions, [restartQuestion(2, 0, true)])
+  await desk.answer(1)
+  assert.deepEqual(desk.said(), offered)
+  assert.equal(desk.menus.length, drawn, 'nothing was said to be updating')
+  assert.equal(desk.flow.installing(), false)
+  assert.equal(desk.flow.ready(), '0.2.0')
+  desk.native.emit('update-downloaded')
+  t.mock.timers.tick(GIVE_UP_AFTER_MS)
+  assert.equal(desk.updater.calls.installs, 0)
+  assert.equal(desk.dialogs.length, 0)
+  await desk.press()
+  assert.equal(desk.questions.length, 2, 'a later press asks again')
+  desk.flow.dispose()
+})
+
+test('a yes goes on as before, asked once: not at the handover, nor for a chat that starts meanwhile', async () => {
+  const desk = askingDesk()
+  desk.downloaded()
+  await desk.press()
+  await desk.answer(0)
+  assert.deepEqual(desk.said(), updating)
+  desk.work.count = 5
+  desk.native.emit('update-downloaded')
+  assert.equal(desk.native.calls.restarts, 1)
+  await desk.quit()
+  assert.equal(desk.questions.length, 1)
+  assert.equal(desk.quits(), 1)
+  desk.flow.dispose()
+})
+
+test('with nothing at work the press goes at once, and so it does where Quit never asks', () => {
+  for (const options of [{ working: 0 }, { env: { HARNESSDESK_QUIT_WITHOUT_ASKING: '1' } }]) {
+    const desk = askingDesk(options)
     desk.downloaded()
-    if (unpackedFirst) desk.native.emit('update-downloaded')
-    await desk.quit()
     desk.press()
-    if (!unpackedFirst) desk.native.emit('update-downloaded')
-    // Closing the windows for the restart ends the question with Cancel: nobody answered it.
-    await desk.answer(1)
-    assert.deepEqual(desk.said(), updating, `unpacked first: ${unpackedFirst}`)
-    assert.equal(desk.flow.installing(), true)
-    await desk.quit()
-    assert.equal(desk.questions.length, 1, 'the restart’s own quit is not asked about')
-    assert.equal(desk.quits(), 1)
+    assert.deepEqual(desk.said(), updating, JSON.stringify(options))
+    assert.equal(desk.questions.length, 0)
     desk.flow.dispose()
   }
+})
+
+test('Restart Now in the offer asks the same, and a press elsewhere withdraws that offer for the question', async () => {
+  const fromOffer = askingDesk()
+  fromOffer.downloaded()
+  fromOffer.flow.check(true)
+  fromOffer.answers[0](0)
+  await turn()
+  assert.deepEqual(fromOffer.questions, [restartQuestion(2, 0, true)])
+  assert.deepEqual(fromOffer.said(), offered)
+  await fromOffer.answer(0)
+  assert.deepEqual(fromOffer.said(), updating)
+  fromOffer.flow.dispose()
+
+  // The offer's sheet would stand in front of the question's.
+  const elsewhere = askingDesk()
+  elsewhere.downloaded()
+  elsewhere.flow.check(true)
+  await elsewhere.press()
+  assert.equal(elsewhere.dialogs[0].signal.aborted, true)
+  assert.equal(elsewhere.questions.length, 1)
+  elsewhere.flow.dispose()
+})
+
+test('a second press while the question stands does nothing', async () => {
+  const desk = askingDesk()
+  desk.downloaded()
+  const item = desk.flow.menu()
+  await desk.press()
+  await desk.press()
+  item.click()
+  desk.flow.check(true)
+  await turn()
+  assert.equal(desk.questions.length, 1)
+  assert.equal(desk.dialogs.length, 0)
+  await desk.answer(0)
+  desk.native.emit('update-downloaded')
+  assert.equal(desk.updater.calls.installs, 1)
+  desk.flow.dispose()
+})
+
+test('new chats a window is still starting count as they do for Quit', async () => {
+  for (const [working, starting, kept] of [[1, 1, true], [2, 2, false], [3, 1, true]]) {
+    const desk = askingDesk({ working, starting, kept })
+    desk.downloaded()
+    await desk.press()
+    assert.deepEqual(desk.questions, [restartQuestion(working, starting, kept)])
+    desk.flow.dispose()
+  }
+})
+
+test('with agents kept running the restart still stops them, so the press asks about them all', async () => {
+  const desk = askingDesk({ working: 3, starting: 1, background: true })
+  desk.downloaded()
+  await desk.press()
+  assert.deepEqual(desk.questions, [restartQuestion(3, 1, true)])
+  desk.flow.dispose()
+})
+
+test('a quit while the restart question stands waits for it, and a press while a quit question stands does nothing', async () => {
+  const restartFirst = askingDesk()
+  restartFirst.downloaded()
+  await restartFirst.press()
+  await restartFirst.quit()
+  assert.equal(restartFirst.questions.length, 1, 'one question at a time')
+  assert.equal(restartFirst.quits(), 0)
+  assert.equal(restartFirst.confirmation.asking(), true, 'a held quit, so a signal still goes')
+  restartFirst.flow.dispose()
+
+  const quitFirst = askingDesk()
+  quitFirst.downloaded()
+  quitFirst.native.emit('update-downloaded')
+  await quitFirst.quit()
+  await quitFirst.press()
+  assert.equal(quitFirst.questions.length, 1)
+  assert.deepEqual(quitFirst.said(), offered)
+  assert.equal(quitFirst.updater.calls.installs, 0)
+  await quitFirst.answer(1)
+  await quitFirst.press()
+  assert.equal(quitFirst.questions.length, 2)
+  quitFirst.flow.dispose()
+})
+
+test('once the restart has been asked for, a no that arrives takes nothing back', () => {
+  const rig = macRig()
+  rig.downloaded()
+  rig.native.emit('update-downloaded')
+  rig.press()
+  rig.flow.stay()
+  assert.deepEqual(rig.said(), updating)
+  assert.equal(rig.flow.installing(), true)
+  rig.flow.dispose()
 })
 
 test('a quit by the person while macOS unpacks asks about work as any quit does, and withdraws the press', async () => {
   const desk = askingDesk()
   desk.downloaded()
-  desk.press()
+  await desk.press()
+  await desk.answer(0)
   await desk.quit()
-  assert.equal(desk.questions.length, 1)
+  assert.equal(desk.questions.length, 2)
+  assert.deepEqual(desk.questions.at(-1), quitPrompt(2, 0, true))
   await desk.answer(0)
   assert.equal(desk.quits(), 1)
   // macOS finishes while the app is still saving: the person said Quit, not restart.
@@ -1125,9 +1257,10 @@ test('a quit by the person while macOS unpacks asks about work as any quit does,
 test('with agents kept running that quit goes as it would without an update, and nothing restarts over them', async () => {
   const desk = askingDesk({ background: true })
   desk.downloaded()
-  desk.press()
+  await desk.press()
+  await desk.answer(0)
   await desk.quit()
-  assert.equal(desk.questions.length, 0)
+  assert.equal(desk.questions.length, 1, 'Quit itself asks nothing there')
   assert.equal(desk.quits(), 1)
   assert.deepEqual(desk.said(), offered, 'the window opened again offers the restart')
   desk.native.emit('update-downloaded')
