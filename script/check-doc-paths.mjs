@@ -94,8 +94,10 @@ export const pathsIn = (markdown) =>
 export const ALLOWED = new Map([
   ['.cursor-plugin/plugin.json', 'the plugin directory the Cursor bridge generates per chat, in a temp tree'],
   ['.harnessdesk/checks.yml', "the named checks of the reader's own project, which the desk reads — not a file in this tree"],
+  ['.harnessdesk/lead.json', "the Lead's settings in the reader's own project, which the desk reads — not a file in this tree"],
   ['.harnessdesk/plugins.json', "the plugins file at the top of the reader's own project, which the desk reads — not a file in this tree"],
   ['.harnessdesk/release.json', "a release plugin's own settings file in the reader's project, named as the example of what moves to ctx.config — not a file in this tree"],
+  ['./src/a.ts', "the shape of a path as a request names it, in the reader's own project — not a file in this tree"],
   ['Contents/Resources/ui/index.html', "the interface inside a packaged HarnessDesk.app, which the release checks require — not a file in this tree"],
   ['archify/assets/template.html', 'upstream Archify, quoted at a pinned commit — not vendored here'],
   ['dist/resumed-session.js', "the built file a patch of the bridge's upstream changes, as the sentence naming it says — not a file in this tree"],
