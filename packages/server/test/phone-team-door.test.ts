@@ -893,9 +893,9 @@ test('a Team that stands still says what a phone may do about it, and Run again 
     // Only for a device a start would be taken from.
     const reader = await d.pair(['read'])
     d.state.team = stalledRun()
-    assert.deepEqual([(await read(reader)).canStop, (await read(reader)).canRunAgain, (await read(reader)).why], [undefined, undefined, STALLED], 'and nobody is sent to a button that is not there')
+    assert.deepEqual([(await read(reader)).canStop, (await read(reader)).canRunAgain, (await read(reader)).why], [undefined, undefined, `${STALLED}\nNext: choose an available model.`], 'and nobody is sent to a button that is not there')
     await d.allowStarts(false)
-    assert.deepEqual([(await read()).canStop, (await read()).canRunAgain, (await read()).why], [true, undefined, STALLED], 'the switch is off')
+    assert.deepEqual([(await read()).canStop, (await read()).canRunAgain, (await read()).why], [true, undefined, `${STALLED}\nNext: choose an available model.`], 'the switch is off')
     await d.allowStarts(true, 1)
     assert.equal((await read()).canRunAgain, undefined, 'the day’s starts are used')
     reader.close(); phone.close()

@@ -332,8 +332,9 @@ A Run that is moving, is ready, was merged or is complete has none, nor has one
 the person stopped (`stoppedBy` says so) or one that waits for something listed
 in `needs`, which has its own words.
 
-A sentence of it that sends the person to Run again, or to wrap the Team, is
-left out for a device that is not offered `again`. The window keeps it.
+The words of it that send the person to Run again, or to wrap the Team, are
+left out for a device that is not offered `again`; the rest of the sentence
+stays. The window keeps them.
 
 `canStop` is there while the Run is going or stalled and the device that asks
 may run things here: `workspace/team/stop` would then stop it. The link says
