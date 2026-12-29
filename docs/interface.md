@@ -2582,7 +2582,9 @@ Escape, Tab or a click outside leave it on the picker.
   closes the conversation pane and offers Undo without a confirmation. The copy
   carries the conversation across as a hand-off packet and starts the copy in
   the open folder — the one the composer's *Work in* control names, and which
-  you can point elsewhere before sending. The transcript above it
+  you can point elsewhere before sending. A conversation that had a worktree
+  starts its copy in the project's main folder, and so does one whose open
+  folder is another conversation's worktree. The transcript above it
   is whole and stays readable — the host serves its own copy when the runtime
   cannot — so this is a read-only conversation, not a broken one. The sidebar
   row wears a mark for the same state, on the right rail beside the worktree

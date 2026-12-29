@@ -10,6 +10,7 @@ import { comparisonMergeOf } from '../lib/comparison-merge'
 import { isChatFolder, projectActionFolder, readChatsPreferences, recentWorkspace, requiresWorkspaceOpen, workspaceFolderAt, workspaceForActions } from '../lib/chats'
 import { groupByProject, newSessionRootOf, seatProjectsOf, type ProjectGroup } from '../lib/projects'
 import { isRuntimeNotRegistered, RUNTIME_NOT_ADDED } from '../lib/session-unavailable'
+import { copyFolderFor } from '../lib/session-worktree'
 import { browserRunUrl, decodeTerminalChunk, firstLocalUrl, lastPrintedLine, refusedServerListen } from '../lib/conversation-servers'
 import { cacheTextSize, cachedTextSize, isTextSize, stepTextSize, type TextSize } from '../lib/text-size'
 import { applicableLevels, draftCarriedOf, readCarriedLevels, withCarriedLevel } from '../lib/carried-levels'
@@ -7259,28 +7260,24 @@ export class AppStore {
    * agents behind the bridge cannot fork at all. What travels is the hand-off
    * packet, the same verb a worktree brought home uses for this exact
    * situation, landing as a chip on a fresh draft in the agent it already
-   * belongs to. Where the draft starts is left to the composer's Work in
-   * control rather than guessed at here: the one folder this app can be sure
-   * about is the open workspace, and a conversation that ran in a deleted
-   * worktree of another project does not belong there by default.
+   * belongs to.
    *
-   * Saying that takes an explicit `null`, because a hand-off carries the
-   * source conversation's folder unless it is told otherwise — and here that
-   * folder is the deleted one. So the button promised *another* folder and
-   * handed back the same one: the draft started in it, and the first message
-   * hit the wall the banner exists to escape. `null` is "carry everything
-   * except the folder", which leaves the draft on the open folder — what the
-   * Work in control beside the composer already shows, so the control and the
-   * draft finally name one place, and the person can move it before sending.
-   *
-   * The conversation's own repository would be the better destination and is
-   * not available: the host reads a folder's repository by running git inside
-   * it, so a session whose folder is gone comes back with `repo: null`. The
-   * one field that would name it is empty exactly when it is needed.
+   * The explicit `null` is what keeps the deleted folder out: a hand-off
+   * carries the source conversation's folder unless it is told otherwise, and
+   * the draft would start in the one the banner exists to escape. `null`
+   * leaves the draft on the open folder, which the Work in control already
+   * shows. That folder is only whatever was looked at last, so `copyFolderFor`
+   * names the project's main folder instead where it must not be taken.
    */
   async openCopyElsewhere(key = this.#snapshot.activeSessionKey): Promise<void> {
     if (!key) return
-    await this.handOff(splitSessionKey(key).runtime, 'summary', key, { cwd: null })
+    const { runtime, id } = splitSessionKey(key)
+    await this.handOff(runtime, 'summary', key, { cwd: null })
+    const carried = this.#snapshot.draftHandoff
+    if (carried?.runtime !== runtime || carried.sessionId !== id) return
+    const cwd = copyFolderFor(this.#snapshot, key)
+    // A place left on the draft would outrank the folder named here.
+    if (cwd) this.#patch({ draftPlace: null, draftHandoff: { ...carried, cwd } })
   }
 
   /**
