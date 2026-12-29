@@ -14,6 +14,10 @@ const candidates: StorageCleanupPreview['candidates'] = [
     changes: { ...changes, modified: 1, untracked: 1, files: ['src/draft.ts', 'notes.txt'], ignoredCount: 2, ignored: ['.env', 'node_modules/'] }, clean: false },
   { runtime: alpha.id, sessionId: sessionId('clean-a'), title: 'Trace the slow startup', path: '/preview/worktrees/startup', bytes: 1.8 * 1024 ** 3, changes, clean: true },
 ]
+const kept: StorageCleanupPreview['kept'] = [
+  { runtime: alpha.id, sessionId: sessionId('filtered'), title: 'Draw the new logo', path: '/preview/worktrees/logo',
+    reason: 'It could not be checked, because only the Git filter of logo.png can tell whether it holds more than the commit.' },
+]
 const StorageFrame = ({ scene }: { scene: string }) => {
   const own = useMemo(() => {
     const store = previewStore({ runtimes: [alpha], activeRuntime: alpha.id, workspaces: [], accountsByRuntime: {}, history: [] })
@@ -25,7 +29,7 @@ const StorageFrame = ({ scene }: { scene: string }) => {
     const original = store.transport.request
     store.transport.request = (async (method, params) => {
       if (method === 'storage/usage') return usage
-      if (method === 'storage/cleanupPreview') return { candidates, cleanBytes: 2.5 * 1024 ** 3, inventoryToken: 'synthetic-confirmation' } // hd-secrets-ok: synthetic preview inventory stamp
+      if (method === 'storage/cleanupPreview') return { candidates, kept, cleanBytes: 2.5 * 1024 ** 3, inventoryToken: 'synthetic-confirmation' } // hd-secrets-ok: synthetic preview inventory stamp
       if (method === 'storage/cleanup') return { removed: 2, kept: 1, freedBytes: 2.5 * 1024 ** 3, refused: [{ path: '/preview/worktrees/saved-draft', reason: 'changed since you looked' }] }
       return original(method, params as never)
     }) as typeof store.transport.request

@@ -2690,7 +2690,8 @@ The review lists clean checkouts and their space, and lists unsaved or ignored
 checkouts separately, each in path order. They are included only after a separate
 discard choice reveals their inventory. The confirm names how many worktrees go.
 Conversations and branches stay; reopening recreates the checkout. Open, pinned and running
-conversations and their shared worktrees stay. A toast counts removals and space
+conversations and their shared worktrees stay. A worktree that could not be checked is not
+offered and holds up no other: it is listed last, with the reason. A toast counts removals and space
 freed; refused checkouts and their reasons remain in path order in the review dialog.
 What goes is what was shown: a file edited, staged or added since the review keeps
 its checkout, which can be reviewed again.
