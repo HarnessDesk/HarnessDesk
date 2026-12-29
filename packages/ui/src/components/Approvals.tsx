@@ -460,13 +460,8 @@ const ApprovalCard = ({ placement, takeFocus, requester, mine, focused, typedThr
     : approval?.type === 'permission' && approval.asks === 'action' ? 'Approve this step?'
     : approval?.type === 'permission' && (approval.facts?.length || approval.browser) ? permissionTitle(approval, folder, sentences)
     : approval?.type === 'command' ? commandTitle(approval) : approval ? TITLES[approval.type] : ''
-  // Read once per request and per change to what the desk knows of the project, not at every key typed on the card.
   const checkoutsOf = useProjectCheckouts(snapshot, request ? [request] : [])
-  const checkouts = request ? checkoutsOf(request) : null
-  const reach = useMemo(
-    () => request ? requestReach(snapshot, request.key, request.approval, checkouts) : null,
-    [request, checkouts, snapshot.sessions, snapshot.history, snapshot.historyIdentity, snapshot.workspaces, snapshot.home],
-  )
+  const reach = request ? requestReach(snapshot, request.key, request.approval, checkoutsOf(request)) : null
   const [answerDraft, pendingAnswer] = useAnswerDraft(request)
   const { answers, typed, attachments, reading, submitting } = pendingAnswer
   const isQuestion = approval?.type === 'userInput'

@@ -2373,28 +2373,34 @@ Escape, Tab or a click outside leave it on the picker.
   mark the same things; the phone does not. **No mark says nothing**: a card
   without these lists may reach any file or host.
   What is read:
-  - the files of a file change, the path a file tool is given, the address a
-    fetch tool is given, and the folder a command runs in;
+  - the files of a file change, the path the agent's own file tool is given,
+    the address its own fetch tool is given, and the folder a command runs in;
   - in a command line, only what a known program certainly does with its words:
     the target of `>`, `>>` or `<`; the operands of `cat`, `head`, `tail`,
     `less`, `ls`, `cp`, `mv`, `rm`, `rmdir`, `mkdir`, `touch`, `tee`, `ln`,
     `chmod`, `chown`, `open`, `stat` and `du`; the address `curl` or `wget` is
-    given, the one `git` clones, fetches, pulls, pushes, lists or adds as a
-    remote, and the host of `ssh`, `scp`, `sftp` and `rsync`.
+    given, the one `git` clones, fetches, pulls, pushes or lists, and the host
+    of `ssh`, `scp`, `sftp` and `rsync`. An address with a scheme counts when
+    that is `http`, `https`, `ftp`, `ftps`, `sftp`, `ssh` or `git`.
 
-  Every other program gets no mark whatever its words look like, among them
+  Nothing is read from a tool that comes from a tool server: its command runs
+  where the server does, and a link may only be something it was handed. Every
+  other program gets no mark whatever its words look like, among them
   `grep`, `sed`, `awk`, `docker`, `gh`, `npm` and `python`. An option the desk
   does not know the shape of leaves that whole command unmarked. `sudo`, `env`,
   a `NAME=` prefix and a shell's `-c` script are looked through. A plain
   `cd folder` moves where later relative paths start; after one that cannot be
-  read for certain, only absolute paths are marked. A word the shell has still
+  read for certain, only absolute paths are marked, and a `cd` in a list sent
+  to the background with `&` moves nothing after it. A word the shell has still
   to work out (`$HOME/x`) is not read, nor is a line over 16,384 characters.
-  This machine (`localhost`, `127.0.0.0/8`, `::1`, `0.0.0.0`) is not the
+  This machine (`localhost` and names under it, `127.0.0.0/8`, `::1`, `0.0.0.0`) is not the
   network. A host is shown as the URL parser gives it (`xn--` for other
   alphabets), never with a user or password, and an address with an `@` after
-  its host is left unmarked. The project is the conversation's folder, every
-  checkout of its repository and the folders linked into it. While the desk
-  cannot say which checkouts those are, no path is marked.
+  its host is left unmarked; an entry the agent sent that cannot be read so,
+  and may hold a password, shows as **address**. The project is the
+  conversation's folder, every checkout of its repository and the folders
+  linked into it. While the desk cannot say which checkouts those are, no path
+  is marked. The last answer for a folder is used while it is asked again.
 - A request comes up by itself, and its answers can move, so **an answer takes no
   press of the pointer until it has stood where it is for 0.6 seconds**, counted
   from when it is on the screen. A press already on its way to what stood there,

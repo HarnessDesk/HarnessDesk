@@ -74,5 +74,5 @@ export const useNeedsYouAnswers = ({ room, execution, cards, pickAttempt }: {
       })
     },
     pickAttempt,
-  }), [store, snapshot.approvals, snapshot.runtimes, snapshot.sessions, snapshot.history, snapshot.historyIdentity, snapshot.workspaces, snapshot.home, checkoutsOf, placeName, room, execution, cards, pickAttempt, refusals])
+  }), [store, snapshot.approvals, snapshot.runtimes, snapshot.sessions, snapshot.history, snapshot.historyIdentity, snapshot.workspaces, snapshot.home, snapshot.projectCheckouts, placeName, room, execution, cards, pickAttempt, refusals])
 }

@@ -60,8 +60,22 @@ const snapshotOf = (approval: Approval, extra: Partial<AppSnapshot> = {}): AppSn
 })
 
 const mount = async (approval: Approval, extra: Partial<AppSnapshot> = {}): Promise<string> => {
-  const snapshot = snapshotOf(approval, extra)
-  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, respondToApproval: vi.fn(async () => undefined), checkoutsOf } as unknown as AppStore
+  let snapshot = snapshotOf(approval, extra)
+  const listeners = new Set<() => void>()
+  const store = {
+    subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener) },
+    getSnapshot: () => snapshot,
+    respondToApproval: vi.fn(async () => undefined),
+    checkoutsOf: async (folder: string) => {
+      const listed = await checkoutsOf(folder)
+      if (!listed) return
+      snapshot = { ...snapshot, projectCheckouts: new Map(snapshot.projectCheckouts).set(folder, listed) }
+      listeners.forEach(listener => listener())
+    },
+  } as unknown as AppStore
+  // A window has one store for its life: each mount here has its own tree.
+  act(() => root.unmount())
+  root = createRoot(container)
   await act(async () => {
     root.render(
       <StoreProvider store={store}>
@@ -130,8 +144,57 @@ describe('an approval that reaches past the project', () => {
 
   it('takes a folder in no repository as the whole project', async () => {
     checkouts = []
-    await mount(command(`cat ${TREE}/a ${MAIN}/b`))
+    await mount(command(`cat ${TREE}/a ${MAIN}/b`), { history: [] })
     expect(listed('Outside the project')).toEqual(['~/code/widgets/b'])
+  })
+
+  it('knows no project when the host lists no checkout of a conversation its record puts in git', async () => {
+    checkouts = []
+    for (const extra of [
+      { sessions: new Map([[KEY, session({ git: { branch: 'fix' } as never })]]), history: [] },
+      { history: [row({ repo: null, worktree: { path: TREE, branch: 'fix', state: 'present' } })] },
+      { history: [row({ repo: null, git: { branch: 'fix' } as never })] },
+    ]) {
+      await mount(command(`cat ${MAIN}/a /opt/b`), extra)
+      expect(listed('Outside the project')).toEqual([])
+    }
+  })
+
+  it('uses the last answer for a folder at once while it asks again, and asks again after a failure', async () => {
+    const known = { projectCheckouts: new Map([[TREE, [MAIN, TREE]]]) }
+    checkoutsOf.mockImplementationOnce(() => new Promise(() => {}))
+    await mount(command('cat /opt/a'), known)
+    expect(listed('Outside the project')).toEqual(['/opt/a'])
+    checkouts = null
+    await mount({ ...command('cat /opt/a'), id: 'ask-2' as never }, known)
+    await mount({ ...command('cat /opt/a'), id: 'ask-3' as never }, known)
+    expect(listed('Outside the project')).toEqual(['/opt/a'])
+    expect(checkoutsOf).toHaveBeenCalledTimes(3)
+  })
+
+  it('reads a request once, not again with every update of the conversation', () => {
+    const approval = ask({ type: 'permission', summary: 'Read notes', itemId: 'call-1' } as never)
+    const args = { file_path: '/opt/a' }
+    const at = (status: string, text: string) => snapshotOf(approval, {
+      sessions: new Map([[KEY, session({ turns: [{ id: 't', items: [
+        { id: 'call-1', type: 'toolCall', tool: 'Read a', source: { kind: 'builtin' }, args, status },
+        { id: 'm', type: 'assistantMessage', text },
+      ] }] as never })]]),
+    })
+    const project = [MAIN, TREE]
+    const first = requestReach(at('inProgress', 'a'), KEY, approval, project)
+    expect(first.outside).toEqual(['/opt/a'])
+    expect(requestReach(at('completed', 'ab'), KEY, approval, project)).toBe(first)
+    expect(requestReach(at('completed', 'ab'), KEY, approval, [MAIN, TREE, '/opt'])).not.toBe(first)
+  })
+
+  it('reads an entry the agent sent with a scheme as every other address', async () => {
+    const text = await mount(ask({ type: 'permission', summary: 'Wider access', network: [
+      'https://evil.example.net\\@example.com', 'https://jane:pa/ss@example.org', 'wss://jane:hunter2@example.org', 'wss://live.example.org', 'https://api.example.com/v1',
+    ] } as never))
+    expect(listed('Network')).toEqual(['evil.example.net', 'address', 'address', 'wss://live.example.org', 'api.example.com'])
+    expect(text).not.toContain('hunter2')
+    expect(listed('Network')).not.toContain('example.com')
   })
 
   it('shows every host and every folder, also the ones the agent sent', async () => {
@@ -147,7 +210,7 @@ describe('an approval that reaches past the project', () => {
 
   it('shows only the host of a network entry the agent sent with a user or a password', async () => {
     const text = await mount(ask({ type: 'permission', summary: 'Wider access', network: ['jane:hunter2@example.com', 'https://jane:pa/ss@example.org/x', 'tok@example.net:8443'] } as never))
-    expect(listed('Network')).toEqual(['example.com', 'example.org', 'example.net:8443'])
+    expect(listed('Network')).toEqual(['example.com', 'address', 'example.net'])
     expect(text).not.toContain('hunter2')
   })
 
@@ -172,7 +235,7 @@ describe('an approval that reaches past the project', () => {
 
   it('reads a file tool\u2019s path from the row the request belongs to', async () => {
     await mount(ask({ type: 'permission', summary: 'Read ../../outside/notes.txt', itemId: 'call-1' } as never), {
-      sessions: new Map([[KEY, session({ turns: [{ id: 't', items: [{ id: 'call-1', type: 'toolCall', tool: 'Read notes', source: { kind: 'builtin' }, args: { file_path: '../../outside/notes.txt' }, status: 'inProgress' }] }] as never })]]),
+      sessions: new Map([[KEY, session({ turns: [{ id: 't', items: [{ id: 'call-1', type: 'toolCall', tool: 'Read notes.txt', source: { kind: 'builtin' }, args: { file_path: '../../outside/notes.txt' }, status: 'inProgress' }] }] as never })]]),
     })
     expect(listed('Outside the project')).toEqual(['~/outside/notes.txt'])
   })

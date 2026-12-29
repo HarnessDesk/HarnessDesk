@@ -11307,12 +11307,17 @@ export class AppStore {
   #worktreeReads = 0
 
   /**
-   * The folders of every checkout of the repository `folder` is in, for reading only: nothing here is kept. Empty is a
-   * folder in no repository; null is a host that could not say.
+   * Asks for the folders of every checkout of the repository `folder` is in, and keeps the last answer for it in
+   * `projectCheckouts`, so a card has it at once while the next question is out. A failed question changes nothing and
+   * is asked again with the next request. Empty is a folder the host lists none for.
    */
-  async checkoutsOf(folder: string): Promise<readonly string[] | null> {
+  async checkoutsOf(folder: string): Promise<void> {
     const listed = await this.transport.request('worktree/list', { root: folder }).catch(() => null)
-    return listed?.map(tree => tree.path) ?? null
+    if (!listed) return
+    const paths = listed.map(tree => tree.path)
+    const held = this.#snapshot.projectCheckouts.get(folder)
+    if (held && held.length === paths.length && held.every((path, at) => path === paths[at])) return
+    this.#patch({ projectCheckouts: new Map(this.#snapshot.projectCheckouts).set(folder, paths) })
   }
 
   async loadWorktrees(): Promise<void> {

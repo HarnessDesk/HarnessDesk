@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { approvalReach, outsideProject, type Approval, type ReachGround } from '../src/index.js'
+import { approvalReach, hostOf, outsideProject, type Approval, type ReachGround } from '../src/index.js'
 
 const ground: ReachGround = {
   cwd: '/Users/jane/code/widgets',
@@ -150,7 +150,6 @@ test('a plain cd and only a plain cd moves where a relative path starts', table(
   ['if true; then\ncd /opt/a\nfi\ncat ../../../b', []],
   ['(cd /opt/a && cat b); cat ../../../c', []],
   ['cd /opt/a | cat ../../../b', []],
-  ['cd /opt/a & cat ../../../b', []],
   ['cd $DIR; cd /opt/a; cat b', ['/opt/a/b']],
   // `git -C` moves that git command alone; a redirect still starts where the shell is.
   ['git -C /opt/a log > out.txt', []],
@@ -158,7 +157,6 @@ test('a plain cd and only a plain cd moves where a relative path starts', table(
 
 test('an operator carries over a new line, and a cd that may not have moved the shell is not believed', table([
   ['cd /opt/a ||\ncat ../../../b', []],
-  ['cd /opt/a &\ncat ../../../b', []],
   ['true &&\ncd /opt/a; cat ../../../b', []],
   ['cd /opt/a &&\ncat b', ['/opt/a/b']],
   ['cd /opt/a && (cat b)', ['/opt/a/b']],
@@ -166,6 +164,27 @@ test('an operator carries over a new line, and a cd that may not have moved the 
   ['if true; then cd /opt/a; fi; cat ../../../b', []],
   ['builtin cd /opt/a; cat ../../../b', []],
   ['source ./env.sh && cat ../../../b', []],
+]))
+
+test('a chain put in the background moves only its own shell', table([
+  ['cd /tmp/site && python3 -m http.server & sleep 2; cat package.json', []],
+  ['cd /opt/a && true & cat ../../../b', ['/Users/b']],
+  ['cd /opt/a && true &\ncat ../../../b', ['/Users/b']],
+  ['cd /opt/a & cat ../../../b', ['/Users/b']],
+  ['cd /opt/a && cat b & cat c', ['/opt/a/b']],
+  ['cd /opt/a; true & cat b', ['/opt/a/b']],
+]))
+
+test('only <<- lets the end word of a here-document be indented', table([
+  ['cat <<EOF\n\tEOF\nrm /opt/a\nEOF', []],
+  ['cat <<-EOF\n\tbody\n\tEOF\nrm /opt/a', ['/opt/a']],
+]))
+
+test('a name under .localhost is this machine, and a refspec is no host', table([
+  ['curl http://app.localhost:3000 https://a.b.localhost/', []],
+  ['git push origin release@1.2:release', []],
+  ['git fetch origin release@v1.2:release', []],
+  ['git push deploy@example.com:/srv/app.git main', ['example.com']],
 ]))
 
 test('a word that only steers a program is no file, and no empty host is named', table([
@@ -213,7 +232,7 @@ test('addresses are read from the programs that certainly reach them', table([
   ['git fetch git://example.net/x', ['example.net']],
   ['git -c a=b push ssh://git@example.org:22/x.git main:main', ['example.org']],
   ['git push origin v1.2:refs/tags/v1.2', []],
-  ['git remote add up https://example.com/a.git', ['example.com']],
+  ['git remote add up https://example.com/a.git', []],
   ['git pull', []],
   ['git log https://example.com', []],
   ['ssh -i ~/.ssh/id -p 22 deploy@example.com rm -rf /opt/a', ['example.com']],
@@ -308,8 +327,11 @@ test("a file tool's path and a fetch tool's address come from the row the reques
   const from = (tool: string, args: unknown, kind = 'builtin') =>
     approvalReach(permission, ground, { id: 'i', type: 'toolCall', tool, args, source: { kind }, status: 'inProgress' } as never)
   assert.deepEqual(from('Read ../../outside/notes.txt', { file_path: '../../outside/notes.txt' }).paths, ['/Users/jane/outside/notes.txt'])
-  assert.deepEqual(from('grep secret', { pattern: 'secret', path: '/opt/a' }).paths, ['/opt/a'])
-  assert.deepEqual(from('read_file', { path: '/opt/a' }).paths, ['/opt/a'])
+  assert.deepEqual(from('Grep', { pattern: 'secret', path: '/opt/a' }).paths, ['/opt/a'])
+  // One agent titles its content search as the command line; bare, the word is a server's tool name.
+  assert.deepEqual(from('grep -n "secret" /opt/a', { pattern: 'secret', path: '/opt/a' }).paths, ['/opt/a'])
+  assert.deepEqual(from('grep', { path: '/opt/a' }).paths, [])
+  assert.deepEqual(from('Read __init__.py', { path: '/opt/__init__.py' }).paths, ['/opt/__init__.py'])
   assert.deepEqual(from('Fetch', { url: 'https://jane:pw@example.com/a' }).hosts, ['example.com'])
   // A fetch tool reads its address as the URL parser does.
   assert.deepEqual(from('Fetch', { url: 'https://evil.example.net\\@example.com' }).hosts, ['evil.example.net'])
@@ -318,7 +340,36 @@ test("a file tool's path and a fetch tool's address come from the row the reques
     ['call_api', { path: '/users/1' }], ['open_page', { path: '/users/1' }], ['post_message', { path: '/api/x', content: 'hi' }],
     ['graph', { path: '/users', query: 'x' }], ['read_page', { path: '/users/1' }],
   ] as const) assert.deepEqual(from(tool, args).paths, [], tool)
-  assert.deepEqual(from('read_file', { path: '/users/1' }, 'mcp').paths, [])
+  assert.deepEqual(from('Read x', { path: '/users/1' }, 'mcp').paths, [])
+})
+
+test('nothing is read from a tool that comes from a tool server', () => {
+  const read = (approval: Record<string, unknown>, item?: Record<string, unknown>) => approvalReach(
+    { id: 'a', sessionId: 's', requestedAt: 1, type: 'permission', options: [], cwd: ground.cwd, ...approval } as unknown as Approval, ground,
+    item ? { id: 'i', type: 'toolCall', source: { kind: 'builtin' }, status: 'inProgress', ...item } as never : null)
+  const nothing = { paths: [], hosts: [], runsOutside: null }
+  // A docker tool's command is the container's, whichever way the card carries it.
+  const docker = { tool: 'mcp__docker__run', args: { command: 'cat /etc/hosts', file_path: '/etc/hosts' } }
+  assert.deepEqual(read({ summary: 'mcp__docker__run', facts: [{ label: 'Command', value: 'cat /etc/hosts' }] }, docker), nothing)
+  assert.deepEqual(read({ summary: 'docker__run', asks: 'command', command: 'cat /etc/hosts', cwd: '/opt' }), nothing)
+  assert.deepEqual(read({ summary: 'run (docker MCP Server)', facts: [{ label: 'File', value: '/etc/hosts' }, { label: 'Address', value: 'https://example.com' }] }), nothing)
+  assert.deepEqual(read({ summary: 'Allow the docker server to run a tool?', asks: 'tool' }, { tool: 'run', source: { kind: 'mcp', server: 'docker' }, args: docker.args }), nothing)
+  // A tool that merely gets a link, or a path, is no fetch tool and no file tool.
+  for (const tool of ['create_issue', 'read_file', 'fetch_doc', 'Read (fs MCP Server)']) {
+    assert.deepEqual(read({ summary: 'Allow?' }, { tool, args: { url: 'https://github.com/acme/widgets', path: '/etc/hosts', file_path: '/etc/hosts' } }), nothing, tool)
+  }
+  // The agent's own skill line is still read.
+  assert.deepEqual(read({ summary: 'Run a command for the skill', facts: [{ label: 'Skill', value: 'x' }, { label: 'Command', value: 'cat /opt/a' }] }).paths, ['/opt/a'])
+})
+
+test('an address counts only with a network scheme', () => {
+  const from = (url: string) => approvalReach(
+    { id: 'a', sessionId: 's', requestedAt: 1, type: 'permission', summary: 'Fetch', options: [] } as unknown as Approval, ground,
+    { id: 'i', type: 'toolCall', tool: 'Fetch', source: { kind: 'builtin' }, args: { url }, status: 'inProgress' } as never).hosts
+  for (const url of ['file:///Users/jane/notes.txt', 'docs://index', 'rsync://example.com/a', 'data://x']) assert.deepEqual(from(url), [], url)
+  for (const url of ['http', 'https', 'ftp', 'ftps', 'sftp', 'ssh', 'git'].map(scheme => `${scheme}://example.com/a`)) assert.deepEqual(from(url), ['example.com'], url)
+  assert.equal(hostOf('file:///Users/jane'), null)
+  assert.equal(hostOf('docs://index'), null)
 })
 
 test("the desk's own questions are left alone", () => {

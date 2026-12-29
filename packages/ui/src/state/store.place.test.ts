@@ -1925,3 +1925,25 @@ it('forgets the layout of the only project when that project was removed', async
   await next.loadWorkspaces()
   await vi.waitFor(() => expect(savedLayouts()).toEqual({}))
 })
+
+describe('the checkouts of a folder, as a card asks for them', () => {
+  const held = () => store.getSnapshot().projectCheckouts.get(TREE)
+
+  it('keeps the last answer for each folder, and changes nothing when the question fails', async () => {
+    answers['worktree/list'] = [LISTED.main, LISTED.tree]
+    await store.checkoutsOf(TREE)
+    expect(calls('worktree/list').at(-1)).toEqual({ root: TREE })
+    const first = held()
+    expect(first).toEqual([REPO.path, TREE])
+    // The same answer is the same list, so nothing reads it again.
+    await store.checkoutsOf(TREE)
+    expect(held()).toBe(first)
+    refused['worktree/list'] = 'no'
+    await store.checkoutsOf(TREE)
+    expect(held()).toBe(first)
+    delete refused['worktree/list']
+    answers['worktree/list'] = [LISTED.main]
+    await store.checkoutsOf(TREE)
+    expect(held()).toEqual([REPO.path])
+  })
+})

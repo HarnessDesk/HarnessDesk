@@ -89,14 +89,17 @@ export const outsideProject = (path: string, ground: ReachGround): boolean =>
 // -------------------------------------------------------------------------------------------------------- addresses
 
 const SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//
-const LOOPBACK = /^(?:localhost|127(?:\.\d+){3}|0\.0\.0\.0|\[::1\])$/
+/** The schemes that make an address one of the network's. `file://` and a tool's own `docs://` name no host. */
+const NETWORK = /^(?:https?|ftps?|sftp|ssh|git):\/\//i
+const LOOPBACK = /^(?:(?:.*\.)?localhost|127(?:\.\d+){3}|0\.0\.0\.0|\[::1\])$/
 
 /**
- * The host an address goes to, as the standard URL parser gives it. Null for this machine, for what does not parse,
- * and when an `@` follows the host part: a `/`, `?` or `#` inside a password ends the authority early, which would
+ * The host an address goes to, as the standard URL parser gives it. Null for this machine, for a scheme that is not
+ * the network's, for what does not parse, and when an `@` follows the host part: a `/`, `?` or `#` inside a password ends the authority early, which would
  * show part of a name or a password as the host.
  */
-const hostOf = (address: string): string | null => {
+export const hostOf = (address: string): string | null => {
+  if (SCHEME.test(address) && !NETWORK.test(address)) return null
   const rest = address.replace(SCHEME, '')
   const end = rest.search(/[/?#]/)
   if (end >= 0 && rest.includes('@', end)) return null
@@ -149,16 +152,16 @@ const closing = (line: string, from: number, tick: boolean): number => {
 /** A line's simple commands, in one pass. What a substitution or a here-document holds is left out. */
 const commandsOf = (line: string, windows: boolean): Command[] => {
   const commands: Command[] = []
-  const ends: string[] = []
+  const ends: { end: string; indented: boolean }[] = []
   let words: Word[] = [], files: Word[] = [], before = '', nested = false
   let text = '', quote = '', started = false, literal = false, open = -1, glob = -1
   /** What the next word is, after a redirection. */
-  let next: 'file' | 'descriptor' | 'data' | 'heredoc' | null = null
+  let next: 'file' | 'descriptor' | 'data' | 'heredoc' | 'indented' | null = null
   const word = (): void => {
     if (!started) return
     // A quoted `~` is a folder of that name, not the home.
     const one = { text: literal && text.startsWith('~') ? `./${text}` : text, open, glob }
-    if (next === 'heredoc') ends.push(text)
+    if (next === 'heredoc' || next === 'indented') ends.push({ end: text, indented: next === 'indented' })
     else if (next === 'file' || (next === 'descriptor' && !/^(?:\d+|-)$/.test(text))) files.push(one)
     else if (next === null) words.push(one)
     next = null
@@ -168,8 +171,8 @@ const commandsOf = (line: string, windows: boolean): Command[] => {
     word()
     const empty = !words.length && !files.length
     if (!empty) commands.push({ words, files, before, after, nested })
-    // A new line after `&&`, `||` or `|` carries that operator on.
-    if (!(empty && after === '\n' && /^(?:&&|\|\|?)$/.test(before))) before = after
+    // A new line after `&&`, `||` or `|` carries that operator on; a list sent to the background stays ended.
+    if (!(empty && (before === '&' || after === '\n' && /^(?:&&|\|\|?)$/.test(before)))) before = after
     words = []; files = []; next = null
   }
   const put = (char: string): void => { text += char; started = true }
@@ -208,7 +211,8 @@ const commandsOf = (line: string, windows: boolean): Command[] => {
       let done = 0
       while (done < ends.length && at < line.length) {
         const stop = line.indexOf('\n', at + 1), end = stop < 0 ? line.length : stop
-        if (line.slice(at + 1, end).replace(/^\t+/, '') === ends[done]) done++
+        const row = line.slice(at + 1, end)
+        if ((ends[done]!.indented ? row.replace(/^\t+/, '') : row) === ends[done]!.end) done++
         at = end
       }
       ends.length = 0
@@ -219,7 +223,8 @@ const commandsOf = (line: string, windows: boolean): Command[] => {
       if (/^\d+$/.test(text)) { text = ''; started = false }
       word()
       const operator = /^(?:<<<|<<-|<<|<>|<&|>>|>&|>\||&>>|&>|<|>)/.exec(line.slice(at, at + 3))![0]
-      next = operator === '<<<' ? 'data' : operator.startsWith('<<') ? 'heredoc' : operator.endsWith('&') ? 'descriptor' : 'file'
+      next = operator === '<<<' ? 'data' : operator === '<<-' ? 'indented' : operator === '<<' ? 'heredoc'
+        : operator.endsWith('&') ? 'descriptor' : 'file'
       at += operator.length - 1
       continue
     }
@@ -299,11 +304,15 @@ const addressIn = (word: Word | undefined): string | null => {
   return /^[A-Za-z0-9+.-]+:\/\/[^/?#]+[/?#]/.test(word.text.slice(0, word.open)) ? word.text.slice(0, word.open) : null
 }
 
-/** `user@host:path` or `host:path`, the form `scp`, `rsync` and `git` take. */
-const remote = (word: Word, userNeeded: boolean, found: Found): void => {
+/**
+ * `user@host:path` or `host:path`, the form `scp`, `rsync` and `git` take. For `git` the user is needed and the host's
+ * last part must hold a letter: `main:main` and `release@1.2:release` are refspecs.
+ */
+const remote = (word: Word, git: boolean, found: Found): void => {
   const text = addressIn(word)
   const parts = text === null ? null : /^([\w.-]+@)?([\w.-]{2,}):(?!\/\/)(.*)$/.exec(text)
-  if (parts && !(userNeeded && !parts[1]) && !parts[3]!.includes('@')) host(found, parts[2]!)
+  if (!parts || parts[3]!.includes('@')) return
+  if (!git || parts[1] && /[a-z][^.]*$/i.test(parts[2]!)) host(found, parts[2]!)
 }
 
 const addressesOf = (program: string, args: readonly Word[], found: Found): void => {
@@ -322,7 +331,7 @@ const addressesOf = (program: string, args: readonly Word[], found: Found): void
     else if (/^(?:[\w.-]+@)?[\w.-]+$/.test(address)) host(found, address)
   } else if (program === 'scp' || program === 'rsync') {
     for (const word of args) {
-      if (/^(?:scp|sftp|rsync):\/\//i.test(word.text)) host(found, addressIn(word))
+      if (word.text.includes('://')) host(found, addressIn(word))
       else remote(word, false, found)
     }
   } else if (program === 'git') {
@@ -332,11 +341,9 @@ const addressesOf = (program: string, args: readonly Word[], found: Found): void
       if (text === '-C' || text === '-c') at++
       else if (!/^(?:--no-pager|--no-optional-locks|--[\w-]+=.*)$/.test(text)) return
     }
-    const verb = args[at]?.text ?? ''
-    if (!['clone', 'fetch', 'pull', 'push', 'ls-remote'].includes(verb) && !(verb === 'remote' && args[at + 1]?.text === 'add')) return
+    if (!['clone', 'fetch', 'pull', 'push', 'ls-remote'].includes(args[at]?.text ?? '')) return
     for (const word of args.slice(at + 1)) {
-      if (/^(?:https?|ssh|git|ftps?):\/\//i.test(word.text)) host(found, addressIn(word))
-      // Without a user, `main:main` is a refspec.
+      if (word.text.includes('://')) host(found, addressIn(word))
       else remote(word, true, found)
     }
   }
@@ -385,6 +392,8 @@ const readLine = (line: string, start: string | null, ground: ReachGround, windo
   if (line.length > LINE_LIMIT) return
   // Where a relative path starts; null once that is not certain.
   let folder = start, tangled = false, moved = false, conditional = false
+  /** Where the list being read began, to go back to when it turns out to have run in the background. */
+  let began = start
   const name = (word: Word): void => {
     if (word.open >= 0 || word.text.includes('://')) return
     let { text } = word
@@ -394,10 +403,12 @@ const readLine = (line: string, start: string | null, ground: ReachGround, windo
     if (path !== null) found.paths.add(path)
   }
   for (const { words, files, before, after, nested } of commandsOf(line, windows)) {
-    if (before === ';' || before === '\n') {
+    if (before === ';' || before === '\n' || before === '&') {
+      // A list ended by `&` ran in a shell of its own: what it moved, it moved there alone.
+      if (before === '&') folder = began
       // A `cd` behind `&&` ran only if what came before it succeeded.
-      if (conditional) folder = null
-      moved = false; conditional = false
+      else if (conditional) folder = null
+      moved = false; conditional = false; began = folder
     }
     if (before === '||' && moved) folder = null
     tangled ||= nested || KEYWORDS.has(words[0]?.text ?? '')
@@ -436,10 +447,16 @@ const readLine = (line: string, start: string | null, ground: ReachGround, windo
 // -------------------------------------------------------------------------------------------------------- a request
 
 const NOTHING: Reach = { paths: [], hosts: [], runsOutside: null }
-/** Argument names only a file tool uses, and the ones any tool might. */
-const FILE_KEYS = ['file_path', 'filePath', 'notebook_path', 'target_file']
-const LOOSE_KEYS = ['path', 'file']
-const FILE_TOOL = /^(?:read|write|edit|delete|move|list|ls|glob|grep|find|search)(?:$| |_(?:files?|dir(?:ectory)?|search)\b)/i
+/** A tool from a tool server, by how agents name one: `mcp__server__tool`, `server__tool`, `tool (server MCP Server)`. */
+const SERVER_TOOL = /^(?:mcp__)?[A-Za-z0-9][A-Za-z0-9._-]*?__[A-Za-z0-9][A-Za-z0-9_-]*$|^[A-Za-z0-9][A-Za-z0-9_-]* \([^()]+ MCP Server\)$/
+/**
+ * How agents title their own file and fetch tools: the verb, capitalised, then what it works on. A tool server's tool
+ * is named as an identifier (`read_file`, `fetch_doc`), which one agent shows bare. A content search is also titled
+ * as its command line, `grep …`.
+ */
+const FILE_TOOL = /^(?:(?:Read|Write|Edit|Delete|Move|List|LS|Ls|Glob|Grep|Find|Search)(?: |$)|grep )/
+const FETCH_TOOL = /^(?:Fetch|WebFetch)(?: |$)/
+const FILE_KEYS = ['file_path', 'filePath', 'notebook_path', 'target_file', 'path', 'file']
 
 /**
  * What `approval` names outside the project or on the network. `item` is the transcript item the request belongs to,
@@ -447,8 +464,10 @@ const FILE_TOOL = /^(?:read|write|edit|delete|move|list|ls|glob|grep|find|search
  */
 export const approvalReach = (approval: Approval, ground: ReachGround, item?: AgentItem | null): Reach => {
   if (approval.type === 'userInput' || approval.type === 'elicitation') return NOTHING
-  // The desk's own questions name what they are about in their own words.
-  if (approval.type === 'permission' && (approval.gateway || approval.browser || approval.networkAccess || approval.asks === 'action')) return NOTHING
+  // The desk's own questions name what they are about in their own words. A tool server's arguments are its own: a
+  // command in them runs wherever the server does, and a link is only something it was handed.
+  if (approval.type === 'permission' && (approval.gateway || approval.browser || approval.networkAccess ||
+      approval.asks === 'action' || approval.asks === 'tool' || SERVER_TOOL.test(approval.summary.trim()))) return NOTHING
   const found: Found = { paths: new Set(), hosts: new Set() }
   const path = (value: string): void => {
     const one = outside(value, ('cwd' in approval ? approval.cwd : null) || ground.cwd, ground)
@@ -471,26 +490,24 @@ export const approvalReach = (approval: Approval, ground: ReachGround, item?: Ag
     if (approval.command) command(approval.command, runsIn)
   } else approval.changes?.forEach(change)
   if (approval.type === 'fileChange' && approval.grantRoot) path(approval.grantRoot)
+  // The line of a skill's own shell command, shown as a fact. The card's `File` facts are its `changes`, read above.
   if (approval.type === 'permission') {
     for (const fact of approval.facts ?? []) {
       if (fact.label === 'Command') command(fact.full ?? fact.value, runsIn ?? ground.cwd)
-      else if (/^File( \d+)?$/.test(fact.label)) path(fact.value)
-      else if (fact.label === 'Address' && SCHEME.test(fact.value)) host(found, fact.value)
     }
   }
 
   if (item?.type === 'fileChange') item.changes.forEach(change)
-  else if (item?.type === 'toolCall' && typeof item.args === 'object' && item.args !== null) {
+  else if (item?.type === 'toolCall' && item.source.kind === 'builtin' && !SERVER_TOOL.test(item.tool) &&
+      typeof item.args === 'object' && item.args !== null) {
     const args = item.args as Record<string, unknown>
-    // Only a tool that is certainly a file tool has its `path` read: on any other it is just an argument.
-    const fileTool = item.source.kind !== 'mcp' && FILE_TOOL.test(item.tool)
-    for (const key of fileTool ? [...FILE_KEYS, ...LOOSE_KEYS] : FILE_KEYS) {
+    for (const key of FILE_TOOL.test(item.tool) ? FILE_KEYS : []) {
       const value = args[key]
       if (typeof value === 'string' && value.trim()) path(value)
     }
-    for (const key of ['url', 'uri', 'href']) {
+    for (const key of FETCH_TOOL.test(item.tool) ? ['url', 'uri', 'href'] : []) {
       const value = args[key]
-      if (typeof value === 'string' && SCHEME.test(value)) host(found, value)
+      if (typeof value === 'string' && NETWORK.test(value)) host(found, value)
     }
   }
 
