@@ -959,6 +959,14 @@ export const CATALOG_EXPORT_EXEMPTIONS = [
     reason: 'backToWords gives typed words back to their box without rendering; the registered ApprovalDialog draws the card the key was pressed on.',
   },
   {
+    export: 'packages/ui/src/design/ui/typed-words.ts#holdDigit',
+    reason: 'holdDigit waits to see whether a word follows a digit without rendering; the registered ApprovalDialog draws the card the key was pressed on.',
+  },
+  {
+    export: 'packages/ui/src/design/ui/typed-words.ts#startsWithDigit',
+    reason: 'startsWithDigit tells a digit no sentence was going on before without rendering; the registered ApprovalDialog draws the card the key was pressed on.',
+  },
+  {
     export: 'packages/ui/src/design/ui/typed-words.ts#mayAnswer',
     reason: 'mayAnswer tells an answer from a typed word without rendering; the registered ApprovalDialog draws the card the key was pressed on.',
   },

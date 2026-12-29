@@ -275,7 +275,7 @@ export { HeaderStatusGroup, HeaderStatusReading, useHeaderStatusGroup } from './
 export { ComparisonNotice } from './patterns/ComparisonNotice'
 export { DecisionActionGroup, DecisionCard, DecisionCardContent } from './patterns/DecisionCard'
 export { hasStood, useAnswerPress } from './ui/answer-press'
-export { TYPING, backToWords, mayAnswer, types } from './ui/typed-words'
+export { TYPING, backToWords, holdDigit, mayAnswer, startsWithDigit, types } from './ui/typed-words'
 export { ComparisonDecision } from './patterns/ComparisonDecision'
 export { ComparisonSummary } from './patterns/ComparisonSummary'
 

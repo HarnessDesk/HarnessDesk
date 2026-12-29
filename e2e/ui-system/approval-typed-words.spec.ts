@@ -27,11 +27,18 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(composer).toBeFocused()
     await expect(numbers.first()).toBeHidden()
 
-    // The sentence has paused: the card has the keyboard again, and shows it.
+    // A message not sent yet keeps the keyboard, however long the pause.
+    await page.waitForTimeout(2_500)
+    await expect(composer).toBeFocused()
+
+    // With the box empty the card has the keyboard again after a pause, and shows it.
+    await composer.fill('')
     await expect(card).toBeFocused({ timeout: 6_000 })
     await expect(numbers.first()).toBeVisible()
-    await page.keyboard.type(' at 2', { delay: 30 })
-    await expect(composer).toHaveValue('Bump 2 files, then 1 more at 2')
+    // A list goes on with a digit, which is not an answer: the next letter takes it along.
+    await page.waitForTimeout(900)
+    await page.keyboard.type('2. bump the version', { delay: 60 })
+    await expect(composer).toHaveValue('2. bump the version')
     await expect(card).toBeVisible()
   })
 }

@@ -2569,16 +2569,21 @@ Escape, Tab or a click outside leave it on the picker.
   hand-off bar.
 - A number key answers only when the card has stood for a moment with the
   keyboard on it and nobody is writing. The card waits for a pause in the
-  sentence before it takes the keyboard: a second, or three where the message
-  box still has words in it. Anything else typed on the card goes back to the
-  box the person was in, first letter included. The numbers show only while the
-  card has the keyboard. **1** is the plain no and **2** is yes, this once, on
+  sentence before it takes the keyboard, and never takes it from a message that
+  is not sent yet, a terminal, a page in the Browser pane or an open dialog; a
+  press or Tab gets there. Anything else typed on the card goes back to the
+  box the person was in, first letter included. Where the card took the keyboard
+  by itself a number waits 400 ms, and a letter that follows takes it along to
+  the box. The numbers show only while the card has the keyboard. After a click
+  on plain text nothing has it, and a number still answers the card over the
+  message box in the pane in use. **1** is the plain no and **2** is yes, this once, on
   every card that asks for a yes or a no, Lead's too. Nothing else has a number:
   not an answer that lasts (for this session, always), not **Cancel turn**, not
   **Open changes** or **Accept and open PR**. Enter and the space bar press the button that has the focus, once the
   card has stood.
 - Escape answers no request and never ends the turn, on the card or in the
-  message box while a request waits there. **Stop** still ends the turn.
+  message box while a request waits there. **Cancel turn** ends it where the
+  agent offers that, and so does **Stop**, which the card can cover.
 - A command always offers a plain **Deny** where it offers **Cancel turn**.
 - A tool confirmation reads **Run this tool?**, with the server, tool and
   arguments, and offers **Allow once** and **Decline**. A phone or browser

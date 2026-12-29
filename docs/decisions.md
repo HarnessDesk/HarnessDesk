@@ -13729,15 +13729,18 @@ When an agent died, or the app quit, a dev server or a test run went from the li
 
 A request opened while a person was typing. Its card took the keyboard at once, the digits in the sentence pressed its answers, "allow all edits" among them, and the words were gone. The guard from before held for half a second after the last key, so a slow typist, a pause to think and an input method all got past it, and it lost the words either way.
 
-- **The card waits to be given the keyboard.** It asks when it opens and gets it when nobody is writing: a second after the last key, three where words stand unsent in the box, and never while an input method is composing. Until then the box keeps the caret.
-- **A word typed on the card goes back.** A letter on a card is a sentence, not a mistake. The card hands the keyboard back to the box the person was in as the key goes down, so that same key types there. Then it waits for the next pause and asks again.
-- **A digit needs more than being pressed.** The card has said the same thing for 600 ms, has had the keyboard for half a second, and nobody is writing. Otherwise the digit is text and goes back like a letter. A press on the card itself says the person means it, and ends the wait for the sentence.
+- **The card waits to be given the keyboard.** It asks when it opens and gets it when nobody is writing: a second after the last word, however it came (typed, dictated, pasted). It never takes it from words that are not sent yet, however long the pause, nor from an input method that is composing, a terminal, a page in the Browser pane, or a dialog that stands over the card. Until then the caret stays where it is, and a press or Tab gets to the card.
+- **A word typed on the card goes back.** A letter on a card is a sentence, not a mistake. The card hands the keyboard back to the box the person was in, in its own pane only, as the key goes down, so that same key types there. Then it waits for the next pause and asks again.
+- **A digit needs more than being pressed.** The card has said the same thing for 600 ms, has had the keyboard for half a second, and nobody is writing. In the middle of a sentence it is text and goes back like a letter. A press on the card itself says the person means it, and ends the wait for the sentence.
+- **Where the card took the keyboard by itself, a digit waits 400 ms.** "2. bump the version", begun a moment after a message was sent, starts the way an answer does. A next letter takes the digit along to the box and answers nothing; with none, it answers. Where the person pressed the card it answers at once.
+- **A digit is never sent back alone.** One pressed within a second of an answer is dropped, and so is one that answers nothing and has no word after it. In the box it would be a message nobody wrote.
+- **A key counts for one card.** It is the card that has the focus. With the focus on nothing it is the one over the message box in the pane in use; with the focus on anything else it is none.
 - **An answer that lasts has no digit.** For this session, always, never, and another way of doing the work: a digit can always belong to a sentence, and there one wrong key would answer the requests after this one too. They take a press, or Tab and Enter.
 - **Enter and the space bar wait for the card as well.** They press the button that has the focus, and one card takes the place of another with the focus still on its button. A key held down is never an answer.
 - **One memory for the window** (`design/ui/typed-words.ts`), not one for each card. A card in the place of another, or of one that could not be drawn, knows of the sentence that was going on before it.
-- **What it costs.** A person who has just typed waits up to three seconds before the numbers work. A press works all along.
+- **What it costs.** With words in the box the numbers do not work until the card is pressed or reached with Tab, and a digit can take 400 ms to answer. A press works all along.
 - **Rejected:** a longer guard after the last key. Any length is too short for somebody who stops to think, and the words are lost all the same.
-- **Not covered.** With an input method, the first letter handed back arrives as a plain letter. The first letter meant for a page in the Browser pane is lost. Something pasted onto the card is not handed back.
+- **Not covered.** With an input method, the first letter handed back arrives as a plain letter. The first letter meant for a page in the Browser pane is lost. Something pasted onto the card is not handed back. Somebody who stops for more than 400 ms after the first digit of a message, on a card that took the keyboard from an empty box, has answered.
 
 **The rule:** a card that comes up by itself never takes the keyboard from a sentence, and gives back what it was typed by mistake.
 
@@ -13761,7 +13764,7 @@ A person pressed Escape to put a request aside and read the sentence behind it. 
 
 - **Escape on a request does nothing.** Everywhere else it closes something without a decision, so nobody expects a decision of it here. It does not refuse, does not cancel a question and does not end the turn. The same on Lead's card.
 - **In a field on the card it leaves the field** for the card and keeps the words. In "Deny with a reason…" it closes the field, as before.
-- **In the message box it does not stop the turn while a request waits there.** The card stands over the box and the keyboard goes between them, so an Escape meant for the card would land on Stop. The Stop button works all along, and Escape is Stop again once the request is answered.
+- **In the message box it does not stop the turn while a request waits there.** The card stands over the box and the keyboard goes between them, so an Escape meant for the card would land on Stop. **Cancel turn** on the card ends the turn where the agent offers it. The Stop button does too, but the card over the box can cover it. Escape is Stop again once the request is answered.
 - **A plain no beside the end of the turn.** Codex offers many commands with yes and cancel alone. Its `decline` is a decision for every command, so the adapter adds it, and the phone then shows Deny as well where it had only Cancel turn.
 - **Rejected:** hiding the card on Escape. The request would still hold the turn with nothing on screen to say so, and it needs a way back that nobody has learned.
 - **What it costs.** Refusing with one key is 1, not Escape.

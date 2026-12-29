@@ -33,6 +33,7 @@ let container: HTMLDivElement
 let root: Root
 
 beforeEach(() => {
+  nothingTyped()
   container = document.createElement('div')
   document.body.appendChild(container)
   root = createRoot(container)
@@ -156,6 +157,7 @@ it('takes no digit of a sentence being typed when it opens as its answer', () =>
     expect(document.activeElement).toBe(card())
     vi.advanceTimersByTime(600)
     press('1', card()!)
+    vi.advanceTimersByTime(400)
     expect(store.respondToApproval).toHaveBeenCalledOnce()
   } finally {
     vi.useRealTimers()
@@ -184,6 +186,7 @@ it('takes no digit of the sentence when the next card opens a moment after the f
     expect(store.respondToApproval).not.toHaveBeenCalled()
     vi.advanceTimersByTime(1_700)
     press('1', card()!)
+    vi.advanceTimersByTime(400)
     expect(store.respondToApproval).toHaveBeenCalledOnce()
   } finally {
     vi.useRealTimers()
@@ -212,6 +215,7 @@ it('takes no digit of the sentence for the next card either, nor from a key held
     press('1', card()!, true)
     expect(store.respondToApproval).not.toHaveBeenCalled()
     press('1', card()!)
+    vi.advanceTimersByTime(400)
     expect(store.respondToApproval).toHaveBeenCalledOnce()
   } finally {
     vi.useRealTimers()

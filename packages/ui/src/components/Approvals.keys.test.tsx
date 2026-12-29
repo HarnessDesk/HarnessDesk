@@ -166,6 +166,10 @@ it.each(Object.keys(asks))('one key has one meaning on every card: 1 is the plai
   await settled()
   press('1')
   expect(store.respondToApproval).toHaveBeenLastCalledWith(KEY, 'ask-1', { type: 'option', optionId: 'no' })
+  // A digit right after an answer is not a second one.
+  press('2')
+  expect(store.respondToApproval).toHaveBeenCalledOnce()
+  await settled()
   press('2')
   expect(store.respondToApproval).toHaveBeenLastCalledWith(KEY, 'ask-1', { type: 'option', optionId: 'yes' })
 })
