@@ -9,6 +9,8 @@ export interface ChangeDiffFile {
   readonly path: string
   readonly added: number
   readonly removed: number
+  /** Something in it is not shown here, and its line says where. */
+  readonly hidden?: boolean | undefined
   readonly hunks: readonly {
     readonly header: string
     readonly lines: readonly {
@@ -35,6 +37,7 @@ export const ChangeDiff = ({ files, path = files[0]?.path }: { files: readonly C
       <Text id={label} role="row" truncate title={file.path}><CodeText>{file.path}</CodeText></Text>
       <ChangeStats added={file.added} removed={file.removed} className="ml-auto shrink-0" />
     </div>
+    {file.hidden && <Text as="p" role="row" className="px-3 pb-2">Part of this is hidden here. See it whole on the computer.</Text>}
     <div role="region" aria-label={`Changes in ${file.path}`} tabIndex={0} className={styles.scroll}>
       {file.hunks.length === 0 ? <Text as="p" role="meta" className="px-3 py-2">No line changes</Text> :
         <table className={styles.lines} aria-labelledby={label}>

@@ -55,6 +55,8 @@ export interface RefreshResult {
   readonly refreshed: boolean
   /** Why it did not, when it did not. A sentence, from the runtime. */
   readonly reason?: string
+  /** See `CatalogRefresh.anyway`. */
+  readonly anyway?: true
 }
 
 export const DEFAULT_REFRESH_INTERVAL_MS = 30 * 60 * 1000
@@ -139,7 +141,7 @@ export class CatalogRefresher {
    * button and the timer firing together must not restart an agent twice.
    * Never throws: the result says what happened, the log says what failed.
    */
-  refresh(id: RuntimeId, background = false): Promise<RefreshResult> {
+  refresh(id: RuntimeId, background = false, anyway = false): Promise<RefreshResult> {
     // Nothing new begins after `stop()` — see `#stopped`. Answered rather
     // than thrown, because the one caller that can still arrive here is a
     // person's "Refresh models" landing as the window closes, and a refusal
@@ -159,19 +161,22 @@ export class CatalogRefresher {
       })
     }
     let pending = this.#inflight.get(id)
+    // A person's answer is never spent on a run that began without it.
+    if (pending && anyway) return pending.then(() => this.refresh(id, false, true))
     if (!pending) {
-      pending = this.#refreshOnce(id, background).finally(() => this.#inflight.delete(id))
+      pending = this.#refreshOnce(id, background, anyway).finally(() => this.#inflight.delete(id))
       this.#inflight.set(id, pending)
     }
     return pending
   }
 
-  async #refreshOnce(id: RuntimeId, background: boolean): Promise<RefreshResult> {
+  async #refreshOnce(id: RuntimeId, background: boolean, anyway: boolean): Promise<RefreshResult> {
     const runtime = this.#runtimes.get(id)
     const now = (this.options.now ?? Date.now)()
     let installation: InstallationCheck | null = null
     let refreshed = false
     let reason: string | undefined
+    let offer = false
     const health = runtime?.health()
     // A crashed runtime goes through: its own health says "select the
     // runtime again to restart it", a selection ends here, and the runtime's
@@ -209,9 +214,10 @@ export class CatalogRefresher {
         refreshed = true
       } else if (runtime.refreshCatalog) {
         try {
-          const verdict = await (background ? runtime.refreshCatalog({ background }) : runtime.refreshCatalog())
+          const verdict = await (background ? runtime.refreshCatalog({ background }) : anyway ? runtime.refreshCatalog({ anyway }) : runtime.refreshCatalog())
           refreshed = verdict.refreshed
           reason = verdict.reason
+          offer = verdict.anyway === true
         } catch (error) {
           this.options.log?.('catalog refresh failed', { runtime: id, error: String(error) })
           reason = error instanceof Error ? error.message : String(error)
@@ -226,6 +232,7 @@ export class CatalogRefresher {
       installation,
       refreshed,
       ...(reason !== undefined ? { reason } : {}),
+      ...(offer ? { anyway: true } : {}),
     }
     this.options.onChecked?.(id, result)
     return result

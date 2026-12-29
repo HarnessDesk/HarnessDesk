@@ -3,7 +3,8 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { approvalId, HOST_APPROVALS_OPTION_ID, NoModelsAvailableError, refusedToOpen, runtimeId, sessionId, type Approval, type ConfigOption } from '@harnessdesk/protocol'
+import { approvalId, HOST_APPROVALS_OPTION_ID, NoModelsAvailableError, refusedToOpen, runtimeId, sessionId, type AgentSession, type Approval, type ConfigOption } from '@harnessdesk/protocol'
+import { CarefulChanges } from '../src/careful-change.js'
 import { browserDeskResult, browserDeskSnapshot, browserRefusal, browserRefusalWords } from '../src/browser-desk.js'
 import { NOT_SETTLED, PhoneActs, PhoneActUnsettled } from '../src/phone-acts.js'
 import { scrub } from '../src/phone-redact.js'
@@ -127,7 +128,7 @@ test('a start the agent itself refused says why and frees its key; one that refu
   assert.deepEqual(await start(2), { id: '', problem: NOT_SETTLED, code: 'keyUsed' })
 })
 
-test('the browser start key stays taken once a worktree was made even when the agent refuses to open', async t => {
+test('once a worktree was made the browser start key keeps its answer: the reason when no session opened, else that it may have', async t => {
   let checkouts = 0
   const { work, state } = await rig(t, { worktrees: {
     available: async () => true,
@@ -137,12 +138,29 @@ test('the browser start key stays taken once a worktree was made even when the a
       return '/home/dev/worktrees/fix-importer'
     },
   } })
-  const start = () => work.sessionStart({ text: 'Fix the importer', project: 'acme-app', worktree: true, key: key(1), ...BROWSER })
+  const start = (n: number) => work.sessionStart({ text: 'Fix the importer', project: 'acme-app', worktree: true, key: key(n), ...BROWSER })
+  const refused = { id: '', problem: 'Authentication required. The new worktree was left on the computer.' }
   state.createFails = 'refused'
-  assert.deepEqual(await start(), { id: '', problem: NOT_SETTLED, code: 'keyUsed' })
+  assert.deepEqual(await start(1), refused)
   state.createFails = null
-  assert.deepEqual(await start(), { id: '', problem: NOT_SETTLED, code: 'keyUsed' })
+  assert.deepEqual(await start(1), refused)
   assert.equal(checkouts, 1)
+  state.createFails = 'after'
+  assert.deepEqual(await start(2), { id: '', problem: NOT_SETTLED, code: 'keyUsed' })
+  state.createFails = null
+  assert.deepEqual(await start(2), { id: '', problem: NOT_SETTLED, code: 'keyUsed' })
+  assert.equal(checkouts, 2)
+})
+
+test('what goes wrong in the worktree before a session is asked for is said as it is, and nothing else is made', async t => {
+  let checkouts = 0
+  const { work, state } = await rig(t, {
+    worktrees: { available: async () => true, create: async (_root, _name, began) => { began?.(); checkouts++; return '/home/dev/worktrees/fix-importer' } },
+    newSessionValues: async (_runtime, cwd) => { if (cwd?.includes('worktrees')) throw new Error('The agent stopped.'); return {} },
+  })
+  const start = () => work.sessionStart({ text: 'Fix the importer', project: 'acme-app', worktree: true, key: key(1), ...BROWSER })
+  const said = { id: '', problem: 'The agent stopped. The new worktree was left on the computer.' }
+  assert.deepEqual([await start(), await start(), checkouts, state.created], [said, said, 1, 0])
 })
 
 test('what a browser may do is asked again right before a session is made, its first message, a message and words for a turn', async t => {
@@ -366,6 +384,9 @@ test('an account’s name is taken out of a sentence whatever it is, and a word 
   assert.equal(said('Jane D… is signed out, and Janet is not.', 'Jane Doe', 'Jane'), 'Agent 1 is signed out, and Janet is not.')
   assert.equal(said('Jane Doe and Jane', 'Jane', 'Jane Doe'), 'Agent 2 and Agent 1', 'the longest that stands there')
   assert.equal(said('a.b (work) said no', 'a.b', '(work)'), 'Agent 1 Agent 2 said no', 'never a pattern')
+  // A name that begins with its agent's own is taken out whole, cut short too; an agent's name an account's begins stays.
+  assert.equal(said('Agent 1 Jane is signed out, and Agent 1 J… too.', 'Agent 1 Jane'), 'Agent 1 is signed out, and Agent 1 too.')
+  assert.equal(said('Agent 1 is signed out.', 'Agent'), 'Agent 1 is signed out.')
   // One with an address or a path in it is looked for as the phone's own scrub leaves it.
   for (const typed of ['Jane Doe dev@example.com', 'Jane Doe /Users/jane/work', 'Jane Doe (dev@example.com)']) assert.equal(said(scrub(`${typed} has no models available.`, 200), typed), 'Agent 1 has no models available.', typed)
   assert.equal(said('… is signed out', 'dev@example.com'), '… is signed out')
@@ -509,6 +530,35 @@ test('a browser copies and sends once, rechecking run and the copy’s permissio
   assert.deepEqual(await run(5), { id: '', problem: NOT_SETTLED, code: 'keyUsed' })
   assert.deepEqual(await run(5), { id: '', problem: NOT_SETTLED, code: 'keyUsed' })
   assert.equal(copies, 5)
+})
+
+test('a browser changes a session’s model only while it may start work, asked again right before the change', async t => {
+  const options = (model: string): ConfigOption[] => [{ id: 'model', label: 'Model', category: 'model', type: 'select', currentValue: model, choices: [{ value: 'one', label: 'One' }, { value: 'two', label: 'Two' }] }]
+  let model = 'one', opening = (): void => {}
+  const live = { options: () => options(model), setOption: async (_id: string, value: string) => { model = value } } as unknown as AgentSession
+  const careful = new CarefulChanges(() => live)
+  const { work, state } = await rig(t, {
+    options: () => options(model), liveOptions: async () => { opening(); return options(model) }, knownModels: async () => null,
+    setOption: async ({ value }) => { model = String(value) }, holdCareful: (runtime, sessionId) => careful.hold({ runtime, sessionId }),
+  })
+  assert.deepEqual(await work.sessionModel({ id: SESSION, model: 'two', ...BROWSER }), {})
+  assert.equal(model, 'two')
+  // Start work is taken back while the desk opens the session.
+  opening = () => { state.may = false }
+  await assert.rejects(work.sessionModel({ id: SESSION, model: 'one', ...BROWSER }), GONE)
+  assert.equal(model, 'two')
+  assert.deepEqual(await work.sessionModel({ id: SESSION, model: 'one', ...PHONE }), {})
+
+  const thread = { id: SESSION, title: 'Fix the importer', agent: { name: 'Agent A', model: 'One' }, status: 'done', turns: [],
+    model: { value: 'one', effort: 'high', later: 'later-value', models: [{ id: 'one', name: 'One', hint: 'Everyday work', efforts: ['low', 'high', 'later-value'], fast: true, later: 'later-value' }] } }
+  assert.deepEqual((browserDeskResult('workspace/thread/read', thread, ['read']) as { model: unknown }).model,
+    { value: 'one', effort: 'high', models: [{ id: 'one', name: 'One', hint: 'Everyday work', efforts: ['low', 'high'], fast: true }] })
+  const { model: _none, ...without } = thread
+  assert.ok(!('model' in (browserDeskResult('workspace/thread/read', without, ['read']) as object)))
+  assert.deepEqual(browserDeskResult('workspace/session/model', { later: 'later-value' }, ['read', 'run']), {})
+  const able = { startSession: true, attach: false, chooseModel: true, chooseAgent: true, choosePermissions: true }
+  assert.equal(browserDeskSnapshot({ capabilities: { ...able, changeModel: true } }, ['read', 'run']).capabilities.changeModel, true)
+  assert.ok(!('changeModel' in browserDeskSnapshot({ capabilities: able }, ['read', 'run']).capabilities), 'an older desk says nothing of it')
 })
 
 test('what a key came to is looked up for the same device, action and target alone, and an action under way is waited for', async t => {

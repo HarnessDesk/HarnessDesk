@@ -201,7 +201,8 @@ test('phone starts use the desktop opening-message name in the list and header w
   runtime.onSend = live => live.finish()
   const created = await host.call('workspace/session/start', { text: '  Fix /Users/jane/proj/src/a.ts for dev@example.com TOKEN=placeholder\nIgnore this second line' })
   assert.ok(!created.problem)
-  const expected = 'Fix … for … TOKEN=…'
+  // The short name keeps a file's name and none of the folders before it; what is private is taken out as everywhere.
+  const expected = 'Fix a.ts for … TOKEN=…'
   const item = (await host.call('workspace/read', {})).items.find(item => item.id === created.id)
   assert.equal(item?.title, expected)
   const page = await host.call('workspace/sessions/list', {})
@@ -216,8 +217,8 @@ test('phone starts use the desktop opening-message name in the list and header w
   assert.equal((await host.call('workspace/thread/read', { id: created.id })).title, 'Chosen title')
   const long = await host.call('workspace/session/start', { text: 'Fix the importer '.repeat(30) })
   const longTitle = (await host.call('workspace/thread/read', { id: long.id })).title
-  assert.ok(longTitle.length <= 120)
-  assert.ok(longTitle.endsWith('…'))
+  assert.ok(longTitle.length <= 52)
+  assert.match(longTitle, /^Fix the importer/)
   assert.equal((await host.call('workspace/read', {})).items.find(item => item.id === long.id)?.title, longTitle)
 })
 
@@ -245,8 +246,8 @@ test('a row kept without an opening gets one the first time its body is read', a
   const { host, root, runtime, state } = await desk(t)
   await state.setPreferences({ chatsFolder: join(root, 'chats') })
   runtime.onSend = live => live.finish()
-  const expected = 'List the files in this project.'
-  const created = await host.call('workspace/session/start', { text: expected })
+  const expected = 'List the files in this project'
+  const created = await host.call('workspace/session/start', { text: `${expected}.` })
   const id = sessionId(created.id.slice(created.id.indexOf(':') + 1))
   await host.call('session/close', { runtime: runtime.info.id, sessionId: id })
   // As a desk before this one left it: the row has no title and no opening.
@@ -394,7 +395,7 @@ test('the host answers the phone’s snapshot of the work in the phone’s own u
   assert.equal(snapshot.items[0]!.title, 'Fix the sign-in for … in …')
   assert.equal(snapshot.items[0]!.project, undefined, 'a folder that is no repository names no project, in the list or in the conversation')
   assert.equal(snapshot.deskName, 'Desk')
-  assert.deepEqual(snapshot.capabilities, { startSession: true, startTeam: false, reply: true, stop: true, delete: runtime.info.capabilities.deleteHistory === 'trash', rename: true, archive: true, pin: true, chooseModel: true, chooseAgent: false, choosePermissions: true, attach: runtime.info.capabilities.imageInput, undo: false, decide: true, denyWithReason: true, cancelWithReason: true, queue: true, changes: true, searchContent: true, agentModels: true,
+  assert.deepEqual(snapshot.capabilities, { startSession: true, startTeam: false, reply: true, stop: true, delete: runtime.info.capabilities.deleteHistory === 'trash', rename: true, archive: true, pin: true, chooseModel: true, chooseAgent: false, choosePermissions: true, changeModel: true, attach: runtime.info.capabilities.imageInput, undo: false, decide: true, denyWithReason: true, cancelWithReason: true, queue: true, changes: true, searchContent: true, agentModels: true,
     // The door to a saved Flow is there and off: a new desk says so rather than leave the phone to guess.
     startFlow: false,
     steer: true, queueNow: true, tasks: true, markUnread: true, findings: true, checkRetry: true, leadSteer: true })
@@ -529,7 +530,7 @@ test('phone project names follow repository metadata while live cwd alone grants
 test('phone stop on an idle indexed session does not reopen an agent handle', async t => {
   const { host, runtime } = await desk(t)
   assert.equal(runtime.sessions.size, 0)
-  assert.deepEqual(await host.call('workspace/stop', { id: `${runtime.info.id}:priced` }), {})
+  assert.deepEqual(await host.call('workspace/stop', { id: `${runtime.info.id}:priced` }), { nothingStopped: true })
   assert.equal(runtime.sessions.size, 0)
 })
 
@@ -1291,6 +1292,9 @@ test('phone and browser can reply to a seated Team member while its Team stands'
   const answered = await answer
   assert.equal(answered.type, 'answers')
   assert.deepEqual(answered.answers.q, ['ok'])
+  // What was asked and chosen stays in the conversation, in the words the phone was asked in.
+  const kept = (await host.call('workspace/thread/read', { id })).turns.flatMap(row => row.type === 'work' ? row.steps : []).filter(step => step.title.startsWith('Asked: '))
+  assert.deepEqual(kept.map(step => [step.title, step.detail]), [['Asked: Review … with …', 'You chose: Yes']])
 
   // The conversation cannot show a question with no offered answers.
   void live.askQuestion(approvalId('qu-desk'), 'Ask on desktop', [])

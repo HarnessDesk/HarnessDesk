@@ -39,6 +39,7 @@ import {
   type ConfigOption,
   type GrantControl,
   type OptionConfirm,
+  type BackgroundTask,
   type ContextBreakdown,
   type ContextSegment,
   type ItemId,
@@ -171,7 +172,7 @@ import { CliMcp, type AcpMcpCommands } from './mcp.js'
 import { decodeLoadout, loadoutItem, loadoutPart } from './loadout.js'
 import { AcpTasks } from './tasks.js'
 import { usageLimits } from './usage.js'
-import { commandFolder, foldToolNotice, permissionChanges, permissionCommand, permissionEditPaths, permissionSwitchesMode, projectToolItem, rememberPermissionInput, type PermissionInput, type ToolItemState } from './tool-items.js'
+import { commandFolder, foldToolNotice, COMMAND_SHOWN_CHARS, permissionBeside, permissionChanges, permissionCommand, permissionEditPaths, permissionSwitchesMode, projectToolItem, rememberPermissionInput, type PermissionInput, type ToolItemState } from './tool-items.js'
 import { whichOnPath } from './which.js'
 import { ACP_STEER, ACP_GOAL, supportsSteering, supportsGoals, goalUpdate } from './session-controls.js'
 
@@ -425,6 +426,12 @@ export interface AcpAgentConfig {
    * `RuntimeInfo.provider`.
    */
   readonly resolveProvider?: (cwd?: string) => Promise<string | null>
+  /**
+   * Whether the agent's own sign-in is all a session in `cwd` can be running on: no key, helper or token anywhere in its
+   * configuration that would take its place. Supplied by the host; absent, nobody can say. See
+   * `AgentRuntime.managerSharesAccount`.
+   */
+  readonly signInOnly?: (cwd: string | null) => Promise<boolean>
   /**
    * Where an agent that puts no usage on the wire writes it down.
    * Antigravity's server counts every model call in its own conversation
@@ -1587,6 +1594,8 @@ export class AcpRuntime implements AgentRuntime {
   #stoppingConnections: Promise<void> | null = null
 
   async #stopConnections(): Promise<void> {
+    // The next process is given the secret as it is now.
+    this.#forgetSecretLook()
     for (const id of this.#readRest.keys()) this.#cancelReadRest(id)
     for (const timer of this.#acpLoginTimers.values()) clearTimeout(timer)
     this.#acpLoginTimers.clear()
@@ -1616,6 +1625,12 @@ export class AcpRuntime implements AgentRuntime {
     manager.onEnd(() => this.#managers.delete(manager))
     await manager.open(connection => this.#initializeConnection(connection))
     return manager
+  }
+
+  /** A key kept at the desk goes to the conversations and never to a manager session, so one that is kept answers no. */
+  async managerSharesAccount({ cwd }: { readonly id: SessionId; readonly cwd: string | null }): Promise<boolean> {
+    if (this.#handedKeys.size > 0 || this.#secrets.some(secret => typeof this.#config.resolveSecret?.(secret.env) === 'string')) return false
+    try { return await this.#config.signInOnly?.(cwd) === true } catch { return false }
   }
 
   connectionFor(id: SessionId): AcpConnection {
@@ -2177,6 +2192,8 @@ export class AcpRuntime implements AgentRuntime {
     this.#opening = null
   }
 
+  markOptions(options: readonly ConfigOption[]): readonly ConfigOption[] { return markAcpOptions(options) }
+
   /** Stop only the helper process; the host keeps the session and catalogue records. */
   async stopForIdle(released?: AgentSession): Promise<boolean> {
     if (this.#health.state !== 'ready' || this.#acpLogins.size > 0 || this.#opening !== null || this.#optionReads > 0 || this.#sessionOpens > 0 || this.#resuming.size > 0 || this.#closing.size > 0) return false
@@ -2216,14 +2233,14 @@ export class AcpRuntime implements AgentRuntime {
    * with a session open, nothing happens and the next `session/new` declares
    * whatever the agent knows then.
    */
-  async refreshCatalog(request?: { readonly background?: boolean }): Promise<CatalogRefresh> {
+  async refreshCatalog(request?: { readonly background?: boolean; readonly anyway?: boolean }): Promise<CatalogRefresh> {
     if (!request?.background) this.forgetNewSessionDefaults()
     if (this.#health.state === 'ready' && this.#config.accountDependsOnLaunch) {
       await this.#recheckLaunch()
       if (this.#transportChanged) return { refreshed: false, reason: TRANSPORT_RESTART }
     }
-    const done = await this.#restartIfIdle('refresh')
-    if (!done.restarted) return { refreshed: false, ...(done.reason ? { reason: done.reason } : {}) }
+    const done = await this.#restartIfIdle('refresh', !request?.background && request?.anyway === true)
+    if (!done.restarted) return { refreshed: false, ...(done.reason ? { reason: done.reason } : {}), ...(done.anyway ? { anyway: true } : {}) }
     this.emit({ type: 'catalog/changed', runtime: runtimeId(this.#config.id) })
     return { refreshed: true }
   }
@@ -2283,14 +2300,14 @@ export class AcpRuntime implements AgentRuntime {
    * Stops and starts the agent when that loses nothing, and says why when it
    * will not.
    *
-   * Idle means no turn in flight, not no session open — a window nearly
-   * always has a conversation open, and a rule that waited for none would
-   * never fire. Open sessions are dropped on the restart and resumed by the
+   * Idle means nothing at work (`#whatRuns`), not no session open — a window
+   * nearly always has a conversation open, and a rule that waited for none
+   * would never fire. Open sessions are dropped on the restart and resumed by the
    * host through `session/load` on their next use, so this is only allowed
    * for an agent that keeps its sessions; one that does not would lose the
    * conversation, and waits until nothing but the probe is open.
    */
-  async #restartIfIdle(why: string): Promise<{ restarted: boolean; reason?: string }> {
+  async #restartIfIdle(why: string, anyway = false): Promise<{ restarted: boolean; reason?: string; anyway?: true }> {
     // Every refusal carries the sentence that explains it. The boolean alone
     // was enough while the only caller was a background timer; the moment a
     // person presses a button that ends here, "no" without "because" is a
@@ -2317,20 +2334,11 @@ export class AcpRuntime implements AgentRuntime {
     const live = crashed
       ? []
       : [...this.#sessions.values()].filter((session) => !this.#isProbe(session.id))
-    const busy = live.filter((session) => session.busy)
-    if (busy.length > 0) {
-      this.#config.logger?.debug?.('agent restart deferred; a turn is in flight', {
-        agent: this.#config.id,
-        why,
-        busy: busy.length,
-      })
-      return {
-        restarted: false,
-        reason:
-          busy.length === 1
-            ? 'A turn is in flight; it will re-read once that finishes.'
-            : `${busy.length} turns are in flight; it will re-read once they finish.`,
-      }
+    const holds = this.#whatRuns(live, anyway)
+    if (holds) {
+      const reason = holds.until ? `${holds.what}; it will re-read once ${holds.until}.` : `${holds.what}.`
+      this.#config.logger?.debug?.('agent restart deferred; its work goes on', { agent: this.#config.id, why, holds: reason })
+      return { restarted: false, reason, ...(holds.outlasts && this.info.capabilities.resume ? { anyway: true } : {}) }
     }
     if (live.length > 0 && !this.info.capabilities.resume) {
       this.#config.logger?.debug?.('agent restart deferred; it keeps no sessions and some are open', {
@@ -2364,14 +2372,83 @@ export class AcpRuntime implements AgentRuntime {
   }
 
   /**
+   * What a restart would cut off, as words a person reads, or null when it
+   * would lose nothing: a turn in flight, a background task or a sub-agent
+   * that outlasted its turn (`outlasts`, which a person may give up: `anyway`),
+   * or a question that waits for its answer. Every restart the desk makes of
+   * its own accord asks this one test.
+   */
+  #whatRuns(live: readonly AcpSession[], anyway = false): Held | null {
+    const busy = live.filter((session) => session.busy).length
+    if (busy > 0) {
+      return busy === 1
+        ? { what: 'A turn is in flight', until: 'that finishes' }
+        : { what: `${busy} turns are in flight`, until: 'they finish' }
+    }
+    const [first, ...more] = anyway ? [] : live.flatMap((session) => session.outlasting())
+    if (first !== undefined) {
+      const others = more.length === 0 ? '' : more.length === 1 ? ' and one more' : ` and ${more.length} more`
+      return { what: `${this.#name} still runs “${first.length > 60 ? `${first.slice(0, 59)}…` : first}”${others}`, until: more.length === 0 ? 'that finishes' : 'they finish', outlasts: true }
+    }
+    if (live.some((session) => session.waitsForAnswer)) return { what: `${this.#name} waits for your answer`, until: 'it has one' }
+    return live.some((session) => session.reopening) ? { what: 'A conversation is opening or closing' } : null
+  }
+
+  /** What a changed secret waits for: the same work, and whatever is only on its way. */
+  #secretHeld(): Held | null {
+    return this.#whatRuns([...this.#sessions.values()].filter((session) => !this.#isProbe(session.id))) ??
+      (this.#optionReads > 0 || this.#sessionOpens > 0 || this.#closing.size > 0 ? { what: 'A conversation is opening or closing' } : null)
+  }
+
+  secretWaitsFor(then: string): string | null {
+    const held = this.#secretHeld()
+    if (!held) return null
+    const until = held.until?.replace('that finishes', 'that ends or is stopped').replace('they finish', 'they end or are stopped')
+    return `${held.what}; ${then} once ${until ?? 'that is done'}.`
+  }
+
+  #secretLook: ReturnType<typeof setInterval> | null = null
+
+  /**
+   * A changed secret is taken up by itself when the last work ends: with a
+   * dead old key every turn fails, and the half-hourly question is far off. It
+   * wants two quiet looks in a row, because an agent goes back to work to
+   * answer the report of what has just ended.
+   */
+  #takeSecretWhenQuiet(): void {
+    if (this.#secretLook || this.#disposed) return
+    let quiet = false
+    this.#secretLook = setInterval(() => {
+      const before = quiet
+      quiet = this.#secretHeld() === null
+      if (!before || !quiet) return
+      this.#forgetSecretLook()
+      void this.reloadSecrets().then((applied) => {
+        if (applied === 'restarted') this.emit({ type: 'account/changed', runtime: runtimeId(this.#config.id) })
+      }).catch((error) => this.#config.logger?.warn?.('the agent could not be restarted for a changed secret', { agent: this.#config.id, error: describeAcp(error) }))
+    }, SECRET_LOOK_MS)
+    this.#secretLook.unref?.()
+  }
+
+  #forgetSecretLook(): void {
+    if (this.#secretLook) clearInterval(this.#secretLook)
+    this.#secretLook = null
+  }
+
+  /** The background tasks the agent last said still run in this conversation, by name. */
+  runningTasks(id: SessionId): readonly string[] {
+    return this.#tasks?.running(id) ?? []
+  }
+
+  /**
    * A declared secret changed. The agent read its environment when it
    * started, so the only way the new value reaches it is a new process.
    *
    * Unlike a catalogue refresh this restarts even when sessions are open and
    * the agent cannot resume them: an agent missing its key fails every turn,
    * so a conversation kept alive against it is worth nothing. A turn actually
-   * in flight is still never killed — the host says the key applies next
-   * start, and means it.
+   * in flight, or work that outlasted one, is still never killed: the change
+   * waits for it (`#takeSecretWhenQuiet`), and the host says for what.
    */
   async reloadSecrets(): Promise<SecretReload> {
     if (this.#secrets.length === 0) return 'unsupported'
@@ -2381,13 +2458,13 @@ export class AcpRuntime implements AgentRuntime {
     // Nor does what it said without the key stand, whenever that is.
     this.#forgetRefusal()
     if (this.#health.state !== 'ready' || this.#transportChanged) return 'deferred'
-    const busy = [...this.#sessions.values()].some(
-      (session) => !this.#isProbe(session.id) && session.busy,
-    )
-    if (busy || this.#optionReads > 0 || this.#sessionOpens > 0 || this.#closing.size > 0) {
-      this.#config.logger?.info?.('secret changed but a turn is in flight; it applies next start', {
+    const holds = this.#secretHeld()
+    if (holds) {
+      this.#config.logger?.info?.('secret changed but its work goes on; it applies once that is over', {
         agent: this.#config.id,
+        holds: holds.what,
       })
+      this.#takeSecretWhenQuiet()
       return 'busy'
     }
     this.#config.logger?.info?.('restarting agent', { agent: this.#config.id, why: 'a secret changed' })
@@ -3533,6 +3610,26 @@ export class AcpRuntime implements AgentRuntime {
   /** Whether Stop can reach sub-agents this conversation's turn left running: see `#reopenVerb`. */
   canStopOutlasting(session: AcpSession): boolean {
     return this.cancelLeavesSubagents && this.#reopenVerb(session) !== null
+  }
+
+  /** The sub-agents of this conversation its agent can end one by one: see `AcpTasks.helpers`. */
+  stoppableHelpers(id: SessionId): readonly BackgroundTask[] {
+    return this.#tasks?.helpers(id) ?? []
+  }
+
+  /**
+   * Ends them. One that ended by itself meanwhile is as good as stopped; one that still works is named, and so is one
+   * whose agent has not answered after as long as a cancelled turn is given to settle.
+   */
+  async stopHelpers(id: SessionId): Promise<void> {
+    const helpers = this.stoppableHelpers(id)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), this.cancelSettleMs) })
+    const stopped = await Promise.all(helpers.map((helper) => Promise.race([this.#tasks?.stop(id, helper.id), late])))
+    clearTimeout(timer)
+    const still = new Set(this.stoppableHelpers(id).map((helper) => helper.id))
+    const left = helpers.find((helper, index) => !stopped[index] && still.has(helper.id))
+    if (left) throw new Error(`${this.#name} could not stop “${left.label}”.`)
   }
 
   #sharesConnection(id: SessionId, connection: AcpConnection): boolean {
@@ -5658,6 +5755,7 @@ export class AcpRuntime implements AgentRuntime {
       // the first task redraws with the panel.
       const first = this.#tasks === null
       this.#adoptTasks().accept(changed.sessionId, changed.tasks)
+      this.#sessions.get(makeSessionId(changed.sessionId))?.tasksChanged()
       if (first) for (const listener of this.#infoListeners) listener()
       return
     }
@@ -6077,6 +6175,10 @@ async function boundedProgramLookup<T>(lookup: Promise<T>): Promise<T> {
   }
 }
 
+/** What a restart would cut off, in words, and when that is over; `outlasts` is work a person may give up. */
+interface Held { readonly what: string; readonly until?: string; readonly outlasts?: true }
+/** How often a changed secret that had to wait looks whether it still has to. */
+const SECRET_LOOK_MS = 5_000
 const TRANSPORT_RESTART = 'The installed agent now uses a different transport. Restart the runtime to use it. Close its conversations, then choose Recycle under Process resources.'
 /**
  * What a sign-in method id gets so the desk can tell an ACP method from a
@@ -6296,9 +6398,6 @@ const readLocalImageBlock = (
 
   return { type: 'resource_link', uri, name: fileName }
 }
-
-/** The longest command line a permission card shows; a longer one keeps the card's title and summary only. */
-const COMMAND_SHOWN_CHARS = 65_536
 
 const userContentOf = (block: AcpContentBlock): UserContent => {
   switch (block.type) {
@@ -6680,6 +6779,25 @@ class AcpSession implements AgentSession {
   /** True while a turn is in flight. */
   get busy(): boolean {
     return this.#currentTurn !== null && !this.#replaying
+  }
+
+  /** A question is open, inside a turn or after it: ended, the agent would never hear the answer. */
+  get waitsForAnswer(): boolean {
+    return this.#pendingPermissions.size > 0
+  }
+
+  /** A stop still closes this conversation and opens it again. */
+  get reopening(): boolean {
+    return this.#reopening !== null
+  }
+
+  /** The agent's lists, whole at each push: its background tasks, and the sub-agents they last called running. */
+  outlasting(): readonly string[] {
+    const children = [...this.#runningDelegations.keys()]
+    if (children.length === 0) return this.#host.runningTasks(this.id)
+    const names = new Map(this.#turns.flatMap((turn) => turn.items)
+      .flatMap((item) => (item.type === 'subagent' ? [[String(item.id), item.members[0]?.nickname] as const] : [])))
+    return [...this.#host.runningTasks(this.id), ...children.map((id) => names.get(id) ?? 'a sub-agent')]
   }
   #counter = 0
   /** What answers each open approval: the person's decision, or `null` when nobody can answer any more. */
@@ -7629,8 +7747,25 @@ class AcpSession implements AgentSession {
       if (!await this.#reopenAfterCancel(null)) this.cancelOnly()
       return
     }
+    // Sub-agents the agent keeps as tasks have a stop of their own. After the
+    // turn it is all there is to send, and it says whether they ended.
+    const helpers = this.#host.stoppableHelpers(this.id).length > 0
+    if (!turn && helpers) {
+      await this.#host.stopHelpers(this.id)
+      this.#cancelForms()
+      this.#closePermissionAsks(null)
+      return
+    }
     this.cancelOnly()
     if (turn && this.#host.cancelLeavesSubagents) await this.#reopenAfterCancel(turn)
+    // Beside a turn one that goes on all the same is no failed Stop, since the
+    // turn was stopped: it keeps the conversation at work, and Stop with it.
+    else if (helpers) await this.#host.stopHelpers(this.id).catch(() => {})
+  }
+
+  /** The agent's list of tasks changed, and with it perhaps what outlasts the turn. */
+  tasksChanged(): void {
+    if (!this.#replaying && this.#reopenPhase === null) this.#sayOutlasting()
   }
 
   /** The cancel, and nothing after it. */
@@ -7733,6 +7868,8 @@ class AcpSession implements AgentSession {
         if (reopened) {
           for (const id of this.#runningDelegations.keys()) this.#endedByClose.add(id)
           this.#runningDelegations = new Map()
+          // A child whose end the closing session did not say has nobody left to say it.
+          this.#strandDelegations()
         } else {
           // Tool calls cannot tell us whether a failed Stop left children
           // alive. Do not keep offering an idle Stop that cannot reach them;
@@ -8468,12 +8605,14 @@ class AcpSession implements AgentSession {
   /**
    * Closes every finished turn's row of a child still said to be running,
    * once nothing is left that could say how it ended: the agent exited, this
-   * handle was released, or history was replayed into a fresh one. A
+   * handle was released, a stop closed the session, or history was replayed
+   * into a fresh one. A
    * background child's row is the agent's live record of it and outlives its
    * turn; with the agent's word gone, a row left open would read as working
-   * for ever. `notFound` is an end nobody can name.
+   * for ever. `notFound` is an end nobody can name; with the agent's exit the
+   * child stopped.
    */
-  #strandDelegations(): void {
+  #strandDelegations(end: 'notFound' | 'stopped' = 'notFound'): void {
     this.#turns = this.#turns.map((turn) => {
       if (!turn.items.some((item) => item.type === 'subagent' && item.status === 'inProgress')) return turn
       const items = turn.items.map((item): AgentItem => {
@@ -8481,7 +8620,7 @@ class AcpSession implements AgentSession {
         const closed: AgentItem = {
           ...item,
           status: 'completed',
-          members: item.members.map((member) => (member.state === 'running' || !member.state ? { ...member, state: 'notFound' } : member)),
+          members: item.members.map((member) => (member.state === 'running' || !member.state ? { ...member, state: end } : member)),
         }
         this.#emit({ type: 'item/completed', sessionId: this.id, turnId: turn.id, item: closed })
         return closed
@@ -8593,7 +8732,7 @@ class AcpSession implements AgentSession {
       // A skill's shell line, asked by the bridge's own hook before the skill
       // reaches the model: which skill, and the exact command it would run.
       ...(skillShell ? { facts: [{ label: 'Skill', value: skillShell.skill }, { label: 'Command', value: skillShell.command }] } : {}),
-      ...(files.length ? { facts: files.map((value, index) => ({ label: files.length === 1 ? 'File' : `File ${index + 1}`, value })), changes: permissionChanges(request.toolCall, pendingTool, this.#cwd, files) } : {}),
+      ...(files.length ? { facts: [...files.map((value, index) => ({ label: files.length === 1 ? 'File' : `File ${index + 1}`, value })), ...permissionBeside(request.toolCall, pendingTool, earlier, files, this.#cwd)], changes: permissionChanges(request.toolCall, pendingTool, this.#cwd, files) } : {}),
       ...(inputFacts.length ? { facts: inputFacts } : {}),
       ...(command ? { asks: 'command' as const, ...(command.line.length <= COMMAND_SHOWN_CHARS ? { command: command.line } : {}) } : plan ? { asks: 'plan' as const } : {}),
       // Why the agent is asking, when the agent said. ACP carries that on the
@@ -8716,7 +8855,7 @@ class AcpSession implements AgentSession {
     this.#next = []
     // Its children went with it, or are no longer this handle's to stop.
     this.#runningDelegations = new Map()
-    this.#strandDelegations()
+    this.#strandDelegations('stopped')
     const turn = this.#currentTurn
     if (turn) this.#failTurn(turn, `${this.#host.agentName} exited mid-turn.`, 'runtimeUnavailable')
     this.#abandonPermissions('The agent exited.')
@@ -8845,12 +8984,13 @@ class AcpSession implements AgentSession {
 
   /**
    * Whether sub-agents outlast the turn in a way Stop can end: one is counted
-   * running, and a close and reopen can run here. ACP leaves a cancel with
-   * no prompt to cancel undefined, so for any other agent the flag is never
-   * raised — Stop is not offered where it would do nothing known.
+   * running, and a close and reopen can run here, or the agent keeps it as a
+   * task it can stop. ACP leaves a cancel with no prompt to cancel undefined,
+   * so for any other agent the flag is never raised — Stop is not offered
+   * where it would do nothing known.
    */
   #outlasts(): boolean {
-    return this.#runningDelegations.size > 0 && this.#host.canStopOutlasting(this)
+    return (this.#runningDelegations.size > 0 && this.#host.canStopOutlasting(this)) || this.#host.stoppableHelpers(this.id).length > 0
   }
 
   /** Says the idle status again when what outlasts the turn changed while no turn ran. */

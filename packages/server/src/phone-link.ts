@@ -114,6 +114,8 @@ export const PHONE_POLICY: PhonePolicy = {
     'workspace/session/continueInCopy': 'run',
     // One of a session's permission controls, never to a risky choice: the desk keeps those (`PhoneWork.sessionOption`).
     'workspace/session/option': 'run',
+    // Its model and effort. What the agent may do without asking never grows by it (`CarefulChanges`).
+    'workspace/session/model': 'run',
     'workspace/stop': 'run',
     // Continue or discard the replies waiting in a session's queue: Run, as sending one is.
     'workspace/session/queue': 'run',
@@ -296,10 +298,11 @@ const WORKSPACE_EVENTS = new Set([
 /**
  * What moves inside a conversation without moving the snapshot: a step starting or ending, a command printing, an
  * answer being written, the plan, the turn's diff. None of these rebuilt anything for a phone, so one reading a
- * working conversation saw it stand still between the turn's start and its end (or its next approval). They say only
+ * working conversation saw it stand still between the turn's start and its end (or its next approval). A model or a
+ * permission changed at the desk is one of them too, since the open conversation shows both. They say only
  * that the conversation moved, at most once per `threadIntervalMs` for each: the phone that has it open reads it again.
  */
-const THREAD_EVENTS = new Set(['item/started', 'item/delta', 'item/completed', 'turn/plan', 'turn/diff', 'session/queue'])
+const THREAD_EVENTS = new Set(['item/started', 'item/delta', 'item/completed', 'turn/plan', 'turn/diff', 'session/queue', 'session/options'])
 const THREAD_INTERVAL_MS = 1000
 export const changesPhoneUsage = (event: WireNotification): boolean =>
   event.method === 'usage/updated' || event.method === 'usage/removed' ||
@@ -327,6 +330,8 @@ const PHONE_DEVICE_METHODS = new Set([
   // A saved Flow is started by a phone the link proved, under that phone's own key: the origin is never the phone's word.
   // Listing them names the device too: whether an assistant may start one is its own permission.
   'workspace/team/flows', 'workspace/team/start', 'workspace/team/preview', 'workspace/team/receipt', 'workspace/team/stop',
+  // A Run's page says what the device that asks may do to it.
+  'workspace/team/run/read',
   // A once-only action is remembered under the key of the phone the link proved, never one the phone names.
   'workspace/session/steer', 'workspace/team/check/preview', 'workspace/team/check/retry', 'workspace/team/findings/decide', 'lead/steer',
   // A sign-in belongs to the phone that started it.
@@ -334,12 +339,14 @@ const PHONE_DEVICE_METHODS = new Set([
   'workspace/session/start', 'workspace/session/send', 'workspace/session/continueInCopy',
   // Releasing a waiting reply sends it, so what the asking device may do is looked at.
   'workspace/session/queue',
+  // Asked again right before the change whether the browser may still start work.
+  'workspace/session/model',
   'phone/signin/list', 'phone/signin/start', 'phone/signin/code', 'phone/signin/cancel',
   'screen/state', 'screen/windows', 'screen/apps', 'screen/icons', 'screen/start', 'screen/viewport', 'screen/input', 'screen/keyframe', 'screen/stats', 'screen/stop',
 ])
 /** Methods about the asking phone itself: the link names it as `phone`, over anything the phone sent. */
-const PHONE_OWN_METHODS = new Set(['phone/unpair', 'phone/alerts/read', 'phone/cards/notes', 'phone/cards/mute', 'workspace/team/flows', 'workspace/team/start', 'workspace/team/preview', 'workspace/team/receipt', 'workspace/team/stop',
-  'workspace/session/steer', 'workspace/session/start', 'workspace/session/send', 'workspace/session/continueInCopy', 'workspace/session/queue', 'workspace/approval/decide', 'workspace/team/check/preview', 'workspace/team/check/retry', 'workspace/team/findings/decide', 'lead/steer',
+const PHONE_OWN_METHODS = new Set(['phone/unpair', 'phone/alerts/read', 'phone/cards/notes', 'phone/cards/mute', 'workspace/team/flows', 'workspace/team/start', 'workspace/team/preview', 'workspace/team/receipt', 'workspace/team/stop', 'workspace/team/run/read',
+  'workspace/session/steer', 'workspace/session/start', 'workspace/session/send', 'workspace/session/continueInCopy', 'workspace/session/queue', 'workspace/session/model', 'workspace/approval/decide', 'workspace/team/check/preview', 'workspace/team/check/retry', 'workspace/team/findings/decide', 'lead/steer',
   'phone/signin/list', 'phone/signin/start', 'phone/signin/code', 'phone/signin/cancel'])
 const phoneDeviceRef = (device: Device) => ({
   id: `phone:${device.id.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 48)}`,

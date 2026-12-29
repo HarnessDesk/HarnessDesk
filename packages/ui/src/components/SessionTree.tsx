@@ -53,7 +53,7 @@ import { folderName, groupByProject, groupHolding, isWorktreeSession, migratedRo
 import { backgroundFailureLabel } from '../lib/tasks'
 import { countOf, wentWithPackages } from '../lib/archived'
 import { whereNamesDiffer } from '../lib/name-cut'
-import { firstAsk, indexedSessionLabel, repeatedLabelNumbers } from '../lib/sessions'
+import { firstAsk, indexedSessionLabel, indexedSessionOpening, repeatedLabelNumbers } from '../lib/sessions'
 import { recreatableWorktree } from '../lib/session-worktree'
 import { seatLabelsOf, teamKeysOf } from '../lib/seat-names'
 import { captureForRoot } from '../lib/provenance'
@@ -298,8 +298,10 @@ const SessionRow = memo(({
      live titles fill in only before the index has one. */
   /* A Seat without a person's first message is named by its job and Team. */
   const named = indexedSessionLabel(summary, { title: liveTitle, preview: livePreview }, seatLabel ?? undefined)
-  const display = summary.fromPhone ? `Phone · ${named}` : named
-  const label = repeat && !tell ? `${display} (${repeat})` : display
+  const shown = (name: string): string => `${summary.fromPhone ? 'Phone · ' : ''}${name}${repeat && !tell ? ` (${repeat})` : ''}`
+  const label = shown(named)
+  // A name the desk made short says the person's whole line on hover.
+  const opening = indexedSessionOpening(summary, { title: liveTitle, preview: livePreview })
   const traceShown = trace !== null && (ACTIVE_STATES.has(trace) || trace === 'waiting' || trace === 'failed')
   const worktree = isWorktreeSession(summary)
   const rowRef = useRef<HTMLButtonElement>(null)
@@ -312,10 +314,10 @@ const SessionRow = memo(({
   const startRename = useCallback(() => {
     // The name without the "(2)" a sibling's repeat adds: the number is the
     // list's, not part of the name, and editing around it must not save it.
-    offered.current = summary.title ?? named
+    offered.current = named
     setDraft(offered.current)
     setRenaming(true)
-  }, [summary.title, named])
+  }, [named])
   /* Selected once the menu that asked for it has finished closing: the
      menu's own focus return lands after the box's autofocus and leaves the
      caret at the end, so typing appended to the name instead of replacing it. */
@@ -338,7 +340,7 @@ const SessionRow = memo(({
   const waitingTitle = approval ? ROW_STATE_TITLE.approval : ROW_STATE_TITLE.needsYou
   const quiet = quietSince === undefined ? undefined : quietMark(quietSince, now)
   const facts = [
-    label, agentName,
+    opening ? shown(opening) : label, agentName,
     needsYou ? waitingWords : error ?? (trace === 'failed' ? 'Failed' : backgroundFailure) ?? (folderGone ? null : quiet ? 'Quiet' : traceShown ? TRACE_LABEL[trace] : running ? 'Running' : 'Idle'),
     relativeTime(summary.updatedAt, now),
     summary.git?.branch,

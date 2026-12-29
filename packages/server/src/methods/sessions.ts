@@ -35,7 +35,9 @@ import { canonicalPath, pathWithin } from '../path-identity.js'
 import { HomeFileReadError } from '../home-file.js'
 import { StartRefused } from '../phone-work.js'
 import { projectRootsWith } from '../project-repositories.js'
+import { workOutlastsTurn } from '../registry.js'
 import { readKeptTranscriptFile } from '../kept-transcript.js'
+import { OptionUnconfirmed } from '../careful-change.js'
 import { resumeSeatSession } from '../session-resume.js'
 import { folderIsGone, startFolderIsGone, takeBackStart } from '../start-take-back.js'
 import { OpenUnavailableError } from '../open-coordinator.js'
@@ -59,9 +61,13 @@ const OPTION_CALLER_WAIT_MS = 5_000
 export const unplacedHelper = (act: 'fork' | 'review'): string => `This helper is not yet placed under its conversation. ${act === 'fork' ? 'Fork' : 'Review'} it once it is.`
 
 /** Bound only the public caller; the shared open and dispatched RPC continue. */
-const setOptionForCaller = (acquire: () => Promise<AgentSession>, optionId: string, value: OptionValue): Promise<null> => {
+const setOptionForCaller = (acquire: () => Promise<AgentSession>, optionId: string, value: OptionValue, sending: (settled: Promise<void>) => void): Promise<null> => {
   const deadline = performance.now() + OPTION_CALLER_WAIT_MS
   let expired = false, dispatched = false
+  // The agent's own answer, however long after the caller stopped waiting for it.
+  let took = (): void => {}, refused = (_error: unknown): void => {}
+  const answer = new Promise<void>((resolve, reject) => { took = resolve; refused = reject })
+  answer.catch(() => {})
   return new Promise<null>((resolve, reject) => {
     let settled = false
     const finish = (answer: () => void) => {
@@ -72,10 +78,10 @@ const setOptionForCaller = (acquire: () => Promise<AgentSession>, optionId: stri
     }
     const expire = () => {
       expired = true
-      const message = dispatched
-        ? 'The agent did not confirm this setting change in time. It may still take effect. Check the current setting before trying again.'
-        : 'The session did not open in time. This setting change was not sent.'
-      finish(() => reject(new Error(message)))
+      const error = dispatched
+        ? new OptionUnconfirmed('The agent did not confirm this setting change in time. It may still take effect. Check the current setting before trying again.', answer)
+        : new Error('The session did not open in time. This setting change was not sent.')
+      finish(() => reject(error))
     }
     const timer = setTimeout(expire, OPTION_CALLER_WAIT_MS)
     const overdue = () => {
@@ -91,7 +97,8 @@ const setOptionForCaller = (acquire: () => Promise<AgentSession>, optionId: stri
       if (overdue()) return
       // The phase changes immediately before dispatch, without an async gap.
       dispatched = true
-      await live.setOption(optionId, value)
+      sending(answer)
+      try { await live.setOption(optionId, value); took() } catch (error) { refused(error); throw error }
       if (!overdue()) finish(() => resolve(null))
     })().catch(error => {
       // Observe failures even after the caller has stopped waiting.
@@ -243,10 +250,10 @@ export const removeUnsent = async (ctx: HostContext, at: { readonly runtime: Run
   return removed !== null
 }
 
-/** Whether closing its agent would end something: a turn, a question, a message on its way, a background task. */
+/** Whether closing its agent would end something: a turn, a question, a message on its way, a background task, a sub-agent. */
 const atWork = (ctx: HostContext, runtime: RuntimeId, id: SessionId): boolean => {
   const record = ctx.registry.get(runtime, id)
-  return !!record && (isBusy(record.session) || record.running.size > 0 || record.approvals.size > 0 || ctx.queue.busy(record) || record.tasks.some(task => task.state === 'running'))
+  return !!record && (isBusy(record.session) || record.running.size > 0 || record.approvals.size > 0 || ctx.queue.busy(record) || workOutlastsTurn(record))
 }
 
 /**
@@ -910,7 +917,7 @@ export const sessionMethods = {
     const { warning: worktreeWarning, went } = await ctx.sessionWorktrees.cleanup(runtime.info.id, id, !remembered)
     // The conversation is gone by now: a file that cannot be read is said, and the rest of the delete goes on.
     const kept: string[] = []
-    for (const store of [ctx.archive, ctx.names, ctx.lastPicks]) {
+    for (const store of [ctx.archive, ctx.names, ctx.chatNames, ctx.lastPicks]) {
       try { await store.forget(runtime.info.id, id) }
       catch (error) {
         if (!(error instanceof HomeFileReadError)) throw error
@@ -940,6 +947,8 @@ export const sessionMethods = {
 
   'session/setTitle': async (ctx, params) => {
     const root = ctx.conversations.read(params)?.segments[0]
+    // From here the name is the person's: no agent is asked for one, and one being asked for is dropped.
+    await ctx.chatNames.settle(root?.runtime ?? params.runtime, makeSessionId(root?.sessionId ?? params.sessionId)).catch(() => {})
     if (root) {
       await ctx.names.set(root.runtime, root.sessionId, params.title)
       ctx.sessionIndex.setTitle(root.runtime, root.sessionId, params.title.trim() || null)
@@ -984,7 +993,7 @@ export const sessionMethods = {
       const live = await ctx.sessions.live(params)
       ctx.conversations.assertOptionChange(params, live.options())
       return live
-    }, params.optionId, params.value)
+    }, params.optionId, params.value, settled => ctx.conversations.sendingOptionChange(params, settled))
     ctx.conversations.rememberOptionChange(params)
     return answer
   },

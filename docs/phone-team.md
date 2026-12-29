@@ -190,7 +190,7 @@ and its own count, and a Run it starts says a phone started it).
 | `workspace/team/start` | Run | With the previewed key: starts it once and answers the Team's id and the Run ID. With `flow: 'plan'` and no key: the plan path. |
 | `workspace/team/receipt` | Read | What became of a key this phone sent, for a start whose answer never arrived. |
 | `workspace/team/run/read` | Read | The Team's latest Flow run: what it needs, its steps, the Flow's plan, its checks and reviews, whether it waits for a merge. |
-| `workspace/team/changes` | Read | The writing seat's change, as `workspace/session/changes` answers a session's. |
+| `workspace/team/changes` | Read | The writing seat's change, as `workspace/session/changes` answers a session's. A line is the file's own or carries `‹hidden here›`; its file then has `hidden`. |
 | `workspace/team/stop` | Run | Stops the Run it names (`run`), once per key, with a reason that names the phone. `not-running` when that Run has ended. |
 
 A refusal the person can act on is a result, `{ problem, code }`, with a
@@ -290,7 +290,9 @@ is written out (`\n`, `\t`) before the name or between it and its colon.
 Losing the end of a line is nothing; sending the part of a value no pattern
 foresaw is the fault. One gap is known and stays: a value on the line after
 its name (a header's name at the end of one line and its value on the next)
-is not hidden by its name, only by its own shape if it has one.
+is not hidden by its name, only by its own shape if it has one. A line of a
+changed file is read by a rule of its own, with a mark in the line
+(`docs/data-boundaries.md`).
 
 The rules that could begin again at every word of a long run (an address, a
 name before `=` or `:`, a link's scheme, a link's credentials) are read in
@@ -311,6 +313,60 @@ connection, as it does `startedBy`; no call can say it for itself. The field is
 absent on a Run that is going or ended any other way, and a Run stopped before
 the desk kept this reads `person` or `desk`.
 
+`why` says why a Run stands still, in the window's words, on a line or a few
+and cleaned as other text for a phone is. These have one:
+
+- a stall, whatever caused it, and an answer that could not be handed to its
+  seat;
+- the round limit, or the limit of rounds without progress, reached;
+- an answer no rule of the Flow follows, an agent's or the person's own;
+- a plugin's step that ended the Run: declined, failed or out of time;
+- a stop somebody else made, when they gave a reason;
+- a Run that is still running and waits: for findings to be resolved, for a
+  checkout or a pull request to be put right, for any other evidence, or for a
+  trigger that is on hold;
+- a Run that is still running while the seat an open card is with is held up,
+  with the step's name in front: its card was blocked by hand, its waiting
+  replies are held, its agent is at a usage limit and asks where the work goes
+  next, or its agent is not added. A seat whose work is in holds nothing up.
+
+A Run that is moving, is ready, was merged or is complete has none, nor has one
+the person stopped (`stoppedBy` says so) or one that waits for something listed
+in `needs`, which has its own words.
+
+The words of it that send the person to Run again, or to wrap the Team, are
+left out for a device that is not offered `again`; the rest of the sentence
+stays. The window keeps them.
+
+`canStop` is there while the Run is going or stalled and the device that asks
+may run things here: `workspace/team/stop` would then stop it. The link says
+which device asks, as it does for the stop itself.
+
+`canRunAgain` comes with `again: { project, flow, task }`, the start that does
+the same work again, in the words `workspace/team/flows`, `preview` and `start`
+take. It is that start and no other: looked at first, counted on the day, and a
+new Team. The Run on the page stays as it is, so one that stalled still wants
+its stop. It is offered for a Run that stands still or ended short of its end,
+to a device that may start Flows and has a start left today, when
+
+- the project is open under one name, and its saved Flow is still the text the
+  Run was made of, one a device can start;
+- the Run was given a task and nothing else, and the task reaches the device
+  as it is: one with a path of this computer, an address or a key in it, or
+  over 2,000 characters, does not;
+- the Run is not a trigger's or the Lead's, is not of a plugin's Flow or on a
+  pull request, and its Team is not wrapped;
+- it was started on the Flow's own seats, with a person there to answer and no
+  word of theirs on which steps count as independent. A device's start makes
+  none of these choices, so it could be another agent, on another account.
+
+A Run that had any of these, or whose Flow was changed for that one start, is
+run again at the computer.
+
+`round` is the round the Run
+is in and how many it may take, counted as the window's Run card counts them: a
+write and its review are one.
+
 What a seat asks comes first (`needs`), each with the conversation and the
 request id the phone's existing answer calls take. A Team seat takes allow once
 or deny from a phone, never a grant for the session. A Team that comes to need
@@ -330,7 +386,7 @@ its place in it in `at`.
 
 `steps[].title` is the masked title of the round's first recorded card for an
 agent or person step. `steps[].session` is present only for a single-seat agent
-round whose conversation the phone can read. Pass it as the `id` to
+round whose conversation the phone, or the browser, can read. Pass it as the `id` to
 `workspace/thread/read`.
 
 `plan` lists the Flow's steps in order with what leads to what, so the steps

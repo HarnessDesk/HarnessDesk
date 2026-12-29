@@ -351,8 +351,10 @@ test('a quit with nothing left to save asks nothing of the database', async t =>
 })
 
 test('an agent that starts again holds no message set for later beside a reply with a hold of its own', async t => {
-  const { desk, record } = await waitingBehind([{ text: 'refused before' }, { text: 'for later', sendAt: Date.now() + 1_500 }])
+  const { desk, address, record } = await waitingBehind([{ text: 'refused before' }])
   t.after(() => stop(desk))
+  // Timed once the desk is up: its time has to be ahead still as the agent starts again, however slow the machine.
+  await desk.host.call('turn/queue', { ...address, input: [{ type: 'text', text: 'for later' }], sendAt: Date.now() + 1_500 })
   const held = record.queue.messages[0]!.id, ready = desk.runtime.health(), sent: string[] = []
   desk.runtime.onSend = (live, words) => { sent.push(words); live.finish() }
   desk.host.registry.holdBehind(record, id => id === held, 'The agent refused it.')
@@ -373,15 +375,14 @@ test('the reason after a quit is not that of a message still timed for later', a
   assert.deepEqual([again.queue()?.reason, again.words()], ['Stopped when HarnessDesk quit.', ['then this', 'for later']])
 })
 
-test('a message set for later goes with the desk, and one kept beside a waiting reply does not go by itself', async t => {
-  const alone = await waitingBehind([{ text: 'for later', sendAt: Date.now() + 60_000 }]), sendAt = Date.now() + 3_000
-  const beside = await waitingBehind([{ text: 'then this' }, { text: 'for later', sendAt }])
-  let currents = [alone.desk, beside.desk]
-  t.after(async () => { for (const one of currents) await stop(one) })
-  await halt(alone.desk); await halt(beside.desk)
-  const [without, held] = [await openAgain(alone.desk.stateDir, alone.address), await openAgain(beside.desk.stateDir, beside.address)]
-  currents = [without.desk, held.desk]
-  assert.deepEqual(without.words(), [], 'as its menu says')
+test('a message set for later beside a waiting reply is held with it after a quit, and does not go by itself', async t => {
+  const sendAt = Date.now() + 3_000
+  const { desk, address } = await waitingBehind([{ text: 'then this' }, { text: 'for later', sendAt }])
+  let current = desk
+  t.after(() => stop(current))
+  await halt(desk)
+  const held = await openAgain(desk.stateDir, address)
+  current = held.desk
   assert.deepEqual([held.queue()?.status, held.words()], ['paused', ['then this', 'for later']], 'as after a Stop')
   await new Promise(resolve => setTimeout(resolve, Math.max(0, sendAt - Date.now()) + 300))
   assert.deepEqual([held.sent, held.queue()?.status], [[], 'paused'], 'its time has come, and the person has not')

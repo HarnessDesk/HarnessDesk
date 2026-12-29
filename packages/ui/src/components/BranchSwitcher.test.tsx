@@ -80,7 +80,7 @@ it('disables the in-flight branch and prevents duplicate checkouts (#391)', asyn
   })
 
   expect(checkoutBranch).toHaveBeenCalledTimes(1)
-  expect(checkoutBranch).toHaveBeenCalledWith('/repo', 'feature/alpha', { create: false })
+  expect(checkoutBranch).toHaveBeenCalledWith('/repo', 'feature/alpha', expect.objectContaining({ create: false }))
 
   // While in flight, feature/alpha itself must be disabled!
   expect(alphaBtn.getAttribute('aria-disabled')).toBe('true')
@@ -243,4 +243,19 @@ it('closes the branch menu before requesting persistent creation, without an inl
   expect(onDone.mock.invocationCallOrder[0]).toBeLessThan(onCreate.mock.invocationCallOrder[0]!)
   expect(checkoutBranch).not.toHaveBeenCalled()
   expect(container.querySelector('form')).toBeNull()
+})
+
+it('says how many commits a switch would leave on no branch, right above the row that makes one', async () => {
+  const said = '2 commits here are on no branch. Name a branch to keep them before switching.'
+  const { onDone } = await rig({
+    checkoutBranch: async (_root, _branch, options) => {
+      (options as { onLeft?: (left: { count: number; at: string }, said: string) => void }).onLeft?.({ count: 2, at: 'cccc333' }, said)
+      return false
+    },
+  })
+  await act(async () => [...container.querySelectorAll<HTMLButtonElement>('button[role="menuitemradio"]')].find((row) => row.textContent?.includes('feature/alpha'))!.click())
+  expect(container.textContent).toContain(said)
+  expect(container.textContent).not.toContain('Could not switch')
+  expect(container.textContent).toContain('Create and checkout new branch…')
+  expect(onDone).not.toHaveBeenCalled()
 })

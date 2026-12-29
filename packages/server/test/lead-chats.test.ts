@@ -178,6 +178,21 @@ test('Lead bounded list cursors enumerate beyond foreign rows without revealing 
   await assert.rejects(r.service.list({ cursor: 'made-up' }), /cursor/i)
 })
 
+test('Lead tells chats that open alike apart: a chat nobody named is listed by the whole line it opened with', async t => {
+  const r = await rig(t)
+  const coupon = 'Hi, can you please fix the checkout total, it rounds twice when a coupon and a gift card meet'
+  const tax = 'Hi, can you please fix the checkout total, it rounds twice when the tax is included'
+  r.row('coupon', r.root, 1000, { title: null, preview: coupon })
+  r.row('tax', r.root, 999, { title: tax, preview: tax })
+  r.row('named', r.root, 998, { title: 'Checkout total', preview: coupon })
+  r.row('secret', r.root, 997, { title: null, preview: `Fix the login for dev@example.com in ${r.root}/src/auth.ts` })
+  r.row('silent', r.root, 996, { title: null, preview: null })
+  const titles = (await r.service.list({ limit: 5 })).items.map((item: { title: string }) => item.title)
+  assert.deepEqual(titles.slice(0, 3), [coupon, tax, 'Checkout total'])
+  assert.doesNotMatch(titles[3], /dev@example\.com|src\/auth/)
+  assert.equal(titles[4], 'Conversation')
+})
+
 test('Lead list pages also fit the provider byte limit with Unicode titles and resume at the first omitted row', async t => {
   const r = await rig(t)
   for (let i = 0; i < 60; i++) r.row(`chat-${i}`, r.root, 1000 - i, { title: '研究进度'.repeat(40) })
@@ -762,7 +777,7 @@ test('a move requires a newer person answer on the Lead thread', async t => {
   await r.service.incidents.ended('fixture:own', 'one', { code: 'credits', message: 'No credit' })
   const params = { text: 'Finish the helper', agent: 'Agent Two', moveFrom: 'fixture:own' }
   r.authorize('lead/chat/start', params)
-  await assert.rejects(r.service.start(params), /person.*answer/i)
+  await assert.rejects(r.service.start(params), (error: any) => /person.*answer/i.test(error.message) && error.wireCode === 'leadAnswerNeeded')
   assert.equal(r.calls.filter(call => call.method === 'start').length, 0)
 })
 
@@ -1158,7 +1173,7 @@ test('the host gate holds every chat start and send for a request until its plan
   // A journal-admitted call still meets the host's own check: manage mode, no contract, a request's origin.
   r.setState({ origin: { source: 'pull-request', event: 'mentioned', subject: 'acme/widgets#7', url: 'https://github.com/acme/widgets/pull/7#issuecomment-1' } })
   r.authorize('lead/chat/start', { text: 'Do work' })
-  await assert.rejects(r.service.start({ text: 'Do work' }), /approve its plan/i)
+  await assert.rejects(r.service.start({ text: 'Do work' }), (error: any) => /approve its plan/i.test(error.message) && error.wireCode === 'leadPlanNotApproved')
   const params = { id: 'fixture:own', text: 'Continue' }
   r.authorize('lead/chat/send', params)
   await assert.rejects(r.service.send(params), /approve its plan/i)

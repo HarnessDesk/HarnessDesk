@@ -85,9 +85,9 @@ phone lacks.
   its changes, findings and saved Flows, the Lead's conversation and timetable,
   what a Flow's step waits for, and plugin cards.
 - **Start work** (`run`): ask what a picked agent offers, start, message, add to a running turn, queue, stop,
-  rename, pin and archive a session; make its permissions more careful; preview,
-  start and stop a Team; run a check again; write to the Lead, stop it and let
-  it go on; press a card's button.
+  rename, pin and archive a session; make its permissions more careful; change
+  its model and effort; preview, start and stop a Team; run a check again; write
+  to the Lead, stop it and let it go on; press a card's button.
 - **Answer** (`answer`): decide an approval, a question, a Flow step, a card's
   question and what the Lead waits for.
 - **Not in a browser:** the computer's screen, signing agents in, deleting,
@@ -221,8 +221,15 @@ is left out, and an answer that cannot be read at all is refused. So:
 - the Lead's memory, rules, settings and money limits are not sent; a plan says
   its rounds. What the desk writes to its Lead when a saved task's time comes
   names those limits, so a browser is sent one line of it, the task's title;
-- a refusal names an account by its agent, as above, whatever the person typed
-  for it and whatever its sign-in is called; every sentence that says why goes
+- a Team's run page (`workspace/team/run/read`) says what the phone's does of
+  where the Run stands: `why` it stands still, the `round` it is in, and what
+  this browser may do about it: `canStop`, and `canRunAgain` with what to start;
+- each step of that page, and each request a seat makes, names its conversation
+  (`session`), the id the phone has. The browser may read that conversation, so
+  the page can open it. A browser under the older words may not, and is told
+  neither;
+- a refusal and that reason name an account by its agent, as above, whatever the
+  person typed for it and whatever its sign-in is called; every sentence that says why goes
   through one place (`browserRefusalWords`), and one kept with a start is kept
   that way, since the account may be gone when it is read. A name that is one of
   the plain words those sentences are made of says nobody's, and stays;

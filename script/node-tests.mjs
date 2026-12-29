@@ -99,6 +99,7 @@ export const GROUPS = [
       'packages/server/dist/test/lead-agent-host.test.js',
       'packages/server/dist/test/lead-projects-host.test.js',
       'packages/server/dist/test/lead-project-closed-host.test.js',
+      'packages/server/dist/test/lead-project-refused-host.test.js',
       'packages/server/dist/test/lead-proof-host.test.js',
     ],
     timeout: 120_000, node: 26,

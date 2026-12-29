@@ -156,6 +156,99 @@ for (const route of ['History', 'conversation'] as const) {
   })
 }
 
+for (const route of ['History', 'conversation'] as const) {
+  test(`${route} removal names what a stopped rebase set aside, and takes no commit that came after`, async () => {
+    const { repo, state } = await seedRepo()
+    await writeFile(join(repo, 'b.txt'), 'one\n')
+    await git(repo, 'add', '.')
+    await git(repo, 'commit', '-qm', 'Second file')
+    const { path } = await new Worktrees(state).create(repo, { name: 'Task' })
+    await writeFile(join(path, 'a.txt'), 'on the branch\n')
+    await git(path, 'commit', '-qam', 'Branch')
+    await writeFile(join(repo, 'a.txt'), 'on main\n')
+    await git(repo, 'commit', '-qam', 'Main')
+    // Git sets this edit aside in a commit that only its record of the worktree names, and stops at the conflict.
+    await writeFile(join(path, 'b.txt'), 'an edit nobody committed\n')
+    await assert.rejects(git(path, 'rebase', '--autostash', 'main'))
+    const entry = (await git(path, 'rev-parse', '--absolute-git-dir')).trim()
+    const aside = (await readFile(join(entry, 'rebase-merge', 'autostash'), 'utf8')).trim()
+    assert.equal(await git(path, 'status', '--porcelain'), 'UU a.txt\n', 'no status says that the edit is set aside')
+
+    const ctx = {
+      state: { directory: state },
+      workspaces: { confineGitRoot: async () => repo, openRoots: async () => [repo] },
+      worktrees: new Worktrees(state),
+      registry: { snapshot: () => [] },
+      sessionWorktrees: { removedByHand: async () => {} },
+      stillRunning: new StillRunning(() => [], { openedIn: () => [], activity: async () => ({ ids: [] }) }),
+    } as unknown as HostContext
+    const read = async () => {
+      const held = route === 'History'
+        ? await gitMethods['git/worktreeInventory'](ctx, { root: repo, path })
+        : await worktreeMethods['worktree/changes'](ctx, { path, forRemoval: true })
+      assert.ok('stateId' in held && held.stateId)
+      return held
+    }
+    const removeReviewed = (expect: string | undefined) => route === 'History'
+      ? gitMethods['git/worktreeRemove'](ctx, { root: repo, path, expect, force: true })
+      : worktreeMethods['worktree/remove'](ctx, { path, expect, force: true })
+
+    const looked = await read()
+    assert.equal(looked.removalBlocked, undefined)
+    const named = looked.commits ?? []
+    assert.ok(named.some(commit => aside.startsWith(commit.split(' ')[0]!)), `what was set aside is among ${named.join(', ') || 'nothing'}`)
+    assert.equal((await read()).stateId, looked.stateId, 'the same worktree reads the same twice')
+
+    const late = (await git(repo, 'commit-tree', '-m', 'Came after the question', 'HEAD^{tree}')).trim()
+    await git(path, 'update-ref', 'refs/worktree/mine', late)
+    await assert.rejects(async () => removeReviewed(looked.stateId), /changed/)
+    assert.equal(await gone(path), false)
+    assert.equal((await readFile(join(entry, 'rebase-merge', 'autostash'), 'utf8')).trim(), aside)
+
+    const again = await read()
+    assert.equal(again.commits?.length, named.length + 1)
+    assert.ok(again.commits!.some(commit => commit.endsWith('Came after the question')))
+    await removeReviewed(again.stateId)
+    assert.equal(await gone(path), true)
+  })
+}
+
+test('a worktree whose commits cannot be looked for says so, and goes only with a yes to that', async () => {
+  const { repo, state } = await seedRepo()
+  const { path } = await new Worktrees(state).create(repo, { name: 'Task' })
+  await rm(join((await git(path, 'rev-parse', '--absolute-git-dir')).trim(), 'logs', 'HEAD'))
+  const held = await inventoryOf(repo, path, state)
+  assert.match(held.commitsUnread ?? '', /Git has no record of the commits it was at/)
+  await assert.rejects(remove(repo, path, true, undefined, state), /has commits that could not be looked for in it/)
+  assert.equal(await gone(path), false)
+  await remove(repo, path, true, held.stateId, state)
+  assert.equal(await gone(path), true)
+})
+
+test('a yes to the commits does not take a submodule along', async () => {
+  const { repo, beside, state } = await seedRepo()
+  const inside = join(beside, 'inside')
+  await git(beside, 'clone', '-q', repo, inside)
+  await git(repo, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', inside, 'inside')
+  await git(repo, 'commit', '-qm', 'Submodule')
+  const { path } = await new Worktrees(state).create(repo, { name: 'Task' })
+  await git(path, 'update-ref', 'refs/worktree/kept', (await git(repo, 'commit-tree', '-m', 'Set aside', 'HEAD^{tree}')).trim())
+  const held = await inventoryOf(repo, path, state)
+  assert.equal(held.commits?.length, 1)
+  await assert.rejects(remove(repo, path, true, held.stateId, state), /contains submodules, so nothing was deleted\. To delete it, archive its conversation and choose Discard worktree there\./)
+  assert.equal(await gone(path), false)
+})
+
+test('a folder of the person’s own does not go while only its record has a commit, unless they were shown it', async () => {
+  const { repo, state } = await seedRepo()
+  const { path } = await add(repo, 'mine', { kind: 'new', branch: 'mine' }, state)
+  await git(path, 'update-ref', 'refs/worktree/kept', (await git(repo, 'commit-tree', '-m', 'Set aside', 'HEAD^{tree}')).trim())
+  await assert.rejects(remove(repo, path, false, undefined, state), /has 1 commit no branch has in it/)
+  assert.equal(await gone(path), false)
+  await remove(repo, path, false, (await inventoryOf(repo, path, state)).stateId, state)
+  assert.equal(await gone(path), true)
+})
+
 for (const verb of ['Removing', 'Pruning'] as const) {
   test(`${verb} a missing checkout keeps its only detached commit`, async () => {
     const { repo, state } = await seedRepo()

@@ -1,14 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import { LEAD_LIMITS, LEAD_STEP_REPLYING, LEAD_STEP_THINKING, LEAD_STEP_WORKING, leadRateLimitStep, leadStepWords, type LeadAcceptanceContract, type LeadRateLimitFacts, type LeadPermissionPolicy, type LeadProject, type LeadControlRefusal, type LeadPresence } from '@harnessdesk/protocol'
 import type { LeadAcceptanceEvidence, LeadJournal, LeadMessagesRequest, LeadMessagesResult, LeadPermissionCall, LeadResolvedTool, LeadSeatChoices, MessagesPrice, MessagesUsage, MessagesTransport, MessagesHttpResponse, LeadWithheldPiece } from '@harnessdesk/lead'
-import { LEAD_MESSAGES_DEFAULTS, LEAD_PROVIDER_TIMEOUT, leadRateLimitWait, leadRememberLines, leadRetryAfterMs, parseLeadMessagesBody, resolveLeadChatCall, LeadProjectUnknownError, type LeadProviderNotSent } from '@harnessdesk/lead'
+import { LEAD_MESSAGES_DEFAULTS, LEAD_PROVIDER_TIMEOUT, leadRateLimitWait, leadRememberLines, leadRetryAfterMs, parseLeadMessagesBody, resolveLeadChatCall, LeadProjectRefusedError, leadProjectRefusalOf, type LeadProviderNotSent } from '@harnessdesk/lead'
 import { LEAD_SEND_DEADLINE_MS, LeadSupervisor, chooseLeadRuntime, hostLeadRuntime, type LeadRuntime, type LeadRuntimeProber, type LeadSupervisorOptions } from '@harnessdesk/lead/supervisor'
 import { leadKeyProblem, type CredentialBroker } from '../credentials.js'
 import type { ClientDoor } from '../client-door.js'
 import type { LeadAdmission } from './admission.js'
 import type { LeadManagerStanding } from './manager.js'
 import { leadProviderProcessing, leadProviderTransport } from './provider-transport.js'
-import { loadLeadProjectPolicy } from './project-policy.js'
+import { leadCallPolicy, loadLeadProjectPolicy } from './project-policy.js'
 import { admitLeadCard } from './projection.js'
 import { leadContainsSecret, leadMessagesContainSecret } from './secrets.js'
 
@@ -447,19 +447,31 @@ export class LeadService {
         // claim nor an on-disk widening can manufacture management authority.
         const desk = options.journal.state.policy
         if (!desk) throw new Error('lead-policy-unavailable')
-        this.#policy = await loadLeadProjectPolicy(options.project.path, desk)
+        const unchanged = () => {
+          this.#assertOpen()
+          if (generation !== this.#generation || this.#changingKeys) throw new Error('lead-lifecycle-changed')
+        }
+        // What fails while the desk finds the project and reads its rules refuses this one call, by name, before any
+        // permission is derived. A Lead that was stopped or changed meanwhile is still said first, as it always was.
+        const found = async <T>(read: () => Promise<T>): Promise<T> => {
+          try { return await read() } catch (error) {
+            unchanged()
+            throw leadProjectRefusalOf(error) ? error : new LeadProjectRefusedError('lead-project-unresolved')
+          }
+        }
+        // Its own project's rules come first, whatever project the call is about: while they cannot be used, no call is taken.
+        this.#policy = await found(() => leadCallPolicy(options.project.path, desk, true))
         // A chat the Lead named by its handle becomes its id here, before any scope or permission is derived, so
         // everything that decides sees the id alone and a handle reaches nothing its id could not. A handle nobody
         // holds is refused by name.
         const named = resolveLeadChatCall(call, options.journal.state.chatHandles)
         // Then the project it is about, by the same rule: a name becomes a folder here, and each project's own file decides.
-        const target = options.target ? await options.target(named) : { project: options.project, call: named }
-        if (!target) throw new LeadProjectUnknownError()
+        const target = options.target ? await found(() => options.target!(named)) : { project: options.project, call: named }
+        if (!target) throw new LeadProjectRefusedError('lead-project-unknown')
         const elsewhere = target.project.path !== options.project.path
-        const projectPolicy = elsewhere ? await loadLeadProjectPolicy(target.project.path, desk) : this.#policy
+        const projectPolicy = elsewhere ? await found(() => leadCallPolicy(target.project.path, desk, false)) : this.#policy
         const resolved = await options.resolveTool(target.call)
-        this.#assertOpen()
-        if (generation !== this.#generation || this.#changingKeys) throw new Error('lead-lifecycle-changed')
+        unchanged()
         return { ...resolved, project: target.project,
           context: { ...resolved.context, desk, project: target.project, projectPolicy },
           ...(target.call !== call ? { call: target.call } : {}) }

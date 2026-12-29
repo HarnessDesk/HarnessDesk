@@ -47,6 +47,7 @@ import {
   sessionKey,
   type FlowUnreviewed,
 } from '@harnessdesk/protocol'
+import { QUEUE_PAUSED } from './seat-holds.js'
 import { recordedRoundLimit } from './review-round.js'
 import { pendingFlowCards, runNeedsAttention, waitingForEvidence, waitingForFindings } from './run-attention.js'
 
@@ -268,6 +269,15 @@ export function seatsBlockedByHand<Seat extends { readonly record: Pick<SeatReco
   }))
 }
 
+/** What holds up the seat an open card is with, by the card: a seat whose work is in holds nothing up. `holds` is by seat. */
+export function heldCards<Seat extends { readonly record: Pick<SeatRecord, 'id' | 'session'> }>(cards: readonly Intent[], facts: CardOwnerFacts<Seat>, holds: ReadonlyMap<string, string>): ReadonlyMap<number, string> {
+  return new Map(cards.flatMap((card): [number, string][] => {
+    if (!holds.size || card.state === 'done' || card.state === 'abandoned') return []
+    const why = holds.get(String(cardOwner(card, facts)?.record.id))
+    return why ? [[card.id, why]] : []
+  }))
+}
+
 export function teamOverview(input: TeamOverviewInput): { run: RunStrip | null; needsYou: NeedsYouItem[]; seats: SeatRow[] } {
   const execution = input.run?.execution.goal === input.team ? input.run.execution : null
   const rounds = execution?.rounds ?? []
@@ -339,7 +349,7 @@ export function teamOverview(input: TeamOverviewInput): { run: RunStrip | null; 
       done, durationMs, ...(moved ? { moved: true as const } : {}),
       seat: seat.record.id, name: seat.name, role: card?.role ?? round?.role ?? seat.record.role,
       card: card ? { id: card.id, title: card.title + (dependencies.length ? ` · after ${dependencies.map((id) => `#${id}`).join(', ')}` : '') } : null,
-      round: round?.n ?? null, state, reason: blocked?.blockedReason ?? waiting?.summary ?? (seat.paused ? 'Queued work is paused' : stuck?.reason ?? null),
+      round: round?.n ?? null, state, reason: blocked?.blockedReason ?? waiting?.summary ?? (seat.paused ? QUEUE_PAUSED : stuck?.reason ?? null),
       doing: latest ? doingWords(seatDoing(latest), folder, sentences) : activity?.doing?.kind === 'tool' ? doingWords(activity.doing, folder, sentences) : null,
       since: state === 'needs-you' ? waiting?.since ?? blocked?.updatedAt ?? stuck?.since ?? null
         : state === 'unread' ? seat.unreadSince

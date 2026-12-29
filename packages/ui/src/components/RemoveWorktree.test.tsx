@@ -313,3 +313,12 @@ it('names those files beside uncommitted work, and sends both answers', async ()
   await act(async () => button('Discard changes and remove')!.click())
   expect(store.removeWorktree).toHaveBeenCalledExactlyOnceWith(TREE.path, true, 'reviewed', 'part-2')
 })
+
+it('names the commits no branch has, and the answer covers them', async () => {
+  const { store } = await rig({ modified: 0, untracked: 0, unpushedCommits: 0, files: [], ignored: [], ignoredCount: 0, commits: ['1a2b3c4d5e On task: autostash'] })
+  const text = document.body.textContent ?? ''
+  expect(text).toContain('This also deletes 1 commit that is on no branch')
+  expect(text).toContain('1a2b3c4d5e On task: autostash')
+  await act(async () => button('Remove worktree')!.click())
+  expect(store.removeWorktree).toHaveBeenCalledExactlyOnceWith(TREE.path, true, 'reviewed')
+})
