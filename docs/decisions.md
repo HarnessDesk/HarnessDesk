@@ -13569,6 +13569,7 @@ A person pressed Stop on a phone. In the second it took to arrive the turn ended
 - **Late is an answer, not an error.** Stop answers that the turn had ended. Words come back to the person who wrote them. A request that ran out answers `expired`, which is neither yes nor no, and nothing in the conversation says it was answered.
 - **Optional in both directions.** A phone sends a name only when the desk gave one, and without one every call does what it did. The Lead, a Team and a Stop for several conversations at once name no turn: they mean whatever runs.
 - **The desk's own name for a turn.** A phone is not sent the agent's id for it, as it is not sent the agent's id for a request.
+- **A key is forgotten by its age, never by how many came after it.** The newest 40 were kept, so a phone that sent 40 more before it asked again had its words sent twice. An answered key now stays two hours in any case. The number that remains is a limit on what one device may hold, and past it a new request is refused with nothing done.
 - **Rejected:** a time limit on a press ("older than ten seconds is late"). A slow link would lose a Stop that was right, and a quick turn would still be hit by one that was wrong.
 
 **The rule:** a control that acts on something that can be replaced sends which one it was for, and the desk does nothing when that one is gone.

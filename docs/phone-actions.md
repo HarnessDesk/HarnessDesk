@@ -27,8 +27,13 @@ saved Flow ([the phone's door](phone-team.md)). This page covers more things it 
   does one whose outcome is not known: the agent did not confirm it took the
   words, or went away. Only a refusal that is known to have done nothing frees
   its key. A key that is not settled is never forgotten inside its 48 hours,
-  however many came after it; of answered keys the newest 40 a phone are
-  kept. The file never holds the words. A new session and a message carry a key
+  however many came after it. An answered key is kept for two hours whatever
+  came after it, and past that while it is one of the device's newest 40: a
+  device whose answer was lost asks again once it is back, and may have sent
+  many others by then. One device holds at most 500 keys. No person reaches
+  that in two hours, and a device that never stops asking is then refused
+  (`failed`, "Nothing was done") until the oldest have gone. No key is
+  forgotten to make room. The file never holds the words. A new session and a message carry a key
   when the device sends one: a browser always does, a phone from before does not.
   A new session's key is freed by a refusal from before the session was made;
   once one may have been made, the key stays taken and no second is.
