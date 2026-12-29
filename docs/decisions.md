@@ -13196,3 +13196,16 @@ A locked keystore refuses both of the Lead's reads, so the conversation is never
 - **A move to an agent reads the Lead once more.** Nothing retries while the key stays locked, and unlocking alone is picked up when the page is next opened.
 - **Nothing is written over the key.** Choosing it again works once the keychain opens.
 - **Known limit.** Choosing the key again from a page that was read, while the keychain is still locked, leaves what was read on screen, and the Lead's page says it could not be read rather than naming the keychain. Opening the page again names it.
+
+## A phone's list leaves out what nobody can continue — 2026-12-29
+
+The sidebar leaves out what ran in a folder that is gone; the phone's list did not, so one desk's phone showed hundreds of old chats that refuse every message.
+
+- **The host decides, with no new wire field.** A chat whose folder was measured gone is not in the open list, its counts or the desk summary. An unmeasured folder is not a gone one.
+- **The page is cut after, not before.** The index leaves them out in the query that pages, so a page is short only when nothing more is listed, and the scan ceiling is not spent on them.
+- **What is current stays.** Pinned, open with an agent, working, queued or waiting for the person. A transcript the desk holds only because somebody read it is none of these, so reading a chat does not list it.
+- **A removable worktree is no exception.** The sidebar keeps a chat whose worktree it can put back from its branch. A phone cannot put it back, so its list does not have it.
+- **History keeps them.** The archive, search, the finished figures, spend and Most expensive include them: they say what happened, not what can be continued, so removing a finished chat's folder takes nothing off them.
+- **A folder put back is noticed.** A chat left out is on no page, so the phone's reads ask about those folders again, at most every half minute.
+
+**The rule:** a new list or count of open chats for a phone takes the same `keep` as the others (`PhoneWorkspace`), never a filter of its own.

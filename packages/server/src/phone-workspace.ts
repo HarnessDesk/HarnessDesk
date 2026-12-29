@@ -33,6 +33,8 @@ export interface PhoneLiveSession {
   readonly waiting: boolean
   /** The latest turn was interrupted: stopped, not finished. */
   readonly stopped?: boolean
+  /** The desk holds its transcript and no agent has it open, as when somebody only read it. */
+  readonly unheld?: boolean
   readonly cost: number | null
   /** Live opening, while the runtime's preview has not reached the index yet. */
   readonly preview?: string | null
@@ -82,10 +84,14 @@ export interface PhoneWorkspacePorts {
   readonly openedFolder?: (cwd: string) => boolean
   readonly now: () => number
   readonly sessions: {
-    page(options: { archived: boolean; cursor?: string; pageSize: number }): { rows: { summary: SessionSummary; cost: number | null }[]; nextCursor: string | null }
+    /**
+     * The open list and its counts leave out a chat whose folder is gone, unless it is pinned or `keep` names it
+     * (`runtime:session`). The archive leaves nothing out, and neither do the figures of what was finished or spent.
+     */
+    page(options: { archived: boolean; cursor?: string; pageSize: number; keep: readonly string[] }): { rows: { summary: SessionSummary; cost: number | null }[]; nextCursor: string | null }
     isOwn(runtime: RuntimeId, id: SessionId): boolean
     /** `byRuntime` lets a count leave out agents the desk cannot show, as the list does. */
-    counts(): { active: number; archived: number; byRuntime?: readonly { runtime: RuntimeId; active: number; archived: number }[] }
+    counts(keep: readonly string[]): { active: number; archived: number; byRuntime?: readonly { runtime: RuntimeId; active: number; archived: number }[] }
     touchedSince(since: number): number
     isTouchedSince(runtime: RuntimeId, id: SessionId, since: number): boolean
     coldStoppedSince(since: number, live: readonly PhoneLiveSession[]): number
@@ -265,13 +271,27 @@ export class PhoneWorkspace {
   }
 
   /**
+   * The chats listed although their folder is gone, beside the pinned ones the index knows itself: those an agent has
+   * open, those at work or waiting for the person, and those the Lead is trying again. Every list and count takes the
+   * same, so none names a chat another leaves out.
+   */
+  #keep(live: readonly PhoneLiveSession[]): readonly string[] {
+    const current = live.filter(one => {
+      if (!one.unheld) return true
+      const { stage } = this.#sessionStage(one)
+      return stage === 'working' || stage === 'queued' || isWaitingOnYou(stage)
+    })
+    return [...current.map(one => `${one.runtime}:${one.id}`), ...this.#ports.leadChats?.()?.retrying ?? []]
+  }
+
+  /**
    * The person's own sessions by state. Live ones are filtered to their own, as `deskSummary` filters them: a Team's
    * seat waiting on the person is the Team's, and counted here it moved one of their sessions from done to needs-you,
    * so the phone and the Lead said different numbers for the same desk (#2150).
    */
-  #counts(all: readonly PhoneLiveSession[]): PhoneSessionsList['counts'] {
+  #counts(all: readonly PhoneLiveSession[], keep: readonly string[]): PhoneSessionsList['counts'] {
     const live = all.filter(one => this.#ports.sessions.isOwn(one.runtime, one.id))
-    const { active, archived } = this.#ownCounts()
+    const { active, archived } = this.#ownCounts(keep)
     const running = live.filter(one => this.#sessionStage(one).stage === 'working').length
     const queued = live.filter(one => this.#sessionStage(one).stage === 'queued').length
     const needsYou = live.filter(one => isWaitingOnYou(this.#sessionStage(one).stage)).length
@@ -283,13 +303,14 @@ export class PhoneWorkspace {
     const liveSessions = this.#ports.live()
     const live = new Map(liveSessions.map(one => [keyOf(one.runtime, one.id), one]))
     const lead = this.#ports.leadChats?.() ?? null
+    const keep = this.#keep(liveSessions)
     const archived = params.state === 'archived'
     const rows: PhoneSessionRow[] = []
     let cursor = params.cursor
     let next: string | null = null
     let scanned = 0
     while (rows.length < limit && next === null) {
-      const page = this.#ports.sessions.page({ archived, cursor, pageSize: params.state === undefined || archived ? limit : 200 })
+      const page = this.#ports.sessions.page({ archived, cursor, pageSize: params.state === undefined || archived ? limit : 200, keep })
       let last: SessionSummary | null = null
       for (const [index, entry] of page.rows.entries()) {
         scanned++
@@ -307,24 +328,24 @@ export class PhoneWorkspace {
       if (scanned >= SCAN_LIMIT && last) { next = phoneCursorOf(last, archived); break }
       cursor = page.nextCursor
     }
-    return { rows, counts: this.#counts(liveSessions), next }
+    return { rows, counts: this.#counts(liveSessions, keep), next }
   }
 
-  /** Same 200-row pages and 2,000-session ceiling as filtered Sessions reads; also bound empty pages. */
   /** The person's own conversations by one definition everywhere: those the list can show, so an agent the desk no
    * longer knows is in no count, as it is in no list. */
-  #ownCounts(): { active: number; archived: number } {
-    const counts = this.#ports.sessions.counts()
+  #ownCounts(keep: readonly string[]): { active: number; archived: number } {
+    const counts = this.#ports.sessions.counts(keep)
     if (!counts.byRuntime) return counts
     const shown = counts.byRuntime.filter(one => this.#ports.seatName(one.runtime) !== null)
     return { active: shown.reduce((sum, one) => sum + one.active, 0), archived: shown.reduce((sum, one) => sum + one.archived, 0) }
   }
 
-  #summarySessions(): { rows: SessionSummary[]; partial: boolean } {
+  /** Same 200-row pages and 2,000-session ceiling as filtered Sessions reads; also bound empty pages. */
+  #summarySessions(keep: readonly string[]): { rows: SessionSummary[]; partial: boolean } {
     const rows: SessionSummary[] = []
     let cursor: string | undefined
     for (let pages = 0; pages < SCAN_LIMIT / 200; pages++) {
-      const page = this.#ports.sessions.page({ archived: false, cursor, pageSize: 200 })
+      const page = this.#ports.sessions.page({ archived: false, cursor, pageSize: 200, keep })
       rows.push(...page.rows.slice(0, 200).map(entry => entry.summary).filter(summary => this.#ports.seatName(summary.runtime) !== null))
       if (page.nextCursor === null) return { rows, partial: false }
       cursor = page.nextCursor
@@ -342,7 +363,8 @@ export class PhoneWorkspace {
     const items: LeadDeskItem[] = []
     const stateOf = (stage: LeadStage): LeadDeskItem['state'] => isWaitingOnYou(stage) ? 'needs-you'
       : stage === 'working' ? 'running' : 'idle'
-    const scan = this.#summarySessions()
+    const keep = this.#keep(liveSessions)
+    const scan = this.#summarySessions(keep)
     for (const summary of scan.rows) {
       const one = live.get(keyOf(summary.runtime, summary.id))
       const { stage, reason } = this.#sessionStage(one)
@@ -376,7 +398,7 @@ export class PhoneWorkspace {
       for (const counts of [totals[kind], project[kind]]) counts[state]++
     }
     // The index already has an exact aggregate. Live membership is checked without walking old session rows.
-    const active = this.#ownCounts().active
+    const active = this.#ownCounts(keep).active
     totals.chats.running = liveSessions.filter(one => this.#sessionStage(one).stage === 'working').length
     totals.chats.needsYou = liveSessions.filter(one => isWaitingOnYou(this.#sessionStage(one).stage)).length
     totals.chats.idle = Math.max(0, active - totals.chats.running - totals.chats.needsYou)
@@ -416,7 +438,7 @@ export class PhoneWorkspace {
       if (!running.has(name)) running.set(name, 0)
       return name
     }
-    const scan = this.#summarySessions()
+    const scan = this.#summarySessions(this.#keep([...live.values()]))
     for (const summary of scan.rows) {
       const name = nameOf(summary.runtime)
       if (this.#sessionStage(live.get(keyOf(summary.runtime, summary.id))).stage === 'working')

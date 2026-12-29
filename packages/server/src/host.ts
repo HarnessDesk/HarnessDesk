@@ -1338,6 +1338,7 @@ export class Host {
   /** Account statuses waiting to go to the window behind one that is still reading the saved device list: they keep their order. */
   #accountQueue: Promise<void> | null = null
   #phoneWorkspace: PhoneWorkspace | null = null
+  #goneFoldersMeasuredAt = 0
   #phoneWork: PhoneWork | null = null
   #leadAssembly: LeadAssembly | null = null
   #leadManagerOpen: LeadManager | null = null
@@ -18739,6 +18740,13 @@ export class Host {
     for (const key of collectIndexFolderKeys(rows)) this.#sessionIndexRepos.read(key, refresh)
   }
 
+  /** A chat a phone's list leaves out for its folder is on no page to be measured with, so its folder is asked here. */
+  #measureGoneFolders(): void {
+    if (Date.now() - this.#goneFoldersMeasuredAt < GONE_FOLDERS_REMEASURE_MS) return
+    this.#goneFoldersMeasuredAt = Date.now()
+    for (const folder of this.#sessionIndex.phoneGoneFolders()) this.#sessionIndexRepos.read(folder, true)
+  }
+
   #repoOf(cwd: string): Promise<RepoInfo | null> {
     const cached = this.#sessionIndex.repo(cwd)
     if (cached) return Promise.resolve(cached.repo)
@@ -19247,10 +19255,11 @@ export class Host {
         page: (options) => {
           const page = this.#sessionIndex.phoneList(options)
           this.#measureSessionFolders(page.rows.map(row => row.summary), true)
+          if (!options.archived && !options.cursor) this.#measureGoneFolders()
           return { ...page, rows: page.rows.map(row => ({ ...row, summary: this.#phoneSummary(row.summary) })) }
         },
         isOwn: (runtime, id) => this.#sessionIndex.isOwn(runtime, id),
-        counts: () => this.#sessionIndex.phoneCounts(),
+        counts: (keep) => this.#sessionIndex.phoneCounts(keep),
         touchedSince: (since) => this.#sessionIndex.touchedSince(since),
         isTouchedSince: (runtime, id, since) => this.#sessionIndex.isTouchedSince(runtime, id, since),
         coldStoppedSince: (since, live) => this.#sessionIndex.coldStoppedSince(since, live),
@@ -19272,6 +19281,7 @@ export class Host {
           // "Nothing running" in between is told something untrue.
           running: record.running.size > 0 || this.#sendingNow.has(recordKey(record)), waiting: record.approvals.size > 0,
           stopped,
+          ...(record.live === null ? { unheld: true } : {}),
           cost: cost && cost.currency === 'USD' ? cost.amount : null,
           preview: record.session.preview || firstAsk(record.session) }]
       }),
@@ -20696,6 +20706,9 @@ export class Host {
  * gets either way.
  */
 const ACCOUNT_NAME_DEADLINE_MS = 2_000
+
+/** How often a phone's reads ask again about the folders of the chats its list leaves out. */
+const GONE_FOLDERS_REMEASURE_MS = 30_000
 
 /** What an agent says of a sign-in that is no person's: the same words for everybody, and so nobody's name. */
 const SHARED_SIGN_INS: ReadonlySet<string> = new Set(['API key', 'ChatGPT account', 'Amazon Bedrock', 'Google Cloud'])
