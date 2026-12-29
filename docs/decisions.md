@@ -2132,9 +2132,14 @@ The check a removal refuses by (`partlyInGit` in `worktree-written.ts`) now also
 answers the questions before it: Bring it back, Remove in the worktree's menu,
 Remove in History, and Discard. They name the files, and the answer carries an
 id made from those names and the files' own metadata. The host works it out again
-as its last look, in the folder that was moved aside. `force` does not stand in
+as its last look, in the folder that was moved aside. A folder of the person's own
+is not moved aside, and a comparison can take long, so there it goes before the
+last look: what is saved in the meantime is seen. `force` does not stand in
 for it, because the list `force` answers to never had these files in it. A file
 only a filter's own program could tell about goes as Git lets it, as before.
+The files are compared a piece at a time, because Node reads none of more than
+2 GiB at once. What a filter prints on the side, or that it is missing, is no answer
+to the question and does not take its place.
 
 **The rule:** a refusal says what a person can do about it, and a yes covers what
 it named and nothing that came later.

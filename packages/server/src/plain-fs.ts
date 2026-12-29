@@ -16,6 +16,7 @@ const disk = process.versions['electron'] ? createRequire(import.meta.url)('orig
 const files = disk.promises
 export const access: typeof files.access = (...args) => files.access(...args)
 export const lstat = ((...args: Parameters<typeof files.lstat>) => files.lstat(...args)) as typeof files.lstat
+export const open: typeof files.open = (...args) => files.open(...args)
 export const opendir: typeof files.opendir = (...args) => files.opendir(...args)
 export const readdir = ((...args: Parameters<typeof files.readdir>) => files.readdir(...args)) as typeof files.readdir
 export const readFile = ((...args: Parameters<typeof files.readFile>) => files.readFile(...args)) as typeof files.readFile

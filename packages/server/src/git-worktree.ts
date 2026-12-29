@@ -953,12 +953,12 @@ const removeInRepository = async (
   if (!entry.prunable) {
     await assertNoOtherDisk(target)
     await assertClean()
-    await look(null)
     const here = await worktreeEntryOf(target)
-    await assertHead(entry, here)
-    // Git looks at the rest itself, but it calls these clean.
+    // Git looks at the rest itself, but it calls these clean. Comparing them can take long, so it is not the last look.
     const partly = await partlyInGitAt(here)
     if (partly && partly.id !== partlyInGit) throw new WorktreePartlyInGitError(partly.files)
+    await look(null)
+    await assertHead(entry, here)
   }
   assertUnused?.(target)
   assertWorktreeInPlace(path, target)

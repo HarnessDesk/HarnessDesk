@@ -73,7 +73,7 @@ interface View {
   readonly settings: readonly Setting[]
   readonly trusted: Trusted
   /** One command, its output held and bounded by the caller's `maxBuffer`. */
-  run(args: readonly string[], input?: string, env?: NodeJS.ProcessEnv): Promise<Output>
+  run(args: readonly string[], input?: string, env?: NodeJS.ProcessEnv, mayWarn?: boolean): Promise<Output>
   /** The same command for a caller that starts Git itself. */
   command(args: readonly string[]): { readonly argv: readonly string[]; readonly env: NodeJS.ProcessEnv }
   /**
@@ -346,7 +346,7 @@ const withView = async <T>(
       ...(entry ? ['-c', 'core.untrackedCache=false', '-c', 'core.ignorecase=false'] : []), ...args,
     ]
     const timeout = options.timeout ?? 20_000
-    return await consume({ root: root!, gitDir: dir!, settings, trusted, command: args => ({ argv: argv(args), env }), run: async (args, input, extra) => {
+    return await consume({ root: root!, gitDir: dir!, settings, trusted, command: args => ({ argv: argv(args), env }), run: async (args, input, extra, mayWarn) => {
       const pending = exec('git', argv(args), {
         ...options, env: extra ? { ...env, ...extra } : env, timeout, maxBuffer: options.maxBuffer ?? 32 * 1024 * 1024,
       })
@@ -358,7 +358,7 @@ const withView = async <T>(
       // Keep the private view until an aborted process has finished writing.
       try {
         const output = await pending
-        if (entry) refuseWarning(output.stderr)
+        if (entry && !mayWarn) refuseWarning(output.stderr)
         return output
       } finally { await closed }
     }, stream: async (args, onData, streamOptions = {}) => {
@@ -623,6 +623,11 @@ export interface CheckoutReader {
   readonly programsOff: readonly string[]
   /** The output of one command. A status looks into submodules as `readGit` does. */
   run(args: readonly string[], input?: string): Promise<string>
+  /**
+   * The tracked files Git itself calls changed. A filter may write what it likes on the side, or be missing: a file
+   * that is left out for that is one the caller looks at itself. For anything else a warning fails the read.
+   */
+  modified(): Promise<readonly string[]>
   fields(args: readonly string[], onField: (field: string) => void): Promise<void>
   stream(args: readonly string[], onData: ChunkReader, input?: Buffer): Promise<void>
   command: View['command']
@@ -634,6 +639,7 @@ export const readCheckout = <T>({ folder, entry }: Checkout, options: Omit<ReadO
     root: view.root, gitDir: view.gitDir, command: view.command, settings: view.settings,
     programsOff: [...new Set(view.trusted.settings.map(({ name }) => name))].flatMap(name => ['-c', `filter.${name}.smudge=`, '-c', `filter.${name}.process=`]),
     run: async (args, input) => (args[commandAt(args)] === 'status' ? await statusInView(view, args, own, new Set()) : await view.run(args, input)).stdout,
+    modified: async () => parsePorcelain((await view.run(['status', '--porcelain=v1', '-z', '--untracked-files=no', '--ignore-submodules=all'], undefined, undefined, true)).stdout).map(entry => entry.path),
     fields: async (args, onField) => {
       const fields = nulFields(field => onField(field.toString('utf8')))
       await view.stream(args, fields.push)
