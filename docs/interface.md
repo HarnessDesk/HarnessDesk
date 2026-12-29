@@ -2811,6 +2811,9 @@ empty chat with** that agent.
 
 In an idle ordinary chat, the composer’s agent menu offers **Switch this chat to**.
 Choose an available agent to continue in the same folder and sidebar entry.
+A chat switches from the permission setting it would ordinarily start on; on
+any other, the refusal names the control, what it is set to and what to set it
+to, and goes once a switch has worked.
 The new agent receives a summary with your next message. Each switch marker shows the number of recent turns and characters in the handoff.
 **View context** opens the actual text prepared for that agent. The marker records when
 the agent accepts the message, when delivery is unconfirmed, or when another switch

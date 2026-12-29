@@ -5581,6 +5581,7 @@ export class AppStore {
   }
 
   async switchConversationAgent(key: SessionKey, targetRuntime: RuntimeId): Promise<void> {
+    const subject = `switch-agent:${key}`
     const session = this.#snapshot.sessions.get(key)
     if (!session || session.runtime === targetRuntime || !canSwitchConversation(this.#snapshot, session)) return
     const previous = this.#switchAttempts.get(key)
@@ -5591,6 +5592,8 @@ export class AppStore {
       const conversation = await this.transport.request('session/switchAgent', { ...address(key), targetRuntime, attemptId: attempt.id })
       this.#rememberConversations([{ conversation }], false)
       this.#switchAttempts.delete(key)
+      // What an earlier try was refused for is no longer so.
+      this.#dropResultNotice(subject)
       const active = activeSegmentKey(this.#snapshot.conversationLineages, key)
       if (active !== key && this.#snapshot.activeSessionKey === active && !this.#snapshot.loadingSessions.has(active)) {
         const { runtime, id } = splitSessionKey(active)
@@ -5604,11 +5607,11 @@ export class AppStore {
         const attemptId = data.attemptId
         this.resultNotice('warning', 'The switch is unconfirmed. Check the target agent’s chats before clearing this attempt.', {
           label: 'Clear attempt', run: () => void this.recoverAgentSwitch({ ...address(key), action: 'releaseAllocation', attemptId }),
-        })
+        }, undefined, subject)
       } else if (refusal?.code === 'switchFailed' && data?.targetRuntime === targetRuntime && typeof data.sessionId === 'string') {
         const id = data.sessionId as SessionId
-        this.resultNotice('error', describe(error), { label: 'Inspect chat', run: () => void this.openSession(id, { runtime: targetRuntime }) })
-      } else this.resultNotice('error', describe(error))
+        this.resultNotice('error', describe(error), { label: 'Inspect chat', run: () => void this.openSession(id, { runtime: targetRuntime }) }, undefined, subject)
+      } else this.resultNotice('error', describe(error), undefined, undefined, subject)
     } finally {
       const pending = new Set(this.#snapshot.switchingConversations)
       pending.delete(key)
