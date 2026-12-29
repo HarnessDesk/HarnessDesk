@@ -60,6 +60,8 @@ const CONTROL = 'button, a[href], input, textarea, select, [role="switch"], [rol
  * text cut off without an ellipsis is still a finding.
  */
 const CROP = '[data-crop]'
+/** A name `NameTruncate` cut: the dots are drawn over the whole text, so the box clips and still ends in an ellipsis. */
+const CUT_NAME = '[data-slot="name-truncate"][data-cut*="…"]'
 const TEXT = 'h1, h2, h3, h4, [data-slot="text"], [data-slot="row-title"], [data-slot="label"], [data-slot$="title"], [data-slot$="description"]'
 
 /** Past this many boxes a root is sampled, not drawn whole. */
@@ -547,7 +549,7 @@ export const spillsOf = (boxes: Box[], page: DOMRect, root: Element): Spill[] =>
     const style = getComputedStyle(el)
     const scrolls = /auto|scroll/.test(style.overflowX + style.overflowY)
     if (scrolls) continue
-    if (style.textOverflow === 'ellipsis' && wide) out.push({ el, r, how: 'ellipsis' })
+    if (wide && (style.textOverflow === 'ellipsis' || el.matches(CUT_NAME))) out.push({ el, r, how: 'ellipsis' })
     else if (/hidden|clip/.test(style.overflowX + style.overflowY)) out.push({ el, r, how: 'clipped' })
     else if (el.clientWidth > 0 && sticksOut(el, r)) out.push({ el, r, how: 'spills' })
   }
