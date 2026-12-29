@@ -1,13 +1,16 @@
 import type { LeadName } from '@harnessdesk/protocol'
-import { Button, Chip, InlineParts, LeadAvatar, LeadTurn, Text } from '../design'
+import { Button, InlineParts, LeadAvatar, LeadTurn, Text } from '../design'
 import { LEAD_NAME_CHOICES } from './use-lead-name'
 
-/** A first appearance offers a name in the Lead's own line. Keep writes the same setting as either name. */
-export const LeadNameIntro = ({ name, chosen, pending, onChoose }: { readonly name: LeadName; readonly chosen: boolean; readonly pending: boolean; readonly onChoose: (name: LeadName) => void }) => chosen ? null : <LeadTurn face={<LeadAvatar name={name} size="turn" />}>
-  <InlineParts><Text role="subject">{LEAD_NAME_CHOICES.find(choice => choice.name === name)!.label}</Text>
-    <Chip tone="neutral"><InlineParts>
-      {LEAD_NAME_CHOICES.map(choice => <Button key={choice.name} variant="link" size="inline-link" disabled={pending} onClick={() => onChoose(choice.name)}>{choice.label}</Button>)}
-      <Button variant="link" size="inline-link" disabled={pending} onClick={() => onChoose(name)}>Keep</Button>
-    </InlineParts></Chip>
-  </InlineParts>
+interface NameAsk { readonly pending: boolean; readonly onChoose: (name: LeadName) => void }
+
+/** What the Lead is called, asked until it is answered. Pressing the name it has keeps it. */
+export const LeadNameAsk = ({ pending, onChoose }: NameAsk) => <InlineParts role="group" aria-label="Name">
+  <Text role="muted">Call me</Text>
+  {LEAD_NAME_CHOICES.map(choice => <Button key={choice.name} variant="outline" size="sm" disabled={pending} onClick={() => onChoose(choice.name)}>{choice.label}</Button>)}
+</InlineParts>
+
+/** The same in the Lead's own line, at the head of a thread that began before it was answered. */
+export const LeadNameIntro = ({ name, chosen, ...ask }: NameAsk & { readonly name: LeadName; readonly chosen: boolean }) => chosen ? null : <LeadTurn face={<LeadAvatar name={name} size="turn" />}>
+  <LeadNameAsk {...ask} />
 </LeadTurn>

@@ -864,7 +864,7 @@ export const ConfirmDialog = ({
    * really cannot be removed, and offering to have that "fixed" is a lie.
    */
   trouble?: (said: string) => GitTrouble
-  /** Takes a refusal that is a question of its own; true when another dialog now asks it. */
+  /** Takes a refusal that is asked or said somewhere else; true when this dialog is gone. */
   instead?: (raised: unknown) => boolean
   onAsk?: (trouble: GitTrouble) => void
   onDone: (done: boolean) => void

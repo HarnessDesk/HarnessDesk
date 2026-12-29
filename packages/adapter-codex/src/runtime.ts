@@ -22,6 +22,7 @@ import {
 import {
   laneEnvironmentOf,
   isNativeServerName,
+  agentClosedMessage,
   sessionId as makeSessionId,
   type AccountStatus,
   findOption,
@@ -518,7 +519,7 @@ export class CodexRuntime implements AgentRuntime {
           const stoppedCommands = seen.method === 'turn/completed' && seen.params.turn.status === 'interrupted'
             ? this.#sessions.get(seen.params.threadId)?.commandsAtInterrupt(seen.params.turn.id)
             : undefined
-          this.#track(seen)
+          this.#track(seen, stoppedCommands)
           const childrenMoved = this.#noteChildWork(seen)
           for (const event of mapNotification(seen, this.#id)) {
             const ended = event.type === 'turn/completed' && stoppedCommands?.length
@@ -1447,11 +1448,28 @@ export class CodexRuntime implements AgentRuntime {
   async openManager(options: ManagerSessionOptions): Promise<ManagerSession> {
     if (this.#disposed) throw new ManagerError('failed', 'The agent has stopped.')
     if (!this.info.manager) throw new ManagerError('not-held', 'This version of the agent cannot be held to managing only.')
-    const manager = await CodexManager.open(this.#managerServer, options)
+    const manager = await CodexManager.open(this.#managerServer, options, async () => (await this.#server.request('account/read', {})).account)
     this.#managers.add(manager)
     manager.onEnd(() => this.#managers.delete(manager))
     if (this.#disposed) { await manager.close(); throw new ManagerError('failed', 'The agent has stopped.') }
     return manager
+  }
+
+  /**
+   * Both read the sign-in in Codex's own folder, so they part only over what the conversations' process is given beside
+   * it, a token or a key by variable, or over another provider. Codex takes `OPENAI_API_KEY` only where nobody signed in
+   * with ChatGPT, and says itself which of the two it is on. On a key it is not the person's sign-in but their money.
+   */
+  async managerSharesAccount({ id, cwd }: { readonly id: SessionId; readonly cwd: string | null }): Promise<boolean> {
+    if (this.#sessions.get(String(id))?.modelProvider !== 'openai') return false
+    const given = Object.entries(this.#launch.env).filter(([name, value]) => value?.trim() && /^(?:OPENAI|CODEX)_/.test(name) && /KEY|TOKEN|SECRET|AUTH/.test(name)).map(([name]) => name)
+    if (given.some(name => name !== 'OPENAI_API_KEY')) return false
+    try {
+      await this.#providerRead
+      if (this.#provider !== 'openai' || await this.#resolveProvider(cwd ?? undefined) !== 'openai') return false
+      const { account } = await this.#server.request('account/read', {})
+      return account?.type === 'chatgpt'
+    } catch { return false }
   }
 
   createSession(options: SessionOptions): Promise<AgentSession> {
@@ -2027,7 +2045,7 @@ export class CodexRuntime implements AgentRuntime {
    * which turn is live (needed by steer and interrupt), and which diffs belong
    * to which file-change item (needed when an approval for it arrives later).
    */
-  #track(notification: CodexProtocol.ServerNotification): void {
+  #track(notification: CodexProtocol.ServerNotification, stoppedCommands?: readonly string[]): void {
     switch (notification.method) {
       case 'thread/started': {
         const { id, parentThreadId } = notification.params.thread
@@ -2077,7 +2095,7 @@ export class CodexRuntime implements AgentRuntime {
           if (call.thread === notification.params.threadId && call.turn === notification.params.turn.id) call.controller.abort()
         }
         this.#sessions.get(notification.params.threadId)?.noteTurnEnded(notification.params.turn.id)
-        this.tasks.noteTurnEnded(notification.params.threadId)
+        this.tasks.noteTurnEnded(notification.params.threadId, stoppedCommands)
         // A stopped turn's open permission requests close with it, before the turn's own end is told; its questions stay.
         this.#approvals.endTurn(notification.params.threadId, notification.params.turn.id)
         return
@@ -2712,7 +2730,8 @@ export class CodexRuntime implements AgentRuntime {
     this.#identityActionEpoch++
     // `restarting` is emitted only by app-server's exit handler after the exact child exited.
     // `stopped` alone is not proof: stop() reports it before awaiting process exit.
-    if (state.type === 'restarting' || state.type === 'failed' && state.error.code === 'crashed') this.#forgetResumeOwners()
+    const died = state.type === 'restarting' || state.type === 'failed' && state.error.code === 'crashed'
+    if (died) this.#forgetResumeOwners()
     const resting = state.type === 'stopped' && this.#idleStopped
     if (state.type !== 'stopped') {
       this.#idleStopped = false
@@ -2752,7 +2771,8 @@ export class CodexRuntime implements AgentRuntime {
       this.#reviewTurns.clear()
       this.tasks.dispose()
       this.#approvals.abandonAll('The Codex runtime restarted.')
-      if (!this.#disposed) for (const id of lost) this.#emit({ type: 'session/detached', sessionId: makeSessionId(id) })
+      const ended = died ? { ended: { message: agentClosedMessage(this.info.presentation.name), at: Date.now() } } : {}
+      if (!this.#disposed) for (const id of lost) this.#emit({ type: 'session/detached', sessionId: makeSessionId(id), ...ended })
       if (!resting) {
         this.#catalog.invalidate()
         this.#catalog.forgetWarning()

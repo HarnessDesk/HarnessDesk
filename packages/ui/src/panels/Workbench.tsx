@@ -21,7 +21,7 @@ import {
 import { MainDestination, FRAME, FixedShell, ShellNoticeHost, FixedPanelFrame, FixedPanelBody, FixedToolLayer, TerminalShellTabs, Button, EmptyState, ToolBody, ToolBodySections, ToolFooterProvider, ToolFooterScope, ToolFooterOutlet, WorkbenchRail, WorkbenchScrim, useEscapeSurface } from '../design'
 import { ArrowLeftIcon, CommentIcon, CrossIcon, ExpandIcon, PanelRightIcon, SettingsIcon, SwapIcon, TerminalIcon } from '../components/Icons'
 import { Chip, DockPanel, DockPanelBody, FaultBoundary, PanelSeam } from '../design'
-import { indexedSessionLabel, markOpeningCut } from '../lib/sessions'
+import { indexedSessionLabel, markOpeningCut, sessionLabel } from '../lib/sessions'
 import { transcriptKeyboardFocus } from '../lib/transcript-focus'
 import { dismissOverlays } from '../design'
 import { ComposerMountsProvider, NoticeStripFallback, NoticeStripOutlet } from '../components/Notices'
@@ -201,8 +201,9 @@ export const Workbench = ({ sidebar, suspended = false, pages, pageActive = fals
      the view's own name. A page brings its own h1, so this one is drawn only under the work. */
   const viewTitle = useViewTitle()
   const focusedPane = findPane(snapshot.layout, snapshot.layout.focused)
+  const focusedChat = focusedPane?.view.kind === 'conversation' && focusedPane.view.session ? snapshot.sessions.get(focusedPane.view.session) : null
   const workHeading = focusedPane?.view.kind === 'conversation'
-    ? (focusedPane.view.session ? snapshot.sessions.get(focusedPane.view.session)?.title?.trim() : null) || 'New session'
+    ? sessionLabel(focusedChat?.title, focusedChat?.preview, 'New session')
     : focusedPane ? viewTitle(focusedPane.view) : 'New session'
 
   useLayoutEffect(() => {

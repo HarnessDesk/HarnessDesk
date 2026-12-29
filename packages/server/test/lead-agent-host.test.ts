@@ -339,3 +339,24 @@ test('when the agent that runs the Lead has nothing left, another vendor\'s goes
   assert.match(answer!.answer!.content[0]!.text, /projects?/)
   assert.equal(heard.filter(entry => entry.event === 'turn').length, 2)
 })
+
+test('another account at the agent that runs the Lead holds what waits for it', { timeout: 180_000 }, async () => {
+  const { out } = await leadAgentDesk({
+    turns: [[{ wait: 3000 }, { say: 'Done.' }], [{ say: 'The second too.' }]],
+    script: `
+      await thread()
+      await say('First')
+      await until(() => turns() === 1)
+      await say('Second', { queue: true })
+      out.before = (await thread()).waiting.held ?? null
+      await desk.call('runtime/logout', { runtime: 'codex' })
+      await until(async () => (await thread()).waiting?.held)
+      out.held = (await thread()).waiting?.held ?? null
+      const done = await settled()
+      out.said = done.thread.messages.filter(one => one.role === 'user').map(one => one.text)
+    `,
+  })
+  assert.equal(out['before'], null)
+  assert.equal(out['held'], 'runner')
+  assert.deepEqual(out['said'], ['First'])
+})

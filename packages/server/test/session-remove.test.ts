@@ -84,6 +84,46 @@ test('the Undo-window sweep removes all body and search rows but keeps the remov
   assert.equal((await r.host.call('session/index', {})).data.length, 0)
 })
 
+const answered = { itemId: 'call-1', requestedAt: 12, decidedAt: 14, asked: [{ question: 'Which color?', answer: 'You chose: Blue' }] }
+const keptAnswers = (db: DatabaseSync): number => Number(db.prepare("SELECT count(*) AS n FROM meta WHERE key LIKE 'answers:%'").get()?.n)
+
+test('what a person answered goes with the body of a removed chat, and is there again after Undo', async t => {
+  t.after(() => t.mock.timers.reset())
+  const r = await rig(t)
+  const index = new SessionIndex(join(r.root, 'sessions.sqlite'))
+  t.after(() => index.close())
+  index.addAnswer(r.runtime.info.id, r.id, answered)
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() })
+  await r.remove(true)
+  await r.remove(false)
+  assert.deepEqual(index.answers(r.runtime.info.id, r.id), [answered], 'Undo')
+  await r.remove(true)
+  t.mock.timers.tick(7_999)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(index.answers(r.runtime.info.id, r.id), [answered], 'while Undo is offered')
+  t.mock.timers.tick(1)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(r.body(), [0, 0, 0])
+  assert.deepEqual(index.answers(r.runtime.info.id, r.id), [])
+})
+
+test('what a person answered in a removed chat with no body of its own goes as well', async t => {
+  const r = await rig(t)
+  const index = new SessionIndex(join(r.root, 'sessions.sqlite'))
+  t.after(() => index.close())
+  index.addAnswer(r.runtime.info.id, r.id, answered)
+  await r.remove(true)
+  await r.host.dispose()
+  for (const table of ['items', 'turns', 'bodies']) r.db.prepare(`DELETE FROM ${table}`).run()
+  r.db.prepare("UPDATE sessions SET body='none',removed_at=?").run(Date.now() - 60_000)
+  assert.equal(keptAnswers(r.db), 1)
+  const reopened = new Host({ ...r.options, state: new StateStore(join(r.root, 'state.json')) })
+  reopened.register(r.runtime)
+  t.after(() => reopened.dispose())
+  await reopened.start()
+  assert.equal(keptAnswers(r.db), 0)
+})
+
 test('launch catches an expired removal whose timer never ran', async t => {
   const r = await rig(t)
   await r.remove(true)

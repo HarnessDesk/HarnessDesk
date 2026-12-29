@@ -1045,20 +1045,25 @@ type StoredControlsWithRuntime = StoredControls & {
   styles: readonly string[]
   spawned: Record<string, string>
   prompted: boolean
+  /** What Claude Code would not take, by control: said beside the value it kept until the control is changed again. */
+  refused?: Record<string, string>
   /** A created fork whose live query was released after mode enforcement failed. */
   resumeBeforePrompt?: ResumeSessionRequest
 }
 type RawToolResult = { name: string; content: unknown }
 /** Said of a setting that was changed while its conversation worked. */
-export const HOLDS_NEXT = 'Holds from your next message.'
-export const HOLDS_WHEN_QUIET = 'Holds from your next message once nothing runs in the background.'
+export const HOLDS_NEXT = 'Holds from your next message once no turn is running.'
+export const HOLDS_WHEN_QUIET = 'Holds from your next message once nothing is running.'
 /** Whether the process still runs with another value than the one chosen. Before the first prompt every choice waits, and none says so. */
 const waits = (controls: OptionControls | undefined, id: string): boolean =>
   controls?.prompted === true && controls.spawned !== undefined && (controls.values[id] ?? DEFAULT) !== (controls.spawned[id] ?? DEFAULT)
+/** What a control says of itself: when a waiting value holds, or that the one chosen was not taken. */
+const said = (controls: OptionControls | undefined, id: string, waiting: string): string | undefined =>
+  waits(controls, id) ? waiting : controls?.refused?.[id] !== undefined ? `Claude Code did not take “${controls.refused[id]}”.` : undefined
 const customOptions = (stored: OptionControls): SessionConfigOption[] => [
-  { type: 'select', id: AUTOCOMPACT_OPTION_ID, name: 'Auto-compact', description: waits(stored, AUTOCOMPACT_OPTION_ID) ? HOLDS_NEXT : 'When Claude Code compacts its context window.', category: 'model_config', currentValue: stored.values[AUTOCOMPACT_OPTION_ID] ?? DEFAULT, options: AUTOCOMPACT_CHOICES.map((choice) => ({ ...choice })) },
+  { type: 'select', id: AUTOCOMPACT_OPTION_ID, name: 'Auto-compact', description: said(stored, AUTOCOMPACT_OPTION_ID, HOLDS_NEXT) ?? 'When Claude Code compacts its context window.', category: 'model_config', currentValue: stored.values[AUTOCOMPACT_OPTION_ID] ?? DEFAULT, options: AUTOCOMPACT_CHOICES.map((choice) => ({ ...choice })) },
   ...(stored.styles.length > 0
-    ? [{ type: 'select' as const, id: OUTPUT_STYLE_OPTION_ID, name: 'Output style', description: waits(stored, OUTPUT_STYLE_OPTION_ID) ? HOLDS_WHEN_QUIET : 'How Claude Code writes its replies.', category: 'model_config' as const, currentValue: stored.values[OUTPUT_STYLE_OPTION_ID] ?? DEFAULT, options: [{ value: DEFAULT, name: 'Default', description: "Claude Code's own setting for this project." }, ...stored.styles.filter((style) => style !== DEFAULT).map((style) => ({ value: style, name: style }))] }]
+    ? [{ type: 'select' as const, id: OUTPUT_STYLE_OPTION_ID, name: 'Output style', description: said(stored, OUTPUT_STYLE_OPTION_ID, HOLDS_WHEN_QUIET) ?? 'How Claude Code writes its replies.', category: 'model_config' as const, currentValue: stored.values[OUTPUT_STYLE_OPTION_ID] ?? DEFAULT, options: [{ value: DEFAULT, name: 'Default', description: "Claude Code's own setting for this project." }, ...stored.styles.filter((style) => style !== DEFAULT).map((style) => ({ value: style, name: style }))] }]
     : []),
 ]
 
@@ -1074,7 +1079,7 @@ const optionStyles = async (agent: ClaudeAcpAgent, sessionId: string): Promise<r
   }
 }
 
-type OptionControls = Pick<StoredControlsWithRuntime, 'values' | 'styles' | 'prompted'> & { readonly spawned?: Record<string, string> }
+type OptionControls = Pick<StoredControlsWithRuntime, 'values' | 'styles' | 'prompted' | 'refused'> & { readonly spawned?: Record<string, string> }
 const decorateSessionOptions = <T extends { configOptions?: SessionConfigOption[] | null }>(response: T, modelInfos: readonly ModelInfo[], controls?: OptionControls): T => {
   const levelsFor = (value: string): readonly { id: string; label: string }[] => {
     const model = modelInfos.find((entry) => entry.value === value)
@@ -1084,11 +1089,12 @@ const decorateSessionOptions = <T extends { configOptions?: SessionConfigOption[
   const configOptions = response.configOptions?.map((option) => {
     // A fresh CLI resolves its own effort setting when we release the flag.
     // Preserve that Default selection and any choice queued for the next turn.
-    const queued = waits(controls, EFFORT_OPTION_ID)
+    const queued = waits(controls, EFFORT_OPTION_ID), note = said(controls, EFFORT_OPTION_ID, HOLDS_NEXT)
     if (option.id === EFFORT_OPTION_ID && option.type === 'select' && effort &&
       (effort === DEFAULT || controls?.prompted === false || queued) && option.options.some(choice => 'value' in choice && choice.value === effort)) {
-      return { ...option, currentValue: effort, ...(queued ? { description: HOLDS_NEXT } : {}) }
+      return { ...option, currentValue: effort, ...(note ? { description: note } : {}) }
     }
+    if (option.id === EFFORT_OPTION_ID && note) return { ...option, description: note }
     if (option.id === 'mode' && option.type === 'select') {
       const manual = option.options.some((choice) => 'value' in choice && choice.value === DEFAULT)
       const options = option.options.map((choice) => 'value' in choice && PERMISSION_MODE_LINES[choice.value]
@@ -1416,7 +1422,10 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
   #followProcessEnd(): void {
     const work = this as unknown as Partial<ForegroundWork>
     const close = work.closeQueryStream?.bind(this)
-    if (!close) return
+    if (!close) {
+      this.#log('claude-acp: the end of a Claude Code process cannot be followed; background work of one that dies between turns goes on reading as running.')
+      return
+    }
     work.closeQueryStream = (session) => {
       const [sessionId, held] = Object.entries(this.sessions).find(([, one]) => one === session) ?? []
       close(session)
@@ -1722,7 +1731,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     const params = withInstructions(request)
     const response = await super.sessionOptions({ ...params, _meta: await this.#spawnOptions(params._meta, values, params.cwd) })
     const models = request.sessionId ? this.sessions[request.sessionId]?.modelInfos : undefined
-    return decorateSessionOptions(response, models ?? [], { values, styles: stored?.styles ?? [], prompted: stored?.prompted ?? true, ...(stored ? { spawned: stored.spawned } : {}) })
+    return decorateSessionOptions(response, models ?? [], { values, styles: stored?.styles ?? [], prompted: stored?.prompted ?? true, ...(stored ? { spawned: stored.spawned, ...(stored.refused ? { refused: stored.refused } : {}) } : {}) })
   }
 
   /**
@@ -1946,6 +1955,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       // The one held is chosen again because the process shows another: it waits like any other choice.
       if (stored.values[params.configId] === value) delete stored.spawned[params.configId]
       stored.values[params.configId] = value
+      delete stored.refused?.[params.configId]
       this.#writeControls(params.sessionId, stored.values)
       if (!stored.prompted) {
         this.#log(`claude-acp: ${params.configId}=${value} queued for ${params.sessionId} until its first prompt`)
@@ -1998,8 +2008,21 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
   async #commandChoices(sessionId: string, stored: StoredControlsWithRuntime): Promise<void> {
     // As they are now: one chosen while the commands go in waits for the next prompt.
     const values = { ...stored.values }
-    for (const command of commandsFor(values, stored.spawned)) {
-      await super.prompt({ sessionId, prompt: [{ type: 'text', text: command }] })
+    for (const id of [EFFORT_OPTION_ID, AUTOCOMPACT_OPTION_ID]) {
+      const [command] = commandsFor({ [id]: values[id] ?? DEFAULT }, { [id]: stored.spawned[id] ?? DEFAULT })
+      if (!command) continue
+      try {
+        await super.prompt({ sessionId, prompt: [{ type: 'text', text: command }] })
+      } catch (error) {
+        // The person sent a message, not this: it goes on with the setting as it was.
+        this.#log(`claude-acp: ${command} was not taken in ${sessionId}: ${String(error)}`)
+        const chosen = values[id] ?? DEFAULT, kept = stored.spawned[id] ?? DEFAULT
+        values[id] = kept
+        if ((stored.values[id] ?? DEFAULT) !== chosen) continue
+        stored.values[id] = kept
+        stored.refused = { ...stored.refused, [id]: chosen }
+        this.#writeControls(sessionId, stored.values)
+      }
     }
     // A style has no command: what the process was started with is still what it writes in.
     stored.spawned = { ...values, [OUTPUT_STYLE_OPTION_ID]: stored.spawned[OUTPUT_STYLE_OPTION_ID] ?? DEFAULT }
@@ -2043,7 +2066,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     if (stored?.prompted) await this.#takeUpChoices(params.sessionId, stored)
     else if (stored) {
       await this.#commandChoices(params.sessionId, stored)
-      if (waits(stored, OUTPUT_STYLE_OPTION_ID)) await this.#sayOptions(params.sessionId)
+      if (waits(stored, OUTPUT_STYLE_OPTION_ID) || stored.refused) await this.#sayOptions(params.sessionId)
     }
     let response: Awaited<ReturnType<ClaudeAcpAgent['prompt']>>
     try {

@@ -38,6 +38,7 @@ import { PluginReview } from '../components/PluginReview'
 import { conversationAttention, useConversationOrder } from '../components/SessionTree'
 import { ASSISTANT_INSTALL, AssistantAsk, AssistantProject, useAssistantPage } from '../components/Assistants'
 import { InstallPlugin } from '../components/InstallPlugin'
+import { RefreshHeldDialog } from '../components/RefreshHeldDialog'
 import { PhoneAsk } from '../components/PhoneSettings'
 import { CommandQuestion } from '../components/CommandQuestion'
 import { CommandPalette } from '../components/CommandPalette'
@@ -720,6 +721,7 @@ export const App = () => {
           if (commandQuestion.at === store.getSnapshot().activeSessionKey) void store.answerCommand(commandQuestion.ask.ask, yes)
         }} /></DialogBoundary>
       )}
+      <RefreshHeldDialog />
       <PhoneAsk />
       <AssistantAsk />
       <AssistantProject />

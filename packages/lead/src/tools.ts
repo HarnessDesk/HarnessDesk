@@ -6,7 +6,8 @@ import type { LeadPermissionCall } from './permissions.js'
 import type { LeadDeskPort } from './ports.js'
 import type { MessagesToolUse, MessagesToolScope } from './messages-types.js'
 import { leadRoundId } from './budget.js'
-import { LeadChatUnknownError, LeadProjectUnknownError } from './chat-handles.js'
+import { LeadChatUnknownError } from './chat-handles.js'
+import { LeadProjectRefusedError, leadProjectRefusalOf } from './project-refusals.js'
 import { leadReviewedResultSource, leadReviewedResultSourceFor } from './recipes/reviewed-result.js'
 
 export class LeadToolRefusedError extends Error { constructor() { super('lead-tool-refused') } }
@@ -89,7 +90,9 @@ export const createLeadTools = (options: LeadToolsOptions) => {
     try { scope = structuredClone(await resolveTool(call)) } catch (error) {
       // A handle nobody holds is the Lead's mistake to correct, so it is told so, not just refused.
       if ((error as { wireCode?: unknown } | null)?.wireCode === 'lead-chat-unknown') throw new LeadChatUnknownError()
-      if ((error as { wireCode?: unknown } | null)?.wireCode === 'lead-project-unknown') throw new LeadProjectUnknownError()
+      // So is a project the desk does not take this call to: the reason is one of a fixed list.
+      const refusal = leadProjectRefusalOf(error)
+      if (refusal) throw new LeadProjectRefusedError(refusal)
       return fail()
     }
     // The host answers with the call it resolved only when a handle named a chat; it is the same tool, never another.

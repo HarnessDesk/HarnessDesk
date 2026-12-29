@@ -11,6 +11,7 @@ import { SessionIndex } from '../src/session-index.js'
 import { makeRepo } from './fixtures/evidence-desk.js'
 import { FAKE_RUNTIME_ID, FakeRuntime, type FakeSession } from './fixtures/fake-runtime.js'
 import { halt, start, stop, until, type Harness } from './fixtures/harness.js'
+import { REFUSALS, refuseReplies } from './fixtures/unwritten-replies.js'
 import { tempDir } from './scratch.js'
 
 /**
@@ -212,17 +213,12 @@ test('a crash after a message was picked up, and before the agent had it, keeps 
   assert.deepEqual([next.queue()?.status, next.queue()?.reason, next.waits(), next.sent], ['paused', LATE, ['at its time'], []])
 })
 
-/** The home's disk refuses what waits in a chat, as a full one or a locked database does, until it is `let` again. */
-const refusing = (one: Harness): { let: () => void } => {
-  const database = new DatabaseSync(join(one.stateDir, 'sessions.sqlite'))
-  database.exec('ALTER TABLE paused_replies RENAME TO away')
-  return { let: () => { database.exec('ALTER TABLE away RENAME TO paused_replies'); database.close() } }
-}
+const large = (letter: string): UserContent => ({ type: 'image', url: `data:image/png;base64,${letter.repeat(200_000)}`, name: `${letter}.png` })
 const UNWRITTEN = 'HarnessDesk could not write to the disk.'
 
 test('what could not be written at once is written as the desk quits', async t => {
   const first = await desk(t)
-  const sendAt = Date.now() + HOUR, taken = await first.later('taken back', sendAt), disk = refusing(first)
+  const sendAt = Date.now() + HOUR, taken = await first.later('taken back', sendAt), disk = refuseReplies(first.stateDir)
   await first.host.call('turn/queue/cancel', { ...first.address, id: taken })
   await first.later('for later', sendAt)
   disk.let()
@@ -230,17 +226,19 @@ test('what could not be written at once is written as the desk quits', async t =
   assert.deepEqual((await again(t, first)).waits(), ['for later'])
 })
 
-test('a message the disk would still hold does not go: it is held, and goes once when the person asks again', async t => {
+for (const how of REFUSALS) for (const beside of [false, true]) test(`a message the disk would still hold does not go: it is held, and goes once when the person asks again (${how} fails${beside ? ', another waits' : ''})`, async t => {
   const first = await desk(t)
-  const sendAt = Date.now() + HOUR, id = await first.later('only once', sendAt), before = first.queue()!.messages
-  const disk = refusing(first)
+  const sendAt = Date.now() + HOUR, id = await first.later('only once', sendAt), other = beside ? [await first.later('another', sendAt, [large('A')])] : []
+  const before = first.queue()!.messages, words = beside ? ['only once', 'another'] : ['only once']
+  const disk = refuseReplies(first.stateDir, how)
   await first.now(id)
   assert.deepEqual([first.sent, first.queue()?.status, first.queue()?.reason, first.queue()?.messages], [[], 'paused', UNWRITTEN, before])
   // The home as it is now still has it with its time ahead. It never went, so there it goes once too.
   disk.let()
-  assert.deepEqual((await afterCrash(t, crashed(first), first)).waits(), ['only once'])
+  assert.deepEqual((await afterCrash(t, crashed(first), first)).waits(), words)
   await first.now(id)
-  assert.deepEqual([first.sent, first.queue()], [['only once'], undefined])
+  assert.deepEqual([first.sent, first.queue()?.messages.map(message => message.id) ?? []], [['only once'], other])
+  for (const one of other) await first.host.call('turn/queue/cancel', { ...first.address, id: one })
   assert.deepEqual((await again(t, first)).waits(), [])
 })
 
@@ -249,7 +247,7 @@ test('at its time too it does not go while the disk refuses, nor behind a turn',
     const first = await desk(t), sendAt = Date.now() + HOUR
     if (timed) await first.later('waits', sendAt)
     else { first.does.work = true; await first.say('first turn'); await first.say('waits') }
-    const disk = refusing(first), sent = [...first.sent]
+    const disk = refuseReplies(first.stateDir), sent = [...first.sent]
     if (timed) { clockAt(t, sendAt); await looks(first) } else first.live().finish()
     await until(() => first.queue()?.status === 'paused' || first.sent.length > sent.length)
     assert.deepEqual([first.sent, first.queue()?.reason, first.waits()], [sent, UNWRITTEN, ['waits']], timed ? 'timed' : 'behind a turn')
@@ -262,7 +260,7 @@ test('added to a running turn while the disk refuses, a message stays where it w
   first.does.work = true
   await first.say('first turn')
   const id = await first.later('into the turn', Date.now() + HOUR), before = first.queue()!.messages
-  const live = first.live(), steer = live.steer.bind(live), disk = refusing(first)
+  const live = first.live(), steer = live.steer.bind(live), disk = refuseReplies(first.stateDir)
   live.steer = (input, ...rest) => { added.push(wordsOf(input)); return steer(input, ...rest) }
   await assert.rejects(first.now(id), new RegExp(UNWRITTEN))
   assert.deepEqual([added, first.queue()?.status, first.queue()?.reason, first.queue()?.messages], [[], 'paused', UNWRITTEN, before])
@@ -290,7 +288,6 @@ test('a device\'s message is still held to it when a write fails as the desk sta
 
 test('a large picture is written once, beside its queue, and goes with its message', async t => {
   const first = await desk(t), at = Date.now() + HOUR
-  const large = (letter: string): UserContent => ({ type: 'image', url: `data:image/png;base64,${letter.repeat(200_000)}`, name: `${letter}.png` })
   const one = await first.later('one', at, [large('A')]), two = await first.later('two', at + 1, [large('B'), large('C')])
   const before = first.queue(), database = new DatabaseSync(join(first.stateDir, 'sessions.sqlite'), { readOnly: true })
   t.after(() => database.close())
@@ -309,6 +306,35 @@ test('a large picture is written once, beside its queue, and goes with its messa
   assert.equal(pictures().length, 1)
   await first.now(one)
   assert.equal(pictures().length, 0)
+})
+
+test('a message whose picture cannot be read any more comes back held, says so, and is never sent empty', async t => {
+  const first = await desk(t), sendAt = Date.now() + HOUR, GONE = 'A picture of this message could not be read.'
+  const three = await first.later('three of them', sendAt, [large('A'), large('B'), large('C')]), bare = await first.later('', sendAt, [large('D')])
+  const whole = await first.later('whole', sendAt, [large('E')])
+  await first.end()
+  const database = new DatabaseSync(join(first.stateDir, 'sessions.sqlite'))
+  assert.equal(database.prepare('DELETE FROM paused_pictures WHERE key LIKE ? OR key LIKE ?').run(`%${three}:%:1`, `%${bare}:%`).changes, 2)
+  database.close()
+  const names = (one: Desk) => one.queue()?.messages.map(message => message.input.flatMap(part => part.type === 'image' ? [`${part.name} ${part.url.at(-1)}`] : []))
+  let next = await desk(t, first.stateDir, String(first.address.sessionId))
+  for (const round of ['first', 'second']) {
+    assert.deepEqual([next.queue()?.status, next.queue()?.reason, next.waits()], ['paused', GONE, ['three of them', '', 'whole']], round)
+    assert.deepEqual(next.queue()?.messages.map(message => message.held ?? null), [GONE, GONE, null], round)
+    // The first picture is the one that is gone. The two after it move up, each still under its own name.
+    assert.deepEqual(names(next), [['B.png B', 'C.png C'], [], ['E.png E']], round)
+    if (round === 'first') next = await again(t, next)
+  }
+  clockAt(t, sendAt)
+  await looks(next)
+  await pause(100)
+  assert.deepEqual(next.sent, [], 'its time is nobody\'s word')
+  await next.now(bare).catch(() => {})
+  assert.deepEqual([next.sent, next.waits()], [[], ['three of them', '', 'whole']], 'nothing is left of it to send')
+  await next.host.call('turn/queue/cancel', { ...next.address, id: bare })
+  await next.now(three)
+  await until(() => next.queue() === undefined)
+  assert.deepEqual(next.sent, ['three of them', 'whole'])
 })
 
 for (const [what, failure] of [['the agent refused', Object.assign(new Error('Out of allowance.'), { code: 429 })], ['nobody can say arrived', new Error('The line broke.')]] as const) {
@@ -427,7 +453,7 @@ const waitingBehind = async (t: TestContext, replies: readonly string[]): Promis
 test('a crash keeps the replies that wait behind a turn, held, and they go only when the person says so', async t => {
   const first = await waitingBehind(t, ['then this', 'and this'])
   const next = await afterCrash(t, crashed(first), first)
-  assert.deepEqual([next.queue()?.status, next.queue()?.reason, next.waits()], ['paused', 'Stopped when HarnessDesk quit.', ['then this', 'and this']])
+  assert.deepEqual([next.queue()?.status, next.queue()?.reason, next.waits()], ['paused', 'HarnessDesk closed unexpectedly.', ['then this', 'and this']])
   await pause(100)
   assert.deepEqual([next.sent, next.host.workInProgress()], [[], 0])
   await next.now(next.queue()!.messages[0]!.id)

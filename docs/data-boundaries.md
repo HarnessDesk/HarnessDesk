@@ -49,6 +49,22 @@ queue. Sending or discarding it then removes the words and attachments and
 leaves a receipt so a repeated request cannot deliver the same message again.
 The host's start failure log records the operation and failure category.
 
+## Messages not sent yet
+
+What is written in a message box and not sent stays in `unsent.json` in the
+local host state folder, so it is there again after a quit: a chat's box, a
+project's New session, the Lead's and a Team's box, what New Team asks for, and
+a message that came back unsent. The words can hold a secret, so only their
+owner can read the file, and they are out of it as soon as they are sent or
+cleared, or their chat is deleted. File and context chips stay with the words;
+of a pasted image only the note that it was there. One box is kept up to
+200,000 characters and all together up to 2,000,000, the ones left alone longest
+going first, and nothing longer than 30 days after its last change. One that
+grows too long is not kept at all, its older version included. The file is
+in no backup the desk makes and is sent nowhere. A phone, a paired browser, the
+command line and an assistant cannot ask for it, and the log never quotes it. A
+desk ended in the middle of writing it can leave a temporary copy beside it.
+
 ## Plugin jobs and artifacts
 
 A Flow stores the frozen source, provider identities, operation and card
@@ -432,11 +448,67 @@ seat's work, which the desk writes and which can carry a diff. In an answer's
 inline code, and anywhere in the person's own words, a path is sent as written
 when it cannot be a place on this computer: its first folder is not one a
 computer usually has and is not on this one, and no part of it is the project,
-its main checkout or the home folder. In the person's own words what follows
+its main checkout or the home folder. What follows
 its `?` or `#` is not sent, nor is a part of it that could be a token or a
-sign-in: a name with something after a `:`, a number of 13 digits or more, a
-UUID, and 16 characters or more that are not plain words. Every other path,
-key-shaped string, named secret and address stays redacted in both. The desk
+sign-in: whatever stands after a part such as `invite`, `reset`, `token` or
+`keys`, or after `room`, `session`, `device` or `code` unless it is a number of
+three digits at most or an ordinary word (`/sessions/42`, `/devices/register`), a
+name with something after a `:`, a number of 13 digits or more, a UUID, 8
+characters or more that mix letters and digits, and 16 or more that are not
+plain words.
+
+A path that is a place on this computer is sent, in an answer, in the person's
+own words and in a step's output, as far as it says which file is meant. Inside
+the project it is the path from the project's folder; in its main checkout the
+same with `…/` in front, and those two folders themselves are `…/` and their
+name. Under `/usr`, `/bin`, `/sbin` and `/etc`, which every computer has, and for
+`/dev/null`, it is sent whole when each part of it is a plain name. Anywhere else
+it is `…/` and the file's own name, and a folder is `…` with no name: a name
+without an ending (`README`, `id_rsa`) or with a site's (`acme.com`) counts as a
+folder's. A line number stays with it. The file's name goes too when it could be
+a key or has the name of the home folder of whose computer this is in it. A path
+on another computer (`\\server\share\…`), one with a drive's letter and one
+written for a link (`%2FUsers%2F…`) are held to the same.
+
+In a block of code of an answer or the person's own words, `‹hidden here›` stands
+for what is kept back, as in a line of a diff; in a sentence, inline code
+included, and in a step's output it is `…`.
+
+A link in those three is sent whole when it carries no name or password, no
+part of it looks like a key, and what follows its `?` and `#` is only short
+words, plain numbers or line marks; else only its host is. Counted as a key,
+with percent signs read first:
+
+- any part after one such as `invite`, `join`, `reset`, `verify`, `login`,
+  `token`, `keys`, `share`, `s`, `pin`, `pair`, `accept`, `license` or
+  `webhooks`, and a part that has such a word and more in it
+  (`invite-happy-tiger`), unless the rest are ordinary words of a page's name
+  (`how-to-reset-your-password`);
+- any part after `code`, `device`, `meeting`, `room`, `session`, `ticket`,
+  `access`, `sign`, `link` or `connect`, one or many of them, unless the link is
+  one of a manual (`docs.…`, `/docs/…`) and the part is an ordinary page's name
+  (`/docs/sessions/overview`);
+- letters and digits mixed that are no version, date or short name, and letters
+  that do not follow each other in words;
+- a number of six digits or more, unless it stands after a word such as `pull`,
+  `issues`, `runs`, `job` or `questions`, and one of more than 12 anywhere;
+- what follows a short address (`x.gg`, `ab.ly`) or a meeting's, and what
+  follows the first word of a program's own link when that is one of the words
+  above (`app://invite/…`);
+- a value in a query that has no name, or a name such as `code`, `token`, `sig`,
+  `state` or `email`.
+
+A repository's link keeps its owner, its name, a commit's id and a file's path. A
+video's id at `youtube.com/watch?v=` and a heading at `nodejs.org` are kept by
+their form. A link to a file on this computer is sent as that file's place. Where
+the words of a link are an address on another site than it leads to, that site is
+written beside it. A message with more than 3,000 links is sent without any of
+this: every place in it is hidden, every link that has more than a host is cut to
+it, and its turn says it was cut (`cut`). A title, a note, a seat's brief and
+everything a phone may answer keep the strict rule: no path, and of a link its
+host.
+
+Every other key-shaped string, named secret and address stays redacted. The desk
 keeps a message's cleaned words in memory beside the message, and cleans it
 again when its words, the project's folders or what the disk answers for its
 paths changed.
@@ -448,7 +520,9 @@ a letter, no capital inside a word, few digits, and letters that follow each
 other in words. A passphrase made of real words reads as words, so one is
 hidden by its name: a value called a recovery, seed, backup, wallet or pass
 phrase, seed or recovery words, a recovery key or code, or a mnemonic, with the
-lines of words it goes on over. A project's name is its folder's own and is
+lines of words it goes on over, or that stand under it as under a heading, in a
+block of code too. In an
+answer and the person's words a sentence after `recovery codes:` is sent. A project's name is its folder's own and is
 never hidden for its length. Known key forms, named secrets, the lines of a
 private key and addresses are looked for first, in names too. A program's
 output, a file's lines, a command and everything a phone may answer only when
@@ -458,9 +532,21 @@ counts as a key.
 
 Command output tails are limited to 40 lines, 300 characters per line and 8 KB
 per step. Diff hunks carry at most 400 lines per file and 1,500 per turn,
-300 characters per line; totals remain complete. Both are scrubbed like
+300 characters per line; totals remain complete. Output is scrubbed like
 transcript text, with absolute paths rewritten to project paths and
-key-shaped strings and addresses redacted. A serialized thread is capped at
+key-shaped strings and addresses redacted; a link in a step's output is held to
+the rule for links above. A line of a diff is sent as it is in
+the file, with `‹hidden here›` in place of what is kept back: a key, a value
+its name says is secret, who signs in to a link, a person's address, and a
+folder of this computer (the home, the project, a temporary one or another that
+is found on it). A path's last name is kept, and a path in the project keeps
+what follows the project's folder. A character that cannot be seen, or that
+turns the order of the ones around it, is written out by its number
+(`‹U+202E›`). Its file then carries `hidden`. A longer
+line ends in `‹line goes on›`. A route, an import and a system's own place such
+as `/usr/bin/env` are sent as written, and so are a value of three characters or
+fewer, an address at a name kept for examples and tests (`example.com`, `.test`),
+a package's digest and the commit an action or a package is held at. A serialized thread is capped at
 512 KB, retaining recent entries and bounded recent hunks so it fits the relay;
 past that the older long texts are cut to 4,000 characters, and marked, before
 an entry is left out.
@@ -472,11 +558,37 @@ reason (`reason`, up to 10,000 characters); after the refusal the desk sends it
 to that session as the person's own message, in the running turn where the agent
 takes one and otherwise next, the way a deny with a reason on the desk's own
 card does, and refuses one on a Team seat's request.
+A request that names a change to files shows what else it asks for under them, on
+the phone's and the browser's card as on the desk's: a command it runs, an
+address, another file, any part of its input that is not the change itself. A
+command there is screened as any command on a card is, a path is said as in the
+next paragraph, a changed file outside the project included, and a request with
+anything cut short or hidden is allowed on the desk only.
+A request that is neither a command nor a change to files (to read a file, open
+an address, reach a folder or a site) is named on that card as it is on the
+desk's: its sentence, its facts, and the folders and sites it reaches. A path is
+said as in a command: from the project, `~/…` in the home folder, and as it is
+elsewhere. Keys, addresses of people, links with a password in them and the name
+of the person's home folder are left out, and then the request is allowed on the
+desk only. A notification about it says no path, as before.
 An MCP confirmation with no fields uses that same approval call. The phone and
 browser receive the server, tool and argument details if the whole request fits
 within 2,000 characters and passes the desk's secret and privacy checks. They
 can allow it once from the card or decline it. If any detail must be hidden, they
 can still decline and the allow decision stays on the desk.
+A question the person answered stays in the thread, on the step it was asked
+through: its words, the choices they picked and what they typed, scrubbed like
+transcript text. What they typed is left out when the question asks for a
+password, a key, a code somebody was sent, their login or the number of a card,
+an account or a paper, when it is four digits or more and nothing else (unless
+the question asks for a number such as a port, an issue or a line), or when the
+words may hold a secret.
+The desk keeps the newest 100 of a conversation with it, already scrubbed, and
+deletes them with the conversation's text: when it is deleted, or when it is
+removed and Undo is over.
+A thread read of a conversation in a linked worktree says that it is one, and
+the name of the branch the worktree was made on, scrubbed like transcript text
+and left out when that changes it. Never the worktree's folder.
 A thread read of an ordinary session carries the replies waiting in its queue:
 each one's id, its words scrubbed like transcript text and cut to 600
 characters (a photo is counted, never sent), its send time and whether it is
@@ -493,9 +605,12 @@ using the session and row IDs. The same JPEG count and size limits apply.
 The host never opens local files or fetches URLs for this request. Read also
 lets it open a session's change (`workspace/session/changes`): the desk reads
 Git in that session's checkout, as Review does, and sends each file's project
-path, counts and lines, scrubbed and cut to the limits of a turn's change. A
+path, counts and lines, marked and cut as a turn's change is. In both, a
 file that holds credentials (`.env`, a key, a token file) sends its path and
-counts only, and a hunk with a secret in it is left out.
+counts only, and a hunk with a secret in it is left out; such a file carries
+`hidden` too. A request to change files is shown line by line in the same way.
+One of a file that holds credentials, with a hidden part, or with more lines
+than are read for a device is allowed at the desk only.
 Answer permits
 a reply to a pending question through `workspace/question/answer`. The
 phone sends the session id, a card digest, selected indices and any requested
@@ -512,7 +627,12 @@ Permissions control that asks no confirmation and is not on Plan, including
 one already at its most careful value or frozen by another control, which
 lists its current value as its only choice: each control's id, the agent's
 scrubbed label and choice descriptions, the current value and the pickable
-values, and whether the current one is risky; no path or account. New sessions may choose a model and effort from the default
+values, and whether the current one is risky; no path or account. With Run it
+can also change such a session's model or effort (`workspace/session/model`:
+the session id, a listed model's id, one of four effort steps). Where that can
+be done, a thread read carries the model the session runs on, its effort, and
+the models its agent offers it, in the same fields as below and at most 32 KB
+of them. A paired browser is sent the same. New sessions may choose a model and effort from the default
 runtime's own catalogue; the phone receives its model names, descriptions,
 effort choices and fast-tier capability, never a hard-coded model list. It
 also receives up to eight agents a session can start on, default first. Each
@@ -1244,6 +1364,24 @@ deleted from the agent's history after it answers, where the agent allows
 deletion (`deleteSession`). The answer is kept only in the caller's
 transcript; the audit log records which agent was asked, how the ask ended
 and its sizes in bytes, never the words.
+
+**Naming a chat.** After the first answer in a chat of yours that has no name,
+the desk asks that chat's own agent once for a few words to call it by, and a
+second time after a later answer if the first gave none. The question holds
+the start and the end of your first message and the start of the answer,
+which that agent has seen already, and goes over the agent's own sign-in to
+its own vendor and to nobody else. It goes out only by the very account the chat
+itself uses. A chat that may be running on something else, such as an API key, a
+key helper, a token or another vendor's address set in the environment, in the
+agent's or the project's settings or at the desk, is not asked about, and
+neither is one where the desk cannot tell, or where somebody else signed in to
+the agent after its answer. The question runs apart from your
+chats: no tools, an empty folder of its own, and nothing kept in the agent's
+history. A chat that changed agents is not asked about again, and an agent with
+less than 5% of a limit left is not asked. The name, how often the
+agent was asked and the tokens it used are kept in `chat-names.json` in the
+state folder. Only agents that can be held to this are asked. **Name chats
+automatically** in Settings › General turns it off.
 
 **Retention:** the vendor's, under the vendor's policy. Not ours to state.
 

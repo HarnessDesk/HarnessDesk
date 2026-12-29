@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { isLeadQuiet, LEAD_DESK_STUB_PREFIX, LEAD_FOLDED_READS_PREFIX, leadEstimatedTokens, parseLeadMessagesBody, type MessagesHttpRequest, type MessagesHttpResponse, type MessagesTransport } from '@harnessdesk/lead'
+import { isLeadQuiet, LEAD_DESK_STUB_PREFIX, LEAD_FOLDED_READS_PREFIX, LEAD_NEWEST_FIRST, LEAD_PERSON_REFERENCE, leadEstimatedTokens, parseLeadMessagesBody, type MessagesHttpRequest, type MessagesHttpResponse, type MessagesTransport } from '@harnessdesk/lead'
 import { ManagerError, type ManagerCall, type ManagerCallResult, type ManagerFailure, type ManagerSession, type ManagerSessionOptions, type ManagerUsage } from '@harnessdesk/protocol'
 
 /**
@@ -190,6 +190,10 @@ class Conversation {
       this.begin(said)
       return true
     }
+    // The Lead stopped in the middle of this turn and the person has written since. Beside a tool's answer their words
+    // would be an aside to the older request, and this turn would go on with that. A session told the conversation anew
+    // has them as what it is to answer.
+    if (said.includes(LEAD_NEWEST_FIRST) && fresh.some(block => block.type === 'text' && block.text.startsWith(LEAD_PERSON_REFERENCE))) return false
     if (results.length !== this.#told.size || results.some(result => !this.#told.has(result.tool_use_id))) return false
     this.hear([{ role: 'user', content: fresh }])
     results.forEach((result, index) => {

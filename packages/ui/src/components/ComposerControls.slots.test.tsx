@@ -434,6 +434,17 @@ it('keeps an open waiting menu as it is when the list arrives, and lists each na
   expect(rows()).toContain('Small model')
 })
 
+it('names what a chat was last on until its agent has said what it is set to', () => {
+  const chat = (lastOn?: Session['lastOn']) => {
+    const live = { ...liveSession, ...(lastOn ? { lastOn } : {}) }
+    draw(true, { sessions: new Map([[sessionKey(agent.id, liveSession.id), live]]) })
+    const text = (track: string) => container.querySelector(`[data-composer-track="${track}"] button`)?.getAttribute('aria-label')
+    return [text('model'), text('permissions')]
+  }
+  expect(chat({ model: 'Large model', effort: 'Low', permission: 'Workspace write' })).toEqual(['Large model Low', 'Workspace write'])
+  expect(chat()).toEqual(['Model', 'Permissions'])
+})
+
 it('names a saved pick over the default while waiting', () => {
   draw(false, {
     health: { state: 'ready' },

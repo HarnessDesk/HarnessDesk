@@ -743,7 +743,7 @@ Needs the **run** tier.
 
 **With `--json`**
 
-The stopped run: the object `run show` prints.
+The stopped run: the object `run show` prints. For a brief, `nothingStopped` is true when it had nothing left to stop.
 
 **Exit codes**
 

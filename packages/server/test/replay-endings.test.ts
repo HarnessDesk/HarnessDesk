@@ -2,13 +2,15 @@ import assert from 'node:assert/strict'
 import { cp, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
 import { itemId, sessionId, turnId, type AgentItem, type Session, type Turn } from '@harnessdesk/protocol'
 import { adoptNativeReplay } from '../src/adopt-replay.js'
-import { cutTurn, QUIT_CUT_MESSAGE } from '../src/cut-turn.js'
+import { CLOSED_CUT_MESSAGE, cutTurn, isCutOff, QUIT_CUT_MESSAGE } from '../src/cut-turn.js'
 import { Host } from '../src/host.js'
 import { StateStore } from '../src/state.js'
 import { TranscriptDatabase } from '../src/transcript-database.js'
+import { saveWait, TranscriptStore } from '../src/transcripts.js'
 import { FakeRuntime, FakeSession } from './fixtures/fake-runtime.js'
 import { silent } from './fixtures/harness.js'
 
@@ -41,11 +43,11 @@ const joined = (record: Turn[], held: Turn[], savedAt: number | null = END): rea
 }
 const said = (one: Turn) => one.items.map(item => item.type === 'userMessage' ? item.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('') : 'text' in item ? item.text : String(item.id)).join(' | ')
 /** Each turn as it reads: what is in it, and how it ended. */
-const read = (turns: readonly Turn[]) => turns.map(one => [said(one), one.status === 'failed' && one.error?.message === QUIT_CUT_MESSAGE ? 'cut' : one.status, one.completedAt ?? null])
+const read = (turns: readonly Turn[]) => turns.map(one => [said(one), isCutOff(one) ? one.error?.message === QUIT_CUT_MESSAGE ? 'cut' : 'closed' : one.status, one.completedAt ?? null])
 const first = turn('turn-1', [ask('turn-1-user', 'first'), answer('a1', 'one')]), theirs = turn('turn-1', [ask('turn-1-user', 'first'), answer('b1', 'one')])
 const HALF = 'Half of the ans'
 
-for (const [name, end, reads] of [['Quit', quit, 'cut'], ['a crash', running, 'cut'], ['Stop', stop, 'interrupted']] as const) test(`a turn that ${name} ended has that ending in the join, however its ask is matched`, () => {
+for (const [name, end, reads] of [['Quit', quit, 'cut'], ['a crash', running, 'closed'], ['Stop', stop, 'interrupted']] as const) test(`a turn that ${name} ended has that ending in the join, however its ask is matched`, () => {
   const joins = (record: Turn[], held: Turn[]) => read(joined(record, held))
   assert.deepEqual(joins([theirs, turn('turn-2', [ask('turn-2-user', 'go'), answer('b2', HALF)])], [first, end('turn-2', [ask('turn-2-user', 'go'), answer('a2', HALF)])]),
     [['first | one', 'completed', null], [`go | ${HALF}`, reads, END]], 'the same ask')
@@ -189,7 +191,7 @@ const stored = (dir: string, id: Session['id']): readonly Turn[] => {
 type Ending = 'Quit' | 'Stop' | 'a crash' | 'the agent'
 for (const [ending, file, announces] of [
   ['Quit', true, true], ['Quit', true, false], ['Stop', true, true], ['Stop', true, false], ['a crash', true, true], ['a crash', true, false], ['the agent', true, false],
-  ['Quit', false, false], ['Stop', false, false], ['the agent', false, false],
+  ['Quit', false, false], ['Stop', false, false], ['a crash', false, false], ['a crash', false, true], ['the agent', false, false],
 ] as readonly (readonly [Ending, boolean, boolean])[]) test(`a turn that ${ending} ended reads and is saved so after a restart, in a chat ${file ? 'with' : 'without'} a file (${announces ? 'announced' : 'silent'} read)`, async t => {
   const root = await scratch(t), dir = join(root, 'before'), after = join(root, 'after'), sid = sessionId('ends')
   const make = () => new FakeRuntime({ capabilities: { completeReplay: true } })
@@ -218,7 +220,7 @@ for (const [ending, file, announces] of [
     await host.dispose()
     const last = body.turns.at(-1)!, label = `the ${opened} opening`
     assert.deepEqual(body.turns.map(said).at(-1), `go | ${HALF}`, label)
-    assert.deepEqual([last.status, last.error?.message], ending === 'Stop' ? ['interrupted', undefined] : ending === 'the agent' ? ['completed', undefined] : ['failed', QUIT_CUT_MESSAGE], label)
+    assert.deepEqual([last.status, last.error?.message], ending === 'Stop' ? ['interrupted', undefined] : ending === 'the agent' ? ['completed', undefined] : ['failed', ending === 'a crash' ? CLOSED_CUT_MESSAGE : QUIT_CUT_MESSAGE], label)
     assert.equal(body.turns[0]!.status, 'completed')
     if (ending === 'a crash') assert.ok(last.completedAt! >= began + 5_000 && last.completedAt! <= Date.now() && last.durationMs === last.completedAt! - began, `${label}: ended at the last save`)
     else assert.deepEqual([last.completedAt, last.durationMs], [saved.completedAt, saved.durationMs], label)
@@ -226,4 +228,49 @@ for (const [ending, file, announces] of [
     if (shown) assert.deepEqual(body.turns, shown, 'opening it again changes nothing')
     shown = body.turns
   }
+})
+
+for (const joins of [true, false]) test(`a desk killed while an answer is being written has what was on screen, and says why it ends there, for an agent whose record is ${joins ? 'joined' : 'only read'}`, async t => {
+  const root = await scratch(t), dir = join(root, 'before'), after = join(root, 'after'), sid = sessionId('ends')
+  const make = () => new FakeRuntime({ capabilities: { completeReplay: joins } })
+  const runtime = make(), before = await makeHost(t, dir, runtime)
+  const start: Session = { ...new FakeSession(runtime, sid, { cwd: root, model: 'fake-1' }, {}).snapshot(), itemsLoaded: true }
+  runtime.emit({ type: 'session/started', session: start })
+  const live: Turn = { ...running('turn-1', [ask('turn-1-user', 'go')]), startedAt: Date.now() }
+  runtime.emit({ type: 'turn/started', sessionId: sid, turn: live })
+  runtime.emit({ type: 'item/started', sessionId: sid, turnId: live.id, item: answer('a1', '') })
+  // Word after word, never with the pause that a save waits for.
+  let words = 0
+  const writing = setInterval(() => runtime.emit({ type: 'item/delta', sessionId: sid, turnId: live.id, itemId: itemId('a1'), delta: { kind: 'assistantText', text: `w${++words} ` } }), 50)
+  t.after(() => clearInterval(writing))
+  await new Promise(resolve => setTimeout(resolve, 6_000))
+  await cp(dir, after, { recursive: true, filter: path => !path.includes('desk-writer') })
+  const shown = words
+  clearInterval(writing)
+  await before.dispose()
+  // The agent kept the ask, and calls its own cut answer stopped.
+  const again = make(), record: Session = { ...start, turns: [turn('turn-1', [ask('turn-1-user', 'go')], { status: 'interrupted' })] }
+  again.readSession = async () => structuredClone(record)
+  const host = await makeHost(t, after, again), last = (await host.call('session/read', { runtime: again.info.id, sessionId: sid }) as Session).turns.at(-1)!
+  const kept = Number(/w(\d+) $/.exec(said(last))?.[1] ?? 0)
+  assert.ok(kept > shown / 3, `${kept} of ${shown} words`)
+  assert.deepEqual([last.status, last.error], ['failed', { code: 'interrupted', message: 'HarnessDesk closed unexpectedly. Send a message to continue.' }])
+})
+
+test('several answers saved at once leave the host a turn between them', async t => {
+  const root = await scratch(t), store = new TranscriptStore(join(root, 'transcripts'))
+  for (let n = 0; n < 4; n += 1) store.record({ ...base(), id: sessionId(`at-once-${n}`), turns: [running('t1', [ask('u1', 'go')])] }, { now: true })
+  const db = new DatabaseSync(join(root, 'sessions.sqlite'), { readOnly: true }), seen = new Set<number>()
+  const count = db.prepare("SELECT count(DISTINCT id) AS n FROM turns WHERE id LIKE 'at-once-%'")
+  for (const until = Date.now() + 20_000; !seen.has(4) && Date.now() < until;) {
+    await new Promise(resolve => setImmediate(resolve))
+    seen.add(count.get()!['n'] as number)
+  }
+  db.close()
+  assert.deepEqual([...seen].filter(n => n > 0), [1, 2, 3, 4])
+  await store.close()
+})
+
+test('an answer being written is saved after two seconds, a slow one later, and none later than thirty', () => {
+  assert.deepEqual([undefined, 40, 500, 60_000].map(saveWait), [2_000, 2_000, 5_000, 30_000])
 })

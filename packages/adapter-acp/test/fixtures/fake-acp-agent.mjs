@@ -826,7 +826,9 @@ const runPrompt = async (id, params) => {
     }
     const { outcome } = await request('session/request_permission', {
       sessionId: state.id,
-      toolCall: { toolCallId, title: 'Run edit_file?', ...(text.includes('request only') ? changes : {}) },
+      toolCall: { toolCallId, title: 'Run edit_file?', ...(text.includes('request only') ? changes : {}),
+        // A change on a request that runs a command.
+        ...(text.includes('with a command') ? { title: 'Edit src/data.js', kind: 'execute', rawInput: { command: 'node tool.js' } } : {}) },
       options: [
         { optionId: 'edit/allow-once', name: 'Allow once', kind: 'allow_once' },
         { optionId: 'edit/decline', name: 'Decline', kind: 'reject_once' },
@@ -906,6 +908,27 @@ const runPrompt = async (id, params) => {
     }).then(({ outcome }) => sequence(`permission ${outcome.outcome}`), () => sequence('permission failed'))
     await new Promise((resolve) => setTimeout(resolve, 50))
     say('moved on.')
+    return reply(id, { stopReason: 'end_turn' })
+  }
+
+  // An edit and a command, both waiting for a yes. Once the edit is answered the command is dropped, as an agent that
+  // runs a group of steps does when one of them is refused; 'later' drops it only after the agent has gone on.
+  if (text.includes('an edit beside a command')) {
+    const options = [{ optionId: 'yes', name: 'Allow once', kind: 'allow_once' }, { optionId: 'no', name: 'Reject', kind: 'reject_once' }]
+    const ask = (toolCallId, title, kind, rawInput) => {
+      update(state.id, { sessionUpdate: 'tool_call', toolCallId, title, kind, status: 'pending', rawInput })
+      return request('session/request_permission', { sessionId: state.id, toolCall: { toolCallId, title, kind, rawInput }, options })
+    }
+    const edit = ask('tc-edit', 'Edit notes.md', 'edit', { file_path: 'notes.md' })
+    void ask('tc-beside', 'npm test', 'execute', { command: 'npm test' }).catch(() => {})
+    const { outcome } = await edit
+    const refused = outcome.optionId === 'no'
+    update(state.id, { sessionUpdate: 'tool_call_update', toolCallId: 'tc-edit', status: refused ? 'failed' : 'completed' })
+    if (text.includes('left open')) return reply(id, { stopReason: 'end_turn' })
+    if (text.includes('later')) say('going on.')
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    update(state.id, { sessionUpdate: 'tool_call_update', toolCallId: 'tc-beside', status: 'failed', rawOutput: 'The tool use was cancelled.' })
+    say('left as it is.')
     return reply(id, { stopReason: 'end_turn' })
   }
 
@@ -1272,7 +1295,8 @@ const runPrompt = async (id, params) => {
   // whose output count is still a streaming placeholder. `deleg refused` and
   // `deleg cancelled` report a running child and then end the turn some way
   // other than as asked: the row is there, and the turn is not a finished one.
-  // `deleg again` starts a second child, `d3`, after a stop ended the first.
+  // `deleg again` starts a second child, `d3`, after a stop ended the first,
+  // and `deleg child-<name>` one of any other name.
   if (text.startsWith('deleg ')) {
     const [, verb] = text.split(/\s+/)
     const one = (over) => ({
@@ -1302,6 +1326,12 @@ const runPrompt = async (id, params) => {
       notify('_harnessdesk/delegation/changed', {
         sessionId: state.id,
         delegations: [one({ id: 'd3', state: 'running' })],
+      })
+    }
+    if (verb?.startsWith('child-')) {
+      notify('_harnessdesk/delegation/changed', {
+        sessionId: state.id,
+        delegations: [one({ id: verb, state: 'running' })],
       })
     }
     if (verb === 'floor') {
@@ -1445,8 +1475,10 @@ const agyCall = ({ input, read, thinking, response }) =>
  * and the honest thing for them is to have no panel at all — that state needs
  * a fixture too, and it is this one with the flag unset.
  *
- * A prompt of `bg <command>` starts one, `endbg <id>` ends it. The whole list
- * is pushed on every change, and the three requests are served.
+ * A prompt of `bg <command>` starts one, `endbg <id>` ends it. `bghelper <name>`
+ * starts a sub-agent the agent keeps as a task, as Claude Code does; one named
+ * `stubborn` cannot be stopped, and a stop of `silent` is never answered. The whole list is pushed on every change, and
+ * the three requests are served.
  */
 const TASKS = process.env.FAKE_ACP_TASKS === '1'
 
@@ -1520,6 +1552,13 @@ const handleTaskPrompt = (state, text) => {
       startedAt: Date.now(),
       stoppable: true,
     })
+    pushTasks(state.id)
+    return true
+  }
+  const helping = /^bghelper\s+(.+)$/.exec(text)
+  if (helping) {
+    const id = `t${taskCounter += 1}`
+    tasks.set(id, { id, label: helping[1], kind: 'agent', state: 'running', startedAt: Date.now(), stoppable: true })
     pushTasks(state.id)
     return true
   }
@@ -2229,7 +2268,8 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     }
     if (message.method === '_harnessdesk/tasks/stop') {
       const task = tasks.get(message.params?.taskId)
-      if (!task || task.state !== 'running') {
+      if (task?.label === 'silent') return
+      if (!task || task.state !== 'running' || task.label === 'stubborn') {
         reply(message.id, { stopped: false })
         return
       }

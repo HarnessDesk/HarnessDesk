@@ -80,9 +80,9 @@ export const leadPlacedMessages = (messages: readonly LeadMessage[]): readonly L
 }
 
 /** Reserve the entire envelope; messages may be windowed, actionable cards may not. */
-export const leadWindowThread = (state: LeadState, project: LeadProject, settings: LeadSettingsProjection, now = state.budget?.now ?? 0, workers: readonly LeadCard[] = []) => {
+export const leadWindowThread = (state: LeadState, project: LeadProject, settings: LeadSettingsProjection, now = state.budget?.now ?? 0, workers: readonly LeadCard[] = [], reserved = 0) => {
   settings = parseLeadSettingsProjection(settings)
-  const overhead = new TextEncoder().encode(JSON.stringify({ version: 1, revision: state.seq, settings, thread: null })).byteLength + 512
+  const overhead = new TextEncoder().encode(JSON.stringify({ version: 1, revision: state.seq, settings, thread: null })).byteLength + 512 + reserved
   return windowLeadThread({ version: 1, id: 'lead', revision: state.seq, state: state.phase, project,
     contract: state.contract, pr: state.pr, origin: state.origin, handback: state.handbacks.at(-1) ?? null, budget: state.budget ? { ...leadBudgetProjection(state.budget, now), logicalGoalId: state.budget.logicalGoalId } : null,
     cardPositions: Object.fromEntries(state.cards.filter(card => !state.decidedCards.includes(`${card.id}:${card.revision}`)).map(card => [card.id, state.cardPositions[card.id]!]).concat(workers.map(card => [card.id, state.seq] as [string, number]))),

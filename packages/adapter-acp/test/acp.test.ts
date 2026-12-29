@@ -1408,6 +1408,21 @@ test('a permission request becomes an approval; the decision reaches the agent',
   }
 })
 
+test('a request that runs a command beside its change names the command', async t => {
+  const runtime = make()
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const tape = record(runtime)
+  const session = await runtime.createSession({ cwd: '/tmp/w' })
+  await session.send([{ type: 'text', text: 'approve edits: request only, with a command' }])
+  const event = await tape.until(e => e.type === 'approval/requested')
+  assert.ok(event.type === 'approval/requested' && event.approval.type === 'permission')
+  assert.equal(event.approval.summary, 'Edit src/data.js')
+  assert.deepEqual(event.approval.facts?.at(-1), { label: 'Command', value: 'node tool.js' })
+  await session.respondToApproval(event.approval.id, { type: 'option', optionId: 'edit/decline' })
+  await tape.until(e => e.type === 'turn/completed')
+})
+
 for (const source of ['earlier tool call', 'request only']) {
   test(`an edit permission names its file targets from the ${source} and keeps the peer's decision`, async t => {
     const runtime = make()

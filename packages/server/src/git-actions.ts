@@ -49,18 +49,18 @@ import { parsePorcelain } from './porcelain.js'
 
 const run = promisify(execFile)
 
-type GitRunner = (root: string, args: readonly string[], timeout?: number) => Promise<string>
+type GitRunner = (root: string, args: readonly string[], timeout?: number, env?: NodeJS.ProcessEnv) => Promise<string>
 
 /** Requested mutations retain the person's Git configuration. */
-const personRunner: GitRunner = async (root, args, timeout = 20_000) => {
-  const { stdout } = await run('git', ['-C', root, ...args], { timeout, maxBuffer: 32 * 1024 * 1024 })
+const personRunner: GitRunner = async (root, args, timeout = 20_000, env) => {
+  const { stdout } = await run('git', ['-C', root, ...args], { timeout, maxBuffer: 32 * 1024 * 1024, ...(env ? { env: { ...process.env, ...env } } : {}) })
   return stdout
 }
 
 let testRunner: GitRunner | null = null
 export const setGitRunnerForTest = (runner: GitRunner | null): void => { testRunner = runner }
 
-const personGit: GitRunner = (root, args, timeout) => (testRunner ?? personRunner)(root, args, timeout)
+const personGit: GitRunner = (root, args, timeout, env) => (testRunner ?? personRunner)(root, args, timeout, env)
 const git: GitRunner = async (root, args, timeout) => testRunner
   ? testRunner(root, args, timeout)
   : (await readGit(root, args, { timeout: timeout ?? 20_000, maxBuffer: 32 * 1024 * 1024 })).stdout
@@ -1224,6 +1224,12 @@ export const stashSave = async (root: string, message?: string): Promise<void> =
   }
 })
 
+const stashes = async (root: string): Promise<readonly { readonly ref: string; readonly commit: string }[]> =>
+  (await git(root, ['stash', 'list', '--format=%gd%x00%H'])).split('\n').flatMap((line) => {
+    const [ref, commit] = line.split('\0')
+    return ref && commit ? [{ ref, commit }] : []
+  })
+
 /**
  * The stash a person was shown, as the commit it is and where it stands now.
  * All worktrees share one list, so its place moves whenever a stash is made or
@@ -1232,10 +1238,7 @@ export const stashSave = async (root: string, message?: string): Promise<void> =
  */
 const stashShown = async (root: string, ref: string, sha: string | undefined, doing: string): Promise<{ readonly ref: string; readonly commit: string }> => {
   checkStashRef(ref)
-  const all = (await git(root, ['stash', 'list', '--format=%gd%x00%H'])).split('\n').flatMap((line) => {
-    const [at, commit] = line.split('\0')
-    return at && commit ? [{ ref: at, commit }] : []
-  })
+  const all = await stashes(root)
   const found = sha === undefined ? all.find((stash) => stash.ref === ref) : all.find((stash) => stash.commit === sha)
   if (found) return found
   throw new Error(sha === undefined ? `${doing}: there is no ${ref}.` : 'The stash list changed. Look again.')
@@ -1245,15 +1248,23 @@ const stashShown = async (root: string, ref: string, sha: string | undefined, do
  * Drops the stash that is `commit`. Git drops by place, and reads the place
  * itself a moment after the host did, so a stash made in between moves it. Git
  * says which commit it took: one that was not meant goes back on the list, and
- * the right one is looked for again.
+ * the right one is looked for again. Where Git's words do not say it, the list
+ * does, as far as it can.
  */
 const dropStash = async (root: string, ref: string, sha: string | undefined): Promise<void> => {
   const doing = 'Could not drop the stash'
   let { ref: place, commit } = await stashShown(root, ref, sha, doing)
   for (let tries = 3; ; tries -= 1) {
-    const said = await personGit(root, ['stash', 'drop', place]).catch((error: unknown) => fail(doing, error))
-    const took = /\(([0-9a-f]{40,64})\)/.exec(said)?.[1]
-    if (!took || took === commit) return
+    const before = await stashes(root)
+    const said = await personGit(root, ['stash', 'drop', place], undefined, { LC_ALL: 'C' }).catch((error: unknown) => fail(doing, error))
+    let took = /\(([0-9a-f]{40,64})\)/.exec(said)?.[1]
+    if (!took) {
+      const left = new Set((await stashes(root)).map((stash) => stash.commit))
+      if (!left.has(commit)) return
+      took = before.find((stash) => !left.has(stash.commit))?.commit
+      if (!took) throw new Error('The stash list changed. Look again.')
+    }
+    if (took === commit) return
     try {
       const message = (await git(root, ['show', '-s', '--format=%s', took])).trim()
       await personGit(root, ['stash', 'store', '-m', message, took])

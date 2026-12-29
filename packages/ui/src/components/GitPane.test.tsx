@@ -816,7 +816,9 @@ it('names the stash that is on screen by its commit, and reads the list again wh
   before = reads()
   await act(async () => button('Drop stash').click())
   expect(request).toHaveBeenCalledWith('git/stashDrop', stash)
-  expect(document.body.textContent).toContain(refused.message)
+  // The question named a stash that is not there any more: it goes, and the list it covered has the answer.
+  expect(document.body.textContent).not.toContain('Drop this stash')
+  expect(notice.mock.calls.filter(([, said]) => said === refused.message)).toHaveLength(2)
   expect(reads()).toBe(before + 1)
 })
 

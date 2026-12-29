@@ -620,6 +620,11 @@ export interface Session {
   readonly settings?: SessionSettings
   /** The runtime's controls for this session, with their current values. */
   readonly options?: readonly ConfigOption[]
+  /**
+   * What the conversation was last set to, in the words the person saw, laid on by the host while the runtime has not
+   * said its `options`. What the desk kept, not what the agent is on: once there are options, they are the word.
+   */
+  readonly lastOn?: { readonly model?: string; readonly effort?: string; readonly permission?: string }
   /** Whether this conversation's memory is on, for runtimes that have one. */
   readonly memory?: boolean
   readonly git?: GitInfo | null

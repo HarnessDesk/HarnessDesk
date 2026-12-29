@@ -420,6 +420,9 @@ test('phone and browser show the project check and start the previewed Write and
     const { source: made, vars } = d.state.starts[0]!.request, again = (text: string) => d.browserDoor.again(browser.id, d.root, { source: text, vars })
     assert.equal(await again(made), null)
     assert.deepEqual(await again(source), { flow: choice.flow, task: GOAL })
+    // A task is offered again only when nothing in it could be hidden, a word as long as a key included.
+    const long = 'read-the-orders-page-and-write-down-what-is-missing'
+    assert.equal(await d.browserDoor.again(browser.id, d.root, { source, vars: Object.fromEntries(Object.entries(vars).map(([id, value]) => [id, value === GOAL ? long : value])) }), null)
     await packageManager('pnpm@10.0.0')
     assert.deepEqual(await again(made), { flow: choice.flow, task: GOAL })
     await packageManager('npm@11.0.0')

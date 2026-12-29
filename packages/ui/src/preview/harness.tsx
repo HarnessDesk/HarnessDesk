@@ -1899,6 +1899,9 @@ class PreviewStore {
   private jobWake = true
   loadJobWake = async (): Promise<boolean> => this.jobWake
   setJobWake = async (value: boolean): Promise<boolean> => { this.jobWake = value; return true }
+  private nameChats = true
+  loadNameChats = async (): Promise<boolean> => this.nameChats
+  setNameChats = async (value: boolean): Promise<boolean> => { this.nameChats = value; return true }
   loadUnattendedCeilings = async (): Promise<'seat' | 'refuse'> => 'refuse'
   setUnattendedCeilings = async (): Promise<void> => {}
   /* A pasted sign-in code goes nowhere here, and — unlike the fallback below,

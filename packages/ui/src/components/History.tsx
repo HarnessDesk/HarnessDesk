@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { HistorySummary, HostMethods, RuntimeId, RuntimeInfo } from '@harnessdesk/protocol'
 import { BoardMenuButton, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Button, Chip, ConfirmDialog, EmptyState, Note, Row, Rows, RowValue, SectionHead, Switch, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Text } from '../design'
 import { folderName } from '../lib/projects'
-import { sessionLabel } from '../lib/sessions'
+import { sessionLabel, sessionOpening } from '../lib/sessions'
 import { useSnapshot, useStore } from '../state/context'
 import { RuntimeFace } from './RuntimeFace'
 import { DeleteSession } from './DeleteSession'
@@ -161,7 +161,7 @@ export const HistorySection = ({ focus = null, onOpenAgent, onOpen }: {
             ? `${info.presentation.name} erases it for good, so delete it there` : !deletable ? `${info.presentation.name} doesn’t support deletion.` : undefined
           return <TableRow aria-rowindex={index + 2} key={`${row.runtime}:${row.id}`} interactive onClick={() => open(row)}>
             <TableCell lead={info && <RuntimeFace runtime={info} size="navigation" />}><Text as="span" role="row">
-              <Button variant="link" size="content" title={title}><Clipped>{title}</Clipped></Button>
+              <Button variant="link" size="content" title={sessionOpening(row.title, row.preview) ?? title}><Clipped>{title}</Clipped></Button>
               {row.archived && <Chip tone="neutral">Archived</Chip>}{row.hidden && <Chip tone="neutral">Hidden</Chip>}
             </Text></TableCell>
             <TableCell collapseBelow="sm"><Text role="meta" title={row.repo?.root ?? row.cwd}>{folderName(row.repo?.root ?? row.cwd)}</Text></TableCell>

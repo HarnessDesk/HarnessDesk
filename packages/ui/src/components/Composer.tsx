@@ -15,7 +15,7 @@ import {
   type Ref,
 } from 'react'
 
-import { currentTurn, isBusy, isDueQueued, isStoppable, runningTurnId, sessionKey, type ContextChipIcon, type FileMatch, type RuntimeId, type UserContent } from '@harnessdesk/protocol'
+import { currentTurn, isBusy, isDueQueued, isStoppable, runningTurnId, sessionKey, stoppableTurnId, type ContextChipIcon, type FileMatch, type RuntimeId, type UserContent } from '@harnessdesk/protocol'
 
 import {
   Button,
@@ -64,11 +64,13 @@ import { CARRY_LABEL } from '../lib/handoff'
 import { plainWords } from '../lib/health'
 import { brandOf } from '../lib/identity'
 import { READINESS_LABEL, unavailableReadiness } from '../lib/readiness'
+import { sessionLabel } from '../lib/sessions'
 import { PLAN_EDIT_SOURCE, planEditNote } from '../lib/plan-edits'
 import { sessionPlan } from '../lib/todos'
 import { cycle, detectTrigger, stripTrigger } from '../lib/triggers'
 import {
   useActiveSession,
+  useDrafts,
   useIsFocusedPane,
   useQueue,
   useRuntime,
@@ -108,7 +110,7 @@ import { SendLater } from './SendLater'
 import { fileOrImageContent, ImageAttachmentPicker, nextAttachmentId, useImageAttachments, workspaceFileAttachment } from './ImageAttachments'
 import { useWorkspaceFiles } from './use-workspace-files'
 import { TriggerMenu, triggerOptionId, type TriggerItem } from './TriggerMenu'
-import { draftsOf, newSessionDraftKey, UNSCOPED_RECOVERY_KEY, type DraftAttachment as Attachment, type Draft } from '../state/drafts'
+import { newSessionDraftKey, UNSCOPED_RECOVERY_KEY, type DraftAttachment as Attachment, type Draft } from '../state/drafts'
 import { StartStopped, type FirstStart } from '../state/first-start'
 import styles from './Composer.module.css'
 
@@ -245,7 +247,7 @@ const useComposerItems = (
           // The runtime travels in the id: the menu hands back only the item,
           // and the id is the one place to put what picking it needs to know.
           id: `session:${entry.runtime}:${entry.id}`,
-          name: entry.title?.trim() || entry.preview?.trim() || 'Untitled session',
+          name: sessionLabel(entry.title, entry.preview),
           hint: entry.cwd.split('/').pop() ?? entry.cwd,
           badge: 'session',
         }))
@@ -320,7 +322,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
   const isNoticeHost = mount?.area === 'main' && mainNoticeHost(workbench, windowWidth) === mount.id
   const textarea = useRef<HTMLTextAreaElement>(null)
 
-  const drafts = draftsOf(store)
+  const { drafts, adopted } = useDrafts()
   const first = key ? snapshot.conversationLineages.get(key)?.segments[0] : null
   const draftKey = first ? sessionKey(first.runtime, first.sessionId) : key ?? newSessionDraftKey(snapshot)
   const [text, setText] = useState(() => drafts.live(draftKey)?.text ?? '')
@@ -360,6 +362,12 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
       drafts.setLive(draftKey, { text, attachments, imagesWillBeLostOnReload, ...(refusal ? { refusal } : {}) })
     }
   }, [drafts, key, draftKey, text, attachments, imageReloadWarning, refusal])
+  const show = (held: Draft | null): void => {
+    setText(held?.text ?? '')
+    setAttachments(held ? [...held.attachments] : [])
+    setImageReloadWarning(held?.imagesWillBeLostOnReload === true)
+    setRefusal(held?.refusal ?? null)
+  }
   useLayoutEffect(() => {
     if (draftOf.current === key && storedUnder.current === draftKey) return
     let held = drafts.live(draftKey)
@@ -377,12 +385,14 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
     draftOf.current = key
     storedUnder.current = draftKey
     setTrigger({ kind: 'none' })
-    setText(held?.text ?? '')
-    setAttachments(held ? [...held.attachments] : [])
-    setImageReloadWarning(held?.imagesWillBeLostOnReload === true)
-    setRefusal(held?.refusal ?? null)
+    show(held)
     setCopyOffer(null)
   }, [drafts, key, draftKey])
+  // Drawn before the desk said what was left here before a quit: an empty box takes it now.
+  useLayoutEffect(() => {
+    const held = adopted > 0 && text === '' && attachments.length === 0 ? drafts.live(draftKey) : null
+    if (held) show(held)
+  }, [adopted])
   const [preview, setPreview] = useState<number | null>(null)
   const [active, setActive] = useState(0)
   const triggerMenuId = useId()
@@ -424,7 +434,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
     wasStoppable.current = { key, stoppable }
   }, [key, stoppable, settled])
   // Stop and words added now are for the turn on the screen, never for one that took its place meanwhile.
-  const turn = runningTurnId(session)
+  const turn = runningTurnId(session), stopTurn = stoppableTurnId(session)
   const stop = useCallback(() => {
     if (!key) store.stopStart(draftId)
     if (!key || stopping) return
@@ -434,14 +444,14 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
     // turn ends, so the answer is not the end: Stopping lasts until the turn
     // is no longer stoppable (the effect above). A refusal ends it at once,
     // and a turn that ignores the cancel gets its Stop back for another try.
-    void store.interrupt(key, turn).then(
+    void store.interrupt(key, stopTurn).then(
       (accepted) => {
         if (accepted === false) settled(key, ticket)
         else window.setTimeout(() => settled(key, ticket), STOP_RETRY_MS)
       },
       () => settled(key, ticket),
     )
-  }, [draftId, key, settled, stopping, store, turn])
+  }, [draftId, key, settled, stopping, store, stopTurn])
   /* ⌘ held on its own, past a beat, shows what ⌘↵ or ⌘-click would do: Send
      turns into "Add to this turn". The beat keeps ⌘C and ⌘V from flashing
      the corner; any other key, letting go, or leaving the box ends it. */

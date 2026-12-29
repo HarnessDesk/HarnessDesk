@@ -63,7 +63,7 @@ export const leadMemoryView: LeadMemoryView = { version: 1, revision: 7, auto: f
     { version: 7, at: Date.parse('2026-11-09T03:00:00Z'), by: 'tidy', added: 1, removed: 2, changed: 1, tidy: { merged: 2, replaced: 0, archived: 1 }, undoable: true },
     { version: 6, at: Date.parse('2026-11-08T17:20:00Z'), by: 'person', added: 1, removed: 0, changed: 0, undoable: true },
     { version: 5, at: Date.parse('2026-11-08T16:05:00Z'), by: 'lead', added: 1, removed: 0, changed: 0, undoable: false, erased: true }] }
-export const LEAD_SCENES = ['turn-paragraph', 'turn-bold', 'turn-heading', 'turn-list', 'turn-card', 'working-desk', 'ask-options', 'repeating-plan', 'settings-runs', 'settings-autonomy', 'second-look', 'allowance-warning', 'chat-effect-uncertain', 'ordinary-chat', 'ordinary-reply', 'setup-blocked', 'runtime-unavailable', 'first-name', 'settings-seeds', 'opening-jobs', 'proactive', 'away-digest', 'following', 'handback-running', 'push-card', 'branch-released', 'branch-rewritten', 'handback-limit', 'settings-triggers', 'loading', 'empty', 'goal-composer', 'pending-plan', 'missing-plan', 'predecessor-unavailable', 'predecessor-unverifiable', 'planning', 'running', 'running-message', 'stopped', 'stopped-chat', 'stopped-chats', 'stopped-left', 'waiting', 'result-person-gate', 'worker-approval', 'required-check', 'resume', 'consent-expired', 'renewal-blocked', 'settings-configured', 'settings-unconfigured', 'stale-card-replacement', 'narrow', 'app-shell', 'app-shell-limited', 'no-folder', 'evidence-failed', 'work-ledger', 'presence', 'context-checkpoint', 'memory-proposal', 'settings-memory', 'working-step', 'memory-proposal-again', 'autonomy-proposal', 'autonomy-proposal-words', 'request-plan', 'key-unreadable', 'key-locked', 'settings-key-locked', 'rate-limited', 'project-closed', 'settings-plugin-steps', ...LEAD_AGENT_SCENES] as const
+export const LEAD_SCENES = ['turn-paragraph', 'turn-bold', 'turn-heading', 'turn-list', 'turn-card', 'working-desk', 'ask-options', 'repeating-plan', 'settings-runs', 'settings-autonomy', 'second-look', 'allowance-warning', 'chat-effect-uncertain', 'ordinary-chat', 'ordinary-reply', 'setup-blocked', 'runtime-unavailable', 'first-name', 'first-name-chat', 'settings-seeds', 'opening-jobs', 'proactive', 'away-digest', 'following', 'handback-running', 'push-card', 'branch-released', 'branch-rewritten', 'handback-limit', 'settings-triggers', 'loading', 'empty', 'goal-composer', 'pending-plan', 'missing-plan', 'predecessor-unavailable', 'predecessor-unverifiable', 'planning', 'running', 'running-message', 'stopped', 'stopped-chat', 'stopped-chats', 'stopped-left', 'waiting', 'result-person-gate', 'worker-approval', 'required-check', 'resume', 'consent-expired', 'renewal-blocked', 'settings-configured', 'settings-unconfigured', 'stale-card-replacement', 'narrow', 'app-shell', 'app-shell-limited', 'no-folder', 'evidence-failed', 'work-ledger', 'presence', 'context-checkpoint', 'memory-proposal', 'settings-memory', 'working-step', 'waiting-messages', 'waiting-held', 'memory-proposal-again', 'autonomy-proposal', 'autonomy-proposal-words', 'request-plan', 'key-unreadable', 'key-locked', 'settings-key-locked', 'rate-limited', 'project-closed', 'settings-plugin-steps', ...LEAD_AGENT_SCENES] as const
 export type LeadScene = typeof LEAD_SCENES[number]
 export const leadSceneProjection = (scene: LeadScene): LeadWindowProjection => {
   const base = leadProjection(), thread = { ...base.thread }
@@ -124,6 +124,12 @@ export const leadSceneProjection = (scene: LeadScene): LeadWindowProjection => {
     thread.state = 'stopped'; thread.contract = null
     thread.messages = [...thread.messages, { version: 1, id: 'reply', revision: 2, role: 'assistant', text: 'I started a chat for it.' }]
   }
+  // Written while Dex works, and the same after a Stop: held until the person lets them go.
+  if (scene === 'waiting-messages' || scene === 'waiting-held') {
+    const held = scene === 'waiting-held'
+    thread.state = held ? 'stopped' : 'planning'; thread.contract = null
+    projection = { ...projection, requestInFlight: !held, waiting: { messages: [{ id: 'next', text: 'Check the docs for the old shortcut too.', at: 1, rev: 0 }, { id: 'then', text: 'Then tell me which pages changed.', at: 2, rev: 0 }], ...(held && { held: 'stopped' as const }) } }
+  }
   // The person wrote again after a stop: Lead answers, and the chat the stop left at work is still named.
   if (scene === 'stopped-left') {
     thread.state = 'planning'; thread.contract = null; projection = { ...projection, requestInFlight: true }
@@ -163,7 +169,7 @@ export const leadSceneProjection = (scene: LeadScene): LeadWindowProjection => {
     { version: 1, id: 'ask-live', revision: 5, role: 'assistant', text: 'The reason is in the run record.', ask: { question: 'Restart the run, or only explain why it stopped?', options: [{ id: 'restart', label: 'Restart it' }, { id: 'explain', label: 'Only explain' }], recommended: 'explain' } },
   ]
   if (scene === 'runtime-unavailable') { thread.messages = []; projection = { ...projection, settings: { ...base.settings, unavailable: 'runtime', unavailableReason: "this app's runtime (Node 24.19.0) rejected the Lead flags (exit 9)" } } }
-  if (scene === 'first-name') { thread.messages = []; projection = { ...projection, settings: { ...base.settings, nameChosen: false } } }
+  if (scene === 'first-name' || scene === 'first-name-chat') { if (scene === 'first-name') thread.messages = []; projection = { ...projection, settings: { ...base.settings, nameChosen: false } } }
   if (scene === 'missing-plan') projection = { ...projection, wayOut: 'decide-plan' }
   // One with an agreed plan, where a goal is stopped, and one without, where it is the Lead.
   if (scene === 'predecessor-unavailable' || scene === 'predecessor-unverifiable') { thread.state = 'waiting-for-user'; if (scene === 'predecessor-unavailable') thread.contract = leadContract; projection = { ...projection, wayOut: null, waitReason: `lead-${scene}` } }

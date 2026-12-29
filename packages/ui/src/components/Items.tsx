@@ -1,5 +1,5 @@
 import { WALKTHROUGH_CONTEXT, WALKTHROUGH_REQUEST } from '@harnessdesk/protocol'
-import { QUEUED_SEND_UNCONFIRMED, SERVER_PERMISSION_ENDED, carryOnMarker, emptySearchResult, networkDestination, searchFoundNothing, splitSessionKey, stepWasStopped, transcriptToolTitle } from '@harnessdesk/protocol'
+import { NOT_RUN_BESIDE_DECLINE, QUEUED_SEND_UNCONFIRMED, SERVER_PERMISSION_ENDED, carryOnMarker, emptySearchResult, networkDestination, searchFoundNothing, splitSessionKey, stepWasStopped, transcriptToolTitle } from '@harnessdesk/protocol'
 import { deskToolOf } from '../lib/plugin-panels'
 import { ReadOnlyTranscriptContext } from '../lib/read-only-transcript'
 import { FindRevealContext, useFindReveal } from '../lib/transcript-find'
@@ -922,6 +922,7 @@ const Command = ({ item, root }: { item: CommandItem; root?: string }) => {
   const status = effectiveItemStatus(item)
   const sentence = stopped ? shellCommandOf(item.command)
     : waiting ? `Waiting for approval · ${listing ? `List files in ${folder}` : shellCommandOf(item.command)}`
+    : item.status === 'declined' && item.output?.trim() === NOT_RUN_BESIDE_DECLINE ? `Not run: ${shellCommandOf(item.command)}`
     : item.status === 'declined' ? `Declined ${listing ? `to list files in ${folder}` : shellCommandOf(item.command)}`
     : listing ? `${status === 'completed' ? 'Listed' : status === 'failed' ? 'Could not list' : 'Listing'} files in ${folder}`
       : stripped ? 'Running a command'
@@ -1402,7 +1403,9 @@ const ToolCall = ({ item, root }: { item: ToolCallItem; root?: string }) => {
   // An MCP tool's server is the one word that says whose tool ran.
   const recordedLabel = transcriptToolTitle(item, described ?? said)
   const declinedCommand = detail?.kind === 'command' && item.status === 'declined'
-  const label = declinedCommand ? `Declined ${detail.command}`
+  const notRun = item.status === 'declined' && item.result?.length === 1 && item.result[0]?.type === 'text' && item.result[0].text === NOT_RUN_BESIDE_DECLINE
+  const label = notRun ? `Not run: ${detail?.kind === 'command' ? detail.command : recordedLabel}`
+    : declinedCommand ? `Declined ${detail.command}`
     : waiting ? `Waiting for approval · ${recordedLabel}` : recordedLabel
   // A call the lookup has no grammar for carries no object in its sentence,
   // so its one telling argument — the page, the query — stands beside it.
@@ -1445,7 +1448,7 @@ const ToolCall = ({ item, root }: { item: ToolCallItem; root?: string }) => {
           formatDuration(item.durationMs)
         )
       }
-      status={waiting || declinedCommand || noMatches ? undefined : effectiveItemStatus(item)}
+      status={waiting || declinedCommand || notRun || noMatches ? undefined : effectiveItemStatus(item)}
       stopped={stopped}
       // Plugin details and file inspection stay behind the row, including during a turn.
       defaultOpen={!pluginCall && (change ? change.kind.type !== 'add' : item.status === 'inProgress' && verb !== 'command' && !command && !commandRecord && !isInspectionVerb(verb))}

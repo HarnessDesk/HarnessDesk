@@ -103,7 +103,7 @@ const PRIMITIVE_CONSUMER: Readonly<Record<string, string>> = {
   'radio-group': 'packages/ui/src/components/AppearancePreview.tsx',
   'resize-handle': 'packages/ui/src/components/Panes.tsx',
   separator: 'packages/ui/src/components/Channel.tsx',
-  'sortable-list': 'packages/ui/src/components/MessageQueue.tsx',
+  'sortable-list': 'packages/ui/src/components/WaitingMessages.tsx',
   spark: 'packages/ui/src/components/ConversationMap.tsx',
   switch: 'packages/ui/src/components/PluginsSection.tsx',
   tabs: 'packages/ui/src/components/Extensions.tsx',

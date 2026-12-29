@@ -2,7 +2,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { itemId, turnId, type AgentItem, type FileChangeItem, type Turn } from '@harnessdesk/protocol'
+import { NOT_RUN_BESIDE_DECLINE, itemId, turnId, type AgentItem, type FileChangeItem, type Turn } from '@harnessdesk/protocol'
 
 import { summariseTurn } from '../lib/turn-summary'
 import { describeTurnWork } from '../lib/turn-view'
@@ -226,6 +226,18 @@ describe('a command the person declined (#2440)', () => {
     const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
     act(() => root.render(<StoreProvider store={store}><ItemView item={shell} root="/w" /></StoreProvider>))
     expect(container.querySelector('button')?.textContent).toBe(`Declined ${command}`)
+  })
+
+  it.each([
+    { ...declined, output: NOT_RUN_BESIDE_DECLINE } as AgentItem,
+    { ...shell, result: [{ type: 'text', text: NOT_RUN_BESIDE_DECLINE }] } as AgentItem,
+  ])('says a $type dropped beside a declined request was not run, never that it was declined', (item) => {
+    const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
+    act(() => root.render(<StoreProvider store={store}><ItemView item={item} root="/w" /></StoreProvider>))
+    const row = container.querySelector('button')!
+    expect(row.textContent).toBe(`Not run: ${command}`)
+    act(() => row.click())
+    expect(container.textContent).toContain('Not run, because you declined the request beside it.')
   })
 
   const show = (status: string): void => {

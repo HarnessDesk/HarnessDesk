@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useSyncExternalStore } from 'react'
-import { LEAD_PULL_REQUEST_REF, leadTeamKey, leadWorkNamedIn, runtimeId, sessionId, sessionKey, type LeadDigestRef, type LeadMessageRef, type LeadNamedWork, type LeadWorkBoard, type LeadWorkCard, type RuntimeId, type SessionId } from '@harnessdesk/protocol'
+import { LEAD_PULL_REQUEST_REF, leadTeamKey, leadWorkNamedIn, runtimeId, sessionId, sessionKey, sessionLabel, type LeadDigestRef, type LeadMessageRef, type LeadNamedWork, type LeadWorkBoard, type LeadWorkCard, type RuntimeId, type SessionId } from '@harnessdesk/protocol'
 import { Button, InlineParts } from '../design'
 import { useSnapshot, useStore } from '../state/context'
 import type { AppSnapshot } from '../state/snapshot'
@@ -48,7 +48,7 @@ const chatTarget = (id: string, desk: LeadRefDesk): { target: LeadRefTarget; tit
   if (!desk.runtimes.some(one => one.id === runtime)) return null
   const known = desk.sessions.get(sessionKey(runtime, session))
   if (!known && !desk.chats.has(id)) return null
-  return { target: { kind: 'chat', runtime, session }, title: known?.title?.trim() || null }
+  return { target: { kind: 'chat', runtime, session }, title: (known && sessionLabel(known.title, known.preview, '')) || null }
 }
 
 /**

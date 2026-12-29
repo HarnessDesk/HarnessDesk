@@ -3,7 +3,7 @@ import childProcess, { execFileSync, spawn } from 'node:child_process'
 import fsPromises, { access, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
-import { delimiter, dirname, join } from 'node:path'
+import { basename, delimiter, dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 
@@ -653,4 +653,16 @@ test('a worktree whose folder could not be put back is told where it stands, ope
   assert.deepEqual(await readdir(home), ['task'])
   assert.deepEqual(await next.call('session/worktreesAside', {}), [])
   assert.equal(git(repo, 'worktree', 'list', '--porcelain').includes('locked'), false)
+})
+
+test('a conversation in use is told too where its worktree’s folder stands, when a start could not put it back', async t => {
+  const { host, hosts, desk, open } = await fixture(t), { tree, chat } = await open('Task', PACKAGES), home = dirname(tree.path)
+  await host.dispose()
+  // As a desk leaves it that ended while it brought the worktree back to the main checkout.
+  const folder = join(home, `.hd-checking-0123456789abcdef-${basename(tree.path)}`)
+  await fsPromises.rename(tree.path, folder)
+  await put(tree.path, { 'dist/app.js': 'built again' })
+  const next = desk(); hosts.push(next); await next.start()
+  assert.deepEqual((await next.call('session/worktreesAside', {})).map(row => [row.sessionId, row.folder]), [[chat.sessionId, folder]])
+  assert.equal(await exists(folder), true)
 })

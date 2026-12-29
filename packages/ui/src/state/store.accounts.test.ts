@@ -46,12 +46,21 @@ it('says a deferred key will be used on the next start without claiming a restar
 
 it.each([
   ['restarted', 'restarted with it'],
-  ['busy', 'mid-turn'],
+  ['busy', 'the new key is used once that ends or is stopped'],
   ['unsupported', 'Key stored.'],
 ])('keeps the existing %s key receipt notice', async (applied, expected) => {
   answers['runtime/apiKey/store'] = { applied }
   expect(await store.storeApiKey(ADDED, 'apiKey:SYNTHETIC_KEY', 'synthetic-value')).toBe(true)
   expect(store.getSnapshot().notices.at(-1)?.message).toContain(expected)
+})
+
+it('says what a new or a removed key waits for', async () => {
+  answers['runtime/apiKey/store'] = { applied: 'busy', waits: 'Agent still runs “npm run dev”; the new key is used once that ends or is stopped.' }
+  await store.storeApiKey(ADDED, 'apiKey:SYNTHETIC_KEY', 'synthetic-value')
+  expect(store.getSnapshot().notices.at(-1)?.message).toBe('Key stored. Agent still runs “npm run dev”; the new key is used once that ends or is stopped.')
+  answers['runtime/apiKey/clear'] = { applied: 'busy', waits: 'Agent still runs “npm run dev”; the old key is dropped once that ends or is stopped.' }
+  await store.clearApiKey(ADDED, 'apiKey:SYNTHETIC_KEY')
+  expect(store.getSnapshot().notices.at(-1)?.message).toBe('Key removed. Agent still runs “npm run dev”; the old key is dropped once that ends or is stopped.')
 })
 
 describe('signing in to an agent the snapshot has no account status for', () => {

@@ -60,6 +60,8 @@ import {
   type QuestionWait,
   JOB_WAKE_PREFERENCE,
   jobWakeOf,
+  NAME_CHATS_PREFERENCE,
+  nameChatsOf,
   ARCHIVE_WORKTREE_PREFERENCE,
   DEFAULT_ARCHIVE_WORKTREE,
   archiveWorktreeOf,
@@ -256,7 +258,7 @@ import {
 } from '../editor'
 import { readColumnWidths } from '../lib/git-columns'
 import { readSystemNotifications } from '../lib/system-notifications'
-import { indexedSessionLabel, sessionLabel, shortLabel } from '../lib/sessions'
+import { indexedSessionLabel, indexedSessionMatches, sessionLabel, shortLabel } from '../lib/sessions'
 import { laterSaid, runsCounted } from '../lib/runs-unseen'
 import { asSentence, countOf, namesOfArchived, wentWithPackages, type Archived } from '../lib/archived'
 import { seatLabelsOf } from '../lib/seat-names'
@@ -827,6 +829,19 @@ export class AppStore {
 
   async setJobWake(value: boolean): Promise<boolean> {
     return this.#writePreference({ [JOB_WAKE_PREFERENCE]: value }, 'Whether a job’s end wakes the agent')
+  }
+
+  /** Whether a chat nobody named gets a name from its own agent (Settings › General). */
+  async loadNameChats(): Promise<boolean> {
+    try {
+      return nameChatsOf(await this.transport.request('app/state/get', {}))
+    } catch {
+      return true
+    }
+  }
+
+  async setNameChats(value: boolean): Promise<boolean> {
+    return this.#writePreference({ [NAME_CHATS_PREFERENCE]: value }, 'Whether chats are named automatically')
   }
 
   /** What archiving does with a conversation's worktree and its branch (Settings › Archive). */
@@ -1992,6 +2007,7 @@ export class AppStore {
   constructor(url = transportUrl()) {
     this.drafts = new Drafts(undefined, {
       onMemoryOnly: () => this.infoNotice('warning', 'Draft not saved for a reload — it stays only while this window is open.', 'app:drafts'),
+      onTooLong: () => this.infoNotice('warning', 'This draft is too long to keep after HarnessDesk quits.', 'app:drafts'),
     })
     this.#snapshot = { ...this.#snapshot, recoverableDrafts: this.drafts.recoverableSnapshot() }
     this.drafts.onRecoverableChange(() => this.#patch({ recoverableDrafts: this.drafts.recoverableSnapshot() }))
@@ -2594,7 +2610,7 @@ export class AppStore {
           this.seatCarryOn.reset()
         } else {
           this.#patch({ status })
-          if (previous !== 'open') { void this.#restoreFailedStarts(); void this.#readArchivedRunning(); void this.#readAside() }
+          if (previous !== 'open') { void this.#keepDrafts(); void this.#restoreFailedStarts(); void this.#readArchivedRunning(); void this.#readAside() }
           if (previous === 'reconnecting') {
             this.#invalidateFlowCatalog()
             void this.#negotiateClock()
@@ -2642,6 +2658,17 @@ export class AppStore {
   getSnapshot = (): AppSnapshot => this.#snapshot
 
   // ------------------------------------------------------------------ startup
+
+  /** What was written and not sent, from before a quit; from here on the desk is told of every change. */
+  async #keepDrafts(): Promise<void> {
+    await this.drafts.connect({
+      read: () => this.transport.request('app/unsent/get', {}),
+      keep: async (key, draft, again) => {
+        const answer = await this.transport.request('app/unsent/keep', { key, draft, ...(again ? { again } : {}) })
+        return answer?.kept !== false || answer.gone === true
+      },
+    }).catch(() => {})
+  }
 
   async #updateHarnessDeskAccount(request: () => Promise<import('@harnessdesk/protocol').HarnessDeskAccountStatus>): Promise<void> {
     this.#harnessDeskAccountRequested = true
@@ -4369,7 +4396,7 @@ export class AppStore {
     const trimmed = value.trim()
     if (trimmed.length === 0) return false
     try {
-      const { applied } = await this.transport.request('runtime/apiKey/store', {
+      const { applied, waits } = await this.transport.request('runtime/apiKey/store', {
         runtime,
         methodId,
         value: trimmed,
@@ -4384,7 +4411,7 @@ export class AppStore {
         applied === 'restarted'
           ? `Key stored. ${name ?? 'The runtime'} restarted with it.`
           : applied === 'busy'
-            ? `Key stored. ${name ?? 'The runtime'} is still working; it picks the key up on its next start.`
+            ? `Key stored. ${waits ?? `${name ?? 'The runtime'} is still working; the new key is used once that ends or is stopped.`}`
             : applied === 'deferred'
               ? 'Key stored. It can be picked up the next time the agent starts.'
               : 'Key stored.',
@@ -4398,9 +4425,10 @@ export class AppStore {
 
   async clearApiKey(runtime: RuntimeId, methodId: string): Promise<void> {
     try {
-      await this.transport.request('runtime/apiKey/clear', { runtime, methodId })
+      const { waits } = await this.transport.request('runtime/apiKey/clear', { runtime, methodId }) ?? {}
       await this.loadAccounts()
       if (runtime === this.#snapshot.activeRuntime) await this.refreshRuntime()
+      if (waits) this.resultNotice('info', `Key removed. ${waits}`)
     } catch (error) {
       this.resultNotice('error', describe(error))
     }
@@ -4736,23 +4764,37 @@ export class AppStore {
   /**
    * Re-asks the specified runtime (the active one by default) what it offers
    * now. The new list arrives by `catalog/changed`; the returned check says
-   * whether the binary changed.
+   * whether the binary changed. One a person `pressed` says why it did not
+   * happen, and asks whether to go on (`anyway`) where only background work
+   * stood in the way.
    */
-  async refreshCatalog(runtime = this.#snapshot.activeRuntime): Promise<InstallationCheck | null> {
+  async refreshCatalog(runtime = this.#snapshot.activeRuntime, { pressed = false, anyway = false } = {}): Promise<InstallationCheck | null> {
     if (!runtime) return null
-    this.#patch({ catalogRefreshing: true })
+    this.#patch({ catalogRefreshing: true, refreshHeld: null })
     try {
       const folder = defaultsFolder(this.#snapshot, null)
       const known = startKey(runtime, folder) in this.#snapshot.startModels
-      const result = await this.transport.request('runtime/refreshCatalog', { runtime })
+      const result = await this.transport.request('runtime/refreshCatalog', { runtime, ...(anyway ? { anyway } : {}) })
       // Asked for by a person, on a page that marks the default: it is read again with the rest.
       if (known && result.refreshed) void this.startModelFor(runtime, folder)
+      if (pressed && !result.refreshed && result.reason) {
+        if (result.anyway) this.#patch({ refreshHeld: { runtime, reason: result.reason } })
+        else this.resultNotice('info', result.reason)
+      }
       return result.installation
-    } catch {
+    } catch (error) {
+      if (pressed) this.resultNotice('error', describe(error))
       return null
     } finally {
       this.#patch({ catalogRefreshing: false })
     }
+  }
+
+  /** The person's answer to `refreshHeld`. */
+  answerRefreshHeld(restart: boolean): void {
+    const held = this.#snapshot.refreshHeld
+    this.#patch({ refreshHeld: null })
+    if (held && restart) void this.refreshCatalog(held.runtime, { pressed: true, anyway: true })
   }
 
   /**
@@ -5377,7 +5419,8 @@ export class AppStore {
         const live = this.#snapshot.sessions.get(key)
         const first = live?.turns.flatMap(turn => turn.items).find(item => item.type === 'userMessage')
         const preview = first?.type === 'userMessage' ? first.content.filter(part => part.type === 'text').map(part => part.text).join('') : null
-        return [indexedSessionLabel(row, { title: live?.title, preview: live?.preview ?? preview }, labels.get(String(key))), seatNames.get(String(key))]
+        const shown = { title: live?.title, preview: live?.preview ?? preview }
+        return indexedSessionMatches(row, shown, needle) || [indexedSessionLabel(row, shown, labels.get(String(key))), seatNames.get(String(key))]
           .some(label => label?.toLocaleLowerCase().includes(needle))
       })
       const results = [...new Map([...pages.flat(), ...local].map(row => [String(sessionKey(row.runtime, row.id)), row])).values()]
@@ -6210,7 +6253,7 @@ export class AppStore {
       // The person moved on before it was ready. Say where it went, quietly,
       // rather than letting the first message seem to vanish.
       const sayStarted = (): void => {
-        const named = session.title?.trim() || options.draft!.text.trim().split('\n')[0]!
+        const named = sessionLabel(session.title, options.draft!.text, '')
         const label = named.length > 48 ? `${named.slice(0, 47)}…` : named
         // A conversation that already failed did not start in any sense the
         // person cares about: say that instead, and keep the words for a
@@ -9772,8 +9815,8 @@ export class AppStore {
     const folder = home.root.split('/').filter(Boolean).at(-1) ?? home.root
     this.resultNotice(
       'info',
-      `${home.from ? `${folder} switched from ${home.from} to ${home.branch}.` : `${folder} is on ${home.branch} now.`} ` +
-        'The worktree folder is gone; the branch keeps every commit.',
+      `${home.from ? `${folder} switched from ${home.from} to ${home.branch}.` : `${folder} is on ${home.branch} now.`}` +
+        (home.stays ? '' : ' The worktree folder is gone; the branch keeps every commit.'),
     )
     if (home.warning) this.resultNotice('warning', home.warning)
     // A worktree opened as the workspace went with its folder.
@@ -13548,7 +13591,7 @@ export class AppStore {
         }
       }
       if (lines.length === 0) return null
-      const label = session.title?.trim() || session.preview?.trim() || 'another session'
+      const label = sessionLabel(session.title, session.preview, 'another session')
       return wrapContext(`Session: ${label}`, lines.slice(-8).join('\n\n'))
     } catch (error) {
       this.resultNotice('warning', describe(error))
@@ -14939,11 +14982,13 @@ export class AppStore {
         if (this.#expiredApprovals.size > 2000) this.#expiredApprovals.delete(this.#expiredApprovals.values().next().value!)
         // Only a request the agent stopped waiting for says so in the Inbox: a
         // stop the person made, or an answer from another client, is not news.
-        if (event.resolution.outcome === 'expired') {
+        // Nor is one dropped beside a request they declined: its step says so.
+        if (event.resolution.outcome === 'expired' && !event.resolution.besideDecline) {
           const pending = this.#snapshot.approvals.find(entry => entry.key === key && entry.approval.id === event.approvalId)?.approval
           const title = pending?.type === 'permission' && pending.networkAccess
             ? `Expired · Access ${networkDestination(pending.networkAccess)}` : 'Approval expired'
-          const name = this.#snapshot.sessions.get(key)?.title || 'Conversation'
+          const from = this.#snapshot.sessions.get(key)
+          const name = sessionLabel(from?.title, from?.preview, 'Conversation')
           const at = Date.now()
           this.#whenInboxReady(() => this.keep({
             id: `expired:${token}`, title, body: APPROVAL_EXPIRED, at, tone: 'warning',

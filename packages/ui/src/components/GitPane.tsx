@@ -198,7 +198,7 @@ type DialogState =
       readonly act: () => Promise<string | null>
       /** Turns this dialog's refusal into something an agent can be handed. */
       readonly trouble?: (said: string) => GitTrouble
-      /** Takes a refusal that is a question of its own; true when it is asked now. */
+      /** Takes a refusal that is asked or said somewhere else; true when it is. */
       readonly instead?: (raised: unknown) => boolean
     }
   | { readonly kind: 'keepCommits'; readonly left: CommitsLeft; readonly go: (leave?: string) => Promise<string> }
@@ -1590,6 +1590,12 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
                   act: async () => {
                     await orLookAgain(request('git/stashDrop', { root, ref: railTarget.stash.ref, sha: railTarget.stash.sha }))
                     return 'Dropped the stash.'
+                  },
+                  // Its question is about a list that has just been read again, so it does not stay over it.
+                  instead: (raised) => {
+                    setDialog(null)
+                    store.notice('error', raised instanceof Error ? raised.message : String(raised))
+                    return true
                   },
                 })
               }

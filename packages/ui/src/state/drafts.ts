@@ -1,5 +1,5 @@
-/** Conversation and project drafts and their one reload mirror. */
-import type { RuntimeId, SessionKey, WorkspaceEntry } from '@harnessdesk/protocol'
+/** Conversation and project drafts, their one reload mirror, and what the desk keeps of them over a quit. */
+import type { RuntimeId, SessionKey, UnsentMessage, WorkspaceEntry } from '@harnessdesk/protocol'
 import { isChatFolder } from '../lib/chats'
 import { newSessionRootOf } from '../lib/projects'
 
@@ -27,6 +27,8 @@ export interface Draft {
   readonly to?: readonly SessionKey[]
   /** What each of them was called, for one who has left by the time the words come back. */
   readonly names?: Readonly<Record<string, string>>
+  /** New Team's second field, Done when. */
+  readonly done?: string
 }
 
 export type RecoverableAttachment = Omit<DraftAttachment, 'id'> & { readonly id?: string }
@@ -57,6 +59,16 @@ interface StoredDrafts {
   readonly recoverable: readonly RecoverableDraft[]
 }
 
+/** Where drafts outlive the window: its own storage goes with it, so the desk keeps them (`app/unsent/*`). */
+export interface DeskDrafts {
+  read(): Promise<readonly UnsentMessage[]>
+  /**
+   * What one box holds now, or null for nothing. `again` for words that did not change here since the desk had them:
+   * another window can have sent them. False when it is too long to be kept.
+   */
+  keep(key: string, draft: UnsentMessage['draft'] | null, again: boolean): Promise<boolean>
+}
+
 interface StorageLike {
   getItem(key: string): string | null
   setItem(key: string, value: string): void
@@ -83,9 +95,11 @@ export const newSessionDraftKey = ({ workspace, chatsFolderRoots }: {
 export const LEAD_DRAFT_KEY = '\u0000lead-live' as SessionKey
 /** The message being written in a Team, one per Team. */
 export const teamDraftKey = (room: string): SessionKey => `\u0000team-live:${room}` as SessionKey
+/** What is written in a project's New Team and not started. */
+export const newTeamDraftKey = (root: string): SessionKey => `\u0000new-team:${root}` as SessionKey
 
 const empty = (draft: Draft): boolean =>
-  draft.text.trim() === '' && draft.attachments.length === 0 && !draft.imagesWillBeLostOnReload
+  draft.text.trim() === '' && draft.attachments.length === 0 && !draft.imagesWillBeLostOnReload && !draft.done?.trim()
 const defaultStorage = (): StorageLike | null => {
   try {
     return typeof sessionStorage === 'undefined' ? null : sessionStorage
@@ -100,6 +114,7 @@ const copyDraft = (draft: Draft): Draft => ({
   ...(draft.imagesWillBeLostOnReload ? { imagesWillBeLostOnReload: true } : {}),
   ...(draft.refusal ? { refusal: draft.refusal } : {}),
   ...(draft.to?.length ? { to: [...draft.to], ...(draft.names ? { names: draft.names } : {}) } : {}),
+  ...(draft.done ? { done: draft.done } : {}),
 })
 
 const parseDraft = (value: unknown): Draft | null => {
@@ -118,6 +133,7 @@ const parseDraft = (value: unknown): Draft | null => {
     ...(typeof candidate.refusal === 'string' ? { refusal: candidate.refusal } : {}),
     ...(Array.isArray(candidate.to) && candidate.to.length > 0 && candidate.to.every(one => typeof one === 'string') ? { to: candidate.to as unknown as readonly SessionKey[] } : {}),
     ...(candidate.names && typeof candidate.names === 'object' ? { names: Object.fromEntries(Object.entries(candidate.names).filter(([, name]) => typeof name === 'string')) } : {}),
+    ...(typeof candidate.done === 'string' ? { done: candidate.done } : {}),
   }
 }
 
@@ -144,6 +160,15 @@ const parseRecoverable = (value: unknown, nextId: () => number): RecoverableDraf
   }
 }
 
+/** What was stored for one box, or null when it holds nothing. */
+const parseStored = (value: unknown, nextId: () => number): { live?: Draft; recoverable: RecoverableDraft[] } | null => {
+  if (!value || typeof value !== 'object') return null
+  const stored = value as Partial<StoredDrafts>
+  const live = parseDraft(stored.live)
+  const recoverable = Array.isArray(stored.recoverable) ? stored.recoverable.flatMap((item) => parseRecoverable(item, nextId) ?? []) : []
+  return live || recoverable.length > 0 ? { ...(live ? { live } : {}), recoverable } : null
+}
+
 const safeAttachments = (attachments: readonly RecoverableAttachment[]): readonly DraftAttachment[] =>
   attachments
     .filter((attachment) => attachment.kind !== 'image' && !attachment.path.startsWith('data:'))
@@ -152,6 +177,8 @@ const safeAttachments = (attachments: readonly RecoverableAttachment[]): readonl
 /**
  * Every kind of unsent draft for a conversation, with one sessionStorage
  * mirror. Writes are coalesced; clearing and removal are written immediately.
+ * Each write also tells the desk which boxes changed (`connect`), so the words
+ * are there again after a quit, when this window's storage is gone.
  */
 export class Drafts {
   readonly #entries = new Map<SessionKey, { live?: Draft; recoverable: RecoverableDraft[] }>()
@@ -161,14 +188,29 @@ export class Drafts {
   get revision(): number { return this.#revision }
   readonly #storage: StorageLike | null
   readonly #onMemoryOnly?: () => void
+  readonly #onTooLong?: () => void
+  #desk: DeskDrafts | null = null
+  /** What the desk holds of each box, as text; null until it has said so. What differs from it is told. */
+  #told: Map<string, string> | null = null
+  /** What was in a box when this window was loaded, or when the desk last went away: told as it is, it is told again. */
+  readonly #older: Map<string, string>
+  /** The boxes this window's own storage had: a reload, which knows them better than the desk. */
+  readonly #mirrored: ReadonlySet<SessionKey>
+  readonly #adoptedListeners = new Set<() => void>()
+  #adopted = 0
+  /** How often the desk's kept drafts came in: a box drawn before then reads its own again. */
+  get adopted(): number { return this.#adopted }
   #nextId = 0
   #timer: ReturnType<typeof setTimeout> | null = null
   #memoryOnly = false
 
-  constructor(storage: StorageLike | null = defaultStorage(), options: { onMemoryOnly?: () => void } = {}) {
+  constructor(storage: StorageLike | null = defaultStorage(), options: { onMemoryOnly?: () => void; onTooLong?: () => void } = {}) {
     this.#storage = storage
     this.#onMemoryOnly = options.onMemoryOnly
+    this.#onTooLong = options.onTooLong
     this.#read()
+    this.#mirrored = new Set(this.#entries.keys())
+    this.#older = new Map(Object.entries(this.#serialized()).map(([key, draft]) => [key, JSON.stringify(draft)]))
     const unassigned = this.live(LEGACY_NEW_SESSION_DRAFT_KEY)
     if (unassigned) {
       this.addRecoverable(UNSCOPED_RECOVERY_KEY, {
@@ -199,19 +241,10 @@ export class Drafts {
     }
     if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
       for (const [key, value] of Object.entries(raw)) {
-        if (!value || typeof value !== 'object') continue
-        const stored = value as StoredDrafts
-        const live = parseDraft(stored.live)
-        const recoverable = Array.isArray(stored.recoverable)
-          ? stored.recoverable.flatMap((item) => {
-              const parsed = parseRecoverable(item, () => ++this.#nextId)
-              if (parsed) this.#nextId = Math.max(this.#nextId, parsed.id)
-              return parsed ? [parsed] : []
-            })
-          : []
-        if (live || recoverable.length > 0) {
-          this.#entries.set(key as SessionKey, { ...(live ? { live } : {}), recoverable })
-        }
+        const stored = parseStored(value, () => ++this.#nextId)
+        if (!stored) continue
+        this.#nextId = Math.max(this.#nextId, ...stored.recoverable.map((item) => item.id))
+        this.#entries.set(key as SessionKey, stored)
       }
       return
     }
@@ -250,6 +283,7 @@ export class Drafts {
                 ...(live.imagesWillBeLostOnReload || imageOmitted ? { imagesWillBeLostOnReload: true } : {}),
                 ...(live.refusal ? { refusal: live.refusal } : {}),
                 ...(live.to?.length ? { to: live.to, ...(live.names ? { names: live.names } : {}) } : {}),
+                ...(live.done ? { done: live.done } : {}),
               },
             }
           : {}),
@@ -269,10 +303,71 @@ export class Drafts {
     return result
   }
 
+  /**
+   * The desk's kept drafts, each time the connection opens, and from then on what changes here. The first time they
+   * come into this window: into an empty box as they were, and beside words typed meanwhile under Restore. Later the
+   * window knows better, and a box it emptied while the desk was away is emptied there.
+   */
+  async connect(desk: DeskDrafts): Promise<void> {
+    const before = this.#told
+    this.#desk = desk
+    this.#told = null
+    for (const [key, text] of before ?? []) this.#older.set(key, text)
+    let kept: readonly UnsentMessage[]
+    try { kept = await desk.read() } catch (error) {
+      if (this.#desk === desk && !this.#told) this.#told = before
+      throw error
+    }
+    if (this.#desk !== desk || !Array.isArray(kept)) return
+    const told = new Map<string, string>()
+    for (const { key: name, draft } of kept) {
+      const key = name as SessionKey
+      if (this.#adopted > 0 && !before?.has(name) && !this.#entries.has(key)) continue
+      told.set(name, JSON.stringify(draft))
+      if (this.#adopted > 0 || this.#mirrored.has(key) || this.#forgotten.has(key)) continue
+      const stored = parseStored(draft, () => ++this.#nextId)
+      if (!stored) continue
+      const entry = this.#entry(key)
+      const beside = stored.live && entry.live && stored.live.text !== entry.live.text ? [{ ...stored.live, reason: 'saved' as const, detail: 'Saved when another draft took its place.' }] : []
+      if (stored.live && !entry.live) entry.live = stored.live
+      entry.recoverable = [...[...stored.recoverable, ...beside].map((item) => ({ createdAt: Date.now(), ...item, id: ++this.#nextId })), ...entry.recoverable]
+    }
+    this.#told = told
+    this.#adopted++
+    for (const listener of this.#adoptedListeners) listener()
+    this.#emitRecoverableChange()
+    this.#writeImmediately()
+  }
+
+  onAdopted = (listener: () => void): (() => void) => {
+    this.#adoptedListeners.add(listener)
+    return () => { this.#adoptedListeners.delete(listener) }
+  }
+
+  /** Tells the desk of each box that no longer holds what the desk has. One it did not take is told again with the next change. */
+  #tell(stored: Readonly<Record<string, StoredDrafts>>): void {
+    const desk = this.#desk, told = this.#told
+    if (!desk || !told) return
+    for (const key of new Set([...told.keys(), ...Object.keys(stored)])) {
+      const draft = stored[key], text = draft && JSON.stringify(draft), before = told.get(key)
+      if (text === before) continue
+      const hold = (value: string | undefined): void => { if (value === undefined) told.delete(key); else told.set(key, value) }
+      hold(text)
+      const again = text !== undefined && this.#older.get(key) === text
+      if (!again) this.#older.delete(key)
+      desk.keep(key, draft ? { ...draft } : null, again).then(
+        (kept) => { this.#older.delete(key); if (!kept) this.#onTooLong?.() },
+        () => { if (told.get(key) === text) hold(before) },
+      )
+    }
+  }
+
   #write(): void {
+    const stored = this.#serialized()
+    this.#tell(stored)
     if (!this.#storage) return
     try {
-      this.#storage.setItem(STORAGE_KEY, JSON.stringify(this.#serialized()))
+      this.#storage.setItem(STORAGE_KEY, JSON.stringify(stored))
       try { this.#storage.removeItem(LEGACY_STORAGE_KEY) } catch { /* best effort migration cleanup */ }
     } catch {
       // What was kept before stays: it is every other draft as well, and an

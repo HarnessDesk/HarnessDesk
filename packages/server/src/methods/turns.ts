@@ -4,6 +4,7 @@ import { isDueQueued, recordDeskInput, approvalId as makeApprovalId, sessionId a
 import type { AgentSession, HostParams, HostResult, TurnId } from '@harnessdesk/protocol'
 import { sendFirst } from '../failed-starts.js'
 import { steerRejection, turnOver } from '../phone-acts.js'
+import { outlastedTurn } from '../stop-reach.js'
 import type { HostContext, MethodsUnder } from './context.js'
 import { leaveArchiveToSend } from './sessions.js'
 import { withCutTasks } from '../registry.js'
@@ -93,13 +94,14 @@ export async function queueTurn(ctx: HostContext, params: HostParams<'turn/queue
  * A stop from the window is the person's; the Lead stops through lead/chat/stop and never reaches this. The record is
  * taken right before the interrupt, never waited on, and taken back if the interrupt fails.
  *
- * With `expected` it is for that turn: when it is over nothing is stopped or held, and the answer is false. Nothing is
- * waited for between that look and the interrupt. `alone` refuses it while another turn runs beside it.
+ * With `expected` it is for that turn: when it is over nothing is stopped or held, and the answer is false, unless
+ * sub-agents it left still work and nothing newer has begun (`outlastedTurn`). Nothing is waited for between that look
+ * and the interrupt. `alone` refuses it while another turn runs beside it.
  */
 export async function stopAsPerson(ctx: HostContext, params: HostParams<'turn/interrupt'>, expected?: TurnId, alone = true): Promise<boolean> {
   const record = expected === undefined ? undefined : ctx.registry.get(params.runtime, params.sessionId)
-  if (expected !== undefined && (!record?.live || !record.running.has(expected))) return false
-  if (record && alone && record.running.size !== 1) {
+  if (expected !== undefined && (!record?.live || !record.running.has(expected) && outlastedTurn(record, ctx.queue.busy(record)) !== expected)) return false
+  if (record && alone && record.running.size > 1) {
     throw Object.assign(new Error('More than one turn is active in this conversation. Open it in the app to stop it.'), { wireCode: 'refused' })
   }
   // A stop aimed at one turn is always the person's own. Without one, Send now may be making room, so its caller says.
@@ -328,7 +330,7 @@ export const turnMethods = {
       }
     })()
     if (!live || expired()) return { outcome: 'expired' }
-    await live.respondToApproval(approvalId, params.decision)
+    await live.respondToApproval(approvalId, params.decision, { person: true })
     return null
   },
 } satisfies MethodsUnder<'turn/' | 'tasks/' | 'approval/'>

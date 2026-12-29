@@ -14,6 +14,7 @@ import { createLeadLoop, type LeadContextPort, type LeadLoop } from './loop.js'
 import { leadBudgetWorkHeld } from './budget.js'
 import { parseLeadSeatChoices } from './instructions.js'
 import { createLeadTools, type LeadResolvedTool } from './tools.js'
+import { isLeadProjectRefusal } from './project-refusals.js'
 import { LEAD_PROVIDER_REPLIES, type LeadMessagesRequest, type MessagesTransport } from './messages-types.js'
 import { parseLeadContextTurns } from './messages.js'
 import { leadEpochAddendum, leadEpochState } from './context.js'
@@ -223,7 +224,7 @@ export const runLeadChild = (options: ChildOptions = {}) => {
         if (!entry) throw denied()
         pending.delete(message.id as number); sync(message.state)
         if (message.ok) entry.resolve(message.value)
-        else entry.reject(['lead-card-too-large', 'lead-card-stale', 'lead-plan-unseatable', 'lead-plan-not-independent', 'lead-budget-admission', 'lead-chat-unknown', 'lead-project-unknown', ...LEAD_PROVIDER_REPLIES].includes(message.value as string)
+        else entry.reject(['lead-card-too-large', 'lead-card-stale', 'lead-plan-unseatable', 'lead-plan-not-independent', 'lead-budget-admission', 'lead-chat-unknown', ...LEAD_PROVIDER_REPLIES].includes(message.value as string) || isLeadProjectRefusal(message.value)
           ? Object.assign(new Error(String(message.value)), { wireCode: message.value }) : denied())
         return
       }

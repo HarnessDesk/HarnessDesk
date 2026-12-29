@@ -5,7 +5,7 @@ import {
   type BrowserAgent, type BrowserAgentChoice, type BrowserAgentModels, type BrowserAllowance, type BrowserCapabilities, type BrowserDeskItem, type BrowserDeskSnapshot, type BrowserDeskTeamRun,
   type BrowserFlowPreview, type BrowserFlowSeat, type BrowserGrants, type BrowserLead, type BrowserLeadAction, type BrowserLeadCard, type BrowserLeadMessage, type BrowserLeadPlan, type BrowserLeadSchedule, type BrowserSessionsPage,
   type BrowserTeamRun, type BrowserThread, type BrowserTurn, type LeadStage, type LeadThreadState, type PhoneApprovalState, type PhoneModelChoice, type PhonePermissionControl,
-  type PhoneProjectChoice, type PhoneQuestionCard, type PhoneQueuedReply, type PhoneSessionPermission, type PhoneStartDefaults, type PhoneTeamAsk, type PhoneTier, type PhoneWorkFileChange, type PhoneWorkQueue, type PhoneWorkStep, type UsageStandingStatus,
+  type PhoneProjectChoice, type PhoneQuestionCard, type PhoneQueuedReply, type PhoneSessionModel, type PhoneSessionPermission, type PhoneStartDefaults, type PhoneTeamAsk, type PhoneTier, type PhoneWorkFileChange, type PhoneWorkQueue, type PhoneWorkStep, type UsageStandingStatus,
 } from '@harnessdesk/protocol'
 import type { Device, DeviceSurface } from '@harnessdesk/phone-link'
 
@@ -87,7 +87,7 @@ const allowance = byAgent(shape<BrowserAllowance>({
 }))
 const capabilities = shape<BrowserCapabilities>({
   startSession: bool, startFlow: maybe(bool), steer: maybe(bool), queueNow: maybe(bool), tasks: maybe(bool), markUnread: maybe(bool), findings: maybe(bool), checkRetry: maybe(bool),
-  attach: bool, chooseModel: bool, chooseAgent: bool, choosePermissions: bool, agentModels: maybe(bool), denyWithReason: maybe(bool), cancelWithReason: maybe(bool), searchContent: maybe(bool),
+  attach: bool, chooseModel: bool, chooseAgent: bool, choosePermissions: bool, changeModel: maybe(bool), agentModels: maybe(bool), denyWithReason: maybe(bool), cancelWithReason: maybe(bool), searchContent: maybe(bool),
 })
 
 const grantsOf = (tiers: readonly PhoneTier[]): BrowserGrants => ({ start: tiers.includes('run'), answer: tiers.includes('answer') })
@@ -116,7 +116,7 @@ const sessionsPage = shape<BrowserSessionsPage>({ items: list(deskItem), nextCur
 const hunk = shape<PhoneWorkFileChange['hunks'][number]>({
   header: str, lines: list(shape<PhoneWorkFileChange['hunks'][number]['lines'][number]>({ kind: word('context', 'add', 'remove'), number: num, text: str })),
 })
-const change = shape<PhoneWorkFileChange>({ path: str, added: num, removed: num, hunks: list(hunk) })
+const change = shape<PhoneWorkFileChange>({ path: str, added: num, removed: num, hunks: list(hunk), hidden: maybe(yes) })
 const step = shape<PhoneWorkStep>({
   id: str, kind: word('thought', 'read', 'todo', 'edit', 'run', 'search', 'agent'), title: str, detail: maybe(str), files: list(str), added: maybe(num), removed: maybe(num), failed: bool,
   command: maybe(str), output: list(str), exitCode: maybe(num), seconds: maybe(num), todos: list(shape<PhoneWorkStep['todos'][number]>({ text: str, done: bool, active: bool })),
@@ -150,10 +150,10 @@ const sessionPermission = shape<PhoneSessionPermission>({
   id: str, name: str, value: str, choices: list(shape<PhoneSessionPermission['choices'][number]>({ value: str, name: str, description: maybe(str), risky: maybe(yes) })),
 })
 const thread = shape<BrowserThread>({
-  id: str, title: str, project: maybe(str), agent: agent('model'), status: word('done', 'running', 'asksYou'), turn: maybe(str), turns: list(turn), questions: maybe(list(question)),
-  usedTokens: maybe(num),
+  id: str, title: str, project: maybe(str), worktree: maybe(yes), branch: maybe(str), agent: agent('model'), status: word('done', 'running', 'asksYou'), turn: maybe(str), turns: list(turn), questions: maybe(list(question)),
+  helpersOf: maybe(str), usedTokens: maybe(num),
   context: maybe(shape<{ readonly used: number; readonly size: number }>({ used: num, size: num })), historyPending: maybe(bool), leadChatHolder: maybe(word('lead', 'person')), teamSeat: maybe(yes),
-  seatReplies: maybe(yes), permissions: maybe(list(sessionPermission)), queue: maybe(queue),
+  seatReplies: maybe(yes), permissions: maybe(list(sessionPermission)), model: maybe(shape<PhoneSessionModel>({ value: str, effort: maybe(effort), models: list(model) })), queue: maybe(queue),
 })
 
 // ------------------------------------------------------------------- a Team
@@ -318,6 +318,7 @@ const CALLS: Readonly<Record<string, Call>> = {
   'workspace/session/steer': run(steered),
   'workspace/session/queue': run(WHOLE),
   'workspace/session/option': run(DONE),
+  'workspace/session/model': run(DONE),
   'workspace/session/rename': run(DONE),
   'workspace/session/pin': run(DONE),
   'workspace/session/archive': run(DONE),

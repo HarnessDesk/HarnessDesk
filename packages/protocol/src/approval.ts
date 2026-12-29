@@ -239,11 +239,15 @@ export type ApprovalDecision =
   | { readonly type: 'cancel' }
 
 export const APPROVAL_EXPIRED = 'Expired — the agent stopped waiting for an answer.'
+/** What a step says that the agent dropped, unanswered, because the person declined the request that stood beside it. */
+export const NOT_RUN_BESIDE_DECLINE = 'Not run, because you declined the request beside it.'
 
 /** Why an approval left the queue, for auditing and for UI messaging. */
 export type ApprovalResolution =
   | { readonly outcome: 'decided'; readonly decision: ApprovalDecision }
   /** The agent finished the operation or turn without waiting for a decision. */
-  | { readonly outcome: 'expired' }
+  | { readonly outcome: 'expired'
+      /** The agent dropped it as the person declined the request beside it: its step says so, and nothing ran out. */
+      readonly besideDecline?: true }
   | { readonly outcome: 'timedOut' }
   | { readonly outcome: 'abandoned'; readonly reason: string }

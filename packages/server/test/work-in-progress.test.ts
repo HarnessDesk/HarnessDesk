@@ -253,6 +253,18 @@ test('replies waiting behind a running turn come back held after a quit, and go 
   assert.deepEqual(third.words(), [], 'what went is not there again')
 })
 
+test('Continue after a quit sends what was held, in order, and nothing of its own', async t => {
+  const { desk, address } = await waitingBehind([{ text: 'then this' }, { text: 'and this' }])
+  let current = desk
+  t.after(() => stop(current))
+  await halt(desk)
+  const again = await openAgain(desk.stateDir, address)
+  current = again.desk
+  await again.desk.host.call('turn/queue/flush', address)
+  await until(() => again.sent.length === 2 && again.queue() === undefined)
+  assert.deepEqual(again.sent, ['then this', 'and this'])
+})
+
 test('a reply already handed to the agent as the desk quits is not kept a second time', async t => {
   const { desk, address, record } = await waitingBehind([{ text: 'on its way' }, { text: 'behind it' }])
   let current = desk

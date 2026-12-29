@@ -60,14 +60,16 @@ real keystrokes and mouse clicks.
 | Click **✕** (Remove) on a row | That one is gone; the rest keep their order and the queue keeps its status ✓ |
 | Click **✕** on the last row | The strip disappears unless there is an unconfirmed send to review. The removed message is never sent. |
 | **Send now** on a held queue | The chosen reply goes out and the queue resumes, every held reply with it. One timed for later still waits for its time. An unconfirmed delivery keeps the queue held for review. |
+| **Continue** under a stopped turn, with messages held | The held messages go, in order, as **Send now** does, and nothing is added. With none held it asks the agent for the rest of its answer |
 | **Send now** is refused | The reply keeps its place and scheduled time. A held queue stays held. If delivery could not be confirmed, the reply stays held for review and cannot send at its scheduled time. |
 | The disk is full, or refuses for another reason, as a waiting message is to go | It does not go. It keeps its place and its time, and the queue is held with *HarnessDesk could not write to the disk.* **Send now** tries again |
 | **Send now** or **Remove** comes just after the message was changed on another device | It is neither sent nor removed, and says so: *That message was changed meanwhile.* It waits as it now reads |
 | **Discard** / **Discard all** | The whole queue is thrown away ✓ |
 | **Dismiss** when an unconfirmed send has no replies due | Clears the warning above the composer. Later replies keep their scheduled times, and the transcript keeps the attempted message. |
 | ⌘R, or the window reopened | The queue comes back, its hold and reason intact ✓ |
-| **Quit**, **Restart to Update**, or the system ends the app | What you had waiting is held and saved. When the app opens again it is there, with *Stopped when HarnessDesk quit.*, and goes when you press **Send now**. A held queue comes back as it was held. A message timed for later comes back with its time ([below](#sending-later)) |
-| The app goes down without warning | The same. Only a message that was just on its way to the agent is not there again: it may have arrived |
+| **Quit**, **Restart to Update**, or the system ends the app | What you had waiting is held and saved. When the app opens again it is there, with *Stopped when HarnessDesk quit.*, and goes when you press **Continue** or **Send now**. A held queue comes back as it was held. A message timed for later comes back with its time ([below](#sending-later)) |
+| A picture of a waiting message cannot be read when the app opens again | The message is there without it, held, and its queue with it: *A picture of this message could not be read.* **Send now** sends what is left. With nothing left it can only be edited or removed |
+| The app goes down without warning | The same, with *HarnessDesk closed unexpectedly.* Only a message that was just on its way to the agent is not there again: it may have arrived |
 | The computer loses its power | As good as the same, but not promised: the last change before it can be missing. A message sent early in that moment can then be there again with its time |
 
 A held queue puts its conversation in the sidebar's **Needs you** band, because
@@ -182,8 +184,9 @@ It is taken off the disk before it is handed over, so a crash in that moment nev
 sends it twice; where the disk refuses that, it is not handed over at all. One picked up and not yet handed over is put back first, and from then on the
 host hands nothing over.
 Composer drafts and refused messages use a
-separate, tab-scoped `sessionStorage` mirror: they survive a window reload but
-are cleared when the app window closes. Text and path-based chips are mirrored;
+separate, tab-scoped `sessionStorage` mirror for a window reload, and the host
+keeps them in `unsent.json` for a closed window or a quit (what is kept and for
+how long: `docs/data-boundaries.md`). Text and path-based chips are kept;
 pasted images are not, so Restore explains that an image was not kept.
 Restoring a refused message swaps it with the words in the box. Its reason goes
 with it, under **Message not sent.**; the words that made way were never sent and
@@ -335,7 +338,7 @@ and editing never changes the composer or its draft.
   reads it; `packages/server/src/phone-work.ts` — `sessionQueue`, and the
   phone reply that releases a held queue.
 - `packages/ui/src/lib/queue.ts` — `describeQueued`, `queuedLabel`.
-- `packages/ui/src/components/MessageQueue.tsx` — the strip (drag-and-drop,
+- `packages/ui/src/components/WaitingMessages.tsx` — the strip, also on the Lead’s page through `LeadWaitingMessages.tsx` (drag-and-drop,
   arrow buttons, editing into note chips, discard, Send now per row).
 - `packages/ui/src/components/Composer.tsx` — Enter and ⌘↵ / Ctrl+↵ dispatch,
   placeholder text, Stop and Queue buttons.
@@ -381,9 +384,8 @@ and editing never changes the composer or its draft.
   them on the disk, unless that conversation gets a held queue of its own. The next
   newer version puts such an old row back as it lies there: held, or timed, and
   then it goes at its time.
-- Refused drafts remain in memory until restored or removed, and are mirrored
-  to `sessionStorage` when available; reload recovery needs working browser
-  storage, and an app restart loses them.
+- Refused drafts remain until restored or removed. They are kept as the words in
+  the box are: in `sessionStorage` for a reload, by the host for a restart.
 - **Action commands bypass the queue.** Inline workbench commands (`/open`)
   execute locally upon pressing Enter; they never wait behind an agent turn.
 - **Context chips stay note chips on edit.** An edited message preserves

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { lstatSync, readFileSync, readlinkSync, realpathSync, renameSync } from 'node:fs'
+import { linkSync, lstatSync, readFileSync, readlinkSync, realpathSync, renameSync, symlinkSync } from 'node:fs'
 import { lstat, mkdir, readFile, readdir, readlink, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 
@@ -104,8 +104,10 @@ const SAVED: Readonly<Record<string, string>> = {
   'sessions.sqlite': 'Conversations',
   'accounts.json': 'The list of accounts',
   'names.json': 'Conversation names',
+  'chat-names.json': 'The names agents gave to conversations',
   'archive.json': 'Archived marks',
   'session-picks.json': 'What each conversation last ran on',
+  'unsent.json': 'Messages you had not sent yet',
   'seat-held-cards.json': 'Which cards each Seat held',
   'attachment-trust.json': 'Attachments you approved',
   'attachment-trust.key': 'The key for attachments you approved',
@@ -122,6 +124,7 @@ const SAVED: Readonly<Record<string, string>> = {
   'lead/presence.json': 'The Lead’s brief settings',
   'lead/memory-store.json': 'What the Lead remembers',
   'lead/work.json': 'The Lead’s work',
+  'lead/waiting.json': 'Messages waiting for the Lead',
 }
 const BY_NAME = new Map(Object.entries(SAVED).map(([file, what]) => [basename(file), what]))
 
@@ -129,6 +132,7 @@ const BY_NAME = new Map(Object.entries(SAVED).map(([file, what]) => [basename(fi
 const whatIsIn = (file: string): string | undefined => {
   const name = basename(file)
   if (/^account-.+\.desk\.json$/.test(name)) return 'This computer’s sign-in record'
+  if (basename(dirname(file)) === 'incidents') return 'Chats that wait for a usage limit'
   if (name.endsWith('.ndjson')) return basename(dirname(file)) === 'seats' ? 'What a Seat was given' : 'What a conversation was started with'
   return BY_NAME.get(name)
 }
@@ -227,14 +231,27 @@ export async function clearHalfSaves(home: string): Promise<void> {
 }
 
 /** Moves a damaged file to a dated name of its own beside it, and says which. Throws, with the file untouched, when it cannot. */
-export function setFileAside(file: string): string | undefined {
+export function setFileAside(file: string): string | undefined { return aside(file, renameSync) }
+
+/**
+ * The same for a save that is about to rename a new file over the damaged one: the dated name is a second one for it, so
+ * a desk that ends in between still has a file. Where the disk has no second names, it is moved.
+ */
+export function keepFileAside(file: string): string | undefined {
+  return aside(file, (from, kept) => {
+    try { if (lstatSync(from).isSymbolicLink()) symlinkSync(readlinkSync(from), kept); else linkSync(from, kept) }
+    catch { renameSync(from, kept) }
+  })
+}
+
+function aside(file: string, move: (file: string, kept: string) => void): string | undefined {
   const at = new Date(), dated = `${file}.damaged-${stamp(at)}`
   // The name keeps no more than the second, and it is what a later start reads.
   at.setMilliseconds(0)
   let kept = dated
   try {
     for (let n = 2; lstatSync(kept, { throwIfNoEntry: false }); n += 1) kept = `${dated}-${n}`
-    renameSync(file, kept)
+    move(file, kept)
   } catch (error) {
     // Another read of the same damage moved it a moment ago.
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined

@@ -826,6 +826,17 @@ test('run start --wait and run show preserve nonempty findings for one brief', a
   }
 })
 
+test('run stop says when a brief had nothing left to stop', async t => {
+  const result = { run: 'brief-1234', runtime: 'runtime-a', sessionId: 'test', mode: 'read', outcome: 'finished', lastMessage: null, findings: [], filesChanged: [], servers: [] }
+  for (const nothing of [true, false]) {
+    await libraryDesk(t, [], {}, {}, { 'brief/stop': { ...result, ...(nothing ? { nothingStopped: true } : {}) } })
+    const stop = ['run', 'stop', result.run, '--reason', 'Changed', '--yes'], human = await runCli(t, stop)
+    assert.equal(human.code, 0, human.stderr)
+    assert.equal(/^Nothing was running, so nothing was stopped\.$/m.test(human.stdout), nothing, human.stdout)
+    assert.equal(JSON.parse((await runCli(t, [...stop, '--json'])).stdout).nothingStopped, nothing || undefined)
+  }
+})
+
 test('run show --json includes play findings and trust for a tester run', async t => {
   const run = { ...runLoadoutFixture(), document: { format: 'agents' } }
   const play = { findings: [{ title: 'Missing door' }], faults: ['Door missing'], trust: [{ tester: 'Scout', found: 1 }] }
