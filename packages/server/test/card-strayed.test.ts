@@ -324,25 +324,25 @@ test('a commit taken back on a branch that still stands is asked for as before',
   assert.deepEqual([gone, lacks], [undefined, [x.tip]])
 })
 
-for (const [what, change] of [
-  ['its log is gone', async (x) => {
-    await x.away(['commit', '-q', '--amend', '--allow-empty', '-m', 'Better words'])
-    await rm(join(x.repo.dir, '.git', 'logs', 'refs', 'heads', 'other'))
-  }],
-  ['another one got the name', async (x) => {
-    await x.repo.git('branch', '-D', 'other')
-    await x.repo.git('commit', '-q', '--allow-empty', '-m', 'A next change')
-    await x.repo.git('branch', 'other')
-  }],
-] as readonly (readonly [string, (x: Awaited<ReturnType<typeof leftBehind>>) => Promise<unknown>])[]) {
-  test(`a branch whose log does not have the commit is asked for beside it: ${what}`, LIMIT, async (t) => {
-    const x = await leftBehind(t)
-    await change(x)
-    const now = await x.repo.git('rev-parse', 'other')
-    const { gone, lacks, named } = await x.told([x.tip], on('other', x.tip))
-    assert.deepEqual([gone, lacks, named], [undefined, [now, x.tip], on('other', now)])
-  })
-}
+test('a branch whose log is gone is asked for beside the commit', LIMIT, async (t) => {
+  const x = await leftBehind(t)
+  await x.away(['commit', '-q', '--amend', '--allow-empty', '-m', 'Better words'])
+  await rm(join(x.repo.dir, '.git', 'logs', 'refs', 'heads', 'other'))
+  const now = await x.repo.git('rev-parse', 'other')
+  const { gone, lacks, named } = await x.told([x.tip], on('other', x.tip))
+  assert.deepEqual([gone, lacks, named], [undefined, [now, x.tip], on('other', now)])
+})
+
+test('another branch that got the name later is not asked for, and the commits are said to be gone', LIMIT, async (t) => {
+  const x = await thrownAway(t)
+  await x.repo.git('commit', '-q', '--allow-empty', '-m', 'Not of this card')
+  await x.repo.git('branch', 'other')
+  const now = await x.repo.git('rev-parse', 'other')
+  const { why, back, gone, lacks, named } = await x.told([x.tip], on('other', x.tip))
+  assert.match(why, /and 2 commits it had when it was not are on no branch any more: they will not be part of the result$/)
+  assert.deepEqual([gone, lacks, named], [true, [x.tip], undefined])
+  assert.ok(!back.includes(now), back)
+})
 
 test('one look asks Git once for the names branches were given', LIMIT, async (t) => {
   const x = await leftBehind(t)

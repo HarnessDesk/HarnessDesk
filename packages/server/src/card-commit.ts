@@ -326,7 +326,7 @@ const heldNowhere = async (folder: string, left: readonly string[]): Promise<Rea
 
 /** A branch that had a commit which nothing has any more, as it stands now. */
 interface Standing extends Named {
-  /** What amending there made of the commit, which is the commit itself when nothing did. Null when the branch's log does not have it. */
+  /** What amending there made of the commit, which is the commit itself when nothing did. Null when the branch has no log to say it. */
   readonly made: string | null
   /** A rebase there came after it: that may have made another of it, or left it out. */
   readonly rebased: boolean
@@ -337,12 +337,12 @@ const standing = async (folder: string, commit: string, had: readonly string[], 
   try {
     const [tips, renamed] = await Promise.all([heads(), renames()])
     const names = new Set([...had, ...renamed.filter(([was]) => had.includes(was)).map(([, now]) => now)])
-    return await Promise.all([...names].filter((branch) => tips.has(branchRef(branch))).map(async (branch) => {
-      // The newest first. It may be gone, or switched off, or the log of another branch that got the name later.
-      const log = (await git(folder, ['log', '-g', '--format=%H %gs', branchRef(branch), '--']).catch(() => '')).split('\n')
+    return (await Promise.all([...names].filter((branch) => tips.has(branchRef(branch))).map(async (branch) => {
+      // The newest first. A log that is gone or switched off says nothing. One without the commit is of another branch, which got the name later.
+      const log = (await git(folder, ['log', '-g', '--format=%H %gs', branchRef(branch), '--']).catch(() => '')).split('\n').filter(Boolean)
       let at = log.findIndex((line) => line.startsWith(commit)), rebased = false
       const made = { commit: tips.get(branchRef(branch))!, branch }
-      if (at === -1) return { ...made, made: null, rebased }
+      if (at === -1) return log.length === 0 ? [{ ...made, made: null, rebased }] : []
       for (let next = at - 1; next >= 0 && !rebased; next--) {
         const did = log[next]!.slice(commit.length + 1)
         // Taken back there: what came after was not made of it.
@@ -350,8 +350,8 @@ const standing = async (folder: string, commit: string, had: readonly string[], 
         if (next === at - 1 && did.startsWith('commit (amend):')) at = next
         rebased = /^[^:]*\(finish\):/.test(did)
       }
-      return { ...made, made: log[at]!.slice(0, commit.length), rebased }
-    }))
+      return [{ ...made, made: log[at]!.slice(0, commit.length), rebased }]
+    }))).flat()
   } catch { return null }
 }
 

@@ -3140,8 +3140,9 @@ keeps the name it was made with, for good.
 - **A branch that still stands is asked for as it is now.** One that was amended or rebased no
   longer has the commits from the refusal. What it has now is asked for, never the version
   from before, and once what was amended is there the card is free. A commit taken back on
-  it, with nothing in its place, is asked for as before. So is one the branch's log does not
-  have, beside what the branch has now: the log may be gone, or be another branch's.
+  it, with nothing in its place, is asked for as before. Where the branch's
+  log is gone, both are asked for. A log without the commit is of another branch that got
+  the name later: that one is never asked for, and the commit counts as thrown away.
 - **A rebase can lose a commit in silence.** After a conflict, skipping the commit is an
   ordinary move, and the branch then looks as if all of it were there. Git's log does not
   tell a commit that was skipped from one that was changed, so once nothing else is missing
