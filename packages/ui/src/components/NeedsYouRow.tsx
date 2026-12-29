@@ -32,12 +32,16 @@ const Detail = ({ detail }: { detail: ApprovalDetail }) => (
       </div>
     )}
     {detail.folder && <FolderMeta path={detail.folder} name={detail.folderCalled} outside={detail.folderOutside === true} />}
-    {detail.lists?.map((list) => (
-      <Text key={list.label} role="meta" as="div" className="[overflow-wrap:anywhere]" title={sanitizeText(list.items.join('\n'))}>
-        <Text role="meta" ink="secondary">{list.label}</Text>{' '}
-        {sanitizeText(list.items.slice(0, LISTED).join(', '))}{list.items.length > LISTED ? `, and ${list.items.length - LISTED} more` : ''}
-      </Text>
-    ))}
+    {detail.lists?.map((list) => {
+      // A long change is counted; a folder or a host is what is being allowed, and each is named.
+      const named = list.label === 'Files' ? LISTED : list.items.length
+      return (
+        <Text key={list.label} role="meta" as="div" className="[overflow-wrap:anywhere]" title={sanitizeText(list.items.join('\n'))}>
+          <Text role="meta" ink="secondary">{list.label}</Text>{' '}
+          {sanitizeText(list.items.slice(0, named).join(', '))}{list.items.length > named ? `, and ${list.items.length - named} more` : ''}
+        </Text>
+      )
+    })}
   </>
 )
 

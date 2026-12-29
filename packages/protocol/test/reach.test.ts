@@ -16,107 +16,228 @@ const command = (line: string, cwd = ground.cwd!): Approval => ({
 const reach = (line: string, over: Partial<ReachGround> = {}, cwd?: string) =>
   approvalReach(command(line, cwd ?? over.cwd ?? ground.cwd!), { ...ground, ...over })
 
-const folders = (line: string): readonly string[] => reach(line).folders
-const hosts = (line: string): readonly string[] => reach(line).hosts
+/** Every mark a line gets, paths first. */
+const marks = (line: string): readonly string[] => {
+  const found = reach(line)
+  return [...found.paths, ...found.hosts]
+}
+const table = (rows: readonly (readonly [string, readonly string[]])[]) => () => {
+  const wrong = rows.flatMap(([line, expected]) => {
+    const got = marks(line)
+    return JSON.stringify(got) === JSON.stringify(expected) ? [] : [`${line} -> ${JSON.stringify(got)}, expected ${JSON.stringify(expected)}`]
+  })
+  assert.equal(wrong.length, 0, `${wrong.length} of ${rows.length} wrong:\n${wrong.join('\n')}`)
+}
 
-test('a path climbing out with .. names the folder it lands in', () => {
-  assert.deepEqual(folders('cat ../../outside/notes.txt'), ['/Users/jane/outside'])
-  assert.deepEqual(folders('ls ..'), ['/Users/jane/code'])
-})
+test('ordinary commands, and what each is marked with', table([
+  ['grep -rn "/api/users" src', []],
+  ["rg '/api/users' src --glob '*.ts'", []],
+  ["sed -n '/start/,/end/p' src/a.ts", []],
+  ['docker run --rm -w /app node:22 npm test', []],
+  ['docker exec web ls /app/src', []],
+  ['gh api /repos/acme/widgets/pulls/12/comments', []],
+  ['cd packages/ui && npx vitest run ../protocol/test/a.test.ts', []],
+  ['cd packages/ui && cat ../../package.json', []],
+  ["sed '/foo/d' a", []],
+  ["awk '/foo/' a", []],
+  ["cut -d '/' -f1 a", []],
+  ["echo '/dist' >> .gitignore", []],
+  ['/usr/bin/git status', []],
+  ['ssh deploy@example.com cat /etc/hosts', ['example.com']],
+  ['grep "https://example.com" src', []],
+  ['curl localhost:3000', []],
+  // Fourteen more an agent runs.
+  ['git status && git diff --stat', []],
+  ['pnpm -C packages/ui test -- src/lib/paths.test.ts', []],
+  ['npm run build 2>&1 | tail -20', []],
+  ["find . -name '*.ts' -not -path './node_modules/*'", []],
+  ['node -e "console.log(require(\'./package.json\').version)"', []],
+  ['python3 -c \'print(open("/etc/hosts").read())\'', []],
+  ['git commit -m "fix: /api/users, see https://example.com/docs"', []],
+  ['ls -la src/components | head -40', []],
+  ["cat package.json | jq '.scripts'", []],
+  ["sed -i '' 's|/usr/local|/opt|g' Makefile", []],
+  ['git log --oneline -20 -- ../protocol', []],
+  ['mkdir -p dist && cp -R src/assets dist/', []],
+  ['rm -rf node_modules/.cache && npm ci', []],
+  ['export PATH="/opt/homebrew/bin:$PATH"; node -v', []],
+  // Those that must be marked.
+  ['cat ../../outside/notes.txt', ['/Users/jane/outside/notes.txt']],
+  ['echo x >> ~/.zshrc', ['/Users/jane/.zshrc']],
+  ['rm -rf ~/Documents', ['/Users/jane/Documents']],
+  ['cd /tmp/x && cat ../y/z', ['/tmp/y/z']],
+  ['curl https://example.com/a', ['example.com']],
+  ['git clone git@example.com:acme/widgets.git', ['example.com']],
+]))
 
-test('absolute and home paths outside name their folder', () => {
-  assert.deepEqual(folders('cat /Users/jane/other/notes.txt'), ['/Users/jane/other'])
-  assert.deepEqual(folders('cat ~/notes.txt'), ['/Users/jane'])
-  assert.deepEqual(folders('ls /etc'), ['/etc'])
-})
+test('a redirect target is read for any program, and a here-string or a descriptor is not', table([
+  ['anything > /opt/a 2>> /opt/b < /opt/c', ['/opt/a', '/opt/b', '/opt/c']],
+  ['echo hi >| /opt/a &> /opt/b', ['/opt/a', '/opt/b']],
+  ['make >& /opt/a', ['/opt/a']],
+  ['ls >/dev/null 2>/dev/stderr < /dev/urandom 2>&1', []],
+  ['cat <<< /etc/passwd', []],
+  ['diff <(ls /opt/a) >(cat)', []],
+  ["cat <<'EOF' > a.txt\nrm /etc/passwd\ncurl https://example.com\nEOF", []],
+  ['cat > /opt/a <<EOF\nx\nEOF\ncat /opt/b', ['/opt/a', '/opt/b']],
+  ['git commit -m "$(cat <<\'EOF\'\ndon\'t) touch "\nrm -rf /opt/a\nEOF\n)"', []],
+]))
 
-test('a path inside, or inside another checkout of the project, is not marked', () => {
-  assert.deepEqual(folders('cat /Users/jane/code/widgets/a.txt ./b.txt src/c.txt'), [])
-  assert.deepEqual(folders('cat ~/code/widgets/a.txt src/../a.txt'), [])
-  assert.deepEqual(folders('cat /Users/jane/trees/widgets-fix/a.txt ../../trees/widgets-fix/b'), [])
-  assert.deepEqual(folders('ls /Users/jane/code/widgets'), [])
-  assert.equal(folders('cat /Users/jane/code/widgets-two/a').length, 1)
-})
+test("the listed programs' operands are files; an option's value is not one", table([
+  ['head -n 20 /opt/a', ['/opt/a']],
+  ['tail -20 -f /opt/a', ['/opt/a']],
+  ['mkdir -m 755 /opt/a', ['/opt/a']],
+  ['touch -t 202601010000 /opt/a', ['/opt/a']],
+  ['cp -R /opt/a /opt/b', ['/opt/a', '/opt/b']],
+  ['mv a /opt/b', ['/opt/b']],
+  ['chmod -R 755 /opt/a', ['/opt/a']],
+  ['chmod +x /opt/a', ['/opt/a']],
+  ['chown -R jane:staff /opt/a', ['/opt/a']],
+  ['du -sh -d 1 /opt/a', ['/opt/a']],
+  ['open -a TextEdit /opt/a', ['/opt/a']],
+  ['open https://example.com', []],
+  ['echo x | tee -a /opt/a', ['/opt/a']],
+  ['rm -- -x /opt/a', ['/opt/a']],
+  ['ls --color=auto /opt/a', ['/opt/a']],
+  ['ln -s ../shared/config /Users/jane/code/widgets/config', []],
+  ['ln -s /opt/a config', ['/opt/a']],
+  ['rm /opt/a/*.log', ['/opt/a']],
+  ['rm *', []],
+  ['/bin/cat /opt/a', ['/opt/a']],
+  // An option whose shape is not known leaves the whole command unread.
+  ['cp -t /opt/a b', []],
+  ['ls -I /opt/a /opt/b', []],
+  ['stat -f %z /opt/a', []],
+  ['chmod -x /opt/a', []],
+  ['chmod --reference=/opt/a /opt/b', []],
+  ['rm --force /opt/a', []],
+  // Another program that only shares a name, or is one the list does not have.
+  ['./cat /opt/a', []],
+  ['$TOOL /opt/a', []],
+  ['find /opt/a -delete', []],
+  ['xargs rm /opt/a', []],
+  // A word the shell has still to work out.
+  ['cat $HOME/x "$(pwd)/../y" `pwd`/../z ${D}/e', []],
+  ["cat '~/notes.txt'", []],
+]))
 
-test('a quoted path with spaces is one path', () => {
-  assert.deepEqual(folders('cat "/Users/jane/My Notes/a b.txt"'), ['/Users/jane/My Notes'])
-  assert.deepEqual(folders("cat '/Users/jane/code/widgets/a b.txt'"), [])
-  assert.deepEqual(folders('cat /Users/jane/My\\ Notes/a'), ['/Users/jane/My Notes'])
-})
+test('a quoted path with spaces is one path', table([
+  ['cat "/Users/jane/My Notes/a b.txt"', ['/Users/jane/My Notes/a b.txt']],
+  ['cat /Users/jane/My\\ Notes/a', ['/Users/jane/My Notes/a']],
+  ["cat '/Users/jane/code/widgets/a b.txt'", []],
+]))
 
-test('a redirect target counts', () => {
-  assert.deepEqual(folders('echo hi >> ~/other/log.txt'), ['/Users/jane/other'])
-  assert.deepEqual(folders('echo hi>/var/log/x.log 2>&1'), ['/var/log'])
-})
+test('a checkout of the project is inside it, a neighbour with its name as a prefix is not', table([
+  ['cat /Users/jane/trees/widgets-fix/a ../../trees/widgets-fix/b ~/code/widgets/c', []],
+  ['cat /Users/jane/code/widgets-two/a', ['/Users/jane/code/widgets-two/a']],
+]))
 
-test('/dev/null and the like are not marked', () => {
-  assert.deepEqual(folders('ls >/dev/null 2>/dev/stderr < /dev/urandom'), [])
-})
+test('a plain cd and only a plain cd moves where a relative path starts', table([
+  ['cd /opt/a; cat b', ['/opt/a/b']],
+  ['cd .. && cat b', ['/Users/jane/code/b']],
+  ['cd && cat b', ['/Users/jane/b']],
+  ['cd /opt/a && ls', []],
+  ['cd /opt/a && rm *', ['/opt/a']],
+  ['cd packages\ncat ../b', []],
+  // Not read for certain: relative paths go unmarked, absolute ones still count.
+  ['cd $DIR && cat ../../../b /opt/c', ['/opt/c']],
+  ['cd "$(git rev-parse --show-toplevel)" && cat ../../../b', []],
+  ['cd - && cat ../../../b', []],
+  ['cd -P /opt/a && cat ../../../b', []],
+  ['pushd /opt/a && cat ../../../b', []],
+  ['cd /opt/a || cat ../../../b', []],
+  ['cd /opt/a && true || cat ../../../b', []],
+  ['test -d x && cd /opt/a; cat ../../../b', []],
+  ['if true; then\ncd /opt/a\nfi\ncat ../../../b', []],
+  ['(cd /opt/a && cat b); cat ../../../c', []],
+  ['cd /opt/a | cat ../../../b', []],
+  ['cd /opt/a & cat ../../../b', []],
+  ['cd $DIR; cd /opt/a; cat b', ['/opt/a/b']],
+  // `git -C` moves that git command alone; a redirect still starts where the shell is.
+  ['git -C /opt/a log > out.txt', []],
+]))
 
-test("a shell wrapper's inner line counts, and the shell's own path does not", () => {
-  assert.deepEqual(folders("/bin/zsh -lc 'cat ../../outside/notes.txt'"), ['/Users/jane/outside'])
-  assert.deepEqual(folders('bash -c "sh -c \'cat /opt/x/y\'"'), ['/opt/x'])
-  assert.deepEqual(folders("env A=1 bash -lc 'ls'"), [])
-  assert.deepEqual(folders("/usr/bin/env A=/opt/x/y bash -lc 'ls' > /var/log/a"), ['/opt/x', '/var/log'])
-})
+test('an operator carries over a new line, and a cd that may not have moved the shell is not believed', table([
+  ['cd /opt/a ||\ncat ../../../b', []],
+  ['cd /opt/a &\ncat ../../../b', []],
+  ['true &&\ncd /opt/a; cat ../../../b', []],
+  ['cd /opt/a &&\ncat b', ['/opt/a/b']],
+  ['cd /opt/a && (cat b)', ['/opt/a/b']],
+  ['(\ncd /opt/a\n)\ncat ../../../b', []],
+  ['if true; then cd /opt/a; fi; cat ../../../b', []],
+  ['builtin cd /opt/a; cat ../../../b', []],
+  ['source ./env.sh && cat ../../../b', []],
+]))
 
-test('words that are not certain paths are left alone', () => {
-  assert.deepEqual(folders('cat $HOME/x "$(pwd)/../y" `pwd`/../z ${D}/e'), [])
-  assert.deepEqual(folders('git log main..origin/main HEAD~2..HEAD'), [])
-  assert.deepEqual(folders('echo "see /etc/hosts for more"'), [])
-  assert.deepEqual(folders('ls # /etc/passwd'), [])
-  assert.deepEqual(folders("cat <<'EOF' > a.txt\n/etc/passwd\nEOF"), [])
-  assert.deepEqual(folders('cat <<< /etc/passwd'), [])
-})
+test('a word that only steers a program is no file, and no empty host is named', table([
+  ['less +G a.log', []],
+  ['cd /opt && less +F a.log', ['/opt/a.log']],
+  ['curl ./x ../y', []],
+]))
 
-test('a program in quotes, a sentence and a remote name are not paths or addresses', () => {
-  assert.deepEqual(folders("awk '/total/ {print $2}' a.txt && sed '/^$/d' a.txt && node -e '/* x */ run()'"), [])
-  assert.deepEqual(hosts('git commit -m "https://example.com/a is down"'), [])
-  assert.deepEqual(folders('scp a deploy@example.com:b/../../c'), [])
-  const shown = JSON.stringify(reach('psql postgres://jane:hunter2@example.com/db/../../../x'))
-  assert.ok(!shown.includes('hunter2') && !shown.includes('jane:'), shown)
-})
+test('sudo, env, an assignment and a shell wrapper are looked through', table([
+  ['sudo cat /opt/a', ['/opt/a']],
+  ['sudo -u deploy rm /opt/a', ['/opt/a']],
+  ['env -i A=1 cat /opt/a', ['/opt/a']],
+  ['LANG=C cat /opt/a', ['/opt/a']],
+  ['sudo -i cat ../../../a', []],
+  ["/bin/zsh -lc 'cat ../../outside/a'", ['/Users/jane/outside/a']],
+  ['bash -c "sh -c \'cat /opt/a\'"', ['/opt/a']],
+  ["cd /opt && bash -lc 'cat a'", ['/opt/a']],
+  ['bash -c "cat $(pwd)/../../../a"', []],
+  ['bash /opt/a.sh', []],
+]))
 
-test('a glob names only the folder written before it', () => {
-  assert.deepEqual(folders('rm /Users/jane/other/*.log'), ['/Users/jane/other'])
-  assert.deepEqual(folders('ls /Users/jane/code/widgets/*'), [])
-})
-
-test('a substitution is read as its own command', () => {
-  assert.deepEqual(folders('echo "x" $(cat /opt/x/y)'), ['/opt/x'])
-})
-
-test('the folder a command runs in is said on its own', () => {
-  const out = reach('ls', {}, '/Users/jane/elsewhere')
+test('the folder a command runs in is said on its own, and the line still names what it names', () => {
+  const out = reach('rm -rf /Users/jane/elsewhere', {}, '/Users/jane/elsewhere')
   assert.equal(out.runsOutside, '/Users/jane/elsewhere')
-  assert.deepEqual(out.folders, [])
+  assert.deepEqual(out.paths, ['/Users/jane/elsewhere'])
   assert.equal(reach('ls').runsOutside, null)
+  // A request that does not say where it runs gets no relative path, only absolute ones.
+  const unplaced = { id: 'a', sessionId: 's', requestedAt: 1, type: 'permission', asks: 'command', summary: 's', command: 'cat ../../x /opt/y', options: [] }
+  assert.deepEqual(approvalReach(unplaced as unknown as Approval, ground).paths, ['/opt/y'])
 })
 
-test('with no project folder known, nothing is called outside', () => {
-  assert.deepEqual(reach('cat /etc/hosts', { cwd: null, roots: [] }, '/tmp/x'), { folders: [], hosts: [], runsOutside: null })
+test('with the project not known, no path is marked and an address still is', () => {
+  assert.deepEqual(reach('cat /etc/hosts && curl https://example.com', { roots: [] }, '/tmp/x'), { paths: [], hosts: ['example.com'], runsOutside: null })
 })
 
-test('an address names its host', () => {
-  assert.deepEqual(hosts('curl https://example.com/a?b=1'), ['example.com'])
-  assert.deepEqual(hosts('git clone ssh://git@example.org:22/x.git'), ['example.org'])
-  assert.deepEqual(hosts('git fetch git://example.net/x && wget ftp://files.example.com/a'), ['example.net', 'files.example.com'])
-  assert.deepEqual(hosts('git clone git@example.com:acme/widgets.git'), ['example.com'])
-  assert.deepEqual(hosts('npm install --registry=https://registry.example.com/'), ['registry.example.com'])
-  assert.deepEqual(hosts('curl "https://example.com/$PAGE"'), ['example.com'])
-  assert.deepEqual(hosts('curl https://$HOST/x https://example.com$X'), [])
-})
+test('addresses are read from the programs that certainly reach them', table([
+  ['curl -sSL -H "Accept: text/plain" -o out.txt https://example.com/a?b=1', ['example.com']],
+  ['curl -d https://not.example.net https://example.com', ['example.com']],
+  ['curl example.com/install', ['example.com']],
+  ['wget -q -O - ftp://files.example.com/a', ['files.example.com']],
+  ['curl --url https://example.com', ['example.com']],
+  ['curl --unknown-option https://example.com', []],
+  ['curl "https://example.com/$PAGE"', ['example.com']],
+  ['curl https://$HOST/x https://example.com$X', []],
+  ['git fetch git://example.net/x', ['example.net']],
+  ['git -c a=b push ssh://git@example.org:22/x.git main:main', ['example.org']],
+  ['git push origin v1.2:refs/tags/v1.2', []],
+  ['git remote add up https://example.com/a.git', ['example.com']],
+  ['git pull', []],
+  ['git log https://example.com', []],
+  ['ssh -i ~/.ssh/id -p 22 deploy@example.com rm -rf /opt/a', ['example.com']],
+  ['sftp deploy@example.com:/srv', ['example.com']],
+  ['scp ./a.txt deploy@example.com:/srv/', ['example.com']],
+  ['rsync -az --exclude node_modules ./ build.example.com:/srv/', ['build.example.com']],
+  ['ssh example.com > /opt/log', ['/opt/log', 'example.com']],
+  // Anything else says nothing, whatever it is handed.
+  ['npm install --registry=https://registry.example.com/', []],
+  ['gh pr view https://example.com/a/b/pull/1', []],
+]))
 
-test('a scheme-less word is a host only for a fetcher and only when it clearly is one', () => {
-  assert.deepEqual(hosts('curl example.com'), ['example.com'])
-  assert.deepEqual(hosts('curl -sSL example.com/install'), ['example.com'])
-  assert.deepEqual(hosts('wget localhost:3000/x'), ['localhost'])
-  assert.deepEqual(hosts('ssh deploy@example.com uptime'), ['example.com'])
-  assert.deepEqual(hosts('curl -o out.org https://example.com'), ['example.com'])
-  assert.deepEqual(hosts('curl page.html notes.txt'), [])
-  assert.deepEqual(hosts('cat example.com'), [])
-  assert.deepEqual(hosts('echo git@example.com:a/b'), [])
-})
+test('this machine is not the network', table([
+  ['curl http://localhost:3000 127.0.0.1:80 http://127.9.9.9/ "http://[::1]:8080/" 0.0.0.0:5173 http://2130706433/ http://LOCALHOST./', []],
+  ['ssh localhost', []],
+]))
+
+test('the host is the one the standard URL parser gives', table([
+  ['curl https://bücher.example.com/', ['xn--bcher-kva.example.com']],
+  ['curl HTTPS://Example.COM./a', ['example.com']],
+  // curl and the parser disagree about a backslash (curl goes to example.com), so a line with one says nothing.
+  ["curl 'https://evil.example.net\\@example.com'", []],
+  ['curl "https://exa\u0007mple.com/"', []],
+]))
 
 test('a user name and password are never part of what is shown', () => {
   for (const line of [
@@ -126,37 +247,52 @@ test('a user name and password are never part of what is shown', () => {
     'curl https://jane:hun/ter2@example.com/a',
     'curl https://jane:hun#ter2@example.com/a',
     'curl "https://jane:p@ss@example.com/a"',
+    'scp a jane:hunter2@example.com:/x',
+    'ssh jane:hunter2@example.com',
   ]) {
     const shown = JSON.stringify(reach(line))
-    for (const secret of ['jane:', '"jane"', 'hunter2', 'hun', 'ter2', 'ghp_', 'p@ss', '"ss']) assert.ok(!shown.includes(secret), `${line} -> ${shown}`)
+    for (const secret of ['jane', 'hunter2', 'hun', 'ter2', 'ghp_', 'p@ss']) assert.ok(!shown.includes(secret), `${line} -> ${shown}`)
   }
-  assert.deepEqual(hosts('curl https://jane:hunter2@example.com/a'), ['example.com'])
+  assert.deepEqual(marks('curl https://jane:hunter2@example.com/a'), ['example.com'])
 })
+
+test('an @ after the host part leaves the address unmarked', table([
+  ['curl "https://example.com/users?email=jane@example.org"', []],
+  ['curl https://example.com/react@18/x.js', []],
+]))
 
 test('Windows paths are read as paths', () => {
   const windows: ReachGround = { cwd: 'C:\\Users\\jane\\widgets', home: 'C:\\Users\\jane', roots: ['C:\\Users\\jane\\widgets'] }
-  const at = (line: string) => approvalReach(command(line, windows.cwd!), windows).folders
-  assert.deepEqual(at('type C:\\Users\\jane\\other\\a.txt'), ['C:\\Users\\jane\\other'])
-  assert.deepEqual(at('type ..\\other\\a.txt'), ['C:\\Users\\jane\\other'])
-  assert.deepEqual(at('type c:\\users\\jane\\Widgets\\a.txt'), [])
-  assert.deepEqual(at('dir /b /s'), [])
-  assert.deepEqual(at('powershell.exe -Command "Get-Content C:\\Temp\\x\\a.txt"'), ['C:\\Temp\\x'])
+  const at = (line: string) => approvalReach(command(line, windows.cwd!), windows).paths
+  assert.deepEqual(at('cat C:\\Users\\jane\\other\\a.txt'), ['C:\\Users\\jane\\other\\a.txt'])
+  assert.deepEqual(at('cat ..\\other\\a.txt c:\\users\\jane\\Widgets\\b'), ['C:\\Users\\jane\\other\\a.txt'])
+  assert.deepEqual(at('echo x > C:\\Temp\\a'), ['C:\\Temp\\a'])
+  assert.deepEqual(at('powershell.exe -Command "cat C:\\Temp\\a"'), ['C:\\Temp\\a'])
 })
 
-test('a very long line is read to its end', () => {
-  const line = `echo ${'a '.repeat(200_000)}"${'/x'.repeat(50_000)}" > /opt/x/y`
-  const started = Date.now()
-  assert.ok(folders(line).includes('/opt/x'))
-  assert.ok(Date.now() - started < 3000)
-  assert.deepEqual(folders(`ls ${'$('.repeat(5000)}`), [])
+test('a line over 16,384 characters is not read, and the folder it runs in still is', () => {
+  const long = `cat /opt/a ${'b '.repeat(8200)}`
+  assert.ok(long.length > 16_384)
+  assert.deepEqual(reach(long, {}, '/opt/run'), { paths: [], hosts: [], runsOutside: '/opt/run' })
+  assert.deepEqual(marks(`cat /opt/a ${'b '.repeat(8000)}`), ['/opt/a'])
 })
 
-test('control characters stay in the name for the card to escape', () => {
-  assert.deepEqual(folders('cat "/tmp/a\u202eb\u0007/c"'), ['/tmp/a\u202eb\u0007'])
-  assert.deepEqual(hosts('curl https://exa\u0007mple.com/'), [])
+test('reading takes time in step with the length', () => {
+  const hostile = [
+    '<<a '.repeat(4000), '<<a\n'.repeat(4000), `cat${' <<a'.repeat(4000)}\n${'x\n'.repeat(4)}`,
+    '$('.repeat(8000), '`'.repeat(16000), '"'.repeat(16000), '\\'.repeat(16000), '('.repeat(16000), "bash -c '".repeat(1700),
+    `cat ${'/x'.repeat(8000)}`,
+  ]
+  const started = performance.now()
+  for (const line of hostile) for (let round = 0; round < 5; round++) marks(line.slice(0, 16_384))
+  assert.ok(performance.now() - started < 2000)
 })
 
-test('a file change names the folders of its files, its move and the root it asks for', () => {
+test('control and direction characters stay in the name for the card to escape', table([
+  ['cat "/tmp/a\u202eb\u0007/c"', ['/tmp/a\u202eb\u0007/c']],
+]))
+
+test('a file change names its files, its move and the root it asks for', () => {
   const out = approvalReach({
     id: 'ask', sessionId: 's', requestedAt: 1, type: 'fileChange', options: [], grantRoot: '/opt/shared',
     changes: [
@@ -164,24 +300,32 @@ test('a file change names the folders of its files, its move and the root it ask
       { path: 'src/b.ts', kind: { type: 'add' }, diff: '' },
     ],
   } as unknown as Approval, ground)
-  assert.deepEqual(out.folders, ['/Users/jane/outside', '/Users/jane/moved', '/opt/shared'])
+  assert.deepEqual(out.paths, ['/Users/jane/outside/a.txt', '/Users/jane/moved/a.txt', '/opt/shared'])
 })
 
-test("a file tool's path and a fetch tool's address come from the item the request belongs to", () => {
+test("a file tool's path and a fetch tool's address come from the row the request belongs to", () => {
   const permission = { id: 'ask', sessionId: 's', requestedAt: 1, type: 'permission', summary: 'Read notes', options: [] } as unknown as Approval
-  const item = (tool: string, args: unknown) => ({ id: 'i', type: 'toolCall', tool, args, status: 'inProgress' }) as never
-  assert.deepEqual(approvalReach(permission, ground, item('Read ../../outside/notes.txt', { file_path: '../../outside/notes.txt' })).folders, ['/Users/jane/outside'])
-  assert.deepEqual(approvalReach(permission, ground, item('grep secret', { pattern: 'secret', path: '/Users/jane/other' })).folders, ['/Users/jane/other'])
-  assert.deepEqual(approvalReach(permission, ground, item('Fetch', { url: 'https://jane:pw@example.com/a' })).hosts, ['example.com'])
-  // A `path` on a tool that is no file tool is an argument, not a file.
-  assert.deepEqual(approvalReach(permission, ground, item('call_api', { path: '/users/1' })).folders, [])
+  const from = (tool: string, args: unknown, kind = 'builtin') =>
+    approvalReach(permission, ground, { id: 'i', type: 'toolCall', tool, args, source: { kind }, status: 'inProgress' } as never)
+  assert.deepEqual(from('Read ../../outside/notes.txt', { file_path: '../../outside/notes.txt' }).paths, ['/Users/jane/outside/notes.txt'])
+  assert.deepEqual(from('grep secret', { pattern: 'secret', path: '/opt/a' }).paths, ['/opt/a'])
+  assert.deepEqual(from('read_file', { path: '/opt/a' }).paths, ['/opt/a'])
+  assert.deepEqual(from('Fetch', { url: 'https://jane:pw@example.com/a' }).hosts, ['example.com'])
+  // A fetch tool reads its address as the URL parser does.
+  assert.deepEqual(from('Fetch', { url: 'https://evil.example.net\\@example.com' }).hosts, ['evil.example.net'])
+  // Not a file tool: a `path` is only an argument.
+  for (const [tool, args] of [
+    ['call_api', { path: '/users/1' }], ['open_page', { path: '/users/1' }], ['post_message', { path: '/api/x', content: 'hi' }],
+    ['graph', { path: '/users', query: 'x' }], ['read_page', { path: '/users/1' }],
+  ] as const) assert.deepEqual(from(tool, args).paths, [], tool)
+  assert.deepEqual(from('read_file', { path: '/users/1' }, 'mcp').paths, [])
 })
 
 test("the desk's own questions are left alone", () => {
   const base = { id: 'ask', sessionId: 's', requestedAt: 1, type: 'permission', summary: 's', options: [] }
   for (const own of [{ gateway: true }, { asks: 'action' }, { browser: { kind: 'browser' } }, { networkAccess: { host: 'example.com' } }]) {
     const approval = { ...base, ...own, facts: [{ label: 'File', value: '/etc/x' }] } as unknown as Approval
-    assert.deepEqual(approvalReach(approval, ground), { folders: [], hosts: [], runsOutside: null })
+    assert.deepEqual(approvalReach(approval, ground), { paths: [], hosts: [], runsOutside: null })
   }
 })
 

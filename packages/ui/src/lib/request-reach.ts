@@ -7,7 +7,7 @@ import { approvalReach, outsideProject, sessionKey, type AgentItem, type Approva
 
 import type { AppSnapshot } from '../state/snapshot'
 import { escapeControls } from './escape-controls'
-import { isPathInside, shortPath } from './paths'
+import { shortPath } from './paths'
 import { sanitizeText } from './sanitize'
 
 /** The one phrase for a path the project does not hold. */
@@ -16,7 +16,7 @@ export const OUTSIDE = 'Outside the project'
 export interface RequestReach {
   /** The agent's own filesystem entries, without the ones known to be outside. */
   readonly filesystem: readonly string[]
-  /** Folders outside the project, ready to show. */
+  /** Paths outside the project, ready to show. */
   readonly outside: readonly string[]
   /** The agent's own hosts, then the ones the request names besides. */
   readonly network: readonly string[]
@@ -24,42 +24,30 @@ export interface RequestReach {
   readonly runsOutside: boolean
 }
 
-type Facts = Pick<AppSnapshot, 'sessions' | 'history' | 'workspaces' | 'worktrees' | 'home'>
+type Facts = Pick<AppSnapshot, 'sessions' | 'history' | 'historyIdentity' | 'workspaces' | 'home'>
+
+/** The conversation's own record: the open one, else its row in the desk's index. */
+const conversationOf = (snapshot: Facts, key: SessionKey) => snapshot.sessions.get(key) ??
+  [...snapshot.history, ...snapshot.historyIdentity].find(row => sessionKey(row.runtime, row.id) === key)
+
+export const conversationFolder = (snapshot: Facts, key: SessionKey): string | null => conversationOf(snapshot, key)?.cwd ?? null
 
 /**
- * The folders that are the conversation's project: its own, what is linked into it, and every checkout the desk knows
- * of its repository. A second clone of the same remote is another folder and is not among them.
+ * What counts as the conversation's project: its own folder, what is linked into it, and `checkouts`, every checkout
+ * of its repository as the host lists them for that folder. Never the sidebar's list or the project open in front,
+ * which are about what the person is looking at. Null `checkouts` is a project the desk does not know for certain.
  */
-const groundOf = (snapshot: Facts, key: SessionKey): ReachGround => {
-  const session = snapshot.sessions.get(key)
-  const own = snapshot.history.find(row => sessionKey(row.runtime, row.id) === key)
-  const cwd = session?.cwd ?? own?.cwd ?? null
-  if (!cwd) return { cwd: null, home: snapshot.home || null, roots: [] }
-  const roots = new Set<string>([cwd])
-  const add = (path: string | null | undefined): void => { if (path) roots.add(path) }
-  add((session ?? own)?.folderBinding?.path)
-  session?.settings?.projectRoots?.forEach(add)
-  add(own?.worktree?.path)
-  // The workspace nearest the conversation's folder says which repository that is, where its own row does not.
-  const holding = snapshot.workspaces
-    .filter(one => [one.path, one.realPath, one.checkoutRoot].some(path => path && isPathInside(cwd, path)))
-    .sort((a, b) => b.path.length - a.path.length)
-  const exact = holding.filter(one => one.path === cwd || one.realPath === cwd)
-  exact.forEach(one => { add(one.path); add(one.realPath) })
-  const repository = own?.repo?.root ?? holding.find(one => one.repo)?.repo?.root
-  if (repository) {
-    add(repository)
-    for (const one of snapshot.workspaces) {
-      if (one.repo?.root !== repository) continue
-      // A package opened inside the checkout is covered by the checkout's top.
-      add(one.checkoutRoot ?? one.path)
-      add(one.path)
-      add(one.realPath)
-    }
-    for (const row of snapshot.history) if (row.repo?.root === repository) { add(row.cwd); add(row.worktree?.path) }
+const groundOf = (snapshot: Facts, key: SessionKey, checkouts: readonly string[] | null): ReachGround => {
+  const own = conversationOf(snapshot, key)
+  const home = snapshot.home || null
+  if (!own?.cwd || checkouts === null) return { cwd: own?.cwd ?? null, home, roots: [] }
+  const roots = new Set([own.cwd, ...checkouts, ...snapshot.sessions.get(key)?.settings?.projectRoots ?? []])
+  if (own.folderBinding?.path) roots.add(own.folderBinding.path)
+  // The other spelling of a folder already counted, where the desk has seen it reached through a link.
+  for (const one of snapshot.workspaces) {
+    if (one.realPath && (roots.has(one.path) || roots.has(one.realPath))) roots.add(one.path).add(one.realPath)
   }
-  if (snapshot.worktrees.some(tree => tree.path === repository || tree.path === cwd)) snapshot.worktrees.forEach(tree => add(tree.path))
-  return { cwd, home: snapshot.home || null, roots: [...roots] }
+  return { cwd: own.cwd, home, roots: [...roots] }
 }
 
 const itemOf = (snapshot: Facts, key: SessionKey, approval: Approval): AgentItem | null => {
@@ -75,21 +63,31 @@ const itemOf = (snapshot: Facts, key: SessionKey, approval: Approval): AgentItem
 /** Agent words on the card: invisible characters made visible, then the card's sanitizer. */
 const clean = (entry: string): string => sanitizeText(escapeControls(entry, { keepLayout: false }))
 
+/** A network entry an agent sent, without the user or password it may carry. */
+const hostOnly = (entry: string): string => {
+  if (!entry.includes('@')) return entry
+  const rest = entry.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '')
+  const authority = rest.split(/[/?#]/)[0]!
+  // An `@` further on with a `:` before it is a password with a slash in it.
+  const userinfo = authority.includes('@') || authority.includes(':') ? rest.slice(rest.lastIndexOf('@') + 1) : authority
+  return userinfo.split(/[/?#]/)[0]!
+}
+
 const sameHost = (entry: string, host: string): boolean => {
   const said = entry.toLowerCase()
   return said === host || said.startsWith(`${host}:`)
 }
 
-export const requestReach = (snapshot: Facts, key: SessionKey, approval: Approval): RequestReach => {
-  const ground = groundOf(snapshot, key)
+export const requestReach = (snapshot: Facts, key: SessionKey, approval: Approval, checkouts: readonly string[] | null): RequestReach => {
+  const ground = groundOf(snapshot, key, checkouts)
   const found = approvalReach(approval, ground, itemOf(snapshot, key, approval))
   const sentPaths = approval.type === 'permission' ? approval.filesystem ?? [] : []
-  const sentHosts = approval.type === 'permission' ? approval.network ?? [] : []
+  const sentHosts = (approval.type === 'permission' ? approval.network ?? [] : []).map(hostOnly)
   const far = new Set(sentPaths.filter(path => outsideProject(path, ground)))
   const sent = new Set(sentPaths.map(path => path.replace(/[\\/]+$/, '')))
   return {
     filesystem: sentPaths.filter(path => !far.has(path)).map(clean),
-    outside: [...new Set([...far, ...found.folders.filter(folder => !sent.has(folder))].map(folder => clean(shortPath(folder, ground.home ?? ''))))],
+    outside: [...new Set([...far, ...found.paths.filter(path => !sent.has(path))].map(path => clean(shortPath(path, ground.home ?? ''))))],
     network: [...sentHosts, ...found.hosts.filter(host => !sentHosts.some(entry => sameHost(entry, host)))].map(clean),
     runsOutside: found.runsOutside !== null,
   }

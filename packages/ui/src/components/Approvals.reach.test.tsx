@@ -40,6 +40,11 @@ const session = (over: Partial<Session> = {}): Session => ({ id: SESSION, runtim
 const row = (over: Partial<SessionSummary>): SessionSummary =>
   ({ id: SESSION, runtime: RUNTIME, cwd: TREE, repo: { root: MAIN, worktree: true }, ...over }) as unknown as SessionSummary
 
+/** What the host lists for the conversation's folder: every checkout of its repository. */
+let checkouts: readonly string[] | null
+const checkoutsOf = vi.fn(async (_folder: string) => checkouts)
+beforeEach(() => { checkouts = [MAIN, TREE]; checkoutsOf.mockClear() })
+
 const snapshotOf = (approval: Approval, extra: Partial<AppSnapshot> = {}): AppSnapshot => ({
   ...emptySnapshot(),
   home: HOME,
@@ -54,10 +59,10 @@ const snapshotOf = (approval: Approval, extra: Partial<AppSnapshot> = {}): AppSn
   ...extra,
 })
 
-const mount = (approval: Approval, extra: Partial<AppSnapshot> = {}): string => {
+const mount = async (approval: Approval, extra: Partial<AppSnapshot> = {}): Promise<string> => {
   const snapshot = snapshotOf(approval, extra)
-  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, respondToApproval: vi.fn(async () => undefined) } as unknown as AppStore
-  act(() => {
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, respondToApproval: vi.fn(async () => undefined), checkoutsOf } as unknown as AppStore
+  await act(async () => {
     root.render(
       <StoreProvider store={store}>
         <PaneProvider scope={{ paneId: PANE, view: { kind: 'conversation', session: KEY }, sessionKey: KEY }}>
@@ -82,53 +87,103 @@ const listed = (label: string): string[] => {
 }
 
 describe('an approval that reaches past the project', () => {
-  it('names the folder of a path outside, from the home folder', () => {
-    mount(command('cat ../../outside/notes.txt'))
-    expect(listed('Outside the project')).toEqual(['~/outside'])
+  it('names a path outside itself, from the home folder', async () => {
+    await mount(command('cat ../../outside/notes.txt'))
+    expect(listed('Outside the project')).toEqual(['~/outside/notes.txt'])
   })
 
-  it('names the host of an address, and never its password', () => {
-    const text = mount(command('curl https://jane:hunter2@example.com/a'))
+  it('names the host of an address, and never its password', async () => {
+    const text = await mount(command('curl https://jane:hunter2@example.com/a'))
     expect(listed('Network')).toEqual(['example.com'])
     expect(listed('Network').join()).not.toContain('hunter2')
     expect(text).toContain('Network')
   })
 
-  it('counts the main checkout, its other worktrees and linked folders as the project', () => {
-    mount(command(`cat ${MAIN}/a ${TREE}/b /Users/jane/trees/other/c /Users/jane/linked/d`), {
+  it('counts every checkout of the conversation\u2019s repository and its linked folders, however little the sidebar lists', async () => {
+    await mount(command(`cat ${MAIN}/a ${TREE}/b /Users/jane/trees/other/c /Users/jane/linked/d`), {
       sessions: new Map([[KEY, session({ settings: { cwd: TREE, model: 'm', projectRoots: ['/Users/jane/linked'] } })]]),
-      history: [row({}), row({ id: 'two' as never, cwd: '/Users/jane/trees/other' })],
+      history: [], workspaces: [], worktrees: [],
     })
+    expect(listed('Outside the project')).toEqual(['~/trees/other/c'])
+    checkouts = [MAIN, TREE, '/Users/jane/trees/other']
+    await mount({ ...command(`cat /Users/jane/trees/other/c`), id: 'ask-2' as never })
     expect(listed('Outside the project')).toEqual([])
+    expect(checkoutsOf).toHaveBeenCalledWith(TREE)
   })
 
-  it('says nothing about a request it cannot read, and nothing about staying inside', () => {
-    const text = mount(command('cat notes.txt'))
+  it('takes nothing about the project from the folder open in front', async () => {
+    checkouts = [MAIN]
+    await mount(command('cat /Users/jane/other/a'), {
+      workspace: { path: '/Users/jane/other', name: 'other', lastOpenedAt: 1 } as never,
+      worktrees: [{ path: '/Users/jane/other', isMain: true }, { path: TREE, isMain: false }] as never,
+    })
+    expect(listed('Outside the project')).toEqual(['~/other/a'])
+  })
+
+  it('marks no path while the project is not known, and still names the host', async () => {
+    checkouts = null
+    const text = await mount(command('cat /etc/hosts && curl https://example.com', '/Users/jane/elsewhere'))
+    expect(listed('Outside the project')).toEqual([])
+    expect(listed('Network')).toEqual(['example.com'])
+    expect(text).not.toMatch(/outside/i)
+  })
+
+  it('takes a folder in no repository as the whole project', async () => {
+    checkouts = []
+    await mount(command(`cat ${TREE}/a ${MAIN}/b`))
+    expect(listed('Outside the project')).toEqual(['~/code/widgets/b'])
+  })
+
+  it('shows every host and every folder, also the ones the agent sent', async () => {
+    const hosts = Array.from({ length: 9 }, (_, at) => `h${at}.example.com`)
+    const paths = Array.from({ length: 9 }, (_, at) => `/opt/x${at}`)
+    await mount(ask({ type: 'permission', summary: 'Wider access', network: hosts, filesystem: paths } as never))
+    expect(listed('Network')).toEqual(hosts)
+    expect(listed('Outside the project')).toEqual(paths)
+    await mount(command(`cat ${paths.join(' ')} && curl ${hosts.join(' ')}`))
+    expect(listed('Outside the project')).toEqual(paths)
+    expect(listed('Network')).toEqual(hosts)
+  })
+
+  it('shows only the host of a network entry the agent sent with a user or a password', async () => {
+    const text = await mount(ask({ type: 'permission', summary: 'Wider access', network: ['jane:hunter2@example.com', 'https://jane:pa/ss@example.org/x', 'tok@example.net:8443'] } as never))
+    expect(listed('Network')).toEqual(['example.com', 'example.org', 'example.net:8443'])
+    expect(text).not.toContain('hunter2')
+  })
+
+  it('says nothing about a request it cannot read, and nothing about staying inside', async () => {
+    const text = await mount(command('cat notes.txt'))
     expect(document.querySelector('[data-slot="approval-permission-list"]')).toBeNull()
     expect(text).not.toMatch(/inside|outside|network/i)
   })
 
-  it('marks a command folder outside where the folder is named, once', () => {
-    mount(command('ls', '/Users/jane/elsewhere'))
+  it('marks a command folder outside where the folder is named, once', async () => {
+    await mount(command('ls', '/Users/jane/elsewhere'))
     const meta = document.querySelector('[data-slot="approval-meta"][data-kind="folder"]')
     expect(meta?.textContent).toBe('outside the project, in~/elsewhere')
     expect(listed('Outside the project')).toEqual([])
   })
 
-  it('reads a file tool\u2019s path from the row the request belongs to', () => {
-    mount(ask({ type: 'permission', summary: 'Read ../../outside/notes.txt', itemId: 'call-1' } as never), {
-      sessions: new Map([[KEY, session({ turns: [{ id: 't', items: [{ id: 'call-1', type: 'toolCall', tool: 'Read notes', args: { file_path: '../../outside/notes.txt' }, status: 'inProgress' }] }] as never })]]),
+  it('says a command runs outside also for a permission request that does not carry its line', async () => {
+    const approval = ask({ type: 'permission', asks: 'command', summary: 'Run a long command', cwd: '/Users/jane/elsewhere' } as never)
+    await mount(approval)
+    expect(document.querySelector('[data-slot="approval-meta"][data-kind="folder"]')?.textContent).toBe('outside the project, in~/elsewhere')
+  })
+
+  it('reads a file tool\u2019s path from the row the request belongs to', async () => {
+    await mount(ask({ type: 'permission', summary: 'Read ../../outside/notes.txt', itemId: 'call-1' } as never), {
+      sessions: new Map([[KEY, session({ turns: [{ id: 't', items: [{ id: 'call-1', type: 'toolCall', tool: 'Read notes', source: { kind: 'builtin' }, args: { file_path: '../../outside/notes.txt' }, status: 'inProgress' }] }] as never })]]),
     })
-    expect(listed('Outside the project')).toEqual(['~/outside'])
+    expect(listed('Outside the project')).toEqual(['~/outside/notes.txt'])
   })
 
-  it('names the folders of a file change', () => {
-    mount(ask({ type: 'fileChange', changes: [{ path: '/opt/x/a.txt', kind: { type: 'add' }, diff: '' }] } as never))
-    expect(listed('Outside the project')).toEqual(['/opt/x'])
+  it('names the files of a file change', async () => {
+    await mount(ask({ type: 'fileChange', changes: [{ path: '/opt/x/a.txt', kind: { type: 'add' }, diff: '' }] } as never))
+    expect(listed('Outside the project')).toEqual(['/opt/x/a.txt'])
   })
 
-  it('says a path or a host the agent sent once, and moves an outside one under its own label', () => {
-    mount(ask({
+  it('says a path or a host the agent sent once, and moves an outside one under its own label', async () => {
+    await mount(ask({
       type: 'permission', summary: 'Wider access',
       filesystem: ['/opt/x', `${TREE}/out`, 'all files'], network: ['example.com:8443', 'Network access'],
     } as never))
@@ -137,33 +192,34 @@ describe('an approval that reaches past the project', () => {
     expect(listed('Network')).toEqual(['example.com:8443', 'Network access'])
   })
 
-  it('does not repeat a host the agent sent when the line names it too', () => {
-    mount(ask({ type: 'permission', asks: 'command', summary: 'Run', command: 'curl https://example.com', cwd: TREE, network: ['example.com'] } as never))
+  it('does not repeat a host the agent sent when the line names it too', async () => {
+    await mount(ask({ type: 'permission', asks: 'command', summary: 'Run', command: 'curl https://example.com', cwd: TREE, network: ['example.com'] } as never))
     expect(listed('Network')).toEqual(['example.com'])
   })
 
-  it('shows control and direction characters of a hostile path as escapes', () => {
-    mount(command('cat "/tmp/a\u202eb\u0007/c"'))
+  it('shows control and direction characters of a hostile path as escapes', async () => {
+    await mount(command('cat "/tmp/a\u202eb\u0007/c"'))
     const [shown] = listed('Outside the project')
     expect(shown).not.toMatch(/[\u202e\u0007]/)
     expect(shown).toContain('/tmp/a')
   })
 
-  it('names the first few of many, and counts the rest', () => {
-    mount(command(`cat ${Array.from({ length: 9 }, (_, at) => `/opt/x${at}/a`).join(' ')}`))
-    expect(listed('Outside the project')).toHaveLength(7)
-    expect(listed('Outside the project').at(-1)).toBe('and 3 more')
-  })
-
-  it('marks nothing when the conversation\u2019s folder is not known', () => {
-    mount(command('cat /etc/hosts'), { sessions: new Map(), history: [] })
+  it('marks nothing when the conversation\u2019s folder is not known', async () => {
+    await mount(command('cat /etc/hosts'), { sessions: new Map(), history: [] })
     expect(listed('Outside the project')).toEqual([])
   })
 
-  it('gives the Needs-you row the same marks', () => {
-    const approval = command('curl -o /opt/x/a https://example.com', '/Users/jane/elsewhere')
-    const detail = approvalDoor(approval, null, requestReach(snapshotOf(approval), KEY, approval)).detail
-    expect(detail.lists).toEqual([{ label: 'Outside the project', items: ['/opt/x'] }, { label: 'Network', items: ['example.com'] }])
-    expect(detail.folderOutside).toBe(true)
+  it('gives the Needs-you row the same marks as the card', async () => {
+    const project = [MAIN, TREE]
+    const line = command('rm -rf /Users/jane/elsewhere && curl https://example.com', '/Users/jane/elsewhere')
+    const asked = ask({ type: 'permission', asks: 'command', summary: 'Run', command: 'rm -rf /Users/jane/elsewhere && curl https://example.com', cwd: '/Users/jane/elsewhere' } as never)
+    for (const approval of [line, asked]) {
+      await mount(approval)
+      const onCard = { outside: listed('Outside the project'), network: listed('Network'), folder: document.querySelector('[data-slot="approval-meta"][data-kind="folder"]')?.textContent }
+      const detail = approvalDoor(approval, null, requestReach(snapshotOf(approval), KEY, approval, project)).detail
+      expect(detail.lists).toEqual([{ label: 'Outside the project', items: onCard.outside }, { label: 'Network', items: onCard.network }])
+      expect(onCard.folder).toBe('outside the project, in~/elsewhere')
+      expect(detail).toMatchObject({ folder: '/Users/jane/elsewhere', folderOutside: true })
+    }
   })
 })

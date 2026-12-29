@@ -198,7 +198,9 @@ const detailOf = (approval: Exclude<Approval, { type: 'userInput' | 'elicitation
     ...(approval.type === 'command' ? { code: approval.kind === 'stdin' ? terminalInputShown(approval.input ?? '') : approval.command } : {}),
     ...(approval.type === 'permission' && approval.asks === 'tool' ? { code: approval.facts?.map(fact => `${fact.label}: ${fact.value}`).join('\n') } : {}),
     ...(approval.type === 'command' ? { folder: approval.cwd } : {}),
-    ...(approval.type === 'command' && reach?.runsOutside ? { folderOutside: true as const } : {}),
+    // A permission request for a command says where it runs when that is outside, as its card does.
+    ...(approval.type === 'permission' && approval.cwd && reach?.runsOutside ? { folder: approval.cwd } : {}),
+    ...(reach?.runsOutside ? { folderOutside: true as const } : {}),
     ...(approval.type === 'command' && approval.kind === 'stdin' ? { inputTo: { command: approval.command } } : {}),
     ...(approval.reason ? { reason: approval.reason } : {}),
     ...(lists.some((one) => one.items.length > 0) ? { lists: lists.filter((one) => one.items.length > 0) } : {}),

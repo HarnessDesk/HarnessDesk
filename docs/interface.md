@@ -2365,22 +2365,36 @@ Escape, Tab or a click outside leave it on the picker.
   carries its command and says nothing of the sandbox, escalation, permissions
   or full access); **Grant additional access?** is kept for a request that
   widens, or might widen, what the agent may do.
-- A request that names a folder outside the conversation's project lists it under
-  **Outside the project**, and one that names a network address lists the host
-  under **Network**; a command whose own folder is outside reads **outside the
-  project, in**. The card in the conversation and in the Team's Chat and the
-  Needs-you row mark the same things; the phone does not. **A card without these
-  marks promises nothing**: a program can reach any file or host its line never
-  names. What is read is the text of the request: the paths of a file change or
-  a file tool, the folder a command runs in, and in a command line (a shell
-  wrapper's script too) words that are an absolute, `~` or `..` path, or an
-  `http`, `https`, `ssh`, `git` or `ftp` address. A host written without a
-  scheme counts only after `curl`, `wget`, `ssh`, `sftp`, `scp`, `rsync` or
-  `git` where it cannot be a file name. A word the shell has still to work out
-  (`$HOME/x`) is not read. Nothing is run or looked up on disk. The project is
-  the conversation's folder, its repository's main checkout and worktrees, and
-  the folders linked into it; `/dev/null` and its like are not marked. A user
-  name or password in an address is never shown in a mark.
+- A request that reaches a path outside the conversation's project lists the
+  path under **Outside the project**, and one that reaches a network host lists
+  the host under **Network**. A command whose own folder is outside reads
+  **outside the project, in**. Every path and host is shown, none counted away.
+  The card in the conversation and in the Team's Chat and the Needs-you row
+  mark the same things; the phone does not. **No mark says nothing**: a card
+  without these lists may reach any file or host.
+  What is read:
+  - the files of a file change, the path a file tool is given, the address a
+    fetch tool is given, and the folder a command runs in;
+  - in a command line, only what a known program certainly does with its words:
+    the target of `>`, `>>` or `<`; the operands of `cat`, `head`, `tail`,
+    `less`, `ls`, `cp`, `mv`, `rm`, `rmdir`, `mkdir`, `touch`, `tee`, `ln`,
+    `chmod`, `chown`, `open`, `stat` and `du`; the address `curl` or `wget` is
+    given, the one `git` clones, fetches, pulls, pushes, lists or adds as a
+    remote, and the host of `ssh`, `scp`, `sftp` and `rsync`.
+
+  Every other program gets no mark whatever its words look like, among them
+  `grep`, `sed`, `awk`, `docker`, `gh`, `npm` and `python`. An option the desk
+  does not know the shape of leaves that whole command unmarked. `sudo`, `env`,
+  a `NAME=` prefix and a shell's `-c` script are looked through. A plain
+  `cd folder` moves where later relative paths start; after one that cannot be
+  read for certain, only absolute paths are marked. A word the shell has still
+  to work out (`$HOME/x`) is not read, nor is a line over 16,384 characters.
+  This machine (`localhost`, `127.0.0.0/8`, `::1`, `0.0.0.0`) is not the
+  network. A host is shown as the URL parser gives it (`xn--` for other
+  alphabets), never with a user or password, and an address with an `@` after
+  its host is left unmarked. The project is the conversation's folder, every
+  checkout of its repository and the folders linked into it. While the desk
+  cannot say which checkouts those are, no path is marked.
 - A request comes up by itself, and its answers can move, so **an answer takes no
   press of the pointer until it has stood where it is for 0.6 seconds**, counted
   from when it is on the screen. A press already on its way to what stood there,

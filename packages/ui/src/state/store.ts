@@ -11306,6 +11306,15 @@ export class AppStore {
 
   #worktreeReads = 0
 
+  /**
+   * The folders of every checkout of the repository `folder` is in, for reading only: nothing here is kept. Empty is a
+   * folder in no repository; null is a host that could not say.
+   */
+  async checkoutsOf(folder: string): Promise<readonly string[] | null> {
+    const listed = await this.transport.request('worktree/list', { root: folder }).catch(() => null)
+    return listed?.map(tree => tree.path) ?? null
+  }
+
   async loadWorktrees(): Promise<void> {
     const read = ++this.#worktreeReads
     const workspace = this.#snapshot.workspace

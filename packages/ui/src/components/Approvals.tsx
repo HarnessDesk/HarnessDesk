@@ -13,6 +13,7 @@ import { boardToolLabel, boardToolNamedBy, boardToolNote, boardToolPlacement, of
 import { folderShown } from '../lib/projects'
 import { relativeTo } from '../lib/paths'
 import { OUTSIDE, requestReach, type RequestReach } from '../lib/request-reach'
+import { useProjectCheckouts } from '../state/project-checkouts'
 import { AlertIcon, CheckAllIcon, CheckIcon, CrossIcon, FileIcon, PaperclipIcon } from './Icons'
 import {
   ApprovalChoiceHint,
@@ -87,21 +88,17 @@ const FolderMeta = ({ cwd, home, project, outside }: { cwd: string; home: string
   </ApprovalMeta>
 )
 
-/** How many folders or hosts a card names before it counts the rest. */
-const REACH_LISTED = 6
-
-/** One of the card's labelled lists: folders or hosts the request covers. Nothing for an empty one. */
+/** One of the card's labelled lists: paths or hosts the request covers, every one of them. Nothing for an empty one. */
 const ReachList = ({ label, entries }: { label: string; entries: readonly string[] }) => entries.length === 0 ? null : (
   <>
     <Text role="muted" as="div">{label}</Text>
     <ApprovalPermissionList>
-      {entries.slice(0, REACH_LISTED).map((entry) => <li key={entry}>{entry}</li>)}
-      {entries.length > REACH_LISTED && <li key="">and {entries.length - REACH_LISTED} more</li>}
+      {entries.map((entry, at) => <li key={`${at} ${entry}`}>{entry}</li>)}
     </ApprovalPermissionList>
   </>
 )
 
-/** What the request names outside the project and on the network. An absent list promises nothing. */
+/** What the request names outside the project and on the network. An absent list says nothing. */
 const ReachRows = ({ reach }: { reach: RequestReach }) => (
   <>
     <ReachList label={OUTSIDE} entries={reach.outside} />
@@ -242,7 +239,9 @@ const PermissionBody = ({ approval, hideSummary = false, sentences, home, projec
     {!hideSummary && approval.asks !== 'action' && !approval.facts?.length && !approval.browser && !(line !== undefined && repeatsLine(approval.summary, line)) &&
       <ApprovalReason className={styles.reason}>{permissionSummary(approval.summary, sentences)}</ApprovalReason>}
     {line !== undefined && <PermissionCommand line={line} />}
-    {line !== undefined && approval.cwd && <FolderMeta cwd={approval.cwd} home={home} project={project} outside={reach.runsOutside} />}
+    {/* A folder outside is said also where the line itself was too long to be carried. */}
+    {approval.asks === 'command' && approval.cwd && (line !== undefined || reach.runsOutside) &&
+      <FolderMeta cwd={approval.cwd} home={home} project={project} outside={reach.runsOutside} />}
     {/* Why the agent is asking, when it said. The summary is the tool it wants
         to run; a decision needs the sentence under it — "the file is outside
         the workspace" is the part that answers allow or reject. */}
@@ -259,14 +258,7 @@ const PermissionBody = ({ approval, hideSummary = false, sentences, home, projec
       return <ApprovalMeta key={key} label={label} title={value} wrap>{value}</ApprovalMeta>
     })}
     {approval.reason && <ApprovalReason className={styles.reason}>{sanitizeText(approval.reason)}</ApprovalReason>}
-    {reach.filesystem.length > 0 && (
-      <>
-        <Text role="muted" as="div">Filesystem</Text>
-        <ApprovalPermissionList>
-          {reach.filesystem.map((path) => <li key={path}>{path}</li>)}
-        </ApprovalPermissionList>
-      </>
-    )}
+    <ReachList label="Filesystem" entries={reach.filesystem} />
     <ReachRows reach={reach} />
   </>
 }
@@ -469,9 +461,11 @@ const ApprovalCard = ({ placement, takeFocus, requester, mine, focused, typedThr
     : approval?.type === 'permission' && (approval.facts?.length || approval.browser) ? permissionTitle(approval, folder, sentences)
     : approval?.type === 'command' ? commandTitle(approval) : approval ? TITLES[approval.type] : ''
   // Read once per request and per change to what the desk knows of the project, not at every key typed on the card.
+  const checkoutsOf = useProjectCheckouts(snapshot, request ? [request] : [])
+  const checkouts = request ? checkoutsOf(request) : null
   const reach = useMemo(
-    () => request ? requestReach(snapshot, request.key, request.approval) : null,
-    [request, snapshot.sessions, snapshot.history, snapshot.workspaces, snapshot.worktrees, snapshot.home],
+    () => request ? requestReach(snapshot, request.key, request.approval, checkouts) : null,
+    [request, checkouts, snapshot.sessions, snapshot.history, snapshot.historyIdentity, snapshot.workspaces, snapshot.home],
   )
   const [answerDraft, pendingAnswer] = useAnswerDraft(request)
   const { answers, typed, attachments, reading, submitting } = pendingAnswer
