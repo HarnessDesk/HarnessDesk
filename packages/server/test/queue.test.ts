@@ -1078,6 +1078,26 @@ test('Send now keeps its choice while reopening a conversation', async t => {
   assert.deepEqual(queueOf(client)?.messages.map(text), ['Second choice'])
 })
 
+// The composer's send button says this before the press: how many wait before it, and that nothing goes yet.
+test('a message sent from the window to a held queue waits behind the others, and lets none of them go', async (t) => {
+  const harness = await start()
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  const { session, live } = await busySession(client, harness)
+  await queueTwo(client, session.id)
+  await live.interrupt()
+  await client.until(() => queueOf(client)?.status === 'paused')
+
+  const answer = await client.call('turn/queue', { runtime: FAKE_RUNTIME_ID, sessionId: session.id, input: [{ type: 'text', text: 'fourth' }] }) as { sent: boolean }
+  assert.equal(answer.sent, false)
+  await client.until(() => queueOf(client)?.messages.length === 3)
+  await new Promise(resolve => setTimeout(resolve, 50))
+  assert.equal(queueOf(client)?.status, 'paused')
+  assert.deepEqual(queueOf(client)?.messages.map(text), ['second', 'third', 'fourth'])
+  assert.deepEqual(prompts(harness, session.id), ['the first thing'])
+})
+
 test('“Send now” on a held queue sends that message first and lets the rest follow', async (t) => {
   const harness = await start()
   t.after(() => stop(harness))

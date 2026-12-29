@@ -1453,3 +1453,35 @@ test('an abandoned-card Seat that never took a prompt keeps its conversation, wh
   await d.host.call('turn/send', { runtime: d.runtime.info.id, sessionId: d.record.session.id, input: [{ type: 'text', text: 'Carry on' }] })
   assert.ok(d.runtime.prompted.has(String(d.record.session.id)), 'a send after the abandon still reaches the conversation')
 })
+
+test('a Seat that rested comes back on the picks its conversation had (D118)', async (t) => {
+  const d = await seated(t)
+  // Set in the conversation itself, as a choice made inside the agent is: nothing of it is in the desk's file.
+  await d.record.live!.setOption('model', 'fake-2')
+  await d.finish()
+  await until(() => d.record.live === null)
+  // The agent comes back with a handle of its own making, as after its process was stopped.
+  d.runtime.sessions.delete(d.seat.session.sessionId as never)
+  await d.host.call('team/post', { room: d.goal.id, text: 'Follow up.' })
+  await until(() => d.record.live !== null)
+  assert.equal(d.record.live!.options().find(option => option.id === 'model')?.currentValue, 'fake-2')
+})
+
+test('a rested Seat under a ceiling does not get back a pick past it, and gets back its other picks (D118)', async (t) => {
+  // The ceiling's own setting: the model stays the first one.
+  const runtime = new IdleRuntime({ capabilities: { nativeServerSelection: true } })
+  ;(runtime as { info: typeof runtime.info }).info = { ...runtime.info, ceilings: { read: { settings: [{ option: 'model', value: 'fake-1' }], how: 'A sandbox' } } }
+  const d = await seated(t, runtime, 25, [])
+  assert.equal(d.seat.standing?.kind, 'ceiling')
+  // Set in the conversation itself, past the desk's own door.
+  await d.record.live!.setOption('model', 'fake-2')
+  await d.record.live!.setOption('tone', 'cheerful')
+  await d.finish()
+  await until(() => d.record.live === null)
+  d.runtime.sessions.delete(d.seat.session.sessionId as never)
+  await d.host.call('team/post', { room: d.goal.id, text: 'Follow up.' })
+  await until(() => d.record.live !== null)
+  const now = (id: string) => d.record.live!.options().find(option => option.id === id)?.currentValue
+  assert.equal(now('model'), 'fake-1', 'the ceiling names this one: the pick past it is not put back')
+  assert.equal(now('tone'), 'cheerful', 'another control of the same seat is')
+})

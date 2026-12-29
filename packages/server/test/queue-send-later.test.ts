@@ -200,22 +200,21 @@ test('deleting the conversation takes its timed messages and their alarm with it
   assert.equal(harness.host.sendLaterAt, null)
 })
 
-test('the queue lives in memory: a timed message does not survive a host restart', async (t) => {
+test('a stopped host keeps no alarm, and the next one sets it again', async (t) => {
   const first = await start()
   const client = await Client.connect(first.server)
   const session = (await client.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: WORK } })) as Session
-  await client.call('turn/queue', {
-    runtime: FAKE_RUNTIME_ID, sessionId: session.id, input: [{ type: 'text', text: 'while closed' }], sendAt: Date.now() + 60_000,
-  })
-  assert.notEqual(first.host.sendLaterAt, null)
+  const sendAt = Date.now() + HOUR
+  await client.call('turn/queue', { runtime: FAKE_RUNTIME_ID, sessionId: session.id, input: words('for later'), sendAt })
+  assert.equal(first.host.sendLaterAt, sendAt)
   client.close()
   await halt(first)
-  assert.equal(first.host.sendLaterAt, null, 'a stopped host keeps no alarm')
+  assert.equal(first.host.sendLaterAt, null)
 
   const second = await start({}, first.stateDir)
   t.after(() => stop(second))
-  assert.deepEqual(second.host.registry.queues(), [])
-  assert.equal(second.host.sendLaterAt, null)
+  assert.deepEqual(second.host.registry.queues().map(({ queue }) => queue.messages.map(text)), [['for later']])
+  assert.equal(second.host.sendLaterAt, sendAt)
 })
 
 test('the alarm rings once for the earliest time ahead, and can be cleared', (t) => {

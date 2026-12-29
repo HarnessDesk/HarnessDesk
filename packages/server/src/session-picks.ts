@@ -3,8 +3,8 @@ import { HOST_APPROVALS_OPTION_ID, type RuntimeId, type SessionId } from '@harne
 import { HomeFileReadError, readSavedFile, savedRecord, writeHomeFile } from './home-file.js'
 
 /**
- * The model and effort a conversation last ran a turn on, and the host's own
- * Approvals choice it was last set to.
+ * The model, effort and permission mode a conversation was last on, and the
+ * host's own Approvals choice it was last set to.
  *
  * An agent that reopens a conversation after the app restarts answers with its
  * own current default, not with what the conversation was on: a chat that ran
@@ -42,13 +42,16 @@ export const withApprovalsPick = (entry: SessionPicksEntry | null, value: string
   return { picks: value === null ? picks : { ...picks, [HOST_APPROVALS_OPTION_ID]: value }, labels, ...(categories ? { categories } : {}) }
 }
 
+/** What a kept pick is of. `mode` is the agent's own permission mode, kept so that a restart cannot bring a conversation back wider than it was left (D118). */
+export type PickCategory = 'model' | 'thought_level' | 'mode'
+
 export interface SessionPicksEntry {
   /** Option id to the value the last turn ran on. */
   readonly picks: Readonly<Record<string, string>>
   /** The words the person saw for each value, for saying one is gone. */
   readonly labels: Readonly<Record<string, string>>
   /** Semantic identity survives an agent renaming or removing the control. */
-  readonly categories?: Readonly<Record<string, 'model' | 'thought_level'>>
+  readonly categories?: Readonly<Record<string, PickCategory>>
 }
 
 interface Entry extends SessionPicksEntry {
@@ -103,7 +106,7 @@ export class SessionPicks {
         // Chosen or let go of since, while the file could not be read: the later one stands.
         if (this.#entries.has(key) || this.#gone.has(key)) continue
         this.#entries.set(key, { picks: entry.picks, labels: entry.labels,
-          ...(isStrings(entry.categories) ? { categories: Object.fromEntries(Object.entries(entry.categories).filter((pair): pair is [string, 'model' | 'thought_level'] => pair[1] === 'model' || pair[1] === 'thought_level')) } : {}) })
+          ...(isStrings(entry.categories) ? { categories: Object.fromEntries(Object.entries(entry.categories).filter((pair): pair is [string, PickCategory] => pair[1] === 'model' || pair[1] === 'thought_level' || pair[1] === 'mode')) } : {}) })
       }
       this.#gone.clear()
       this.#loaded = true

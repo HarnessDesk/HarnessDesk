@@ -4,7 +4,7 @@ import { fromB64u, sealPushJson } from '@harnessdesk/crypto'
 import type { AgentEvent, Approval, HarnessDeskAccountStatus, LeadInbox, LeadInboxItem, PhoneAlertsReason, PhoneAlertsReport, PhoneCardNote } from '@harnessdesk/protocol'
 import type { Device } from '@harnessdesk/phone-link'
 import { accountRefusalStatus, type PhonePushStatus, type SealedPhonePush } from './harnessdesk-account.js'
-import { scrub } from './phone-redact.js'
+import { scrub, scrubStrict } from './phone-redact.js'
 import { phoneApprovalId } from './phone-thread.js'
 import type { PhoneDone } from './phone-done.js'
 
@@ -101,7 +101,7 @@ export const pushCollapse = (ref: string): string => createHash('sha256').update
 /** What one open approval asks for, in one line the phone can show. Agent text, so it is scrubbed. */
 export const approvalLine = (approval: Approval): string => {
   switch (approval.type) {
-    case 'command': return approval.kind === 'stdin' ? `Asks to send input to ${scrub(approval.command, 200)}` : `Asks to run ${scrub(approval.command, 200)}`
+    case 'command': return approval.kind === 'stdin' ? `Asks to send input to ${scrubStrict(approval.command, 200)}` : `Asks to run ${scrubStrict(approval.command, 200)}`
     case 'fileChange': {
       const files = approval.changes.length
       const name = files === 1 ? approval.changes[0]!.path.split(/[\\/]/).filter(Boolean).pop() : undefined

@@ -457,7 +457,7 @@ sample.
   due before then and holds only itself, and one host timer rings for the
   earliest such time, looking at the wall clock at least once a minute so a
   sleeping computer sends it on waking. Until it is due it is not work: it
-  keeps no runtime or handle open. Like a queue that is not held, it lives in memory (`docs/message-queue.md`). Like approvals, it sits beside the session rather than
+  keeps no runtime or handle open. It is kept on disk with its conversation, and a start sets the timer again (`docs/message-queue.md`). Like approvals, it sits beside the session rather than
   inside it, so an adapter re-emitting a whole `Session` cannot erase it.
 - **Folder identity reads** (`path-identity.ts`) — Goal and room lists,
   subscription filters, session-history merging, lane scans and event folding
@@ -1579,9 +1579,20 @@ at most 2 seconds only for the first. A phone start is cautious: a
 recommendation the runtime marks as widening (high risk, or elevated such as an
 automatic approver), like a saved default so marked, gives way to the first
 ordinary choice, and the control is offered on that value; an agent that offers
-none for a control it opens on a widening choice is refused. A start may carry
-`permissions` for those controls on the default agent only, and what it picks
-there stands; a pick that is not offered there, or is high-risk, is refused. Project names resolve
+none for a control it opens on a widening choice is refused. For any other agent
+the device asks `workspace/agent/models` (Run) when the person picks it, with
+the project if there is one. That starts the agent, one read at a time for each,
+and answers its row and its own `startDefaults`, read as a start reads them:
+from the agent now, in the folder the session would open in. After 2 seconds
+the answer is `loading`, and the next ask joins the same read. An agent that
+waits for a sign-in is not started and says so. A start may carry
+`permissions` for the controls of the agent it names, and what it picks
+there stands; a pick that agent does not offer, or that is high-risk, is
+refused before a worktree or a session is made. A start in a new worktree is
+worked out twice: first in the project's own folder, where whatever is refused
+is refused before there is a worktree, then in the worktree, where a control on
+which the agent may do more than in the project is put on the project's value
+(`asInProject`). One that cannot be ends the start with the reason. Project names resolve
 only to admitted folders, and ambiguous names are refused. Archived sessions
 are readable. The four Run methods `workspace/session/rename`,
 `workspace/session/archive`, `workspace/session/pin` and `workspace/session/delete`

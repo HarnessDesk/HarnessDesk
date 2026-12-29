@@ -54,7 +54,7 @@ export const gitMethods = {
 
   'git/checkout': async (ctx, params) => {
     const root = await ctx.workspaces.confineGitRoot(params.root)
-    await gitOps.checkout(root, params.branch, { ...(params.create ? { create: true } : {}) })
+    await gitOps.checkout(root, params.branch, { ...(params.create ? { create: true } : {}), ...(params.leave ? { leave: params.leave } : {}) })
     return { branch: params.branch }
   },
 
@@ -87,7 +87,7 @@ export const gitMethods = {
   'git/createBranch': async (ctx, params) => {
     const root = await ctx.workspaces.confineGitRoot(params.root)
     // A refused checkout must leave the new branch name available for a retry.
-    if (params.checkout) await gitOps.checkout(root, params.name, { create: true, at: params.at })
+    if (params.checkout) await gitOps.checkout(root, params.name, { create: true, at: params.at, ...(params.leave ? { leave: params.leave } : {}) })
     else await gitHistory.createBranch(root, params.name, params.at)
     return { branch: params.name }
   },
@@ -131,7 +131,7 @@ export const gitMethods = {
     // The same dirty-tree refusal every checkout gets: carrying edits
     // onto a detached head silently is the worse surprise.
     await gitOps.assertCleanTree(root)
-    await gitActions.checkoutCommit(root, params.sha)
+    await gitActions.checkoutCommit(root, params.sha, params.leave)
     return null
   },
 
@@ -172,10 +172,10 @@ export const gitMethods = {
   },
 
   'git/stashApply': async (ctx, params) =>
-    gitActions.stashApply(await ctx.workspaces.confineGitRoot(params.root), params.ref, params.pop === true),
+    gitActions.stashApply(await ctx.workspaces.confineGitRoot(params.root), params.ref, params.pop === true, params.sha),
 
   'git/stashDrop': async (ctx, params) => {
-    await gitActions.stashDrop(await ctx.workspaces.confineGitRoot(params.root), params.ref)
+    await gitActions.stashDrop(await ctx.workspaces.confineGitRoot(params.root), params.ref, params.sha)
     return null
   },
 

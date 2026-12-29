@@ -3,7 +3,7 @@ import type { RunTimelineInput } from './run-timeline'
 import { sanitizeText } from './sanitize'
 import { recordedRoundLimit } from '@harnessdesk/client/views'
 
-export { reviewRound, recordedRoundLimit, roundWords } from '@harnessdesk/client/views'
+export { reviewRound, recordedRoundLimit, roundWords, runRound } from '@harnessdesk/client/views'
 export const teamRunFacts = (input: RunTimelineInput) => {
   const execution = input.execution
   const budget = execution.findings?.budget
