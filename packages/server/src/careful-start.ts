@@ -61,7 +61,8 @@ const permits = (option: ConfigOption): boolean => option.category === '_permiss
 /**
  * A start in a new worktree, held to `project`: what the agent answered the same start in the project's own folder. A worktree is a new folder,
  * cut from the default branch, so a setting the project keeps for itself may not be in it. A control that would let the
- * agent do more is put on the project's value, and one that cannot be ends the start. What is more careful in the worktree stays.
+ * agent do more is put on the project's value, and one that cannot be ends the start. What is more careful in the worktree stays. A permission
+ * only the worktree has compares with nothing: it ends the start too, unless it stands on its own most careful choice.
  */
 export const asInProject = async (project: readonly ConfigOption[], values: Readonly<Record<string, OptionValue>>, here: readonly ConfigOption[],
   read: (values: Readonly<Record<string, OptionValue>>) => Promise<readonly ConfigOption[]>): Promise<{ readonly values: Readonly<Record<string, OptionValue>>; readonly options: readonly ConfigOption[] }> => {
@@ -70,11 +71,13 @@ export const asInProject = async (project: readonly ConfigOption[], values: Read
   for (;;) {
     const loose = freer(project, options), gone = project.find(option => permits(option) && !findOption(options, option.id))
     if (gone) throw notAsInProject(gone)
+    const added = options.find(option => permits(option) && !findOption(project, option.id) && !(option.type === 'select' && option.carefulOrder?.[0] === option.currentValue))
+    if (added) throw notInProject(added)
     if (loose.length === 0) return { values: held, options }
     for (const option of loose) {
       const was = findOption(project, option.id)
       // Already on it, and it lets the agent do more there; or put on it, and not taken.
-      if (!was || option.currentValue === was.currentValue || held[option.id] === was.currentValue || refuseOptionValue(option, was.currentValue) !== null) throw notAsInProject(was ?? option)
+      if (!was || option.currentValue === was.currentValue || held[option.id] === was.currentValue || refuseOptionValue(option, was.currentValue) !== null) throw was ? notAsInProject(was) : notInProject(option)
       held = { ...held, [option.id]: was.currentValue }
     }
     options = await read(held)
@@ -82,6 +85,8 @@ export const asInProject = async (project: readonly ConfigOption[], values: Read
 }
 const notAsInProject = (option: ConfigOption): StartRefused =>
   new StartRefused(`${option.label.slice(0, 40)} cannot be on “${called(option, option.currentValue)}” in a new worktree, as it is in the project.`)
+const notInProject = (option: ConfigOption): StartRefused =>
+  new StartRefused(`${option.label.slice(0, 40)} is on “${called(option, option.currentValue)}” in a new worktree, and the project has no such setting to go by.`)
 
 /** What the start worked out, with what was asked for by name on top. */
 export const settledWith = (settled: readonly ConfigOption[], picks: readonly { readonly option: string; readonly value: OptionValue }[]): readonly ConfigOption[] => settled.map(option => {
