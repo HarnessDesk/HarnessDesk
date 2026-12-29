@@ -160,15 +160,15 @@ test('everything the person wrote is theirs to read, except keys, addresses and 
 
 test('the person’s own words say a place on this computer from the project, or by its last name, and no more', async () => {
   for (const [text, shown] of [
-    [`Look in ${CWD}/src/app.ts`, 'Look in src/app.ts'], ['/Users/someone/else/file.txt is wrong', '…/file.txt is wrong'], ['see /home/jane/.ssh/id_rsa', 'see …/id_rsa'],
+    [`Look in ${CWD}/src/app.ts`, 'Look in src/app.ts'], ['/Users/someone/else/file.txt is wrong', '…/file.txt is wrong'], ['see /home/jane/.ssh/id_rsa', 'see …'],
     ['~/notes/today.md and ~/.zshrc', '…/today.md and …/.zshrc'], ['C:\\Users\\Jane\\notes.txt', '…/notes.txt'], ['log: /var/log/system.log:12', 'log: …/system.log:12'], ['(/tmp/build/out.txt)', '(…/out.txt)'],
-    ['/private/etc/hosts, /etc/hosts and /opt/tools/bin/x', '…/hosts, …/hosts and …/x'], ['`/Volumes/Work/client/plan.md`', '`…/plan.md`'], ['```\ncat /usr/local/etc/app.conf\n```', '```\ncat …/app.conf\n```'],
+    ['/private/etc/hosts, /etc/hosts and /opt/tools/bin/x', '/private/etc/hosts, /etc/hosts and …'], ['`/Volumes/Work/client/plan.md`', '`…/plan.md`'], ['```\ncat /usr/local/etc/app.conf\n```', '```\ncat /usr/local/etc/app.conf\n```'],
     ['[open](/v1/orders/1)', '[open](…)'], ['![shot](/shots/one/two.png)', '![shot](…)'], ['/v1/orders/../../etc/passwd', '…'], ['/v1/orders/./x', '…'], ['/v1/a%2Fb/c', '…'],
     // Two paths written as one, a drive as a folder, and a route that carries a file's place.
     ['docker run -v /data-app/src:/Users/someone/shop x', 'docker run -v … x'], ['/c/Users/Jane/notes.txt', '…'], [`GET /files${CWD}/a.ts 200`, 'GET … 200'],
     [`GET /v1/open?file=${CWD}/a.ts 200`, 'GET /v1/open?… 200'],
     // The home folder and a real folder of this computer, whatever it is.
-    [`${homedir()}/x/y`, '…/y'], [homedir(), '…'],
+    [`${homedir()}/x/y`, '…'], [homedir(), '…'],
   ] as const) assert.equal(await mine(text), shown, text)
   // Folders no list knows: the project's, the main checkout's and the home's, wherever they are.
   const placed = { home: '/deskhome/jane', summary: () => ({ repo: { root: '/repos/shop' } }) as never, read: async () => ({ id: SID, runtime: RT, title: '', cwd: '/checkouts/shop', status: { type: 'idle' }, createdAt: 1, updatedAt: 1, itemsLoaded: true,
@@ -270,16 +270,16 @@ test('a message is cleaned once, and again when its words, the project’s folde
   // A folder of that name appeared, as a volume does; and stays one of this computer's when it is gone.
   read()
   present.add('/pages')
-  assert.deepEqual([read(), cleaned], ['GET /v1/orders/7 and …/a', 6])
+  assert.deepEqual([read(), cleaned], ['GET /v1/orders/7 and …', 6])
   present.clear()
-  assert.equal(read(), 'GET /v1/orders/7 and …/a')
+  assert.equal(read(), 'GET /v1/orders/7 and …')
   // Seen by another message first.
   const other = {}, words = 'GET /shelves/1'
   assert.equal(cleanedOnce(other, how, words, [], lstat).markdown, words)
   present.add('/shelves')
   scrubWords(words, [], lstat)
   present.clear()
-  assert.equal(cleanedOnce(other, how, words, [], lstat).markdown, 'GET …/1')
+  assert.equal(cleanedOnce(other, how, words, [], lstat).markdown, 'GET …')
 })
 
 test('a long conversation is not cleaned anew at every read, and reads the same', async () => {

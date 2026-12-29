@@ -16,12 +16,12 @@ for (const route of ['/v2/headers', 'GET /api/users', '/v1/orders/42', 'POST /v1
 }
 
 for (const [name, source, baseline] of [
-  ['temporary root', '`/tmp/g`', '`…/g`'],
-  ['user root', '`/Users/jane/notes`', '`…/notes`'],
+  ['temporary root', '`/tmp/g`', '`…`'],
+  ['user root', '`/Users/jane/notes`', '`…`'],
   ['home folder of a user', '`/Users/someone`', '`…`'],
   ['project path', '`/checkout/demo/new/file`', '`new/file`'],
   ['main checkout path', '`/repos/demo/new/file`', '`…/new/file`'],
-  ['home path', '`/deskhome/jane/new/file`', '`…/file`'],
+  ['home path', '`/deskhome/jane/new/file`', '`…`'],
   ['non-ASCII segment', '`/ſtudio/jane/client-list`', '`…`'],
   ['query', '`/oauth/callback?state=x&code=y`', '`…`'],
   ['authorization query', '`GET /callback?authorization=Bearer placeholder`', '`GET /callback?authorization=…'],
@@ -48,7 +48,7 @@ for (const [name, source, baseline] of [
 
 test('answer redaction keeps secrets in other text scrubbed and preserves the whole route span', () => {
   assert.equal(answer('password=placeholder\n\nPath: `POST /v1/orders/{id}/refund`. /private/file'),
-    'password=…\n\nPath: `POST /v1/orders/{id}/refund`. …/file')
+    'password=…\n\nPath: `POST /v1/orders/{id}/refund`. …')
 })
 
 test('an answer redacts a path whose full name exists', () => {
@@ -56,14 +56,14 @@ test('an answer redacts a path whose full name exists', () => {
 })
 
 test('an answer redacts a path under an existing root', () => {
-  assert.equal(answer('`/root-probe/missing`', path => path === '/root-probe' ? {} : absent()), '`…/missing`')
+  assert.equal(answer('`/root-probe/missing`', path => path === '/root-probe' ? {} : absent()), '`…`')
 })
 
 test('a root blocked by a local folder is remembered after it disappears', () => {
   const source = '`/root-fixture/profile`'
   const lstat: AnswerLstat = path => path === '/root-fixture' ? {} : absent()
   assert.equal(scrubAnswer(source, ['/root-fixture'], lstat).markdown, '`profile`')
-  assert.equal(answer(source), '`…/profile`')
+  assert.equal(answer(source), '`…`')
 })
 
 test('inline routes in image alt text redact while inline routes in link labels survive', () => {
@@ -73,7 +73,7 @@ test('inline routes in image alt text redact while inline routes in link labels 
 
 test('local link destinations are redacted in every phone text scrubber', () => {
   for (const redactText of [scrub, scrubText, answer, (text: string) => scrubProjectText(text, cwd)]) {
-    assert.equal(redactText('[Open](/tmp/g)'), redactText === answer ? '[Open](…/g)' : '[Open](…)')
+    assert.equal(redactText('[Open](/tmp/g)'), '[Open](…)')
     assert.equal(redactText('[Open](/oauth/callback?state=(outer(inner))&code=short-example)'), '[Open](…)')
   }
 })
@@ -86,7 +86,7 @@ test('local image destinations redact whole while URL destinations keep their ex
 })
 
 test('redacting a local destination preserves inline-route offsets on both sides', () => {
-  assert.equal(answer('[`/v2/headers`](/tmp/g) then `/v1/orders/42`'), '[`/v2/headers`](…/g) then `/v1/orders/42`')
+  assert.equal(answer('[`/v2/headers`](/tmp/g) then `/v1/orders/42`'), '[`/v2/headers`](…) then `/v1/orders/42`')
 })
 
 test('local reference definitions redact the entire destination', () => {
@@ -116,14 +116,14 @@ test('path-shaped division in code is redacted like a path', () => {
 })
 
 test('the written casing of an existing root is checked too', () => {
-  assert.equal(answer('`/Case-Probe/missing`', path => path === '/Case-Probe' ? {} : absent()), '`…/missing`')
-  assert.equal(answer('`/case-probe/missing`'), '`…/missing`')
+  assert.equal(answer('`/Case-Probe/missing`', path => path === '/Case-Probe' ? {} : absent()), '`…`')
+  assert.equal(answer('`/case-probe/missing`'), '`…`')
 })
 
 test('a root observed on disk stays protected after it disappears', () => {
   const source = '`/Unmount-Probe/missing`'
-  assert.equal(answer(source, path => path === '/unmount-probe' ? {} : absent()), '`…/missing`')
-  assert.equal(answer(source), '`…/missing`')
+  assert.equal(answer(source, path => path === '/unmount-probe' ? {} : absent()), '`…`')
+  assert.equal(answer(source), '`…`')
 })
 
 test('any filesystem error except ENOENT keeps a route redacted', () => {

@@ -82,12 +82,39 @@ export const plainPart = (part: string, digits = 12): boolean => {
 
 /** What a part is called whose next part lets in, or lets write, whoever has it. */
 const DOORS = new Set(('invite invites invitation invitations join joinchat reset recover recovery verify verification confirm confirmation activate activation unsubscribe magic login signin signup ' +
-  'token tokens key keys apikey apikeys secret secrets password passwd otp share shared sharing claim redeem signed hook hooks webhook webhooks').split(' '))
+  'token tokens key keys apikey apikeys secret secrets password passwd otp share shared sharing claim redeem signed hook hooks webhook webhooks ' +
+  'pin mfa pair pairing accept approve esign license licence').split(' '))
 /** Whether what stands after this part is a key whatever it looks like: `/invite/…`, `/password-reset/…`, `/s/…`. */
 export const opensDoor = (part: string): boolean => {
   const pieces = part.split(/[^A-Za-z]+/).flatMap(one => one.split(CAPITALS)).filter(Boolean).map(one => one.toLowerCase())
-  return /^[sj]$/i.test(part) || (pieces.length <= 3 && (pieces.some(one => DOORS.has(one)) || pieces.join('') === 'signin'))
+  return /^(?:[sj]|2fa)$/i.test(part) || (pieces.length <= 3 && (pieces.some(one => DOORS.has(one)) || pieces.join('') === 'signin'))
 }
+
+/** Words that let somebody in as often as they name a page or a thing of a program: `/room/happy-tiger`, `/docs/sessions/overview`. */
+const HALF_DOORS = new Set('code codes device devices meeting meetings room rooms session sessions ticket tickets access sign link links connect'.split(' '))
+export const halfOpens = (part: string): boolean => {
+  const pieces = part.toLowerCase().split(/[^a-z\d]+/).filter(Boolean)
+  return pieces.length < 3 && HALF_DOORS.has(pieces.at(-1) ?? '')
+}
+/** Words of an ordinary page's name, and of what is asked of a program. */
+const PAGE_WORDS = new Set(('a about active add all an and api apply are as at basics best bug by can change changes config configuration configure create current custom data delete do does docs ' +
+  'error errors events example examples faq fix for forgot from get getting guide guides handle handling how i id if in index info install intro introduction is it latest limits list manage management ' +
+  'manual me methods migration my name new not of on options or our overview page pages practices quickstart reference register remove revoke rotate search security send set settings setup start started state ' +
+  'status stop storage test tests the to troubleshooting types update usage use user using what when why with without work works your').split(' '))
+const isPageName = (part: string): boolean => /\.(?:html?|mdx?)$/i.test(part) || part.toLowerCase().split(/[^a-z]+/).some(word => word.length > 1 && PAGE_WORDS.has(word))
+/** Whether what stands after such a word in a request path is a thing's short number or something to do with it: `/sessions/42`, `/devices/register`. */
+export const namesThing = (part: string): boolean => /^\d{1,3}$/.test(part) || isPageName(part)
+/** Whether a part names what lets in together with who or what it lets in: `invite-happy-tiger`, `room-482913`. A page about it has only ordinary words beside. */
+const holdsDoor = (part: string): boolean => {
+  const pieces = part.replace(/\.(?:html?|mdx?|php|aspx?)$/i, '').split(/[^A-Za-z\d]+/).flatMap(one => one.split(CAPITALS)).filter(Boolean).map(one => one.toLowerCase())
+  const isDoor = (one: string): boolean => DOORS.has(one) || one === '2fa'
+  return pieces.length > 1 && ((pieces.some(isDoor) && pieces.some(one => !isDoor(one) && !HALF_DOORS.has(one) && !PAGE_WORDS.has(one) && !WITH_DOORS.has(one))) || (pieces.some(one => HALF_DOORS.has(one)) && /\d{4}/.test(part)))
+}
+/** What stands beside such a word in a page's own name: `/password-reset`, `/magic-link`, `/verify-email`. */
+const WITH_DOORS = new Set('app auth email mail phone account accounts flow form apple link links browser customer team member members public private access json web'.split(' '))
+/** Only digits, six or more, that are no date and no version: a code, unless what stands before says which number it is. */
+const isBareNumber = (part: string): boolean => /^[\d ()+.-]+$/.test(part) && part.replace(/\D/g, '').length > 5 && !/^\d{4}-\d\d-\d\d$|^\d+(?:\.\d+){1,3}$/.test(part)
+const NUMBERED = new Set('issue issues pull pulls pr prs pull-requests merge_requests run runs job jobs build builds pipeline pipelines question questions discussion discussions comment comments alert alerts article articles'.split(' '))
 
 /** A name that ends as a file's does. */
 const FILE_NAME = /\.[A-Za-z]\w{0,9}$/
@@ -97,25 +124,29 @@ const OF_A_COMMIT = new Set(['commit', 'commits', 'blob', 'tree', 'blame'])
 const OF_A_REPOSITORY = new Set([...OF_A_COMMIT, 'pull', 'pulls', 'issues', 'merge_requests', '-', 'compare', 'releases', 'actions', 'discussions', 'wiki', 'milestone', 'labels'])
 /** Who has a repository, and what it is called: a name somebody made up, which no letters give away. One with a digit or 16 letters in a row in it is judged as any part is. */
 const madeUpName = (part: string): boolean => /^(?:[A-Za-z]{1,15}(?:[._-]+|$))+$/.test(part) || plainPart(part)
+/** A part of a link, or of its host, that says it is a manual. */
+const MANUAL = /^(?:docs?|documentation|developers?|reference|guides?|manual|handbook|help|learn|wiki|api-?docs)$/i
 /**
  * Whether nothing in the parts of a path looks like a key. A link to something of a repository begins with two names,
  * has a commit's id where one stands, and a file of it may stand in a folder of any name.
  */
-const plainParts = (path: string, forge = false): boolean => {
+const plainParts = (path: string, forge = false, manual = false): boolean => {
   const parts = path.split('/'), [, owner = '', name = '', next = ''] = parts
   const names = !opensDoor(owner) && (forge ? next === '' || OF_A_REPOSITORY.has(next) : parts.length > 4 && OF_A_REPOSITORY.has(next) && !opensDoor(name))
-  let door = false, isFile = false
+  let door = false, half = false, isFile = false
   return parts.every((part, at) => {
     if (part === '') return true
     if (names && at < 3) return madeUpName(part)
-    if (door) return false
+    if (door || (half && !(manual && isPageName(part)))) return false
     const before = parts[at - 1] ?? ''
     if (names && at > 3 && !isFile && OF_A_COMMIT.has(before)) {
       isFile = !before.startsWith('commit') && FILE_NAME.test(parts.at(-1)!)
       if (COMMIT_ID.test(part)) return true
     }
     door = !isFile && opensDoor(part)
-    return plainPart(part)
+    half = !isFile && halfOpens(part)
+    manual ||= MANUAL.test(part)
+    return plainPart(part) && (isFile || (!holdsDoor(part) && !(isBareNumber(part) && !NUMBERED.has(before.toLowerCase()))))
   })
 }
 
@@ -124,8 +155,9 @@ const TELLING_NAME = /code|token|key|sig|auth|secret|pass|pwd|otp|nonce|state|se
 const TELLING_PIECE = new Set('k pw pin sid mac sign s u id'.split(' '))
 /** Whether every value of a query is a word or a plain number, and is called nothing that a key is called. */
 const plainQuery = (query: string): boolean => query.split('&').every(pair => {
-  const [, name = '', value = ''] = /^([^=]*)=?(.*)$/s.exec(pair)!
-  return !TELLING_NAME.test(name) && !name.toLowerCase().split(/[^a-z]+/).some(one => TELLING_PIECE.has(one)) && plainPart(name, 4) && value.length <= 60 && value.split('/').every(part => plainPart(part, 8))
+  // A value with no name is all there is to know of it.
+  const [, name = '', value = ''] = /^([^=]+)=(.*)$/s.exec(pair) ?? []
+  return name !== '' && !isBareNumber(value) && !holdsDoor(value) && !TELLING_NAME.test(name) && !name.toLowerCase().split(/[^a-z]+/).some(one => TELLING_PIECE.has(one)) && plainPart(name, 4) && value.length <= 60 && value.split('/').every(part => plainPart(part, 8))
 })
 /** A line or lines of a file, as a link names them. */
 const LINE_MARK = /^L\d{1,7}(?:C\d{1,5})?(?:-L?\d{1,7}(?:C\d{1,5})?)?$/
@@ -153,15 +185,20 @@ export const plainLink = (link: string, holds: (text: string) => boolean): boole
   const [, host = '', path = '', query = '', mark = ''] = /^[a-z][a-z0-9+.-]*:\/\/([^/?#]*)([^?#]*)(?:\?([^#]*))?(?:#(.*))?$/is.exec(link) ?? []
   if (link.length > 2_000 || !/^(?:[\w.-]+|\[[\da-f:.]+\])(?::\d{1,5})?$/i.test(host)) return false
   if (/^\/?$/.test(path) && !query && !mark) return true
-  // An address that is only there to be posted to, or to let somebody in, is one by its name.
   const labels = host.split(':')[0]!.split('.')
+  // A program's own link begins with what it is for: `app://invite/…`.
+  if (labels.length === 1 && !/^https?:/i.test(link) && (opensDoor(host) || halfOpens(host))) return false
+  // An address that is only there to be posted to, or to let somebody in, is one by its name.
   if (labels.length > 2 && labels.slice(0, -2).some(one => one === 'meet' || (one.length > 1 && opensDoor(one))) && path.length > 1) return false
   // A short address stands for another one, or for an invitation, and what follows it is all there is to know.
-  if (SHORT_ADDRESS.test(host) && /^\/[^/]+\/?$/.test(path)) return false
+  if (SHORT_ADDRESS.test(host) && /^\/[^/]+\/?$/.test(path) && !/^\/[\w.-]+@v?\d/.test(path)) return false
   const read = [path, query.replaceAll('+', ' '), mark].map(decoded)
   if (read.some(one => one === null || one.includes('…') || holds(one))) return false
   const [parts, values, at] = read as [string, string, string]
-  return plainParts(parts, /^(?:www\.)?(?:github|gitlab)\.com$/i.test(host)) && (values === '' || plainQuery(values)) && (at === '' || LINE_MARK.test(at) || (/[=&]/.test(at) ? plainQuery(at) : plainParts(at)))
+  const manual = labels.slice(0, -2).some(one => MANUAL.test(one))
+  // Two addresses of public pages by a form of their own.
+  const known = (/^(?:www\.)?youtube\.com$/i.test(host) && parts === '/watch' && /^v=[\w-]{11}$/.test(values)) || (/^nodejs\.org$/i.test(host) && values === '' && /^[a-z][a-z_-]{0,99}$/.test(at))
+  return plainParts(parts, /^(?:www\.)?(?:github|gitlab)\.com$/i.test(host), manual) && (known || ((values === '' || plainQuery(values)) && (at === '' || LINE_MARK.test(at) || (/[=&]/.test(at) ? plainQuery(at) : plainParts(at, false, manual)))))
 }
 
 /** The line, or lines, a place names in its file: `:12`, `:12:4`, `:12-20`, `#L12-L20`. */
@@ -176,13 +213,19 @@ const within = (folder: string, path: string): string | null => {
   return inside === '..' || /^\.\.[\\/]/.test(inside) || kind.isAbsolute(inside) ? null : inside.replaceAll('\\', '/')
 }
 
+/** Folders every computer has: their names say nothing of the person. */
+const OF_THE_SYSTEM = /^(?:\/private(?=\/etc\/))?\/(?:usr|bin|sbin|etc)\/|^\/dev\/null$/
+/** A name that ends as a file's does and not as a site's, which a folder is called as well. */
+const namesFile = (name: string): boolean => FILE_NAME.test(name) && !/\.(?:com|net|org|io|co|dev|ai|app|me)$/i.test(name)
+
 /** The folders a conversation's places are told from: where it works, its project's main checkout, and the home folder. */
 export interface ReadingFolders { readonly project: string | null; readonly checkout: string | null; readonly home: string }
 
 /**
- * What is shown of a place on this computer: its path from the project's folder; for any other, and for the project's
- * main checkout, `…/` and what may be said. Null when nothing may: the name could be a key, is a home folder's, or has
- * the name of whose computer this is in it. `clean` is what a part of a project's path is cleaned with.
+ * What is shown of a place on this computer: its path from the project's folder; in the project's main checkout, the
+ * same after `…/`; a place of the system, whole; and for any other, `…/` and the file's name. Null when nothing may be
+ * said: it is a folder, or the name could be a key or has the name of whose computer this is in it. `clean` is what a
+ * part of a project's path is cleaned with.
  */
 export const readablePlace = (written: string, { project, checkout, home }: ReadingFolders, clean: (part: string) => string): string | null => {
   const line = PLACE_LINE.exec(written)?.[0] ?? '', path = (line ? written.slice(0, -line.length) : written).replace(/^~(?=[\\/])/, () => home)
@@ -192,11 +235,14 @@ export const readablePlace = (written: string, { project, checkout, home }: Read
   for (const folder of [project, checkout]) {
     const inside = isProject(folder) ? within(folder, path) : null
     if (inside) return `${folder === project ? '' : '…/'}${parts(inside)}`
+    // The project's own folder: a phone lists the project by that name.
+    if (inside === '') return `…/${clean(posix.basename(folder!.replaceAll('\\', '/')))}${line || /[\\/]$/.exec(path)?.[0] || ''}`
   }
-  const all = (DRIVE.test(path) ? win32 : posix).normalize(path).replaceAll('\\', '/').replace(/\/$/, '').split('/'), name = all.at(-1)!
-  const owner = posix.basename(home.replaceAll('\\', '/')).toLowerCase()
-  if (name === '' || name.includes(':') || !plainPart(name) || /^(?:users|home)$/i.test(all.at(-2) ?? '') || (owner.length > 2 ? name.toLowerCase().includes(owner) : name.toLowerCase() === owner)) return null
-  return !FILE_NAME.test(name) && all.slice(0, -1).some(opensDoor) ? null : `…/${name}${line}`
+  const normal = (DRIVE.test(path) ? win32 : posix).normalize(path).replaceAll('\\', '/').replace(/\/$/, ''), all = normal.split('/'), name = all.at(-1)!
+  const owner = posix.basename(home.replaceAll('\\', '/')).toLowerCase(), isOwner = (part: string): boolean => owner.length > 2 ? part.toLowerCase().includes(owner) : part.toLowerCase() === owner
+  if (OF_THE_SYSTEM.test(normal) && all.every(part => plainPart(part) && !isOwner(part))) return path + line
+  if (!namesFile(name) || name.includes(':') || !plainPart(name) || /^(?:users|home)$/i.test(all.at(-2) ?? '') || isOwner(name)) return null
+  return `…/${name}${line}`
 }
 
 /**
@@ -210,4 +256,4 @@ export const spacedPlace = (text: string, from: number): string | null => {
   return path.includes(' ') && !/[\r\n*?"<>|;&$=]|\s[-/~]|[\\/]s?bin[\\/]/.test(path) && FILE_NAME.test(path.replace(PLACE_LINE, '')) ? path : null
 }
 /** Words that go on after a path as a folder's name with a space in it would: nothing says where the path ends. */
-export const goesOn = (path: string, after: string): boolean => !FILE_NAME.test(path) && !PLACE_LINE.test(path) && /^ (?:[^\s/]{1,60} ){0,2}[^\s/]{1,60}\//.test(after)
+export const goesOn = (path: string, after: string): boolean => !OF_THE_SYSTEM.test(path) && !FILE_NAME.test(path) && !PLACE_LINE.test(path) && /^ (?:[^\s/]{1,60} ){0,2}[^\s/]{1,60}\//.test(after)

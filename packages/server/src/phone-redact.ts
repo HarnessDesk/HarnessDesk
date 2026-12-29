@@ -4,7 +4,7 @@ import type { LeadSettingsChange } from '@harnessdesk/protocol'
 import { LEAD_SETTINGS_PROPOSAL_LIMITS } from '@harnessdesk/protocol'
 import { parser, Table } from '@lezer/markdown'
 import { basename, isAbsolute, relative, resolve, win32 } from 'node:path'
-import { goesOn, opensDoor, plainLink, plainPart, readablePlace, readsAsWords, spacedPlace, type ReadingFolders } from './phone-reading.js'
+import { goesOn, halfOpens, namesThing, opensDoor, plainLink, plainPart, readablePlace, readsAsWords, spacedPlace, type ReadingFolders } from './phone-reading.js'
 
 /**
  * What may leave the desk for a paired phone, one rule per kind of text. A phone is the person's own device but a
@@ -214,9 +214,10 @@ const OTHER_TOKEN = new RegExp(`${REGEX.source}|${PATH.source}`, 'gi')
 const IN_PATH = '[^\\s"\'`)<>{}\\[\\]\\\\/]+'
 /**
  * Where somebody only reads, a place under one of `folders` or in a home folder is looked for after a `:` or the marks
- * of bold words too, and one with a drive's letter and slashes. What is cleaned already (`…/a/b.ts`) is none.
+ * of bold words too, one with a drive's letter and slashes, one on another computer (`\\\\server\\share\\a`), and one
+ * written for a link (`%2FUsers%2F…`). What is cleaned already (`…/a/b.ts`) is none.
  */
-const readTokens = (folders: readonly string[]): RegExp => new RegExp(`${REGEX.source}|(?<!…)${PATH.source}|(?<=[:*])(?=${['/(?:Users|home)/[^\\s/]+', ...folders.map(folder => folder.replace(/[^\w/]/g, '\\$&'))].join('/|')}/)\\/(?:${IN_PATH}\\/)+${IN_PATH}|(?<![\\w:/])[A-Za-z]:\\/(?:${IN_PATH}\\/)+${IN_PATH}`, 'gi')
+const readTokens = (folders: readonly string[]): RegExp => new RegExp(`${REGEX.source}|(?<!…)${PATH.source}|(?<=[:*])(?=${['/(?:Users|home)/[^\\s/]+', ...folders.map(folder => folder.replace(/[^\w/]/g, '\\$&'))].join('/|')}/)\\/(?:${IN_PATH}\\/)+${IN_PATH}|(?<![\\w:/])[A-Za-z]:\\/(?:${IN_PATH}\\/)+${IN_PATH}|(?<!\\w)%2F(?:Users|home)%2F${IN_PATH}|(?<![\\w\\\\:])\\\\\\\\[\\w.$-]+\\\\(?:${IN_PATH}\\\\)+${IN_PATH}`, 'gi')
 /**
  * The links, regular expressions and paths of a text, in the order they stand: at each place the first of the three
  * that fits, a link before the others. Links are read by `nextLink`; the other two are still one pattern, which
@@ -319,6 +320,12 @@ const RUN_CHAR = /[A-Za-z0-9+/_=-]/
 const lineEnd = (text: string, from: number): number => { const end = text.indexOf('\n', from); return end < 0 ? text.length : end }
 /** What somebody writes about recovery codes, and no code: words of a sentence, with one in it that no list of words has. */
 const isSentence = (text: string): boolean => /^[A-Za-z][a-z']*(?:[,.;]? [A-Za-z][a-z']*){3,}[.!]?$/.test(text) && /\b(?:the|and|are|is|to|in|of|for|with)\b/.test(text)
+/** Where the words stand that a name is over: past an empty line and the opening of a block of code, one each at most. */
+const underName = (text: string, from: number): number => {
+  let at = from
+  for (const passed of [/^[ \t]*\r?$/, /^[ \t]*(?:`{3,}|~{3,})[\w-]{0,20}[ \t]*\r?$/]) if (at < text.length && passed.test(text.slice(at, Math.min(lineEnd(text, at), at + 60)))) at = lineEnd(text, at) + 1
+  return at
+}
 /**
  * A recovery, seed or pass phrase is hidden by its name like any other secret, and with it the lines it goes on over or
  * stands on under its name, which may be a heading with no sign. Where the name is the end of a run that `keys` hides,
@@ -332,8 +339,7 @@ const withoutPhrases = (text: string, keys: (text: string) => string, edit?: Edi
     let from = index + match.length
     if (sign === undefined) {
       if (!/^[*_"'`# \t]{0,8}\r?\n/.test(text.slice(from, from + 10)) || !/(?:^|\n)[ \t#*_>-]*(?:(?:your|my|the) )?$/i.test(text.slice(Math.max(0, index - 24), index))) continue
-      let to = lineEnd(text, from) + 1
-      if (line(to) === '') to = lineEnd(text, to) + 1
+      const to = underName(text, lineEnd(text, from) + 1)
       let last = to - 1
       while (last < text.length && isWordLine(line(last + 1))) last = lineEnd(text, last + 1)
       if ((text.slice(to, last).match(/[a-z]{3,}/gi)?.length ?? 0) < 6) continue
@@ -347,8 +353,7 @@ const withoutPhrases = (text: string, keys: (text: string) => string, edit?: Edi
     let words = /\S[ ,]+\S+[ ,]+\S/.test(line(from)) && isWordLine(line(from))
     // Nothing but marks beside the name: the phrase is the words under it, past an empty line at most.
     if (/^[*_"'`]*$/.test(line(from))) {
-      from = lineEnd(text, from) + 1
-      if (line(from) === '') from = lineEnd(text, from) + 1
+      from = underName(text, lineEnd(text, from) + 1)
       if (from >= text.length || !isWordLine(line(from))) continue
       words = true
       end = lineEnd(text, from)
@@ -492,12 +497,11 @@ interface Reading {
   /** Whether a text names a place on this computer. */
   readonly local: (text: string) => boolean
 }
+const withoutPercents = (text: string): string => { try { return decodeURIComponent(text) } catch { return text } }
 /** Where a link in a text leads, when that is a file on this computer: its place, as a `target` in the marks one with a space needs. */
 const destinationOf = (written: string, reading: Reading, target = true): string | null => {
   const bare = written.replace(/^<(.*)>$/s, '$1')
-  let path = bare
-  try { path = decodeURIComponent(bare) } catch { /* A `%` in a name. */ }
-  const place = reading.place(path)
+  const place = reading.place(withoutPercents(bare))
   return place === null || /[<>\r\n]/.test(place) ? null : target && /[\s()]/.test(place) ? `<${place}>` : place
 }
 
@@ -614,12 +618,11 @@ const redact = (text: string, cwd?: string, projection?: RouteProjection, readin
       const from = scheme ? token.slice(0, -scheme.length) : bare
       // What follows a `~` is in a home folder, also where a word in front keeps the two from being read as one path.
       const route = read && safe[match.index - 1] !== '~' ? read.route(from, safe[end] === '`' && BEFORE_ROUTE.test(safe.slice(Math.max(0, match.index - 10), match.index))) : null
-      const place = route ?? (read && !scheme && (spaced || (safe[end] !== '\\' && !goesOn(bare, safe.slice(end, end + 200)))) ? read.place(bare) : null)
+      const place = route ?? (read && !scheme && (spaced || (safe[end] !== '\\' && !goesOn(bare, safe.slice(end, end + 200)))) ? read.place(/^%2F/i.test(bare) ? withoutPercents(bare) : bare) : null)
       if (scheme) {
-        const before = route ?? (cwd ? projectPath(token, cwd).replace(/[a-z][a-z0-9+.]*:$/i, '') : '…')
         // What follows a path's `?` is hidden already.
-        result += before.endsWith('…') ? before : before + readableLink(scheme + behind, read, false)
-      } else result += `${place ?? (cwd ? projectPath(bare, cwd) : '…')}${punctuation}`
+        result += route === null || route.endsWith('…') ? route ?? '…' : route + readableLink(scheme + behind, read, false)
+      } else result += `${place ?? (cwd && !reading ? projectPath(bare, cwd) : '…')}${punctuation}`
     }
     at = end
   }
@@ -634,7 +637,7 @@ const readableLink = (link: string, reading: Reading | undefined, target: boolea
   const file = /^file:\/\/(?:localhost)?(\/.*)$/is.exec(whole)
   if (file) return `${(reading && destinationOf(file[1]!.replace(/^\/(?=[A-Za-z]:)/, ''), reading, target)) ?? 'file:///…'}${after}`
   const shown = withoutKeyShapes(host)
-  const holds = (text: string): boolean => !!reading?.local(text) || withoutKnownKeys(text) !== text || text.split('/').some(part => withoutAddresses(part) !== part)
+  const holds = (text: string): boolean => !!reading?.local(text) || withoutKnownKeys(text) !== text || text.split('/').some(part => { const name = part.replace(/@(?=v?\d+(?:\.\d+){0,3}(?:-[\w.]+)?$)/, '-'); return withoutAddresses(name) !== name })
   if (reading && shown === host && plainLink(whole, holds)) return link
   if (/^\/?$/.test(link.slice(scheme.length + host.length))) return scheme + shown + link.slice(scheme.length + host.length)
   try { return `${/^https?:/i.test(scheme) ? new URL(scheme + shown).origin : scheme + shown}/…` } catch { return '…' }
@@ -839,6 +842,19 @@ export const endAtBlock = (text: string, limit: number): string => {
   return `${text.slice(0, /[\uD800-\uDBFF]/.test(text[at - 1]!) ? at - 1 : at)}…${closing}`
 }
 
+const LINK_WITH_WORDS = /\[([^\[\]\n]{1,300})\]\(<?https?:\/\/(?:[^\s/?#@)>]*@)?([^\s/?#)>]+)[^\s)>]*>?(?:[ \t]+"[^"\n]{0,200}")?\)(?! \()/gi
+const SITE_IN_WORDS = /https?:\/\/([^\s/?#`*_]+)|^[`*_ ]*((?:[a-z\d-]+\.)+(?:com|net|org|io|dev|app|ai|co|me|gov|edu|uk|de|eu|cn|jp))(?::\d+)?(?:\/\S*)?[`*_ ]*$/i
+/** Where a link leads stands beside it when its words are an address on another site. */
+const withSites = (text: string): string => text.replace(LINK_WITH_WORDS, (link: string, words: string, site: string) => {
+  const [, first, second] = SITE_IN_WORDS.exec(words) ?? [], said = first ?? second, bare = (host: string): string => host.toLowerCase().replace(/^www\./, '')
+  return said !== undefined && bare(said) !== bare(site) ? `${link} (${site})` : link
+})
+/** The cleaned text to its end or the limit. One with too many links lost more than its keys, and says so as a cut one does. */
+const endedAt = (cleaned: string, source: string, limit: number): { markdown: string; truncated: boolean } => {
+  const whole = withSites(cleaned)
+  return { markdown: endAtBlock(whole, limit), truncated: whole.length > limit || tooManyLinks(source) }
+}
+
 /** The phone's answer Markdown. Only whole inline routes can opt out of path redaction. */
 export const scrubAnswer = (text: string, localFolders: readonly (string | null | undefined)[], lstat: AnswerLstat = lstatSync, limit = THREAD_TEXT_LIMIT): { markdown: string; truncated: boolean } => {
   const rule = routeRule(localFolders, lstat)
@@ -848,7 +864,7 @@ export const scrubAnswer = (text: string, localFolders: readonly (string | null 
     const root = inCode && ROUTE.exec(path)?.[1], shown = withoutTokenParts(path)
     return root && (shown !== path || path.includes('…')) && !couldBeToken(root) && !DOT_SEGMENT.test(path) && rule.elsewhere(path, root) && rule.absent(path) && withoutIdentities(path) === path ? shown : null
   })
-  const ended = (whole: string) => ({ markdown: endAtBlock(whole, limit), truncated: whole.length > limit })
+  const ended = (cleaned: string) => endedAt(cleaned, text, limit)
   const project = (skip?: ReadonlySet<number>) => {
     const restored = new Map<number, RouteSpan>()
     const redacted = redact(text, undefined, { keep: span => !skip?.has(span.from) && keep(span), restored }, reading)
@@ -881,12 +897,13 @@ const couldBeToken = (part: string): boolean => {
 }
 /** A path with every part hidden that could be a token, or that follows a word such as `invite` or `keys` and is no placeholder. */
 const withoutTokenParts = (path: string): string => {
-  let door = false
+  let door = false, half = false
   return path.split('/').map(part => {
     if (part === '') return part
     // The name of a value stands for it, and what comes after that is a path again.
-    const named = /^(?::[A-Za-z_]+|\{[A-Za-z_]+\})$/.test(part), hidden = !named && (door || couldBeToken(part))
+    const named = /^(?::[A-Za-z_]+|\{[A-Za-z_]+\})$/.test(part), hidden = !named && (door || couldBeToken(part) || (half && !namesThing(part)))
     door = !named && (door || opensDoor(part))
+    half = !named && halfOpens(part)
     return hidden ? '…' : part
   }).join('/')
 }
@@ -909,8 +926,7 @@ export const scrubWords = (text: string, localFolders: readonly (string | null |
     const named = path.split('/').map(part => /^(?=.*\d)[\da-f-]{16,}$/i.test(part) ? '…' : part).join('/')
     return withoutIdentities(named) === named ? withoutTokenParts(named) + (query < 0 ? '' : `${written[query]}…`) : null
   }
-  const whole = tidyText(redact(text, undefined, undefined, readingOf(localFolders, rule, shown)))
-  return { markdown: endAtBlock(whole, limit), truncated: whole.length > limit }
+  return endedAt(tidyText(redact(text, undefined, undefined, readingOf(localFolders, rule, shown))), text, limit)
 }
 
 /** What stands in the person's place in a Team seat's conversation: short, and every path hidden, as before. */
@@ -952,7 +968,8 @@ export const scrubOutput = (text: string, cwd: string, limit = 300, noteTruncate
   shorten(redact(text, cwd, undefined, outputReading(cwd)).replace(/(?<![ \t])[ \t]+$/, ''), limit, noteTruncated)
 const outputReading = (cwd: string): Reading => {
   const project = cwd.length > 1 ? [cwd] : []
-  return { route: () => null, place: path => projectPath(path, cwd), tokens: readTokens(project), folders: [], local: text => /\/Users\/[^/]+\//.test(text) || project.some(folder => text.includes(folder)) }
+  const folders: ReadingFolders = { project: cwd || null, checkout: null, home: homedir() }
+  return { route: () => null, place: path => readablePlace(path, folders, part => scrub(part, 200)), tokens: readTokens(project), folders: [], local: text => /\/Users\/[^/]+\//.test(text) || project.some(folder => text.includes(folder)) }
 }
 
 /** Transcript scrubbing with in-project absolute paths rewritten to project paths first. */

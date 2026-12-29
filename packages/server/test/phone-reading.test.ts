@@ -79,7 +79,7 @@ test('a file of the project goes by its path from the project’s folder', () =>
     [`${CWD}/src/File.ts:1184:27`, 'src/File.ts:1184:27'], [`See ${CWD}/src/a.ts, line 12.`, 'See src/a.ts, line 12.'], [`\`${CWD}/src/a b.ts:12\``, '`src/a b.ts:12`'], [`"${CWD}/src/a.ts"`, '"src/a.ts"'],
     [`[File.ts:12](${CWD}/src/File.ts:12)`, '[File.ts:12](src/File.ts:12)'], [`[a b](<${CWD}/docs/a b.md#L10-L20>)`, '[a b](<docs/a b.md#L10-L20>)'], [`[a b](${CWD}/docs/a%20b.md)`, '[a b](<docs/a b.md>)'],
     [`**${CWD}/src/a.ts**`, '**src/a.ts**'], [`at file://${CWD}/src/a.mjs:3:1`, 'at src/a.mjs:3:1'], ['~/work/shop/src/a.ts', 'src/a.ts'], [`${CWD}/app/[id]/page.tsx`, 'app/[id]/page.tsx'], [`file:${CWD}/src/a.ts`, 'file:src/a.ts'],
-    ['```\n' + CWD + '/src/a.ts\n```', '```\nsrc/a.ts\n```'], [CWD, '…/shop'],
+    ['```\n' + CWD + '/src/a.ts\n```', '```\nsrc/a.ts\n```'], [CWD, '…/shop'], ['`' + CWD + '/`', '`…/shop/`'],
     // Its main checkout is the same project in another place, and says so.
     [`${MAIN}/src/a.ts:12`, '…/src/a.ts:12'],
     // Up and out of the project is not in it.
@@ -94,8 +94,8 @@ test('any other place keeps the name of the file and the line, and says that the
   each([
     ['/Users/jane/notes/plan.md', '…/plan.md'], ['~/notes/plan.md:12', '…/plan.md:12'], ['See (/var/log/nightly.log).', 'See (…/nightly.log).'], ['`/Users/jane/My Notes/plan b.md:12`', '`…/plan b.md:12`'], ['"/Users/jane/My Notes/plan b.md"', '"…/plan b.md"'],
     ['[plan](</Users/jane/My Notes/plan b.md#L12>)', '[plan](<…/plan b.md#L12>)'], ['[plan](/Users/jane/notes/plan.md:12)', '[plan](…/plan.md:12)'], ['C:\\Users\\jane\\notes\\plan.md:12', '…/plan.md:12'], ['C:/Users/jane/notes/plan.md', '…/plan.md'],
-    ['file:///Users/jane/notes/plan.md', '…/plan.md'], ['*/Users/jane/notes/plan.md*', '*…/plan.md*'], ['Desktop: /Users/jane/Desktop/run-logs', 'Desktop: …/run-logs'], ['vscode://file/Users/jane/notes/plan.md:12', 'vscode://file/…'],
-    ['cat /etc/hosts', 'cat …/hosts'],
+    ['file:///Users/jane/notes/plan.md', '…/plan.md'], ['*/Users/jane/notes/plan.md*', '*…/plan.md*'], ['Desktop: /Users/jane/Desktop/run-logs', 'Desktop: …'], ['vscode://file/Users/jane/notes/plan.md:12', 'vscode://file/…'],
+    ['cat /etc/hosts', 'cat /etc/hosts'],
   ])
 })
 
@@ -111,7 +111,8 @@ test('a place whose name is a key, a home folder or somebody’s name is hidden 
   ])
   assert.equal(READ.answer('GET /v1/orders/97566'), 'GET …')
   // A program and its file are no folder with a space in its name, and are not told apart from one either.
-  assert.equal(READ.answer('`/usr/bin/node src/a.ts`'), '`… src/a.ts`')
+  assert.equal(READ.answer('`/opt/tools/bin/node src/a.ts`'), '`… src/a.ts`')
+  assert.equal(READ.answer('`/usr/bin/node src/a.ts`'), '`/usr/bin/node src/a.ts`')
 })
 
 test('a part of a request path after a word that lets somebody in is hidden whatever its length', () => {
@@ -145,4 +146,46 @@ test('a text made only of link marks is read as plain text, soon, and hides ever
     assert.ok(took < 1_000, `${how}: ${unit} took ${Math.round(took)} ms`)
     assert.ok(!/jane|Notes/.test(shown), `${how}: ${unit}`)
   }
+})
+
+test('more words that let somebody in, codes and long numbers cut a link, and pages about them stay', () => {
+  cut([
+    ...['code', 'codes', 'pin', 'mfa', '2fa', 'pair', 'device', 'devices', 'meeting', 'meetings', 'room', 'rooms', 'session', 'sessions', 'ticket', 'access', 'accept', 'approve', 'sign', 'link', 'connect', 'license']
+      .flatMap(word => [`https://example.com/${word}/happy-tiger`, `https://example.com/${word}/4821`, `https://docs.example.com/${word}/happy-tiger`]),
+    'https://example.com/invite-happy-tiger', 'https://example.com/team-invite-happy-tiger', 'https://example.com/invite.happy-tiger', 'https://example.com/invite_river', 'https://example.com/a/room-482913', 'https://example.com/docs/invite/overview',
+    'https://example.com/join?happy-tiger', 'https://example.com/a?happy-tiger', 'https://example.com/a?page=2&river',
+    'https://example.com/482913', 'https://example.com/j/482913', 'https://example.com/order/482913/track', 'https://example.com/a?p=482913', 'https://example.com/a/482-913', 'https://example.com/a#482913',
+  ])
+  each([['myapp://invite/happy-tiger', 'myapp://invite/…'], ['myapp://room/river', 'myapp://room/…']])
+  whole([
+    'https://docs.example.com/sessions', 'https://docs.example.com/sessions/overview', 'https://example.com/docs/devices/getting-started', 'https://example.com/docs/api/sessions/list.html', 'https://example.com/devices', 'https://example.com/docs/how-to-reset-your-password',
+    'https://github.com/acme/shop/actions/runs/1234567890/job/9876543210', 'https://stackoverflow.com/questions/12345678/how-to-sort-a-list', 'https://git.example.com/acme/shop/-/merge_requests/123456', 'https://github.com/acme/shop/blob/main/src/session/invite-code.ts#L123456',
+    'https://www.youtube.com/watch?v=dQw4w9WgXcQ', 'https://pkg.go.dev/golang.org/x/tools@v0.21.0', 'https://esm.sh/react@18.2.0', 'https://nodejs.org/api/fs.html#fslstatsyncpath-options', 'https://example.com/changes/2026-12-29',
+  ])
+})
+
+test('a folder outside the project is not named, in a step’s output neither, and the system’s own folders are read whole', () => {
+  const folders: readonly (readonly [string, string])[] = [['/Users/jane/code/acme-client', '…'], ['`/Users/jane/code/acme-client/`', '`…/`'], ['~/code/acme-client', '…'], ['/Users/jane/code/acme.com', '…'], ['/tmp/acme-export', '…'], ['/Users/jane/.ssh/id_rsa', '…'], ['[a](/Users/jane/code/acme-client)', '[a](…)'],
+    ['%2FUsers%2Fjane%2Fcode%2Facme-client%2Fx.ts', '…/x.ts'], ['a=%2FUsers%2Fjane%2Fcode%2Facme-client', 'a=…'], ['\\\\server\\acme-client\\jane\\a.txt', '…/a.txt'], ['C:/Users/jane/code/acme-client', '…'], ['C:/Users/jane/code/acme-client/a.ts:3', '…/a.ts:3'],
+    ['/usr/bin/node', '/usr/bin/node'], ['/etc/hosts:3', '/etc/hosts:3'], ['`/bin/zsh -lc ls`', '`/bin/zsh -lc ls`'], ['/etc/keys/x7K9m2P4q8W3z6V1b5N0', '…'], ['ls 2>/dev/null', 'ls 2>/dev/null'],
+    ['/tmp/a.log and /opt/acme/b.conf and /var/log/c.log:4', '…/a.log and …/b.conf and …/c.log:4']]
+  each([...folders, ['/usr/local/share/jane/a.txt', '…/a.txt']])
+  for (const [text, shown] of [...folders, [CWD, '…/shop'], [`${CWD}/src/a.ts:3:1`, 'src/a.ts:3:1']] as const) assert.equal(scrubOutput(text, CWD), shown, `output: ${text}`)
+})
+
+test('a link whose words are another address says where it leads, and a text of too many links says it was cut', () => {
+  each([
+    ['[https://bank.example.com/login](https://other.example.net/login)', '[https://bank.example.com/login](https://other.example.net/login) (other.example.net)'], ['[bank.example.com](https://other.example.net/invite/x)', '[bank.example.com](https://other.example.net/…) (other.example.net)'],
+    ['[https://example.com/a](https://www.example.com/a)', '[https://example.com/a](https://www.example.com/a)'], ['[a.ts](https://github.com/acme/shop/blob/main/a.ts)', '[a.ts](https://github.com/acme/shop/blob/main/a.ts)'],
+  ])
+  const many = '[a](https://example.com/b)\n'.repeat(3_100), few = many.slice(0, 27 * 2_700)
+  for (const clean of [scrubAnswer, scrubWords]) {
+    assert.equal(clean(many, [CWD], missing, 1_000_000).truncated, true)
+    assert.equal(clean(few, [CWD], missing, 1_000_000).truncated, false)
+  }
+})
+
+test('the words of a phrase are hidden in a block of code under its name too', () => {
+  const words = 'orbit velvet candle river maple stone'
+  each([[`Seed phrase\n\n\`\`\`\n${words}\n\`\`\`\nThen`, 'Seed phrase\n\n```\n…\n```\nThen'], [`Seed phrase:\n\`\`\`text\n${words}\n\`\`\``, 'Seed phrase:\n```text\n…\n```']])
 })
