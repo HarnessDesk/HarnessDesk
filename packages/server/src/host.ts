@@ -2176,8 +2176,8 @@ export class Host {
         this.#audit.append({ at: Date.now(), runtime: runtimeId(runtime), sessionId, ...(cwd ? { cwd } : {}),
           kind: 'git/refused', name: refusal.command, detail: refusal.reason })
       },
-      say: (scope, text, banner) => {
-        if (!banner) this.#say(scope.runtime, scope.sessionId, text, 'git:steering')
+      say: (scope, text, banner, fold) => {
+        if (!banner) this.#say(scope.runtime, scope.sessionId, text, 'git:steering', fold)
         if (banner) this.#onEvent(runtimeId(scope.runtime), { type: 'notice', class: 'conversation', kind: 'git:outside', sessionId: makeSessionId(scope.sessionId), level: 'warning', message: text })
       },
     })
@@ -13767,8 +13767,8 @@ export class Host {
   }
 
   /** Put a desk decision in the conversation's running or latest turn. */
-  #say(runtime: string, sessionId: string, text: string, kind?: string): boolean {
-    const item: NoticeItem = { id: itemId(`desk-${randomBytes(6).toString('hex')}`), type: 'notice', text, ...(kind ? { kind } : {}) }
+  #say(runtime: string, sessionId: string, text: string, kind?: string, fold?: string): boolean {
+    const item: NoticeItem = { id: itemId(`desk-${randomBytes(6).toString('hex')}`), type: 'notice', text, ...(kind ? { kind } : {}), ...(fold ? { fold } : {}) }
     const record = this.registry.get(runtimeId(runtime), makeSessionId(sessionId))
     if (!record) return false
     const turnId = [...record.running].at(-1) ?? record.session.turns.at(-1)?.id

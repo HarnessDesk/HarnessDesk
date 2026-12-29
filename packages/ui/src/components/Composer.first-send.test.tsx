@@ -230,3 +230,56 @@ it('shows nothing of a chat whose start was stopped while the window was moving 
   expect(box().value).toBe('Fix the parser')
   expect(asked('session/startRecovery/takeBack')).toEqual([{ chat: { runtime: AGENT, sessionId: 'first' } }])
 })
+
+const SLOW = 'Could not make the worktree: git took too long. Try again when the disk is less busy.'
+/** A first message whose worktree is still being made, and what ends the making. */
+const sendIntoWorktree = async () => {
+  let refuse!: (error: Error) => void
+  answers['workspace/open'] = () => ({ ...REPO, git: { branch: 'main', sha: 'abc' } })
+  answers['worktree/create'] = () => new Promise((_, reject) => { refuse = reject })
+  await act(async () => { await store.openWorkspace(REPO.path) })
+  await act(async () => { await store.armWorktree(REPO.path, 'task') })
+  type('Fix the parser')
+  await press('Enter')
+  await rest()
+  return (message: string) => act(async () => refuse(new Error(message)))
+}
+
+it('says the worktree\u2019s files are being written only once making it takes long', async () => {
+  vi.useFakeTimers()
+  try {
+    let made!: (value: unknown) => void
+    answers['workspace/open'] = () => ({ ...REPO, git: { branch: 'main', sha: 'abc' } })
+    answers['worktree/create'] = () => new Promise((resolve) => { made = resolve })
+    answers['session/create'] = () => new Promise(() => {})
+    await act(async () => { await store.openWorkspace(REPO.path) })
+    await act(async () => { await store.armWorktree(REPO.path, 'task') })
+    await press('Enter')
+    const sent = () => [...store.getSnapshot().draftsStarting.values()][0]
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_000) })
+    expect(sent()?.writingWorktree).toBeUndefined()
+    await act(async () => { await vi.advanceTimersByTimeAsync(3_000) })
+    expect(sent()?.writingWorktree).toBe(true)
+    // The worktree made, what is waited for is the agent: no longer the files.
+    await act(async () => { made({ path: '/trees/task', branch: 'task', head: 'abc', isMain: false, managed: true }); await vi.advanceTimersByTimeAsync(100) })
+    expect(asked('session/create')).toHaveLength(1)
+    expect(sent()?.writingWorktree).toBeUndefined()
+  } finally { vi.useRealTimers() }
+})
+
+it('says a message is back in the box when its worktree could not be made and it is', async () => {
+  const refuse = await sendIntoWorktree()
+  await refuse(SLOW)
+  await rest()
+  expect(box().value).toBe('Fix the parser')
+  expect(store.getSnapshot().notices.map((one) => one.message)).toEqual([`${SLOW} Your message is back in the box.`])
+})
+
+it('does not say a message is back in the box when newer words are in it', async () => {
+  const refuse = await sendIntoWorktree()
+  type('And the tests')
+  await refuse(SLOW)
+  await rest()
+  expect(box().value).toBe('And the tests')
+  expect(store.getSnapshot().notices.map((one) => one.message)).toEqual([SLOW])
+})

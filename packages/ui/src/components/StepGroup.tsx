@@ -3,11 +3,13 @@ import { useRef, useState, type ReactNode } from 'react'
 
 import type { AgentItem } from '@harnessdesk/protocol'
 
-import { describeGroup, isInspectionVerb, toolCallVerb } from '../lib/group-items'
+import { describeGroup, foldNotes, isInspectionVerb, toolCallVerb } from '../lib/group-items'
 import { useSettledHold } from '../lib/fold-hold'
 import { effectiveItemStatus } from '../lib/turn-view'
 import { useFindReveal } from '../lib/transcript-find'
-import { ToolIcon } from './Icons'
+import { surfaceFor } from '../lib/notice-policy'
+import { useSnapshot } from '../state/context'
+import { InfoIcon, ToolIcon } from './Icons'
 import { ItemView } from './Items'
 import styles from './Items.module.css'
 import own from './StepGroup.module.css'
@@ -107,4 +109,36 @@ export const StepGroup = ({
       </div>
     </TurnItem>
   )
+}
+
+/**
+ * A transcript's items, with notes that follow each other as one of these
+ * folds (`foldNotes`): their words and how many, the notes themselves a click
+ * away. `children` draws every item that stands by itself.
+ */
+export const FoldedNotes = ({ items, root, children }: {
+  items: readonly AgentItem[]
+  root?: string
+  children: (item: AgentItem) => ReactNode
+}) => {
+  const { noticePolicy } = useSnapshot()
+  // A note the person turned off draws nothing, so it is counted on no line.
+  const shown = items.filter((item) => item.type !== 'notice' || !item.fold || !item.kind || surfaceFor(noticePolicy, item.kind) !== null)
+  return foldNotes(shown).map((node) => {
+    if (node.kind !== 'group') return node.kind === 'item' ? children(node.item) : null
+    const first = node.items[0]
+    const count = node.items.reduce((sum, item) => sum + (item.type === 'notice' ? item.count ?? 1 : 1), 0)
+    return (
+      <StepGroup
+        key={node.id}
+        items={node.items}
+        running={false}
+        root={root}
+        register="light"
+        mark={<InfoIcon size={12} />}
+        // In the ink of the notes it stands for, not louder than they are.
+        summary={<Text as="span" role="muted" ink="muted">{`${first?.type === 'notice' ? first.fold : ''} ×${count}`}</Text>}
+      />
+    )
+  })
 }

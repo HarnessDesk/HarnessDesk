@@ -964,6 +964,8 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
       failure = message
       continueInCopy = copy
     }
+    // A first message that comes back on its own says so only where this box is still free to take it.
+    if (!key && start) start.returnsToBox = () => mounted.current && draftOf.current === null && storedUnder.current === draftKey && !drafts.live(draftKey)
     const delivered = key
       ? await store.queue(content, key, sendAt, onRefusal)
       : await store.queue(content, null, sendAt, onRefusal, () => { startSaved = true }, (made) => { started = made }, ...(start ? [start] : []))

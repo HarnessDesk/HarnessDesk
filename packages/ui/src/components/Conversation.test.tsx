@@ -1,4 +1,5 @@
-import { afterDismiss } from '../lib/notice-policy'
+import { afterDismiss, emptyNoticePolicy, withMuted } from '../lib/notice-policy'
+import { askFindIn } from '../lib/transcript-find'
 import '../panels/builtins'
 import { registerView, views } from '../panels/views'
 import { FRAME } from '../design/frame'
@@ -519,6 +520,17 @@ it('a draft whose first message is making its conversation says so, and holds th
   expect(container.textContent).toContain('Starting the session…')
   expect(container.textContent).not.toContain('What should we build?')
   expect(container.querySelector<HTMLTextAreaElement>('textarea')!.placeholder).toBe('Starting the session — you can keep typing')
+})
+
+it('a draft whose worktree takes long says its files are being written', () => {
+  const { store } = rig(null, new Map(), {
+    workspace: { path: '/work/storefront', name: 'storefront', lastOpenedAt: 1 },
+    draftsStarting: new Map([[0, { text: 'Write a haiku about rain.', writingWorktree: true }]]),
+  })
+  render(store, null)
+
+  expect(container.textContent).toContain('Writing the worktree\u2019s files…')
+  expect(container.textContent).not.toContain('Starting the session…')
 })
 
 it('a draft starting shows the message it sent, not an empty pane', () => {
@@ -3088,4 +3100,53 @@ it('shows the held simulator only on its conversation, alongside the tested revi
   expect(container.textContent).toContain('Testing aaaaaaaa')
   render(rig(one, new Map(), { history: [{ ...held, id: sessionId('other') }] }).store)
   expect(container.textContent).not.toContain('HarnessDesk iPhone 1')
+})
+
+describe('desk notes that follow each other', () => {
+  const FOLD = 'Not pushed in temporary folders'
+  const note = (id: string, command: string, fold?: string) => ({ type: 'notice' as const, id: itemId(id), kind: 'git:steering',
+    text: `Not pushed · ${command} · Git global options cannot be translated safely.`, ...(fold ? { fold } : {}) })
+  const suite = () => session({ turns: [{ id: turnId('t-notes'), status: 'completed', items: [
+    { type: 'userMessage', id: itemId('ask'), content: [{ type: 'text', text: 'Run the tests.' }] },
+    note('n1', 'git -C /tmp/first push', FOLD),
+    note('n2', 'git -C /tmp/second push', FOLD),
+    note('n3', 'git -C /tmp/third push', FOLD),
+    note('own', 'git push --tags'),
+    note('n4', 'git -C /tmp/fourth push', FOLD),
+    { type: 'assistantMessage', id: itemId('answer'), phase: 'final', text: 'All 214 tests passed.' },
+  ] } as unknown as Turn] })
+  // The transcript itself: the Trajectory beside it lists every record.
+  const transcript = () => container.querySelector('[data-transcript-content]')!.textContent
+  const line = () => [...container.querySelectorAll('button')].find((one) => one.textContent?.includes(FOLD))
+
+  it('fold to one line with a number, opened with a click', () => {
+    render(rig(suite()).store)
+
+    expect(line()?.textContent).toContain(`${FOLD} ×3`)
+    expect(line()?.getAttribute('aria-expanded')).toBe('false')
+    for (const hidden of ['/tmp/first', '/tmp/second', '/tmp/third']) expect(transcript()).not.toContain(hidden)
+    // The project\u2019s own refusal is a line of its own, and one note alone looks as it did.
+    expect(transcript()).toContain('Not pushed · git push --tags')
+    expect(transcript()).toContain('Not pushed · git -C /tmp/fourth push')
+    expect(transcript()).toContain('All 214 tests passed.')
+
+    act(() => line()!.click())
+    for (const shown of ['/tmp/first', '/tmp/second', '/tmp/third']) expect(transcript()).toContain(shown)
+  })
+
+  it('open for a find that matches one of them', () => {
+    Element.prototype.scrollIntoView = vi.fn()
+    askFindIn(KEY, '/tmp/second')
+    render(rig(suite()).store)
+
+    expect(line()?.getAttribute('aria-expanded')).toBe('true')
+    expect(transcript()).toContain('git -C /tmp/second push')
+  })
+
+  it('leave no line behind when the person has turned these notes off', () => {
+    render(rig(suite(), new Map(), { noticePolicy: withMuted(emptyNoticePolicy(), 'git:steering', true) }).store)
+
+    expect(line()).toBeUndefined()
+    expect(transcript()).not.toContain('Not pushed')
+  })
 })

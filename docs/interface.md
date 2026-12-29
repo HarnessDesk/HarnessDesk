@@ -2091,6 +2091,16 @@ gets **A push went around HarnessDesk**, or **A forge write went around
 HarnessDesk**, in the conversation's existing warning notice placement.
 Mentioning git in prose and dry runs do not raise this warning.
 
+Notes on git and forge writes that follow each other in a turn and open with the
+same words fold to one line, those words and a number (**Forge change refused
+×3**), opened with a click like a fold of steps. One note alone is drawn as
+itself. A test run's pushes into throwaway repositories fold as **Not pushed in
+temporary folders ×213**. A push counts as one of those only when its own
+options aim it at a repository in a temporary folder that is neither the
+project's nor a copy of it; every other refused push stays a line of its own.
+Folding changes only what is drawn: each note is kept, and found by search, as
+itself.
+
 A pull request's hover card has a **Record** section, also present in the
 Lead's PR panel. `SectionHead`, `Rows`, `Row` and `RowMark` show each write's
 operation and who, where and when. An outside head has an **Outside** title
@@ -2410,6 +2420,12 @@ Escape, Tab or a click outside leave it on the picker.
   reason, such as that it may have arrived, stays with the message until it is
   sent or cleared, also after a reload. When the desk cannot save the message
   while its chat starts, a notice says that closing or reloading would lose it.
+  While it starts the pane reads **Starting the session…**. A worktree that is
+  still in the making after four seconds reads **Writing the worktree’s files…**
+  until it is made. Git cut off for taking too long is said as **Could not make
+  the worktree: git took too long. Try again when the disk is less busy.**, and
+  the notice adds **Your message is back in the box.** when the message returned
+  there by itself.
   The Permissions chip names the choice the person moved off the adapter's
   `recommendedValue` (Codex's approvals rather than its sandbox, once changed),
   else the first permission option.

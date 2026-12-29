@@ -31,6 +31,16 @@ export function gitAliasResolver(read: (args: readonly string[]) => string | und
 }
 const globalValues = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env', '--attr-source'])
 const globalFlags = new Set(['-p', '-P', '--paginate', '--no-pager', '--bare', '--no-replace-objects', '--literal-pathspecs', '--glob-pathspecs', '--noglob-pathspecs', '--icase-pathspecs', '--no-optional-locks', '--no-lazy-fetch', '--no-advice', '--no-refresh', '--no-auto-gc'])
+/** The global options of a git command that say which repository it acts on, in the order given. */
+export const gitRepositoryOptions = (argv: readonly string[]): readonly string[] => {
+  const found: string[] = []
+  for (let index = 0; index < argv.length && argv[index]!.startsWith('-'); index++) {
+    const option = argv[index]!, value = globalValues.has(option) ? argv[++index] ?? '' : ''
+    if (option === '-C' || option === '--git-dir' || option === '--work-tree') found.push(option, value)
+    else if (option.startsWith('--git-dir=') || option.startsWith('--work-tree=')) found.push(option)
+  }
+  return found
+}
 const isTrue = (value: string): boolean => ['1', 't', 'T', 'true', 'TRUE', 'True'].includes(value)
 /**
  * Whether these words are `gh auth status` asked to print the token, with `-t`

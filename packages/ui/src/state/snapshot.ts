@@ -328,6 +328,8 @@ export interface FirstSend {
   readonly attached?: readonly UserContent[]
   /** Sent, while what goes with it is still being read: the words are in the composer until then. */
   readonly preparing?: true
+  /** Its worktree has been in the making for more than a moment: the files are what takes long. */
+  readonly writingWorktree?: true
 }
 
 export interface AppSnapshot {

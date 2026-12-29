@@ -92,6 +92,7 @@ import {
 import { STATUS_LABEL, paneStatus, type PaneStatus } from '../lib/pane-status'
 import { carryOnAtBoundary, hasTurnFiles, splitTurn } from '../lib/turn-view'
 import { ItemView } from './Items'
+import { FoldedNotes } from './StepGroup'
 import { activeLineage, ConversationHistory } from './ConversationHistory'
 import { clearFlash, flashHighlight, useTranscriptFind } from './ConversationFind'
 import { PromptOutline, promptElement, usePromptSteps } from './PromptOutline'
@@ -177,14 +178,14 @@ const focusAtRisk = (scroller: HTMLElement): Element | null => {
  * first prompt — a worktree cut, an agent started — and an empty pane in that
  * time reads as a message lost.
  */
-const FirstMessageStarting = ({ text, attached = [] }: FirstSend) => (
+const FirstMessageStarting = ({ text, attached = [], writingWorktree }: FirstSend) => (
   <Page width="reading" gutter="none" role="status" aria-label="Starting the session">
     {(text.trim() !== '' || attached.length > 0) && (
       <ItemView item={{ id: 'first-message' as UserMessageItem['id'], type: 'userMessage', content: [...(text.trim() !== '' ? [{ type: 'text' as const, text }] : []), ...attached] }} />
     )}
     <ConversationEmptyState row height="content">
       <Spinner size="sm" tone="brand" />
-      <Text role="prose" ink="muted">Starting the session…</Text>
+      <Text role="prose" ink="muted">{writingWorktree ? 'Writing the worktree’s files…' : 'Starting the session…'}</Text>
     </ConversationEmptyState>
   </Page>
 )
@@ -1012,9 +1013,9 @@ export const Conversation = ({
                       ))}
                     </div>
                   )}
-                  {view.trailing.map((item) => (
-                    <ItemView key={item.id} item={item} root={session.cwd} />
-                  ))}
+                  <FoldedNotes items={view.trailing} root={session.cwd}>
+                    {(item) => <ItemView key={item.id} item={item} root={session.cwd} />}
+                  </FoldedNotes>
                   {hasTurnFiles(view.changes, turn) && <TurnFiles turn={turn} changes={view.changes} root={session.cwd} />}
                   {turn.status !== 'inProgress' && (
                     <TurnTail
