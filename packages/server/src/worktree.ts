@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { appendFile, mkdir } from 'node:fs/promises'
-import { homedir } from 'node:os'
+import { appendFile, copyFile, mkdir, mkdtemp } from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, parse, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 
@@ -13,7 +13,7 @@ import { assertAbsolute } from './workspace.js'
 import { parsePorcelain } from './porcelain.js'
 import { branchHolds, dropBranch, heldWords, type BranchGrounds } from './branch-removal.js'
 import { gitCommandsOff, HARDENED_GIT_CONFIG } from './git-hardening.js'
-import { assertIgnoredFilesPreserved } from './git-ignored.js'
+import { assertEditsLeaveRoom, assertIgnoredFilesPreserved } from './git-ignored.js'
 import { automaticCheckout, GitWarning, readCheckout, readGit } from './git-read.js'
 import { commonDir } from './git-ops.js'
 import { withGitMutation } from './git-mutation.js'
@@ -1357,9 +1357,10 @@ export const assertGitWouldRemove = async (target: string, at: Checkout, yes: { 
  * The order is forced: git will not check out a branch a second worktree
  * holds, so the worktree has to go first — and a removal is only safe on a
  * clean tree, which is why uncommitted work is refused here with the same
- * error `remove` raises. That leaves one window where the checkout could
- * fail (the main tree has its own edits to a file the two branches disagree
- * about) with the worktree already gone, so the failure **puts it back**:
+ * error `remove` raises. What Git would refuse the switch for is asked before
+ * anything goes (`assertWouldSwitch`). A checkout can still fail with the
+ * worktree already gone, for something nobody could know (a filter that fails,
+ * a full disk), so the failure **puts it back**:
  * `worktree add <path> <branch>` restores everything git tracks, which is all
  * of the work, because what was taken was clean. What git ignores there does
  * not come back, and the refusal names it; when git will not put it back at
@@ -1390,6 +1391,38 @@ interface BringHomeOptions {
   readonly assertUnused?: (target: string) => void
 }
 
+/** The main checkout would not take the branch. Said as it is: nothing has moved. */
+class SwitchRefusedError extends Error {}
+
+/**
+ * Throws when the main checkout would not take `branch`. The worktree has to
+ * go before Git can be asked in earnest, and what Git ignores in it does not
+ * come back, so everything Git refuses for is asked now: an edit to a file the
+ * branch changed too, a Git command still at work there, and then Git itself,
+ * which tries the switch on a copy of its index and writes no file.
+ */
+const assertWouldSwitch = async (main: string, branch: string): Promise<void> => {
+  const name = basename(main), revision = `refs/heads/${branch}`
+  const refuse = (error: unknown): never => { throw new SwitchRefusedError(error instanceof Error ? error.message : String(error), { cause: error }) }
+  await assertEditsLeaveRoom(main, revision, branch).catch(refuse)
+  const index = resolve(main, (await git(main, ['rev-parse', '--git-path', 'index'])).replace(/\r?\n$/, ''))
+  if (existsSync(`${index}.lock`)) refuse(`Another Git command is at work in ${name}, or ended half way and left ${index}.lock behind, so nothing moved.`)
+  // With no commit or no index yet there is nothing the branch could write over, and new files were asked about before this.
+  if (!existsSync(index) || !await git(main, ['rev-parse', '-q', '--verify', 'HEAD']).catch(() => '')) return
+  const scratch = await mkdtemp(join(tmpdir(), 'hd-switch-'))
+  try {
+    const env = { ...process.env, GIT_INDEX_FILE: join(scratch, 'index') }
+    await copyFile(index, env.GIT_INDEX_FILE)
+    const tried = (...args: string[]) => run('git', ['-C', main, '-c', 'core.fsmonitor=false', ...args], { env, timeout: CHECKOUT_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024 })
+    // A file that was only touched is not an edit. Git answers 1 where there are edits, which is no reason yet.
+    await tried('update-index', '-q', '--refresh').catch(() => {})
+    await tried('read-tree', '--dry-run', '-m', '-u', 'HEAD', revision)
+      .catch((error: unknown) => refuse(`${name} could not switch to ${branch}, so nothing moved. ${gitSaid(error)}`))
+  } finally {
+    await rm(scratch, { recursive: true, force: true })
+  }
+}
+
 const bringHomeInCheckout = async (
   path: string,
   main: string,
@@ -1397,7 +1430,8 @@ const bringHomeInCheckout = async (
 ): Promise<{ readonly branch: string; readonly from: string | null; readonly root: string; readonly warning?: string }> => {
   const target = await canonical(path)
   options.assertUnused?.(target)
-  const entry = (await list(main, options.stateDir)).find((candidate) => samePath(candidate.path, target))
+  const trees = await list(main, options.stateDir)
+  const entry = trees.find((candidate) => samePath(candidate.path, target))
   if (!entry) throw new Error(`${path} is not a worktree of ${main}.`)
   if (entry.isMain) throw new Error(`${path} is the main checkout; it is already home.`)
   // The header offers this only on HarnessDesk's own worktrees, but this is
@@ -1428,10 +1462,13 @@ const bringHomeInCheckout = async (
   const ignored = await ignoredIn(target)
   // Refuse before removal, while both checkouts still have their local files.
   await assertIgnoredFilesPreserved(main, [`refs/heads/${entry.branch}`])
+  const { branch } = entry, twin = trees.find((other) => other !== entry && other.branch === branch)
+  if (twin) throw new Error(`${branch} is checked out at ${twin.path} too, so ${basename(main)} could not switch to it and nothing moved.`)
+  await assertWouldSwitch(main, branch)
   const partly = options.partlyInGit === undefined ? null : await partlyInGitAt(await worktreeEntryOf(target))
   const nothingMoved = (error: unknown): never => {
     // Said the same way as at every other removal, and with the code that makes the window ask again.
-    if (error instanceof WorktreePartlyInGitError) throw error
+    if (error instanceof WorktreePartlyInGitError || error instanceof SwitchRefusedError) throw error
     throw new Error(`${basename(main)} could not remove the worktree at ${target}, so nothing moved. ${error instanceof Error ? error.message : String(error)}`)
   }
   const removeFolder = await prepareRemoval(main, target).catch(nothingMoved)
@@ -1444,7 +1481,11 @@ const bringHomeInCheckout = async (
   const mark = await worktreeMark(path)
   // The first thing this changes, and it can be refused — a locked worktree,
   // a submodule, a file written in between — before anything has moved.
-  await removeFolder(look, () => {
+  await removeFolder(async at => {
+    await look(at)
+    // Again, last of all: the main checkout is worked in while the worktree is read.
+    await assertWouldSwitch(main, branch)
+  }, () => {
     options.assertUnused?.(target)
     assertWorktreeInPlace(path, target)
   }).catch(nothingMoved)

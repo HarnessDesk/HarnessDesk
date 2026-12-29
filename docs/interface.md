@@ -1739,7 +1739,11 @@ It waits while a conversation in the worktree is still working, asked again righ
 If the incoming branch would overwrite a file Git does not track in the main checkout,
 the dialog names the file and leaves both checkouts in place. Both checkouts
 also stay in place if Git cannot finish checking the incoming paths.
-If Git refuses the switch after the worktree has been removed, its message says why. The
+The same goes for uncommitted changes in the main checkout to a file the branch changed
+too, conflicts still to settle there, a Git command that is at work or stopped half way,
+and a branch that is checked out somewhere else as well: all of it is asked before the
+worktree goes, and once more right before its folder does.
+If the switch still fails after the worktree has been removed, its message says why. The
 worktree is put back from its branch, and the message names what git ignored there
 — and on the rare occasion git will not allow even that, the message says the
 folder is gone and the branch kept, and what lived in it closes. A switch git

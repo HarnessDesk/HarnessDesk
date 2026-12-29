@@ -3700,8 +3700,11 @@ and the composer control is gone, so the two never say the same thing.
 The way back is a checkout, not a merge. `worktree/bringHome` checks the
 worktree's branch out in the main checkout and removes the worktree. Git will
 not check out a branch two trees hold, so the order is forced: uncommitted work
-is refused rather than discarded, and a checkout git refuses puts the worktree
-back from its branch — naming what git ignores there, which `git status` never
+is refused rather than discarded. What Git would refuse the switch for is asked
+before anything goes, Git itself included, which tries the switch on a copy of
+its index: the folder used to be taken first and made again after Git's no, and
+everything Git ignores in it was lost for a move that never happened. A checkout
+that still fails puts the worktree back from its branch — naming what git ignores there, which `git status` never
 counted and the removal took — or, when git will not allow even that, says the
 folder is gone rather than claiming it stayed. Only worktrees HarnessDesk made,
 of a repository opened here, are moved, as only they are removed. A
