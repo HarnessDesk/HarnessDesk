@@ -335,11 +335,24 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(approval.getByRole('heading', { name: 'Grant additional access?', exact: true })).toBeVisible()
     await expect(approval.locator('[data-slot="approval-meta"][data-kind="person"]')).toContainText('Beta')
     await expect(approval.locator('[data-slot="approval-reason"]')).toHaveText('Beta asks to edit the checkout file before retrying the payment; choose whether to keep the original payment method so this review can continue.')
-    // Focusing the card reveals its shortcuts between pointer down and up.
-    // The very first click must still land on the same choice.
     const allow = approval.getByRole('button', { name: 'Allow', exact: true })
     await expect(allow).toBeVisible()
     await page.evaluate(() => document.fonts.ready)
+    // An answer takes a press once it has stood where it is for 0.6 seconds; that it takes none before then is
+    // Approvals.press.test.tsx. Timed by the page's own frames, so a busy machine does not cut the wait short.
+    await allow.evaluate((button, stands) => new Promise<void>(resolve => {
+      let was = '', since = 0
+      const look = () => {
+        const { x, y, width, height } = button.getBoundingClientRect()
+        const now = [x, y, width, height, button.contains(document.elementFromPoint(x + width / 2, y + height / 2))].join()
+        if (now !== was) { was = now; since = performance.now() }
+        if (performance.now() - since >= stands) resolve()
+        else requestAnimationFrame(look)
+      }
+      look()
+    }), 900)
+    // Focusing the card reveals its shortcuts between pointer down and up.
+    // One press must still land on the same choice.
     await page.evaluate(() => {
       window.addEventListener('preview:approval', event => {
         document.body.dataset.answer = JSON.stringify((event as CustomEvent).detail)
