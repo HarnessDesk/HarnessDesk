@@ -66,9 +66,9 @@ saved Flow ([the phone's door](phone-team.md)). This page covers more things it 
   a running turn goes on. Both take or neither does. What the agent loosened
   with the new model is put back before the phone hears yes. Where it will not
   go back, the earlier model is, and the phone is told why. An agent that
-  loosens it later is put back then, and gets no message while it stays so. An
-  effort waits while the agent works, because some agents take one only by
-  starting again. The same pick again is a yes, so it carries no key. A thread
+  loosens it later is put back then, and gets no message while it stays so; a
+  yes to one command or edit changes none of this. An effort waits while the
+  agent works, because some agents take one only by starting again. The same pick again is a yes, so it carries no key. A thread
   says no `model` for a Team's seat, an archived session, one the Lead holds,
   an agent with no choice of model, and a session the desk has not opened yet.
 - **"Send now" refuses before it touches the queue.** The desk's own "send

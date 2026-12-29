@@ -192,6 +192,8 @@ export interface HostContext {
     recover(params: HostParams<'session/switchRecovery'>): HostResult<'session/switchRecovery'>
     assertOptionChange(params: HostParams<'session/options/set'>, options: readonly ConfigOption[]): void
     /** Keeps an option change the conversation should come back to after a restart (its Approvals choice). */
+    /** The change leaves for the agent now; `settled` ends with the agent's own answer, however late. */
+    sendingOptionChange(params: HostParams<'session/options/set'>, settled: Promise<void>): void
     rememberOptionChange(params: HostParams<'session/options/set'>): void
   }
   readonly quietRuns: {

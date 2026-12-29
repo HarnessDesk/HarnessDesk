@@ -7334,6 +7334,7 @@ export class Host {
           throw Object.assign(new Error('A reason goes with a deny only.'), { approvalNotDelivered: true })
         }
       }
+      if (answered && pendingApproval) this.#carefulChanges.answering(answered, pendingApproval, answered.decision)
       const result = await dispatch(context, method, params)
       // Opened, or its body read: a job notice that waited for somewhere to go can go now.
       if ((method === 'session/resume' || method === 'session/read') && typeof address?.runtime === 'string' && typeof address.sessionId === 'string') {
@@ -9126,8 +9127,8 @@ export class Host {
           const seatRefusal = seatApprovalsRefusal(params.optionId, params.value,
             this.#evidence.seats.latestOf(runtime, String(params.sessionId))?.standing)
           if (seatRefusal) throw new Error(seatRefusal)
-          this.#carefulChanges.chosen({ runtime, sessionId: params.sessionId }, params.optionId, params.value)
         },
+        sendingOptionChange: (params, settled) => this.#carefulChanges.choosing({ runtime: this.#runtime(params).info.id, sessionId: params.sessionId }, params.optionId, params.value, settled),
         rememberOptionChange: params => {
           const runtime = this.#runtime(params).info.id
           if (params.optionId === HOST_APPROVALS_OPTION_ID) this.#rememberApprovals(runtime, params.sessionId)
@@ -15263,6 +15264,7 @@ export class Host {
         // Before the agent can commit: the review of this conversation's work diffs from here.
         // The folder `session/reviewBase` reads from later: `record.session.cwd`, not the live handle's.
         await this.#reviewBase.remember(record.runtime, record.session.id, record.session.cwd, record).catch(() => {})
+        await this.#carefulChanges.ready({ runtime: record.runtime, sessionId: record.session.id })
         await admitLive?.lastLook?.()
         admitLive?.assertDispatch?.()
         effectStarted?.stillAllowed?.()
@@ -15320,6 +15322,7 @@ export class Host {
    */
   /** Mark only an explicitly admitted person message, for its exact owner and closed Seat. */
   #beginSegmentSend(record: SessionRecord, live: AgentSession, scope: import('./conversation-segments.js').HandoffScope | null): string | undefined {
+    this.#carefulChanges.assertReady({ runtime: record.runtime, sessionId: record.session.id })
     if (!scope) return
     const settings = live.settings()
     if (this.#indexTeamOf(record.runtime, record.session.id) || this.#evidence.seats.latestOf(record.runtime, record.session.id))
@@ -15654,6 +15657,7 @@ export class Host {
           if (test || this.#sessionIndex.readOnlyBrief(record.runtime, record.session.id))
             await this.#sessionWorktrees.holdReadOnly(test, current, this.#infoOf(this.#runtime(record)).ceilings?.read)
           if (admit) await admit(current)
+          await this.#carefulChanges.ready({ runtime: record.runtime, sessionId: record.session.id })
           const gone = () => !record.queue.messages.some(message => message.id === sending.id)
           if (gone()) { cancelled = true; return }
           admit?.assertDispatch?.()

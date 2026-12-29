@@ -60,9 +60,13 @@ const OPTION_CALLER_WAIT_MS = 5_000
 export const unplacedHelper = (act: 'fork' | 'review'): string => `This helper is not yet placed under its conversation. ${act === 'fork' ? 'Fork' : 'Review'} it once it is.`
 
 /** Bound only the public caller; the shared open and dispatched RPC continue. */
-const setOptionForCaller = (acquire: () => Promise<AgentSession>, optionId: string, value: OptionValue): Promise<null> => {
+const setOptionForCaller = (acquire: () => Promise<AgentSession>, optionId: string, value: OptionValue, sending: (settled: Promise<void>) => void): Promise<null> => {
   const deadline = performance.now() + OPTION_CALLER_WAIT_MS
   let expired = false, dispatched = false
+  // The agent's own answer, however long after the caller stopped waiting for it.
+  let took = (): void => {}, refused = (_error: unknown): void => {}
+  const answer = new Promise<void>((resolve, reject) => { took = resolve; refused = reject })
+  answer.catch(() => {})
   return new Promise<null>((resolve, reject) => {
     let settled = false
     const finish = (answer: () => void) => {
@@ -74,7 +78,7 @@ const setOptionForCaller = (acquire: () => Promise<AgentSession>, optionId: stri
     const expire = () => {
       expired = true
       const error = dispatched
-        ? new OptionUnconfirmed('The agent did not confirm this setting change in time. It may still take effect. Check the current setting before trying again.')
+        ? new OptionUnconfirmed('The agent did not confirm this setting change in time. It may still take effect. Check the current setting before trying again.', answer)
         : new Error('The session did not open in time. This setting change was not sent.')
       finish(() => reject(error))
     }
@@ -92,7 +96,8 @@ const setOptionForCaller = (acquire: () => Promise<AgentSession>, optionId: stri
       if (overdue()) return
       // The phase changes immediately before dispatch, without an async gap.
       dispatched = true
-      await live.setOption(optionId, value)
+      sending(answer)
+      try { await live.setOption(optionId, value); took() } catch (error) { refused(error); throw error }
       if (!overdue()) finish(() => resolve(null))
     })().catch(error => {
       // Observe failures even after the caller has stopped waiting.
@@ -985,7 +990,7 @@ export const sessionMethods = {
       const live = await ctx.sessions.live(params)
       ctx.conversations.assertOptionChange(params, live.options())
       return live
-    }, params.optionId, params.value)
+    }, params.optionId, params.value, settled => ctx.conversations.sendingOptionChange(params, settled))
     ctx.conversations.rememberOptionChange(params)
     return answer
   },

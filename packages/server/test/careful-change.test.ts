@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setTimeout as pause } from 'node:timers/promises'
-import { hostApprovalsOption, runtimeId, sessionId, turnId, type AgentSession, type ConfigOption, type OptionValue } from '@harnessdesk/protocol'
+import { approvalId, hostApprovalsOption, runtimeId, sessionId, turnId, type AgentSession, type Approval, type ConfigOption, type OptionValue } from '@harnessdesk/protocol'
 import { CarefulChanges, loosened, OptionUnconfirmed } from '../src/careful-change.js'
 
 const list = (id: string, category: ConfigOption['category'], currentValue: string, choices: readonly string[], more: object = {}): ConfigOption => ({
@@ -42,8 +42,17 @@ const rig = (own: Record<string, OptionValue> = {}) => {
   const careful = new CarefulChanges(() => live, () => state.now)
   const says = async (approvals: string) => { values['approvals'] = approvals; careful.heard(at.runtime, { type: 'session/options', sessionId: at.sessionId, options: live.options() }); await pause(1) }
   const turn = () => careful.heard(at.runtime, { type: 'turn/started', sessionId: at.sessionId, turn: { id: turnId('t1'), items: [], status: 'inProgress' } })
-  const change = async () => { const hold = careful.hold(at)!; await hold.change(async () => { values['model'] = 'two' }); return hold }
-  return { at, careful, change, live, says, state, turn, values }
+  const change = async () => { const hold = careful.hold(at)!; await hold.change('model', 'two', async () => { values['model'] = 'two' }); return hold }
+  const done = () => careful.heard(at.runtime, { type: 'turn/completed', sessionId: at.sessionId, turn: { id: turnId('t1'), items: [], status: 'completed' } })
+  /** The person chooses at the desk, and the agent takes it. */
+  const choose = async (id: string, value: string) => { careful.choosing(at, id, value, Promise.resolve()); values[id] = value; await pause(1) }
+  /** The agent asks, the person answers, and the agent has the answer. */
+  const answer = (about: object, optionId: string) => {
+    const approval = { id: approvalId('a-1'), sessionId: at.sessionId, requestedAt: 0, ...about } as unknown as Approval, decision = { type: 'option' as const, optionId }
+    careful.answering(at, approval, decision)
+    careful.heard(at.runtime, { type: 'approval/resolved', sessionId: at.sessionId, approvalId: approval.id, resolution: { outcome: 'decided', decision } })
+  }
+  return { answer, at, careful, change, choose, done, live, says, state, turn, values }
 }
 
 test('what the agent loosens with the first turn on the new model is put back; what it changes long after is its own', async () => {
@@ -61,25 +70,25 @@ test('what the agent loosens with the first turn on the new model is put back; w
 })
 
 test('an agent that loosens it again each time is asked a few times, and then gets no message', async () => {
-  const { at, careful, change, says, state, values } = rig()
+  const { at, careful, change, choose, says, state, values } = rig()
   await change()
   for (let i = 0; i < 9; i++) await says('never')
   assert.equal(state.set.length, 5)
   assert.equal(values['approvals'], 'never')
   await assert.rejects(careful.ready(at)!, /Approvals is on “never”/)
   // The person sets it themselves: that is what it may do.
-  careful.chosen(at, 'approvals', 'never')
+  await choose('approvals', 'never')
   assert.equal(careful.ready(at), undefined)
 })
 
 test('a control that is gone stops the messages until the person sets one the agent has now', async () => {
-  const { at, careful, change, live, says } = rig()
+  const { at, careful, change, choose, live, says } = rig()
   await change()
   const shown = [mode('default')]
   Object.assign(live, { options: () => shown })
   await says('some')
   await assert.rejects(careful.ready(at)!, /it has no Approvals setting|Mode is on “default”/)
-  careful.chosen(at, 'mode', 'default')
+  await choose('mode', 'default')
   assert.equal(careful.ready(at), undefined)
 })
 
@@ -90,18 +99,148 @@ test('a second change is measured against what the chat asked before the first, 
   await says('never')
   state.takes = true
   const second = careful.hold(at)!
+  await second.change('model', 'one', async () => { values['model'] = 'one' })
   assert.equal(await second.keep(), null)
   assert.equal(values['approvals'], 'some')
 })
 
 test('a change refused outright is over; one the desk stopped waiting for is watched until it lands', async () => {
   for (const [error, watched] of [[new Error('No.'), false], [new OptionUnconfirmed('It may still take effect.'), true]] as const) {
-    const { at, careful, says, state, turn, values } = rig()
-    await assert.rejects(careful.hold(at)!.change(async () => { throw error }))
+    const { at, careful, says, state, turn, values } = rig(), hold = careful.hold(at)!
+    await assert.rejects(hold.change('model', 'two', async () => { throw error }))
+    assert.equal(await hold.keep(), null)
     turn()
     state.now = 60_000
     values['model'] = watched ? 'two' : 'one'
     await says('never')
     assert.equal(values['approvals'], watched ? 'some' : 'never', error.message)
   }
+})
+
+test('what the agent never answers is waited for through one whole turn, and then watched into the next like any change', async () => {
+  const { at, careful, done, says, state, turn, values } = rig(), hold = careful.hold(at)!
+  await assert.rejects(hold.change('effort', 'high', async () => { throw new OptionUnconfirmed('It may still take effect.') }))
+  await hold.keep()
+  // The end of a turn that was already going says nothing of it.
+  done()
+  turn()
+  state.now = 60_000
+  await says('never')
+  assert.equal(values['approvals'], 'some')
+  done()
+  turn()
+  state.now += 60_000
+  await says('never')
+  assert.equal(values['approvals'], 'never')
+})
+
+test('a change that sends nothing leaves nothing behind, and one of the effort alone lands like one of the model', async () => {
+  const { at, careful, says, state, turn, values } = rig()
+  assert.equal(await careful.hold(at)!.keep(), null)
+  await says('never')
+  assert.equal(values['approvals'], 'never')
+  values['approvals'] = 'some'
+  const hold = careful.hold(at)!
+  await hold.change('effort', 'high', async () => {})
+  await hold.keep()
+  turn()
+  await says('never')
+  assert.equal(values['approvals'], 'some')
+  state.now = 60_000
+  await says('never')
+  assert.equal(values['approvals'], 'never')
+})
+
+const OPTIONS = [{ id: 'once', label: 'Yes', intent: 'approve' }, { id: 'always', label: 'Always', intent: 'approveAlways' }, { id: 'all', label: 'Yes, and ask for everything', intent: 'approve' },
+  { id: 'never', label: 'Yes, and never ask', intent: 'approveAlways' }, { id: 'no', label: 'No', intent: 'deny' }]
+const PLAN = { type: 'permission', asks: 'plan', summary: 'Leave planning?', options: OPTIONS }, EDIT = { type: 'permission', summary: 'Edit a.ts', changes: [{ path: 'a.ts', kind: { type: 'update' }, diff: '' }], options: OPTIONS }
+const COMMAND = { type: 'command', command: 'ls', options: OPTIONS }
+for (const [what, stood, about, said, goes, stays] of [
+  ['one command', 'all', COMMAND, 'once', 'some', false], ['a command for good', 'all', COMMAND, 'always', 'some', false], ['a site for good', 'all', { type: 'permission', summary: 'a.example', networkAccess: { host: 'a.example' }, options: OPTIONS }, 'always', 'some', false],
+  ['one edit', 'all', EDIT, 'once', 'some', false], ['no', 'all', EDIT, 'no', 'some', false], ['edits for good', 'all', EDIT, 'always', 'some', true],
+  ['edits for good, which is not everything', 'some', EDIT, 'always', 'never', false], ['edits for good, by more than a step', 'all', EDIT, 'always', 'never', false],
+  ['a plan', 'plan', PLAN, 'once', 'some', true], ['a plan, on the mode it named', 'plan', PLAN, 'all', 'all', true], ['a plan, on another mode than it named', 'plan', PLAN, 'all', 'some', false],
+  ['a plan, which said nothing of the widest mode', 'plan', PLAN, 'once', 'never', false], ['a plan, on the widest mode by its name', 'plan', PLAN, 'never', 'never', true],
+] as const) test(`a yes to ${what}: the agent's move from ${stood} to ${goes} ${stays ? 'is what the person granted' : 'is put back'}`, async () => {
+  const { answer, change, says, state, values } = rig({ approvals: stood })
+  await change()
+  answer(about, said)
+  await says(goes)
+  assert.equal(values['approvals'], stays ? goes : stood)
+  if (!stays) return
+  // Once, and for a while.
+  if (goes !== 'never') { await says('never'); assert.equal(values['approvals'], goes) }
+  values['approvals'] = goes
+  state.now += 11_000
+  answer(about, 'no')
+  if (goes !== 'never') { await says('never'); assert.equal(values['approvals'], goes) }
+})
+
+test('a yes counts from when the agent has it, for what moves after it, and not for long', async () => {
+  const { answer, at, careful, change, says, state, values } = rig({ approvals: 'all' })
+  state.takes = false
+  await change()
+  await says('some')
+  // It stood there before the person said anything.
+  answer(EDIT, 'always')
+  await says('some')
+  await assert.rejects(careful.ready(at)!, /Approvals is on “some”/)
+  const second = rig({ approvals: 'all' })
+  await second.change()
+  second.answer(EDIT, 'always')
+  second.state.now = 11_000
+  await second.says('some')
+  assert.equal(second.values['approvals'], 'all')
+  assert.equal(values['approvals'], 'some')
+})
+
+test('a choice at the desk is measured with what it brings, and what the phone had loosened before it stays that one’s', async () => {
+  // The desk's model loosens at once, and the phone's change is over with it.
+  const one = rig()
+  await one.change()
+  let took = (): void => {}
+  one.careful.choosing(one.at, 'model', 'one', new Promise<void>(resolve => { took = resolve }))
+  one.values['model'] = 'one'
+  await one.says('never')
+  assert.equal(one.values['approvals'], 'never', 'nothing is put back while the agent answers the desk')
+  took()
+  await pause(1)
+  assert.equal(one.careful.ready(one.at), undefined)
+  assert.deepEqual([one.values['approvals'], ...one.state.set], ['never'])
+  // One the agent would not let back is held by another model at the desk too, until it goes back or is chosen.
+  const two = rig()
+  two.state.takes = false
+  await two.change()
+  await two.says('never')
+  await two.choose('model', 'one')
+  await assert.rejects(two.careful.ready(two.at)!, /Approvals is on “never”/)
+  two.state.takes = true
+  await two.careful.ready(two.at)
+  assert.equal(two.values['approvals'], 'some')
+  // One the agent refused was no choice.
+  const three = rig()
+  await three.change()
+  three.careful.choosing(three.at, 'approvals', 'never', Promise.reject(new Error('No.')))
+  await pause(1)
+  await three.says('never')
+  assert.equal(three.values['approvals'], 'some')
+})
+
+test('a message waits for a choice on its way, and the last look asks without waiting', async () => {
+  const { at, careful, change, says, values } = rig()
+  await change()
+  let took = (): void => {}
+  careful.choosing(at, 'approvals', 'never', new Promise<void>(resolve => { took = resolve }))
+  await says('never')
+  assert.doesNotThrow(() => careful.assertReady(at))
+  const ready = careful.ready(at)
+  took()
+  await ready
+  assert.equal(values['approvals'], 'never')
+  const second = rig()
+  await second.change()
+  second.values['approvals'] = 'never'
+  assert.throws(() => second.careful.assertReady(second.at), /since its model changed: Approvals is on “never”/)
+  await second.careful.ready(second.at)
+  assert.doesNotThrow(() => second.careful.assertReady(second.at))
 })

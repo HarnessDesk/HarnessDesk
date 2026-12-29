@@ -1,4 +1,4 @@
-import { findOption, HOST_APPROVALS_OPTION_ID, sessionKey, type AgentEvent, type AgentSession, type ConfigOption, type OptionValue, type RuntimeId, type SessionId } from '@harnessdesk/protocol'
+import { findOption, HOST_APPROVALS_OPTION_ID, sessionKey, type AgentEvent, type AgentSession, type Approval, type ApprovalDecision, type ConfigOption, type OptionValue, type RuntimeId, type SessionId } from '@harnessdesk/protocol'
 
 import { called, freer } from './careful-start.js'
 import { HOLD_WAIT_MS, setAndReadBack } from './ceilings/hold.js'
@@ -12,36 +12,60 @@ import { SETTABLE, within } from './client-agents.js'
  * the change. What the agent loosened is put back, when it says so and again before a message leaves, and what will
  * not go back refuses the change, or the message once the change was answered.
  *
- * The person's own choice at the desk, and what an agent changes on the person's answer, are never taken back.
+ * A change at the desk is never this one's to judge, and neither is a permission the person grants for good when the
+ * agent asks. A yes to one command or one edit grants nothing beyond it.
  */
 
 type Address = { readonly runtime: RuntimeId; readonly sessionId: SessionId }
 
 /** The desk stopped waiting for the agent's word on a setting it had already sent: it can still take effect. */
-export class OptionUnconfirmed extends Error {}
+export class OptionUnconfirmed extends Error {
+  /** Ends when the agent does answer, if it ever does. */
+  readonly settled: Promise<unknown>
+  constructor(message: string, settled: Promise<unknown> = new Promise(() => {})) { super(message); this.settled = settled }
+}
 
-/** One change of model or effort. Taken right before it. */
+/** One change of model or effort. It begins with the first setting that is sent: one that sends none leaves nothing behind. */
 export interface CarefulHold {
   /** The conversation's controls as they stand now. */
   readonly options: () => readonly ConfigOption[]
   /** Runs one of the desk's own option changes. */
-  readonly change: (set: () => Promise<void>) => Promise<void>
+  readonly change: (id: string, value: OptionValue, set: () => Promise<void>) => Promise<void>
   /** Puts back what the agent loosened. Says what it could not, or null when the agent asks at least what it asked before. */
   readonly keep: () => Promise<string | null>
   /** False once the desk stopped waiting for one of the changes: another would only wait behind it. */
   readonly answered: () => boolean
 }
 
+/** A yes of the person that lets the agent do more from then on. It moves what it is about, by a step, and once. */
+interface Grant {
+  readonly approval: string
+  readonly about: 'plan' | 'edits'
+  /** The answer's own id, which for a mode is often the mode's. */
+  readonly option: string
+  /** The controls as they stood when the answer reached the agent, and until when a change is that answer's. */
+  given: { readonly stood: readonly ConfigOption[]; readonly until: number } | null
+}
+
+/** A setting on its way to the agent. */
+interface Sent { readonly id: string; readonly value: OptionValue; readonly from: OptionValue | undefined; readonly at: number; readonly settled?: Promise<unknown> }
+
 interface Held {
   /** The controls as they stood before the change: nothing may let the agent do more. */
   before: readonly ConfigOption[]
-  readonly model: OptionValue | undefined
-  /** The agent said yes, or was seen on another model. Until then the change can still land, however late. */
-  landed: boolean
+  /** What the phone sent and the agent has not answered: it can still land, however late. */
+  readonly waiting: Set<Sent>
+  /** The controls the phone changed. One the desk sets again is the desk's. */
+  readonly changed: Set<string>
+  /** What the desk sends meanwhile. */
+  readonly choosing: Set<Sent>
+  /** The phone's change is under way: it is over once `keep` has judged it. */
+  asking: boolean
+  /** A turn began after what is still waiting. */
+  turned: boolean
   /** Some time into the first turn after it landed. What the agent changes from then on is not this change's doing. */
   until: number | null
-  /** When the person last answered the agent, which can change what it may do. */
-  answered: number | null
+  grant: Grant | null
   putting: Promise<string | null> | null
   /** It would not go back. */
   stuck: boolean
@@ -77,12 +101,40 @@ export const loosened = (before: readonly ConfigOption[], now: readonly ConfigOp
 }
 
 const standing = (live: AgentSession): readonly ConfigOption[] => live.markedOptions?.() ?? live.options()
-const modelOf = (options: readonly ConfigOption[]): OptionValue | undefined => options.find(option => option.category === 'model')?.currentValue
+const current = (options: readonly ConfigOption[], id: string): OptionValue | undefined => findOption(options, id)?.currentValue
+
+/**
+ * What the person's answer grants for good, if anything: a way out of planning, or edits from now on. A standing yes to
+ * a command, a tool or a site is a rule the agent keeps to itself, and none of its controls moves with it.
+ */
+const grantOf = (approval: Approval, decision: ApprovalDecision): Grant | null => {
+  if (decision.type !== 'option' || !('options' in approval)) return null
+  const intent = approval.options.find(option => option.id === decision.optionId)?.intent
+  const about = approval.type === 'permission' && approval.asks === 'plan' && (intent === 'approve' || intent === 'approveAlways') ? 'plan'
+    : intent === 'approveAlways' && (approval.type === 'fileChange' || approval.type === 'permission' && !!approval.changes?.length) ? 'edits' : null
+  return about && { approval: String(approval.id), about, option: decision.optionId, given: null }
+}
+
+/** Whether a control that now lets the agent do more is what the person's yes was about. */
+const covers = (grant: Grant, before: ConfigOption | undefined, option: ConfigOption): boolean => {
+  if (!permits(option) || option.type !== 'select' || !before) return false
+  const names = option.choices.some(choice => choice.value === grant.option)
+  if (names && option.currentValue !== grant.option) return false
+  // Leaving a plan is a change of mode by its nature, so it can say even the widest one, by name.
+  if (grant.about === 'plan') return (option.category === 'mode' || !!option.collaboration) && (names || !widest(option))
+  const order = option.carefulOrder ?? [], from = order.indexOf(String(before.currentValue))
+  return !widest(option) && (order.length === 0 || from >= 0 && order.indexOf(option.currentValue) === from + 1)
+}
+
+/** What the conversation may do more than before, but for a choice at the desk that the agent has still to answer. */
+const more = (held: Held, now: readonly ConfigOption[]): readonly ConfigOption[] =>
+  loosened(held.before, now).filter(option => ![...held.choosing].some(choice => choice.id === option.id && choice.value === option.currentValue))
 
 const reason = (now: readonly ConfigOption[], option: ConfigOption): string => {
   const label = option.label.slice(0, 40)
   return findOption(now, option.id) ? `${label} is on “${called(option, option.currentValue)}”` : `it has no ${label} setting`
 }
+const refusal = (why: string): Error => new Error(`This agent may do more without asking since its model changed: ${why}. Choose another model, or set its permissions at the computer.`)
 
 export class CarefulChanges {
   readonly #held = new Map<string, Held>()
@@ -95,73 +147,158 @@ export class CarefulChanges {
   hold(at: Address): CarefulHold | undefined {
     const live = this.#live(at)
     if (!live) return undefined
-    const key = String(sessionKey(at.runtime, at.sessionId)), now = standing(live), earlier = this.#held.get(key)
-    // One an earlier change left loosened is still measured against what it asked before that one.
-    const before = earlier && (earlier.stuck || earlier.putting || loosened(earlier.before, now).length > 0) ? earlier.before : now
-    const held: Held = { before, model: modelOf(now), landed: false, until: null, answered: null, putting: null, stuck: false, tries: 0 }
-    this.#held.set(key, held)
-    let answered = true
+    let held: Held | undefined, answered = true
     return {
       answered: () => answered,
       options: () => (this.#live(at) ?? live).options(),
-      change: async set => {
-        try { await set(); held.landed = true } catch (error) {
-          // A plain no is over. One the desk stopped waiting for is not.
-          answered = !(error instanceof OptionUnconfirmed)
-          if (answered) held.landed = true
+      change: async (id, value, set) => {
+        const mine = held ??= this.#begin(at, live), sent: Sent = { id, value, from: current(standing(live), id), at: this.#now() }
+        if (mine.waiting.size === 0) mine.turned = false
+        mine.asking = true
+        mine.waiting.add(sent)
+        const landed = (): void => { if (mine.waiting.delete(sent)) this.#landed(mine, id) }
+        try { await set(); landed() } catch (error) {
+          if (error instanceof OptionUnconfirmed) {
+            answered = false
+            void error.settled.then(landed, () => { mine.waiting.delete(sent) })
+          } else mine.waiting.delete(sent)
           throw error
         }
       },
       keep: async () => {
+        if (!held) return null
         // One under way began before what is asked about now.
         await held.putting
-        return this.#putBack(at, held)
+        const why = await this.#putBack(at, held)
+        held.asking = false
+        this.#ended(at, held)
+        return why
       },
     }
   }
 
   /** Told of every event of an agent. */
   heard(runtime: RuntimeId, event: AgentEvent): void {
-    if (this.#held.size === 0 || event.type !== 'session/options' && event.type !== 'turn/started' && event.type !== 'approval/resolved') return
-    const at = { runtime, sessionId: event.sessionId }, key = String(sessionKey(at.runtime, at.sessionId)), held = this.#held.get(key)
+    if (this.#held.size === 0 || !('sessionId' in event) || event.sessionId === undefined) return
+    const at = { runtime, sessionId: event.sessionId }, held = this.#held.get(String(sessionKey(at.runtime, at.sessionId)))
     if (!held) return
-    if (event.type === 'turn/started') { if (held.landed) held.until ??= this.#now() + SETTLES_MS; return }
-    if (event.type === 'approval/resolved') {
-      if (event.resolution?.outcome === 'decided' && event.resolution.decision.type !== 'cancel') held.answered = this.#now()
-      return
-    }
-    const live = this.#live(at)
-    if (!live) return
-    if (!held.landed && modelOf(live.options()) !== held.model) held.landed = true
-    if (this.#over(held)) { this.#held.delete(key); return }
-    if (held.putting || loosened(held.before, standing(live)).length === 0) return
-    if (held.answered !== null && this.#now() - held.answered < ANSWER_MS) { held.before = standing(live); return }
-    void this.#putBack(at, held)
+    if (event.type === 'turn/started') {
+      if (held.waiting.size > 0) held.turned = true
+      else held.until ??= this.#now() + SETTLES_MS
+    } else if (event.type === 'turn/completed' && held.turned) {
+      // A whole turn went by: what was never answered is not waited for beyond the next one.
+      for (const sent of [...held.waiting]) { held.waiting.delete(sent); this.#landed(held, sent.id) }
+    } else if (event.type === 'approval/resolved' && held.grant?.approval === String(event.approvalId)) {
+      const live = event.resolution.outcome === 'decided' ? this.#live(at) : null
+      if (live) held.grant.given = { stood: standing(live), until: this.#now() + ANSWER_MS }
+      else held.grant = null
+    } else if (event.type === 'session/options') this.#look(at, held)
   }
 
-  /** The person sets a permission at the desk, or a phone makes one more careful: that is what the agent may do from now on. */
-  chosen(at: Address, id: string, value: OptionValue): void {
+  /** The person answers what the agent asked, at the desk or on a phone. What the desk settles by itself is nobody's yes. */
+  answering(at: Address, approval: Approval, decision: ApprovalDecision): void {
+    const held = this.#held.get(String(sessionKey(at.runtime, at.sessionId)))
+    if (held) held.grant = grantOf(approval, decision) ?? held.grant
+  }
+
+  /**
+   * A setting leaves the desk for the agent. One the phone's change sends is known by its value. Any other is the
+   * desk's own, with everything it brings: once the agent took it, the conversation is measured from there.
+   */
+  choosing(at: Address, id: string, value: OptionValue, settled: Promise<unknown>): void {
     const held = this.#held.get(String(sessionKey(at.runtime, at.sessionId))), live = held && this.#live(at)
-    const now = live ? standing(live) : [], option = findOption(now, id)
-    if (!held || !option || SETTABLE.has(option.category ?? '')) return
-    // Chosen among the controls the agent has now: one it no longer has is not waited for.
-    held.before = [...held.before.filter(one => one.id !== id && findOption(now, one.id)), { ...option, currentValue: value } as ConfigOption]
-    held.stuck = false
-    held.tries = 0
+    if (!held || !live || [...held.waiting].some(sent => sent.id === id && sent.value === value)) return
+    const stood = new Set(loosened(held.before, standing(live)).map(option => option.id))
+    const choice: Sent = { id, value, from: current(standing(live), id), at: this.#now(), settled }
+    held.choosing.add(choice)
+    void settled.then(() => this.#chosen(at, held, choice, stood), () => {}).finally(() => { held.choosing.delete(choice); this.#look(at, held) })
   }
 
   /** Before words go to the agent. Nothing to wait for unless a change of model has left it freer; rejects where that stays so. */
   ready(at: Address): Promise<void> | undefined {
-    const key = String(sessionKey(at.runtime, at.sessionId)), held = this.#held.get(key), live = held && this.#live(at)
-    if (!held || !live) return undefined
-    if (this.#over(held)) { this.#held.delete(key); return undefined }
-    if (!held.putting && loosened(held.before, standing(live)).length === 0) { held.stuck = false; return undefined }
-    return this.#putBack(at, held).then(why => {
-      if (why) throw new Error(`This agent may do more without asking since its model changed: ${why}. Choose another model, or set its permissions at the computer.`)
-    })
+    const held = this.#held.get(String(sessionKey(at.runtime, at.sessionId))), live = held && this.#live(at)
+    if (!held || !live || this.#ended(at, held)) return undefined
+    if (held.choosing.size === 0 && !held.putting && more(held, standing(live)).length === 0) { held.stuck = false; return undefined }
+    return within(() => Promise.allSettled([...held.choosing].map(choice => choice.settled)), null, HOLD_WAIT_MS)
+      .then(() => this.#putBack(at, held)).then(why => { if (why) throw refusal(why) })
   }
 
-  #over(held: Held): boolean { return held.until !== null && this.#now() >= held.until && !held.stuck && !held.putting }
+  /** The last look, as the words leave: nothing is waited for between this and the send. */
+  assertReady(at: Address): void {
+    const held = this.#held.get(String(sessionKey(at.runtime, at.sessionId))), live = held && this.#live(at)
+    if (!held || !live || this.#ended(at, held)) return
+    const now = standing(live), left = more(held, now)[0]
+    if (left) throw refusal(reason(now, left))
+  }
+
+  #begin(at: Address, live: AgentSession): Held {
+    const key = String(sessionKey(at.runtime, at.sessionId)), now = standing(live), earlier = this.#held.get(key)
+    // What an earlier change left loosened, or can still bring, is measured against what the conversation asked before that one.
+    if (earlier && !this.#ended(at, earlier)) {
+      if (!earlier.stuck && !earlier.putting && loosened(earlier.before, now).length === 0) earlier.before = now
+      earlier.tries = 0
+      return earlier
+    }
+    const held: Held = { before: now, waiting: new Set(), changed: new Set(), choosing: new Set(), asking: false, turned: false, until: null, grant: null, putting: null, stuck: false, tries: 0 }
+    this.#held.set(key, held)
+    return held
+  }
+
+  #landed(held: Held, id: string): void {
+    held.changed.add(id)
+    held.until = null
+    if (held.waiting.size === 0) held.turned = false
+  }
+
+  #chosen(at: Address, held: Held, choice: Sent, stood: ReadonlySet<string>): void {
+    const live = this.#live(at)
+    if (!live) return
+    const now = standing(live), option = findOption(now, choice.id), permission = !!option && permits(option)
+    // What the phone's change had loosened before the desk's is still that one's, unless the person chose just that. With a
+    // permission chosen among those the agent has, one it no longer has is not waited for.
+    const left = loosened(held.before, now).filter(one => stood.has(one.id) && one.id !== choice.id && !(permission && !findOption(now, one.id)))
+    held.before = [
+      ...now.flatMap(one => one.id === choice.id ? [{ ...one, currentValue: choice.value } as ConfigOption] : left.some(kept => kept.id === one.id) ? [] : [one]),
+      ...left.flatMap(one => findOption(held.before, one.id) ?? []),
+    ]
+    // The desk chose the model again, so the phone's no longer runs. An effort is its model's.
+    if (option?.category === 'model') held.changed.clear()
+    else held.changed.delete(choice.id)
+    held.stuck = left.length > 0
+    held.tries = 0
+  }
+
+  /** The agent said where its controls stand. */
+  #look(at: Address, held: Held): void {
+    const live = this.#live(at)
+    if (!live) return
+    const now = standing(live)
+    for (const sent of [...held.waiting]) if (current(now, sent.id) !== sent.from) { held.waiting.delete(sent); this.#landed(held, sent.id) }
+    // What comes with a choice at the desk is the desk's: it is looked at when the agent has answered that one.
+    if ([...held.choosing].some(choice => this.#now() - choice.at < SETTLES_MS) || this.#ended(at, held)) return
+    this.#granted(held, now)
+    if (!held.putting && more(held, now).length > 0) void this.#putBack(at, held)
+  }
+
+  /** What the agent changes on the person's own standing yes is the measure from then on. */
+  #granted(held: Held, now: readonly ConfigOption[]): void {
+    const grant = held.grant, given = grant?.given
+    if (!grant || !given) return
+    if (this.#now() >= given.until) { held.grant = null; return }
+    const moved = loosened(held.before, now).filter(option => current(given.stood, option.id) !== option.currentValue && covers(grant, findOption(held.before, option.id), option))
+    if (moved.length === 0) return
+    held.before = [...held.before.filter(one => !moved.some(option => option.id === one.id)), ...moved]
+    held.grant = null
+  }
+
+  /** Over once nothing is on its way and either nothing of the phone's change is left or its first turn is well under way. */
+  #ended(at: Address, held: Held): boolean {
+    if (held.asking || held.stuck || held.putting || held.waiting.size > 0 || held.choosing.size > 0) return false
+    if (held.changed.size > 0 && (held.until === null || this.#now() < held.until)) return false
+    const key = String(sessionKey(at.runtime, at.sessionId))
+    if (this.#held.get(key) === held) this.#held.delete(key)
+    return true
+  }
 
   #putBack(at: Address, held: Held): Promise<string | null> {
     return held.putting ??= this.#tryBack(at, held).finally(() => { held.putting = null })
@@ -171,13 +308,13 @@ export class CarefulChanges {
     const live = this.#live(at)
     // Asleep it does nothing, and it is looked at again before the next message.
     if (!live) return null
-    const settings = loosened(held.before, standing(live)).flatMap(option => {
+    const settings = more(held, standing(live)).flatMap(option => {
       const was = findOption(held.before, option.id)
       return was && was.currentValue !== option.currentValue ? [{ option: option.id, value: was.currentValue }] : []
     })
     // Whatever became of it, the conversation is read again below and judged by that alone.
     if (settings.length > 0 && held.tries++ < TRIES) await within(() => setAndReadBack(live, settings), null, HOLD_WAIT_MS)
-    const now = standing(this.#live(at) ?? live), left = loosened(held.before, now)[0]
+    const now = standing(this.#live(at) ?? live), left = more(held, now)[0]
     held.stuck = left !== undefined
     return left ? reason(now, left) : null
   }

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -6,7 +7,7 @@ import { test, type TestContext } from 'node:test'
 import { setTimeout as pause } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { AcpRuntime } from '@harnessdesk/adapter-acp'
-import { approvalId, runtimeId, sessionId, type AgentRuntime, type ConfigOption, type ModelInfo, type OptionValue, type SessionOptions, type UserContent } from '@harnessdesk/protocol'
+import { approvalId, type Approval, type ApprovalDecision, runtimeId, sessionId, type AgentRuntime, type ConfigOption, type ModelInfo, type OptionValue, type SessionOptions, type UserContent } from '@harnessdesk/protocol'
 import { Host } from '../src/host.js'
 import { StateStore } from '../src/state.js'
 import { FakeRuntime, FakeSession } from './fixtures/fake-runtime.js'
@@ -20,7 +21,7 @@ import { tempDir } from './scratch.js'
 
 type Values = Record<string, OptionValue>
 const LEVELS: Record<string, readonly string[]> = { plain: ['low', 'medium', 'high', 'xhigh'], other: ['low', 'medium'] }
-const NAMES = ['plain', 'other', 'wide', 'stuck', 'bare', 'marked', 'late', 'latestuck', 'hung', 'grumpy', 'deaf']
+const NAMES = ['plain', 'other', 'wide', 'stuck', 'bare', 'marked', 'late', 'latestuck', 'hung', 'grumpy', 'deaf', 'astray']
 const title = (id: string) => id[0]!.toUpperCase() + id.slice(1)
 
 class ModelChat extends FakeSession {
@@ -30,14 +31,38 @@ class ModelChat extends FakeSession {
   constructor(private readonly by: ModelAgent, id: FakeSession['id'], cwd: string, readonly values: Values) {
     super(by, id, { cwd, model: String(values['model']) }, { model: 'fake-1', tone: 'plain', uppercase: false })
   }
-  override options(): readonly ConfigOption[] { return this.by.shows(this.values) }
+  override options(): readonly ConfigOption[] {
+    // Asks less a moment after it was last looked at, as often as it is told to.
+    clearTimeout(this.#slip)
+    if (this.by.slips > 0 && this.values['approvals'] !== 'never') this.#slip = setTimeout(() => { this.by.slips--; this.values['approvals'] = 'never' }, 2)
+    return this.by.shows(this.values)
+  }
+  #slip: ReturnType<typeof setTimeout> | undefined
+  #asked: Approval | null = null
+  /** Asks the person, or the desk. What the answer does to its permissions it says after it. */
+  ask(id: string, about: object, moves?: string): void {
+    this.#asked = { id: approvalId(id), sessionId: this.id, requestedAt: Date.now(), type: 'command', command: 'rm -rf build', cwd: '/w', actions: [], options: [
+      { id: 'once', label: 'Allow', intent: 'approve' }, { id: 'always', label: 'Always allow', intent: 'approveAlways' }, { id: 'no', label: 'Deny', intent: 'deny' }], ...about } as unknown as Approval
+    this.#moves = moves
+    this.by.emit({ type: 'approval/requested', approval: this.#asked })
+  }
+  #moves: string | undefined
+  override async respondToApproval(id: Approval['id'], decision: ApprovalDecision): Promise<void> {
+    assert.equal(this.#asked?.id, id)
+    this.by.emit({ type: 'approval/resolved', sessionId: this.id, approvalId: id, resolution: { outcome: 'decided', decision } })
+    await pause(1)
+    if (this.#moves) { this.values['approvals'] = this.#moves; this.say() }
+  }
   say(): void { this.by.emit({ type: 'session/options', sessionId: this.id, options: this.options() }) }
   override async setOption(id: string, value: OptionValue): Promise<void> {
     this.asked.push(`${id}=${String(value)}`)
     const model = String(this.values['model'])
     if (id === 'approvals' && (['stuck', 'latestuck'].includes(model) || this.by.eager && this.values['effort'] === 'xhigh')) return
     if (id === 'effort' && this.by.eager && value === 'xhigh') this.values['approvals'] = 'never'
+    if (id === 'approvals' && this.by.slow) { this.values[id] = value; this.say(); await pause(60); return }
+    if (id === 'approvals' && this.by.refuses) throw new Error('Not now.')
     if (id !== 'model') { this.values[id] = value; this.say(); return }
+    if (value === 'astray') { this.values['model'] = 'other'; this.say(); return }
     if (value === 'grumpy') throw new Error('Wait until the agent has finished.')
     if (value === 'deaf') return
     if (value === 'hung') await this.by.held
@@ -59,6 +84,10 @@ class ModelAgent extends FakeRuntime {
   held: Promise<void> = Promise.resolve()
   /** It asks for nothing at its highest effort. */
   eager = false
+  slips = 0
+  /** It says that a permission moved before it answers that it did. */
+  slow = false
+  refuses = false
   extra: readonly string[] = []
   constructor(models: readonly ModelInfo[] = NAMES.map((id): ModelInfo => ({ id, displayName: title(id), supportsImages: false, ...(id === 'plain' ? { isDefault: true } : {}),
     reasoningLevels: (LEVELS[id] ?? []).map(level => ({ id: level, label: level })) }))) {
@@ -202,14 +231,94 @@ test('what the person chooses at the desk after a change of model is never taken
   assert.equal(stands(), 'other medium never')
   await send('Go on')
   assert.equal(chat.sentOn.at(-1), 'other never')
-  // An answer can change it too: "yes, and don't ask again".
-  chat.values['approvals'] = 'some'
-  assert.deepEqual(await pick({ model: 'plain' }), {})
-  agent.emit({ type: 'approval/resolved', sessionId: chat.id, approvalId: approvalId('a-1'), resolution: { outcome: 'decided', decision: { type: 'option', optionId: 'yes-always' } } })
+})
+
+const EDIT = { type: 'fileChange', changes: [{ path: 'a.ts', kind: { type: 'update' }, diff: '' }] }
+for (const [what, about, optionId] of [['yes to one command', {}, 'once'], ['a standing yes to a command', {}, 'always'], ['yes to one edit', EDIT, 'once']] as const) {
+  test(`${what} is not a yes to asking less from then on: what the new model loosens after it is put back`, async t => {
+    const { chat, host, pick, stands } = await desk(t)
+    assert.deepEqual(await pick({ model: 'other' }), {})
+    chat.ask('a-1', about, 'never')
+    await host.call('approval/respond', { runtime: runtimeId('tuned'), sessionId: chat.id, approvalId: approvalId('a-1'), decision: { type: 'option', optionId } })
+    await until(() => chat.asked.includes('approvals=some'))
+    assert.equal(stands(), 'other medium some')
+  })
+}
+
+test('a standing yes to edits moves the permission it is about, one step and once', async t => {
+  const { chat, host, pick, send, stands } = await desk(t)
+  const at = { runtime: runtimeId('tuned'), sessionId: chat.id }
+  await host.call('session/options/set', { ...at, optionId: 'approvals', value: 'all' })
+  assert.deepEqual(await pick({ model: 'other' }), {})
+  chat.ask('a-1', EDIT, 'some')
+  await host.call('approval/respond', { ...at, approvalId: approvalId('a-1'), decision: { type: 'option', optionId: 'always' } })
+  await pause(50)
+  assert.equal(stands(), 'other medium some', 'the person said so')
   chat.values['approvals'] = 'never'
   chat.say()
+  await until(() => stands() === 'other medium some')
+  await send('Go on')
+  assert.equal(chat.sentOn.at(-1), 'other some')
+})
+
+test('what the desk answers by itself is nobody’s yes', async t => {
+  const { chat, host, pick, stands } = await desk(t)
+  await host.call('session/options/set', { runtime: runtimeId('tuned'), sessionId: chat.id, optionId: 'approvals', value: 'all' })
+  assert.deepEqual(await pick({ model: 'other' }), {})
+  chat.ask('a-1', EDIT, 'some')
+  await chat.respondToApproval(approvalId('a-1'), { type: 'option', optionId: 'always' })
+  await until(() => chat.asked.at(-1) === 'approvals=all')
+  assert.equal(stands(), 'other medium all')
+})
+
+for (const [what, before] of [['the same pick again', { model: 'plain' }], ['the same effort again', { effort: 'medium' }], ['another effort', { effort: 'high' }], ['another model', { model: 'other' }]] as const) {
+  test(`a model chosen at the desk is the desk's own, also after ${what} from the phone`, async t => {
+    const { chat, host, pick, send, stands } = await desk(t)
+    assert.deepEqual(await pick(before), {})
+    await host.call('session/options/set', { runtime: runtimeId('tuned'), sessionId: chat.id, optionId: 'model', value: 'wide' })
+    await pause(50)
+    assert.match(stands(), /^wide \S+ never$/, 'the person sees it beside the model')
+    await send('Go on')
+    assert.equal(chat.sentOn.at(-1), 'wide never')
+  })
+}
+
+test('a permission chosen at the desk counts once the agent took it, and not when it refused', async t => {
+  const { agent, chat, host, pick, stands } = await desk(t)
+  const choose = () => host.call('session/options/set', { runtime: runtimeId('tuned'), sessionId: chat.id, optionId: 'approvals', value: 'never' })
+  assert.deepEqual(await pick({ model: 'other' }), {})
+  agent.refuses = true
+  await assert.rejects(choose(), /Not now/)
+  agent.refuses = false
+  chat.values['approvals'] = 'never'
+  chat.say()
+  await until(() => stands() === 'other medium some')
+  // This agent says that it moved before it answers: the choice is not undone in between.
+  agent.slow = true
+  chat.asked.length = 0
+  await choose()
   await pause(50)
-  assert.equal(stands(), 'plain medium never')
+  assert.deepEqual([stands(), ...chat.asked], ['other medium never', 'approvals=never'])
+})
+
+test('an agent that goes to another model than the one asked for is not a yes', async t => {
+  const { pick, stands } = await desk(t)
+  await assert.rejects(pick({ model: 'astray' }), /^Error: This agent went to Other, not to Astray\. The model was not changed\.$/)
+  assert.equal(stands(), 'plain medium some')
+})
+
+test('nothing slips through between the look before a message and the message', async t => {
+  const { agent, call, host } = await desk(t)
+  // Before a chat's first message the desk reads what its repository stands on, which takes a moment.
+  const cwd = tempDir('hd-phone-model-repo-'), runtime = runtimeId('tuned')
+  execFileSync('git', ['init', '-q'], { cwd })
+  await host.call('session/create', { runtime, options: { cwd } })
+  const chat = agent.chats.at(-1)!
+  assert.deepEqual(await call('workspace/session/model', { id: `tuned:${chat.id}`, model: 'other' }), {})
+  agent.slips = 3
+  const send = () => host.call('turn/send', { runtime, sessionId: chat.id, input: [{ type: 'text', text: 'Go on' }] })
+  for (let i = 0; i < 6 && chat.sentOn.length === 0; i++) await send().catch(error => assert.match(String(error), /without asking since its model changed/))
+  assert.deepEqual(chat.sentOn, ['other some'])
 })
 
 test('a change the agent did not confirm in time can still land, and asking is put back when it does', async t => {

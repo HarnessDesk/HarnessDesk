@@ -2076,7 +2076,7 @@ export class PhoneWork {
       }
       const hold = holdCareful(runtime, session)
       if (!hold) return refuse('Open this session again before changing its model.')
-      const put = (option: Select, value: string) => hold.change(() => set({ runtime, sessionId: session, optionId: option.id, value }))
+      const put = (option: Select, value: string) => hold.change(option.id, value, () => set({ runtime, sessionId: session, optionId: option.id, value }))
       const askAsBefore = async (): Promise<void> => {
         const why = await hold.keep()
         if (why) refuse(`With ${scrub(choice?.label ?? '', 60) || 'this effort'} this agent may do more without asking: ${scrub(why, 160)}.`)
@@ -2085,7 +2085,12 @@ export class PhoneWork {
         if (moves) {
           await put(model!, params.model)
           await askAsBefore()
-          if (selectOf(hold.options(), 'model')?.currentValue === from.model && choice!.aliasOf !== from.model) return refuse(`This agent stayed on ${phoneSessionModel(hold.options()) ?? 'its model'}. Choose another model.`)
+          const stands = selectOf(hold.options(), 'model'), on = stands?.choices.find(one => one.value === stands.currentValue)
+          // A name that stands for another model can be answered with that one, or the other way round.
+          if (stands?.currentValue !== params.model && choice!.aliasOf !== stands?.currentValue && on?.aliasOf !== params.model) {
+            const name = phoneSessionModel(hold.options())
+            return refuse(stands?.currentValue === from.model ? `This agent stayed on ${name ?? 'its model'}. Choose another model.` : `This agent went to ${name ?? 'another model'}, not to ${scrub(choice!.label, 60) || 'that one'}.`)
+          }
         }
         if (params.effort === undefined) return {}
         const effort = selectOf(hold.options(), 'thought_level'), value = effortId(levelsOf(hold.options()), params.effort)
@@ -2096,6 +2101,8 @@ export class PhoneWork {
         still()
         await put(effort, value)
         await askAsBefore()
+        const level = selectOf(hold.options(), 'thought_level')
+        if (level?.currentValue !== value) return refuse('This agent did not take that effort.')
         return {}
       } catch (error) {
         const now = selectOf(hold.options(), 'model'), effort = () => selectOf(hold.options(), 'thought_level')

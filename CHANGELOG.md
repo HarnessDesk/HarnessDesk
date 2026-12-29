@@ -7,7 +7,6 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
-- **Change a chat's model from your phone or a browser.** Until now you could pick a model only when you started the chat. The new model, or another effort, holds from your next message, and a running answer goes on. An agent that would ask you less with the new model is put back to asking as before; if it will not go back, the chat stays on the model it had, and you are told why.
 - **Search finds an old conversation by its name.** ⌘K and the sidebar's **Filter by title** looked only at the conversations already loaded, so on a desk with more than one page an older one was not found by its full name. They now look through every conversation on the desk, of every agent, including names you gave by renaming.
 - **A stopped Run says it once.** Its page had a line above the Flow and, under it, a card saying the same. The card stays, with **Run again…**.
 - **A saved Lead key that can't be read says so on an agent too.** With an agent chosen under **Runs on**, Settings › Lead called the same key **Configured**. It now reads **Can't be read on this computer** either way. Dex goes on running on the agent, and the saved key is not touched.

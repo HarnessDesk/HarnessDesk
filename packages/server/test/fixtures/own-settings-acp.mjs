@@ -10,7 +10,7 @@ import { createInterface } from 'node:readline'
 //   plain    it lists plain modes, or a sandbox, or a switch, and says nothing of what each choice allows. `native` are the protocol's own modes,
 //            for which it says where it stands each time it is told
 //   models   what each next conversation runs, for an agent that lists its models
-//   moves    what its permissions go to with a model, which it says only after it said yes
+//   moves    what its permissions go to with a model, which it says only a while after it said yes
 const agent = () => JSON.parse(readFileSync(process.env.AGENT_FILE, 'utf8'))
 const log = entry => appendFileSync(process.env.AGENT_LOG, `${JSON.stringify(entry)}\n`)
 const reply = (id, result) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id, result })}\n`)
@@ -50,8 +50,10 @@ createInterface({ input: process.stdin }).on('line', line => {
     log({ model: params.modelId })
     reply(id, {})
     if (!to) return
-    sessions.set(params.sessionId, to)
-    process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: params.sessionId, update: { sessionUpdate: 'config_option_update', configOptions: optionsOf(to) } } })}\n`)
+    setTimeout(() => {
+      sessions.set(params.sessionId, to)
+      process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: params.sessionId, update: { sessionUpdate: 'config_option_update', configOptions: optionsOf(to) } } })}\n`)
+    }, 200)
   } else if (method === 'session/set_mode') {
     const takes = ignored >= (agent().ignores ?? 0)
     if (takes) sessions.set(params.sessionId, params.modeId); else ignored++
