@@ -1,4 +1,4 @@
-import { hasContent, type ConfigOption, type FailedStart, type OptionValue, type RuntimeId, type SessionKey, type StartMade } from '@harnessdesk/protocol'
+import { hasContent, type ConfigOption, type FailedStart, type OptionValue, type RuntimeId, type SessionKey, type StartMade, type Worktree } from '@harnessdesk/protocol'
 import type { AppSnapshot, DraftPlace } from './snapshot'
 
 /** One pick for the next session, from the moment it is made until the runtime has answered it. */
@@ -57,6 +57,11 @@ export interface StartPage {
   /** The controls themselves, for the names of those values. */
   readonly options: readonly ConfigOption[]
   readonly picks: readonly DraftPick[]
+  /**
+   * The draft's worktree, where Run setup was still making it at the press:
+   * answered once the setup has started in it, refused as the making was.
+   */
+  readonly checkout?: () => Promise<Worktree>
 }
 
 /**
