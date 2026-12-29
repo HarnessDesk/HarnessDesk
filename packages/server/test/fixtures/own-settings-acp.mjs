@@ -1,5 +1,6 @@
 import { appendFileSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 
 // An agent with settings of its own: every conversation opens on what its file says until it is told otherwise. AGENT_FILE is read again
@@ -10,10 +11,14 @@ import { createInterface } from 'node:readline'
 //   plain    it lists plain modes, or a sandbox, or a switch, and says nothing of what each choice allows. `native` are the protocol's own modes,
 //            for which it says where it stands each time it is told
 //   models   what each next conversation runs, for an agent that lists its models
+//   lacks    the choices it does not list
+// A folder can say any of these for the conversations in it, in a `.own.json` of its own.
 const agent = () => JSON.parse(readFileSync(process.env.AGENT_FILE, 'utf8'))
 const log = entry => appendFileSync(process.env.AGENT_LOG, `${JSON.stringify(entry)}\n`)
 const reply = (id, result) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id, result })}\n`)
-const sessions = new Map()
+const inFolder = cwd => { try { return JSON.parse(readFileSync(join(cwd, '.own.json'), 'utf8')) } catch { return {} } }
+const sessions = new Map(), lacks = new Map()
+const listed = (id, options) => options.map(one => one.options ? { ...one, options: one.options.filter(choice => !lacks.get(id)?.includes(choice.value)) } : one)
 let ignored = 0, opened = 0
 const modes = ['default', 'code', 'yolo'].map(id => ({ id, name: id[0].toUpperCase() + id.slice(1) }))
 const switchOf = value => [{ id: 'shield', name: 'Shield', type: 'boolean', currentValue: value === 'up', _meta: { harnessdesk: { recommendedValue: true } } }]
@@ -33,17 +38,18 @@ createInterface({ input: process.stdin }).on('line', line => {
   if (method === 'initialize') reply(id, { protocolVersion: 1, agentInfo: { name: 'Own settings', version: '1' }, agentCapabilities: { sessionCapabilities: { close: {} } }, authMethods: [] })
   else if (method === 'session/new') {
     const sessionId = `own-${sessions.size + 1}`
-    const { opens: elsewhere, home, plain, models } = agent(), opens = params.cwd === homedir() ? home ?? elsewhere : elsewhere
+    const { opens: elsewhere, home, plain, models, lacks: without } = { ...agent(), ...inFolder(params.cwd) }, opens = params.cwd === homedir() ? home ?? elsewhere : elsewhere
     sessions.set(sessionId, opens)
+    lacks.set(sessionId, without)
     log({ new: sessionId })
     if (plain === 'native') return reply(id, { sessionId, modes: { currentModeId: opens, availableModes: modes } })
-    reply(id, { sessionId, configOptions: optionsOf(opens), ...(models ? { models: { currentModelId: models[opened++ % models.length],
+    reply(id, { sessionId, configOptions: listed(sessionId, optionsOf(opens)), ...(models ? { models: { currentModelId: models[opened++ % models.length],
       availableModels: [...new Set(models)].map(modelId => ({ modelId, name: modelId })) } } : {}) })
   } else if (method === 'session/set_config_option') {
     const takes = ignored >= (agent().ignores ?? 0)
     if (takes) sessions.set(params.sessionId, params.value === true ? 'up' : params.value); else ignored++
     log({ set: params.sessionId, value: params.value, takes })
-    reply(id, { configOptions: optionsOf(sessions.get(params.sessionId)) })
+    reply(id, { configOptions: listed(params.sessionId, optionsOf(sessions.get(params.sessionId))) })
   } else if (method === 'session/set_mode') {
     const takes = ignored >= (agent().ignores ?? 0)
     if (takes) sessions.set(params.sessionId, params.modeId); else ignored++

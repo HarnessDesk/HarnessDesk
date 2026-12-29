@@ -31,7 +31,9 @@ saved Flow ([the phone's door](phone-team.md)). This page covers more things it 
   kept. The file never holds the words. A new session and a message carry a key
   when the device sends one: a browser always does, a phone from before does not.
   A new session's key is freed by a refusal from before the session was made;
-  once one may have been made, the key stays taken and no second is.
+  once one may have been made, the key stays taken and no second is. When a
+  worktree was made and no session could open in it, the key keeps the reason,
+  which also says that the worktree was left.
 - **The file is not guessed at.** Only a file that is not there is an empty one.
   While it cannot be read, or a key cannot be written down, nothing is done
   under a key, the phone is told so (`failed`), and the next use tries again. A

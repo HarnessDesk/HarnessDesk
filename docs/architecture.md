@@ -1582,7 +1582,11 @@ the answer is `loading`, and the next ask joins the same read. An agent that
 waits for a sign-in is not started and says so. A start may carry
 `permissions` for the controls of the agent it names, and what it picks
 there stands; a pick that agent does not offer, or that is high-risk, is
-refused before a worktree or a session is made. Project names resolve
+refused before a worktree or a session is made. A start in a new worktree is
+worked out twice: first in the project's own folder, where whatever is refused
+is refused before there is a worktree, then in the worktree, where a control on
+which the agent may do more than in the project is put on the project's value
+(`asInProject`). One that cannot be ends the start with the reason. Project names resolve
 only to admitted folders, and ambiguous names are refused. Archived sessions
 are readable. The four Run methods `workspace/session/rename`,
 `workspace/session/archive`, `workspace/session/pin` and `workspace/session/delete`

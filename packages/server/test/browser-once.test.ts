@@ -127,7 +127,7 @@ test('a start the agent itself refused says why and frees its key; one that refu
   assert.deepEqual(await start(2), { id: '', problem: NOT_SETTLED, code: 'keyUsed' })
 })
 
-test('the browser start key stays taken once a worktree was made even when the agent refuses to open', async t => {
+test('once a worktree was made the browser start key keeps its answer: the reason when no session opened, else that it may have', async t => {
   let checkouts = 0
   const { work, state } = await rig(t, { worktrees: {
     available: async () => true,
@@ -137,12 +137,29 @@ test('the browser start key stays taken once a worktree was made even when the a
       return '/home/dev/worktrees/fix-importer'
     },
   } })
-  const start = () => work.sessionStart({ text: 'Fix the importer', project: 'acme-app', worktree: true, key: key(1), ...BROWSER })
+  const start = (n: number) => work.sessionStart({ text: 'Fix the importer', project: 'acme-app', worktree: true, key: key(n), ...BROWSER })
+  const refused = { id: '', problem: 'Authentication required. The new worktree was left on the computer.' }
   state.createFails = 'refused'
-  assert.deepEqual(await start(), { id: '', problem: NOT_SETTLED, code: 'keyUsed' })
+  assert.deepEqual(await start(1), refused)
   state.createFails = null
-  assert.deepEqual(await start(), { id: '', problem: NOT_SETTLED, code: 'keyUsed' })
+  assert.deepEqual(await start(1), refused)
   assert.equal(checkouts, 1)
+  state.createFails = 'after'
+  assert.deepEqual(await start(2), { id: '', problem: NOT_SETTLED, code: 'keyUsed' })
+  state.createFails = null
+  assert.deepEqual(await start(2), { id: '', problem: NOT_SETTLED, code: 'keyUsed' })
+  assert.equal(checkouts, 2)
+})
+
+test('what goes wrong in the worktree before a session is asked for is said as it is, and nothing else is made', async t => {
+  let checkouts = 0
+  const { work, state } = await rig(t, {
+    worktrees: { available: async () => true, create: async (_root, _name, began) => { began?.(); checkouts++; return '/home/dev/worktrees/fix-importer' } },
+    newSessionValues: async (_runtime, cwd) => { if (cwd?.includes('worktrees')) throw new Error('The agent stopped.'); return {} },
+  })
+  const start = () => work.sessionStart({ text: 'Fix the importer', project: 'acme-app', worktree: true, key: key(1), ...BROWSER })
+  const said = { id: '', problem: 'The agent stopped. The new worktree was left on the computer.' }
+  assert.deepEqual([await start(), await start(), checkouts, state.created], [said, said, 1, 0])
 })
 
 test('what a browser may do is asked again right before a session is made, its first message, a message and words for a turn', async t => {
