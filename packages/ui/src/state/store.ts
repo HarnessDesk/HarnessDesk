@@ -4383,7 +4383,7 @@ export class AppStore {
         applied === 'restarted'
           ? `Key stored. ${name ?? 'The runtime'} restarted with it.`
           : applied === 'busy'
-            ? `Key stored. ${name ?? 'The runtime'} is mid-turn; it picks the key up on its next start.`
+            ? `Key stored. ${name ?? 'The runtime'} is still working; it picks the key up on its next start.`
             : applied === 'deferred'
               ? 'Key stored. It can be picked up the next time the agent starts.'
               : 'Key stored.',

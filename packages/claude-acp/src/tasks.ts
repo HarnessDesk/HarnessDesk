@@ -285,6 +285,12 @@ export class TaskRegistry {
     return changed
   }
 
+  /** The process they ran in is gone. False when nothing still ran. */
+  stopRunning(): boolean {
+    const running = [...this.#entries.values()].filter((entry) => entry.state === 'running')
+    return running.map((entry) => this.markStopped(entry.id)).length > 0
+  }
+
   /**
    * Marks one stopped without waiting for Claude Code to say so, after a stop
    * it accepted. The stream confirms it a moment later with the same state,

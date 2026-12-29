@@ -1,7 +1,7 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto'
 
 import {
-  brandKeyField, DEFAULT_FLOW_BUDGET, supportsWriteReviewCheck, wireCodeOf, withWriteReviewCheck, writeReviewCheckOf,
+  brandKeyField, DEFAULT_FLOW_BUDGET, PHONE_FLOW_GOAL_CHARS, supportsWriteReviewCheck, wireCodeOf, withWriteReviewCheck, writeReviewCheckOf,
   type FlowEntry, type FlowExecution, type FlowPolicy, type FlowPreview, type FlowStartedBy,
   type PhoneAgentLabel, type PhoneFlowChoice, type PhoneFlowPreview, type PhoneFlowPreviewResult, type PhoneFlowSeat, type PhoneFlowsResult,
   type PhoneStartReceipt, type PhoneStartRefusal, type PhoneStartRefused,
@@ -13,7 +13,7 @@ import { checksBeforeAnyWriter, writerRole } from './flow-handed.js'
 import { serializeFlowPolicy } from './flow-policy.js'
 import { CHANGED_CHECKOUT } from './flow-preview.js'
 import { phoneStartStands, type DeviceDoor } from './flows.js'
-import { scrub, scrubText, tidyText } from './phone-redact.js'
+import { scrub, scrubStrict, scrubTextStrict, tidyText } from './phone-redact.js'
 import { PHONE_KEY_TTL_MS, PHONE_STARTS_OFF, type PhoneKeyRecord, type PhoneStartClaim, type PhoneStarts, type PhoneStartTicket } from './phone-starts.js'
 
 /**
@@ -121,7 +121,7 @@ const KEY_STOPS = 'That key is stopping a Run. Use a new one to start work.'
 const NOT_THIS_TEAMS_RUN = 'That is not a Run of this Team on this computer. Open the Team again and stop the Run it shows.'
 const TOO_MANY_STOPS = 'This phone has sent as many stops as this computer keeps in two days. Stop this Run on the desk.'
 /** Whether a catalogue id, which is a file's name, reaches a phone exactly as it is: no address, nothing key-shaped. */
-const sendable = (id: string): boolean => id.length <= 128 && scrub(id, 200) === id && scrubText(id, 200) === id
+const sendable = (id: string): boolean => id.length <= 128 && scrubStrict(id, 200) === id && scrubTextStrict(id, 200) === id
 const FILE_NOT_SHOWN = 'This Flow’s file name cannot be sent to a phone in full.'
 const UNREADABLE = 'The computer could not read this Flow.'
 
@@ -144,7 +144,7 @@ const COMMAND_SHOWN = 1000
  */
 const shownWhole = (command: string): boolean =>
   !leadDataContainsCredential(command) &&
-  scrubText(command, COMMAND_SHOWN) === tidyText(command)
+  scrubTextStrict(command, COMMAND_SHOWN) === tidyText(command)
 
 const refused = (code: PhoneStartRefusal, problem: string): PhoneStartRefused => ({ problem: scrub(problem, 300) || 'The computer refused this.', code })
 
@@ -194,13 +194,13 @@ const startable = (entry: FlowEntry, listing = false): { readonly policy: FlowPo
   return { policy }
 }
 
-/**
- * The goal fills the one input the Flow leaves open; a Flow that leaves none open takes it in its first input that is
- * not the brief, as the window's start does. The rest keep their defaults.
- */
+/** The one input a goal fills: the one the Flow leaves open, or else its first that is not the brief, as the window's start does. */
+const primaryInput = (policy: FlowPolicy): FlowPolicy['inputs'][number] | undefined =>
+  policy.inputs.find(input => input.id !== 'brief' && (input.default === undefined || input.default === null)) ?? policy.inputs.find(input => input.id !== 'brief')
+
+/** The goal in that input. The rest keep their defaults. */
 const varsFor = (policy: FlowPolicy, goal: string): Readonly<Record<string, string>> => {
-  const open = policy.inputs.find(input => input.id !== 'brief' && (input.default === undefined || input.default === null))
-  const primary = open ?? policy.inputs.find(input => input.id !== 'brief')
+  const primary = primaryInput(policy)
   const vars: Record<string, string> = {}
   for (const input of policy.inputs) if (typeof input.default === 'string') vars[input.id] = input.default
   if (primary) vars[primary.id] = goal
@@ -254,6 +254,9 @@ export class PhoneFlowDoor {
 
   /** Whether the person lets this device start work: the one switch of all phones, or an assistant's own permission. */
   enabled(device = ''): Promise<boolean> { return this.#ports.starts.enabled(device) }
+
+  /** Whether this device is paired here and may run things now: what a stop asks, whatever the switch for starting says. */
+  mayRun(device: string): boolean { return this.#ports.paired(device) }
 
   /** What an assistant's words for the saved Flows are made with. This desk's while it runs, and told to nobody. */
   readonly #words = randomBytes(32)
@@ -336,6 +339,33 @@ export class PhoneFlowDoor {
     return { entry: found.entry, policy: can.policy, source: found.source }
   }
 
+  /** The saved Flow as this door starts it: with the project's check where the built-in one has none, else its own text. */
+  async #proposed(root: string, saved: { readonly entry: FlowEntry; readonly policy: FlowPolicy; readonly source: string }): Promise<{ readonly proposed: FlowPolicy; readonly source: string; readonly suggested: string | null }> {
+    const suggested = this.#usesProjectCheck(saved.policy) ? await projectCheckCommand(root) : null
+    const proposed = suggested ? withWriteReviewCheck(saved.policy, suggested) : saved.policy
+    return { proposed, suggested, source: proposed === saved.entry.policy ? saved.source : serializeFlowPolicy(proposed) }
+  }
+
+  /**
+   * The saved Flow and the task that start a Run's work again, when this device may start just that now; else null: the
+   * Flow was changed, taken away or is not one a device starts, or the Run was given more than one task, or a task
+   * that does not reach a device whole.
+   */
+  async again(device: string, root: string, ran: { readonly source: string; readonly vars: Readonly<Record<string, string>> }): Promise<{ readonly flow: string; readonly task: string } | null> {
+    if (!this.mayRun(device) || !await this.enabled(device) || (await this.#ports.starts.view()).remaining < 1) return null
+    for (const { entry, source } of await this.#ports.catalog(root)) {
+      const can = sendable(entry.id) ? this.#startable(entry) : null
+      if (source === null || !can || !('policy' in can)) continue
+      if (source !== ran.source && (await this.#proposed(root, { entry, policy: can.policy, source })).source !== ran.source) continue
+      const input = primaryInput(can.policy)?.id, given = input === undefined ? undefined : ran.vars[input], task = tidyText(given ?? '')
+      if (!task || scrubText(task, PHONE_FLOW_GOAL_CHARS) !== task) return null
+      // Every other input as this door would fill it. One left empty says no more than one left out.
+      const made = varsFor(can.policy, task)
+      return [...new Set([...Object.keys(ran.vars), ...Object.keys(made)])].every(id => id === input || (ran.vars[id] ?? '') === (made[id] ?? '')) ? { flow: this.#told(root, entry.id), task } : null
+    }
+    return null
+  }
+
   /**
    * What starting this saved Flow would do, and the token that redeems exactly that, held here under the device and
    * its key. A draft may be looked at again with the same key; a key that has started is refused.
@@ -350,10 +380,8 @@ export class PhoneFlowDoor {
     if ('code' in saved) return { key, ...saved }
     if (phoneFlowRevision(saved.source) !== params.revision) return { key, ...refused('flowChanged', CHANGED) }
     const vars = varsFor(saved.policy, goal)
-    const suggested = this.#usesProjectCheck(saved.policy) ? await projectCheckCommand(root) : null
-    const proposed = suggested ? withWriteReviewCheck(saved.policy, suggested) : saved.policy
     // Keep the catalogue digest for the Start freshness check, and redeem the exact policy previewed here.
-    const source = proposed === saved.entry.policy ? saved.source : serializeFlowPolicy(proposed)
+    const { proposed, source, suggested } = await this.#proposed(root, saved)
     let preview: FlowPreview
     try { preview = await this.#ports.preview(root, source, vars) }
     catch (error) { return { key, ...refused('failed', error instanceof Error ? error.message : '') } }
@@ -394,7 +422,7 @@ export class PhoneFlowDoor {
       key, expiresAt, machine, project, goal,
       flow: { id: params.flow, revision: params.revision, name: scrub(policy.name, 80) || params.flow },
       seats,
-      checks: preview.commands.map(command => ({ name: scrub(command.role, 60) || 'check', command: scrubText(command.run, COMMAND_SHOWN) })),
+      checks: preview.commands.map(command => ({ name: scrub(command.role, 60) || 'check', command: scrubTextStrict(command.run, COMMAND_SHOWN) })),
       person,
       budget: { rounds: (policy.budget ?? DEFAULT_FLOW_BUDGET).rounds, withoutProgress: (policy.budget ?? DEFAULT_FLOW_BUDGET).withoutProgress },
       startsLeft: view.remaining,

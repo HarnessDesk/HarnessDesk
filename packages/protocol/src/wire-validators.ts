@@ -1640,7 +1640,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'workspace/team/preview': phoneShape({ project: phoneText(120), flow: phoneText(128), revision: phoneText(64), goal: phoneFlowGoal, key: phoneStartKey,
     device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
   'workspace/team/receipt': phoneShape({ key: phoneStartKey, device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
-  'workspace/team/run/read': phoneShape({ id: phoneText(128) }),
+  'workspace/team/run/read': phoneShape({ id: phoneText(128), device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
   'workspace/team/changes': phoneShape({ id: phoneText(128) }),
   'workspace/team/stop': phoneShape({ id: phoneText(128), run: phoneText(128), key: phoneStartKey, device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
   'workspace/session/start': phoneShape({ images: optional(phoneImages), text: phoneText(32_000), project: optional(phoneText(120)), worktree: optional(isBoolean), agent: optional(phoneText(120)), model: optional(phoneText(300)), effort: optional(literalUnion('low', 'medium', 'high', 'extra')), permissions: optional(phonePermissionPicks), key: optional(phoneStartKey), device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),

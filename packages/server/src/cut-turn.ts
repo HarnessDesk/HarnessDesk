@@ -1,4 +1,4 @@
-import type { AgentItem, Turn } from '@harnessdesk/protocol'
+import type { AgentItem, SubagentItem, Turn } from '@harnessdesk/protocol'
 
 /**
  * What a turn reads when the app closed under it. The words are the stopped
@@ -18,6 +18,21 @@ export const UNWRITTEN_HELD = 'HarnessDesk could not write to the disk.'
 
 /** A turn the host recorded as cut off, rather than one that finished or failed. */
 export const isCutOff = (turn: Turn): boolean => turn.status === 'failed' && turn.error?.code === 'interrupted'
+
+/** The line in a chat whose background work went with the agent, or with the app. */
+export const cutWorkText = (names: readonly string[], by: string): string => {
+  const shown = names.slice(0, 3).map((name) => `“${name.length > 60 ? `${name.slice(0, 59)}…` : name}”`), more = names.length - shown.length
+  const all = more > 0 ? [...shown, `${more} more`] : shown
+  return `${all.length > 1 ? `${all.slice(0, -1).join(', ')} and ${all.at(-1)}` : all[0]} stopped when ${by}.`
+}
+
+/** A sub-agent that still worked when its agent went: stopped, or its row would say "Working" for good. */
+export const cutChild = (item: SubagentItem, endedAt: number): SubagentItem => ({
+  ...item,
+  status: 'completed',
+  completedAt: endedAt,
+  members: item.members.map((member) => (member.state === 'running' || !member.state ? { ...member, state: 'stopped' } : member)),
+})
 
 type Step = Extract<AgentItem, { type: 'toolCall' | 'command' | 'subagent' }>
 const isStep = (item: AgentItem): item is Step => item.type === 'toolCall' || item.type === 'command' || item.type === 'subagent'
