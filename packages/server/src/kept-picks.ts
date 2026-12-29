@@ -86,14 +86,11 @@ export const withKeptPicks = <S extends Pick<Session, 'settings' | 'options'>>(
 
 /** What an open could not put back of a conversation's kept picks, and has not been settled since (`Host`'s `#unplacedPicks`). */
 export interface UnplacedPicks {
-  /** The words for a model that had no place. */
-  model?: string
   /** By option id: the permission the desk kept, which stays the one in its file while the hold stands. `gone`: the control itself is no longer there. */
   readonly permissions: Map<string, { readonly words: string; readonly value: string; readonly label?: string; readonly gone: boolean }>
-  /** The person has been told, by a message that was refused: the next one goes. */
-  said?: boolean
+  /** The person has been told, by a message that was refused: one they typed, or one that waited. The next one sent the same way goes. */
+  said?: 'typed' | 'waiting'
 }
 
-/** A hold in words: the model first, then each permission. */
-export const unplacedWords = (held: UnplacedPicks): string =>
-  [...(held.model !== undefined ? [held.model] : []), ...[...held.permissions.values()].map(one => one.words)].join(' ')
+/** A hold in words, one sentence for each permission. */
+export const unplacedWords = (held: UnplacedPicks): string => [...held.permissions.values()].map(one => one.words).join(' ')

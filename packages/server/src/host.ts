@@ -5199,12 +5199,14 @@ export class Host {
     const categories: Record<string, PickCategory> = {}
     // The live handle is what the agent just ran on; the snapshot is only what
     // the renderer was last told, and can trail it.
+    const marked = record.live?.markedOptions?.() ?? []
     for (const option of record.live?.options() ?? record.session.options ?? []) {
       // The host's own Approvals choice comes back after a restart too; a
       // seat's reopen drops an Allow (`seatApprovalsRefusal`).
       if (option.id === HOST_APPROVALS_OPTION_ID && option.type === 'select') { picks[option.id] = String(option.currentValue); continue }
-      // The agent's own permission mode too: one changed after the conversation's last turn is in nobody's record but this one.
-      const mode = option.id === 'mode' || option.category === 'mode'
+      // The agent's own permissions too, every list of them (a mode, a sandbox, who approves): one changed after the
+      // conversation's last turn is in nobody's record but this one, and an agent need not bring its own back.
+      const mode = option.id === 'mode' || option.category === 'mode' || isSwitchPermission(marked.find(one => one.id === option.id) ?? option)
       if (option.type !== 'select' || (option.category !== 'model' && option.category !== 'thought_level' && option.id !== 'model' && !mode)) continue
       picks[option.id] = option.currentValue
       categories[option.id] = option.id === 'model' || option.category === 'model' ? 'model' : mode ? 'mode' : 'thought_level'
@@ -14303,10 +14305,9 @@ export class Host {
   }
 
   /**
-   * Conversations whose kept model or permission had no place when they were opened again. The next message does not go out
-   * on something else in silence: it is refused once with the words, and goes when the person sends again, which is their
+   * Conversations whose kept permission had no place when they were opened again. The next message does not go out under
+   * something else in silence: it is refused once with the words, and goes when the person sends again, which is their
    * word that the conversation may go on as it stands. Until then the hold stands, whatever else is set meanwhile:
-   * - a model that had no place is settled only by a choice of a model;
    * - a permission is settled only by a choice of that same control, or of any permission where its control is gone;
    * - the permission the desk kept stays the one in its file (`#rememberPicks`), so that quitting before the next message
    *   cannot make the agent's own, perhaps wider, permission the remembered one with nobody told.
@@ -14317,17 +14318,19 @@ export class Host {
   #settleUnplaced(key: string, chose: ConfigOption): void {
     const held = this.#unplacedPicks.get(key)
     if (!held) return
-    if (chose.id === 'model' || chose.category === 'model') delete held.model
-    if (isSwitchPermission(chose)) for (const [optionId, one] of held.permissions) if (optionId === chose.id || one.gone) held.permissions.delete(optionId)
-    if (held.model === undefined && held.permissions.size === 0) this.#unplacedPicks.delete(key)
+    if (isSwitchPermission(chose) || chose.id === 'mode') for (const [optionId, one] of held.permissions) if (optionId === chose.id || one.gone) held.permissions.delete(optionId)
+    if (held.permissions.size === 0) this.#unplacedPicks.delete(key)
   }
 
   /** Refuses a message once where the conversation is not on what was chosen for it (`#unplacedPicks`); the next one goes. The Lead's own workers are not held: nobody is there to choose. */
   #refuseUnplacedPick(record: SessionRecord, waiting = false): void {
     const key = recordKey(record), held = this.#unplacedPicks.get(key)
     if (!held) return
-    if (held.said || this.#leadOwnsWorker?.(String(record.runtime), String(record.session.id), false)) { this.#unplacedPicks.delete(key); return }
-    held.said = true
+    // Only the same way of sending counts as the person's word: a message typed again after one was refused, or a waiting
+    // one sent from where it waits after the queue said why it stopped. A message that came due by itself is neither.
+    const way = waiting ? 'waiting' : 'typed'
+    if (held.said === way || this.#leadOwnsWorker?.(String(record.runtime), String(record.session.id), false)) { this.#unplacedPicks.delete(key); return }
+    held.said = way
     // A message that waited is not typed again: it is sent from where it waits.
     throw Object.assign(new Error(`${unplacedWords(held)} Choose another, or ${waiting ? 'send the waiting message' : 'send again'} to go on as it is.`), { wireCode: 'pickUnplaced' })
   }
@@ -14454,12 +14457,13 @@ export class Host {
       }
     } finally {
       // An open that found everything in its place says nothing of a hold an earlier one left: that one stands until it is settled.
-      if (unplaced.model !== undefined || unplaced.permissions.size > 0) {
-        this.#unplacedPicks.set(sessionKey(runtime.info.id, id), unplaced)
-        // A Team's seat takes its orders from the Team, and no message of a person's would meet the hold: it is said in the seat's conversation.
+      if (unplaced.permissions.size > 0) {
+        // A Team's seat takes its orders from the Team, and no message of a person's would meet a hold: it is said in the seat's
+        // conversation instead, nothing is held, and the file takes what the seat runs on from its next turn.
         if (this.#evidence.seats.of(runtime.info.id, String(id)).some(seat => !seat.closed)) {
+          this.#unplacedPicks.delete(sessionKey(runtime.info.id, id))
           this.#onEvent(runtime.info.id, { type: 'notice', class: 'conversation', sessionId: id, level: 'warning', message: `${unplacedWords(unplaced)} It goes on as it is. Choose another to change it.` })
-        }
+        } else this.#unplacedPicks.set(sessionKey(runtime.info.id, id), unplaced)
       }
       if (rewrite) void this.#lastPicks.set(runtime.info.id, id, rewrite)
         .catch(error => this.#logger.warn('the picks a turn ran on could not be saved', { runtime: runtime.info.id, error: String(error) }))
