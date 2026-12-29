@@ -261,13 +261,16 @@ export interface Strayed {
   readonly lacks: readonly string[]
   /** Those of them that another branch has now, by its name. */
   readonly named?: readonly Named[]
-  /** They were on another branch, and nothing in the repository has them any more. */
+  /** They were on another branch, and nothing in the repository has them any more, or not as they were. */
   readonly gone?: true
+  /** Nothing but commits Git cannot read is missing: no command brings them back. */
+  readonly lost?: true
 }
 
 /** What the agent is told to do about it: by `commit_work`, and by `complete_claim` in the same words. */
-export const strayedAdvice = ({ back, gone }: Strayed): string => gone
+export const strayedAdvice = ({ back, gone, lost }: Strayed): string => gone
   ? `End your turn and say so: the person is told first, and the card can be finished after that. ${back}.`
+  : lost ? 'End your turn and say so: the card then waits for the person.'
   : `${back}. Then try again. If you cannot, end your turn and say so: the card then waits for the person.`
 
 /** One word of a command somebody will type: quoted unless it is plain, so no name can become another option or command. */
@@ -277,15 +280,24 @@ const branchRef = (name: string): string => `refs/heads/${name}`
 const hasBranch = (folder: string, name: string): Promise<boolean> =>
   git(folder, ['show-ref', '--verify', '--quiet', branchRef(name)]).then(() => true, () => false)
 
-/** The names Git says `own` was given, from the branches' own logs. Throws where Git does not answer. */
-const namesGiven = async (folder: string, own: string): Promise<readonly string[]> => {
-  const said = await git(folder, ['log', '-g', '--branches', '--fixed-strings', `--grep-reflog=renamed ${branchRef(own)} to refs/heads/`, '--format=%gD'])
-  return [...new Set(said.split('\n').filter(Boolean).map((line) => line.replace(/@\{[^}]*\}$/, '').replace(/^(refs\/)?heads\//, '')))]
+/** What the branches' own logs say of renames: each old name with the branch that has the log now. Throws where Git does not answer. */
+const renamesIn = async (folder: string): Promise<readonly (readonly [string, string])[]> =>
+  (await git(folder, ['log', '-g', '--branches', '--fixed-strings', '--grep-reflog=renamed refs/heads/', '--format=%gD %gs'])).split('\n').flatMap((line) => {
+    const [, now, was] = /^(?:(?:refs\/)?heads\/)?(\S+)@\{[^}]*\} .*?renamed refs\/heads\/(\S+) to refs\/heads\//.exec(line) ?? []
+    return now && was ? [[was, now] as const] : []
+  })
+
+type Renames = () => ReturnType<typeof renamesIn>
+
+/** What several commits of one look need of the whole repository: asked when the first of them does, and once. */
+const askedOnce = <T>(ask: () => Promise<T>): (() => Promise<T>) => {
+  let answer: Promise<T> | undefined
+  return () => answer ??= ask()
 }
 
 /** The branch Git says `own` was renamed to: `present` when it is that one, null when none says so. */
-const renamedTo = async (folder: string, own: string, present: string): Promise<string | null> => {
-  const names = await namesGiven(folder, own).catch((): readonly string[] => [])
+const renamedTo = async (folder: string, own: string, present: string, renames: Renames): Promise<string | null> => {
+  const names = (await renames().catch(() => [])).filter(([was]) => was === own).map(([, now]) => now)
   if (names.includes(present)) return present
   for (const name of names) if (await hasBranch(folder, name)) return name
   return null
@@ -312,78 +324,104 @@ const heldNowhere = async (folder: string, left: readonly string[]): Promise<Rea
   } catch { return new Set() }
 }
 
-/**
- * What to ask for in place of `commit`, which nothing has any more, by the branches that `had` it. One that still stands, under that
- * or a new name, changed it: first what each of them has now, then what amending or a rebase there made of the commit, which is the
- * commit itself when neither did. Null when none stands: only then did somebody throw it away. Where Git does not say, the commit is asked for.
- */
-const inItsPlace = async (folder: string, commit: string, had: readonly string[]): Promise<readonly Named[] | null> => {
+/** A branch that had a commit which nothing has any more, as it stands now. */
+interface Standing extends Named {
+  /** What amending there made of the commit, which is the commit itself when nothing did. Null when the branch's log does not have it. */
+  readonly made: string | null
+  /** A rebase there came after it: that may have made another of it, or left it out. */
+  readonly rebased: boolean
+}
+
+/** The branches that `had` this commit and still stand, under that or a new name. Null where Git does not say. */
+const standing = async (folder: string, commit: string, had: readonly string[], heads: () => Promise<ReadonlyMap<string, string>>, renames: Renames): Promise<readonly Standing[] | null> => {
   try {
-    const tips = new Map((await git(folder, ['for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads/'])).split('\n').filter(Boolean)
-      .map((line) => line.split(' ') as [string, string]))
-    const now: Named[] = [], made: Named[] = []
-    for (const branch of new Set((await Promise.all(had.map(async (name) => [name, ...await namesGiven(folder, name)]))).flat())) {
-      const tip = tips.get(branchRef(branch))
-      if (tip === undefined) continue
-      // The newest first. One that never had the commit is another branch, which got the name later.
-      const log = (await git(folder, ['log', '-g', '--format=%H %gs', branchRef(branch), '--'])).split('\n')
-      let at = log.findIndex((line) => line.startsWith(commit))
-      if (at !== -1) now.push({ commit: tip, branch })
-      for (let next = at - 1; next >= 0; next--) {
+    const [tips, renamed] = await Promise.all([heads(), renames()])
+    const names = new Set([...had, ...renamed.filter(([was]) => had.includes(was)).map(([, now]) => now)])
+    return await Promise.all([...names].filter((branch) => tips.has(branchRef(branch))).map(async (branch) => {
+      // The newest first. It may be gone, or switched off, or the log of another branch that got the name later.
+      const log = (await git(folder, ['log', '-g', '--format=%H %gs', branchRef(branch), '--']).catch(() => '')).split('\n')
+      let at = log.findIndex((line) => line.startsWith(commit)), rebased = false
+      const made = { commit: tips.get(branchRef(branch))!, branch }
+      if (at === -1) return { ...made, made: null, rebased }
+      for (let next = at - 1; next >= 0 && !rebased; next--) {
         const did = log[next]!.slice(commit.length + 1)
         // Taken back there: what came after was not made of it.
         if (/^(reset:|branch: Reset)/.test(did)) break
-        if (/^[^:]*\(finish\):/.test(did) || (next === at - 1 && did.startsWith('commit (amend):'))) at = next
+        if (next === at - 1 && did.startsWith('commit (amend):')) at = next
+        rebased = /^[^:]*\(finish\):/.test(did)
       }
-      made.push({ commit: at === -1 ? commit : log[at]!.slice(0, commit.length), branch })
-    }
-    return made.length > 0 ? [...now, ...made] : null
-  } catch { return had.slice(0, 1).map((branch) => ({ commit, branch })) }
+      return { ...made, made: log[at]!.slice(0, commit.length), rebased }
+    }))
+  } catch { return null }
 }
+
+/** Whether the repository has a commit no more, which Git says at once: not answering in time is not that. */
+const isPruned = (folder: string, commit: string): Promise<boolean> =>
+  git(folder, ['cat-file', '-e', `${commit}^{commit}`]).then(() => false, (error: { readonly code?: unknown }) => typeof error.code === 'number')
+
+/** How many commits are not there, how many of them Git cannot read, and whether the repository has none of those; and what became of the ones that are gone. */
+interface Lacking { readonly count: number; readonly unread: number; readonly pruned: boolean; readonly rebased: boolean }
 
 /**
  * What puts a worktree right that is on `branch` ('' for none) and not on `own`, from what Git says now, as one command. It says
  * only how to go back, never what is allowed. `left` are commits it was found to lack before, `named` those a branch had then.
  */
-const wayBack = async (folder: string, gitDir: string, own: string, branch: string, left: readonly string[], named: readonly Named[]): Promise<Omit<Strayed, 'why'> & { readonly count: number; readonly unread: number } | null> => {
+const wayBack = async (folder: string, gitDir: string, own: string, branch: string, left: readonly string[], named: readonly Named[]): Promise<Omit<Strayed, 'why'> & Lacking | null> => {
   const at = `git -C ${word(folder)}`
   const rebasing = await Promise.all(['rebase-merge', 'rebase-apply'].map((name) => isFolder(join(gitDir, name))))
   // The commits of a rebase that is not over are not anybody's yet.
-  if (branch === '' && rebasing.includes(true)) return { back: `Git is in the middle of a rebase there. Finish it, or undo it with \`${at} rebase --abort\``, lacks: left, count: 0, unread: 0 }
-  const home = await hasBranch(folder, own) ? own : await renamedTo(folder, own, branch)
+  if (branch === '' && rebasing.includes(true)) return { back: `Git is in the middle of a rebase there. Finish it, or undo it with \`${at} rebase --abort\``, lacks: left, count: 0, unread: 0, pruned: false, rebased: false }
+  const renames = askedOnce(() => renamesIn(folder))
+  const heads = askedOnce(async () => new Map((await git(folder, ['for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads/'])).split('\n').filter(Boolean)
+    .map((line) => line.split(' ') as [string, string])))
+  const home = await hasBranch(folder, own) ? own : await renamedTo(folder, own, branch, renames)
   const head = (await git(folder, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']).catch(() => '')).trim()
   const right = branch === own, base = home === null ? 'HEAD' : branchRef(home)
   // The commits that are missing, and the fewest places that hold them all; the ones Git cannot read; and those somebody threw away.
-  const missing = new Set<string>(), places: string[] = [], unread: string[] = [], thrown = new Set<string>(), thrownPlaces: string[] = []
+  const missing = new Set<string>(), places: string[] = [], unread = new Set<string>(), thrown = new Set<string>(), thrownPlaces: string[] = []
+  const ask = (place: string, lacked: readonly string[] | null): void => {
+    if (lacked === null) unread.add(place)
+    else if (lacked.some((one) => !missing.has(one))) places.push(place)
+    for (const one of lacked ?? []) missing.add(one)
+  }
   // Those that another branch has. Commits made on no branch are nowhere once it goes back, and nobody threw them away.
   const has: Named[] = [], onHead = new Set<string>()
+  let rebased = true
   const nowhere = await heldNowhere(folder, left.filter((one) => named.some(({ commit }) => commit === one)))
   for (const place of [...new Set([...(right ? [] : [head]), ...left])].filter(Boolean)) {
-    let asked = place, lacked = await commitsLacked(folder, base, place)
+    const lacked = await commitsLacked(folder, base, place)
     if (!right && place === head) for (const one of lacked ?? []) onHead.add(one)
     if (branch !== '' && lacked?.length && lacked.every((one) => onHead.has(one))) has.push({ commit: place, branch })
     const had = named.filter(({ commit }) => commit === place).map((one) => one.branch)
-    if (lacked?.length && nowhere.has(place) && had.length > 0) {
-      const now = await inItsPlace(folder, place, had)
-      if (now === null && lacked.every((one) => nowhere.has(one))) {
-        if (lacked.some((one) => !thrown.has(one))) thrownPlaces.push(place)
-        for (const one of lacked) thrown.add(one)
-        continue
-      }
-      for (const one of now ?? []) {
-        asked = one.commit
-        lacked = await commitsLacked(folder, base, asked)
-        if (lacked?.length !== 0) { has.push(one); break }
-      }
+    const stand = lacked?.length && nowhere.has(place) && had.length > 0 ? await standing(folder, place, had, heads, renames) : null
+    if (!lacked || stand === null) { ask(place, lacked); continue }
+    // First what a branch that had it has now, then what was made of it there: never the version from before in its place.
+    const besides = stand.some(({ made }) => made === null)
+    let asked = false, changed = false
+    for (const [commit, one] of [...stand.map((each) => [each.commit, each] as const), ...(besides ? [] : stand.map((each) => [each.made!, each] as const))]) {
+      const now = await commitsLacked(folder, base, commit)
+      if (now?.length === 0) continue
+      if (one.rebased && commit !== one.commit) { changed = true; continue }
+      has.push({ commit, branch: one.branch })
+      ask(commit, now)
+      asked = true
+      break
     }
-    if (lacked === null) unread.push(asked)
-    else if (lacked.some((one) => !missing.has(one))) places.push(asked)
-    for (const one of lacked ?? []) missing.add(one)
+    if (besides) ask(place, lacked)
+    else if (asked || (stand.length > 0 && !changed)) continue
+    // Only the whole of it can be thrown away. A rebase that left it out looks the same as one that made another of it, so both are said.
+    else if (!lacked.every((one) => nowhere.has(one))) ask(place, lacked)
+    else {
+      if (lacked.some((one) => !thrown.has(one))) thrownPlaces.push(place)
+      for (const one of lacked) thrown.add(one)
+      rebased &&= changed
+    }
   }
-  // Back on its branch, what was thrown away is said only when nothing else is missing.
-  const gone = right && missing.size + unread.length === 0
+  // Back on its branch, what was thrown away is said only when nothing else is missing. From elsewhere it holds the card all the same.
+  const gone = right && missing.size + unread.size === 0
   if (gone && thrown.size === 0) return null
-  const asks = gone ? thrownPlaces : [...places, ...unread]
+  const asks = gone ? thrownPlaces : places, lost = right && !gone && places.length === 0
+  const pruned = unread.size > 0 && (await Promise.all([...unread].map((one) => isPruned(folder, one)))).every(Boolean)
   const steps: string[] = []
   const renamed = home !== null && home !== own
   // Files changed again since those commits would stop a switch. A branch with nothing of its own can be moved up to them instead.
@@ -398,15 +436,19 @@ const wayBack = async (folder: string, gitDir: string, own: string, branch: stri
   }
   for (const place of upFirst ? asks.slice(1) : asks) steps.push(`merge --no-edit ${word(place === head && branch !== '' && !right ? branchRef(branch) : place)}`)
   const command = `\`${steps.map((step) => `${at} ${step}`).join(' && ')}\``
-  const n = gone ? thrown.size : missing.size + unread.length, commits = `${n} commit${n === 1 ? '' : 's'}`, them = n === 1 ? 'it' : 'them'
+  const n = gone ? thrown.size : missing.size + unread.size, commits = `${n} commit${n === 1 ? '' : 's'}`, there = n - unread.size
+  const them = unread.size > 0 && !right ? `the other${there === 1 ? '' : 's'}` : there === 1 ? 'it' : 'them'
   const away = renamed ? `That branch was renamed to ${home}. ` : home === null ? `${own} is no longer there. ` : ''
-  const cannot = unread.length > 0 && !right ? `Git could not read ${unread.length} of them. ` : ''
+  const cannot = unread.size === 0 || right ? '' : `Git could not read ${there > 0 ? `${unread.size} of them` : n === 1 ? 'it' : 'them'}${pruned ? `: ${unread.size === 1 ? 'it is' : 'they are'} no longer in the repository` : ''}. `
   const short = n === 0 || right ? '' : home === null ? `${commits} it had before ${n === 1 ? 'is' : 'are'} not there. ` : `${commits} there ${n === 1 ? 'is' : 'are'} not on ${home}. `
   const what = gone ? `To have ${n === 1 ? 'that commit' : 'those commits'} after all, bring ${them} there` : right ? `Bring ${them} there` : home === null ? 'Make it again from where the worktree stands' : renamed ? 'Give it its name back' : 'Switch back'
+  const [it, is] = n === 1 ? ['it', 'it is'] : ['them', 'they are']
   return {
-    back: `${away}${short}${cannot}${what}${n > 0 && !right ? `, and bring ${them}` : ''}: ${command}`, lacks: asks, count: n, unread: unread.length,
-    ...(gone ? { gone } : {}), ...(has.length > 0 ? { named: has } : {}),
-    ...(right && !gone ? { instead: `If ${n === 1 ? 'it is' : 'they are'} not needed, choose Mark done on the card` } : {}),
+    back: !lost ? `${away}${short}${cannot}${what}${there > 0 && !right ? `, and bring ${them}` : ''}: ${command}`
+      : pruned ? `Make ${it} again there if ${is} still needed, and choose Mark done on the card` : 'Git may answer when it is asked again',
+    lacks: [...new Set([...places, ...unread, ...thrownPlaces])], count: n, unread: unread.size, pruned, rebased: gone && rebased,
+    ...(gone ? { gone } : {}), ...(lost ? { lost } : {}), ...(has.length > 0 ? { named: has } : {}),
+    ...(right && !gone && !(lost && pruned) ? { instead: `If ${is} not needed, choose Mark done on the card` } : {}),
   }
 }
 
@@ -441,15 +483,17 @@ export const strayed = async (cwd: string, made: MadeCheckout, left: readonly st
   const own = right ? branch : made.branches[0]!
   const way = await wayBack(folder, here.gitDir, own, branch, left, named)
   if (way === null) return null
-  const { count, unread, ...rest } = way
+  const { count, unread, pruned, rebased, ...rest } = way
   const commits = (n: number): string => `${n} commit${n === 1 ? '' : 's'} it had when it was not`
+  const [is, was, it] = count === 1 ? ['is', 'was', 'it'] : ['are', 'were', 'they']
   const without = [
     ...(count > unread ? [`without ${commits(count - unread)}`] : []),
-    ...(unread > 0 ? [`and Git could not read ${count > unread ? `${unread} more` : commits(unread)}`] : []),
+    ...(unread > 0 ? [`and Git could not read ${count > unread ? `${unread} more` : commits(unread)}${pruned ? `: ${unread === 1 ? 'it is' : 'they are'} no longer in the repository` : ''}`] : []),
   ].join(', ')
+  const became = rebased ? `${was} left out or changed by a rebase: ${it} will not be part of the result as ${it} ${was}` : `${is} on no branch any more: ${it} will not be part of the result`
   return {
     why: right
-      ? `this Seat’s worktree is back on ${own}, ${way.gone ? `and ${commits(count)} ${count === 1 ? 'is' : 'are'} on no branch any more: ${count === 1 ? 'it' : 'they'} will not be part of the result` : without}`
+      ? `this Seat’s worktree is back on ${own}, ${way.gone ? `and ${commits(count)} ${became}` : without}`
       : `this Seat’s worktree belongs on ${own}: it is on ${branch || 'no branch'}, not ${own}`,
     ...rest,
   }

@@ -257,6 +257,27 @@ test('commits the agent threw away in the turn it made them in stop the Run, whi
   await settled(async () => (await board()).board.intents.length === 2, 'the next step is opened')
 })
 
+test('a commit the agent skipped in a rebase, on the branch that had it, is told to the person before the card is finished', LIMIT, async (t) => {
+  const { lane, branch, board, endTurn, finish, run, sent, tell } = await leftBehind(t, false)
+  await writeFile(join(lane, 'one.md'), 'lane\n')
+  await git(lane, 'add', '.')
+  await git(lane, 'commit', '-q', '-m', 'The lane’s own')
+  await git(lane, 'switch', '-q', 'elsewhere')
+  await assert.rejects(git(lane, 'rebase', branch))
+  await git(lane, 'rebase', '--skip')
+  assert.match(await finish(), /^Refused: .* belongs on /, 'nothing is missing there, and it is still not finished')
+  await git(lane, 'switch', '-q', branch)
+  const words = '1 commit it had when it was not was left out or changed by a rebase'
+  assert.ok((await finish()).includes(words))
+  endTurn()
+  await settled(async () => run().state === 'stalled', 'the Run stops')
+  assert.ok((run().reason ?? '').includes(words), run().reason ?? '')
+  assert.deepEqual([sent(), (await board()).board.intents.length], [1, 1])
+  await tell('Go on.')
+  assert.match(await finish(), /^Completed #1/)
+  await settled(async () => (await board()).board.intents.length === 2, 'the next step is opened')
+})
+
 test('commits the person threw away while the Run is stopped hold the card until the stop has said so for a turn', LIMIT, async (t) => {
   const { repo, host, restart, goal, board, endTurn, finish, run, sent, tell } = await leftBehind(t)
   await repo.git('branch', '-D', 'elsewhere')
@@ -287,13 +308,14 @@ test('a commit Git cannot read holds the card until the person marks it done', L
   await rm(join(repo.dir, '.git', 'objects', made.slice(0, 2), made.slice(2)))
   for (let turns = 2; turns; turns--) {
     const refused = await finish()
-    assert.ok(refused.startsWith('Refused: ') && refused.includes('Git could not read 1 commit it had when it was not'), refused)
+    assert.ok(refused.startsWith('Refused: ') && refused.includes('Git could not read 1 commit it had when it was not: it is no longer in the repository'), refused)
+    assert.ok(!refused.includes(made), refused)
     endTurn()
     await settled(async () => (run().reason ?? '').includes('Git could not read 1 commit'), 'the stop says it')
     await tell('Go on.')
     assert.deepEqual([run().state, sent()], ['stalled', 1])
   }
-  assert.match(run().reason ?? '', /If it is not needed, choose Mark done on the card\. Then open its conversation and tell it to go on/)
+  assert.match(run().reason ?? '', /Make it again there if it is still needed, and choose Mark done on the card\. Then open its conversation and tell it to go on/)
   await host().call('team/intent', { room: goal, id: 1, action: 'done' })
   endTurn()
   await settled(async () => (await board()).board.intents.length === 2, 'the next step is opened')

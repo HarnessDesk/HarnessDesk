@@ -3047,8 +3047,9 @@ keeps the name it was made with, for good.
 - **Git not answering is never "nothing is missing".** A commit Git cannot read, because it
   was pruned, the folder was cloned again or Git took too long, used to count as there, and
   the card was finished without it in silence. It is held like a missing one, and the words
-  say that Git could not read it. A merge cannot bring back what is not there, so a stop
-  over missing commits also names the other way out: Mark done on the card.
+  say that Git could not read it, and that the repository has it no more where that is so.
+  No command brings that back, so none is given: the way out is Mark done on the card, which
+  a stop over any missing commit names.
 - **Commits somebody threw away hold it until the person was told.** With their branch deleted
   on purpose the card could never be finished. They count as thrown away only when the
   branch that had them at the refusal is gone, under that name and any it was renamed to, and
@@ -3057,15 +3058,21 @@ keeps the name it was made with, for good.
   nowhere as soon as the worktree goes back, which throws nothing away, so they are held
   until they are there. So are all of them where Git does not answer.
 - **A branch that still stands is asked for as it is now.** One that was amended or rebased no
-  longer has the commits from the refusal, and nobody threw them away. What it has now is
-  asked for, never the version from before, and once that is there the card is free. A commit
-  taken back on it, with nothing in its place, is asked for as before.
+  longer has the commits from the refusal. What it has now is asked for, never the version
+  from before, and once what was amended is there the card is free. A commit taken back on
+  it, with nothing in its place, is asked for as before. So is one the branch's log does not
+  have, beside what the branch has now: the log may be gone, or be another branch's.
+- **A rebase can lose a commit in silence.** After a conflict, skipping the commit is an
+  ordinary move, and the branch then looks as if all of it were there. Git's log does not
+  tell a commit that was skipped from one that was changed, so once nothing else is missing
+  it is said that a rebase left it out or changed it, once, as with commits thrown away. A
+  commit whose change came through a rebase as it was is there, and nothing is said.
 - **The person hears of it at a turn's end, never in the middle of one.** The finish is
   refused for the whole of that turn. When it ends the Run stops and says how many will not be
   part of the result, with the command that brings them back. A Run already stopped for the
   branch gets those words in its stop, and only the end of the next turn lets the card go:
   that turn's message may have been on its way before the words were there. So an agent cannot
-  delete a branch and finish without the person hearing of it.
+  delete a branch and finish without the person hearing of it, whichever branch it is on.
 - **The same Run then goes on.** The next commit on the right branch, or a finish with
   nothing left to commit, puts it back to running. So does a turn that ends once the
   worktree is right: the stop would otherwise go on naming a branch it is no longer on.

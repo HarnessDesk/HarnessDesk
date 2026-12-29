@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { access, rm, writeFile } from 'node:fs/promises'
+import { access, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { promisify } from 'node:util'
 
-import { strayed, type Named } from '../src/card-commit.js'
+import { strayed, strayedAdvice, type Named } from '../src/card-commit.js'
 import { makeRepo } from './fixtures/evidence-desk.js'
 import { commandIn, git, LIMIT } from './fixtures/held-card.js'
 import { tempDir } from './scratch.js'
@@ -203,14 +203,37 @@ for (const [what, keep] of [
   })
 }
 
-test('a commit Git cannot read is held, and said to be that', LIMIT, async (t) => {
-  const { repo, look, told, tip } = await thrownAway(t)
-  // As a prune leaves it.
-  await rm(join(repo.dir, '.git', 'objects', tip.slice(0, 2), tip.slice(2)))
-  const { why, lacks, gone } = await told([tip], on('other', tip))
-  assert.match(why, /back on harnessdesk\/lane-1, and Git could not read 1 commit it had when it was not$/)
-  assert.deepEqual([lacks, gone], [[tip], undefined])
-  assert.notEqual(await look([tip]), null, 'whoever had it')
+/** The commit out of the repository, as a prune leaves it. */
+const prune = (x: Awaited<ReturnType<typeof leftBehind>>, commit: string) =>
+  rm(join(x.repo.dir, '.git', 'objects', commit.slice(0, 2), commit.slice(2)))
+
+test('a commit the repository has no more is held, and no command names it', LIMIT, async (t) => {
+  const x = await thrownAway(t)
+  await prune(x, x.tip)
+  const found = await x.told([x.tip], on('other', x.tip))
+  assert.match(found.why, /back on harnessdesk\/lane-1, and Git could not read 1 commit it had when it was not: it is no longer in the repository$/)
+  assert.deepEqual([found.lacks, found.gone], [[x.tip], undefined])
+  assert.equal(found.back, 'Make it again there if it is still needed, and choose Mark done on the card')
+  assert.equal(strayedAdvice(found), 'End your turn and say so: the card then waits for the person.', 'the agent cannot put it right')
+  assert.notEqual(await x.look([x.tip]), null, 'whoever had it')
+
+  // From another branch, only what is there is brought back.
+  await git(x.at, 'switch', '-q', '-c', 'third')
+  const more = await x.commit('three.md')
+  const { back, lacks } = await x.told([x.tip], on('other', x.tip))
+  assert.match(back, /^2 commits there are not on harnessdesk\/lane-1\. Git could not read 1 of them: it is no longer in the repository\. Switch back, and bring the other: /)
+  assert.ok(!back.includes(x.tip), back)
+  assert.deepEqual(lacks, [more, x.tip])
+  await x.follow(back)
+})
+
+test('a commit that is there and cannot be read is not said to be gone from the repository', LIMIT, async (t) => {
+  const x = await thrownAway(t)
+  await prune(x, await x.repo.git('rev-parse', `${x.tip}~1`))
+  const { why, back, instead } = await x.told([x.tip], on('other', x.tip))
+  assert.match(why, /and Git could not read 1 commit it had when it was not$/)
+  assert.ok(!back.includes('git -C'), back)
+  assert.equal(instead, 'If it is not needed, choose Mark done on the card')
 })
 
 test('a folder and a project Git cannot read hold a card that lacked commits', LIMIT, async () => {
@@ -229,6 +252,10 @@ for (const [what, change] of [
     await x.repo.git('commit', '-q', '--allow-empty', '-m', 'The next change')
     await x.away(['rebase', '-q', await x.repo.git('symbolic-ref', '--short', 'HEAD')])
   }],
+  ['amended and then rebased', async (x) => {
+    await x.repo.git('commit', '-q', '--allow-empty', '-m', 'The next change')
+    await x.away(['rm', '-q', 'one.md'], ['commit', '-q', '--amend', '-m', 'Less'], ['rebase', '-q', await x.repo.git('symbolic-ref', '--short', 'HEAD')])
+  }],
   // The change itself is another one then, so nothing says by its content that it is the same.
   ['committed to again, and rebased over a conflict', async (x) => {
     await writeFile(join(x.repo.dir, 'two.md'), 'main\n')
@@ -237,7 +264,7 @@ for (const [what, change] of [
     await x.away(['commit', '-q', '--allow-empty', '-m', 'Part three'], ['rebase', '-q', '-X', 'theirs', await x.repo.git('symbolic-ref', '--short', 'HEAD')])
   }],
 ] as readonly (readonly [string, (x: Awaited<ReturnType<typeof leftBehind>>) => Promise<unknown>])[]) {
-  test(`a branch that was ${what} is asked for as it is now, and that is enough`, LIMIT, async (t) => {
+  test(`a branch that was ${what} is asked for as it is now`, LIMIT, async (t) => {
     const x = await leftBehind(t)
     await change(x)
     const name = what.startsWith('renamed') ? 'moved' : 'other', now = await x.repo.git('rev-parse', name)
@@ -246,9 +273,48 @@ for (const [what, change] of [
     assert.match(found.why, /without \d commits it had when it was not$/)
     assert.deepEqual([found.gone, found.lacks, found.named], [undefined, [now], on(name, now)])
     await x.follow(found.back)
-    assert.equal(await x.look([x.tip, now], [...on('other', x.tip), ...on(name, now)]), null)
+    const then = await x.look([x.tip, now], [...on('other', x.tip), ...on(name, now)])
+    // A rebase over a conflict may as well have left it out: that is said once.
+    if (what.includes('conflict')) assert.match(then?.gone ? then.why : '', /and 1 commit it had when it was not was left out or changed by a rebase: it will not be part of the result as it was$/)
+    else assert.equal(then, null)
   })
 }
+
+for (const [what, leave] of [
+  ['skipped after a conflict', async (x) => {
+    await x.commit('one.md', 'lane\n')
+    await git(x.at, 'switch', '-q', 'other')
+    await assert.rejects(git(x.at, 'rebase', OWN))
+    await git(x.at, 'rebase', '--skip')
+    // What is left of it goes the same way.
+    await git(x.at, 'rebase', '-q', '--onto', OWN, 'other')
+  }],
+  ['dropped', async (x) => {
+    await git(x.at, 'switch', '-q', 'other')
+    await git(x.at, '-c', 'sequence.editor=sed -i.bak s/^pick/drop/', 'rebase', '-q', '-i', 'HEAD~2')
+  }],
+] as readonly (readonly [string, (x: Awaited<ReturnType<typeof leftBehind>>) => Promise<unknown>])[]) {
+  test(`commits a rebase ${what} are said once, though their branch still stands`, LIMIT, async (t) => {
+    const x = await leftBehind(t)
+    await leave(x)
+    assert.equal(await x.repo.git('rev-parse', 'other'), await x.repo.git('rev-parse', OWN), 'the branch has nothing of its own')
+    const away = await x.told([x.tip], on('other', x.tip))
+    assert.deepEqual([away.lacks, away.gone], [[x.tip], undefined], 'and holds the card from there too')
+    assert.ok(!away.back.includes(x.tip), away.back)
+    await x.follow(away.back)
+    const { why, gone, lacks } = await x.told([x.tip], on('other', x.tip))
+    assert.match(why, /and 2 commits it had when it was not were left out or changed by a rebase: they will not be part of the result as they were$/)
+    assert.deepEqual([gone, lacks], [true, [x.tip]])
+  })
+}
+
+test('commits thrown away hold the card from another branch too, and are not brought back', LIMIT, async (t) => {
+  const x = await thrownAway(t)
+  await git(x.at, 'switch', '-q', '-c', 'third')
+  const { back, lacks } = await x.told([x.tip], on('other', x.tip))
+  assert.deepEqual(lacks, [x.tip])
+  assert.ok(!back.includes(x.tip), back)
+})
 
 test('a commit taken back on a branch that still stands is asked for as before', LIMIT, async (t) => {
   const x = await leftBehind(t)
@@ -258,10 +324,34 @@ test('a commit taken back on a branch that still stands is asked for as before',
   assert.deepEqual([gone, lacks], [undefined, [x.tip]])
 })
 
-test('another branch that got the name later is not asked for', LIMIT, async (t) => {
-  const x = await thrownAway(t)
-  await x.repo.git('commit', '-q', '--allow-empty', '-m', 'Not of this card')
-  await x.repo.git('branch', 'other')
-  const { gone, lacks } = await x.told([x.tip], on('other', x.tip))
-  assert.deepEqual([gone, lacks], [undefined, [x.tip]])
+for (const [what, change] of [
+  ['its log is gone', async (x) => {
+    await x.away(['commit', '-q', '--amend', '--allow-empty', '-m', 'Better words'])
+    await rm(join(x.repo.dir, '.git', 'logs', 'refs', 'heads', 'other'))
+  }],
+  ['another one got the name', async (x) => {
+    await x.repo.git('branch', '-D', 'other')
+    await x.repo.git('commit', '-q', '--allow-empty', '-m', 'A next change')
+    await x.repo.git('branch', 'other')
+  }],
+] as readonly (readonly [string, (x: Awaited<ReturnType<typeof leftBehind>>) => Promise<unknown>])[]) {
+  test(`a branch whose log does not have the commit is asked for beside it: ${what}`, LIMIT, async (t) => {
+    const x = await leftBehind(t)
+    await change(x)
+    const now = await x.repo.git('rev-parse', 'other')
+    const { gone, lacks, named } = await x.told([x.tip], on('other', x.tip))
+    assert.deepEqual([gone, lacks, named], [undefined, [now, x.tip], on('other', now)])
+  })
+}
+
+test('one look asks Git once for the names branches were given', LIMIT, async (t) => {
+  const x = await leftBehind(t)
+  const first = await x.repo.git('rev-parse', `${x.tip}~1`), at = tempDir('hd-strayed-git-'), log = join(at, 'log'), path = process.env['PATH']
+  await x.repo.git('branch', '-D', 'other')
+  await writeFile(join(at, 'git'), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\nPATH='${path}' exec git "$@"\n`, { mode: 0o755 })
+  t.after(() => { process.env['PATH'] = path })
+  process.env['PATH'] = `${at}:${path}`
+  const { gone } = await x.told([first, x.tip], [...on('other', first), ...on('more', first), ...on('other', x.tip)])
+  assert.equal(gone, true)
+  assert.equal((await readFile(log, 'utf8')).split('\n').filter((line) => line.includes('--grep-reflog=')).length, 1)
 })
