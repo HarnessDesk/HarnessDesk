@@ -6,8 +6,8 @@ import { cutName } from '../../lib/name-cut'
  * One line of a name, cut between its words when the row is too narrow.
  *
  * `differsAt` is where the name stops being like another in its list
- * (`whereNamesDiffer`); a cut that would hide the difference drops the words
- * they share instead. The text stays the whole name: the cut is only drawn
+ * (`whereNamesDiffer`); a cut that would hide the difference leaves out words
+ * between the beginning and it. The text stays the whole name: the cut is only drawn
  * over it, so a search of the page, a copy and a screen reader have all of it.
  */
 const NameTruncate = ({ children, differsAt = 0 }: { readonly children: string; readonly differsAt?: number }) => {

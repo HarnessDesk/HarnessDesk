@@ -139,6 +139,8 @@ export interface InventoryOptions {
   readonly deadlineMs?: number
   /** The conversation dialog lists every uncommitted path. */
   readonly allChanges?: boolean
+  /** The caller sorts what is ignored before it shows a part of it. */
+  readonly allIgnored?: boolean
   /**
    * Discarding a kept worktree treats any ignored file edited after its review
    * as changed, a tool's cache included, and says when a repository is inside.
@@ -562,7 +564,7 @@ const readInventory = async (path: string, signal: AbortSignal, disk: InventoryD
     }
     return found
   })
-  return { ...held, changes: options.allChanges ? held.changes : held.changes.slice(0, SHOWN), ignored: held.ignored.slice(0, SHOWN) }
+  return { ...held, changes: options.allChanges ? held.changes : held.changes.slice(0, SHOWN), ignored: options.allIgnored ? held.ignored : held.ignored.slice(0, SHOWN) }
 }
 
 /** Our own deletions wait for it, as for every other look with a time limit. */

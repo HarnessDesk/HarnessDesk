@@ -5,7 +5,7 @@ import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, parse, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 
-import { repoKey, type GitWorktreeInventory, type RepoInfo, type Worktree, type WorktreeChanges, type WorktreeMergeBack, type WorktreeMergeState } from '@harnessdesk/protocol'
+import { repoKey, type GitWorktreeInventory, type RepoInfo, type Worktree, type WorktreeChanges, type WorktreeCommit, type WorktreeMergeBack, type WorktreeMergeState } from '@harnessdesk/protocol'
 
 import { defaultStateDir } from './state.js'
 import { assertAbsolute } from './workspace.js'
@@ -21,9 +21,10 @@ import { mergeBack, mergeState } from './merge-back.js'
 import { pathWithin, samePath, worktreePathKey } from './path-identity.js'
 import { access, existsSync, lstat, lstatSync, readdir, readFile, readFileSync, realpath, realpathNativeSync, rm, rmdir, stat } from './plain-fs.js'
 import { CHECKOUT_TIMEOUT_MS, gitLink, HistoryUnread, worktreeEntryOf, type Checkout } from './worktree-entry.js'
-import { cutOffContents, worktreeContents, WorktreeHeldError, worktreeLook, whyKept, type WorktreeLook } from './worktree-contents.js'
+import { cutOffContents, worktreeContents, WorktreeHeldError, worktreeLook, whyKept, type WorktreeContents, type WorktreeLook } from './worktree-contents.js'
+import { worstFirst } from './worktree-output.js'
 import { prepareRemoval } from './worktree-removal.js'
-import { noteWritten, rewritten, shortCommit, trackedFile, unnamedCommits, unnamedOnBranch, type TrackedFile } from './worktree-written.js'
+import { looseCommit, noteWritten, rewritten, shortCommit, trackedFile, unnamedCommits, unnamedOnBranch, type TrackedFile } from './worktree-written.js'
 
 export { samePath } from './path-identity.js'
 
@@ -437,8 +438,8 @@ export class Worktrees {
     return create(repoRoot, { ...options, stateDir: this.stateDir }).then(tree => { this.made(tree); return tree })
   }
 
-  changes(path: string, held?: GitWorktreeInventory): Promise<WorktreeChanges> {
-    return changes(path, held)
+  changes(path: string, held?: GitWorktreeInventory, options?: AskOptions): Promise<WorktreeChanges> {
+    return changes(path, held, options)
   }
 
   startingPoint(repoRoot: string, options: { readonly base?: string; readonly fromDefault?: boolean }): Promise<{ readonly name: string; readonly sha: string } | null> {
@@ -1000,8 +1001,14 @@ export const removeCheckoutsLeftBehind = async (stateDir: string): Promise<strin
   return removed
 }
 
+/** `toAsk`: a person is asked before the folder goes, so what can be made again is told from what is only there. */
+export interface AskOptions { readonly toAsk?: boolean; readonly deadlineMs?: number }
+/** So long such a question waits to hear it. */
+const ASK_DEADLINE_MS = 2_000
+
 /** What would be lost if this worktree were removed right now. */
-export const changes = async (path: string, held?: GitWorktreeInventory): Promise<WorktreeChanges> => {
+export const changes = async (path: string, held?: GitWorktreeInventory, options: AskOptions = {}): Promise<WorktreeChanges> => {
+  const look = options.toAsk ? worktreeContents(path, { toShow: true, glance: true, deadlineMs: options.deadlineMs ?? ASK_DEADLINE_MS }).catch(() => undefined) : undefined
   const entries = held?.changes ?? parsePorcelain(await git(path, ['status', '--porcelain=v1', '-z', '--untracked-files=all']))
     .map(entry => ({ path: entry.path, status: `${entry.index}${entry.worktree}` }))
   // Commits on this branch that no other ref contains would vanish with the
@@ -1030,14 +1037,18 @@ export const changes = async (path: string, held?: GitWorktreeInventory): Promis
      back — which makes naming it the whole fix (#209). Read with directories
      collapsed, so `node_modules/` is one entry rather than thirty thousand. */
   const ignored = held?.ignored ?? await ignoredIn(path)
-  return summarizeChanges(entries, ignored, held?.ignoredCount ?? ignored.length, unpushedCommits)
+  return summarizeChanges(entries, ignored, held?.ignoredCount ?? ignored.length, unpushedCommits, await look)
 }
 
 /** The same with the commits that go with the folder, for the questions before a removal. */
-export const changesWithCommits = async (path: string, held?: GitWorktreeInventory): Promise<WorktreeChanges> => {
-  const [pending, history] = await Promise.all([changes(path, held), commitsOnlyAt(await worktreeEntryOf(path))])
+export const changesWithCommits = async (path: string, held?: GitWorktreeInventory, options?: AskOptions): Promise<WorktreeChanges> => {
+  const [pending, history] = await Promise.all([changes(path, held, options), commitsOnlyAt(await worktreeEntryOf(path))])
   return { ...pending, ...(history.commits.length ? { commits: history.commits } : {}), ...(history.unread ? { commitsUnread: history.unread } : {}) }
 }
+
+/** `looseCommit`, for one question. */
+export const looseCommitAt = (at: Checkout): Promise<WorktreeCommit | null> =>
+  readCheckout(at, { timeout: 30_000, maxBuffer: 8 * 1024 * 1024 }, git => looseCommit(git, read => read()))
 
 /** The commits only the worktree names, each with its first line; or why that cannot be told, as the end of "because …". */
 export const commitsOnlyAt = async (at: Checkout): Promise<{ readonly commits: readonly string[]; readonly unread?: string }> => {
@@ -1054,16 +1065,23 @@ export const commitsOnlyAt = async (at: Checkout): Promise<{ readonly commits: r
 }
 
 const summarizeChanges = (
-  entries: GitWorktreeInventory['changes'], ignored: readonly string[], ignoredCount: number, unpushedCommits = 0,
+  entries: GitWorktreeInventory['changes'], ignored: readonly string[], ignoredCount: number, unpushedCommits = 0, contents?: WorktreeContents,
 ): WorktreeChanges => {
   const untracked = entries.filter(entry => entry.status === '??').length
+  const known = contents && contents.holds !== 'unknown' ? contents : null, output = new Set(known?.output)
+  // The list is cut below, so what is only there comes before what is made again.
+  const only = known ? worstFirst([], ignored.filter(entry => !output.has(entry))) : ignored, rebuildable = known ? ignored.filter(entry => output.has(entry)) : []
+  const shown = [...only, ...rebuildable].slice(0, SHOWN_IGNORED), folders = ignored.filter(entry => entry.endsWith('/'))
+  const inside = known?.own.filter(path => folders.some(folder => path !== folder && path.startsWith(folder))) ?? []
   return {
     modified: entries.length - untracked,
     untracked,
     unpushedCommits,
     files: entries.map(entry => entry.path),
-    ignored: ignored.slice(0, SHOWN_IGNORED),
+    ignored: shown,
     ignoredCount,
+    ...(known ? { rebuildable: shown.filter(entry => output.has(entry)), rebuildableCount: rebuildable.length } : {}),
+    ...(inside.length ? { ownInside: worstFirst([], inside).slice(0, SHOWN_IGNORED), ownInsideCount: inside.length } : {}),
   }
 }
 
@@ -1160,6 +1178,12 @@ interface RemoveOptions {
   /** For a removal nobody confirms: refuses unless the folder holds only packages and build output, looked at last. */
   readonly onlyOutput?: boolean
   readonly keepDetached?: boolean
+  /**
+   * With `keepDetached`: one on no branch may go all the same while a branch or
+   * a tag has its commit. Hears which, at the start and at the end of the last
+   * look, and refuses by throwing when the person was told of another.
+   */
+  readonly assertCommit?: (commit: WorktreeCommit) => void
   /** The branch is deleted next, if it is merged. Then its history of commits goes as well, and counts with what the folder holds. */
   readonly dropsMerged?: boolean
   /** The branch is deleted next, merged or not: a commit no other branch has counts, the one it is at included. */
@@ -1216,7 +1240,15 @@ const removeInRepository = async (main: string, path: string, options: RemoveOpt
   // With no branch retaining HEAD, even a clean checkout may be the only
   // reference to committed work. Cleanup and confirmed Discard both keep it.
   if (options.testHash && (entry.branch !== null || entry.head !== options.testHash)) throw new Error('The tested checkout changed.')
-  if (options.keepDetached && !options.testHash && !entry.branch) throw new Error('The detached worktree has no branch retaining its commits. Create or check out a branch at its current commit before discarding it.')
+  const loose = options.keepDetached === true && !options.testHash && !entry.branch
+  if (loose && !options.assertCommit) throw new Error('The detached worktree has no branch retaining its commits. Create or check out a branch at its current commit before discarding it.')
+  const assertCommitStays = async (at: Checkout): Promise<void> => {
+    const commit = await looseCommitAt(at)
+    if (!commit) throw new Error('The worktree changed branches or commits. Review it again.')
+    if (!commit.on) throw new Error(`The detached worktree was kept, because no branch or tag has its commit ${commit.id}. Put a branch on it first.`)
+    options.assertCommit?.(commit)
+  }
+  if (loose) await assertCommitStays(await worktreeEntryOf(target))
 
   const base = options.dropsMerged && entry.branch && entry.head ? await currentBranchOf(trees.find(tree => tree.isMain)?.path ?? main) : null
   const branchGoes = options.dropsBranch === true || base !== null && await containedIn(main, entry.head!, base)
@@ -1241,6 +1273,7 @@ const removeInRepository = async (main: string, path: string, options: RemoveOpt
     if (!last) return
     // HEAD can move while the files are read, and none of the readings above holds it.
     await assertHead(entry, at)
+    if (loose) await assertCommitStays(at)
     if (options.ownedBy) await assertOwnWorktree(path, options.ownedBy, at)
   }
   if (!options.verifyRemoval) {

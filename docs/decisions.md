@@ -339,15 +339,25 @@ beginning of a name even where the beginning already told the two apart.
 `NameTruncate` measures instead, as `MiddleTruncate` does for a path. It keeps
 the whole words that fit. `whereNamesDiffer` says where a name stops being like
 the one most like it in the list; only when a cut would hide that point do the
-shared words give way, and what room is left goes back to the beginning. The
-text in the row stays the whole name, with the cut drawn over it, so a search
+shared words give way. The text in the row stays the whole name, with the cut drawn over it, so a search
 and a screen reader are not given half a title. The cut has the name's own
 direction, so a right-to-left name ends in its ellipsis on the left. No more
 than the first 300 characters are split or measured: no row shows more, and a
 pasted prompt can be a title.
 
-**The rule:** a cut falls between words, and never on what tells two names in
-one list apart.
+The first drawing of this gave up the beginning when not even one shared word
+fitted beside the difference, and a sidebar read `… removal safety` and `…
+deletion review`: what set the rows apart, and nothing to say what they were. So
+the beginning stays at every width, at least its first word (two, where the
+first is as short as "The"). After it comes the first word that differs, then as
+much more of the beginning as fits, then more of the difference. Where not one
+whole word of the difference fits, it is cut into, from two letters up: the only
+other choice is two rows that read the same. With less room than that the name
+is cut at its end, as a name no other resembles always is.
+
+**The rule:** a row keeps its beginning, and shows what tells it from its
+neighbour as far as the room allows. A cut falls between words while a whole
+word can do that.
 
 ---
 
@@ -709,6 +719,10 @@ or it cannot be told, and why.
   caches, `.next`, coverage reports and the like. They can be made again, and still
   the folder stays and names them: each new entry is one more thing to be wrong about,
   and a question now and then costs less than a file.
+- **A folder of nothing but folders is nobody's.** Two real worktrees stayed only for a
+  `.swiftpm/` with three empty folders in it. One with no file in it, however deep, keeps
+  nothing now and is not named. A link, a socket or another disk in it is something, and a
+  folder that cannot be read is not an empty one.
 - **Everything else is the person's own**, and is named: `.env`, logs, a folder
   of pictures, any name we do not know.
 - **Build output is read through, and only what a build writes goes**
@@ -759,8 +773,16 @@ or it cannot be told, and why.
   the branch stays with the branch, so a commit made again with better words does not
   keep anything, and Git is asked only when something is left after that. When the merged
   branch is to go as well, its history counts for nothing: a commit only it names keeps
-  both. Taking back a stopped start deletes the branch too, and is held to the same. What a reset or a rebase left, changes Git set aside and refs of the worktree's own
-  count like its history.
+  both. Taking back a stopped start deletes the branch too, and is held to the same. What a reset or a rebase left, what a stopped
+  merge or cherry-pick was bringing, changes Git set aside and refs of the worktree's own count
+  like its history.
+- **On no branch, the commit decides.** Such a worktree could not be discarded in the app
+  at all, also when its commit was on main and nothing would be lost. It goes now when a
+  branch or a tag of the project has the commit, and the question names that one, the main
+  checkout's branch first, instead of "The branch is kept". It is asked again at the end of
+  the last look, so a branch deleted since keeps the worktree. A branch that was only fetched
+  does not count, because the next fetch can take it away. Archive by itself and Storage's
+  clean-up still leave every such worktree: neither names the place in a question.
 - **A history that cannot be read keeps the folder.** The log can be missing, or the
   repository can keep it in Git's newer form (reftable), which we do not read. Support
   for that form was left out: such a folder stays, and the message says why.
@@ -914,7 +936,10 @@ characters of Git's progress.
   makes a deletion half as long again, and nobody waits for it.
 - **Another disk keeps the folder.** The system's list of mounts is asked at every look and
   once more right before the folder is moved, because a disk can come in between, and one
-  whose folder has moved cannot be taken out again. The deletion does not go into a folder of
+  whose folder has moved cannot be taken out again. An empty list is no answer, since the
+  disk the system runs from is always on it, and keeps the folder too. When the list
+  fails, hangs or is empty, the person reads that this could not be told, never a program's
+  own words, and the batch asks once more at its end. The deletion does not go into a folder of
   another disk either. Windows has no such list, so there only that second check holds.
 - **Renamed first, looked at after.** The first version looked and then renamed,
   and an edit saved in between went with the folder. Going through build output
@@ -1947,8 +1972,8 @@ wears a chip whose tooltip counts changes and ignored entries. **Discard
 worktree…** and the explicitly selected dirty Storage cleanup force removal: the confirmation lists the inventory, and the host
 rechecks the full inventory, including files inside untracked and ignored
 directories, before removing it. If it changed, the person must
-review and confirm again. Discard also refuses a detached checkout; a branch
-must retain its current commit before its folder can go. This reads the live
+review and confirm again. Discard also refuses a detached checkout while no branch or
+tag has its current commit (changed 2026-12-28; before, it refused every one). This reads the live
 checkout, even when the inventory still records a former branch. The existing
 explicit worktree removal verb keeps its own policy.
 
@@ -13018,14 +13043,12 @@ box and the switch in Send to still say it, each with its title, and the box and
 Send stay open to the person. This replaces the messaging notice in “Team runs
 use plain words and Wrap starts from the result”.
 
-## An answer takes a press that can only have been meant for it — 2026-12-28
+## An answer takes a press once it has stood where it is — 2026-12-28
 
 A request for approval comes up by itself, above the box a person is typing in or in the place of the one they have just answered. A press meant for Send, or the second half of a double press, landed on Allow and allowed a command nobody had read (#2980). The keyboard was already guarded; one card, the Lead's question about working alone, guarded the pointer.
 
-- **The rule asks about the point that was pressed** (`design/ui/answer-press.ts`). The card keeps what was painted of it for the last moment: where its answers and fields stood, what else in it takes a press, and whether a press there would reach it. A press is taken when, for the 600 ms before it, its point showed this same answer or a part of the same card that takes no press. Where another answer, a field, a link or something outside the card stood, it is not. Why the card changed is never asked: "Deny with a reason…" leaves when pressed and "Always allow" slides under the same double press, and the Lead's dock is fixed at its bottom, so the upper worker request drops into the lower one's place. A list of causes would miss the next one.
-- **A card that asks something else starts over.** Another request, an answer added or gone, or other words on one: nothing seen before counts, wherever it stood.
-- **Replaced: the card must stand still for 600 ms.** That was the first rule, and any move of more than 2 px started its time again. The Lead's result card stands in its thread and moves up with each line written under it. Measured with a line every 0.3 and every 0.5 seconds, 5 of 5 and 9 of 9 presses on Accept did nothing and nothing said why; with the rule above the first press is taken in both. A request pinned to the bottom of a conversation or following the end of a Team's Chat does not move, and was answered at the first press under either rule.
-- **Turned on or off is the answer's own change.** An answer that was off a moment ago takes no press yet, and no other answer waits for it. With a file attached, the first pick of a question turns Send on; holding the whole card lost a quick second pick without a word, and Send then went without it. A disabled button takes no pointer, so no hit test is asked of it.
+- **The rule looks at the card, not at why it changed** (`design/ui/answer-press.ts`): which answers and fields it holds, what each says, where each stands, and whether a press there would reach it. When any of that is not what it was, the card takes no pointer press for 600 ms. The first form counted per request and, in a list, per place from the top. It missed that "Deny with a reason…" leaves when pressed and "Always allow" slides under the same double press, and that the Lead's dock is fixed at its bottom, so the upper worker request drops into the lower one's place. A list of causes would miss the next one.
+- **Turned on or off is the answer's own change.** Nothing moved, so only that answer's time starts over. With a file attached, the first pick of a question turns Send on; holding the whole card lost a quick second pick without a word, and Send then went without it. A disabled button takes no pointer, so no hit test is asked of it.
 - **A menu that opens under the pointer waits too.** At the bottom of a window "Other agent…" opens over its own link, and the second half of a double press sent the work to an agent nobody chose. `ContextMenu` takes a `request` for this, and its rows wait from each opening. The link only opens the menu, so it is free.
 - **Counted from a painted frame, on the monotonic clock.** Drawn is not seen: with the page busy, a card could be a second old on its first frame. A press is timed by its own event, not by when the page handles it. A clock set back must not leave the buttons dead.
 - **Judged as it goes down.** What a press itself moves does not count against it. A click with no press of its own (`detail` above 0 and no mouse-down) is judged by when it came, never by an old press.
@@ -13033,5 +13056,36 @@ A request for approval comes up by itself, above the box a person is typing in o
 - **A press with no place on the screen is taken at once** (`detail === 0`: the keyboard, a screen reader).
 - **Every approval has it** through `ApprovalDialog` and `DecisionCard`, so a screen has nothing to remember, and `DecisionNotice` does the same. The Lead's question uses it instead of its own copy. A Flow step's answers, merge back's line, an Overview row and the browser hand-off bar use the hook.
 - **Declining and Cancel wait like allowing.** They answer too, and so do a question's choices. What only opens something to read or a question of its own does not answer and does not wait.
-- **What it costs.** A card pushed by more than a line at a time from above, several times within 600 ms, takes no press until it is past that: something else did stand there, and no hand follows it either. The cards are looked at ten times a second, after a frame is painted.
+- **A thread stands still under the pointer.** An answer that keeps moving takes no press until it holds still, and the Lead's result card in its thread moved up with every line written under it: with a line every 0.3 and every 0.5 seconds, 5 of 5 and 9 of 9 presses on Accept did nothing and nothing said why. So the thread does not follow its end while the pointer is on a card in it that waits for an answer (`ConversationThread`), and goes on to its end when the pointer leaves. When something above the card grows, the thread puts the card back where it stood, as following the end did. A finger is on the card only while it presses, so the card it touched is held until it touches something else.
+- **Rejected: judging the pressed point instead of the card.** A press was taken when, for the 600 ms before, its point had shown the same answer or a part of the card that takes no press. That mended the moving card and opened a worse hole: the text above Accept takes no press, so the second half of a double-click on a word in it accepted the changes, 12 times of 14. It also could not help "Accept and open PR", which moves into the place of Accept.
+- **The second half of a double press belongs to what the first half was on.** A row of the composer's Add menu stood over a waiting question and closed; the question had not moved, so the second half pressed Cancel on it. Two presses within 600 ms and 4 px of each other are one run, and an answer takes only a run that began on it.
+- **What it costs.** A card pushed from above, by something that is not the thread's own end, still takes no press until it holds still. A card that holds still beside or below streaming words is not held up. The cards are looked at ten times a second; ten of them measured about 3 ms of work a second and no extra layout.
 - **Not covered:** the Lead's quick replies, and composer lines that are not one of the questions above (taking a chat over or handing it back, for one).
+
+## The host says what can be built again — 2026-12-28
+
+Before a worktree's folder goes, the question names what Git ignores in it. The window told what is made again from what is lost by the slash at the end of a name, so `uploads/` was said to be built again like `node_modules/`, in all three questions (Remove, Discard, Bring it back).
+
+- **The host answers, from the look a removal nobody is asked about already takes** (`worktree-contents.ts`). It goes into the folders, so it also finds a file of the person's own inside build output. The window keeps no list of names of its own.
+- **What it does not know to be made again is only here**, and comes first, also where the list is cut.
+- **It does not see everything, and the sentence says so.** Of `node_modules` it reads the top only, and a script somebody wrote into `dist/` looks like a built one. So what can be built again is said to be, "except for files you put there yourself".
+- **Sorted before it is cut.** Remove and Discard read the worktree before they ask, and that reading was cut to forty names in Git's order: sixty `dist/` folders left `uploads/` unnamed. They now take the whole list, and what is left out is counted on the side it belongs to.
+- **Two seconds, then the careful words.** On a worktree of 1.3 GB the look took 0.3 s. That it gave up is not held against the disk: the removal's own check would have been refused on its word. When it is late, fails or is not sent, nothing is said to be built again. The removal itself is held to its own checks, as before: this only changes what is said.
+
+## A task that asks is told in its wait, once — 2026-12-28
+
+An assistant hands out a task and waits on it. When the agent asked to be allowed something, `run_wait` said only that it asked, and every further wait answered the same at once, for as long as the request stood. So the assistant stopped and asked the person to report back, and when the work then finished nobody told them: what was handed out was dropped by the one who was to follow it (#2976, #2977).
+
+- **The wait says what is asked, as far as the desk can vouch for it.** `brief/read` answers with `requests`: each open request of that turn and its kind, with a few words where there are words the desk can stand behind. The first form passed on each request's own text, checked for a secret. A text check cannot find a bare password: what was typed into `sudo -S`, `--password x`, `-u jane:x`, a tool server's message naming an account and a token split by a line break all went through (#2976).
+  - A command is its program's name, out of its shell and folder, and only when the first word is a plain name. Never an argument, and nothing of what is typed into a running command. A line that may run more than one command (an operator, a line break, a subshell, a substitution or a redirect, quoted or not) is the kind alone, and so is a first word that only starts another program (a shell, `sudo`, `env`, `xargs` and their like, or `find` told to run or delete): `cd` for a line that goes on to delete a folder is worse than nothing. The list of such words cannot be complete.
+  - A file change is the paths of the files, as `filesChanged` tells them. One that may hold a secret, or does not fit, is counted, so the request never looks smaller than it is.
+  - A tool confirmation and a tool server's message are the name of the server and the tool. Never the summary or the message.
+  - A question the agent puts with its own question tool is its words and choices, as its last message is told. It is withheld if a secret shows in it, also with line breaks and invisible characters and the spaces beside them taken out, or if it has too many of those to look through. A form that names no tool call is how a tool server's question arrives, so it is the kind alone.
+  - Everything else is the kind alone, a saved sign-in among it. The person reads the details in the app.
+  - Rejected: more patterns over free text (each names one more shape of secret and passes the next), and telling the kind alone for everything (the person could not tell a file listing from a delete without opening the app).
+- **The caller says what it was told.** Each request has an id, and a wait that is handed it back in `seen` does not end on it again. It ends for a request not in the list, for the end of the turn, for the conversation closing, or at its time limit, which still lists what stands. At most 32 are listed, one not yet told of first among them, so a caller hands back every id it has had. The desk keeps nothing about who was told what, so one caller cannot hide a request from another, and a caller that sends no `seen` is answered as before. Rejected: the desk remembering what each connection was told (the command line opens one for every call, and two helpers of one assistant share a name), and the MCP server remembering it (two waits through one server would hide from each other).
+- **The id is the desk's own**, of one asking: the agent's id and the time it asked, digested. An agent's id is its own words, and it may use one again.
+- **Nothing here answers.** No method, scope or permission is new. The words are read where the task is read, and the answer stays the person's, in the app.
+- **`waiting` still lists Teams only.** It shows a conversation's requests to whoever reads it only where that conversation is a Team's Seat, which is what keeps the person's own chats out. A task is followed by its wait, and both help texts now say so. Listing tasks there is a separate change to what `waiting` covers.
+- **What it does not do.** The window's own line for such a task, and an agent asking several times where once would do, are untouched.
+

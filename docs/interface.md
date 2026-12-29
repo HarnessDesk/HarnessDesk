@@ -1239,7 +1239,7 @@ so does Remove once its Undo has ended, with the conversation's name. Uncommitte
 that is not packages or build output (an `.env`, a log, a folder of pictures), a
 key or settings file inside build output, a
 detached checkout or another active conversation keeps the checkout, and the
-notice names the files. What cannot be read keeps it too, with the reason.
+notice names the files. A folder with nothing but empty folders in it does not. What cannot be read keeps it too, with the reason.
 
 **Archiving a conversation that is not finished says what it does**: "It is still working.",
 "It waits for your answer.", "It has a message set for later. Sends tomorrow, 9:00 AM.",
@@ -1285,16 +1285,18 @@ folder would stay. A row is looked into again when a
 turn in its conversation has ended.
 A review holds until something in the folder changes, however long the question
 stays open. Archive looks into each folder again before discarding it, and names any it could
-not discard with the reason, a reason that several share once. One that could not be read in time is tried once more at the end. One that another window discarded first counts as discarded. "Discarding 12 of 32…" counts them as they go, and
+not discard with the reason, a reason that several share once. One that could not be read in time, or where the computer did not say whether another disk is mounted in it, is tried once more at the end. One that another window discarded first counts as discarded. "Discarding 12 of 32…" counts them as they go, and
 **Stop** ends the batch after the folders in hand. Nobody has to wait there: the
 batch goes on in any other page, and says at the end how many went. The keyboard
 stays on that one button from Discard to Stop and back. Archiving a
 conversation also closes the browser it worked in.
 **Review** opens the individual confirmation, which names what will be lost, commits
 that are on no branch included,
-and asks again if that inventory changes, files inside submodules included. A kept detached checkout stays
-even after confirmation: create or check out a branch at its current commit
-before discarding its folder. Archive, Discard, Storage and "Bring it back" act
+and asks again if that inventory changes, files inside submodules included. A kept worktree on no
+branch goes like the others, here and in the batch, while a branch or a tag of the
+project has its commit, and the question says which: "Its commit 0123456789 stays on
+main." While none has it, the worktree stays and its row names the commit: put a
+branch on it first. Archive, Discard, Storage and "Bring it back" act
 only on the conversation's own worktree: never on a link at its path, and
 otherwise only when the mark HarnessDesk leaves in Git's own entry for the
 worktree names the conversation. A worktree without a mark, from before there
@@ -1589,7 +1591,14 @@ on. It is offered on HarnessDesk's own worktrees; a checkout you made yourself
 is yours to move. The folder goes, and anything git ignores in it goes with
 it — the dialog **names those entries**, because `git status` counts none of
 them and a category ("such as an `.env`") is not something a person can copy
-out; a file git never had is said apart from a folder that can be built again.
+out; what is only there is said first, apart from what can be built again. Only
+packages and build output where the computer found no file of your own are said to be
+built again, except for files you put there yourself: it does not look deep into
+`node_modules/`.
+Any other folder (`uploads/`), and a file of your own inside build output
+(`dist/notes.txt`), is named as not in git. When the computer cannot tell within two seconds,
+nothing is said to be built again. The same holds for **Remove worktree** and
+**Discard worktree**.
 It waits while a conversation in the worktree is still working, asked again right before the folder goes. Uncommitted work stops it: the dialog lists the files and offers to ask the agent to commit them.
 If the incoming branch would overwrite a file Git does not track in the main checkout,
 the dialog names the file and leaves both checkouts in place. Both checkouts
@@ -2283,23 +2292,27 @@ Escape, Tab or a click outside leave it on the picker.
   carries its command and says nothing of the sandbox, escalation, permissions
   or full access); **Grant additional access?** is kept for a request that
   widens, or might widen, what the agent may do.
-- A request comes up by itself, and its answers can move, so **an answer takes a
-  press of the pointer only when nothing else can have been meant by it**. For
-  the 0.6 seconds before the press, the point pressed must have shown this answer,
-  or a part of its own card that takes no press. A press already on its way to
-  what stood there, the second half of a double press, or one that began before
-  the answer did answers nothing. So a press is not taken where a moment ago
-  another answer, a field or a link stood, where something outside the card was
-  (a card above it came or left, a scroll), under a dialog, a tab or a window that
-  has just gone, or on an answer only now turned on. The whole card waits again
-  when it asks something else: the next request in the same place (one
+- A request comes up by itself, and its answers can move, so **an answer takes no
+  press of the pointer until it has stood where it is for 0.6 seconds**, counted
+  from when it is on the screen. A press already on its way to what stood there,
+  the second half of a double press, or one that began before the answer did
+  answers nothing. The time starts over whenever the answers on a card are not
+  what they were a moment ago: the next request in the same place (one
   conversation's card says how many wait, **1 of 2**), the reason field opened or
-  closed, an answer added. A card that moves a line at a time, because somebody is
-  writing in its thread, can be answered all the while. A menu that opens over the
-  pointer (the usage limit's **Other agent…**) holds its rows the same way.
-  Nothing is drawn differently or disabled; a press that is not taken moves no
-  focus and does not count as deliberate, so words still being typed answer
-  nothing; a press a moment later works. The keyboard and a screen reader answer as before, and what
+  closed, an answer added, the row wrapped anew, a card above or below leaving or
+  coming, a scroll, and a dialog, tab or window over the card and gone again. An
+  answer that is only turned on or off starts its own time over and no other's, so
+  a second choice picked quickly is kept though the first turned **Send** on. A
+  menu that opens over the pointer (the usage limit's **Other agent…**) holds its
+  rows the same way. The second half of a double press that began on something
+  else, a menu's row that closed over the card, answers nothing either. An answer
+  that keeps moving takes no press until it holds still, so **a thread that is
+  being written in stands still while the pointer is on a card in it that waits
+  for an answer**, and goes on to its end once the pointer is off the card; a
+  finger holds the card it touched until it touches something else. Nothing
+  is drawn differently or disabled; a press that is not taken moves no focus and
+  does not count as deliberate, so words still being typed answer nothing; the
+  next press works. The keyboard and a screen reader answer as before, and what
   only opens something to read takes a press at once. The same holds for a
   question's choices, Lead's decisions and waiting actions, a Flow step's answers,
   the decision notices above the composer (usage limit, merge back, a removed
@@ -2934,6 +2947,25 @@ Asked to install a plugin, the app opens **Install a plugin** the same way, with
 the source filled in and a line saying an assistant asked. Nothing is read until
 Continue, and the person installs it or not. A plugin an assistant turns on or
 off changes in Settings › Plugins at once.
+
+**A task an assistant handed out asks you something.** Nothing new is drawn:
+the request is the usual card in that task's conversation. The assistant's wait
+is told only what the desk can vouch for, so it can tell you, and only you can
+answer, in HarnessDesk, where the details are:
+
+- a single command: the program's name, never an argument, and nothing that is
+  being typed into a running command. A line that may run more than one
+  command, or starts with a word such as `sudo` that only starts another, is
+  not named;
+- a change to files: their paths, and how many are not shown;
+- a tool approval, or a message from a tool server: the name of the server or
+  the tool, never its words;
+- a question the agent asks itself: the question and its choices, left out when
+  they look like they hold a password, a key or a token;
+- anything else, a saved sign-in among it: the kind of request alone.
+
+It waits on and is not told the same request twice, so it is still there when
+the work ends.
 
 **Settings › Permissions › Local clients** has one switch, **Let command-line
 clients answer for me**, off by default. Its hover title includes other local

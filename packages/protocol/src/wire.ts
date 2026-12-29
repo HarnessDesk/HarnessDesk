@@ -21,7 +21,7 @@ import type { ClientAgent, ClientAgentDetail, ClientProject, ClientRunChanges } 
 import type { ClientPlugin, ClientPluginAnswer, ClientPluginDetail } from './client-plugins.js'
 import type { ClientTier, ClientTopic, FlowExecutionSummary, McpStartsView } from './client-surface.js'
 import type { AgentEntry, AgentEntrySelection, AgentOrigin, CeilingUpdate, MachineSeating, SeatPlan } from './agent.js'
-import type { ApprovalDecision } from './approval.js'
+import type { ApprovalDecision, ApprovalType } from './approval.js'
 import type { CapabilityGrant, GrantView } from './grant.js'
 import type {
   AgentFieldEdit,
@@ -754,13 +754,35 @@ export interface WorktreeChanges {
    */
   readonly ignored: readonly string[]
   readonly ignoredCount: number
+  /**
+   * For the questions before a removal: which of `ignored` are packages or build output, where the host found nothing of
+   * the person's own. It does not see everything: of `node_modules` it reads the top only. Absent when it could not
+   * tell, and then nothing may be said to be made again.
+   */
+  readonly rebuildable?: readonly string[]
+  /** How many of all `ignoredCount` those are. */
+  readonly rebuildableCount?: number
+  /** With `rebuildable`: files of the person's own it found inside folders of `ignored`, capped as that is. */
+  readonly ownInside?: readonly string[]
+  readonly ownInsideCount?: number
   /** For the questions before a removal: the commits that go with the folder, because no branch, tag or remote has them. Each is its short id and first line, at most twenty. */
   readonly commits?: readonly string[]
   /** Why it cannot be told whether such commits go, as the end of "because …". */
   readonly commitsUnread?: string
 }
 
+/** The commit that a worktree on no branch is at. */
+export interface WorktreeCommit {
+  /** Its first ten letters. */
+  readonly id: string
+  /** The branch of the project that has it too, or the tag. Absent when none has. */
+  readonly on?: string
+  readonly tag?: true
+}
+
 export interface SessionWorktreePreview {
+  /** Present when it is on no branch. It cannot be discarded while nothing else has this commit. */
+  readonly commit?: WorktreeCommit
   readonly changes: WorktreeChanges
   readonly stamp: string
   readonly holdsRepository: boolean
@@ -1148,10 +1170,25 @@ export interface BriefRunSummary {
   readonly startedAt: number
 }
 
+/** One open request of a task's turn, as whoever reads the task is told of it. Answering it stays the person's. */
+export interface BriefRequest {
+  /** The desk's own name for this one asking: handed back in `seen`, so that a wait does not end on it again. */
+  readonly id: string
+  readonly kind: ApprovalType
+  /**
+   * Only what the desk can vouch for, cut short: the program name of a single command, the paths of the files and how
+   * many are not shown, the name of a tool server and its tool, or a question the agent asks itself with its choices.
+   * Absent when the kind is all that is told. The person reads the details in the app.
+   */
+  readonly text?: string
+}
+
 export interface BriefResult extends BriefRun {
   readonly findings: readonly import('./findings.js').PlayFinding[]
   /** Null only for an observation of a turn still in progress. */
   readonly outcome: 'finished' | 'blocked' | 'asked' | 'failed' | 'timedOut' | 'stopped' | null
+  /** What the turn is asking the person for while it has not ended. Absent when it asks for nothing. */
+  readonly requests?: readonly BriefRequest[]
   readonly lastMessage: string | null
   readonly filesChanged: readonly string[]
   readonly servers: readonly NonNullable<BackgroundTask['server']>[]
@@ -1178,7 +1215,11 @@ export interface HostMethods {
   'brief/stop': { params: { readonly run: string }; result: BriefResult }
   /** What changed in the brief's folder since it began, cut to a size a program can read. */
   'brief/changes': { params: { readonly run: string }; result: ClientRunChanges }
-  'brief/read': { params: { readonly run: string; readonly wait?: boolean; readonly timeoutMs?: number }; result: BriefResult }
+  /**
+   * With `wait`, a request named in `seen` does not end the wait: it ends for one that is not, or when the turn
+   * ends. The desk keeps nothing about who was told what, so one caller's `seen` hides nothing from another.
+   */
+  'brief/read': { params: { readonly run: string; readonly wait?: boolean; readonly timeoutMs?: number; readonly seen?: readonly string[] }; result: BriefResult }
   'account/status': { params: Record<string, never>; result: HarnessDeskAccountStatus }
   'account/signIn': { params: Record<string, never>; result: HarnessDeskAccountStatus }
   'account/recoverStorage': { params: Record<string, never>; result: HarnessDeskAccountStatus }
@@ -2355,6 +2396,8 @@ export interface HostMethods {
       readonly aside?: string
       readonly holdsRepository: boolean
       readonly detached: boolean
+      /** With `detached`. */
+      readonly commit?: WorktreeCommit
       /**
        * The conversations that keep it in use, by the name the list has for them. One on the lists can be opened; what
        * an `archived` one still runs can be stopped. `runs` is absent while one is only open on it.

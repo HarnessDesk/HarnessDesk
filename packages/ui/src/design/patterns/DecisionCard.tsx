@@ -14,7 +14,7 @@ type DecisionContentProps = {
   choicesSlot?: string
   beforeActions?: ReactNode
   /** Names the request these actions answer. Given one, they take no press of
-      the pointer that can have been meant for something else (`useAnswerPress`). */
+      the pointer until they have stood where they are (`useAnswerPress`). */
   request?: string
 }
 

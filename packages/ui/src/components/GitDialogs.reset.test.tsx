@@ -23,7 +23,7 @@ const wait = (ms = 1000): void => { now += ms }
 
 beforeEach(() => {
   now = 1_000_000
-  vi.spyOn(Date, 'now').mockImplementation(() => now)
+  vi.spyOn(performance, 'now').mockImplementation(() => now)
   container = document.createElement('div')
   document.body.appendChild(container)
   root = createRoot(container)
@@ -69,6 +69,19 @@ const mount = (...answers: (Error | null)[]) => {
   }
   return { request, onDone, button, press, enter }
 }
+
+it('takes the second yes also when the clock of the computer was set back while the question stood', async () => {
+  const { request, onDone, button, press } = mount(refusal('.env', 'first'))
+  await press('Hard')
+  await press('Reset')
+  expect(button('Overwrite and reset')).toBeDefined()
+  const day = Date.now() - 86_400_000
+  vi.spyOn(Date, 'now').mockImplementation(() => day)
+  wait()
+  await press('Overwrite and reset')
+  expect(request).toHaveBeenCalledTimes(2)
+  expect(onDone).toHaveBeenCalled()
+})
 
 it('names the files a hard reset would replace, and replaces them on a second yes', async () => {
   const { request, onDone, button, press } = mount(refusal('.env', 'first'))

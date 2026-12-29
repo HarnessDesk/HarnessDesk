@@ -97,6 +97,24 @@ const SWIFT_OWN = /^(?:[^/]+-[^/]+-[^/]+\/)?build\.db$|\/XCBuildData\/build\.db$
 export const entriesOf = (root: string, folder: string, disk: Disk): Promise<Dirent[]> =>
   disk(() => readdir(join(root, folder), { withFileTypes: true }))
 
+/**
+ * Whether a folder holds nothing but folders, however deep: no file, no link,
+ * nothing else that has a name, and no other disk. One that cannot be read
+ * throws. Nothing of a person's is in such a folder, so it keeps no worktree.
+ */
+export const isHollow = async (root: string, folder: string, disk: Disk): Promise<boolean> => {
+  const { dev } = await disk(() => lstat(root))
+  for (const left = [folder]; left.length;) {
+    const at = left.pop()!, info = await disk(() => lstat(join(root, at)))
+    if (!info.isDirectory() || info.dev !== dev) return false
+    for (const entry of await entriesOf(root, at, disk)) {
+      if (!entry.isDirectory()) return false
+      left.push(`${at}/${entry.name}`)
+    }
+  }
+  return true
+}
+
 export const isRepository = (entries: readonly Dirent[]): boolean => {
   const names = new Set(entries.map(entry => entry.name.toLowerCase()))
   // A bare one has no `.git`.
@@ -191,7 +209,7 @@ export const ownWithin = async (root: string, entry: string, top: string, tracke
           : isInstalled ? !await isInstalled(path)
           : isOwnName(entry.name) ? !(tool === '.build' && SWIFT_OWN.test(path.slice(top.length + 1)))
           : !await isBuilt(path, says, beside)
-        if (theirs) own.push(entry.isDirectory() ? `${path}/` : path)
+        if (theirs && !(entry.isDirectory() && await isHollow(root, path, disk))) own.push(entry.isDirectory() ? `${path}/` : path)
         else if (entry.isDirectory()) next.push({ folder: path, said: says })
       }
     })
@@ -258,6 +276,7 @@ export const ownOnTop = async (root: string, top: string, disk: Disk, seen?: (pa
   for (const entry of entries) {
     const path = `${top}/${entry.name}`
     seen?.(path)
+    if (entry.isDirectory() && (entry.name === '.pnpm_patches' || /^\.env/i.test(entry.name)) && await isHollow(root, path, disk)) continue
     if (entry.name === '.pnpm_patches') own.push(`${path}/`)
     // A package is a folder, and may be called `lodash.zip`. Only a package manager's own list is a file, and starts with a dot.
     else if (/^\.env/i.test(entry.name) || entry.isFile() && (!entry.name.startsWith('.') || isOwnName(entry.name))) own.push(path)

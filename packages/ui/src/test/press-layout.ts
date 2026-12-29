@@ -20,6 +20,8 @@ export const layout = {
 
 export const installLayout = (): void => {
   vi.useFakeTimers()
+  // The press before this one was another test's: this one is nowhere near it.
+  window.dispatchEvent(new MouseEvent('pointerdown', { clientX: -1000, clientY: -1000 }))
   layout.shift = 0
   layout.covered = false
   layout.place = null

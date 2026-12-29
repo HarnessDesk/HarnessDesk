@@ -11,11 +11,11 @@ const SETTLE_MS = 600
  * does, and a key held down since before (`onKeyDown`) presses nothing.
  */
 export const useMeantPress = (question: unknown, { sameButton = false }: { readonly sameButton?: boolean } = {}) => {
-  const [shown, setShown] = useState(() => ({ question, at: Date.now() }))
-  if (!Object.is(shown.question, question)) setShown({ question, at: Date.now() })
+  const [shown, setShown] = useState(() => ({ question, at: performance.now() }))
+  if (!Object.is(shown.question, question)) setShown({ question, at: performance.now() })
   return {
     // A press from the keyboard has a `detail` of 0.
-    meant: (event: MouseEvent): boolean => (event.detail === 0 && !sameButton) || Date.now() - shown.at >= SETTLE_MS,
+    meant: (event: MouseEvent): boolean => (event.detail === 0 && !sameButton) || performance.now() - shown.at >= SETTLE_MS,
     onKeyDown: (event: KeyboardEvent): void => { if (event.repeat && event.key === 'Enter') event.preventDefault() },
   }
 }
