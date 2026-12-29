@@ -11,6 +11,10 @@ export type Tone = 'calm' | 'warn' | 'alert'
 export const selectedChoice = (option: SelectOption): OptionChoice | undefined =>
   option.choices.find((choice) => choice.value === option.currentValue)
 
+/** The word for where a select stands, saying so when its value is no longer offered. */
+export const currentLabel = (option: SelectOption): string =>
+  selectedChoice(option)?.label ?? `${option.currentValue} — Unavailable`
+
 /**
  * How loudly to render a group of options, from the risk their current
  * choices carry. Codex's own client colours its permission control this way,

@@ -119,17 +119,22 @@ const TOUCHED_SINCE = `s.origin='desk' AND s.removed_at IS NULL AND s.team_id IS
 export const lastActivity = (summary: Pick<SessionSummary, 'updatedAt' | 'lastCompletedAt'>): number =>
   Math.max(summary.updatedAt, summary.lastCompletedAt ?? 0)
 
-/** The conversation a worktree's path was made for: the first its mark named, else the oldest recorded there. */
+/**
+ * The conversation a worktree's path was made for: the first its mark named, whatever has become of its record there,
+ * else the oldest still recorded there. A later one, a reader as often as not, never takes the name over.
+ */
 const CHATS = `SELECT o.runtime,o.id AS sessionId,COALESCE(n.title,o.title) AS title,n.preview,COALESCE(n.created_at,o.updated_at) AS createdAt
   FROM session_worktrees o LEFT JOIN sessions n USING(runtime,id) WHERE`
 const MADE_FOR = `${CHATS} o.state<>'removed' AND`
 const OLDEST = 'n.created_at IS NULL,n.created_at,o.rowid'
+const FIRST_NAMED = `(SELECT json_extract(value,'$[0]') FROM meta WHERE key='worktree-names:'||s.worktree_path)`
+const CHAT_OBJECT = `json_object('runtime',m.runtime,'sessionId',m.sessionId,'title',m.title,'preview',m.preview,'createdAt',m.createdAt)`
 
 const SELECT = `SELECT s.*,
   (SELECT value FROM meta WHERE key='worktree-work:'||${worktreeKey}) AS worktree_work,
-  (SELECT json_object('runtime',m.runtime,'sessionId',m.sessionId,'title',m.title,'preview',m.preview,'createdAt',m.createdAt)
-    FROM (${MADE_FOR} o.path=s.worktree_path
-      ORDER BY json_array(o.runtime,o.id) IS NOT (SELECT json_extract(value,'$[0]') FROM meta WHERE key='worktree-names:'||s.worktree_path),${OLDEST} LIMIT 1) m) AS made_for,
+  COALESCE(
+    (SELECT ${CHAT_OBJECT} FROM (${CHATS} o.runtime=json_extract(${FIRST_NAMED},'$[0]') AND o.id=json_extract(${FIRST_NAMED},'$[1]')) m),
+    (SELECT ${CHAT_OBJECT} FROM (${MADE_FOR} o.path=s.worktree_path ORDER BY ${OLDEST} LIMIT 1) m)) AS made_for,
   (SELECT json_object('udid',c.udid,'name',c.name,'managed',json(CASE WHEN m.udid IS NULL THEN 'false' ELSE 'true' END),
       'count',(SELECT count(*) FROM simulator_claims n WHERE n.runtime=s.runtime AND n.id=s.id))
     FROM simulator_claims c LEFT JOIN created_simulators m ON m.udid=c.udid
@@ -1134,15 +1139,15 @@ export class SessionIndex {
 
   /**
    * The conversation the worktree at a path was made for, archived or deleted
-   * ones too. `first` is the conversation its mark names first; without one,
-   * the oldest recorded there is taken for it. A worktree that was moved took
-   * its mark along, so the one named there is its own wherever it is recorded.
+   * ones too. `first` is the conversation its mark names first, and it is that
+   * one wherever it is recorded: the mark moves with the folder, and a record
+   * may have ended while the folder stood. Without one, the oldest still
+   * recorded there is taken for it.
    */
   worktreeChat(path: string, first?: string): WorktreeChat | undefined {
     const indexedPath = windowsPaths ? 'worktree_path_key(o.path)' : 'o.path'
-    const rows = this.#db.prepare(`${MADE_FOR} ${indexedPath}=? ORDER BY ${OLDEST}`).all(worktreePathKey(path)) as unknown as WorktreeChat[]
-    const found = rows.find(row => JSON.stringify([row.runtime, row.sessionId]) === first) ?? rows[0]
-      ?? (first ? this.#db.prepare(`${CHATS} json_array(o.runtime,o.id)=?`).get(first) as unknown as WorktreeChat | undefined : undefined)
+    const named = first ? this.#db.prepare(`${CHATS} json_array(o.runtime,o.id)=?`).get(first) : undefined
+    const found = (named ?? this.#db.prepare(`${MADE_FOR} ${indexedPath}=? ORDER BY ${OLDEST} LIMIT 1`).get(worktreePathKey(path))) as unknown as WorktreeChat | undefined
     return found && { ...found }
   }
 
@@ -1157,6 +1162,8 @@ export class SessionIndex {
    */
   endWorktrees(tree: { readonly path: string; readonly branch: string | null }): void {
     this.#db.prepare('DELETE FROM meta WHERE key=?').run(`worktree-work:${worktreePathKey(tree.path)}`)
+    // The old worktree's names go with it: the new one's first chat is its own.
+    this.#db.prepare('DELETE FROM meta WHERE key=?').run(`worktree-names:${tree.path}`)
     for (const record of this.worktreesAt(tree.path)) this.rememberWorktree({ ...record, state: 'removed', branch: record.branch === tree.branch ? null : record.branch })
   }
 

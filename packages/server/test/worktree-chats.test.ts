@@ -308,3 +308,54 @@ test('a chat that came to a worktree later says whose it is, archived or not', a
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(heard.flat().find(row => String(row.id) === 'reviewer')?.worktree?.madeFor?.title, 'Renamed since')
 })
+
+/** A conversation recorded and signed in a worktree, as one started there is: its mark and the index both add it at the end. */
+const joins = async (index: SessionIndex, path: string, id: string): Promise<void> => {
+  await markWorktree(path, [name(id)])
+  index.nameWorktree(path, [...index.worktreeNames(path), name(id)])
+}
+
+test('the first chat keeps the name when its record there has ended and the folder still stands, archived too', async (t) => {
+  const { repo, index, worktrees, chat, chatOf } = await desk(t)
+  const tree = await worktrees.create(repo, { name: 'session-ended' })
+  chat('worker', tree.path, tree.branch, 1)
+  await joins(index, tree.path, 'worker')
+  // The folder was not found for a while, so the record says it went; it is here again.
+  index.worktreeState(tree.path, 'removed')
+  index.setArchived(runtime, sessionId('worker'), true)
+  chat('reader', tree.path, tree.branch, 2)
+  await joins(index, tree.path, 'reader')
+  assert.equal((await chatOf(tree.path))?.title, 'Chat worker')
+  assert.equal(index.get(runtime, sessionId('reader'))?.worktree?.madeFor?.title, 'Chat worker')
+})
+
+test('the first chat keeps the name of a moved worktree when a later one starts in its new folder', async (t) => {
+  const { repo, index, worktrees, chat, chatOf } = await desk(t)
+  const tree = await worktrees.create(repo, { name: 'session-carried' })
+  chat('worker', tree.path, tree.branch, 1)
+  await joins(index, tree.path, 'worker')
+  index.setArchived(runtime, sessionId('worker'), true)
+  const to = join(repo, '..', 'carried-here')
+  await git(repo, 'worktree', 'move', tree.path, to)
+  // The mark moved with the folder, so the later chat is added behind the first.
+  index.nameWorktree(to, [name('worker')])
+  chat('reader', to, tree.branch, 2)
+  await joins(index, to, 'reader')
+  assert.equal((await chatOf(to))?.title, 'Chat worker')
+  assert.equal(index.get(runtime, sessionId('reader'))?.worktree?.madeFor?.title, 'Chat worker')
+})
+
+test('a new worktree at an old one’s folder takes no name from the chats of the old one', async (t) => {
+  const { repo, index, worktrees, chat, chatOf } = await desk(t)
+  const old = await worktrees.create(repo, { name: 'checkout' })
+  chat('before', old.path, old.branch, 1)
+  await joins(index, old.path, 'before')
+  await git(repo, 'worktree', 'remove', old.path)
+  await git(repo, 'branch', '-D', old.branch!)
+  const next = await worktrees.create(repo, { name: 'checkout' })
+  assert.equal(next.path, old.path)
+  chat('after', next.path, next.branch, 2)
+  await markWorktree(next.path, [name('after')])
+  assert.equal((await chatOf(next.path))?.title, 'Chat after')
+  assert.equal(index.get(runtime, sessionId('after'))?.worktree?.madeFor, undefined)
+})
