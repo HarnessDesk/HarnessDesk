@@ -1991,6 +1991,7 @@ export class AppStore {
   constructor(url = transportUrl()) {
     this.drafts = new Drafts(undefined, {
       onMemoryOnly: () => this.infoNotice('warning', 'Draft not saved for a reload — it stays only while this window is open.', 'app:drafts'),
+      onTooLong: () => this.infoNotice('warning', 'This draft is too long to keep after HarnessDesk quits.', 'app:drafts'),
     })
     this.#snapshot = { ...this.#snapshot, recoverableDrafts: this.drafts.recoverableSnapshot() }
     this.drafts.onRecoverableChange(() => this.#patch({ recoverableDrafts: this.drafts.recoverableSnapshot() }))
@@ -2593,7 +2594,7 @@ export class AppStore {
           this.seatCarryOn.reset()
         } else {
           this.#patch({ status })
-          if (previous !== 'open') { void this.#restoreFailedStarts(); void this.#readArchivedRunning(); void this.#readAside() }
+          if (previous !== 'open') { void this.#keepDrafts(); void this.#restoreFailedStarts(); void this.#readArchivedRunning(); void this.#readAside() }
           if (previous === 'reconnecting') {
             this.#invalidateFlowCatalog()
             void this.#negotiateClock()
@@ -2641,6 +2642,14 @@ export class AppStore {
   getSnapshot = (): AppSnapshot => this.#snapshot
 
   // ------------------------------------------------------------------ startup
+
+  /** What was written and not sent, from before a quit; from here on the desk is told of every change. */
+  async #keepDrafts(): Promise<void> {
+    await this.drafts.connect({
+      read: () => this.transport.request('app/unsent/get', {}),
+      keep: async (key, draft) => (await this.transport.request('app/unsent/keep', { key, draft }))?.kept !== false,
+    }).catch(() => {})
+  }
 
   async #updateHarnessDeskAccount(request: () => Promise<import('@harnessdesk/protocol').HarnessDeskAccountStatus>): Promise<void> {
     this.#harnessDeskAccountRequested = true

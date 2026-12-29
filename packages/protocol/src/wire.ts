@@ -4344,6 +4344,10 @@ export interface HostMethods {
     params: { readonly patch: Readonly<Record<string, unknown>>; readonly noticeBase?: Readonly<Record<string, unknown>> }
     result: Readonly<Record<string, unknown>>
   }
+  /** Window only. The words written in a message box and not sent, which the desk keeps over a quit. */
+  'app/unsent/get': { params: Record<string, never>; result: readonly import('./unsent.js').UnsentMessage[] }
+  /** Window only. What one box holds now, or null once it was sent or cleared. `kept` is false for one too long to keep. */
+  'app/unsent/keep': { params: { readonly key: string; readonly draft: import('./unsent.js').UnsentMessage['draft'] | null }; result: { readonly kept: boolean } }
   /**
    * Window only. Remembers Allow without asking (`allow`) or Ask me for one
    * saved project's next conversations, read and changed on the host in one

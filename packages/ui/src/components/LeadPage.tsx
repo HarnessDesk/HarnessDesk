@@ -11,8 +11,8 @@ import { LeadOpening } from './LeadOpening'
 import { leadOpeningJobs } from '../lib/lead-opening'
 import { LeadAway, LeadRecap, useLeadAsks } from './LeadAway'
 import { useDestinationPage, useDestinationActive } from '../panels/destination-page'
-import { useSnapshot, useStore } from '../state/context'
-import { draftsOf, LEAD_DRAFT_KEY } from '../state/drafts'
+import { useDrafts, useSnapshot, useStore } from '../state/context'
+import { LEAD_DRAFT_KEY } from '../state/drafts'
 import { LeadHostNotice, LeadMessage } from './LeadMessage'
 import { activeLeadDecision, LeadCards } from './LeadCards'
 import { leadRepeatTaskFor } from '../lib/lead-repeat'
@@ -105,8 +105,10 @@ export const LeadPage = ({ initialGoal = '', focus = null, nonce }: { readonly i
   const unavailable = state.settings?.unavailable === 'runtime'
   // The box's words live with the store's drafts, so leaving the page and coming back finds
   // exactly what was left in it — and an emptied box is written as empty, never skipped (#2091).
-  const drafts = draftsOf(store)
+  const { drafts, adopted } = useDrafts()
   const [goal, setGoal] = useState(() => initialGoal || drafts.live(LEAD_DRAFT_KEY)?.text || ''), [error, setError] = useState<string | null>(null)
+  // Words from before a quit that came in after this page was drawn.
+  useEffect(() => { if (adopted > 0) setGoal(now => now || drafts.live(LEAD_DRAFT_KEY)?.text || '') }, [adopted, drafts])
   useEffect(() => { drafts.setLive(LEAD_DRAFT_KEY, { text: goal, attachments: [] }) }, [drafts, goal])
   // A refusal of words the person sent is about those words: emptying the box takes the warning with them.
   const refusedDraft = useRef(false)

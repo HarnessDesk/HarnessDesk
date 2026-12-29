@@ -402,6 +402,7 @@ import {
 } from '@harnessdesk/protocol'
 import { SessionNames } from './names.js'
 import { SessionPicks, withApprovalsPick } from './session-picks.js'
+import { UnsentMessages, unsentTrouble } from './unsent-messages.js'
 import { redactorFor, redactLog } from './diagnostics.js'
 import { toolCallCeilingSec, waitFor } from './flow.js'
 import { Flows, runCheck, type DeviceDoor } from './flows.js'
@@ -1412,6 +1413,7 @@ export class Host {
   readonly #names: SessionNames
   /** What each conversation's last turn ran on, so a restart reopens it there (#2349). */
   readonly #lastPicks: SessionPicks
+  readonly #unsent: UnsentMessages
   #unsubscribeFilesAside: () => void = () => {}
   /**
    * The team plane: the shared board and inter-agent messages. Held here for
@@ -1934,6 +1936,7 @@ export class Host {
     this.#seatHeldCards = new SeatHeldCards(join(this.#state.directory, 'seat-held-cards.json'))
     this.#names = new SessionNames(join(this.#state.directory, 'names.json'))
     this.#lastPicks = new SessionPicks(join(this.#state.directory, 'session-picks.json'))
+    this.#unsent = new UnsentMessages(join(this.#state.directory, 'unsent.json'), error => this.#logger.warn('the words not sent yet could not be saved', { error: unsentTrouble(error) }))
     // Beside `agents.json` and everything else the desk keeps, so a test rig or
     // a HARNESSDESK_HOME that moves the state directory moves these with it.
     this.#agents = new Agents({
@@ -5568,6 +5571,7 @@ export class Host {
     // A pick written as a turn began may still be queued; a headless exit right
     // after would end it half-written.
     await this.#lastPicks.settled()
+    await this.#unsent.close().catch(error => this.#logger.warn('the words not sent yet could not be saved', { error: unsentTrouble(error) }))
     // One that failed (an Approvals change, say) is tried once more, so the
     // file does not keep an older choice the person had turned off.
     await this.#lastPicks.flush().catch(error => this.#logger.warn('the remembered picks could not be saved', { error: String(error) }))
@@ -9075,6 +9079,7 @@ export class Host {
       registry: this.registry,
       state: this.#state,
       logger: this.#logger,
+      unsent: this.#unsent,
       firstMessageUnreadable: file => { void this.#tellFirstMessageUnreadable(file) },
       credentials: this.#credentials,
       harnessDeskAccount: this.#harnessDeskAccount,

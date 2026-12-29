@@ -154,6 +154,8 @@ export interface HostContext {
   readonly registry: SessionRegistry
   readonly state: StateStore
   readonly logger: Logger
+  /** The words written in a window and not sent. */
+  readonly unsent: import('../unsent-messages.js').UnsentMessages
   /** Says once, in the Inbox, that the file of a saved first message cannot be read, and which it is. */
   firstMessageUnreadable(file: string): void
   readonly harnessDeskAccount: HarnessDeskAccount

@@ -26,6 +26,7 @@ let container: HTMLDivElement
 let root: Root
 
 beforeEach(async () => {
+  sessionStorage.clear()
   canvasDOM()
   await import('../design/patterns/FlowCanvas/Engine')
   container = document.createElement('div')

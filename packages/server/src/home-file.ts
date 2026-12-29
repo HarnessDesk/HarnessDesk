@@ -106,6 +106,7 @@ const SAVED: Readonly<Record<string, string>> = {
   'names.json': 'Conversation names',
   'archive.json': 'Archived marks',
   'session-picks.json': 'What each conversation last ran on',
+  'unsent.json': 'Messages you had not sent yet',
   'seat-held-cards.json': 'Which cards each Seat held',
   'attachment-trust.json': 'Attachments you approved',
   'attachment-trust.key': 'The key for attachments you approved',

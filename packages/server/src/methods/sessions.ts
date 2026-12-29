@@ -910,7 +910,7 @@ export const sessionMethods = {
     const { warning: worktreeWarning, went } = await ctx.sessionWorktrees.cleanup(runtime.info.id, id, !remembered)
     // The conversation is gone by now: a file that cannot be read is said, and the rest of the delete goes on.
     const kept: string[] = []
-    for (const store of [ctx.archive, ctx.names, ctx.lastPicks]) {
+    for (const store of [ctx.archive, ctx.names, ctx.lastPicks, ctx.unsent]) {
       try { await store.forget(runtime.info.id, id) }
       catch (error) {
         if (!(error instanceof HomeFileReadError)) throw error

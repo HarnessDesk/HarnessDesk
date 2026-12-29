@@ -69,6 +69,7 @@ import { sessionPlan } from '../lib/todos'
 import { cycle, detectTrigger, stripTrigger } from '../lib/triggers'
 import {
   useActiveSession,
+  useDrafts,
   useIsFocusedPane,
   useQueue,
   useRuntime,
@@ -108,7 +109,7 @@ import { SendLater } from './SendLater'
 import { fileOrImageContent, ImageAttachmentPicker, nextAttachmentId, useImageAttachments, workspaceFileAttachment } from './ImageAttachments'
 import { useWorkspaceFiles } from './use-workspace-files'
 import { TriggerMenu, triggerOptionId, type TriggerItem } from './TriggerMenu'
-import { draftsOf, newSessionDraftKey, UNSCOPED_RECOVERY_KEY, type DraftAttachment as Attachment, type Draft } from '../state/drafts'
+import { newSessionDraftKey, UNSCOPED_RECOVERY_KEY, type DraftAttachment as Attachment, type Draft } from '../state/drafts'
 import { StartStopped, type FirstStart } from '../state/first-start'
 import styles from './Composer.module.css'
 
@@ -320,7 +321,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
   const isNoticeHost = mount?.area === 'main' && mainNoticeHost(workbench, windowWidth) === mount.id
   const textarea = useRef<HTMLTextAreaElement>(null)
 
-  const drafts = draftsOf(store)
+  const { drafts, adopted } = useDrafts()
   const first = key ? snapshot.conversationLineages.get(key)?.segments[0] : null
   const draftKey = first ? sessionKey(first.runtime, first.sessionId) : key ?? newSessionDraftKey(snapshot)
   const [text, setText] = useState(() => drafts.live(draftKey)?.text ?? '')
@@ -360,6 +361,12 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
       drafts.setLive(draftKey, { text, attachments, imagesWillBeLostOnReload, ...(refusal ? { refusal } : {}) })
     }
   }, [drafts, key, draftKey, text, attachments, imageReloadWarning, refusal])
+  const show = (held: Draft | null): void => {
+    setText(held?.text ?? '')
+    setAttachments(held ? [...held.attachments] : [])
+    setImageReloadWarning(held?.imagesWillBeLostOnReload === true)
+    setRefusal(held?.refusal ?? null)
+  }
   useLayoutEffect(() => {
     if (draftOf.current === key && storedUnder.current === draftKey) return
     let held = drafts.live(draftKey)
@@ -377,12 +384,14 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
     draftOf.current = key
     storedUnder.current = draftKey
     setTrigger({ kind: 'none' })
-    setText(held?.text ?? '')
-    setAttachments(held ? [...held.attachments] : [])
-    setImageReloadWarning(held?.imagesWillBeLostOnReload === true)
-    setRefusal(held?.refusal ?? null)
+    show(held)
     setCopyOffer(null)
   }, [drafts, key, draftKey])
+  // Drawn before the desk said what was left here before a quit: an empty box takes it now.
+  useLayoutEffect(() => {
+    const held = adopted > 0 && text === '' && attachments.length === 0 ? drafts.live(draftKey) : null
+    if (held) show(held)
+  }, [adopted])
   const [preview, setPreview] = useState<number | null>(null)
   const [active, setActive] = useState(0)
   const triggerMenuId = useId()

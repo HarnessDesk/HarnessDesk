@@ -8978,6 +8978,29 @@ same rule (`cutOverlay`).
   as stopped before the record is read, so the host keeps which ones they were for the
   join. A chat that is not joined still reads Stopped after a crash, without a time.
 
+## Words not sent are kept by the host — 2026-12-29
+
+A message half written was gone after a quit, in every box and in New Team. A
+window keeps its drafts in its own storage, which goes with the window, and the
+app opens each time on a new port, so no storage of the window's outlives it.
+
+- **The host holds them, and reads nothing in them.** Each box is one entry under
+  the window's own name for it (`app/unsent/*`). The window tells what changed; it
+  asks for the rest once, as it connects.
+- **What is typed first wins.** Kept words that arrive after somebody began to type
+  in that box wait under Restore. A window that lost the desk for a moment knows
+  better than the desk, so words sent meanwhile do not come back.
+- **They may be a secret.** So: a file only its owner reads, written whole, with
+  limits for size and age, and a clear that is written at once. A database keeps
+  deleted words in its free pages, so it is not in `sessions.sqlite`.
+- **New Team keeps the words, not the Flow.** A changed seat or shape stays with the
+  open app, as before: after a quit the Flow may be another one.
+- **Rejected:** a fixed port, so that the window's storage lasts. It would keep the
+  words in a browser profile, without a limit and out of the desk's own files.
+
+**The rule:** a box whose words must outlast the window writes them through
+`Drafts`, never to storage of its own.
+
 ## Runtime setup and switch traps (2026-12-07)
 
 - **An alias is the adapter's word.** `RuntimePresentation.alias` (and `alias` on

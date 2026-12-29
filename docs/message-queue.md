@@ -169,8 +169,9 @@ the process that gave it, and one already handed to the agent may have arrived.
 One picked up and not yet handed over is put back first, and from then on the
 host hands nothing over.
 Composer drafts and refused messages use a
-separate, tab-scoped `sessionStorage` mirror: they survive a window reload but
-are cleared when the app window closes. Text and path-based chips are mirrored;
+separate, tab-scoped `sessionStorage` mirror for a window reload, and the host
+keeps them in `unsent.json` for a closed window or a quit (what is kept and for
+how long: `docs/data-boundaries.md`). Text and path-based chips are kept;
 pasted images are not, so Restore explains that an image was not kept.
 Restoring a refused message swaps it with the words in the box. Its reason goes
 with it, under **Message not sent.**; the words that made way were never sent and
@@ -359,9 +360,8 @@ and editing never changes the composer or its draft.
   later is worse than one that waits, so what waited comes back held. Saving
   every waiting message as it is typed was not done: it would cover a crash, and
   cost a write for each change to a queue that is usually gone in minutes.
-- Refused drafts remain in memory until restored or removed, and are mirrored
-  to `sessionStorage` when available; reload recovery needs working browser
-  storage, and an app restart loses them.
+- Refused drafts remain until restored or removed. They are kept as the words in
+  the box are: in `sessionStorage` for a reload, by the host for a restart.
 - **Action commands bypass the queue.** Inline workbench commands (`/open`)
   execute locally upon pressing Enter; they never wait behind an agent turn.
 - **Context chips stay note chips on edit.** An edited message preserves

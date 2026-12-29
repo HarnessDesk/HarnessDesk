@@ -49,6 +49,21 @@ queue. Sending or discarding it then removes the words and attachments and
 leaves a receipt so a repeated request cannot deliver the same message again.
 The host's start failure log records the operation and failure category.
 
+## Messages not sent yet
+
+What is written in a message box and not sent stays in `unsent.json` in the
+local host state folder, so it is there again after a quit: a chat's box, a
+project's New session, the Lead's and a Team's box, what New Team asks for, and
+a message that came back unsent. The words can hold a secret, so only their
+owner can read the file, and they are out of it as soon as they are sent or
+cleared, or their chat is deleted. File and context chips stay with the words;
+of a pasted image only the note that it was there. One box is kept up to
+200,000 characters and all together up to 2,000,000, the ones left alone longest
+going first, and nothing longer than 30 days after its last change. The file is
+in no backup the desk makes and is sent nowhere. A phone, a paired browser, the
+command line and an assistant cannot ask for it, and the log never quotes it. A
+desk ended in the middle of writing it can leave a temporary copy beside it.
+
 ## Plugin jobs and artifacts
 
 A Flow stores the frozen source, provider identities, operation and card
