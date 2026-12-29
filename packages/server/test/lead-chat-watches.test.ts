@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { existsSync } from 'node:fs'
 import { chmod, lstat, mkdtemp, mkdir, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { onFileSetAside } from '../src/home-file.js'
 
 const load = async () => {
   const module = '../src/lead/chat-watches.js'
@@ -91,7 +93,10 @@ test('a watch of the chat that is already newest leaves every good list standing
   const { LeadChatWatches } = await load()
   const damaged = partly(project, other), watches = new LeadChatWatches(file)
   await writeFile(file, damaged)
+  const inPlace: boolean[] = []
+  t.after(onFileSetAside(directory, one => { inPlace.push(existsSync(one.file)) }))
   await watches.watch(project, 'demo:b')
+  assert.deepEqual(inPlace, [true], 'there is never a moment without a file')
   assert.deepEqual([await watches.read(project), await watches.read(other)], [['demo:a', 'demo:b'], ['demo:c']])
   assert.deepEqual(await new LeadChatWatches(file).projects(), [other, project])
   const kept = (await readdir(directory)).filter(name => name.includes('.damaged-'))

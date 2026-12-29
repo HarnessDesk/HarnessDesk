@@ -467,7 +467,7 @@ export class LeadControls {
     const waiting = messages.slice(answered + 1).filter(message => message.role === 'user' && !message.wake && (message.source ?? 'person') === 'person')
     if (waiting.length < 2) return false
     const from = conversation.findLastIndex(turn => turn.content.some(block => block.type === 'text' && block.text === `${LEAD_PERSON_REFERENCE}${waiting[0]!.id}`))
-    return !conversation.slice(from + 1).some(turn => turn.content.some(block => block.type === 'tool_use'))
+    return from < 0 || !conversation.slice(from + 1).some(turn => turn.content.some(block => block.type === 'tool_use'))
   }
   /**
    * What became of the wake sent under `key`: `pending` while a request (the host's or the Lead's own tool loop) or a

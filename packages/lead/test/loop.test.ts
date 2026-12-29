@@ -944,7 +944,7 @@ for (const next of ['says why', 'tries again', 'says nothing', 'fails'] as const
   assert.equal(last[0].type, 'tool_result'); assert.match(last[0].content, /^Tool was not permitted/)
   assert.match(last.map((block: any) => block.text ?? '').join('\n'), /was refused, and this turn ends here.*why.*what they can do/s)
   assert.deepEqual(s.journal.state.messages.filter((one: any) => one.role === 'assistant').map((one: any) => one.text),
-    ['Starting it now.', ...(next === 'says why' || next === 'tries again' ? [words] : [])])
+    ['Starting it now.', ...(next === 'says why' ? [words] : [])], 'words beside another try are not told as what happened')
   assert.equal(s.calls.filter(call => call.method === 'flow/start-goal').length, 0, 'what was refused stays refused')
   assert.equal(asked, 1, 'and is not even asked for again')
   assert.deepEqual([loop.state.phase, loop.state.reason], ['waiting-for-user', 'lead-tools-refused'])

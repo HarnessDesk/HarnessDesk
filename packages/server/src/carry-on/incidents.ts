@@ -14,7 +14,7 @@ import {
   type CarryOnSide,
   type CarryOnState,
 } from '@harnessdesk/protocol'
-import { setFileAside } from '../home-file.js'
+import { keepFileAside } from '../home-file.js'
 import { readBoundedJsonResult, writeAtomicJson } from '../lead/bounded-json.js'
 
 /**
@@ -117,8 +117,10 @@ export class IncidentLedger<T> {
     next.delete(key); next.set(key, record)
     const evicted: string[] = []
     while (next.size > limit) { const oldest = next.keys().next().value!; next.delete(oldest); evicted.push(oldest) }
-    await writeAtomicJson(this.options.file, { version: 1, ...this.options.header?.(), records: [...next.values()] }, async () => { if (this.#unreadable) setFileAside(this.options.file) })
-    this.#unreadable = false
+    await writeAtomicJson(this.options.file, { version: 1, ...this.options.header?.(), records: [...next.values()] }, async () => {
+      if (this.#unreadable) keepFileAside(this.options.file)
+      this.#unreadable = false
+    })
     this.#records = next
     for (const key of evicted) this.options.evicted?.(key)
   }

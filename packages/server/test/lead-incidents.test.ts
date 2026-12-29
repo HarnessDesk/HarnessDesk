@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
 import { chmod, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { initialLeadState, reduceLeadBudget } from '@harnessdesk/lead'
 import { turnId, type RateLimits, type Turn } from '@harnessdesk/protocol'
+import { onFileSetAside } from '../src/home-file.js'
 import { WHO, told, type Who } from './fixtures/who-ran-out.js'
 
 /** What was put aside of this file, oldest first. */
@@ -254,8 +256,11 @@ test('an incident file that may not be read is kept as well, and stays in its pl
   await writeFile(r.file, content); await chmod(r.file, 0o000)
   await r.service.restore()
   assert.deepEqual((await readdir(dirname(r.file))), [basename(r.file)], 'reading it moves nothing')
+  const inPlace: boolean[] = []
+  t.after(onFileSetAside(dirname(r.file), one => { inPlace.push(existsSync(one.file)) }))
   await r.service.ended('fixture:chat', 'one', { code: 'credits', message: 'No credit' })
   assert.equal(r.wakes.length, 1)
+  assert.deepEqual(inPlace, [true], 'there is never a moment without a file')
   const [kept] = (await readdir(dirname(r.file))).filter(name => name.includes('.damaged-'))
   await chmod(join(dirname(r.file), kept!), 0o600)
   assert.deepEqual(await putAside(r.file), [content])

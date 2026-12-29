@@ -1,6 +1,6 @@
 import { realpath } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
-import { setFileAside } from '../home-file.js'
+import { keepFileAside } from '../home-file.js'
 import { readSavedJson, writeAtomicJson, writeSavedJson } from './bounded-json.js'
 
 /** What is read back is more than every project's list at every limit takes, so a list that was written is never too long to read. */
@@ -66,7 +66,7 @@ export class LeadChatWatches {
       // and a save that fails leaves it there. A link goes aside itself, so the file it leads to is not written over.
       await (damaged ? writeAtomicJson : writeSavedJson)(this.file, { version: 2, projects: [...all].map(([project, ids]) => ({ project, ids })) }, async () => {
         if (await realpath(project) !== project) throw new Error('Lead chat project changed.')
-        if (damaged) setFileAside(this.file)
+        if (damaged) keepFileAside(this.file)
       })
     })
     this.#tail = write.catch(() => {})

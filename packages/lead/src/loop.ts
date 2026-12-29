@@ -551,7 +551,9 @@ export const createLeadLoop = (options: LeadLoopOptions) => {
         if (again.status !== 'completed') await writeOffUncertain()
         else {
           if (again.usage) last = { usage: again.usage, messages: asked }
-          why = again; result = { ...result, messages: again.messages ?? result.messages }
+          // Words beside another try may say that it is under way. It ran nothing, so they are not told.
+          if (!again.toolResults?.length) why = again
+          result = { ...result, messages: again.messages ?? result.messages }
         }
       }
     }
