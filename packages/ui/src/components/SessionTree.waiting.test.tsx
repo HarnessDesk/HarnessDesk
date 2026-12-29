@@ -42,6 +42,8 @@ const info = { id: runtime, presentation: { name: 'Demo' }, capabilities: {} } a
 const chat = (id: string, cwd: string, updatedAt = 5) =>
   ({ id: sessionId(id), runtime, title: id, preview: null, cwd, status: { type: 'idle' }, createdAt: 1, updatedAt, archived: false }) as SessionSummary
 const folder = (path: string, extra: Partial<WorkspaceEntry> = {}) => ({ path, name: path.slice(1), lastOpenedAt: 1, ...extra }) as WorkspaceEntry
+/** A folder the person added with Open Folder. */
+const added = (path: string, extra: Partial<WorkspaceEntry> = {}) => folder(path, { added: true, ...extra })
 const waitsIn = (...ids: string[]) => ids.map(id => ({ key: sessionKey(runtime, sessionId(id)), approval: { id: `ask-${id}`, type: 'command' } })) as unknown as AppSnapshot['approvals']
 const THREE = [chat('note', '/notes', 9), chat('price', '/shop', 7), chat('snake', '/game', 5)]
 const stateWith = (history: readonly SessionSummary[], extra: Partial<AppSnapshot> = {}): AppSnapshot => ({
@@ -127,20 +129,20 @@ it('stays as quiet as it was with one project and nothing waiting', async () => 
 })
 
 it('lists a project the person added until they remove it, though it has no chat', async () => {
-  const saved = ['/notes', '/big', '/bookings', '/labels'].map(path => folder(path))
+  const saved = ['/notes', '/big', '/bookings', '/labels'].map(path => added(path))
   const publish = await draw(stateWith([chat('note', '/notes')], { workspaces: saved, ...prefs({ othersOpen: true }) }))
   expect(projects().sort()).toEqual(['/big', '/bookings', '/labels', '/notes'])
   expect(mark('Other projects')).toBe('3 other projects')
   // ⌘N starts one in the open project, so only that one may say so.
-  expect(container.textContent).not.toContain('⌘N')
+  expect(container.textContent).not.toContain('No conversations yet')
   publish(stateWith([chat('note', '/notes')], { workspaces: saved.slice(0, 3), ...prefs({ othersOpen: true }) }))
   expect(projects().sort()).toEqual(['/big', '/bookings', '/notes'])
 })
 
-it('lists a project with chats once, and no checkout, missing folder or chat folder as an added one', async () => {
+it('lists a project with chats once, and no checkout, missing folder, chat folder or folder a chat opened as an added one', async () => {
   const repo = { root: '/shop', worktree: false }
-  const saved = [folder('/notes'), folder('/shop', { repo }), folder('/shop-wt', { repo: { root: '/far', worktree: true } }), folder('/gone'),
-    folder('/old', { requiresOpen: true }), folder('/chats/one')]
+  const saved = [folder('/notes'), added('/shop', { repo }), added('/shop-wt', { repo: { root: '/far', worktree: true } }), added('/gone'),
+    added('/old', { requiresOpen: true }), added('/chats/one'), folder('/opened-with-a-chat')]
   await draw(stateWith([chat('note', '/notes'), { ...chat('price', '/shop'), repo }], {
     workspaces: saved, foldersGone: new Map([['/gone', 'gone']]), chatsFolderRoots: ['/chats'], ...prefs({ othersOpen: true }),
   }))
@@ -150,7 +152,7 @@ it('lists a project with chats once, and no checkout, missing folder or chat fol
 
 it('counts an added folder the disk no longer has among the gone ones, where it can be forgotten', async () => {
   missing = ['/gone', '/old']
-  await draw(stateWith([chat('note', '/notes'), chat('price', '/shop')], { workspaces: ['/notes', '/gone', '/old', '/big'].map(path => folder(path)), ...prefs({ othersOpen: true }) }))
+  await draw(stateWith([chat('note', '/notes'), chat('price', '/shop')], { workspaces: ['/notes', '/gone', '/old', '/big'].map(path => added(path)), ...prefs({ othersOpen: true }) }))
   expect(projects()).toEqual(['/notes', '/shop', '/big'])
   expect(mark('Other projects')).toBe('1 other project')
   await act(async () => { container.querySelector<HTMLElement>('[data-region="gone-folders"] button[aria-label="2 folders are gone"]')!.click() })
@@ -159,7 +161,7 @@ it('counts an added folder the disk no longer has among the gone ones, where it 
 })
 
 it('folds no project with chats because of added ones without any', async () => {
-  await draw(stateWith(THREE.slice(0, 2), { workspaces: ['/notes', '/big', '/labels'].map(path => folder(path)) }))
+  await draw(stateWith(THREE.slice(0, 2), { workspaces: ['/notes', '/big', '/labels'].map(path => added(path)) }))
   expect(projects()).toEqual(['/notes', '/shop'])
   expect(mark('Other projects')).toBe('2 other projects')
 })

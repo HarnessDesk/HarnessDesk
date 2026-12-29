@@ -1221,7 +1221,7 @@ export const useProjectList = ({ searching = false, query = '' }: { searching?: 
   /* The folders the person added, each a project with or without conversations.
      A worktree is a checkout of one, and a folder the desk has not measured yet
      may be another's alias. Only the disk says which of them are still there. */
-  const added = useMemo(() => snapshot.workspaces.filter(workspace => !workspace.requiresOpen && !currentIsWorktree(workspace)
+  const added = useMemo(() => snapshot.workspaces.filter(workspace => workspace.added && !workspace.requiresOpen && !currentIsWorktree(workspace)
     && !isChatFolder(workspace.path, snapshot.chatsFolderRoots)), [snapshot.workspaces, snapshot.chatsFolderRoots])
   const whereabouts = useFolderWhereabouts(added.map(workspace => workspace.path))
   return useMemo(() => {
@@ -2133,8 +2133,8 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
           onNewWorktree={(root) => store.askNewWorktree(root)}
           drag={drag}
         />}
-        {open && !searching && allRooms.length === 0 && group.sessions.length === 0 && !group.hiddenSessions?.length && (
-          <LeftColumnEmpty>{group === currentGroup ? 'No conversations yet — ⌘N starts one here.' : 'No conversations yet.'}</LeftColumnEmpty>
+        {open && group === currentGroup && !searching && allRooms.length === 0 && group.sessions.length === 0 && !group.hiddenSessions?.length && (
+          <LeftColumnEmpty>No conversations yet — ⌘N starts one here.</LeftColumnEmpty>
         )}
         {open && (allRooms.length > 0 || loose.length > 0) && (
           <WindowedProjectRows

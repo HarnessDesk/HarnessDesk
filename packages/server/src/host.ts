@@ -9782,7 +9782,7 @@ export class Host {
         recordedFolder: path => this.#recordedFolder(path),
         confineRoom: (folder) => this.#confineRoom(folder),
         admitTeamProject: (...given) => this.#admitTeamProject(...given),
-        open: (path, expected, listed, restore) => this.#openWorkspace(path, expected, listed, restore),
+        open: (path, expected, listed, restore, added) => this.#openWorkspace(path, expected, listed, restore, added),
         gitStatus: (path, signal) => gitService.status(path, signal),
         repoOf: (cwd) => this.#repoOf(cwd),
         boardRootOf: (cwd) => this.#boardRootOf(cwd),
@@ -11169,7 +11169,7 @@ export class Host {
     this.#openForPlugins({ path: latest.path, real: folder.path }, git?.branch ?? null, identity)
   }
 
-  async #openWorkspace(path: string, expected?: HostParams<'workspace/open'>['expectedFolder'], listed = false, restore = false) {
+  async #openWorkspace(path: string, expected?: HostParams<'workspace/open'>['expectedFolder'], listed = false, restore = false, added?: true) {
     const restoring = restore && !listed
     const target = expected?.path ?? path
     if (restoring) {
@@ -11212,7 +11212,7 @@ export class Host {
       return folder && sameWorkspaceFolder({ path: realPath, identity: described.folderIdentity }, folder)
     }) : undefined
     const record = { ...described, path: spelling?.path ?? described.path, name: spelling?.name ?? described.name,
-      lastOpenedAt: Date.now(), shellIdentity }
+      lastOpenedAt: Date.now(), shellIdentity, ...(added ? { added } : {}) }
     // Last, with nothing left to wait for before the list changes: the person can have closed the project while it was read.
     const known = listed ? this.#state.state.workspaces.find(one => samePath(one.path, record.path) && !one.fromBackup) : record
     const folder = known && savedWorkspaceBinding(known)

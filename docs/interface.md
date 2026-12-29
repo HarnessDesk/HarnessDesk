@@ -813,9 +813,9 @@ conversation or a Team waits for you: it stands with the current one until
 nothing in it waits. While the pointer is over the list it does not move, and
 **Other projects** carries the **Needs you** mark instead. A project you folded,
 and **Chats** while folded, carry that mark too.
-A project you added, by opening its folder, stays in the list with or without
+A project you added with **Open Folder** stays in the list with or without
 conversations until **Remove project…**. One that is known only by its
-conversations leaves with the last of them. The number on **Other projects** is
+conversations, or by a chat or a Team opened in it, leaves with the last of them. The number on **Other projects** is
 how many projects are in it. An added one without conversations does not count
 toward the two that are always shown while others have work in them.
 A project held only by chats that changed agents, with no saved folder naming it

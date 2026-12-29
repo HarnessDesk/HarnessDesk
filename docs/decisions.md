@@ -570,7 +570,7 @@ when the conversation is so new that its worktree is not on record yet.
 Only one conversation speaks for a worktree while the one it was made for is
 listed, or every reviewer would be kept too.
 
-A project no opened folder names leaves the list with its last conversation. **Undo** brings the
+A project the person did not add leaves the list with its last conversation. **Undo** brings the
 conversation back, and the project with it, and it could return folded or under a
 closed **Other projects**: a third project folds the far ones away again. Undo
 promises the person what they had on screen, so it opens what holds the
@@ -613,15 +613,21 @@ With one project, or nothing waiting, the list is what it was.
 
 A project's row came from its conversations, and the open folder had one besides.
 Ten folders opened one after the other left one row, the last, and the number on
-**Other projects** counted only projects with conversations. A person who opens a
-folder has added a project, and **Remove project…** is how it goes.
+**Other projects** counted only projects with conversations. A person who uses
+**Open Folder** has added a project, and **Remove project…** is how it goes.
 
-- Every opened folder has a row until it is removed, under **Other projects**
-  like the rest. The desk remembers the fifty opened last. This changes *A project leaves the list with its last
-  conversation* above: that is now so only where no opened folder names it.
+- A folder the person added has a row until it is removed, under **Other
+  projects** like the rest. The desk remembers the fifty opened last. This
+  changes *A project leaves the list with its last conversation* above: that is
+  now so only where the person did not add it.
+- The desk saves a folder for other reasons too: a chat opened in it, a Team
+  started in it. Those are not added, so the saved list alone would show
+  projects nobody chose. The host keeps the difference (`added`), from the
+  folder dialog, the folder list and an assistant's request the person agreed to.
+  A folder added before this has the mark once it is opened that way again.
 - An added project without conversations or a Team folds no other away. It is
   shown beside the open one only while there are two projects in all.
-- Two opened folders of one repository are one project, as they are once it has
+- Two added folders of one repository are one project, as they are once it has
   conversations.
 - The disk is asked which added folders are still there. One that is gone is no
   project: it is counted in "3 folders are gone", where it can be forgotten.

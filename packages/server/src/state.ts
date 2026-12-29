@@ -74,6 +74,8 @@ export interface WorkspaceRecord {
    * the row with a measured one.
    */
   readonly fromBackup?: true
+  /** The person added it as a project. Kept when a chat or a Team opens it again; it goes when the project is removed. */
+  readonly added?: true
 }
 
 /** What a backup carries for one project: where it was, what it was called, when it was last opened. */
@@ -358,7 +360,8 @@ export class StateStore {
     // existed is given its first one without being a different folder.
     const replacedFolder = existing !== undefined && (Boolean(rebound || replaced) || (existing.id !== undefined && id !== existing.id))
     let keptChat = false, projects = 0, worktrees = 0
-    const workspaces = [{ ...record, id }, ...others].filter(entry => {
+    const added = record.added ?? existing?.added
+    const workspaces = [{ ...record, id, ...(added ? { added } : {}) }, ...others].filter(entry => {
       if (this.#ownWorktree(entry.path)) return ++worktrees <= WORKSPACE_LIMIT
       if (!isManagedChatFolder(this, entry.path)) return ++projects <= WORKSPACE_LIMIT
       if (keptChat) return false

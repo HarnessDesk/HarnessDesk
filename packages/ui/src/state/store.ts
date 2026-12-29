@@ -512,12 +512,13 @@ interface EarlyTerminalOutput {
 
 /**
  * What opening a folder is held to: only the folder a person was shown, and, with `listed`, only one that is still a
- * project. With `atWork` its work comes up, and not a page left open over it.
+ * project. With `atWork` its work comes up, and not a page left open over it. `added` is the person adding a project.
  */
 interface ProjectOpening {
   readonly expectedFolder?: WorkspaceFolderBinding | undefined
   readonly listed?: true
   readonly atWork?: true
+  readonly added?: true
 }
 
 interface WorkspaceDraft {
@@ -3636,7 +3637,7 @@ export class AppStore {
 
   /** Adds the folder a person was asked about, and goes there: an assistant opened HarnessDesk on it. */
   goToAddedProject(folder: WorkspaceFolderBinding): Promise<boolean> {
-    return this.openWorkspace(folder.path, { atWork: true, expectedFolder: folder })
+    return this.openWorkspace(folder.path, { atWork: true, expectedFolder: folder, added: true })
   }
 
   /**
@@ -13424,13 +13425,13 @@ export class AppStore {
   }
 
   /** Apply the folder and requested conversation together, before restoring anything else. */
-  async #openWorkspace(path: string, current: () => boolean, conversation?: SessionKey, previous?: { path: string | null; workbench: Workbench }, onError?: (error: unknown) => void, { preserveLayout = false, draft, expectedFolder, listed, atWork, contextPicker, keepPage }: ProjectOpening & { readonly preserveLayout?: boolean; readonly draft?: WorkspaceDraft; readonly contextPicker?: string; readonly keepPage?: PageDestination } = {}): Promise<number | null> {
+  async #openWorkspace(path: string, current: () => boolean, conversation?: SessionKey, previous?: { path: string | null; workbench: Workbench }, onError?: (error: unknown) => void, { preserveLayout = false, draft, expectedFolder, listed, atWork, added, contextPicker, keepPage }: ProjectOpening & { readonly preserveLayout?: boolean; readonly draft?: WorkspaceDraft; readonly contextPicker?: string; readonly keepPage?: PageDestination } = {}): Promise<number | null> {
     // Overlapping host mutations can finish in either order, even when their
     // renderer replies are discarded. Reassert the final choice once quiet.
     if (this.#workspaceOpensPending > 0) this.#workspaceReconcileNeeded = true
     this.#workspaceOpensPending += 1
     try {
-      const workspace = await this.transport.request('workspace/open', { path, ...(expectedFolder ? { expectedFolder } : {}), ...(listed ? { listed } : {}) })
+      const workspace = await this.transport.request('workspace/open', { path, ...(expectedFolder ? { expectedFolder } : {}), ...(listed ? { listed } : {}), ...(added ? { added } : {}) })
       if (!current()) {
         this.#workspaceReconcileNeeded = true
         return null

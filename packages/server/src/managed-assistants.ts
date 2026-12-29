@@ -84,7 +84,7 @@ export async function assistantsCommand({ host, io, args }: {
   if (folder) {
     const add = yes(await io.ask(`\nAn assistant asked for the folder ${plain(folder.folder.path)}.\nOnce you add it as a project, the assistants you allow can read it, and work in it if they may start work.\n  Add it? [y/N] `))
     // The folder that stood there when the assistant asked, or none.
-    if (add) await host.call('workspace/open', { path: folder.folder.path, expectedFolder: folder.folder })
+    if (add) await host.call('workspace/open', { path: folder.folder.path, expectedFolder: folder.folder, added: true })
     await host.call('assistants/pageOpened', { id: folder.id })
     io.write(add ? 'Added. The assistant can go on when it calls again.\n' : 'Not added.\n')
   }

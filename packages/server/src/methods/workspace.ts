@@ -173,7 +173,7 @@ export const workspaceMethods = {
     const checked = await measureWorkspaceFolder(folder.path, ctx.workspaces.readFolder)
     return checked.settled === 'late' ? null : checked.settled === 'value' && sameWorkspaceFolder(checked.value, expected)
   },
-  'workspace/open': (ctx, params) => ctx.workspaces.open(params.path, params.expectedFolder, params.listed, params.restore),
+  'workspace/open': (ctx, params) => ctx.workspaces.open(params.path, params.expectedFolder, params.listed, params.restore, params.added),
   // The home is read here, as `host/hello` reads it: the one the renderer shortens paths against.
   'workspace/locate': (ctx, { paths }) => locateFolders(paths, {
     home: homedir(),
@@ -202,7 +202,7 @@ export const workspaceMethods = {
       throw Object.assign(new Error('A native directory picker is not available in this build.'), { wireCode: 'noFolderDialog' })
     }
     const picked = await ctx.options.pickDirectory()
-    return picked ? ctx.workspaces.open(picked) : null
+    return picked ? ctx.workspaces.open(picked, undefined, undefined, undefined, true) : null
   },
 
   'workspace/files': async (ctx, params) => {

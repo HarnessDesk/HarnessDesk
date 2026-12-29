@@ -931,6 +931,8 @@ export interface WorkspaceEntry {
   readonly folderIdentity?: string
   /** A historical folder whose directory identity is unknown needs an explicit open before project actions. */
   readonly requiresOpen?: true
+  /** The person added it as a project, with Open Folder. Opening a chat or starting a Team saves its folder too, without this. */
+  readonly added?: true
 }
 
 /**
@@ -2908,9 +2910,10 @@ export interface HostMethods {
   'workspace/repositories/pick': { params: { readonly root: string }; result: { readonly path: string } | null }
   /**
    * Opening a folder adds it as a project. With `listed`, a folder that is no longer open or has changed is refused.
-   * With `restore`, a project removed since the host started returns its former entry without opening it.
+   * With `restore`, a project removed since the host started returns its former entry without opening it. `added` is the
+   * person adding it as a project, and not a chat or a page opening the folder it is in.
    */
-  'workspace/open': { params: { readonly path: string; readonly expectedFolder?: WorkspaceFolderBinding; readonly listed?: true; readonly restore?: true }; result: WorkspaceEntry }
+  'workspace/open': { params: { readonly path: string; readonly expectedFolder?: WorkspaceFolderBinding; readonly listed?: true; readonly restore?: true; readonly added?: true }; result: WorkspaceEntry }
   'workspace/pick': { params: Record<string, never>; result: WorkspaceEntry | null }
   /** Removes a folder from the opened-workspaces list. The folder itself is untouched. */
   'workspace/forget': { params: { readonly path: string }; result: null }

@@ -847,8 +847,8 @@ export interface HostContext {
      */
     admitTeamProject(folder: string, expected?: WorkspaceFolderBinding, already?: true): Promise<void>
     /** Opens a folder, which becomes one of the open roots. A relative path is refused. */
-    /** With `listed`, only a folder that is a project now is opened, so one the person has just closed is not added back. */
-    open(path: string, expected?: HostParams<'workspace/open'>['expectedFolder'], listed?: boolean, restore?: boolean): Promise<HostResult<'workspace/open'>>
+    /** With `listed`, only a folder that is a project now is opened, so one the person has just closed is not added back. `added` is the person adding it. */
+    open(path: string, expected?: HostParams<'workspace/open'>['expectedFolder'], listed?: boolean, restore?: boolean, added?: true): Promise<HostResult<'workspace/open'>>
     /**
      * A folder's git status, shelling out to `git` itself. `signal`, when
      * given, kills that process the moment it fires, rather than leaving it
