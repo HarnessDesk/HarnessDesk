@@ -208,7 +208,7 @@ test.describe('a docked approval keeps its answers still', () => {
     const keys = card.locator('[data-slot="approval-choices"] kbd')
     await card.scrollIntoViewIfNeeded()
     await page.evaluate(() => document.fonts.ready)
-    // An answer takes no press, and no focus from one, that can have been meant for what stood there (`useAnswerPress`).
+    // An answer takes no press, and no focus from one, until it has stood where it is (`useAnswerPress`).
     await page.waitForTimeout(900)
     await expect(keys.first()).toBeHidden()
     const before = await boxesOf(answers)
@@ -217,7 +217,7 @@ test.describe('a docked approval keeps its answers still', () => {
       await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
       await expect(keys.first()).toBeHidden()
       const { x, y } = await struckAtCentre(answers.nth(at))
-      // Bringing it into view can slide the card in a narrow frame: another answer stood here until now.
+      // Bringing it into view can slide the card in a narrow frame, and its time starts over.
       await page.waitForTimeout(900)
       const resting = await boxesOf(answers)
       await page.mouse.move(x, y)

@@ -210,61 +210,33 @@ it.each([false, true])('keeps a quick second pick, though the first one turned S
   expect(respond).toHaveBeenCalledWith(KEY, 'question-1', { type: 'answers', answers: { where: several ? ['staging', 'live'] : ['live'] } })
 })
 
-it('takes no press where another answer stood a moment ago', () => {
+it('starts over when the answers stand elsewhere than a moment ago', () => {
   show([command('a')])
   stood()
-  // The pane was narrowed and the row wrapped; nothing rendered again. "Run it" stood here.
-  layout.shift = 100
-  press("Don't run it")
+  // The pane was narrowed and the row wrapped; nothing rendered again.
+  layout.shift = 40
+  press('Run it')
   expect(respond).not.toHaveBeenCalled()
   stood()
   press('Run it')
   expect(respond).toHaveBeenCalledOnce()
 })
 
-/** The card, 400 wide, with its row of answers 60 under its top. */
-const cardAt = (y: () => number) => {
-  layout.place = (element) => element.tagName === 'BUTTON'
-    ? { x: [...document.querySelectorAll('button')].indexOf(element as HTMLButtonElement) * 100, y: y() + 60 }
-    : { x: 0, y: y(), width: 400, height: 100 }
-}
-
-it('takes a press while the lines written under the card push it up, one after another', () => {
-  let y = 600
-  cardAt(() => y)
-  show([command('a')], { placement: 'docked' })
+it('gives the second half of a double press to what the first half was on', () => {
+  show([command('a')])
   stood()
-  for (let line = 0; line < 12; line += 1) { y -= 20; wait(200) }
-  press('Run it')
-  expect(respond).toHaveBeenCalledOnce()
-})
-
-it('takes no press for a request that slid under it from elsewhere on the page', () => {
-  let y = 200
-  cardAt(() => y)
-  show([command('a')], { placement: 'docked' })
-  stood()
-  // A message came in above it: where the answers are now was under the card, and anything can have stood there.
-  y += 120
+  // A menu stood open over the card. Its row takes the press and goes; nothing on the card moved.
+  const row = document.createElement('div')
+  document.body.append(row)
+  const { left, top, width, height } = button('Run it').getBoundingClientRect()
+  // Its own property: a spy here would answer for every element, since they share the one in `installLayout`.
+  row.getBoundingClientRect = () => ({ left, top, width, height }) as DOMRect
+  for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) fire(row, type)
+  row.remove()
   wait(150)
   press('Run it')
   expect(respond).not.toHaveBeenCalled()
   stood()
-  press('Run it')
-  expect(respond).toHaveBeenCalledOnce()
-})
-
-it('is not held up by a place that is put right before it is painted', () => {
-  let y = 200
-  cardAt(() => y)
-  show([command('a')], { placement: 'docked' })
-  stood()
-  // A thread that follows its end: the new line is laid out first, and scrolled to in the same frame.
-  for (let line = 0; line < 20; line += 1) {
-    y += 40
-    requestAnimationFrame(() => { y -= 40 })
-    wait(100)
-  }
   press('Run it')
   expect(respond).toHaveBeenCalledOnce()
 })
