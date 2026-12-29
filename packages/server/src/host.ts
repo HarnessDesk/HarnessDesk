@@ -389,6 +389,7 @@ import { CarryOnService, carryOnMayTake } from './carry-on/service.js'
 import { carryOnKey, type CarryOnAccount } from './carry-on/incidents.js'
 import { asksThePerson, isSwitchPermission, switchPermissions, verifySwitchPermissions } from './switch-permissions.js'
 import { seatApprovalsRefusal } from './ceilings/approvals.js'
+import { unplacedWords, widening, withKeptPicks, type UnplacedPicks, type Widening } from './kept-picks.js'
 import { buildCarryOnPacket, carryOnPacket } from './carry-on/handoff.js'
 import { CONTINUE_SOURCE } from './carry-on/decide.js'
 import {
@@ -401,7 +402,7 @@ import {
   type CarryOnItem,
 } from '@harnessdesk/protocol'
 import { SessionNames } from './names.js'
-import { SessionPicks, withApprovalsPick } from './session-picks.js'
+import { SessionPicks, withApprovalsPick, type PickCategory, type SessionPicksEntry } from './session-picks.js'
 import { redactorFor, redactLog } from './diagnostics.js'
 import { toolCallCeilingSec, waitFor } from './flow.js'
 import { Flows, runCheck, type DeviceDoor } from './flows.js'
@@ -5185,25 +5186,36 @@ export class Host {
   }
 
   /**
-   * Writes down what a turn started on: the model and the effort the person
-   * saw in the composer, whether they picked them or the agent chose. It is
-   * what a restart reopens the conversation on (#2349).
+   * Writes down what a conversation is on: the model, the effort and the
+   * permission mode the person saw in the composer, whether they picked them
+   * or the agent chose. It is what a restart reopens the conversation on
+   * (#2349), so it is written as a turn starts, as one ends (a choice made
+   * inside the agent during it is the person's too) and as a control is set.
    */
   #rememberPicks(record: SessionRecord): void {
     const picks: Record<string, string> = {}
     const labels: Record<string, string> = {}
-    const categories: Record<string, 'model' | 'thought_level'> = {}
+    const categories: Record<string, PickCategory> = {}
     // The live handle is what the agent just ran on; the snapshot is only what
     // the renderer was last told, and can trail it.
     for (const option of record.live?.options() ?? record.session.options ?? []) {
       // The host's own Approvals choice comes back after a restart too; a
       // seat's reopen drops an Allow (`seatApprovalsRefusal`).
       if (option.id === HOST_APPROVALS_OPTION_ID && option.type === 'select') { picks[option.id] = String(option.currentValue); continue }
-      if (option.type !== 'select' || (option.category !== 'model' && option.category !== 'thought_level' && option.id !== 'model')) continue
+      // The agent's own permission mode too: one changed after the conversation's last turn is in nobody's record but this one.
+      const mode = option.id === 'mode' || option.category === 'mode'
+      if (option.type !== 'select' || (option.category !== 'model' && option.category !== 'thought_level' && option.id !== 'model' && !mode)) continue
       picks[option.id] = option.currentValue
-      categories[option.id] = option.id === 'model' || option.category === 'model' ? 'model' : 'thought_level'
+      categories[option.id] = option.id === 'model' || option.category === 'model' ? 'model' : mode ? 'mode' : 'thought_level'
       const label = option.choices.find(choice => choice.value === option.currentValue)?.label
       if (label) labels[option.id] = label
+    }
+    // A permission that could not be put back is still the one the conversation was left on, until the person settles it.
+    for (const [optionId, held] of this.#unplacedPicks.get(recordKey(record))?.permissions ?? []) {
+      picks[optionId] = held.value
+      categories[optionId] = 'mode'
+      if (held.label) labels[optionId] = held.label
+      else delete labels[optionId]
     }
     void this.#lastPicks.set(record.runtime, record.session.id, { picks, labels, categories }).catch(error =>
       this.#logger.warn('the picks a turn ran on could not be saved', { runtime: record.runtime, error: String(error) }))
@@ -9132,6 +9144,11 @@ export class Host {
         rememberOptionChange: params => {
           const runtime = this.#runtime(params).info.id
           if (params.optionId === HOST_APPROVALS_OPTION_ID) this.#rememberApprovals(runtime, params.sessionId)
+          // A choice made after the last turn is the conversation's after a restart too, and it settles a kept one that had no place.
+          const set = this.registry.get(runtime, params.sessionId)
+          const chose = set?.live?.options().find(one => one.id === params.optionId)
+          if (chose && set) this.#settleUnplaced(recordKey(set), chose)
+          if (set?.live && params.optionId !== HOST_APPROVALS_OPTION_ID) this.#rememberPicks(set)
           // A permission that is changed may be one the hold read the limits back with: where the conversation stores limits and has
           // been held, they are held again on its handle, and every window is told how they are held now.
           const changed = this.registry.get(runtime, params.sessionId)?.live?.options().find(one => one.id === params.optionId)
@@ -9661,7 +9678,7 @@ export class Host {
             this.#importedTranscriptBases.delete(record)
           }
         },
-        read: (runtime, id, options) => this.#read(runtime, id, undefined, options?.keepArchived),
+        read: async (runtime, id, options) => this.#asKept(await this.#read(runtime, id, undefined, options?.keepArchived)),
         releaseBody: async (params) => {
           const record = this.registry.get(params.runtime, makeSessionId(params.sessionId))
           if (record) await this.#releaseSessionBody(record, true)
@@ -14257,6 +14274,69 @@ export class Host {
   }
 
   /**
+   * What the next open of a conversation will put back: the picks held when its handle was let go, or, after a restart,
+   * the ones kept in the file. Nothing for one that is open: its handle says what it runs on.
+   */
+  #keptPicks(runtime: RuntimeId, id: SessionId): { readonly picks: Readonly<Record<string, unknown>>; readonly file?: SessionPicksEntry } | undefined {
+    const record = this.registry.forReopen(runtime, id)
+    if (record?.live) return undefined
+    if (record?.restedOptions) return { picks: record.restedOptions }
+    const saved = this.#lastPicks.of(runtime, id)
+    return saved ? { picks: saved.picks, file: saved } : undefined
+  }
+
+  /** A read of a conversation nobody holds open says what its next message runs on, not what the load made to read it answered (`withKeptPicks`). */
+  #asKept(session: Session): Session {
+    const kept = this.#keptPicks(session.runtime, session.id)
+    if (!kept) return session
+    const standing = this.#evidence.seats.latestOf(session.runtime, String(session.id))?.standing
+    // Judged on the same marks the open judges on (`markedOptions`), so that the read and the open say the same.
+    const marked = this.#runtimes.get(session.runtime)?.markOptions?.(session.options ?? []) ?? session.options ?? []
+    return withKeptPicks(session, kept.picks, (option, value) => seatApprovalsRefusal(option.id, value, standing) ??
+      (kept.file !== undefined && this.#widening(marked.find(one => one.id === option.id) ?? option, value, kept.file) !== 'notWider'))
+  }
+
+  /**
+   * What putting a pick kept in the file back would do (`widening`): only one known not to widen is put back. The desk's own
+   * Approvals has no other writer, and comes back as it was left. A pick kept as a permission mode is judged as one, whatever
+   * its control says it is.
+   */
+  #widening(option: ConfigOption, value: OptionValue, file: SessionPicksEntry): Widening {
+    if (option.id === HOST_APPROVALS_OPTION_ID) return 'notWider'
+    return widening(option, value, isSwitchPermission(option) || option.id === 'mode' || file.categories?.[option.id] === 'mode')
+  }
+
+  /**
+   * Conversations whose kept model or permission had no place when they were opened again. The next message does not go out
+   * on something else in silence: it is refused once with the words, and goes when the person sends again, which is their
+   * word that the conversation may go on as it stands. Until then the hold stands, whatever else is set meanwhile:
+   * - a model that had no place is settled only by a choice of a model;
+   * - a permission is settled only by a choice of that same control, or of any permission where its control is gone;
+   * - the permission the desk kept stays the one in its file (`#rememberPicks`), so that quitting before the next message
+   *   cannot make the agent's own, perhaps wider, permission the remembered one with nobody told.
+   */
+  readonly #unplacedPicks = new Map<string, UnplacedPicks>()
+
+  /** A choice the person made of `chose` settles the part of a hold it answers, and nothing else of it. */
+  #settleUnplaced(key: string, chose: ConfigOption): void {
+    const held = this.#unplacedPicks.get(key)
+    if (!held) return
+    if (chose.id === 'model' || chose.category === 'model') delete held.model
+    if (isSwitchPermission(chose)) for (const [optionId, one] of held.permissions) if (optionId === chose.id || one.gone) held.permissions.delete(optionId)
+    if (held.model === undefined && held.permissions.size === 0) this.#unplacedPicks.delete(key)
+  }
+
+  /** Refuses a message once where the conversation is not on what was chosen for it (`#unplacedPicks`); the next one goes. The Lead's own workers are not held: nobody is there to choose. */
+  #refuseUnplacedPick(record: SessionRecord, waiting = false): void {
+    const key = recordKey(record), held = this.#unplacedPicks.get(key)
+    if (!held) return
+    if (held.said || this.#leadOwnsWorker?.(String(record.runtime), String(record.session.id), false)) { this.#unplacedPicks.delete(key); return }
+    held.said = true
+    // A message that waited is not typed again: it is sent from where it waits.
+    throw Object.assign(new Error(`${unplacedWords(held)} Choose another, or ${waiting ? 'send the waiting message' : 'send again'} to go on as it is.`), { wireCode: 'pickUnplaced' })
+  }
+
+  /**
    * Puts back the picks a conversation held when it was released.
    *
    * A held pick is a preference rather than an order. One the reopened
@@ -14295,7 +14375,11 @@ export class Host {
     // so one declared under an id of its own cannot put the old model back.
     const overridden = (optionId: string): boolean => explicit.has(optionId) || (explicit.has('model') && isModel(optionId))
     const picks: Record<string, unknown> = remembered ? Object.fromEntries(Object.entries(stored).filter(([optionId]) => !overridden(optionId))) : stored
-    let rewrite: { picks: Record<string, string>, labels: Record<string, string>, categories: Record<string, 'model' | 'thought_level'> } | null = null
+    let rewrite: { picks: Record<string, string>, labels: Record<string, string>, categories: Record<string, PickCategory> } | null = null
+    const isPermission = (optionId: string, option: ConfigOption | undefined): boolean => optionId !== HOST_APPROVALS_OPTION_ID &&
+      ((option !== undefined && isSwitchPermission(option)) || optionId === 'mode' || remembered?.categories?.[optionId] === 'mode')
+    const agent = runtime.info.presentation.name
+    const unplaced: UnplacedPicks = { permissions: new Map() }
     try {
       // The model first: what effort levels exist depends on it.
       const ordered = Object.entries(picks).sort(([a], [b]) => Number(isModel(b)) - Number(isModel(a)))
@@ -14304,6 +14388,16 @@ export class Host {
         check()
         const option = live.options().find(one => one.id === optionId)
         if (option?.currentValue === value) continue
+        // Kept in the file: put back only where that is known not to widen what the agent brought the conversation back on. A
+        // wider one is left as careful as it came back; one that cannot be told is put to the person, and nothing is put back.
+        const judged = remembered && option ? this.#widening((live.markedOptions?.() ?? live.options()).find(one => one.id === optionId) ?? option, value as OptionValue, remembered) : 'notWider'
+        if (judged === 'wider') continue
+        if (judged === 'unknown' && option) {
+          const name = (one: unknown): string => option.type === 'select' ? option.choices.find(choice => choice.value === one)?.label ?? String(one) : String(one)
+          unplaced.permissions.set(optionId, { value: String(value), ...(remembered?.labels[optionId] ? { label: remembered.labels[optionId] } : {}), gone: false,
+            words: `This conversation was on ${remembered?.labels[optionId] ?? name(value)} and ${agent} brought it back on ${name(option.currentValue)}.` })
+          continue
+        }
         const refusal = seatApprovalsRefusal(optionId, value as OptionValue, standing) ??
           (option ? refuseOptionValue(option, value as OptionValue) : 'The control is no longer available.')
         if (refusal) {
@@ -14312,6 +14406,12 @@ export class Host {
           })
           // A model the agent no longer offers is the one pick the person
           // would otherwise find out about from a different reply.
+          // A permission that cannot be put back leaves the conversation on the agent's own, which may be wider.
+          if (isPermission(optionId, option)) {
+            const now = option?.type === 'select' ? option.choices.find(choice => choice.value === option.currentValue)?.label ?? String(option.currentValue) : null
+            unplaced.permissions.set(optionId, { value: String(value), ...(remembered?.labels[optionId] ? { label: remembered.labels[optionId] } : {}), gone: !option,
+              words: `${agent} no longer offers the permission this conversation was on (${remembered?.labels[optionId] ?? String(value)}).${now ? ` It is on ${now} now.` : ''}` })
+          }
           if (remembered && isModel(optionId) && (!option || option.type === 'select')) {
             const current = option ?? live.options().find(one => one.id === 'model' || one.category === 'model')
             const now = current?.type === 'select'
@@ -14323,7 +14423,7 @@ export class Host {
               this.#onEvent(runtime.info.id, { type: 'notice', class: 'conversation', kind: 'conversation:model-unavailable', sessionId: id, level: 'warning',
                 message: `This conversation last ran on ${was}, which ${runtime.info.presentation.name} no longer offers. ${now ? `It is on ${now} now. Choose a model to change it.` : 'The agent now chooses its model.'}` })
               // A legacy entry is migrated as it is rewritten: what is kept is classified once.
-              const categories: Record<string, 'model' | 'thought_level'> = { ...remembered.categories }
+              const categories: Record<string, PickCategory> = { ...remembered.categories }
               if (!remembered.categories) for (const key of Object.keys(remembered.picks)) if (key !== HOST_APPROVALS_OPTION_ID) categories[key] = isModel(key) ? 'model' : 'thought_level'
               rewrite = { picks: { ...remembered.picks }, labels: { ...remembered.labels }, categories }
             }
@@ -14344,14 +14444,27 @@ export class Host {
           // An agent that now declares a control under the host's Approvals id
           // refuses the remembered choice (the adapter never writes it there):
           // the pick is dropped, not a reason the conversation cannot reopen.
-          if (optionId !== HOST_APPROVALS_OPTION_ID || !(error instanceof OptionRefusedError)) throw error
+          // So does a permission kept in the file that the agent will not take back: thrown, it would fail every open after
+          // this one too, as the file is not spent. The conversation is on the agent's own instead, which the person is told.
+          const keptPermission = !!remembered && isPermission(optionId, option) && !isModel(optionId)
+          if (!keptPermission && (optionId !== HOST_APPROVALS_OPTION_ID || !(error instanceof OptionRefusedError))) throw error
           this.#logger.info('a held pick has no place in the reopened conversation', {
-            runtime: runtime.info.id, session: String(id), option: optionId, reason: error.message,
+            runtime: runtime.info.id, session: String(id), option: optionId, reason: describeError(error),
           })
+          if (keptPermission) unplaced.permissions.set(optionId, { value: String(value), ...(remembered?.labels[optionId] ? { label: remembered.labels[optionId] } : {}), gone: !option,
+            words: `${agent} did not take back the permission this conversation was on (${remembered?.labels[optionId] ?? String(value)}).` })
         }
         check()
       }
     } finally {
+      // An open that found everything in its place says nothing of a hold an earlier one left: that one stands until it is settled.
+      if (unplaced.model !== undefined || unplaced.permissions.size > 0) {
+        this.#unplacedPicks.set(sessionKey(runtime.info.id, id), unplaced)
+        // A Team's seat takes its orders from the Team, and no message of a person's would meet the hold: it is said in the seat's conversation.
+        if (this.#evidence.seats.of(runtime.info.id, String(id)).some(seat => !seat.closed)) {
+          this.#onEvent(runtime.info.id, { type: 'notice', class: 'conversation', sessionId: id, level: 'warning', message: `${unplacedWords(unplaced)} It goes on as it is. Choose another to change it.` })
+        }
+      }
       if (rewrite) void this.#lastPicks.set(runtime.info.id, id, rewrite)
         .catch(error => this.#logger.warn('the picks a turn ran on could not be saved', { runtime: runtime.info.id, error: String(error) }))
       try { check(); if (held?.restedOptions === picks) delete held.restedOptions } catch { /* A later opener still owns these picks. */ }
@@ -15321,8 +15434,9 @@ export class Host {
    * as its own instruction.
    */
   /** Mark only an explicitly admitted person message, for its exact owner and closed Seat. */
-  #beginSegmentSend(record: SessionRecord, live: AgentSession, scope: import('./conversation-segments.js').HandoffScope | null): string | undefined {
+  #beginSegmentSend(record: SessionRecord, live: AgentSession, scope: import('./conversation-segments.js').HandoffScope | null, waiting = false): string | undefined {
     this.#carefulChanges.assertReady({ runtime: record.runtime, sessionId: record.session.id })
+    this.#refuseUnplacedPick(record, waiting)
     if (!scope) return
     const settings = live.settings()
     if (this.#indexTeamOf(record.runtime, record.session.id) || this.#evidence.seats.latestOf(record.runtime, record.session.id))
@@ -15671,7 +15785,7 @@ export class Host {
             return
           }
           this.registry.queuedHold(record, sending.id)?.()
-          const handoff = this.#beginSegmentSend(record, current, scope)
+          const handoff = this.#beginSegmentSend(record, current, scope, true)
           admit?.dispatchStarted?.()
           const pending = this.#markSendPending(record, true)
           releaseSend = pending.release
@@ -16389,7 +16503,7 @@ export class Host {
     const forgets: [string, () => Promise<void>][] = [['transcript', () => this.#transcripts.forget(runtime, id)]]
     if (left === null) {
       forgets.push(['pictures', () => this.#pictures.forget({ runtime, sessionId: id })])
-      forgets.push(['archive mark', () => this.#archive.forget(runtime, id)], ['name', () => this.#names.forget(runtime, id)], ['last picks', () => this.#lastPicks.forget(runtime, id)])
+      forgets.push(['archive mark', () => this.#archive.forget(runtime, id)], ['name', () => this.#names.forget(runtime, id)], ['last picks', () => { this.#unplacedPicks.delete(sessionKey(runtime, id)); return this.#lastPicks.forget(runtime, id) }])
     }
     for (const [what, forget] of forgets) {
       try {
@@ -17946,6 +18060,7 @@ export class Host {
       const seat = this.#evidence.seats.all().find((candidate) => candidate.session.runtime === runtime && candidate.session.sessionId === record.session.id && !candidate.closed && !candidate.restored)
       this.#turnInsight.start({ runtime, session: record.session.id, turn: String(event.turn.id), at: Date.now(), seat: seat?.id ?? null, before: record.session.usage ?? null })
     }
+    if (event.type === 'turn/completed' && record?.live) this.#rememberPicks(record)
     let outgoing: AgentEvent = event
     /* Which Agent a conversation was seated as is the host's to say. A runtime
        re-announcing its settings, or its whole session, knows nothing of it —
