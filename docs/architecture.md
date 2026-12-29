@@ -1573,9 +1573,16 @@ at most 2 seconds only for the first. A phone start is cautious: a
 recommendation the runtime marks as widening (high risk, or elevated such as an
 automatic approver), like a saved default so marked, gives way to the first
 ordinary choice, and the control is offered on that value; an agent that offers
-none for a control it opens on a widening choice is refused. A start may carry
-`permissions` for those controls on the default agent only, and what it picks
-there stands; a pick that is not offered there, or is high-risk, is refused. Project names resolve
+none for a control it opens on a widening choice is refused. For any other agent
+the device asks `workspace/agent/models` (Run) when the person picks it, with
+the project if there is one. That starts the agent, one read at a time for each,
+and answers its row and its own `startDefaults`, read as a start reads them:
+from the agent now, in the folder the session would open in. After 2 seconds
+the answer is `loading`, and the next ask joins the same read. An agent that
+waits for a sign-in is not started and says so. A start may carry
+`permissions` for the controls of the agent it names, and what it picks
+there stands; a pick that agent does not offer, or that is high-risk, is
+refused before a worktree or a session is made. Project names resolve
 only to admitted folders, and ambiguous names are refused. Archived sessions
 are readable. The four Run methods `workspace/session/rename`,
 `workspace/session/archive`, `workspace/session/pin` and `workspace/session/delete`

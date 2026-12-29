@@ -67,7 +67,7 @@ import { createLeadMemoryTidier, runLeadMemoryTidy } from './lead/memory-tidy.js
 import { changesPhoneUsage, phoneLinkOff } from './phone-link.js'
 import { PhoneWorkspace, phoneSubject } from './phone-workspace.js'
 import { keepAsSettled, sendAsSettled } from './careful-start.js'
-import { PhoneWork, StartRefused, deskPhoneProjectRoots, phoneSessionModel, phoneSessionValues, phoneStartDefaults, type HeldDevice, type PhoneTeamRunSource } from './phone-work.js'
+import { PhoneWork, SIGN_IN_ON_COMPUTER, StartRefused, deskPhoneProjectRoots, phoneSessionModel, phoneSessionValues, phoneStartDefaults, type HeldDevice, type PhoneTeamRunSource } from './phone-work.js'
 import { folderName } from './phone-redact.js'
 import { teamAskWords } from './phone-thread.js'
 import { PhoneDone } from './phone-done.js'
@@ -20235,7 +20235,7 @@ export class Host {
     // must join the current Lead owner before touching it and stay until done.
     const readLead = async <T>(read: () => Promise<T>): Promise<T | null> => await this.#leadLifetime?.run(read) ?? null
     const agentProblem = (id: RuntimeId) => {
-      if (this.#needsSignIn(id)) return 'Sign in on the computer.'
+      if (this.#needsSignIn(id)) return SIGN_IN_ON_COMPUTER
       const health = this.#runtimes.get(id)?.health()
       if (!health || (health.state === 'unavailable' && health.reason !== 'unknown')) return 'Unavailable on the computer.'
       return modelsUnavailable(id)
@@ -20268,6 +20268,7 @@ export class Host {
     return this.#phoneWork = new PhoneWork({
       agentProblem,
       modelsUnavailable,
+      awaitsSignIn: runtime => this.#runtimes.get(runtime)?.awaitsSignIn?.() === true,
       checkAccount: async runtime => {
         const target = this.#runtimes.get(runtime)
         if (!target?.info.capabilities.account || !target.getAccountForPolling) return
@@ -20461,9 +20462,11 @@ export class Host {
         await this.#ensureStarted(this.#runtime({ runtime }))
         return phoneSessionValues(runtime, cwd ?? await openChatsFolder(this.#state), this.#state.state.preferences, params => this.call('runtime/sessionDefaults', { ...params, fresh: true }), choices, cautious, settled, careful)
       },
-      startDefaults: async runtime => {
+      startDefaults: async (runtime, picked) => {
         await this.#ensureStarted(this.#runtime({ runtime }))
-        return phoneStartDefaults(runtime, this.#state.state.preferences, params => this.call('runtime/sessionDefaults', params))
+        return picked
+          ? phoneStartDefaults(runtime, this.#state.state.preferences, params => this.call('runtime/sessionDefaults', { ...params, fresh: true }), picked.cwd ?? await openChatsFolder(this.#state))
+          : phoneStartDefaults(runtime, this.#state.state.preferences, params => this.call('runtime/sessionDefaults', params))
       },
       savedStartChoices: runtime => {
         const drafts = this.#state.state.preferences['draftValues']

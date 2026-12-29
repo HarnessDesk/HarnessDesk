@@ -43,6 +43,7 @@ saved Flow ([the phone's door](phone-team.md)). This page covers more things it 
 | What | Call | Tier |
 |---|---|---|
 | Continue a held conversation in a copy | `workspace/session/continueInCopy` | Run |
+| What an agent offers a new session, when it is picked | `workspace/agent/models` | Run |
 | Add words to the running turn | `workspace/session/steer` | Run |
 | Send one waiting reply now | `workspace/session/queue` with `now` | Run |
 | A session's background tasks | `workspace/session/tasks`, `workspace/session/task/stop` | Read, Run |

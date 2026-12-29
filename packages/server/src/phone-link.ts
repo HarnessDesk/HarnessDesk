@@ -108,6 +108,8 @@ export const PHONE_POLICY: PhonePolicy = {
     'workspace/team/changes': 'read',
     'workspace/team/stop': 'run',
     'workspace/session/start': 'run',
+    // What the agent being picked for a new session offers. It starts that agent, so it is Run, as the start itself is.
+    'workspace/agent/models': 'run',
     'workspace/session/send': 'run',
     'workspace/session/continueInCopy': 'run',
     // One of a session's permission controls, never to a risky choice: the desk keeps those (`PhoneWork.sessionOption`).

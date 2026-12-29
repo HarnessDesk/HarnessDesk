@@ -776,6 +776,11 @@ export interface PhoneWorkCapabilities {
   readonly chooseModel: boolean
   /** More than one agent is listed in `agents`, so a new session can start on another one. */
   readonly chooseAgent: boolean
+  /**
+   * The desk answers `workspace/agent/models`: what one agent offers, asked as the person picks it. Absent on a desk
+   * that only says what it knows already, and that takes permission picks for the default agent alone.
+   */
+  readonly agentModels?: boolean
   /** A session's permission controls can be changed (`workspace/session/option`), never to a risky choice. */
   readonly choosePermissions: boolean
   readonly attach: boolean
@@ -814,7 +819,7 @@ export interface PhonePermissionChoice {
 }
 
 /**
- * One of the default agent's permission controls, as the desk's composer lists it ("Approvals": "Ask for everything",
+ * One of an agent's permission controls, as the desk's composer lists it ("Approvals": "Ask for everything",
  * "Agent decides"…). `value` is what a new session starts on when the phone leaves it alone: the desk's own default,
  * with a saved high-risk default already dropped, as every phone start drops it.
  */
@@ -832,7 +837,7 @@ export interface PhonePermissionControl {
 }
 
 /**
- * What a new session on the default agent starts on when the phone picks nothing: the desk's default model, its effort
+ * What a new session on an agent starts on when the phone picks nothing: the desk's default model for it, its effort
  * (in the phone's four steps), and its permission controls. Each is left out when the desk could not read it.
  */
 export interface PhoneStartDefaults {
@@ -866,6 +871,18 @@ export interface PhoneAgentChoice {
   readonly models: readonly PhoneModelChoice[]
   /** The desk's selected agent, which a start without `agent` uses. */
   readonly default?: true
+}
+
+/**
+ * One agent as the person picks it (`workspace/agent/models`): its row of `agents`, read from the agent itself, which
+ * is started for it. `loading`: it is still being read, so ask again. `unavailable` says why it cannot be started on.
+ */
+export interface PhoneAgentModels extends PhoneAgentChoice {
+  /**
+   * What a start from this device begins with, in the project that was named or with none. Left out where the desk
+   * could not read it: then no permission is shown, and none is sent.
+   */
+  readonly startDefaults?: PhoneStartDefaults
 }
 
 export interface PhoneProjectChoice {

@@ -1340,8 +1340,9 @@ export interface HostMethods {
   }
   /**
    * Start with the desk's ordinary runtime and settings; a project is a displayed, admitted name. `permissions` sets
-   * one or more of the permission controls the snapshot's `startDefaults.permissions` lists (option id to a listed
-   * choice's value), for a start on the default agent only. A high-risk choice is never accepted from a phone.
+   * one or more of the permission controls `startDefaults.permissions` lists for the agent (option id to a listed
+   * choice's value): the snapshot's for the default one, `workspace/agent/models`' for another. A high-risk choice is
+   * never accepted from a phone, and from a browser none wider than the session would open on.
    */
   /**
    * `flow: 'plan'` and no `key`: an isolated Goal the person plans at the desk, as before. Any other `flow` is a saved
@@ -1381,6 +1382,13 @@ export interface HostMethods {
    * browser always sends one, since its link can drop with the answer on the way.
    */
   'workspace/session/start': { params: { readonly text: string; readonly images?: readonly string[]; readonly project?: string; readonly worktree?: boolean; readonly agent?: string; readonly model?: string; readonly effort?: 'low' | 'medium' | 'high' | 'extra'; readonly permissions?: Readonly<Record<string, string>>; readonly key?: string } & PhoneCaller; result: { readonly id: string; readonly problem?: string; readonly code?: import('./phone.js').PhoneActRefusal } }
+  /**
+   * What one agent of the snapshot's `agents` offers, asked when the person picks it: its models, and what a start on
+   * it begins with, in `project` or with none. Run tier: the agent is started for it, as the window starts one that is
+   * picked, once at a time, and never one that waits for a sign-in. While that takes longer than a moment the answer
+   * is `loading`; the same ask again joins the read under way. No snapshot asks this.
+   */
+  'workspace/agent/models': { params: { readonly agent: string; readonly project?: string }; result: import('./phone.js').PhoneAgentModels }
   'workspace/session/opened': { params: { readonly id: string }; result: null }
   /** Forks a listed conversation and sends its first reply, once per paired device and key. */
   'workspace/session/continueInCopy': { params: { readonly id: string; readonly text: string; readonly images?: readonly string[]; readonly key: string } & PhoneCaller; result: { readonly id: string; readonly problem?: string; readonly code?: import('./phone.js').PhoneActRefusal } }

@@ -2,7 +2,7 @@ import {
   CEILING_LEVELS,
   PHONE_START_KEY,
   RUNTIME_BRAND_KEY,
-  type BrowserAgent, type BrowserAgentChoice, type BrowserAllowance, type BrowserCapabilities, type BrowserDeskItem, type BrowserDeskSnapshot, type BrowserDeskTeamRun,
+  type BrowserAgent, type BrowserAgentChoice, type BrowserAgentModels, type BrowserAllowance, type BrowserCapabilities, type BrowserDeskItem, type BrowserDeskSnapshot, type BrowserDeskTeamRun,
   type BrowserFlowPreview, type BrowserFlowSeat, type BrowserGrants, type BrowserLead, type BrowserLeadAction, type BrowserLeadCard, type BrowserLeadMessage, type BrowserLeadPlan, type BrowserLeadSchedule, type BrowserSessionsPage,
   type BrowserThread, type BrowserTurn, type LeadStage, type LeadThreadState, type PhoneApprovalState, type PhoneModelChoice, type PhonePermissionControl,
   type PhoneProjectChoice, type PhoneQuestionCard, type PhoneQueuedReply, type PhoneSessionPermission, type PhoneStartDefaults, type PhoneTeamAsk, type PhoneTier, type PhoneWorkFileChange, type PhoneWorkQueue, type PhoneWorkStep, type UsageStandingStatus,
@@ -71,6 +71,14 @@ const startPermission: Cut<Omit<PhonePermissionControl, 'careful'>> = value => {
   return made && choices.length > 1 ? { ...made, choices } : undefined
 }
 const startDefaults = shape<NonNullable<BrowserDeskSnapshot['startDefaults']>>({ model: maybe(str), effort: maybe(effort), permissions: maybe(list(startPermission)) })
+/** The agent being picked: its row, why it cannot start in the words of a refusal, and what a start on it begins with. */
+const agentModels: Cut<BrowserAgentModels> = value => {
+  const from = record(value), row = agentChoice(value)
+  if (!from || !row) return undefined
+  const { unavailable: _said, ...choice } = row
+  const why = str(from['unavailable']), defaults = startDefaults(from['startDefaults'])
+  return { ...choice, ...(why ? { unavailable: why } : {}), ...(defaults ? { startDefaults: defaults } : {}) }
+}
 const projectChoice = shape<PhoneProjectChoice>({ name: str, worktree: maybe(yes) })
 const allowance = byAgent(shape<BrowserAllowance>({
   id: str, name: str, brand: maybe(brand), standing: maybe(standing),
@@ -79,7 +87,7 @@ const allowance = byAgent(shape<BrowserAllowance>({
 }))
 const capabilities = shape<BrowserCapabilities>({
   startSession: bool, startFlow: maybe(bool), steer: maybe(bool), queueNow: maybe(bool), tasks: maybe(bool), markUnread: maybe(bool), findings: maybe(bool), checkRetry: maybe(bool),
-  attach: bool, chooseModel: bool, chooseAgent: bool, choosePermissions: bool, denyWithReason: maybe(bool), cancelWithReason: maybe(bool), searchContent: maybe(bool),
+  attach: bool, chooseModel: bool, chooseAgent: bool, choosePermissions: bool, agentModels: maybe(bool), denyWithReason: maybe(bool), cancelWithReason: maybe(bool), searchContent: maybe(bool),
 })
 
 const grantsOf = (tiers: readonly PhoneTier[]): BrowserGrants => ({ start: tiers.includes('run'), answer: tiers.includes('answer') })
@@ -294,6 +302,7 @@ const CALLS: Readonly<Record<string, Call>> = {
   'phone/unpair': read(DONE),
 
   'workspace/session/start': run(started),
+  'workspace/agent/models': run(agentModels),
   'workspace/session/send': run(sent),
   'workspace/session/continueInCopy': run(started),
   'workspace/session/steer': run(steered),
@@ -400,8 +409,9 @@ export const browserRefusalWords = (text: string, names: AccountNames): string =
 /** An answer's own sentences, a refusal's and a preview's, in those words. What agents and people wrote is left alone. */
 const inBrowserWords = (made: unknown, names: AccountNames): unknown => {
   const from = record(made)
-  if (!from || (typeof from['problem'] !== 'string' && !Array.isArray(from['notes']))) return made
-  return { ...from, ...(typeof from['problem'] === 'string' ? { problem: browserRefusalWords(from['problem'], names) } : {}), ...(Array.isArray(from['notes']) ? { notes: from['notes'].map(one => typeof one === 'string' ? browserRefusalWords(one, names) : one) } : {}) }
+  if (!from || (typeof from['problem'] !== 'string' && typeof from['unavailable'] !== 'string' && !Array.isArray(from['notes']))) return made
+  return { ...from, ...(typeof from['problem'] === 'string' ? { problem: browserRefusalWords(from['problem'], names) } : {}),
+    ...(typeof from['unavailable'] === 'string' ? { unavailable: browserRefusalWords(from['unavailable'], names) } : {}), ...(Array.isArray(from['notes']) ? { notes: from['notes'].map(one => typeof one === 'string' ? browserRefusalWords(one, names) : one) } : {}) }
 }
 
 /** A browser's answer to a call in its table. One that cannot be read is said to be, never passed on. */
