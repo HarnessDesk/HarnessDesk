@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { mock, test } from 'node:test'
 import { parseClientMessage, runtimeId, sessionId, type ConfigOption, type OptionValue, type Session } from '@harnessdesk/protocol'
 import { browserDeskResult } from '../src/browser-desk.js'
+import { asInProject } from '../src/careful-start.js'
 import { PHONE_POLICY } from '../src/phone-link.js'
 import { PhoneWork, phoneSessionValues, phoneStartDefaults, type PhoneWorkPorts } from '../src/phone-work.js'
 
@@ -168,6 +169,61 @@ test('a pick that is refused leaves no worktree behind', async () => {
     assert.equal((await start(agent === USUAL ? { approvals: 'always' } : { mode: 'read' })).problem, undefined)
     assert.deepEqual([seen.trees, seen.created[0]?.options.cwd], [1, '/home/dev/notes-tree'], agent)
   }
+})
+
+test('a start the project itself cannot make is refused before a worktree, whatever it asks for', async () => {
+  const start = { text: 'Fix it', project: 'notes', worktree: true } as const
+  // An effort its model has no more.
+  const effort = rig()
+  assert.match((await effort.work.sessionStart({ ...start, ...ASK, effort: 'high' })).problem ?? '', /effort is not available/)
+  // Nothing is asked for, and what is saved is no choice any more.
+  const saved = rig({}, { saved: { [OTHER]: { mode: 'gone' } } })
+  await assert.rejects(saved.work.sessionStart({ ...start, ...ASK }), /Saved new-session choices need attention/)
+  for (const { seen } of [effort, saved]) assert.deepEqual([seen.trees, seen.created.length], [0, 0])
+})
+
+test('a control freer in a worktree is put on the project\'s value, one that this frees as well, and what cannot be ends the start', async () => {
+  const list = (id: string, currentValue: string, values: readonly string[], over: object = {}) => ({ id, label: id, type: 'select', category: '_permissions', currentValue, carefulOrder: ['ask', 'edits', 'more'], choices: values.map(value => ({ value, label: value })), ...over }) as ConfigOption
+  const all = ['ask', 'edits', 'more'], project = [list('mode', 'ask', all), list('net', 'edits', all)]
+  const put = async (answer: (values: Readonly<Record<string, OptionValue>>) => readonly ConfigOption[], from: readonly ConfigOption[] = project) => {
+    const reads: unknown[] = []
+    try { return [(await asInProject(from, { model: 'one' }, answer({}), async values => { reads.push(values); return answer(values) })).values, reads.length] } catch (error) { return [(error as Error).message, reads.length] }
+  }
+  // More careful, or the same: left as it is, and not asked again.
+  assert.deepEqual(await put(() => [list('mode', 'ask', all), list('net', 'ask', all)]), [{ model: 'one' }, 0])
+  assert.deepEqual(await put(values => [list('mode', String(values['mode'] ?? 'edits'), all), list('net', 'edits', all)]), [{ model: 'one', mode: 'ask' }, 1])
+  // Asking for more before it runs opens the network there.
+  assert.deepEqual(await put(values => [list('mode', String(values['mode'] ?? 'edits'), all), list('net', String(values['net'] ?? (values['mode'] ? 'more' : 'edits')), all)]), [{ model: 'one', mode: 'ask', net: 'edits' }, 2])
+  const ended = /^mode cannot be on “ask” in a new worktree, as it is in the project\. Nothing was sent, and no chat was kept/
+  for (const [why, answer, reads] of [
+    ['it is not offered there', () => [list('mode', 'edits', ['edits', 'more']), list('net', 'edits', all)], 0],
+    ['it is not taken there', () => [list('mode', 'edits', all), list('net', 'edits', all)], 1],
+    ['the control is not there', () => [list('net', 'edits', all)], 0],
+    ['the same value does more there', () => [list('mode', 'ask', all, { choices: [{ value: 'ask', label: 'ask', risk: 'elevated' }] }), list('net', 'edits', all)], 0],
+  ] as const) { const [said, count] = await put(answer); assert.match(String(said), ended, why); assert.equal(count, reads, why) }
+  // How well or how long it works is no permission: another model or effort is the worktree's own.
+  const effort = (value: string) => ({ id: 'effort', label: 'Effort', type: 'select', category: 'thought_level', currentValue: value, recommendedValue: 'low', choices: [{ value: 'low', label: 'Low' }, { value: 'high', label: 'High' }] }) as ConfigOption
+  assert.deepEqual(await put(() => [effort('high')], [effort('low')]), [{ model: 'one' }, 0])
+  assert.deepEqual(await put(() => [], [effort('low')]), [{ model: 'one' }, 0])
+})
+
+test('two devices that look at an agent in two projects each keep their answer, and it is not read without end', async () => {
+  let clock = 1_000
+  const { work, seen } = rig({ now: () => clock })
+  const opens = async (project: string) => (await work.agentModels({ ...ASK, project })).models.length
+  for (let i = 0; i < 4; i++) for (const project of ['notes', 'acme-api']) { assert.equal(await opens(project), 2); clock += 1_000 }
+  assert.equal(seen.opened.length, 2)
+  clock += 15_000
+  await opens('notes')
+  assert.equal(seen.opened.length, 3, 'an old answer is read again')
+})
+
+test('a project name that two projects share is refused in the words a start has for it', async () => {
+  const { work } = rig({ projectRoots: () => ['/home/dev/one/notes', '/home/dev/two/notes'] })
+  const words = async (ask: Promise<unknown>) => ask.then(() => 'taken', (error: Error) => error.message)
+  const start = await words(work.sessionStart({ text: 'Hello', ...ASK, project: 'notes' }))
+  assert.match(start, /More than one project has that name/)
+  assert.equal(await words(work.agentModels({ ...ASK, project: 'notes' })), start)
 })
 
 test('a browser is sent the same row, with only what it may pick and the reason in its own words', async () => {

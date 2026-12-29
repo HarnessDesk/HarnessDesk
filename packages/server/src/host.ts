@@ -66,7 +66,7 @@ import { LeadConversationCorpus, leadMemoryRank, type LeadMemoryDoc } from './le
 import { createLeadMemoryTidier, runLeadMemoryTidy } from './lead/memory-tidy.js'
 import { changesPhoneUsage, phoneLinkOff } from './phone-link.js'
 import { PhoneWorkspace, phoneSubject } from './phone-workspace.js'
-import { keepAsSettled, sendAsSettled } from './careful-start.js'
+import { asInProject, keepAsSettled, sendAsSettled } from './careful-start.js'
 import { PhoneWork, SIGN_IN_ON_COMPUTER, StartRefused, deskPhoneProjectRoots, phoneSessionModel, phoneSessionValues, phoneStartDefaults, type HeldDevice, type PhoneTeamRunSource } from './phone-work.js'
 import { folderName } from './phone-redact.js'
 import { teamAskWords } from './phone-thread.js'
@@ -20582,9 +20582,14 @@ export class Host {
         if (!known) return null
         return this.#runtimeCache.get(String(runtime)).models ?? (known.health().state === 'ready' ? this.call('runtime/models', { runtime }) : null)
       },
-      newSessionValues: async (runtime, cwd, choices, cautious, settled, careful) => {
+      newSessionValues: async (runtime, cwd, choices, cautious, settled, careful, project) => {
         await this.#ensureStarted(this.#runtime({ runtime }))
-        return phoneSessionValues(runtime, cwd ?? await openChatsFolder(this.#state), this.#state.state.preferences, params => this.call('runtime/sessionDefaults', { ...params, fresh: true }), choices, cautious, settled, careful)
+        const folder = cwd ?? await openChatsFolder(this.#state), read = (params: HostParams<'runtime/sessionDefaults'>) => this.call('runtime/sessionDefaults', { ...params, fresh: true })
+        let here: readonly ConfigOption[] = []
+        const values = await phoneSessionValues(runtime, folder, this.#state.state.preferences, read, choices, cautious, options => { here = options }, careful)
+        const held = project ? await asInProject(project, values, here, values => read({ runtime, cwd: folder, values })) : { values, options: here }
+        settled?.(held.options)
+        return held.values
       },
       startDefaults: async (runtime, picked) => {
         await this.#ensureStarted(this.#runtime({ runtime }))

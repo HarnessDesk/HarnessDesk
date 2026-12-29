@@ -20,7 +20,7 @@ import { tempDir } from './scratch.js'
 type Line = { readonly new?: string; readonly set?: string; readonly value?: string; readonly takes?: boolean; readonly sent?: string; readonly on?: string | null; readonly closed?: string }
 
 /** A real host on the real ACP adapter, with an agent whose conversations open on what its own file says. */
-const desk = async (t: TestContext, file: { readonly opens: string | null; readonly plain?: 'modes' | 'sandbox' | 'native' | 'switch'; readonly home?: string; readonly models?: readonly string[] }) => {
+const desk = async (t: TestContext, file: { readonly opens: string | null; readonly plain?: 'modes' | 'sandbox' | 'native' | 'switch'; readonly home?: string; readonly models?: readonly string[]; readonly lacks?: readonly string[] }) => {
   const at = tempDir('hd-careful-start-'), settings = join(at, 'agent.json'), log = join(at, 'agent.log')
   const write = (next: object) => writeFileSync(settings, JSON.stringify(next))
   write(file)
@@ -52,7 +52,7 @@ const desk = async (t: TestContext, file: { readonly opens: string | null; reado
 type Desk = Awaited<ReturnType<typeof desk>>
 type OnHost = Pick<Desk, 'host' | 'folder'>
 type Started = { readonly id: string; readonly problem?: string }
-type Picks = { readonly permissions?: Readonly<Record<string, string>>; readonly agent?: string }
+type Picks = { readonly permissions?: Readonly<Record<string, string>>; readonly agent?: string; readonly worktree?: true }
 
 const phone = (rig: OnHost) => async (project: boolean, picks: Picks = {}): Promise<Started> =>
   await rig.host.call('workspace/session/start', { text: 'Look around', ...picks, ...(project ? { project: rig.folder.split('/').at(-1)! } : {}) })
@@ -619,4 +619,64 @@ test('a permission picked for an agent that is not the desk\'s own choice is wha
   assert.equal(problem, undefined)
   assert.equal(rig.stands(id), 'edits')
   assert.deepEqual(await rig.sent(1), ['edits'])
+})
+
+/** What the project says for itself and has not committed: a new worktree, cut from the default branch, is without it. */
+const projectSays = (rig: Pick<Desk, 'folder'>, setting: object) => writeFileSync(join(rig.folder, '.own.json'), JSON.stringify(setting))
+const trees = async (rig: Pick<Desk, 'folder' | 'host'>) => (await rig.host.call('worktree/list', { root: rig.folder })).filter(one => one.managed).map(one => one.path)
+
+test('a chat in a new worktree opens on nothing freer than the same start in the project does', async t => {
+  for (const [agent, project, value] of [
+    [{ opens: 'edits' }, { opens: 'ask' }, 'ask'], [{ opens: 'all' }, { opens: 'ask' }, 'ask'],
+    // What is more careful in the worktree stays so.
+    [{ opens: 'ask' }, { opens: 'edits' }, 'ask'],
+    // Nothing ranks these, so any other than the project's is one more.
+    [{ opens: 'code', plain: 'modes' }, { opens: 'default' }, 'default'],
+  ] as const) for (const from of [phone, browser]) {
+    const rig = await desk(t, agent), at = `${agent.opens} there, ${project.opens} in the project, ${from === phone ? 'phone' : 'browser'}`
+    projectSays(rig, project)
+    const { id, problem } = await from(rig)(true, { worktree: true })
+    assert.equal(problem, undefined, at)
+    assert.equal(rig.stands(id), value, at)
+    assert.deepEqual(await rig.sent(1), [value], at)
+    assert.equal((await trees(rig)).length, 1, at)
+  }
+})
+
+test('that holds for an agent that is picked, and a pick from the phone is the person\'s there too', async t => {
+  const rig = await picked(t, { opens: 'edits' })
+  projectSays(rig, { opens: 'ask' })
+  const shown = await rig.shown(true), { id } = await phone(rig)(true, { agent: 'own', worktree: true })
+  assert.deepEqual([shown, rig.stands(id)], ['ask', 'ask'])
+  const chosen = await phone(rig)(true, { agent: 'own', worktree: true, permissions: { mode: 'edits' } })
+  assert.equal(chosen.problem, undefined)
+  assert.equal(rig.stands(chosen.id), 'edits')
+  assert.deepEqual(await rig.sent(2), ['ask', 'edits'])
+})
+
+test('what the project itself refuses is refused before there is a worktree', async t => {
+  const rig = await desk(t, { opens: 'edits' })
+  projectSays(rig, { opens: 'ask' })
+  // Wider than the project opens on, though it is what the agent opens on in a worktree.
+  const wider = await browser(rig)(true, { worktree: true, permissions: { mode: 'edits' } })
+  assert.equal(wider.id, '')
+  assert.match(wider.problem!, /only start as it would by itself or more careful/)
+  assert.deepEqual(await trees(rig), [])
+  projectSays(rig, { opens: 'all', lacks: ['ask', 'edits'] })
+  await assert.rejects(phone(rig)(true, { worktree: true }), /no ordinary permission setting/)
+  assert.deepEqual([await trees(rig), await rig.listed(), rig.lines().filter(line => line.sent)], [[], [], []])
+})
+
+test('an agent that cannot be held to the project\'s setting in a worktree ends the start with the reason and says the worktree is there', async t => {
+  const rig = await desk(t, { opens: 'edits', lacks: ['ask'] }), inBrowser = browser(rig), key = randomUUID()
+  projectSays(rig, { opens: 'ask', lacks: [] })
+  const ended = await inBrowser(true, { worktree: true }, key)
+  assert.equal(ended.id, '')
+  assert.match(ended.problem!, /Permissions cannot be on “Ask first” in a new worktree, as it is in the project\. .*no chat was kept.*worktree was left on the computer\.$/)
+  await rig.caughtUp()
+  const made = await trees(rig)
+  assert.deepEqual([made.length, existsSync(made[0]!), await rig.listed(), rig.lines().filter(line => line.sent)], [1, true, [], []])
+  // The same request asked again, as after a dropped link, has the same answer and makes no second one.
+  assert.deepEqual(await inBrowser(true, { worktree: true }, key), ended)
+  assert.deepEqual(await trees(rig), made)
 })
