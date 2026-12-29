@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util'
-import { preserveDeskContext, splitContext, splitContextContent, type AgentItem, type Session, type Turn, type UserMessageItem } from '@harnessdesk/protocol'
+import { preserveDeskContext, splitContext, splitContextContent, type AgentItem, type Session, type Turn, type UserContent, type UserMessageItem } from '@harnessdesk/protocol'
 
 /** Canonical JSON retains array order and ignores object property order. */
 const canonical = (value: unknown): string => JSON.stringify(value, (_key, entry: unknown) => {
@@ -20,10 +20,6 @@ const contentOf = (item: AgentItem) => {
   return content
 }
 
-const plainReplayText = (item: AgentItem): string | undefined =>
-  item.type === 'userMessage' && !item.context?.length && item.content.length === 1 && item.content[0]?.type === 'text' &&
-  !item.content[0].spans?.length && !item.content[0].deskContext ? item.content[0].text : undefined
-
 /** The same words, however they are spaced: a copy saved by an earlier version can hold a message with its spacing closed up. */
 const spaced = (text: string): string => text.replace(/\s+/g, ' ').trim()
 
@@ -31,9 +27,21 @@ const spaced = (text: string): string => text.replace(/\s+/g, ' ').trim()
  * What a message is known by in both records: the words in it, without the
  * context the desk or a plugin wrote around them. One record can hold that
  * context as part of the text and the other as blocks beside it, or not at
- * all. A message that is nothing but context is known by its blocks.
+ * all. A message that is nothing but context is known by its blocks. A file
+ * the person attached is one of the words: some agents keep it as a link.
  */
-export const messageWords = (item: UserMessageItem): string => wordsIn(splitContextContent(item.content), item.context)
+export const messageWords = (item: UserMessageItem): string =>
+  wordsIn(splitContextContent(item.content.map(part => { const text = linkOf(part); return text === null ? part : { type: 'text', text, deskContext: { prefixLength: 0 } } })), item.context)
+
+/** An attached file as an agent that has text only writes it down. */
+export const linkOf = (part: UserContent): string | null =>
+  part.type === 'mention' || part.type === 'skill' ? `[@${part.path.split('/').pop() || part.path}](file://${part.path})` : null
+
+/** What makes two person messages the same one: their words, or without any their pictures. What a picture is called is the desk's own. */
+export const messageKey = (item: UserMessageItem): string => {
+  const words = messageWords(item)
+  return words ? `t:${words}` : `c:${JSON.stringify(item.content.map(part => part.type === 'image' ? part.url : part))}`
+}
 
 /** The words of a notice, as `messageWords` gives them for the message it can come back as. */
 export const noticeWords = (text: string): string => wordsIn(splitContext(text))
@@ -47,11 +55,8 @@ export const isReplayOfNotice = (saved: AgentItem, replay: AgentItem): boolean =
   replay.content.every(part => part.type === 'text' && !part.spans?.length && !part.deskContext) &&
   messageWords(replay) === noticeWords(saved.text)
 
-const promptKey = (text: string): string => canonical({ type: 'userMessage', content: [{ type: 'text', text }] })
-const differenceKey = (item: AgentItem): string => {
-  const text = plainReplayText(item)
-  return text === undefined ? canonical(item.type === 'toolCall' ? withoutItemTiming(item) : contentOf(item)) : promptKey(text)
-}
+const differenceKey = (item: AgentItem): string =>
+  item.type === 'userMessage' ? messageKey(item) : canonical(item.type === 'toolCall' ? withoutItemTiming(item) : contentOf(item))
 
 /** Match occurrences before counting differences, without exposing item values. */
 export function replayDifferences(desk: readonly Turn[], replay: readonly Turn[]) {
@@ -69,7 +74,7 @@ export function replayDifferences(desk: readonly Turn[], replay: readonly Turn[]
   // Match actual person messages first, then look for echoed desk notices.
   for (const item of saved.filter(item => !take(differenceKey(item)))) {
     if (item.type === 'notice') {
-      if (take(promptKey(item.text))) continue
+      if (take(`t:${noticeWords(item.text)}`)) continue
       const echo = keyed.find(one => (byContent.get(one.key) ?? 0) > 0 && isReplayOfNotice(item, one.item))
       if (echo && take(echo.key)) continue
     }

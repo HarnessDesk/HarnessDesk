@@ -2558,9 +2558,15 @@ the turns written since. A message is now compared by its words alone:
 
 - without the context the desk or a plugin wrote around them, which one record
   holds in the text and the other beside it;
-- where the replay is complete, without regard to spacing, because an earlier
-  replay closed up runs of spaces and that copy may be the saved one (a replay
-  now keeps the typed spacing, and its words are the ones kept);
+- without regard to spacing, because an earlier replay closed up runs of spaces
+  and that copy may be the saved one. Nothing ever adds spacing, so the copy
+  that has more of it is the one kept;
+- an attached file counts as the link that an agent with text only writes for
+  it, and a picture as its bytes, not its name. Both stay in the chat as they
+  were sent. The same words about another picture are another message;
+- a tag that an agent also adds itself, typed in a question, can cost its record
+  the rest of the question. With the same answer it is the same question, and
+  the desk's whole one is kept;
 - a standing order is found by its words before its ID, because a replay that
   counts a stop as a turn gives one order's ID to the next. This holds for every
   runtime, not only one with a complete replay;
