@@ -2,6 +2,9 @@ import { expect, test, type Locator } from '@playwright/test'
 import { FRAME } from '../../packages/ui/src/design/frame'
 import type { AppSnapshot } from '../../packages/ui/src/state/store'
 
+/** A row's height in the gallery, which draws the app's compact sizes (`tokens.reading.css`). */
+const ROW = 28
+
 const intersection = (a: { x: number; y: number; width: number; height: number }, b: { x: number; y: number; width: number; height: number }) =>
   a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
 
@@ -352,7 +355,7 @@ test('sidebar state marks make way for actions and every trailing control stays 
         const label = opener.locator('[data-slot="sidebar-menu-label-content"]')
         const trail = row.locator('[data-left-trailing]')
         const action = row.locator('[data-slot="sidebar-menu-action"]')
-        expect((await box(opener)).height).toBe(FRAME.rail.rowHeight)
+        expect((await box(opener)).height).toBe(ROW)
         expect((await box(trail)).width).toBe(24)
         const end = await box(trail)
         expect(Math.abs(end.x + end.width / 2 - (rail.x + rail.width - 28))).toBeLessThanOrEqual(1)
@@ -559,7 +562,7 @@ test('real session and Team rows preserve full facts and one priority slot', asy
       await expect(row.locator('[data-left-mark]')).toHaveCount(1)
       const mark = await box(row.locator('[data-left-mark]'))
       const bounds = await box(opener)
-      expect(bounds.height).toBe(FRAME.rail.rowHeight)
+      expect(bounds.height).toBe(ROW)
       expect(mark.x + mark.width).toBeLessThanOrEqual(bounds.x + bounds.width)
       for (const mode of ['hover', 'focus'] as const) {
         if (mode === 'hover') await opener.hover()
@@ -728,13 +731,14 @@ test('real header glyph ink occupies the end rail and its adjacent target column
     await sidebar.evaluate((node) => { (node as HTMLElement).style.width = '100%' })
     const side = await box(sidebar)
     expect(side.width).toBe(width)
+    // Three 24px targets, 6px apart, as the app draws them.
     const rail = side.x + side.width - 28
     const plus = header.getByRole('button', { name: 'Open a project folder', exact: true }).locator('svg')
     const display = header.getByRole('button', { name: 'How this list is shown', exact: true }).locator('svg')
     const filter = header.locator('[data-slot="search"] svg')
     for (const [glyph, slot, name] of [[plus, 0, '+'], [display, 1, 'display'], [filter, 2, 'filter']] as const) {
       const ink = await box(glyph)
-      const delta = ink.x + ink.width / 2 - (rail - slot * 26)
+      const delta = ink.x + ink.width / 2 - (rail - slot * 30)
       expect.soft(Math.abs(delta), `header ${name} SVG centre misses rail slot ${slot} by ${delta}px at ${width}px`).toBeLessThanOrEqual(1)
     }
   }
@@ -836,7 +840,7 @@ for (const theme of ['light', 'dark'] as const) {
       const ordinary = rows.find(row => !row.project)!
       expect(ordinary).toBeDefined()
       for (const row of rows) {
-        expect(row.height).toBe(FRAME.rail.rowHeight)
+        expect(row.height).toBe(ROW)
         expect(row.target).toBe(24)
         expect(Math.abs(row.label - (row.fold ? ordinary.icon : ordinary.label))).toBeLessThanOrEqual(1)
         if (row.fold) expect(row.icon).toBeNull()
