@@ -746,6 +746,8 @@ test('a refusal that names an account by the name typed for it reaches a browser
   assert.equal((await sim.request('workspace/session/start', start)).result.problem, 'Agent A 2 has no models available. Sign in to Agent A 2 on the computer.')
   answers['workspace/team/preview'] = { key: KEY, problem: 'No agent on this computer can take the review seat now. Private Client is signed out; Private is not.', code: 'agentUnavailable' }
   assert.equal((await sim.request('workspace/team/preview', preview)).result.problem, 'No agent on this computer can take the review seat now. Agent A 2 is signed out; Agent B 2 is not.')
+  answers['workspace/agent/models'] = { id: 'agent-a', name: 'Private Client', agent: 'Agent A 2', models: [], unavailable: 'Private Client has no models available.' }
+  assert.deepEqual((await sim.request('workspace/agent/models', { agent: 'agent-a' })).result, { id: 'agent-a', name: 'Agent A 2', models: [], unavailable: 'Agent A 2 has no models available.' })
   // A sentence that was thrown, one cut to fit, and words that only look like the name.
   for (const [thrown, said] of [
     ['Reopen this conversation at the desk to continue with "Private Client".', 'Reopen this conversation at the desk to continue with "Agent A 2".'],

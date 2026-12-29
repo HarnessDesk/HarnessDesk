@@ -478,8 +478,15 @@ the agent's accounts is refused with the name that account is signed in under. O
 the phone's sign-in list says "account 2" instead, and a paired browser is sent
 neither name. A snapshot never starts an agent
 for this. An agent other than the default shows the models the desk already
-holds, or none if the read is slow or fails. A start may name one of those
-agents; its model and effort are checked against that agent's own catalogue. A phone can also do six more things with what it is shown
+holds, or none if the read is slow or fails. When a person with Run picks an
+agent, the device asks about that one (`workspace/agent/models`, with the
+agent's id and at most a project's name). The desk then starts the agent, as
+its own window does, unless it waits for a sign-in, and sends the same row with
+what a start there begins with: model, effort and permission controls, or a
+sentence saying why it cannot start. An agent may open a draft of its own
+to say this; no message is sent, and no session is listed. A start may name one of those
+agents; its model, effort and permissions are checked against that agent's own
+catalogue and controls. A phone can also do six more things with what it is shown
 (`docs/phone-actions.md`). With Run it sends words to add to a running turn or
 to the Lead's worker, each with a key it made; the desk keeps, for 48 hours in
 `phone-acts.json` in its state directory, each such key with the device id

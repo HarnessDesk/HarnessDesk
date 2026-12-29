@@ -52,8 +52,9 @@ const desk = async (t: TestContext, file: { readonly opens: string | null; reado
 type Desk = Awaited<ReturnType<typeof desk>>
 type OnHost = Pick<Desk, 'host' | 'folder'>
 type Started = { readonly id: string; readonly problem?: string }
+type Picks = { readonly permissions?: Readonly<Record<string, string>>; readonly agent?: string }
 
-const phone = (rig: OnHost) => async (project: boolean, picks: { readonly permissions?: Readonly<Record<string, string>> } = {}): Promise<Started> =>
+const phone = (rig: OnHost) => async (project: boolean, picks: Picks = {}): Promise<Started> =>
   await rig.host.call('workspace/session/start', { text: 'Look around', ...picks, ...(project ? { project: rig.folder.split('/').at(-1)! } : {}) })
 
 /** A paired browser that may start work and not answer. Each start is one press: a key of its own unless it is given one. */
@@ -62,7 +63,7 @@ const browser = (rig: OnHost) => {
     state: () => ({ ...phoneLinkOff, enabled: true, deskName: 'Studio', deskId: 'desk-1', devices: [{ id: 'browser-1', name: 'Jane’s browser', tiers: ['read', 'run'], kind: 'browser', createdAt: 1, lastSeenAt: null, route: null }] }),
     onChange: () => () => {}, refresh: () => {}, signIns: { device: () => null, onDevicesChanged: () => () => {}, publish: () => {} },
   } as unknown as PhoneLinkControl)
-  return async (project: boolean, picks: { readonly permissions?: Readonly<Record<string, string>> } = {}, key: string = randomUUID()): Promise<Started> =>
+  return async (project: boolean, picks: Picks = {}, key: string = randomUUID()): Promise<Started> =>
     await rig.host.call('workspace/session/start', { text: 'Look around', key, phone: 'browser-1', device: { id: 'phone:browser-1', label: 'Jane’s browser' }, ...picks,
       ...(project ? { project: rig.folder.split('/').at(-1)! } : {}) })
 }
@@ -560,4 +561,62 @@ test('one that appears before the first message leaves is judged so as well, and
   // The person saved the sandbox off, and the start was worked out with it.
   await sends([sandbox])
   await assert.rejects(sends([sandbox, list('mode', 'mode', 'yolo', ['default', 'yolo'])]), /stays on “yolo”/)
+})
+
+/** The agent is not the desk's own choice, and nobody has opened it since the desk started. */
+const picked = async (t: TestContext, file: Parameters<typeof desk>[1]) => {
+  const rig = await desk(t, file)
+  await rig.host.call('app/state/set', { patch: { activeRuntime: rig.runtime.info.id } })
+  const project = rig.folder.split('/').at(-1)!
+  /** Asked again while it is still being read, as a phone does. */
+  const look = (named: boolean) => until(async () => {
+    const made = await rig.host.call('workspace/agent/models', { agent: 'own', ...(named ? { project } : {}) })
+    return made.loading ? null : made
+  }, 'the agent to have been read')
+  const shown = async (named: boolean) => (await look(named)).startDefaults?.permissions?.[0]?.value
+  return { ...rig, look, shown }
+}
+
+test('what a phone and a browser are shown of an agent they pick is what its chat opens on and is sent on', async t => {
+  // A home folder with a setting of its own is not where a chat with no project opens.
+  for (const [opens, value] of [['ask', 'ask'], ['edits', 'edits'], ['all', 'ask']] as const) for (const from of [phone, browser]) for (const project of [false, true]) {
+    const rig = await picked(t, { opens, home: opens === 'edits' ? 'ask' : 'edits' }), at = `${opens}, ${from === phone ? 'phone' : 'browser'}, ${project ? 'project' : 'no project'}`
+    assert.equal(await rig.shown(project), value, at)
+    assert.deepEqual(rig.lines().filter(line => line.sent), [], `${at}: a look sends nothing`)
+    const { id, problem } = await from(rig)(project, { agent: 'own' })
+    assert.equal(problem, undefined, at)
+    assert.equal(rig.stands(id), value, at)
+    assert.deepEqual(await rig.sent(1), [value], at)
+  }
+})
+
+test('what an agent says now is shown of it when it is picked, not what was read of it before', async t => {
+  const rig = await picked(t, { opens: 'ask' })
+  await rig.host.call('runtime/sessionDefaults', { runtime: runtimeId('own') })
+  await rig.boxOpen()
+  rig.write({ opens: 'edits' })
+  assert.deepEqual([await rig.shown(false), await rig.shown(true)], ['edits', 'edits'])
+})
+
+test('a permission picked for an agent that is not the desk\'s own choice is what its chat is held to, and one that is not offered starts nothing', async t => {
+  const rig = await picked(t, { opens: 'ask' }), onPhone = phone(rig), inBrowser = browser(rig)
+  assert.deepEqual((await rig.look(true)).startDefaults?.permissions?.[0]?.choices.map(choice => choice.value), ['ask', 'edits'], 'never the one that asks nothing')
+  const before = await rig.listed()
+  for (const [why, start, mode, said] of [
+    ['a phone, the riskiest', onPhone, 'all', /not available on this desk/], ['a phone, one that is gone', onPhone, 'gone', /not available on this desk/],
+    ['a browser, the riskiest', inBrowser, 'all', /not available on this desk/], ['a browser, wider than it opens', inBrowser, 'edits', /only start as it would by itself or more careful/],
+  ] as const) {
+    const refused = await start(true, { agent: 'own', permissions: { mode } })
+    assert.equal(refused.id, '', why)
+    assert.match(refused.problem!, said, why)
+    await rig.caughtUp()
+    assert.deepEqual(rig.lines().filter(line => line.sent), [], `${why}: nothing was sent`)
+    assert.deepEqual(await rig.listed(), before, `${why}: no chat was made`)
+  }
+  // The agent opens on something wider by then: the pick still holds, or the start ends.
+  rig.opening(() => rig.write({ opens: 'all' }))
+  const { id, problem } = await onPhone(true, { agent: 'own', permissions: { mode: 'edits' } })
+  assert.equal(problem, undefined)
+  assert.equal(rig.stands(id), 'edits')
+  assert.deepEqual(await rig.sent(1), ['edits'])
 })

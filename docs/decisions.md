@@ -7,6 +7,20 @@ the rule is the last line of its section.
 
 ---
 
+## Picking an agent on a phone asks that agent — 2026-12-29
+
+In New session on a phone or in a browser, an agent that was not the default and had not run since the desk opened offered no model, no effort and no permission, and nothing said why. After it had run once its models came, and still no permission: only the default agent's were read, and a permission picked for another one was refused.
+
+- **Picking is what starts it.** The computer's own window starts an agent when it is picked, so a pick on a phone does too. A snapshot still starts none: it is asked for every few seconds, by nobody in particular. One read runs at a time for each agent, whoever asks, and no answer waits longer than 2 seconds: it says the agent is still being read, and the next ask joins that read.
+- **An agent that waits for a sign-in is not started.** Some open their sign-in page each time, on a computer nobody is sitting at. The answer says where to sign in.
+- **What is shown is what the start is held to.** The controls come from the same function a start uses, read from the agent at that moment and in the folder the session would open in. That is why the ask can name the project: a project's own settings can open an agent elsewhere than a chat with none.
+- **Permissions of any agent, by one rule.** The refusal for other agents is gone because nothing behind it depended on which agent is the default. A pick is held to the controls of the agent the start names: only what the desk offers a phone, never a high-risk choice, and from a browser never wider than the session would open on by itself.
+- **A refused pick makes nothing.** It is judged before the worktree is made. Until now a refused pick left the worktree behind, for the default agent too.
+- **A failure is said once and not kept.** The next ask looks again. One that hangs is said to have failed after a minute, and no second read is started beside it.
+- **Limits:** a new worktree has only what is committed, so settings a project has not committed can open the agent elsewhere there. A device that does not name the project is shown what a chat with no project starts on.
+
+**The rule:** a device is shown for an agent only what that agent said for this start, and a pick from it is judged against that same agent.
+
 ## A role nobody chose a model for starts as a new conversation would — 2026-12-28
 
 New Team showed, and started, whatever the agent's own configuration held underneath: a strong model at its highest effort that nobody had chosen there, while a new conversation with the same agent started on the person's last pick (#2979). The button and the seat agreed with each other and both disagreed with the composer, once for every role, out of the person's plan.

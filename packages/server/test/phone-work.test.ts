@@ -659,7 +659,7 @@ test('the snapshot says what the desk honours, in micro-dollars, with usage left
   const empty = await rig().work.snapshot()
   assert.deepEqual(empty, {
     deskName: 'Studio Mac', items: [], projects: [], models: [], agents: [{ id: String(RT), name: 'Agent A', models: [], default: true }], flows: [], commands: [], threads: [],
-    capabilities: { startSession: true, startTeam: false, reply: true, stop: true, delete: false, rename: true, archive: true, pin: true, chooseModel: false, chooseAgent: false, choosePermissions: false, attach: false, undo: false, decide: true, denyWithReason: true, cancelWithReason: true, queue: true, changes: true, searchContent: true, steer: false, queueNow: false, tasks: true, markUnread: true, findings: false, checkRetry: false, leadSteer: false },
+    capabilities: { startSession: true, startTeam: false, reply: true, stop: true, delete: false, rename: true, archive: true, pin: true, chooseModel: false, chooseAgent: false, choosePermissions: false, attach: false, undo: false, decide: true, denyWithReason: true, cancelWithReason: true, queue: true, changes: true, searchContent: true, agentModels: true, steer: false, queueNow: false, tasks: true, markUnread: true, findings: false, checkRetry: false, leadSteer: false },
   })
   assert.ok(!('usage' in empty))
   const usage = { spentToday: { micros: 1_250_000 } } as never
@@ -2074,20 +2074,8 @@ test('a saved high-risk default is dropped while the phone’s pick on another c
   assert.notEqual(values['approvals'], 'never')
 })
 
-test('permission picks are refused for another agent, a disabled control, a high-risk mode, a case variant and a __proto__ key', async () => {
+test('permission picks are refused for a disabled control, a high-risk mode, a case variant and a __proto__ key', async () => {
   const resolve = async (params: { values?: Record<string, unknown> }) => wideOptions(params.values)
-  const created: unknown[] = []
-  const other = rig({
-    seatName: runtime => runtime === RT ? 'Agent A' : runtime === RT2 ? 'Agent B' : null,
-    readyRuntimes: () => [RT, RT2],
-    newSessionValues: (runtime, cwd, choices, cautious) => phoneSessionValues(runtime, cwd, {}, resolve, choices, cautious),
-    create: async params => { created.push(params); return session([]) },
-  }).work
-  const refused = await other.sessionStart({ text: 'Hello', agent: String(RT2), permissions: { approvals: 'untrusted' } })
-  assert.equal(refused.id, '')
-  assert.match(refused.problem ?? '', /default agent/)
-  assert.equal(created.length, 0, 'nothing started')
-
   const disabled = async (params: { values?: Record<string, unknown> }) => wideOptions(params.values, { approvals: { disabled: true } })
   assert.deepEqual(phonePermissionControls(await disabled({})).map(one => one.id), ['sandbox'])
   await assert.rejects(phoneSessionValues(RT, undefined, {}, disabled, { permissions: { approvals: 'untrusted' } }, true), /not available/)

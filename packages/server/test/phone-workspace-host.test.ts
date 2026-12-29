@@ -394,7 +394,7 @@ test('the host answers the phone’s snapshot of the work in the phone’s own u
   assert.equal(snapshot.items[0]!.title, 'Fix the sign-in for … in …')
   assert.equal(snapshot.items[0]!.project, undefined, 'a folder that is no repository names no project, in the list or in the conversation')
   assert.equal(snapshot.deskName, 'Desk')
-  assert.deepEqual(snapshot.capabilities, { startSession: true, startTeam: false, reply: true, stop: true, delete: runtime.info.capabilities.deleteHistory === 'trash', rename: true, archive: true, pin: true, chooseModel: true, chooseAgent: false, choosePermissions: true, attach: runtime.info.capabilities.imageInput, undo: false, decide: true, denyWithReason: true, cancelWithReason: true, queue: true, changes: true, searchContent: true,
+  assert.deepEqual(snapshot.capabilities, { startSession: true, startTeam: false, reply: true, stop: true, delete: runtime.info.capabilities.deleteHistory === 'trash', rename: true, archive: true, pin: true, chooseModel: true, chooseAgent: false, choosePermissions: true, attach: runtime.info.capabilities.imageInput, undo: false, decide: true, denyWithReason: true, cancelWithReason: true, queue: true, changes: true, searchContent: true, agentModels: true,
     // The door to a saved Flow is there and off: a new desk says so rather than leave the phone to guess.
     startFlow: false,
     steer: true, queueNow: true, tasks: true, markUnread: true, findings: true, checkRetry: true, leadSteer: true })
@@ -823,6 +823,31 @@ test('a phone snapshot lists an idle agent without starting it, and a start on t
   assert.equal(started.problem, undefined)
   assert.ok(started.id.startsWith('idle-agent:'))
   assert.equal(calls[0], 'start')
+})
+
+test('an idle agent is started when a phone picks it, once for all who do, and one that waits for a sign-in is not', async t => {
+  const { host, root, runtime, state } = await desk(t)
+  const calls: string[] = []
+  class PickedRuntime extends FakeRuntime {
+    waits = false
+    awaitsSignIn() { return this.waits }
+    override async start() { calls.push(`start ${this.info.id}`); return super.start() }
+    override async listModels() { calls.push(`models ${this.info.id}`); return super.listModels() }
+  }
+  const [idle, out] = ['idle-agent', 'out-agent'].map(id => new PickedRuntime({ id: runtimeId(id) })) as [PickedRuntime, PickedRuntime]
+  for (const one of [idle, out]) { host.register(one); one.setHealth({ state: 'idle' }) }
+  out.waits = true
+  await state.setPreferences({ activeRuntime: runtime.info.id, chatsFolder: join(root, 'chats') })
+  assert.equal((await host.call('workspace/read', {})).capabilities.agentModels, true)
+  assert.equal(calls.length, 0, 'a snapshot starts neither')
+  const [first, second] = await Promise.all([1, 2].map(() => host.call('workspace/agent/models', { agent: 'idle-agent' })))
+  assert.deepEqual(first, second)
+  assert.deepEqual([first!.id, first!.unavailable, first!.loading, first!.models[0]?.id], ['idle-agent', undefined, undefined, 'fake-1'])
+  assert.deepEqual([calls.filter(call => call.startsWith('start')).length, calls.filter(call => call.startsWith('models')).length], [1, 1])
+  assert.deepEqual((await host.call('session/list', { runtime: idle.info.id })).data, [], 'a look leaves no chat')
+  const waits = await host.call('workspace/agent/models', { agent: 'out-agent' })
+  assert.deepEqual([waits.models, waits.unavailable, waits.startDefaults], [[], 'Sign in on the computer.', undefined])
+  assert.ok(!calls.some(call => call.endsWith('out-agent')), 'its sign-in page is opened by nobody')
 })
 
 test('a phone offers the admitted projects to start in, never a folder the host made for a no-folder chat', async t => {
