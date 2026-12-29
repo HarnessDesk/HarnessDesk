@@ -703,7 +703,9 @@ test('a reopen that still fails lets go of the handle it resumed and spends the 
     assert.equal(record.restedOptions, undefined, 'the picks it tried are spent')
     failing = false
     const resumed = await rig.client.call('session/resume', params) as Session
-    assert.equal(allPicks(resumed.options)['model'], 'fake-1', 'a retry reopens on the agent\'s own picks')
+    // The picks held in memory are spent, so a write that fails once cannot fail every open after it; what the person
+    // chose is still the conversation's (it is kept as it is set), and the next open asks for it again.
+    assert.equal(allPicks(resumed.options)['model'], 'fake-2', 'a retry asks again for what was chosen')
     assert.ok(record.live)
   } finally { await rig.close() }
 })

@@ -1,5 +1,26 @@
 import { refuseOptionValue, type ConfigOption, type OptionValue, type Session } from '@harnessdesk/protocol'
 
+import { isSwitchPermission } from './switch-permissions.js'
+
+const RISK: Readonly<Record<string, number>> = { elevated: 1, high: 2 }
+
+/**
+ * Whether `value` would let the agent do more than the value its permission control holds now, as far as the control
+ * says: by the adapter's own order from careful to wide where both values are in it, else by the marks on its choices.
+ *
+ * It is asked of a pick kept in a file, when a conversation is opened after the app started again. The agent may have
+ * been made more careful since, in its own window, and the file cannot know: what it holds is put back only where that
+ * leaves the conversation as careful as its agent brought it back, or more.
+ */
+export const widens = (option: ConfigOption, value: OptionValue): boolean => {
+  if (option.type === 'boolean') return option.category === '_permissions' && value === true && option.currentValue !== true
+  if (!isSwitchPermission(option) || typeof value !== 'string') return false
+  const order = option.carefulOrder
+  if (order?.includes(value) && order.includes(option.currentValue)) return order.indexOf(value) > order.indexOf(option.currentValue)
+  const risk = (one: string): number => RISK[option.choices.find(choice => choice.value === one)?.risk ?? ''] ?? 0
+  return risk(value) > risk(option.currentValue)
+}
+
 /**
  * A conversation read while the desk holds no handle of it, said as its next
  * message will run.
@@ -22,13 +43,13 @@ import { refuseOptionValue, type ConfigOption, type OptionValue, type Session } 
 export const withKeptPicks = <S extends Pick<Session, 'settings' | 'options'>>(
   session: S,
   kept: Readonly<Record<string, unknown>> | undefined,
-  refused: (optionId: string, value: OptionValue) => string | null = () => null,
+  refused: (option: ConfigOption, value: OptionValue) => string | null | boolean = () => null,
 ): S => {
   if (!kept || !session.options) return session
   const place = (option: ConfigOption): OptionValue | undefined => {
     if (!Object.hasOwn(kept, option.id)) return undefined
     const value = kept[option.id] as OptionValue
-    return value === option.currentValue || refused(option.id, value) || refuseOptionValue(option, value) ? undefined : value
+    return value === option.currentValue || refused(option, value) || refuseOptionValue(option, value) ? undefined : value
   }
   const isModel = (option: ConfigOption): boolean => option.id === 'model' || option.category === 'model'
   const modelMoves = session.options.some(option => isModel(option) && place(option) !== undefined)

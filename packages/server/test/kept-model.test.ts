@@ -80,3 +80,80 @@ test('after the app starts again a chat reads as the model and effort it ran on'
   const read = shown(await second.client.call('session/read', chat) as Session)
   assert.deepEqual({ model: read.model, picker: read.picker, effort: read.effort }, { model: 'large', picker: 'large', effort: 'long' })
 })
+
+test('after the app starts again a chat is on the permission mode it was left on', async (t) => {
+  const first = await desk(t)
+  const chat = await chosen(first)
+  await first.host.dispose()
+  const second = await desk(t, {}, {}, first.dir)
+  assert.deepEqual(shown(await second.client.call('session/read', chat) as Session), CHOSEN)
+  await second.client.call('turn/send', { ...chat, input: [{ type: 'text', text: 'two' }] })
+  await until('the second message', async () => (await second.ran()).length === 2)
+  assert.deepEqual((await ranOn(second)).at(-1), { text: 'two', model: 'large', mode: 'terse', effort: 'long' })
+})
+
+test('what was chosen after the last message is kept when the app starts again', async (t) => {
+  const first = await desk(t)
+  const created = await first.client.call('session/create', { runtime: first.runtime.info.id, options: { cwd: first.dir } }) as Session
+  const chat = { runtime: first.runtime.info.id, sessionId: created.id }
+  await first.client.call('turn/send', { ...chat, input: [{ type: 'text', text: 'one' }] })
+  await until('the reply', () => first.record(created.id)!.session.turns.some(turn => turn.status === 'completed'))
+  assert.deepEqual((await ranOn(first)).at(-1), { text: 'one', model: 'small', mode: 'chatty', effort: 'default' })
+  await first.client.call('session/options/set', { ...chat, optionId: 'model', value: 'large' })
+  await first.client.call('session/options/set', { ...chat, optionId: 'mode', value: 'terse' })
+  await first.client.call('session/options/set', { ...chat, optionId: 'ponder', value: 'long' })
+  await first.host.dispose()
+  const second = await desk(t, {}, {}, first.dir)
+  assert.deepEqual(shown(await second.client.call('session/read', chat) as Session), CHOSEN)
+  await second.client.call('turn/send', { ...chat, input: [{ type: 'text', text: 'two' }] })
+  await until('the second message', async () => (await second.ran()).length === 2)
+  assert.deepEqual((await ranOn(second)).at(-1), { text: 'two', model: 'large', mode: 'terse', effort: 'long' })
+})
+
+/** The agent's permission list, ranked from careful to wide: default, auto_edit, yolo. */
+const RANKED = { FAKE_ACP_CONFIG_MODE: '1', FAKE_ACP_MODE_RISKS: '1' }
+const leftOn = async (t: TestContext, mode: string, back: string, env: Record<string, string> = RANKED) => {
+  const first = await desk(t, {}, env)
+  const created = await first.client.call('session/create', { runtime: first.runtime.info.id, options: { cwd: first.dir } }) as Session
+  const chat = { runtime: first.runtime.info.id, sessionId: created.id }
+  await first.client.call('session/options/set', { ...chat, optionId: 'mode', value: mode })
+  await first.client.call('turn/send', { ...chat, input: [{ type: 'text', text: 'one' }] })
+  await until('the reply', () => first.record(created.id)!.session.turns.some(turn => turn.status === 'completed'))
+  assert.equal((await first.ran()).at(-1)?.options['mode'], mode)
+  await first.host.dispose()
+  // The agent brings the chat back on its own word for the mode, as one that restores it from its own record does.
+  const second = await desk(t, {}, { ...env, FAKE_ACP_LOAD_MODE: back }, first.dir)
+  const read = value(await second.client.call('session/read', chat) as Session, 'mode')
+  await second.client.call('turn/send', { ...chat, input: [{ type: 'text', text: 'two' }] })
+  await until('the second message', async () => (await second.ran()).length === 2)
+  return { read, ran: (await second.ran()).at(-1)?.options['mode'] }
+}
+
+test('a chat its agent brings back wider than it was left is put back as careful as it was', async (t) => {
+  assert.deepEqual(await leftOn(t, 'default', 'yolo'), { read: 'default', ran: 'default' })
+  assert.deepEqual(await leftOn(t, 'auto_edit', 'yolo'), { read: 'auto_edit', ran: 'auto_edit' })
+})
+
+test('a chat its agent brings back more careful than the desk remembers is not made wider', async (t) => {
+  assert.deepEqual(await leftOn(t, 'yolo', 'default'), { read: 'default', ran: 'default' })
+  assert.deepEqual(await leftOn(t, 'yolo', 'auto_edit'), { read: 'auto_edit', ran: 'auto_edit' })
+  // An agent that marks nothing itself: the adapter knows the mode that asks nothing, and the read says what the open does.
+  assert.deepEqual(await leftOn(t, 'yolo', 'default', { FAKE_ACP_CONFIG_MODE: '1' }), { read: 'default', ran: 'default' })
+})
+
+test('a permission that cannot be put back holds the next message and says so', async (t) => {
+  // The agent brings every chat it loads again back on its widest mode, with the control greyed.
+  const at = await desk(t, { sessionRestMs: 150, idleStopMs: 300 }, { ...RANKED, FAKE_ACP_LOAD_MODE: 'yolo', FAKE_ACP_GREY_ON_LOAD: 'mode' })
+  const created = await at.client.call('session/create', { runtime: at.runtime.info.id, options: { cwd: at.dir } }) as Session
+  const chat = { runtime: at.runtime.info.id, sessionId: created.id }
+  await at.client.call('session/options/set', { ...chat, optionId: 'mode', value: 'auto_edit' })
+  await at.client.call('turn/send', { ...chat, input: [{ type: 'text', text: 'one' }] })
+  await until('the reply', () => at.record(created.id)!.session.turns.some(turn => turn.status === 'completed'))
+  await until('the chat to be let go', () => !at.record(created.id)?.live)
+  await until('the agent to stop', () => at.runtime.health().state === 'idle')
+  await assert.rejects(at.client.call('turn/send', { ...chat, input: [{ type: 'text', text: 'two' }] }),
+    (error: Error) => /no longer offers the permission this conversation was on \(auto_edit\)\. It is on YOLO now\. Choose another, or send again to go on as it is\./.test(error.message))
+  assert.equal((await at.ran()).length, 1, 'nothing ran under a wider permission unseen')
+  await at.client.call('turn/send', { ...chat, input: [{ type: 'text', text: 'two' }] })
+  await until('the second message', async () => (await at.ran()).length === 2)
+})

@@ -265,6 +265,9 @@ const declaredOptionsOf = (state) => [
       { value: 'auto_edit', name: 'Auto Edit' },
       { value: 'yolo', name: 'YOLO' },
     ],
+    // FAKE_ACP_MODE_RISKS=1 ranks the three from careful to wide and marks the two that widen, as a bridge that vouches
+    // for its permission list does.
+    ...(process.env.FAKE_ACP_MODE_RISKS === '1' ? { _meta: { harnessdesk: { carefulOrder: ['default', 'auto_edit', 'yolo'], risks: { auto_edit: 'elevated', yolo: 'high' } } } } : {}),
   }] : []),
   ...(GROUPED_MODELS ? [{
     id: 'model',
@@ -2115,6 +2118,9 @@ const handlers = {
       return fail(id, 'Internal error', { details: 'the transcript could not be read' })
     }
     const state = newSession(entry.sessionId, entry.cwd)
+    // FAKE_ACP_LOAD_MODE=<value> is the permission mode (the config control of FAKE_ACP_CONFIG_MODE) a stored conversation
+    // comes back on, as an agent that restores it from its own record does: wider or more careful than the client left it.
+    if (process.env.FAKE_ACP_LOAD_MODE) state.options.mode = process.env.FAKE_ACP_LOAD_MODE
     if (process.env.FAKE_ACP_LOAD_APPROVAL_FILE) {
       const output = process.env.FAKE_ACP_LOAD_APPROVAL_FILE
       appendFileSync(output, 'requested\n')
