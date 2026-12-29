@@ -988,7 +988,13 @@ export class SessionIndex {
     this.#db.prepare(sql).run(runtime, id, turn)
   }
 
-  /** Keep a person's held replies with their conversation. Waiting queues stay in memory. `held` names those a device sent. */
+  /** Several writes as one: one wait for the file, and all of them or none. */
+  together<T>(write: () => T): T { return this.#transaction(write) }
+
+  /**
+   * Keep a person's held replies with their conversation. A queue that waits stays in memory: the host holds it as it ends
+   * (`#keepWaitingReplies`). `held` names those a device sent.
+   */
   savePausedReplies(runtime: RuntimeId, id: SessionId, queue: SessionQueue, held: readonly HeldReply[] = []): void {
     if (queue.status === 'paused' && queue.messages.length > 0) {
       this.#db.prepare(`INSERT INTO paused_replies(runtime,id,queue) VALUES(?,?,?)

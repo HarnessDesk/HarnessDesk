@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 
 import { recordDeskInput, turnId } from '@harnessdesk/protocol'
 
+import { Logger } from '../src/log.js'
 import { evidenceDesk } from './fixtures/evidence-desk.js'
 import { FakeRuntime, FAKE_RUNTIME_ID, type FakeSession } from './fixtures/fake-runtime.js'
 import { Client, halt, start, stop } from './fixtures/harness.js'
@@ -205,6 +207,95 @@ test('a paused reply lets the desk quit and survives the next start', async t =>
   await t.test('the delivered reply stays gone on another restart', () => {
     assert.deepEqual(current.host.registry.queues(), [])
   })
+})
+
+/** A chat at work with these replies behind it, on a desk of its own. */
+const waitingBehind = async (replies: readonly { readonly text: string; readonly sendAt?: number }[], options: Parameters<typeof start>[0] = {}) => {
+  const runtime = new FakeRuntime()
+  runtime.onSend = () => {}
+  const desk = await start({ catalogRefreshMs: 0, ...options }, undefined, runtime)
+  const session = await desk.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: desk.stateDir } })
+  const address = { runtime: FAKE_RUNTIME_ID, sessionId: session.id }
+  await desk.host.call('turn/send', { ...address, input: [{ type: 'text', text: 'first turn' }] })
+  for (const { text, ...when } of replies) await desk.host.call('turn/queue', { ...address, input: [{ type: 'text', text }], ...when })
+  return { desk, address, record: desk.host.registry.get(FAKE_RUNTIME_ID, session.id)! }
+}
+
+/** The same home, opened again: what waits there, and what went to the agent. */
+const openAgain = async (stateDir: string, address: { readonly sessionId: string }) => {
+  const sent: string[] = [], runtime = new FakeRuntime()
+  runtime.onSend = (live, words) => { sent.push(words); live.finish() }
+  const desk = await start({ catalogRefreshMs: 0 }, stateDir, runtime)
+  const queue = () => desk.host.registry.queues().find(one => String(one.sessionId) === String(address.sessionId))?.queue
+  return { desk, sent, queue, words: () => (queue()?.messages ?? []).map(({ input }) => input.map(part => part.type === 'text' ? part.text : '').join('')) }
+}
+
+test('replies waiting behind a running turn come back held after a quit, and go only when the person says so', async t => {
+  const { desk, address, record } = await waitingBehind([{ text: 'then this' }, { text: 'and this' }])
+  let current = desk
+  t.after(() => stop(current))
+  assert.deepEqual([record.queue.status, record.running.size], ['waiting', 1])
+  await halt(desk)
+  const again = await openAgain(desk.stateDir, address)
+  current = again.desk
+  assert.deepEqual([again.queue()?.status, again.queue()?.reason, again.words()], ['paused', 'Stopped when HarnessDesk quit.', ['then this', 'and this']])
+  await new Promise(resolve => setTimeout(resolve, 100))
+  assert.deepEqual([again.sent, again.desk.host.workInProgress()], [[], 0], 'nothing goes by itself')
+  await again.desk.host.call('turn/queue/now', { ...address, id: again.queue()!.messages[0]!.id })
+  await until(() => again.sent.length === 2 && again.queue() === undefined)
+  assert.deepEqual(again.sent, ['then this', 'and this'])
+  await halt(again.desk)
+  const third = await openAgain(desk.stateDir, address)
+  current = third.desk
+  assert.deepEqual(third.words(), [], 'what went is not there again')
+})
+
+test('a reply already handed to the agent as the desk quits is not kept a second time', async t => {
+  const { desk, address, record } = await waitingBehind([{ text: 'on its way' }, { text: 'behind it' }])
+  let current = desk
+  t.after(() => stop(current))
+  let reached = false, refuse!: (error: Error) => void
+  record.live!.send = () => { reached = true; return new Promise((_resolve, reject) => { refuse = reject }) }
+  ;(record.live as FakeSession).finish()
+  await until(() => reached)
+  assert.deepEqual(record.queue.messages.map(message => message.state), ['sending', 'queued'])
+  await desk.server.close()
+  const ending = desk.host.dispose()
+  refuse(new Error('The agent shut down.'))
+  await ending
+  const again = await openAgain(desk.stateDir, address)
+  current = again.desk
+  assert.deepEqual([again.queue()?.status, again.words()], ['paused', ['behind it']])
+})
+
+test('a message set for later goes with the desk, and one kept beside a waiting reply does not go by itself', async t => {
+  const alone = await waitingBehind([{ text: 'for later', sendAt: Date.now() + 60_000 }]), sendAt = Date.now() + 3_000
+  const beside = await waitingBehind([{ text: 'then this' }, { text: 'for later', sendAt }])
+  let currents = [alone.desk, beside.desk]
+  t.after(async () => { for (const one of currents) await stop(one) })
+  await halt(alone.desk); await halt(beside.desk)
+  const [without, held] = [await openAgain(alone.desk.stateDir, alone.address), await openAgain(beside.desk.stateDir, beside.address)]
+  currents = [without.desk, held.desk]
+  assert.deepEqual(without.words(), [], 'as its menu says')
+  assert.deepEqual([held.queue()?.status, held.words()], ['paused', ['then this', 'for later']], 'as after a Stop')
+  await new Promise(resolve => setTimeout(resolve, Math.max(0, sendAt - Date.now()) + 300))
+  assert.deepEqual([held.sent, held.queue()?.status], [[], 'paused'], 'its time has come, and the person has not')
+})
+
+test('a desk that cannot save the replies still quits, and its log says so', async t => {
+  const warned: string[] = []
+  const logger = new Logger('test', { console: false })
+  logger.child = () => logger
+  logger.warn = message => { warned.push(message) }
+  const { desk } = await waitingBehind([{ text: 'then this' }], { logger })
+  t.after(() => stop(desk))
+  const database = new DatabaseSync(join(desk.stateDir, 'sessions.sqlite'))
+  database.exec('DROP TABLE paused_replies')
+  database.close()
+  const began = Date.now()
+  await halt(desk)
+  assert.ok(Date.now() - began < 5_000, 'the quit does not wait for it')
+  assert.ok(warned.some(one => /repl(y|ies) could not be saved/.test(one)), warned.join('\n'))
 })
 
 const until = async (condition: () => boolean, ms = 5_000): Promise<void> => {

@@ -122,14 +122,15 @@ export const startsAreKept = (home: string): boolean => {
   return [...sending].every(([path, { kept }]) => kept || !path.startsWith(mine))
 }
 
-export async function listFailedStarts(home: string): Promise<readonly FailedStart[]> {
+/** Every first message that waits for the person. One whose file cannot be read hides no other: `unreadable` hears of it, and it stays where it is. */
+export async function listFailedStarts(home: string, unreadable: (file: string) => void = () => {}): Promise<readonly FailedStart[]> {
   const names = await readdir(folder(home)).catch(error => { if (missing(error)) return []; throw error })
   const starts: FailedStart[] = []
   for (const name of names) {
     if (!name.endsWith('.json')) continue
     const id = name.slice(0, -5)
     if (!isFailedStartId(id)) continue
-    const path = file(home, id), record = await read(path)
+    const path = file(home, id), record = await read(path).catch(() => { unreadable(path); return null })
     if (record && !('resolved' in record) && !sending.get(path)?.first) starts.push(record)
   }
   return starts

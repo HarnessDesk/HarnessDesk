@@ -172,6 +172,25 @@ test('a message set for later is told as that, with its time, and Stop holds it'
   assert.equal(message?.held, 'It was stopped in the archive.', 'it is kept, and waits for the person')
 })
 
+test('Stop in the archive holds a message set for later that had been let go with the others', async t => {
+  const { host, runtime, open } = await fixture(t)
+  const { chat } = await open('Let go', PACKAGES), session = runtime.sessions.get(chat.sessionId)!
+  await host.call('turn/send', { ...chat, input: text('Clean up') })
+  await host.call('turn/queue', { ...chat, input: text('Then lint') })
+  await host.call('turn/queue', { ...chat, input: text('Run the tests again'), sendAt: Date.now() + 60_000 })
+  await host.call('turn/interrupt', chat)
+  const queue = () => host.registry.get(chat.runtime, chat.sessionId)!.queue
+  await until('the hold', () => queue().status === 'paused')
+  await host.call('turn/queue/flush', chat)
+  session.finish('done')
+  await until('the reply to go', () => queue().messages.length === 1)
+  assert.equal(queue().messages[0]?.held, null)
+  await host.call('session/archive', { ...chat, archived: true })
+  await host.call('session/archive', { ...chat, archived: true, stop: true })
+  assert.equal(queue().messages[0]?.held, 'It was stopped in the archive.')
+  assert.deepEqual(await host.call('session/archivedRunning', {}), [])
+})
+
 test('a task beside a message set for later is work', async t => {
   const { host, runtime, open } = await fixture(t)
   const { chat } = await open('Both', PACKAGES)

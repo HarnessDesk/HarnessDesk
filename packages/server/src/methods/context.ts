@@ -152,6 +152,8 @@ export interface HostContext {
   readonly registry: SessionRegistry
   readonly state: StateStore
   readonly logger: Logger
+  /** Says once, in the Inbox, that the file of a saved first message cannot be read, and which it is. */
+  firstMessageUnreadable(file: string): void
   readonly harnessDeskAccount: HarnessDeskAccount
   /**
    * The account's status as the window is sent it: each device the account links here with what this computer's own

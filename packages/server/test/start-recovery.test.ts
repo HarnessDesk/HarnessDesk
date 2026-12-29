@@ -300,3 +300,25 @@ test('a worktree the person chose stays when only the chat is taken back, also a
   } finally { index.close() }
   assert.equal(await exists(tree.path), true)
 })
+
+test('one saved first message that cannot be read hides no other, and the Inbox says which file it is', async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'hd-start-damaged-'))), home = join(root, 'home')
+  const start = (words: string): FailedStart => ({ id: randomUUID(), text: words, input: [{ type: 'text', text: words }], place: { cwd: root }, routeId: null, detail: 'The agent did not start.' })
+  const [good, cut, other] = [start('Fix the parser'), start('Cut short'), start('Another shape')]
+  for (const one of [good, cut, other]) await saveFailedStart(home, one, undefined)
+  const at = (one: FailedStart) => join(home, 'failed-starts', `${one.id}.json`)
+  await writeFile(at(cut), '{')
+  await writeFile(at(other), '{"words":"mine"}')
+  const host = new Host({ state: new StateStore(join(home, 'state.json')), builtinAgents: join(home, 'agents'), libraryHome: join(home, 'library'), logger: new Logger('test', { level: 'error', console: false }) })
+  t.after(async () => { await host.dispose(); await rm(root, { recursive: true, force: true }) })
+  const told: string[] = []
+  host.addBroadcaster(one => { if (one.method === 'app/inbox/kept') told.push(`${one.params.entry.title} ${one.params.entry.body}`) })
+  await host.start()
+  for (let times = 0; times < 2; times++) assert.deepEqual((await host.call('session/startRecovery/list', {})).map(one => one.id), [good.id])
+  await until('the word on both', () => told.length === 2)
+  for (const one of [cut, other]) {
+    assert.ok(told.some(said => said.includes(at(one))), told.join('\n'))
+    assert.ok(await exists(at(one)), 'it stays where it is')
+  }
+  assert.ok(!told.some(said => said.includes('mine')), 'its text is not repeated')
+})

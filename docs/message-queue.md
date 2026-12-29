@@ -63,6 +63,8 @@ real keystrokes and mouse clicks.
 | **Discard** / **Discard all** | The whole queue is thrown away ✓ |
 | **Dismiss** when an unconfirmed send has no replies due | Clears the warning above the composer. Later replies keep their scheduled times, and the transcript keeps the attempted message. |
 | ⌘R, or the window reopened | The queue comes back, its hold and reason intact ✓ |
+| **Quit**, **Restart to Update**, or the system ends the app | What you had waiting is held and saved. When the app opens again it is there, with *Stopped when HarnessDesk quit.*, and goes when you press **Send now**. A held queue comes back as it was held |
+| The app or the computer goes down without warning | A held queue comes back. One that was still waiting for its turn to end does not |
 
 A held queue puts its conversation in the sidebar's **Needs you** band, because
 that is exactly what it is.
@@ -108,7 +110,8 @@ individual replies the person wrote.
 | The computer sleeps through the time | Sent within a minute of waking: the alarm looks at the wall clock at least once a minute |
 | A send of a timed message fails | Put back where it was, behind any timed messages it had overtaken, and the queue is held |
 | Edit, move or remove a timed row | As any row; an edit keeps the time |
-| The conversation is deleted, or the host stops | Its timed messages go with it. The queue is in memory, so the composer's menu says *Sent only while HarnessDesk is running.* |
+| The conversation is deleted | Its timed messages go with it |
+| The host stops | A message timed for later goes with it, so the composer's menu says *Sent only while HarnessDesk is running.* One whose queue is held, by a Stop or because a reply beside it was waiting as the app quit, is kept with that queue and goes nowhere before you let the queue go |
 
 **Ordering rule.** The drain sends the first message in queue order that is
 *due*: an untimed message is always due, a timed one from its `sendAt` on.
@@ -152,9 +155,15 @@ It sits **beside** the conversation rather than inside it — the way approvals
 do — because agent adapters re-emit whole sessions on a resume or a re-read,
 and one of those must never be able to erase what you have waiting.
 
-It lives in memory, not on disk. A session is not live after a host restart, so
-a persisted queue could not deliver anyway, and a message that fires the next
-day is worse than a lost draft. Composer drafts and refused messages use a
+A queue that waits lives in memory; one that is held is also on disk, with its
+conversation (`paused_replies` in `sessions.sqlite`). The difference is who acts
+next. A waiting message would have to fire by itself after a restart, perhaps the
+next day, into a conversation that has no live agent. A held one waits for a
+person, so it can wait across a restart too. An orderly end of the host therefore
+holds what waits, as Stop does, before it cuts the running turns. Only a person's
+own replies are kept: a message with a Team's or the Lead's admission belongs to
+the process that gave it, and one already handed to the agent may have arrived.
+Composer drafts and refused messages use a
 separate, tab-scoped `sessionStorage` mirror: they survive a window reload but
 are cleared when the app window closes. Text and path-based chips are mirrored;
 pasted images are not, so Restore explains that an image was not kept.
@@ -338,8 +347,10 @@ and editing never changes the composer or its draft.
   then means it: the drain reopens the conversation itself where the agent can
   be resumed, rather than finding no handle and holding again with the same
   sentence.
-- **No persistence across a host restart.** See above — a dead session cannot
-  deliver, and a stale message firing later is worse than a lost draft.
+- **Nothing goes by itself after a host restart.** A stale message that fires
+  later is worse than one that waits, so what waited comes back held. Saving
+  every waiting message as it is typed was not done: it would cover a crash, and
+  cost a write for each change to a queue that is usually gone in minutes.
 - Refused drafts remain in memory until restored or removed, and are mirrored
   to `sessionStorage` when available; reload recovery needs working browser
   storage, and an app restart loses them.

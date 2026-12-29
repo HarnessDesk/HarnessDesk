@@ -883,9 +883,12 @@ export class SessionRegistry {
     record.queue = { messages: record.queue.messages.map(one => lets(one) ? { ...one, held: null } : one), status: 'waiting', reason: null }
   }
 
-  /** The agent refused a message sent straight out: what is `behind` it waits, unless the person let it go. */
-  holdBehind(record: SessionRecord, behind: (id: string) => boolean, reason: string): void {
-    record.queue = { ...record.queue, messages: record.queue.messages.map(one => !behind(one.id) || one.held !== undefined ? one : { ...one, held: reason || 'The agent refused the message before this one.' }) }
+  /**
+   * The agent refused a message sent straight out: what is `behind` it waits, unless the person let it go. With
+   * `letGoToo` that is no exception: a later Stop is the newer word.
+   */
+  holdBehind(record: SessionRecord, behind: (id: string) => boolean, reason: string, letGoToo = false): void {
+    record.queue = { ...record.queue, messages: record.queue.messages.map(one => !behind(one.id) || (letGoToo ? one.held : one.held !== undefined) ? one : { ...one, held: reason || 'The agent refused the message before this one.' }) }
   }
 
   /**

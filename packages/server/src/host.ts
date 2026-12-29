@@ -1,6 +1,6 @@
 import { pendingFlowCards, seatsBlockedByHand } from '@harnessdesk/client/views'
 import { QuietRuns, type QuietRunClock } from './quiet-runs.js'
-import { cutTurn } from './cut-turn.js'
+import { cutTurn, QUIT_HELD } from './cut-turn.js'
 import { ConsultAuthorityStore } from './consult-authority-store.js'
 import { LeadLifetime } from './lead/lifetime.js'
 import type { ComputerControl } from './computer-control.js'
@@ -5312,6 +5312,17 @@ export class Host {
     return ` The daily copies in the same folder stay as long as that file does: ${dated.join(', ')}.`
   }
 
+  readonly #firstMessagesTold = new Set<string>()
+
+  /** Each window asks for the list as it opens, and one word is enough. The error is left out: a parser quotes the text, and that is the person's. */
+  async #tellFirstMessageUnreadable(file: string): Promise<void> {
+    const at = await changedAt(file), told = `${at}:${file}`
+    if (this.#firstMessagesTold.has(told)) return
+    this.#firstMessagesTold.add(told)
+    await this.#keepFileNotice('unreadable', file, at, 'A saved first message could not be read.',
+      `Its file is damaged, or HarnessDesk may not read it. It was left where it is: ${file}. Other saved first messages are not affected.`)
+  }
+
   async #tellTriggersPaused(why: string): Promise<void> {
     const file = join(this.#state.directory, TRIGGER_PREFERENCES_FILE)
     await this.#keepFileNotice('unreadable', file, await changedAt(file), 'Triggers are paused: their settings could not be read.', why)
@@ -5338,12 +5349,26 @@ export class Host {
 
   dispose(): Promise<void> {
     if (this.#shutdown) return this.#shutdown
+    this.#keepWaitingReplies()
     this.#disposed = true
     this.#unsubscribeFilesAside()
     this.#sendLater.clear()
     this.#quietRuns.dispose()
     this.#shutdown = this.#finishShutdown()
     return this.#shutdown
+  }
+
+  /**
+   * A quit holds the person's replies that wait behind a turn, as their Stop does: a held reply is saved (`onQueueChanged`),
+   * comes back with its chat and goes only when they say so. Asked first, while a change to a queue is still heard. Where
+   * the agent refused a message, its reason stays: it says more than the quit does. One write for all of them, so a busy
+   * database holds the quit up once, and one that fails never stops it.
+   */
+  #keepWaitingReplies(): void {
+    const waiting = this.registry.all().filter(record => record.queue.status === 'waiting' && hasDueQueued(record))
+    if (waiting.length === 0) return
+    try { this.#sessionIndex.together(() => { for (const record of waiting) this.registry.pauseQueue(record, record.queue.messages.find(one => one.held)?.held ?? QUIT_HELD) }) }
+    catch (error) { this.#logger.warn('the replies still waiting could not be saved', { error: String(error) }) }
   }
 
   /**
@@ -8996,6 +9021,7 @@ export class Host {
       registry: this.registry,
       state: this.#state,
       logger: this.#logger,
+      firstMessageUnreadable: file => { void this.#tellFirstMessageUnreadable(file) },
       credentials: this.#credentials,
       harnessDeskAccount: this.#harnessDeskAccount,
       accountForWindow: status => this.accountForWindow(status),

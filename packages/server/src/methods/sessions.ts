@@ -308,7 +308,7 @@ const stopRunning = async (ctx: HostContext, runtime: RuntimeId, id: SessionId):
     ctx.queue.stopHolds(record)
     // One set for later holds only itself everywhere else. In the archive its turn would begin unseen as well.
     if (ctx.sessionIndex.archived(runtime, id)) {
-      ctx.registry.holdBehind(record, () => true, 'It was stopped in the archive.')
+      ctx.registry.holdBehind(record, () => true, 'It was stopped in the archive.', true)
       ctx.queue.push(record)
     }
   }
@@ -664,7 +664,7 @@ export const sessionMethods = {
   'session/create': (ctx, params) => makeForStart(ctx.state.directory, params.start, ctx.clientSignal, () => createConversation(ctx, params),
     session => ({ session: sessionKey(session.runtime, session.id), delivery: 'ready' }),
     session => takeAwayLate(ctx, { chat: { runtime: session.runtime, sessionId: session.id } })),
-  'session/startRecovery/list': ctx => listFailedStarts(ctx.state.directory),
+  'session/startRecovery/list': ctx => listFailedStarts(ctx.state.directory, file => ctx.firstMessageUnreadable(file)),
   'session/startRecovery/begin': (ctx, params) => beginStart(ctx.state.directory, params, asking(ctx)),
   'session/startRecovery/save': (ctx, params) => saveFailedStart(ctx.state.directory, params, ctx.clientSignal),
   'session/startRecovery/send': (ctx, { id, ...target }) =>
