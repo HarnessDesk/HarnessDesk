@@ -422,7 +422,7 @@ const SessionRow = memo(({
           icon={<ArchiveIcon size={13} />}
           label="Archive"
           disabled={Boolean(summary.conversation)}
-          title={summary.conversation ? 'Linked sessions are kept together.' : 'Hide it from the sidebar; restore it from Archive'}
+          title={summary.conversation ? 'A chat that changed agents can’t be archived yet.' : 'Hide it from the sidebar; restore it from Archive'}
           onSelect={() => void store.archiveSession(summary.id, summary.runtime, label)}
         />
         {/* Only Delete everywhere wears the bin: Remove leaves the agent's own
@@ -436,7 +436,7 @@ const SessionRow = memo(({
           // everywhere, so it is said under the label, not on hover (blind
           // test round 23; AGENTS.md rule 9).
           hint={summary.conversation ? undefined : onlyCopy ? 'This is the only copy.' : runtime ? `${agentName} keeps its copy.` : undefined}
-          title={summary.conversation ? 'Linked sessions are kept together.' : undefined}
+          title={summary.conversation ? 'A chat that changed agents can’t be removed yet.' : undefined}
           onSelect={() => void store.removeSession(summary.id, summary.runtime)}
         />
         <MenuSeparator />
@@ -446,7 +446,7 @@ const SessionRow = memo(({
           danger
           disabled={Boolean(summary.conversation) || runtime?.capabilities.deleteHistory !== 'trash'}
           hint={!summary.conversation && runtime?.capabilities.deleteHistory === 'trash' ? 'Moves it to the Trash' : undefined}
-          title={summary.conversation ? 'Linked sessions are kept together.' : !runtime ? 'This conversation’s runtime is unavailable.' : runtime.capabilities.deleteHistory === 'erase'
+          title={summary.conversation ? 'A chat that changed agents can’t be deleted yet.' : !runtime ? 'This conversation’s runtime is unavailable.' : runtime.capabilities.deleteHistory === 'erase'
             ? `Delete permanently in ${agentName}.` : runtime.capabilities.deleteHistory !== 'trash'
               ? `${agentName} doesn’t support deletion.` : undefined}
           onSelect={() => onDelete(summary)}
@@ -2121,7 +2121,7 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
   rowRoom.lists.current = foldedLists
   const selectedRows = selectionOrder.filter(row => selection.has(String(sessionKey(row.runtime, row.id))))
   const linkedSelection = selectedRows.some(row => Boolean(row.conversation))
-  const archiveTitle = linkedSelection ? 'Linked sessions are kept together.' : 'Hide them from the sidebar; restore them from Archive'
+  const archiveTitle = linkedSelection ? 'A chosen chat changed agents and can’t be archived yet.' : 'Hide them from the sidebar; restore them from Archive'
   const cannotDeleteCount = selectedRows.filter(row => row.conversation || snapshot.runtimes.find(runtime => runtime.id === row.runtime)?.capabilities.deleteHistory !== 'trash').length
   const deleteTitle = cannotDeleteCount ? `${cannotDeleteCount} selected conversation${cannotDeleteCount === 1 ? '' : 's'} cannot be deleted from here.` : undefined
   const allPinned = selectedRows.every(row => snapshot.listPrefs.pinnedSessions.includes(String(sessionKey(row.runtime, row.id))))

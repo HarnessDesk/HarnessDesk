@@ -124,9 +124,9 @@ test('switching twice before sending preserves the original brief on the third a
   assert.equal(line.segments[1]?.handoff?.state, 'skipped')
   assert.deepEqual(line.segments[2]?.handoff, secondRef.handoff)
   for (const member of line.segments) {
-    await assert.rejects(h.host.call('session/remove', { ...member, removed: true }), /history is kept/)
-    await assert.rejects(h.host.call('session/archive', { ...member, archived: true }), /history is kept/)
-    await assert.rejects(h.host.call('session/delete', member), /history is kept/)
+    await assert.rejects(h.host.call('session/remove', { ...member, removed: true }), /can’t be removed yet/)
+    await assert.rejects(h.host.call('session/archive', { ...member, archived: true }), /can’t be archived yet/)
+    await assert.rejects(h.host.call('session/delete', member), /can’t be deleted yet/)
   }
   let input: readonly UserContent[] = []
   const active = line.segments[2]!

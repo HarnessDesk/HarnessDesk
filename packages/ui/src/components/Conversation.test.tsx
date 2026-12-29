@@ -1120,6 +1120,18 @@ it('the conversation title opens Rename, Fork and Archive without worded bar act
   expect(container.querySelector('[data-topbar="state"] [data-slot="dot"]')?.getAttribute('aria-label')).toBe('Idle')
 })
 
+it('says why a chat that changed agents cannot be archived from its own menu', async () => {
+  const { store } = rig(session())
+  const lineage = { conversationId: 'chat', segments: [{ runtime: session().runtime, sessionId: sessionId('earlier') }, { runtime: session().runtime, sessionId: session().id }] }
+  const snapshot = { ...store.getSnapshot(), conversationLineages: new Map([[KEY, lineage]]) }
+  render({ ...store, getSnapshot: () => snapshot } as unknown as AppStore)
+  await act(async () => container.querySelector<HTMLButtonElement>('[data-topbar-title] button')!.click())
+  const refused = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    .find(one => one.querySelector('[data-menu-label]')?.textContent === 'Archive')!
+  expect(refused.getAttribute('aria-disabled')).toBe('true')
+  expect(refused.querySelector('[data-menu-hint]')?.textContent).toBe('A chat that changed agents can’t be archived yet.')
+})
+
 it('Rename opens on the name the header shows, and saving it unchanged pins nothing', async () => {
   const { store } = rig(session({ title: undefined, preview: 'Fix the checkout retry' }))
   const renamed = vi.fn(async () => {})

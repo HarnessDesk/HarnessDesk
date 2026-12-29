@@ -2908,10 +2908,20 @@ it('gives a linked conversation\'s refused rows their reason, never the conseque
   act(() => container.querySelector<HTMLButtonElement>('button[aria-label="Actions for Linked task"]')!.click())
   const menu = document.querySelector('[role="menu"]')!
   const item = (label: string) => [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(entry => entry.querySelector('[data-menu-label]')?.textContent?.trim() === label)!
-  for (const label of ['Archive', 'Remove from HarnessDesk', 'Delete everywhere…']) {
+  for (const [label, verb] of [['Archive', 'archived'], ['Remove from HarnessDesk', 'removed'], ['Delete everywhere…', 'deleted']] as const) {
     expect(item(label).getAttribute('aria-disabled')).toBe('true')
-    expect(item(label).querySelector('[data-menu-hint]')?.textContent).toBe('Linked sessions are kept together.')
+    expect(item(label).querySelector('[data-menu-hint]')?.textContent).toBe(`A chat that changed agents can’t be ${verb} yet.`)
   }
+})
+
+it('says of several selected chats that a chosen one changed agents', () => {
+  const rows = ['plain', 'linked'].map(id => summary({ id }))
+  const conversation = { conversationId: 'c1', segments: [{ runtime: rows[1]!.runtime, sessionId: rows[1]!.id }] }
+  const { container: tree } = treeWith([], [rows[0]!, { ...rows[1]!, conversation }])
+  for (const id of ['plain', 'linked']) act(() => tree.querySelector<HTMLButtonElement>(`button[aria-label="${id}"]`)!.dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true })))
+  const archive = [...tree.querySelectorAll<HTMLButtonElement>('[role="toolbar"] button')].find(one => one.textContent === 'Archive')!
+  expect(archive.disabled).toBe(true)
+  expect(archive.title).toBe('A chosen chat changed agents and can’t be archived yet.')
 })
 
 it.each([{ readableHistory: false }, { deskCopy: true }, { listHistory: false, readableHistory: false }, { listHistory: false, deskCopy: true }])('warns when the desk holds the only readable body: %s', patch => {
