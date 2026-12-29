@@ -60,19 +60,8 @@ const snapshotOf = (approval: Approval, extra: Partial<AppSnapshot> = {}): AppSn
 })
 
 const mount = async (approval: Approval, extra: Partial<AppSnapshot> = {}): Promise<string> => {
-  let snapshot = snapshotOf(approval, extra)
-  const listeners = new Set<() => void>()
-  const store = {
-    subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener) },
-    getSnapshot: () => snapshot,
-    respondToApproval: vi.fn(async () => undefined),
-    checkoutsOf: async (folder: string) => {
-      const listed = await checkoutsOf(folder)
-      if (!listed) return
-      snapshot = { ...snapshot, projectCheckouts: new Map(snapshot.projectCheckouts).set(folder, listed) }
-      listeners.forEach(listener => listener())
-    },
-  } as unknown as AppStore
+  const snapshot = snapshotOf(approval, extra)
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, respondToApproval: vi.fn(async () => undefined), checkoutsOf } as unknown as AppStore
   // A window has one store for its life: each mount here has its own tree.
   act(() => root.unmount())
   root = createRoot(container)
@@ -160,15 +149,20 @@ describe('an approval that reaches past the project', () => {
     }
   })
 
-  it('uses the last answer for a folder at once while it asks again, and asks again after a failure', async () => {
-    const known = { projectCheckouts: new Map([[TREE, [MAIN, TREE]]]) }
-    checkoutsOf.mockImplementationOnce(() => new Promise(() => {}))
-    await mount(command('cat /opt/a'), known)
-    expect(listed('Outside the project')).toEqual(['/opt/a'])
+  it('waits for the answer to each request\u2019s own question, and marks no path when it fails', async () => {
+    const LATER = '/Users/jane/trees/later'
+    await mount(command(`cat ${LATER}/a /opt/b`))
+    expect(listed('Outside the project')).toEqual(['~/trees/later/a', '/opt/b'])
+    // The next request: nothing is said from the answer before, which did not hold a checkout made since.
+    let answer: (folders: readonly string[]) => void = () => {}
+    checkoutsOf.mockImplementationOnce(() => new Promise(resolve => { answer = resolve }))
+    await mount({ ...command(`cat ${LATER}/a /opt/b`), id: 'ask-2' as never })
+    expect(listed('Outside the project')).toEqual([])
+    await act(async () => answer([MAIN, TREE, LATER]))
+    expect(listed('Outside the project')).toEqual(['/opt/b'])
     checkouts = null
-    await mount({ ...command('cat /opt/a'), id: 'ask-2' as never }, known)
-    await mount({ ...command('cat /opt/a'), id: 'ask-3' as never }, known)
-    expect(listed('Outside the project')).toEqual(['/opt/a'])
+    await mount({ ...command('cat /opt/b'), id: 'ask-3' as never })
+    expect(listed('Outside the project')).toEqual([])
     expect(checkoutsOf).toHaveBeenCalledTimes(3)
   })
 
@@ -190,9 +184,9 @@ describe('an approval that reaches past the project', () => {
 
   it('reads an entry the agent sent with a scheme as every other address', async () => {
     const text = await mount(ask({ type: 'permission', summary: 'Wider access', network: [
-      'https://evil.example.net\\@example.com', 'https://jane:pa/ss@example.org', 'wss://jane:hunter2@example.org', 'wss://live.example.org', 'https://api.example.com/v1',
+      'https://evil.example.net\\@example.com', 'jane:12\\ab@example.com', 'https://jane:pa/ss@example.org', 'wss://jane:hunter2@example.org', 'wss://live.example.org', 'https://api.example.com/v1',
     ] } as never))
-    expect(listed('Network')).toEqual(['evil.example.net', 'address', 'address', 'wss://live.example.org', 'api.example.com'])
+    expect(listed('Network')).toEqual(['address', 'address', 'address', 'address', 'wss://live.example.org', 'api.example.com'])
     expect(text).not.toContain('hunter2')
     expect(listed('Network')).not.toContain('example.com')
   })

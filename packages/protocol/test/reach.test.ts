@@ -187,6 +187,22 @@ test('a name under .localhost is this machine, and a refspec is no host', table(
   ['git push deploy@example.com:/srv/app.git main', ['example.com']],
 ]))
 
+test('after a cd inside braces, relative paths get no mark', table([
+  ['[ -d packages/ui ] && { cd packages/ui; cat ../README.md; }', []],
+  ['{ cd /opt/a; }; cat ../../../b /opt/c', ['/opt/c']],
+  ['{\ncd /opt/a\ncat ../../../b\n}', []],
+  ['! cd /opt/a; cat ../../../b', []],
+]))
+
+test('without a scheme, a name with no dot is a host only for rsync and scp with a user', table([
+  ['git push origin deploy@prod:main', []],
+  ['git clone git@example.com:acme/widgets.git', ['example.com']],
+  ['rsync --chown www:www a b', []],
+  ['scp 12:30.log b', []],
+  ['rsync -a ./ deploy@prod:/srv/', ['prod']],
+  ['scp a build.example.com:/srv/', ['build.example.com']],
+]))
+
 test('a word that only steers a program is no file, and no empty host is named', table([
   ['less +G a.log', []],
   ['cd /opt && less +F a.log', ['/opt/a.log']],
@@ -280,13 +296,19 @@ test('an @ after the host part leaves the address unmarked', table([
   ['curl https://example.com/react@18/x.js', []],
 ]))
 
-test('Windows paths are read as paths', () => {
-  const windows: ReachGround = { cwd: 'C:\\Users\\jane\\widgets', home: 'C:\\Users\\jane', roots: ['C:\\Users\\jane\\widgets'] }
-  const at = (line: string) => approvalReach(command(line, windows.cwd!), windows).paths
-  assert.deepEqual(at('cat C:\\Users\\jane\\other\\a.txt'), ['C:\\Users\\jane\\other\\a.txt'])
-  assert.deepEqual(at('cat ..\\other\\a.txt c:\\users\\jane\\Widgets\\b'), ['C:\\Users\\jane\\other\\a.txt'])
-  assert.deepEqual(at('echo x > C:\\Temp\\a'), ['C:\\Temp\\a'])
-  assert.deepEqual(at('powershell.exe -Command "cat C:\\Temp\\a"'), ['C:\\Temp\\a'])
+test('in a Windows folder a command line is not read; the folder it runs in, file changes and file tools still are', () => {
+  const windows: ReachGround = { cwd: 'C:\\work\\widgets', home: 'C:\\Users\\jane', roots: ['C:\\work\\widgets'] }
+  const nothing = { paths: [], hosts: [], runsOutside: null }
+  for (const line of [
+    "grep -rn '</Button>' src", 'cat C:\\Users\\jane\\other\\a.txt', 'echo x > C:\\Temp\\a', 'curl https://example.com',
+    'cat /etc/hosts', 'powershell.exe -Command "cat C:\\Temp\\a"', 'bash -lc "cat /etc/hosts"',
+  ]) assert.deepEqual(approvalReach(command(line, windows.cwd!), windows), nothing, line)
+  assert.deepEqual(approvalReach(command('cat a', 'C:\\Temp\\run'), windows), { paths: [], hosts: [], runsOutside: 'C:\\Temp\\run' })
+  const change = { id: 'a', sessionId: 's', requestedAt: 1, type: 'fileChange', options: [], changes: [{ path: '..\\other\\a.txt', kind: { type: 'add' }, diff: '' }] }
+  assert.deepEqual(approvalReach(change as unknown as Approval, windows).paths, ['C:\\work\\other\\a.txt'])
+  const read = { id: 'a', sessionId: 's', requestedAt: 1, type: 'permission', summary: 'Read a', options: [] }
+  const item = { id: 'i', type: 'toolCall', tool: 'Read a', source: { kind: 'builtin' }, args: { file_path: 'c:\\users\\jane\\b' }, status: 'inProgress' }
+  assert.deepEqual(approvalReach(read as unknown as Approval, windows, item as never).paths, ['c:\\users\\jane\\b'])
 })
 
 test('a line over 16,384 characters is not read, and the folder it runs in still is', () => {

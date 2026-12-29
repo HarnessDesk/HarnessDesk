@@ -2387,20 +2387,25 @@ Escape, Tab or a click outside leave it on the picker.
   where the server does, and a link may only be something it was handed. Every
   other program gets no mark whatever its words look like, among them
   `grep`, `sed`, `awk`, `docker`, `gh`, `npm` and `python`. An option the desk
-  does not know the shape of leaves that whole command unmarked. `sudo`, `env`,
+  does not know the shape of leaves that whole command unmarked. In a Windows
+  folder a command line is not read at all, so it names no path and no host;
+  its own folder, file changes and file tools are still marked. Without a
+  scheme, `git` needs `user@` and a host with a dot, and `rsync` and `scp` need
+  `user@` or a dot. `sudo`, `env`,
   a `NAME=` prefix and a shell's `-c` script are looked through. A plain
   `cd folder` moves where later relative paths start; after one that cannot be
-  read for certain, only absolute paths are marked, and a `cd` in a list sent
+  read for certain, or one inside `{ … }` or brackets, only absolute paths are
+  marked, and a `cd` in a list sent
   to the background with `&` moves nothing after it. A word the shell has still
   to work out (`$HOME/x`) is not read, nor is a line over 16,384 characters.
   This machine (`localhost` and names under it, `127.0.0.0/8`, `::1`, `0.0.0.0`) is not the
   network. A host is shown as the URL parser gives it (`xn--` for other
   alphabets), never with a user or password, and an address with an `@` after
   its host is left unmarked; an entry the agent sent that cannot be read so,
-  and may hold a password, shows as **address**. The project is the
+  and may hold a password, or that holds a backslash, shows as **address**. The project is the
   conversation's folder, every checkout of its repository and the folders
-  linked into it. While the desk cannot say which checkouts those are, no path
-  is marked. The last answer for a folder is used while it is asked again.
+  linked into it. Which checkouts those are is asked for each request: path
+  marks come with the answer, and there are none if it fails.
 - A request comes up by itself, and its answers can move, so **an answer takes no
   press of the pointer until it has stood where it is for 0.6 seconds**, counted
   from when it is on the screen. A press already on its way to what stood there,

@@ -9,6 +9,9 @@
  *
  * Why not the phone's readers (`phone-thread.ts`, `phone-redact.ts`): they answer whether every word of a line is
  * understood, and give up on the first redirect. This one reads the part of a line it is certain of.
+ *
+ * A command line in a Windows folder is not read at all: it is another shell's text, and reading it as this one marked
+ * things it never named. The folder it runs in, a file change and a file tool are still placed.
  */
 
 import type { Approval } from './approval.js'
@@ -150,7 +153,7 @@ const closing = (line: string, from: number, tick: boolean): number => {
 }
 
 /** A line's simple commands, in one pass. What a substitution or a here-document holds is left out. */
-const commandsOf = (line: string, windows: boolean): Command[] => {
+const commandsOf = (line: string): Command[] => {
   const commands: Command[] = []
   const ends: { end: string; indented: boolean }[] = []
   let words: Word[] = [], files: Word[] = [], before = '', nested = false
@@ -181,13 +184,13 @@ const commandsOf = (line: string, windows: boolean): Command[] => {
   for (let at = 0; at < line.length; at++) {
     const char = line[at]!, following = line[at + 1]
     if (quote === "'") { if (char === "'") quote = ''; else put(char); continue }
-    if (char === '\\' && !windows) {
+    if (char === '\\') {
       if (following === undefined) continue
       if (quote === '"' && !'$`"\\\n'.includes(following)) put(char)
       else { if (following !== '\n') { literal ||= text === ''; put(following) } at++ }
       continue
     }
-    if (((char === '$' || (!quote && (char === '<' || char === '>'))) && following === '(') || (char === '`' && !windows)) {
+    if (((char === '$' || (!quote && (char === '<' || char === '>'))) && following === '(') || char === '`') {
       const tick = char === '`', end = closing(line, at + (tick ? 1 : 2), tick)
       unknown()
       if (end < 0) break
@@ -198,7 +201,7 @@ const commandsOf = (line: string, windows: boolean): Command[] => {
     if (char === '$' && following === "'" && !quote) break
     if (char === '$') { unknown(); continue }
     if (quote) { if (char === quote) quote = ''; else put(char); continue }
-    if (char === '"' || (char === "'" && !windows)) { literal ||= text === ''; quote = char; started = true; continue }
+    if (char === '"' || char === "'") { literal ||= text === ''; quote = char; started = true; continue }
     if (char === ' ' || char === '\t' || char === '\r') { word(); continue }
     if (char === '#' && !started) {
       const stop = line.indexOf('\n', at)
@@ -305,14 +308,16 @@ const addressIn = (word: Word | undefined): string | null => {
 }
 
 /**
- * `user@host:path` or `host:path`, the form `scp`, `rsync` and `git` take. For `git` the user is needed and the host's
- * last part must hold a letter: `main:main` and `release@1.2:release` are refspecs.
+ * `user@host:path` or `host:path`, the form `scp`, `rsync` and `git` take. For `git` it needs a user, and a host with a
+ * dot whose last part holds a letter: `main:main`, `deploy@prod:main` and `release@v1.2:release` may be refspecs. For
+ * `rsync` and `scp` it needs a user or a dot: `www:www` is an owner and a group.
  */
 const remote = (word: Word, git: boolean, found: Found): void => {
   const text = addressIn(word)
   const parts = text === null ? null : /^([\w.-]+@)?([\w.-]{2,}):(?!\/\/)(.*)$/.exec(text)
   if (!parts || parts[3]!.includes('@')) return
-  if (!git || parts[1] && /[a-z][^.]*$/i.test(parts[2]!)) host(found, parts[2]!)
+  const [, user, name] = parts
+  if (git ? user && /\.[^.]*[a-z][^.]*$/i.test(name!) : user || name!.includes('.')) host(found, name!)
 }
 
 const addressesOf = (program: string, args: readonly Word[], found: Found): void => {
@@ -363,23 +368,19 @@ const programOf = (words: readonly Word[]): { program: string; args: readonly Wo
     if (open >= 0) return null
     if (text === 'sudo' || text === 'env') { wrapper = text; continue }
     // A program by another path only shares the name.
-    const program = /^(?:\/(?:usr\/(?:local\/)?)?s?bin\/|\/opt\/homebrew\/bin\/)?([\w.-]+?)(?:\.exe)?$/i.exec(text)?.[1]
+    const program = /^(?:\/(?:usr\/(?:local\/)?)?s?bin\/|\/opt\/homebrew\/bin\/)?([\w.-]+)$/.exec(text)?.[1]
     return program ? { program, args: words.slice(at + 1) } : null
   }
   return null
 }
 
 /** The script a shell was handed with `-c`. */
-const scriptOf = (program: string, args: readonly Word[]): { script: string; windows: boolean } | null => {
-  const windows = /^(?:powershell|pwsh|cmd)$/i.test(program)
-  if (!windows && !/^(?:ba|z|k|da|fi)?sh$/.test(program)) return null
+const scriptOf = (program: string, args: readonly Word[]): string | null => {
+  if (!/^(?:ba|z|k|da|fi)?sh$/.test(program)) return null
   for (let at = 0; at < args.length; at++) {
     const option = args[at]!.text.toLowerCase()
-    if (windows) {
-      if (option === '-command' || option === '-c' || option === '/c') return { script: args.slice(at + 1).map(one => one.text).join(' '), windows }
-      if (!/^[-/]/.test(option)) return null
-    } else if (/^-[a-z]*c[a-z]*$/.test(option)) return args[at + 1] ? { script: args[at + 1]!.text, windows } : null
-    else if (!/^(?:-[a-z]+|--(?:login|norc|noprofile|posix))$/.test(option)) return null
+    if (/^-[a-z]*c[a-z]*$/.test(option)) return args[at + 1]?.text ?? null
+    if (!/^(?:-[a-z]+|--(?:login|norc|noprofile|posix))$/.test(option)) return null
   }
   return null
 }
@@ -388,7 +389,7 @@ const scriptOf = (program: string, args: readonly Word[]): { script: string; win
 const KEYWORDS = new Set(['if', 'then', 'else', 'elif', 'fi', 'for', 'while', 'until', 'do', 'done', 'case', 'esac', 'function', '{', '}', '!'])
 const PLAIN = new Set(['', ';', '\n', '&&'])
 
-const readLine = (line: string, start: string | null, ground: ReachGround, windows: boolean, found: Found, depth: number): void => {
+const readLine = (line: string, start: string | null, ground: ReachGround, found: Found, depth: number): void => {
   if (line.length > LINE_LIMIT) return
   // Where a relative path starts; null once that is not certain.
   let folder = start, tangled = false, moved = false, conditional = false
@@ -398,11 +399,11 @@ const readLine = (line: string, start: string | null, ground: ReachGround, windo
     if (word.open >= 0 || word.text.includes('://')) return
     let { text } = word
     // A pattern names no one file: the folder written before it is what is certain.
-    if (word.glob >= 0) text = text.slice(0, Math.max(text.lastIndexOf('/', word.glob), windows ? text.lastIndexOf('\\', word.glob) : -1) + 1) || '.'
+    if (word.glob >= 0) text = text.slice(0, text.lastIndexOf('/', word.glob) + 1) || '.'
     const path = outside(text, folder, ground)
     if (path !== null) found.paths.add(path)
   }
-  for (const { words, files, before, after, nested } of commandsOf(line, windows)) {
+  for (const { words, files, before, after, nested } of commandsOf(line)) {
     if (before === ';' || before === '\n' || before === '&') {
       // A list ended by `&` ran in a shell of its own: what it moved, it moved there alone.
       if (before === '&') folder = began
@@ -414,8 +415,7 @@ const readLine = (line: string, start: string | null, ground: ReachGround, windo
     tangled ||= nested || KEYWORDS.has(words[0]?.text ?? '')
     files.forEach(name)
     const read = programOf(words)
-    if (!read) continue
-    const { program, args } = read
+    const { program, args } = read ?? { program: '', args: [] }
     if (program === 'cd' || program === 'pushd' || program === 'popd') {
       const target = program === 'cd' && args.length <= 1 ? args[0] ?? { text: '~', open: -1, glob: -1 } : null
       const certain = target !== null && !tangled && target.open < 0 && target.glob < 0 && !target.text.startsWith('-') && PLAIN.has(before) && PLAIN.has(after)
@@ -424,10 +424,11 @@ const readLine = (line: string, start: string | null, ground: ReachGround, windo
       conditional ||= before === '&&'
       continue
     }
-    // Something else that moves the shell, or may: `then cd x`, `builtin cd x`, a sourced script.
+    // Something else that moves the shell, or may: `{ cd x`, `then cd x`, `builtin cd x`, a sourced script.
     if (/^(?:eval|source|\.)$/.test(program) || words.some(one => one.text === 'cd')) folder = null
+    if (!read) continue
     const wrapped = depth < 4 ? scriptOf(program, args) : null
-    if (wrapped) readLine(wrapped.script, folder, ground, windows || wrapped.windows, found, depth + 1)
+    if (wrapped !== null) readLine(wrapped, folder, ground, found, depth + 1)
     const options = Object.hasOwn(FILE_PROGRAMS, program) ? FILE_PROGRAMS[program]! : null
     if (!options) { addressesOf(program, args, found); continue }
     // `chmod` and `chown` take a mode or an owner first; `--reference` takes its place, so nothing can be told.
@@ -475,7 +476,9 @@ export const approvalReach = (approval: Approval, ground: ReachGround, item?: Ag
   }
   // A request that does not say where it runs gives a relative path nowhere to start.
   const runsIn = ('cwd' in approval ? approval.cwd : null) || null
-  const command = (line: string, from: string | null): void => readLine(line, from, ground, isWindows(from ?? ground.cwd), found, 0)
+  const command = (line: string, from: string | null): void => {
+    if (!isWindows(from ?? ground.cwd)) readLine(line, from, ground, found, 0)
+  }
   const change = (one: { readonly path: string; readonly kind: { readonly type: string; readonly movePath?: string | null } }): void => {
     path(one.path)
     if (one.kind.type === 'update' && one.kind.movePath) path(one.kind.movePath)

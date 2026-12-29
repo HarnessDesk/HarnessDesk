@@ -71,9 +71,11 @@ const clean = (entry: string): string => sanitizeText(escapeControls(entry, { ke
 
 /**
  * A network entry an agent sent. One that is an address, or may carry a user, is read as every other address is; where
- * that gives no host, an entry that may hold a password is not shown.
+ * that gives no host, an entry that may hold a password is not shown. Programs disagree about where an entry with a
+ * backslash goes, and what stands before it may be a name and part of a password.
  */
 const sentHost = (entry: string): string => {
+  if (entry.includes('\\')) return 'address'
   if (!entry.includes('@') && !entry.includes('://')) return entry
   return hostOf(entry) ?? (entry.includes('@') ? 'address' : entry)
 }

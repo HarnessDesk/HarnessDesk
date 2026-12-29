@@ -1,5 +1,5 @@
-import { useEffect, useRef } from 'react'
-import type { ApprovalId, SessionKey } from '@harnessdesk/protocol'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { Approval, SessionKey } from '@harnessdesk/protocol'
 
 import { conversationFolder } from '../lib/request-reach'
 import { useStore } from './context'
@@ -7,33 +7,33 @@ import type { AppSnapshot } from './snapshot'
 
 interface Ask {
   readonly key: SessionKey
-  readonly approval: { readonly id: ApprovalId }
+  readonly approval: Approval
 }
 
 /**
- * Every checkout of the repository each request's conversation is in. The host is asked once for each request, so a
- * worktree made since the last one counts, and the last answer for the folder stands meanwhile. Null until there has
- * been one: the project is then not known, and a card marks no path.
+ * Every checkout of the repository each request's conversation is in, as the host answers that request's own question.
+ * Nothing is remembered between requests, so a checkout made since the last one is never missed. Null until the answer,
+ * and when the question fails: the project is then not known, and a card marks no path.
  */
 export const useProjectCheckouts = (
-  snapshot: Pick<AppSnapshot, 'sessions' | 'history' | 'historyIdentity' | 'workspaces' | 'home' | 'projectCheckouts'>,
+  snapshot: Pick<AppSnapshot, 'sessions' | 'history' | 'historyIdentity' | 'workspaces' | 'home'>,
   asks: readonly Ask[],
 ): ((ask: Ask) => readonly string[] | null) => {
   const store = useStore()
-  const asked = useRef(new Set<string>())
+  const [answers, setAnswers] = useState<ReadonlyMap<Approval, readonly string[] | null>>(new Map())
+  const asked = useRef(new WeakSet<Approval>())
 
   useEffect(() => {
-    for (const ask of asks) {
-      const folder = conversationFolder(snapshot, ask.key)
-      const name = JSON.stringify([ask.key, ask.approval.id, folder])
-      if (folder === null || asked.current.has(name)) continue
-      asked.current.add(name)
-      void Promise.resolve().then(() => store.checkoutsOf(folder)).catch(() => {})
+    for (const { key, approval } of asks) {
+      const folder = conversationFolder(snapshot, key)
+      if (folder === null || asked.current.has(approval)) continue
+      asked.current.add(approval)
+      void Promise.resolve()
+        .then(() => store.checkoutsOf(folder))
+        .catch(() => null)
+        .then(listed => setAnswers(before => new Map(before).set(approval, listed ?? null)))
     }
   })
 
-  return ask => {
-    const folder = conversationFolder(snapshot, ask.key)
-    return (folder === null ? undefined : snapshot.projectCheckouts.get(folder)) ?? null
-  }
+  return useCallback((ask: Ask) => answers.get(ask.approval) ?? null, [answers])
 }
