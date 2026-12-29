@@ -1810,7 +1810,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     budget: optionalNullable(planBudgetInputValidator),
   }),
   'runtime/options': shape({ runtime: isString }),
-  'runtime/refreshCatalog': shape({ runtime: isString, background: optional(isBoolean) }),
+  'runtime/refreshCatalog': shape({ runtime: isString, background: optional(isBoolean), anyway: optional(isBoolean) }),
   'runtime/sessionDefaults': shape({
     runtime: isString,
     cwd: optional(isString),

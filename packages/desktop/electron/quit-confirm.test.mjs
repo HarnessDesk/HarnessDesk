@@ -47,6 +47,37 @@ test('it promises the Inbox only for a message the desk could save', () => {
   assert.deepEqual(quitPrompt(3, 1, false).detail, quitPrompt(3).detail)
 })
 
+test('background work is named, and not said to be continued', () => {
+  const server = { chats: 1, work: '“npm run dev”', several: false }, both = { chats: 2, work: '“npm run dev” and “Explore”', several: true }
+  const words = (...facts) => { const { message, detail } = quitPrompt(...facts); return [message, detail] }
+  assert.deepEqual(words(1, 0, true, server), ['“npm run dev” is still running.', 'It stops when HarnessDesk quits.'])
+  assert.deepEqual(words(2, 0, true, both), ['“npm run dev” and “Explore” are still running.', 'They stop when HarnessDesk quits.'])
+  assert.deepEqual([quitPrompt(1, 0, true, server).buttons, quitPrompt(1, 0, true, server).defaultId], [['Quit', 'Cancel'], 1])
+  const goesOn = 'Quitting stops it. You can continue it when HarnessDesk opens again, but a message still being sent may be lost.'
+  assert.deepEqual(words(2, 0, true, server), ['A conversation is still working.', `${goesOn} “npm run dev” will not go on.`])
+  assert.deepEqual(words(1, 0, true, { ...server, chats: 0 }), ['A conversation is still working.', `${goesOn} “npm run dev” will not go on.`], 'one chat with both')
+  assert.deepEqual(words(3, 1, true, server), ['2 conversations are still working.', 'Quitting stops them. You can continue them when HarnessDesk opens again, but a message still being sent may be lost. The first message of a new chat will be in the Inbox. “npm run dev” will not go on.'])
+  assert.deepEqual(words(2, 1, true, server), ['A new chat is still starting.', 'Quitting stops it. Its message will be in the Inbox when HarnessDesk opens again. “npm run dev” will not go on.'])
+})
+
+test('Quit and Restart to Update both name background work, and a quit that lets it finish does not', async () => {
+  const left = { chats: 1, work: '“npm run dev”', several: false }
+  const make = (options) => {
+    const app = new EventEmitter(), prompts = []
+    app.quit = () => {}
+    const confirmation = attachQuitConfirmation(app, { working: () => 1, left: () => left, ask: async (prompt) => { prompts.push(prompt); return 1 }, ...options })
+    return { app, confirmation, prompts }
+  }
+  const quits = make({}), finishes = make({ working: () => 2, starting: () => 1, finishesInBackground: async () => true })
+  for (const { app } of [quits, finishes]) app.emit('before-quit', { preventDefault() {} })
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  assert.deepEqual(quits.prompts, [quitPrompt(1, 0, true, left)])
+  assert.equal(quits.prompts[0].message, '“npm run dev” is still running.')
+  assert.deepEqual(finishes.prompts, [quitPrompt(1, 1)])
+  await quits.confirmation.askToRestart()
+  assert.deepEqual(quits.prompts.at(-1), { ...quitPrompt(1, 0, true, left), buttons: ['Restart to Update', 'Cancel'] })
+})
+
 /** The handlers in main.mjs's order: the question, then disposal, then the signals. */
 const wire = ({ working = 2, starting = 0, answer = () => Promise.resolve(0), installing = () => false, finishesInBackground } = {}) => {
   const app = new EventEmitter(), signals = new EventEmitter()

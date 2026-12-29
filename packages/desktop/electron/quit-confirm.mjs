@@ -18,10 +18,20 @@ export const shouldConfirmQuit = ({ working, answered = false, fromSignal = fals
 
 /**
  * The message box for a quit over `working` conversations; button 0 quits, button 1 stays. Replies that wait, behind a
- * turn or for a time the person set, are kept, so it names only one on its way to the agent. `starting` of them are new chats whose first message has
- * not left yet. Where the desk has `kept` it, that message waits in the Inbox.
+ * turn or for a time the person set, are kept, so it names only one on its way to the agent. `starting` of them are new
+ * chats whose first message has not left yet. Where the desk has `kept` it, that message waits in the Inbox. `left` is the
+ * background work that cannot be continued as a turn can (`Host.workLeftRunning`): named, and all there is to ask about
+ * when no other chat works.
  */
-export const quitPrompt = (working, starting = 0, kept = true) => {
+export const quitPrompt = (all, starting = 0, kept = true, left = null) => {
+  const working = all - (left?.chats ?? 0)
+  if (left && working <= 0) {
+    return {
+      type: 'warning', buttons: ['Quit', 'Cancel'], defaultId: 1, cancelId: 1,
+      message: `${left.work} ${left.several ? 'are' : 'is'} still running.`,
+      detail: `${left.several ? 'They stop' : 'It stops'} when HarnessDesk quits.`,
+    }
+  }
   const one = working === 1, only = starting > 0 && starting >= working, stops = `Quitting stops ${one ? 'it' : 'them'}`
   return {
     type: 'warning',
@@ -30,10 +40,11 @@ export const quitPrompt = (working, starting = 0, kept = true) => {
     cancelId: 1,
     message: only ? one ? 'A new chat is still starting.' : `${working} new chats are still starting.`
       : one ? 'A conversation is still working.' : `${working} conversations are still working.`,
-    detail: !only ? `${stops}. You can continue ${one ? 'it' : 'them'} when HarnessDesk opens again, but a message still being sent may be lost.${
+    detail: (!only ? `${stops}. You can continue ${one ? 'it' : 'them'} when HarnessDesk opens again, but a message still being sent may be lost.${
         starting > 0 && kept ? ` The first message of ${starting === 1 ? 'a new chat' : 'the new chats'} will be in the Inbox.` : ''}`
       : kept ? `${stops}. ${one ? 'Its message' : 'Their messages'} will be in the Inbox when HarnessDesk opens again.`
-        : `${stops}, and ${one ? 'its message' : 'their messages'} may be lost.`,
+        : `${stops}, and ${one ? 'its message' : 'their messages'} may be lost.`) +
+      (left ? ` ${left.work} will not go on.` : ''),
   }
 }
 
@@ -59,14 +70,14 @@ export const confirmStalledQuit = async (ask, signal) => quitChosen(await ask({
  * from `defaultPrevented`, which disposal sets on every normal quit.
  *
  * `starting` counts the new chats a window is still starting, `startsKept` says
- * whether the desk has saved their messages. A quit that lets
+ * whether the desk has saved their messages, `left` which background work ends for good. A quit that lets
  * the agents finish closes that window all the same, so it asks about those.
  *
  * `onStay` hears of every quit that is not an install's own, and again when the
  * person says no to it: an update still waiting to restart must stay where it is.
  * `askToRestart` puts the same question before an install restarts the app.
  */
-export const attachQuitConfirmation = (app, { working, starting = () => 0, startsKept = () => true, env = {}, ask, installing = () => false, finishesInBackground = async () => false, onStay = () => {} }) => {
+export const attachQuitConfirmation = (app, { working, starting = () => 0, left = () => null, startsKept = () => true, env = {}, ask, installing = () => false, finishesInBackground = async () => false, onStay = () => {} }) => {
   let answered = false, fromSignal = false, asking = false
   app.on('before-quit', (event) => {
     const forInstall = installing()
@@ -92,7 +103,7 @@ export const attachQuitConfirmation = (app, { working, starting = () => 0, start
         asking = false
         return quit()
       }
-      const response = await ask(quitPrompt(count, starts, startsKept()))
+      const response = await ask(quitPrompt(count, starts, startsKept(), background ? null : left()))
       asking = false
       if (quitChosen(response)) quit()
       else onStay()
@@ -119,7 +130,7 @@ export const attachQuitConfirmation = (app, { working, starting = () => 0, start
       // Held like a quit's question, so a quit meanwhile waits for this answer and a signal does not.
       asking = true
       return Promise.resolve()
-        .then(() => ask({ ...quitPrompt(count, starting(), startsKept()), buttons: ['Restart to Update', 'Cancel'] }))
+        .then(() => ask({ ...quitPrompt(count, starting(), startsKept(), left()), buttons: ['Restart to Update', 'Cancel'] }))
         .then(quitChosen)
         .finally(() => { asking = false })
     },

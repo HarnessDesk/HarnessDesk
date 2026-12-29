@@ -936,7 +936,7 @@ const ModelsSection = () => {
               variant="outline"
               disabled={snapshot.catalogRefreshing}
               title="Ask the runtime for its models again"
-              onClick={() => void store.refreshCatalog()}
+              onClick={() => void store.refreshCatalog(undefined, { pressed: true })}
             >
               <RetryIcon size={13} />
               {snapshot.catalogRefreshing ? 'Refreshing…' : 'Refresh'}

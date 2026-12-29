@@ -2788,7 +2788,9 @@ window is still starting, since the window closes: then it asks about those
 chats alone. A new chat started from a phone or a paired browser needs no
 window, so it is finished like any other work. With the switch off, Quit asks
 first if a message is being sent, a new chat's first one included, a turn is
-running, or a background task or a sub-agent goes on after its turn. For a new chat it says that the message will be in the Inbox, unless
+running, or a background task or a sub-agent goes on after its turn. It names
+that work and says that it stops, since only a turn can be continued later. For
+a new chat it says that the message will be in the Inbox, unless
 the desk could not save it. If a single shutdown step runs for more than 30
 seconds, Quit from the app menu, its keyboard shortcut or the menu bar asks
 whether to keep waiting or quit and lose unsaved work. The app menu's Quit is ⌘Q
