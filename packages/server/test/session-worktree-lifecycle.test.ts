@@ -142,6 +142,22 @@ describe('a session worktree removed by hand (#2443)', { concurrency: 4 }, () =>
     assert.equal((await read())?.branchGone, undefined)
   })
 
+  test('Recreate says that something else stands where the worktree was, and leaves it', async t => {
+    const { host, repo, tree, pointer } = await fixture(t)
+    const message = `The worktree cannot be recreated, because something else stands at ${tree.path}. Move it, then try again.`
+    git(repo, 'worktree', 'remove', tree.path)
+    await writeFile(tree.path, 'an ordinary file\n')
+    await assert.rejects(host.call('session/restoreWorktree', pointer), { message })
+    assert.equal(await readFile(tree.path, 'utf8'), 'an ordinary file\n')
+    await rm(tree.path)
+    await mkdir(tree.path)
+    await writeFile(join(tree.path, 'notes.txt'), 'someone else’s\n')
+    await assert.rejects(host.call('session/restoreWorktree', pointer), { message })
+    assert.equal(await readFile(join(tree.path, 'notes.txt'), 'utf8'), 'someone else’s\n')
+    await rm(tree.path, { recursive: true })
+    assert.equal((await host.call('session/restoreWorktree', pointer)).cwd, tree.path)
+  })
+
   test('Recreate reopens ACP in the worktree root when the old subfolder is gone', async t => {
     const { host, repo, tree, pointer, loadedFolders } = await recreateAcpWorktree(t)
     await assert.rejects(host.call('session/resume', { ...pointer, options: { cwd: repo } }), /folder no longer exists/)

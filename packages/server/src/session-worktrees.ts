@@ -801,8 +801,12 @@ export class SessionWorktrees {
       const record = this.index.worktree(runtime, id)
       if (!record) throw new Error('This conversation has no worktree of its own to recreate.')
       if (record.state !== 'removed') await putBackAside(record.path)
-      if (record.state !== 'removed' && await access(record.path).then(() => true, () => false)) {
-        throw new Error('The worktree is already there. Reopen the conversation to carry on.')
+      // `lstat`: a link to nowhere stands there too.
+      if (record.state !== 'removed' && await lstat(record.path).then(() => true, () => false)) {
+        const own = await this.#hasManagedCheckout(record).catch(() => false) &&
+          (!!this.test(runtime, id) || await assertOwnWorktree(record.path, this.#claim(record)).then(() => true, () => false))
+        throw new Error(own ? 'The worktree is already there. Reopen the conversation to carry on.'
+          : `The worktree cannot be recreated, because something else stands at ${record.path}. Move it, then try again.`)
       }
       check()
       await this.#lookForBranch(record)

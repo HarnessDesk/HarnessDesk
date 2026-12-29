@@ -1461,8 +1461,10 @@ undo that removal. The conversation stays under the project it came from, and
 while its branch is recorded it offers **Recreate worktree** in place of the
 composer. Recreate puts the worktree back from the branch, the same way
 Unarchive does, and the conversation carries on there. When the branch was
-deleted outside the app, or the main checkout has it after Bring it back, it says so in
-words, and the copy and Archive stay.
+deleted outside the app too, the notice says that it is gone and offers no
+Recreate; the copy and Archive stay. When the main checkout has the branch after
+Bring it back, or something else now stands where the folder was, Recreate says
+so in words and leaves what is there.
 Archiving it instead records the worktree as removed, so a later Unarchive
 recreates it.
 
