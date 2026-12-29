@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { access, chmod, mkdir, mkdtemp, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { access, chmod, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, delimiter, dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
@@ -162,6 +162,134 @@ describe('a worktree whose folder was deleted without Git', { concurrency: 4 }, 
   })
 })
 
+/** Git's record of the worktree, where HarnessDesk puts one that holds nothing of its own. */
+const recordAside = async (f: Fixture): Promise<string | null> => {
+  const home = join(f.repo, '.git', 'harnessdesk-worktrees')
+  for (const one of await readdir(home).catch(() => [])) if (await exists(join(home, one, basename(f.entry), 'HEAD'))) return join(home, one, basename(f.entry))
+  return null
+}
+
+describe('Git’s record of a worktree whose folder is not there', { concurrency: 4 }, () => {
+  const withLibrary = async (f: Fixture) => {
+    const lib = join(f.root, 'lib'), inner = join(f.tree.path, 'lib')
+    execFileSync('git', ['init', '-q', '-b', 'main', lib])
+    await writeFile(join(lib, 'a.txt'), 'a\n'); git(lib, 'add', '.'); git(lib, 'commit', '-qm', 'Library')
+    git(f.tree.path, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', lib, 'lib'); git(f.tree.path, 'commit', '-qm', 'Use the library')
+    return inner
+  }
+  const holds: Record<string, (f: Fixture) => Promise<{ readonly own: string; readonly there: () => string; readonly is: string }>> = {
+    'a commit in a submodule': async f => {
+      const inner = await withLibrary(f)
+      await writeFile(join(inner, 'a.txt'), 'a day of work\n'); git(inner, 'commit', '-qam', 'A day of work')
+      const id = git(inner, 'rev-parse', 'HEAD')
+      return { own: `commit ${id.slice(0, 10)} in lib`, is: 'commit', there: () => execFileSync('git', [`--git-dir=${join(f.entry, 'modules', 'lib')}`, `--work-tree=${f.root}`, 'cat-file', '-t', id], { encoding: 'utf8' }).trim() }
+    },
+    'staged work in a submodule': async f => {
+      const inner = await withLibrary(f)
+      await writeFile(join(inner, 'b.txt'), 'an afternoon of work\n'); git(inner, 'add', 'b.txt')
+      return { own: 'staged lib/b.txt', is: 'an afternoon of work', there: () => execFileSync('git', [`--git-dir=${join(f.entry, 'modules', 'lib')}`, `--work-tree=${f.root}`, 'show', ':b.txt'], { encoding: 'utf8' }).trim() }
+    },
+    'staged work': async f => {
+      await writeFile(join(f.tree.path, 'essay.md'), 'an afternoon of work\n'); git(f.tree.path, 'add', 'essay.md')
+      return { own: 'staged essay.md', is: 'an afternoon of work', there: () => execFileSync('git', [`--git-dir=${f.entry}`, `--work-tree=${f.root}`, 'show', ':essay.md'], { encoding: 'utf8' }).trim() }
+    },
+  }
+  for (const [what, make] of Object.entries(holds)) test(`${what}: it stays as it is, the chat opens in the main checkout, and Clear names it and waits`, async t => {
+    const f = await fixture(t), { own, there, is } = await make(f)
+    await f.keep()
+    await deleteFolder(f.tree.path)
+    const review = await f.host.call('session/keptWorktreeReview', f.pointer)
+    assert.deepEqual([review.gone, review.own, review.stamp], [true, [own], null])
+    await assert.rejects(f.host.call('session/discardIgnoredWorktree', { ...f.pointer, stamp: 'gone' }), (error: Error) => error.message.includes(own))
+    const { warning } = await f.restore() ?? {}
+    assert.ok(warning?.startsWith('This conversation opens in the main checkout, because ') && warning.includes(own), warning ?? '')
+    assert.equal((await f.row())?.cwd, f.repo)
+    assert.equal(there(), is)
+    assert.equal(await recordAside(f), null)
+  })
+
+  test('a submodule with nothing of its own holds nothing back, nor does a branch that has moved on since', async t => {
+    const f = await fixture(t)
+    await withLibrary(f)
+    await f.keep()
+    await deleteFolder(f.tree.path)
+    git(f.repo, 'update-ref', `refs/heads/${f.tree.branch}`, git(f.repo, 'commit-tree', '-p', f.tree.branch!, '-m', 'Moved on', 'main^{tree}'))
+    assert.deepEqual((await f.host.call('session/keptWorktreeReview', f.pointer)).own, [])
+    assert.equal(await f.restore(), null)
+    assert.equal((await f.row())?.cwd, f.tree.path)
+  })
+
+  test('a folder that was only dragged elsewhere never shares a record with the new worktree, and can be joined to its own again', async t => {
+    const f = await fixture(t), elsewhere = join(f.root, 'dragged')
+    await f.keep()
+    await writeFile(join(f.tree.path, 'draft.txt'), 'a draft\n')
+    await rename(f.tree.path, elsewhere)
+    assert.equal(await f.restore(), null)
+    await isBack(f)
+    assert.throws(() => git(elsewhere, 'status'), 'Git does not take the old folder for the new worktree')
+    git(f.repo, 'worktree', 'prune', '--expire', 'now'); git(f.repo, 'gc', '-q', '--prune=now')
+    assert.throws(() => git(elsewhere, 'status'), 'nor later on')
+    assert.match(await readFile(join(f.entry, 'locked'), 'utf8'), /harnessdesk-worktrees/, 'where the old folder leads, it says where its record is')
+    // As that text says.
+    const aside = await recordAside(f)
+    await rm(f.entry, { recursive: true }); await rename(aside!, f.entry); git(elsewhere, 'worktree', 'repair')
+    assert.match(git(elsewhere, 'status', '--porcelain'), /draft\.txt/)
+    assert.equal(git(f.tree.path, 'status', '--porcelain'), '')
+  })
+
+  test('a record that a crash left without its name gets it back before another worktree is made', async t => {
+    const f = await fixture(t), name = basename(f.entry)
+    await f.keep()
+    await rename(f.tree.path, join(f.root, 'dragged'))
+    await f.restore()
+    // As it is between the two steps.
+    const aside = dirname((await recordAside(f))!)
+    await rename(f.entry, join(aside, '.name'))
+    await deleteFolder(f.tree.path)
+    await f.archive(); await f.restore()
+    assert.deepEqual(await readdir(f.entry), ['locked'])
+    assert.notEqual(git(f.tree.path, 'rev-parse', '--git-dir').split('/').at(-1), name)
+    await rename(f.entry, join(aside, '.name'))
+    const made = await new Worktrees(f.home).create(f.repo, { name: 'Synthetic task' })
+    assert.deepEqual(await readdir(f.entry), ['locked'])
+    assert.notEqual(git(made.path, 'rev-parse', '--git-dir').split('/').at(-1), name)
+  })
+
+  test('one that Git let go of itself does not leave its name to the new worktree either', async t => {
+    const f = await fixture(t), elsewhere = join(f.root, 'dragged')
+    await f.keep()
+    await rename(f.tree.path, elsewhere)
+    git(f.repo, 'worktree', 'prune', '--expire', 'now')
+    assert.equal(await f.restore(), null)
+    assert.equal(git(f.tree.path, 'branch', '--show-current'), f.tree.branch)
+    assert.throws(() => git(elsewhere, 'status'))
+  })
+
+  test('a put-back that Git refuses leaves the record where it was', async t => {
+    const f = await fixture(t)
+    await f.keep()
+    await rename(f.tree.path, join(f.root, 'dragged'))
+    // Another program holds the branch's name in a way that only stops a checkout.
+    await writeFile(join(f.repo, '.git', 'info', 'attributes'), '* filter=broken\n')
+    git(f.repo, 'config', 'filter.broken.smudge', 'false'); git(f.repo, 'config', 'filter.broken.required', 'true')
+    assert.match((await f.restore())?.warning ?? '', /main checkout/)
+    assert.equal(await recordAside(f), null)
+    assert.equal(git(join(f.root, 'dragged'), 'branch', '--show-current'), f.tree.branch)
+  })
+
+  test('a folder that Git knows at another place is not gone', async t => {
+    const f = await fixture(t), moved = join(f.root, 'moved')
+    await f.keep()
+    git(f.repo, 'worktree', 'move', f.tree.path, moved)
+    const review = await f.host.call('session/keptWorktreeReview', f.pointer)
+    assert.equal(review.gone, undefined); assert.equal(review.stamp, null); assert.ok(review.unread?.includes(moved), review.unread ?? '')
+    await assert.rejects(f.host.call('session/discardIgnoredWorktree', { ...f.pointer, stamp: 'gone' }), (error: Error) => error.message.includes(moved))
+    assert.equal((await f.host.call('storage/kept', {})).length, 1)
+    assert.ok((await f.restore())?.warning?.includes(moved))
+    assert.equal(git(moved, 'branch', '--show-current'), f.tree.branch)
+  })
+})
+
 describe('the main checkout is on the branch after Bring it back', () => {
   for (const verb of ['Recreate', 'Restore'] as const) test(`${verb} opens the chat there`, async t => {
     const f = await fixture(t), said = `Its branch ${f.tree.branch} is checked out in the main checkout, so this conversation opens there.`
@@ -194,8 +322,8 @@ describe('a kept worktree whose folder is gone', { concurrency: 4 }, () => {
         assert.deepEqual(await f.host.call('session/discardWorktree', { ...f.pointer, stamp: preview.stamp }), { discarded: true })
       }
       assert.deepEqual(await f.host.call('storage/kept', {}), [])
-      assert.equal(await exists(f.entry), false)
-      assert.deepEqual((await readdir(join(f.repo, '.git'))).filter(name => name.startsWith('hd-')), [])
+      assert.doesNotMatch(git(f.repo, 'worktree', 'list'), /synthetic-task/)
+      assert.ok(await recordAside(f), 'Git’s record of it is put aside whole')
       f.untouched()
       // It is an archived chat like any other, so Restore makes the worktree again.
       assert.equal(await f.restore(), null)

@@ -1366,10 +1366,15 @@ opens it too, and so does a notice after the next start. Until the place is free
 Restore opens the conversation in the main checkout; after that it puts the folder back first.
 
 A kept worktree whose folder was deleted without Git says **Folder is gone**, and
-**Clear** takes it off the list. That drops Git's entry for this one worktree and
-nothing else; the branch is kept. While a commit is named nowhere but in that entry, the
-row names it and Clear waits until you put a branch on it. When the folder may only be
-out of reach (its disk, a folder that cannot be read, a lock), the row says that and stays.
+**Clear** takes it off the list; the branch is kept. Git's record of the worktree is not deleted:
+it is put aside whole, in `harnessdesk-worktrees` in the project's Git folder. If the
+folder turns up again, it is no repository until that record is put back; the file
+`locked` in the folder of its name in Git's `worktrees` says how. While something is only in
+that record (a commit on no branch, a commit or staged file of a submodule, a staged file), it
+stays where it is, the row names what is there and Clear waits; Restore names it too
+and opens the conversation in the main checkout. When the folder may only be
+out of reach (its disk, a folder that cannot be read, a lock), or Git knows it at another
+place where it stands, the row says that and stays.
 
 A file that Git calls clean is still named when a checkout would write it another
 way, such as a notebook whose results a filter keeps out of the commits. So is a

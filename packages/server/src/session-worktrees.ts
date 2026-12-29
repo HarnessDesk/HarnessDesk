@@ -16,7 +16,7 @@ import type { RunsHere } from './still-running.js'
 import { access, lstat, realpath, stat } from './plain-fs.js'
 import { worstFirst } from './worktree-output.js'
 import { HistoryUnread, worktreeEntryOf, type Checkout } from './worktree-entry.js'
-import { forgetGoneWorktree, goneWorktree, WorktreeStaysAway } from './worktree-gone.js'
+import { forgetGoneWorktree, goneWorktree, onlyInRecord, ownOf, WorktreeStaysAway } from './worktree-gone.js'
 import { assertNoOtherDisk } from './worktree-mounts.js'
 import { putBackAside, setAsideOf, WorktreeAsideError } from './worktree-removal.js'
 
@@ -712,7 +712,8 @@ export class SessionWorktrees {
       check()
     } else {
       // Git makes nothing at a path it still has an entry for, nor gives the branch of one to another.
-      if (!await forgetGoneWorktree(record.path, this.#claim(record), { toPutBack: true, ready: check })) throw new WorktreeStaysAway(`something else stands at ${record.path}`)
+      const takeBack = await forgetGoneWorktree(record.path, this.#claim(record), { toPutBack: true, dropped: record.state !== 'removed', ready: check })
+      if (!takeBack) throw new WorktreeStaysAway(`something else stands at ${record.path}`)
       check()
       const warning = await this.#noneToMake(record)
       check()
@@ -722,7 +723,11 @@ export class SessionWorktrees {
         this.#inMain.set(nameOf(record), warning)
         return { cwd: record.root, warning }
       }
-      await restore(record.root, record.path, record.branch!, this.stateDir)
+      await restore(record.root, record.path, record.branch!, this.stateDir).catch(async (error: unknown) => {
+        // Nothing was made, so everything is as it was.
+        if (!await lstat(record.path).then(() => true, () => false)) takeBack()
+        throw error
+      })
       check()
     }
     const old = this.index.get(runtime, id)?.cwd ?? record.path
@@ -889,10 +894,9 @@ export class SessionWorktrees {
     try {
       const gone = await goneWorktree(record.path, this.#folderClaim(record))
       if (!gone) return null
-      const { commit, commits } = gone
       // The commit it was at is said by itself, as for any other.
-      const own = commits.filter(id => commit?.on || id !== commit?.id).map(id => `commit ${id}`)
-      return { ...facts, gone: true as const, own: own.slice(0, OWN_SHOWN), ownCount: own.length, detached: !!commit, ...(commit ? { commit } : {}), stamp: commits.length ? null : GONE }
+      const { commit, own } = gone
+      return { ...facts, gone: true as const, own: own.slice(0, OWN_SHOWN), ownCount: own.length, detached: !!commit, ...(commit ? { commit } : {}), stamp: ownOf(gone).length ? null : GONE }
     } catch (error) {
       if (!(error instanceof WorktreeStaysAway)) throw error
       return { ...facts, unread: error.because }
@@ -907,7 +911,7 @@ export class SessionWorktrees {
       assertUnused(record.path)
     } }).catch((error: unknown) => { throw error instanceof WorktreeStaysAway ? new Error(`The worktree stays in the list, because ${error.because}.`, { cause: error }) : error })
     if (went) this.index.worktreeState(record.path, 'removed')
-    return went
+    return went !== false
   }
 
   discardIgnored(runtime: RuntimeId, id: SessionId, stamp: string): Promise<void> {
@@ -950,7 +954,7 @@ export class SessionWorktrees {
     await assertOwnWorktree(record.path, this.#claim(record))
     const gone = await this.#goneFacts(record)
     if (gone) {
-      if (!gone.stamp) throw new Error(`The worktree stays in the list, because ${gone.unread ?? `only Git’s record of it has ${[...gone.own, ...gone.commit && !gone.commit.on ? [`commit ${gone.commit.id}`] : []].join(', ')}`}.`)
+      if (!gone.stamp) throw new Error(`The worktree stays in the list, because ${gone.unread ?? onlyInRecord(ownOf(gone))}.`)
       const stamp = randomUUID()
       this.#previews.set(JSON.stringify([record.runtime, record.id]), { path: record.path, inventory: GONE, commits: '', partlyInGit: undefined, commit: null, stamp })
       return { changes: NOTHING, stamp, holdsRepository: false, gone: true, ...(gone.commit ? { commit: gone.commit } : {}) }

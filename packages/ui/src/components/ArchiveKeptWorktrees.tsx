@@ -19,6 +19,11 @@ const PATIENCE_MS = 5_000
 const FIRST = 2
 /** How often the desk is asked which of them are in use. It knows without looking into a folder. */
 const IN_USE_MS = 2_000
+/** What Clear waits for: a commit of the project can be kept by a branch, and the rest is only named. */
+const clearWaits = ({ own, commit }: Review): string => {
+  const only = [...commit && !commit.on ? [`commit ${commit.id}`] : [], ...own]
+  return only.every(name => /^commit \S+$/.test(name)) ? `Put a branch on ${only.join(', ')} first` : `Only Git’s record of it has ${only.join(', ')}`
+}
 /** Why one stays, in the words of a count: `5 with an .env`. */
 const usedFor = (runs: Review['usedBy'][number]['runs']): string => !runs ? 'in use' : runs.kind === 'waits' ? 'waiting for your answer' : runs.kind === 'later' ? 'with a message set for later' : 'still running'
 const staysFor = (review: Review | null): string => !review ? 'that could not be read' : review.usedBy.length ? usedFor(review.usedBy[0]!.runs)
@@ -340,7 +345,7 @@ export const ArchiveKeptWorktrees = ({ sessions, active, arrive, onReview, onDis
                 : closes ? <Button variant="outline" size="sm" focusableWhenDisabled disabled={ending.has(path)}
                   onClick={() => void stopUse(row, { ...pointerOf(summary), title: labelOf(summary) }, true)}>{ending.has(path) ? 'Closing…' : closes.goes ? 'Close terminal and discard' : 'Close terminal'}</Button>
                 : review?.gone ? <Button variant="outline" size="sm" aria-label={`Clear ${label} worktree`} focusableWhenDisabled disabled={!review.stamp || ending.has(path)}
-                  title={review.stamp ? review.commit ? staysOn(review.commit) : 'Its branch is kept.' : `Put a branch on ${[...review.own, ...review.commit && !review.commit.on ? [`commit ${review.commit.id}`] : []].join(', ')} first`}
+                  title={review.stamp ? review.commit ? staysOn(review.commit) : 'Its branch is kept.' : clearWaits(review)}
                   onClick={() => void clear(row, review)}>Clear</Button>
                 : review !== undefined && <Button variant="outline" size="sm" aria-label={`Review ${label} worktree`}
                   disabled={held.has(path)} onClick={() => onReview(summary)}>Review</Button>}

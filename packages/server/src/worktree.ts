@@ -21,7 +21,7 @@ import { mergeBack, mergeState } from './merge-back.js'
 import { pathWithin, samePath, worktreePathKey } from './path-identity.js'
 import { access, existsSync, lstat, lstatSync, readdir, readFile, readFileSync, realpath, realpathNativeSync, rm, rmdir, stat } from './plain-fs.js'
 import { CHECKOUT_TIMEOUT_MS, gitLink, HistoryUnread, MARK, markIn, worktreeEntryOf, type Checkout } from './worktree-entry.js'
-import { WorktreeStaysAway } from './worktree-gone.js'
+import { finishAside, WorktreeStaysAway } from './worktree-gone.js'
 import { cutOffContents, worktreeContents, WorktreeHeldError, worktreeLook, whyKept, type WorktreeContents, type WorktreeLook } from './worktree-contents.js'
 import { worstFirst } from './worktree-output.js'
 import { prepareRemoval } from './worktree-removal.js'
@@ -736,6 +736,7 @@ export const create = async (
     }
     const path = join(home, slug)
     const branch = `${SESSION_BRANCH_PREFIX}${slug}`
+    await readyToAdd(main)
     options.beforeAdd?.()
     // The branch first, by a write that refuses an existing one: what this start may take away again is only
     // the branch it made, never one another program made under the same name a moment before.
@@ -780,6 +781,12 @@ export const create = async (
     throw notMade(error)
   }
   return { path, branch, head: (await git(path, ['rev-parse', 'HEAD'])).trim(), isMain: false, managed: true }
+}
+
+/** To be asked before Git names the record of a new worktree: the names that stay taken are. */
+export const readyToAdd = async (main: string): Promise<void> => {
+  const common = await commonDir(main).catch(() => null)
+  if (common) await finishAside(common)
 }
 
 /** Where a managed worktree's branch records the branch it was cut from, beside its upstream. */
@@ -920,6 +927,7 @@ export const createDetached = async (
     const target = await automaticCheckout(main, options.at, { signal: options.signal })
     existed = await stat(path).then(() => true, () => false)
     if (existed) throw new Error('The worktree path is occupied.')
+    await readyToAdd(main)
     const lock = options.runCheck ? ['--lock', '--reason', runCheckLock(path, target.at)] : []
     await execute('git', ['-C', main, ...target.config, ...await gitCommandsOff(main), 'worktree', 'add', '--quiet', '--no-checkout', '--detach', ...lock, path, target.at], {
       timeout, maxBuffer: 8 * 1024 * 1024, ...(options.signal ? { signal: options.signal } : {}),

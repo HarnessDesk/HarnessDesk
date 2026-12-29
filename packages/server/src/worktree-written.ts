@@ -237,6 +237,29 @@ export const looseCommit = async (git: CheckoutReader, disk: Disk): Promise<Work
   return { id: shortCommit(commit), ...(on ? { on } : {}), ...(kind === 'tags' ? { tag: true as const } : {}) }
 }
 
+/** The commits of a repository of its own, such as a submodule's, that are on no branch it fetched. */
+export const unpushedCommits = async (git: CheckoutReader, disk: Disk): Promise<string[]> => {
+  const head = await loggedIn(join(git.gitDir, 'logs', 'HEAD'), 'a submodule of it', disk)
+  const logs = await Promise.all((await ownRefs(join(git.gitDir, 'logs', 'refs'), disk)).map(log => textAt(log, disk)))
+  const logged = new Set([...head, ...logs.flatMap(text => text.split('\n').flatMap(line => /^(\S+) (\S+) /.exec(line)?.slice(1) ?? [])).filter(isCommit)])
+  return (await git.run(['rev-list', '--ignore-missing', `--max-count=${COMMITS_NAMED}`, 'HEAD', '--branches', '--not', '--remotes', '--not', '--stdin'], [...logged].map(id => `${id}\n`).join(''))).split('\n').filter(Boolean)
+}
+
+/**
+ * The staged files whose content no commit has at their path: neither the one
+ * the worktree is at, nor the one it was last seen at, for a branch that has
+ * moved on since. Without an index nothing was ever staged.
+ */
+export const stagedOnly = async (git: CheckoutReader, disk: Disk): Promise<string[]> => {
+  if (!await disk(() => lstat(join(git.gitDir, 'index'))).then(() => true, (error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return false; throw error })) return []
+  const against = async (commit: string) => new Set((await git.run(['diff-index', '--cached', '--name-only', '--no-renames', '-z', commit, '--'])).split('\0').filter(Boolean))
+  const last = (await textAt(join(git.gitDir, 'logs', 'HEAD'), disk)).trimEnd().split('\n').at(-1)?.split(' ')[1]
+  const seen = last && isCommit(last) ? await against(last) : null
+  if (seen && !seen.size) return []
+  const now = await against('HEAD').catch((error: unknown) => { if (seen) return seen; throw error }) // Its branch may be gone.
+  return [...now].filter(file => !seen || seen.has(file)).sort()
+}
+
 /** The commits only a branch's own history names. `common` is the repository's own Git folder. */
 export const unnamedOnBranch = async (git: CheckoutReader, common: string, branch: string): Promise<string[]> =>
   unnamedOf(git, [...await loggedIn(join(common, 'logs', 'refs', 'heads', branch), 'the branch', read => read())], [])

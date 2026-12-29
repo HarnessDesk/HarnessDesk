@@ -520,6 +520,9 @@
   color: var(--hd-muted-foreground);
 }
 
+/* A field that follows a section stands as far from it as the next section does. */
+[data-slot='section'] + .search { margin-top: var(--hd-space-8); }
+
 .search > svg {
   position: absolute;
   left: var(--hd-space-2-5);

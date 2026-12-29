@@ -12,7 +12,7 @@ import { isRevisionName } from './git-revision.js'
 
 import type { GitWorktree, GitWorktreeCheckout, GitWorktreeInventory } from '@harnessdesk/protocol'
 
-import { assertGitWouldRemove, assertHead, assertWorktreeInPlace, changes, mainEntryFolder, partlyInGitAt, readGitWorktreeList, repositoryRoot, unretainedWorktreeHeads, worktreeHome, WorktreeDirtyError, WorktreePartlyInGitError, samePath, worktreeRemovalBlock } from './worktree.js'
+import { assertGitWouldRemove, assertHead, assertWorktreeInPlace, changes, mainEntryFolder, partlyInGitAt, readGitWorktreeList, readyToAdd, repositoryRoot, unretainedWorktreeHeads, worktreeHome, WorktreeDirtyError, WorktreePartlyInGitError, samePath, worktreeRemovalBlock } from './worktree.js'
 
 import { gitReason } from './git-reason.js'
 import { worktreeEntryOf, type Checkout } from './worktree-entry.js'
@@ -832,6 +832,7 @@ export const add = async (
   if (!samePath(await canonicalDestination(target), target)) {
     throw new Error(`${target} moved while it was being checked; nothing was created.`)
   }
+  await readyToAdd(root)
   try {
     await personGit(root, args, SLOW)
   } catch (error) {

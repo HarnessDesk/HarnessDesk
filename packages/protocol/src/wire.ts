@@ -2393,7 +2393,7 @@ export interface HostMethods {
       readonly otherDisk?: true
       /** Where the folder stands instead, when it could not be put back at its own path. */
       readonly aside?: string
-      /** Its folder is gone. `own` names the commits only Git's record of it has; without any, its stamp takes it off the list. */
+      /** Its folder is not there. `own` names what only Git's record of it has (commits, staged files, both also of a submodule); without any, its stamp takes it off the list. */
       readonly gone?: true
       readonly holdsRepository: boolean
       readonly detached: boolean

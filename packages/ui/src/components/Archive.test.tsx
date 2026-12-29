@@ -347,6 +347,13 @@ it('a worktree whose folder is gone stays while only Git’s record of it has a 
   expect(request.mock.calls.some(([method]) => method === 'session/discardIgnoredWorktree')).toBe(false)
 })
 
+it('Clear names staged work and a submodule’s commit that only Git’s record has, and waits', async () => {
+  const row = { ...summary('away', 'fake'), worktree: { path: '/synthetic/worktrees/away', branch: 'harnessdesk/away', state: 'kept' as const } }
+  await mount([runtime('fake', 'Demo Agent')], { fake: [row] }, {}, async () => ({ modified: false, holdsRepository: false, detached: false, own: ['commit 0123456789 in lib', 'staged notes.md'], ownCount: 2, gone: true, stamp: null }))
+  expect(button('Clear')!.getAttribute('aria-disabled')).toBe('true')
+  expect(button('Clear')!.title).toBe('Only Git’s record of it has commit 0123456789 in lib, staged notes.md')
+})
+
 it('the Discard question says that the folder is gone already, and clears it', async () => {
   const row = { ...summary('kept', 'fake'), worktree: { path: '/synthetic/worktrees/task', branch: 'harnessdesk/task', state: 'kept' as const } }
   const { request } = await mount([runtime('fake', 'Demo Agent')], { fake: [row] })

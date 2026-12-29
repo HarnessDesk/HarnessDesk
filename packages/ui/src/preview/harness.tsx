@@ -2549,7 +2549,8 @@ class PreviewStore {
       if (method === 'storage/kept') return []
       if (method === 'session/keptWorktreesInUse') return []
       const folderGone = new URLSearchParams(location.search).has('gone')
-      if (method === 'session/keptWorktreeReview') return folderGone ? { modified: false, own: [], ownCount: 0, holdsRepository: false, detached: false, usedBy: [], gone: true, stamp: 'gone' } : {
+      const goneHolds = new URLSearchParams(location.search).get('gone') === 'holds' ? ['commit 3929aa7e28 in lib', 'staged notes.md'] : []
+      if (method === 'session/keptWorktreeReview') return folderGone ? { modified: false, own: goneHolds, ownCount: goneHolds.length, holdsRepository: false, detached: false, usedBy: [], gone: true, stamp: goneHolds.length ? null : 'gone' } : {
         modified: true, own: ['src/settings.ts', 'notes.txt', '.env'], ownCount: 3, holdsRepository: true, detached: false, usedBy: [], stamp: null,
       }
       if (method === 'session/worktreePreview') return folderGone ? { changes: { modified: 0, untracked: 0, unpushedCommits: 0, files: [], ignored: [], ignoredCount: 0 }, stamp: 'gone', holdsRepository: false, gone: true } : { changes: {

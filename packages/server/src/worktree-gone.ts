@@ -1,25 +1,34 @@
 import { randomBytes } from 'node:crypto'
-import { basename, dirname, join } from 'node:path'
+import { mkdirSync } from 'node:fs'
+import { mkdir } from 'node:fs/promises'
+import { basename, dirname, join, relative } from 'node:path'
 
 import type { WorktreeCommit } from '@harnessdesk/protocol'
 
 import { errnoOf } from './errno.js'
 import { withGitMutation } from './git-mutation.js'
 import { commonDir } from './git-ops.js'
-import { readCheckout } from './git-read.js'
+import { readCheckout, type CheckoutReader } from './git-read.js'
 import { canonicalPlace, samePath } from './path-identity.js'
-import { existsSync, lstat, lstatSync, readdir, readFile, renameSync, rm, stat } from './plain-fs.js'
+import { existsSync, lstat, lstatSync, readdir, readFile, renameSync, rmSync, stat, writeFileSync } from './plain-fs.js'
 import { CHECKOUT_TIMEOUT_MS, gitLink, HistoryUnread, markIn } from './worktree-entry.js'
 import { removalAt, setAsideOf } from './worktree-removal.js'
-import { looseCommit, shortCommit, unnamedCommits } from './worktree-written.js'
+import { looseCommit, shortCommit, stagedOnly, unnamedCommits, unpushedCommits } from './worktree-written.js'
 
 /**
- * A worktree whose folder somebody deleted, in the Finder or with `rm`, while
- * Git still has its entry. Git makes nothing new at that path, and gives its
- * branch to nobody, until the entry goes. `git worktree prune` would clear it,
- * and with it the entry of every worktree whose folder is out of reach for the
- * moment, such as one on a disk that is not plugged in. So only this one goes,
- * and only when the folder is seen to be gone and no commit goes with the entry.
+ * A worktree whose folder is not there, though Git still has its record. Git
+ * makes nothing new at that path, and gives its branch to nobody, until the
+ * record is out of the way.
+ *
+ * Nobody can tell a folder that was deleted from one that was dragged elsewhere
+ * or is on a disk that is not plugged in, and work can be in the record alone:
+ * commits of its submodules, what is staged, a commit on no branch. So a record
+ * is never deleted. One that holds something of its own stays as it is. One that
+ * holds nothing is put aside whole, in the repository's Git folder where Git
+ * does not look (`harnessdesk-worktrees/<number>/<name>`), and its name is kept
+ * taken: the next worktree gets another one, so an old folder that turns up
+ * again never shares a record with it. That folder is no repository until a
+ * person puts its own record back, as the note under the old name says.
  */
 
 /** Why a worktree is neither put back nor cleared away: `because` is the end of "because …", for a person. */
@@ -33,21 +42,28 @@ export class WorktreeStaysAway extends Error {
 export interface GoneWorktree {
   /** Git's own entry for it. Null when Git has let go of it already. */
   readonly entry: string | null
-  /** The commits only that entry names, by the start of their numbers. */
-  readonly commits: readonly string[]
-  /** It was on no branch, and was at this commit. */
+  /** What only that entry has, each by a name for a person: `commit 1a2b3c4d5e in lib`, `staged notes.md`. */
+  readonly own: readonly string[]
+  /** It was on no branch, and was at this commit. One that no branch has is not in `own`. */
   readonly commit?: WorktreeCommit
 }
+
+/** `own`, and the commit it was at when nothing else has that. */
+export const ownOf = ({ own, commit }: Pick<GoneWorktree, 'own' | 'commit'>): readonly string[] => [...commit && !commit.on ? [`commit ${commit.id}`] : [], ...own]
+/** The end of "because …". */
+export const onlyInRecord = (own: readonly string[]): string =>
+  `only Git’s record of its worktree has ${own.length <= 5 ? own.join(', ') : `${own.slice(0, 5).join(', ')} and ${own.length - 5} more`}`
 
 /** Whose entry it has to be, by the rule of `assertOwnWorktree`. */
 export interface GoneClaim { readonly root: string; readonly names: readonly string[]; readonly contested?: boolean }
 
-const entriesFor = async (common: string, target: string): Promise<string[]> => {
-  const home = join(common, 'worktrees'), found: string[] = []
+/** Each of Git's entries, and the `.git` file it says is its worktree's. */
+const entriesOf = async (common: string): Promise<{ readonly entry: string; readonly link: string }[]> => {
+  const home = join(common, 'worktrees'), found: { entry: string; link: string }[] = []
   const names = await readdir(home).catch((error: unknown) => { if (errnoOf(error) === 'ENOENT') return []; throw error })
   for (const name of names) {
     const file = join(home, name, 'gitdir'), text = await readFile(file, 'utf8').catch(() => null)
-    if (text && samePath(canonicalPlace(gitLink(file, text)), join(target, '.git'))) found.push(join(home, name))
+    if (text) found.push({ entry: join(home, name), link: canonicalPlace(gitLink(file, text)) })
   }
   return found
 }
@@ -59,11 +75,36 @@ const isLocked = async (entry: string): Promise<boolean> => {
   return word.trim() !== 'initializing' || Date.now() - (await stat(file)).mtimeMs < CHECKOUT_TIMEOUT_MS
 }
 
+/** Every repository Git keeps for the submodules of a worktree, by the name Git has for it. */
+const submodulesIn = async (folder: string, top = folder): Promise<{ readonly name: string; readonly entry: string }[]> => {
+  const inside = await readdir(folder, { withFileTypes: true }).catch((error: unknown) => { if (errnoOf(error) === 'ENOENT') return []; throw error })
+  return (await Promise.all(inside.filter(one => one.isDirectory()).map(async one => {
+    const at = join(folder, one.name)
+    // A name can have folders in it, and a submodule its own submodules.
+    return existsSync(join(at, 'HEAD')) ? [{ name: relative(top, at).replaceAll(/[\\/]modules[\\/]/g, '/'), entry: at }, ...await submodulesIn(join(at, 'modules'), top)] : submodulesIn(at, top)
+  }))).flat()
+}
+
+const read = <T>(work: () => Promise<T>): Promise<T> => work()
+/** What only this entry has, so that it would go with it. */
+const onlyIn = async (root: string, entry: string): Promise<Pick<GoneWorktree, 'own' | 'commit'>> => {
+  const look = <T>(at: string, work: (git: CheckoutReader) => Promise<T>) => readCheckout({ folder: root, entry: at }, { timeout: 30_000, maxBuffer: 8 * 1024 * 1024 }, work)
+  const [commit, own] = await look(entry, async git => [await looseCommit(git, read),
+    [...(await unnamedCommits(git, read)).map(id => `commit ${shortCommit(id)}`), ...(await stagedOnly(git, read)).map(file => `staged ${file}`)]] as const)
+  const within: string[] = []
+  for (const sub of await submodulesIn(join(entry, 'modules'))) {
+    within.push(...await look(sub.entry, async git => [...(await unpushedCommits(git, read)).map(id => `commit ${shortCommit(id)} in ${sub.name}`),
+      ...(await stagedOnly(git, read)).map(file => `staged ${sub.name}/${file}`)]))
+  }
+  return { own: [...own, ...within], ...(commit ? { commit } : {}) }
+}
+
 /**
- * What Git still has of the worktree at `path`, when its folder is really gone.
- * Null while something stands there. Throws `WorktreeStaysAway` when the folder
- * is not to be seen and that does not show that it is gone. `toPutBack`: where
- * Git has let go of it already, nothing has to be known of the folder.
+ * What Git still has of the worktree at `path`, when nothing stands there and
+ * Git does not know it at another place either. Null while something stands
+ * there. Throws `WorktreeStaysAway` when the folder is not to be seen and what
+ * is there does not say that it is gone. `toPutBack`: where Git has let go of it
+ * already, nothing has to be known of the folder.
  */
 export const goneWorktree = async (path: string, { root, names, contested }: GoneClaim, toPutBack = false): Promise<GoneWorktree | null> => {
   const target = canonicalPlace(path), home = dirname(target)
@@ -77,52 +118,107 @@ export const goneWorktree = async (path: string, { root, names, contested }: Gon
   if (removalAt(target)) throw new WorktreeStaysAway('its worktree is just being removed')
   const common = await stat(root).then(() => commonDir(root)).catch(() => null)
   if (!common) throw new WorktreeStaysAway(`the project is no longer at ${root}`)
-  const [entry, more] = await entriesFor(common, target).catch((error: unknown) => { throw new WorktreeStaysAway('Git’s record of its worktree cannot be read', undefined, { cause: error }) })
-  if (!entry && toPutBack) return { entry: null, commits: [] }
+  const unread = (error: unknown): never => { throw new WorktreeStaysAway('Git’s record of its worktree cannot be read', undefined, { cause: error }) }
+  const entries = await entriesOf(common).catch(unread)
+  const [entry, more] = entries.filter(one => samePath(one.link, join(target, '.git'))).map(one => one.entry)
+  // Moved by `git worktree move`, or dragged and then used: Git has written down where it is now.
+  for (const one of entry ? [] : entries) {
+    const mark = await markIn(one.entry).catch(unread)
+    if (names.some(name => mark?.includes(name)) && existsSync(one.link)) throw new WorktreeStaysAway(`its worktree is at ${dirname(one.link)}`)
+  }
+  if (!entry && toPutBack) return { entry: null, own: [] }
   // Where the folder it was in is out of reach as well, a disk may only be unplugged.
   await readdir(home).catch((error: unknown) => { throw new WorktreeStaysAway(`${home}, where its worktree was, cannot be read`, undefined, { cause: error }) })
-  if (!entry) return { entry: null, commits: [] }
+  if (!entry) return { entry: null, own: [] }
   if (more) throw new WorktreeStaysAway('Git has its worktree twice')
   if (await isLocked(entry)) throw new WorktreeStaysAway('Git has its worktree locked')
-  const mark = await markIn(entry).catch((error: unknown) => { throw new WorktreeStaysAway('Git’s record of its worktree cannot be read', undefined, { cause: error }) })
+  const mark = await markIn(entry).catch(unread)
   if (!(mark?.length ? names.some(name => mark.includes(name)) : !(mark && names.length) && !contested && samePath(basename(entry), basename(target)))) {
     throw new WorktreeStaysAway('the worktree Git has at its path is not this conversation’s')
   }
-  return readCheckout({ folder: root, entry }, { timeout: 30_000, maxBuffer: 8 * 1024 * 1024 }, async git => {
-    const commit = await looseCommit(git, read => read()), only = (await unnamedCommits(git, read => read())).map(shortCommit)
-    return { entry, commits: [...commit && !commit.on ? [commit.id] : [], ...only], ...(commit ? { commit } : {}) }
-  }).catch((error: unknown) => {
-    throw new WorktreeStaysAway(error instanceof HistoryUnread ? error.reason : 'it could not be told which commits only its worktree has', undefined, { cause: error })
-  })
+  return { entry, ...await onlyIn(root, entry).catch((error: unknown) => {
+    throw new WorktreeStaysAway(error instanceof HistoryUnread ? error.reason : 'it could not be told what only Git’s record of its worktree has', undefined, { cause: error })
+  }) }
+}
+
+const ASIDE = 'harnessdesk-worktrees'
+/** Waits beside a record that is put aside, to stand under its old name in Git's list. */
+const NAME = '.name'
+/**
+ * Keeps the name of a record taken: Git gives no new one a name that a folder
+ * has, and leaves alone what is locked. `locked` is all that is in it, and says
+ * where the record is to whoever looks where the old folder leads.
+ */
+const keptName = (at: string, says: string): void => {
+  mkdirSync(at)
+  writeFileSync(join(at, 'locked'), `${says}\n`)
+}
+
+/** The second half of putting a record aside, wherever a crash left only the first. To be asked before a worktree is made. */
+export const finishAside = async (common: string): Promise<void> => {
+  const home = join(common, ASIDE)
+  const inside = (folder: string): Promise<string[]> => readdir(folder).catch(() => [])
+  for (const one of await inside(home)) {
+    const names = await inside(join(home, one)), name = names.find(entry => entry !== NAME)
+    // Without a record nothing was put aside, so there is no name to keep. One that is taken needs nothing.
+    if (name && names.includes(NAME) && !existsSync(join(common, 'worktrees', name))) renameSync(join(home, one, NAME), join(common, 'worktrees', name))
+  }
 }
 
 /**
- * Makes Git let go of the worktree at `path`, whose folder is gone: that one
- * entry and nothing else. False when something stands there. `ready` is asked
- * with nothing between it and the step that does it, and refuses by throwing.
+ * Puts Git's record of the worktree at `path` aside, whose folder is gone: that
+ * one and nothing else. False when something stands there. `ready` is asked with
+ * nothing between it and the step that does it, and refuses by throwing.
  *
- * Git's own `worktree remove` would delete a folder that comes back in this
- * very moment, out of the Trash. A rename takes the entry whole or not at all,
- * and can be taken back.
+ * A rename takes the record whole or not at all. The answer takes it back, for
+ * when no new worktree could be made. `dropped`: we never removed this worktree,
+ * so if Git has no record of it, somebody else had it dropped, and its folder
+ * may stand somewhere yet.
  */
-export const forgetGoneWorktree = async (path: string, claim: GoneClaim, { toPutBack = false, ready }: { readonly toPutBack?: boolean; readonly ready?: () => void } = {}): Promise<boolean> => {
+export const forgetGoneWorktree = async (path: string, claim: GoneClaim,
+  { toPutBack = false, dropped = false, ready }: { readonly toPutBack?: boolean; readonly dropped?: boolean; readonly ready?: () => void } = {}): Promise<false | (() => void)> => {
   // Asked before the wait too: without a project there is no queue to wait in.
   if (!await goneWorktree(path, claim, toPutBack)) return false
   return withGitMutation(claim.root, async () => {
     const gone = await goneWorktree(path, claim, toPutBack)
     if (!gone) return false
-    const { entry, commits } = gone
-    if (commits.length) throw new WorktreeStaysAway(`only Git’s record of its worktree has the ${commits.length === 1 ? 'commit' : 'commits'} ${commits.join(', ')}`)
+    const { entry } = gone, own = ownOf(gone), common = (await commonDir(claim.root))!
+    if (own.length) throw new WorktreeStaysAway(onlyInRecord(own))
+    await finishAside(common)
     const target = canonicalPlace(path), back = (): boolean => lstatSync(target, { throwIfNoEntry: false }) !== undefined
     const changed = (): never => { throw new WorktreeStaysAway('its worktree has just changed') }
     if (entry && existsSync(join(entry, 'locked')) && await isLocked(entry)) changed()
-    ready?.()
-    if (back()) changed()
-    if (!entry) return true
-    const away = join(dirname(dirname(entry)), `hd-gone-${randomBytes(8).toString('hex')}`)
-    renameSync(entry, away)
-    if (back()) { renameSync(away, entry); changed() }
-    await rm(away, { recursive: true, force: true }).catch(() => {}) // What is left of it is in nobody's way.
-    return true
+    const kept = entry ?? join(common, 'worktrees', basename(target))
+    if (!entry && (!dropped || existsSync(kept))) {
+      ready?.()
+      if (back()) changed()
+      return () => {}
+    }
+    const away = join(common, ASIDE, randomBytes(4).toString('hex')), aside = join(away, basename(kept)), name = join(away, NAME)
+    await mkdir(away, { recursive: true })
+    try {
+      keptName(name, entry ? `HarnessDesk keeps this name. Git's record of a worktree whose folder was gone is in ${aside}. If that folder turns up again, put the record here in place of this folder, then run git worktree repair in the worktree.`
+        : 'HarnessDesk keeps this name, because the folder of a worktree that had it may still stand somewhere.')
+      ready?.()
+      if (back()) changed()
+      if (!entry) {
+        mkdirSync(dirname(kept), { recursive: true }) // Git takes it away with its last entry.
+        renameSync(name, kept)
+        rmSync(away, { recursive: true })
+        return () => {}
+      }
+      renameSync(entry, aside)
+    } catch (error) {
+      if (!existsSync(aside)) rmSync(away, { recursive: true, force: true })
+      throw error
+    }
+    const takeBack = (): void => {
+      if (existsSync(entry)) renameSync(entry, name)
+      renameSync(aside, entry)
+      rmSync(away, { recursive: true, force: true }) // Only the note is left in it.
+    }
+    renameSync(name, entry)
+    if (back()) { takeBack(); changed() }
+    return takeBack
   })
 }

@@ -2144,23 +2144,38 @@ to the question and does not take its place.
 **The rule:** a refusal says what a person can do about it, and a yes covers what
 it named and nothing that came later.
 
-## A worktree deleted in the Finder: one entry goes, and the conversation always comes back — 2026-12-28
+## A worktree whose folder is not there: Git's record is never deleted, and the conversation always comes back — 2026-12-28
 
 Every test removed the worktree with `git worktree remove`, and people delete
-folders. Git then still has its entry, makes nothing at that path and gives the
+folders. Git then still has its record, makes nothing at that path and gives the
 branch to nobody, so Recreate and Restore failed in Git's words, the conversation
 stayed in the archive, and a kept worktree could never be cleared off the list.
 
-- **Only that worktree's entry goes** (`worktree-gone.ts`). `git worktree prune`
-  drops the entry of every folder that is out of reach at that moment, and a disk
-  that is not plugged in looks the same to it. `git worktree remove` would delete a
-  folder that comes back out of the Trash in between. So the entry is renamed out of
-  Git's list in one step, which can be taken back, and then deleted.
-- **Only when the folder is seen to be gone.** The folder it was in has to be there
-  and readable, nothing of ours has it set aside, the entry is not locked, and its mark names
-  the conversation. A missing parent folder counts as a disk that is away.
-- **Nothing goes with the entry.** A commit that only the entry names, as after work
-  on no branch, keeps it, and is named. This is the rule for every other removal.
+The first answer deleted the record once the folder was seen to be gone. That cannot
+be seen: a folder dragged elsewhere, or on a disk that is not plugged in while its
+mount folder stays, looks deleted. And the record alone can hold work.
+
+- **A record that holds something of its own stays as it is** (`worktree-gone.ts`):
+  commits of its submodules that they did not fetch, staged files whose content no
+  commit has, at its own index and at a submodule's, and commits on no branch. The
+  conversation opens in the main checkout and the sentence names them; Clear names
+  them and waits. What cannot be read counts as held.
+- **One that holds nothing is put aside whole, in one rename**, to
+  `harnessdesk-worktrees/<number>/<name>` in the repository's Git folder. Git does not look
+  there. Nothing deletes it. When the new worktree cannot be made, it is put back.
+- **Its name stays taken.** The `.git` file of an old folder leads to a name, and Git gives
+  a free name to the next worktree of that folder's name: a commit in one then moved the other.
+  A folder with only a `locked` file stands under the old name. Git neither lists
+  nor prunes it, and calls the next one `task1`. An old folder that turns up is then no
+  repository, and the text in that file says how to join the two again: put the
+  record in its place, and run `git worktree repair` in the worktree. A crash between
+  the two steps leaves the name's folder beside the record, and it is put in place before
+  the next worktree is made.
+- **Where Git's record says that the folder is at another place, and it is there, it is
+  not gone**, as after `git worktree move`. Neither Clear nor Restore does anything, and both say where.
+- `git worktree prune` is never used: it drops the record of every folder that is
+  out of reach at that moment. A folder whose parent cannot be read, a locked record and one
+  whose mark names another conversation are left alone as before.
 - **Restore never leaves a conversation in the archive because of its worktree.** What
   cannot be put back is left as it is, and the conversation opens in the main checkout, as
   it did for a branch that is gone. The same goes for a branch the main checkout has
@@ -2174,8 +2189,8 @@ A project folder that was moved is left as it was: the conversation comes back a
 names the old place. To follow the project would mean to rewrite what is recorded for
 every conversation in it.
 
-**The rule:** what is out of reach is not gone, and a conversation is worth more than
-its folder.
+**The rule:** a missing folder proves nothing, so nothing is deleted for it, and a
+conversation is worth more than its folder.
 
 ## The sidebar reads the desk's conversation index
 
