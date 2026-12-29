@@ -7,6 +7,7 @@ import { sessionKey, type Approval, type RuntimeId, type RuntimeInfo } from '@ha
 import { PaneProvider, StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
 import type { PaneView } from '../state/layout'
+import { settled } from '../test/press-layout'
 import { Approvals } from './Approvals'
 
 /**
@@ -114,41 +115,49 @@ const card = (): HTMLElement | null => container.querySelector<HTMLElement>('[ro
 const press = (key: string, target: EventTarget = window) =>
   act(() => { target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })) })
 
-it('answers its keys and takes the focus while a side panel holds the focus (#2382)', () => {
+it('answers its keys and takes the focus while a side panel holds the focus (#2382)', async () => {
   const store = mount(command, { kind: 'changes' })
+  await settled()
   expect(document.activeElement).toBe(card())
   press('2')
   expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'ask-1', { type: 'option', optionId: 'yes' })
 })
 
-it('answers Escape while a side panel holds the focus (#2382)', () => {
+it('answers Escape while a side panel holds the focus (#2382)', async () => {
   const store = mount(command, { kind: 'changes' })
+  await settled()
   press('Escape')
   expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'ask-1', { type: 'option', optionId: 'no' })
 })
 
-it('leaves its keys alone while a docked conversation holds the focus, so two agents never share one key', () => {
+it('leaves its keys alone while a docked conversation holds the focus, so two agents never share one key', async () => {
   const store = mount(command, { kind: 'conversation', session: sessionKey(RUNTIME, 'session-2') })
+  await settled()
   press('1')
   press('Escape')
   expect(store.respondToApproval).not.toHaveBeenCalled()
 })
 
-it('answers a key pressed inside the dialog itself, whatever pane has the focus (#2382)', () => {
+it('answers a key pressed inside the dialog itself, whatever pane has the focus (#2382)', async () => {
   const store = mount(command, { kind: 'conversation', session: sessionKey(RUNTIME, 'session-2') })
+  await settled()
   press('1', card()!)
   expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'ask-1', { type: 'option', optionId: 'no' })
 })
 
-it('numbers a plan approval\'s choices in the order they are drawn (#2388)', () => {
+it('numbers the answers for this once in the order they are drawn, and none that lasts (#2388)', async () => {
   const store = mount(plan, null)
-  const buttons = [...card()!.querySelectorAll('button')].filter(button => button.querySelector('[data-slot="keycap"]'))
-  expect(buttons.map(button => button.querySelector('[data-slot="keycap"]')?.textContent)).toEqual(['1', '2', '3', '4', '5'])
-  expect(buttons[0]?.textContent).toContain('No, keep planning')
-  expect(buttons.at(-1)?.textContent).toContain('Yes, manually approve edits')
+  const buttons = [...card()!.querySelectorAll('button')]
+  const numbered = buttons.filter(button => button.querySelector('[data-slot="keycap"]'))
+  expect(numbered.map(button => button.querySelector('[data-slot="keycap"]')?.textContent)).toEqual(['1', '2'])
+  expect(numbered[0]).toBe(buttons[0])
+  expect(numbered[0]?.textContent).toContain('No, keep planning')
+  expect(numbered[1]).toBe(buttons.at(-1))
+  expect(numbered[1]?.textContent).toContain('Yes, manually approve edits')
+  await settled()
   press('1')
   expect(store.respondToApproval).toHaveBeenLastCalledWith(KEY, 'plan-1', { type: 'option', optionId: 'plan' })
-  press('5')
+  press('2')
   expect(store.respondToApproval).toHaveBeenLastCalledWith(KEY, 'plan-1', { type: 'option', optionId: 'default' })
 })
 

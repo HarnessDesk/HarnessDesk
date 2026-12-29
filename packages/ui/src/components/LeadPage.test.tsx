@@ -564,7 +564,7 @@ it.each(['2', 'Escape'])('guards typed-through %s after explicit decision naviga
     const surface = document.activeElement!
     await act(async () => surface.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })))
     expect(decide).not.toHaveBeenCalled()
-    await act(async () => vi.advanceTimersByTimeAsync(501))
+    await act(async () => vi.advanceTimersByTimeAsync(1_100))
     await act(async () => surface.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })))
     expect(decide).toHaveBeenCalledOnce()
     expect(decide).toHaveBeenCalledWith(expect.objectContaining({ choice: key === '2' ? 'approve' : 'decline' }))

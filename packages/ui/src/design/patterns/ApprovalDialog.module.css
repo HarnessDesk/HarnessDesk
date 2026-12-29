@@ -138,7 +138,9 @@
   }
 }
 
-.docked:not(:focus-within) .shortcut { visibility: hidden; }
+/* The same over a pane: while a sentence is being finished elsewhere, no digit answers. */
+.docked:not(:focus-within) .shortcut,
+.dialog:not(:focus-within) .shortcut { visibility: hidden; }
 
 .queue {
   flex: none;

@@ -7,6 +7,7 @@ import { sessionKey, type Approval, type ApprovalOption, type RuntimeId, type Ru
 import { PaneProvider, StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
 import { BOARD_TOOL_FRAME_OPTIONS } from '../preview/approval-fixture'
+import { settled } from '../test/press-layout'
 import { Approvals } from './Approvals'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -120,7 +121,7 @@ it("says what the agent wants to do with the board in plain words, with Allow on
   expect(buttonsOf().filter((button) => button === document.activeElement)).toHaveLength(0)
 })
 
-it('gives only the plain Allow action primary weight and numbers its shortcuts in the order drawn (#2388)', () => {
+it('gives only the plain Allow action primary weight and numbers the answers for this once in the order drawn (#2388)', () => {
   const request = {
     id: 'command-approval',
     sessionId: SESSION,
@@ -140,9 +141,9 @@ it('gives only the plain Allow action primary weight and numbers its shortcuts i
   expect(buttonsOf().map((button) => button.getAttribute('data-variant'))).toEqual([
     'secondary', 'secondary', 'secondary', 'default',
   ])
-  // The reason action has no number key; the choices keep theirs.
+  // Neither the reason action nor the answer that lasts has a number key.
   expect(buttonsOf().map((button) => button.querySelector('[data-slot="keycap"]')?.textContent)).toEqual([
-    '1', undefined, '2', '3',
+    '1', undefined, undefined, '2',
   ])
   expect(buttonsOf().every((button) => (button.querySelector('[data-slot="keycap"]')?.getAttribute('aria-hidden') ?? 'true') === 'true')).toBe(true)
 })
@@ -429,7 +430,7 @@ it('leaves out a blank typed answer, so Send without typing is what it always wa
   expect(store.respondToApproval.mock.calls[0]![2]).not.toHaveProperty('text')
 })
 
-it('a digit, or Enter on a card of several questions, typed into the field is part of the answer, never a shortcut', () => {
+it('a digit, or Enter on a card of several questions, typed into the field is part of the answer, never a shortcut', async () => {
   const store = mount(typedQuestion(false))
   const field = fields()[1]!
   act(() => field.focus())
@@ -441,7 +442,9 @@ it('a digit, or Enter on a card of several questions, typed into the field is pa
     expect(press.defaultPrevented).toBe(false)
   }
   expect(store.respondToApproval).not.toHaveBeenCalled()
-  // Outside the field, the number still answers.
+  // Outside the field, the number still answers, once the typing has paused.
+  act(() => field.blur())
+  await settled(1_100)
   act(() => {
     document.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true, cancelable: true }))
   })
@@ -471,7 +474,7 @@ it('Enter in the field sends a card of one question, once something is typed', (
   })
 })
 
-it('Escape in a field with words in it only leaves the field; the next Escape dismisses', () => {
+it('Escape in a field with words in it only leaves the field; the next Escape dismisses', async () => {
   const store = mount(oneTyped())
   const field = fields()[0]!
   act(() => field.focus())
@@ -480,19 +483,21 @@ it('Escape in a field with words in it only leaves the field; the next Escape di
   expect(store.respondToApproval).not.toHaveBeenCalled()
   expect(document.activeElement).not.toBe(field)
   expect(field.value).toBe('jane/typed')
+  await settled()
   press(document.activeElement ?? document.body, 'Escape')
   expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'user-input-typed', { type: 'cancel' })
 })
 
-it('Escape in an empty field dismisses at once', () => {
+it('Escape in an empty field dismisses at once', async () => {
   const store = mount(oneTyped())
+  await settled()
   const field = fields()[0]!
   act(() => field.focus())
   press(field, 'Escape')
   expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'user-input-typed', { type: 'cancel' })
 })
 
-it('docked: Escape in a field with words in it leaves the field for the card; the next Escape dismisses', () => {
+it('docked: Escape in a field with words in it leaves the field for the card; the next Escape dismisses', async () => {
   const store = mount(oneTyped(), info, 'docked')
   const field = fields()[0]!
   act(() => field.focus())
@@ -502,12 +507,14 @@ it('docked: Escape in a field with words in it leaves the field for the card; th
   const card = document.querySelector<HTMLElement>('[data-slot="approval-card"]')!
   expect(document.activeElement).toBe(card)
   expect(field.value).toBe('jane/typed')
+  await settled()
   press(card, 'Escape')
   expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'user-input-typed', { type: 'cancel' })
 })
 
-it('docked: Escape in an empty field dismisses at once', () => {
+it('docked: Escape in an empty field dismisses at once', async () => {
   const store = mount(oneTyped(), info, 'docked')
+  await settled()
   const field = fields()[0]!
   act(() => field.focus())
   press(field, 'Escape')

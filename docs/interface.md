@@ -2030,8 +2030,8 @@ on a question with no choices. For a question with one answer, typing and
 choosing replace each other; for one with several, the typed answer goes
 after the chosen ones. A blank field sends nothing. Number keys answer the
 card only from outside a field, so digits typed into one stay text. A card
-that opens while a sentence is being typed takes none of its keys as an
-answer until the typing pauses for half a second. Enter in
+that opens while a sentence is being typed waits for a pause before it takes
+the keyboard, and words typed on it go back to the box they were for. Enter in
 the field sends a card of one question once something is typed, and does
 nothing on a card of several. Escape in a field with words in it leaves the
 field and keeps the words; the next Escape dismisses the card.
@@ -2540,12 +2540,20 @@ Escape, Tab or a click outside leave it on the picker.
   finger holds the card it touched until it touches something else. Nothing
   is drawn differently or disabled; a press that is not taken moves no focus and
   does not count as deliberate, so words still being typed answer nothing; the
-  next press works. The keyboard and a screen reader answer as before, and what
-  only opens something to read takes a press at once. The same holds for a
+  next press works. A screen reader's press is taken at once, and so is one on
+  what only opens something to read. The same holds for a
   question's choices, Lead's decisions and waiting actions, a Flow step's answers,
   the decision notices above the composer (usage limit, merge back, a removed
   worktree), a comparison's answer, the Overview's answers and the browser
   hand-off bar.
+- A number key answers only when the card has stood for a moment with the
+  keyboard on it and nobody is writing. The card waits for a pause in the
+  sentence before it takes the keyboard: a second, or three where the message
+  box still has words in it. Anything else typed on the card goes back to the
+  box the person was in, first letter included. The numbers show only while the
+  card has the keyboard. An answer that lasts (for this session, always) has no
+  number. Enter and the space bar press the button that has the focus, once the
+  card has stood.
 - A tool confirmation reads **Run this tool?**, with the server, tool and
   arguments, and offers **Allow once** and **Decline**. A phone or browser
   can allow the call once when it can show the complete request. A tool

@@ -274,7 +274,8 @@ export { FlowCanvas, FLOW_CANVAS_CARD_WIDTH, FLOW_CANVAS_RUN_CARD_HEIGHT, type F
 export { HeaderStatusGroup, HeaderStatusReading, useHeaderStatusGroup } from './patterns/HeaderStatusGroup'
 export { ComparisonNotice } from './patterns/ComparisonNotice'
 export { DecisionActionGroup, DecisionCard, DecisionCardContent } from './patterns/DecisionCard'
-export { pressRefused, useAnswerPress } from './ui/answer-press'
+export { hasStood, useAnswerPress } from './ui/answer-press'
+export { TYPING, backToWords, mayAnswer, types } from './ui/typed-words'
 export { ComparisonDecision } from './patterns/ComparisonDecision'
 export { ComparisonSummary } from './patterns/ComparisonSummary'
 

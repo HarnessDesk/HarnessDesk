@@ -83,7 +83,8 @@ const openFrame = async (page: Page, query: string, theme: 'light' | 'dark', wid
     await expect(allow).toHaveAttribute('data-variant', 'default')
     // Every answer but the primary one is the same grey button.
     await expect(session).toHaveAttribute('data-variant', 'secondary')
-    await expect(dialog.locator('[data-slot="keycap"]')).toHaveCount(3)
+    // Deny and Allow: the answer that lasts has no number.
+    await expect(dialog.locator('[data-slot="keycap"]')).toHaveCount(2)
 
 
   })

@@ -19,3 +19,18 @@ export const approvalChoiceOrder = (options: readonly ApprovalOption[]): Approva
     .filter((option) => option.intent === 'approve' || option.intent === 'approveAlways' || option.intent === 'alternative')
     .sort(approvingLast),
 ]
+
+/** What tells an answer that lasts from one for this request alone. */
+type Lasting = Pick<ApprovalOption, 'id' | 'once'> & { readonly intent: string; readonly grant?: string | undefined }
+
+const lasts = (option: Lasting): boolean =>
+  option.once === false || option.grant !== undefined || option.intent === 'approveAlways' || option.intent === 'alternative'
+
+/**
+ * The digit each answer of a card has, in the order they are drawn. An answer
+ * that lasts has none: a digit can belong to a sentence, and there a wrong one
+ * would answer the requests after this one too. Nor has one that changes how
+ * the work is done.
+ */
+export const answerKeys = (drawn: readonly Lasting[]): ReadonlyMap<string, number> =>
+  new Map(drawn.filter(option => !lasts(option)).map((option, index) => [option.id, index + 1]))

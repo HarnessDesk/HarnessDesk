@@ -6,6 +6,7 @@ import { sessionKey, type Approval, type RuntimeId, type RuntimeInfo } from '@ha
 
 import { PaneProvider, StoreProvider } from '../state/context'
 import { AppStore, emptySnapshot, type AppSnapshot } from '../state/store'
+import { settled } from '../test/press-layout'
 import { Approvals } from './Approvals'
 
 /** Deny with a reason: the refusal goes exactly as Deny does, then the reason follows as the person's next message. */
@@ -238,6 +239,7 @@ it('lets a failed deny be tried again with its reason', async () => {
 
 it('still denies on Escape when the reason field is not open', async () => {
   const store = mount(command)
+  await settled()
   await key('Escape', window)
   expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'ask-1', DENY)
 })

@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from 'react'
-import { ApprovalDialog, pressRefused, type ApprovalDialogAction } from '../design'
+import { ApprovalDialog, type ApprovalDialogAction } from '../design'
 import { AlertIcon, DiffIcon } from './Icons'
 import { useApprovalKeys } from './use-approval-keys'
 
@@ -13,7 +13,7 @@ export const LeadDecision = ({ id, type, title, pending, onApprove, onDecline, o
   readonly link?: { readonly label: string; readonly run: () => void }
   readonly focusRef?: (node: HTMLElement | null) => void
 }) => {
-  const scope = useRef<HTMLDivElement>(null), typedThrough = useRef(0), deliberateUntil = useRef(0)
+  const scope = useRef<HTMLDivElement>(null)
   const review = type === 'result' && Boolean(link)
   const [expanded, setExpanded] = useState(false)
   const actions: ApprovalDialogAction[] = [
@@ -22,9 +22,6 @@ export const LeadDecision = ({ id, type, title, pending, onApprove, onDecline, o
     ...(onDecline ? [{ id: 'decline', label: 'Decline', shortcut: link ? 2 : 1, placement: 'safe' as const, disabled: pending, pending, onSelect: onDecline }] : []),
     ...(onOpenPr ? [{ id: 'open-pr', label: 'Accept and open PR', shortcut: 4, placement: 'proceed' as const, disabled: pending, pending, onSelect: onOpenPr }] : []),
   ]
-  useApprovalKeys(scope, true, true, review && !expanded ? actions.filter(action => action.id !== 'open-pr') : actions, pending ? undefined : onDecline, typedThrough)
-  return <div onFocusCapture={event => {
-    if ((event.target as HTMLElement).dataset.slot === 'approval-card' && Date.now() >= deliberateUntil.current) typedThrough.current = Date.now() + 500
-    deliberateUntil.current = 0
-  }} onPointerDownCapture={event => { if (pressRefused(event.nativeEvent)) return; deliberateUntil.current = Date.now() + 500; typedThrough.current = 0 }} data-lead-decision={id} data-lead-decision-type={type}><ApprovalDialog ref={node => { scope.current = node; focusRef?.(node) }} title={title} icon={review ? null : <AlertIcon />} focused={false} focusKey={id} placement="docked" dockPrimaryAction={type === 'result' && link ? 'open' : undefined} review={review ? { disclosure: 'Publication options', actionId: 'open-pr', expanded, toggle: () => setExpanded(value => !value) } : undefined} actions={actions}>{evidence ?? detail ?? null}</ApprovalDialog></div>
+  useApprovalKeys(scope, true, review && !expanded ? actions.filter(action => action.id !== 'open-pr') : actions, pending ? undefined : onDecline, false)
+  return <div data-lead-decision={id} data-lead-decision-type={type}><ApprovalDialog ref={node => { scope.current = node; focusRef?.(node) }} title={title} icon={review ? null : <AlertIcon />} focused={false} focusKey={id} placement="docked" dockPrimaryAction={type === 'result' && link ? 'open' : undefined} review={review ? { disclosure: 'Publication options', actionId: 'open-pr', expanded, toggle: () => setExpanded(value => !value) } : undefined} actions={actions}>{evidence ?? detail ?? null}</ApprovalDialog></div>
 }

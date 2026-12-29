@@ -13588,3 +13588,19 @@ A person pressed Stop on a phone. In the second it took to arrive the turn ended
 - **Rejected:** a time limit on a press ("older than ten seconds is late"). A slow link would lose a Stop that was right, and a quick turn would still be hit by one that was wrong.
 
 **The rule:** a control that acts on something that can be replaced sends which one it was for, and the desk does nothing when that one is gone.
+
+## Typed words are never an answer — 2026-12-29
+
+A request opened while a person was typing. Its card took the keyboard at once, the digits in the sentence pressed its answers, "allow all edits" among them, and the words were gone. The guard from before held for half a second after the last key, so a slow typist, a pause to think and an input method all got past it, and it lost the words either way.
+
+- **The card waits to be given the keyboard.** It asks when it opens and gets it when nobody is writing: a second after the last key, three where words stand unsent in the box, and never while an input method is composing. Until then the box keeps the caret.
+- **A word typed on the card goes back.** A letter on a card is a sentence, not a mistake. The card hands the keyboard back to the box the person was in as the key goes down, so that same key types there. Then it waits for the next pause and asks again.
+- **A digit needs more than being pressed.** The card has said the same thing for 600 ms, has had the keyboard for half a second, and nobody is writing. Otherwise the digit is text and goes back like a letter. A press on the card itself says the person means it, and ends the wait for the sentence.
+- **An answer that lasts has no digit.** For this session, always, never, and another way of doing the work: a digit can always belong to a sentence, and there one wrong key would answer the requests after this one too. They take a press, or Tab and Enter.
+- **Enter and the space bar wait for the card as well.** They press the button that has the focus, and one card takes the place of another with the focus still on its button. A key held down is never an answer.
+- **One memory for the window** (`design/ui/typed-words.ts`), not one for each card. A card in the place of another, or of one that could not be drawn, knows of the sentence that was going on before it.
+- **What it costs.** A person who has just typed waits up to three seconds before the numbers work. A press works all along.
+- **Rejected:** a longer guard after the last key. Any length is too short for somebody who stops to think, and the words are lost all the same.
+- **Not covered.** With an input method, the first letter handed back arrives as a plain letter. The first letter meant for a page in the Browser pane is lost. Something pasted onto the card is not handed back.
+
+**The rule:** a card that comes up by itself never takes the keyboard from a sentence, and gives back what it was typed by mistake.

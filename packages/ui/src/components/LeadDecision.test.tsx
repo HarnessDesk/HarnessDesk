@@ -1,6 +1,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
+import { nothingTyped } from '../test/press-layout'
 import { LeadDecision } from './LeadDecision'
 
 const clean: (() => void)[] = []
@@ -16,6 +17,7 @@ const mount = () => {
 }
 it('a pointer press survives the microtask before focus and permits a decision digit', async () => {
   vi.useFakeTimers()
+  nothingTyped()
   const { surface, approve, digit } = mount()
   // A press is deliberate once the card has stood there.
   act(() => vi.advanceTimersByTime(700))
@@ -30,6 +32,7 @@ it('focus without a pointer press still guards a typed-through digit', () => {
 })
 it('takes no digit further along the same sentence, and one after a pause', () => {
   vi.useFakeTimers()
+  nothingTyped()
   const { surface, approve, digit } = mount()
   act(() => surface.focus())
   for (let at = 0; at < 8; at += 1) {
@@ -38,12 +41,13 @@ it('takes no digit further along the same sentence, and one after a pause', () =
   }
   digit()
   expect(approve).not.toHaveBeenCalled()
-  vi.advanceTimersByTime(501)
+  vi.advanceTimersByTime(1_001)
   digit()
   expect(approve).toHaveBeenCalledOnce()
 })
 it.each(['focusin', 'timeout'])('consumes a pointer press at the following %s', async end => {
   vi.useFakeTimers()
+  nothingTyped()
   const { surface, approve, digit } = mount()
   act(() => { surface.dispatchEvent(new Event('pointerdown', { bubbles: true })) })
   if (end === 'focusin') act(() => { surface.focus(); surface.blur() })
@@ -54,6 +58,7 @@ it.each(['focusin', 'timeout'])('consumes a pointer press at the following %s', 
 
 it('guards the fourth shortcut against typed-through input, then invokes the explicit PR action once deliberately focused', () => {
   vi.useFakeTimers()
+  nothingTyped()
   const box = document.createElement('div'), root = createRoot(box), openPr = vi.fn()
   document.body.append(box)
   act(() => root.render(<LeadDecision type="result" id="result" title="Accept these changes?" pending={false} link={{ label: 'Open changes', run: vi.fn() }} onApprove={vi.fn()} onDecline={vi.fn()} onOpenPr={openPr} />))
@@ -66,12 +71,17 @@ it('guards the fourth shortcut against typed-through input, then invokes the exp
   expect(openPr).not.toHaveBeenCalled()
   const show = surface.querySelector<HTMLButtonElement>('[aria-expanded="false"]')!
   act(() => show.click())
+  // The answer has only just come up.
+  act(() => surface.dispatchEvent(new KeyboardEvent('keydown', { key: '4', bubbles: true })))
+  expect(openPr).not.toHaveBeenCalled()
+  act(() => vi.advanceTimersByTime(1_100))
   act(() => surface.dispatchEvent(new KeyboardEvent('keydown', { key: '4', bubbles: true })))
   expect(openPr).toHaveBeenCalledOnce()
 })
 
 it('takes no pointer press on an answer as it comes up, and opens what there is to read at once', () => {
   vi.useFakeTimers()
+  nothingTyped()
   const box = document.createElement('div'), root = createRoot(box), approve = vi.fn(), open = vi.fn()
   document.body.append(box)
   act(() => root.render(<LeadDecision type="result" id="result" title="Accept these changes?" pending={false} link={{ label: 'Open changes', run: open }} onApprove={approve} onDecline={vi.fn()} />))
@@ -91,6 +101,7 @@ it('takes no pointer press on an answer as it comes up, and opens what there is 
 
 it('keeps a typed-through digit guarded through a press it did not take', () => {
   vi.useFakeTimers()
+  nothingTyped()
   const { surface, approve, digit } = mount()
   act(() => surface.focus())
   const target = surface.querySelector('button[aria-label="Approve"]')!
