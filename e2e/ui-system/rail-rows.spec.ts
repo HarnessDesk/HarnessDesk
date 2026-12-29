@@ -59,13 +59,15 @@ for (const theme of ['light', 'dark'] as const) {
   test(`a long folder, branch or Agent keeps one line, whole on hover, in ${theme}`, async ({ page }) => {
     const lane = 'lane-6f0d2c1e-93b7-4a58-b1c4-2e7d9a5f3c08'
     await openFrame(page, 'frame-wall=conversation&frame-rail=full&frame-lane=1', theme, 1440)
+    // A worktree goes by its chat's title; the folder's own name is on the row's hover.
+    const chat = 'Add fixtures for the refund path before extending the checkout matrix'
     const rail = page.locator('[data-frame-region="rail"]:visible')
     const facts = rail.locator('[aria-label="Workspace facts"] [data-slot="summary-value"]')
     await expect(facts).toHaveCount(2)
     const agent = rail.locator('[aria-label="Conversation facts"] [data-slot="summary-value"]').first()
     for (const [row, words] of [
-      [facts.nth(0), lane], [facts.nth(1), lane],
-      [rail.getByRole('button', { name: 'Open latest turn changes', exact: true }).locator('[data-slot="list-row-title"]'), lane],
+      [facts.nth(0), chat], [facts.nth(1), lane],
+      [rail.getByRole('button', { name: 'Open latest turn changes', exact: true }).locator('[data-slot="list-row-title"]'), chat],
       [agent, 'Storefront catalogue review and checkout diagnostics'],
     ] as const) {
       // One line of words, on a row as tall as the button that may stand beside it.
@@ -76,6 +78,7 @@ for (const theme of ['light', 'dark'] as const) {
       await name.hover()
       await expect(name).toHaveAttribute('title', words)
     }
+    await expect(facts.nth(0).locator(`xpath=ancestor-or-self::*[contains(@title, "${lane}")]`)).not.toHaveCount(0)
     // The word that says what kind of folder it is stays beside the cut name.
     await expect(facts.getByText('worktree', { exact: true })).toBeVisible()
   })
