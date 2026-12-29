@@ -13105,3 +13105,13 @@ electron-updater calls an update downloaded before macOS has unpacked it. A pres
 - **On macOS only its own updater fails an install.** electron-updater can fail beside a healthy one, for one on a full disk while it copies its block map after macOS has the file.
 - **Limit:** a restart macOS refuses stays armed in Electron, so closing the last window later asks macOS to restart again.
 - **Rejected:** a percentage or a spinner timed by guess, since macOS reports nothing; and a short deadline, which would call a slow unpacking a failure.
+
+## The host says what can be built again — 2026-12-28
+
+Before a worktree's folder goes, the question names what Git ignores in it. The window told what is made again from what is lost by the slash at the end of a name, so `uploads/` was said to be built again like `node_modules/`, in all three questions (Remove, Discard, Bring it back).
+
+- **The host answers, from the look a removal nobody is asked about already takes** (`worktree-contents.ts`). It goes into the folders, so it also finds a file of the person's own inside build output. The window keeps no list of names of its own.
+- **What it does not know to be made again is only here**, and comes first, also where the list is cut.
+- **It does not see everything, and the sentence says so.** Of `node_modules` it reads the top only, and a script somebody wrote into `dist/` looks like a built one. So what can be built again is said to be, "except for files you put there yourself".
+- **Sorted before it is cut.** Remove and Discard read the worktree before they ask, and that reading was cut to forty names in Git's order: sixty `dist/` folders left `uploads/` unnamed. They now take the whole list, and what is left out is counted on the side it belongs to.
+- **Two seconds, then the careful words.** On a worktree of 1.3 GB the look took 0.3 s. That it gave up is not held against the disk: the removal's own check would have been refused on its word. When it is late, fails or is not sent, nothing is said to be built again. The removal itself is held to its own checks, as before: this only changes what is said.

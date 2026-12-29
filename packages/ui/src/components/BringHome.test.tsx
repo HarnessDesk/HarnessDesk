@@ -241,7 +241,7 @@ it('names what git ignores there, rather than alluding to the category (#209)', 
      is a warning about a class of file. Only the list tells a person whether
      there is an `.env` in *this* folder, and it is the last moment anything
      can be copied out of it. */
-  await rig({ changes: { ...CLEAN, ignored: ['.env.local', 'node_modules/'], ignoredCount: 2 } })
+  await rig({ changes: { ...CLEAN, ignored: ['.env.local', 'node_modules/'], ignoredCount: 2, rebuildable: ['node_modules/'] } })
 
   const text = document.body.textContent ?? ''
   expect(text).toContain('This also deletes 1 file and 1 folder git ignores here')

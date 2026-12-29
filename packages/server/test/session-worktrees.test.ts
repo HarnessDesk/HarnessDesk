@@ -292,6 +292,20 @@ describe('conversation-owned worktrees', { concurrency: 4 }, () => {
     assert.equal(git(repo, 'rev-parse', tree.branch!), tree.head)
   })
 
+  test('Discard’s question tells what is only there from what is made again', async t => {
+    const { host, pointer, tree } = await fixture(t)
+    await writeFile(join(tree.path, 'package.json'), '{}')
+    await writeFile(join(tree.path, '.gitignore'), 'node_modules/\nuploads/\n')
+    git(tree.path, 'add', '-A'); git(tree.path, '-c', 'user.name=Jane Doe', '-c', 'user.email=dev@example.com', 'commit', '-qm', 'ignore them')
+    for (const folder of ['node_modules/pkg', 'uploads']) await mkdir(join(tree.path, folder), { recursive: true })
+    await writeFile(join(tree.path, 'node_modules/pkg/index.js'), '1')
+    await writeFile(join(tree.path, 'uploads/photo.png'), 'only here')
+    await host.call('session/archive', { ...pointer, archived: true })
+    const { changes } = await host.call('session/worktreePreview', pointer)
+    assert.deepEqual(changes.ignored, ['uploads/', 'node_modules/'])
+    assert.deepEqual(changes.rebuildable, ['node_modules/'])
+  })
+
   test('Discard never follows a link at the saved path into another conversation’s worktree', async t => {
     for (const by of ['git', 'hand'] as const) for (const when of ['before the review', 'after the review'] as const) await t.test(`moved by ${by}, ${when}`, async t => {
       const fixed = await fixture(t)

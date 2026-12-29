@@ -530,8 +530,12 @@ const DIALOG_CHANGES = {
   untracked: 0,
   unpushedCommits: 2,
   files: [],
-  ignored: ['.env', 'node_modules/'],
-  ignoredCount: 2,
+  ignored: ['.env', 'uploads/', 'dist/', 'node_modules/'],
+  ignoredCount: 4,
+  rebuildable: ['node_modules/'],
+  rebuildableCount: 1,
+  ownInside: ['dist/notes.txt'],
+  ownInsideCount: 1,
   stateId: 'preview',
 } satisfies WorktreeChanges & { stateId: string }
 
