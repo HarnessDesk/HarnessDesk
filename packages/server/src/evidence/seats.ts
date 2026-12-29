@@ -2,7 +2,7 @@ import { ceilingOfPermission, sessionKey, type FlowSeatRecord, type SeatId, type
 
 import { foldSeats, mintId, type ConsultUsage, type SeatConsult, type SeatOpening } from './records.js'
 import { projectOf, revisionOf } from './revision.js'
-import type { EvidenceStore } from './store.js'
+import type { BranchNow, EvidenceStore } from './store.js'
 
 /**
  * Every Seat this desk kept, durable, and each conversation's in the order it
@@ -59,9 +59,20 @@ export class SeatBook {
   /** Openings still reading git before they write: a quit waits for them too (`settled`). */
   readonly #inFlight = new Set<Promise<unknown>>()
 
-  constructor(store: EvidenceStore, now: () => number = Date.now) {
+  constructor(
+    store: EvidenceStore,
+    now: () => number = Date.now,
+    /** What a branch recorded in a project at a time is called now (`BranchNames.now`). */
+    private readonly branchNow: BranchNow = (_project, branch) => branch,
+  ) {
     this.#store = store
     this.#now = now
+  }
+
+  /** A Seat with its branch called what it is called now; its record keeps the name it was opened on. A restored one is history. */
+  #named(seat: SeatRecord): SeatRecord {
+    const branch = seat.restored ? seat.checkout.branch : this.branchNow(seat.checkout.project, seat.checkout.branch, seat.openedAt)
+    return branch === seat.checkout.branch ? seat : { ...seat, checkout: { ...seat.checkout, branch } }
   }
 
   /** Reads every project's Seats, whole: at start, and again after a restore. */
@@ -159,7 +170,7 @@ export class SeatBook {
   of(runtime: string, sessionId: string): SeatRecord[] {
     return (this.#bySession.get(sessionKey(runtime, sessionId)) ?? [])
       .flatMap((id) => {
-        const seat = this.#byId.get(id)
+        const seat = this.byId(id)
         return seat ? [seat] : []
       })
       .sort((a, b) => a.openedAt - b.openedAt)
@@ -181,13 +192,14 @@ export class SeatBook {
   }
 
   byId(id: SeatId): SeatRecord | null {
-    return this.#byId.get(id) ?? null
+    const seat = this.#byId.get(id)
+    return seat ? this.#named(seat) : null
   }
 
   projectFor(id: SeatId): string | null { return this.#projects.get(id) ?? null }
 
   all(): readonly SeatRecord[] {
-    return [...this.#byId.values()]
+    return [...this.#byId.values()].map((seat) => this.#named(seat))
   }
 
   async importOpening(project: string, opening: SeatOpening): Promise<SeatRecord> {
@@ -232,7 +244,7 @@ export class SeatBook {
     const closed = foldSeats(lines).find((record) => record.id === id)
     if (!closed) throw new Error('The Seat closing could not be read back. Retry after fixing the evidence store.')
     this.#byId.set(id, closed)
-    return closed
+    return this.#named(closed)
   }
 
   #index(seat: SeatRecord, project: string): void {

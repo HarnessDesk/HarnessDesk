@@ -106,6 +106,8 @@ const FILE_OF: Readonly<Record<StoreFile, string>> = {
 /** Where a folder says which project it belongs to: the hash in its name cannot be read backwards. */
 const PROJECT_FILE = 'project.json'
 
+export type BranchNow = (project: string, branch: string | null, since: number) => string | null
+
 export class EvidenceStore {
   readonly #dir: string
   readonly #log: (message: string, details: Readonly<Record<string, unknown>>) => void
@@ -153,7 +155,12 @@ export class EvidenceStore {
   }
   readonly #durable = new Set<(project: string, file: StoreFile, lines: readonly StoredLine[]) => void>()
 
-  constructor(dir: string, log: (message: string, details: Readonly<Record<string, unknown>>) => void = () => {}) {
+  constructor(
+    dir: string,
+    log: (message: string, details: Readonly<Record<string, unknown>>) => void = () => {},
+    /** What a branch recorded in a project at a time is called now (`BranchNames.now`): a line on disk keeps the name it was written with. */
+    private readonly branchNow: BranchNow = (_project, branch) => branch,
+  ) {
     this.#dir = dir
     this.#log = log
   }
@@ -343,6 +350,14 @@ export class EvidenceStore {
     }
   }
 
+  /** A fact with its branch called what it is called now. One a backup brought was observed on another desk, and stays. */
+  #named(project: string, line: StoredLine): StoredLine {
+    if (line.type !== 'evidence' || !line.record.checkout || line.record.restored) return line
+    const { checkout, observedAt } = line.record
+    const branch = this.branchNow(project, checkout.branch, observedAt)
+    return branch === checkout.branch ? line : { ...line, record: { ...line.record, checkout: { ...checkout, branch } } }
+  }
+
   async #readNow(project: string, file: StoreFile): Promise<StoreRead> {
     let raw: string
     try {
@@ -373,7 +388,7 @@ export class EvidenceStore {
       const line = lineOf(parsed, { file, project })
       if (line) {
         this.#indexSeat(project, line)
-        lines.push(line)
+        lines.push(this.#named(project, line))
         continue
       }
       skipped += 1

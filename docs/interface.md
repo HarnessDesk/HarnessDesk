@@ -1547,6 +1547,10 @@ stays beside the model in the composer, with its own usage card.
   laptop for the main checkout, a branch for a worktree, which also wears a
   **worktree** badge, HarnessDesk's own or not — and in a narrow header the
   words fold away and the glyph stays.
+- **Rename…** on a branch in the Git pane, when a Team works on it, renames it for the
+  Team as well: its agent goes on committing there, and its cards and reviews name
+  the new branch. When HarnessDesk cannot record that, or a check of the Team runs
+  on the branch, the branch keeps its name and the dialog says why.
 - **Request independent review** opens the built-in review Flow for the conversation's
   committed change, from the commit the conversation started on to the checkout's
   current HEAD. The host records that commit when the conversation's first message

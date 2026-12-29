@@ -334,7 +334,7 @@ import * as gitService from './git.js'
 import * as gitOps from './git-ops.js'
 import * as gitHistory from './git-history.js'
 import { FolderAbsentError, folderAbsenceIn } from './folder-absence.js'
-import { hasGitHubRemote, isAncestor, landedRevision, mergeVerified, verifyMerge } from './git-actions.js'
+import { hasGitHubRemote, isAncestor, landedRevision, mergeVerified, renameBranchWithin, verifyMerge } from './git-actions.js'
 import { canonicalDestination } from './git-worktree.js'
 import { canonicalPath, pathWithin, withCanonicalPaths, worktreePathKey } from './path-identity.js'
 import { extraRoots, openProjectLinks, projectRootsFor, projectRootsWith, readLinkedRepository, rememberedSpellings, requestedRoots, withoutGifts, type ProjectRoot } from './project-repositories.js'
@@ -342,6 +342,8 @@ import { dropFlowBase, fetchFlowBase } from './flow-base.js'
 import { finishRemovals, removalsSettled } from './worktree-removal.js'
 import { samePath, shellCheckoutIdentity, Worktrees, createDetached, hasRegisteredCheckout, managedWorktreePath, worktreeHomePath, openRepositoryRoot, remove as removeWorktree, removeCheckoutsLeftBehind, removeRunCheckCheckout, repositoryOf } from './worktree.js'
 import { commitCardWork, type MadeCheckout } from './card-commit.js'
+import { BranchNames } from './branch-names.js'
+import { withGitMutation } from './git-mutation.js'
 import type { InventoryAgent } from '@harnessdesk/agent-inventory'
 import { LibrarySources, type LibrarySourcesOptions } from './library-sources.js'
 import { LibraryUpdates } from './library-updates.js'
@@ -1277,6 +1279,10 @@ export class Host {
   readonly #listedWorktrees: WorktreesWithChats
   readonly #laneStore: LaneStore
   readonly #lanes: LaneAllocator
+  /** What a branch the desk recorded is called now that a person renamed it here. */
+  readonly #branchNames: BranchNames
+  /** The project each Goal is in, which never changes: read for every lane, whose Goal document is large. */
+  readonly #goalRoots = new Map<string, string>()
   readonly #harnessDeskAccount: HarnessDeskAccount
   readonly #features: DeskFeatures
   #leadEnabled = false
@@ -1766,8 +1772,25 @@ export class Host {
     this.#goalStore = new GoalStore(this.#state.directory)
     this.#worktrees = new Worktrees(this.#state.directory)
     this.#laneStore = new LaneStore(this.#state.directory)
+    this.#branchNames = new BranchNames(join(this.#state.directory, 'lanes', 'renames.json'), {
+      holding: (branch) => this.#holdingBranch(branch),
+      projects: async () => [
+        ...this.#evidence.seats.all().flatMap((seat) => seat.restored ? [] : [seat.checkout.project]),
+        ...this.#goalStore.ids().flatMap((goal) => this.#goalRootOf(goal) ?? []),
+        ...await this.#evidence.store.projects(),
+      ],
+      busy: (branch, folders) => this.#evidence.running.roomsOn(branch).some((room) => folders.has(this.#goalRootOf(room) ?? ''))
+        ? 'a check of a Team runs on it. Rename it when the check is done' : null,
+      still: (work) => this.#whileGoalsAreStill(work),
+      opened: () => this.#evidence.seats.settled(),
+      carry: (root, from, to) => this.#sessionWorktrees.branchRenamed(root, from, to),
+      log: (message, details) => this.#logger.warn(message, details),
+    })
     this.#lanes = new LaneAllocator({
-      list: () => this.#laneStore.list(),
+      list: () => this.#laneStore.list().map((lane) => {
+        const branch = this.#branchNow(lane.goal, lane.branch, lane.createdAt)
+        return branch === lane.branch ? lane : { ...lane, branch }
+      }),
       save: (lane) => this.#laneStore.save(lane),
       available: availablePorts,
       create: async (id, goal, base) => {
@@ -1781,7 +1804,8 @@ export class Host {
       },
       locate: async (lane) => {
         const document = this.#goalStore.read(lane.goal)
-        const matches = (await this.#worktrees.list(document.goal.cwd)).filter((checkout) => checkout.branch === `harnessdesk/lane-${lane.id}`)
+        const branch = this.#branchNow(lane.goal, `harnessdesk/lane-${lane.id}`, lane.createdAt)
+        const matches = (await this.#worktrees.list(document.goal.cwd)).filter((checkout) => checkout.branch === branch)
         if (matches.length !== 1 || !matches[0]?.branch) return null
         return { cwd: matches[0].path, branch: matches[0].branch }
       },
@@ -1947,6 +1971,7 @@ export class Host {
         ...(options.evidence?.gh ? { gh: options.evidence.gh } : {}),
         ...(options.evidence?.now ? { now: options.evidence.now } : {}),
         cipher: options.credentialCipher ?? plainCipher,
+        branchNow: (project, branch, since) => this.#branchNames.now(project, branch, since),
       },
       {
         board: (room) => {
@@ -2471,6 +2496,7 @@ export class Host {
         } catch { return resolved }
       },
       branchHeadOf: (cwd, branch) => tipOf(cwd, branch),
+      branchNow: (goal, branch, since) => this.#branchNow(goal, branch, since),
       branchWorkFor: async (goal, branch, revision, startedBranch) => {
         const state = this.#goalState(goal)
         const root = await this.#confineGitRoot(state.cwd ?? state.root)
@@ -2632,10 +2658,11 @@ export class Host {
       },
       // The host commits a card's own work for its Seat, git hardened (`commit_work`, #1074).
       // The agent's native credit always; the desk's own line as Settings › Extensions › Git sets it.
-      commitWork: (cwd, before, message, seat) => commitCardWork(
+      // No branch is renamed on the desk between the look at which one it is and the commit.
+      commitWork: (cwd, before, message, seat) => this.#branchNames.using(() => commitCardWork(
         cwd, before, message, this.#runtimes.get(seat.session.runtime)?.info.presentation.coAuthor ?? null, this.#commitCoAuthor(),
         this.#madeCheckout(seat),
-      ),
+      )),
       runCheck: (command, where, card) => this.#evidence.runFlowCheck(command, where, card),
       checkResults: (goal, card) => this.#evidence.checkResults(goal, card),
       assertCheckCleanup: (goal, card) => this.#evidence.assertFlowCheckCleanup(goal, card),
@@ -4318,6 +4345,7 @@ export class Host {
       })
     })
     await this.#laneStore.load()
+    await this.#branchNames.load()
     // A carry-on claim that was mid-send is asked again, never resent; a wait for a reset re-arms.
     void this.#carryOn.restore().catch(() => { this.#logger.warn('Carry-on incidents could not be restored') })
     await this.#evidence.recoverProcesses()
@@ -4361,6 +4389,8 @@ export class Host {
     for (const id of this.#goalStore.ids()) this.#team.restoreCheckoutRetirements(id, this.#goalStore.checkoutRetirements(id))
     await this.#recoverGoalMail()
     this.#goalsReady = true
+    // A branch rename the last stop cut off: made or not, before anything asks what a lane's branch is called.
+    await this.#branchNames.settle()
     await this.#goals.recover()
     for (const id of this.#goalStore.ids()) this.#refreshSeatActivities(id)
     /* Let through, unlike the runs below: rooms that cannot be read refuse
@@ -8096,6 +8126,7 @@ export class Host {
         // A live claim measures to HEAD, not to wherever it last stopped.
         until: null,
         untilBranch: undefined,
+        untilAt: undefined,
         updatedAt: at,
         blockedBy: null,
         blockedReason: null,
@@ -8977,6 +9008,7 @@ export class Host {
       personHere: () => this.#personIsHere(),
       hostClock: () => ({ hostNowMs: Date.now(), clockEpoch: this.#clockEpoch }),
       gitGateway: this.#gitGateway,
+      renameBranch: (root, from, to) => this.#renameBranch(root, from, to),
       registry: this.registry,
       state: this.#state,
       logger: this.#logger,
@@ -15982,8 +16014,62 @@ export class Host {
     )
   }
 
+  #goalRootOf(goal: string): string | null {
+    let root = this.#goalRoots.get(goal)
+    if (root === undefined) {
+      try { root = this.#goalStore.read(goal).goal.root } catch { return null }
+      this.#goalRoots.set(goal, root)
+    }
+    return root
+  }
+
+  #branchNow<T extends string | null>(goal: string, branch: T, since: number): T | string {
+    const root = this.#goalRootOf(goal)
+    return root === null ? branch : this.#branchNames.now(root, branch, since)
+  }
+
+  /** The project of every Seat, lane, finished card and Run that has this branch on record. */
+  #holdingBranch(branch: string): readonly string[] {
+    const goals = this.#goalStore.list().flatMap(({ goal, board }) =>
+      this.#flows.recordedBranches(goal.id).includes(branch) ||
+      board.intents.some((card) => card.untilBranch && this.#branchNow(goal.id, card.untilBranch, card.untilAt ?? 0) === branch) ? [goal.root] : [])
+    // A lane still being made has no branch on record yet, and is known by the one it will have.
+    const lanes = this.#lanes.list().flatMap((lane) =>
+      lane.branch === branch || (lane.cwd === '' && branch === `harnessdesk/lane-${lane.id}`) ? this.#goalRootOf(lane.goal) ?? [] : [])
+    const seats = this.#evidence.seats.all().flatMap((seat) => !seat.restored && seat.checkout.branch === branch ? [seat.checkout.project] : [])
+    return [...goals, ...lanes, ...seats]
+  }
+
+  /**
+   * Runs once no Seat opens or closes and no board is saved, and keeps it so. The wait has an end: whoever holds the
+   * Goals may itself wait for the checkout this work was started in.
+   */
+  #whileGoalsAreStill<T>(work: () => Promise<T>): Promise<T> {
+    return new Promise((resolve, reject) => {
+      let late = false
+      const timer = setTimeout(() => {
+        late = true
+        reject(new Error('The branch was not renamed: a Team is opening a Seat or saving its work. Try again in a moment.'))
+      }, 15_000)
+      void this.#goalSerial.run(async () => {
+        if (late) return
+        clearTimeout(timer)
+        await work().then(resolve, reject)
+      })
+    })
+  }
+
+  /** `git/renameBranch`: the branch, and its name on every record of the Team that works on it. */
+  async #renameBranch(root: string, from: string, to: string): Promise<void> {
+    await withGitMutation(root, () => this.#branchNames.rename(root, from, to, () => renameBranchWithin(root, from, to)))
+    const moved = new Set(this.#evidence.seats.all().flatMap((seat) => seat.board !== null && seat.checkout.branch === to ? [seat.board] : []))
+    for (const goal of moved) void this.#goals.refresh(goal, { install: false }).catch(() => {})
+  }
+
   /** The checkout the desk gave a Seat, from the desk's own records: what the commit it makes for the Seat is held to. */
-  #madeCheckout(seat: SeatRecord): MadeCheckout {
+  #madeCheckout(given: SeatRecord): MadeCheckout {
+    // Read again: the branch may have been renamed since the caller had the Seat.
+    const seat = this.#evidence.seats.byId(given.id) ?? given
     const lane = this.#lanes.list().find((one) => one.cwd !== '' && samePath(one.cwd, seat.checkout.cwd))
     return {
       project: seat.checkout.project,

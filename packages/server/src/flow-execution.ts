@@ -440,6 +440,8 @@ export interface FlowExecutionPort {
   holds?(goal: string, revision: string, commit: string): Promise<boolean>
   /** A completed attempt's named local branch, even while the person uses its shared checkout to merge. */
   branchHeadOf?(cwd: string, branch: string): Promise<string | null>
+  /** What a branch recorded on this Goal at a time is called now: a person may have renamed it on the desk since (`BranchNames.now`). */
+  branchNow?<T extends string | null>(goal: string, branch: T, since: number): T | string
   branchWorkFor?(goal: string, branch: string, revision: string, startedBranch?: string): Promise<FlowBranchWork | null>
   /** Fetches the configured base once, after its intent is journaled and before adoption. */
   fetchBase?(root: string, base: FlowBase, run: string): Promise<FlowBasePin>
@@ -2440,6 +2442,25 @@ export class FlowExecutions {
     return { subjects: [{ card, round: round.n, checkout: seat.checkout, at: target.at, ...(binding ? { reviewTarget: binding } : {}) }], unsettled: [] }
   }
 
+  /** The branch a card's work ended on, as it is called now; undefined where none was recorded. */
+  #finalBranch(goal: string, card: Intent | undefined): string | null | undefined {
+    return card?.untilBranch === undefined ? undefined : this.#calledNow(goal, card.untilBranch, card.untilAt ?? 0)
+  }
+
+  #calledNow<T extends string | null>(goal: string, branch: T, since: number): T | string {
+    return this.#port.branchNow ? this.#port.branchNow(goal, branch, since) : branch
+  }
+
+  /** Where a Run began, its branch called what it is called now. */
+  #startedOn(run: StoredFlowExecution): StoredFlowExecution['startedOn'] {
+    return run.startedOn && { ...run.startedOn, branch: this.#calledNow(run.goal, run.startedOn.branch, run.startedAt) }
+  }
+
+  /** The branches the Runs of a Goal have on record, as they are called now: a rename of one of them is recorded too. */
+  recordedBranches(goal: string): readonly string[] {
+    return [...this.#runs.values()].flatMap((run) => run.goal === goal ? this.#startedOn(run)?.branch ?? [] : [])
+  }
+
   async #heads(run: StoredFlowExecution, cards: readonly number[], personReview = false): Promise<Omit<FlowClosure, 'cards'>> {
     const subjects: FlowSubject[] = []
     const unsettled: FlowClosure['unsettled'][number][] = []
@@ -2456,7 +2477,7 @@ export class FlowExecutions {
         continue
       }
       const head = await this.#port.headOf(seat.checkout.cwd, seat.checkout.branch)
-      const stopped = this.#team.stateFor(run.goal).intents.find((one) => one.id === card)?.untilBranch
+      const stopped = this.#finalBranch(run.goal, this.#team.stateFor(run.goal).intents.find((one) => one.id === card))
       if (!head.at) unsettled.push({ card, why: 'its checkout has no commit to judge', checkout: seat.checkout })
       else if (stopped !== undefined && head.branch !== undefined && head.branch !== stopped) {
         // A person must leave a shared writer checkout to select the merge
@@ -3012,7 +3033,7 @@ export class FlowExecutions {
    * lands elsewhere, and for a Run that does not say where it began.
    */
   async #landed(run: StoredFlowExecution, round: FlowRoundState | undefined, attempts: readonly { readonly branch: string | null; readonly at: string | null }[]): Promise<readonly (FlowLanded | null)[]> {
-    const began = run.startedOn, none = attempts.map(() => null)
+    const began = this.#startedOn(run), none = attempts.map(() => null)
     if (!began || !this.#port.landedOn || !this.#records || this.#targetPr(run) !== null) return none
     try {
       const here = await Promise.all(attempts.map(async ({ branch }) => await this.#port.mergeInto?.(run.goal, branch) === began.branch))
@@ -3070,8 +3091,8 @@ export class FlowExecutions {
     // The person dropped it: its branch is left as it is, and nothing asks to merge it.
     if (run.rounds.at(-1)?.cards.some(id => intents.some(card => card.id === id && card.outcome === 'dropped'))) return null
     const changes = intents.flatMap(card => {
-      if (!cards.has(card.id) || card.state !== 'done' || !card.untilBranch || !card.until || !this.#writer(run, card.id)) return []
-      const { until: revision, untilBranch: branch } = card
+      const branch = this.#finalBranch(run.goal, card), revision = card.until
+      if (!cards.has(card.id) || card.state !== 'done' || !branch || !revision || !this.#writer(run, card.id)) return []
       return records.some(({ card: owner, fact }) => owner?.id === card.id && fact.kind === 'diff' &&
         fact.to === revision && fact.from !== revision && fact.files > 0) ? [{ card: card.id, branch, revision }] : []
     })
@@ -3085,7 +3106,7 @@ export class FlowExecutions {
       if (change.revision === latest.revision) continue
       if (await this.#port.holds?.(run.goal, latest.revision, change.revision) !== true) return null
     }
-    return this.#port.branchWorkFor(run.goal, latest.branch, latest.revision, run.startedOn?.branch)
+    return this.#port.branchWorkFor(run.goal, latest.branch, latest.revision, this.#startedOn(run)?.branch)
   }
 
   /** Each attempt a person's card offers, with what of the Run's own is already where its answer merges. */
@@ -3101,7 +3122,9 @@ export class FlowExecutions {
 
   /** Whether a person's card asked to approve this commit where it already was: on this branch, and no other. */
   askedInPlace(id: string, card: number, on: { readonly branch: string; readonly at: string }): boolean {
-    return this.#runs.get(id)?.rounds.some((round) => round.cards.includes(card) && round.inPlace?.branch === on.branch && round.inPlace.at === on.at) ?? false
+    const run = this.#runs.get(id)
+    return run?.rounds.some((round) => round.cards.includes(card) && round.inPlace?.at === on.at &&
+      this.#calledNow(run.goal, round.inPlace.branch, run.startedAt) === on.branch) ?? false
   }
 
   /**
@@ -5566,7 +5589,7 @@ export class FlowExecutions {
       ? `Your checkout was cut at ${seating.base}, the commit ${seating.handed.map((one) => `card #${one.card}`).join(' and ')} finished at, so the work you are handed is already in it.`
       : [
         'The work you are handed is on more than one line, and every one of these commits is in this repository, so your own checkout reaches each by its id (git show <commit>:<path>, git diff <commit> <commit>):',
-        ...seating.handed.map((one) => `- card #${one.card}: ${one.at}${one.branch ? ` on ${one.branch}` : ''}, written in ${one.cwd}`),
+        ...seating.handed.map((one) => `- card #${one.card}: ${one.at}${one.branch ? ` on ${this.#calledNow(run.goal, one.branch, run.startedAt)}` : ''}, written in ${one.cwd}`),
         'Read those folders if you need to; never write in one.',
       ].join('\n')
     const sentence = this.#port.goalSentence?.(run.goal)?.trim() || null

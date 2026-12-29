@@ -387,6 +387,12 @@ export class SessionWorktrees {
     for (const own of roots) this.index.forgetWorktreeBranch(own, branch)
   }
 
+  /** The person renamed a branch of the repository at `root`: what tidies or brings back its worktree looks for the new name. */
+  branchRenamed(root: string, from: string, to: string): () => void {
+    const roots = new Set(this.index.storageWorktrees().filter(row => row.branch === from && samePath(row.root, root)).map(row => row.root))
+    return this.index.renameWorktreeBranch([...roots], from, to)
+  }
+
   /** Session branches in the repository at `root` that no worktree has checked out (`worktree/sessionBranches`). */
   branches(root: string): Promise<SessionBranches> {
     return this.#serial(async () => {
