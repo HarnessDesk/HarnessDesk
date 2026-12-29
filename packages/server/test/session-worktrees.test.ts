@@ -77,6 +77,24 @@ test('archiving a test conversation leaves the checkout that holds the tested co
   assert.equal(git(tree.path, 'rev-parse', 'HEAD'), head)
 })
 
+test('Discard names a file Git has only in part, and asks again when it was written since', async t => {
+  const { host, pointer, repo, tree } = await fixture(t), file = join(tree.path, 'tracked.txt')
+  await writeFile(join(repo, '.git', 'info', 'attributes'), 'tracked.txt filter=strip\n')
+  git(repo, 'config', 'filter.strip.clean', `sed -e 's/OUTPUT:.*/OUTPUT:/'`); git(repo, 'config', 'filter.strip.smudge', 'cat')
+  // Saved a while before it is added: in the same second Git would have to ask the filter again, which the desk never runs.
+  const save = async (text: string) => { const past = new Date(Date.now() - 60_000); await writeFile(file, text); await utimes(file, past, past); git(tree.path, 'add', '-A') }
+  await save('code\nOUTPUT: six hours of results\n'); git(tree.path, 'commit', '-qm', 'Work')
+  await host.call('session/archive', { ...pointer, archived: true })
+  const first = await host.call('session/worktreePreview', pointer)
+  assert.deepEqual(first.changes.partlyInGit?.files, ['tracked.txt'])
+  await save('code\nOUTPUT: twelve hours of results\n')
+  const refused = await host.call('session/discardWorktree', { ...pointer, stamp: first.stamp })
+  assert.equal(refused.discarded, false)
+  assert.match(await readFile(file, 'utf8'), /twelve hours/)
+  assert.equal((await host.call('session/discardWorktree', { ...pointer, stamp: refused.preview!.stamp })).discarded, true)
+  assert.equal(await exists(tree.path), false)
+})
+
 test('deleting a test conversation takes its checkout along', async t => {
   const { host, repo, runtime } = await fixture(t, false, false, new HoldFake())
   await host.call('workspace/open', { path: repo })

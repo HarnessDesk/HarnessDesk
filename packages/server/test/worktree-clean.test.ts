@@ -4,6 +4,10 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync
 import { delimiter, dirname, join } from 'node:path'
 import { test } from 'node:test'
 
+import { gitMethods } from '../src/methods/git.js'
+import type { HostContext } from '../src/methods/context.js'
+import { worktreeMethods } from '../src/methods/worktrees.js'
+import { StillRunning } from '../src/still-running.js'
 import { cutOffContents, worktreeContents, worktreeKey } from '../src/worktree-contents.js'
 import { finishRemovals, removalsSettled } from '../src/worktree-removal.js'
 import { bringHome, createDetached, deleteSessionBranch, remove, removeCheckoutsLeftBehind, restore, Worktrees } from '../src/worktree.js'
@@ -47,12 +51,78 @@ test('a part of a file that the person’s own filter keeps out of the commits i
   assert.equal(git(path, 'status', '--porcelain'), '')
   assert.deepEqual((await worktreeContents(path)).changed, ['run.ipynb'])
   await assert.rejects(automatic(), /changes that are not committed: run\.ipynb/)
-  await assert.rejects(remove(path, { stateDir: state }), /1 modified file/)
-  await assert.rejects(bringHome(path, { stateDir: state }), /1 modified file/)
+  for (const refused of [() => remove(path, { stateDir: state }), () => bringHome(path, { stateDir: state })]) {
+    await assert.rejects(refused(), (error: Error) => /Git has run\.ipynb, but not all that is in it, so nothing was deleted\./.test(error.message) && !/[Cc]ommit|stash/.test(error.message))
+  }
   assert.match(readFileSync(join(path, 'run.ipynb'), 'utf8'), /six hours/)
   // Without the results it is what a checkout writes, whenever it was saved.
   commit({ 'run.ipynb': 'even better code\nOUTPUT:\n' })
   assert.equal((await worktreeContents(path)).holds, 'output')
+})
+
+/** A chat's worktree with results that a filter keeps out of the commits, and the host's own answers about it. */
+const stripped = async (t: T) => {
+  const fixed = await fixture(t, { '.gitattributes': '*.ipynb filter=strip\n', 'run.ipynb': 'code\nOUTPUT:\n', 'more.ipynb': 'code\nOUTPUT:\n' }, () => STRIP)
+  const { repo, state, path } = fixed
+  fixed.commit({ 'run.ipynb': 'better code\nOUTPUT: six hours of results\n' })
+  const ctx = {
+    state: { directory: state }, workspaces: { confineGitRoot: async () => repo, openRoots: async () => [repo] }, worktrees: new Worktrees(state),
+    registry: { snapshot: () => [] }, sessionWorktrees: { removedByHand: async () => {}, namesAt: async () => [] },
+    stillRunning: new StillRunning(() => [], { openedIn: () => [], activity: async () => ({ ids: [] }) }),
+  } as unknown as HostContext
+  const ways = {
+    Remove: { look: () => worktreeMethods['worktree/changes'](ctx, { path, forRemoval: true }),
+      go: (expect?: string, partlyInGit?: string, force = false) => worktreeMethods['worktree/remove'](ctx, { path, force, ...(expect ? { expect } : {}), ...(partlyInGit ? { partlyInGit } : {}) }) },
+    History: { look: () => gitMethods['git/worktreeInventory'](ctx, { root: repo, path }),
+      go: (expect?: string, partlyInGit?: string, force = false) => gitMethods['git/worktreeRemove'](ctx, { root: repo, path, force, ...(expect ? { expect } : {}), ...(partlyInGit ? { partlyInGit } : {}) }) },
+    'Bring back': { look: () => worktreeMethods['worktree/changes'](ctx, { path }),
+      go: (_expect?: string, partlyInGit?: string) => worktreeMethods['worktree/bringHome'](ctx, { path, ...(partlyInGit ? { partlyInGit } : {}) }) },
+  }
+  // Until it is added again, Git calls a file whose size changed modified, though it would commit nothing of it.
+  const save = (next: Readonly<Record<string, string>>): void => { put(path, next); git(path, 'add', '-A') }
+  return { ...fixed, ways, save }
+}
+const NOT_ALL = (...files: string[]) => (error: Error & { wireCode?: string }): boolean => {
+  assert.match(error.message, new RegExp(`Git has ${files.join(', ').replaceAll('.', '\\.')}, but not all that is in ${files.length > 1 ? 'them' : 'it'}`))
+  assert.doesNotMatch(error.message, /[Cc]ommit or stash/)
+  assert.equal(error.wireCode, 'worktreeChanged', 'the window asks again')
+  return true
+}
+
+for (const way of ['Remove', 'History', 'Bring back'] as const) test(`${way}: a file Git has only in part is named beforehand, and goes with a yes that names it and no other`, async t => {
+  const { path, ways, commit, save } = await stripped(t), { look, go } = ways[way], held = await look() as { stateId?: string; partlyInGit?: { files: readonly string[]; id: string } }
+  assert.deepEqual(held.partlyInGit?.files, ['run.ipynb'])
+  await assert.rejects(go(held.stateId), NOT_ALL('run.ipynb'))
+  // Another one has come since, and then the same one with other results.
+  commit({ 'more.ipynb': 'code too\nOUTPUT: a second run\n' })
+  await assert.rejects(go(held.stateId, held.partlyInGit!.id), NOT_ALL('more.ipynb', 'run.ipynb'))
+  save({ 'more.ipynb': 'code too\nOUTPUT:\n' })
+  const again = await look() as typeof held
+  assert.deepEqual(again.partlyInGit?.files, ['run.ipynb'])
+  save({ 'run.ipynb': 'better code\nOUTPUT: twelve hours of results\n' })
+  await assert.rejects(go(again.stateId, again.partlyInGit!.id), NOT_ALL('run.ipynb'))
+  assert.match(readFileSync(join(path, 'run.ipynb'), 'utf8'), /twelve hours/)
+  const last = await look() as typeof held
+  await go(last.stateId, last.partlyInGit!.id)
+  assert.equal(existsSync(path), false)
+})
+
+test('a yes to discarding what is not committed does not cover a file Git has only in part', async t => {
+  for (const way of ['Remove', 'History'] as const) {
+    const { path, ways } = await stripped(t), { look, go } = ways[way]
+    put(path, { 'draft.txt': 'not committed\n' })
+    const held = await look() as { stateId?: string; partlyInGit?: { files: readonly string[]; id: string } }
+    assert.deepEqual(held.partlyInGit?.files, ['run.ipynb'], way)
+    await assert.rejects(go(held.stateId, undefined, true), NOT_ALL('run.ipynb'))
+    assert.equal(existsSync(join(path, 'draft.txt')), true)
+    await go(held.stateId, held.partlyInGit!.id, true)
+    assert.equal(existsSync(path), false)
+  }
+})
+
+test('a worktree with nothing of the kind says nothing about it', async t => {
+  const { path, state } = await fixture(t)
+  assert.equal('partlyInGit' in await new Worktrees(state).changes(path, undefined, { toAsk: true }), false)
 })
 
 test('a filter the repository brings itself hides nothing either', async t => {

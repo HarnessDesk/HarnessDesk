@@ -2552,6 +2552,7 @@ class PreviewStore {
         modified: true, own: ['src/settings.ts', 'notes.txt', '.env'], ownCount: 3, holdsRepository: true, detached: false, usedBy: [], stamp: null,
       }
       if (method === 'session/worktreePreview') return { changes: {
+        ...(new URLSearchParams(location.search).has('partly') ? { partlyInGit: { files: ['analysis/run.ipynb'], id: 'preview' } } : {}),
         modified: 1, untracked: 1, unpushedCommits: 2, files: ['src/settings.ts', 'notes.txt'],
         ignored: ['.env', 'build/'], ignoredCount: 2,
       }, stamp: 'synthetic-confirmation', holdsRepository: true }
@@ -2672,7 +2673,8 @@ class PreviewStore {
       // remote that is not one answers `{ url: null }` and greys the row.
       if (method === 'git/pullRequestUrl') return { url: `https://github.com/acme/app/compare/${(params as { branch: string }).branch}?expand=1` }
       if (method === 'git/worktrees') return gitWorktreesFrom((params as { root?: string } | undefined)?.root)
-      if (method === 'git/worktreeInventory') return { changes: [], ignored: [], changeCount: 0, ignoredCount: 0, stateId: 'preview' }
+      if (method === 'git/worktreeInventory') return { changes: [], ignored: [], changeCount: 0, ignoredCount: 0, stateId: 'preview',
+        ...(new URLSearchParams(location.search).has('partly') ? { partlyInGit: { files: ['analysis/run.ipynb'], id: 'preview' } } : {}) }
       if (method === 'worktree/sessionBranches') return sessionBranchesFixture((params as { root: string }).root)
       if (method === 'git/worktreeRemove') return gitWorktreeRemove((params as { path: string }).path)
       if (method === 'git/commit') return gitCommit((params as { sha?: string } | undefined)?.sha ?? '')

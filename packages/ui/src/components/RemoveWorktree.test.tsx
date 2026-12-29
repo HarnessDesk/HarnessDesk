@@ -290,3 +290,26 @@ it('disables removal when a busy conversation is in a Windows child path of the 
 })
 
 
+
+const PARTLY = { files: ['run.ipynb'], id: 'part-1' }
+
+it('names a file Git has only in part, and the verb is the yes to losing the rest', async () => {
+  const { store } = await rig({ modified: 0, untracked: 0, unpushedCommits: 0, files: [], ignored: [], ignoredCount: 0, partlyInGit: PARTLY })
+  const text = document.body.textContent ?? ''
+  expect(text).toContain('Git has run.ipynb, but not all that is in it')
+  expect(text).not.toContain('Nothing uncommitted')
+  expect(text).not.toContain('Commit or stash')
+  expect(button('Remove worktree')).toBeUndefined()
+  await act(async () => button('Remove and lose that part')!.click())
+  expect(store.removeWorktree).toHaveBeenCalledExactlyOnceWith(TREE.path, false, 'reviewed', 'part-1')
+})
+
+it('names those files beside uncommitted work, and sends both answers', async () => {
+  const { store } = await rig({ modified: 1, untracked: 0, unpushedCommits: 0, files: ['draft.txt'], ignored: [], ignoredCount: 0, partlyInGit: { files: ['a.ipynb', 'b.ipynb'], id: 'part-2' } })
+  const text = document.body.textContent ?? ''
+  expect(text).toContain('draft.txt')
+  expect(text).toContain('Git has these 2 files, but not all that is in them')
+  expect(text).toContain('b.ipynb')
+  await act(async () => button('Discard changes and remove')!.click())
+  expect(store.removeWorktree).toHaveBeenCalledExactlyOnceWith(TREE.path, true, 'reviewed', 'part-2')
+})

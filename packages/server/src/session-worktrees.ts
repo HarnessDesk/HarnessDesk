@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { findOption, SessionFolderGoneError, type AgentSession, type CeilingControl } from '@harnessdesk/protocol'
 import type { HostParams, HostResult, RunsUnseen, RuntimeId, SessionBranches, SessionId, SessionReopenFolder, StorageCandidate, StorageKeptWorktree, Worktree, WorktreeChanges, WorktreeCommit } from '@harnessdesk/protocol'
 import { SessionIndex, type TestCheckout, type IndexedWorktree, type SessionWorktreeRecord } from './session-index.js'
-import { assertOwnWorktree, clearHalfRestored, createDetached, testCommitOf, changesWithCommits, commitsOnlyAt, list, looseCommitAt, remove, restore, repositoryRoot, samePath, shellCheckoutIdentity, worktreeEntryPath, worktreeMark, markWorktree, branchExists, deleteSessionBranch, sessionBranchFacts, type WorktreeClaim } from './worktree.js'
+import { assertOwnWorktree, clearHalfRestored, createDetached, testCommitOf, changesWithCommits, commitsOnlyAt, list, looseCommitAt, partlyInGitAt, remove, restore, repositoryRoot, samePath, shellCheckoutIdentity, worktreeEntryPath, worktreeMark, markWorktree, branchExists, deleteSessionBranch, sessionBranchFacts, WorktreePartlyInGitError, type WorktreeClaim } from './worktree.js'
 import { holdCeiling } from './ceilings/hold.js'
 import { diskBytes } from './storage-walk.js'
 import { whyKept, WorktreeHeldError, worktreeKey, worktreeLook } from './worktree-contents.js'
@@ -56,7 +56,7 @@ export class SessionWorktrees {
   /** Everything asked for so far, and of that the last that has to be alone. */
   #tail: Promise<unknown> = Promise.resolve()
   #alone: Promise<unknown> = Promise.resolve()
-  readonly #previews = new Map<string, { path: string; inventory: string; commits: string; commit: WorktreeCommit | null; stamp: string }>()
+  readonly #previews = new Map<string, { path: string; inventory: string; commits: string; partlyInGit: string | undefined; commit: WorktreeCommit | null; stamp: string }>()
   readonly #looks = atMost(AT_ONCE)
   readonly #discards = atMost(AT_ONCE)
   readonly #discarding = new Map<string, Promise<void>>()
@@ -489,6 +489,9 @@ export class SessionWorktrees {
             // What goes is what was shown, to the last edit.
             verifyRemoval: async (_entry, at, look) => {
               if ((look?.key ?? await worktreeKey(at)) !== approved.key) throw new Error('The worktree changed since you looked. Review it again.')
+              // This list does not name such files, so it is no yes to losing them.
+              const partly = dirty ? await partlyInGitAt(at) : null
+              if (partly) throw new WorktreePartlyInGitError(partly.files)
             },
             ...(dirty ? { force: true } : { onlyOutput: true }),
             ownedBy: this.#claim(row),
@@ -827,7 +830,7 @@ export class SessionWorktrees {
     const held = await inventory(record.path, { exactIgnored: true, allChanges: true, allIgnored: true })
     const [pending, commit] = await Promise.all([changesWithCommits(record.path, held, { toAsk: true }), worktreeEntryOf(record.path).then(looseCommitAt)])
     const stamp = randomUUID()
-    const approved = { path: record.path, inventory: held.stateId, commits: JSON.stringify([pending.commits ?? [], pending.commitsUnread]), commit, stamp }
+    const approved = { path: record.path, inventory: held.stateId, commits: JSON.stringify([pending.commits ?? [], pending.commitsUnread]), partlyInGit: pending.partlyInGit?.id, commit, stamp }
     this.#previews.set(JSON.stringify([record.runtime, record.id]), approved)
     // Stamp is bound to the conversation as well as the full, uncapped inventory.
     return { changes: pending, stamp, holdsRepository: held.holdsRepository === true, ...(commit ? { commit } : {}) }
@@ -841,7 +844,8 @@ export class SessionWorktrees {
       if (!approved || approved.stamp !== stamp || !samePath(approved.path, record.path)) throw new Error('Review the worktree before discarding it.')
       this.#previews.delete(key)
       if (approved.inventory !== (await inventory(record.path, { exactIgnored: true })).stateId || approved.commits !== await commitsShown(await worktreeEntryOf(record.path))
-        || !isDeepStrictEqual(approved.commit, await looseCommitAt(await worktreeEntryOf(record.path)))) {
+        || !isDeepStrictEqual(approved.commit, await looseCommitAt(await worktreeEntryOf(record.path)))
+        || (await partlyInGitAt(await worktreeEntryOf(record.path)))?.id !== approved.partlyInGit) {
         return { discarded: false, preview: await this.#preview(record) }
       }
       // Discard and confirmed dirty Storage cleanup are the two lifecycle paths that force removal.
@@ -849,7 +853,7 @@ export class SessionWorktrees {
         ownedBy: this.#claim(record),
         assertCommit: now => { assertSameCommit(approved.commit, now) },
         verifyRemoval: async (_entry, at) => {
-          if ((await inventory(at.folder, { exactIgnored: true, entry: at.entry })).stateId !== approved.inventory || await commitsShown(at) !== approved.commits) throw new Error('The worktree changed. Review it again before discarding.')
+          if ((await inventory(at.folder, { exactIgnored: true, entry: at.entry })).stateId !== approved.inventory || await commitsShown(at) !== approved.commits || (await partlyInGitAt(at))?.id !== approved.partlyInGit) throw new Error('The worktree changed. Review it again before discarding.')
         },
         assertUnused: target => { this.#assertUnused(this.#kept(runtime, id).path, target) } })
       this.index.worktreeState(record.path, 'removed', removed.branch)

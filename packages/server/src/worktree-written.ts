@@ -1,10 +1,11 @@
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { utimes, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 
-import type { WorktreeCommit } from '@harnessdesk/protocol'
+import type { PartlyInGit, WorktreeCommit } from '@harnessdesk/protocol'
 import type { CheckoutReader } from './git-read.js'
 import { lstat, readdir, readFile } from './plain-fs.js'
+import { parsePorcelain } from './porcelain.js'
 import { HistoryUnread, worktreeEntryOf } from './worktree-entry.js'
 
 /**
@@ -77,6 +78,26 @@ export const rewritten = async (git: CheckoutReader, files: readonly TrackedFile
   const differ = await differing(git, since.length > FEW ? await converted(git, since) : since, disk)
   const programs = differ.length ? await withPrograms(git, differ) : new Set<string>()
   return { changed: [...new Set([...flipped, ...differ.filter(path => !programs.has(path))])], untold: differ.filter(path => programs.has(path) && !flipped.has(path)) }
+}
+
+/**
+ * The files Git calls clean though it does not have all that is in them, or
+ * null. One that `git status` names as well is left to what is said of that.
+ * The id is of these files as they are now: a yes to losing that part of them
+ * holds until one of them is written again or another one comes.
+ */
+export const partlyInGit = async (git: CheckoutReader, disk: Disk): Promise<PartlyInGit | null> => {
+  // Those are not opened either: one of them may be unreadable, and its metadata is enough to discard it by.
+  const said = new Set(parsePorcelain(await git.run(['status', '--porcelain=v1', '-z', '--untracked-files=no'])).map(entry => entry.path)), tracked: TrackedFile[] = []
+  await git.fields(['ls-files', '--stage', '-z'], line => { const file = trackedFile(line); if (file && !said.has(file.path)) tracked.push(file) })
+  const files = [...(await rewritten(git, tracked, disk)).changed].sort()
+  if (!files.length) return null
+  const seen = createHash('sha256')
+  for (const path of files) {
+    const info = await disk(() => lstat(join(git.root, path), { bigint: true })).catch(() => null)
+    seen.update(JSON.stringify([path, ...info ? [info.ino, info.mode, info.size, info.mtimeNs, info.ctimeNs].map(String) : []]))
+  }
+  return { files, id: seen.digest('hex') }
 }
 
 /** `cat-file` takes one question on a line, and drops blanks before a name and a line end after it. */

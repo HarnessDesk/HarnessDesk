@@ -2135,8 +2135,8 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'worktree/create': shape({ root: isString, name: isString, base: optional(isString), fromDefault: optional(isBoolean), expectedFolder: optional(workspaceFolderBinding), start: optional(failedStartId) }),
   'worktree/startingPoint': shape({ root: isString, base: optional(isString), fromDefault: optional(isBoolean) }),
   'worktree/changes': shape({ path: isString, forRemoval: optional(isBoolean) }),
-  'worktree/remove': shape({ path: isString, force: optional(isBoolean), expect: optional(isString) }),
-  'worktree/bringHome': shape({ path: isString }),
+  'worktree/remove': shape({ path: isString, force: optional(isBoolean), expect: optional(isString), partlyInGit: optional(isString) }),
+  'worktree/bringHome': shape({ path: isString, partlyInGit: optional(isString) }),
   'worktree/mergeState': shape({ path: isString }),
   'worktree/mergeBack': shape({ path: isString, base: optional(isString) }),
   'worktree/sessionBranches': shape({ root: isString }),
@@ -2433,6 +2433,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     path: isString,
     force: optional(isBoolean),
     expect: optional(isString),
+    partlyInGit: optional(isString),
   }),
   'git/worktreePrune': shape({ root: isString }),
   'git/worktreeLock': shape({

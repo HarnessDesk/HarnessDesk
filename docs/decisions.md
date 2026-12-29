@@ -2119,6 +2119,25 @@ split two readings of the same lane.
 **The rule:** bound the reading and refuse on a miss; hold a person's work to
 its contents and what a tool makes again to its names, sizes and modes.
 
+## A file Git has only in part gets its own yes
+
+A filter can keep a notebook's results out of the commits, and Git then calls
+the file clean. The host found that out only as it removed the folder, and
+refused with "1 modified file. Commit or stash them", which nobody can do: there
+is nothing to commit. `force` was the only way on, and it said nothing about the
+file at all.
+
+The check a removal refuses by (`partlyInGit` in `worktree-written.ts`) now also
+answers the questions before it: Bring it back, Remove in the worktree's menu,
+Remove in History, and Discard. They name the files, and the answer carries an
+id made from those names and the files' own metadata. The host works it out again
+as its last look, in the folder that was moved aside. `force` does not stand in
+for it, because the list `force` answers to never had these files in it. A file
+only a filter's own program could tell about goes as Git lets it, as before.
+
+**The rule:** a refusal says what a person can do about it, and a yes covers what
+it named and nothing that came later.
+
 ## The sidebar reads the desk's conversation index
 
 The sidebar lists conversations started or continued in HarnessDesk, rather

@@ -621,6 +621,8 @@ export interface GitWorktreeInventory {
   readonly stateId: string
   /** Why this checkout cannot be removed, even after confirming its files. */
   readonly removalBlocked?: string
+  /** Files Git calls clean though it does not have all that is in them. The removal needs its `id` back. */
+  readonly partlyInGit?: PartlyInGit
 }
 
 /** What a new worktree checks out: a fresh branch, an existing one, or a commit. */
@@ -769,6 +771,20 @@ export interface WorktreeChanges {
   readonly commits?: readonly string[]
   /** Why it cannot be told whether such commits go, as the end of "because …". */
   readonly commitsUnread?: string
+  /** For the questions before a removal: files Git calls clean though it does not have all that is in them. */
+  readonly partlyInGit?: PartlyInGit
+}
+
+/**
+ * Files Git has, but not all that is in them: a checkout would write them
+ * another way (a filter that keeps a notebook's results out of the commits, a
+ * rule for line ends). They cannot be committed or stashed, so a removal names
+ * them and takes a yes of its own.
+ */
+export interface PartlyInGit {
+  readonly files: readonly string[]
+  /** Stands for these files as they are now. Sent back, it is the person's yes to losing that part of them, and of no other. */
+  readonly id: string
 }
 
 /** The commit that a worktree on no branch is at. */
@@ -2983,12 +2999,14 @@ export interface HostMethods {
   /**
    * Send the removal preview's stateId as `expect`. Any changed inventory
    * calls for a fresh review, including after a clean preview. `force`
-   * authorizes discarding tracked and untracked changes. Only for a worktree
+   * authorizes discarding tracked and untracked changes, and `partlyInGit`
+   * (the `id` the preview gave) losing what Git does not have of the files it
+   * calls clean; with others there it is refused. Only for a worktree
    * HarnessDesk made, of a repository opened here. A detached commit must
    * remain reachable after removal.
    */
   'worktree/remove': {
-    params: { readonly path: string; readonly force?: boolean; readonly expect?: string }
+    params: { readonly path: string; readonly force?: boolean; readonly expect?: string; readonly partlyInGit?: string }
     result: { readonly branch: string | null }
   }
   /**
@@ -2996,7 +3014,8 @@ export interface HostMethods {
    * checkout and the side checkout goes, with anything git ignores in it.
    * Only for a worktree HarnessDesk made, of a repository opened here,
    * and not while a conversation in it is working. Refused — with the same list `worktree/remove` refuses on — while
-   * anything there is uncommitted, and refused in git's own words when the
+   * anything there is uncommitted, or a file is only partly in Git and
+   * `partlyInGit` is not the `id` that `worktree/changes` gave for it, and refused in git's own words when the
    * main tree will not take the switch; the worktree is then put back from its
    * branch, the refusal naming what git ignored there, or, when git will not
    * allow even that, the refusal says the folder is gone.
@@ -3007,7 +3026,7 @@ export interface HostMethods {
    * hook exits non-zero once the branch is already out.
    */
   'worktree/bringHome': {
-    params: { readonly path: string }
+    params: { readonly path: string; readonly partlyInGit?: string }
     result: { readonly branch: string; readonly from: string | null; readonly root: string; readonly warning?: string }
   }
   /** Where the worktree's work stands against the branch it merges into. Only for a worktree HarnessDesk made. */
@@ -3943,7 +3962,7 @@ export interface HostMethods {
    * deletes both — must carry `expect`, the `stateId` of the inventory the
    * caller was shown. A stale one is refused rather than obeyed: `force` is
    * authority over work someone saw, not over whatever is there by the time
-   * the call lands.
+   * the call lands. `partlyInGit` is the same for that part of the inventory.
    */
   'git/worktreeRemove': {
     params: {
@@ -3951,6 +3970,7 @@ export interface HostMethods {
       readonly path: string
       readonly force?: boolean
       readonly expect?: string
+      readonly partlyInGit?: string
     }
     result: { readonly branch: string | null }
   }

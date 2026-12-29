@@ -3,7 +3,7 @@ import type { HostResult, SessionSummary } from '@harnessdesk/protocol'
 import { staysOn } from '../lib/worktree-commit'
 import { useStore } from '../state/context'
 import { Button, ConfirmDialog, FormStack, MiddleTruncate, Note, Text } from '../design'
-import { IgnoredEntries, LostCommits, UncommittedFiles, describeUncommitted } from './WorktreeAlerts'
+import { IgnoredEntries, LostCommits, PartlyInGitFiles, UncommittedFiles, describeUncommitted } from './WorktreeAlerts'
 
 const said = (thrown: unknown): string => thrown instanceof Error ? thrown.message : String(thrown)
 
@@ -46,6 +46,7 @@ export const DiscardWorktree = ({ summary, onClose }: { summary: Pick<SessionSum
     {changes && <FormStack>
       {changes.modified + changes.untracked > 0 && <UncommittedFiles changes={changes}
         title={`This would discard ${describeUncommitted(changes)}`}>Commit or stash them first to keep them.</UncommittedFiles>}
+      <PartlyInGitFiles changes={changes} />
       <LostCommits changes={changes} />
       <IgnoredEntries changes={changes} />
     </FormStack>}

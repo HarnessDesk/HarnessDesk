@@ -1364,6 +1364,12 @@ the same words until the place is free, and then puts the folder back first.
 A file that Git calls clean is still named when a checkout would write it another
 way, such as a notebook whose results a filter keeps out of the commits. So is a
 commit that no branch, tag or remote has, as "commit" and the start of its number.
+There is nothing to commit or stash in such a file, so **Remove**, **Bring it back**
+and **Discard** say it in a sentence of its own before anything goes, "Git has run.ipynb,
+but not all that is in it", and the button is the yes to that: **Remove and lose that
+part**. It covers the files it named as they were then. When one of them is written
+again or another one comes, nothing goes and the question is asked again. The clean-up
+of inactive conversations in Storage does not name such files, so it leaves the worktree.
 
 **Only a person takes a conversation out of the archive**: Unarchive, choosing
 it to go on in it, typing in it, or a message sent to it. A window that comes
