@@ -224,8 +224,6 @@ export interface Intent {
   readonly until?: string | null
   /** Branch read with `until` at the end of this claim; absent on older cards. */
   readonly untilBranch?: string | null
-  /** When that branch was read: a rename the person made on the desk since then carries its name along. */
-  readonly untilAt?: number
   /** Why it is blocked, when someone said so rather than a dependency. */
   readonly blockedReason?: string | null
   /**

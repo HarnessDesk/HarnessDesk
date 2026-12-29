@@ -136,7 +136,7 @@ export const gitMethods = {
   },
 
   'git/renameBranch': async (ctx, params) => {
-    await ctx.renameBranch(await ctx.workspaces.confineGitRoot(params.root), params.from, params.to)
+    await gitActions.renameBranch(await ctx.workspaces.confineGitRoot(params.root), params.from, params.to)
     return null
   },
 

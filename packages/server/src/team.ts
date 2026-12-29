@@ -2743,7 +2743,6 @@ export class Team {
       // A live claim measures to HEAD, not to wherever it last stopped.
       until: null,
       untilBranch: undefined,
-      untilAt: undefined,
       claim: {
         runtime: caller.runtime,
         sessionId: caller.sessionId,
@@ -5232,8 +5231,6 @@ export class Team {
       const timeout = new Promise<typeof timedOut>((resolve) => {
         timer = setTimeout(() => resolve(timedOut), STOP_HEAD_TIMEOUT_MS)
       })
-      // Before the read: a rename made while it is under way comes after it.
-      const untilAt = Date.now()
       const read = await Promise.race([this.#port.startOf!(cwd).catch(() => null), timeout])
       clearTimeout(timer!)
       if (read === timedOut || !read?.head) return
@@ -5274,7 +5271,7 @@ export class Team {
         priorRevision = now.until
         const undo = this.#undoFor(board, [id])
         this.#patchIntent(board, id, { until: read.head,
-          ...(read.branch !== undefined ? { untilBranch: read.branch, untilAt } : {}),
+          ...(read.branch !== undefined ? { untilBranch: read.branch } : {}),
           ...(warning ? { note: [warning, now.note].filter(Boolean).join(' ') } : {}),
         })
         undo.mark()

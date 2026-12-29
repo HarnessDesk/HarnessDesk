@@ -60,11 +60,6 @@ export class RunningChecks {
     this.#runs.delete(JSON.stringify([room, card]))
   }
 
-  /** Rooms in which a check runs on this branch now, or is about to read which one it runs on. */
-  roomsOn(branch: string): readonly string[] {
-    return [...new Set([...this.#runs.values()].filter((run) => run.target === undefined || run.target.branch === branch).map((run) => run.room))]
-  }
-
   of(room: string): ({ readonly card: number } & CardEvidence['running'][number])[] {
     return [...this.#runs.values()].filter((run) => run.room === room)
   }

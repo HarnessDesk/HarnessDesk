@@ -1208,13 +1208,6 @@ export class SessionIndex {
     for (const record of records) this.rememberWorktree({ ...record, branch: null })
   }
 
-  /** A branch the person renamed: the worktree records that name it name it so. Answers how to put them back. */
-  renameWorktreeBranch(roots: readonly string[], from: string, to: string): () => void {
-    const records = roots.flatMap((root) => this.#db.prepare('SELECT * FROM session_worktrees WHERE root=? AND branch=?').all(root, from) as unknown as SessionWorktreeRecord[])
-    for (const record of records) this.rememberWorktree({ ...record, branch: to })
-    return () => { for (const record of records) this.rememberWorktree(record) }
-  }
-
   worktreeInUse(path: string): boolean {
     const cwd = windowsPaths ? 'worktree_path_key(cwd)' : 'cwd'
     const key = worktreePathKey(path)

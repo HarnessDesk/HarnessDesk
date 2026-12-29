@@ -985,11 +985,6 @@ export class Flows implements TeamFlows {
     return (await this.#executions?.commitWork(room, intent.id, message)) ?? null
   }
 
-  /** The branches a Goal's Runs have on record. See `FlowExecutions.recordedBranches`. */
-  recordedBranches(goal: string): readonly string[] {
-    return this.#executions?.recordedBranches(goal) ?? []
-  }
-
   /** `run_check` for a card a v2 run bound, or null when none did. See `FlowExecutions.runCheckFor`. */
   async runCheck(room: string, intent: Intent, name: string | null, commit: string | null): Promise<string | null> {
     return (await this.#executions?.runCheckFor(room, intent.id, name, commit)) ?? null

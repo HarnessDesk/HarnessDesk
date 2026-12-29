@@ -2739,29 +2739,8 @@ There is no narrower grant that still commits: the index, its lock, `HEAD`
 and `config` all sit at the root of the git directory.
 
 The commit is held to the checkout and the branch the desk recorded for the
-Seat, and to nothing the folder, Git or the agent says of them. The person may
-give that branch another name in the desk's own Git screen, and then the name on
-record goes with it. Before, the record kept the old name, so every commit was
-refused on the branch the person had just named.
+Seat, and to nothing the folder, Git or the agent says of them.
 
-- **One entry, not a name in every store.** The lane, the Seat, a finished card, a
-  Run and the facts about them each name the branch in a file of their own.
-  They stay as written. `lanes/renames.json` says once what a branch recorded in
-  a project before a moment is called since, and every reader asks it
-  (`branch-names.ts`). Changing five files could stop halfway; one entry cannot,
-  and the lane and its Seat never disagree.
-- **Written down first, then Git, then the entry.** A desk that stops in between
-  asks Git one thing at its next start: whether the rename it had written down
-  was made. When the entry cannot be written, the branch gets its old name back
-  and the person reads why.
-- **A commit and a rename wait for each other**, and a rename waits until no Seat
-  is opening. It gives up after 15 seconds, and refuses while a Team's check runs
-  on the branch: the result would be of a branch that is gone.
-- **A later branch of the old name is another branch.** The entry holds for what was
-  recorded before it. The old name is no longer the Seat's.
-- **Only the desk's own rename counts.** A rename in a terminal, or by the agent,
-  leaves the record alone, and the commit is refused as before. Rejected: asking
-  Git what became of the branch, which is asking the folder an agent can write.
 - **Both tools give one answer, and then the card waits for the person.** `commit_work`
   refused and `complete_claim` said to call `commit_work`, so an agent went from one
   to the other. `complete_claim` now says the same: which branch to go back to, and
@@ -2772,8 +2751,6 @@ refused on the branch the person had just named.
 - **A Seat that may publish stays on the branch of its own worktree.** It was told
   that it may branch and to commit with `commit_work`, which refuses there. The
   words now follow the rule: it branches only in a checkout it shares.
-- A branch nothing on record names is renamed as it always was. The name on the
-  remote stays: a pull request keeps the branch it was opened from.
 
 That commit runs git with `core.hooksPath=/dev/null`, `core.fsmonitor=false`,
 `core.sshCommand=ssh` and signing off, with every filter driver the

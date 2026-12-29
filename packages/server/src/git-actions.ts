@@ -1146,11 +1146,7 @@ export const checkoutCommit = async (root: string, sha: string): Promise<void> =
 
 // ----------------------------------------------------------------- branches
 
-export const renameBranch = async (root: string, from: string, to: string): Promise<void> =>
-  withGitMutation(root, () => renameBranchWithin(root, from, to))
-
-/** The same, for a caller that already has the checkout to itself (`withGitMutation`). */
-export const renameBranchWithin = async (root: string, from: string, to: string): Promise<void> => {
+export const renameBranch = async (root: string, from: string, to: string): Promise<void> => withGitMutation(root, async () => {
   await checkBranchName(root, from)
   await checkBranchName(root, to)
   try {
@@ -1158,7 +1154,7 @@ export const renameBranchWithin = async (root: string, from: string, to: string)
   } catch (error) {
     fail(`Could not rename ${from}`, error)
   }
-}
+})
 
 /**
  * Deletes a branch. Unmerged work refuses unless forced — that refusal is

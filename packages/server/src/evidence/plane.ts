@@ -21,7 +21,7 @@ import { canonical, headMarkOf, headOf, projectOf, revisionOf } from './revision
 import { runCommand, TAIL_LIMIT, type CommandRun } from './run.js'
 import { SeatBook } from './seats.js'
 import { CommandsSeen, incarnationOf } from './seen.js'
-import { EvidenceMergeError, EvidenceStore, type Admit, type BranchNow } from './store.js'
+import { EvidenceMergeError, EvidenceStore, type Admit } from './store.js'
 
 /**
  * The evidence plane: the store, the Seats it indexes, and — as later tasks
@@ -65,8 +65,6 @@ export interface EvidenceOptions {
   readonly now?: () => number
   /** How long closing waits for card looks still running; `LOOK_DRAIN_MS` when absent. */
   readonly lookDrainMs?: number
-  /** What a branch recorded in a project at a time is called now (`BranchNames.now`); as it was recorded when absent. */
-  readonly branchNow?: BranchNow
 }
 
 /**
@@ -134,7 +132,6 @@ export class EvidencePlane {
   #lastStamp = 0
   #closed = false
   readonly #lookDrainMs: number
-  readonly #branchNow: BranchNow
 
   constructor(options: EvidenceOptions, port: EvidencePort) {
     this.#gh = options.gh
@@ -142,9 +139,8 @@ export class EvidencePlane {
     this.#port = port
     this.#now = options.now ?? Date.now
     this.#lookDrainMs = options.lookDrainMs ?? LOOK_DRAIN_MS
-    this.#branchNow = options.branchNow ?? ((_project, branch) => branch)
-    this.store = new EvidenceStore(options.dir, (message, details) => port.log(message, details), this.#branchNow)
-    this.seats = new SeatBook(this.store, options.now, this.#branchNow)
+    this.store = new EvidenceStore(options.dir, (message, details) => port.log(message, details))
+    this.seats = new SeatBook(this.store, options.now)
     this.store.onDurable((_project, file, lines) => {
       if (file !== 'evidence' || !port.appended) return
       const boards = new Set<string>()
@@ -627,11 +623,10 @@ export class EvidencePlane {
     const sinceDirtyPaths = intent.claim.dirtyPaths
     const stopped = board.intents.find((one) => one.id === intent.id && one.state === 'done' && !one.claim)
     const work = (async () => {
-      const project = await projectOf(board.cwd ?? board.root, board.root)
       const look: Look = {
-        room, card: intent.id, project, cwd, seat, since,
+        room, card: intent.id, project: await projectOf(board.cwd ?? board.root, board.root), cwd, seat, since,
         ...(stopped?.until != null ? { until: stopped.until } : {}),
-        ...(stopped?.untilBranch !== undefined ? { untilBranch: this.#branchNow(project, stopped.untilBranch, stopped.untilAt ?? 0) } : {}),
+        ...(stopped?.untilBranch !== undefined ? { untilBranch: stopped.untilBranch } : {}),
         ...(upstream !== undefined ? { upstream } : {}),
         ...(sinceDirtyPaths !== undefined ? { sinceDirtyPaths } : {}),
       }
@@ -752,7 +747,7 @@ export class EvidencePlane {
         room, card: intent.id, project, cwd, seat, since,
         skipForge: () => this.#port.watchingPullRequest?.(room, cwd) ?? false,
         ...(until !== null ? { until } : {}),
-        ...(!holder && intent.untilBranch !== undefined ? { untilBranch: this.#branchNow(project, intent.untilBranch, intent.untilAt ?? 0) } : {}),
+        ...(!holder && intent.untilBranch !== undefined ? { untilBranch: intent.untilBranch } : {}),
         ...(skipDiff ? { skipDiff: true } : {}),
         ...(upstream !== undefined ? { upstream } : {}),
       })
