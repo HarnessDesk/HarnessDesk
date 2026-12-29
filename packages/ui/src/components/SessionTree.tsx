@@ -1104,21 +1104,20 @@ const knownProject = (group: ProjectGroup) => group.sessions.length === 0 || gro
 
 /**
  * The projects shown without opening "Other projects": the one you are in, the
- * pinned ones, those where something waits for you, and every verified one
- * while there are two or fewer. A project that only chats that changed agents
- * hold, with no Team row, is not one of the two: it waits under "Other
- * projects" however few there are. Nor is one you added that holds nothing
- * yet, which folds no project with work in it. The list and the keys that walk
- * it both ask here.
+ * pinned ones, and every verified one while there are two or fewer. A project
+ * that only chats that changed agents hold, with no Team row, is not one of the
+ * two: it waits under "Other projects" however few there are. Nor is one you
+ * added that holds nothing yet, which folds no project with work in it. The
+ * list and the keys that walk it both ask here, and add those where something
+ * waits for you (`projectWaits`).
  */
 const nearProjects = (
   groups: readonly ProjectGroup[],
-  { current, pinnedRoots, saved, hasTeam, waits }: {
+  { current, pinnedRoots, saved, hasTeam }: {
     readonly current: ProjectGroup | undefined
     readonly pinnedRoots: readonly string[]
     readonly saved: readonly (WorkspaceEntry | null)[]
     readonly hasTeam: (group: ProjectGroup) => boolean
-    readonly waits: (group: ProjectGroup) => boolean
   },
 ): ReadonlySet<ProjectGroup> => {
   const left = new Set(groups.filter(group => onlyChangedAgentsHold(group, saved) && !hasTeam(group)))
@@ -1126,7 +1125,7 @@ const nearProjects = (
   const bare = (group: ProjectGroup): boolean => group !== current && group.sessions.length === 0 && !group.hiddenSessions?.length && !hasTeam(group)
   const working = counted.filter(group => !bare(group))
   const few = new Set(counted.length <= 2 ? counted : working.length <= 2 ? working : [])
-  return new Set(groups.filter(group => group === current || pinnedRoots.includes(group.root) || few.has(group) || waits(group)))
+  return new Set(groups.filter(group => group === current || pinnedRoots.includes(group.root) || few.has(group)))
 }
 
 /**
@@ -1432,13 +1431,14 @@ export const useConversationOrder = (): readonly string[] => {
         keepGone: snapshot.listPrefs.agent === null,
       }) }))
     const near = nearProjects(groups, { current, pinnedRoots, saved: [snapshot.workspace, ...snapshot.workspaces],
-      hasTeam: group => projectRoots(group).some(root => roomsByProject.get(root)?.some(room => shownTeams.has(room.id))),
-      waits: projectWaits(snapshot, { teamKeys, lifted, teamRows, roomsOf: group => projectRoots(group).flatMap(root => roomsByProject.get(root) ?? []) }) })
+      hasTeam: group => projectRoots(group).some(root => roomsByProject.get(root)?.some(room => shownTeams.has(room.id))) })
+    const waits = projectWaits(snapshot, { teamKeys, lifted, teamRows, roomsOf: group => projectRoots(group).flatMap(root => roomsByProject.get(root) ?? []) })
+    const inSight = (group: ProjectGroup): boolean => near.has(group) || waits(group)
     return conversationOrder({
       pinned,
       // As drawn: the near ones first, then what "Other projects" holds.
-      projects: [...groups.filter(group => near.has(group)), ...groups.filter(group => !near.has(group))].map((group) => {
-        return { open: !closed.has(group.root) && (near.has(group) || othersOpen), sessions: group.sessions.filter(loose), teams: teamsIn(projectRoots(group)) }
+      projects: [...groups.filter(inSight), ...groups.filter(group => !inSight(group))].map((group) => {
+        return { open: !closed.has(group.root) && (inSight(group) || othersOpen), sessions: group.sessions.filter(loose), teams: teamsIn(projectRoots(group)) }
       }),
       chats: noFolder.filter(loose),
       chatTeams: teamsIn(chatFolders),
@@ -1887,9 +1887,9 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
   const waits = projectWaits(snapshot, { teamKeys, lifted: liftedKeys, teamRows,
     roomsOf: group => (group === noFolderGroup ? chatFolders : projectRoots(group)).flatMap(root => roomsByProject.get(root) ?? []) })
   const nearSet = nearProjects(groups, { current: currentGroup, pinnedRoots, saved: [snapshot.workspace, ...snapshot.workspaces],
-    hasTeam: group => projectRoots(group).some(root => roomsByProject.get(root)?.some(room => teamInSidebar(teamRows.get(room.id)))), waits })
+    hasTeam: group => projectRoots(group).some(root => roomsByProject.get(root)?.some(room => teamInSidebar(teamRows.get(room.id)))) })
   // Under the pointer a project stays where it is; its fold says that something in it waits.
-  const near = hold.fold('projects', groups, group => group.root, group => nearSet.has(group))
+  const near = hold.fold('projects', groups, group => group.root, group => nearSet.has(group) || waits(group))
   const far = groups.filter((group) => !near.includes(group))
   // A fold hides matches without removing them from the search results.
   const hasChatRooms = chatFolders.some(root => (roomsByProject.get(root) ?? []).some(room => teamInSidebar(teamRows.get(room.id))))
@@ -1964,7 +1964,7 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
   const [dragging, setDragging] = useState<string | null>(null)
   const [over, setOver] = useState<DropTarget | null>(null)
   const [announcement, setAnnouncement] = useState('')
-  const rowRoom = useRowRoom(treeRef, hold.held)
+  const rowRoom = useRowRoom(treeRef, hold.held, near.filter(group => !nearSet.has(group)).length)
   const opening = useRevealOpened(treeRef, activeKey)
 
   // A worktree's work keeps its conversation in sight until it is known to be done: the one it was made for, else those that came later.
