@@ -4704,7 +4704,10 @@ neither do it nor propose it, and a phone can only read it. The API key group is
 **Use an API key…** is chosen. A stored key written under another protection, or one an open keychain no longer has the key for, reads **Can't be read on this computer** on the Key
 row, with **Enter again…**, never Configured; a key a locked keychain holds is not
 called that, however often it is tried. A wait recorded as a locked keychain is shown as the unreadable key
-once that is known. The uncontrolled key input is emptied before its exclusive request,
+once that is known. While a locked keychain keeps the conversation and settings from being read, this
+page and the Lead's own page say so and still offer **Runs on** (with **Work when I'm away** here), which need
+neither. Choosing an agent reads the Lead again at once; the saved key is left as it is, and can be chosen
+again. The uncontrolled key input is emptied before its exclusive request,
 including refusal; removing a key asks for confirmation. Changed authority groups
 have a trailing Save. Tightening applies immediately; widening creates a decision
 message and shows Waiting for your approval in the conversation with an Open

@@ -2,6 +2,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createLeadFixtureStore } from '../preview/frames-lead'
+import { leadContract } from '../preview/lead-fixture'
 import { leadAgentView, type LeadAgentScene } from '../preview/lead-agent-fixture'
 import { DestinationPageScope } from '../panels/destination-page'
 import { ShellProvider } from '../panels/views'
@@ -13,13 +14,13 @@ import { LeadSettingsSection } from './LeadSettings'
 const clean: (() => void)[] = []
 afterEach(() => { clean.splice(0).forEach(fn => fn()) })
 const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) })
-const mount = async (scene: LeadAgentScene, answer?: (method: string, params: any) => unknown) => {
+const mount = async (scene: LeadAgentScene | 'key-locked' | 'settings-key-locked', answer?: (method: string, params: any) => unknown) => {
   const store = createLeadFixtureStore(scene), box = document.createElement('div'); document.body.append(box)
   const calls: { method: string; params: any }[] = [], request = store.transport.request.bind(store.transport), signIn = vi.fn()
   store.transport.request = (async (method: string, params: unknown) => { calls.push({ method, params }); return answer?.(method, params) ?? request(method as never, params as never) }) as typeof store.transport.request
   const root = createRoot(box)
   await act(async () => root.render(<StoreProvider store={store}><ShellProvider actions={{ chooseProject: () => {}, signIn, openUsage: () => {}, openRuntimes: () => {}, openAgents: () => {}, reviewImports: () => {} }}>
-    <DestinationPageScope owner="lead" active>{scene === 'settings-agents' ? <LeadSettingsSection /> : <LeadPage focus={null} />}</DestinationPageScope></ShellProvider></StoreProvider>))
+    <DestinationPageScope owner="lead" active>{scene.startsWith('settings-') ? <LeadSettingsSection /> : <LeadPage focus={null} />}</DestinationPageScope></ShellProvider></StoreProvider>))
   await settle()
   clean.push(() => { act(() => root.unmount()); box.remove() })
   const sent = (method: string) => calls.filter(call => call.method === method).map(call => call.params)
@@ -281,4 +282,65 @@ it('settings: another entry of the same agent has its own switch and can be chos
   expect(values('When it runs out')).not.toContain('alpha-work')
   await act(async () => box.querySelector<HTMLElement>('[role="switch"][aria-label="Alpha at work works when I\'m away"]')!.click()); await settle()
   expect(sent('lead/agent/away')).toEqual([{ agent: 'alpha-work', on: true }])
+})
+
+const KEY_LOCKED = "The computer's keychain did not release the key. Unlock the computer and try again."
+const alerts = (box: Element) => [...box.querySelectorAll('[role="alert"]')].map(node => node.textContent)
+/** Long enough for a read that asks again to have asked many times. */
+const quiet = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 300)) })
+const reads = (sent: (method: string) => unknown[]) => ['lead/thread/read', 'lead/settings/read', 'lead/agent/read'].map(method => sent(method).length)
+
+it('with the keystore locked, Dex’s page says so and still offers what runs it; an agent brings the page in by itself', async () => {
+  const { box, sent } = await mount('key-locked')
+  expect(alerts(box)).toEqual([KEY_LOCKED])
+  const runs = () => box.querySelector('[data-composer-track="agent"]')
+  expect(runs()?.textContent).toBe('API key')
+  // Nothing of the thread has been checked, so none of it is here and nothing can be added to it.
+  expect(box.textContent).not.toContain(leadContract.goal)
+  expect(button('Send')!.disabled).toBe(true)
+  const asked = reads(sent)
+  await quiet()
+  expect(reads(sent)).toEqual(asked)
+  const choose = async (name: string) => {
+    await act(async () => runs()!.querySelector('button')!.click()); await settle()
+    await act(async () => [...document.querySelectorAll<HTMLElement>('[role^="menuitem"]')].find(node => node.textContent?.startsWith(name))!.click()); await settle()
+  }
+  await choose('Alpha')
+  expect(sent('lead/agent/choose')).toEqual([{ use: { kind: 'agent', agent: 'alpha' } }])
+  expect(box.textContent).toContain(leadContract.goal)
+  expect(alerts(box)).toEqual([])
+  expect(runs()!.textContent).toContain('Alpha')
+  // Back to the key while the keystore is still locked: the choice goes through, and what was checked stays.
+  await choose('API key')
+  expect(sent('lead/agent/choose').at(-1)).toEqual({ use: { kind: 'key' } })
+  expect(runs()!.textContent).toBe('API key')
+})
+
+it('with the keystore locked, Settings says so beside Runs on; an agent brings the settings in by themselves', async () => {
+  const { box, sent } = await mount('settings-key-locked')
+  expect(alerts(box)).toEqual([KEY_LOCKED])
+  const runs = () => box.querySelector<HTMLSelectElement>('select[aria-label="Runs on"]')
+  expect(runs()?.value).toBe(':key')
+  expect(box.textContent).not.toContain('Who runs your desk')
+  const asked = reads(sent)
+  await quiet()
+  expect(reads(sent)).toEqual(asked)
+  await act(async () => { runs()!.value = 'alpha'; runs()!.dispatchEvent(new Event('change', { bubbles: true })) }); await settle()
+  expect(sent('lead/agent/choose')).toEqual([{ use: { kind: 'agent', agent: 'alpha' } }])
+  expect(box.textContent).toContain('Who runs your desk')
+  expect(alerts(box)).toEqual([])
+  expect(runs()!.value).toBe('alpha')
+})
+
+it.each(['key-locked', 'settings-key-locked'] as const)('a choice that fails on %s is said beside the key, not in its place', async scene => {
+  const { box } = await mount(scene, method => method === 'lead/agent/choose' ? Promise.reject(Object.assign(new Error('gone'), { code: 'lead-agent-missing' })) : undefined)
+  if (scene === 'settings-key-locked') {
+    const runs = box.querySelector<HTMLSelectElement>('select[aria-label="Runs on"]')!
+    await act(async () => { runs.value = 'alpha'; runs.dispatchEvent(new Event('change', { bubbles: true })) }); await settle()
+  } else {
+    await act(async () => box.querySelector<HTMLButtonElement>('[data-composer-track="agent"] button')!.click()); await settle()
+    await act(async () => [...document.querySelectorAll<HTMLElement>('[role^="menuitem"]')].find(node => node.textContent?.startsWith('Alpha'))!.click()); await settle()
+  }
+  expect(alerts(box)).toContain(KEY_LOCKED)
+  expect(box.textContent).toContain('No signed-in agent here can run the Lead.')
 })

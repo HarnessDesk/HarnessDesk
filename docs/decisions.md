@@ -13163,3 +13163,13 @@ The press was taken as consent, so the restart stopped working chats without a w
 - **With agents kept running it asks the same.** Quit asks nothing about working chats there because it stops none. The install's quit is forced and stops them, so what Quit asks under that setting would promise they go on.
 - **One question at a time.** A quit waits for the open restart question as it does for its own, and a press while a quit question stands does nothing.
 - This replaces “Installing an update … ask nothing” in the entry on new chats a window is starting.
+
+## A locked keychain still says who runs the Lead — 2026-12-28
+
+A locked keystore refuses both of the Lead's reads, so the conversation is never shown unchecked. The window drew only that sentence, and **Runs on** with it was gone: nobody could move the Lead off the key it could not read.
+
+- **What runs it is offered beside the sentence**, in Settings › Lead and on the Lead's page. Reading and choosing it needs neither the key nor the conversation.
+- **Nothing else comes with it.** No name, message or setting is shown until a read goes through.
+- **A move to an agent reads the Lead once more.** Nothing retries while the key stays locked, and unlocking alone is picked up when the page is next opened.
+- **Nothing is written over the key.** Choosing it again works once the keychain opens.
+- **Known limit.** Choosing the key again from a page that was read, while the keychain is still locked, leaves what was read on screen, and the Lead's page says it could not be read rather than naming the keychain. Opening the page again names it.
