@@ -88,6 +88,9 @@ const brief = (io: CommandIo, text: string, beside = 34): string => {
 const branchName = (name: string): string =>
   /^[\x21-\x7e\p{L}\p{M}\p{N}]+$/u.test(name) && !/\p{Default_Ignorable_Code_Point}/u.test(name) && name.normalize('NFC') === name ? name : name.replace(/[^\x21-\x7e]/gu, one => `\\u{${one.codePointAt(0)!.toString(16)}}`)
 
+/** A Team's own branch is named by a long id; its first eight characters tell one from another. */
+const shortLane = (name: string): string => name.replace(/^(?:harnessdesk\/)?(lane-[0-9a-f]{8})-[0-9a-f-]{27}$/i, '$1')
+
 /** Words an agent or a Flow wrote, each line behind a mark of its own, so that none can pass for one this command wrote. */
 const relayed = (io: CommandIo, text: string, more: string): string => {
   const lines = text.trim().split(/\r\n|[\r\n]/).flatMap(one => folded(one.replaceAll('\t', '  ').replace(new RegExp(UNPRINTED, 'gu'), ''), columnsOf(io) - 8))
@@ -225,7 +228,7 @@ const attemptChoices = async (host: StepsHost, io: CommandIo, one: WaitingStep):
     const there = landed.apart ? gitCommand(folder, `diff ${exact(landed.since)}...${exact(landed.at)}`) : null
     io.write(`\n${landedNote({ ...landed, branch: brief(io, into!) }, label(picked), change ? 'That command shows the whole change.' : '').trimEnd()}\n${there ? `    Show ${short(landed.at)}: ${there}\n` : ''}`)
   }
-  if (picked.unreviewed) io.write(`\nThe review approved ${short(picked.unreviewed.approved)}, but ${brief(io, branchName(picked.branch ?? 'the branch'))} has moved to ${what} since. No reviewer has read ${what}.\n`)
+  if (picked.unreviewed) io.write(`\nThe review approved ${short(picked.unreviewed.approved)}, but ${brief(io, shortLane(branchName(picked.branch ?? 'the branch')))} has moved to ${what} since. No reviewer has read ${what}.\n`)
   io.write(await findingsLeft(host, io, one))
 
   /** The person was shown one commit, so only that one is answered for. */

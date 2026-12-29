@@ -2934,7 +2934,44 @@ export class FlowExecutions {
    * told there was nothing to pick (CI caught it on #1161).
    */
   personReviewBinding(runId: string, card: number): Promise<PersonReviewBinding | null> {
-    return this.#queue.within(runId, () => this.#personReviewBindingNow(runId, card))
+    return this.#queue.within(runId, async () => {
+      const binding = await this.#personReviewBindingNow(runId, card)
+      if (binding) await this.#noteMoved(runId, binding).catch((error: unknown) =>
+        this.#port.log('whether a reviewed branch has moved could not be kept', { run: runId, error: error instanceof Error ? error.message : String(error) }))
+      return binding
+    })
+  }
+
+  /**
+   * What the question's own rule says of an open person step, kept on its round so the Run can say it before anybody
+   * asks. Left as it was while an attempt cannot be read: uncommitted work says nothing either way.
+   */
+  async #noteMoved(runId: string, binding: PersonReviewBinding): Promise<void> {
+    if (!binding.reviewed || binding.subjects.length === 0 || (binding.unsettled?.length ?? 0) > 0) return
+    const facts = await this.#facts?.(binding.goal) ?? []
+    const moved = binding.subjects.flatMap((subject) => {
+      const gap = reviewGap(subject, binding.reviewed!, facts)
+      return gap ? [{ approved: gap.approved, at: subject.at }] : []
+    })[0]
+    const run = this.#get(runId)
+    const round = run.rounds.find((one) => one.n === binding.round)
+    if (!round || (moved?.approved === round.unreviewed?.approved && moved?.at === round.unreviewed?.at)) return
+    const { unreviewed: _was, ...rest } = round
+    await this.#put(this.#round(run, moved ? { ...rest, unreviewed: moved } : rest))
+  }
+
+  /**
+   * Looks again at a Goal's open person steps, because something may have moved the branch one of them waits to merge:
+   * the step has just opened, or a turn of the Team has ended. Only a Run with a writer of its own has such a branch.
+   */
+  async lookForMoved(goal: string): Promise<void> {
+    for (const run of [...this.#runs.values()]) {
+      if (run.goal !== goal || run.state !== 'running' || run.document.format !== 'agents') continue
+      const round = run.rounds.at(-1)
+      if (!round || round.state !== 'running' || !isPersonReviewStep(run.document.flow, round.role) ||
+        !run.rounds.some((one) => one.cards.some((card) => this.#writer(run, card)))) continue
+      for (const card of round.cards) await this.personReviewBinding(run.id, card)
+    }
   }
 
   /** Synchronous admission fence for the evidence store; it does not enter the run queue. */
@@ -4847,6 +4884,8 @@ export class FlowExecutions {
     round = { ...run.rounds.find((one) => one.n === round.n)!, state: 'running' }
     await this.#put(this.#operation(this.#round(run, round), `round:${round.n}`, { kind: 'round', state: 'finished', card: null, seat: null }))
     if (role.kind === 'job' || role.kind === 'consent') await this.#dispatchHost(id, round, role)
+    // Queued behind this step, never awaited inside it: the branch may have moved while the steps before ran.
+    if (role.kind === 'person') void this.lookForMoved(run.goal).catch(() => undefined)
     this.#team.nudgeRoom(run.goal)
     return round
   }

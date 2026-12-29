@@ -3647,9 +3647,12 @@ chosen attempt’s clean checkout, **Accept** records the answer and finishes
 the run. A recorded person choice says **You picked A**. No
 recorded selected attempt means no decision card. When the selected attempt's
 branch moved after the review approved it, a note names both short commits
-("The review approved 1a2b3c4, but fix/cart has moved to 5d6e7f8 since") and
-**Review again** sends the step back to the reviewer on the new commit; the
-dialog closes and a new person step follows the next approval. Merged and
+("The review approved 1a2b3c4, but this attempt has moved to 5d6e7f8 since";
+the branch's name is on hover) and **Review again** sends the step back to the
+reviewer on the new commit; the dialog closes and a new person step follows the
+next approval. Before the question is opened, the step's card in the Flow and
+the Team's **A decision is waiting** line already read **Older version
+reviewed**. Merged and
 Dropped stay available, and Dropped still asks which attempt.
 
 On a reviewed merge step, **Approve and merge…** opens the review and merge
@@ -3665,7 +3668,9 @@ A step whose answer sent the work back does not look finished. It reads as a
 step the Run has not reached, as does every step between the writer and it that
 will run again, until its next round opens. The record above keeps the first
 round with its time, and its row reads **Sent back to the writer** (or **Sent
-back for another review**) rather than Done.
+back for another review**) rather than Done. Details, when it stands on that
+card, says **Not started** as the Flow does, and goes on to the step's new card
+when it opens, unless the person has chosen something else meanwhile.
 
 A conflict-free merge records its revision, resulting commit, destination and
 time in the person step's handoff. Split then shows that receipt in the

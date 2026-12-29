@@ -302,3 +302,14 @@ it('one round read for the record keeps its time and says the answer that sent i
   const overlay = draw(run([passed[4]!]), answered, { record: true })
   expect(overlay.steps.get('you')).toMatchObject({ state: 'done', line: 'Sent back to the writer', durationMs: 600 })
 })
+
+it('a waiting person’s step says that its review read an older version, and only while it waits', () => {
+  const unreviewed = { approved: 'a'.repeat(40), at: 'b'.repeat(40) }
+  const asked = { ...round(1, 'you', 'seed', false), unreviewed }
+  const open = [{ ...card(1, null), state: 'open' } as Intent]
+  const at = (execution: FlowExecution, cards = open, extra = {}) => draw(execution, cards, extra).steps.get('you')!
+  expect(at(run([asked]))).toMatchObject({ state: 'waiting', olderReview: unreviewed })
+  expect(at(run([round(1, 'you', 'seed', false)])).olderReview).toBeUndefined()
+  for (const gone of [at(run([{ ...asked, state: 'closed' }]), [card(1, 'merged')]), at(run([asked], { state: 'stopped' })),
+    at(run([asked]), open, { continued: true }), at(run([asked]), open, { record: true })]) expect(gone.olderReview).toBeUndefined()
+})

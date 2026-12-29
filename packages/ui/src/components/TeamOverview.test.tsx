@@ -420,3 +420,15 @@ it('a claim nobody is working on gets its own Pending row that says why and open
  expect(onBoardCard).toHaveBeenCalledWith(1)
  expect(onBoard).not.toHaveBeenCalled()
 })
+
+it.each([true, false])('the decision line says that its review read an older version, compact=%s', compact => {
+ const item = { kind: 'card' as const, seat: null, card: 6, summary: 'Merge into main', since: 1 }
+ const show = (olderReview?: { approved: string; at: string }) => act(() => root.render(<TeamOverview compact={compact} pendingInChat
+  model={{ run: null, needsYou: [{ ...item, ...(olderReview ? { olderReview } : {}) }], seats: [] }} />))
+ show()
+ expect(box.textContent).toContain('A decision is waiting')
+ expect(box.textContent).not.toContain('Older version reviewed')
+ show({ approved: 'a'.repeat(40), at: 'b'.repeat(40) })
+ const said = [...box.querySelectorAll('[data-slot="chip"]')].find(one => one.textContent === 'Older version reviewed')!
+ expect(said.getAttribute('data-tone')).toBe('warning')
+})

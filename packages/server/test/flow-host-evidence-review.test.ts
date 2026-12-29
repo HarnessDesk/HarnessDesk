@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { PhoneSim } from '@harnessdesk/phone-link/sim'
 import { stepsWaitingAgain, withWriteReviewCheck, type FlowPreview } from '@harnessdesk/protocol'
 import { test } from 'node:test'
@@ -680,4 +681,60 @@ test('Review again alone opens on the branch as it is now, and what follows belo
     ['write', null], ['lint', null], ['review', null], ['size', null], ['merge', 5],
     ['review', 5], ['size', 5], ['merge', 5], ['review', 8], ['size', 8], ['deep', 8], ['merge', 8],
   ])
+})
+
+const MERGES = `version: 2
+name: Write, review, merge
+roles:
+  write: { kind: agent, uses: [implementer], grant: edit, isolate: true, independentOf: [] }
+  review: { kind: agent, uses: [code-reviewer], grant: read, independentOf: [write] }
+  merge: { kind: person, outcomes: [merged, dropped], review: true }
+complete: { merge: [merged, dropped] }
+seed: { role: write, title: Write the change }
+rules:
+  - { id: review-it, on: write, when: { every: [committed] }, then: { role: review, title: Review the change } }
+  - { id: repair-work, on: review, when: { any: [request-changes] }, then: { role: write, title: Answer the review } }
+  - { id: handoff, on: review, when: { every: [approve], evidence: [{ review: approve }] }, then: { role: merge, title: Merge into main } }
+budget: { rounds: 8, without-progress: 8 }
+`
+
+test('a branch that moves past its review is said on the person’s step before anybody asks', E2E, async t => {
+  const d = await desk(t, undefined, { beforeHost: committing })
+  const run = await start(d, MERGES, TASK)
+  const gate = () => whenChanged(d, async () => (await board(d, run.goal)).find(card => card.role === 'merge' && card.state === 'open') ?? null, 'the person’s merge decision')
+  const [writer] = await claimed(d, run.goal, 'write', 1)
+  const lane = cwdOf(d, writer!), scope = scopeOf(writer!) as { runtime: never; sessionId: never }
+  const approved = await write(d, writer!, 'first change', 'committed')
+  await review(d, (await claimed(d, run.goal, 'review', 1))[0]!, 'approve', approved)
+  const asked = await gate()
+  const said = async () => (await execution(d, run.id)).rounds.findLast(round => round.role === 'merge')!.unreviewed
+  const says = (want: unknown, what: string) => whenChanged(d, async () => isDeepStrictEqual(await said() ?? null, want) || null, what)
+  assert.equal(await said(), undefined)
+
+  // The person asks the writer for one more thing: the turn commits, and its end is when the desk looks again.
+  for (const runtime of d.runtimes) runtime.onSend = session => { setImmediate(() => session.finish('Done.')) }
+  const commit = async (words: string) => {
+    await writeFile(join(lane, 'attempt.txt'), `${words}\n`)
+    await git(lane, 'commit', '-qam', words)
+    return git(lane, 'rev-parse', 'HEAD')
+  }
+  const moved = await commit('one more thing')
+  await d.host.call('turn/send', { ...scope, input: [{ type: 'text', text: 'One more thing, please.' }] })
+  await says({ approved, at: moved }, 'the step saying that its branch moved')
+
+  // Back where the review read it, nothing is said.
+  await git(lane, 'reset', '-q', '--hard', approved)
+  await d.host.call('turn/send', { ...scope, input: [{ type: 'text', text: 'Never mind, undo it.' }] })
+  await says(null, 'the step saying nothing')
+
+  // Committed with no turn to notice it by: opening the question says it.
+  const later = await commit('by hand')
+  const [attempt] = await d.host.call('flow/review/candidates', { run: run.id, card: asked.id })
+  assert.equal(attempt?.unreviewed?.approved, approved)
+  await says({ approved, at: later }, 'the step saying what its question says')
+
+  await d.host.call('flow/review/again', { run: run.id, card: asked.id })
+  await review(d, (await claimed(d, run.goal, 'review', 1))[0]!, 'approve', later)
+  await gate()
+  assert.equal(await said(), undefined, 'the new step was asked at the commit that was read')
 })

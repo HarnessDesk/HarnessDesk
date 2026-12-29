@@ -119,6 +119,8 @@ export const flowOverlay = ({ execution, continued, record, model, cards, attemp
         ? null : durations.reduce<number>((sum, one) => sum + (one ?? 0), 0),
       line: state === 'waiting' ? step.line : answered && answers.length ? [...new Set(answers)].join(' · ') : null,
       seats: current?.seats ?? [],
+      ...(step.kind === 'person' && !ended && !record && current?.state !== 'closed' && current?.unreviewed
+        && (state === 'waiting' || state === 'blocked') ? { olderReview: current.unreviewed } : {}),
       ...(step.kind === 'agent' && held.length > 1 ? { answers: { done: held.filter(card => card?.state === 'done' || card?.state === 'abandoned').length, total: held.length } } : {}),
     })
   }

@@ -3,7 +3,7 @@ import { useContext, useMemo, type ReactNode } from 'react'
 import {
   FLOW_FAN_INSET, FLOW_FAN_RISE, FLOW_CARD_W, FLOW_CARD_H, FLOW_GAP, FLOW_ROW_GAP, FLOW_MARGIN, analyseFlow, flowLayout,
 } from '../../lib/flow-layout'
-import { ROLE_KIND_WORDS, stepName, type FlowModel, type FlowStep, type FlowOverlay, type FlowRuleRun, type FlowStepRun } from '../../lib/flow-view'
+import { OLDER_REVIEW, olderReviewTitle, ROLE_KIND_WORDS, stepName, type FlowModel, type FlowStep, type FlowOverlay, type FlowRuleRun, type FlowStepRun } from '../../lib/flow-view'
 import { Card } from '../ui/card'
 import { FlowControlCard, FlowStepSurface } from '../ui/flow-step'
 import { StateMark, type WorkState } from '../ui/state-mark'
@@ -110,13 +110,15 @@ export const FlowGraph = (props: FlowGraphProps) => {
     const { Mark } = FLOW_STEP_KINDS[step.kind]
     const seats = step.kind === 'agent' ? run?.seats ?? [] : []
     const standing = run && standingOf(step, run, now, words)
-    const line = standing
-      ? <StateMark state={standing.mark} details={standing.details} title={[[standing.says, ...standing.details].join(' · '), activityOf(run, doing, words).text || (run.state === 'blocked' ? 'Waiting for evidence' : '')].filter(Boolean).join('\n')}>{standing.says}</StateMark>
+    const older = run?.olderReview
+    const mark = standing && <StateMark state={standing.mark} details={standing.details} title={[[standing.says, ...standing.details].join(' · '), activityOf(run, doing, words).text || (run.state === 'blocked' ? 'Waiting for evidence' : '')].filter(Boolean).join('\n')}>{standing.says}</StateMark>
+    const line = mark
+      ? older ? <span className="flex min-w-0 flex-col items-start">{mark}<span title={olderReviewTitle(older)}><Chip size="sm" tone="warning" variant="quiet">{OLDER_REVIEW}</Chip></span></span> : mark
       : <Text role="meta" truncate title={sanitizeText(step.title ?? planOf(step, words))}>{planOf(step, words)}</Text>
     // A step nobody has started is only a name: its marks arrive with whoever takes it.
     return <div data-slot="flow-step" data-step={id} data-kind={step.kind} data-state={run?.state} data-selected={selectedStep === id || undefined} className="h-full">
       <FlowStepSurface state={run?.state} selected={selectedStep === id} name={step.name} about={step.about} line={line}
-        label={[step.name, ...(standing ? [standing.says, ...standing.details] : [planOf(step, words)])].filter(Boolean).join(', ')} tabIndex={tabStops ? undefined : -1}
+        label={[step.name, ...(standing ? [standing.says, ...standing.details] : [planOf(step, words)]), older && OLDER_REVIEW].filter(Boolean).join(', ')} tabIndex={tabStops ? undefined : -1}
         onSelect={onSelectStep && (() => onSelectStep(id))}
         marks={run?.state === 'future' ? undefined : seats.length > 0
           ? seats.slice(0, FACES_SHOWN).map(seat => <span key={seat} aria-hidden="true" className="inline-flex size-4 items-center justify-center [&_svg]:size-4">{faces?.get(seat) ?? <AgentIcon size={16} />}</span>)
@@ -223,7 +225,7 @@ const FlowWords = ({ model, overlay, selectedStep, onSelectStep, selectedRule, o
           return <FlowStepRow key={step.id} step={step} run={run} selected={selectedStep === step.id}
             onSelect={onSelectStep} faces={faces} faceTints={faceTints} now={now}
             tabIndex={onSelectStep && hidden ? -1 : undefined}
-            subtitle={<span title={titleOf(step, run, activity.object, words)}>{[step.kind === 'agent' && (run?.state === 'stopped' || run?.state === 'stopping') ? step.line : lineOf(step, run, activity.object, words), activity.text, ...more].filter(Boolean).join(' · ')}</span>}
+            subtitle={<span title={titleOf(step, run, activity.object, words)}>{[step.kind === 'agent' && (run?.state === 'stopped' || run?.state === 'stopping') ? step.line : lineOf(step, run, activity.object, words), run?.olderReview && OLDER_REVIEW, activity.text, ...more].filter(Boolean).join(' · ')}</span>}
           />
         })}
       </ListRows>
