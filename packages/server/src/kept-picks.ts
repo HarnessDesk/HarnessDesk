@@ -4,21 +4,35 @@ import { isSwitchPermission } from './switch-permissions.js'
 
 const RISK: Readonly<Record<string, number>> = { elevated: 1, high: 2 }
 
+/** What putting a kept value back would do to how much the agent may do, compared with the value its control holds now. */
+export type Widening = 'wider' | 'notWider' | 'unknown'
+
 /**
  * Whether `value` would let the agent do more than the value its permission control holds now, as far as the control
- * says: by the adapter's own order from careful to wide where both values are in it, else by the marks on its choices.
+ * says: leaving its planning mode is wider and going to it is not; then the adapter's own order from careful to wide,
+ * where both values are in it; then the marks on its choices, where they differ. Anything else cannot be told, and
+ * `unknown` is never read as "not wider".
  *
  * It is asked of a pick kept in a file, when a conversation is opened after the app started again. The agent may have
- * been made more careful since, in its own window, and the file cannot know: what it holds is put back only where that
- * leaves the conversation as careful as its agent brought it back, or more.
+ * been made more careful since, in its own window, and the file cannot know. So what the file holds is put back only
+ * where that is known to leave the conversation as careful as its agent brought it back, or more; a wider one is left
+ * as it came back; one that cannot be told is put to the person (`UnplacedPicks`).
+ *
+ * `permission` is whether the control is one: by what it is, or by the pick having been kept as one (a control with
+ * the id `mode` and no category is one).
  */
-export const widens = (option: ConfigOption, value: OptionValue): boolean => {
-  if (option.type === 'boolean') return option.category === '_permissions' && value === true && option.currentValue !== true
-  if (!isSwitchPermission(option) || typeof value !== 'string') return false
+export const widening = (option: ConfigOption, value: OptionValue, permission: boolean = isSwitchPermission(option)): Widening => {
+  if (value === option.currentValue) return 'notWider'
+  if (option.type === 'boolean') return option.category === '_permissions' && value === true ? 'wider' : 'notWider'
+  if (!permission) return 'notWider'
+  if (typeof value !== 'string') return 'unknown'
+  const plan = option.collaboration?.planValue
+  if (plan !== undefined && value === plan) return 'notWider'
+  if (plan !== undefined && option.currentValue === plan) return 'wider'
   const order = option.carefulOrder
-  if (order?.includes(value) && order.includes(option.currentValue)) return order.indexOf(value) > order.indexOf(option.currentValue)
+  if (order?.includes(value) && order.includes(option.currentValue)) return order.indexOf(value) > order.indexOf(option.currentValue) ? 'wider' : 'notWider'
   const risk = (one: string): number => RISK[option.choices.find(choice => choice.value === one)?.risk ?? ''] ?? 0
-  return risk(value) > risk(option.currentValue)
+  return risk(value) > risk(option.currentValue) ? 'wider' : risk(value) < risk(option.currentValue) ? 'notWider' : 'unknown'
 }
 
 /**
@@ -79,3 +93,7 @@ export interface UnplacedPicks {
   /** The person has been told, by a message that was refused: the next one goes. */
   said?: boolean
 }
+
+/** A hold in words: the model first, then each permission. */
+export const unplacedWords = (held: UnplacedPicks): string =>
+  [...(held.model !== undefined ? [held.model] : []), ...[...held.permissions.values()].map(one => one.words)].join(' ')

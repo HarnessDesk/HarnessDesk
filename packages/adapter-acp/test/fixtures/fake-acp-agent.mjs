@@ -264,7 +264,10 @@ const declaredOptionsOf = (state) => [
       { value: 'default', name: 'Default' },
       { value: 'auto_edit', name: 'Auto Edit' },
       { value: 'yolo', name: 'YOLO' },
+      // FAKE_ACP_MODE_PLAN=1 adds a planning mode, which the control names as one (`collaboration`).
+      ...(process.env.FAKE_ACP_MODE_PLAN === '1' ? [{ value: 'plan', name: 'Plan' }] : []),
     ],
+    ...(process.env.FAKE_ACP_MODE_PLAN === '1' ? { _meta: { harnessdesk: { collaboration: { planValue: 'plan', actValue: 'default' } } } } : {}),
     // FAKE_ACP_MODE_RISKS=1 ranks the three from careful to wide and marks the two that widen, as a bridge that vouches
     // for its permission list does.
     ...(process.env.FAKE_ACP_MODE_RISKS === '1' ? { _meta: { harnessdesk: { carefulOrder: ['default', 'auto_edit', 'yolo'], risks: { auto_edit: 'elevated', yolo: 'high' } } } } : {}),
@@ -1895,7 +1898,7 @@ const handlers = {
     const state = sessions.get(params.sessionId)
     if (!state) return fail(id, 'no such session')
     if (process.env.FAKE_ACP_CONFIG_MODE === '1' && params.configId === 'mode') {
-      if (!['default', 'auto_edit', 'yolo'].includes(params.value)) return fail(id, `no mode ${params.value}`)
+      if (!['default', 'auto_edit', 'yolo', ...(process.env.FAKE_ACP_MODE_PLAN === '1' ? ['plan'] : [])].includes(params.value)) return fail(id, `no mode ${params.value}`)
       state.options.mode = params.value
       reply(id, { configOptions: configOptionsOf(state) })
       update(state.id, { sessionUpdate: 'config_option_update', configOptions: configOptionsOf(state) })

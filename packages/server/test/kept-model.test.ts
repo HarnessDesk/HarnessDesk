@@ -26,6 +26,8 @@ const until = async (what: string, ready: () => boolean | Promise<boolean>): Pro
 const value = (session: Pick<Session, 'options'>, id: string) => session.options?.find(option => option.id === id)?.currentValue ?? null
 /** What a window draws: the model, by both of its names, the permission mode and the effort. */
 const shown = (session: Pick<Session, 'settings' | 'options'>) => ({ model: session.settings?.model ?? null, picker: value(session, 'model'), mode: value(session, 'mode'), effort: value(session, 'ponder') })
+/** The agent's permission list, ranked from careful to wide: default, auto_edit, yolo. */
+const RANKED = { FAKE_ACP_CONFIG_MODE: '1', FAKE_ACP_MODE_RISKS: '1' }
 const CHOSEN = { model: 'large', picker: 'large', mode: 'terse', effort: 'long' }
 
 const desk = async (t: TestContext, options: Partial<HostOptions> = {}, env: Record<string, string> = {}, at?: string) => {
@@ -81,37 +83,43 @@ test('after the app starts again a chat reads as the model and effort it ran on'
   assert.deepEqual({ model: read.model, picker: read.picker, effort: read.effort }, { model: 'large', picker: 'large', effort: 'long' })
 })
 
-test('after the app starts again a chat is on the permission mode it was left on', async (t) => {
+test('a mode that cannot be told wider or more careful is not put back in silence after the app starts again', async (t) => {
+  // The agent's two modes carry no order and no mark, and it brings the chat back on its own.
   const first = await desk(t)
   const chat = await chosen(first)
   await first.host.dispose()
   const second = await desk(t, {}, {}, first.dir)
-  assert.deepEqual(shown(await second.client.call('session/read', chat) as Session), CHOSEN)
+  assert.deepEqual(shown(await second.client.call('session/read', chat) as Session), { ...CHOSEN, mode: 'chatty' }, 'the read says what the agent answered')
+  await assert.rejects(second.client.call('turn/send', { ...chat, input: [{ type: 'text', text: 'two' }] }),
+    (error: Error) => /This conversation was on Terse and Reader brought it back on Chatty\. Choose another, or send again to go on as it is\./.test(error.message))
+  assert.equal((await second.ran()).length, 1)
+  // Choosing that control is the answer: the message goes on what was chosen.
+  await second.client.call('session/options/set', { ...chat, optionId: 'mode', value: 'terse' })
   await second.client.call('turn/send', { ...chat, input: [{ type: 'text', text: 'two' }] })
   await until('the second message', async () => (await second.ran()).length === 2)
   assert.deepEqual((await ranOn(second)).at(-1), { text: 'two', model: 'large', mode: 'terse', effort: 'long' })
 })
 
 test('what was chosen after the last message is kept when the app starts again', async (t) => {
-  const first = await desk(t)
+  const first = await desk(t, {}, RANKED)
   const created = await first.client.call('session/create', { runtime: first.runtime.info.id, options: { cwd: first.dir } }) as Session
   const chat = { runtime: first.runtime.info.id, sessionId: created.id }
+  await first.client.call('session/options/set', { ...chat, optionId: 'mode', value: 'yolo' })
   await first.client.call('turn/send', { ...chat, input: [{ type: 'text', text: 'one' }] })
   await until('the reply', () => first.record(created.id)!.session.turns.some(turn => turn.status === 'completed'))
-  assert.deepEqual((await ranOn(first)).at(-1), { text: 'one', model: 'small', mode: 'chatty', effort: 'default' })
   await first.client.call('session/options/set', { ...chat, optionId: 'model', value: 'large' })
-  await first.client.call('session/options/set', { ...chat, optionId: 'mode', value: 'terse' })
+  await first.client.call('session/options/set', { ...chat, optionId: 'mode', value: 'default' })
   await first.client.call('session/options/set', { ...chat, optionId: 'ponder', value: 'long' })
   await first.host.dispose()
-  const second = await desk(t, {}, {}, first.dir)
-  assert.deepEqual(shown(await second.client.call('session/read', chat) as Session), CHOSEN)
+  // The agent restores the mode of its last turn, as one does that keeps it in its own record: wider than it was left.
+  const second = await desk(t, {}, { ...RANKED, FAKE_ACP_LOAD_MODE: 'yolo' }, first.dir)
+  assert.deepEqual(shown(await second.client.call('session/read', chat) as Session), { model: 'large', picker: 'large', mode: 'default', effort: 'long' })
   await second.client.call('turn/send', { ...chat, input: [{ type: 'text', text: 'two' }] })
   await until('the second message', async () => (await second.ran()).length === 2)
-  assert.deepEqual((await ranOn(second)).at(-1), { text: 'two', model: 'large', mode: 'terse', effort: 'long' })
+  const ran = (await second.ran()).at(-1)!
+  assert.deepEqual({ model: ran.model, mode: ran.options['mode'], effort: ran.options['ponder'] }, { model: 'large', mode: 'default', effort: 'long' })
 })
 
-/** The agent's permission list, ranked from careful to wide: default, auto_edit, yolo. */
-const RANKED = { FAKE_ACP_CONFIG_MODE: '1', FAKE_ACP_MODE_RISKS: '1' }
 const leftOn = async (t: TestContext, mode: string, back: string, env: Record<string, string> = RANKED) => {
   const first = await desk(t, {}, env)
   const created = await first.client.call('session/create', { runtime: first.runtime.info.id, options: { cwd: first.dir } }) as Session
@@ -192,4 +200,32 @@ test('a permission that could not be put back stays the one the desk keeps until
   // Sent again: the person has seen it, and the conversation goes on as it stands.
   await third.client.call('turn/send', { ...chat, input: [{ type: 'text', text: 'two' }] })
   await until('the second message', async () => (await third.ran()).length === 2)
+})
+
+test('a mode the agent ranks nowhere is asked about, both ways, and a chat left planning comes back planning', async (t) => {
+  // Marks only, no order: `auto_edit` and `plan` carry none, so neither is known to be the more careful.
+  const env = { FAKE_ACP_CONFIG_MODE: '1', FAKE_ACP_MODE_PLAN: '1' }
+  const back = async (mode: string, on: string) => {
+    const first = await desk(t, {}, env)
+    const created = await first.client.call('session/create', { runtime: first.runtime.info.id, options: { cwd: first.dir } }) as Session
+    const chat = { runtime: first.runtime.info.id, sessionId: created.id }
+    await first.client.call('session/options/set', { ...chat, optionId: 'mode', value: mode })
+    await first.client.call('turn/send', { ...chat, input: [{ type: 'text', text: 'one' }] })
+    await until('the reply', () => first.record(created.id)!.session.turns.some(turn => turn.status === 'completed'))
+    await first.host.dispose()
+    const second = await desk(t, {}, { ...env, FAKE_ACP_LOAD_MODE: on }, first.dir)
+    const read = value(await second.client.call('session/read', chat) as Session, 'mode')
+    const refusal = await second.client.call('turn/send', { ...chat, input: [{ type: 'text', text: 'two' }] }).then(() => null, (error: Error) => error.message)
+    if (refusal === null) await until('the second message', async () => (await second.ran()).length === 2)
+    return { read, refusal, ran: (await second.ran()).at(1)?.options['mode'] ?? null }
+  }
+  // Left on Auto Edit, set to Default in the agent's own window meanwhile: Auto Edit does not go over it unasked.
+  const asked = await back('auto_edit', 'default')
+  assert.equal(asked.read, 'default')
+  assert.match(asked.refusal ?? '', /This conversation was on Auto Edit and Reader brought it back on Default\./)
+  assert.equal(asked.ran, null)
+  // Leaving the planning mode counts as wider: the chat stays planning, and nothing is asked.
+  assert.deepEqual(await back('auto_edit', 'plan'), { read: 'plan', refusal: null, ran: 'plan' })
+  // Going to it counts as not wider: a chat left planning comes back planning.
+  assert.deepEqual(await back('plan', 'auto_edit'), { read: 'plan', refusal: null, ran: 'plan' })
 })

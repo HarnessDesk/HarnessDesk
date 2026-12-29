@@ -388,7 +388,7 @@ import { CarryOnService, carryOnMayTake } from './carry-on/service.js'
 import { carryOnKey, type CarryOnAccount } from './carry-on/incidents.js'
 import { asksThePerson, isSwitchPermission, switchPermissions, verifySwitchPermissions } from './switch-permissions.js'
 import { seatApprovalsRefusal } from './ceilings/approvals.js'
-import { widens, withKeptPicks, type UnplacedPicks } from './kept-picks.js'
+import { unplacedWords, widening, withKeptPicks, type UnplacedPicks, type Widening } from './kept-picks.js'
 import { buildCarryOnPacket, carryOnPacket } from './carry-on/handoff.js'
 import { CONTINUE_SOURCE } from './carry-on/decide.js'
 import {
@@ -401,7 +401,7 @@ import {
   type CarryOnItem,
 } from '@harnessdesk/protocol'
 import { SessionNames } from './names.js'
-import { SessionPicks, withApprovalsPick, type PickCategory } from './session-picks.js'
+import { SessionPicks, withApprovalsPick, type PickCategory, type SessionPicksEntry } from './session-picks.js'
 import { redactorFor, redactLog } from './diagnostics.js'
 import { toolCallCeilingSec, waitFor } from './flow.js'
 import { Flows, runCheck, type DeviceDoor } from './flows.js'
@@ -14271,12 +14271,12 @@ export class Host {
    * What the next open of a conversation will put back: the picks held when its handle was let go, or, after a restart,
    * the ones kept in the file. Nothing for one that is open: its handle says what it runs on.
    */
-  #keptPicks(runtime: RuntimeId, id: SessionId): { readonly picks: Readonly<Record<string, unknown>>; readonly fromFile: boolean } | undefined {
+  #keptPicks(runtime: RuntimeId, id: SessionId): { readonly picks: Readonly<Record<string, unknown>>; readonly file?: SessionPicksEntry } | undefined {
     const record = this.registry.forReopen(runtime, id)
     if (record?.live) return undefined
-    if (record?.restedOptions) return { picks: record.restedOptions, fromFile: false }
-    const saved = this.#lastPicks.of(runtime, id)?.picks
-    return saved ? { picks: saved, fromFile: true } : undefined
+    if (record?.restedOptions) return { picks: record.restedOptions }
+    const saved = this.#lastPicks.of(runtime, id)
+    return saved ? { picks: saved.picks, file: saved } : undefined
   }
 
   /** A read of a conversation nobody holds open says what its next message runs on, not what the load made to read it answered (`withKeptPicks`). */
@@ -14287,12 +14287,17 @@ export class Host {
     // Judged on the same marks the open judges on (`markedOptions`), so that the read and the open say the same.
     const marked = this.#runtimes.get(session.runtime)?.markOptions?.(session.options ?? []) ?? session.options ?? []
     return withKeptPicks(session, kept.picks, (option, value) => seatApprovalsRefusal(option.id, value, standing) ??
-      (kept.fromFile && this.#wouldWiden(marked.find(one => one.id === option.id) ?? option, value)))
+      (kept.file !== undefined && this.#widening(marked.find(one => one.id === option.id) ?? option, value, kept.file) !== 'notWider'))
   }
 
-  /** A pick kept in the file is never put back wider than the agent brought the conversation back (`widens`). The desk's own Approvals has no other writer, and comes back as it was left. */
-  #wouldWiden(option: ConfigOption, value: OptionValue): boolean {
-    return option.id !== HOST_APPROVALS_OPTION_ID && widens(option, value)
+  /**
+   * What putting a pick kept in the file back would do (`widening`): only one known not to widen is put back. The desk's own
+   * Approvals has no other writer, and comes back as it was left. A pick kept as a permission mode is judged as one, whatever
+   * its control says it is.
+   */
+  #widening(option: ConfigOption, value: OptionValue, file: SessionPicksEntry): Widening {
+    if (option.id === HOST_APPROVALS_OPTION_ID) return 'notWider'
+    return widening(option, value, isSwitchPermission(option) || option.id === 'mode' || file.categories?.[option.id] === 'mode')
   }
 
   /**
@@ -14316,13 +14321,13 @@ export class Host {
   }
 
   /** Refuses a message once where the conversation is not on what was chosen for it (`#unplacedPicks`); the next one goes. The Lead's own workers are not held: nobody is there to choose. */
-  #refuseUnplacedPick(record: SessionRecord): void {
+  #refuseUnplacedPick(record: SessionRecord, waiting = false): void {
     const key = recordKey(record), held = this.#unplacedPicks.get(key)
     if (!held) return
     if (held.said || this.#leadOwnsWorker?.(String(record.runtime), String(record.session.id), false)) { this.#unplacedPicks.delete(key); return }
     held.said = true
-    const words = [...(held.model !== undefined ? [held.model] : []), ...[...held.permissions.values()].map(one => one.words)].join(' ')
-    throw Object.assign(new Error(`${words} Choose another, or send again to go on as it is.`), { wireCode: 'pickUnplaced' })
+    // A message that waited is not typed again: it is sent from where it waits.
+    throw Object.assign(new Error(`${unplacedWords(held)} Choose another, or ${waiting ? 'send the waiting message' : 'send again'} to go on as it is.`), { wireCode: 'pickUnplaced' })
   }
 
   /**
@@ -14366,7 +14371,7 @@ export class Host {
     const picks: Record<string, unknown> = remembered ? Object.fromEntries(Object.entries(stored).filter(([optionId]) => !overridden(optionId))) : stored
     let rewrite: { picks: Record<string, string>, labels: Record<string, string>, categories: Record<string, PickCategory> } | null = null
     const isPermission = (optionId: string, option: ConfigOption | undefined): boolean => optionId !== HOST_APPROVALS_OPTION_ID &&
-      (option ? isSwitchPermission(option) : optionId === 'mode' || remembered?.categories?.[optionId] === 'mode')
+      ((option !== undefined && isSwitchPermission(option)) || optionId === 'mode' || remembered?.categories?.[optionId] === 'mode')
     const agent = runtime.info.presentation.name
     const unplaced: UnplacedPicks = { permissions: new Map() }
     try {
@@ -14377,8 +14382,16 @@ export class Host {
         check()
         const option = live.options().find(one => one.id === optionId)
         if (option?.currentValue === value) continue
-        // Kept in the file and wider than the agent brought the conversation back: it stays as careful as it came back.
-        if (remembered && option && this.#wouldWiden((live.markedOptions?.() ?? live.options()).find(one => one.id === optionId) ?? option, value as OptionValue)) continue
+        // Kept in the file: put back only where that is known not to widen what the agent brought the conversation back on. A
+        // wider one is left as careful as it came back; one that cannot be told is put to the person, and nothing is put back.
+        const judged = remembered && option ? this.#widening((live.markedOptions?.() ?? live.options()).find(one => one.id === optionId) ?? option, value as OptionValue, remembered) : 'notWider'
+        if (judged === 'wider') continue
+        if (judged === 'unknown' && option) {
+          const name = (one: unknown): string => option.type === 'select' ? option.choices.find(choice => choice.value === one)?.label ?? String(one) : String(one)
+          unplaced.permissions.set(optionId, { value: String(value), ...(remembered?.labels[optionId] ? { label: remembered.labels[optionId] } : {}), gone: false,
+            words: `This conversation was on ${remembered?.labels[optionId] ?? name(value)} and ${agent} brought it back on ${name(option.currentValue)}.` })
+          continue
+        }
         const refusal = seatApprovalsRefusal(optionId, value as OptionValue, standing) ??
           (option ? refuseOptionValue(option, value as OptionValue) : 'The control is no longer available.')
         if (refusal) {
@@ -14439,7 +14452,13 @@ export class Host {
       }
     } finally {
       // An open that found everything in its place says nothing of a hold an earlier one left: that one stands until it is settled.
-      if (unplaced.model !== undefined || unplaced.permissions.size > 0) this.#unplacedPicks.set(sessionKey(runtime.info.id, id), unplaced)
+      if (unplaced.model !== undefined || unplaced.permissions.size > 0) {
+        this.#unplacedPicks.set(sessionKey(runtime.info.id, id), unplaced)
+        // A Team's seat takes its orders from the Team, and no message of a person's would meet the hold: it is said in the seat's conversation.
+        if (this.#evidence.seats.of(runtime.info.id, String(id)).some(seat => !seat.closed)) {
+          this.#onEvent(runtime.info.id, { type: 'notice', class: 'conversation', sessionId: id, level: 'warning', message: `${unplacedWords(unplaced)} It goes on as it is. Choose another to change it.` })
+        }
+      }
       if (rewrite) void this.#lastPicks.set(runtime.info.id, id, rewrite)
         .catch(error => this.#logger.warn('the picks a turn ran on could not be saved', { runtime: runtime.info.id, error: String(error) }))
       try { check(); if (held?.restedOptions === picks) delete held.restedOptions } catch { /* A later opener still owns these picks. */ }
@@ -15408,8 +15427,8 @@ export class Host {
    * as its own instruction.
    */
   /** Mark only an explicitly admitted person message, for its exact owner and closed Seat. */
-  #beginSegmentSend(record: SessionRecord, live: AgentSession, scope: import('./conversation-segments.js').HandoffScope | null): string | undefined {
-    this.#refuseUnplacedPick(record)
+  #beginSegmentSend(record: SessionRecord, live: AgentSession, scope: import('./conversation-segments.js').HandoffScope | null, waiting = false): string | undefined {
+    this.#refuseUnplacedPick(record, waiting)
     if (!scope) return
     const settings = live.settings()
     if (this.#indexTeamOf(record.runtime, record.session.id) || this.#evidence.seats.latestOf(record.runtime, record.session.id))
@@ -15757,7 +15776,7 @@ export class Host {
             return
           }
           this.registry.queuedHold(record, sending.id)?.()
-          const handoff = this.#beginSegmentSend(record, current, scope)
+          const handoff = this.#beginSegmentSend(record, current, scope, true)
           admit?.dispatchStarted?.()
           const pending = this.#markSendPending(record, true)
           releaseSend = pending.release
@@ -16475,7 +16494,7 @@ export class Host {
     const forgets: [string, () => Promise<void>][] = [['transcript', () => this.#transcripts.forget(runtime, id)]]
     if (left === null) {
       forgets.push(['pictures', () => this.#pictures.forget({ runtime, sessionId: id })])
-      forgets.push(['archive mark', () => this.#archive.forget(runtime, id)], ['name', () => this.#names.forget(runtime, id)], ['last picks', () => this.#lastPicks.forget(runtime, id)])
+      forgets.push(['archive mark', () => this.#archive.forget(runtime, id)], ['name', () => this.#names.forget(runtime, id)], ['last picks', () => { this.#unplacedPicks.delete(sessionKey(runtime, id)); return this.#lastPicks.forget(runtime, id) }])
     }
     for (const [what, forget] of forgets) {
       try {
