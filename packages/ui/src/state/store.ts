@@ -9534,6 +9534,8 @@ export class AppStore {
     const opening = this.#worktreeSetupOpening
     if (opening && opening.place === this.#snapshot.draftPlace && opening.navigation === navigation && opening.runtime === runtime) return opening.done
     if (!runtime || !command.trim()) return Promise.resolve(false)
+    // A chat that is starting asks for this draft's worktree itself: asking here too would cut a second one.
+    if (this.#snapshot.draftsStarting.has(draftIdOf(this.#snapshot))) return Promise.resolve(false)
     const automatic = this.#snapshot.draftPlace === null && !this.#snapshot.draftHandoff?.cwd && canIsolateDraft(this.#snapshot.workspace)
     const place = automatic ? this.#armAutomaticWorktree(this.#snapshot.workspace!.path) : this.#snapshot.draftPlace
     if (place?.kind !== 'worktree') return Promise.resolve(false)

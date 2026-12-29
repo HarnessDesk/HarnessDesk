@@ -8,6 +8,7 @@ import {
 import { AgentIcon, BranchIcon, CheckIcon, CommitIcon, DiffIcon, FolderIcon, PlanIcon, ShieldIcon, TeamIcon, UsageIcon } from '../components/Icons'
 import { countChanges, splitByFile } from '../editor'
 import { isAutomaticWorktreeDraft } from '../lib/draft-isolation'
+import { draftIdOf } from '../state/snapshot'
 import { folderName, isWorktreePath } from '../lib/projects'
 import { usePlaceName } from '../lib/session-branches'
 import { useSnapshot, useRuntime, useStore } from '../state/context'
@@ -165,7 +166,7 @@ export const ConversationDetails = ({ session, placeAction }: {
       </SummaryList>
       {(armed || automaticWorktree) && <ToolFold label="Details"><ToolProse>Source folder; the worktree is made when the message goes or you choose Run setup.</ToolProse></ToolFold>}
     </ToolSection>
-    {(automaticWorktree || armed || (checkout && !checkout.isMain)) && cwd && <WorktreeSetup root={armed?.root ?? (automaticWorktree ? snapshot.workspace?.path ?? cwd : cwd)} cwd={armed || automaticWorktree ? null : cwd} />}
+    {(automaticWorktree || armed || (checkout && !checkout.isMain)) && cwd && <WorktreeSetup root={armed?.root ?? (automaticWorktree ? snapshot.workspace?.path ?? cwd : cwd)} cwd={armed || automaticWorktree ? null : cwd} starting={!session && snapshot.draftsStarting.has(draftIdOf(snapshot))} />}
     <ToolSection label="Conversation" fold action={session && <DropdownMenu icons="none">
       <DropdownMenuTrigger render={<BoardMenuButton aria-label="Conversation actions" />} />
       <DropdownMenuContent align="end"><DropdownMenuItem label="Export as Markdown" onClick={() => {

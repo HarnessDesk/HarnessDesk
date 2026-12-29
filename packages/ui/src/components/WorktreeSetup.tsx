@@ -16,7 +16,12 @@ const setupProblem = (problem: string): string =>
   projectNeedsOpening(problem) ? 'The setup command can be read once this worktree’s project is open.' : problem
 
 /** Mounting, saving or creating a checkout never executes setup. Only this click does. */
-export const WorktreeSetup = ({ root, cwd }: { root: string; cwd: string | null }) => {
+export const WorktreeSetup = ({ root, cwd, starting = false }: {
+  root: string
+  cwd: string | null
+  /** The draft this card belongs to is making its chat, and its worktree with it: the card waits, and says nothing. */
+  starting?: boolean
+}) => {
   const { store, commands, problem, settle } = useProjectCommands(root), [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const command = commands?.setup
@@ -47,7 +52,7 @@ export const WorktreeSetup = ({ root, cwd }: { root: string; cwd: string | null 
     valueTitle={commands && none ? 'No setup command saved for this project. Open to see what one does and save one.' : undefined}>
     {!commands ? <ToolProse>{problem ? setupProblem(problem) : 'Reading setup command…'}</ToolProse>
       : command ? <SummaryList surface="panel" keys="icon"><SummaryItem label="Command" icon={<TerminalIcon />} title={sanitizeText(command)}
-        action={<Button variant="outline" size="sm" disabled={busy} onClick={() => void run()}>{busy ? 'Starting…' : 'Run setup'}</Button>}><CodeText wrap="words">{sanitizeText(command)}</CodeText></SummaryItem></SummaryList>
+        action={<Button variant="outline" size="sm" disabled={busy || starting} onClick={() => void run()}>{busy ? 'Starting…' : 'Run setup'}</Button>}><CodeText wrap="words">{sanitizeText(command)}</CodeText></SummaryItem></SummaryList>
       : <SectionBody spacing="inline"><FormStack><Text role="prose" ink="secondary">{SETUP_PURPOSE}</Text><Toolbar>
         {suggested ? <>
           <Button variant="secondary" size="sm" disabled={busy} title="Save it as this project's setup command" onClick={() => void use(suggested)}>Use <CodeText>{sanitizeText(suggested)}</CodeText></Button>
