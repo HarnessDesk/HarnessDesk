@@ -32,36 +32,39 @@ export const describeUncommitted = (changes: WorktreeChanges): string => {
 /**
  * What git ignores, split by whether losing it costs anything.
  *
- * The porcelain gives the distinction away for free: git collapses a directory
- * it ignores whole to a name ending in `/`, and a whole ignored directory is
- * the rebuildable kind — `node_modules/`, `.venv/`, `dist/`. What is left is a
- * *file*, and a file git never had is a file nothing on the machine can put
- * back. An `.env` is the case this exists for: it makes the checkout read as
- * clean, it goes with the folder, and then it is gone (#209).
+ * Only the host can tell, since it looks into the folders: `node_modules/` and
+ * `dist/` are made again, and a folder of uploads is not, though git writes all
+ * three the same way. What it does not know to be made again is only here, and
+ * so are the person's own files it found inside build output. `told` is false
+ * when it could not say, or not in time; nothing is called rebuildable then.
  */
-export const splitIgnored = (
-  changes: WorktreeChanges,
-): { readonly gone: readonly string[]; readonly rebuildable: readonly string[] } => {
-  const gone: string[] = []
-  const rebuildable: string[] = []
-  for (const entry of changes.ignored) (entry.endsWith('/') ? rebuildable : gone).push(entry)
-  return { gone, rebuildable }
+export const splitIgnored = (changes: WorktreeChanges) => {
+  const known = new Set(changes.rebuildable), told = changes.rebuildable !== undefined
+  const gone = [...changes.ownInside ?? [], ...changes.ignored.filter((entry) => !known.has(entry))]
+  const rebuildable = changes.ignored.filter((entry) => known.has(entry))
+  // The lists are cut, the counts are not.
+  const rebuildableCount = told ? changes.rebuildableCount ?? rebuildable.length : 0
+  const goneCount = changes.ignoredCount - rebuildableCount + (changes.ownInsideCount ?? changes.ownInside?.length ?? 0)
+  return { gone, goneCount, rebuildable, rebuildableCount, told, beyond: goneCount + rebuildableCount - gone.length - rebuildable.length }
 }
 
 /** "2 files and 1 folder" — counted over what is shown, plus whatever is beyond it. */
 export const describeIgnored = (changes: WorktreeChanges): string => {
-  const { gone, rebuildable } = splitIgnored(changes)
-  const beyond = changes.ignoredCount - (gone.length + rebuildable.length)
+  const { gone, rebuildable, beyond } = splitIgnored(changes)
+  const shown = [...gone, ...rebuildable]
+  const folders = shown.filter((entry) => entry.endsWith('/')).length, files = shown.length - folders
   const parts: string[] = []
-  if (gone.length > 0) parts.push(`${gone.length} file${gone.length === 1 ? '' : 's'}`)
-  if (rebuildable.length > 0) parts.push(`${rebuildable.length} folder${rebuildable.length === 1 ? '' : 's'}`)
+  if (files > 0) parts.push(`${files} file${files === 1 ? '' : 's'}`)
+  if (folders > 0) parts.push(`${folders} folder${folders === 1 ? '' : 's'}`)
   const said = parts.join(' and ') || `${changes.ignoredCount} entries`
   return beyond > 0 ? `${said} and ${beyond} more` : said
 }
 
 /** A few names for a sentence, rather than a second listing. */
-const named = (entries: readonly string[]): string =>
-  entries.length <= 3 ? entries.join(', ') : `${entries.slice(0, 3).join(', ')} and ${entries.length - 3} more`
+const named = (entries: readonly string[], count: number): string => {
+  const names = entries.slice(0, 3), more = count - names.length
+  return `${names.join(', ')}${more > 0 ? `${names.length ? ' and ' : ''}${more} more` : ''}`
+}
 
 /**
  * What git ignores here, named before the folder goes.
@@ -73,9 +76,9 @@ const named = (entries: readonly string[]): string =>
  * .env file") and name nothing, which is the difference between a warning and
  * a fact: a person cannot copy out a file they have not been told is there.
  *
- * Files and rebuildable folders are said differently on purpose. Losing
- * `node_modules/` costs an install; losing an `.env` that was never in git
- * costs the file.
+ * What is only here and what is made again are said differently on purpose.
+ * Losing `node_modules/` costs an install; losing an `.env` or a folder of
+ * uploads that was never in git costs the files.
  */
 export const IgnoredEntries = ({
   changes,
@@ -85,29 +88,23 @@ export const IgnoredEntries = ({
   className?: string
 }) => {
   if (changes.ignoredCount === 0) return null
-  const { gone, rebuildable } = splitIgnored(changes)
+  const { gone, goneCount, rebuildable, rebuildableCount, told, beyond } = splitIgnored(changes), one = goneCount === 1
   return (
     <Alert tone="warning" className={className}>
       <AlertIcon />
       <AlertContent>
         <AlertTitle>{`This also deletes ${describeIgnored(changes)} git ignores here`}</AlertTitle>
         <NoteList className="my-1 break-all">
-          {changes.ignored.map((entry) => (
+          {[...gone, ...rebuildable].map((entry) => (
             <li key={entry}>{entry}</li>
           ))}
-          {changes.ignoredCount > changes.ignored.length && (
-            <li className="list-none">and {changes.ignoredCount - changes.ignored.length} more</li>
-          )}
+          {beyond > 0 && <li className="list-none">and {beyond} more</li>}
         </NoteList>
         <AlertDescription>
-          {gone.length > 0 && (
-            <>
-              {named(gone)} {gone.length === 1 ? 'is' : 'are'} not in git, so nothing can put{' '}
-              {gone.length === 1 ? 'it' : 'them'} back — copy {gone.length === 1 ? 'it' : 'them'} out
-              first if you need {gone.length === 1 ? 'it' : 'them'}.{' '}
-            </>
-          )}
-          {rebuildable.length > 0 && <>{named(rebuildable)} can be built again.</>}
+          {gone.length > 0 && (told || !gone.some((entry) => entry.endsWith('/'))
+            ? <>{named(gone, goneCount)} {one ? 'is' : 'are'} not in git, so nothing can put {one ? 'it' : 'them'} back — copy {one ? 'it' : 'them'} out first if you need {one ? 'it' : 'them'}.{' '}</>
+            : <>{named(gone, goneCount)} {one ? 'is' : 'are'} not in git. HarnessDesk could not tell what in {one ? 'it' : 'them'} is only here — copy out first what you need.</>)}
+          {rebuildableCount > 0 && <>{named(rebuildable, rebuildableCount)} can be built again, except for files you put there yourself.</>}
         </AlertDescription>
       </AlertContent>
     </Alert>

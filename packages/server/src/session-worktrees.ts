@@ -824,8 +824,8 @@ export class SessionWorktrees {
     await assertNoOtherDisk(record.path)
     // One reading for the question and its stamp: what the list names, files inside submodules
     // included, is what the discard is held to. A save after it no longer matches the stamp.
-    const held = await inventory(record.path, { exactIgnored: true, allChanges: true })
-    const [pending, commit] = await Promise.all([changesWithCommits(record.path, held), worktreeEntryOf(record.path).then(looseCommitAt)])
+    const held = await inventory(record.path, { exactIgnored: true, allChanges: true, allIgnored: true })
+    const [pending, commit] = await Promise.all([changesWithCommits(record.path, held, { toAsk: true }), worktreeEntryOf(record.path).then(looseCommitAt)])
     const stamp = randomUUID()
     const approved = { path: record.path, inventory: held.stateId, commits: JSON.stringify([pending.commits ?? [], pending.commitsUnread]), commit, stamp }
     this.#previews.set(JSON.stringify([record.runtime, record.id]), approved)
