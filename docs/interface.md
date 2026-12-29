@@ -4833,8 +4833,10 @@ composer says Message Dex… or Message Lex…; Enter sends, Shift+Enter adds a
 line. A message sent while it works waits above the composer, as in a
 conversation: it can be edited, moved, removed or sent now, and goes when the
 Lead is done. Send now stops the reply under way first, and is off while an
-agreed goal is at work. A Stop, a quit or a reply that ends without an answer holds
-what waits, with the reason, until **Continue** or **Send now**. A phone or a
+agreed goal is at work. A Stop, a quit, a reply that ends without an answer, or
+another agent or account under the Lead holds what waits, with the reason, until
+**Continue** or **Send now**. So does a question of the Lead's; an answer typed
+then goes first and lets the others follow. A phone or a
 browser is still told to wait. The Lead remains a
 host-owned thread, never a Session.
 

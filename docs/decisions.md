@@ -12,10 +12,12 @@ the rule is the last line of its section.
 A second message to the Lead while it worked did nothing on Enter and said nothing. The host refused it (`lead-request-in-flight`), and the window did not even ask.
 
 - **The host keeps it, not the window.** A list in the window would be lost with it, and two windows would each send their own. It is in a small file of its own (`lead/waiting.json`), written before the send is answered. It is not in the thread: nobody has said it yet, so it can still be changed or taken back.
-- **Only where it is asked for.** `lead/thread/send` keeps a message waiting when it carries `queue`. A phone and a browser do not send that and cannot show the list, so they are refused as before, and what waits is left out of what a phone is sent.
+- **Only where it is asked for.** `lead/thread/send` keeps a message waiting when it carries `queue`. A phone and a browser cannot show the list, so `queue` is dropped from what they send, they are refused as before, and what waits is left out of what a phone is sent.
 - **The rules of a conversation's queue.** One message per reply, in order; a change of one that was changed elsewhere is refused; a Stop, a quit or a reply that ended without an answer holds the rest, and says which; a message typed behind held ones goes behind them; Send now lets the others follow.
 - **Send now does not end a goal.** It stops the reply under way to make room. With an agreed goal, Stop ends the goal, which is more than a message asks for, so there it is off.
-- **What waits answers no question.** Words written before the Lead asked something are sent as words, never as the answer to it.
+- **What waits answers no question.** When the Lead asked something, or put a plan or a result to the person, after the last thing they said, the rest is held and says so: the model would take a waiting "ok, go ahead" for the answer. What is typed then is the answer. It goes first and lets the others follow. Continue and Send now send them too, since the person has read the question by then. A question mark anywhere in a reply counts, outside code and addresses: one press too many costs less than work nobody agreed to.
+- **It was written for who ran the Lead then.** Another agent, or another account signed in to the same one, holds it until the person says so.
+- **Continue is a button's word.** It is sent once for each stop, also from two windows, and is never quoted to a chat as what the person said.
 - **Sent once.** The id it waits under is the send's own key, so a quit between the thread and the file cannot send it twice.
 - **Limits:** 20 messages and 128 KB together, since they share the frame the thread is sent in. Past that a message is refused and stays in the box. They hold text only, as the Lead's box does.
 
