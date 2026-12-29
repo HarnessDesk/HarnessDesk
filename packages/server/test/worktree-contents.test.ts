@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync, type Stats } from 'node:fs'
 import fsPromises from 'node:fs/promises'
+import { createServer } from 'node:net'
 import { delimiter, dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -392,6 +393,56 @@ describe('what a worktree holds', { concurrency: 2 }, () => {
     // Taken out again, its repository stays in Git's entry for the worktree, and would go with it.
     git(repo, 'init', '-q', '--bare', join(repo, '.git', 'worktrees', 'tree', 'modules', 'vendor'))
     assert.deepEqual(await own(path), ['vendor/'])
+  })
+
+  /** Folders in folders, and nothing else. */
+  const hollow = (path: string, ...folders: string[]): void => { for (const folder of folders) for (const below of ['one', 'two/deep', 'three']) mkdirSync(join(path, folder, below), { recursive: true }) }
+
+  test('a folder with nothing but folders in it, however deep, does not keep a worktree and is not named', async () => {
+    const { repo, path, put } = checkout(), places = ['output', 'packages/one/logs', 'dist/.env.d', 'node_modules/.pnpm_patches', 'node_modules/.env', 'vendor']
+    git(path, 'update-index', '--add', '--cacheinfo', `160000,${git(repo, 'rev-parse', 'HEAD')},vendor`); git(path, 'commit', '-qm', 'Add a submodule')
+    put('dist/index.js'); hollow(path, ...places)
+    assert.match(git(path, 'status', '--porcelain', '--ignored=matching'), /^!! output\/$/m)
+    assert.deepEqual(await worktreeContents(path), { holds: 'output', output: ['dist/', 'node_modules/'], own: [], changed: [], repository: false })
+    // One file or one link at the bottom, and it is the person's own as before.
+    for (const place of places) for (const kind of ['file', 'link']) {
+      const at = join(path, place, 'two/deep/x')
+      if (kind === 'file') writeFileSync(at, ''); else symlinkSync(join(path, 'nowhere'), at)
+      const named = place.endsWith('.env') ? place : `${place}/`
+      assert.deepEqual(await own(path), [named], `${place}, ${kind}`)
+      rmSync(at)
+    }
+    assert.equal((await worktreeContents(path)).holds, 'output')
+  })
+
+  test('a folder that cannot be read, or with a socket or another disk in it, is not an empty one', { skip: process.platform === 'win32' }, async t => {
+    const { path } = checkout(), deep = join(path, 'output/two/deep')
+    hollow(path, 'output')
+    const server = createServer()
+    await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(join(deep, 's'), resolve) })
+    try { assert.deepEqual(await own(path), ['output/']) } finally { await new Promise(resolve => server.close(resolve)) }
+    assert.equal((await worktreeContents(path)).holds, 'output')
+    // The list of mounts comes first. This is for a system that has none.
+    const real = fsPromises.lstat as (...args: unknown[]) => Promise<Stats>
+    const mounted = t.mock.method(fsPromises, 'lstat', async (...args: unknown[]) => { const info = await real(...args); if (String(args[0]) === deep) info.dev++; return info })
+    assert.deepEqual(await own(path), ['output/'])
+    mounted.mock.restore()
+    if (process.getuid?.() === 0) return
+    chmodSync(deep, 0o000)
+    try { assert.notEqual((await worktreeContents(path)).holds, 'output') } finally { chmodSync(deep, 0o700) }
+  })
+
+  test('a file saved in an empty folder while the build output is gone through is seen', async t => {
+    const { path, put } = checkout()
+    put('dist/index.js'); hollow(path, 'output')
+    const real = fsPromises.readdir as unknown as (...args: unknown[]) => Promise<unknown>
+    let saved = false
+    t.mock.method(fsPromises, 'readdir', async (...args: unknown[]) => {
+      if (!saved && String(args[0]) === join(path, 'dist')) { saved = true; put('output/two/deep/notes.md') }
+      return real(...args)
+    })
+    assert.deepEqual(await own(path), ['output/'])
+    assert.equal(saved, true)
   })
 
   test('a read that fails is not an answer', async t => {

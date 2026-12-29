@@ -10,7 +10,7 @@ import { holdRoots, rootHeld } from './workspace.js'
 import { HistoryUnread, worktreeEntryOf, type Checkout } from './worktree-entry.js'
 import { mountedIn, MOUNTS_UNTOLD, MountsUntold, otherDiskAt } from './worktree-mounts.js'
 import { whileLooking } from './worktree-removal.js'
-import { each, isWorst, ownOnTop, ownWithin, Tracked, worstFirst, type Found } from './worktree-output.js'
+import { each, isHollow, isWorst, ownOnTop, ownWithin, Tracked, worstFirst, type Found } from './worktree-output.js'
 import { rewritten, shortCommit, trackedFile, unnamedCommits, type Disk, type TrackedFile } from './worktree-written.js'
 
 /**
@@ -262,7 +262,7 @@ const STATUS = ['status', '--porcelain=v1', '-z', '--ignored=matching', '--untra
 
 /** `seen` hears of every file and folder looked at in packages and build output. */
 const readContents = async (git: CheckoutReader, disk: Disk, options: LookOptions, seen?: (path: string) => void): Promise<WorktreeContents> => {
-  const output: string[] = [], own: string[] = []
+  const output: string[] = [], own: string[] = [], whole: string[] = []
   // `matching` names a folder only when a rule ignores the folder itself, and Git does not look into it.
   const [status, unseen] = await Promise.all([git.run(STATUS), unreported(git, disk)])
   own.push(...unseen.own)
@@ -272,10 +272,12 @@ const readContents = async (git: CheckoutReader, disk: Disk, options: LookOption
   for (const entry of entries) {
     if (entry.index !== '!') continue
     const found = await ignoredEntry(git, entry.path.replace(/\/$/, ''), tracked, disk, seen)
-    if (found === null) own.push(entry.path)
+    if (found === null) (entry.path.endsWith('/') ? whole : own).push(entry.path)
     else if (found.own.length) { own.push(...found.own); repository ||= found.repository }
     else output.push(entry.path)
   }
+  // Asked after the build output, which can take seconds: something may have been saved in one meanwhile.
+  await each(whole, async path => { if (!await isHollow(git.root, path.slice(0, -1), disk)) own.push(path) })
   // Git names a new folder and not what is in it. An .env in there is what the person has to hear of.
   const [inChanged, inOwn] = await Promise.all([changed, own].map(paths => worstWithin(git.root, paths.filter(path => path.endsWith('/')), disk)))
   // One that Git ignores is among those already.
@@ -324,7 +326,7 @@ const unreported = async (git: CheckoutReader, disk: Disk): Promise<Found & { re
   })
   await each(links, async link => {
     const kind = await kindAt(join(root, link), disk)
-    if (kind === null || kind === 'folder' && !(await disk(() => readdir(join(root, link)))).length) return
+    if (kind === null || kind === 'folder' && await isHollow(root, link, disk)) return
     own.push(`${link}/`)
     repository = true
   })

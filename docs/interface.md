@@ -1239,7 +1239,7 @@ so does Remove once its Undo has ended, with the conversation's name. Uncommitte
 that is not packages or build output (an `.env`, a log, a folder of pictures), a
 key or settings file inside build output, a
 detached checkout or another active conversation keeps the checkout, and the
-notice names the files. What cannot be read keeps it too, with the reason.
+notice names the files. A folder with nothing but empty folders in it does not. What cannot be read keeps it too, with the reason.
 
 **Archiving a conversation that is not finished says what it does**: "It is still working.",
 "It waits for your answer.", "It has a message set for later. Sends tomorrow, 9:00 AM.",

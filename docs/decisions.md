@@ -625,6 +625,10 @@ or it cannot be told, and why.
   caches, `.next`, coverage reports and the like. They can be made again, and still
   the folder stays and names them: each new entry is one more thing to be wrong about,
   and a question now and then costs less than a file.
+- **A folder of nothing but folders is nobody's.** Two real worktrees stayed only for a
+  `.swiftpm/` with three empty folders in it. One with no file in it, however deep, keeps
+  nothing now and is not named. A link, a socket or another disk in it is something, and a
+  folder that cannot be read is not an empty one.
 - **Everything else is the person's own**, and is named: `.env`, logs, a folder
   of pictures, any name we do not know.
 - **Build output is read through, and only what a build writes goes**
