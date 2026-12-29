@@ -441,7 +441,7 @@ import type { UsageSample } from './ledger/insight.js'
 import { InsightContexts } from './insight/context.js'
 import { within } from './seat-reads.js'
 import { expectedRecentFolderPath, recoverRecentWorkspaceFolder } from './workspace-recovery.js'
-import { CONFINE_DEADLINE_MS, LocalFiles, WORKSPACE_FOLDER_TIMEOUT_MS, assertAbsolute, captureWorkspace, changedWorkspaceFolder, confine, confineWorkspaceAction, directFolderPath, isMissingWorkspaceFileError, measureWorkspaceFolder, outsideEveryWorkspace, readWorkspaceFolder, rootHeld, sameWorkspaceFolder, verifyWorkspaceSelection, volumeSilent } from './workspace.js'
+import { CONFINE_DEADLINE_MS, LocalFiles, WORKSPACE_FOLDER_TIMEOUT_MS, assertAbsolute, captureWorkspace, changedWorkspaceFolder, confine, confineWorkspaceAction, directFolderPath, isMissingWorkspaceFileError, measureWorkspaceFolder, otherFolderIdentity, outsideEveryWorkspace, readWorkspaceFolder, rootHeld, sameWorkspaceFolder, verifyWorkspaceSelection, volumeSilent } from './workspace.js'
 import { dispatch, TERMINAL_CHIP, type HostContext } from './methods/index.js'
 import { startGoal } from './methods/flows.js'
 import { ASKS_IN_A_TASK } from './client-plugins.js'
@@ -7641,8 +7641,21 @@ export class Host {
   /** Runtime acceptance is work even before a turn/started event arrives. */
   readonly #dispatching = new Map<string, number>()
 
+  /**
+   * A reply checks its folder is still the same one. It is refused only where the saved folder was read now and is
+   * another: no saved identity, a volume that does not answer in time and a folder that cannot be read leave the reply
+   * as it was. A Team, a Run, a Seat and a consult keep the checks they have.
+   */
+  async #assertReplyFolder({ runtime, sessionId }: { runtime: RuntimeId; sessionId: SessionId }): Promise<void> {
+    const saved = this.#sessionIndex.folder(runtime, sessionId)?.binding
+    if (!saved?.identity || this.#keepsItsLimits(runtime, sessionId) || this.#indexTeamOf(runtime, sessionId)) return
+    const read = await measureWorkspaceFolder(saved.path)
+    if (read.settled === 'value' && read.value.identity && otherFolderIdentity(saved.identity, read.value.identity)) throw changedWorkspaceFolder()
+  }
+
   async #dispatch<T>(params: { runtime: RuntimeId; sessionId: SessionId }, work: (live: AgentSession) => Promise<T>): Promise<T> {
     return this.#holdDispatch(params, async () => {
+      await this.#assertReplyFolder(params)
       const live = await this.#live(params)
       this.#assertDispatchable(params)
       return work(live)
@@ -16731,9 +16744,14 @@ export class Host {
     return { ...native, ...(row ? { title: row.title, preview: row.preview } : {}), conversation }
   }
 
+  /** A Seat stays with the folder it was seated in, so opening the one now there does not bring it along. */
+  #keptWithItsFolder(row: SessionSummary): { folderReplaced?: boolean } {
+    return row.folderReplaced === undefined ? {} : { folderReplaced: row.folderReplaced && !this.#keepsItsLimits(row.runtime, row.id) }
+  }
+
   #indexStatus(row: SessionSummary): SessionSummary {
     const record = this.registry.get(row.runtime, row.id)
-    return { ...this.#conversationProjection(row), status: record?.live ? record.running.size > 0 ? { type: 'active' }
+    return { ...this.#conversationProjection(row), ...this.#keptWithItsFolder(row), status: record?.live ? record.running.size > 0 ? { type: 'active' }
       : record.session.status.type === 'active' ? { type: 'idle' } : record.session.status : { type: 'notLoaded' } }
   }
 
@@ -19011,7 +19029,7 @@ export class Host {
         const indexed = this.#sessionIndex.get(row.runtime, row.id)
         if (indexed && indexed.folderBinding !== undefined) {
           this.#measureSessionFolders([indexed])
-          return { ...row, repo: indexed.repo, folderBinding: indexed.folderBinding, folderGone: indexed.folderGone ?? gone,
+          return { ...row, repo: indexed.repo, folderBinding: indexed.folderBinding, folderGone: indexed.folderGone ?? gone, ...this.#keptWithItsFolder(indexed),
             ...(indexed.availableProjectFolder ? { availableProjectFolder: indexed.availableProjectFolder } : {}) }
         }
         return {

@@ -702,6 +702,11 @@ export interface SessionSummary {
   readonly archived?: boolean
   /** Whether the folder this session ran in no longer exists on disk. */
   readonly folderGone?: boolean
+  /**
+   * A folder stands at the saved path and it is another one than the conversation ran in: never counted as gone. True
+   * where opening it brings the conversation along, false where the conversation stays with the folder that was there.
+   */
+  readonly folderReplaced?: boolean
   /** The physical directory an explicitly opened alias referred to, verified on disk by the host. */
   readonly availableProjectFolder?: string
 }

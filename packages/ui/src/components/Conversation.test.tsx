@@ -725,6 +725,16 @@ it('leaves the composer alone when the folder is where it always was', () => {
   expect(container.querySelector('textarea')).not.toBeNull()
 })
 
+it('says the folder changed where the message box was, for a conversation whose folder is another one now', () => {
+  const one = session({ cwd: '/repo' })
+  const row = { ...one, folderBinding: { path: '/repo', identity: '1:1:1' }, folderGone: true, folderReplaced: true }
+  render(rig(one, new Map(), { history: [row], historyIdentity: [row] }).store)
+  expect(container.textContent).toContain('Folder changed')
+  expect(container.textContent).toContain('Open it again to use it.')
+  expect(container.textContent).not.toContain('folder is gone')
+  expect(container.querySelector('textarea')).toBeNull()
+})
+
 it('keeps the captured folder editable while the old spelling is missing, including a resume without its binding', () => {
   const raw = '/saved/project', physical = '/physical/beta'
   const one = session({ cwd: raw })

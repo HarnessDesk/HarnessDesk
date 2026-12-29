@@ -2,7 +2,7 @@ import { sessionKey, sameWorkspaceFolderIdentity, workspaceFolderIdentityKey, ty
 
 import type { AppSnapshot } from '../state/snapshot'
 
-type Folder = Pick<SessionSummary, 'cwd' | 'folderBinding' | 'folderGone'>
+type Folder = Pick<SessionSummary, 'cwd' | 'folderBinding' | 'folderGone' | 'folderReplaced'>
 type History = Pick<AppSnapshot, 'history' | 'historyIdentity'>
 type Availability = Pick<AppSnapshot, 'foldersGone' | 'boundFolderStates'>
 
@@ -28,6 +28,8 @@ const unavailable = (path: string): string => `This conversation's original fold
 
 export function missingSessionFolder(row: Folder & Pick<SessionSummary, 'runtime' | 'id'>, snapshot: Availability & Pick<AppSnapshot, 'retainedFolderSessions'>): string | null {
   if (snapshot.retainedFolderSessions.has(sessionKey(row.runtime, row.id))) return null
+  // There, and another folder: said as that, never as gone.
+  if (row.folderGone && row.folderReplaced !== undefined) return 'Folder changed'
   const path = measuredSessionFolder(row), identity = workspaceFolderIdentityKey(row.folderBinding?.identity)
   if (identity) {
     const observed = snapshot.boundFolderStates.get(path)?.get(identity)
@@ -64,7 +66,8 @@ export function measureSessionFolders(snapshot: Availability, rows: readonly Fol
         changed.set(path, updated)
       }
     }
-    goneByPath.set(path, gone || goneByPath.get(path) === true)
+    // A folder that is there, though it is another one, leaves its path in use.
+    goneByPath.set(path, (gone && row.folderReplaced === undefined) || goneByPath.get(path) === true)
   }
 
   let foldersGone: Map<string, string> | undefined

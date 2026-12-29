@@ -1,0 +1,128 @@
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+
+import { runtimeId, sessionId, sessionKey, type HostMethodName, type RuntimeInfo, type SessionSummary, type WorkspaceEntry } from '@harnessdesk/protocol'
+
+import { measureSessionFolders, missingSessionFolder } from '../lib/session-folders'
+import { ShellProvider } from '../panels/views'
+import { PaneProvider, StoreProvider } from '../state/context'
+import { AppStore, emptySnapshot, type AppSnapshot } from '../state/store'
+import { FolderGone } from './FolderGone'
+import { SessionTree } from './SessionTree'
+import { WorkspaceMenu } from './WorkspaceMenu'
+
+/**
+ * A folder that is there and is another one than a conversation ran in: after a restore, a move to a new computer or a
+ * fresh clone. The conversation is not gone. It stays under its project, which says the folder changed and offers to
+ * open it again.
+ */
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+let container: HTMLDivElement
+let root: Root
+beforeEach(() => {
+  container = document.createElement('div')
+  document.body.appendChild(container)
+  root = createRoot(container)
+})
+afterEach(() => {
+  act(() => root.unmount())
+  container.remove()
+  vi.restoreAllMocks()
+})
+
+const PROJECT = '/home/jane/storefront'
+/** The desk already has the folder that is there now, as it does once it has been opened before this change. */
+const ENTRY: WorkspaceEntry = { path: PROJECT, realPath: PROJECT, folderIdentity: '1:2:2', name: 'storefront', lastOpenedAt: 2 }
+const runtime = { id: 'agent', name: 'Agent', capabilities: {}, presentation: { name: 'Agent' } } as unknown as RuntimeInfo
+const row = (over: Partial<SessionSummary> = {}): SessionSummary => ({
+  id: sessionId('s1'), runtime: runtimeId('agent'), title: 'Cart totals', preview: null, cwd: PROJECT, git: null,
+  repo: { root: PROJECT, worktree: false }, folderBinding: { path: PROJECT, identity: '1:1:1' }, folderGone: true,
+  folderReplaced: true, status: { type: 'notLoaded' }, createdAt: 1, updatedAt: 1, archived: false, ...over,
+})
+
+const storeWith = (history: readonly SessionSummary[], over: Partial<AppSnapshot> = {}) => {
+  const store = new AppStore('ws://localhost:0/')
+  Object.assign(store.getSnapshot(), {
+    ...emptySnapshot(), status: 'open', home: '/home/jane', workspace: ENTRY, workspaces: [ENTRY],
+    activeRuntime: runtime.id, runtimes: [runtime], history, ...measureSessionFolders(emptySnapshot(), history), ...over,
+  })
+  vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName, params: { paths?: string[] }) => {
+    if (method === 'workspace/locate') return params.paths!.map(path => ({ path, state: 'present' }))
+    if (method === 'workspace/verifyFolder') return true
+    if (method.endsWith('/list')) return []
+    return null
+  }) as never)
+  const open = vi.spyOn(store, 'openWorkspace').mockResolvedValue(true)
+  return { store, open }
+}
+
+const mount = async (store: AppStore, node: React.ReactNode) => {
+  act(() => {
+    root.render(<StoreProvider store={store}>
+      <ShellProvider actions={{ chooseProject: () => {}, signIn: () => {}, openUsage: () => {}, openRuntimes: () => {}, openAgents: () => {}, reviewImports: () => {} }}>{node}</ShellProvider>
+    </StoreProvider>)
+  })
+  for (let i = 0; i < 4; i += 1) await act(async () => {})
+}
+
+const banner = async (store: AppStore, one: SessionSummary) => mount(store,
+  <PaneProvider scope={{ paneId: 'p1', view: { kind: 'conversation', session: sessionKey(one.runtime, one.id) as never }, sessionKey: sessionKey(one.runtime, one.id) as never }}>
+    <FolderGone folder={PROJECT} said="refusal" binding={one.folderBinding} replaced={one.folderReplaced} project={one.repo?.root} />
+  </PaneProvider>)
+
+const buttons = () => [...document.body.querySelectorAll('button')].map(one => one.textContent?.trim())
+
+it('lists a replaced folder’s conversations under their project, which reads Folder changed, and counts no folder gone', async () => {
+  const { store } = storeWith([row()])
+  await mount(store, <SessionTree now={2} />)
+  expect(container.textContent).toContain('Cart totals')
+  expect(container.textContent).toContain('Folder changed')
+  expect(container.querySelector('[data-region="gone-folders"]')).toBeNull()
+})
+
+it('a folder that is really gone is still counted as gone', async () => {
+  const { store } = storeWith([row({ folderReplaced: undefined, repo: null })])
+  await mount(store, <SessionTree now={2} />)
+  expect(container.textContent).not.toContain('Cart totals')
+  expect(container.querySelector('[data-region="gone-folders"]')?.textContent).toContain('1 folder is gone')
+})
+
+it('the conversation still takes no reply, and its path is not marked as gone', () => {
+  const rows = [row()]
+  const measured = measureSessionFolders(emptySnapshot(), rows)
+  expect(measured.foldersGone?.has(PROJECT) ?? false).toBe(false)
+  expect(missingSessionFolder(rows[0]!, { ...emptySnapshot(), ...measured })).toBe('Folder changed')
+})
+
+it('the project’s menu offers Open again', async () => {
+  const { store, open } = storeWith([row()])
+  await mount(store, <WorkspaceMenu group={{ root: PROJECT, name: 'storefront', folders: [PROJECT], sessions: [row()], updatedAt: 1 }}
+    current actualRoot={PROJECT} at={{ x: 10, y: 10 }} onClose={() => {}} onNewWorktree={() => {}} />)
+  const item = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(one => one.textContent?.includes('Open again'))
+  expect(item).toBeDefined()
+  await act(async () => item!.click())
+  expect(open).toHaveBeenCalledExactlyOnceWith(PROJECT)
+})
+
+it('where the message box was: Folder changed, and Open again opens the project', async () => {
+  const { store, open } = storeWith([row()])
+  await banner(store, row())
+  expect(document.body.textContent).toContain('Folder changed')
+  expect(document.body.textContent).toContain('Open it again to use it.')
+  expect(document.body.textContent).not.toContain('folder is gone')
+  expect(buttons()).toContain('Archive')
+  const again = [...document.body.querySelectorAll('button')].find(one => one.textContent?.trim() === 'Open again')!
+  await act(async () => again.click())
+  expect(open).toHaveBeenCalledExactlyOnceWith(PROJECT)
+})
+
+it('a conversation that stays with the old folder is not told that opening it again will help', async () => {
+  const { store } = storeWith([row({ folderReplaced: false })])
+  await banner(store, row({ folderReplaced: false }))
+  expect(document.body.textContent).toContain('Folder changed')
+  expect(document.body.textContent).not.toContain('Open it again')
+  expect(buttons()).not.toContain('Open again')
+  expect(buttons()).toContain('Open a copy in another folder')
+})

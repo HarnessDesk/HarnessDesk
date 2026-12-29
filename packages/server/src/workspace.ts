@@ -51,6 +51,10 @@ export const sameWorkspaceFolder = (actual: WorkspaceFolderBinding, expected: Wo
 export const directFolderPath = (path: string): string =>
   process.platform === 'darwin' && /^\/(?:var|tmp|etc)(?:\/|$)/.test(path) ? resolve('/private' + path) : path
 
+/** Whether two identities are of different folders. A disk is given another device number when it is mounted again. */
+export const otherFolderIdentity = (saved: string, read: string): boolean =>
+  saved.split(':').slice(-2).join(':') !== read.split(':').slice(-2).join(':')
+
 export const changedWorkspaceFolder = (cause?: unknown): Error =>
   new Error('The project folder changed or is no longer available. Open the intended folder again.', { cause })
 

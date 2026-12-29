@@ -1085,7 +1085,7 @@ export const Conversation = ({
             that implies it can is replaced by the note saying so, rather than
             left sitting there to be typed into and refused. */}
         {!composer ? null : folderGone && folderRow ? (
-          <ConversationComposerFrame replacement={<FolderGone folder={measuredSessionFolder(folderRow)} said={folderGone} binding={folderRow.folderBinding} />} />
+          <ConversationComposerFrame replacement={<FolderGone folder={measuredSessionFolder(folderRow)} said={folderGone} binding={folderRow.folderBinding} replaced={folderRow.folderReplaced} project={folderRow.repo?.root} />} />
         ) : removed ? (
           (items.length > 0 || lineage) && <ConversationComposerFrame replacement={removed} />
         ) : session?.continueFromCopy && key ? (

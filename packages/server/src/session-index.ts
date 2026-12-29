@@ -54,6 +54,8 @@ interface Row {
   unbound_alias: number
   folder_path: string | null
   folder_identity: string | null
+  /** Set where another folder stands at the saved path: the repository there now, or '' outside one. */
+  replaced_root: string | null
   last_opened_at: number | null
   last_completed_at: number | null
   pinned_order: number | null
@@ -166,6 +168,9 @@ const SELECT = `SELECT s.*,
   ${FOLDER_EXISTS} AS "exists",
   CASE WHEN f.path IS NULL THEN raw.available_project_folder WHEN r."exists" AND f.path<>s.cwd THEN f.path END AS available_project_folder,
   (f.path IS NULL AND (raw.physical_path<>s.cwd OR raw.available_project_folder IS NOT NULL)) AS unbound_alias,
+  CASE WHEN f.identity IS NOT NULL AND s.team_id IS NULL AND w.id IS NULL AND measured."exists" AND measured.physical_path=f.path
+    AND measured.folder_identity IS NOT NULL AND NOT same_folder_identity(measured.folder_identity,f.identity)
+    THEN COALESCE(measured.repo_root,'') END AS replaced_root,
   f.path AS folder_path, f.identity AS folder_identity, p.position AS pinned_order, w.root AS worktree_root
   FROM sessions s ${FOLDER_JOINS}
   LEFT JOIN session_pins p ON p.runtime=s.runtime AND p.id=s.id
@@ -198,12 +203,15 @@ const summaryOf = (row: Row): SessionSummary => ({
     // row stays under that project rather than one named after the folder.
     : row.worktree_root && row.worktree_path && worktreePathWithin(row.worktree_path, row.cwd)
       ? { root: row.worktree_root, worktree: true }
+      // Another folder at the saved path: the conversation stays under the project that is at that path.
+      : row.replaced_root ? { root: row.replaced_root, worktree: false }
       : null,
   ...(row.worktree_path && row.worktree_state ? { worktree: worktreeOf(row, row.worktree_path, row.worktree_state) } : {}),
   ...(row.last_opened_at === null ? {} : { lastOpenedAt: row.last_opened_at }),
   ...(row.last_completed_at === null ? {} : { lastCompletedAt: row.last_completed_at }),
   pinned: row.pinned_order !== null,
   archived: Boolean(row.archived), ...(row.exists === null ? {} : { folderGone: !row.exists }),
+  ...(row.replaced_root === null ? {} : { folderReplaced: true }),
   ...(row.folder_path ? { folderBinding: { path: row.folder_path, ...(row.folder_identity ? { identity: row.folder_identity } : {}) } } : row.unbound_alias ? { folderBinding: null } : {}),
   ...(row.available_project_folder ? { availableProjectFolder: row.available_project_folder } : {}),
 })

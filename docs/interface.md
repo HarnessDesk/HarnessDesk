@@ -3402,6 +3402,16 @@ opens it again. The same places carry *Folder changed*, say "<project> at
 <path> changed since you opened it. Open it again to use it." and offer *Open
 again*. Old Teams and conversations stay with the
 old path (`docs/decisions.md`).
+
+A conversation whose folder is another one now is not gone. It stays listed
+under its project, which carries *Folder changed* and offers *Open again*, and
+it reads as before. Where the message box was it says *Folder changed*, with
+*Open again*, a copy in another folder and Archive; a seat's says only that the
+folder changed. Before a reply goes in — sent, queued, added to a running turn,
+sent from a phone or a task the command line continues — the desk reads the
+saved folder, and refuses only when it finds another one there. With no saved
+identity, a disk that does not answer or a folder it cannot read, the reply goes
+as before. A refused message keeps its words.
 The page also lists the project's checks. Flows and Triggers live in the
 Flows destination, beside Teams in the left column; workspace preferences
 do not read either catalogue.

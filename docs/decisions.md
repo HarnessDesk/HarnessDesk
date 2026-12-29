@@ -7,6 +7,17 @@ the rule is the last line of its section.
 
 ---
 
+## A conversation stays with its project when its folder is another one — 2026-12-29
+
+A restore, a move to a new computer or a fresh clone leaves the same path holding another folder. Its conversations left the sidebar as a folder gone, with *Forget* the only offer, for a folder that was there.
+
+- **Replaced is not gone.** The index marks a row `folderReplaced` where a real folder stands at its saved path under another identity. The row keeps `folderGone`, so the window sends nothing into it, and it is listed under the project at that path. A path that now leads elsewhere through a link is not this.
+- **A reply checks its folder is still the same one.** The one function every message goes through reads the saved folder first. It refuses only a folder it read and found to be another. No saved identity, a slow or silent volume and an unreadable folder are as before, and a device number alone, which a disk mounted again changes, is not a difference. Teams, Runs, seats and consults keep the checks they have.
+
+**The rule:** not being able to tell is never a refusal; finding another folder is.
+
+---
+
 ## A role nobody chose a model for starts as a new conversation would — 2026-12-28
 
 New Team showed, and started, whatever the agent's own configuration held underneath: a strong model at its highest effort that nobody had chosen there, while a new conversation with the same agent started on the person's last pick (#2979). The button and the seat agreed with each other and both disagreed with the composer, once for every role, out of the person's plan.
@@ -89,6 +100,8 @@ A disk was replaced and its contents copied back. Every saved project was at its
 - **`workspace/locate` compares what it measured with what was saved.** A folder that is there under another identity is `changed`, and its sentence says so. It was `present`, which is what every surface reads as fine. A project opened through a link whose old folder is gone, while the link leads to another folder, is `changed` too, not `missing`.
 - **The way back is the same folder, by the person's own press.** *Open again* is an ordinary open, and the only thing that saves the new identity. Nothing is opened for them, and the identity check is as strict as it was.
 - **Any row that matches is enough.** Two saved rows can name one path; the folder is fine while either holds its identity. A row saved without an identity says nothing.
+
+What happens to that folder's conversations is [decided next](#a-conversation-stays-with-its-project-when-its-folder-is-another-one--2026-12-29).
 
 **The rule:** a folder the desk refuses never looks like one it accepts.
 

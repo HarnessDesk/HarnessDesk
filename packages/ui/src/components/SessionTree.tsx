@@ -606,6 +606,8 @@ const GroupHead = ({
      about a folder that is gone. */
   const located = useFolderWhereabouts([actualRoot])(actualRoot)
   const absent = absentFolder(located)
+  // The desk may already hold the folder that is there now, while conversations are still of the one before it.
+  const replaced = !absent && group.sessions.some(row => row.folderReplaced)
   const linked = useProjectRepositories(verified && located && !absent ? group.root : null, { discover: false }).repositories?.members.length ?? 0
   return (
     <div
@@ -623,7 +625,7 @@ const GroupHead = ({
       <LeftColumnRow project current={holdsOpen} dragging={drag.dragging === group.root} insertion={edge ?? undefined} label={group.name}
         expanded={open} title={`${holdsOpen ? (current ? 'The folder this app is working in.\n' : 'Holds the folder this app is working in.\n') : ''}${displayedRoot}${absent ? `\n${absent.message}` : !verified ? '\nThe original folder could not be verified.' : ''}${pinned ? '\nPinned' : ''}\n⌥-click to ${open ? 'collapse' : 'expand'} every project.${verified || absent ? '\n⌘. or ⇧F10 opens its menu.' : ''}${stopped ? `\n${stopped.reason} ${stopped.nextStep}` : ''}`}
         onClick={event => event.altKey ? onToggleAll() : onToggle()}
-        badge={absent ? <Chip tone="warning" variant="quiet" size="sm" label={absentFolderChip(absent)} />
+        badge={absent || replaced ? <Chip tone="warning" variant="quiet" size="sm" label={absent ? absentFolderChip(absent) : 'Folder changed'} />
           : linked > 1 ? <Chip tone="neutral" variant="quiet" size="sm" count={linked} label="repos" /> : undefined}
         trailing={stopped ? { kind: 'mark', icon: <Dot variant="navigation" />, label: `${stopped.reason} ${stopped.nextStep}` }
           : undefined}
@@ -1214,7 +1216,8 @@ export const useProjectList = ({ searching = false, query = '' }: { searching?: 
     const shown: SessionSummary[] = []
     const hidden: SessionSummary[] = []
     // A conversation's own removed worktree can be put back from its branch (#2443).
-    const visible = (summary: SessionSummary) => searching || !missingSessionFolder(summary, snapshot) || recreatableWorktree(summary)
+    // One whose folder is another one now stays listed: it is not gone, and opening the folder again is the way on.
+    const visible = (summary: SessionSummary) => searching || summary.folderReplaced !== undefined || !missingSessionFolder(summary, snapshot) || recreatableWorktree(summary)
     for (const summary of filtered) {
       if (visible(summary)) shown.push(summary)
       else hidden.push(summary)
