@@ -13039,3 +13039,13 @@ A request for approval comes up by itself, above the box a person is typing in o
 - **Declining and Cancel wait like allowing.** They answer too, and so do a question's choices. What only opens something to read or a question of its own does not answer and does not wait.
 - **What it costs.** An answer that keeps moving takes no press until it holds still: the Lead's result card in its thread, while something under it is still arriving. A card that holds still beside or below streaming words is not held up. The cards are looked at ten times a second; ten of them measured about 3 ms of work a second and no extra layout.
 - **Not covered:** the Lead's quick replies, and composer lines that are not one of the questions above (taking a chat over or handing it back, for one).
+
+## A pressed update says so until it restarts, or gives up — 2026-12-28
+
+electron-updater calls an update downloaded before macOS has unpacked it. A press in between only left a listener, so the row still offered the restart for the two minutes of one real update (377 MB), and each further press asked for one more restart.
+
+- **The press waits on Electron's own updater.** Its `update-downloaded` is the one sign that the unpacking ended; there is no progress to show. The row says it is updating from the press and hands over once. electron-updater is not asked while macOS is still at work, so it holds no listener that could restart the app after we gave up.
+- **A failure said before the press is remembered.** macOS says it once, and electron-updater's later `quitAndInstall` asks for nothing again: that press would wait for ever. The next press asks macOS to unpack once more. “No update” from it at this point is the same failure.
+- **Ten minutes, from the press.** One real update was downloaded at 19:43:07 and its installer began at 19:45:09: about two minutes. Ten is five times that, for a slower or busy Mac. Giving up early is cheap: the offer returns, an unpacking still under way is not begun again, and the next press waits for it or restarts at once. A quit already under way is never given up on, however long saving takes.
+- **Quitting is as before.** A press is consent to the restart, so it asks nothing about work going on. A quit question that was already open and is answered Cancel also withdraws the press.
+- **Rejected:** a percentage or a spinner timed by guess, since macOS reports nothing; and a short deadline, which would call a slow unpacking a failure.

@@ -61,7 +61,7 @@ export const confirmStalledQuit = async (ask, signal) => quitChosen(await ask({
  * whether the desk has saved their messages. A quit that lets
  * the agents finish closes that window all the same, so it asks about those.
  */
-export const attachQuitConfirmation = (app, { working, starting = () => 0, startsKept = () => true, env = {}, ask, installing = () => false, finishesInBackground = async () => false }) => {
+export const attachQuitConfirmation = (app, { working, starting = () => 0, startsKept = () => true, env = {}, ask, installing = () => false, finishesInBackground = async () => false, onStay = () => {} }) => {
   let answered = false, fromSignal = false, asking = false
   app.on('before-quit', (event) => {
     if (!shouldConfirmQuit({ working: working(), answered, fromSignal, installing: installing(), env })) return
@@ -88,6 +88,7 @@ export const attachQuitConfirmation = (app, { working, starting = () => 0, start
       const response = await ask(quitPrompt(count, starts, startsKept()))
       asking = false
       if (quitChosen(response)) quit()
+      else onStay()
     }).catch(() => { asking = false })
   })
   return {

@@ -497,6 +497,19 @@ with five quiet seconds at startup and no notice while connected. A native
 update advisory is one action row above the seat. More carries Terminal and its
 Control-backtick toggle; the terminal stays at main's bottom.
 
+The update row reads **Restart to Update (x.y.z)** once an update is downloaded.
+From the press it reads **Updating, restarts by itself** and takes no second
+press; macOS may still be unpacking the new version, which takes minutes. The
+application menu's item and the button under **Settings › General › Updates**
+read the same, wherever the press was made: those three, or **Restart Now** in
+the dialog that offers it. A restart offer still open closes. The app can be used
+meanwhile. The restart does not ask about work going on, and quitting before it
+asks nothing either. If the install fails, the row offers the restart again and a
+dialog gives the reason; the next press tries again. It does the same after ten
+minutes with neither a restart nor a reason. If a quit question was already open
+at a press made while macOS is still unpacking, and the answer is Cancel, nothing
+is updating and the offer is back.
+
 Hide-sidebar, back and forward sit on the title-bar row beside the macOS
 traffic lights, and move into the header of whatever the middle shows — a
 conversation or a room — whenever the sidebar is not standing beside it: put

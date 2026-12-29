@@ -213,3 +213,15 @@ test('a signal while the question is on screen does not wait on it', async () =>
   await settled()
   assert.equal(log.disposals, 1)
 })
+
+test('a quit the person says no to is told, and one they go through with is not', async () => {
+  for (const [response, stays] of [[1, 1], [0, 0]]) {
+    const app = new EventEmitter()
+    let told = 0
+    app.quit = () => {}
+    attachQuitConfirmation(app, { working: () => 1, ask: async () => response, onStay: () => { told += 1 } })
+    app.emit('before-quit', { preventDefault() {} })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    assert.equal(told, stays, `answer ${response}`)
+  }
+})
