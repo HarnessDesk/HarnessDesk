@@ -73,6 +73,17 @@ test('a manager session is opened with nothing but the desk’s tools, and nothi
   assert.deepEqual(entries.filter(entry => entry.event === 'turn').map(({ text, composed }) => [text, composed]), [['What is waiting in @/etc/hosts?', true]])
 })
 
+test('one that is only asked something is handed no tools at all, on the model it was told', async t => {
+  const { open, logged } = await rig(t, [[{ say: 'Checkout rounding' }]], { session: { tools: [], model: 'small' } })
+  const session = await open()
+  assert.deepEqual(await session.turn('Name this.', never), { text: 'Checkout rounding' })
+  const opened = (await logged()).find(entry => entry.event === 'open')!
+  assert.match(opened.argv!.join(' '), /--model[= ]small\b/)
+  assert.ok(opened.argv!.includes('--no-session-persistence'))
+  assert.deepEqual(opened.request!['sdkMcpServers'] ?? [], [], 'no tool server, not even an empty one')
+  assert.equal((await logged()).some(entry => entry.event === 'tools'), false)
+})
+
 test('the instructions reach it, and are not on the command line for others to read', async t => {
   const { open, logged } = await rig(t, [[{ say: 'Yes.' }]])
   await open()

@@ -19,7 +19,7 @@ const said = (option: ConfigOption | undefined, value: OptionValue): number => o
   ? RISKS.indexOf(option.choices.find(choice => choice.value === value)?.risk) : option?.category === '_permissions' && value ? 1 : 0
 
 /** The controls that let the agent do more in this conversation than the start worked out. */
-const freer = (settled: readonly ConfigOption[], now: readonly ConfigOption[]): readonly ConfigOption[] => now.filter(option => {
+export const freer = (settled: readonly ConfigOption[], now: readonly ConfigOption[]): readonly ConfigOption[] => now.filter(option => {
   const was = findOption(settled, option.id)
   // The same value, which the agent now says does more.
   if (option.currentValue === was?.currentValue) return said(option, option.currentValue) > said(was, option.currentValue)
@@ -32,7 +32,8 @@ const freer = (settled: readonly ConfigOption[], now: readonly ConfigOption[]): 
   return option.type === 'boolean' ? recommended : grew(recommended ? { ...option, category: '_permissions' } : option, was?.currentValue)
 })
 
-const called = (option: ConfigOption, value: unknown): string => {
+/** What a control's value is called. */
+export const called = (option: ConfigOption, value: unknown): string => {
   const label = option.type === 'select' ? option.choices.find(choice => choice.value === value)?.label ?? String(value) : value ? 'on' : 'off'
   return label.slice(0, 40)
 }

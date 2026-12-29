@@ -1609,6 +1609,37 @@ for (const verb of ['drop', 'pop'] as const) {
   })
 }
 
+for (const verb of ['drop', 'pop'] as const) {
+  test(`${verb} does not rest on words of Git it cannot read`, async () => {
+    const { dir, shown, stashBeside, list } = await shownStash()
+    let beside = '', asked = 0
+    setGitRunnerForTest(async (root, args) => {
+      if (args[0] !== 'stash' || args[1] !== 'drop') return git(root, ...args)
+      if (!asked++) beside = await stashBeside()
+      await git(root, ...args)
+      return 'Weg ist er.\n'
+    })
+    // The stash made in between is dropped in its place, and nobody knows its commit. The one shown is still there.
+    await (verb === 'drop'
+      ? assert.rejects(stashMethod(verb, dir, shown), { message: 'The stash list changed. Look again.' })
+      : stashMethod(verb, dir, shown).then(done => assert.match((done as { summary: string }).summary, /^Applied the stash\. The stash list changed\. Look again\.$/))
+    ).finally(() => setGitRunnerForTest(null))
+    assert.ok(beside)
+    assert.deepEqual(await list(), [shown.sha])
+  })
+}
+
+test('Git is asked to drop a stash in words that can be read', async t => {
+  const { dir, shown, list } = await shownStash()
+  const before = { ...process.env }, tools = await mkdtemp(join(tmpdir(), 'hd-said-')), said = join(tools, 'said')
+  t.after(async () => { process.env = before; await rm(tools, { recursive: true, force: true }) })
+  await writeFile(join(tools, 'git'), `#!/bin/sh\ncase "$*" in *"stash drop"*) echo "$LC_ALL" > "${said}" ;; esac\nPATH="${before['PATH']}" exec git "$@"\n`, { mode: 0o755 })
+  Object.assign(process.env, { PATH: `${tools}:${before['PATH']}`, LC_ALL: 'de_DE.UTF-8' })
+  await stashDrop(dir, shown.ref, shown.sha)
+  assert.equal((await readFile(said, 'utf8')).trim(), 'C')
+  assert.deepEqual(await list(), [])
+})
+
 // ---------------------------------------------------------- patch and diff
 
 test('patch is mail-format text and diffRange compares two revisions', async () => {

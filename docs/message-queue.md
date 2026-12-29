@@ -68,6 +68,7 @@ real keystrokes and mouse clicks.
 | **Dismiss** when an unconfirmed send has no replies due | Clears the warning above the composer. Later replies keep their scheduled times, and the transcript keeps the attempted message. |
 | ⌘R, or the window reopened | The queue comes back, its hold and reason intact ✓ |
 | **Quit**, **Restart to Update**, or the system ends the app | What you had waiting is held and saved. When the app opens again it is there, with *Stopped when HarnessDesk quit.*, and goes when you press **Continue** or **Send now**. A held queue comes back as it was held. A message timed for later comes back with its time ([below](#sending-later)) |
+| A picture of a waiting message cannot be read when the app opens again | The message is there without it, held, and its queue with it: *A picture of this message could not be read.* **Send now** sends what is left. With nothing left it can only be edited or removed |
 | The app goes down without warning | The same, with *HarnessDesk closed unexpectedly.* Only a message that was just on its way to the agent is not there again: it may have arrived |
 | The computer loses its power | As good as the same, but not promised: the last change before it can be missing. A message sent early in that moment can then be there again with its time |
 

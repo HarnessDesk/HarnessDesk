@@ -27,6 +27,13 @@ export const allowanceOfReport = (
   return !report.credits && !report.lanes.some(laneDecides) && (report.error || report.lanes.length > 0) ? 'unknown' : 'available'
 }
 
+/** Whether a window that can stop this seat is used up to `percent` or more, with nothing beyond it to go on. */
+export const nearlySpent = (report: UsageReport | null, seat: ModelSelection | null, percent: number): boolean => {
+  if (!report) return false
+  const { lanes } = seat ? usageForModel(report, seat) : report
+  return lanes.some((lane) => laneDecides(lane) && lane.usedPercent >= percent && overageCovering(lane, lanes) === null)
+}
+
 export interface ModelSelection {
   readonly model: string | null
   readonly catalogue: readonly ModelInfo[] | null

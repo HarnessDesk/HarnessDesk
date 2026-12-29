@@ -1232,6 +1232,19 @@ export interface PhoneCaller {
   readonly phone?: string
 }
 
+/**
+ * What a Stop that did not come from the window answers. With neither `nothingStopped` nor `stillWorks`, what worked was
+ * stopped and nothing goes on.
+ */
+export interface ChatStopResult {
+  /** Replies wait in the queue. */
+  readonly queued?: boolean
+  /** There was nothing for this Stop to end: whoever asked must not say that it stopped something. */
+  readonly nothingStopped?: true
+  /** What still works and why, as sentences to show: a background command, a sub-agent its agent cannot stop or that has not stopped yet. */
+  readonly stillWorks?: string
+}
+
 export interface HostMethods {
   'brief/start': {
     params: { readonly brief: string; readonly cwd?: string; readonly seat?: FlowSeat; readonly mode?: BriefMode
@@ -1239,7 +1252,8 @@ export interface HostMethods {
     result: BriefRun
   }
   'brief/list': { params: { readonly project?: string; readonly active?: boolean }; result: readonly BriefRunSummary[] }
-  'brief/stop': { params: { readonly run: string }; result: BriefResult }
+  /** `nothingStopped` when the brief's turn was over and no sub-agent of its own was left to stop. */
+  'brief/stop': { params: { readonly run: string }; result: BriefResult & { readonly nothingStopped?: true } }
   /** What changed in the brief's folder since it began, cut to a size a program can read. */
   'brief/changes': { params: { readonly run: string }; result: ClientRunChanges }
   /**
@@ -1406,15 +1420,24 @@ export interface HostMethods {
    * switched conversation refuse it as they do on the desk. Answers `{}`; the new value arrives with the next thread read.
    */
   'workspace/session/option': { params: { readonly id: string; readonly optionId: string; readonly value: string }; result: Record<string, never> }
+  /**
+   * Changes a session's model, its effort, or both, to what its thread's `model` lists. Run tier; at least one of the
+   * two is given. It holds from the next message, through the desk's own `session/options/set`, and both take or
+   * neither does. A change of model never lets the agent do more without asking: what it loosened is put back, and
+   * where that cannot be done the call is refused and the earlier model stands. The same pick again is a yes.
+   */
+  'workspace/session/model': { params: { readonly id: string; readonly model?: string; readonly effort?: 'low' | 'medium' | 'high' | 'extra' } & PhoneCaller; result: Record<string, never> }
   'workspace/session/rename': { params: { readonly id: string; readonly title: string }; result: HostMethods['session/setTitle']['result'] }
   'workspace/session/archive': { params: { readonly id: string; readonly archived: boolean }; result: HostMethods['session/archive']['result'] }
   'workspace/session/pin': { params: { readonly id: string; readonly pinned: boolean }; result: null }
   'workspace/session/delete': { params: { readonly id: string }; result: HostMethods['session/delete']['result'] }
   /**
-   * Stops the turn that runs in a session. `turn` is the one its thread named (`PhoneWorkThread.turn`): when that turn
-   * is over by the time the desk would stop it, nothing is stopped or held and the answer is `ended`.
+   * Stops the turn that runs in a session, or the sub-agents still at work after it. `turn` is the one its thread named
+   * (`PhoneWorkThread.turn` or `helpersOf`): when that turn is over by the time the desk would stop it, nothing is
+   * stopped or held and the answer is `ended`, unless its own sub-agents still work and nothing newer has begun: then
+   * they are stopped.
    */
-  'workspace/stop': { params: { readonly id: string; readonly turn?: string }; result: { readonly queued?: boolean; readonly ended?: true } }
+  'workspace/stop': { params: { readonly id: string; readonly turn?: string }; result: ChatStopResult & { readonly ended?: true } }
   /**
    * The replies waiting in a session's queue, the ones its thread lists in `queue`: `continue` releases a held queue
    * (the head goes once nothing runs), `discard` with `reply` takes that one back, and without it throws all of them
@@ -1502,7 +1525,7 @@ export interface HostMethods {
   'lead/chat/takeOver': { params: { id: string }; result: LeadChatControlList }
   'lead/chat/handBack': { params: { id: string }; result: LeadChatControlList }
 
-  'lead/chat/stop': { params: { readonly id: string; readonly effectId?: string }; result: { readonly queued?: boolean } }
+  'lead/chat/stop': { params: { readonly id: string; readonly effectId?: string }; result: ChatStopResult }
   'lead/wakes/read': { params: Record<string, never>; result: LeadWakeLog }
   'lead/thread/read': { params: Record<string, never>; result: LeadWindowProjection }
   'lead/thread/send': { params: LeadThreadSend; result: LeadSendReceipt }
@@ -1870,6 +1893,8 @@ export interface HostMethods {
       readonly runtime: RuntimeId
       /** Nobody pressed anything, as when a window comes back: only an agent in use is asked, and none is started. */
       readonly background?: boolean
+      /** The person's answer to `anyway` in an earlier result: restart it though something runs in the background. */
+      readonly anyway?: boolean
     }
     result: {
       readonly checkedAt: number
@@ -1884,6 +1909,8 @@ export interface HostMethods {
       readonly refreshed: boolean
       /** Why it did not, when it did not. A sentence to show a person. */
       readonly reason?: string
+      /** Only background work stood in the way: ask the person, and send `anyway` if they say so. */
+      readonly anyway?: true
     }
   }
   /**
@@ -2127,11 +2154,12 @@ export interface HostMethods {
    */
   'runtime/apiKey/store': {
     params: { readonly runtime: RuntimeId; readonly methodId: string; readonly value: string }
-    result: { readonly applied: SecretReload }
+    /** `waits` comes with `busy`: what the change waits for and when it holds, as a sentence. */
+    result: { readonly applied: SecretReload; readonly waits?: string }
   }
   'runtime/apiKey/clear': {
     params: { readonly runtime: RuntimeId; readonly methodId: string }
-    result: { readonly applied: SecretReload }
+    result: { readonly applied: SecretReload; readonly waits?: string }
   }
 
   /**
@@ -2468,7 +2496,7 @@ export interface HostMethods {
     params: Record<string, never>
     result: readonly { readonly path: string; readonly usedBy: readonly KeptWorktreeUser[] }[]
   }
-  /** The kept worktrees whose folder could not be put back at `path`, and where each stands. */
+  /** The conversations' worktrees whose folder could not be put back at `path`, and where each stands. */
   'session/worktreesAside': {
     params: Record<string, never>
     result: readonly { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly title: string | null; readonly path: string; readonly folder: string }[]
@@ -2646,8 +2674,9 @@ export interface HostMethods {
     result: null
   }
   /**
-   * Stops the turn that runs. `turn` is the one the person saw: when it is over by the time the agent would be told,
-   * nothing is stopped or held, whatever runs now, and the answer is `ended`.
+   * Stops the turn that runs, or the sub-agents still at work after it (`isStoppable`). `turn` is the one the person
+   * saw: when it is over by the time the agent would be told, nothing is stopped or held, whatever runs now, and the
+   * answer is `ended`, unless its own sub-agents still work and nothing newer has begun: then they are stopped.
    */
   'turn/interrupt': { params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly turn?: string }; result: null | { readonly ended: true } }
 
@@ -3083,18 +3112,19 @@ export interface HostMethods {
    * and not while a conversation in it is working. Refused — with the same list `worktree/remove` refuses on — while
    * anything there is uncommitted, or a file is only partly in Git and
    * `partlyInGit` is not the `id` that `worktree/changes` gave for it, and refused in git's own words when the
-   * main tree will not take the switch; the worktree is then put back from its
-   * branch, the refusal naming what git ignored there, or, when git will not
-   * allow even that, the refusal says the folder is gone.
+   * main tree will not take the switch; the worktree is then as it was, with
+   * what git ignores there. Where something else has taken its place
+   * meanwhile, the refusal says where the folder stands.
    *
    * `from` is the branch the main checkout was on, so the interface can say
    * what was left behind. `root` is the main checkout itself. `warning` is
    * what git reported after a switch it did make: a failing post-checkout
-   * hook exits non-zero once the branch is already out.
+   * hook exits non-zero once the branch is already out. `stays` is set when the
+   * worktree is still there after the switch, on no branch, and `warning` says why.
    */
   'worktree/bringHome': {
     params: { readonly path: string; readonly partlyInGit?: string }
-    result: { readonly branch: string; readonly from: string | null; readonly root: string; readonly warning?: string }
+    result: { readonly branch: string; readonly from: string | null; readonly root: string; readonly warning?: string; readonly stays?: true }
   }
   /** Where the worktree's work stands against the branch it merges into. Only for a worktree HarnessDesk made. */
   'worktree/mergeState': { params: { readonly path: string }; result: WorktreeMergeState }

@@ -103,7 +103,7 @@ export const openDesk = async (t: TestContext) => {
       },
     }
   }
-  return { repo, stateDir, host, restart, rename, team }
+  return { repo, stateDir, host, runtime: (): FakeRuntime => now.runtime, restart, rename, team }
 }
 
 export const settled = async (read: () => Promise<boolean>, what: string): Promise<void> => {

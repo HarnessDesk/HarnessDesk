@@ -420,7 +420,7 @@ describe('buildHandoff', () => {
 
   it('names the lineage from the title, falling back to the preview', () => {
     expect(lineageLine(source)).toBe('Handed off from Claude Code — “Build the pong game”')
-    expect(lineageLine({ agentName: 'X', session: session({ title: null, preview: 'hi there' }) })).toContain('“hi there”')
+    expect(lineageLine({ agentName: 'X', session: session({ title: null, preview: 'hi there' }) })).toContain('“Hi there”')
   })
 })
 
@@ -483,7 +483,7 @@ describe('the lineage of a chain', () => {
 
   it('control: a conversation named by its own work is still named by it', () => {
     expect(lineageLine(source)).toBe('Handed off from Claude Code — “Build the pong game”')
-    expect(lineageLine({ agentName: 'X', session: session({ title: null, preview: 'hi there' }) })).toContain('“hi there”')
+    expect(lineageLine({ agentName: 'X', session: session({ title: null, preview: 'hi there' }) })).toContain('“Hi there”')
   })
 })
 

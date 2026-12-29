@@ -152,3 +152,72 @@ test('a background command reads as stopped when Claude Code dies between turns,
   assert.match(await ask('still there?'), /resumed=/)
   assert.deepEqual(await tasks(), ['stopped'])
 })
+
+/** The bridge over an adapter that only notes what it is sent. `refuse` is the start of what it will not take. */
+const mocked = async (t: TestContext, refuse?: string) => {
+  const id = 'noted-prompts'
+  const effort = { type: 'select', id: 'effort', name: 'Effort', currentValue: 'high', options: ['low', 'high'].map(value => ({ value, name: value })) }
+  const sent: string[] = [], logged: string[] = []
+  let own = false
+  t.mock.method(ClaudeAcpAgent.prototype, 'newSession', async function (this: ClaudeAcpAgent) {
+    this.sessions[id] = { configOptions: [effort], query: {} } as unknown as (typeof this.sessions)[string]
+    return { sessionId: id, configOptions: [effort] }
+  })
+  t.mock.method(ClaudeAcpAgent.prototype, 'closeSession', async function (this: ClaudeAcpAgent) { delete this.sessions[id]; return {} })
+  t.mock.method(ClaudeAcpAgent.prototype, 'resumeSession', async function (this: ClaudeAcpAgent) {
+    sent.push('new process')
+    this.sessions[id] = { configOptions: [effort], query: {} } as unknown as (typeof this.sessions)[string]
+    return { configOptions: [effort] }
+  })
+  t.mock.method(ClaudeAcpAgent.prototype, 'prompt', async ({ prompt }: { prompt: { text?: string }[] }) => {
+    const text = prompt[0]?.text ?? ''
+    if (refuse && text.startsWith(refuse)) throw new Error('synthetic refusal')
+    sent.push(text)
+    return { stopReason: 'end_turn' }
+  })
+  const told: { id: string; currentValue?: unknown; description?: string | null }[][] = []
+  const client = {
+    sessionUpdate: async ({ update }: { update: { sessionUpdate: string; configOptions?: (typeof told)[number] } }) => { if (update.configOptions) told.push(update.configOptions) },
+    requestPermission: async () => ({ outcome: { outcome: 'cancelled' } }), extNotification: async () => {},
+  }
+  const agent = new HarnessDeskClaudeAgent(client as never, { stateDir: scratch('claude-noted-'), log: line => logged.push(line) })
+  t.mock.method(agent as unknown as { runsAutonomousCycle(id: string): boolean }, 'runsAutonomousCycle', () => own)
+  await agent.newSession({ cwd: scratch('claude-work-'), mcpServers: [] })
+  const choose = async (value: string) => (await agent.setSessionConfigOption({ sessionId: id, configId: 'effort', value })).configOptions!.find(one => one.id === 'effort')
+  /** The effort as the client was last told of it, without asking. */
+  const shown = () => told.at(-1)?.find(one => one.id === 'effort')
+  return { sent, logged, choose, shown, ask: (text: string) => agent.prompt({ sessionId: id, prompt: [{ type: 'text', text }] }), ownTurn: (runs: boolean) => { own = runs } }
+}
+
+test('a message sent into a turn Claude Code began itself leaves the choice waiting, and says so truly', async t => {
+  const { sent, choose, ask, ownTurn } = await mocked(t)
+  await ask('one')
+  ownTurn(true)
+  assert.partialDeepStrictEqual(await choose('low'), { currentValue: 'low', description: HOLDS_NEXT })
+  assert.match(HOLDS_NEXT, /once no turn is running/, 'the words count the turn the message joins')
+  await ask('two')
+  assert.deepEqual(sent, ['one', 'two'])
+  ownTurn(false)
+  await ask('three')
+  assert.deepEqual(sent, ['one', 'two', 'new process', 'three'])
+})
+
+test('a refused effort does not take the message with it, and shows as not taken', async t => {
+  const { sent, logged, choose, ask, shown } = await mocked(t, '/effort')
+  await choose('low')
+  assert.equal((await ask('one')).stopReason, 'end_turn')
+  assert.deepEqual(sent, ['one'])
+  assert.ok(logged.some(line => /\/effort low was not taken/.test(line)))
+  assert.partialDeepStrictEqual(shown()!, { currentValue: 'high', description: 'Claude Code did not take “low”.' })
+  await ask('two')
+  assert.deepEqual(sent, ['one', 'two'], 'and it is not tried again by itself')
+})
+
+test('a bridge that cannot follow the end of a process says so once', t => {
+  const held = Object.getOwnPropertyDescriptor(ClaudeAcpAgent.prototype, 'closeQueryStream')!
+  t.after(() => Object.defineProperty(ClaudeAcpAgent.prototype, 'closeQueryStream', held))
+  delete (ClaudeAcpAgent.prototype as unknown as { closeQueryStream?: unknown }).closeQueryStream
+  const logged: string[] = []
+  new HarnessDeskClaudeAgent({ sessionUpdate: async () => {}, requestPermission: async () => ({}) } as never, { stateDir: scratch('claude-no-end-'), log: line => logged.push(line) })
+  assert.equal(logged.filter(line => /end of a Claude Code process cannot be followed/.test(line)).length, 1)
+})

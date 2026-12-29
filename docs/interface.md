@@ -900,8 +900,11 @@ reaches them and keep the focused row in view.
 
 **Every open conversation whose folder is still there has a row.** The desk
 records its conversations even when a runtime keeps no history of its own.
-A conversation open in this window is named by its title or its first ask and
-filed under the checkout its folder belongs to, or under its Team. The active row is
+A conversation open in this window is named by its title, or by a short name
+made from its first message with the whole line on hover, which its own agent
+may replace with a better one after the first answer (**Settings › General ›
+Name chats automatically**). The row does not move for it. It is filed under
+the checkout its folder belongs to, or under its Team. The active row is
 scrolled into view when it changes: a list long enough to hold a month of
 rooms kept it thousands of pixels below the fold.
 
@@ -1747,13 +1750,17 @@ If the incoming branch would overwrite a file Git does not track in the main che
 the dialog names the file and leaves both checkouts in place. Both checkouts
 also stay in place if Git cannot finish checking the incoming paths.
 The same goes for uncommitted changes in the main checkout to a file the branch changed
-too, conflicts still to settle there, a Git command that is at work or stopped half way,
+too, a merge, cherry-pick, revert or rebase that is not finished there, a Git command
+that is at work or stopped half way,
 and a branch that is checked out somewhere else as well: all of it is asked before the
-worktree goes, and once more right before its folder does.
-If the switch still fails after the worktree has been removed, its message says why. The
-worktree is put back from its branch, and the message names what git ignored there
-— and on the rare occasion git will not allow even that, the message says the
-folder is gone and the branch kept, and what lived in it closes. A switch git
+worktree goes, and once more right before the switch.
+The worktree's folder is only set aside until the main checkout is on the branch. If the
+switch still fails, the message says why and the worktree is as it was, with
+everything git ignores there. If the app is ended in the middle, the
+next start puts the folder back, or says where it stands when something else has
+taken its place. If something is saved in the folder during the switch, the
+branch is in the main checkout, the worktree stays on no branch, and a warning
+names what was saved. A switch git
 reports as failed after making it (a failing post-checkout hook) completes, and
 git's words come up as a warning. The conversation cannot follow its folder, so
 a draft opens in the main checkout carrying it as a hand-off.
@@ -2788,7 +2795,9 @@ window is still starting, since the window closes: then it asks about those
 chats alone. A new chat started from a phone or a paired browser needs no
 window, so it is finished like any other work. With the switch off, Quit asks
 first if a message is being sent, a new chat's first one included, a turn is
-running, or a background task or a sub-agent goes on after its turn. For a new chat it says that the message will be in the Inbox, unless
+running, or a background task or a sub-agent goes on after its turn. It names
+that work and says that it stops, since only a turn can be continued later. For
+a new chat it says that the message will be in the Inbox, unless
 the desk could not save it. If a single shutdown step runs for more than 30
 seconds, Quit from the app menu, its keyboard shortcut or the menu bar asks
 whether to keep waiting or quit and lose unsaved work. The app menu's Quit is ⌘Q

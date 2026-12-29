@@ -1,6 +1,6 @@
 import { carryOnAskedText, heldCards, pendingFlowCards, QUEUE_PAUSED, RUNTIME_NOT_ADDED, seatsBlockedByHand } from '@harnessdesk/client/views'
 import { QuietRuns, type QuietRunClock } from './quiet-runs.js'
-import { cutChild, cutTurn, cutWorkText, CLOSED_HELD, closedTurns, endedUnfinished, LATE_HELD, QUIT_HELD, UNWRITTEN_HELD } from './cut-turn.js'
+import { cutChild, cutTurn, cutWorkText, CLOSED_HELD, closedTurns, endedUnfinished, LATE_HELD, namedWork, PICTURE_HELD, QUIT_HELD, UNWRITTEN_HELD } from './cut-turn.js'
 import { ConsultAuthorityStore } from './consult-authority-store.js'
 import { LeadLifetime } from './lead/lifetime.js'
 import type { ComputerControl } from './computer-control.js'
@@ -66,6 +66,7 @@ import { LeadConversationCorpus, leadMemoryRank, type LeadMemoryDoc } from './le
 import { createLeadMemoryTidier, runLeadMemoryTidy } from './lead/memory-tidy.js'
 import { changesPhoneUsage, phoneLinkOff } from './phone-link.js'
 import { PhoneWorkspace, phoneSubject } from './phone-workspace.js'
+import { CarefulChanges } from './careful-change.js'
 import { asInProject, keepAsSettled, sendAsSettled } from './careful-start.js'
 import { PhoneWork, SIGN_IN_ON_COMPUTER, StartRefused, deskPhoneProjectRoots, phoneSessionModel, phoneSessionValues, phoneStartDefaults, type HeldDevice, type PhoneTeamRunSource } from './phone-work.js'
 import { folderName } from './phone-redact.js'
@@ -79,6 +80,7 @@ import { readKeptTranscriptFile } from './kept-transcript.js'
 import { Storage } from './storage.js'
 import { SessionWorktrees } from './session-worktrees.js'
 import { StillRunning, type RunningRecord } from './still-running.js'
+import { leftByStop, outlastedTurn } from './stop-reach.js'
 import { WorktreesWithChats } from './worktree-chats.js'
 import { Walkthroughs } from './walkthrough.js'
 import { ReviewBase } from './review-base.js'
@@ -136,7 +138,9 @@ import {
   lanePreferences,
   questionWaitMs,
   questionWaitOf,
+  isNamed,
   jobWakeOf,
+  nameChatsOf,
   itemId,
   classifyNotice,
   runtimeNoticeKey,
@@ -324,7 +328,7 @@ import {
   type RemoteEventsSource,
 } from './ledger/index.js'
 import type { UsageMeter } from './usage/meter.js'
-import { allowanceOfReport, limitReadingOf, type ModelSelection } from './usage/limit-reading.js'
+import { allowanceOfReport, nearlySpent, limitReadingOf, type ModelSelection } from './usage/limit-reading.js'
 import { planReadAtOf, planStandingOf } from './usage/plan-standing.js'
 import { UsageService } from './usage/service.js'
 import { PlanStore } from './usage/plan-store.js'
@@ -351,7 +355,7 @@ import { LibraryUpdates } from './library-updates.js'
 import { LibraryUsageReader } from './library-usage.js'
 import { McpConnectionTests } from './mcp-test.js'
 import type { Logger } from './log.js'
-import { SessionRegistry, judgedSettings, seatedSession, seatedSettings, withCutTasks, workOutlastsTurn, type SessionRecord } from './registry.js'
+import { SessionRegistry, hasQueuedContent, judgedSettings, seatedSession, seatedSettings, withCutTasks, workOutlastsTurn, type SessionRecord } from './registry.js'
 import { SendLaterAlarm } from './send-later.js'
 import { RootsJudge } from './roots-judge.js'
 import { savedWorkspaceBinding, savedWorkspaceFolder, StateStore, type ShellProjectIdentity, type WorkspaceRecord } from './state.js'
@@ -389,7 +393,7 @@ import { CarryOnService, carryOnMayTake } from './carry-on/service.js'
 import { carryOnKey, type CarryOnAccount } from './carry-on/incidents.js'
 import { asksThePerson, isSwitchPermission, switchPermissions, verifySwitchPermissions } from './switch-permissions.js'
 import { seatApprovalsRefusal } from './ceilings/approvals.js'
-import { unplacedWords, widening, withKeptPicks, type UnplacedPicks, type Widening } from './kept-picks.js'
+import { keptValue, unplacedWords, widening, withKeptPicks, type UnplacedPicks, type Widening } from './kept-picks.js'
 import { keptOptions } from './phone-kept.js'
 import { buildCarryOnPacket, carryOnPacket } from './carry-on/handoff.js'
 import { CONTINUE_SOURCE } from './carry-on/decide.js'
@@ -402,6 +406,9 @@ import {
   paceRankOf,
   type CarryOnItem,
 } from '@harnessdesk/protocol'
+import { ChatNamer, type ChatNamerOptions, type NamingChat } from './chat-namer.js'
+import { ChatNames, ChatNamingUsage } from './chat-names.js'
+import { projectRootOf } from './ledger/scan.js'
 import { SessionNames } from './names.js'
 import { SessionPicks, withApprovalsPick, type PickCategory, type SessionPicksEntry } from './session-picks.js'
 import { UnsentMessages, unsentTrouble } from './unsent-messages.js'
@@ -785,6 +792,8 @@ export interface HostOptions {
   /** The launcher holds this writer from before construction through shutdown. */
   readonly deskWriter?: DeskWriter
   readonly quietRunClock?: QuietRunClock
+  /** Shorter waits for naming a chat, and when the last one is over, for tests. */
+  readonly chatNaming?: Pick<ChatNamerOptions, 'settleMs' | 'askMs' | 'waiting'>
   readonly computer?: ComputerControl
   /** This computer's apps on a paired phone; the phone link attaches to it while Mobile is on. */
   readonly phoneScreen?: import('./phone-screen.js').PhoneScreen
@@ -1416,6 +1425,9 @@ export class Host {
   /** The archive for runtimes with none of their own. See `SessionArchive`. */
   readonly #archive: SessionArchive
   readonly #names: SessionNames
+  /** The names chats got from their own agents, and what asks for them. */
+  readonly #chatNames: ChatNames
+  readonly #chatNamer: ChatNamer
   /** What each conversation's last turn ran on, so a restart reopens it there (#2349). */
   readonly #lastPicks: SessionPicks
   readonly #unsent: UnsentMessages
@@ -1933,6 +1945,8 @@ export class Host {
 
     this.#seatHeldCards = new SeatHeldCards(join(this.#state.directory, 'seat-held-cards.json'))
     this.#names = new SessionNames(join(this.#state.directory, 'names.json'))
+    this.#chatNames = new ChatNames(join(this.#state.directory, 'chat-names.json'))
+    this.#chatNamer = this.#makeChatNamer()
     this.#lastPicks = new SessionPicks(join(this.#state.directory, 'session-picks.json'))
     this.#unsent = new UnsentMessages(join(this.#state.directory, 'unsent.json'), error => this.#logger.warn('the words not sent yet could not be saved', { error: unsentTrouble(error) }))
     // Beside `agents.json` and everything else the desk keeps, so a test rig or
@@ -2643,7 +2657,7 @@ export class Host {
         cwd, before, message, this.#runtimes.get(seat.session.runtime)?.info.presentation.coAuthor ?? null, this.#commitCoAuthor(),
         this.#madeCheckout(seat),
       ),
-      strayed: (seat, left) => strayed(seat.checkout.cwd, this.#madeCheckout(seat), left),
+      strayed: (seat, left, named) => strayed(seat.checkout.cwd, this.#madeCheckout(seat), left, named),
       runCheck: (command, where, card) => this.#evidence.runFlowCheck(command, where, card),
       checkResults: (goal, card) => this.#evidence.checkResults(goal, card),
       assertCheckCleanup: (goal, card) => this.#evidence.assertFlowCheckCleanup(goal, card),
@@ -3289,7 +3303,7 @@ export class Host {
       cards: (goal: string) => this.#goalIntents(goal),
       leftovers: { stateDir: this.#state.directory, keepsWorktrees: () => archiveWorktreeOf(this.#state.state.preferences) === 'keep',
         inUse: (cwd, goal) => this.#sessionWorktrees.inUse(cwd, goal), branchLeft: cwd => this.#sessionWorktrees.branchLeft(cwd),
-        dropBranches: (root, common, branches) => this.#sessionWorktrees.dropLaneBranches(root, common, branches) },
+        dropBranches: (...asked) => this.#sessionWorktrees.dropLaneBranches(...asked) },
       holdBoard: (goal: string, reason: string) => this.#team.holdBoard(goal, reason),
       finish: (goal: string, operation: string) => this.#finishGoalOperation(goal, operation),
       clearWrap: (operation) => this.#clearGoalWrap(operation),
@@ -4140,6 +4154,8 @@ export class Host {
     // Cursor's own transcript-free corpus: rows a network call fetches
     // rather than a file this machine already has. See `usage/cursor-events.ts`.
     if (binding.remote) this.#remoteSources.push(binding.remote)
+    if (!this.#remoteSources.some(source => source instanceof ChatNamingUsage && source.runtime === String(runtime)))
+      this.#remoteSources.push(new ChatNamingUsage(String(runtime), this.#chatNames))
     if (binding.deskTurns && !binding.corpus) {
       this.#remoteSources.push(new DeskTranscriptTurnsSource(runtime, this.#transcripts))
       this.#turnRuntimes.add(runtime)
@@ -4438,6 +4454,7 @@ export class Host {
     // wearing its agent's name and settle only on the next refresh.
     await this.#names.load()
     await this.#lastPicks.load()
+    await this.#chatNames.load()
     if (this.#disposed) return
     await this.#restoreReplies()
     if (this.#disposed) return
@@ -5194,11 +5211,24 @@ export class Host {
    * or the agent chose. It is what a restart reopens the conversation on
    * (#2349), so it is written as a turn starts, as one ends (a choice made
    * inside the agent during it is the person's too) and as a control is set.
+   *
+   * While a model changed from a phone is watched, its permissions are the ones that change may not loosen
+   * (`CarefulChanges.kept`), of every kind the agent has. One written so is kept up to date from then on.
+   *
+   * Says whether the disk holds it.
    */
-  #rememberPicks(record: SessionRecord): void {
+  async #rememberPicks(record: SessionRecord): Promise<boolean> {
     const picks: Record<string, string> = {}
     const labels: Record<string, string> = {}
     const categories: Record<string, PickCategory> = {}
+    const careful = this.#carefulChanges.kept({ runtime: record.runtime, sessionId: record.session.id })
+    const earlier = this.#lastPicks.of(record.runtime, record.session.id)?.categories
+    const permission = (option: ConfigOption): void => {
+      picks[option.id] = String(option.currentValue)
+      categories[option.id] = 'mode'
+      const label = option.type === 'select' ? option.choices.find(choice => choice.value === option.currentValue)?.label : `${option.label}: ${option.currentValue ? 'on' : 'off'}`
+      if (label) labels[option.id] = label
+    }
     // The live handle is what the agent just ran on; the snapshot is only what
     // the renderer was last told, and can trail it.
     const marked = record.live?.markedOptions?.() ?? []
@@ -5208,13 +5238,16 @@ export class Host {
       if (option.id === HOST_APPROVALS_OPTION_ID && option.type === 'select') { picks[option.id] = String(option.currentValue); continue }
       // The agent's own permissions too, every list of them (a mode, a sandbox, who approves): one changed after the
       // conversation's last turn is in nobody's record but this one, and an agent need not bring its own back.
-      const mode = option.id === 'mode' || option.category === 'mode' || isSwitchPermission(marked.find(one => one.id === option.id) ?? option)
-      if (option.type !== 'select' || (option.category !== 'model' && option.category !== 'thought_level' && option.id !== 'model' && !mode)) continue
+      const model = option.id === 'model' || option.category === 'model'
+      const permits = !model && (option.id === 'mode' || option.category === 'mode' || isSwitchPermission(marked.find(one => one.id === option.id) ?? option))
+      if (permits && (option.type === 'select' || earlier?.[option.id] === 'mode')) { if (!careful) permission(option); continue }
+      if (option.type !== 'select' || !model && option.category !== 'thought_level') continue
       picks[option.id] = option.currentValue
-      categories[option.id] = option.id === 'model' || option.category === 'model' ? 'model' : mode ? 'mode' : 'thought_level'
+      categories[option.id] = option.id === 'model' || option.category === 'model' ? 'model' : 'thought_level'
       const label = option.choices.find(choice => choice.value === option.currentValue)?.label
       if (label) labels[option.id] = label
     }
+    careful?.forEach(permission)
     // A permission that could not be put back is still the one the conversation was left on, until the person settles it.
     for (const [optionId, held] of this.#unplacedPicks.get(recordKey(record))?.permissions ?? []) {
       picks[optionId] = held.value
@@ -5222,8 +5255,13 @@ export class Host {
       if (held.label) labels[optionId] = held.label
       else delete labels[optionId]
     }
-    void this.#lastPicks.set(record.runtime, record.session.id, { picks, labels, categories }).catch(error =>
-      this.#logger.warn('the picks a turn ran on could not be saved', { runtime: record.runtime, error: String(error) }))
+    try {
+      await this.#lastPicks.set(record.runtime, record.session.id, { picks, labels, categories, ...(this.#carefulChanges.away({ runtime: record.runtime, sessionId: record.session.id }) ? { away: true } : {}) })
+      return true
+    } catch (error) {
+      this.#logger.warn('the picks a turn ran on could not be saved', { runtime: record.runtime, error: String(error) })
+      return false
+    }
   }
 
   /**
@@ -5288,6 +5326,20 @@ export class Host {
   /** How many conversations have a send, a turn or work that outlasted one in flight, or a first message on its way, which a quit would cut off. */
   workingConversations(): number {
     return this.registry.all().filter((record) => this.#turnInFlight(record) || workOutlastsTurn(record)).length + this.startsInWindows() + this.#withoutTurn(this.#phoneWork?.startsUnderWay())
+  }
+
+  /**
+   * What a quit ends for good, since no turn is there to go on with: background tasks and sub-agents by name, from every
+   * conversation, and how many conversations have nothing else going on. Null when there is none.
+   */
+  workLeftRunning(): { readonly chats: number; readonly work: string; readonly several: boolean } | null {
+    const left = this.registry.all().filter(workOutlastsTurn)
+    const names = left.flatMap((record) => {
+      const tasks = record.tasks.filter((task) => task.state === 'running').map((task) => task.label)
+      return [...new Set([...tasks, ...(record.live?.outlasting?.() ?? [])])]
+    })
+    if (left.length === 0) return null
+    return { chats: left.filter((record) => !this.#turnInFlight(record)).length, work: names.length > 0 ? namedWork(names) : 'A sub-agent', several: names.length > 1 }
   }
 
   /** How many new chats a window is starting: no agent gets their first message once that window has closed. */
@@ -5425,6 +5477,8 @@ export class Host {
    * go, because the next start would send it a second time. The caller puts it back and holds the queue (`#holdUnwritten`).
    */
   #handOver(record: SessionRecord, message: QueuedMessage): void {
+    // Queued with something in it, so what it had was a picture the disk no longer has.
+    if (!hasQueuedContent(message.input)) throw new Error(PICTURE_HELD)
     this.#handedOver.add(message.id)
     if (!this.#saveReplies(record) && this.#keepsReply(record, message)) throw new UnwrittenReplyError(UNWRITTEN_HELD)
   }
@@ -5516,6 +5570,7 @@ export class Host {
     const phoneScreenGone = this.options.phoneScreen?.dispose().catch(() => {})
     const serversGone = this.#servers.dispose()
     this.#jobNotices.dispose()
+    const namerGone = this.#chatNamer.close()
     if (this.#pluginToolsLook) clearTimeout(this.#pluginToolsLook)
     this.#pluginToolsLook = null
     // Fence dispatch and withdraw questions before cancelling their jobs.
@@ -5603,6 +5658,7 @@ export class Host {
         }),
       ),
     )
+    await namerGone
     const removedGone = Promise.all([...this.#removalDisposals].map(stopping => stopping.catch(() => {}))).then(async () => {
       const failed = [...this.#failedRuntimeDisposals]
       this.#failedRuntimeDisposals.clear()
@@ -6052,10 +6108,9 @@ export class Host {
     adoptLeadIncidents(leadFiles)
     this.#leadChats = new LeadDeskChats({
       selected: () => project,
-      projects: async () => this.#phoneWorkView().openProjects(),
+      projects: () => this.#phoneWorkView().listedProjects(),
       folder: id => this.#leadChatFolder(id),
       checkout: id => this.#leadTestFolder(id),
-      realPath: path => this.#realPath(path),
       followed: () => watches.projects(),
       open: (project, lane) => new LeadChats({ project, lane, state: () => journal.state, slots: this.#leadSlots(journal), now: options.recovery?.now ?? Date.now, pacing,
       away: runtime => this.#leadAway([runtime]),
@@ -7417,6 +7472,7 @@ export class Host {
           throw Object.assign(new Error('A reason goes with a deny only.'), { approvalNotDelivered: true })
         }
       }
+      if (answered && pendingApproval) this.#carefulChanges.answering(answered, pendingApproval, answered.decision)
       const result = await dispatch(context, method, params)
       // Opened, or its body read: a job notice that waited for somewhere to go can go now.
       if ((method === 'session/resume' || method === 'session/read') && typeof address?.runtime === 'string' && typeof address.sessionId === 'string') {
@@ -7429,7 +7485,7 @@ export class Host {
       }
       if (answering && answered) {
         // Bookkeeping for the phone after the answer went: a failure here never fails an answer that was given.
-        try { this.#phoneWork?.answeredElsewhere(answered.runtime, answered.sessionId, answering) }
+        try { this.#phoneWork?.answeredElsewhere(answered.runtime, answered.sessionId, answering, answered.decision) }
         catch (error) { this.#logger.warn('a phone could not be told an approval was answered', { error: error instanceof Error ? error.name : 'error' }) }
       }
       if (answered && reason !== undefined) {
@@ -7724,10 +7780,16 @@ export class Host {
 
   /** Runtime acceptance is work even before a turn/started event arrives. */
   readonly #dispatching = new Map<string, number>()
+  /** Models changed from a phone or a browser, and what their agents may do without asking because of it: nothing more. */
+  readonly #carefulChanges = new CarefulChanges(at => this.registry.get(at.runtime, at.sessionId)?.live ?? null, Date.now, async at => {
+    const record = this.registry.get(at.runtime, at.sessionId)
+    return !!record?.live && await this.#rememberPicks(record)
+  })
 
   async #dispatch<T>(params: { runtime: RuntimeId; sessionId: SessionId }, work: (live: AgentSession) => Promise<T>): Promise<T> {
     return this.#holdDispatch(params, async () => {
       const live = await this.#live(params)
+      await this.#carefulChanges.ready(params)
       this.#assertDispatchable(params)
       return work(live)
     })
@@ -8869,7 +8931,7 @@ export class Host {
       modelOf: (runtime, sessionId) => this.registry.get(runtimeId(runtime), makeSessionId(sessionId))?.session.settings?.model || undefined,
       titleOf: (runtime, sessionId) => {
         const at = key(runtime, sessionId)
-        return this.registry.get(at.runtime, at.sessionId)?.session.title ?? this.#sessionIndex.get(at.runtime, at.sessionId)?.title ?? 'Conversation'
+        return this.registry.get(at.runtime, at.sessionId)?.session.title ?? this.#sessionIndex.called(at.runtime, at.sessionId) ?? 'Conversation'
       },
       turns: (runtime, sessionId) => {
         const at = key(runtime, sessionId)
@@ -8992,7 +9054,7 @@ export class Host {
       packet: async (from, meta) => {
         const at = key(from.runtime, from.sessionId)
         const transcript = await this.#readTranscript(this.#runtime({ runtime: at.runtime }), at.sessionId, false)
-        return carryOnPacket(transcript.turns, { ...meta, title: transcript.title ?? 'Conversation' })
+        return carryOnPacket(transcript.turns, { ...meta, title: transcript.title ?? this.#sessionIndex.called(at.runtime, at.sessionId) ?? 'Conversation' })
       },
       // A Team or Flow seat: the flow engine answers for its run, opens its replacement, and takes it back.
       seat: {
@@ -9117,7 +9179,7 @@ export class Host {
     const store = this.#sessionIndex.conversations
     store.reconcile(request, source.session.turns)
     const packet = store.pending(request) ?? buildCarryOnPacket(source.session.turns, {
-      fromName: from.info.presentation.name, title: source.session.title ?? 'Conversation', at: Date.now(), manualSwitch: true,
+      fromName: from.info.presentation.name, title: source.session.title ?? this.#sessionIndex.called(runtime, source.session.id) ?? 'Conversation', at: Date.now(), manualSwitch: true,
     })
     const known = this.#sessionIndex.knownIds(targetRuntime)
     for (const one of this.registry.all()) if (one.runtime === targetRuntime) known.add(one.session.id)
@@ -9208,6 +9270,7 @@ export class Host {
             this.#evidence.seats.latestOf(runtime, String(params.sessionId))?.standing)
           if (seatRefusal) throw new Error(seatRefusal)
         },
+        sendingOptionChange: (params, settled) => this.#carefulChanges.choosing({ runtime: this.#runtime(params).info.id, sessionId: params.sessionId }, params.optionId, params.value, settled),
         rememberOptionChange: params => {
           const runtime = this.#runtime(params).info.id
           if (params.optionId === HOST_APPROVALS_OPTION_ID) this.#rememberApprovals(runtime, params.sessionId)
@@ -9215,7 +9278,7 @@ export class Host {
           const set = this.registry.get(runtime, params.sessionId)
           const chose = set?.live?.options().find(one => one.id === params.optionId)
           if (chose && set) this.#settleUnplaced(recordKey(set), chose)
-          if (set?.live && params.optionId !== HOST_APPROVALS_OPTION_ID) this.#rememberPicks(set)
+          if (set?.live && params.optionId !== HOST_APPROVALS_OPTION_ID) void this.#rememberPicks(set)
           // A permission that is changed may be one the hold read the limits back with: where the conversation stores limits and has
           // been held, they are held again on its handle, and every window is told how they are held now.
           const changed = this.registry.get(runtime, params.sessionId)?.live?.options().find(one => one.id === params.optionId)
@@ -9366,6 +9429,7 @@ export class Host {
         },
       },
       names: this.#names,
+      chatNames: this.#chatNames,
       lastPicks: this.#lastPicks,
       terminals: this.#terminals,
       servers: this.#servers,
@@ -12129,6 +12193,7 @@ export class Host {
       record?.seatedAs?.name ??
       this.#names.nameOf(runtimeId(runtime), makeSessionId(sessionId)) ??
       record?.session.title ??
+      this.#sessionIndex.called(runtimeId(runtime), makeSessionId(sessionId)) ??
       this.#runtimes.get(runtimeId(runtime))?.info.presentation.name ??
       runtime
     )
@@ -14465,7 +14530,7 @@ export class Host {
     // so one declared under an id of its own cannot put the old model back.
     const overridden = (optionId: string): boolean => explicit.has(optionId) || (explicit.has('model') && isModel(optionId))
     const picks: Record<string, unknown> = remembered ? Object.fromEntries(Object.entries(stored).filter(([optionId]) => !overridden(optionId))) : stored
-    let rewrite: { picks: Record<string, string>, labels: Record<string, string>, categories: Record<string, PickCategory> } | null = null
+    let rewrite: { picks: Record<string, string>, labels: Record<string, string>, categories: Record<string, PickCategory>, away?: true } | null = null
     const isPermission = (optionId: string, option: ConfigOption | undefined): boolean => optionId !== HOST_APPROVALS_OPTION_ID &&
       ((option !== undefined && isSwitchPermission(option)) || optionId === 'mode' || remembered?.categories?.[optionId] === 'mode')
     const agent = runtime.info.presentation.name
@@ -14478,10 +14543,10 @@ export class Host {
       // A seat under a ceiling: nothing holds the ceiling's own settings again after this (`#holdOpenedNow` leaves at once for
       // a conversation that takes no grant, which a Seat is), so a pick that names another value for one of them is not put back.
       const ceiling = standing?.kind === 'ceiling' ? this.#infoOf(runtime).ceilings?.[standing.level]?.settings ?? [] : []
-      for (const [optionId, value] of ordered) {
+      for (const [optionId, kept] of ordered) {
         check()
+        const option = live.options().find(one => one.id === optionId), value = keptValue(option, kept)
         if (ceiling.some(setting => setting.option === optionId && setting.value !== value)) continue
-        const option = live.options().find(one => one.id === optionId)
         if (option?.currentValue === value) continue
         // Kept in the file: put back only where that is known not to widen what the agent brought the conversation back on. A
         // wider one is left as careful as it came back; one that cannot be told is put to the person, and nothing is put back.
@@ -14528,7 +14593,7 @@ export class Host {
               // A legacy entry is migrated as it is rewritten: what is kept is classified once.
               const categories: Record<string, PickCategory> = { ...remembered.categories }
               if (!remembered.categories) for (const key of Object.keys(remembered.picks)) if (key !== HOST_APPROVALS_OPTION_ID) categories[key] = isModel(key) ? 'model' : 'thought_level'
-              rewrite = { picks: { ...remembered.picks }, labels: { ...remembered.labels }, categories }
+              rewrite = { picks: { ...remembered.picks }, labels: { ...remembered.labels }, categories, ...(remembered.away ? { away: true } : {}) }
             }
             // Forget the stale control and remember its replacement, or clear
             // the entry when the agent no longer exposes a model.
@@ -14541,15 +14606,17 @@ export class Host {
           }
           continue
         }
+        const keptPermission = !!remembered && isPermission(optionId, option) && !isModel(optionId)
         try {
           await live.setOption(optionId, value as OptionValue)
+          // An agent can say yes and stay where it was.
+          if (keptPermission && live.options().find(one => one.id === optionId)?.currentValue !== value) throw new Error('It stayed as it was.')
         } catch (error) {
           // An agent that now declares a control under the host's Approvals id
           // refuses the remembered choice (the adapter never writes it there):
           // the pick is dropped, not a reason the conversation cannot reopen.
           // So does a permission kept in the file that the agent will not take back: thrown, it would fail every open after
           // this one too, as the file is not spent. The conversation is on the agent's own instead, which the person is told.
-          const keptPermission = !!remembered && isPermission(optionId, option) && !isModel(optionId)
           if (!keptPermission && (optionId !== HOST_APPROVALS_OPTION_ID || !(error instanceof OptionRefusedError))) throw error
           this.#logger.info('a held pick has no place in the reopened conversation', {
             runtime: runtime.info.id, session: String(id), option: optionId, reason: describeError(error),
@@ -14559,6 +14626,10 @@ export class Host {
         }
         check()
       }
+      // Its model came from away from the desk: what had no place is held as strictly as before the app started again, and by
+      // that guard alone. No message of a person's meets a hold in a Team's seat, so there it is only said, below.
+      const seated = this.#evidence.seats.of(runtime.info.id, String(id)).some(seat => !seat.closed)
+      for (const held of this.#carefulChanges.opened({ runtime: runtime.info.id, sessionId: id }, live, remembered?.away === true, seated ? undefined : unplaced.permissions)) unplaced.permissions.delete(held)
     } finally {
       // An open that found everything in its place says nothing of a hold an earlier one left: that one stands until it is settled.
       if (unplaced.permissions.size > 0) {
@@ -15488,6 +15559,7 @@ export class Host {
         // Before the agent can commit: the review of this conversation's work diffs from here.
         // The folder `session/reviewBase` reads from later: `record.session.cwd`, not the live handle's.
         await this.#reviewBase.remember(record.runtime, record.session.id, record.session.cwd, record).catch(() => {})
+        await this.#carefulChanges.ready({ runtime: record.runtime, sessionId: record.session.id })
         await admitLive?.lastLook?.()
         admitLive?.assertDispatch?.()
         effectStarted?.stillAllowed?.()
@@ -15545,6 +15617,7 @@ export class Host {
    */
   /** Mark only an explicitly admitted person message, for its exact owner and closed Seat. */
   #beginSegmentSend(record: SessionRecord, live: AgentSession, scope: import('./conversation-segments.js').HandoffScope | null, waiting = false, own = false): string | undefined {
+    this.#carefulChanges.assertReady({ runtime: record.runtime, sessionId: record.session.id })
     this.#refuseUnplacedPick(record, waiting, own)
     if (!scope) return
     const settings = live.settings()
@@ -15885,6 +15958,7 @@ export class Host {
           if (test || this.#sessionIndex.readOnlyBrief(record.runtime, record.session.id))
             await this.#sessionWorktrees.holdReadOnly(test, current, this.#infoOf(this.#runtime(record)).ceilings?.read)
           if (admit) await admit(current)
+          await this.#carefulChanges.ready({ runtime: record.runtime, sessionId: record.session.id })
           const gone = () => !record.queue.messages.some(message => message.id === sending.id)
           if (gone()) { cancelled = true; return }
           admit?.assertDispatch?.()
@@ -15898,15 +15972,19 @@ export class Host {
             return
           }
           this.registry.queuedHold(record, sending.id)?.()
+          let taken = false
           const goes = (): string | undefined => {
             // Refused here for its permission, the message is still on the disk: only what goes is taken off.
             // The person's Resume counts for the message at the head as their Send now does, once; a resume by anything else leaves no mark.
             const handoff = this.#beginSegmentSend(record, current, scope, true, this.#ownResumes.delete(record) || explicit)
             this.#handOver(record, sending)
+            taken = true
             return handoff
           }
           // The first message after a switch of agents carries the packet: that it goes is written with it, or neither is.
-          const handoff = scope ? this.#sessionIndex.together(goes) : goes()
+          let handoff: string | undefined
+          try { handoff = scope ? this.#sessionIndex.together(goes) : goes() }
+          catch (error) { throw taken ? new UnwrittenReplyError(UNWRITTEN_HELD) : error }
           admit?.dispatchStarted?.()
           const pending = this.#markSendPending(record, true)
           releaseSend = pending.release
@@ -16627,7 +16705,8 @@ export class Host {
     const forgets: [string, () => Promise<void>][] = [['transcript', () => this.#transcripts.forget(runtime, id)]]
     if (left === null) {
       forgets.push(['pictures', () => this.#pictures.forget({ runtime, sessionId: id })])
-      forgets.push(['archive mark', () => this.#archive.forget(runtime, id)], ['name', () => this.#names.forget(runtime, id)], ['last picks', () => { this.#unplacedPicks.delete(sessionKey(runtime, id)); return this.#lastPicks.forget(runtime, id) }])
+      forgets.push(['archive mark', () => this.#archive.forget(runtime, id)], ['name', () => this.#names.forget(runtime, id)], ['name its agent gave', () => this.#chatNames.forget(runtime, id)],
+        ['last picks', () => { this.#unplacedPicks.delete(sessionKey(runtime, id)); return this.#lastPicks.forget(runtime, id) }])
     }
     for (const [what, forget] of forgets) {
       try {
@@ -17253,7 +17332,7 @@ export class Host {
       : this.#sessionIndex.get(session.runtime, session.id)?.preview ?? null)
     this.#sessionIndex.upsert({
       id: session.id, runtime: session.runtime, cwd: session.cwd,
-      title: named ?? session.title ?? null, preview: opening,
+      title: named ?? this.#titleBesideOwn(session.runtime, session.id, session.title, opening), preview: opening,
       createdAt: session.createdAt, updatedAt: session.updatedAt,
       status: session.status, git: session.git ?? null,
     }, { origin: 'imported', teamId: this.#indexTeamOf(session.runtime, session.id) })
@@ -17486,6 +17565,7 @@ export class Host {
       event = { ...event, session: native }
     }
     if (this.#disposed) return
+    this.#carefulChanges.heard(runtime, event)
     const id = event.type === 'session/started' ? event.session.id : event.type === 'approval/requested' ? event.approval.sessionId : 'sessionId' in event ? event.sessionId : undefined
     if (source && id && event.type !== 'session/closed' && event.type !== 'session/detached' && this.#withheldResumeEvents.has(String(sessionKey(runtime, id)))) return
     const computerKey = id === undefined ? null : `${runtime}\u0000${id}`
@@ -17960,6 +18040,15 @@ export class Host {
     ) {
       return
     }
+    // An agent that only says the person's message again, or no name at all, leaves the one it was asked for standing.
+    if (event.type === 'session/title' && source)
+      event = { ...event, title: this.#titleBesideOwn(runtime, event.sessionId, event.title, this.#sessionIndex.get(runtime, event.sessionId)?.preview) }
+    // A chat that changed agents is named where it began, so a name given there also wins over what its new agent calls it.
+    if (event.type === 'session/title') {
+      const first = this.#sessionIndex.conversations.read({ runtime, sessionId: event.sessionId })?.segments[0]
+      const row = first && (first.runtime !== runtime || first.sessionId !== event.sessionId) ? this.#sessionIndex.get(first.runtime, first.sessionId) : null
+      if (row?.title && isNamed(row.title, row.preview)) event = { ...event, title: row.title }
+    }
     if (event.type === 'session/title') this.#sessionIndex.setTitle(runtime, event.sessionId, event.title)
     this.#noteDelegation(runtime, event)
     // The turn's tool calls share its life from here until it completes.
@@ -18192,13 +18281,13 @@ export class Host {
       this.#sessionIndex.promote(runtime, record.session.id)
       this.#worktreeTurn(record, 'started')
       this.#openedToRead.delete(recordKey(record))
-      this.#rememberPicks(record)
+      void this.#rememberPicks(record)
       const key = recordKey(record), pending = this.#sendingNow.get(key)
       if (!pending?.queued || pending.turn === event.turn.id) this.#sendingNow.delete(key)
       const seat = this.#evidence.seats.all().find((candidate) => candidate.session.runtime === runtime && candidate.session.sessionId === record.session.id && !candidate.closed && !candidate.restored)
       this.#turnInsight.start({ runtime, session: record.session.id, turn: String(event.turn.id), at: Date.now(), seat: seat?.id ?? null, before: record.session.usage ?? null })
     }
-    if (event.type === 'turn/completed' && record?.live) this.#rememberPicks(record)
+    if (event.type === 'turn/completed' && record?.live) void this.#rememberPicks(record)
     let outgoing: AgentEvent = event
     /* Which Agent a conversation was seated as is the host's to say. A runtime
        re-announcing its settings, or its whole session, knows nothing of it —
@@ -18250,6 +18339,7 @@ export class Host {
       if (ranHere && event.type === 'turn/completed') {
         this.#recordTurnFiles(record, String(event.turn.id))
         this.#worktreeTurn(record, 'ended')
+        if (!this.#disposed) this.#chatNamer.turnEnded(runtime, record.session.id)
         // A Team's turn may have moved the branch a person's step is waiting to merge.
         const goal = this.#disposed ? undefined : this.#evidence.seats.latestKeptOf(String(runtime), String(record.session.id))?.board
         if (goal) void this.#flows.lookForMoved(goal).catch((error: unknown) =>
@@ -19365,9 +19455,54 @@ export class Host {
    * written for one that does, so this never shadows an agent's own title.
    */
   #named(runtime: AgentRuntime, row: SessionSummary): SessionSummary {
-    if (runtime.info.capabilities.nameHistory) return row
-    const name = this.#names.nameOf(runtime.info.id, row.id)
-    return name === null ? row : { ...row, title: name }
+    const name = runtime.info.capabilities.nameHistory ? null : this.#names.nameOf(runtime.info.id, row.id)
+    const title = name ?? this.#titleBesideOwn(runtime.info.id, row.id, row.title, row.preview)
+    return title === (row.title ?? null) ? row : { ...row, title }
+  }
+
+  /** A chat's title where its agent may have been asked for one: a name somebody gave it first, then the one the agent gave when asked. */
+  #titleBesideOwn(runtime: RuntimeId, id: SessionId, title: string | null | undefined, preview: string | null | undefined): string | null {
+    return (isNamed(title, preview) ? null : this.#chatNames.nameOf(runtime, id)) ?? title ?? null
+  }
+
+  #makeChatNamer(): ChatNamer {
+    return new ChatNamer({
+      names: this.#chatNames, home: this.#state.directory, ...this.options.chatNaming,
+      on: () => nameChatsOf(this.#state.state.preferences),
+      chat: (runtime, id) => this.#chatToName(runtime, id),
+      // The question goes out on the agent's own sign-in. A chat that runs on a key, on another vendor's models or on
+      // anything else that could be another account is not asked about, and neither is one nobody can tell this of.
+      agent: async (runtime, id) => {
+        const agent = this.#runtimes.get(runtime), cwd = this.registry.get(runtime, id)?.session.cwd ?? null
+        if (!agent?.info.manager || !agent.openManager || !agent.managerSharesAccount || agent.info.provider === null) return null
+        if (cwd && agent.providerAt && await agent.providerAt(cwd) === null) return null
+        return await agent.managerSharesAccount({ id, cwd }) ? agent : null
+      },
+      signedInAs: async (runtime, when) => this.#runtimes.get(runtime)?.info.manager ? this.#signedInAs(String(runtime), when) : null,
+      models: async agent => this.#runtimeCache.get(agent.info.id).models ?? await agent.listModels().catch(() => []),
+      rates: () => this.#ledgerService.knownRates(),
+      spent: (runtime, model) => {
+        const report = this.#usageService.cached(runtime), seat = { model, catalogue: this.#runtimeCache.get(runtime).models ?? null }
+        // What is left of a nearly used-up window is the person's.
+        return allowanceOfReport(report, Date.now(), seat) === 'spent' || nearlySpent(report, seat, 95)
+      },
+      mayAsk: runtime => this.#mayGoOn(String(runtime)),
+      named: (runtime, id, title) => this.#onEvent(runtime, { type: 'session/title', sessionId: id, title }),
+      log: (message, details) => this.#logger.info(message, details),
+    })
+  }
+
+  /** A chat its agent may be asked to name: the person's own, open and unnamed, on the agent's own models, its first message at hand. */
+  #chatToName(runtime: RuntimeId, id: SessionId): NamingChat | null {
+    const record = this.registry.get(runtime, id), row = this.#sessionIndex.get(runtime, id)
+    if (this.#disposed || !record || !row || record.transcriptIncomplete || !record.session.itemsLoaded || record.session.partialHistory) return null
+    if (!this.#sessionIndex.isOwn(runtime, id) || this.#indexTeamOf(runtime, id) !== null || this.#consultOf(String(runtime), String(id)) !== null ||
+      this.#hiddenConsult(sessionKey(runtime, id)) || this.#sessionIndex.conversations.restricted({ runtime, sessionId: id }) ||
+      // One that changed agents goes by the name its first part has.
+      this.#sessionIndex.conversations.contains(runtime, id)) return null
+    if (this.#names.nameOf(runtime, id) !== null || this.#chatNames.settled(runtime, id) ||
+      isNamed(record.session.title ?? row.title, row.preview ?? firstAsk(record.session))) return null
+    return { turns: record.session.turns, project: projectRootOf(record.session.cwd ?? '') }
   }
 
   /**
@@ -20657,6 +20792,7 @@ export class Host {
         const known = this.#runtimes.get(runtime)
         return known ? brandForRuntime(this.#infoOf(known)) : null
       },
+      answers: { of: (runtime, id) => this.#sessionIndex.answers(runtime, id), add: (runtime, id, answer) => this.#sessionIndex.addAnswer(runtime, id, answer) },
       isSeat: (runtime, id) => this.#phoneSeat(runtime, id),
       isOwn: (runtime, id, includeArchived) => this.#sessionIndex.isOwn(runtime, id, includeArchived),
       summary: (runtime, id) => {
@@ -20686,6 +20822,7 @@ export class Host {
         const queueKey = record && recordKey(record)
         return { turns: record ? [...record.running].map(String) : [], running: (record?.running.size ?? 0) > 0 || (queueKey !== undefined && this.#sendingNow.has(queueKey)) || !!retrying,
           deliveringReply: !!record && (this.#draining.has(recordKey(record)) || record.queue.messages.some(message => message.state === 'sending')),
+          ...(record ? { helpers: subagentsOutlastTurn(record.session), outlasted: outlastedTurn(record, this.#queueBusy(record)), left: leftByStop(record) } : {}),
           pending: record ? [...record.approvals.values()] : [], cwd: record?.session.cwd ?? null, queued: record?.queue.messages.length ?? 0, ...(record && (record.queue.messages.length || record.queue.unconfirmedSend) ? { queue: record.queue } : {}) }
       },
       respond: (params, admitReason) => this.#call('approval/respond', params, this.#context, admitReason),
@@ -20693,6 +20830,7 @@ export class Host {
       // Of one nobody holds open, `read` says what it will run on: the record only says what a window was last told.
       options: (runtime, id) => this.registry.get(runtime, id)?.live?.options() ?? null,
       liveOptions: async (runtime, id) => (await this.#live({ runtime, sessionId: id })).options(),
+      holdCareful: (runtime, id) => this.#carefulChanges.hold({ runtime, sessionId: id }),
       // The same hold agent switching refuses on; `session/options/set` itself has no Lead rule.
       leadHolds: (runtime, id) => !!this.#leadOwnsWorker?.(runtime, id, false) || !!this.#leadChatControl?.directs(`${runtime}:${id}`),
       setOption: async params => { await this.call('session/options/set', params) },
@@ -20911,7 +21049,10 @@ export class Host {
         this.#pushQueue(record)
       },
       interrupt: async (params, effectStarted, admitCwd) => {
-        const over = () => params.turn !== undefined && !this.registry.get(params.runtime, params.sessionId)?.running.has(params.turn as TurnId)
+        const over = () => {
+          const held = this.registry.get(params.runtime, params.sessionId)
+          return params.turn !== undefined && (!held || !held.running.has(params.turn as TurnId) && outlastedTurn(held, this.#queueBusy(held)) !== params.turn)
+        }
         if (over()) return 'ended'
         this.#noteReach(params)
         const live = await this.#live(params)
@@ -20927,7 +21068,7 @@ export class Host {
         if (record) this.#personStopHolds(record)
         this.#browserTurnStopped(String(params.runtime), String(params.sessionId))
         this.options.computer?.engine.stop(JSON.stringify([String(params.runtime), String(params.sessionId)]))
-        if (record && record.running.size === 0 && !this.#sendingNow.has(recordKey(record))) return
+        if (record && record.running.size === 0 && !this.#sendingNow.has(recordKey(record)) && !subagentsOutlastTurn(record.session)) return
         await this.#interruptLive(params.runtime, live)
       },
       hasSecret: (text) => leadContainsSecret(text),

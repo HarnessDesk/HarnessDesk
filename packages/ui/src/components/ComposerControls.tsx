@@ -1338,7 +1338,7 @@ const RuntimeBuildNote = () => {
         label={refreshing ? 'Refreshing models…' : 'Refresh models'}
         title={['Ask the runtime again what it offers; picks up models added since.', build].filter(Boolean).join('\n')}
         busy={refreshing}
-        onSelect={() => void store.refreshCatalog()}
+        onSelect={() => void store.refreshCatalog(undefined, { pressed: true })}
       />
       {update && <MenuItem
         label={`Update ${runtime.presentation.name} to ${runtime.update?.version ?? ''}`}

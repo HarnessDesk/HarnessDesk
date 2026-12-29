@@ -233,6 +233,55 @@ test('a session whose process id arrives after its start is dated from the start
   } finally { tasks.dispose() }
 })
 
+// The person's Stop ends the commands of the turn it stops. Codex tells such a command as failed, after the turn is
+// over, and Background tasks listed the person's own Stop as a failure.
+test('a command the person’s Stop ended is stopped, not failed', async () => {
+  const alive = new Set<string>()
+  const server = { request: async (method: string) => method === 'thread/backgroundTerminals/list'
+    ? { data: [...alive].map((processId) => ({ itemId: `call-${processId}`, processId, command: 'sleep 60', cwd: '/w', osPid: 1, cpuPercent: 0, rssKb: 1 })), nextCursor: null }
+    : { terminated: false } } as unknown as ConstructorParameters<typeof CodexTasks>[0]
+  const tasks = new CodexTasks(server, () => {})
+  const item = (processId: string, over: object = {}) => ({ type: 'commandExecution', id: `call-${processId}`, source: 'unifiedExecStartup', processId, command: 'sleep 60',
+    cwd: '/w', status: 'inProgress', aggregatedOutput: null, exitCode: null, durationMs: null, ...over }) as never
+  const ends = (processId: string, exitCode: number) => {
+    alive.delete(processId)
+    tasks.noteItem('thread-1', item(processId, { status: exitCode === 0 ? 'completed' : 'failed', exitCode, durationMs: 900 }), true, 'turn-2')
+  }
+  const states = async () => Object.fromEntries((await tasks.list('thread-1' as never)).map((task) => [task.id, [task.state, task.exitCode]]))
+  try {
+    // Left running by an earlier turn: Stop does not end it, and it can still fail on its own.
+    tasks.noteTurnStarted('thread-1', 'turn-1')
+    alive.add('earlier')
+    tasks.noteItem('thread-1', item('earlier'), false, 'turn-1')
+    tasks.noteTurnEnded('thread-1')
+    tasks.noteTurnStarted('thread-1', 'turn-2')
+    for (const id of ['failed', 'gone', 'finished']) { alive.add(id); tasks.noteItem('thread-1', item(id), false, 'turn-2') }
+    // Its process id was not told before the turn was over.
+    tasks.noteItem('thread-1', item('late', { processId: null }), false, 'turn-2')
+    tasks.noteTurnEnded('thread-1', ['call-failed', 'call-gone', 'call-finished', 'call-late'])
+    assert.deepEqual(await states(), { earlier: ['running', undefined], failed: ['running', undefined], gone: ['running', undefined], finished: ['running', undefined] })
+    ends('failed', -1)
+    ends('late', 143)
+    // It came to its own end as Stop was pressed.
+    ends('finished', 0)
+    // Codex names it no more, and says nothing about how it ended.
+    alive.delete('gone')
+    ends('earlier', 2)
+    assert.deepEqual(await states(), { earlier: ['failed', 2], failed: ['stopped', -1], late: ['stopped', 143], finished: ['completed', 0], gone: ['stopped', undefined] })
+  } finally { tasks.dispose() }
+})
+
+test('Stop on a running turn lists the command it ended as stopped', async (t) => {
+  const runtime = await started(t)
+  const session = await runtime.createSession({ cwd: '/w' })
+  await ask(session, 'runheld sleep 60')
+  const [running] = await settle(() => runtime.tasks.list(session.id), (list) => list.length === 1, 'the running command')
+  assert.equal(running?.state, 'running')
+  await session.interrupt()
+  const [stopped] = await settle(() => runtime.tasks.list(session.id), (list) => list[0]?.state !== 'running', 'the command to end')
+  assert.deepEqual([stopped?.label, stopped?.state], ['sleep 60', 'stopped'])
+})
+
 test('stopping terminates it; stopping it again says no rather than throwing', async (t) => {
   const runtime = await started(t)
   const session = await runtime.createSession({ cwd: '/w' })

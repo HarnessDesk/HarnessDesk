@@ -5,7 +5,7 @@ import type {
 import { endedOnPersonAnswer, landedWords, ruleTitleWords, splitCardTitle, stepName as wordOf, stepsWaitingAgain } from '@harnessdesk/protocol'
 import { comparisonMergeOf, runReasonWords, runRound, runStopper, runStory, shownOutcome } from '@harnessdesk/client/views'
 
-import { phoneTeamTitle, scrub, scrubTextStrict } from './phone-redact.js'
+import { phoneTeamTitle, scrub, scrubText, scrubTextStrict } from './phone-redact.js'
 
 /**
  * A Team's latest Flow run as a phone reads it, derived from what the host

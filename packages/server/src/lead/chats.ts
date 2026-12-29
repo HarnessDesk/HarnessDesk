@@ -5,7 +5,7 @@ import { LeadChatHeldError, type LeadChatControlStore } from './chat-control.js'
 import { randomUUID } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
 import { decideLeadPermission, leadBudgetProjection, leadBudgetWorkHeld, leadRequestFenced, summarizeLeadArguments, type LeadPermissionCall, type LeadPermissionContext, type LeadState } from '@harnessdesk/lead'
-import { runtimeId, sessionId, sessionIndexCursorOf, type HostParams, type HostResult, type LeadProject, type RuntimeId, type SessionId } from '@harnessdesk/protocol'
+import { runtimeId, sessionId, sessionIndexCursorOf, sessionLabel, sessionOpening, type HostParams, type HostResult, type LeadProject, type RuntimeId, type SessionId } from '@harnessdesk/protocol'
 import type { SessionIndex } from '../session-index.js'
 import type { PhoneWork } from '../phone-work.js'
 import { folderName, scrub } from '../phone-redact.js'
@@ -20,6 +20,11 @@ import type { LeadChatChoice } from './chat-choice.js'
 import type { LeadWorkStart } from './work-version.js'
 import type { CarryOnAccount } from '../carry-on/incidents.js'
 import type { AskWho } from '../carry-on/same-account.js'
+
+/** A chat as the Lead reads it: its name, or the whole line it opened with where it has none. Several open alike, and
+ * the short name lists show for one leaves out what tells it from the next. */
+const chatWords = (chat: { readonly title?: string | null; readonly preview?: string | null }, chars: number): string =>
+  scrub(sessionOpening(chat.title, chat.preview) ?? sessionLabel(chat.title, chat.preview, ''), chars)
 
 export class LeadChatBusyError extends Error { constructor() { super('That chat is busy; defer the recovery retry.') } }
 
@@ -94,7 +99,8 @@ export interface LeadChatsPorts {
    * hears that the Lead is stopping a chat, so the stop is said to be the Lead's and not the person's. */
   readonly ledger?: Pick<LeadWorkLedger, 'claim' | 'started' | 'release'> & Partial<Pick<LeadWorkLedger, 'stopping' | 'assertRetry' | 'current' | 'releaseRetry'>>
 }
-const refuse = (message: string): never => { throw new Error(message) }
+/** A refusal with a code is one the person decided: the Lead hears which (`TOOL_ERROR` in `@harnessdesk/lead`), so it can tell them. */
+const refuse = (message: string, wireCode?: 'leadChatDeclined' | 'leadAnswerNeeded' | 'leadPlanNotApproved'): never => { throw Object.assign(new Error(message), wireCode ? { wireCode } : {}) }
 const MUTATIONS = new Set(['lead/chat/start', 'lead/chat/send', 'lead/chat/stop'])
 /** The longest move text, in characters; carry-on caps its handoff packet at the same size. */
 export const MOVE_TEXT_CHARS = 48 * 1024
@@ -319,6 +325,9 @@ export class LeadChats {
     throw Object.assign(new Error('Lead project is outside the selected scope.'), await this.ports.closed?.() ? { wireCode: 'leadProjectClosed' } : {})
   }
 
+  /** Whether this project is a folder open here now, at the path it is known by: what every call is asked before all else. */
+  async inScope(): Promise<boolean> { return this.#project().then(() => true, () => false) }
+
   async #checkFolder(id: string, cwd: string, project: string): Promise<void> {
     const at = id.indexOf(':')
     try {
@@ -359,7 +368,7 @@ export class LeadChats {
         refuse('Lead management is stopped pending recovery or user action.')
       // Checked again here, at dispatch: a request from an issue or pull request starts and sends nothing unapproved,
       // nor once that approval has run out. Stops are not in this branch, so they still go through.
-      if (leadRequestFenced(state, now)) refuse('This request waits for the person to approve its plan.')
+      if (leadRequestFenced(state, now)) refuse('This request waits for the person to approve its plan.', 'leadPlanNotApproved')
     }
     const approved = state.contract && state.consent ? { contract: state.contract, consent: state.consent,
       runIds: state.runs.map(run => run.runId), teamIds: state.teams } : null
@@ -435,7 +444,7 @@ export class LeadChats {
       const id = `${summary.runtime}:${summary.id}`
       try { await this.#target(id, false) } catch { continue }
       const live = this.ports.live(summary.runtime, summary.id)
-      const item: typeof items[number] = { id, title: scrub(summary.title ?? summary.preview ?? '', 160) || 'Conversation',
+      const item: typeof items[number] = { id, title: chatWords(summary, 160) || 'Conversation',
         state: live.waiting ? 'waiting' : this.incidents?.waiting(id) || live.running ? 'running' : 'idle', stage: this.#stageOf(id), updatedAt: summary.updatedAt }
       // Counts alone do not bound UTF-8 or escaped JSON. Leave room for the
       // opaque continuation token and each row's handle, and stop before consuming the omitted row.
@@ -500,7 +509,7 @@ export class LeadChats {
   /** Nothing goes on with a chat the person said no to, on its own agent or on another. */
   #notDeclined(id: string): void {
     const no = this.#saidNo(id)
-    if (no) refuse(`The person answered your question ${quoteLeadWorkText(no.question, 200)} with ${quoteLeadWorkText(no.label, 60)}, so this chat does not go on. Stop it if they asked for that. If they want it to go on after all, ask them again.`)
+    if (no) refuse(`The person answered your question ${quoteLeadWorkText(no.question, 200)} with ${quoteLeadWorkText(no.label, 60)}, so this chat does not go on. Stop it if they asked for that. If they want it to go on after all, ask them again.`, 'leadChatDeclined')
   }
   /** The person's newest message before `end`, with the Lead's question just before it and the option of it that they picked, if any. */
   #personsLast(end = Infinity) {
@@ -572,7 +581,7 @@ export class LeadChats {
     await this.#target(id, false); await this.#notHeld(id)
     if (await this.ports.control?.holder(this.ports.project.path, id) !== 'lead' || this.incidents?.get(id)?.state !== 'asked')
       refuse('That incident is no longer waiting for a move, or was already moved.')
-    if (!this.incidents?.hasPersonAnswer(id)) refuse('Wait for the person’s answer before moving this chat.')
+    if (!this.incidents?.hasPersonAnswer(id)) refuse('Wait for the person’s answer before moving this chat.', 'leadAnswerNeeded')
     this.#notDeclined(id)
     if (!params.agent) refuse('Choose an available agent for the move.')
     const brief = this.#startText(params)
@@ -689,7 +698,7 @@ export class LeadChats {
           await admit(id)
           if (params.moveFrom) {
             await this.#target(params.moveFrom, false); await this.#notHeld(params.moveFrom)
-            if (!this.incidents?.hasPersonAnswer(params.moveFrom)) refuse('Wait for the person’s answer before moving this chat.')
+            if (!this.incidents?.hasPersonAnswer(params.moveFrom)) refuse('Wait for the person’s answer before moving this chat.', 'leadAnswerNeeded')
             this.#notDeclined(params.moveFrom)
             if (this.incidents?.get(params.moveFrom)?.state !== (moveClaimed ? 'moved' : 'asked')) refuse('That incident was already moved or stopped.')
           }
@@ -750,7 +759,7 @@ export class LeadChats {
     if (!summary) return null
     const live = this.ports.live(runtime, session)
     if (!live.running && !live.subagents) return null
-    return scrub(summary.title ?? summary.preview ?? '', LEAD_WORK_LIMITS.titleChars) || 'Conversation'
+    return chatWords(summary, LEAD_WORK_LIMITS.titleChars) || 'Conversation'
   }
   send(input: HostParams<'lead/chat/send'>, currentRetry?: () => boolean, retryStarted?: () => void, retryBusy?: () => void): Promise<HostResult<'lead/chat/send'>> {
     const { effectId, cause = 'automatic', ...params } = input
@@ -778,7 +787,7 @@ export class LeadChats {
       if (params.retryAt === 'reset') {
         await admit(); await this.#notHeld(params.id); this.#notDeclined(params.id)
         if (!this.incidents) refuse('Chat recovery is unavailable.')
-        if (!await this.incidents!.beginRetry(params.id, true)) refuse('A reset retry needs the person’s answer first.')
+        if (!await this.incidents!.beginRetry(params.id, true)) refuse('A reset retry needs the person’s answer first.', 'leadAnswerNeeded')
         effectStarted(); return { queued: true }
       }
       let beganRetry = false, started = false, dispatched = false
@@ -824,14 +833,16 @@ export class LeadChats {
     return this.#mutate(call, effectId, async (admit, effectStarted, attemptId) => {
       // Stop may return early for an idle chat, before PhoneWork calls admission.
       await this.#notHeld(params.id)
-      await this.incidents?.stop(params.id)
+      const waited = await this.incidents?.stop(params.id)
       // The ledger hears the stop is the Lead's as the effect starts, right before the interrupt is sent; never on the path
       // that only cancels a recovery, and it never holds the stop up.
       // A failed interrupt takes the record back, so a later stop the desk did not send is not put on the Lead.
       let undo: (() => void) | undefined
       const started = () => { effectStarted(); try { undo = this.ports.ledger?.stopping?.(params.id, 'lead') } catch { /* As above. */ } }
       try {
-        return await this.ports.work.stop(params, async () => { await admit(); await this.#notHeld(params.id) }, started, this.#liveScope(call, attemptId, () => params.id))
+        const { nothingStopped, ...done } = await this.ports.work.stop(params, async () => { await admit(); await this.#notHeld(params.id) }, started, this.#liveScope(call, attemptId, () => params.id))
+        // A retry it waited for, ended above, was something to stop.
+        return nothingStopped && !waited ? { ...done, nothingStopped } : done
       } catch (error) { try { undo?.() } catch { /* Never in the way of the error. */ } throw error }
     })
   }
@@ -865,7 +876,7 @@ export class LeadChats {
       const away = automatic ? await this.ports.away?.(id!.slice(0, Math.max(0, id!.indexOf(':')))) ?? null : null
       if (away) refuse(away)
       const source = (call.params as { moveFrom?: string }).moveFrom
-      if (source) { await this.#target(source, false); await this.#notHeld(source); if (!this.incidents?.hasPersonAnswer(source)) refuse('Wait for the person’s answer before moving this chat.') }
+      if (source) { await this.#target(source, false); await this.#notHeld(source); if (!this.incidents?.hasPersonAnswer(source)) refuse('Wait for the person’s answer before moving this chat.', 'leadAnswerNeeded') }
       assertCurrentRequest()
     }, { assertDispatch: () => {
       assertCurrentRequest()

@@ -453,6 +453,9 @@ export class CodexSession implements AgentSession {
     this.deps.emit({ type: 'session/options', sessionId: this.id, options: this.options() })
   }
 
+  /** Whose models this conversation is on, by Codex's own name for it. */
+  get modelProvider(): string | null { return this.#state.modelProvider ?? null }
+
   #replaceState(next: ThreadState): void {
     const previous = this.#state
     this.#state = next
@@ -1134,7 +1137,7 @@ const reviewTitle = (target: ReviewRequest): string => {
     case 'commit':
       return `Review of commit ${target.sha.slice(0, 7)}`
     case 'custom':
-      return `Review: ${nameFromMessage(target.instructions, 48) ?? 'custom instructions'}`
+      return `Review: ${nameFromMessage(target.instructions) ?? 'custom instructions'}`
   }
 }
 

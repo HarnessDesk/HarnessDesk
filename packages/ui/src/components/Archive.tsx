@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { sessionKey, type HostResult, type RuntimeId, type RuntimeInfo, type SessionId, type SessionSummary } from '@harnessdesk/protocol'
 
 import { groupByProject, projectNamer, seatProjectsOf } from '../lib/projects'
-import { sessionLabel } from '../lib/sessions'
+import { sessionLabel, sessionOpening } from '../lib/sessions'
 import { useSnapshot, useStore } from '../state/context'
 import type { KeptFor } from '../state/kept-worktrees'
 import { DeleteSession } from './DeleteSession'
@@ -204,7 +204,7 @@ export const ArchiveSection = ({ focus = null }: { readonly focus?: string | nul
                     key={`${summary.runtime}-${summary.id}`}
                     kind="record"
                     mark={<FolderIcon size={16} />}
-                    title={sessionLabel(summary.title, summary.preview)}
+                    title={<span title={sessionOpening(summary.title, summary.preview) ?? undefined}>{sessionLabel(summary.title, summary.preview)}</span>}
                     titleChip={summary.worktree?.state === 'kept' ? <Chip size="sm" tone="warning">Worktree kept</Chip> : undefined}
                     desc={<><span title={`Folder: ${summary.cwd}`}>{projectOf(summary)}</span>{` · last active ${new Date(
                       summary.updatedAt,

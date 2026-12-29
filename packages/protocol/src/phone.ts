@@ -783,6 +783,8 @@ export interface PhoneWorkCapabilities {
   readonly agentModels?: boolean
   /** A session's permission controls can be changed (`workspace/session/option`), never to a risky choice. */
   readonly choosePermissions: boolean
+  /** A session's model and effort can be changed (`workspace/session/model`), where its thread says `model`. Absent on a desk that cannot. */
+  readonly changeModel?: boolean
   readonly attach: boolean
   readonly undo: boolean
   readonly decide: boolean
@@ -809,6 +811,14 @@ export interface PhoneModelChoice {
   readonly hint: string
   readonly efforts: readonly ('low' | 'medium' | 'high' | 'extra')[]
   readonly fast: boolean
+}
+
+/** What a session runs on, and what it can change to. `value` is one of `models`' ids. */
+export interface PhoneSessionModel {
+  readonly value: string
+  readonly effort?: 'low' | 'medium' | 'high' | 'extra'
+  /** At most 32 KB of them: past that the hints go first, then the models furthest down the list, never the current one. */
+  readonly models: readonly PhoneModelChoice[]
 }
 
 /** One choice of a permission control, in the agent's own words. Never a high-risk one: those are made at the desk. */
@@ -1089,7 +1099,8 @@ export type PhoneWorkTurn =
        * Whether the card carries the warning mark. `highRisk` decides what may be allowed with one tap and is true
        * for anything that is not a known read; the mark is narrower: a command the desk cannot read word for word,
        * one that deletes, reaches the network, changes permissions or runs what it is handed, a write outside the
-       * project or over a file that holds a secret, typed input, a change of what the agent may do. Never true
+       * project or over a file that holds a secret, typed input, a change of what the agent may do. An edit inside
+       * the project goes without it however the agent asks, as a file change or as a permission. Never true
        * where `highRisk` is false. Left out by a desk older than this field: a phone then marks by `highRisk`.
        */
       readonly caution?: boolean
@@ -1141,6 +1152,13 @@ export interface PhoneWorkThread {
   readonly id: string
   readonly title: string
   readonly project?: string
+  /** It works in a linked worktree of the project, not in the project's own checkout. */
+  readonly worktree?: true
+  /**
+   * The branch that worktree was made on. Only beside `worktree`, and left out when the desk keeps none, or when its
+   * name cannot be shown whole.
+   */
+  readonly branch?: string
   readonly agent: PhoneAgentLabel
   readonly status: 'done' | 'running' | 'asksYou'
   /**
@@ -1148,6 +1166,12 @@ export interface PhoneWorkThread {
    * that comes too late reaches no other turn. Left out while none runs, and by a desk older than this field.
    */
   readonly turn?: string
+  /**
+   * The turn that is over while sub-agents still work, by the same kind of name as `turn`: sent back as `turn` with a
+   * Stop, it ends them. `status` is `done` all the same, and a message goes at once. Left out while a turn runs, when no
+   * sub-agent works, and when their agent gives no way to stop them.
+   */
+  readonly helpersOf?: string
   readonly turns: readonly PhoneWorkTurn[]
   /**
    * The session's permission controls as the desk's composer shows them under its Permissions chip, with their current
@@ -1157,6 +1181,14 @@ export interface PhoneWorkThread {
    * older than this field.
    */
   readonly permissions?: readonly PhoneSessionPermission[]
+  /**
+   * The model the session runs on, its effort in the phone's steps, and the models it can change to now
+   * (`workspace/session/model`). `effort` is left out where the model has none, or stands on a level the phone has no
+   * step for. The whole field is left out where this session cannot change it: a Team's seat, a helper, an archived
+   * one, one the Lead holds, an agent with no choice of model, and one whose options the desk does not hold yet. The name
+   * alone, for the header, is `agent.model`.
+   */
+  readonly model?: PhoneSessionModel
   /** What waits to be sent to the session, in order. Left out while nothing waits, and by a desk older than this field. */
   readonly queue?: PhoneWorkQueue
 }

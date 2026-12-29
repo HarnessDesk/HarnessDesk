@@ -15,6 +15,7 @@ import {
   type Turn,
   type TurnStatus,
   openingOf,
+  sessionLabel,
   splitContext,
   withoutCompaction,
 } from '@harnessdesk/protocol'
@@ -97,21 +98,13 @@ export const stripContext = (text: string): string =>
  *
  * Only the person's words: the `<context source=…>` blocks HarnessDesk
  * prepends — a chip, a hand-off packet, a plugin's preamble — were written
- * for the model, and a list that shows them is showing plumbing. Nothing is
- * invented beyond the first line, cut on a word where it has to be cut,
- * because a name Codex did not choose should not pretend to be a summary.
+ * for the model, and a list that shows them is showing plumbing. It is the
+ * short name the desk itself would show (`sessionLabel`), so the agent's own
+ * window and this one read the same.
  */
-export const nameFromMessage = (text: string, limit = 60): string | null => {
+export const nameFromMessage = (text: string): string | null =>
   // A summary the agent wrote of its own compacted history is not the person's.
-  const stripped = withoutCompaction(stripContext(text)).trim()
-  const line = stripped.split('\n').find((entry) => entry.trim() !== '')?.trim()
-  if (!line) return null
-  if (line.length <= limit) return line
-  const cut = line.slice(0, limit)
-  const space = cut.lastIndexOf(' ')
-  const body = space > limit / 2 ? cut.slice(0, space) : cut
-  return `${body.replace(/[\s,;:.!?—-]+$/, '')}…`
-}
+  sessionLabel(null, withoutCompaction(stripContext(text)), '') || null
 
 export const mapSummary = (
   thread: CodexThread,

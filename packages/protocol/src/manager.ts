@@ -42,6 +42,13 @@ export interface ManagerSessionOptions {
   readonly cwd: string
   /** The model to use, by the agent's own id; absent is the agent's own choice. */
   readonly model?: string | null
+  /** How hard it should think, by the id its model lists. An agent that takes no such word leaves it out. */
+  readonly effort?: string | null
+  /**
+   * The session has to be on the account the agent's conversations use now. An adapter that can compare the two does so
+   * before the session opens, and refuses another as `not-held`, with `what` set to `account`.
+   */
+  readonly sameAccount?: boolean
   /**
    * Runs one of `tools`. May take as long as the desk needs; the agent waits. The signal ends with the turn, and an
    * answer after that is dropped.

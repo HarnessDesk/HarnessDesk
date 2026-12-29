@@ -117,7 +117,7 @@ import { SetupDesk } from './SetupDesk'
 import { FirstRunWelcome } from './FirstRunWelcome'
 import { TurnTail } from './TurnTail'
 import { describeLimits } from '../lib/limits'
-import { sessionLabel } from '../lib/sessions'
+import { sessionLabel, sessionOpening } from '../lib/sessions'
 import { activeSegmentKey } from '../state/conversation'
 import { ledBy } from '../lib/agents'
 import { useSeatAgent } from '../state/seat-agent'
@@ -900,6 +900,8 @@ export const Conversation = ({
   useConversationTopBar(pane?.paneId ?? '', {
     compact: { lead: <WindowControls history={false} />, more: close => <><WindowControls menu close={close} />{!awaitingSession && <WorkTools menu close={close} draft={!key} />}</> },
     place: filePlace ? sanitizeText(filePlace) : pendingTitle ?? <HeaderTitle session={session} />,
+    // A name the desk made short says the person's whole line on hover.
+    placeTitle: filePlace ? undefined : sanitizeText(sessionOpening(session?.title ?? indexed?.title, session?.preview ?? indexed?.preview) ?? '') || undefined,
     titleAside: (held || session?.testCommit) && <>
       {session?.testCommit && <Chip tone="neutral" title={`${session.testCommit.hash} · ${sanitizeText(session.testCommit.subject)}`}>
         Testing {session.testCommit.hash.slice(0, 8)}
@@ -911,7 +913,7 @@ export const Conversation = ({
     parent: filePlace ? { label: titleOf(session), run: () => store.setWindowMode('conversation') } : undefined,
     state: session ? <Dot tone={STATUS_PILL_TONE[status]} pulse={status === 'running'} title={STATUS_LABEL[status]} aria-label={STATUS_LABEL[status]} /> : undefined,
     placeMenu: session ? close => <>
-      <MenuItem icon={<PencilIcon />} label="Rename" onSelect={() => { renameOffered.current = session.title?.trim() || session.preview?.trim() || ''; setRename(renameOffered.current); setRenameError(null); setRenaming(true); close() }} />
+      <MenuItem icon={<PencilIcon />} label="Rename" onSelect={() => { renameOffered.current = sessionLabel(session.title, session.preview, ''); setRename(renameOffered.current); setRenameError(null); setRenaming(true); close() }} />
       <MenuItem icon={<ForkIcon />} label="Fork" title={sessionRuntime && !sessionRuntime.capabilities.fork ? 'This agent cannot branch a conversation, so Fork starts a new one that carries the full transcript.' : undefined} disabled={session.testCommit ? 'Start a new conversation to work outside this read-only test.' : isRecordConversation(goals.values(), key) ? RECORD_REASON : sessionUnavailable({ runtimes, healthByRuntime, activeRuntime, health }, session) ?? false} onSelect={() => { void store.forkSession(key); close() }} />
       <MenuItem icon={<ArchiveIcon />} label="Archive" title="Hide it from the sidebar; restore it from Archive" disabled={lineage ? 'A chat that changed agents can’t be archived yet.' : false} onSelect={() => { void store.archiveSession(session.id, session.runtime, titleOf(session)); close() }} />
     </> : undefined,
@@ -1313,8 +1315,8 @@ const titleOf = (session: Session | null): string => {
     firstMessage?.type === 'userMessage'
       ? openingOfContent(firstMessage.content)
       : null
-  const label = sessionLabel(session.title, session.preview, '') || spoken || 'New session'
-  // A first message is a paragraph; a title is a line.
+  const label = sessionLabel(session.title, session.preview || spoken, 'New session')
+  // An agent may give a title of any length; a head has one line for it.
   return label.length > 72 ? `${label.slice(0, 71).trimEnd()}…` : label
 }
 

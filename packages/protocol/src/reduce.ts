@@ -496,6 +496,13 @@ export const subagentsOutlastTurn = (session: Session): boolean =>
  */
 export const isStoppable = (session: Session): boolean => isBusy(session) || subagentsOutlastTurn(session)
 
+/**
+ * The turn a Stop is for: the one that runs, or the newest one while it is over and its sub-agents still work. Sent with
+ * the Stop, so that one that comes too late ends nothing of a turn that has begun since.
+ */
+export const stoppableTurnId = (session: Session | null | undefined): TurnId | undefined =>
+  runningTurnId(session) ?? (session && subagentsOutlastTurn(session) ? session.turns.findLast((turn) => !isNoticeTurn(turn))?.id : undefined)
+
 /** Flattened transcript across every turn, in order — what the chat view renders. */
 export const allItems = (session: Session): AgentItem[] =>
   session.turns.flatMap((turn) => turn.items as AgentItem[])

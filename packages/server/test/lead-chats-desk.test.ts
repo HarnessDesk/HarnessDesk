@@ -5,7 +5,8 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { join } from 'node:path'
 import { runtimeId, sessionId, type LeadProject } from '@harnessdesk/protocol'
 import type { LeadPermissionCall } from '@harnessdesk/lead'
-import { adoptLeadIncidents, leadIncidentFile, LeadDeskChats, type LeadOpenProject } from '../src/lead/chats-desk.js'
+import { adoptLeadIncidents, leadIncidentFile, LeadDeskChats, type LeadListedProject } from '../src/lead/chats-desk.js'
+import { folderPlace, type FolderPlace } from '../src/folder-place.js'
 import { leadProjectOf } from '../src/lead/assembly.js'
 import type { LeadChats } from '../src/lead/chats.js'
 
@@ -16,15 +17,18 @@ const rig = async (t: TestContext, followed: readonly string[] = []) => {
   const at = async (name: string) => { const path = join(home, name); await mkdir(path, { recursive: true }); return path }
   const shop = await at('shop'), site = await at('site'), old = await at('old')
   const project: LeadProject = { ...leadProjectOf(shop) }
-  let open: readonly LeadOpenProject[] = [{ name: 'shop', root: shop }, { name: 'Site', root: site }]
+  // Where a folder is comes from the disk, unless a test has it silent.
+  const silent = new Set<string>(), shut = new Set<string>()
+  const place = async (path: string): Promise<FolderPlace> => silent.has(path) ? { state: 'silent', path } : folderPlace(path)
+  let open: readonly { readonly name: string; readonly root: string }[] = [{ name: 'shop', root: shop }, { name: 'Site', root: site }]
   const folders = new Map<string, string>(), told: string[] = [], rooms: string[] = []
   const desk = new LeadDeskChats({
-    selected: () => project, projects: async () => open, folder: id => folders.get(id) ?? null, realPath: path => realpath(path),
+    selected: () => project, projects: () => Promise.all(open.map(async ({ name, root }) => { const { state, path } = await place(root); return { name, root: path, state } })), folder: id => folders.get(id) ?? null, place,
     followed: async () => followed.map(name => join(home, name)),
     open: (one) => {
       const name = one.path.split('/').at(-1)!; rooms.push(name)
       const say = (what: string) => (params: any) => { told.push(`${name} ${what} ${typeof params === 'string' ? params : params?.id ?? params?.text ?? ''}`.trim()) }
-      return { restore: async () => {}, close: async () => {}, idle: async () => {}, activities: async () => [{ id: `demo:${name}`, project: one.path, state: 'idle', stage: 'done' }],
+      return { inScope: async () => !shut.has(one.path), restore: async () => {}, close: async () => {}, idle: async () => {}, activities: async () => [{ id: `demo:${name}`, project: one.path, state: 'idle', stage: 'done' }],
         list: async (params: any) => { say('list')(params); return { items: [] } }, read: async (params: any) => { say('read')(params); return {} }, start: async (params: any) => { say('start')(params); return { id: 'demo:new' } },
         send: async (params: any) => { say('send')(params); return {} }, stop: async (params: any) => { say('stop')(params); return {} }, changed: (_runtime: string, session: string) => { say('changed')(session); return Promise.resolve() },
         canRead: async () => true, recovers: async () => false, workState: () => name, liveHeld: () => 1, effectsQueued: false,
@@ -32,7 +36,7 @@ const rig = async (t: TestContext, followed: readonly string[] = []) => {
     } })
   t.after(() => desk.close())
   await desk.restore()
-  return { desk, project, shop, site, old, folders, told, rooms, close: (name: string) => { open = open.filter(one => one.name !== name) }, openAgain: (name: string) => { open = [...open, { name, root: join(home, name) }] },
+  return { desk, project, shop, site, old, folders, told, rooms, silent, shut, close: (name: string) => { open = open.filter(one => one.name !== name) }, openAgain: (name: string) => { open = [...open, { name, root: join(home, name) }] },
     go: async (method: string, params: Record<string, unknown>) => { const found = await desk.target({ method, params } as unknown as LeadPermissionCall); return found && { project: found.project.path, params: found.call.params as Record<string, unknown> } } }
 }
 
@@ -118,4 +122,52 @@ test('the one stuck-chat record of an earlier desk goes to the project it was fo
   assert.equal(await readFile(after, 'utf8'), kept); assert.equal(existsSync(before), false)
   await writeFile(before, JSON.stringify({ version: 1, project: '/work/shop', records: ['later'] })); adoptLeadIncidents(home)
   assert.equal(await readFile(after, 'utf8'), kept, 'the project’s own record is never replaced')
+})
+
+test('a project that cannot be worked in now is refused by name, for a look, a start and a chat of it', async t => {
+  const r = await rig(t)
+  r.folders.set('demo:there', r.site)
+  const asked: readonly (readonly [string, Record<string, unknown>])[] = [['lead/chat/list', { project: 'Site' }], ['lead/chat/start', { text: 'Fix it', project: 'site' }],
+    ['lead/chat/start', { text: 'Go on', moveFrom: 'demo:there' }], ['lead/chat/read', { id: 'demo:there' }], ['lead/chat/send', { id: 'demo:there', text: 'x' }], ['lead/chat/stop', { id: 'demo:there' }]]
+  const every = async (code: string | null) => {
+    for (const [method, params] of asked) {
+      if (code) await assert.rejects(r.go(method, params), (error: { wireCode?: unknown }) => error.wireCode === code, `${method}: ${code}`)
+      else assert.equal((await r.go(method, params))?.project, r.site, method)
+    }
+    assert.equal((await r.go('lead/chat/list', { project: 'shop' }))?.project, r.shop, 'the selected one is not touched by it')
+    assert.equal((await r.go('lead/chat/list', {}))?.project, r.shop)
+  }
+  await every(null)
+  r.shut.add(r.site); await every('lead-project-not-open')
+  r.silent.add(r.site); await every('lead-project-silent')
+  assert.equal(await r.desk.canRead('demo:there'), false)
+  r.silent.clear(); r.shut.clear(); await rm(r.site, { recursive: true }); await every('lead-project-gone')
+  assert.equal(await r.desk.canRead('demo:there'), false); assert.equal(await r.desk.folderOf('demo:there'), null)
+  assert.equal(await r.go('lead/chat/list', { project: 'old' }), null, 'a name that is not on the list is still unknown')
+  await mkdir(r.site); await every(null)
+})
+
+/** A desk with a list of its own, where only the projects and what is opened matter. */
+const listed = (t: TestContext, r: Awaited<ReturnType<typeof rig>>, projects: readonly LeadListedProject[], followed: readonly string[] = []) => {
+  const rooms: string[] = []
+  const desk = new LeadDeskChats({ selected: () => r.project, projects: async () => projects, folder: () => null, followed: async () => followed,
+    open: one => { rooms.push(one.path); return { inScope: async () => true, restore: async () => {}, close: async () => {}, idle: async () => {} } as unknown as LeadChats } })
+  t.after(() => desk.close())
+  return { desk, rooms }
+}
+
+test('a name in another spelling is the project that is there, not one that is gone', async t => {
+  const r = await rig(t), list = (project: string) => ({ method: 'lead/chat/list', params: { project } }) as unknown as LeadPermissionCall
+  const { desk } = listed(t, r, [{ name: 'Web App', root: r.old, state: 'gone' }, { name: 'web app', root: r.site, state: 'there' }])
+  assert.equal((await desk.target(list('WEB APP')))?.project.path, r.site)
+  await assert.rejects(desk.target(list('Web App')), (error: { wireCode?: unknown }) => error.wireCode === 'lead-project-gone', 'its own spelling is the gone one')
+})
+
+test('a followed project whose folder is gone is not watched; one that does not answer is', async t => {
+  const r = await rig(t)
+  for (const [state, want] of [['gone', [r.shop]], ['silent', [r.shop, r.site]]] as const) {
+    const { desk, rooms } = listed(t, r, [{ name: 'site', root: r.site, state }], [r.site])
+    await desk.restore()
+    assert.deepEqual(rooms, want, state)
+  }
 })

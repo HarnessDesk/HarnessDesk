@@ -37,7 +37,7 @@ import {
   type UserContent,
 } from '@harnessdesk/protocol'
 
-const hasQueuedContent = (input: readonly UserContent[]): boolean =>
+export const hasQueuedContent = (input: readonly UserContent[]): boolean =>
   input.some((part) => part.type !== 'text' || part.text.trim().length > 0)
 
 /**

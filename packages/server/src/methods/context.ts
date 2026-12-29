@@ -194,6 +194,8 @@ export interface HostContext {
     recover(params: HostParams<'session/switchRecovery'>): HostResult<'session/switchRecovery'>
     assertOptionChange(params: HostParams<'session/options/set'>, options: readonly ConfigOption[]): void
     /** Keeps an option change the conversation should come back to after a restart (its Approvals choice). */
+    /** The change leaves for the agent now; `settled` ends with the agent's own answer, however late. */
+    sendingOptionChange(params: HostParams<'session/options/set'>, settled: Promise<void>): void
     rememberOptionChange(params: HostParams<'session/options/set'>): void
   }
   readonly quietRuns: {
@@ -239,6 +241,8 @@ export interface HostContext {
     clearCached(): Promise<HostResult<'history/clearCached'>>
   }
   readonly names: SessionNames
+  /** The names chats got from their own agents, when the desk asked. */
+  readonly chatNames: import('../chat-names.js').ChatNames
   /** The model and effort each conversation last ran a turn on, read back after a restart. */
   readonly lastPicks: import('../session-picks.js').SessionPicks
   readonly terminals: Terminals
@@ -259,7 +263,7 @@ export interface HostContext {
   /** Redacted, phone-sized projections of sessions, Teams and spend; what a paired phone may read of the desk's work. */
   readonly phoneWorkspace: Pick<import('../phone-workspace.js').PhoneWorkspace, 'sessionsList' | 'teamsList' | 'dashboardRead'>
   /** The phone's projected work, ordinary session controls and approval answers. */
-  readonly phoneWork: Pick<import('../phone-work.js').PhoneWork, 'snapshot' | 'sessionsList' | 'sessionsSearch' | 'sessionOpened' | 'sessionSteer' | 'sessionUnread' | 'sessionTasks' | 'sessionTaskStop' | 'teamFindings' | 'teamFindingsDecide' | 'teamCheckPreview' | 'teamCheckRetry' | 'leadSteer' | 'sessionRename' | 'sessionArchive' | 'sessionPin' | 'sessionDelete' | 'teamStart' | 'teamFlows' | 'teamPreview' | 'teamReceipt' | 'teamRunRead' | 'teamChanges' | 'teamStop' | 'sessionStart' | 'agentModels' | 'sessionSend' | 'sessionSendOnce' | 'sessionContinueInCopy' | 'sessionOption' | 'sessionQueue' | 'stop' | 'threadReadForPhone' | 'sessionChanges' | 'threadPhotos' | 'approvalDecide' | 'questionAnswer' | 'teamWrap'>
+  readonly phoneWork: Pick<import('../phone-work.js').PhoneWork, 'offeredProjects' | 'snapshot' | 'sessionsList' | 'sessionsSearch' | 'sessionOpened' | 'sessionSteer' | 'sessionUnread' | 'sessionTasks' | 'sessionTaskStop' | 'teamFindings' | 'teamFindingsDecide' | 'teamCheckPreview' | 'teamCheckRetry' | 'leadSteer' | 'sessionRename' | 'sessionArchive' | 'sessionPin' | 'sessionDelete' | 'teamStart' | 'teamFlows' | 'teamPreview' | 'teamReceipt' | 'teamRunRead' | 'teamChanges' | 'teamStop' | 'sessionStart' | 'agentModels' | 'sessionSend' | 'sessionSendOnce' | 'sessionContinueInCopy' | 'sessionOption' | 'sessionModel' | 'sessionQueue' | 'stop' | 'threadReadForPhone' | 'sessionChanges' | 'threadPhotos' | 'approvalDecide' | 'questionAnswer' | 'teamWrap'>
   /** Plugins' cards for the phone: the list, a card, a piece of its media, a press and an answer (`phone-cards.ts`). */
   readonly commands: Pick<import('@harnessdesk/cordis-host').CommandConsent, 'run' | 'answer'>
   readonly phoneCards: Pick<import('../phone-cards.js').PhoneCards, 'list' | 'read' | 'media' | 'press' | 'answer'>
