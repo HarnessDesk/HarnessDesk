@@ -18,8 +18,8 @@ export const shouldConfirmQuit = ({ working, answered = false, fromSignal = fals
 
 /**
  * The message box for a quit over `working` conversations; button 0 quits, button 1 stays. Replies that wait behind a
- * turn are kept, so only one on its way to the agent can be lost. `starting` of them are new chats whose first message
- * has not left yet. Where the desk has `kept` it, that message waits in the Inbox.
+ * turn are kept, so it names only one on its way to the agent. `starting` of them are new chats whose first message has
+ * not left yet. Where the desk has `kept` it, that message waits in the Inbox.
  */
 export const quitPrompt = (working, starting = 0, kept = true) => {
   const one = working === 1, only = starting > 0 && starting >= working, stops = `Quitting stops ${one ? 'it' : 'them'}`

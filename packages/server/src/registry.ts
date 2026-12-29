@@ -1075,8 +1075,10 @@ export class SessionRegistry {
       this.#detached?.(record, previous)
       // A detached session has no turn to wait for, so nothing would ever
       // drain the queue. Hold it rather than dropping it: the agent came back
-      // once already, and the user's words are the thing worth keeping.
-      this.pauseQueue(record, 'The agent stopped. Send this when it is back.')
+      // once already, and the user's words are the thing worth keeping. One
+      // held before keeps its reason: an agent says it is starting on every
+      // start, and that is not why a Stop or a quit held it.
+      if (record.queue.status === 'waiting') this.pauseQueue(record, 'The agent stopped. Send this when it is back.')
       if (record.queue.status === 'paused') held.push(record)
     }
     return held

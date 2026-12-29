@@ -46,7 +46,7 @@ real keystrokes and mouse clicks.
 | The turn **fails** — a limit, a crash | The same hold, carrying the backend's own reason |
 | A message sent **straight out** is refused | Replies queued behind it are held with the agent's reason until you let them go. Replies that were already waiting before it still go, each at its usual time. |
 | A queued send begins but its confirmation is lost | A Lead follow-up leaves the queue. The conversation keeps its words and attachment names so you can check before sending it again. The chat waits for you, and any other queued messages stay held. Your own message goes back into the held queue. |
-| The agent goes down | Held, not dropped |
+| The agent goes down | Held, not dropped. A queue that was held before keeps its own reason |
 | You **deny** a request **with a reason** | Where the agent can steer, the reason joins the running turn at once. Otherwise it goes next, even if the refusal ended the turn. It goes past a hold while the other replies stay held. A Stop you press before delivery holds the reason too. |
 
 ### While it waits
@@ -163,6 +163,8 @@ person, so it can wait across a restart too. An orderly end of the host therefor
 holds what waits, as Stop does, before it cuts the running turns. Only a person's
 own replies are kept: a message with a Team's or the Lead's admission belongs to
 the process that gave it, and one already handed to the agent may have arrived.
+One picked up and not yet handed over is put back first, and from then on the
+host hands nothing over.
 Composer drafts and refused messages use a
 separate, tab-scoped `sessionStorage` mirror: they survive a window reload but
 are cleared when the app window closes. Text and path-based chips are mirrored;

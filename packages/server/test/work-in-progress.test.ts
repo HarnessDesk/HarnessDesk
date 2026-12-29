@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 
-import { recordDeskInput, turnId } from '@harnessdesk/protocol'
+import { recordDeskInput, turnId, type AgentSession } from '@harnessdesk/protocol'
 
 import { Logger } from '../src/log.js'
 import { evidenceDesk } from './fixtures/evidence-desk.js'
@@ -210,8 +210,9 @@ test('a paused reply lets the desk quit and survives the next start', async t =>
 })
 
 /** A chat at work with these replies behind it, on a desk of its own. */
-const waitingBehind = async (replies: readonly { readonly text: string; readonly sendAt?: number }[], options: Parameters<typeof start>[0] = {}) => {
-  const runtime = new FakeRuntime()
+const waitingBehind = async (replies: readonly { readonly text: string; readonly sendAt?: number }[], options: Parameters<typeof start>[0] = {}, able: { readonly steer?: boolean } = {}) => {
+  const runtime = new FakeRuntime(), info = runtime.info
+  Object.defineProperty(runtime, 'info', { value: { ...info, capabilities: { ...info.capabilities, ...able } } })
   runtime.onSend = () => {}
   const desk = await start({ catalogRefreshMs: 0, ...options }, undefined, runtime)
   const session = await desk.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: desk.stateDir } })
@@ -221,11 +222,13 @@ const waitingBehind = async (replies: readonly { readonly text: string; readonly
   return { desk, address, record: desk.host.registry.get(FAKE_RUNTIME_ID, session.id)! }
 }
 
-/** The same home, opened again: what waits there, and what went to the agent. */
+/** The same home, opened again with an agent that says it starts, as real ones do: what waits there, and what went to it. */
 const openAgain = async (stateDir: string, address: { readonly sessionId: string }) => {
   const sent: string[] = [], runtime = new FakeRuntime()
   runtime.onSend = (live, words) => { sent.push(words); live.finish() }
   const desk = await start({ catalogRefreshMs: 0 }, stateDir, runtime)
+  const ready = runtime.health()
+  runtime.setHealth({ state: 'starting' }); runtime.setHealth(ready)
   const queue = () => desk.host.registry.queues().find(one => String(one.sessionId) === String(address.sessionId))?.queue
   return { desk, sent, queue, words: () => (queue()?.messages ?? []).map(({ input }) => input.map(part => part.type === 'text' ? part.text : '').join('')) }
 }
@@ -266,6 +269,58 @@ test('a reply already handed to the agent as the desk quits is not kept a second
   const again = await openAgain(desk.stateDir, address)
   current = again.desk
   assert.deepEqual([again.queue()?.status, again.words()], ['paused', ['behind it']])
+})
+
+/** What is handed to this chat's agent from here on. */
+const handed = (live: AgentSession): string[] => {
+  const words: string[] = [], send = live.send.bind(live)
+  live.send = (input, options) => { words.push(input.map(part => part.type === 'text' ? part.text : '').join('')); return send(input, options) }
+  return words
+}
+
+test('a reply picked up as the desk quits, and not yet with the agent, is kept with the rest', async t => {
+  const { desk, address, record } = await waitingBehind([{ text: 'next' }, { text: 'after it' }])
+  let current = desk
+  t.after(() => stop(current))
+  await desk.server.close()
+  const given = handed(record.live!)
+  ;(record.live as FakeSession).finish()
+  assert.deepEqual([record.queue.messages.map(message => message.state), given], [['sending', 'queued'], []])
+  await desk.host.dispose()
+  await new Promise(resolve => setTimeout(resolve, 50))
+  assert.deepEqual(given, [], 'nor does it go once the desk has ended')
+  const again = await openAgain(desk.stateDir, address)
+  current = again.desk
+  assert.deepEqual([again.queue()?.status, again.queue()?.reason, again.words(), again.sent], ['paused', 'Stopped when HarnessDesk quit.', ['next', 'after it'], []])
+})
+
+test('Send now that is still stopping the turn as the desk quits hands nothing over, and keeps the reply', async t => {
+  const { desk, address, record } = await waitingBehind([{ text: 'urgent' }, { text: 'after it' }], {}, { steer: false })
+  let current = desk, stopped!: () => void
+  t.after(() => stop(current))
+  const given = handed(record.live!)
+  const stopping = new Promise<void>(reached => { record.live!.interrupt = () => { reached(); return new Promise<void>(done => { stopped = done }) } })
+  const now = desk.host.call('turn/queue/now', { ...address, id: record.queue.messages[0]!.id }).catch(() => {})
+  await stopping
+  await desk.server.close()
+  const ending = desk.host.dispose()
+  stopped(); await now; await ending
+  assert.deepEqual(given, [])
+  const again = await openAgain(desk.stateDir, address)
+  current = again.desk
+  assert.deepEqual([again.queue()?.status, again.words(), again.sent], ['paused', ['urgent', 'after it'], []])
+})
+
+test('the reason after a quit is not that of a message still timed for later', async t => {
+  const { desk, address, record } = await waitingBehind([{ text: 'then this' }, { text: 'for later', sendAt: Date.now() + 60_000 }])
+  let current = desk
+  t.after(() => stop(current))
+  const later = record.queue.messages[1]!.id
+  desk.host.registry.holdBehind(record, id => id === later, 'It was stopped in the archive.')
+  await halt(desk)
+  const again = await openAgain(desk.stateDir, address)
+  current = again.desk
+  assert.deepEqual([again.queue()?.reason, again.words()], ['Stopped when HarnessDesk quit.', ['then this', 'for later']])
 })
 
 test('a message set for later goes with the desk, and one kept beside a waiting reply does not go by itself', async t => {

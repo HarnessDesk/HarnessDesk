@@ -5360,15 +5360,23 @@ export class Host {
 
   /**
    * A quit holds the person's replies that wait behind a turn, as their Stop does: a held reply is saved (`onQueueChanged`),
-   * comes back with its chat and goes only when they say so. Asked first, while a change to a queue is still heard. Where
-   * the agent refused a message, its reason stays: it says more than the quit does. One write for all of them, so a busy
+   * comes back with its chat and goes only when they say so. Asked first, while a change to a queue is still heard. A reply
+   * picked up and not yet with the agent waits again: once this desk is disposed, nothing more is handed over. Where the
+   * agent refused a message, its reason stays: it says more than the quit does. One write for all of them, so a busy
    * database holds the quit up once, and one that fails never stops it.
    */
   #keepWaitingReplies(): void {
-    const waiting = this.registry.all().filter(record => record.queue.status === 'waiting' && hasDueQueued(record))
-    if (waiting.length === 0) return
-    try { this.#sessionIndex.together(() => { for (const record of waiting) this.registry.pauseQueue(record, record.queue.messages.find(one => one.held)?.held ?? QUIT_HELD) }) }
-    catch (error) { this.#logger.warn('the replies still waiting could not be saved', { error: String(error) }) }
+    const now = Date.now(), records = this.registry.all().filter(record => record.queue.messages.length > 0)
+    if (records.length === 0) return
+    try {
+      this.#sessionIndex.together(() => {
+        for (const record of records) {
+          for (const { id, state } of record.queue.messages) if (state === 'sending' && !this.#handedOver.has(id)) this.#restoreWaitingReply(record, id)
+          const due = record.queue.messages.filter(one => one.state === 'queued' && isDueQueued(one, now))
+          if (record.queue.status === 'waiting' && due.length > 0) this.registry.pauseQueue(record, due.find(one => one.held)?.held ?? QUIT_HELD)
+        }
+      })
+    } catch (error) { this.#logger.warn('the replies still waiting could not be saved', { error: String(error) }) }
   }
 
   /**
@@ -15291,6 +15299,9 @@ export class Host {
 
   readonly #queuedNow = new WeakMap<SessionRecord, QueuedNow>()
 
+  /** Waiting messages the agent may have by now: handed over, and its answer still out. */
+  readonly #handedOver = new Set<string>()
+
   /** Refusals' reasons still to go, oldest first. They go past a hold on the queue, until the person presses Stop. */
   readonly #reasonsNext = new WeakMap<SessionRecord, readonly string[]>()
 
@@ -15418,7 +15429,7 @@ export class Host {
 
   async #steerQueued(record: SessionRecord, id: string, heldByStop?: () => boolean): Promise<void> {
     const stop = this.#queueStops.get(record)
-    const held = (): boolean => !!heldByStop?.() || this.#queueStops.get(record) !== stop
+    const held = (): boolean => this.#disposed || !!heldByStop?.() || this.#queueStops.get(record) !== stop
     if (heldByStop) this.registry.moveQueued(record, id, 0)
     // Marked as going before the await, so a drain the turn's end starts
     // meanwhile leaves it alone. A refused steer keeps its place and time.
@@ -15436,6 +15447,7 @@ export class Host {
           if (held()) throw new Error(STOPPED_TURN)
           this.registry.queuedHold(record, id)?.(true)
           dispatched = true
+          this.#handedOver.add(id)
           await live.steer(sending.input, { joinOnly: true })
           steered = true
         }
@@ -15458,6 +15470,7 @@ export class Host {
       void this.#drain(record)
       throw error
     } finally {
+      this.#handedOver.delete(id)
       // If recording the person's words failed after delivery, they still went to the agent.
       if (steered) {
         this.registry.cancelQueued(record, id)
@@ -15509,7 +15522,7 @@ export class Host {
     let accepted: TurnId | undefined
     let explicitRefusal: string | null = null
     const stop = this.#queueStops.get(record)
-    const stopped = (): boolean => this.#queueStops.get(record) !== stop
+    const stopped = (): boolean => this.#disposed || this.#queueStops.get(record) !== stop
     const canSend = (): boolean => {
       const { status, messages } = record.queue
       if (this.#turnInFlight(record) || messages.some(message => message.state === 'sending')) return false
@@ -15517,7 +15530,7 @@ export class Host {
       if (now && !now.ready) return false
       return this.#priorityReply(record) !== undefined || (status !== 'paused' && messages.some(message => isDueQueued(message, Date.now())))
     }
-    if (this.#draining.has(key) || !canSend()) return
+    if (this.#disposed || this.#draining.has(key) || !canSend()) return
     // The lock goes on before the first await, or two drains triggered in
     // the same breath — a flush and a turn ending, say — both pass the check
     // above while the first is still waiting for a live conversation, and
@@ -15589,6 +15602,7 @@ export class Host {
           const pending = this.#markSendPending(record, true)
           releaseSend = pending.release
           sendStarted = true
+          this.#handedOver.add(sending.id)
           const turn = await this.#sendWithPersonMarker(record, current, sending.input, this.registry.queuedPersonSeat(record, sending.id) ?? null, handoff)
           accepted = turn
           pending.accepted(turn)
@@ -15658,6 +15672,7 @@ export class Host {
         this.#pushQueue(record)
         this.#queuedDeliveryNotice(record, describeError(error))
       } finally {
+        this.#handedOver.delete(sending.id)
         if (explicit && !reconsider && this.#queuedNow.get(record) === request) this.#queuedNow.delete(record)
         if (isReason && reconsider) this.#reasonGoesNext(record, sending.id)
       }
