@@ -3,7 +3,7 @@ import { availableParallelism } from 'node:os'
 import { join, resolve, relative, sep } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { findOption, SessionFolderGoneError, type AgentSession, type CeilingControl } from '@harnessdesk/protocol'
-import type { HostParams, HostResult, RunsUnseen, RuntimeId, SessionBranches, SessionId, SessionReopenFolder, StorageCandidate, StorageKeptWorktree, Worktree, WorktreeChanges, WorktreeCommit } from '@harnessdesk/protocol'
+import type { HostParams, HostResult, RunsUnseen, RuntimeId, SessionBranches, SessionId, SessionReopenFolder, StorageCandidate, StorageCleanupPreview, StorageKeptWorktree, Worktree, WorktreeChanges, WorktreeCommit } from '@harnessdesk/protocol'
 import { SessionIndex, type TestCheckout, type IndexedWorktree, type SessionWorktreeRecord } from './session-index.js'
 import { assertOwnWorktree, clearHalfRestored, createDetached, testCommitOf, changesWithCommits, commitsOnlyAt, list, looseCommitAt, remove, restore, repositoryRoot, samePath, shellCheckoutIdentity, worktreeEntryPath, worktreeMark, markWorktree, branchExists, deleteSessionBranch, sessionBranchFacts, type WorktreeClaim } from './worktree.js'
 import { holdCeiling } from './ceilings/hold.js'
@@ -15,7 +15,7 @@ import { canonicalPath, pathWithin, worktreePathKey } from './path-identity.js'
 import type { RunsHere } from './still-running.js'
 import { access, lstat, realpath, stat } from './plain-fs.js'
 import { worstFirst } from './worktree-output.js'
-import { HistoryUnread, worktreeEntryOf, type Checkout } from './worktree-entry.js'
+import { worktreeEntryOf, type Checkout } from './worktree-entry.js'
 import { assertNoOtherDisk } from './worktree-mounts.js'
 import { putBackAside, setAsideOf, WorktreeAsideError } from './worktree-removal.js'
 
@@ -445,28 +445,31 @@ export class SessionWorktrees {
   cleanupPreview(params: HostParams<'storage/cleanupPreview'>): Promise<HostResult<'storage/cleanupPreview'>> {
     return this.#serial(async () => {
       const candidates: StorageCandidate[] = [], inventories = new Map<string, { key: string; clean: boolean; bytes: number }>()
+      const kept: NonNullable<StorageCleanupPreview['kept']>[number][] = []
       await Promise.all(this.#inactive(params).map(row => this.#looks(async () => {
         // Another folder at its path is not this conversation's to offer.
         if (!await assertOwnWorktree(row.path, this.#claim(row)).then(() => true, () => false)) return
-        // Inventory read failure aborts the preview; it never means clean.
-        // Taken first: whatever changes while the rest is read no longer fits it at the removal.
-        const key = await worktreeKey(row.path).catch((error: unknown) => { if (error instanceof HistoryUnread) return null; throw error })
-        // Nobody can be told which commits would go, so it is not offered.
-        if (key === null) return
-        const [pending, bytes] = await Promise.all([changesWithCommits(row.path), diskBytes(row.path)])
-        const clean = isClean(pending)
-        inventories.set(row.path, { key, clean, bytes })
-        candidates.push({ runtime: row.runtime, sessionId: row.id, title: row.title,
-          path: row.path, bytes, changes: pending, clean })
+        const { runtime, id: sessionId, title, path } = row
+        // What cannot be told is never offered, and holds up none of the others.
+        try {
+          // Taken first: whatever changes while the rest is read no longer fits it at the removal.
+          const { contents, key } = await worktreeLook(path)
+          if (contents.holds === 'unknown') throw new Error(`It could not be checked, because ${contents.reason}.`)
+          const [pending, bytes] = await Promise.all([changesWithCommits(path), diskBytes(path)])
+          const clean = isClean(pending)
+          inventories.set(path, { key, clean, bytes })
+          candidates.push({ runtime, sessionId, title, path, bytes, changes: pending, clean })
+        } catch (error) { kept.push({ runtime, sessionId, title, path, reason: error instanceof Error ? error.message : String(error) }) }
       })))
-      candidates.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
+      const byPath = (a: { path: string }, b: { path: string }): number => a.path < b.path ? -1 : a.path > b.path ? 1 : 0
+      candidates.sort(byPath); kept.sort(byPath)
       const hash = createHash('sha256').update(randomUUID())
       for (const [path, inventory] of [...inventories].sort(([a], [b]) => a < b ? -1 : 1)) if (!inventory.clean) hash.update(JSON.stringify([path, inventory.key]))
       const inventoryToken = hash.digest('hex')
       // A token is a host-held confirmation, never an inventory supplied by a client.
       while (this.#cleanups.size >= 20) this.#cleanups.delete(this.#cleanups.keys().next().value!)
       this.#cleanups.set(inventoryToken, { days: params.olderThanDays, at: Date.now(), inventories })
-      return { candidates, cleanBytes: candidates.filter(row => row.clean).reduce((sum, row) => sum + row.bytes, 0), inventoryToken }
+      return { candidates, kept, cleanBytes: candidates.filter(row => row.clean).reduce((sum, row) => sum + row.bytes, 0), inventoryToken }
     })
   }
 

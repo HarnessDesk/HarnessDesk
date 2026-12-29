@@ -705,6 +705,8 @@ export interface StorageCandidate extends StorageConversation {
 }
 export interface StorageCleanupPreview {
   readonly candidates: readonly StorageCandidate[]
+  /** Those that cannot be offered, each with the reason in a sentence. A desk from before 0.8.0 names none. */
+  readonly kept?: readonly (StorageConversation & { readonly title: string | null; readonly path: string; readonly reason: string })[]
   readonly cleanBytes: number
   readonly inventoryToken: string
 }
