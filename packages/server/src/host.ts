@@ -1,6 +1,6 @@
 import { pendingFlowCards, seatsBlockedByHand } from '@harnessdesk/client/views'
 import { QuietRuns, type QuietRunClock } from './quiet-runs.js'
-import { CLOSED_CUT_MESSAGE, cutTurn, QUIT_HELD } from './cut-turn.js'
+import { CLOSED_CUT_MESSAGE, cutTurn, endedUnfinished, QUIT_HELD } from './cut-turn.js'
 import { ConsultAuthorityStore } from './consult-authority-store.js'
 import { LeadLifetime } from './lead/lifetime.js'
 import type { ComputerControl } from './computer-control.js'
@@ -5896,7 +5896,7 @@ export class Host {
         if (at <= 0) return false
         const runtime = runtimeId(id.slice(0, at)), session = makeSessionId(id.slice(at + 1))
         const held = this.registry.get(runtime, session)
-        return held ? held.session.turns.at(-1)?.status === 'interrupted' : this.#transcripts.lastTurnStopped(runtime, session)
+        return held ? endedUnfinished(held.session.turns.at(-1)) : this.#transcripts.lastTurnStopped(runtime, session)
       },
       memory: async () => (await this.#leadMemory()).entries(),
       settings: async () => (await this.#leadAutonomy?.view())?.changes ?? [],
@@ -6018,7 +6018,7 @@ export class Host {
         const queuePaused = held?.queue.status === 'paused'
         return { approvalWaiting: (held?.approvals.size ?? 0) > 0, failed: held?.session.status.type === 'error', queuePaused, unconfirmedSend: held?.queue.unconfirmedSend === true, queued: held !== undefined && hasDueQueued(held), running: (held?.running.size ?? 0) > 0, subagents: held !== undefined && subagentsOutlastTurn(held.session), waiting: (held?.approvals.size ?? 0) > 0 || queuePaused,
           // A chat the host no longer holds, after a restart, keeps the stop its kept transcript ended on.
-          stopped: held ? held.session.turns.at(-1)?.status === 'interrupted' : this.#transcripts.lastTurnStopped(runtime, id),
+          stopped: held ? endedUnfinished(held.session.turns.at(-1)) : this.#transcripts.lastTurnStopped(runtime, id),
           // The latest turn, so the work ledger matches a stop to the turn it was for.
           ...(held?.session.turns.at(-1)?.id ? { turn: String(held.session.turns.at(-1)!.id) } : {}) }
       },

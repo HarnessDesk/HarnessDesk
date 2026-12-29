@@ -62,8 +62,11 @@ interface StoredDrafts {
 /** Where drafts outlive the window: its own storage goes with it, so the desk keeps them (`app/unsent/*`). */
 export interface DeskDrafts {
   read(): Promise<readonly UnsentMessage[]>
-  /** What one box holds now, or null for nothing. False when it is too long to be kept. */
-  keep(key: string, draft: UnsentMessage['draft'] | null): Promise<boolean>
+  /**
+   * What one box holds now, or null for nothing. `again` for words that did not change here since the desk had them:
+   * another window can have sent them. False when it is too long to be kept.
+   */
+  keep(key: string, draft: UnsentMessage['draft'] | null, again: boolean): Promise<boolean>
 }
 
 interface StorageLike {
@@ -189,6 +192,8 @@ export class Drafts {
   #desk: DeskDrafts | null = null
   /** What the desk holds of each box, as text; null until it has said so. What differs from it is told. */
   #told: Map<string, string> | null = null
+  /** What was in a box when this window was loaded, or when the desk last went away: told as it is, it is told again. */
+  readonly #older: Map<string, string>
   /** The boxes this window's own storage had: a reload, which knows them better than the desk. */
   readonly #mirrored: ReadonlySet<SessionKey>
   readonly #adoptedListeners = new Set<() => void>()
@@ -205,6 +210,7 @@ export class Drafts {
     this.#onTooLong = options.onTooLong
     this.#read()
     this.#mirrored = new Set(this.#entries.keys())
+    this.#older = new Map(Object.entries(this.#serialized()).map(([key, draft]) => [key, JSON.stringify(draft)]))
     const unassigned = this.live(LEGACY_NEW_SESSION_DRAFT_KEY)
     if (unassigned) {
       this.addRecoverable(UNSCOPED_RECOVERY_KEY, {
@@ -306,6 +312,7 @@ export class Drafts {
     const before = this.#told
     this.#desk = desk
     this.#told = null
+    for (const [key, text] of before ?? []) this.#older.set(key, text)
     let kept: readonly UnsentMessage[]
     try { kept = await desk.read() } catch (error) {
       if (this.#desk === desk && !this.#told) this.#told = before
@@ -346,8 +353,10 @@ export class Drafts {
       if (text === before) continue
       const hold = (value: string | undefined): void => { if (value === undefined) told.delete(key); else told.set(key, value) }
       hold(text)
-      desk.keep(key, draft ? { ...draft } : null).then(
-        (kept) => { if (!kept) this.#onTooLong?.() },
+      const again = text !== undefined && this.#older.get(key) === text
+      if (!again) this.#older.delete(key)
+      desk.keep(key, draft ? { ...draft } : null, again).then(
+        (kept) => { this.#older.delete(key); if (!kept) this.#onTooLong?.() },
         () => { if (told.get(key) === text) hold(before) },
       )
     }

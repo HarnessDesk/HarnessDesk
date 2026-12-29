@@ -59,7 +59,8 @@ owner can read the file, and they are out of it as soon as they are sent or
 cleared, or their chat is deleted. File and context chips stay with the words;
 of a pasted image only the note that it was there. One box is kept up to
 200,000 characters and all together up to 2,000,000, the ones left alone longest
-going first, and nothing longer than 30 days after its last change. The file is
+going first, and nothing longer than 30 days after its last change. One that
+grows too long is not kept at all, its older version included. The file is
 in no backup the desk makes and is sent nowhere. A phone, a paired browser, the
 command line and an assistant cannot ask for it, and the log never quotes it. A
 desk ended in the middle of writing it can leave a temporary copy beside it.

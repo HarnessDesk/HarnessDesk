@@ -27,11 +27,13 @@ let desk: Map<string, UnsentMessage['draft']>
 /** Holds the desk's answer about what it kept back until it is let go. */
 let slow: Promise<void> | null
 let down: boolean
+/** The boxes the desk let go of, as the host remembers them. */
+let gone: Set<string>
 let windows: Root[]
 
 beforeEach(() => {
   sessionStorage.clear()
-  desk = new Map(); slow = null; down = false; windows = []
+  desk = new Map(); slow = null; down = false; gone = new Set(); windows = []
 })
 afterEach(() => {
   for (const root of windows) act(() => root.unmount())
@@ -44,13 +46,15 @@ const handlers = (store: AppStore) => (store.transport as unknown as { handlers:
 const settle = (ms = 0) => act(async () => { await new Promise(resolve => setTimeout(resolve, ms)) })
 
 /** A window as the app opens one: nothing of its own in storage. */
-const open = async (): Promise<AppStore> => {
+const open = async (before = () => {}): Promise<AppStore> => {
   sessionStorage.clear()
+  before()
   const store = new AppStore('ws://localhost:0/')
-  vi.spyOn(store.transport, 'request').mockImplementation((async (method: string, params: { key: string; draft: UnsentMessage['draft'] | null }) => {
+  vi.spyOn(store.transport, 'request').mockImplementation((async (method: string, params: { key: string; draft: UnsentMessage['draft'] | null; again?: true }) => {
     if (down) throw new Error('The connection closed.')
     if (method === 'app/unsent/get') { const kept = [...desk].map(([key, draft]) => ({ key, draft })); await slow; return kept }
-    if (method === 'app/unsent/keep') { if (params.draft) desk.set(params.key, JSON.parse(JSON.stringify(params.draft))); else desk.delete(params.key); return { kept: true } }
+    if (method === 'app/unsent/keep' && params.again && gone.has(params.key)) return { kept: false, gone: true }
+    if (method === 'app/unsent/keep') { gone[params.draft ? 'delete' : 'add'](params.key); if (params.draft) desk.set(params.key, JSON.parse(JSON.stringify(params.draft))); else desk.delete(params.key); return { kept: true } }
     return []
   }) as never)
   Object.assign(store.getSnapshot(), {
@@ -140,6 +144,41 @@ it('words sent while the desk was away do not come back', async () => {
   handlers(store).onStatus('open')
   await settle()
   expect([store.drafts.live(one), desk.size]).toEqual([null, 0])
+})
+
+it('words another window sent do not come back from this one, and what is written here next is kept', async () => {
+  const first = await open()
+  first.drafts.setLive(one, { text: 'sent there', attachments: [] })
+  await settle(300)
+  const store = await open(), notice = vi.spyOn(store, 'infoNotice')
+  expect(store.drafts.live(one)?.text).toBe('sent there')
+  first.drafts.setLive(one, { text: '', attachments: [] })
+  await settle()
+  for (let times = 0; times < 2; times += 1) {
+    handlers(store).onStatus('reconnecting')
+    handlers(store).onStatus('open')
+    await settle()
+    expect(desk.size).toBe(0)
+  }
+  expect(notice).not.toHaveBeenCalled()
+  store.drafts.setLive(one, { text: 'sent there, and more', attachments: [] })
+  await settle(300)
+  expect(desk.get(one)).toMatchObject({ live: { text: 'sent there, and more' } })
+})
+
+it('a window that was loaded again does not bring back what another one sent', async () => {
+  const first = await open()
+  first.drafts.setLive(one, { text: 'sent there', attachments: [] })
+  await settle(300)
+  first.drafts.setLive(one, { text: '', attachments: [] })
+  await settle()
+  const kept = JSON.stringify({ [one]: { live: { text: 'sent there', attachments: [] }, recoverable: [] } })
+  const store = await open(() => sessionStorage.setItem('harnessdesk:drafts:v1', kept))
+  expect([store.drafts.live(one)?.text, desk.size]).toEqual(['sent there', 0])
+  store.drafts.setLive(one, { text: '', attachments: [] })
+  store.drafts.setLive(one, { text: 'sent there', attachments: [] })
+  await settle(300)
+  expect(desk.get(one)).toMatchObject({ live: { text: 'sent there' } })
 })
 
 it('what was written in New Team is there after a quit, and gone once New Team lets it go', async () => {

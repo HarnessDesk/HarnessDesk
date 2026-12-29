@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 
+import { agentClosedMessage } from '@harnessdesk/protocol'
+
 import type { FakeRuntime, FakeSession } from './fixtures/fake-runtime.js'
 import { claimed, desk, execution, scopeOf, start, whenChanged } from './fixtures/flow-host-evidence.js'
 
@@ -79,7 +81,7 @@ test('a seat whose turn ends gets its card back once for that end, and again for
 const crash = (runtime: FakeRuntime, told: 'each' | 'health'): void => {
   const open = [...runtime.sessions.values()].map((one) => one.id)
   runtime.sessions.clear()
-  if (told === 'each') for (const sessionId of open) runtime.emit({ type: 'session/detached', sessionId })
+  if (told === 'each') for (const sessionId of open) runtime.emit({ type: 'session/detached', sessionId, ended: { message: agentClosedMessage('Fake'), at: Date.now() } })
   runtime.setHealth({ state: 'unavailable', reason: 'crashed', message: 'The agent exited.' })
 }
 

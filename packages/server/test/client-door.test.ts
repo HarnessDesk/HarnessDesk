@@ -1253,6 +1253,24 @@ test('the plugin reload door answers the command line only, never an assistant',
   assert.match(answer.result.message, /Reload from the command line is off/)
 })
 
+test('what a person wrote and did not send is the window’s: the command line and an assistant are refused it', async t => {
+  const { h, door } = await rig(t)
+  await h.host.call('app/unsent/keep', { key: 'a', draft: { live: { text: 'half a sentence' }, recoverable: [] } })
+  const client = await Peer.open(door.socketPath), tool = await Peer.open(door.socketPath)
+  t.after(() => { client.socket.close(); tool.socket.close() })
+  const hello = await client.hello()
+  await allowAssistant(h.host, tool, { start: true })
+  for (const [method, params] of [['app/unsent/get', {}], ['app/unsent/keep', { key: 'a', draft: null }]] as const) {
+    assert.ok(!hello.result.methods.includes(method))
+    for (const peer of [client, tool]) {
+      const answer = await peer.call(method, params)
+      assert.equal(answer.error.code, 'notOnClientSurface')
+      assert.doesNotMatch(JSON.stringify(answer), /half a sentence/)
+    }
+  }
+  assert.equal((await h.host.call('app/unsent/get', {})).length, 1)
+})
+
 test('a client cannot use a brief to bypass the start policy or send into an arbitrary chat', async t => {
   const { h, door, home } = await rig(t)
   const client = await Peer.open(door.socketPath)

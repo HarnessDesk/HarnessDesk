@@ -133,10 +133,11 @@ export const cutOverlay = (kept: Turn, savedAt: number | null, running: boolean)
 const SETTLE_MS = 800
 /**
  * An answer being written has no such pause, so it is saved this long after its first unsaved word at the latest: a
- * desk that is killed has what was on screen until then. A long conversation takes longer to save, so the wait is
- * also ten times what its last save took.
+ * desk that is killed has what was on screen until then. A save holds up everything else the host does, so a slow one
+ * waits ten times what its last save took, and never longer than the second number.
  */
-const RUNNING_MS = 2_000
+const RUNNING_MS = 2_000, RUNNING_MAX_MS = 30_000
+export const saveWait = (took = 0): number => Math.min(RUNNING_MAX_MS, Math.max(RUNNING_MS, 10 * took))
 
 /** A backup is incomplete if the conversation database could not be read. */
 const unexported = (error: unknown): Error =>
@@ -281,6 +282,8 @@ export class TranscriptStore {
   /** By when a conversation that never pauses is saved, and how long its last save took. */
   readonly #saveBy = new Map<string, number>()
   readonly #saveTook = new Map<string, number>()
+  /** One conversation's save at a time, so that several answers at once do not hold the host up for all of theirs together. */
+  #saving: Promise<void> = Promise.resolve()
   readonly #generationConflicts = new Map<string, { owner: object; capture: PendingTranscript }>()
   readonly #writes = new Map<string, Promise<boolean>>()
   readonly #settling = new Map<string, Promise<void>>()
@@ -578,13 +581,17 @@ export class TranscriptStore {
     }
     const pending = this.#pending.get(key)
     if (pending) clearTimeout(pending.timer)
-    const now = Date.now(), saveBy = this.#saveBy.get(key) ?? now + Math.max(RUNNING_MS, 10 * (this.#saveTook.get(key) ?? 0))
+    const now = Date.now(), saveBy = this.#saveBy.get(key) ?? now + saveWait(this.#saveTook.get(key))
     this.#saveBy.set(key, saveBy)
     const timer = setTimeout(() => {
       this.#saveBy.delete(key)
-      if (this.#protectedWrites.has(key)) return
-      const began = Date.now()
-      void this.#settle(session.runtime, session.id).catch(() => {}).finally(() => this.#saveTook.set(key, Date.now() - began))
+      this.#saving = this.#saving.then(async () => {
+        if (this.#protectedWrites.has(key)) return
+        const began = Date.now()
+        await this.#settle(session.runtime, session.id).catch(() => {})
+        this.#saveTook.set(key, Date.now() - began)
+        await new Promise(resolve => setImmediate(resolve))
+      })
     }, options.now ? 0 : Math.min(SETTLE_MS, Math.max(0, saveBy - now)))
     this.#pending.set(key, { timer, session, insight: this.#insight.get(key) ?? [], generation: options.generation, revision: options.revision, authorityEpoch: options.authorityEpoch })
   }

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { cp, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
 import { itemId, sessionId, turnId, type AgentItem, type Session, type Turn } from '@harnessdesk/protocol'
 import { adoptNativeReplay } from '../src/adopt-replay.js'
@@ -9,6 +10,7 @@ import { CLOSED_CUT_MESSAGE, cutTurn, isCutOff, QUIT_CUT_MESSAGE } from '../src/
 import { Host } from '../src/host.js'
 import { StateStore } from '../src/state.js'
 import { TranscriptDatabase } from '../src/transcript-database.js'
+import { saveWait, TranscriptStore } from '../src/transcripts.js'
 import { FakeRuntime, FakeSession } from './fixtures/fake-runtime.js'
 import { silent } from './fixtures/harness.js'
 
@@ -253,4 +255,22 @@ for (const joins of [true, false]) test(`a desk killed while an answer is being 
   const kept = Number(/w(\d+) $/.exec(said(last))?.[1] ?? 0)
   assert.ok(kept > shown / 3, `${kept} of ${shown} words`)
   assert.deepEqual([last.status, last.error], ['failed', { code: 'interrupted', message: 'HarnessDesk closed unexpectedly. Send a message to continue.' }])
+})
+
+test('several answers saved at once leave the host a turn between them', async t => {
+  const root = await scratch(t), store = new TranscriptStore(join(root, 'transcripts'))
+  for (let n = 0; n < 4; n += 1) store.record({ ...base(), id: sessionId(`at-once-${n}`), turns: [running('t1', [ask('u1', 'go')])] }, { now: true })
+  const db = new DatabaseSync(join(root, 'sessions.sqlite'), { readOnly: true }), seen = new Set<number>()
+  const count = db.prepare("SELECT count(DISTINCT id) AS n FROM turns WHERE id LIKE 'at-once-%'")
+  for (const until = Date.now() + 20_000; !seen.has(4) && Date.now() < until;) {
+    await new Promise(resolve => setImmediate(resolve))
+    seen.add(count.get()!['n'] as number)
+  }
+  db.close()
+  assert.deepEqual([...seen].filter(n => n > 0), [1, 2, 3, 4])
+  await store.close()
+})
+
+test('an answer being written is saved after two seconds, a slow one later, and none later than thirty', () => {
+  assert.deepEqual([undefined, 40, 500, 60_000].map(saveWait), [2_000, 2_000, 5_000, 30_000])
 })

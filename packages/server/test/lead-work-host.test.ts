@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { realpath } from 'node:fs/promises'
 import test, { type TestContext } from 'node:test'
 import { LEAD_SURFACE_LINES, createLeadJournal, leadWorkCards, type LeadJournalRecord, type LeadPermissionCall, type LeadPermissionContext, type MessagesTurn } from '@harnessdesk/lead'
-import { LEAD_WORK_GROUPS, LEAD_WORK_LIMITS, parseLeadReminderSet } from '@harnessdesk/protocol'
+import { agentClosedMessage, LEAD_WORK_GROUPS, LEAD_WORK_LIMITS, parseLeadReminderSet } from '@harnessdesk/protocol'
 import { LeadControls } from '../src/lead/controls.js'
 import { LeadFileJournal } from '../src/lead/journal.js'
 import { wakeForLeadWork } from '../src/lead/work.js'
@@ -419,6 +419,13 @@ test('host: a stop through the Lead\'s door is the Lead\'s and through the phone
   const lead = await start('Fix the stalled build')
   assert.equal((await r.execute({ method: 'lead/chat/stop', params: { id: lead.id } })).outcome, 'succeeded')
   assert.equal((await settle(r, lead.item, stopped)).fact, 'Stopped: the Lead stopped its chat')
+
+  // Its agent's program ended by itself: nobody stopped it, and it finished nothing for the Lead to check.
+  const died = await start('Tidy the changelog')
+  r.runtime.sessions.delete(died.session.id)
+  r.runtime.emit({ type: 'session/detached', sessionId: died.session.id, ended: { message: agentClosedMessage('Fake'), at: Date.now() } })
+  const gone = await settle(r, died.item, stopped)
+  assert.deepEqual([gone.stage, gone.fact, gone.stoppedBy], ['stopped', 'Stopped: its chat was stopped', undefined])
 
   const phone = await start('Write the release notes')
   await r.host.call('workspace/stop', { id: phone.id })

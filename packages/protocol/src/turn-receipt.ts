@@ -125,7 +125,7 @@ const reportedStatus = (item: AgentItem): ItemStatus | undefined => {
 }
 
 /** A turn the person stopped, or one cut off when the app quit: the desk and the phone read a stop the same way. */
-export const turnWasStopped = (turn: Turn): boolean =>
+export const turnWasStopped = (turn: Pick<Turn, 'status' | 'error'>): boolean =>
   turn.status === 'interrupted' || (turn.status === 'failed' && turn.error?.code === 'interrupted')
 
 /**

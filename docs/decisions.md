@@ -8981,13 +8981,19 @@ same rule (`cutOverlay`).
 - **An answer is saved while it is written.** A save waited for a pause in the events,
   and words that keep coming leave none, so a killed app had lost the whole answer that
   was on screen. A conversation is now saved two seconds after its first unsaved change
-  at the latest, or after ten times what its last save took: a long one costs more.
+  at the latest, or after ten times what its last save took, up to thirty: a save holds
+  up everything else the host does. For the same reason one conversation's save runs at
+  a time, with room for the host's other work between two.
 - **An agent that ended by itself is named.** A dead Codex left "Stopped." under the answer,
   the word for a person's Stop, so nobody knew to look for a cause. The adapter knows an
   exit nobody asked for from one it was asked for, and says so on `session/detached`
   (`ended`: the sentence, by the agent's name on screen, and when). The turn is then cut
   like the quit's, with the same Continue: "Codex closed unexpectedly." A stop, a rest or a
   restart for an update carries no `ended`, and its turn reads as before.
+- **To the Lead both are a stop, and a quit is not.** A turn cut because its agent or the
+  app went away finished nothing, so its work is not "Finished; the Lead is checking it"
+  (`endedUnfinished`). A quit stays out, as it was: a stop drops the answer the person
+  gave before it about trying again, and nobody stopped anything by quitting.
 
 ## Words not sent are kept by the host — 2026-12-29
 
@@ -9001,6 +9007,16 @@ app opens each time on a new port, so no storage of the window's outlives it.
 - **What is typed first wins.** Kept words that arrive after somebody began to type
   in that box wait under Restore. A window that lost the desk for a moment knows
   better than the desk, so words sent meanwhile do not come back.
+- **Another window's old copy is refused.** Two windows can hold the same words. One
+  that connects again tells what the desk lacks, and says of words that did not change in
+  it that it tells them `again`. The desk refuses those for a box that was sent or cleared
+  since the desk started, or its sent words would come back after the next quit. Written
+  anew, the same words are kept.
+- **A draft that grows too long takes its older version along.** Half of it, back after a
+  quit, reads as all of it.
+- **A file that fails costs the kept words, never the box.** A damaged one is put aside and
+  a new one begun. One that cannot be read or written is said once, in the log and the
+  Inbox, and the words are kept in memory until it can.
 - **They may be a secret.** So: a file only its owner reads, written whole, with
   limits for size and age, and a clear that is written at once. A database keeps
   deleted words in its free pages, so it is not in `sessions.sqlite`.

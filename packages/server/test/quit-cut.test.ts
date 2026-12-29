@@ -67,6 +67,19 @@ test('a turn the quit cut is not a stop: nobody stopped the work, so the Lead do
   })
 })
 
+test('a turn whose agent, or whose app, closed by itself finished nothing: the Lead reads it as stopped', async () => {
+  const running = turn('t1', [item('u', 'userMessage'), item('c', 'command')], { status: 'inProgress', startedAt: T0 })
+  for (const [name, last] of Object.entries({
+    'its agent closed': cutTurn(running, T0 + 1, agentClosedMessage('Fake')), 'the app was killed, and the chat opened since': cutTurn(running, T0 + 1, CLOSED_CUT_MESSAGE),
+    'the app was killed': running, stopped: { ...running, status: 'interrupted' as const },
+  })) await withStore(async (store) => {
+    const kept = session([last])
+    store.record(kept, { now: true })
+    await store.flush()
+    assert.equal(store.lastTurnStopped(kept.runtime, kept.id), true, name)
+  })
+})
+
 test('a turn with a start and no end, left by a crash, reads as cut at the last save, not as finished', async () => {
   await withStore(async (store) => {
     const items = [item('u', 'userMessage'), item('c', 'command')]
