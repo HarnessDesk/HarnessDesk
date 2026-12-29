@@ -2743,8 +2743,45 @@ export class FlowExecutions {
       await this.#put({ ...now, state: 'running', reason: null })
       await this.#resumeOtherSeats(id, String(seat.id))
     }).catch((error: unknown) => {
+      // The stop stands with words that are over: the turn this happened in is looked at once more when it ends.
       this.#port.log('a Run could not go on after its card’s branch was put back', { run: id, card, error: error instanceof Error ? error.message : String(error) })
     })
+  }
+
+  /** What is wrong with where this card's worktree is now, and how many files of its work are not committed. Null when it is right. */
+  async #strayedNow(id: string, card: number, seat: SeatRecord): Promise<{ readonly strayed: Strayed; readonly files: number } | null> {
+    const { goal, lacked } = this.#get(id)
+    const strayed = await this.#port.strayed?.(seat, lacked?.[card]) ?? null
+    if (!strayed) return null
+    const before = this.#team.dirtyPathsBefore(goal, card)
+    return { strayed, files: before ? (await this.#uncommittedOf(goal, card, seat, before))?.length ?? 0 : 0 }
+  }
+
+  /**
+   * A turn ended on a Run that stopped because of where this card's worktree was. That is looked at again: the Run goes on
+   * once it is right, or the card is finished all the same, and until then the stop says what is so now. Inside the Run's queue.
+   */
+  async #lookAtStrayedStop(id: string, card: number | null, seat: SeatRecord): Promise<void> {
+    const run = this.#get(id)
+    if (card === null || !stoppedStrayed(run, card) || this.#continued(run)) return
+    try {
+      const finished = done(this.#team.stateFor(run.goal).intents.find((one) => one.id === card))
+      const now = finished ? null : await this.#strayedNow(id, card, seat)
+      if (now) {
+        const left = this.#get(id), next = withStrayed(left, card, now.strayed, now.files)
+        if (next.reason !== left.reason || next.lacked !== left.lacked) await this.#put(next)
+        return
+      }
+      // A folder Git cannot read says nothing about its branch.
+      if (!finished && (await this.#port.headOf(seat.checkout.cwd, null)).at === null) return
+      await this.#put({ ...this.#get(id), state: 'running', reason: null })
+      await this.#resumeOtherSeats(id, String(seat.id))
+      if (finished) await this.#advance(id)
+    } catch (error) {
+      // A Stop that waits for its turn ends the Run in its own words.
+      if (error instanceof StopPending) return
+      this.#port.log('a Run stopped for its card’s branch could not be looked at again', { run: id, card, error: error instanceof Error ? error.message : String(error) })
+    }
   }
 
   /**
@@ -6551,17 +6588,19 @@ export class FlowExecutions {
     // The conversation's history can leave memory before this work reaches the Run's queue.
     this.#orderOut(found.seat)
     const cutOff = this.#port.turnCutOff?.(found.seat) ? this.#port.lastTurn?.(found.seat) : null
-    await this.#queue.within(found.run, () => this.#reArm(found.run, found.operation, 'turn-ended',
-      cutOff && cutOff !== order?.turn ? { at: 'other' } : {}))
+    await this.#queue.within(found.run, async () => {
+      await this.#lookAtStrayedStop(found.run, found.operation.card, found.seat)
+      await this.#reArm(found.run, found.operation, 'turn-ended', cutOff && cutOff !== order?.turn ? { at: 'other' } : {})
+    })
     return true
   }
 
-  /** Find the Run whose Seat this is. Order observations can outlive a question's stall. */
-  #seated(runtime: string, sessionId: string, observeQuestionStall = false): { readonly run: string; readonly operation: FlowOperation; readonly seat: SeatRecord } | null {
+  /** Find the Run whose Seat this is. Order observations can outlive a question's stall, and a stop for a card's branch is looked at again. */
+  #seated(runtime: string, sessionId: string, observeStall = false): { readonly run: string; readonly operation: FlowOperation; readonly seat: SeatRecord } | null {
     for (const run of this.#runs.values()) {
       if (run.state !== 'running') {
-        if (!observeQuestionStall || run.state !== 'stalled' || this.#continued(run)) continue
-        if (!run.keptAnswer && !run.rounds.some(round => round.cards.some(card => run.reason === questionStall(card, QUESTION_STOP)))) continue
+        if (!observeStall || run.state !== 'stalled' || this.#continued(run)) continue
+        if (!run.keptAnswer && !run.rounds.some(round => round.cards.some(card => run.reason === questionStall(card, QUESTION_STOP) || stoppedStrayed(run, card)))) continue
       }
       for (const operation of run.operations) {
         const seat = operation.kind === 'seat' && operation.seat ? this.#port.seatOf(operation.seat) : null
@@ -6590,6 +6629,7 @@ export class FlowExecutions {
     const lost = this.#orders.get(key)
     const outstanding = this.#orderOut(found.seat)
     await this.#queue.within(found.run, async () => {
+      if (cutOff) await this.#lookAtStrayedStop(found.run, found.operation.card, found.seat)
       const turn = lost?.turn
       // The order that went with the program answers for nothing any more, unless a newer one was sent meanwhile.
       if (outstanding && this.#orders.get(key) === lost && (turn !== undefined || !this.#port.busy?.(found.seat))) {
@@ -7117,10 +7157,9 @@ export class FlowExecutions {
     }
     /* Refused for its branch in the turn that ended, and still on it: only a person can put that right now. The card
        waits for them, held or handed to them, rather than going back to a Seat that is refused again. */
-    const strayed = ended && this.#strayed.delete(`${run.goal}#${card.id}`) ? await this.#port.strayed?.(seat, this.#get(id).lacked?.[card.id]).catch(() => null) ?? null : null
-    if (strayed) {
-      const before = this.#team.dirtyPathsBefore(run.goal, card.id)
-      const files = before ? (await this.#uncommittedOf(run.goal, card.id, seat, before))?.length ?? 0 : 0
+    const away = ended && this.#strayed.delete(`${run.goal}#${card.id}`) ? await this.#strayedNow(id, card.id, seat).catch(() => null) : null
+    if (away) {
+      const { strayed, files } = away
       await this.#put(withStrayed(this.#get(id), card.id, strayed, files))
       await this.#stall(id, strayedStall(card.id, strayed, files))
       return

@@ -3045,7 +3045,10 @@ keeps the name it was made with, for good.
   lacked, and `complete_claim` refuses until they are there, also after a restart. A
   person can still finish the card by hand.
 - **The same Run then goes on.** The next commit on the right branch, or a finish with
-  nothing left to commit, puts it back to running. The stop does not advise Run
+  nothing left to commit, puts it back to running. So does a turn that ends once the
+  worktree is right: the stop would otherwise go on naming a branch it is no longer on.
+  While it is not right, each turn's end makes the stop say what is so then. A folder
+  Git cannot read changes nothing. The stop does not advise Run
   again: that starts over in a new worktree without this work.
 - **A Seat that may publish stays on the branch of its own worktree.** It was told
   that it may branch and to commit with `commit_work`, which refuses there. The

@@ -7,6 +7,7 @@ import { promisify } from 'node:util'
 
 import { flowStepOf, placeCard } from '@harnessdesk/protocol'
 
+import { ExecutionFiles } from '../src/flow-execution.js'
 import { commandIn, git, LIMIT, openDesk, settled } from './fixtures/held-card.js'
 
 /*
@@ -146,4 +147,69 @@ test('commits left behind stop the card again, and the person may finish it with
   assert.match(run().reason ?? '', /without 1 commit .*tell it to go on/)
   await host().call('team/intent', { room: goal, id: 1, action: 'done' })
   assert.equal((await board()).board.intents[0]!.state, 'done')
+})
+
+/* The stop says what was wrong when it stopped. A later turn can end without a commit or a finish, and by then that may not be so. */
+test('a turn that ends with the worktree put right takes the stop away, and the card goes on', LIMIT, async (t) => {
+  const { team } = await openDesk(t)
+  const { lane, branch, handed, endTurn, commit, run, sent, tell } = await team()
+  await handed()
+  await writeFile(join(lane, 'answer.md'), '# Answer\n')
+  await git(lane, 'switch', '-q', '-c', 'elsewhere')
+  assert.match(await commit('Answer'), /^Refused: /)
+  endTurn()
+  await settled(async () => run().state === 'stalled', 'the Run stops')
+
+  // Still on another branch, and by now a different one: the stop says the one it is on.
+  await git(lane, 'switch', '-q', '-c', 'further')
+  await tell('Have a look.')
+  endTurn()
+  await settled(async () => (run().reason ?? '').includes(`it is on further, not ${branch}`), 'the stop says where it is now')
+  assert.deepEqual([run().state, sent()], ['stalled', 1])
+
+  await git(lane, 'switch', '-q', branch)
+  await tell('Look again.')
+  endTurn()
+  await settled(async () => sent() === 2, 'the card is handed out again')
+  assert.deepEqual([run().state, run().reason], ['running', null])
+})
+
+test('a card finished while the Run could not be saved as going on opens the next step when the turn ends', LIMIT, async (t) => {
+  const { team } = await openDesk(t)
+  const { lane, branch, board, handed, endTurn, commit, finish, run, tell } = await team()
+  await handed()
+  await git(lane, 'switch', '-q', '-c', 'elsewhere')
+  await writeFile(join(lane, 'answer.md'), '# Answer\n')
+  assert.match(await commit('Answer'), /^Refused: /)
+  endTurn()
+  await settled(async () => run().state === 'stalled', 'the Run stops')
+  await git(lane, 'switch', '-q', branch)
+  await tell('Go on.')
+  const save = ExecutionFiles.prototype.save
+  const full = t.mock.method(ExecutionFiles.prototype, 'save', function (this: ExecutionFiles, ...args: Parameters<typeof save>) {
+    return args[0].state === 'running' ? Promise.reject(new Error('the disk is full')) : save.apply(this, args)
+  })
+  assert.match(await commit('Answer'), /^Committed 1 file/)
+  assert.match(await finish(), /^Completed #1/)
+  full.mock.restore()
+  assert.equal(run().state, 'stalled')
+  endTurn()
+  await settled(async () => (await board()).board.intents.length === 2, 'the next step is opened')
+  assert.deepEqual([run().state, run().reason], ['running', null])
+})
+
+test('an agent that goes away in a turn after its worktree was put right does not leave the old stop behind', LIMIT, async (t) => {
+  const { runtime, team } = await openDesk(t)
+  const { lane, branch, handed, endTurn, commit, run, tell } = await team()
+  await handed()
+  await writeFile(join(lane, 'answer.md'), '# Answer\n')
+  await git(lane, 'switch', '-q', '-c', 'elsewhere')
+  assert.match(await commit('Answer'), /^Refused: /)
+  endTurn()
+  await settled(async () => run().state === 'stalled', 'the Run stops')
+  await git(lane, 'switch', '-q', branch)
+  await tell('Go on.')
+  runtime().setHealth({ state: 'unavailable', reason: 'crashed', message: 'The agent exited.' })
+  runtime().setHealth({ state: 'ready' })
+  await settled(async () => !(run().reason ?? '').includes('it is on elsewhere'), 'the stop is looked at again')
 })
