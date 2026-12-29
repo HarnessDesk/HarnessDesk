@@ -1016,8 +1016,9 @@ export type PhoneWorkTurn =
       readonly attachments: readonly string[]
       readonly lead?: { readonly name: string }
       /**
-       * The text goes on at the desk: what is here ends at the end of a paragraph, a table or a code block. Left out
-       * for a text that is whole, and by a desk older than this field, which cut at 4,000 characters with an ellipsis.
+       * The text goes on at the desk: what is here ends at the end of a paragraph, a table or a code block, or at a line
+       * inside a long one, with a code block closed. Left out for a text that is whole, and by a desk older than this
+       * field, which cut at 4,000 characters with an ellipsis.
        */
       readonly cut?: true
     }

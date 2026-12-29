@@ -51,7 +51,9 @@ const REST_OF_LINE = /^[^\r\n]*/
  */
 const ALREADY_HIDDEN = /^…(?=$|[\r\n,;)}\]>]|["'](?:$|[\r\n,;)}\]>]))/
 
-const SECRET_NAME = /(?:^|[_-])(?:password|passwd|pass|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|authorization|bearer|credentials?)(?:[_-]|$)/i
+/** What an account or a wallet is restored with, by name. It is made of words, so its name is all that tells it from them. */
+const PHRASE_NAME = '(?:recovery|seed|back-?up|wallet|pass)[ _-]?phrases?|(?:recovery|seed|back-?up)[ _-]?words|recovery[ _-]?(?:codes?|keys?)|mnemonic'
+const SECRET_NAME = new RegExp(`(?:^|[_-])(?:password|passwd|pass|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|authorization|bearer|credentials?)(?:[_-]|$)|(?:${PHRASE_NAME})$`, 'i')
 
 // A structured key can contain punctuation where the assignment scanner starts a new word, as in db.password.
 export const phoneSecretName = (name: string): boolean => SECRET_NAME.test(
@@ -89,6 +91,7 @@ const secretValueLength = (prefix: string, rest: string, cookie: boolean): numbe
   return whole(PLAIN_VALUE.exec(rest), AFTER_PLAIN) ?? line
 }
 
+interface TextRange { readonly from: number; readonly to: number }
 type Edit = (from: number, to: number, size: number) => void
 
 /** What a pass over a text counts: the characters it looked at. A test holds each pass to a few looks a character. */
@@ -278,17 +281,83 @@ const LONG_RUN = /\b[A-Za-z0-9+/_=-]{40,}\b/g
 const withoutKnownKeys = (text: string): string => text.replace(SHORT_KEY, '…').replace(KEY, '…').replace(OAT02_KEY, '…')
 const withoutKeyShapes = (text: string): string => withoutKnownKeys(text).replace(LONG_RUN, '…')
 
-const KEY_BLOCK = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY[A-Z0-9 ]*-----/g
-/** What stands inside a private key is a key, line by line. One that is cut off before its end hides every long run after it. */
+// The label is read once and then asked what it names: two open runs around the words read a long label again from each of its letters.
+const KEY_BLOCK = /-----BEGIN ([A-Z0-9 ]*)(?=-----)/g
+/** The private keys of a text: where each opens, where the key begins, and where it ends, or -1 when it is cut off before that. */
+const keyBlocks = function* (text: string): Generator<{ readonly index: number; readonly from: number; readonly end: number }> {
+  let at = 0
+  for (const { 0: open, 1: label, index } of text.matchAll(KEY_BLOCK)) {
+    if (index < at || !label!.includes('PRIVATE KEY')) continue
+    const from = index + open.length + 5, end = text.indexOf('-----END ', from)
+    yield { index, from, end }
+    if (end < 0) return
+    at = end
+  }
+}
+/** What stands inside a private key is a key, line by line. One written on a single line stays on it, as what hides the rest of a line counts on. */
 const withoutKeyBlocks = (text: string): string => {
   let out = '', at = 0
-  for (const { 0: open, index } of text.matchAll(KEY_BLOCK)) {
-    if (index < at) continue
-    const from = index + open.length, end = text.indexOf('-----END ', from)
-    out += text.slice(at, from) + (end < 0 ? withoutKeyShapes(text.slice(from)) : '\n…\n')
-    at = end < 0 ? text.length : end
+  for (const { from, end } of keyBlocks(text)) if (end >= 0) {
+    out += text.slice(at, from) + (text.slice(from, end).includes('\n') ? '\n…\n' : '…')
+    at = end
   }
   return out + text.slice(at)
+}
+
+// The name, what may close it (a quote, a Markdown mark, a note in brackets) and the sign, where one follows.
+const PHRASE = new RegExp(`(?:${PHRASE_NAME})(["'\\\\*_\`\\] \\t]*(?:\\([^()\\r\\n]{0,40}\\)[*_ \\t]*)?[:=：][ \\t]*)?`, 'gi')
+/** A line that is only words, numbered or not, and no sentence: the lists such phrases are made from have no word of one or two letters. */
+const isWordLine = (line: string): boolean => /[a-z]{3}/i.test(line) && /^(?:[A-Za-z \t,)_>*"'`|-]|\d[.:]?)+$/.test(line) && !/\b(?:[a-z]{1,2}|the|and|are|for|not)\b/i.test(line)
+const RUN_CHAR = /[A-Za-z0-9+/_=-]/
+const lineEnd = (text: string, from: number): number => { const end = text.indexOf('\n', from); return end < 0 ? text.length : end }
+/**
+ * A recovery, seed or pass phrase is hidden by its name like any other secret, and with it the lines it goes on over or
+ * stands on under its name. Where the name is the end of a run that `keys` hides, so is what stands before it.
+ */
+const withoutPhrases = (text: string, keys: (text: string) => string, edit?: Edit): string => {
+  const line = (from: number): string => text.slice(from, lineEnd(text, from)).trimEnd()
+  let out = '', at = 0
+  for (const { 0: match, 1: sign, index } of text.matchAll(PHRASE)) {
+    if (index < at || sign === undefined) continue
+    let from = index + match.length, end = from + secretValueLength(match, text.slice(from), false)
+    let words = /\S[ ,]+\S+[ ,]+\S/.test(line(from)) && isWordLine(line(from))
+    // Nothing but marks beside the name: the phrase is the words under it, past an empty line at most.
+    if (/^[*_"'`]*$/.test(line(from))) {
+      from = lineEnd(text, from) + 1
+      if (line(from) === '') from = lineEnd(text, from) + 1
+      if (from >= text.length || !isWordLine(line(from))) continue
+      words = true
+      end = lineEnd(text, from)
+    }
+    while (words && end < text.length && isWordLine(line(end + 1))) end = lineEnd(text, end + 1)
+    let start = index, stop = index + match.length
+    while (start > at && RUN_CHAR.test(text[start - 1]!)) start--
+    while (start < index && stop < text.length && RUN_CHAR.test(text[stop]!)) stop++
+    const run = text.slice(start, stop)
+    if (start < index && keys(run) !== run) {
+      out += `${text.slice(at, start)}…`
+      edit?.(start, index, 1)
+      at = index
+    }
+    out += `${text.slice(at, from)}…`
+    edit?.(from, end, 1)
+    at = end
+  }
+  return out + text.slice(at)
+}
+
+/**
+ * The parts of prose where every long run is a key: all from a private key on that is cut off before its end, and the
+ * rest of a line that names a phrase without a sign (`my seed phrase is …`).
+ */
+const strictParts = (text: string): TextRange[] => {
+  const parts: TextRange[] = []
+  for (const { 0: match, 1: sign, index } of text.matchAll(PHRASE)) {
+    const from = index + match.length
+    if (sign === undefined && from >= (parts.at(-1)?.to ?? 0) && /[\s"'(]/.test(text[from] ?? '')) parts.push({ from, to: lineEnd(text, from) })
+  }
+  for (const { index, end } of keyBlocks(text)) if (end < 0) return [...parts.filter(part => part.to <= index), { from: index, to: text.length }]
+  return parts
 }
 
 /** For each letter, the ones that follow it in words: half of all pairs, and nearly every pair of a text (counted in `docs/` and a word list). */
@@ -305,7 +374,7 @@ const PAIRS = 16
  * more digits than half its letters, or letters that do not follow each other in words make it a key, which is what
  * anything unclear is taken for. A key made of real words cannot be told from words.
  */
-const readsAsWords = (run: string): boolean => {
+const readsAsWords = (run: string, least = PAIRS): boolean => {
   if (/^(.)\1+$/.test(run)) return true
   let letters = 0, digits = 0
   const unusual: number[] = []
@@ -317,7 +386,7 @@ const readsAsWords = (run: string): boolean => {
     const lower = word.toLowerCase()
     for (let at = 1; at < lower.length; at++) unusual.push(FOLLOWS.get(lower[at - 1]!)!.has(lower[at]!) ? 0 : 1)
   }
-  if (unusual.length < PAIRS || digits * 2 > letters) return false
+  if (unusual.length < least || digits * 2 > letters) return false
   let together = 0
   return unusual.every((one, at) => (together += one - (unusual[at - PAIRS] ?? 0)) <= 1)
 }
@@ -355,10 +424,10 @@ const withoutLinkRests = (text: string): string => text.replace(URL_WITH_REST, l
   try { return `${new URL(link).origin}/…` } catch { return '…' }
 })
 
-interface TextRange { readonly from: number; readonly to: number }
 interface RouteSpan extends TextRange { readonly content: string; readonly path: string; readonly root: string }
 const INLINE_ROUTE = /^(?:(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) )?(\/([A-Za-z0-9._~{}:-]+)(?:\/[A-Za-z0-9._~{}:-]+)*\/?)$/
-const ROUTE = /^\/([A-Za-z0-9._~{}:-]+)(?:\/[A-Za-z0-9._~{}:-]+)*\/?$/
+// A part after the first may be one this cleaning hid before.
+const ROUTE = /^\/([A-Za-z0-9._~{}:-]+)(?:\/(?:[A-Za-z0-9._~{}:-]+|…))*\/?$/
 const DOT_SEGMENT = /\/\.{1,2}(?:\/|$)/
 type MarkdownTree = ReturnType<typeof parser.parse>
 type MarkdownNode = MarkdownTree['topNode']
@@ -436,29 +505,41 @@ interface RouteProjection {
 }
 
 /**
- * Preserve source syntax while redacting actual paths, credentialed URLs and named secret values. `isRoute` tells a
- * path that is not one of this computer's wherever it stands (`scrubWords`); what follows its `?` or `#` is hidden, as
- * a link's is. `keys` is what counts as a key: with a project folder the text is a program's output or a file's lines,
- * where every long run does.
+ * Preserve source syntax while redacting actual paths, credentialed URLs and named secret values. `routeShown` is given
+ * each path wherever it stands and answers what is shown of one that is not this computer's (`scrubWords`), or null;
+ * what follows its `?` or `#` is hidden, as a link's is. `keys` is what counts as a key: with a project folder the text
+ * is a program's output or a file's lines, where every long run does.
  */
-const redact = (text: string, cwd?: string, projection?: RouteProjection, isRoute?: (path: string) => boolean, keys = cwd === undefined ? withoutKeysInProse : withoutKeyShapes): string => {
+const redact = (text: string, cwd?: string, projection?: RouteProjection, routeShown?: (path: string) => string | null, keys = cwd === undefined ? withoutKeysInProse : withoutKeyShapes): string => {
   text = withoutKeyBlocks(text)
-  const hide = (part: string): string => keys(withoutAddresses(part))
   const markdown = text.includes('](') || text.includes(']:') ? parser.parse(text) : undefined
   const localPaths = markdown ? localDestinations(text, markdown) : []
   const routes = projection ? routeSpans(text, markdown, localPaths) : []
   const localRedacted = localPaths.length ? trackRoutes(routes, edit => withoutLocalPaths(text, localPaths, edit)) : { text, spans: routes }
-  const credentialled = localRedacted.spans.length ? trackRoutes(localRedacted.spans, edit => withoutUrlCredentials(localRedacted.text, edit))
-    : { text: withoutUrlCredentials(localRedacted.text), spans: localRedacted.spans }
-  const cleaned = credentialled.spans.length
-    ? trackRoutes(credentialled.spans, edit => withoutSecretValues(credentialled.text, edit))
-    : { text: withoutSecretValues(credentialled.text), spans: credentialled.spans }
+  let cleaned = localRedacted
+  for (const clean of [withoutUrlCredentials, (part: string, edit?: Edit) => withoutPhrases(part, keys, edit), withoutSecretValues]) {
+    const { text: before, spans } = cleaned
+    cleaned = spans.length ? trackRoutes(spans, edit => clean(before, edit)) : { text: clean(before), spans }
+  }
   const safe = cleaned.text
+  const strict = keys === withoutKeysInProse ? strictParts(safe) : []
+  let strictAt = 0
+  /** A piece of the text, which stands at `from`, without addresses and keys. Pieces come in the order they stand. */
+  const hide = (part: string, from: number): string => {
+    while (strict[strictAt] && strict[strictAt]!.to <= from) strictAt++
+    let out = '', at = 0
+    for (let index = strictAt; strict[index] && strict[index]!.from < from + part.length; index++) {
+      const start = Math.max(strict[index]!.from - from, 0), stop = Math.min(strict[index]!.to - from, part.length)
+      out += keys(withoutAddresses(part.slice(at, start))) + withoutKeyShapes(withoutAddresses(part.slice(start, stop)))
+      at = stop
+    }
+    return out + keys(withoutAddresses(part.slice(at)))
+  }
   const kept = projection ? cleaned.spans.filter(projection.keep) : []
   let spanIndex = 0
   let at = 0, result = ''
   for (const match of textTokens(safe)) {
-    result += hide(safe.slice(at, match.index))
+    result += hide(safe.slice(at, match.index), at)
     const token = match.token
     const end = match.index + token.length
     while (kept[spanIndex] && kept[spanIndex]!.to <= match.index) spanIndex++
@@ -466,27 +547,28 @@ const redact = (text: string, cwd?: string, projection?: RouteProjection, isRout
     if (/^[a-z][a-z0-9+.-]*:\/\//i.test(token)) {
       // Process the authority separately: the redacted userinfo marker is not an email address.
       const [, scheme = '', host = '', rest = ''] = /^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)(.*)$/i.exec(token) ?? []
-      const link = scheme + withoutKeyShapes(host) + hide(rest)
+      const link = scheme + withoutKeyShapes(host) + hide(rest, end - rest.length)
       result += cwd ? link : withoutLinkRests(link)
-    } else if (REGEX_LITERAL.test(token) && (!ABSOLUTE_PATH.test(token) || /[(=,:!&|?{;\[]\s*$/.test(safe.slice(0, match.index)) || safe[match.index + token.length] === '.')) {
-      result += hide(token)
+    } else if (REGEX_LITERAL.test(token) && (!ABSOLUTE_PATH.test(token) || /[(=,:!&|?{;\[]/.test(safe.slice(0, match.index).trimEnd().at(-1) ?? '') || safe[match.index + token.length] === '.')) {
+      result += hide(token, match.index)
     } else if (projection && span && span.from < match.index && end < span.to && !seenRoots.has(span.root.toLowerCase())) {
       if (!projection.restored.has(span.from)) {
         const shift = result.length - match.index
         projection.restored.set(span.from, { ...span, from: span.from + shift, to: span.to + shift })
       }
-      result += hide(token)
+      result += hide(token, match.index)
     } else {
       const punctuation = /[.,;:!?”]+$/.exec(token)?.[0] ?? ''
       const bare = punctuation ? token.slice(0, -punctuation.length) : token
-      const query = isRoute ? bare.search(/[?#]/) : -1
-      const path = query < 0 ? bare : bare.slice(0, query)
-      const shown = isRoute?.(path) ? path + (query < 0 ? '' : `${bare[query]}…`) : cwd ? projectPath(bare, cwd) : '…'
+      const query = routeShown ? bare.search(/[?#]/) : -1
+      // What follows a `~` is in a home folder, also where a word in front keeps the two from being read as one path.
+      const route = safe[match.index - 1] === '~' ? null : routeShown?.(query < 0 ? bare : bare.slice(0, query)) ?? null
+      const shown = route !== null ? route + (query < 0 ? '' : `${bare[query]}…`) : cwd ? projectPath(bare, cwd) : '…'
       result += `${shown}${punctuation}`
     }
     at = end
   }
-  return result + hide(safe.slice(at))
+  return result + hide(safe.slice(at), at)
 }
 
 const shorten = (text: string, limit: number, noteTruncated?: () => void): string => {
@@ -501,6 +583,13 @@ const shorten = (text: string, limit: number, noteTruncated?: () => void): strin
  */
 export const scrub = (text: string, limit = TITLE_LIMIT): string => shorten(redact(text).replace(/\s+/g, ' ').trim(), limit)
 
+/**
+ * A command, and a request somebody answers: every long run is a key there, as in a program's output. Whatever lets a
+ * phone answer only what it shows whole compares with these two, so reading prose more openly opens no request.
+ */
+export const scrubStrict = (text: string, limit = TITLE_LIMIT): string => shorten(redact(text, undefined, undefined, undefined, withoutKeyShapes).replace(/\s+/g, ' ').trim(), limit)
+export const scrubTextStrict = (text: string, limit = TEXT_LIMIT): string => shorten(tidyText(redact(text, undefined, undefined, undefined, withoutKeyShapes)), limit)
+
 /** A name a person gave a thing, such as a project's folder: hidden as a title is, but never for being one long word. */
 export const scrubName = (name: string, limit = TITLE_LIMIT): string => shorten(redact(name, undefined, undefined, undefined, withoutKnownKeys).replace(/\s+/g, ' ').trim(), limit)
 
@@ -513,7 +602,7 @@ export const phoneTeamTitle = (task: string): string =>
  * apply a proposal only when this is the line itself: Apply writes the original words, so a line the scrub redacted,
  * collapsed or cut would be agreed to without being read.
  */
-export const phoneProposalLine = (add: string): string => scrub(add, LEAD_SETTINGS_PROPOSAL_LIMITS.addChars)
+export const phoneProposalLine = (add: string): string => scrubStrict(add, LEAD_SETTINGS_PROPOSAL_LIMITS.addChars)
 
 /**
  * Whether a phone answers this proposal with No only, leaving Apply to the desk: a section's whole new words, or an
@@ -579,8 +668,8 @@ const routeRule = (localFolders: readonly (string | null | undefined)[], lstat: 
   const folders = localFolders.filter((path): path is string => !!path).map(path => folderPrefix(resolve(path)))
   const elsewhere = (path: string, root: string): boolean => {
     const lower = root.toLowerCase()
-    // Two paths written as one (`/data/app:/Users/…`) and a drive letter (`/c/Users/…`) are a computer's, not an API's.
-    if (WELL_KNOWN_ROOTS.has(lower) || seenRoots.has(lower) || path.includes(':/') || root.length === 1) return false
+    // Two paths written as one (`/data/app:/Users/…`, `/data/app/~/notes`) and a drive letter (`/c/Users/…`) are a computer's, not an API's.
+    if (WELL_KNOWN_ROOTS.has(lower) || seenRoots.has(lower) || path.includes(':/') || path.includes('/~/') || root.length === 1) return false
     const spelling = probe(`/${root}`)
     const folded = root === lower || spelling === 'present' ? spelling : probe(`/${lower}`)
     if (spelling === 'present' || folded === 'present') seenRoots.add(lower)
@@ -598,11 +687,19 @@ const CONTAINERS = new Set(['Document', 'BulletList', 'OrderedList', 'ListItem',
 const NO_END = /Heading|Mark$|Rule$/
 const blockParser = parser.configure(Table)
 
+/** Where the text a block shows begins: after a code block's opening line, and after a table's heading and the line under it. */
+const contentOf = (text: string, block: MarkdownNode): number => {
+  let at = block.from
+  for (let line = 0; line < (block.name === 'FencedCode' ? 1 : block.name === 'Table' ? 2 : 0); line++) at = text.indexOf('\n', at) + 1 || block.to
+  return at
+}
+
 /**
  * A text too long for a phone, ended where a reader would end it: after the last whole paragraph, list item, table or
- * code block that fits. A long paragraph (a pasted log is one) ends at a line, or at a word when it is all one line,
- * never inside a link or inline code. A table or a code block is ended inside only when the text begins with it and it
- * does not fit: at a line, and the code block is closed. A heading with nothing under it is no end.
+ * code block that fits. When that is less than half of what fits, the block that goes on is ended inside: at a line; at
+ * a word where its lines are too long for that; in a word where there is no other place. No link or inline code of a
+ * paragraph is cut through unless it is that long itself, and a code block is closed where it stands, in a list item
+ * or a quote too. A heading with nothing under it is no end.
  */
 export const endAtBlock = (text: string, limit: number): string => {
   if (text.length <= limit) return text
@@ -616,32 +713,36 @@ export const endAtBlock = (text: string, limit: number): string => {
     else if (!NO_END.test(node.name)) end = node.to
     return false
   } })
-  const paragraph = crossing?.name === 'Paragraph'
   const block = text.slice(0, end).trimEnd()
-  if (block && (!paragraph || end >= limit / 2)) return block
+  if (block.length >= limit / 2) return block
 
-  const from = crossing?.from ?? 0
-  const fence = crossing?.name === 'FencedCode' && crossing.parent?.name === 'Document' ? crossing.getChild('CodeMark') : null
-  const closing = fence ? `\n${text.slice(fence.from, fence.to)}` : ''
-  // The links, code and emphasis of the paragraph, in order: none is cut through.
+  let content = crossing ? contentOf(text, crossing) : 0
+  let fence = crossing?.name === 'FencedCode' ? crossing.getChild('CodeMark') : null
+  // The room ends in the block's opening line: nothing of the block is shown, or that line is all of the text there is.
+  if (crossing && content + 2 * (fence ? fence.to - fence.from : 0) + 8 > limit) {
+    if (crossing.from >= limit / 2) return text.slice(0, crossing.from).trimEnd()
+    content = 0; fence = null
+  }
+  // What stands in front of the opening mark, with a list's own mark as blanks, puts the closing one in the same item or quote.
+  const closing = fence ? `\n${text.slice(text.lastIndexOf('\n', fence.from - 1) + 1, fence.from).replace(/[^>\s]/g, ' ')}${text.slice(fence.from, fence.to)}` : ''
+  // The links, code and emphasis of a paragraph, in order.
   const whole: TextRange[] = []
-  if (paragraph) for (let one = crossing!.firstChild; one && one.from < limit; one = one.nextSibling) if (one.name !== 'HardBreak') whole.push({ from: one.from, to: one.to })
-  /** The last place before `at` that is in none of them. */
-  const outside = (at: number, index = whole.findLastIndex(one => one.from < at)): number => index >= 0 && whole[index]!.to > at ? whole[index]!.from : at
+  if (crossing?.name === 'Paragraph') for (let one = crossing.firstChild; one && one.from < limit; one = one.nextSibling) if (one.name !== 'HardBreak') whole.push({ from: one.from, to: one.to })
+  const room = limit - closing.length - 1
+  const least = Math.max(limit / 2, content + 1)
   for (const mark of ['\n', ' ']) {
-    let at = text.lastIndexOf(mark, limit - closing.length - 1), index = whole.length - 1
-    for (; at > from; at = text.lastIndexOf(mark, at - 1)) {
-      while (index >= 0 && whole[index]!.from > at) index--
-      const free = outside(at, index)
-      if (free === at) return text.slice(0, at).trimEnd() + (closing || (mark === ' ' ? '…' : ''))
-      at = free
+    let index = whole.length - 1
+    for (let at = text.lastIndexOf(mark, room); at >= least; at = text.lastIndexOf(mark, at - 1)) {
+      while (index >= 0 && whole[index]!.from >= at) index--
+      const inside = whole[index]
+      if (!inside || inside.to <= at) return `${text.slice(0, at).trimEnd()}${mark === ' ' ? '…' : ''}${closing}`
+      at = inside.from + 1
     }
   }
-  // One line without a space. A word or a link longer than all of it is cut where the room ends.
-  const last = outside(limit - 1)
-  if (last <= from && block) return block
-  const at = last > from ? last : limit - 1
-  return `${text.slice(0, /[\uD800-\uDBFF]/.test(text[at - 1]!) ? at - 1 : at)}…`
+  // The room ends in a word, or in a link that is longer than half of it: before that link, when that is far enough.
+  const last = whole.findLast(one => one.from < room && one.to > room)
+  const at = last && last.from >= least ? last.from : room
+  return `${text.slice(0, /[\uD800-\uDBFF]/.test(text[at - 1]!) ? at - 1 : at)}…${closing}`
 }
 
 /** The phone's answer Markdown. Only whole inline routes can opt out of path redaction. */
@@ -668,19 +769,35 @@ export const scrubAnswer = (text: string, localFolders: readonly (string | null 
   return ended(projected.text)
 }
 
+/** A place in a source file, as a stack trace writes one: `index.js:10:5`. */
+const SOURCE_LINE = /(?<=\.(?:[cm]?[jt]sx?|py|go|rs|rb|java|kt|swift|php|cs|cc|cpp|c|h|hpp|m|mm|vue|svelte|sql|html|css|scss))(?::\d{1,6}){1,2}$/
+/**
+ * Whether a part of a request path could be a token or a sign-in: a name with something after a `:`, a number as long
+ * as a card's, and 16 characters or more that are not words. A UUID is one of those: it stands for an order, and as
+ * well for a link that needs no sign-in, and nothing in it tells the two apart. `:orderId` and `{orderId}` are names.
+ */
+const couldBeToken = (part: string): boolean => {
+  const name = part.replace(SOURCE_LINE, '').replace(/^:(?=[A-Za-z_]+$)/, '')
+  return name.includes(':') || /^\d{13,}$/.test(name) || (name.length >= 16 && (/\d/.test(name) || !readsAsWords(name.replace(/[^A-Za-z]+/g, '-'), 0)))
+}
+
 /**
  * What the person wrote, as their phone shows it back. A path is theirs to read unless it is one of this computer's,
  * by the rule an answer's routes are held to; it is looked for wherever it stands, since a pasted log is no inline
  * code. The first folder settles it: what is under a folder this computer does not have is not on it either. Only a
  * first folder with a dot in front is asked for whole, since a system can answer under a hidden name it says it does not have.
+ * A part of the path that could be a token is hidden and the rest is shown, unless it is the first folder itself.
  */
 export const scrubWords = (text: string, localFolders: readonly (string | null | undefined)[], lstat: AnswerLstat = lstatSync, limit = THREAD_TEXT_LIMIT): { markdown: string; truncated: boolean } => {
   const rule = routeRule(localFolders, lstat)
-  const isRoute = (path: string): boolean => {
+  const shown = (path: string): string | null => {
     const root = ROUTE.exec(path)?.[1]
-    return root !== undefined && !DOT_SEGMENT.test(path) && withoutIdentities(path) === path && rule.elsewhere(path, root) && (!root.startsWith('.') || rule.absent(path))
+    if (root === undefined || couldBeToken(root) || DOT_SEGMENT.test(path) || !rule.elsewhere(path, root) || (root.startsWith('.') && !rule.absent(path))) return null
+    // Hidden before the path is read as one run: a UUID or a hash is no piece of a longer key, which can have a `/` in it.
+    const named = path.split('/').map(part => /^(?=.*\d)[\da-f-]{16,}$/i.test(part) ? '…' : part).join('/')
+    return withoutIdentities(named) === named ? named.split('/').map(part => couldBeToken(part) ? '…' : part).join('/') : null
   }
-  const whole = tidyText(redact(text, undefined, undefined, isRoute))
+  const whole = tidyText(redact(text, undefined, undefined, shown))
   return { markdown: endAtBlock(whole, limit), truncated: whole.length > limit }
 }
 
@@ -688,6 +805,34 @@ export const scrubWords = (text: string, localFolders: readonly (string | null |
 export const scrubBrief = (text: string): { markdown: string; truncated: boolean } => {
   const whole = scrubText(text, Infinity)
   return { markdown: endAtBlock(whole, TEXT_LIMIT), truncated: whole.length > TEXT_LIMIT }
+}
+
+type Cleaned = { readonly markdown: string; readonly truncated: boolean }
+type CleanedHow = (text: string, localFolders: readonly (string | null | undefined)[], lstat?: AnswerLstat) => Cleaned
+/** What the disk says of a path, as the route rule asks it. */
+const answerOf = (lstat: AnswerLstat, path: string): string => {
+  try { lstat(path); return '' } catch (error) { return (error as NodeJS.ErrnoException | null)?.code ?? '?' }
+}
+interface KeptWords { readonly text: string; readonly how: CleanedHow; readonly folders: string; readonly roots: number; readonly asked: ReadonlyMap<string, string>; readonly cleaned: Cleaned }
+// Transcript updates keep unchanged items by reference, so a message is cleaned once and not at every read of its conversation.
+const keptWords = new WeakMap<object, KeptWords>()
+
+/**
+ * The words of one message of a conversation, cleaned by `how`. They are kept with the message and given again while
+ * everything the cleaning looked at is as it was: the text, the project's folders, the folders seen on this computer,
+ * and what the disk answers for each path the route rule asked about.
+ */
+export const cleanedOnce = (message: object, how: CleanedHow, text: string, localFolders: readonly (string | null | undefined)[], lstat: AnswerLstat = lstatSync): Cleaned => {
+  const folders = JSON.stringify(localFolders)
+  const kept = keptWords.get(message)
+  if (kept && kept.how === how && kept.folders === folders && kept.roots === seenRoots.size && kept.text === text &&
+      [...kept.asked].every(([path, answer]) => answerOf(lstat, path) === answer)) return kept.cleaned
+  const asked = new Map<string, string>()
+  const cleaned = how(text, localFolders, path => {
+    try { const found = lstat(path); asked.set(path, ''); return found } catch (error) { asked.set(path, (error as NodeJS.ErrnoException | null)?.code ?? '?'); throw error }
+  })
+  keptWords.set(message, { text, how, folders, roots: seenRoots.size, asked, cleaned })
+  return cleaned
 }
 
 /** Transcript scrubbing with in-project absolute paths rewritten to project paths first. */
@@ -868,7 +1013,7 @@ export const commandTitle = (command: string): string => {
     if (/^[-/~.$'"`=]/.test(word) || /[=/\\'"`$]/.test(word)) break
     words.push(word)
   }
-  return scrub(words.join(' '), 60) || 'a command'
+  return scrubStrict(words.join(' '), 60) || 'a command'
 }
 
 export interface CommandView {

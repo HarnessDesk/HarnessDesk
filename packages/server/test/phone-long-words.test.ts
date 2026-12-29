@@ -48,6 +48,30 @@ test('every known form of a key is hidden in words as before, however word-like 
   }
 })
 
+test('a recovery, seed or pass phrase is a secret by its name, also when it is made of words', () => {
+  const words = 'orbit velvet candle river maple stone', joined = 'orbit-velvet-candle-river-maple-stone-harbor-window'
+  for (const [text, shown] of [
+    ...['Recovery phrase', 'recovery-phrase', 'Seed phrase', 'seed words', 'Pass phrase', 'passphrase', 'Backup phrase', 'Recovery key', 'recovery code', 'mnemonic', 'wallet_mnemonic', 'recoveryPhrase', 'SEED_PHRASE', 'Your seed phrase'].flatMap(name =>
+      [[`${name}: ${words}`, `${name}: …`], [`${name} = ${joined}`, `${name} = …`], [`${name}: "${words}"`, `${name}: …`]]),
+    [`{"seedPhrase": "${words}", "port": 8080}`, '{"seedPhrase": …, "port": 8080}'], [`PASSPHRASE=${joined} pnpm test`, 'PASSPHRASE=…'],
+    // Written over several lines, under its name, and numbered.
+    [`Seed phrase: ${words}\n${words}\n\nThen sign in.`, 'Seed phrase: …\n\nThen sign in.'], [`Recovery phrase:\n${words}\n${words}\nThen sign in.`, 'Recovery phrase:\n…\nThen sign in.'],
+    [`Recovery phrase:\n\n1. orbit\n2. velvet\n3. candle\n\nThen sign in.`, 'Recovery phrase:\n\n…\n\nThen sign in.'],
+    // Named with no sign after it: its line keeps the strict rule, as before.
+    [`my seed phrase is ${joined} ok`, 'my seed phrase is … ok'], [`the passphrase ${joined}`, 'the passphrase …'],
+  ] as [string, string][]) {
+    for (const [how, clean] of Object.entries(PROSE)) assert.equal(clean(text), how === 'title' ? shown.replace(/\s+/g, ' ') : shown, `${how}: ${text}`)
+  }
+  // The strict rule does not take a link or a path apart: what they hide stays hidden, after a cut-off key too.
+  for (const start of ['my seed phrase', '-----BEGIN PRIVATE KEY-----']) for (const [end, hidden] of [
+    ['THE_LINK_FOR_THE_STAGING_ENVIRONMENT_OF_ORDERS=https://example.com/reset?code=hunter2', 'hunter2'], ['MY_PASSWORD=the-staging-bucket-of-the-checkout-service hunter2', 'hunter2'], [`${joined}@example.com`, 'example'],
+    [`/Users/jane/${joined}/notes`, 'jane'],
+  ] as const) for (const [how, clean] of Object.entries(PROSE)) assert.ok(!clean(`${start} ${end}`).includes(hidden), `${how}: ${start} ${end}`)
+  assert.equal(scrubText('x7K9m2P4q8W3z6V1b5N0x7K9_recovery_phrase=orbit'), '…recovery_phrase=…', 'nor is the front of a long run shown because its end has a name')
+  // Words about one are words.
+  for (const text of ['The recovery phrase is shown once.', 'Add a passphrase field to the sign-in page.', 'Phrase: good morning', 'The seed is 42', 'seed: 42', 'recovery: done']) all(text)
+})
+
 test('a random string stays hidden, whatever letters it is made of and whatever words stand in front of it', () => {
   const lower = 'abcdefghijklmnopqrstuvwxyz', upper = lower.toUpperCase(), digits = '0123456789'
   const of = (length: number, from: string) => Array.from({ length }, () => from[randomInt(from.length)]).join('')
@@ -75,9 +99,10 @@ test('a program’s output, a file’s lines and a command to approve keep the r
 })
 
 test('a very long run is read once, not again from each of its letters', () => {
-  for (const text of ['x'.repeat(400_000), 'word-'.repeat(80_000), '-----BEGIN PRIVATE KEY-----\n'.repeat(14_000), 'aB'.repeat(200_000)]) {
+  for (const text of ['x'.repeat(400_000), 'word-'.repeat(80_000), '-----BEGIN PRIVATE KEY-----\n'.repeat(14_000), 'aB'.repeat(200_000),
+    `-----BEGIN ${'PRIVATE KEY '.repeat(33_000)}`, '-----BEGIN PRIVATE KEY'.repeat(18_000), 'seed phrase '.repeat(33_000), 'seed phrase: a\n'.repeat(26_000), `seed phrase:${'\n1. orbit'.repeat(44_000)}!`, ' /a/g'.repeat(80_000)]) {
     const started = performance.now()
     scrubText(text)
-    assert.ok(performance.now() - started < 2_000)
+    assert.ok(performance.now() - started < 1_000, `${text.slice(0, 30)}: ${Math.round(performance.now() - started)} ms`)
   }
 })

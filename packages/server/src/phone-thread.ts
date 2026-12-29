@@ -7,7 +7,7 @@ import type {
   PhoneQuestionCard, PhoneTeamAsk, PlanStep, Session, SessionQueue, SplitText, ToolCallItem, Turn, UserContent,
 } from '@harnessdesk/protocol'
 import { JOB_NOTICE_KIND, JOB_NOTICE_SOURCE, jobNoticeDetails } from './job-notices.js'
-import { commandForApproval, commandTitle, endAtBlock, powerShellScript, projectPath, scrub, scrubText, scrubProjectText, TEXT_LIMIT, unwrapPhoneCommand } from './phone-redact.js'
+import { commandForApproval, commandTitle, endAtBlock, powerShellScript, projectPath, scrub, scrubProjectText, scrubStrict, scrubText, scrubTextStrict, TEXT_LIMIT, unwrapPhoneCommand } from './phone-redact.js'
 
 /**
  * A conversation as a paired phone reads it. Like the rest of what the phone sees it is built field by field and
@@ -36,6 +36,8 @@ const phoneRowId = (parts: readonly (string | number)[]): string =>
   `hd1:${createHash('sha256').update(Buffer.from(JSON.stringify(parts), 'utf16le')).digest('base64url')}`
 
 /** Phone IDs are aliases only: the host matches them against its own pending approvals. */
+/** A choice for telling it from the others: a word with anything hidden in it is only a hidden word, unless it is a link, whose host is shown. */
+const toldApart = (option: string): string => scrubTextStrict(option, 400).replace(/\S*…\S*/g, word => /^https?:\/\//.test(word) ? word : '…')
 // Bind a reply to the precise pending request, including choice order. Raw option ids stay on the desk.
 export const questionCard = (ask: Approval): PhoneQuestionCard | null => {
   if (ask.type !== 'userInput' || !ask.questions.length || ask.questions.length > 16 ||
@@ -45,7 +47,7 @@ export const questionCard = (ask: Approval): PhoneQuestionCard | null => {
     options: q.options.map(o => scrubText([o.label, o.description].filter(Boolean).join(' — '), 400)),
   }))
   if (questions.some((q, i) => !q.prompt || (!q.options.length && !q.typed) || q.options.length > 32 ||
-      q.options.some(o => !o) || new Set(q.options).size !== q.options.length ||
+      q.options.some(o => !o) || new Set(q.options.map(toldApart)).size !== q.options.length ||
       new Set(ask.questions[i]!.options.map(o => o.id)).size !== q.options.length)) return null
   return { id: phoneRowId(['question', String(ask.id), ask.requestedAt, JSON.stringify(ask.questions)]), questions }
 }
@@ -686,7 +688,7 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
     readable = facts.length === 3 && server?.label === 'Server' && tool?.label === 'Tool' && args?.label === 'Arguments' &&
       /^[\w.-]+$/.test(server.value) && /^[\w.-]+$/.test(tool.value) && !!args.value &&
       facts.every(fact => fact.full === undefined) && whole.length <= TOOL_APPROVAL_LIMIT &&
-      !TOOL_LOCAL_PATH.test(whole) && !hasSecret(whole) && scrubText(whole, TOOL_APPROVAL_LIMIT) === whole
+      !TOOL_LOCAL_PATH.test(whole) && !hasSecret(whole) && scrubTextStrict(whole, TOOL_APPROVAL_LIMIT) === whole
     command = readable ? details : 'Review the tool details on the desk.'
     why = readable ? reason : ''
     highRisk = true
@@ -715,14 +717,14 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
     title = approval.asks === 'action' ? 'Approve a step' : 'Change what the agent may do'
     // A plugin's step carries its facts — what is uploaded, where — under the sentence, as the desk's card shows them.
     command = approval.asks === 'action' && approval.facts?.length
-      ? scrubText([scrub(approval.summary, 200), ...approval.facts.map(fact => scrub(`${fact.label}: ${fact.value}`, 120))].join('\n'), 600)
+      ? scrubTextStrict([scrubStrict(approval.summary, 200), ...approval.facts.map(fact => scrubStrict(`${fact.label}: ${fact.value}`, 120))].join('\n'), 600)
       : scrub(approval.summary, 300)
     // Every character of a step's values is seen before it is allowed: one the desk's card cut short, or one this
     // card would shorten or hide, is decided on the desk, where the whole of it can be opened.
     if (approval.asks === 'action' && approval.facts?.length) {
       const lines = approval.facts.map(fact => `${fact.label}: ${fact.value}`)
-      const whole = approval.facts.every(fact => fact.full === undefined) && lines.every(line => scrub(line, 120) === line) &&
-        scrubText(lines.join('\n'), 600) === lines.join('\n')
+      const whole = approval.facts.every(fact => fact.full === undefined) && lines.every(line => scrubStrict(line, 120) === line) &&
+        scrubTextStrict(lines.join('\n'), 600) === lines.join('\n')
       if (!whole) {
         readable = false
         command = `${command}\n(cut short: review it on the desk)`
@@ -1060,7 +1062,7 @@ const youOf = (item: Extract<AgentItem, { type: 'userMessage' }>, split: SplitTe
     ...verified.map(block => leadMessageWords(block.text)),
     split.text,
   ].filter(Boolean).join('\n') : split.text
-  const words = project?.(source, true)
+  const words = project?.(source, item, true)
   const text = words?.markdown ?? scrubText(source, undefined, noteTruncated)
   if (words?.truncated) noteTruncated()
   const attachments = item.content.flatMap((part: UserContent) => {
@@ -1158,7 +1160,7 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
       close()
       // The walkthrough's data is Review's to draw; the conversation says the words before it, on the desk and here.
       const text = turn.items.some(isWalkthroughPrompt) ? walkthroughChatText(item.text) || 'The walkthrough is in Review on the computer.' : item.text
-      const answer = projectAnswer?.(text)
+      const answer = projectAnswer?.(text, item)
       const markdown = answer?.markdown ?? scrubText(text, undefined, noteTruncated)
       if (answer?.truncated) noteTruncated()
       if (markdown !== '') turns.push({ type: 'agent', id: rowId('agent', position), markdown, ...(answer?.truncated ? { cut: true } : {}) })
@@ -1368,8 +1370,8 @@ export interface ThreadInput {
   /** The session's waiting messages, already projected (`phoneQueue`). */
   readonly queue?: PhoneWorkQueue
   readonly onMessage?: (row: string, content: readonly UserContent[]) => void
-  /** An agent's answer as this reader is sent it, or (`own`) what the person wrote. Without it both are short, as the Lead reads them. */
-  readonly projectAnswer?: (text: string, own?: true) => { markdown: string; truncated: boolean }
+  /** An agent's answer as this reader is sent it, or (`own`) what the person wrote; `item` is the message it is in. Without it both are short, as the Lead reads them. */
+  readonly projectAnswer?: (text: string, item: AgentItem, own?: true) => { readonly markdown: string; readonly truncated: boolean }
   readonly leadControl?: LeadChatControl
   /** The session's permission controls (`phoneSessionPermissions`), already projected. */
   readonly permissions?: readonly PhoneSessionPermission[]

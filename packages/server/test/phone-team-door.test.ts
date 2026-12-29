@@ -280,6 +280,7 @@ test('only a phone learns which saved Flows start at the computer and why', asyn
     saved('broken', 'Unavailable', { format: null, problem: 'Cannot read /home/dev/private/broken.yml.' }, null),
     saved('dev@example.com', 'Nightly tidy'),
     saved('private file '.repeat(10), 'private file '.repeat(10)),
+    saved('the-staging-bucket-of-the-checkout-service-for-orders', 'Long file name'),
   ]
   const phone = await list(entries)
   assert.deepEqual(await list([ready]), { flows: phone.flows })
@@ -291,6 +292,7 @@ test('only a phone learns which saved Flows start at the computer and why', asyn
     { name: 'Unavailable', why: 'Cannot read ….' },
     { name: 'Nightly tidy', why: file },
     { name: 'A Flow', why: file },
+    { name: 'Long file name', why: file },
   ] })
   const browser = await list(entries, 'browser')
   assert.deepEqual(browser, { flows: phone.flows })
@@ -1303,6 +1305,7 @@ test('a Flow whose check command holds a credential is not offered, and is refus
     for (const command of [
       'curl -H \\"Cookie: sid=abc123\\" https://example.com/health',
       'upload --profile ci AKIAIOSFODNN7EXAMPLE', // hd-secrets-ok: a made-up lookalike the cleaning must take out
+      'deploy the-staging-bucket-of-the-checkout-service-for-orders',
       'curl -H \\"X-Auth: eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.c2lnbmF0dXJlLXZhbHVlLTEyMw\\" https://example.com', // hd-secrets-ok: a made-up lookalike the cleaning must take out
     ]) {
       const source = SOURCE.replace('run: "pnpm test"', `run: "${command}"`)
