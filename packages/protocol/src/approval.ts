@@ -200,6 +200,9 @@ export type Approval =
   | UserInputApproval
   | ElicitationApproval
 
+/** It asks for an answer: there is nothing in it to approve. */
+export const asksQuestion = (approval: Approval): approval is UserInputApproval | ElicitationApproval => approval.type === 'userInput' || approval.type === 'elicitation'
+
 export type ApprovalType = Approval['type']
 
 /**

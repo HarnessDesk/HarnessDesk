@@ -6,7 +6,7 @@ import { LeadLifetime } from './lead/lifetime.js'
 import type { ComputerControl } from './computer-control.js'
 import type { ComputerApp, ComputerTier } from '@harnessdesk/protocol'
 import { assertScreenCommand, CommandConsent, commandTargetIn, pluginCallNow, toolWorkspaceFor, withToolCallSignal, type ComputerInvocation } from '@harnessdesk/cordis-host'
-import { askedByLine, sameWorkspaceFolderIdentity } from '@harnessdesk/protocol'
+import { askedByLine, asksQuestion, sameWorkspaceFolderIdentity } from '@harnessdesk/protocol'
 import { DeskFeatures } from './features.js'
 import { startPhoneLink, type RunningPhoneLink, type PhoneLinkOptions } from './phone-link.js'
 import type { DispatchAdmission, EffectStarted } from './dispatch-admission.js'
@@ -19505,6 +19505,7 @@ export class Host {
           // A message the agent has been handed is work from that moment, not from its `turn/started`: a phone told
           // "Nothing running" in between is told something untrue.
           running: record.running.size > 0 || this.#sendingNow.has(recordKey(record)), waiting: record.approvals.size > 0,
+          asking: record.approvals.size > 0 && [...record.approvals.values()].every(asksQuestion),
           stopped,
           ...(record.live === null ? { unheld: true } : {}),
           cost: cost && cost.currency === 'USD' ? cost.amount : null,

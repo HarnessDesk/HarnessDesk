@@ -1,4 +1,4 @@
-import { answeredWithNothing, brandKeyField, isLaneKnown, burn, elapsedMinutes, formatElapsed, formatResetIn, remainingOf, leadStage, isWaitingOnYou, isSilentUsage, periodSpendSaid, todaySpendSaid } from '@harnessdesk/protocol'
+import { answeredWithNothing, brandKeyField, isLaneKnown, burn, elapsedMinutes, formatElapsed, formatResetIn, remainingOf, leadStage, isWaitingOnYou, workWaitWords, isSilentUsage, periodSpendSaid, todaySpendSaid } from '@harnessdesk/protocol'
 import { teamLeadStage } from './work-stage.js'
 import {
   sessionLabel,
@@ -31,6 +31,8 @@ export interface PhoneLiveSession {
   readonly running: boolean
   /** An approval or a question is waiting on the person. */
   readonly waiting: boolean
+  /** Everything it waits with is a question: there is nothing to approve. */
+  readonly asking?: boolean
   /** The latest turn was interrupted: stopped, not finished. */
   readonly stopped?: boolean
   /** The desk holds its transcript and no agent has it open, as when somebody only read it. */
@@ -375,6 +377,7 @@ export class PhoneWorkspace {
         id: `${summary.runtime}:${summary.id}`, title,
         project: this.#projectOf(summary), kind: 'chat', updatedAt: summary.updatedAt,
         state: stateOf(stage), ...(isWaitingOnYou(stage) ? { reason } : {}),
+        ...(reason === 'worker-approval' && one?.asking ? { detail: workWaitWords('needs-you') } : {}),
       })
     }
     for (const input of inputs) {

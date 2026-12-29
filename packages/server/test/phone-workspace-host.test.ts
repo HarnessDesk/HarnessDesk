@@ -437,6 +437,18 @@ test('the host reads one conversation for the phone as what was said and done, a
   }
 })
 
+test('the Inbox says a chat with a question waits for an answer, and one with a request for an approval', async t => {
+  const { host, root, runtime } = await desk(t)
+  await mkdir(join(root, 'acme-api'), { recursive: true })
+  const created = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: join(root, 'acme-api') } })
+  const says = async () => (await host.call('lead/inbox/read', {})).items.filter(item => item.kind === 'chat').map(item => item.detail)
+  runtime.emit({ type: 'approval/requested', approval: { id: approvalId('which'), type: 'userInput', sessionId: created.id, requestedAt: Date.now(), tool: 'ask', questions: [] } })
+  assert.deepEqual(await says(), ['Waits for your answer'])
+  // With a request beside the question there is something to approve.
+  void runtime.sessions.get(created.id)!.askApproval(approvalId('build'))
+  assert.deepEqual(await says(), ['Waits for your approval'])
+})
+
 test('the host lets a phone answer an approval through the window’s own path, and shows what it answered', async t => {
   const { host, root, runtime } = await desk(t)
   await mkdir(join(root, 'acme-api'), { recursive: true })
