@@ -285,6 +285,32 @@ test('a kept worktree on no branch goes when a branch or a tag of the project ha
   assert.equal(git(repo, 'worktree', 'list').split('\n').length, 1)
 })
 
+test('a conversation whose worktree went on no branch opens in the main checkout, and is told that there was none', async t => {
+  const { repo, host, keep } = await fixture(t), { tree, chat } = await keep('On none', PACKAGES)
+  git(tree.path, 'checkout', '-q', '--detach')
+  await host.call('session/discardIgnoredWorktree', { ...chat, stamp: (await host.call('session/keptWorktreeReview', chat)).stamp! })
+  const opened = await host.call('session/resume', chat)
+  assert.deepEqual([opened.cwd, opened.worktreeWarning], [repo, 'The worktree had no branch; this conversation opens in the main checkout.'])
+  assert.equal(git(repo, 'branch', '--list', tree.branch!).trim(), tree.branch, 'its first one is still there')
+  // One whose branch did go still hears that.
+  const other = await keep('On one', PACKAGES)
+  await host.call('session/discardIgnoredWorktree', { ...other.chat, stamp: (await host.call('session/keptWorktreeReview', other.chat)).stamp! })
+  git(repo, 'branch', '-qD', other.tree.branch!)
+  assert.equal((await host.call('session/resume', other.chat)).worktreeWarning, 'The worktree branch is gone; this conversation opens in the main checkout.')
+})
+
+test('where the history is in a form that is not read, a worktree on no branch says so like one on a branch', async t => {
+  const { repo, host, keep } = await fixture(t)
+  try { git(repo, 'refs', 'migrate', '--ref-format=reftable') } catch { return t.skip('This Git has no such form') }
+  for (const detached of [false, true]) {
+    const { tree, chat } = await keep(`Newer form ${detached}`, PACKAGES)
+    if (detached) git(tree.path, 'checkout', '-q', '--detach')
+    const review = await host.call('session/keptWorktreeReview', chat)
+    assert.deepEqual([review.detached, review.unread, review.stamp], [detached, 'its repository keeps its history in a form that HarnessDesk does not read', null])
+    assert.equal(await exists(join(tree.path, 'node_modules')), true)
+  }
+})
+
 test('a kept worktree on no branch stays while no branch or tag has its commit, and names it', async t => {
   const { repo, host, keep } = await fixture(t), { tree, chat } = await keep('Loose', PACKAGES)
   git(tree.path, 'checkout', '-q', '--detach'); git(tree.path, 'commit', '--allow-empty', '-qm', 'Only here')

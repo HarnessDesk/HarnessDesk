@@ -675,8 +675,9 @@ or it cannot be told, and why.
   the branch stays with the branch, so a commit made again with better words does not
   keep anything, and Git is asked only when something is left after that. When the merged
   branch is to go as well, its history counts for nothing: a commit only it names keeps
-  both. Taking back a stopped start deletes the branch too, and is held to the same. What a reset or a rebase left, changes Git set aside and refs of the worktree's own
-  count like its history.
+  both. Taking back a stopped start deletes the branch too, and is held to the same. What a reset or a rebase left, what a stopped
+  merge or cherry-pick was bringing, changes Git set aside and refs of the worktree's own count
+  like its history.
 - **On no branch, the commit decides.** Such a worktree could not be discarded in the app
   at all, also when its commit was on main and nothing would be lost. It goes now when a
   branch or a tag of the project has the commit, and the question names that one, the main

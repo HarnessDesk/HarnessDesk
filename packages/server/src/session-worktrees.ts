@@ -621,7 +621,7 @@ export class SessionWorktrees {
     } else if (!record.branch || !await branchExists(record.root, record.branch)) {
       check()
       await this.#locate(runtime, id, record.root, check)
-      return { cwd: record.root, warning: 'The worktree branch is gone; this conversation opens in the main checkout.' }
+      return { cwd: record.root, warning: `The worktree ${record.branch ? 'branch is gone' : 'had no branch'}; this conversation opens in the main checkout.` }
     } else {
       check()
       await restore(record.root, record.path, record.branch, this.stateDir)
@@ -743,13 +743,15 @@ export class SessionWorktrees {
   /** What the batch holds a folder to: this folder, on this branch and commit, with nothing of its own. */
   async #archiveFacts(entry: Worktree) {
     const [{ contents, key }, commit] = await Promise.all([worktreeLook(entry.path, { toShow: true }),
-      entry.branch === null ? worktreeEntryOf(entry.path).then(looseCommitAt) : null])
+      // One that cannot be read does not take the rest of the answer with it.
+      entry.branch === null ? worktreeEntryOf(entry.path).then(looseCommitAt).catch(() => undefined) : null])
     const own = worstFirst([...contents.changed].sort(), contents.own)
+    const unread = contents.reason ?? (commit === undefined ? 'it could not be told which branch has its commit' : undefined)
     return {
       modified: contents.changed.length > 0, own: own.slice(0, OWN_SHOWN), ownCount: own.length,
-      ...(contents.reason ? { unread: contents.reason } : {}), ...(contents.otherDisk ? { otherDisk: true as const } : {}),
+      ...(unread ? { unread } : {}), ...(contents.otherDisk ? { otherDisk: true as const } : {}),
       holdsRepository: contents.repository, detached: entry.branch === null, ...(commit ? { commit } : {}),
-      stamp: contents.holds === 'output' && (entry.branch !== null || commit?.on) ? await this.#stampOf(entry, entry.path, key, commit) : null,
+      stamp: contents.holds === 'output' && (entry.branch !== null || commit?.on) ? await this.#stampOf(entry, entry.path, key, commit ?? null) : null,
     }
   }
 

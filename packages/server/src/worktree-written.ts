@@ -148,8 +148,8 @@ const loggedIn = async (path: string, whose: string, disk: Disk): Promise<Set<st
   if (!named.size) throw new HistoryUnread(`Git has no record of the commits ${whose} was at`)
   return named
 }
-/** What Git writes in an entry beside its log: where the last reset or rebase began, and changes it set aside for a moment. */
-const NAMED_BESIDE = ['ORIG_HEAD', 'MERGE_AUTOSTASH', 'rebase-merge/autostash', 'rebase-apply/autostash']
+/** What Git writes in an entry beside its log: where the last reset or rebase began, what a stopped merge or cherry-pick brings, and changes it set aside for a moment. */
+const NAMED_BESIDE = ['ORIG_HEAD', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'MERGE_AUTOSTASH', 'rebase-merge/autostash', 'rebase-apply/autostash']
 /** The refs only this worktree has (`refs/worktree`, `refs/bisect`). */
 const ownRefs = async (folder: string, disk: Disk): Promise<string[]> => {
   const entries = await disk(() => readdir(folder, { withFileTypes: true })).catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return []; throw error })
@@ -171,7 +171,8 @@ export const unnamedCommits = async (git: CheckoutReader, disk: Disk, branchGoes
   const beside = [...NAMED_BESIDE.map(name => join(git.gitDir, name)), ...await ownRefs(join(git.gitDir, 'refs'), disk)]
   const [own, common, head, ...more] = await Promise.all([loggedIn(join(git.gitDir, 'logs', 'HEAD'), 'it', disk),
     ...['commondir', 'HEAD'].map(name => textAt(join(git.gitDir, name), disk)), ...beside.map(path => textAt(path, disk))]) as [Set<string>, string, string, ...string[]]
-  for (const id of more.map(text => text.trim())) if (isCommit(id)) own.add(id)
+  // A merge of several names one on each line.
+  for (const id of more.flatMap(text => text.split(/\s+/))) if (isCommit(id)) own.add(id)
   const branch = /^ref: (refs\/heads\/.+)$/m.exec(head)?.[1], kept = new Set<string>()
   // Without a branch, whoever removes the worktree is asked about the commit it is at: another one may hold that too.
   if (!branch) kept.add(head.trim())
