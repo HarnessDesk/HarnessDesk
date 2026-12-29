@@ -93,9 +93,12 @@ export const useLeadInbox = (): LeadInbox | null => {
       if (!one.users) { one.generation++; clearInterval(one.every); clearTimeout(one.soon) }
     }
   }, [store, one])
+  // A paused queue and a failed turn are in the inbox too. Every line an agent
+  // writes changes the sessions, so they are told apart by which ones failed.
+  const failed = useMemo(() => [...snapshot.sessions ?? []].flatMap(([key, session]) => session.turns?.at(-1)?.status === 'failed' ? [key] : []).join('\n'), [snapshot.sessions])
   // An approval can leave while its conversation keeps running. The resolution
   // event changes the approval list even if the optimistic answer removed the card.
-  const changed = [lead?.revision, lead?.stage, lead?.personActions?.length, lead?.away?.asks, snapshot.goals, snapshot.teams, snapshot.sessions?.size, snapshot.approvals, snapshot.inbox, snapshot.pendingConsent] as const
+  const changed = [lead?.revision, lead?.stage, lead?.personActions?.length, lead?.away?.asks, snapshot.goals, snapshot.teams, snapshot.sessions?.size, snapshot.queues, failed, snapshot.approvals, snapshot.inbox, snapshot.pendingConsent] as const
   useEffect(() => {
     clearTimeout(one.soon)
     one.soon = setTimeout(() => read(store, one), SETTLE_MS)
@@ -106,7 +109,7 @@ export const useLeadInbox = (): LeadInbox | null => {
 /** The bell's needs-you rows, including any first messages that wait on this desk. */
 export const useInboxWaiting = (consent?: (id: string) => void, reviewStart?: (id: string) => void): { readonly rows: readonly InboxWaiting[]; readonly needs: number; readonly failures: readonly InboxWaiting[]; readonly running: readonly InboxRunning[] } => {
   const store = useStore(), inbox = useLeadInbox()
-  const { tasks, sessions, history, historyIdentity, failedStarts, pendingFailedStarts, archivedRunning } = useSnapshot()
+  const { tasks, sessions, history, historyIdentity, conversationLineages, failedStarts, pendingFailedStarts, archivedRunning } = useSnapshot()
   const failures = useMemo(() => backgroundFailures({ tasks, sessions, history, historyIdentity }, (runtime, session) => {
     void store.openSession(sessionId(session), { runtime: runtimeId(runtime) }).then(() => {
       if (store.getSnapshot().activeSessionKey === sessionKey(runtime, session)) store.openDetailsTab('tasks')
@@ -131,7 +134,7 @@ export const useInboxWaiting = (consent?: (id: string) => void, reviewStart?: (i
       // A Team waiting on a decision opens that decision, not only the Team (sam-45).
       team: id => { void store.openTeamWaiting(id) },
       chat: (runtime, session) => { void store.openSession(sessionId(session), { runtime: runtimeId(runtime) }) },
-    }, (runtime, session) => labelInWindow({ history, historyIdentity, sessions }, runtime, session))
+    }, (runtime, session) => labelInWindow({ history, historyIdentity, sessions, conversationLineages }, runtime, session))
     return { rows: [...starts, ...waiting], needs: (inbox?.needsYou ?? 0) + starts.length, failures, running }
-  }, [inbox, store, failures, running, consent, failedStarts, pendingFailedStarts, reviewStart, history, historyIdentity, sessions])
+  }, [inbox, store, failures, running, consent, failedStarts, pendingFailedStarts, reviewStart, history, historyIdentity, sessions, conversationLineages])
 }

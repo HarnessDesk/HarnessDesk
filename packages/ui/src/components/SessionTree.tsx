@@ -45,7 +45,7 @@ import {
 } from '../design'
 import { memo, useCallback, useEffect, useMemo, useReducer, useRef, useState, type MouseEvent as ReactMouseEvent, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 
-import { isBusy, sessionKey, sessionId, runtimeId, sessionModel, type Session, type SessionId, type SessionKey, type SessionSummary, type TeamState, type WorkspaceEntry } from '@harnessdesk/protocol'
+import { asksQuestion, isBusy, sessionKey, sessionId, runtimeId, sessionModel, type Session, type SessionId, type SessionKey, type SessionSummary, type TeamState, type WorkspaceEntry } from '@harnessdesk/protocol'
 import { childrenOfSession } from '../lib/subagent-flow'
 
 import { agentGroups, agentKey, agentKeyOf } from '../lib/accounts'
@@ -141,8 +141,8 @@ type SessionRowSlice = {
   active: boolean
   visible: boolean
   needsYou: boolean
-  /** An approval is what it waits on, rather than a question or a paused queue. */
-  approval: boolean
+  /** An approval is what it waits on, or the answer to a question; false for a paused queue. */
+  approval: 'approval' | 'answer' | false
   running: boolean
   quietSince: number | undefined
   /** What a seat nobody typed to is called: its job and its Team. */
@@ -196,8 +196,10 @@ const WorkingChildren = ({ lines, summary }: { lines: string; summary: SessionSu
 const sessionActivity = (snapshot: AppSnapshot, rowKey: SessionKey, summary?: SessionSummary) => {
   const key = activeSegmentKey(snapshot.conversationLineages, rowKey)
   const live = snapshot.sessions.get(key)
-  const approval = snapshot.approvals.some(entry => entry.key === key)
-  const waiting = approval || snapshot.queues.get(key)?.status === 'paused'
+  const asked = snapshot.approvals.filter(entry => entry.key === key)
+  // With both, the approval: it is what holds the work.
+  const approval: SessionRowSlice['approval'] = asked.length === 0 ? false : asked.every(entry => asksQuestion(entry.approval)) ? 'answer' : 'approval'
+  const waiting = approval !== false || snapshot.queues.get(key)?.status === 'paused'
   const trace = live ? traceOf(live, waiting) : null
   const tasks = snapshot.tasks.get(key) ?? []
   const backgrounded = tasks.filter(task => task.state === 'running').length
@@ -335,8 +337,8 @@ const SessionRow = memo(({
 
   /* An approval is said as one (M25): the orange dot alone named no reason,
      and "Needs you" did not say what for. */
-  const waitingWords = approval ? 'Waiting for your approval' : 'Needs you'
-  const waitingTitle = approval ? ROW_STATE_TITLE.approval : ROW_STATE_TITLE.needsYou
+  const waitingWords = approval === 'answer' ? 'Waiting for your answer' : approval ? 'Waiting for your approval' : 'Needs you'
+  const waitingTitle = approval ? ROW_STATE_TITLE[approval] : ROW_STATE_TITLE.needsYou
   const quiet = quietSince === undefined ? undefined : quietMark(quietSince, now)
   const facts = [
     label, agentName,
@@ -629,8 +631,8 @@ const GroupHead = ({
         onClick={event => event.altKey ? onToggleAll() : onToggle()}
         badge={absent ? <Chip tone="warning" variant="quiet" size="sm" label={absentFolderChip(absent)} />
           : linked > 1 ? <Chip tone="neutral" variant="quiet" size="sm" count={linked} label="repos" /> : undefined}
-        trailing={stopped ? { kind: 'mark', icon: <Dot variant="navigation" />, label: `${stopped.reason} ${stopped.nextStep}` }
-          : waits ? WAITS_INSIDE : undefined}
+        trailing={waits ? WAITS_INSIDE
+          : stopped ? { kind: 'mark', icon: <Dot variant="navigation" />, label: `${stopped.reason} ${stopped.nextStep}` } : undefined}
         action={verified && !absent && !requiresWorkspaceOpen(snapshot, actualRoot) ? { kind: 'new', label: `New session in ${group.name}`,
           onClick: () => { void store.startSessionIn(current ? newSessionRootOf(snapshot.workspace, actualRoot) : actualRoot) } } : undefined} />
       <WorkspaceMenu

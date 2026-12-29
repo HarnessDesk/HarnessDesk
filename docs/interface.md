@@ -725,7 +725,8 @@ conversation history all remain in the same sidebar column.
 **State belongs to the row.** A running conversation names its activity on hover — Planning, Editing, Testing,
 Running or Thinking — and shows a spinner. Needs you and
 an error take priority over the spinner; branch, worktree and pin facts stay on hover. A conversation waiting for an approval,
-a held queue or an answer says **Needs you** beside its own title. Neither state
+a held queue or an answer carries the **Needs you** mark beside its own title;
+on hover it says whether your approval or your answer is waited for. Neither state
 moves it into a separate band. A running conversation that has been quiet
 shows a still clock. Its hover says how long it has had no activity and that
 it may still be working. A request waiting for you comes first, followed by

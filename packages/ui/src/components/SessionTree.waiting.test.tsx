@@ -232,3 +232,19 @@ it('keeps the project the person came from, and one that came up, until they cha
   expect(projects()).toEqual(['/shop', '/game'])
   expect(mark('Other projects')).toBe('1 other project')
 })
+
+it('says on the row whether it is an answer or an approval that is waited for', async () => {
+  const asks = (id: string, ...types: string[]) => types.map(type => ({ key: sessionKey(runtime, sessionId(id)), approval: { id: `${id}-${type}`, type } })) as unknown as AppSnapshot['approvals']
+  await draw(stateWith([...THREE, chat('apple', '/notes')], { approvals: [...asks('note', 'userInput'), ...asks('snake', 'elicitation', 'command')] }))
+  expect(mark('note')).toBe('Waiting for your answer')
+  expect(mark('snake')).toBe('Waiting for your approval')
+})
+
+it('says on a folded project that something waits before it says that its history has stopped', async () => {
+  const captureHealth = new Map([['/game', { project: '/game', state: 'stopped', reason: 'Its history is refused.', nextStep: 'Open it again.' }]]) as unknown as AppSnapshot['captureHealth']
+  const folded = prefs({ collapsed: ['/game'], pinned: ['/game'] })
+  const publish = await draw(stateWith(THREE, { captureHealth, ...folded }))
+  expect(mark('game')).toContain('Its history is refused.')
+  publish(stateWith(THREE, { captureHealth, ...folded, approvals: waitsIn('snake') }))
+  expect(mark('game')).toBe('Needs you')
+})

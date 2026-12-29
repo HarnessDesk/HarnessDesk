@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import { approvalId, runtimeId, sessionId, sessionKey, type AgentEvent, type Approval } from '@harnessdesk/protocol'
+import { labelInWindow } from '../lib/sessions'
 import type { TransportEvents } from '../lib/transport'
 import { AppStore } from './store'
 
@@ -74,6 +75,15 @@ it('an expired request says what it was and which chat it was in, though this wi
   expire({ id: approvalId('ask'), sessionId: row.id, requestedAt: 1, type: 'userInput', tool: 'question', questions: [] })
   expire({ id: approvalId('run'), sessionId: row.id, requestedAt: 2, type: 'permission', summary: 'Run the build?', options: [] } as unknown as Approval)
   expect(store.getSnapshot().inbox.map(item => [item.title, item.from?.name]).sort()).toEqual([['Approval expired', 'Which players?'], ['Question expired', 'Which players?']])
+})
+
+it('a chat that changed agents is called by its row\'s name, not by its newest part\'s', () => {
+  const row = (id: string, title: string) => ({ id: sessionId(id), runtime: runtimeId('fixture'), title, preview: title, cwd: '/game', createdAt: 1, updatedAt: 1, status: { type: 'idle' as const }, archived: false })
+  const segments = ['first', 'second'].map(id => ({ runtime: runtimeId('fixture'), sessionId: sessionId(id) }))
+  const lineage = { conversationId: 'one', segments } as never
+  const snapshot = { ...new AppStore('ws://localhost:0/').getSnapshot(), historyIdentity: [row('first', 'Snake game'), row('second', 'Continue the work')],
+    conversationLineages: new Map(segments.map(one => [sessionKey(one.runtime, one.sessionId), lineage])) }
+  expect(labelInWindow(snapshot, 'fixture', 'second')).toBe('Snake game')
 })
 
 it('a stopped or elsewhere-answered request leaves no expiry warning', () => {
