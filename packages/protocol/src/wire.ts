@@ -1232,6 +1232,19 @@ export interface PhoneCaller {
   readonly phone?: string
 }
 
+/**
+ * What a Stop that did not come from the window answers. With neither `nothingStopped` nor `stillWorks`, what worked was
+ * stopped and nothing goes on.
+ */
+export interface ChatStopResult {
+  /** Replies wait in the queue. */
+  readonly queued?: boolean
+  /** There was nothing for this Stop to end: whoever asked must not say that it stopped something. */
+  readonly nothingStopped?: true
+  /** What still works and why, as sentences to show: a background command, a sub-agent its agent cannot stop or that has not stopped yet. */
+  readonly stillWorks?: string
+}
+
 export interface HostMethods {
   'brief/start': {
     params: { readonly brief: string; readonly cwd?: string; readonly seat?: FlowSeat; readonly mode?: BriefMode
@@ -1239,7 +1252,8 @@ export interface HostMethods {
     result: BriefRun
   }
   'brief/list': { params: { readonly project?: string; readonly active?: boolean }; result: readonly BriefRunSummary[] }
-  'brief/stop': { params: { readonly run: string }; result: BriefResult }
+  /** `nothingStopped` when the brief's turn was over and no sub-agent of its own was left to stop. */
+  'brief/stop': { params: { readonly run: string }; result: BriefResult & { readonly nothingStopped?: true } }
   /** What changed in the brief's folder since it began, cut to a size a program can read. */
   'brief/changes': { params: { readonly run: string }; result: ClientRunChanges }
   /**
@@ -1411,10 +1425,12 @@ export interface HostMethods {
   'workspace/session/pin': { params: { readonly id: string; readonly pinned: boolean }; result: null }
   'workspace/session/delete': { params: { readonly id: string }; result: HostMethods['session/delete']['result'] }
   /**
-   * Stops the turn that runs in a session. `turn` is the one its thread named (`PhoneWorkThread.turn`): when that turn
-   * is over by the time the desk would stop it, nothing is stopped or held and the answer is `ended`.
+   * Stops the turn that runs in a session, or the sub-agents still at work after it. `turn` is the one its thread named
+   * (`PhoneWorkThread.turn` or `helpersOf`): when that turn is over by the time the desk would stop it, nothing is
+   * stopped or held and the answer is `ended`, unless its own sub-agents still work and nothing newer has begun: then
+   * they are stopped.
    */
-  'workspace/stop': { params: { readonly id: string; readonly turn?: string }; result: { readonly queued?: boolean; readonly ended?: true } }
+  'workspace/stop': { params: { readonly id: string; readonly turn?: string }; result: ChatStopResult & { readonly ended?: true } }
   /**
    * The replies waiting in a session's queue, the ones its thread lists in `queue`: `continue` releases a held queue
    * (the head goes once nothing runs), `discard` with `reply` takes that one back, and without it throws all of them
@@ -1502,7 +1518,7 @@ export interface HostMethods {
   'lead/chat/takeOver': { params: { id: string }; result: LeadChatControlList }
   'lead/chat/handBack': { params: { id: string }; result: LeadChatControlList }
 
-  'lead/chat/stop': { params: { readonly id: string; readonly effectId?: string }; result: { readonly queued?: boolean } }
+  'lead/chat/stop': { params: { readonly id: string; readonly effectId?: string }; result: ChatStopResult }
   'lead/wakes/read': { params: Record<string, never>; result: LeadWakeLog }
   'lead/thread/read': { params: Record<string, never>; result: LeadWindowProjection }
   'lead/thread/send': { params: LeadThreadSend; result: LeadSendReceipt }
@@ -2651,8 +2667,9 @@ export interface HostMethods {
     result: null
   }
   /**
-   * Stops the turn that runs. `turn` is the one the person saw: when it is over by the time the agent would be told,
-   * nothing is stopped or held, whatever runs now, and the answer is `ended`.
+   * Stops the turn that runs, or the sub-agents still at work after it (`isStoppable`). `turn` is the one the person
+   * saw: when it is over by the time the agent would be told, nothing is stopped or held, whatever runs now, and the
+   * answer is `ended`, unless its own sub-agents still work and nothing newer has begun: then they are stopped.
    */
   'turn/interrupt': { params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly turn?: string }; result: null | { readonly ended: true } }
 

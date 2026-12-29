@@ -140,6 +140,17 @@ told, and does nothing else in place of what is gone.
   - Words for a turn that is over are refused as `notRunning` and go into no
     other turn. The device keeps them, and their key is free.
   - Without `turn` both do what they did before: they act on what runs.
+- **A turn can leave sub-agents at work.** Its thread then has `helpersOf`, that
+  turn's name, in place of `turn`. Sent back as `turn` with a Stop, it ends
+  them. `status` is `done`, and a message goes at once. Once anything newer has
+  begun, that name stops nothing and the answer is `ended`.
+- **A Stop answers with what it did**, and a device says no more than that.
+  - `nothingStopped: true`: there was nothing for it to end.
+  - `stillWorks`: what goes on and why, in sentences to show as they are. A
+    background command has a Stop of its own, in the session's tasks. A
+    sub-agent may not have stopped yet, and some agents give no way to stop one.
+  - `queued: true`: replies wait, as before.
+  - None of them: what worked was stopped, and nothing goes on.
 - **A waiting reply has a version.** Each one in `queue.replies` has `rev`.
   Send it back with `workspace/session/queue`, with `now` or `discard` and the
   `reply`. It is another one after every change to the reply's words, its

@@ -151,7 +151,7 @@ const sessionPermission = shape<PhoneSessionPermission>({
 })
 const thread = shape<BrowserThread>({
   id: str, title: str, project: maybe(str), worktree: maybe(yes), branch: maybe(str), agent: agent('model'), status: word('done', 'running', 'asksYou'), turn: maybe(str), turns: list(turn), questions: maybe(list(question)),
-  usedTokens: maybe(num),
+  helpersOf: maybe(str), usedTokens: maybe(num),
   context: maybe(shape<{ readonly used: number; readonly size: number }>({ used: num, size: num })), historyPending: maybe(bool), leadChatHolder: maybe(word('lead', 'person')), teamSeat: maybe(yes),
   seatReplies: maybe(yes), permissions: maybe(list(sessionPermission)), queue: maybe(queue),
 })

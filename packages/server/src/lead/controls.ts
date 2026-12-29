@@ -45,7 +45,7 @@ const leadRecoveryContext = (reason: string | null): string | null => {
 /** What the Lead already did since it last spoke, said as a desk observation. */
 const leadEffectsObservation = ({ started, sent, stopped }: { readonly started: number; readonly sent: number; readonly stopped: number }): string => {
   const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
-  const did = [started ? `started ${count(started, 'chat')}` : '', sent ? `sent ${count(sent, 'message')} to chats` : '', stopped ? `stopped ${count(stopped, 'chat')}` : '']
+  const did = [started ? `started ${count(started, 'chat')}` : '', sent ? `sent ${count(sent, 'message')} to chats` : '', stopped ? `asked ${count(stopped, 'chat')} to stop` : '']
     .filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1')
   return `Desk observation: since your last reply to the person you already ${did}. Those actions are done: do not repeat them. Use chat_list to see where each chat stands, then tell the person what you did and what happens next.`
 }

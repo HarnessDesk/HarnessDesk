@@ -134,7 +134,9 @@ export class PhoneDone {
       }
       for (const task of record.tasks) {
         if (task.state === 'running') {
-          tasks = true
+          // A sub-agent its agent keeps as a task is a helper, and is told once.
+          if (task.kind === 'agent') helpers = true
+          else tasks = true
           // An unchanged poll is silence. A new task or output advances the deadline.
           progress.set(JSON.stringify([key, 'task', task.id, task.startedAt]), task.output ?? '')
         }
