@@ -183,7 +183,8 @@ The phone app is in testing and is not in the App Store yet.
    The phone has to be on the same network. A code works once, for ten minutes.
 3. The computer asks **Allow this phone?** Check that both screens show the same
    code, then choose **Allow**. Keep the app open until then. If the phone drops
-   off, open the app and use the same code again within two minutes.
+   off, open the app and use the same code again. You have two
+   minutes from when the phone first showed it.
 
 No HarnessDesk account is needed for that. To reach the computer from another
 network, sign in under [your HarnessDesk account](#your-harnessdesk-account) on

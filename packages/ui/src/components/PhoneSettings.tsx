@@ -557,9 +557,15 @@ export const phoneMatchCode = (deviceId: string): string => `${deviceId.slice(0,
 export const PhoneAsk = () => {
   const { store, state } = usePhone()
   // An assistant from the account waits in the same list and is asked about on the assistants' own page (`AssistantAsk`).
-  const ask = state.pending.find(one => one.kind !== 'assistant')
+  const asks = state.pending.filter(one => one.kind !== 'assistant'), there = asks.filter(one => !one.left)
+  // One that is there can be answered, so it goes before one that is away. The question on screen stays while its phone
+  // is there: another coming back must not put its own Allow under a press meant for this one.
+  const [shown, setShown] = useState<string | null>(null)
+  const ask = there.find(one => one.id === shown) ?? there[0] ?? asks[0]
+  const asked = ask?.id ?? null
+  useEffect(() => { setShown(asked) }, [asked])
   if (!ask) return null
-  return <DialogBoundary subject={ask.id} onClose={() => { void store.phone.deny(ask.id).catch(() => {}) }}><PhoneAskDialog ask={ask} /></DialogBoundary>
+  return <DialogBoundary subject={ask.id} onClose={() => { void store.phone.deny(ask.id).catch(() => {}) }}><PhoneAskDialog key={ask.id} ask={ask} /></DialogBoundary>
 }
 
 const PhoneAskDialog = ({ ask }: { readonly ask: PhoneLinkState['pending'][number] }) => {
@@ -575,11 +581,13 @@ const PhoneAskDialog = ({ ask }: { readonly ask: PhoneLinkState['pending'][numbe
     <Text as="p" role="prose">{ask.name} left before it was allowed. To pair it, scan a new code.</Text>
     {error && <Banner role="alert" tone="warning">{error}</Banner>}
   </ConfirmDialog>
-  return <ConfirmDialog title={browser ? 'Allow this browser?' : 'Allow this phone?'} confirmLabel="Allow" cancelLabel="Not now" busy={busy} pending={ask.left === 'away'}
+  return <ConfirmDialog title={browser ? 'Allow this browser?' : 'Allow this phone?'} confirmLabel="Allow" cancelLabel="Not now" busy={busy} pending={ask.left !== undefined}
     onConfirm={() => void run(() => store.phone.allow(ask.id))} onCancel={() => void run(() => store.phone.deny(ask.id))}>
-    <Text as="p" role="prose">{ask.left ? `${ask.name} is not connected now. You can allow it once it is back.`
-      : `${ask.name} showed this desk's ${browser ? 'browser link' : 'pairing code'}.`} Match on both screens:</Text>
-    <Text as="p" role="page"><CodeText as="code" size="inherit">{phoneMatchCode(ask.deviceId)}</CodeText></Text>
+    {ask.left ? <Text as="p" role="prose">{ask.left === 'full' ? `${ask.name} is not connected, and this desk is already at its limit of paired devices. Remove one to add another.`
+      : `${ask.name} is not connected. Open HarnessDesk on it and try the same code again.`}</Text> : <>
+      <Text as="p" role="prose">{ask.name} showed this desk's {browser ? 'browser link' : 'pairing code'}. Match on both screens:</Text>
+      <Text as="p" role="page"><CodeText as="code" size="inherit">{phoneMatchCode(ask.deviceId)}</CodeText></Text>
+    </>}
     <Text as="p" role="prose">{browser ? BROWSER_ALLOW_WORDS : PHONE_ALLOW_WORDS}</Text>
     {error && <Banner role="alert" tone="warning">{error}</Banner>}
   </ConfirmDialog>

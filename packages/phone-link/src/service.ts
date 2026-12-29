@@ -42,13 +42,16 @@ export interface PhoneLinkOptions {
 export interface PendingEnrollment extends Omit<Enrollment, 'codeExpiresAt'> {
   readonly id: string
   readonly requestedAt: number
-  /** Set while the phone is not there to be let in: `away`, it may still come back to this question; `gone`, it may not. */
-  readonly left?: 'away' | 'gone'
+  /**
+   * Set while the phone is not there to be let in: `away`, it may still come back to this question; `full`, the same, but
+   * the desk has the most devices it allows, so it would be turned away; `gone`, it may not come back.
+   */
+  readonly left?: 'away' | 'full' | 'gone'
 }
 
 /** A question at the desk, and the link its phone waits on now. */
 interface Asked extends Omit<PendingEnrollment, 'left'> {
-  codeExpiresAt: number
+  readonly codeExpiresAt: number
   link: { readonly endpoint: PhoneEndpoint; answer(tiers: readonly PhoneTier[] | null): void } | null
   gone: boolean
   /** Ends the wait, set once: a phone that comes back gets no more time. */
@@ -199,7 +202,7 @@ export class PhoneLinkService {
 
   devices(): readonly Device[] { return this.registry.list() }
   pending(): readonly PendingEnrollment[] { return [...this.#pending.values()].map(({ link, gone, timer: _timer, codeTimer: _codeTimer, codeExpiresAt: _expiresAt, ...request }) =>
-    ({ ...request, ...(link ? {} : { left: gone ? 'gone' as const : 'away' as const }) })) }
+    ({ ...request, ...(link ? {} : { left: gone ? 'gone' as const : this.registry.full ? 'full' as const : 'away' as const }) })) }
   /** Connections the desk turned away in the last ten minutes, newest first (at most five). Gone once a phone pairs. */
   refusals(): readonly PhoneRefusal[] {
     const now = this.#now()
@@ -506,7 +509,9 @@ export class PhoneLinkService {
       ...this.#platform(),
       confirm: enrollment => this.#ask(enrollment, endpoint),
       onCodeUsed: () => this.#changed('codes'),
-      onPaired: () => {
+      onPaired: device => {
+        // Let in with a newer code: the question it left under an older one has its answer.
+        for (const [id, request] of this.#pending) if (!request.link && request.deviceId === device.id) this.#settle(id, null)
         if (this.#refusals.length > 0) { this.#refusals = []; this.#dropped = []; this.#armRefusals(); this.#changed('refusals') }
         this.#changed('devices')
       },
@@ -567,13 +572,14 @@ export class PhoneLinkService {
   #ask(enrollment: Enrollment, endpoint: PhoneEndpoint): Promise<readonly PhoneTier[] | null> {
     return new Promise(resolve => {
       const link = { endpoint, answer: resolve }
-      // The same phone back with its code (`DeviceRegistry.redeemOffer`) takes its place in the question it left, under
-      // the name it gives now, which is the one it is kept by. A link it still had is the older one, and is closed.
+      // The same phone back with its code (`DeviceRegistry.redeemOffer`) takes its place in the question it left. A link
+      // it still had is the older one, and is closed.
       const waiting = [...this.#pending.values()].find(one => one.code === enrollment.code)
       if (waiting) {
         const older = waiting.link
         if (waiting.codeTimer) clearTimeout(waiting.codeTimer)
-        Object.assign(waiting, enrollment, { link, codeTimer: null })
+        waiting.link = link
+        waiting.codeTimer = null
         older?.endpoint.kick(CloseCode.REPLACED, 'this phone came back on a new connection')
         older?.answer(null)
       } else {

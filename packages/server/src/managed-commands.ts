@@ -140,7 +140,7 @@ export const phoneSummary = (state: PhoneLinkState, starts?: PhoneStartsView): s
   // One that is gone asks nothing any more; the window's dialog is where that is read and closed.
   const waiting = state.pending.filter(one => one.left !== 'gone')
   if (waiting.length > 0) {
-    text += 'Waiting for your answer:\n' + waiting.map(one => `  ${one.id}\n    ${called(one)}${kindOf(one) === 'phone' ? '' : ` (${KIND_WORDS[kindOf(one)].one.toLowerCase()})`}${shows(one) && `.${shows(one)}`}${one.left ? ' It is not connected now.' : ''}\n`).join('')
+    text += 'Waiting for your answer:\n' + waiting.map(one => `  ${one.id}\n    ${called(one)}${kindOf(one) === 'phone' ? '' : ` (${KIND_WORDS[kindOf(one)].one.toLowerCase()})`}${one.left ? '. It is not connected now.' : shows(one) && `.${shows(one)}`}\n`).join('')
   }
   // Each kind under its own head: a browser or an assistant is not a phone, and holds less than one.
   const listed = (kind: PhoneDeviceKind) => state.devices.filter(device => kindOf(device) === kind)
@@ -163,6 +163,12 @@ const pick = <T extends { readonly id: string }>(entries: readonly T[], id: stri
 const PAIRED_WITHIN_MS = 30_000
 /** How long a used code may have no phone asking before this stops waiting for one. */
 const ASKS_WITHIN_MS = 5_000
+const DESK_FULL = 'This machine already has the most phones it allows. Remove one with "harnessdesk-host phone remove <id>", then make a new code.'
+/** Why a yes let nobody in: the question still stands at the desk with its phone's link down, or it is over. */
+const notLetIn = (still: PhoneLinkState['pending'][number] | undefined): string =>
+  !still || still.left === 'gone' ? 'That phone stopped waiting. Make a new code and try again.'
+    : still.left === 'full' ? DESK_FULL
+      : `That phone is not connected now, so it was not allowed. Open HarnessDesk on it and try the same code again, then run "harnessdesk-host phone allow ${still.id}", or make a new code.`
 const NOT_PAIRED = 'No paired phone has that id. "harnessdesk-host phone list" shows them.'
 const withSignIn = (tiers: readonly PhoneTier[], on: boolean): PhoneTier[] => [...tiers.filter(tier => tier !== 'signIn'), ...(on ? ['signIn' as const] : [])]
 
@@ -196,7 +202,9 @@ const pair = async (host: HostConnection, io: CommandIo): Promise<number> => {
       io.write('Then answer the phone: "harnessdesk-host phone list", and "harnessdesk-host phone allow <id>".\n')
       return 0
     }
-    const others = state.pending.filter(one => one.code !== code.id).length
+    const earlier = state.pending.filter(one => one.code !== code.id), others = earlier.filter(one => !one.left).length
+    // It may be the very phone this code is for, so it is not called another one, nor said to be waiting.
+    if (earlier.some(one => one.left && one.left !== 'gone')) io.write('\nA phone that showed an earlier code is not connected now. "harnessdesk-host phone list" shows it.\n')
     if (others > 0) io.write(`\n${others === 1 ? 'Another phone is' : `${others} other phones are`} waiting for an answer from an earlier code. "harnessdesk-host phone list" shows ${others === 1 ? 'it' : 'them'}.\n`)
     io.write('\nWaiting for the phone. Press Ctrl-C to stop waiting; the code stays valid.\n')
     const answered = new Set<string>()
@@ -225,11 +233,14 @@ const pair = async (host: HostConnection, io: CommandIo): Promise<number> => {
         const again = known.has(asking.deviceId) ? ' again' : ''
         const agreed = yes(await io.ask(`Allow "${printable(asking.name) || 'Phone'}"${again}?${shows(asking)} It can read, run and answer what agents do here. [y/N] `))
         // The phone's own wait may have ended while the question stood, or its link: it cannot be let in then.
-        const still = state.pending.find(one => one.id === asking.id)
-        if (!still || (agreed && still.left)) { io.write('That phone stopped waiting. Make a new code and try again.\n'); return 1 }
+        const standing = () => state.pending.find(one => one.id === asking.id)
+        const refused = () => { io.write(`${notLetIn(standing())}\n`); return 1 }
+        if (!standing() || (agreed && standing()?.left)) return refused()
         const before = state.devices.find(device => device.id === asking.deviceId)?.createdAt
         state = await host.call(agreed ? 'phone/allow' : 'phone/deny', { id: asking.id })
         if (!agreed) { io.write('Not allowed.\n'); return 1 }
+        // The link can drop as the yes is on its way: the desk then answers with the question still there.
+        if (standing()) return refused()
         allowed = { id: asking.deviceId, before, at: now() }
         continue
       }
@@ -238,7 +249,7 @@ const pair = async (host: HostConnection, io: CommandIo): Promise<number> => {
       const left = code.expiresAt - now()
       if (!used && allowed === null && left <= 0) throw new Error('The code ended before a phone used it.')
       if (used && allowed === null) {
-        if (state.refusals.some(one => one.reason === 'desk-full' && one.at >= madeAt)) throw new Error('This machine already has the most phones it allows. Remove one with "harnessdesk-host phone remove <id>", then make a new code.')
+        if (state.refusals.some(one => one.reason === 'desk-full' && one.at >= madeAt)) throw new Error(DESK_FULL)
         usedAt ??= now()
         if (now() - usedAt > ASKS_WITHIN_MS) throw new Error('The phone that used this code is not waiting for an answer. "harnessdesk-host phone list" shows what is paired. Make a new code to try again.')
       }
@@ -278,7 +289,8 @@ export const phoneCommand = async (host: HostConnection, args: readonly string[]
     case 'allow': case 'deny': {
       const waiting = pick((await state()).pending.filter(one => one.left !== 'gone'), id, 'No phone with that id is waiting. "harnessdesk-host phone list" shows them.')
       const after = await host.call(verb === 'allow' ? 'phone/allow' : 'phone/deny', { id: waiting.id })
-      if (after.pending.some(one => one.id === waiting.id)) throw new Error('That phone is not connected now, so it was not allowed. Try again once it is back, or make a new code.')
+      const still = after.pending.find(one => one.id === waiting.id)
+      if (still) throw new Error(notLetIn(still))
       io.write(`${verb === 'allow' ? 'Allowed' : 'Not allowed'}: "${called(waiting)}".\n`)
       return 0
     }

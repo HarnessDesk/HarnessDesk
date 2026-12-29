@@ -75,9 +75,10 @@ export interface PhonePendingView {
   readonly code?: string
   /**
    * Set while the phone's link is down, when it cannot be allowed. `away`: the same phone may still come back with the
-   * same code. `gone`: it may not any more; the entry stays until it is answered no or a new code is made.
+   * same code. `full`: the same, but the desk has the most devices it allows by now, so it would be turned away. `gone`:
+   * it may not come back any more; the entry stays until it is answered no or a new code is made.
    */
-  readonly left?: 'away' | 'gone'
+  readonly left?: 'away' | 'full' | 'gone'
 }
 
 export interface PhoneLinkState {

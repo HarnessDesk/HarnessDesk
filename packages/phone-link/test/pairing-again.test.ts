@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { CloseCode } from '@harnessdesk/contract'
-import { b64u, type SigningIdentity } from '@harnessdesk/crypto'
+import { b64u, handshakeEnrollMessage, type SigningIdentity } from '@harnessdesk/crypto'
 import { MAX_DEVICES, PhoneLinkService, type PairingCode, type PhoneLinkChange, type PhonePolicy } from '../src/index.js'
 import { PhoneSim } from '../src/sim.js'
 
@@ -77,6 +77,80 @@ describe('a phone that leaves while the desk asks about it', { timeout: 180_000 
     await copy.send({ t: 'enroll', secret: code.offer.enroll, devicePub: b64u(key.pub), name: 'Copy', sig: b64u(new Uint8Array(64)) })
     assert.equal((await copy.next(m => m.t === 'error')).message, 'bad enrollment signature')
     assert.deepEqual(service.pending().map(one => [one.id, one.left]), [[ask, 'away']])
+  })
+
+  test('the signature it made on its first link is refused on any other, while it waits and while it is away', async () => {
+    await start()
+    const code = service.createPairingCode()
+    const phone = await link()
+    const first = { t: 'enroll', secret: code.offer.enroll, devicePub: phone.pub, name: 'Jane Doe’s phone', sig: b64u(await phone.key.sign(handshakeEnrollMessage(phone.session!.th))) }
+    await phone.send(first)
+    await waits()
+    const [asked] = service.pending()
+    const replayed = async () => {
+      const copy = await link()
+      await copy.send(first)
+      assert.equal((await copy.next(m => m.t === 'error')).message, 'bad enrollment signature')
+    }
+    await replayed()
+    assert.deepEqual([service.pending(), phone.closed], [[asked], null], 'the phone that waits keeps its place')
+    phone.close()
+    await isAway()
+    await replayed()
+    assert.deepEqual(service.pending().map(one => [one.id, one.left]), [[asked!.id, 'away']])
+    assert.deepEqual(service.devices(), [])
+  })
+
+  test('the question keeps the name it was asked with, and the phone is paired under it, whatever name it comes back with', async () => {
+    await start()
+    const { code, key, ask } = await askedThenAway()
+    const back = await show(code, key, 'Another name')
+    await waits()
+    assert.deepEqual(service.pending().map(one => [one.id, one.name]), [[ask, 'Jane Doe’s phone']])
+    // Also on a second link while the first still waits.
+    const again = await show(code, key, 'A third name')
+    await back.closedWith()
+    assert.equal(service.pending()[0]!.name, 'Jane Doe’s phone')
+    assert.ok(service.allow(ask))
+    await again.next(m => m.t === 'enroll.ok')
+    assert.deepEqual(service.devices().map(one => one.name), ['Jane Doe’s phone'])
+    again.close()
+  })
+
+  test('a different phone that shows the code after the wait ran out is noted as showing a used one, and only the phone that waited as late', async () => {
+    await start({ confirmTimeoutMs: 400 })
+    const { code, key } = await askedThenAway()
+    await isGone()
+    await refused(await show(code, undefined, 'Another phone'))
+    await refused(await show(code, key))
+    await until(() => service.refusals().length === 2, 'both are noted')
+    assert.deepEqual(service.refusals().map(one => [one.reason, one.name]), [['code-expired', 'Jane Doe’s phone'], ['code-used', 'Another phone']])
+  })
+
+  test('a desk that fills up while the phone is away says so, and takes it back once there is room', async () => {
+    await start()
+    const { code, key, ask } = await askedThenAway()
+    for (let i = 0; i < MAX_DEVICES; i++) await service.registry.add({ id: String(i).repeat(22), pub: 'p', name: 'n', tiers: [], pushKey: 'k', kid: 1, createdAt: 1, lastSeenAt: null })
+    assert.deepEqual(service.pending().map(one => [one.id, one.left]), [[ask, 'full']])
+    assert.equal(service.allow(ask), false)
+    assert.equal((await (await show(code, key)).next(m => m.t === 'error')).message, 'this desk has the most devices it allows')
+    assert.equal(service.pending()[0]!.left, 'full')
+    await service.revoke('0'.repeat(22))
+    assert.equal(service.pending()[0]!.left, 'away')
+    const back = await show(code, key)
+    await waits()
+    back.close()
+  })
+
+  test('a phone let in with a newer code is not asked about any more under the one it left', async () => {
+    await start()
+    const { key, id, ask } = await askedThenAway()
+    const back = await show(service.createPairingCode(), key)
+    await until(() => service.pending().length === 2, 'it asks with the newer code')
+    assert.ok(service.allow(service.pending().find(one => one.id !== ask)!.id))
+    await back.next(m => m.t === 'enroll.ok')
+    assert.deepEqual([service.pending(), service.devices().map(one => one.id)], [[], [id]])
+    back.close()
   })
 
   test('another key with the same code is refused as before, while the phone waits and while it is away', async () => {

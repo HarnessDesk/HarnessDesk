@@ -1328,10 +1328,12 @@ one, and `replacedCodes` lists the latest eight of those the same way (a phone
 already asking to be allowed is not affected). While the desk still asks, and
 before the code expires, the phone that used it may show it again on a new link,
 proving the same key: `redeemOffer` puts it back into the same wait, which gets
-no more time, and closes a link it still had. Any other key stays refused, and
+no more time and keeps the name it gave first, and closes a link it still had.
+Any other key stays refused, and
 so does that phone once it was answered. Meanwhile its `pending` entry carries
 `left`: `away` while it may come back, when `phone/allow` pairs nothing and
-leaves the entry; `gone` once it may not, until the entry is denied or a new code
+leaves the entry; `full`, the same, while the desk is at its device limit; `gone`
+once it may not, until the entry is denied or a new code
 is made. A browser's or an assistant's request ends with its link, as before.
 `refusals` lists the last few
 connection attempts the desk turned away (at most five, none older than ten

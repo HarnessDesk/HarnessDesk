@@ -352,25 +352,27 @@ export class PhoneEndpoint {
     // spent, so the code stays good for the right device. The person is not asked and nothing is recorded for them:
     // the code names its kind, and the app or page that read it says which it is for. The same answer meets a code
     // that is not a phone's shown on this network, and a device already paired here as another kind.
-    const taken = registry.redeemOffer(parsed.data.secret, this.deps.now(), parsed.data.kind, { device: deviceId, ...(this.deps.nearby ? { nearby: true } : {}) })
+    const taken = registry.redeemOffer(parsed.data.secret, this.deps.now(), parsed.data.kind, { device: deviceId, name: parsed.data.name, ...(this.deps.nearby ? { nearby: true } : {}) })
     if (taken === 'wrong-kind') return this.#refuse(CloseCode.UNAUTHORIZED, 'pairing code not accepted', undefined, null, 'code-rejected')
     if (taken === null) {
       // Used, expired, replaced and never-issued codes read alike to the phone; the desk's own notice tells them apart.
       // A code the desk never issued records no name: the caller chose it and has shown nothing the desk can vouch for.
-      const why = registry.whyNotOffered(parsed.data.secret)
+      const why = registry.whyNotOffered(parsed.data.secret, deviceId)
       return this.#refuse(CloseCode.UNAUTHORIZED, 'pairing code not accepted', why === 'used' ? 'code-used' : why === 'unknown' ? 'code-unknown' : 'code-expired', why === 'unknown' ? null : parsed.data.name)
     }
     if (!taken.again) this.deps.onCodeUsed?.()
+    // The person is asked about one name, and that is the one the phone is kept under, whatever it calls itself since.
+    const name = taken.again?.name ?? parsed.data.name
     if (registry.full) {
       // Nobody is asked about a phone turned away here, so there is no wait for it to come back to.
       if (!taken.again) registry.endWait(taken.id)
-      return this.#refuse(CloseCode.UNAUTHORIZED, 'this desk has the most devices it allows', 'desk-full', parsed.data.name)
+      return this.#refuse(CloseCode.UNAUTHORIZED, 'this desk has the most devices it allows', 'desk-full', name)
     }
     const kind = taken.kind
     // Waiting here is the point: the phone has shown a valid code, and a person decides whether it is theirs.
     this.#disarm()
     this.#confirming = true
-    const tiers = await this.deps.confirm({ name: parsed.data.name, devicePub: parsed.data.devicePub, deviceId, kind, code: taken.id, codeExpiresAt: taken.expiresAt })
+    const tiers = await this.deps.confirm({ name, devicePub: parsed.data.devicePub, deviceId, kind, code: taken.id, codeExpiresAt: taken.expiresAt })
     this.#confirming = false
     if (this.closed) return
     if (tiers === null) return this.#refuse(CloseCode.UNAUTHORIZED, 'the person at the desk said no')
@@ -378,7 +380,7 @@ export class PhoneEndpoint {
     // What the person granted, held to what this kind may ever have.
     const agreement = kind === 'phone' ? undefined : surfaceOf(this.deps.surfaces, { kind })?.agreement
     const device: Device = {
-      id: deviceId, ...(kind === 'phone' ? {} : { kind }), pub: parsed.data.devicePub, name: parsed.data.name,
+      id: deviceId, ...(kind === 'phone' ? {} : { kind }), pub: parsed.data.devicePub, name,
       tiers: tiersOnAllow(kind, tiers), pushKey: b64u(pushKey), kid: 1,
       ...(agreement === undefined ? {} : { agreed: agreement }),
       createdAt: this.deps.now(), lastSeenAt: this.deps.now(),

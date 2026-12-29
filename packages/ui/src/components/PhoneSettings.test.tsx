@@ -86,16 +86,55 @@ it('a phone that left while it is asked about cannot be allowed until it is back
   expect(button('Allow')!.disabled).toBe(false)
   await say('away')
   expect(dialog.textContent).toContain('Allow this phone?')
-  expect(dialog.textContent).toContain('Jane Doe’s tablet is not connected now. You can allow it once it is back.')
+  expect(dialog.textContent).toContain('Jane Doe’s tablet is not connected. Open HarnessDesk on it and try the same code again.')
+  // Its screen shows nothing to compare with now; the code comes back with the phone.
+  expect(dialog.textContent).not.toContain('Match on both screens'); expect(dialog.querySelector('code')).toBeNull()
   expect(button('Allow')!.disabled).toBe(true); expect(button('Not now')!.disabled).toBe(false)
   await act(async () => { button('Allow')!.click() })
   expect(allow).not.toHaveBeenCalled()
   // Back: the same dialog, which was never taken down, asks as before.
   await say()
   expect(document.querySelector('[role="alertdialog"]')).toBe(dialog)
-  expect(dialog.textContent).not.toContain('not connected now')
+  expect(dialog.textContent).not.toContain('not connected')
+  expect(dialog.textContent).toContain('Match on both screens:')
+  expect(dialog.querySelector('code')!.textContent).toBe(phoneMatchCode(ask!.deviceId))
   await act(async () => { button('Allow')!.click() })
   expect(allow).toHaveBeenCalledWith('p1')
+})
+it('a phone that is there is asked about before one that is away, and keeps its question when the other comes back', async () => {
+  const store = previewStore({ features: { lead: false, mobile: true } })
+  const one = (id: string, name: string, left?: 'away') => ({ id, name, deviceId: `${id}aaaaaaaa`, requestedAt: 1, code: id, ...(left ? { left } : {}) })
+  const say = (...pending: PhoneLinkState['pending']) => act(async () => { store.phone.changed({ method: 'phone/changed', params: { ...linked, pending } }) })
+  await say(one('p1', 'First phone', 'away'))
+  const box = document.createElement('div'); document.body.append(box)
+  const root = createRoot(box)
+  clean.push(() => { act(() => root.unmount()); box.remove() })
+  await act(async () => { root.render(<StoreProvider store={store}><PhoneAsk /></StoreProvider>) })
+  const shown = () => {
+    const dialogs = [...document.querySelectorAll('[role="alertdialog"]')]
+    expect(dialogs).toHaveLength(1)
+    return [/First phone|Second phone/.exec(dialogs[0]!.textContent!)![0], ![...dialogs[0]!.querySelectorAll('button')].find(b => b.textContent === 'Allow')!.disabled]
+  }
+  expect(shown()).toEqual(['First phone', false])
+  await say(one('p1', 'First phone', 'away'), one('p2', 'Second phone'))
+  expect(shown()).toEqual(['Second phone', true])
+  // Allow is about to be pressed for the second: the first coming back does not take the button's place.
+  await say(one('p1', 'First phone'), one('p2', 'Second phone'))
+  expect(shown()).toEqual(['Second phone', true])
+  await say(one('p1', 'First phone'))
+  expect(shown()).toEqual(['First phone', true])
+})
+it('a phone that is away while the desk is full is not said to be let in when it is back', async () => {
+  const store = previewStore({ features: { lead: false, mobile: true } })
+  store.phone.changed({ method: 'phone/changed', params: { ...linked, pending: [{ ...linked.pending[0]!, left: 'full' }] } })
+  const box = document.createElement('div'); document.body.append(box)
+  const root = createRoot(box)
+  clean.push(() => { act(() => root.unmount()); box.remove() })
+  await act(async () => { root.render(<StoreProvider store={store}><PhoneAsk /></StoreProvider>) })
+  const dialog = document.querySelector('[role="alertdialog"]')!
+  expect(dialog.textContent).toContain('Jane Doe’s tablet is not connected, and this desk is already at its limit of paired devices. Remove one to add another.')
+  expect(dialog.textContent).not.toContain('same code'); expect(dialog.textContent).not.toContain('Match on both screens')
+  expect([...dialog.querySelectorAll('button')].find(b => b.textContent === 'Allow')!.disabled).toBe(true)
 })
 it('a phone that is gone: the dialog says so and offers a new code, which Settings › Mobile then shows', async () => {
   const store = previewStore({ features: { lead: false, mobile: true } })
