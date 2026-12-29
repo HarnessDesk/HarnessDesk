@@ -321,7 +321,7 @@ const createWindow = async (url) => {
 
   const persist = () => {
     if (!window || window.isDestroyed() || window.isMinimized()) return
-    void writeWindowState(windowStateFile, {
+    writeWindowState(windowStateFile, {
       bounds: window.getNormalBounds(),
       maximized: window.isMaximized(),
     })

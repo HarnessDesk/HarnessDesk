@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { mkdtemp, readdir, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { promisify } from 'node:util'
 
 import { DEFAULT_BOUNDS, isVisibleOn, readWindowState, writeWindowState } from './window-state.mjs'
 
@@ -38,13 +40,30 @@ test('state round-trips and falls back cleanly', async (t) => {
   const missing = await readWindowState(file, [laptop])
   assert.deepEqual(missing.bounds, DEFAULT_BOUNDS)
 
-  await writeWindowState(file, {
+  writeWindowState(file, {
     bounds: { x: 40, y: 60, width: 1100, height: 720 },
     maximized: true,
   })
   const restored = await readWindowState(file, [laptop])
   assert.deepEqual(restored.bounds, { x: 40, y: 60, width: 1100, height: 720 })
   assert.equal(restored.maximized, true)
+})
+
+test('the place a window had at the quit is kept, though the app exits at once', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'harnessdesk-window-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const file = join(dir, 'window.json')
+  writeWindowState(file, { bounds: { x: 40, y: 60, width: 1100, height: 720 }, maximized: false })
+  const before = await stat(file)
+  // The quit: the window's last word on where it is, and the end of the process right behind it.
+  const quit = `import { writeWindowState } from ${JSON.stringify(new URL('./window-state.mjs', import.meta.url).href)}
+    writeWindowState(${JSON.stringify(file)}, { bounds: { x: 200, y: 80, width: 1240, height: 810 }, maximized: false })
+    process.exit(0)`
+  await promisify(execFile)(process.execPath, ['--input-type=module', '-e', quit])
+  assert.deepEqual((await readWindowState(file, [laptop])).bounds, { x: 200, y: 80, width: 1240, height: 810 })
+  // Put in its place whole: an exit can only find the place before it or this one, never an emptied file.
+  assert.notEqual((await stat(file)).ino, before.ino)
+  assert.deepEqual(await readdir(dir), ['window.json'])
 })
 
 test('a corrupt state file falls back to defaults rather than failing to launch', async (t) => {
