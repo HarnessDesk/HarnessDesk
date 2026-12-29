@@ -124,8 +124,14 @@ export const LeadPage = ({ initialGoal = '', focus = null, nonce }: { readonly i
     const element = [...(shell.current?.querySelectorAll<HTMLElement>('[data-lead-decision]') ?? [])].find(node => node.dataset.leadDecision === id)?.querySelector<HTMLElement>('[data-slot="approval-card"]')
     if (element) { element.focus({ preventScroll: true }); requestedDecisionFocus.current = null }
   }
-  // A missing folder is the store's state and the greeting's step, never a warning banner as well.
-  const refusal = (error: unknown, typed = false) => { refusedDraft.current = false; if (!store.lead.state.projectMissing || leadRefusalText(error) !== REFUSALS['lead-project-missing']) setError(leadRefusalText(error, typed)) }
+  // A missing folder is the store's state and the greeting's step, never a warning banner as well. A locked key is
+  // the store's state too, so what is said of it goes once the Lead can be read.
+  const refusal = (error: unknown, typed = false) => {
+    refusedDraft.current = false
+    const { projectMissing, keyLocked } = store.lead.state, said = leadRefusalText(error)
+    if (projectMissing && said === REFUSALS['lead-project-missing'] || keyLocked && said === REFUSALS['lead-key-locked']) return
+    setError(leadRefusalText(error, typed))
+  }
   const { owner } = useDestinationPage(), controls = useLeadControls(), { name, face, label, presence } = controls
   const shellActions = useShell(), agents = useLeadAgents(active), needsAgent = leadNeedsAgent(agents), standIn = leadStandIn(agents)
   const shell = useRef<HTMLDivElement>(null), dock = useComposerHeightVar(shell)
@@ -416,7 +422,8 @@ export const LeadPage = ({ initialGoal = '', focus = null, nonce }: { readonly i
           <LeadAway active={active} state={state} label={label} />
           {!state.error && <LeadStillRunning chats={chatsLeft} moved={phase !== 'stopped'} />}
           {goalActive && !review && <LeadSlot slot="lead-run-strip"><Banner mark={<LeadAvatar name={name} size="turn" />} actions={stopAction}>{phase === 'following' ? `Following #${pr?.number ?? ''}` : repairActive ? `Repairing ${repair.kind === 'checks' ? 'checks' : 'review comments'} · round ${repair.round}` : phase === 'running' ? `${label} is running 1 goal` : phase === 'awaiting-plan' ? 'A plan is waiting for you' : phase === 'waiting-for-user' ? leadWaitUnsent(state.waitReason) ? `${label}'s last request was not sent` : `${label} is waiting for you` : `${label} is planning`}{state.progress?.since !== undefined ? ` · ${leadElapsed(now - state.progress.since)}` : ''}{phase === 'running' && leadWakeLine(state.presence) ? <Text as="span" role="muted">{` · ${leadWakeLine(state.presence)}`}</Text> : null}</Banner></LeadSlot>}
-          {(error || state.error) && <Banner role="alert" tone="warning">{error ?? REFUSALS['lead-projection-failed']}</Banner>}
+          {state.keyLocked && <Banner role="alert" tone="warning">{REFUSALS['lead-key-locked']}</Banner>}
+          {(error || state.error && !state.keyLocked) && <Banner role="alert" tone="warning">{error ?? REFUSALS['lead-projection-failed']}</Banner>}
           {terminalWait && <Banner actions={canStop ? stopAction : undefined}>{waitWords(WAITS[state.waitReason!])}</Banner>}
           {state.waitReason === 'lead-renewal-blocked' && <Banner>{WAITS[state.waitReason].replaceAll('{label}', label)}</Banner>}
           {setupWait && (state.wayOut !== 'decide-plan' || state.waitReason === 'lead-chat-effect-uncertain') && <Banner actions={state.waitReason === 'lead-chat-effect-uncertain' ? <Button disabled={stopping || decisionPending !== null} aria-busy={stopping} onClick={() => void stop()}>Start new request</Button>

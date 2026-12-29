@@ -113,7 +113,7 @@ with `phone allow <id>`.
 | `phone on`, `phone off` | Listens for phones, or stops. Off ends every connection and keeps the pairings |
 | `phone pair` | Shows a pairing code and asks before the phone is let in |
 | `phone list` | Paired phones, what each may do, and phones waiting for an answer |
-| `phone allow <id>`, `phone deny <id>` | Answers a waiting phone |
+| `phone allow <id>`, `phone deny <id>` | Answers a waiting phone. One that is not connected at that moment is not allowed |
 | `phone remove <id>` | Forgets a phone and ends the connection it holds. It needs a new code to return |
 | `phone sign-ins <id> on`, `off` | Lets that phone sign this machine's agents in, or stops it |
 | `phone flows on`, `off` | Lets paired phones start a saved Flow as a new Team in a project that is open on the host, or stops it. Off until you turn it on. `harnessdesk open <folder>` opens a project |

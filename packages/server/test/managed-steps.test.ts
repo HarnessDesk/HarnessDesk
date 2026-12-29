@@ -121,6 +121,13 @@ test('work nobody reviewed says so, and can go back to the reviewer', async () =
   assert.deepEqual(again.wrote().map(one => one.method), ['flow/review/again'])
 })
 
+test('a lane’s long name is said short where the review is behind', async () => {
+  const lane = 'harnessdesk/lane-01234567-89ab-cdef-0123-456789abcdef'
+  const again = desk({ candidates: [[candidate({ branch: lane, unreviewed: { approved: OLD } })]], typed: ['4', 'y'] })
+  assert.equal(await again.command(['answer']), 0)
+  assert.match(again.shown(), /The review approved aaaaaaa, but lane-01234567 has moved to bbbbbbb since\./)
+})
+
 test('work that is on its branch already is approved, never merged again', async () => {
   const there = desk({ candidates: [[candidate({ branch: 'main', at: TIP })]], typed: ['1', 'y'] })
   assert.equal(await there.command(['answer']), 0)

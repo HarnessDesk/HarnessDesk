@@ -3,13 +3,14 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   AvatarStack, Button, Card, Chip, DisclosureChevron, EmptyState, Section, SectionBody,
   MiddleTruncate, ListRow, ListRows, Page, Row, Rows, StateMark, Table, TableBody, TableCell,
-  TableHead, TableHeader, TableRow, Text,
+  TableHead, TableHeader, TableRow, Text, InlineParts,
 } from '../design'
 import { useNarrowLayout } from '../lib/use-narrow-layout'
 import { elapsedSince } from '../lib/clock'
 import { sanitizeHtml } from '../lib/sanitize'
 import type { NeedsYouAnswers } from '../lib/needs-you'
 import type { runTimeline } from '../lib/run-timeline'
+import { OLDER_REVIEW, olderReviewTitle } from '../lib/flow-view'
 import { doingLine, type DoingLine, type SeatRow, type teamOverview } from '../lib/team-overview'
 import { overviewAttention, type OverviewAttention } from '../lib/overview-attention'
 import { runPublication } from '../lib/review-publication'
@@ -147,13 +148,16 @@ export const TeamOverview = ({ attention, uncheckedDone = 0, onBoard, onTask, on
       : row.kind === 'board' ? onBoard : row.kind === 'needs-seat' ? onSeatAgent : onRun
   const actionWords = (row: Exclude<OverviewAttention, {kind:'request'}>): string => row.kind === 'findings' && onDecideFindings ? 'Decide findings' : row.kind === 'publication' || row.kind === 'findings' ? 'Open findings'
     : row.kind === 'stranded' ? 'Open task' : row.kind === 'board' ? 'Open Board' : row.kind === 'seat' ? 'Open conversation' : row.kind === 'needs-seat' ? 'Seat an agent' : 'Open Run'
+  // Beside a decision: the review it rests on read an earlier commit than the one that would merge.
+  const olderReview = (item: Extract<OverviewAttention, {kind:'request'}>['item']) => item.olderReview
+    ? <span title={olderReviewTitle(item.olderReview)}><Chip variant="quiet" tone="warning">{OLDER_REVIEW}</Chip></span> : null
   // Over the Flow, what waits is one line in one card: what it is, and the way
   // to it. The button already names the verb, so a wait whose title is that
   // verb ("Post the review") says its reason instead.
   const waitingRow = (row: OverviewAttention, index: number) => {
     if (row.kind === 'request') {
       const task = row.item.kind === 'card'
-      return <Row kind="record" layout="record" key={`pending-${index}`} title={<StateMark state="needs" whole>{task ? 'A decision is waiting' : `${model.seats.find(one => one.seat === row.item.seat)?.name ?? 'An agent'} · ${row.item.kind === 'approval' ? 'Approval waiting' : 'Question waiting'}`}</StateMark>}
+      return <Row kind="record" layout="record" key={`pending-${index}`} title={<InlineParts><StateMark state="needs" whole>{task ? 'A decision is waiting' : `${model.seats.find(one => one.seat === row.item.seat)?.name ?? 'An agent'} · ${row.item.kind === 'approval' ? 'Approval waiting' : 'Question waiting'}`}</StateMark>{olderReview(row.item)}</InlineParts>}
         control={<Button variant="outline" size="sm" onClick={task && row.item.card !== null && onTask ? () => onTask(row.item.card!) : onBoard}>{task ? 'Open task' : 'Open conversation'}</Button>} />
     }
     const why = row.reason ? words(row.reason) : null
@@ -213,7 +217,7 @@ export const TeamOverview = ({ attention, uncheckedDone = 0, onBoard, onTask, on
           <Section level="heading" title={pendingInChat ? "Pending" : "Needs you"} inset="row" className="mt-0">
             <ListRows>
               {visibleAttention.map((row, index) => row.kind === 'request' && pendingInChat ? <ListRow key={`pending-${index}`}
-                title={row.item.kind === 'card' ? 'A decision is waiting' : `${model.seats.find(one => one.seat === row.item.seat)?.name ?? 'An agent'} · ${row.item.kind === 'approval' ? 'Approval waiting' : 'Question waiting'}`}
+                title={row.item.kind === 'card' ? <InlineParts>A decision is waiting{olderReview(row.item)}</InlineParts> : `${model.seats.find(one => one.seat === row.item.seat)?.name ?? 'An agent'} · ${row.item.kind === 'approval' ? 'Approval waiting' : 'Question waiting'}`}
                 trail={<Button variant="outline" size="sm" onClick={row.item.kind === 'card' && row.item.card !== null && onTask ? () => onTask(row.item.card!) : onBoard}>{row.item.kind === 'card' ? 'Open task' : 'Open conversation'}</Button>} /> : row.kind === 'request' ? (
                 <NeedsYouRow key={row.item.approval !== undefined
                   ? JSON.stringify([row.item.sessionKey ?? row.item.seat, row.item.approval])

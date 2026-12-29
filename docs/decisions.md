@@ -24,6 +24,24 @@ The first fix filled the value into the seat as it was planned, so everything th
 
 **The rule:** a value nobody chose is named only where it is held for the seat, and may never be the reason a seat does not open.
 
+## A phone that drops off comes back to the same question — 2026-12-28
+
+A person looked at another app while the desk asked **Allow this phone?**. The phone's link dropped, the code was spent, and the phone's next try with it was refused as "already used". The dialog stayed for as long as the ended link had not said goodbye, and Allow in it paired nothing and said nothing.
+
+- **The code stays good for the key that used it, while the desk asks.** Same phone means the same key, with its signature over the new link's handshake, checked before the code is looked at, as a first pairing's is. Everything else about a code stands: any other key is refused in the same words, one code has one wait, Not now ends it, and the wait and the code keep the ends they had. It is kept in memory, so a restart ends it as it ends every code.
+- **The newest link has the place.** A desk can take a phone's old link for open long after the phone left it, so a second link is that phone coming back. The older one is closed, never asked about apart.
+- **The name stays the first one.** The person was asked about that name, so the phone is paired under it, whatever it calls itself when it comes back.
+- **A phone that is there is asked about first.** Only it can be answered. Its question then stays on screen while it is there: another phone coming back must not put its own Allow under a press meant for this one.
+- **A link the desk ended is over at once.** The question no longer waits for the far end to confirm the close, which a phone in a pocket may not do for half a minute.
+- **Allow is off while the phone is away.** Rejected: taking the yes and letting the phone in when it returns. The dialog would have to say "allowed, not paired yet", and the two codes could no longer be compared. For the same reason the dialog leaves out the match code while the phone is away, and says what to do on the phone instead.
+- **No promise on a full desk.** If the desk reaches its limit of paired devices while the phone is away, the dialog says that, not to try the code again.
+- **A phone let in with a newer code is no longer asked about under the older one.** Its question has its answer.
+- **When it cannot come back, the dialog says so and offers a new code.** It stays until it is read, unless a newer code has been made. The phone that waited is noted as late (`code-expired`) if it comes after that. Any other phone with that code is noted as using a used one, as before.
+- **Phones only.** A browser's or an assistant's request still ends with its link.
+- **Limit:** a phone that vanishes without its link ending looks connected, so Allow pairs it and it is in the list. The iPhone app saves a computer it pairs nearby only after it hears yes, so it does not know this one: it needs a new code, since the old one is used.
+
+**The rule:** a dialog that waits for a device offers its yes only while the device is there to be let in.
+
 ---
 
 ## Git writes over a person's file only when they have read its name — 2026-12-28
@@ -8637,6 +8655,9 @@ is now on the page while its code is live.
 Rule: the window shows a pairing code only while the host has not listed it as
 used and its `expiresAt` has not passed.
 
+What "spent" means for the phone that spent it was narrowed on 2026-12-28 (see
+"A phone that drops off comes back to the same question").
+
 ## A turn the quit cut is recorded as cut, and Quit asks first
 
 Quitting kills the agents (they are the host's children), so a turn in flight
@@ -13203,3 +13224,13 @@ An assistant hands out a task and waits on it. When the agent asked to be allowe
 - **Nothing here answers.** No method, scope or permission is new. The words are read where the task is read, and the answer stays the person's, in the app.
 - **`waiting` still lists Teams only.** It shows a conversation's requests to whoever reads it only where that conversation is a Team's Seat, which is what keeps the person's own chats out. A task is followed by its wait, and both help texts now say so. Listing tasks there is a separate change to what `waiting` covers.
 - **What it does not do.** The window's own line for such a task, and an agent asking several times where once would do, are untouched.
+
+## A locked keychain still says who runs the Lead — 2026-12-28
+
+A locked keystore refuses both of the Lead's reads, so the conversation is never shown unchecked. The window drew only that sentence, and **Runs on** with it was gone: nobody could move the Lead off the key it could not read.
+
+- **What runs it is offered beside the sentence**, in Settings › Lead and on the Lead's page. Reading and choosing it needs neither the key nor the conversation.
+- **Nothing else comes with it.** No name, message or setting is shown until a read goes through.
+- **A move to an agent reads the Lead once more.** Nothing retries while the key stays locked, and unlocking alone is picked up when the page is next opened.
+- **Nothing is written over the key.** Choosing it again works once the keychain opens.
+- **Known limit.** Choosing the key again from a page that was read, while the keychain is still locked, leaves what was read on screen, and the Lead's page says it could not be read rather than naming the keychain. Opening the page again names it.

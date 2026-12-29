@@ -98,6 +98,7 @@ export const ALLOWED = new Map([
   ['.harnessdesk/release.json', "a release plugin's own settings file in the reader's project, named as the example of what moves to ctx.config — not a file in this tree"],
   ['Contents/Resources/ui/index.html', "the interface inside a packaged HarnessDesk.app, which the release checks require — not a file in this tree"],
   ['archify/assets/template.html', 'upstream Archify, quoted at a pinned commit — not vendored here'],
+  ['dist/resumed-session.js', "the built file a patch of the bridge's upstream changes, as the sentence naming it says — not a file in this tree"],
   ['docs/built.md', "a maintainer's working file under the gitignored internal/, as the sentence naming it says"],
   ['lead/work.json', "the Lead's work ledger in the desk's state folder, written at run time, not a file in this tree"],
   ['lead/autonomy.json', "the Lead's autonomy settings and rule versions in the desk's state folder, written at run time, not a file in this tree"],

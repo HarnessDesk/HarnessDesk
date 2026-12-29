@@ -163,6 +163,12 @@ export interface CompiledFlow {
   readonly problems: readonly FlowProblem[]
 }
 
+/** A change that moved past its review: `approved` is what was read, `at` what the branch is at. */
+export interface FlowUnreviewed {
+  readonly approved: string
+  readonly at: string
+}
+
 /**
  * One round of a run on a Goal: the cards it opened, the Seats that hold
  * them, and the evidence it was opened on. `cause` is the idempotency key the
@@ -182,6 +188,13 @@ export interface FlowRoundState {
   readonly pullRequestWait?: number
   /** What a person's round asked to approve where it already was: the commit and the branch it was whole on when the round opened, though the change's own branch has another name (#2932). */
   readonly inPlace?: FlowStartedOn
+  /**
+   * A person's review step whose change moved after the review approved it: the commit that was approved, and the one
+   * the branch is at, which nobody has reviewed. The host's last answer of the question's own rule, so the Run can say
+   * it before the question is opened: read when the step opens, when a turn of the Team ends and when the question is
+   * asked. Absent when the branch had not moved.
+   */
+  readonly unreviewed?: FlowUnreviewed
   /** Host projection: whether this live round currently seals its siblings’ work. Absent on older hosts. */
   readonly blind?: boolean
 }

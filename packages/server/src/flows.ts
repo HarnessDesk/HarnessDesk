@@ -580,6 +580,11 @@ export class Flows implements TeamFlows {
     return this.#executions?.personReviewBinding(run, card) ?? Promise.resolve(null)
   }
 
+  /** A turn of a Goal's Team ended: an open person step may be waiting on a branch it moved. */
+  lookForMoved(goal: string): Promise<void> {
+    return this.#executions?.lookForMoved(goal) ?? Promise.resolve()
+  }
+
   personReviewAdmitted(goal: string, card: number, round: number): boolean {
     return this.#executions?.personReviewAdmitted(goal, card, round) ?? false
   }

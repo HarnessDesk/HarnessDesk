@@ -1120,7 +1120,15 @@ records no name. Past five lines the notice ends with "and N more" (the count st
 its ten minutes are up or a phone pairs.
 Then choose Allow or Not now on the desk, in the one **Allow this phone?**
 dialog, which appears whatever page is open; Settings › Mobile does not ask a
-second time. Phones lists the name,
+second time. If the phone's link drops while the desk asks (its person looked at
+another app), the dialog says that it is not connected and to open HarnessDesk on
+it and try the same code again. **Allow** is off and the match code is left out
+until the same phone is back; **Not now** still ends it. If the desk has reached
+its limit of paired devices meanwhile, the dialog says that instead. A phone that
+is connected is asked about before one that is away. Once it cannot come back,
+because two minutes since it first showed the code, or the code's own time, are
+over, the dialog says **This phone has gone** and offers **New code**, which opens
+Settings › Mobile with one. Phones lists the name,
 Read/Run/Answer grants (and Use apps, below), and **Connected on this network**,
 **Connected through your account** or the last-seen time. Remove asks for
 confirmation, disconnects the device and requires a new pairing to return;
@@ -1634,7 +1642,7 @@ packages and build output where the computer found no file of your own are said 
 built again, except for files you put there yourself: it does not look deep into
 `node_modules/`.
 Any other folder (`uploads/`), and a file of your own inside build output
-(`dist/notes.txt`), is named as not in git. When the computer cannot tell within two seconds,
+(`notes.txt` in `dist`), is named as not in git. When the computer cannot tell within two seconds,
 nothing is said to be built again. The same holds for **Remove worktree** and
 **Discard worktree**.
 It waits while a conversation in the worktree is still working, asked again right before the folder goes. Uncommitted work stops it: the dialog lists the files and offers to ask the agent to commit them.
@@ -3670,9 +3678,12 @@ chosen attempt’s clean checkout, **Accept** records the answer and finishes
 the run. A recorded person choice says **You picked A**. No
 recorded selected attempt means no decision card. When the selected attempt's
 branch moved after the review approved it, a note names both short commits
-("The review approved 1a2b3c4, but fix/cart has moved to 5d6e7f8 since") and
-**Review again** sends the step back to the reviewer on the new commit; the
-dialog closes and a new person step follows the next approval. Merged and
+("The review approved 1a2b3c4, but this attempt has moved to 5d6e7f8 since";
+the branch's name is on hover) and **Review again** sends the step back to the
+reviewer on the new commit; the dialog closes and a new person step follows the
+next approval. Before the question is opened, the step's card in the Flow and
+the Team's **A decision is waiting** line already read **Older version
+reviewed**. Merged and
 Dropped stay available, and Dropped still asks which attempt.
 
 On a reviewed merge step, **Approve and merge…** opens the review and merge
@@ -3683,6 +3694,14 @@ the feedback on the revision card. The Flow's checks run
 on the revised commit before the reviewer reads it. Pending findings still ask
 for a decision before the next approval. You can find the requested rounds in
 the Run's record.
+
+A step whose answer sent the work back does not look finished. It reads as a
+step the Run has not reached, as does every step between the writer and it that
+will run again, until its next round opens. The record above keeps the first
+round with its time, and its row reads **Sent back to the writer** (or **Sent
+back for another review**) rather than Done. Details, when it stands on that
+card, says **Not started** as the Flow does, and goes on to the step's new card
+when it opens, unless the person has chosen something else meanwhile.
 
 A conflict-free merge records its revision, resulting commit, destination and
 time in the person step's handoff. Split then shows that receipt in the
@@ -4756,7 +4775,10 @@ neither do it nor propose it, and a phone can only read it. The API key group is
 **Use an API key…** is chosen. A stored key written under another protection, or one an open keychain no longer has the key for, reads **Can't be read on this computer** on the Key
 row, with **Enter again…**, never Configured; a key a locked keychain holds is not
 called that, however often it is tried. A wait recorded as a locked keychain is shown as the unreadable key
-once that is known. The uncontrolled key input is emptied before its exclusive request,
+once that is known. While a locked keychain keeps the conversation and settings from being read, this
+page and the Lead's own page say so and still offer **Runs on** (with **Work when I'm away** here), which need
+neither. Choosing an agent reads the Lead again at once; the saved key is left as it is, and can be chosen
+again. The uncontrolled key input is emptied before its exclusive request,
 including refusal; removing a key asks for confirmation. Changed authority groups
 have a trailing Save. Tightening applies immediately; widening creates a decision
 message and shows Waiting for your approval in the conversation with an Open

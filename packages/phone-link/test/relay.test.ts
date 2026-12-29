@@ -150,6 +150,30 @@ describe('the relay link', () => {
     assert.equal(service.devices().length, 0)
   })
 
+  test('a phone away from home whose link drops while the desk asks comes back to the same question', async () => {
+    startLink()
+    await until(() => link!.state === 'connected', 'connected')
+    const code = service.createPairingCode()
+    const first = await PhoneSim.fromCode(code.url)
+    const show = async (phone: PhoneSim) => {
+      await phone.connect(`${relay.url}/v1/phone/${DESK}`, service.deskPub, { authorization: `Bearer ${await relay.ticketFor(phone)}` })
+      await phone.enroll(code.offer.enroll, 'Jane’s phone')
+    }
+    await show(first)
+    await until(() => service.pending().length > 0, 'the phone to wait for the person')
+    const ask = service.pending()[0]!.id
+    first.close()
+    await until(() => service.pending()[0]?.left === 'away', 'the phone to leave')
+    assert.equal(service.allow(ask), false)
+    const back = await PhoneSim.create(first.key)
+    await show(back)
+    await until(() => service.pending()[0]?.left === undefined, 'the phone to be back')
+    assert.ok(service.allow(ask))
+    await back.next(m => m.t === 'enroll.ok')
+    assert.equal(service.routeOf(first.id), 'account')
+    back.close()
+  })
+
   test('a phone this desk still holds from an earlier Allow signs in again under a new account link without being asked', async () => {
     startLink()
     await until(() => link!.state === 'connected', 'connected')

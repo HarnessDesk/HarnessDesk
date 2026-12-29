@@ -17764,6 +17764,10 @@ export class Host {
       if (ranHere && event.type === 'turn/completed') {
         this.#recordTurnFiles(record, String(event.turn.id))
         this.#worktreeTurn(record, 'ended')
+        // A Team's turn may have moved the branch a person's step is waiting to merge.
+        const goal = this.#disposed ? undefined : this.#evidence.seats.latestKeptOf(String(runtime), String(record.session.id))?.board
+        if (goal) void this.#flows.lookForMoved(goal).catch((error: unknown) =>
+          this.#logger.warn('whether a reviewed branch has moved could not be read', { goal, error: describeError(error) }))
       }
     }
     // The numbers moved because a turn just spent some: re-read that agent

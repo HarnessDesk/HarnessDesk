@@ -1,3 +1,5 @@
+import type { FlowUnreviewed } from '@harnessdesk/protocol'
+
 export type StepKind = 'agent' | 'check' | 'person' | 'job' | 'consent'
 
 export interface FlowStep {
@@ -50,8 +52,15 @@ export const stepName = (id: string): string => {
 }
 
 export type FlowStepState = 'future' | 'done' | 'working' | 'paused' | 'waiting' | 'blocked' | 'stopping' | 'stopped'
+/** Said beside a step that waits on a person when the review they would rely on read an earlier commit. */
+export const OLDER_REVIEW = 'Older version reviewed'
+export const olderReviewTitle = (one: FlowUnreviewed): string =>
+  `The review approved ${one.approved.slice(0, 7)}, and the change is at ${one.at.slice(0, 7)} now.`
+
 export interface FlowStepRun {
   readonly state: FlowStepState
+  /** The open person step whose change moved past its review; absent everywhere else. */
+  readonly olderReview?: FlowUnreviewed
   /** Null when earlier check results are unavailable or damaged. */
   readonly runs: number | null
   readonly durationMs: number | null
