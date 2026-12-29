@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
-import { realpath, rm } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { mkdir, realpath, rm, utimes } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import { createLeadJournal, type LeadPermissionContext } from '@harnessdesk/lead'
 import { sessionId, type Session, type SessionSummary } from '@harnessdesk/protocol'
 
@@ -91,7 +92,8 @@ test('the disk number and the inode both changed: another folder, and the press 
   await chat.say('after the press')
 })
 
-test('the Lead’s project: closed with the words it has, open at once after the press, with the earlier chats', async t => {
+/** The Lead working on the chat's project, with a fake supervisor, and what asking it something comes to. */
+const withLead = async (t: TestContext) => {
   const state = new StateStore(join(tempDir('hd-moved-lead-state-'), 'state.json'))
   const made = await replacedChat(t, { leadEnabled: true, state })
   const chat = { ...made, stateDir: state.directory }
@@ -113,9 +115,14 @@ test('the Lead’s project: closed with the words it has, open at once after the
   await service.setEnabled(true)
   await personLooks(chat.host)
   const ask = (key: string) => chat.host.call('lead/thread/send', { idempotencyKey: key, text: 'Inspect the task' })
-  const code = (wanted: string) => (error: unknown) => (error as { wireCode?: string }).wireCode === wanted
+  const closed = (error: unknown) => (error as { wireCode?: string }).wireCode === 'lead-project-closed'
+  return { chat, ask, closed }
+}
+
+test('the Lead’s project: closed with the words it has, open at once after the press, with the earlier chats', async t => {
+  const { chat, ask, closed } = await withLead(t)
   await chat.replace()
-  await assert.rejects(ask('closed'), code('lead-project-closed'))
+  await assert.rejects(ask('closed'), closed)
   assert.equal((await chat.host.call('lead/thread/read', {})).waitReason, 'lead-request-project-closed')
   await chat.host.call('workspace/open', { path: chat.path, chosen: true })
   await ask('open')
@@ -123,4 +130,14 @@ test('the Lead’s project: closed with the words it has, open at once after the
   await chat.rowWhen(one => one.folderGone === false && !one.folderReplaced, 'the earlier chat to be listed')
   await chat.say('after the press')
   assert.ok(chat.heard.includes('after the press'))
+})
+
+test('the Lead’s project stays open after an older folder was copied into it', { skip: process.platform !== 'darwin' }, async t => {
+  const { chat, ask } = await withLead(t)
+  const older = join(chat.home, 'older')
+  await mkdir(older)
+  await utimes(older, new Date('2020-01-01'), new Date('2020-01-01'))
+  execFileSync('cp', ['-Rp', `${older}/.`, `${chat.path}/`])
+  await ask('open')
+  assert.notEqual((await chat.host.call('lead/thread/read', {})).waitReason, 'lead-request-project-closed')
 })

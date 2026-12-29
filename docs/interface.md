@@ -2592,7 +2592,8 @@ Escape, Tab or a click outside leave it on the picker.
   the open folder — the one the composer's *Work in* control names, and which
   you can point elsewhere before sending. A conversation that had a worktree
   starts its copy in the project's main folder, and so does one whose open
-  folder is another conversation's worktree. The transcript above it
+  folder is another conversation's worktree, unless that main folder is known
+  to be gone too. The transcript above it
   is whole and stays readable — the host serves its own copy when the runtime
   cannot — so this is a read-only conversation, not a broken one. The sidebar
   row wears a mark for the same state, on the right rail beside the worktree
@@ -3407,7 +3408,10 @@ A conversation whose folder is another one now is not gone. It stays listed
 under its project, which carries *Folder changed* and offers *Open again*, and
 it reads as before. Where the message box was it says *Folder changed*, with
 *Open again*, a copy in another folder and Archive; a seat's says only that the
-folder changed.
+folder changed. It says so as soon as a reply is refused, and also while the
+agent still has the conversation open. *Open again* opens the saved project
+that holds the folder, or the folder itself. On macOS, unpacking or copying an
+older folder into a project leaves it the same folder.
 
 Opening that folder yourself — the folder picker, *Open folder*, *Open again*,
 *Locate folder…* or a project menu — is your word that it is the project. Its
@@ -3422,7 +3426,7 @@ stay as they were.
 
 Before a reply goes in — sent, queued, added to a running turn,
 sent from a phone or a task the command line continues — the desk reads the
-saved folder, and refuses only when it finds another one there. With no saved
+saved folder, again once an agent that was not running is open, and refuses only when it finds another one there. With no saved
 identity, a disk that does not answer or a folder it cannot read, the reply goes
 as before. A refused message keeps its words.
 The page also lists the project's checks. Flows and Triggers live in the

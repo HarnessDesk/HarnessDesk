@@ -1,7 +1,7 @@
 import type { DatabaseSync, StatementSync } from 'node:sqlite'
 
 import { sameWorkspaceFolderIdentity, browserProfileStorageName, hasEveryWord, meaningfulWords, sessionIndexCompare, sessionBrowserProfile, sessionIndexCursorOf, sessionLabel, type HistoryImportState, type HistorySummary, type HostParams, type HostResult, type Page, type RepoInfo, type RuntimeId, type SessionId, type SessionSummary, type WorkspaceFolderBinding, type WorktreeChat } from '@harnessdesk/protocol'
-import { otherFolderIdentity } from './workspace.js'
+import { otherFolderIdentity, unpackedInto } from './folder-identity.js'
 import { arrayOf, isBoolean, isNumber, isString, literalUnion, optional, optionalNullable, shape, tryParse, userContentValidator, type SessionQueue } from '@harnessdesk/protocol'
 
 import { dropSessionBody, openSessionDatabase } from './session-database.js'
@@ -57,6 +57,7 @@ interface Row {
   folder_identity: string | null
   /** Set where another folder stands at the saved path: the repository there now, or '' outside one. */
   replaced_root: string | null
+  measured_worktree: number | null
   folder_since: string | null
   last_opened_at: number | null
   last_completed_at: number | null
@@ -146,7 +147,7 @@ const FOLDER_JOINS = `LEFT JOIN session_folders f ON f.runtime=s.runtime AND f.i
   LEFT JOIN repos raw ON raw.cwd=s.cwd
   LEFT JOIN repos measured ON measured.cwd=f.path
   LEFT JOIN repos r ON r.cwd=COALESCE(f.path,s.cwd) AND (f.path IS NULL OR
-    (r.physical_path=f.path AND (f.identity IS NULL OR r.folder_identity=f.identity OR same_folder_identity(r.folder_identity,f.identity))))`
+    (r.physical_path=f.path AND (f.identity IS NULL OR r.folder_identity=f.identity OR same_folder_identity(f.identity,r.folder_identity))))`
 /**
  * Whether a phone's open list has a conversation: not one whose folder is gone, unless it is pinned or named in the one
  * parameter, a JSON array of `runtime:session`. Read over `sessions s` with `FOLDER_JOINS`.
@@ -171,8 +172,8 @@ const SELECT = `SELECT s.*,
   CASE WHEN f.path IS NULL THEN raw.available_project_folder WHEN r."exists" AND f.path<>s.cwd THEN f.path END AS available_project_folder,
   (f.path IS NULL AND (raw.physical_path<>s.cwd OR raw.available_project_folder IS NOT NULL)) AS unbound_alias,
   CASE WHEN f.identity IS NOT NULL AND s.team_id IS NULL AND w.id IS NULL AND measured."exists" AND measured.physical_path=f.path
-    AND measured.folder_identity IS NOT NULL AND NOT same_folder_identity(measured.folder_identity,f.identity)
-    THEN COALESCE(measured.repo_root,'') END AS replaced_root,
+    AND measured.folder_identity IS NOT NULL AND NOT same_folder_identity(f.identity,measured.folder_identity)
+    THEN COALESCE(measured.repo_root,'') END AS replaced_root, measured.worktree AS measured_worktree,
   (SELECT value FROM meta WHERE key='folder-since:'||s.runtime||':'||s.id) AS folder_since,
   f.path AS folder_path, f.identity AS folder_identity, p.position AS pinned_order, w.root AS worktree_root
   FROM sessions s ${FOLDER_JOINS}
@@ -207,7 +208,7 @@ const summaryOf = (row: Row): SessionSummary => ({
     : row.worktree_root && row.worktree_path && worktreePathWithin(row.worktree_path, row.cwd)
       ? { root: row.worktree_root, worktree: true }
       // Another folder at the saved path: the conversation stays under the project that is at that path.
-      : row.replaced_root ? { root: row.replaced_root, worktree: false }
+      : row.replaced_root ? { root: row.replaced_root, worktree: Boolean(row.measured_worktree) }
       : null,
   ...(row.worktree_path && row.worktree_state ? { worktree: worktreeOf(row, row.worktree_path, row.worktree_state) } : {}),
   ...(row.last_opened_at === null ? {} : { lastOpenedAt: row.last_opened_at }),
@@ -287,9 +288,9 @@ export class SessionIndex {
         END;`)
     this.conversations = new ConversationSegments(this.#db, (runtime, id) => this.#notify(runtime, id, false))
     if (windowsPaths) this.#db.function('worktree_path_key', { deterministic: true }, path => worktreePathKey(String(path)))
-    this.#db.function('same_folder_identity', { deterministic: true }, (a, b) =>
+    this.#db.function('same_folder_identity', { deterministic: true }, (saved, read) =>
       // The rule the check before a reply uses, so the list never calls replaced what a reply is taken by.
-      Number(typeof a === 'string' && typeof b === 'string' && !otherFolderIdentity(a, b)))
+      Number(typeof saved === 'string' && typeof read === 'string' && !otherFolderIdentity(saved, read)))
     this.#get = this.#db.prepare(`${SELECT} WHERE s.runtime = ? AND s.id = ?`)
     this.#write = this.#db.prepare(`INSERT INTO sessions
       (runtime,id,origin,title,preview,cwd,repo_root,created_at,updated_at,archived,team_id,status,git)
@@ -1090,6 +1091,25 @@ export class SessionIndex {
     return row ? { cwd: row.cwd, binding: { path: row.path, ...(row.identity ? { identity: row.identity } : {}) } } : null
   }
 
+  /** An older folder was unpacked into this one: its earlier birth is saved with its conversations, so that a later one is another folder. */
+  keepFolderBirth({ path, identity }: WorkspaceFolderBinding): void {
+    if (!identity) return
+    const moved = (this.#db.prepare('SELECT runtime,id,identity FROM session_folders WHERE path=?').all(path) as unknown as { runtime: RuntimeId; id: SessionId; identity: string | null }[])
+      .filter(row => unpackedInto(row.identity ?? undefined, identity))
+    if (moved.length === 0) return
+    this.#transaction(() => {
+      for (const { runtime, id } of moved) {
+        this.#db.prepare('UPDATE session_folders SET identity=? WHERE runtime=? AND id=?').run(identity, runtime, id)
+        this.conversations.moveScope({ runtime, sessionId: id }, path, identity)
+      }
+      // The last reading with it, or the list would call this folder another one until it is measured again.
+      for (const row of this.#db.prepare('SELECT cwd,folder_identity FROM repos WHERE physical_path=?').all(path) as { cwd: string; folder_identity: string | null }[]) {
+        if (unpackedInto(row.folder_identity ?? undefined, identity)) this.#db.prepare('UPDATE repos SET folder_identity=? WHERE cwd=?').run(identity, row.cwd)
+      }
+    })
+    for (const { runtime, id } of moved) this.#notify(runtime, id, false)
+  }
+
   /** Conversations saved at a folder or inside it, but for a Team's and those with a worktree of their own. */
   foldersUnder(path: string): readonly { readonly runtime: RuntimeId; readonly id: SessionId; readonly path: string; readonly identity: string }[] {
     const column = windowsPaths ? 'worktree_path_key(f.path)' : 'f.path', key = worktreePathKey(path)
@@ -1454,6 +1474,7 @@ export class SessionIndex {
         Number(value.repo?.worktree ?? false), Number(value.exists), value.checkedAt, value.identity ?? null, value.availableProjectFolder ?? null, value.folder?.path ?? null, value.folder?.identity ?? null)
       this.#db.prepare('UPDATE sessions SET repo_root=? WHERE cwd=?').run(value.repo?.root ?? null, cwd)
     })
+    if (value.folder) this.keepFolderBirth(value.folder)
     if (previous && previous.exists === value.exists && previous.folder?.path === value.folder?.path && sameWorkspaceFolderIdentity(previous.folder?.identity, value.folder?.identity) && previous.availableProjectFolder === value.availableProjectFolder && JSON.stringify(previous.repo) === JSON.stringify(value.repo)) return
     for (const row of this.#db.prepare(`${SELECT} WHERE (s.cwd=? OR f.path=?) AND s.origin='desk' AND s.removed_at IS NULL AND s.team_id IS NULL`).all(cwd, cwd) as unknown as Row[]) {
       this.#notify(row.runtime, row.id)

@@ -67,7 +67,7 @@ import { createLeadMemoryTidier, runLeadMemoryTidy } from './lead/memory-tidy.js
 import { changesPhoneUsage, phoneLinkOff } from './phone-link.js'
 import { PhoneWorkspace, phoneSubject } from './phone-workspace.js'
 import { keepAsSettled, sendAsSettled } from './careful-start.js'
-import { PhoneWork, StartRefused, deskPhoneProjectRoots, phoneSessionModel, phoneSessionValues, phoneStartDefaults, type HeldDevice, type PhoneTeamRunSource } from './phone-work.js'
+import { PhoneWork, PhoneWorkRefusal, StartRefused, deskPhoneProjectRoots, phoneSessionModel, phoneSessionValues, phoneStartDefaults, type HeldDevice, type PhoneTeamRunSource } from './phone-work.js'
 import { folderName } from './phone-redact.js'
 import { teamAskWords } from './phone-thread.js'
 import { PhoneDone } from './phone-done.js'
@@ -441,7 +441,8 @@ import type { UsageSample } from './ledger/insight.js'
 import { InsightContexts } from './insight/context.js'
 import { within } from './seat-reads.js'
 import { expectedRecentFolderPath, recoverRecentWorkspaceFolder } from './workspace-recovery.js'
-import { CONFINE_DEADLINE_MS, LocalFiles, WORKSPACE_FOLDER_TIMEOUT_MS, assertAbsolute, captureWorkspace, changedWorkspaceFolder, confine, confineWorkspaceAction, directFolderPath, isMissingWorkspaceFileError, measureWorkspaceFolder, otherFolderIdentity, outsideEveryWorkspace, readWorkspaceFolder, rootHeld, sameWorkspaceFolder, verifyWorkspaceSelection, volumeSilent } from './workspace.js'
+import { otherFolderIdentity, unpackedInto } from './folder-identity.js'
+import { CONFINE_DEADLINE_MS, LocalFiles, WORKSPACE_FOLDER_TIMEOUT_MS, assertAbsolute, captureWorkspace, changedWorkspaceFolder, confine, confineWorkspaceAction, directFolderPath, isMissingWorkspaceFileError, measureWorkspaceFolder, outsideEveryWorkspace, readWorkspaceFolder, rootHeld, sameWorkspaceFolder, verifyWorkspaceSelection, volumeSilent } from './workspace.js'
 import { dispatch, TERMINAL_CHIP, type HostContext } from './methods/index.js'
 import { startGoal } from './methods/flows.js'
 import { ASKS_IN_A_TASK } from './client-plugins.js'
@@ -1894,6 +1895,11 @@ export class Host {
       this.#forgetRecoveredBody(runtime, id)
     })
     this.#sessionIndex = new SessionIndex(join(this.#state.directory, 'sessions.sqlite'), (change) => {
+      // An open conversation holds the folder its row does, whose birth can have moved back.
+      for (const { runtime, id, folderBinding } of change.upserted) {
+        const record = this.registry.get(runtime, id), held = record?.session.folderBinding
+        if (record && folderBinding && held?.path === folderBinding.path && held.identity !== folderBinding.identity) record.session = { ...record.session, folderBinding }
+      }
       const firstPage = this.#listSessionIndex({})
       if (change.resolveRepos !== false) this.#measureSessionFolders(firstPage.data)
       this.#push({ method: 'session/indexChanged', params: { pinnedSessions: this.#sessionIndex.pins(), upserted: change.upserted.filter(row => this.#runtimes.has(row.runtime)).map(row => this.#indexStatus(row)), removed: change.removed, firstPageCursor: firstPage.nextCursor ?? null } })
@@ -7650,13 +7656,28 @@ export class Host {
     const saved = this.#sessionIndex.folder(runtime, sessionId)?.binding
     if (!saved?.identity || this.#keepsItsLimits(runtime, sessionId) || this.#indexTeamOf(runtime, sessionId)) return
     const read = await measureWorkspaceFolder(saved.path)
-    if (read.settled === 'value' && read.value.identity && otherFolderIdentity(saved.identity, read.value.identity)) throw changedWorkspaceFolder()
+    if (read.settled !== 'value' || !read.value.identity) return
+    this.#keepFolderBirth(saved, read.value)
+    if (!otherFolderIdentity(saved.identity, read.value.identity)) return
+    // Measured again, after any reading that began before, so that the list and a chat on screen say so at once.
+    void this.#sessionIndexRepos.refreshMissing(saved.path, read.value)
+    throw changedWorkspaceFolder()
+  }
+
+  /** The folder just read is the saved one with its birth moved back: the project and its conversations are saved with that. */
+  #keepFolderBirth(saved: WorkspaceFolderBinding, read: WorkspaceFolderBinding): void {
+    if (!unpackedInto(saved.identity, read.identity)) return
+    this.#sessionIndex.keepFolderBirth(read)
+    void this.#state.keepFolderBirth(read).catch(error => this.#logger.warn('could not save the birth of a folder', { error: describeError(error) }))
   }
 
   async #dispatch<T>(params: { runtime: RuntimeId; sessionId: SessionId }, work: (live: AgentSession) => Promise<T>): Promise<T> {
     return this.#holdDispatch(params, async () => {
       await this.#assertReplyFolder(params)
+      const open = this.registry.get(params.runtime, params.sessionId)?.live
       const live = await this.#live(params)
+      // Opening its agent takes a while, and the folder can have been replaced meanwhile.
+      if (live !== open) await this.#assertReplyFolder(params)
       this.#assertDispatchable(params)
       return work(live)
     })
@@ -10253,6 +10274,7 @@ export class Host {
         return
       }
       if (!sameWorkspaceFolder(measured.value, folder)) return
+      this.#keepFolderBirth(folder, measured.value)
       if (!session || !rememberReported || this.#rememberReportedFolder(session, measured.value)) roots.add(folder.path)
     }))
     return [...roots]
@@ -20406,6 +20428,7 @@ export class Host {
           this.#assertDispatchable(at)
         } catch (error) { return { refused: error instanceof Error ? error.message : '' } }
         this.#noteReach(at)
+        let left = false
         // The person's own words, into this turn only: when it ended first the agent says so, and nothing is started.
         const input = recordDeskInput([{ type: 'text', text }])
         try {
@@ -20414,6 +20437,7 @@ export class Host {
             // Words for a working seat are kept for the later cards of its role, as the desk's own are.
             await this.#flows.withPersonSteer(runtime, sessionId, input, () => {
               effectStarted?.()
+              left = true
               return live.steer(input, { joinOnly: true })
             })
             return 'added' as const
@@ -20422,6 +20446,9 @@ export class Host {
           // Known not to have gone, or the agent's own refusal; anything else does not say whether the words went.
           const known = steerRejection(error)
           if (known) return known
+          // Nor did they go when it was refused on the way: the folder is another one, or the agent could not be opened.
+          // What the device may do was taken back is said as that.
+          if (!left && !(error instanceof PhoneWorkRefusal)) return { refused: error instanceof Error ? error.message : '' }
           throw error
         }
       },

@@ -590,6 +590,13 @@ describe('where a copy starts, beside other conversations’ worktrees', () => {
     expect(await startedIn()).toBe(MAIN)
   })
 
+  it('does not point the copy at a main folder that is gone as well', async () => {
+    await openGone('/w/another-project', { own: true, others: false })
+    Object.assign(store.getSnapshot(), { foldersGone: new Map([...store.getSnapshot().foldersGone, [MAIN, 'gone']]) })
+    await store.openCopyElsewhere()
+    expect(await startedIn()).toBe('/w/another-project')
+  })
+
   it('does so from another project’s folder too', async () => {
     await openGone('/w/another-project', { own: true, others: false })
     await store.openCopyElsewhere()

@@ -80,6 +80,24 @@ it('an open conversation follows the folder the press moved it to, and takes a r
   expect(missingSessionFolder(record, store.getSnapshot())).toBeNull()
 })
 
+it('a conversation on screen changes to Folder changed as soon as the host has measured it, though its agent has it open', () => {
+  const before = row({ folderBinding: OLD, folderGone: false })
+  Object.assign(store.getSnapshot(), { sessions: new Map([[KEY, session()]]), history: [before], historyIdentity: [before], retainedFolderSessions: new Set([KEY]) })
+  const shown = () => missingSessionFolder(sessionFolderRecord(store.getSnapshot(), store.getSnapshot().sessions.get(KEY)! as unknown as SessionSummary), store.getSnapshot())
+  expect(shown()).toBeNull()
+  const handlers = (store.transport as unknown as { handlers: TransportEvents }).handlers
+  handlers.onNotification({ method: 'session/indexChanged', params: { upserted: [row({ folderBinding: OLD, folderGone: true, folderReplaced: true })], removed: [] } } as WireNotification)
+  expect(shown()).toBe('Folder changed')
+})
+
+it('an open conversation follows its folder’s birth, and its turns stay of this folder', () => {
+  Object.assign(store.getSnapshot(), { sessions: new Map([[KEY, session({ folderBinding: { path: PROJECT, identity: '1:2:9' } })]]), history: [] })
+  const handlers = (store.transport as unknown as { handlers: TransportEvents }).handlers
+  handlers.onNotification({ method: 'session/indexChanged', params: { upserted: [row()], removed: [] } } as WireNotification)
+  expect(store.getSnapshot().sessions.get(KEY)!.folderBinding).toEqual(NEW)
+  expect(store.getSnapshot().sessions.get(KEY)!.folderSince).toBeUndefined()
+})
+
 const turn = (completedAt: number) => ({ id: turnId(`t${completedAt}`), items: [], status: 'completed' as const, diff: '--- a/x\n+++ b/x\n', completedAt })
 
 it('a turn from before the press, or of a replaced folder, is not the present folder’s', () => {

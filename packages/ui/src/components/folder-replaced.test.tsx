@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { runtimeId, sessionId, sessionKey, type HostMethodName, type RuntimeInfo, type SessionSummary, type WorkspaceEntry } from '@harnessdesk/protocol'
 
-import { measureSessionFolders, missingSessionFolder } from '../lib/session-folders'
+import { folderToOpenAgain, measureSessionFolders, missingSessionFolder } from '../lib/session-folders'
 import { ShellProvider } from '../panels/views'
 import { PaneProvider, StoreProvider } from '../state/context'
 import { AppStore, emptySnapshot, type AppSnapshot } from '../state/store'
@@ -102,6 +102,53 @@ it('the conversation still takes no reply, and its path is not marked as gone', 
   const measured = measureSessionFolders(emptySnapshot(), rows)
   expect(measured.foldersGone?.has(PROJECT) ?? false).toBe(false)
   expect(missingSessionFolder(rows[0]!, { ...emptySnapshot(), ...measured })).toBe('Folder changed')
+})
+
+it('an agent that still has the conversation open does not hide that its folder changed; a seat that works on is left alone', () => {
+  const held = { ...emptySnapshot(), retainedFolderSessions: new Set([sessionKey(row().runtime, row().id)]) }
+  expect(missingSessionFolder(row(), held)).toBe('Folder changed')
+  expect(missingSessionFolder(row({ folderReplaced: false }), held)).toBeNull()
+})
+
+const saved = (path: string, realPath = path): WorkspaceEntry => ({ path, realPath, name: 'saved', lastOpenedAt: 1 })
+const at = (path: string, repo: SessionSummary['repo']) => ({ cwd: path, folderBinding: { path, identity: '1:1:1' }, repo })
+
+it('Open again opens the nearest saved project at or above the folder, else the folder itself', () => {
+  // A worktree of another repository at the path.
+  expect(folderToOpenAgain(at('/p', { root: '/main', worktree: true }), [saved('/main'), saved('/p')])).toBe('/p')
+  expect(folderToOpenAgain(at('/p', { root: '/main', worktree: true }), [saved('/main')])).toBe('/p')
+  expect(folderToOpenAgain(at('/p/api', { root: '/main', worktree: true }), [saved('/main'), saved('/p')])).toBe('/p')
+  // A plain folder inside a home folder kept in Git.
+  const home = { root: '/home/jane', worktree: false }
+  expect(folderToOpenAgain(at('/home/jane/p', home), [saved('/home/jane'), saved('/home/jane/p')])).toBe('/home/jane/p')
+  expect(folderToOpenAgain(at('/home/jane/p', home), [saved('/home/jane')])).toBe('/home/jane')
+  expect(folderToOpenAgain(at('/home/jane/p', home), [])).toBe('/home/jane/p')
+  // By the name it was opened with, and never a neighbour that only begins the same.
+  expect(folderToOpenAgain(at('/disk/p', null), [saved('/home/jane/link', '/disk/p')])).toBe('/home/jane/link')
+  expect(folderToOpenAgain(at('/work/shop-two', null), [saved('/work/shop')])).toBe('/work/shop-two')
+})
+
+it('a saved folder in another checkout is not opened for it: that would leave the conversation where it is', () => {
+  expect(folderToOpenAgain(at('/work/p', { root: '/work/p', worktree: false }), [saved('/work')])).toBe('/work/p')
+  expect(folderToOpenAgain(at('/main/.worktrees/p', { root: '/main', worktree: true }), [saved('/main')])).toBe('/main/.worktrees/p')
+})
+
+it('the project’s menu opens the folder that changed, inside a home folder kept in Git', async () => {
+  const [home, inside] = ['/home/jane', '/home/jane/p']
+  const one = row({ ...at(inside, { root: home, worktree: false }) })
+  const { store, open } = storeWith([one], { workspace: saved(home), workspaces: [saved(home), saved(inside)] })
+  await mount(store, <WorkspaceMenu group={{ root: home, name: 'jane', folders: [home, inside], sessions: [one], updatedAt: 1 }}
+    current actualRoot={home} at={{ x: 10, y: 10 }} onClose={() => {}} onNewWorktree={() => {}} />)
+  await act(async () => [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.includes('Open again'))!.click())
+  expect(open).toHaveBeenCalledExactlyOnceWith(inside, { chosen: true })
+})
+
+it('a project is not said to have changed when a worktree of it took another conversation’s folder', async () => {
+  const one = row({ ...at('/home/jane/p', { root: PROJECT, worktree: true }) })
+  const { store } = storeWith([one])
+  await mount(store, <WorkspaceMenu group={{ root: PROJECT, name: 'storefront', folders: [PROJECT], sessions: [one], updatedAt: 1 }}
+    current actualRoot={PROJECT} at={{ x: 10, y: 10 }} onClose={() => {}} onNewWorktree={() => {}} />)
+  expect(document.body.textContent).not.toContain('Open again')
 })
 
 it('the project’s menu offers Open again', async () => {

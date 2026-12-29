@@ -57,7 +57,9 @@ saved Flow ([the phone's door](phone-team.md)). This page covers more things it 
   reply the person sent: they win over a carry-on, and start the job-notice
   count again. A phone or browser can add them to an open Team seat under the
   same device rights as any session. With no running turn, or with an agent
-  that cannot take words while it works, the draft stays with the device.
+  that cannot take words while it works, the draft stays with the device. A
+  refusal from before the words were handed to the agent, such as a project
+  folder that is another one now, is said as that and frees the key.
 - **"Send now" refuses before it touches the queue.** The desk's own "send
   now" stops the turn for an agent that cannot take words; a phone's leaves
   the reply waiting, in its place and with its time. A reply held for a

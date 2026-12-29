@@ -28,18 +28,20 @@ export const recreatableWorktree = (
  * The folder a copy of a conversation must start in (`openCopyElsewhere`), or
  * null to leave the draft where its own rule puts it.
  *
- * One that had a worktree starts in that project's main folder. Any other
+ * One that had a worktree starts in that project's main folder, unless that
+ * is known to be gone too. Any other
  * takes the draft's folder, unless that is a worktree another conversation
  * works in: two of them would write in one checkout.
  */
 export const copyFolderFor = (
-  snapshot: Pick<AppSnapshot, 'history' | 'historyIdentity' | 'worktrees' | 'workspace' | 'draftPlace' | 'draftHandoff'>,
+  snapshot: Pick<AppSnapshot, 'foldersGone' | 'history' | 'historyIdentity' | 'worktrees' | 'workspace' | 'draftPlace' | 'draftHandoff'>,
   key: SessionKey,
 ): string | null => {
   const rows = [...snapshot.history, ...snapshot.historyIdentity]
   const isSource = (row: { readonly runtime: SessionSummary['runtime']; readonly id: SessionSummary['id'] }): boolean => sessionKey(row.runtime, row.id) === key
-  const own = rows.find(row => isSource(row) && row.worktree && row.repo?.root)
-  if (own) return own.repo!.root
+  const there = (folder: string | null | undefined): string | null => folder && !snapshot.foldersGone.has(folder) ? folder : null
+  const main = there(rows.find(row => isSource(row) && row.worktree && row.repo?.root)?.repo?.root)
+  if (main) return main
 
   const start = draftStartFolder(snapshot)
   if (!start) return null
@@ -51,5 +53,5 @@ export const copyFolderFor = (
   const listed = snapshot.worktrees.some(tree => !tree.isMain && tree.chat && within(tree.path) &&
     sessionKey(tree.chat.runtime, tree.chat.sessionId) !== key)
   if (!theirs && !listed) return null
-  return theirs?.repo?.root ?? snapshot.worktrees.find(tree => tree.isMain)?.path ?? projectRootOf(workspace)
+  return there(theirs?.repo?.root) ?? there(snapshot.worktrees.find(tree => tree.isMain)?.path) ?? there(projectRootOf(workspace))
 }

@@ -2351,8 +2351,10 @@ export class AppStore {
           this.#changeHistory(notification.params.upserted, notification.params.removed, notification.params.firstPageCursor)
           // A folder opened again moved its conversations to the one there now: an open one follows.
           for (const row of notification.params.upserted) {
-            const open = row.folderSince ? this.#snapshot.sessions.get(sessionKey(row.runtime, row.id)) : undefined
-            if (open && open.folderSince !== row.folderSince) this.#setSession({ ...open, folderSince: row.folderSince, folderBinding: row.folderBinding })
+            const open = this.#snapshot.sessions.get(sessionKey(row.runtime, row.id)), held = open?.folderBinding
+            // Or its saved birth was: the same folder, after an older one was unpacked into it.
+            const moved = row.folderBinding && held?.path === row.folderBinding.path && !sameWorkspaceFolderIdentity(held.identity, row.folderBinding.identity)
+            if (open && (moved || row.folderSince && open.folderSince !== row.folderSince)) this.#setSession({ ...open, folderSince: row.folderSince, folderBinding: row.folderBinding })
           }
           // A Team's member and imported history are in no list: their archive is said beside the removal.
           for (const row of [...notification.params.upserted, ...notification.params.removed]) if (row.archived) this.#closeArchiving(sessionKey(row.runtime, row.id))

@@ -6,7 +6,6 @@ import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 import {
-  sameWorkspaceFolderIdentity,
   type FileEntry,
   type FileMatch,
   type FileMetadata,
@@ -15,6 +14,7 @@ import {
   type WorkspaceFolderBinding,
 } from '@harnessdesk/protocol'
 
+import { sameFolderIdentity } from './folder-identity.js'
 import { errnoOf, NOTHING_HERE, NOTHING_YET } from './errno.js'
 import { openAgentFile } from './agent-file-open.js'
 import { canonicalTarget, isWithinPath } from './path-confinement.js'
@@ -44,16 +44,13 @@ export const assertAbsolute = (path: string): void => {
   if (!isAbsolute(path)) throw new Error(`${path} is not an absolute path.`)
 }
 
+/** Whether the folder read now (`actual`) is the saved one (`expected`). */
 export const sameWorkspaceFolder = (actual: WorkspaceFolderBinding, expected: WorkspaceFolderBinding): boolean =>
-  relative(expected.path, actual.path) === '' && (expected.identity === undefined || sameWorkspaceFolderIdentity(actual.identity, expected.identity))
+  relative(expected.path, actual.path) === '' && (expected.identity === undefined || sameFolderIdentity(expected.identity, actual.identity))
 
 /** macOS exposes these system directories at both names. A link beneath them still requires a recorded selection. */
 export const directFolderPath = (path: string): string =>
   process.platform === 'darwin' && /^\/(?:var|tmp|etc)(?:\/|$)/.test(path) ? resolve('/private' + path) : path
-
-/** Whether two identities are of different folders. A disk is given another device number when it is mounted again. */
-export const otherFolderIdentity = (saved: string, read: string): boolean =>
-  saved.split(':').slice(-2).join(':') !== read.split(':').slice(-2).join(':')
 
 export const changedWorkspaceFolder = (cause?: unknown): Error =>
   new Error('The project folder changed or is no longer available. Open the intended folder again.', { cause })

@@ -26,7 +26,7 @@ export const FolderGone = ({ folder, said, binding, replaced, project }: {
   readonly folder: string; readonly said: string; readonly binding?: WorkspaceFolderBinding | null
   /** Set where another folder stands at the path: true where opening it brings this conversation along. */
   readonly replaced?: boolean
-  /** The project now at the path, which is what there is to open. */
+  /** What Open again opens (`folderToOpenAgain`). */
   readonly project?: string
 }) => {
   const store = useStore()

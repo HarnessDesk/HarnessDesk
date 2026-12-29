@@ -607,7 +607,8 @@ const GroupHead = ({
   const located = useFolderWhereabouts([actualRoot])(actualRoot)
   const absent = absentFolder(located)
   // The desk may already hold the folder that is there now, while conversations are still of the one before it.
-  const replaced = !absent && group.sessions.some(row => row.folderReplaced)
+  // A worktree that took a conversation's place is not this project's folder: its own row says so.
+  const replaced = !absent && group.sessions.some(row => row.folderReplaced && !row.repo?.worktree)
   const linked = useProjectRepositories(verified && located && !absent ? group.root : null, { discover: false }).repositories?.members.length ?? 0
   return (
     <div

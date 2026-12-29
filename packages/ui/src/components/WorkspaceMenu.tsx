@@ -10,7 +10,7 @@ import { projectActionFolder, requiresWorkspaceOpen } from '../lib/chats'
 import { captureForRoot, captureWords } from '../lib/provenance'
 import { isDesktop } from '../lib/desktop'
 import { absentFolder, folderWayBack, takeFolderWayBack } from '../lib/folder-whereabouts'
-import { missingSessionFolder } from '../lib/session-folders'
+import { folderToOpenAgain, missingSessionFolder } from '../lib/session-folders'
 import { recreatableWorktree } from '../lib/session-worktree'
 import { useFolderWhereabouts } from './useFolderWhereabouts'
 import type { AppSnapshot } from '../state/store'
@@ -206,7 +206,7 @@ const WorkspaceRows = ({
   const projectGone = absentFolder(whereabouts(projectFolder))
   const copiedPath = projectGone ? projectGone.found : projectFolder
   const absent = absentFolder(located)
-  const replaced = !absent && group.sessions.some(row => row.folderReplaced)
+  const replaced = absent ? undefined : group.sessions.find(row => row.folderReplaced && !row.repo?.worktree)
   const answered = located !== undefined
   const wayBack = absent && folderWayBack(absent, snapshot.home)
   const gitUnavailable = !absent && failedRead?.root === actualRoot && failedRead.path === path && failedRead.identity === identity
@@ -403,7 +403,7 @@ const WorkspaceRows = ({
           icon={<FolderOpenIcon size={14} />}
           label={replaced ? 'Open again' : 'Open workspace'}
           title={replaced ? 'Folder changed. Open it again to use it.' : 'Make this the folder the app works in.'}
-          onSelect={() => void store.openWorkspace(workspaceToReopen(group.root, snapshot.workspaces), { chosen: true })}
+          onSelect={() => void store.openWorkspace(replaced ? folderToOpenAgain(replaced, snapshot.workspaces) : workspaceToReopen(group.root, snapshot.workspaces), { chosen: true })}
         />
       )}
       {isDesktop() && (
