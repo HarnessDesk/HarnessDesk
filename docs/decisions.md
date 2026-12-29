@@ -690,6 +690,10 @@ or it cannot be told, and why.
   caches, `.next`, coverage reports and the like. They can be made again, and still
   the folder stays and names them: each new entry is one more thing to be wrong about,
   and a question now and then costs less than a file.
+- **A folder of nothing but folders is nobody's.** Two real worktrees stayed only for a
+  `.swiftpm/` with three empty folders in it. One with no file in it, however deep, keeps
+  nothing now and is not named. A link, a socket or another disk in it is something, and a
+  folder that cannot be read is not an empty one.
 - **Everything else is the person's own**, and is named: `.env`, logs, a folder
   of pictures, any name we do not know.
 - **Build output is read through, and only what a build writes goes**
@@ -740,8 +744,9 @@ or it cannot be told, and why.
   the branch stays with the branch, so a commit made again with better words does not
   keep anything, and Git is asked only when something is left after that. When the merged
   branch is to go as well, its history counts for nothing: a commit only it names keeps
-  both. Taking back a stopped start deletes the branch too, and is held to the same. What a reset or a rebase left, changes Git set aside and refs of the worktree's own
-  count like its history.
+  both. Taking back a stopped start deletes the branch too, and is held to the same. What a reset or a rebase left, what a stopped
+  merge or cherry-pick was bringing, changes Git set aside and refs of the worktree's own count
+  like its history.
 - **On no branch, the commit decides.** Such a worktree could not be discarded in the app
   at all, also when its commit was on main and nothing would be lost. It goes now when a
   branch or a tag of the project has the commit, and the question names that one, the main

@@ -206,6 +206,29 @@ test('what a reset, a stopped merge or a ref of its own still names keeps it, an
   await automatic()
 })
 
+test('a merge or a cherry-pick that stopped without changing a file keeps the worktree while only it names the other commit', async t => {
+  const { repo, path, entry, automatic } = await fixture(t), tree = 'HEAD^{tree}', named = (...ids: string[]) => ids.map(id => `commit ${id.slice(0, 10)}`).sort()
+  /** Made elsewhere, and on no branch. */
+  const made = (name: string): string => git(repo, 'commit-tree', '-p', 'HEAD', '-m', name, tree)
+  const [one, two, three] = [made('One'), made('Two'), made('Three')] as const
+  git(path, 'merge', '-q', '--no-commit', '--no-ff', '-s', 'ours', one, two)
+  assert.equal(readFileSync(join(entry, 'MERGE_HEAD'), 'utf8').trim().split('\n').length, 2)
+  assert.equal(git(path, 'status', '--porcelain'), '')
+  assert.deepEqual((await worktreeContents(path)).own, named(one, two))
+  await assert.rejects(automatic(), /it holds commit/)
+  git(repo, 'branch', 'keeps-one', one); git(repo, 'branch', 'keeps-two', two)
+  assert.deepEqual((await worktreeContents(path)).own, [])
+  git(path, 'merge', '--abort')
+  // What it would bring is there already, so Git stops and asks.
+  assert.throws(() => git(path, 'cherry-pick', three))
+  assert.equal(existsSync(join(entry, 'CHERRY_PICK_HEAD')), true)
+  assert.equal(git(path, 'status', '--porcelain'), '')
+  assert.deepEqual((await worktreeContents(path)).own, named(three))
+  await assert.rejects(automatic(), /it holds commit/)
+  git(path, 'cherry-pick', '--abort')
+  await automatic()
+})
+
 test('the repository’s settings cannot make an edit or a new name invisible', async t => {
   for (const [key, value] of [['core.trustctime', 'false'], ['core.checkStat', 'minimal']] as const) {
     const { repo, path } = await fixture(t), file = join(path, 'tracked.txt')
