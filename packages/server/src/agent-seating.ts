@@ -58,16 +58,20 @@ import { renderFlowTemplate, seatSpec } from './flow.js'
  */
 
 /**
- * A seat nobody chose a model or an effort for, on what the window said a new conversation on its agent starts on, as
- * far as this desk can tell it will take: a model its catalogue was read to offer and that is not spent, with the
- * effort unless the model's own levels leave it out. Otherwise the seat itself. A seat that names either is a choice,
- * and is never changed.
+ * A seat nobody chose a model or an effort for, on what the window said a new conversation on its agent starts on:
+ * not a model that is spent or that a list which was read leaves out, and with the effort unless the model's own levels
+ * leave it out. Otherwise the seat itself. A seat that names either is a choice, and is never changed.
+ *
+ * With no list there is nothing to say no with. A dry run holds nothing then (`leave`): it names only what it could
+ * check. Opening tries it (`try`), since a try that fails falls back, and dropping it would open another model than the
+ * one the dry run held.
  */
-export const startingSeat = (seat: FlowSeat, starts: SeatStarts | undefined, offers: readonly SeatOffer[]): FlowSeat => {
+export const startingSeat = (seat: FlowSeat, starts: SeatStarts | undefined, offers: readonly SeatOffer[], unread: 'try' | 'leave' = 'leave'): FlowSeat => {
   const start = starts?.[seat.runtime]
   if (!start || seat.model || seat.effort) return seat
   const offer = offers.find((one) => one.runtime === seat.runtime)
-  if (!offer?.models?.includes(start.model) || offer.spentModels?.includes(start.model)) return seat
+  if (!offer || offer.spentModels?.includes(start.model)) return seat
+  if (offer.models === null ? unread === 'leave' : !offer.models.includes(start.model)) return seat
   const levels = offer.modelEfforts?.get(start.model)
   const effort = start.effort && (start.effort === 'default' || !levels?.length || levels.includes(start.effort)) ? start.effort : undefined
   return { ...seat, model: start.model, ...(effort ? { effort } : {}) }

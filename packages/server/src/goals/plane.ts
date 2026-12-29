@@ -954,7 +954,7 @@ export class GoalPlane {
    * (#1053). A base always isolates: the project's own checkout is never
    * moved to it.
    */
-  seat(input: GoalSeatRequest & { readonly role?: string; readonly base?: string; readonly reading?: true; readonly unattended?: true }): Promise<SeatRecord> {
+  seat(input: GoalSeatRequest & { readonly role?: string; readonly base?: string; readonly reading?: true; readonly unattended?: true; readonly starts?: SeatStarts }): Promise<SeatRecord> {
     return this.serial.run(async () => {
       this.#dispatch(input.goal)
       const goal = this.store.read(input.goal).goal

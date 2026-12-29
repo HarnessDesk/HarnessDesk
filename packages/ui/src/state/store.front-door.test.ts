@@ -163,7 +163,7 @@ it('carries a confirmed independent role into every later dialog dry run until t
  * default as it reports it — never whatever the agent's configuration holds
  * underneath them (#2979).
  */
-const agentDesk = (given: { readonly effortId?: string; readonly silent?: readonly string[] } = {}) => {
+const agentDesk = (given: { readonly effortId?: string; readonly silent?: readonly string[]; readonly failing?: Set<string> } = {}) => {
   const offered = ['strongest', 'usual', 'picked'].map(value => ({ value, label: value }))
   const effortId = given.effortId ?? 'effort'
   const options = (values: Record<string, unknown> = {}): ConfigOption[] => [
@@ -188,6 +188,7 @@ const agentDesk = (given: { readonly effortId?: string; readonly silent?: readon
       const { runtime, values } = params as { runtime: string; values?: Record<string, unknown> }
       desk.reads[runtime] = (desk.reads[runtime] ?? 0) + 1
       if (given.silent?.includes(runtime)) return new Promise(() => {})
+      if (given.failing?.has(runtime)) throw new Error('Sign in first.')
       return options(values)
     }
     if (method === 'authoring/start/preview') {
@@ -267,4 +268,26 @@ it('reads an agent once while the dialog is open, and again after a new pick in 
   await dryRun('Fix it')
   expect(desk.reads['alpha']).toBeGreaterThan(picked)
   expect(desk.asked.at(-1)?.starts).toEqual({ alpha: { model: 'picked', effort: 'medium' } })
+})
+
+it('keeps no failure: a failing agent is asked again, a few seconds later and not once per letter', async () => {
+  vi.useFakeTimers()
+  try {
+    const failing = new Set(['alpha'])
+    const desk = agentDesk({ failing })
+    store.openFrontDoor(CONTEXT)
+    await dryRun()
+    expect(desk.asked.at(-1)?.starts).toBeUndefined()
+    const asked = desk.reads['alpha']!
+
+    for (const task of ['F', 'Fi', 'Fix']) await dryRun(task)
+    expect(desk.reads['alpha']).toBe(asked)
+
+    // It has signed in since. The next dry run after a moment hears it, without the dialog being closed.
+    failing.clear()
+    await vi.advanceTimersByTimeAsync(6_000)
+    await dryRun('Fix it')
+    expect(desk.reads['alpha']).toBeGreaterThan(asked)
+    expect(desk.asked.at(-1)?.starts).toEqual({ alpha: { model: 'usual', effort: 'medium' } })
+  } finally { vi.useRealTimers() }
 })

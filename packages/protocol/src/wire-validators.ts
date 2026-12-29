@@ -689,7 +689,7 @@ const goalValidators = {
     goal: goalId, revision: goalInteger(0), sentence: optional(goalSentence), dependsOn: optional(goalDependencies),
   }),
   'goal/seat': goalShape({
-    goal: goalId, agent: goalIdentifier, expected: optional(agentEntrySelection), seats: optional(seatListValidator), starts: optional(seatStarts),
+    goal: goalId, agent: goalIdentifier, expected: optional(agentEntrySelection), seats: optional(seatListValidator),
     grant: optional(goalGrant), card: optional(goalInteger(1)), isolate: optional(isBoolean),
   }),
   'goal/assign': goalShape({

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -6,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 
 import { CodexRuntime } from '@harnessdesk/adapter-codex'
 import {
-  NO_LIMITS, runtimeId, sessionId, SeatRefusedError,
+  NO_LIMITS, runtimeId, sessionId, OptionRefusedError, SeatRefusedError,
   type CapabilityGrant, type CeilingLevel, type FlowExecution, type FlowSeat, type FrontDoorPreview, type FlowPreview, type OptionValue, type SeatRecord, type Session, type SessionOptions,
 } from '@harnessdesk/protocol'
 
@@ -346,6 +347,15 @@ class EffortFake extends HoldFake {
   wontOpen: string | null = null
   /** Asked what a new conversation would offer, it never answers. */
   silentOptions = false
+  /** Asked for its models, it fails: the desk then holds no list for it. */
+  unlisted = false
+  /** What every conversation it is asked to open fails with. */
+  opensWith: Error | null = null
+
+  override async listModels() {
+    if (this.unlisted) throw new Error('the model list did not answer')
+    return super.listModels()
+  }
 
   override async defaultSessionOptions(cwd?: string, values: Readonly<Record<string, OptionValue>> = {}) {
     if (this.silentOptions) return new Promise<never>(() => {})
@@ -358,6 +368,7 @@ class EffortFake extends HoldFake {
 
   override async createSession(options: SessionOptions) {
     this.createOptions.push(options)
+    if (this.opensWith !== null) throw this.opensWith
     if (this.wontOpen !== null && options.model === this.wontOpen) throw new Error(`${this.wontOpen} is not available to this account`)
     const id = sessionId(`effort-session-${this.createOptions.length}`)
     const model = options.model ?? 'fake-1'
@@ -377,7 +388,16 @@ const STARTS = { holdfake: { model: 'fake-2', effort: 'low' } }
 /** A front-door dry run that was told `starts`, then Start. */
 const chosen = async (
   t: TestContext, source: string,
-  given: { readonly starts?: Readonly<Record<string, { model: string; effort?: string }>>; readonly agent?: Partial<Pick<EffortFake, 'control' | 'wontOpen' | 'silentOptions'>>; readonly deadline?: number } = {},
+  given: {
+    readonly starts?: Readonly<Record<string, { model: string; effort?: string }>>
+    readonly agent?: Partial<Pick<EffortFake, 'control' | 'wontOpen' | 'silentOptions' | 'opensWith'>>
+    readonly deadline?: number
+    /** Between the dry run and Start. */
+    readonly meanwhile?: (agent: EffortFake) => void
+    readonly ends?: 'running' | 'stalled'
+    /** A step that commits needs a Git project with a first commit. */
+    readonly git?: boolean
+  } = {},
 ) => {
   const stateDir = tempDir('hd-front-door-starts-state-')
   const host = new Host({
@@ -392,18 +412,24 @@ const chosen = async (
   await host.start()
   t.after(() => host.dispose())
   const work = tempDir('hd-front-door-starts-work-')
+  if (given.git) {
+    for (const args of [['init', '-q'], ['-c', 'user.name=Jane Doe', '-c', 'user.email=dev@example.com', 'commit', '-q', '--allow-empty', '-m', 'first']]) execFileSync('git', args, { cwd: work })
+  }
   await host.call('workspace/open', { path: work })
   await mkdir(join(stateDir, 'agents', 'reviewer'), { recursive: true })
   await writeFile(join(stateDir, 'agents', 'reviewer', 'AGENT.md'), '---\nname: Reviewer\nceiling: read\nanswers: [done]\nprefer: [holdfake]\n---\nRead the diff.\n', 'utf8')
+  await mkdir(join(stateDir, 'agents', 'builder'), { recursive: true })
+  await writeFile(join(stateDir, 'agents', 'builder', 'AGENT.md'), '---\nname: Builder\nceiling: edit\nanswers: [done]\nprefer: [holdfake]\n---\nBuild it.\n', 'utf8')
   const starts = given.starts ?? STARTS
   const preview = (await host.call('authoring/start/preview', { context: { kind: 'project', root: work }, source, vars: {}, starts })) as FrontDoorPreview
   assert.ok(preview.flow.token, JSON.stringify(preview.flow.problems))
+  given.meanwhile?.(holds)
   const run = (await host.call('flow/start-goal', { root: work, source, token: preview.flow.token, sentence: preview.sentence })) as FlowExecution
-  assert.equal(run.state, 'running', run.reason ?? '')
+  assert.equal(run.state, given.ends ?? 'running', run.reason ?? '')
   const view = (await host.call('goal/read', { goal: run.goal })) as { members: readonly SeatRecord[] }
   const plan = preview.flow.seats[0]!.plan
   const opened = holds.createOptions.at(-1)!
-  return { holds, winner: plan.candidates[plan.winner!]!, opened: { model: opened.model, options: opened.options }, seat: view.members[0]?.seat }
+  return { host, holds, run, members: view.members, winner: plan.candidates[plan.winner!]!, opened: { model: opened.model, options: opened.options }, seat: view.members[0]?.seat }
 }
 
 test('a role nobody chose a model for starts on what the dialog said it would', async (t) => {
@@ -454,6 +480,35 @@ test('a model nobody chose that will not open never keeps the seat shut', async 
   assert.deepEqual(opened, { model: undefined, options: {} })
   assert.deepEqual(seat, { runtime: 'holdfake' })
 })
+
+test('a held model is tried when the list does not answer as the seat opens', async (t) => {
+  const { opened, seat } = await chosen(t, SHAPE, { meanwhile: (agent) => { agent.unlisted = true } })
+  assert.deepEqual(opened, { model: 'fake-2', options: { effort: 'low' } })
+  assert.deepEqual(seat, { runtime: 'holdfake', model: 'fake-2', effort: 'low' })
+})
+
+test('a later round opens on the held model when the list does not answer at that moment', async (t) => {
+  const { host, holds, run, members } = await chosen(t, BUILD_THEN_REVIEW, { git: true })
+  assert.equal(holds.createOptions.length, 1)
+  holds.unlisted = true
+  const builder = members[0]!.session
+  await host.teamPlane.complete(1, { outcome: 'done' }, { runtime: builder.runtime, sessionId: sessionId(builder.sessionId) })
+  for (let waited = 0; holds.createOptions.length < 2 && waited < 10_000; waited += 50) await new Promise((resolve) => setTimeout(resolve, 50))
+  const reviewer = holds.createOptions[1]
+  assert.ok(reviewer, `no later round opened for ${run.goal}`)
+  assert.deepEqual({ model: reviewer.model, options: reviewer.options }, { model: 'fake-2', options: { effort: 'low' } })
+})
+
+for (const [why, failure, tries] of [
+  ['a sign-in it wants', Object.assign(new Error('Sign in first.'), { signInRefused: true }), 1],
+  ['another control it refuses', new OptionRefusedError('No sandbox here.', 'sandbox', 'read-only', true), 1],
+  ['the model it refuses', new OptionRefusedError('No such model.', 'model', 'fake-2', false), 2],
+] as const) {
+  test(`an agent that cannot open because of ${why} is not asked again for what could not change it`, async (t) => {
+    const { holds } = await chosen(t, SHAPE, { agent: { opensWith: failure }, ends: 'stalled' })
+    assert.equal(holds.createOptions.length, tries)
+  })
+}
 
 const BUILD_THEN_REVIEW = `
 version: 2

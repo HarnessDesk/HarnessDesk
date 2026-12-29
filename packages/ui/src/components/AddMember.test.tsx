@@ -101,8 +101,6 @@ const rig = (withGoal = true) => {
     acpRegistry: vi.fn().mockResolvedValue({ agents: [] }),
     modelsFor: vi.fn().mockResolvedValue([]),
     startModelFor: vi.fn().mockResolvedValue(null),
-    startsFor: vi.fn().mockResolvedValue({}),
-    forgetSeatStarts: vi.fn(),
   } as unknown as AppStore
   return store
 }
@@ -159,32 +157,15 @@ it('seats the selected role on the explicit runtime and model', async () => {
   expect(onClose).toHaveBeenCalledOnce()
 })
 
-it('sends what its button names for a seat nobody chose a model for (#2979)', async () => {
+it('names no model it cannot ask the host about, and offers none (#2979)', async () => {
   const store = rig()
-  const starts = { codex: { model: 'usual', effort: 'medium' } }
-  vi.mocked(store.startsFor).mockResolvedValue(starts)
+  // The window could say what a new conversation would start on; the host has no way here to say it would use it.
+  Object.assign(store, { startsFor: vi.fn().mockResolvedValue({ codex: { model: 'spent', effort: 'medium' } }) })
+  vi.mocked(store.startModelFor).mockResolvedValue({ model: 'configured', note: null, effortLabel: 'Max' })
   await render(store)
-  expect(document.querySelector('[aria-label="Configure Reviewer"]')?.textContent).toBe('Agent runtime · usual · Medium (default)')
+  expect(document.querySelector('[aria-label="Configure Reviewer"]')?.textContent).toBe('Agent runtime · Default model')
   await press('Seat Agent')
-  // The automatic seat keeps its list: nothing is pinned, the host is only told what that agent starts on.
-  expect(store.startsFor).toHaveBeenCalledWith(['codex'], '/repo')
-  expect(store.seatGoal).toHaveBeenCalledWith({ goal: 'goal-1', agent: 'reviewer', expected: plans[0]!.identity, starts })
-})
-
-it('names and sends the start of an agent picked here, not of the one the plan would take (#2979)', async () => {
-  const store = rig()
-  const snapshot = store.getSnapshot()
-  Object.assign(snapshot, { runtimes: [...snapshot.runtimes, { id: 'alternate', presentation: { name: 'Alternate runtime' }, capabilities: {} }] })
-  vi.mocked(store.startsFor).mockImplementation(async runtimes => Object.fromEntries(runtimes.map(one => [one, { model: `${one}-usual` }])))
-  await render(store)
-  const click = async (selector: string) => act(async () => document.querySelector<HTMLButtonElement>(selector)!.click())
-  await click('button[aria-label="Configure Reviewer"]')
-  await click('button[aria-label="Runtime for Reviewer"]')
-  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find(one => one.textContent === 'Alternate runtime')!.click())
-  expect(document.querySelector('[aria-label="Configure Reviewer"]')?.textContent).toBe('Alternate runtime · alternate-usual')
-  await press('Seat Agent')
-  expect(store.seatGoal).toHaveBeenCalledWith({ goal: 'goal-1', agent: 'reviewer', expected: plans[0]!.identity,
-    seats: [{ runtime: 'alternate' }], starts: { alternate: { model: 'alternate-usual' } } })
+  expect(store.seatGoal).toHaveBeenCalledWith({ goal: 'goal-1', agent: 'reviewer', expected: plans[0]!.identity })
 })
 
 it('shows a refused Agent as selectable with its reason and partial fade', async () => {

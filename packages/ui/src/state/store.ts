@@ -550,6 +550,18 @@ export const PICK_WAIT_MS = 60_000
 /** How long a dialog waits to hear what an agent would start a new conversation on, before it leaves that to the agent. */
 export const SEAT_START_WAIT_MS = 4_000
 
+/** How long after an agent failed to say it before a dialog asks it again. */
+export const SEAT_START_RETRY_MS = 5_000
+
+/** One agent's answer as a dialog holds it: the value once heard, or when it failed to give one. */
+interface HeardStart {
+  readonly runtime: string
+  readonly cwd: string
+  value: SeatStart | null
+  failedAt: number | null
+  ready: Promise<void>
+}
+
 /** Settles when `work` does, or after `ms`, whichever comes first. */
 const settledWithin = (work: Promise<unknown>, ms: number): Promise<void> => new Promise((resolve) => {
   const done = () => { clearTimeout(timer); resolve() }
@@ -4635,8 +4647,8 @@ export class AppStore {
     return { model: option.currentValue, note: selectedChoice(option)?.description?.trim() || null, effortLabel }
   }
 
-  /** What an open dialog has heard each agent would start a new conversation on, one read per agent, folder and picks. */
-  readonly #seatStarts = new Map<string, { readonly runtime: string; readonly cwd: string; value: SeatStart | null; ready: Promise<unknown> }>()
+  /** What an open dialog has heard each agent would start a new conversation on, by agent, folder and picks. */
+  readonly #seatStarts = new Map<string, HeardStart>()
 
   #seatStartKey(runtime: string, cwd: string): string {
     return JSON.stringify([runtime, cwd, this.savedNewSessionDefaults(runtime as RuntimeId)])
@@ -4645,19 +4657,24 @@ export class AppStore {
   /**
    * What seats nobody chose a model for on these agents are offered in `cwd`: what a new conversation there would
    * start on, asked the composer's own way (`newSessionDefaultsFor`) and remembering nothing. One read per agent and
-   * folder while a dialog is open, and another after a new pick. It is waited for a few seconds, once; an agent that
-   * has not said by then, or cannot, is left out, and its seats open as their agent has them.
+   * folder while a dialog is open, another after a new pick, and it is waited for a few seconds at most. An agent that
+   * has not said by then, or cannot, is left out, and its seats open as their agent has them. A failure is not kept:
+   * it is asked again a few seconds later, so one that was signing in or starting is heard without reopening.
    */
   async startsFor(runtimes: readonly string[], cwd: string): Promise<SeatStarts> {
     const read = await Promise.all(runtimes.map(async (runtime) => {
       const key = this.#seatStartKey(runtime, cwd)
       let held = this.#seatStarts.get(key)
-      if (!held) {
+      // Not once for each letter typed: a failed one is asked again only when a moment has passed.
+      if (!held || held.failedAt !== null && Date.now() - held.failedAt >= SEAT_START_RETRY_MS) {
+        const entry: HeardStart = { runtime, cwd, value: null, failedAt: null, ready: Promise.resolve() }
         const answer = this.#readSeatStart(runtime as RuntimeId, cwd).catch(() => null)
-        held = { runtime, cwd, value: null, ready: Promise.resolve() }
-        const entry = held
-        entry.ready = settledWithin(answer.then((value) => { entry.value = value }), SEAT_START_WAIT_MS)
+        entry.ready = settledWithin(answer.then((value) => {
+          entry.value = value
+          if (!value) entry.failedAt = Date.now()
+        }), SEAT_START_WAIT_MS)
         this.#seatStarts.set(key, entry)
+        held = entry
       }
       await held.ready
       return held.value ? [[runtime, held.value] as const] : []
@@ -4669,11 +4686,6 @@ export class AppStore {
   #heardSeatStarts(cwd: string): SeatStarts {
     return Object.fromEntries([...this.#seatStarts].flatMap(([key, held]) =>
       held.value && held.cwd === cwd && key === this.#seatStartKey(held.runtime, cwd) ? [[held.runtime, held.value] as const] : []))
-  }
-
-  /** A dialog that offered seats their starts has closed: the next one asks the agents again. */
-  forgetSeatStarts(): void {
-    this.#seatStarts.clear()
   }
 
   async #readSeatStart(runtime: RuntimeId, cwd: string): Promise<SeatStart | null> {
@@ -10621,7 +10633,8 @@ export class AppStore {
 
   /** Closes the front door. Any preview in flight becomes stale the instant this runs. */
   closeFrontDoor(): void {
-    this.forgetSeatStarts()
+    // The next dialog asks the agents again.
+    this.#seatStarts.clear()
     this.#frontDoorGen += 1
     this.#patch({ frontDoor: null })
   }

@@ -9,6 +9,7 @@ import {
   isCeilingLevel,
   isNarrowed,
   OptionRefusedError,
+  isSignInRefusal,
   parseGrant,
   SeatRefusedError,
   UNREADABLE_GRANT,
@@ -676,19 +677,23 @@ export async function seatAgent(
     }
     /* What nobody chose never keeps a seat from opening: what the window held for it is tried first, then its model
        alone, then the seat as its list has it. Only that last answer is the candidate's. */
-    const start = startingSeat(selected, context.starts, offers)
+    const start = startingSeat(selected, context.starts, offers, 'try')
     let spec = selected
-    let onStart: OpenedSeat | null = null
+    let opened: OpenedSeat | Unopened | null = null
     if (start !== selected) {
       for (const one of start.effort ? [start, { ...selected, model: start.model! }] : [start]) {
         const answer = await openAsAsked(ctx, one, where, words)
-        if ('reason' in answer) continue
-        spec = one
-        onStart = answer
+        if (!('reason' in answer)) {
+          spec = one
+          opened = answer
+        } else if (answer.about === 'else') {
+          // Nothing held for it was at fault, so it would fail the same way again: this is the candidate's answer.
+          opened = { ...passedFor(selected, answer.reason), ...(answer.left ? { left: answer.left } : {}) }
+        } else if (answer.about !== 'model') continue
         break
       }
     }
-    const opened = onStart ?? await openAsAsked(ctx, selected, where, words)
+    opened ??= await openAsAsked(ctx, selected, where, words)
     if ('reason' in opened) {
       passed.push(opened)
       // The runtime refused the effort itself: stop here, on this candidate's
@@ -1119,6 +1124,20 @@ const refusedEffort = (seat: FlowSeat, error: unknown): boolean =>
 const noEffortWhy = (words: SeatWords, seat: FlowSeat): string =>
   `${words.runtime(seat.runtime)} does not offer ${words.effort(seat.runtime, seat.model, seat.effort!)} effort.`
 
+/** A candidate that did not open, with what the failure was about where the desk can tell; absent, it cannot. */
+type Unopened = PassedOver & { readonly about?: 'model' | 'effort' | 'else' }
+
+/**
+ * What a refused opening was about, from the failure itself: the model or the effort asked for, or neither: a sign-in
+ * the agent wants, a conversation it answered with that the desk already holds, another control it refused, or an agent
+ * that is no longer there to ask.
+ */
+const failedOn = (ctx: HostContext, runtime: string, error: unknown): Unopened['about'] => {
+  if (isSignInRefusal(error) || leftOnFailure(error)?.kind === 'alreadyHeld') return 'else'
+  if (error instanceof OptionRefusedError) return error.optionId === 'model' || error.optionId === 'effort' ? error.optionId : 'else'
+  return ctx.runtimes.get(runtimeId(runtime))?.health().state === 'unavailable' ? 'else' : undefined
+}
+
 /**
  * Opens one candidate and holds it to what it asked for: the open seat, or the
  * candidate passed over with why — and then nothing the seating opened is left
@@ -1169,16 +1188,17 @@ const openAsAsked = async (
     readonly narrowed?: true
   },
   words: SeatWords,
-): Promise<OpenedSeat | PassedOver> => {
+): Promise<OpenedSeat | Unopened> => {
   let opened: OpenedSeat
   try {
     opened = await ctx.seats.open(seat, where)
   } catch (error) {
     if (refusedEffort(seat, error)) {
-      return { seat, why: noEffortWhy(words, seat), reason: { kind: 'noEffort', effort: seat.effort! }, fatal: true as const }
+      return { seat, why: noEffortWhy(words, seat), reason: { kind: 'noEffort', effort: seat.effort! }, fatal: true as const, about: 'effort' as const }
     }
     const left = leftOnFailure(error)
-    return { ...passedFor(seat, { kind: 'couldNotOpen', detail: messageOf(error) }), ...(left ? { left } : {}) }
+    const about = failedOn(ctx, seat.runtime, error)
+    return { ...passedFor(seat, { kind: 'couldNotOpen', detail: messageOf(error) }), ...(left ? { left } : {}), ...(about ? { about } : {}) }
   }
   const found = differencesOf(seat, opened.running)
   if (found.length === 0) return opened
@@ -1204,9 +1224,10 @@ const openAsAsked = async (
     // that stops the seating here appends more prose after `why` (`seatAgent`'s
     // "N more candidates were not tried…"), which needs two sentences, not a
     // run-on one, and `sentenceOf`'s own `openedOtherwise` phrase carries none.
-    return { seat, why: `${sentenceOf(seat.runtime, reason)}.`, reason, fatal: true as const, left }
+    return { seat, why: `${sentenceOf(seat.runtime, reason)}.`, reason, fatal: true as const, left, about: 'effort' as const }
   }
-  return { ...passedFor(seat, { kind: 'openedOtherwise', differences: found }), left }
+  const about = found.some(one => one.field === 'model') ? 'model' as const : found.some(one => one.field === 'effort') ? 'effort' as const : 'else' as const
+  return { ...passedFor(seat, { kind: 'openedOtherwise', differences: found }), left, about }
 }
 
 /**

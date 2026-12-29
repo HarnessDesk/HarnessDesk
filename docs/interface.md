@@ -3900,18 +3900,23 @@ with that agent in the project would start on: the last ones you chose for the
 agent, else the agent's own default as it reports it. Its button names them
 before **Start Team**, the effort marked **(default)**; **Model** still says
 **Default model**. The dialog asks each agent once while it is open, again after
-you pick something else for it, and waits a few seconds at most. Where it has no
+you pick something else for it, and waits a few seconds at most. An agent that
+could not say is asked again a few seconds later, when the dry run next runs. Where it has no
 value to hold, the button reads **Default model**, names no effort, and the role
 starts on the agent's own default. That is what happens when the agent does not
 answer in time or the desk cannot use what it said. A value nobody chose never
-refuses a start: if the agent will not take it, the seat opens without it. An
+refuses a start: if the agent will not take it, the seat opens without it. A
+model is still tried when the agent's model list cannot be read as the seat
+opens. An
 effort is sent only to an agent whose effort control the desk can set; others
 take the model alone. A model or an effort the Flow's file names, or one you
 pick here, is what starts, and a role whose file names only an effort is left
 as it is. The agent's note on its configured model shows under **Model** when
 that is what the seat will run. The button keeps one line: a long name is cut
-and the effort stays whole. An agent you pick without a model in Just a Team,
-or in **Seat an Agent in this Team**, is treated the same way. A Team started
+and the effort stays whole. Just a
+Team and **Seat an Agent in this Team** have no dry run to say what a seat would
+open on, so their buttons read **Default model** and the seat starts on the
+agent's own default. A Team started
 from an assistant, the command line or a trigger, and **Run again**, leave such
 a role to the agent's own configuration.
 **Runtime** also lists each agent installed on this Mac but not yet added, as

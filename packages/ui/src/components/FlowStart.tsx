@@ -1,7 +1,7 @@
 import { readPluginFlow, providerChanged } from '../lib/plugin-flow'
 import { Fragment, useId, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 
-import { runtimeId, ruleTitleWords, DEFAULT_FLOW_BUDGET, supportsWriteReviewCheck, writeReviewCheckOf, type AgentEntry, type CeilingLevel, type FlowAgentRole, type FlowEntry, type FlowPolicy, type FlowPreview, type FlowPreviewSeat, type FlowProblem, type FlowRunOptions, type FlowSeat, type ModelInfo, type SeatCandidate, type SeatStart, type SeatStarts, effortWord } from '@harnessdesk/protocol'
+import { runtimeId, ruleTitleWords, DEFAULT_FLOW_BUDGET, supportsWriteReviewCheck, writeReviewCheckOf, type AgentEntry, type CeilingLevel, type FlowAgentRole, type FlowEntry, type FlowPolicy, type FlowPreview, type FlowPreviewSeat, type FlowProblem, type FlowRunOptions, type FlowSeat, type ModelInfo, type SeatCandidate, type SeatStart, effortWord } from '@harnessdesk/protocol'
 
 import { FlowHostPreview, ActionError, Banner, Button, Chip, CodeText, DisclosureChevron, Field, Fieldset, FlowGraph, Input, NativeSelect, Menu, MenuItem, MenuNote, Popover, Note, NoteList, Rows, Row, SectionHead, Segmented, SubRows, Switch, Text, Textarea } from '../design'
 import { agentName, firstReason, fixWords, markFor, matchesAgentDefinition, passedOver, reasonWords, seatNeeds, seatTaken, unheldChoice, ceilingUnknown } from '../lib/agents'
@@ -1029,24 +1029,6 @@ const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabl
 }
 
 /**
- * What a dialog with no dry run of its own holds for the seats it will send on these agents: see `AppStore.startsFor`.
- * Empty until each is heard, and a seat sent before then opens as its agent has it.
- */
-export const useSeatStarts = (root: string, runtimes: readonly string[]): SeatStarts => {
-  const store = useStore()
-  const picks = useSnapshot().draftValues
-  const key = JSON.stringify([root, [...new Set(runtimes)].sort()])
-  const [read, setRead] = useState<{ key: string; starts: SeatStarts }>({ key: '', starts: {} })
-  useEffect(() => {
-    let live = true
-    const wanted = JSON.parse(key)[1] as string[]
-    if (wanted.length) void store.startsFor(wanted, root).then(starts => { if (live) setRead({ key, starts }) })
-    return () => { live = false }
-  }, [key, picks, root, store])
-  return read.key === key ? read.starts : {}
-}
-
-/**
  * The model each agent's seat runs when it names none, keyed by runtime: what the agent starts with in `root`, else
  * its catalogue's default. Absent until read; the same reads each seat's own control makes, shared while in flight.
  */
@@ -1104,8 +1086,8 @@ export const TeamSeatControls = ({ flowRole, label, root, start: offered, seat, 
   readonly passed?: ReadonlyMap<string, SeatCandidate>
   readonly root?: string
   /**
-   * What the dry run, or the dialog sending the seat, holds for a seat nobody chose a model or an effort for. The
-   * button names a model nobody chose only from here.
+   * What the dry run holds for a seat nobody chose a model or an effort for. The button names a model nobody chose
+   * only from here: a dialog with no dry run has nothing to name, and says the agent's default.
    */
   readonly start?: SeatStart
   readonly seat?: FlowSeat
@@ -1233,7 +1215,7 @@ export const TeamSeatControls = ({ flowRole, label, root, start: offered, seat, 
   return <Popover fullWidth aria-label={`Configure ${label}`} title={chip} disabled={disabled} focusableWhenDisabled align="right" drop="up" panelWidth="fixed" triggerRef={tagRole}
     triggerVariant={{ variant: 'outline', size: 'sm' }}
     // One line: a long name gives way, and the effort after it stays whole.
-    label={<><Text role="row" truncate>{summary}</Text>{effortName && <Text role="row" className="shrink-0">{` · ${effortName}`}</Text>}<CaretIcon size={13} /></>}>
+    label={<><Text role="row" truncate>{summary}</Text>{effortName && <Text role="row" whole>{` · ${effortName}`}</Text>}<CaretIcon size={13} /></>}>
     {() => <div role="group" aria-label={`${label} configuration`}>
       <Rows>
         <Row layout="aligned-control" title="Runtime" control={<TeamSeatPicker label={`Runtime for ${label}`} title={selectedRuntime?.presentation.name ?? automaticName ?? undefined} disabled={disabled} value={seat?.runtime ?? ''} choices={agentChoices} addChoices={addChoices}
