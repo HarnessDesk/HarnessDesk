@@ -2741,6 +2741,56 @@ test('a runtime that rested after a sign-out reads the account the record later 
   }
 })
 
+test('a question of the desk’s own, refused after a sign-out, keeps “Signed out.” and is not asked again', async (t) => {
+  let record: Named = DEV
+  const runtime = statusIsRecord(() => record, { FAKE_ACP_LOGOUT: '1' })
+  await runtime.start()
+  const events: AgentEvent[] = []
+  runtime.subscribe((event) => events.push(event))
+  const asked = t.mock.method(runtime.connection, 'request')
+  const opens = () => asked.mock.calls.filter((call) => call.arguments[0] === 'session/new').length
+  try {
+    await runtime.logout()
+    assert.equal(runtime.awaitsSignIn(), false, 'the sign-out is no refusal: the agent may open conversations still')
+
+    assert.deepEqual(await runtime.listModels(), [])
+    assert.equal(opens(), 1, 'so it is asked')
+    assert.equal((await runtime.getAccount()).refusal, 'Signed out.')
+    assert.equal(runtime.awaitsSignIn(), true, 'it has refused now')
+    assert.equal(runtime.observations().signInRefused, true, 'which a restart of the desk keeps')
+    assert.equal(events.filter((event) => event.type === 'account/changed').length, 2, 'the sign-out, and the refusal to keep')
+    await runtime.listModels()
+    await assert.rejects(runtime.defaultSessionOptions(), /Signed out\./)
+    assert.equal(opens(), 1)
+
+    // The sign-out still gives way to the record, for a sign-in made outside the app.
+    record = OTHER
+    assert.deepEqual((await runtime.getAccount()).accounts, [OTHER])
+    assert.equal(runtime.awaitsSignIn(), false)
+  } finally {
+    await runtime.dispose()
+  }
+})
+
+for (const asking of ['the first read of a new chat', 'the message itself'] as const) {
+  test(`after a refused question of the desk’s own, a refusal of ${asking} says what the agent said`, async () => {
+    const runtime = statusIsRecord(() => DEV, { FAKE_ACP_LOGOUT: '1' })
+    await runtime.start()
+    try {
+      await runtime.logout()
+      await runtime.listModels()
+      assert.equal((await runtime.getAccount()).refusal, 'Signed out.')
+      await assert.rejects(asking === 'the message itself'
+        ? runtime.createSession({ cwd: process.cwd() })
+        : runtime.defaultSessionOptions(undefined, undefined, { starting: true }), /Authentication required/)
+      assert.match((await runtime.getAccount()).refusal ?? '', /^Authentication required/)
+      assert.equal(runtime.awaitsSignIn(), true)
+    } finally {
+      await runtime.dispose()
+    }
+  })
+}
+
 test('a sign-out stands while its command still runs, and the record still names the account', async (t) => {
   let record: Named = DEV
   let release!: () => void
