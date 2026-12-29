@@ -360,6 +360,14 @@ for the caller it was itself handed: a script the model started before the
 conversation was opened again keeps the earlier one, and the new program having
 asked for nothing says nothing about it.
 
+`gh auth status` with its token flag (`-t`, `--show-token`, alone or in a group)
+and `git credential fill` (also behind Git's global options, or through an
+alias) are refused as credential reads, as `gh auth token` is. They go on as
+before: `gh auth status` without that flag, `git credential approve` and
+`reject`, and Git's own requests to a credential helper during a fetch or a
+push, a program Git starts from a hook among them. A program an agent runs that
+calls `git credential fill` itself is refused too.
+
 A refused credential read is written to the audit record, by the command's own
 words and never its arguments. The line is written before anything that can
 fail, such as a checkout that changed, a damaged pin file or a conversation

@@ -76,3 +76,21 @@ test('a credential read the model typed is denied as before, and the desk is tol
   assert.equal((await ask('git push origin x')).hookSpecificOutput?.permissionDecision, 'deny')
   assert.deepEqual(heard, [{ caller: 'token', modeOnly: true, credential: 'gh auth token' }, { caller: 'token', modeOnly: true }])
 })
+
+test('the hook denies the token flag of gh auth status and git credential fill, names which, and lets the rest of both through', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'hd-hook-')), socket = join(home, 's')
+  const heard: string[] = []
+  const server = createServer(connection => connection.on('data', data => {
+    heard.push(String((JSON.parse(String(data)) as { params: { credential?: string } }).params.credential))
+    connection.write(JSON.stringify({ id: 1, result: { action: 'done' } }) + '\n')
+  }))
+  await new Promise<void>(resolve => server.listen(socket, resolve))
+  t.after(() => { server.close(); rmSync(home, { recursive: true, force: true }) })
+  const env = { HD_TOOLS_SOCKET: socket, HD_GIT_CALLER: 'token' }
+  const ask = async (command: string) => (await gitSteeringHook({ tool_name: 'Bash', tool_input: { command } }, env)) as { hookSpecificOutput?: { permissionDecision: string } }
+  for (const command of ['gh auth status -t', 'git -c a.b=c credential fill']) assert.equal((await ask(command)).hookSpecificOutput?.permissionDecision, 'deny', command)
+  assert.deepEqual(heard, ['gh auth status --show-token', 'git credential fill'])
+  for (const command of ['gh auth status', 'gh auth status --hostname github.com', 'gh auth status && ls -lt', 'git credential approve', 'git credential reject', 'git fetch origin'])
+    assert.deepEqual(await ask(command), {}, command)
+  assert.equal(heard.length, 2)
+})

@@ -4,7 +4,7 @@ import { accessSync, constants, mkdirSync, writeFileSync, readFileSync, realpath
 import { open, realpath, lstat } from 'node:fs/promises'
 import { delimiter, join, resolve, relative, isAbsolute, dirname } from 'node:path'
 import { promisify } from 'node:util'
-import { CREDENTIAL_REFUSAL, gitWritePreferences, parseGitWrite, parseGitCommand, gitCommandUsesAbsoluteBinary, gitCommandDirectories, parseCompletedGitCommand, gitAliasResolver, redactGitCommand, type CredentialRead, type GitSteerMode, type GitWrite, type ToolResult, type TurnId } from '@harnessdesk/protocol'
+import { CREDENTIAL_READS, CREDENTIAL_REFUSAL, gitWritePreferences, parseGitWrite, parseGitCommand, gitCommandUsesAbsoluteBinary, gitCommandDirectories, parseCompletedGitCommand, gitAliasResolver, redactGitCommand, type CredentialRead, type GitAliasResolver, type GitSteerMode, type GitWrite, type ToolResult, type TurnId } from '@harnessdesk/protocol'
 import type { HeldQuestion } from '../ceilings/gate.js'
 import type { GitGateway, GitRecordEntry } from './index.js'
 import { gitSteerContext } from './steer-context.js'
@@ -39,15 +39,12 @@ const find = (name: string, path: string): string => {
   }
   return ''
 }
-/** The read of a forge credential a call is about: what the stand-in was asked to run, or what the bridge's hook says it denied. */
-const credentialRead = (params: Record<string, unknown>): CredentialRead | undefined => {
-  if (params['modeOnly'] === true) {
-    const denied = params['credential']
-    return denied === 'gh auth token' || denied === 'gh auth git-credential' ? denied : undefined
-  }
-  const argv = params['argv']
-  if (params['binary'] !== 'gh' || !Array.isArray(argv) || !argv.every(value => typeof value === 'string')) return undefined
-  const write = parseGitWrite('gh', argv)
+/** The read of a credential a call is about: what the stand-in was asked to run, or what the bridge's hook says it denied. */
+const credentialRead = (params: Record<string, unknown>, aliasesIn: (cwd: string) => GitAliasResolver): CredentialRead | undefined => {
+  if (params['modeOnly'] === true) return CREDENTIAL_READS.find(read => read === params['credential'])
+  const binary = params['binary'], argv = params['argv'], cwd = params['cwd']
+  if (binary !== 'gh' && binary !== 'git' || !Array.isArray(argv) || !argv.every(value => typeof value === 'string')) return undefined
+  const write = parseGitWrite(binary, argv, typeof cwd === 'string' ? aliasesIn(cwd) : undefined)
   return write?.kind === 'unmappable' ? write.credential : undefined
 }
 /** The single settings resolver, host environment installer and steering path. */
@@ -91,11 +88,14 @@ export class GitSteering {
         const realVar = binary === 'git' ? 'HD_GIT_REAL_GIT' : 'HD_GIT_REAL_GH'
         writeFileSync(join(this.directory, binary), `#!/bin/sh\n# HARNESSDESK_GIT_STAND_IN\ncase "$1" in ${reads})\n  real="$${realVar}"\n  case "$real" in */git-steer-bin/*|"") echo 'HarnessDesk: refusing recursive or unavailable git stand-in.' >&2; exit 1;; esac\n  if LC_ALL=C /usr/bin/head -c 256 \"$real\" | /usr/bin/grep -q HARNESSDESK_GIT_STAND_IN; then echo 'HarnessDesk: refusing recursive git stand-in.' >&2; exit 1; fi\n  unset HD_TOOLS_SOCKET HD_TOOLS_CALLER HD_GIT_CALLER\n  exec "$real" "$@";;\nesac\n${process.versions.electron ? 'ELECTRON_RUN_AS_NODE=1 ' : ''}exec ${quoted(process.execPath)} ${quoted(script)} "$@"\n`, { mode: 0o700 })
       }
-      // Restore PATH after login profiles without replacing the user's files.
-      for (const file of ['.zshenv', '.zprofile', '.zshrc', '.zlogin']) writeFileSync(join(this.directory, file), `hd_profile="\${HD_GIT_USER_ZDOTDIR:-$HOME}/${file}"\nZDOTDIR="\${HD_GIT_USER_ZDOTDIR:-$HOME}"\nexport ZDOTDIR\nif [ "$hd_profile" != ${quoted(join(this.directory, file))} ] && [ -f "$hd_profile" ]; then . "$hd_profile"; fi\nif [ "$HISTFILE" = ${quoted(join(this.directory, ".zsh_history"))} ]; then HISTFILE="$ZDOTDIR/.zsh_history"; fi\n: \${HISTFILE:=$ZDOTDIR/.zsh_history}\nexport HISTFILE\nexport ZDOTDIR=${quoted(this.directory)}\nexport PATH=${quoted(this.directory)}:$PATH\n`, { mode: 0o600 })
+      // Restore PATH after login profiles without replacing the user's files. Not below Git: it puts its own
+      // directory first on the PATH of everything it starts, and names it in GIT_EXEC_PATH, so a zsh hook finds
+      // the real git as an sh hook does. Looked at before any profile moves PATH, and passed on to what that shell
+      // starts, so a login shell or a nested one below a hook keeps it too.
+      for (const file of ['.zshenv', '.zprofile', '.zshrc', '.zlogin']) writeFileSync(join(this.directory, file), `if [ -n "$GIT_EXEC_PATH" ] && [ "\${PATH%%:*}" = "$GIT_EXEC_PATH" ]; then export HD_GIT_STARTED_BY_GIT=1; fi\nhd_profile="\${HD_GIT_USER_ZDOTDIR:-$HOME}/${file}"\nZDOTDIR="\${HD_GIT_USER_ZDOTDIR:-$HOME}"\nexport ZDOTDIR\nif [ "$hd_profile" != ${quoted(join(this.directory, file))} ] && [ -f "$hd_profile" ]; then . "$hd_profile"; fi\nif [ "$HISTFILE" = ${quoted(join(this.directory, ".zsh_history"))} ]; then HISTFILE="$ZDOTDIR/.zsh_history"; fi\n: \${HISTFILE:=$ZDOTDIR/.zsh_history}\nexport HISTFILE\nexport ZDOTDIR=${quoted(this.directory)}\n[ -n "$HD_GIT_STARTED_BY_GIT" ] || export PATH=${quoted(this.directory)}:$PATH\n`, { mode: 0o600 })
       this.#installed = true
     }
-    return { PATH: `${this.directory}${delimiter}${path}`, HD_GIT_REAL_GIT: this.#git, HD_GIT_REAL_GH: this.#gh, HD_GIT_STEER: mode, HD_GIT_CALLER: caller, ZDOTDIR: this.directory, HD_GIT_USER_ZDOTDIR: process.env['HD_GIT_USER_ZDOTDIR'] ?? process.env['ZDOTDIR'] ?? '' }
+    return { PATH: `${this.directory}${delimiter}${path}`, HD_GIT_REAL_GIT: this.#git, HD_GIT_REAL_GH: this.#gh, HD_GIT_STEER: mode, HD_GIT_CALLER: caller, HD_GIT_STARTED_BY_GIT: '', ZDOTDIR: this.directory, HD_GIT_USER_ZDOTDIR: process.env['HD_GIT_USER_ZDOTDIR'] ?? process.env['ZDOTDIR'] ?? '' }
   }
   #key(scope: SteerScope): string { return `${scope.runtime}\0${scope.sessionId}\0${scope.turn}` }
   #mark(scope: SteerScope, command: string): void {
@@ -151,8 +151,9 @@ export class GitSteering {
     if (write.tool === 'pr_review') args['event'] ??= 'comment'
     return { tool: write.tool, args }
   }
+  #aliasesIn = (cwd: string): GitAliasResolver => (verb, globals) => this.#aliases(verb, ['-C', cwd, ...globals])
   async handle(runtime: string, sessionId: string, params: Record<string, unknown>, signal?: AbortSignal): Promise<SteerReply> {
-    const read = credentialRead(params)
+    const read = credentialRead(params, this.#aliasesIn)
     if (!read) return this.#answer(await this.port.scope(runtime, sessionId), params, signal)
     // The audit line is written before anything that can fail, since whatever fails the command is refused.
     // The one way it still runs is steering switched off for the project, which only a live conversation can say.
@@ -171,7 +172,7 @@ export class GitSteering {
   }
   /** A call from a caller no conversation is known by, such as one left from before a restart. Nothing runs. */
   unclaimed(params: Record<string, unknown>): SteerReply {
-    const read = credentialRead(params)
+    const read = credentialRead(params, this.#aliasesIn)
     if (read) this.port.audit?.('', '', { command: read, reason: CREDENTIAL_REFUSAL })
     return { action: 'done', ok: false, output: 'HarnessDesk: this git write has no conversation caller.' }
   }

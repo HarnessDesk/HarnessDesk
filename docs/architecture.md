@@ -259,7 +259,9 @@ authority. Only the existing head-bound reclaim decision restores it.
 PATH stand-ins, native approvals or the bridge's pre-tool callback, and
 completed command observation. Login-shell scripts are unwrapped without
 execution. The zsh installer sources the user's normal profile files and
-restores PATH after login profiles. Profile files run with the user’s original
+restores PATH after login profiles, except in a shell that Git started, a hook
+or an alias among them: Git's own directory is first on PATH there and stays
+first, for that shell and what it starts. Profile files run with the user’s original
 `ZDOTDIR`, and `HISTFILE` defaults there. The shim remains the shell’s
 `ZDOTDIR` between profiles so steering survives login PATH resets; system
 startup code that uses it for completion caches can place those caches in
