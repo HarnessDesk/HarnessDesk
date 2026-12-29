@@ -629,3 +629,13 @@ it('a Seat whose card was answered in the turn still finishing is done while its
  // A Seat still holding a card is working whatever its turn.
  assert.partialDeepStrictEqual(teamOverview(input({seats:[busy],cards:[answered,card(2,{state:'claimed',claim:claim('Alpha')})],run:{execution:execution(),startedAt:null}})).seats[0], {state:'working'})
 })
+
+describe('a decision whose review read an older version', () => {
+  const unreviewed = { approved: 'a'.repeat(40), at: 'b'.repeat(40) }
+  const asked = (patch: object) => input({ run: { execution: execution({ rounds: [{ n: 1, role: 'person', cards: [1], seats: [], evidence: [], state: 'running', cause: 'seed', ...patch }] }), startedAt: 100 },
+    cards: [card(1, { role: 'person' })] })
+  it('says so beside what needs you, and says nothing where the branch did not move', () => {
+    assert.deepEqual(teamOverview(asked({ unreviewed })).needsYou.map((item) => item.olderReview), [unreviewed])
+    assert.equal(teamOverview(asked({})).needsYou[0]!.olderReview, undefined)
+  })
+})

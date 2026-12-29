@@ -1,4 +1,4 @@
-import { ruleTitleWords, checkRetryRefusal, endedOnPersonAnswer, currentTurn, isBusy, isPersonReviewStep, sessionKey, type Session, type SessionKey, type BoardEvidence, type EvidenceView, type FindingRunView, type FindingView, type FlowCheckAttempt, type FlowExecution, type Intent, type TeamSignal } from '@harnessdesk/protocol'
+import { ruleTitleWords, sentBackCard, stepsWaitingAgain, checkRetryRefusal, endedOnPersonAnswer, currentTurn, isBusy, isPersonReviewStep, sessionKey, type Session, type SessionKey, type BoardEvidence, type EvidenceView, type FindingRunView, type FindingView, type FlowCheckAttempt, type FlowExecution, type Intent, type TeamSignal } from '@harnessdesk/protocol'
 import { lifecycleWords } from './words.js'
 import { reviewPublication, runPublication, type ReviewPublication } from './review-publication.js'
 import { wordOf } from './words.js'
@@ -287,8 +287,13 @@ export function runTimeline(input: RunTimelineInput): { header: RunHeader; rows:
     picks.set(id, { revision: review.at, attempts: decided })
     for (const one of decided) if (one.keep) kept.set(one.card, one.keep)
   }
+  const waitingAgain = input.continued ? new Set<string>() : stepsWaitingAgain(execution, input.cards)
   for (const round of sorted) {
     const cards = round.cards.map(id => input.cards.find(one => one.id === id))
+    // A person's card set aside to send the work back was not given up, and its round is not short of an answer. While
+    // the step waits to be asked again it reads as the Flow's drawing reads it.
+    const sentBack = roleOf(round.role)?.kind === 'person' && cards.length > 0 && cards.every(card => card && sentBackCard(card))
+      ? { note: cards[0]!.note!, waits: waitingAgain.has(round.role) && !sorted.some(one => one.role === round.role && one.n > round.n) } : null
     const finished = cards.filter(one => one && terminal(one)).length
     // An abandoned card is finished, but nobody answered it.
     const answered = cards.filter(one => one?.state === 'done').length
@@ -297,7 +302,7 @@ export function runTimeline(input: RunTimelineInput): { header: RunHeader; rows:
     const durationMs = round.state === 'closed' && since !== null && cards.every(Boolean)
       ? Math.max(0, Math.min(Math.max(...cards.map(one => one!.updatedAt)), endedAt ?? Infinity) - since) : null
     rows.push(row(`round-${round.n}`, 'round', `${roundWords(execution, round.n)} · ${round.role}`, {
-      round: round.n, detail: `${answered} of ${round.cards.length} answered`, complete: finished === round.cards.length, durationMs, since,
+      round: round.n, detail: sentBack?.note ?? `${answered} of ${round.cards.length} answered`, complete: finished === round.cards.length, durationMs, since,
       working: execution.state === 'running' && round.state === 'running' && !round.cards.some(id => pending.has(id))
         && (!execution.intake?.heldFor || roleOf(round.role)?.kind !== 'agent'
           || cards.some(card => card?.state === 'claimed' && runCardTiming(execution, card, true, null, input.sessions, true).working)),
@@ -348,7 +353,7 @@ export function runTimeline(input: RunTimelineInput): { header: RunHeader; rows:
       const assignedSeat = round.seats[index] ?? null
       const approvalWaiting = !input.continued && role?.kind === 'agent' && assignedSeat !== null && input.waitingSeats?.has(assignedSeat) === true
         && (execution.state === 'running' || execution.state === 'stalled') && round.state === 'running' && !terminal(card)
-      if (role?.kind === 'person') { kind = 'person'; if (personWaiting) status = 'Needs you' }
+      if (role?.kind === 'person') { kind = 'person'; if (personWaiting) status = 'Needs you'; else if (sentBack) status = sentBack.waits ? 'Not started' : 'Sent back' }
       let retryRefusal: string | null = null
       if (role?.kind === 'check') {
         kind = 'check'

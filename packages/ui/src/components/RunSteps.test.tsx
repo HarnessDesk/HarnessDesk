@@ -311,3 +311,22 @@ it('keeps the recorded publication state in the full Timeline', () => {
     expect(container.textContent).toContain('This desk only')
   } finally { act(() => root.unmount()); container.remove() }
 })
+
+it('after a person sends the work back, keeps their round in the record and lists the steps to come as not reached', () => {
+  const source = runFixture('person')
+  const rounds = source.execution.rounds.map(round => round.n === 4 ? { ...round, state: 'closed' as const, personRequested: 4 } : round)
+  const input = { ...source, execution: { ...source.execution, rounds: [...rounds,
+    { n: 5, role: 'writer', cards: [5], seats: ['seat-0'], evidence: [], cause: 'after:4: review-again', state: 'running' as const, personRequested: 4 }] },
+    cards: [...source.cards.map(card => card.id === 3 ? { ...card, outcome: 'approve' } : card.id === 4 ? { ...card, state: 'abandoned' as const, note: 'Sent back to the writer' } : card),
+      { ...source.cards[0]!, id: 5, state: 'claimed' as const, outcome: null }] }
+  const container = document.createElement('div')
+  const root = createRoot(container)
+  act(() => root.render(<RunSteps input={input} selectedRow={null} onSelect={() => {}} />))
+  try {
+    const [taken, unreached] = container.textContent!.split(/Not reached \d/)
+    expect(taken).toContain('Sent back to the writer')
+    expect(container.textContent).toContain('Not reached 3')
+    for (const name of ['Verify', 'Reviewer', 'Person']) expect(unreached).toContain(name)
+    expect(unreached).not.toContain('Writer')
+  } finally { act(() => root.unmount()) }
+})

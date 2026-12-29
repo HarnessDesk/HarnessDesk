@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ComponentProps } from 'react'
-import { type FlowCheckAttempt, type InsightReport, type SessionKey, type TeamSignal } from '@harnessdesk/protocol'
+import { sentBackCard, type FlowCheckAttempt, type Intent, type InsightReport, type SessionKey, type TeamSignal } from '@harnessdesk/protocol'
 import { useSnapshot, useStore, usePane } from '../state/context'
+import type { AppStore } from '../state/store'
 import { runtimeTint } from '../lib/accounts'
 import { hasConversation, teamSeats } from '../lib/team-seats'
 import { teamSeatCost } from '../lib/team-overview'
@@ -11,7 +12,7 @@ import { RunFlow, RunFlowFile } from './RunFlow'
 import { rowsForStep, shownRow, stepForRow } from '../lib/flow-overlay'
 import { RunWorkspace } from './RunWorkspace'
 import { RunView } from './RunView'
-import type { RunTimelineInput } from '../lib/run-timeline'
+import type { RunTimelineInput, RunTimelineRow } from '../lib/run-timeline'
 
 /**
  * What the inspector may say of the Goal's findings when none is on show: that they are still `reading`,
@@ -23,6 +24,18 @@ const findingsRead = (list: FindingsListState | undefined): 'reading' | 'failed'
   if (list.loadingMore || list.next !== null) return 'reading'
   // A reload keeps what an earlier read found, as the store does for its rows; only a first page still to come knows nothing.
   return list.loading && list.totals === null && list.rows.length === 0 ? 'reading' : undefined
+}
+
+/** For each window and Run: the row Details stood on, and the new card of its step, when there was one. */
+const standingOn = new WeakMap<AppStore, Map<string, { readonly row: string | null; readonly next: string | null }>>()
+
+/** The newest card of a person's step that was asked again after the chosen row's own card sent its work back. */
+const askedAgain = (execution: RunTimelineInput['execution'], cards: readonly Intent[], rows: readonly RunTimelineRow[], chosen: string | null): string | null => {
+  const row = rows.find(one => one.id === chosen)
+  const from = row && (row.kind === 'person' || row.kind === 'round') ? execution.rounds.find(one => one.n === row.round) : undefined
+  if (!from?.cards.some(id => { const card = cards.find(one => one.id === id); return card !== undefined && sentBackCard(card) })) return null
+  return [...rows].reverse().find(one => one.kind === 'person' && one.round !== null && one.round > from.n &&
+    execution.rounds.find(round => round.n === one.round)?.role === from.role)?.id ?? null
 }
 
 /** Reads only while the Run is mounted; the pane's rail owns conversation navigation. */
@@ -95,6 +108,17 @@ export const TeamRunView = ({ execution, origin, onOpenSeat, onPickAttempt, draw
     const metered = snapshot.runtimes.find(runtime => runtime.id === runtimeId)?.capabilities.metered
     return [seat.record.id, teamSeatCost({ team: execution.goal, report: usage }, seat.record.id, metered)]
   }))
+  /* Details, standing on a step that sent its work back, goes on to the new card as it appears. Only then: a row the
+     person chose meanwhile, the old one included, is where they want to be. */
+  const next = askedAgain(execution, cards, view.model.rows, view.selectedRow)
+  const { selectedRow, onSelect } = view
+  useEffect(() => {
+    const runs = standingOn.get(store) ?? new Map<string, { readonly row: string | null; readonly next: string | null }>()
+    standingOn.set(store, runs)
+    const was = runs.get(execution.id)
+    runs.set(execution.id, { row: selectedRow, next })
+    if (next && was && was.row === selectedRow && was.next === null) onSelect(next)
+  }, [store, execution.id, selectedRow, next])
   const selected = shownRow(execution, view.model.rows, view.selectedRow)
   const findingsLeft = useFindingsLeft(execution.goal, execution.findings && selected?.kind === 'person' ? execution.id : null)
   const selectedStep = view.selectedRow?.startsWith('step:') ? view.selectedRow.slice(5) : stepForRow(execution, view.model.rows, view.selectedRow)

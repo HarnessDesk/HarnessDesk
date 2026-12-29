@@ -45,6 +45,7 @@ import {
   type SessionKey,
   type TeamSignal,
   sessionKey,
+  type FlowUnreviewed,
 } from '@harnessdesk/protocol'
 import { recordedRoundLimit } from './review-round.js'
 import { pendingFlowCards, runNeedsAttention, waitingForEvidence, waitingForFindings } from './run-attention.js'
@@ -78,6 +79,8 @@ export interface NeedsYouItem {
   card: number | null
   summary: string
   since: number
+  /** A person's step whose change moved past its review (`FlowRoundState.unreviewed`). */
+  olderReview?: FlowUnreviewed
   /** The open request a question or an approval is, so an answer reaches that one and not another asked in the same instant. Absent on a card. */
   approval?: ApprovalId
   /** The conversation that owns the request; approval ids are only unique within that conversation. */
@@ -277,9 +280,12 @@ export function teamOverview(input: TeamOverviewInput): { run: RunStrip | null; 
       round.state !== 'closed' && round.role === card.role && round.cards.includes(card.id)) &&
     (card.state === 'open' || card.state === 'claimed' || (card.blockedBy === 'hand' && Boolean(card.blockedReason?.trim()))))
   const decisions = [...personCards, ...activeCards.filter(card => pending.has(card.id))]
-  const needsYou: NeedsYouItem[] = decisions.map((card) => ({
-    kind: 'card', seat: ownerOf(card)?.record.id ?? null, card: card.id, summary: card.title, since: card.updatedAt,
-  }))
+  const needsYou: NeedsYouItem[] = decisions.map((card) => {
+    // A person's step whose change moved past its review says so wherever it asks for them.
+    const older = rounds.findLast((round) => round.state !== 'closed' && round.cards.includes(card.id))?.unreviewed
+    return { kind: 'card', seat: ownerOf(card)?.record.id ?? null, card: card.id, summary: card.title, since: card.updatedAt,
+      ...(older ? { olderReview: older } : {}) }
+  })
   const sentences = input.toolSentences ?? new Map<string, string>()
   const seats: SeatRow[] = input.seats.map((seat) => {
     const card = activeCards.find((one) => ownerOf(one)?.record.id === seat.record.id) ?? null

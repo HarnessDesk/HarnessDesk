@@ -311,7 +311,8 @@ export const PersonStepDialog = ({ room, intent, role, mode, initialAnswer, onCl
               </Rows>
             ))}
         {reviewDialog.mode === 'review' && selected?.unreviewed && (
-          <Note tone="warn">{`The review approved ${shortSha(selected.unreviewed.approved)}, but ${selected.branch ?? 'the branch'} has moved to ${shortSha(selected.at)} since. No reviewer has read ${shortSha(selected.at)}.`}</Note>
+          // The two commits are what differ. A Team's branch has a name too long to read past, so it is on hover.
+          <Note tone="warn"><span title={selected.branch ? sanitizeText(selected.branch) : undefined}>{`The review approved ${shortSha(selected.unreviewed.approved)}, but this attempt has moved to ${shortSha(selected.at)} since. No reviewer has read ${shortSha(selected.at)}.`}</span></Note>
         )}
         {!reading && leftUnread && <Note role="status">Reading the findings that are still open…</Note>}
         {left?.read === 'failed' && <Note tone="warn" action={<Button variant="secondary" onClick={left.again}>Try again</Button>}>
