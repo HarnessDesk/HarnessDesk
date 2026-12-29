@@ -12,6 +12,8 @@ import { approvalChoiceOrder } from '../lib/approval-order'
 import { boardToolLabel, boardToolNamedBy, boardToolNote, boardToolPlacement, offersPermanentGrant, permissionSummary } from '../lib/board-tool-note'
 import { folderShown } from '../lib/projects'
 import { relativeTo } from '../lib/paths'
+import { OUTSIDE, requestReach, type RequestReach } from '../lib/request-reach'
+import { useProjectCheckouts } from '../state/project-checkouts'
 import { AlertIcon, CheckAllIcon, CheckIcon, CrossIcon, FileIcon, PaperclipIcon } from './Icons'
 import {
   ApprovalChoiceHint,
@@ -80,10 +82,28 @@ const commandTitle = (approval: Extract<Approval, { type: 'command' }>): string 
  * hover away. In the interface's own type — a folder is a place, and only
  * the command itself is set as code.
  */
-const FolderMeta = ({ cwd, home, project }: { cwd: string; home: string | null; project: string | null }) => (
-  <ApprovalMeta label="in" kind="folder" title={escapeControls(cwd, { keepLayout: false })}>
+const FolderMeta = ({ cwd, home, project, outside }: { cwd: string; home: string | null; project: string | null; outside: boolean }) => (
+  <ApprovalMeta label={outside ? `${OUTSIDE.toLowerCase()}, in` : 'in'} kind="folder" title={escapeControls(cwd, { keepLayout: false })}>
     {escapeControls(folderShown(cwd, home, project), { keepLayout: false })}
   </ApprovalMeta>
+)
+
+/** One of the card's labelled lists: paths or hosts the request covers, every one of them. Nothing for an empty one. */
+const ReachList = ({ label, entries }: { label: string; entries: readonly string[] }) => entries.length === 0 ? null : (
+  <>
+    <Text role="muted" as="div">{label}</Text>
+    <ApprovalPermissionList>
+      {entries.map((entry, at) => <li key={`${at} ${entry}`}>{entry}</li>)}
+    </ApprovalPermissionList>
+  </>
+)
+
+/** What the request names outside the project and on the network. An absent list says nothing. */
+const ReachRows = ({ reach }: { reach: RequestReach }) => (
+  <>
+    <ReachList label={OUTSIDE} entries={reach.outside} />
+    <ReachList label="Network" entries={reach.network} />
+  </>
 )
 
 /** The line a permission asks to run, as code, with anything invisible in it made visible. */
@@ -123,10 +143,11 @@ const permissionTitle = (
 const repeatsLine = (summary: string, line: string): boolean =>
   summary.trim().replace(/^`([\s\S]*)`$/, '$1').trim() === line.trim()
 
-const CommandBody = ({ approval, home, project }: {
+const CommandBody = ({ approval, home, project, reach }: {
   approval: Extract<Approval, { type: 'command' }>
   home: string | null
   project: string | null
+  reach: RequestReach
 }) =>
   approval.kind === 'stdin' ? (
     // Input to a program that is already running: the text goes first,
@@ -137,19 +158,23 @@ const CommandBody = ({ approval, home, project }: {
       {approval.reason && <ApprovalReason className={styles.reason}>{approval.reason}</ApprovalReason>}
       <ApprovalCode className={styles.command}>{terminalInputShown(approval.input ?? '')}</ApprovalCode>
       <ApprovalMeta label="to">{approval.command}</ApprovalMeta>
-      {approval.cwd && <FolderMeta cwd={approval.cwd} home={home} project={project} />}
+      {approval.cwd && <FolderMeta cwd={approval.cwd} home={home} project={project} outside={reach.runsOutside} />}
+      <ReachRows reach={reach} />
     </>
   ) : (
     <>
       {approval.reason && <ApprovalReason className={styles.reason}>{approval.reason}</ApprovalReason>}
       <ApprovalCode className={styles.command}>{approval.command}</ApprovalCode>
-      {approval.cwd && <FolderMeta cwd={approval.cwd} home={home} project={project} />}
+      {approval.cwd && <FolderMeta cwd={approval.cwd} home={home} project={project} outside={reach.runsOutside} />}
+      <ReachRows reach={reach} />
     </>
   )
 
-const FileChangeBody = ({ approval }: { approval: Extract<Approval, { type: 'fileChange' }> }) => (
+const FileChangeBody = ({ approval, reach }: { approval: Extract<Approval, { type: 'fileChange' }>; reach: RequestReach }) => (
   <>
     {approval.reason && <ApprovalReason className={styles.reason}>{approval.reason}</ApprovalReason>}
+    {/* Above the diffs, where a long one cannot push it out of view. */}
+    <ReachRows reach={reach} />
     {approval.changes.length === 0 && (
       <ApprovalReason className={styles.reason}>The runtime wants to write changes to disk.</ApprovalReason>
     )}
@@ -190,13 +215,14 @@ const ExpandableFact = ({ label, value, full, subject = 'value' }: { label: stri
   </div>
 }
 
-const PermissionBody = ({ approval, hideSummary = false, sentences, home, project }: {
+const PermissionBody = ({ approval, hideSummary = false, sentences, home, project, reach }: {
   approval: Extract<Approval, { type: 'permission' }>
   hideSummary?: boolean
   /** The desk tools' own titles, so a desk tool is named the way its transcript row names it. */
   sentences: ReadonlyMap<string, string>
   home: string | null
   project: string | null
+  reach: RequestReach
 }) => {
   if (approval.networkAccess) return (
     <ApprovalReason className={styles.reason}>The agent’s command wants to reach this site, but the sandbox blocked it.</ApprovalReason>
@@ -213,7 +239,9 @@ const PermissionBody = ({ approval, hideSummary = false, sentences, home, projec
     {!hideSummary && approval.asks !== 'action' && !approval.facts?.length && !approval.browser && !(line !== undefined && repeatsLine(approval.summary, line)) &&
       <ApprovalReason className={styles.reason}>{permissionSummary(approval.summary, sentences)}</ApprovalReason>}
     {line !== undefined && <PermissionCommand line={line} />}
-    {line !== undefined && approval.cwd && <FolderMeta cwd={approval.cwd} home={home} project={project} />}
+    {/* A folder outside is said also where the line itself was too long to be carried. */}
+    {approval.asks === 'command' && approval.cwd && (line !== undefined || reach.runsOutside) &&
+      <FolderMeta cwd={approval.cwd} home={home} project={project} outside={reach.runsOutside} />}
     {/* Why the agent is asking, when it said. The summary is the tool it wants
         to run; a decision needs the sentence under it — "the file is outside
         the workspace" is the part that answers allow or reject. */}
@@ -230,22 +258,8 @@ const PermissionBody = ({ approval, hideSummary = false, sentences, home, projec
       return <ApprovalMeta key={key} label={label} title={value} wrap>{value}</ApprovalMeta>
     })}
     {approval.reason && <ApprovalReason className={styles.reason}>{sanitizeText(approval.reason)}</ApprovalReason>}
-    {(approval.filesystem?.length ?? 0) > 0 && (
-      <>
-        <Text role="muted" as="div">Filesystem</Text>
-        <ApprovalPermissionList>
-          {approval.filesystem?.map((path) => <li key={path}>{path}</li>)}
-        </ApprovalPermissionList>
-      </>
-    )}
-    {(approval.network?.length ?? 0) > 0 && (
-      <>
-        <Text role="muted" as="div">Network</Text>
-        <ApprovalPermissionList>
-          {approval.network?.map((host) => <li key={host}>{host}</li>)}
-        </ApprovalPermissionList>
-      </>
-    )}
+    <ReachList label="Filesystem" entries={reach.filesystem} />
+    <ReachRows reach={reach} />
   </>
 }
 
@@ -428,7 +442,8 @@ const ApprovalCard = ({ placement, takeFocus, requester, mine, focused, typedThr
   readonly lastTyped: RefObject<number>
 }) => {
   const store = useStore()
-  const { contributions, home, sessions, workspace } = useSnapshot()
+  const snapshot = useSnapshot()
+  const { contributions, home, sessions, workspace } = snapshot
   const sentences = useMemo(() => toolSentences(contributions), [contributions])
   const runtime = useRuntime()
   const key = useSessionKey()
@@ -445,6 +460,8 @@ const ApprovalCard = ({ placement, takeFocus, requester, mine, focused, typedThr
     : approval?.type === 'permission' && approval.asks === 'action' ? 'Approve this step?'
     : approval?.type === 'permission' && (approval.facts?.length || approval.browser) ? permissionTitle(approval, folder, sentences)
     : approval?.type === 'command' ? commandTitle(approval) : approval ? TITLES[approval.type] : ''
+  const checkoutsOf = useProjectCheckouts(snapshot, request ? [request] : [])
+  const reach = request ? requestReach(snapshot, request.key, request.approval, checkoutsOf(request)) : null
   const [answerDraft, pendingAnswer] = useAnswerDraft(request)
   const { answers, typed, attachments, reading, submitting } = pendingAnswer
   const isQuestion = approval?.type === 'userInput'
@@ -633,7 +650,7 @@ const ApprovalCard = ({ placement, takeFocus, requester, mine, focused, typedThr
     () => { const deny = options.find(option => option.intent === 'deny') ?? options.at(-1); if (deny && deny === denyOption && reasoning) void submitReason(); else if (deny) choose(deny) }, typedThrough,
     !docked && focused)
 
-  if (!approval) return null
+  if (!approval || !reach) return null
 
   const actions: ApprovalDialogAction[] = actionOptions.flatMap((option): ApprovalDialogAction[] => [{
     id: option.id,
@@ -705,9 +722,10 @@ const ApprovalCard = ({ placement, takeFocus, requester, mine, focused, typedThr
               approval={approval}
               home={home ?? null}
               project={folder}
+              reach={reach}
             />
           )}
-          {approval.type === 'fileChange' && <FileChangeBody approval={approval} />}
+          {approval.type === 'fileChange' && <FileChangeBody approval={approval} reach={reach} />}
           {approval.type === 'permission' && <>
             <PermissionBody
               approval={approval}
@@ -715,6 +733,7 @@ const ApprovalCard = ({ placement, takeFocus, requester, mine, focused, typedThr
               sentences={sentences}
               home={home ?? null}
               project={folder}
+              reach={reach}
             />
             {approvalNote && <ApprovalReason className={styles.reason} title={approvalNote.title}>{approvalNote.text}</ApprovalReason>}
           </>}
