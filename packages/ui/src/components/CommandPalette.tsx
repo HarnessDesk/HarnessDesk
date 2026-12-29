@@ -278,8 +278,8 @@ const compose = (store: AppStore, snapshot: AppSnapshot, text: string): void => 
 type Answer<T> = { readonly search: string; readonly value: T }
 const NO_FILES: Answer<readonly FileMatch[]> = { search: '', value: [] }
 const NO_SESSIONS: Answer<readonly SessionSummary[]> = { search: '', value: [] }
-type ContentAnswer = Answer<ReadonlyMap<string, TranscriptHit>> & { readonly complete: boolean }
-const NO_CONTENT: ContentAnswer = { search: '', value: new Map(), complete: true }
+type ContentAnswer = Answer<ReadonlyMap<string, TranscriptHit>> & { readonly named: readonly SessionSummary[]; readonly complete: boolean }
+const NO_CONTENT: ContentAnswer = { search: '', value: new Map(), named: [], complete: true }
 /** Content search also answers to whether tool output was included. */
 const contentSearch = (needle: string, includeTools: boolean): string => `${includeTools ? 'tools' : 'text'}:${needle}`
 
@@ -331,7 +331,8 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
   // Content search, from both places content lives. The host's transcript
   // store covers every agent the same way — it is what the host watched — and
   // runtimes that search their own history (Codex greps its rollouts) cover
-  // the conversations HarnessDesk never opened. Debounced the same way as
+  // the conversations HarnessDesk never opened. The host's reply also names
+  // conversations the loaded page does not reach. Debounced the same way as
   // file search; either side failing leaves the other's results standing.
   useEffect(() => {
     const needle = query.trim()
@@ -368,6 +369,8 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
           setContentHits({
             search: contentSearch(needle, includeTools),
             value: new Map(matches.map((hit) => [`${hit.summary.runtime}-${hit.summary.id}`, hit])),
+            // A host without the name search sends none, and the loaded rows stand as they did.
+            named: page && 'named' in page && Array.isArray(page.named) ? page.named : [],
             complete: page?.complete !== false,
           })
         })
@@ -793,6 +796,8 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
     for (const summary of [
       ...searchResults,
       ...snapshot.history.slice(0, 400),
+      // Found by name on a page the window has not loaded.
+      ...content.named,
       ...[...contentHits.values()].map((hit) => hit.summary),
     ]) {
       const key = `${summary.runtime}-${summary.id}`
@@ -888,7 +893,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
     }))
 
     return [...actions, ...projectEntries, ...teams, ...roster, ...runtimeEntries, ...sessions, ...fileEntries, ...commands]
-  }, [contentHits, files, host, projects, query, searchResults, snapshot, store])
+  }, [content, contentHits, files, host, projects, query, searchResults, snapshot, store])
 
   const shown = useMemo(() => {
     const needle = query.trim()

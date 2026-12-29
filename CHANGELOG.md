@@ -7,6 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **Search finds an old conversation by its name.** ⌘K and the sidebar's **Filter by title** looked only at the conversations already loaded, so on a desk with more than one page an older one was not found by its full name. They now look through every conversation on the desk, of every agent, including names you gave by renaming.
 - **An answer that Quit or Stop cut off still says so after a restart.** In a chat with a file or a picture, the half answer looked finished when you opened it again: the line saying it was stopped was gone, and so was **Continue**. Both now stay, with the time it really ended, also after a crash. An answer the agent did finish later reads as finished. Chats already saved as finished stay that way.
 - **Replies you typed while an agent worked are kept when HarnessDesk quits.** They were lost by a quit, and the question before it did not say so. After a quit or **Restart to Update** they wait above the message box again with **Stopped when HarnessDesk quit.**, and go when you press **Send now**. A message set for later still goes with the app, as its menu says.
 - **A branch a Team works on is not renamed under it.** Renaming it in the Git pane left the agent unable to commit and its card stuck. The rename is now refused, and says which Team works there and that you can rename the branch after you wrap it, though the Team's restored chats may then open in the main checkout.

@@ -582,6 +582,10 @@ const forkFrom = async (ctx: HostContext, params: HostParams<'session/fork'>, ef
   return grantedSession(ctx.registry.get(runtime.info.id, live.id)?.session ?? attached, ctx.grants.view)
 }
 
+/** The most names one reply carries: what the palette can draw, and what a filtered list with no next page shows. */
+const NAMES_FOR_A_SEARCH = 40
+const NAMES_FOR_A_LIST = 100
+
 /**
  * Conversations as the host holds them: listing and search across the
  * runtime's own store and the host's, opening, reopening, forking, and the
@@ -620,7 +624,12 @@ export const sessionMethods = {
   },
 
   'transcripts/search': (ctx, params) => ctx.transcripts.search(params.query, { includeTools: params.includeTools }),
-  'transcripts/searchPage': (ctx, params) => ctx.transcripts.searchPage(params.query, { includeTools: params.includeTools }),
+  'transcripts/searchPage': async (ctx, params) => {
+    const text = params.namesOnly ? { hits: [], complete: true } : await ctx.transcripts.searchPage(params.query, { includeTools: params.includeTools })
+    // Read after the text, which takes a while: a conversation archived meanwhile is not named.
+    const names = ctx.sessionIndex.named(params.query, params.namesOnly ? NAMES_FOR_A_LIST : NAMES_FOR_A_SEARCH)
+    return { hits: text.hits, named: names.data, complete: text.complete && names.complete }
+  },
 
   'session/prepare-eviction': (ctx, params) => ctx.sessions.prepareEviction(params),
 

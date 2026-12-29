@@ -2255,10 +2255,17 @@ export interface HostMethods {
     params: { readonly query: string; readonly includeTools?: boolean }
     result: readonly TranscriptHit[]
   }
-  /** The same search, with a flag when the deadline or result limit leaves more to look through. */
+  /**
+   * The same search, with a flag when the deadline or result limit leaves more to look through, and the
+   * conversations whose name matches, however far down `session/index` they are. `named` lists what that
+   * index would — nothing archived, removed or in a Team — an exact name first. A host without it sends none.
+   */
   'transcripts/searchPage': {
-    params: HostMethods['transcripts/search']['params']
-    result: { readonly hits: readonly TranscriptHit[]; readonly complete: boolean }
+    params: HostMethods['transcripts/search']['params'] & {
+      /** Match names alone and read no text, as the sidebar's filter does. */
+      readonly namesOnly?: boolean
+    }
+    result: { readonly hits: readonly TranscriptHit[]; readonly named?: readonly SessionSummary[]; readonly complete: boolean }
   }
   /** The backup file, assembled host-side. See `BackupFile` for what is in it. */
   'backup/export': {

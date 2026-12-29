@@ -714,8 +714,10 @@ author's side.
 
 The magnifier beside the brand says **Search everything (⌘K)** and opens the
 search palette across sessions, files, agents and commands. The funnel beside
-**Projects** filters the conversation list by title. Its field is named **Filter
-this list**, with the placeholder **Filter by title**. While a query is active,
+**Projects** filters the conversation list by title, including conversations the
+list has not loaded yet (the newest 100 names that match on the desk). Its field
+is named **Filter this list**, with the placeholder **Filter by title**. While a
+query is active,
 a **Filtered** chip stays beside Projects and its × clears the query, so a
 short result list cannot read as missing data. The title, list filter and
 conversation history all remain in the same sidebar column.
@@ -2011,7 +2013,11 @@ record opens from the local copy; a changed record is read again and folded
 into it. If that record is gone or cannot be read by the agent, the transcript
 says **HarnessDesk’s copy** in one quiet line at the top.
 
-The search palette searches your messages and the agent's answers. **Include
+The search palette finds a conversation by its name, or by words in your
+messages and the agent's answers. A name is found however old the conversation
+is and whichever agent had it, including a name you gave it; a name that matches
+is listed before a match in the text, and an exact name first. As in the sidebar,
+an archived, removed or Team conversation is not found by its name. **Include
 tool output** adds output from tools and commands, with those hits marked
 **Tool output**. Reasoning stays outside search, and the choice is remembered
 on this viewer. When the desk reaches its time or result limit, it shows the

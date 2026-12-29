@@ -5344,6 +5344,12 @@ export class AppStore {
     this.#pendingHistoryQuiet.add(quietChanges)
     this.#patch({ historyLoading: true })
     try {
+      // The window holds only the pages it has read, so the desk is asked for names on the rest. An older host
+      // sends none, or refuses the method, and the filter reads what is loaded.
+      const desk = this.transport
+        .request('transcripts/searchPage', { query: this.#historyQuery, namesOnly: true })
+        .then((result) => result?.named ?? [])
+        .catch(() => [] as SessionSummary[])
       const pages = await Promise.all(
         this.#snapshot.runtimes
           .filter((entry) => entry.capabilities.searchHistory)
@@ -5354,6 +5360,7 @@ export class AppStore {
               .catch(() => [] as SessionSummary[]),
           ),
       )
+      const named = await desk
       const labels = seatLabelsOf(this.#snapshot)
       const seatNames = new Map([...this.#snapshot.teams.values()].flatMap(team => {
         const goal = this.#snapshot.goals.get(team.id)
@@ -5361,7 +5368,9 @@ export class AppStore {
           .filter(hasConversation).map(seat => [String(seat.key), seat.name] as const)
       }))
       const needle = query.trim().toLocaleLowerCase()
-      const local = this.#snapshot.historyIdentity.filter(row => {
+      // A loaded row is the fresher of the two, and both answer to the one rule below.
+      const known = new Map([...named, ...this.#snapshot.historyIdentity].map(row => [sessionKey(row.runtime, row.id), row]))
+      const local = [...known.values()].filter(row => {
         const key = sessionKey(row.runtime, row.id)
         const live = this.#snapshot.sessions.get(key)
         const first = live?.turns.flatMap(turn => turn.items).find(item => item.type === 'userMessage')

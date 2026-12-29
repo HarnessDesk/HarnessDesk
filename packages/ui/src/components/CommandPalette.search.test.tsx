@@ -60,7 +60,7 @@ const LISTED_ACP: SessionSummary = {
   updatedAt: 2,
 }
 
-const mount = async (runtimes: AppSnapshot['runtimes'] = [], withWorkspace = false): Promise<{ request: ReturnType<typeof vi.fn> }> => {
+const mount = async (runtimes: AppSnapshot['runtimes'] = [], withWorkspace = false, history: readonly SessionSummary[] = []): Promise<{ request: ReturnType<typeof vi.fn> }> => {
   const request = vi.fn(async (method: string) => {
     if (method === 'transcripts/searchPage') return { hits: [HIT], complete: true }
     if (method === 'session/search') return { data: [LISTED_ACP], nextCursor: null }
@@ -70,7 +70,7 @@ const mount = async (runtimes: AppSnapshot['runtimes'] = [], withWorkspace = fal
     ...emptySnapshot(),
     status: 'open',
     runtimes,
-    history: [],
+    history,
     ...(withWorkspace ? { workspace: { path: '/repo' } as never } : {}),
   } as AppSnapshot
   const store = {
@@ -308,4 +308,30 @@ it('finds the way to a reviewing Team by what the person wants, not by the noun 
   // A sentence still has to mean it: one word that appears nowhere keeps the row out.
   type('have another agent paint the work')
   expect(palette()).not.toContain('Start with a team')
+})
+
+/* The window holds the newest page of a desk's conversations. One past it is not in any list here, and its name is
+   not in its text: the host's search says it by name. */
+const listed = (id: string, title: string, updatedAt: number): SessionSummary => ({
+  ...LISTED_ACP, id: sessionId(id), runtime: runtimeId('claude'), title, preview: null, updatedAt,
+})
+
+it('a conversation past the loaded page is found by its name, ahead of a longer name and of a match in the text', async () => {
+  const wanted = listed('wanted', 'Worktree removal safety', 1)
+  const history = [
+    listed('longer', 'Worktree removal safety, the second look', 900),
+    ...Array.from({ length: 49 }, (_, at) => listed(`newer-${at}`, `Synthetic task ${at}`, 100 + at)),
+  ]
+  const { request } = await mount([], false, history)
+  request.mockImplementation(async (method: string) => method === 'transcripts/searchPage'
+    ? { hits: [{ summary: listed('said', 'Another chat', 950), line: 'about worktree removal safety', start: 6, end: 29 }], named: [history[0], wanted], complete: true }
+    : { data: [], nextCursor: null })
+  type('Worktree removal safety')
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 160)) })
+
+  const options = [...document.body.querySelectorAll('[role="option"]')].map(one => one.textContent ?? '')
+  expect(options).toHaveLength(3)
+  expect(options[0]).toMatch(/^Worktree removal safety(?!,)/)
+  expect(options[1]).toContain('the second look')
+  expect(options[2]).toContain('Another chat')
 })
