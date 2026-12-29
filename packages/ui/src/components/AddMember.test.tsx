@@ -157,6 +157,18 @@ it('seats the selected role on the explicit runtime and model', async () => {
   expect(onClose).toHaveBeenCalledOnce()
 })
 
+it('names no model it cannot ask the host about, and offers none (#2979)', async () => {
+  const store = rig()
+  // The window could say what a new conversation would start on; the host has no way here to say it would use it.
+  Object.assign(store, { startsFor: vi.fn().mockResolvedValue({ codex: { model: 'spent', effort: 'medium' } }) })
+  vi.mocked(store.startModelFor).mockResolvedValue({ model: 'configured', note: null, effort: 'max', effortLabel: 'Max' })
+  await render(store)
+  // What the agent starts with by itself, which is what the seat opens on here.
+  expect(document.querySelector('[aria-label="Configure Reviewer"]')?.textContent).toBe('Agent runtime · configured · Max')
+  await press('Seat Agent')
+  expect(store.seatGoal).toHaveBeenCalledWith({ goal: 'goal-1', agent: 'reviewer', expected: plans[0]!.identity })
+})
+
 it('shows a refused Agent as selectable with its reason and partial fade', async () => {
   const store = rig()
   await render(store)

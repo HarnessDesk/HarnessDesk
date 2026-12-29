@@ -1936,3 +1936,13 @@ it('forgets the layout of the only project when that project was removed', async
   await next.loadWorkspaces()
   await vi.waitFor(() => expect(savedLayouts()).toEqual({}))
 })
+
+describe('the checkouts of a folder, as a card asks for them', () => {
+  it('answers with the folders the host lists now, and with null when the question fails', async () => {
+    answers['worktree/list'] = [LISTED.main, LISTED.tree]
+    expect(await store.checkoutsOf(TREE)).toEqual([REPO.path, TREE])
+    expect(calls('worktree/list').at(-1)).toEqual({ root: TREE })
+    refused['worktree/list'] = 'no'
+    expect(await store.checkoutsOf(TREE)).toBeNull()
+  })
+})

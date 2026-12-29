@@ -1,7 +1,7 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import {
-  editedPathOf, effectiveItemStatus, findOption, movedFrom, terminalText, toolCallVerb, isSignInRefusal, turnWasStopped, turnId, wireCodeOf, type AgentRuntime, type AgentSession, type BriefMode, type BriefResult, type BriefRun, type BriefRunSummary, type ClientRunChanges, type ConfigOption,
+  editedPathOf, effectiveItemStatus, findOption, localSessionCloseOrigin, movedFrom, shellCommandLineOf, terminalText, toolCallVerb, isSignInRefusal, turnWasStopped, turnId, wireCodeOf, type AgentRuntime, type AgentSession, type Approval, type BriefMode, type BriefRequest, type BriefResult, type BriefRun, type BriefRunSummary, type ClientRunChanges, type ConfigOption, type FileChange,
   type HostParams, type RuntimeInfo, type Session,
 } from '@harnessdesk/protocol'
 import { availableModels, openedOtherwise, runningOf } from '../agent-seating.js'
@@ -25,6 +25,9 @@ import { sessionCheckout } from './walkthrough.js'
 const NAME_MS = 3_000
 /** What a program reads in one answer. A phone draws ten times this; a model has to read every line of it. */
 const CHANGES_BYTES = 96 * 1024
+/** How much of one request's words a program is told, and of how many requests at once. */
+const REQUEST_CHARS = 500
+const REQUESTS_TOLD = 32
 
 function refused(message: string): never {
   throw Object.assign(new Error(message), { wireCode: 'refused' })
@@ -161,21 +164,163 @@ async function start(ctx: HostContext, params: HostParams<'brief/start'>, assist
   return receipt
 }
 
+/** A name and nothing more: no space, no `=`, no address. Null for anything else. */
+const plainName = (name: unknown): string | null =>
+  typeof name === 'string' && /^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$/.test(name) && !holdsSecret(name) ? name : null
+
+/**
+ * What puts a second command into a line, or a part of it beyond its first word: an operator, a break, a subshell, a
+ * substitution or a redirect. A quoted one counts too: in doubt, the kind alone.
+ */
+const SECOND_COMMAND = /[;&|<>$`()\r\n]/
+/** Programs and shell words that start what they are handed, so their own name says nothing of what runs. */
+const STARTERS: ReadonlySet<string> = new Set([
+  'sh', 'bash', 'zsh', 'dash', 'ash', 'ksh', 'mksh', 'csh', 'tcsh', 'fish', 'busybox', 'toybox', 'pwsh', 'powershell', 'cmd', 'wsl',
+  'sudo', 'doas', 'su', 'runuser', 'pkexec', 'gosu', 'ssh', 'chroot',
+  'env', 'xargs', 'nohup', 'time', 'timeout', 'gtimeout', 'nice', 'ionice', 'chrt', 'taskset', 'numactl', 'stdbuf', 'setsid',
+  'unshare', 'nsenter', 'flock', 'watch', 'parallel', 'caffeinate', 'arch', 'script', 'expect', 'unbuffer', 'systemd-run',
+  'sandbox-exec', 'firejail', 'bwrap', 'proot', 'fakeroot', 'xcrun', 'npx', 'bunx', 'uvx', 'pipx',
+  'exec', 'command', 'eval', 'builtin', 'source', 'trap', 'coproc', 'noglob', 'nocorrect', 'repeat',
+])
+
+/**
+ * The program of a line that runs one command, without its shell, its folder or any argument. Null when the line may
+ * run more than that program, or its first word is no plain name.
+ */
+function programOf(command: string): string | null {
+  // Looked for in the line as sent: taking the shell off joins a script's lines.
+  const sent = command.trim()
+  if (SECOND_COMMAND.test(sent)) return null
+  const line = shellCommandLineOf(sent).trim()
+  const [first] = line.split(/\s+/)
+  // A folder is taken off, and nothing that would make the word a setting, a quote or an address is.
+  const name = plainName(/^(?:[A-Za-z]:\\(?:[^\s=:'"$`\\]+\\)*|[^\s=:'"$`\\]*\/)?([^\\/]+)$/.exec(first ?? '')?.[1])
+  if (!name || STARTERS.has(name.toLowerCase().replace(/\.(?:exe|cmd|bat|com)$/, ''))) return null
+  // `find` deletes, and starts other programs, from an argument.
+  return name === 'find' && /\s['"]?-(?:delete|exec|execdir|ok|okdir)\b/.test(line) ? null : name
+}
+
+const toolNames = (...names: readonly unknown[]): string | null => names.map(plainName).filter(Boolean).join(' · ') || null
+
+/** Line breaks and what a reader does not see: a secret split by one is still a secret. */
+const UNSEEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u
+/** A run of those and of spaces, which go together: a break often has a space beside it. */
+const GAP = /[\s\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]+/gu
+/** Past this many of them a text cannot be looked through, and is not told. */
+const BREAKS_CHECKED = 100
+
+/**
+ * Whether taking breaks out shows a secret. Every run of the pieces between them is read joined, not only the whole:
+ * a token is known by its edges, which the words on the lines around it would otherwise be glued to.
+ */
+function splitSecret(text: string): boolean {
+  const pieces = text.replace(GAP, gap => UNSEEN.test(gap) ? '\n' : gap).split('\n')
+  if (pieces.length > BREAKS_CHECKED || holdsSecret(pieces.join(''))) return true
+  // Only what is told can leak, so a run begins within it; no secret is longer than a few of it.
+  for (let from = 0, at = 0; from < pieces.length && at < REQUEST_CHARS; at += pieces[from++]!.length) {
+    let run = pieces[from]!
+    for (let to = from + 1; to < pieces.length && run.length < REQUEST_CHARS * 4; to++) {
+      if (holdsSecret(run += pieces[to]!)) return true
+    }
+  }
+  return false
+}
+
+/** Whether words an agent wrote hold a secret: as they came, cleaned, or with what could split one taken out. */
+function secretIn(words: string): boolean {
+  // Every kind of break is one to look across, the ones cleaning would drop among them.
+  const broken = terminalText(words.replace(/[\t\v\f\r\u0085]/g, '\n'), true)
+  return holdsSecret(words) || holdsSecret(terminalText(words, true)) || splitSecret(broken)
+}
+
+/**
+ * The paths of the files, and how many are not shown: one that may hold a secret, or one there is no room for, is
+ * counted, so that the request never looks smaller than it is. Only whole paths: part of one is another path.
+ */
+function filePaths(changes: readonly FileChange[]): string | null {
+  const paths = [...new Set(changes.map(change => change.path))]
+  const shown: string[] = []
+  // Some of the room is for the count.
+  let room = REQUEST_CHARS - 40
+  for (const path of paths) {
+    const told = terminalText(path).trim()
+    if (!told || told.length > room || secretIn(path)) continue
+    shown.push(told)
+    room -= told.length + 1
+  }
+  const left = paths.length - shown.length
+  return [...shown, ...(left ? [`(${left} ${left === 1 ? 'path' : 'paths'} not shown)`] : [])].join('\n') || null
+}
+
+/**
+ * A question the agent put with its own question tool. A tool server's form reaches the desk as a question too, and
+ * names no tool call; Codex can ask whether a server's tool may run with its question tool, under an id of its own.
+ */
+const agentsOwn = (request: Extract<Approval, { type: 'userInput' }>): boolean =>
+  (request.tool === 'request_user_input' || request.tool === 'AskUserQuestion' || request.tool === 'question' && request.itemId !== undefined)
+  && !request.questions.some(question => question.id.startsWith('mcp_tool_call_approval'))
+
+/**
+ * What of one request the desk can vouch for. A text check cannot find a bare password, so no free text goes but a
+ * question of the agent's own, told as its last message is. Null when the kind is all that is told.
+ */
+function requestWords(request: Approval): string | null {
+  switch (request.type) {
+    // Nothing of what is typed into a running command: that is where passwords are.
+    case 'command': return request.kind === 'stdin' ? null : programOf(request.command)
+    case 'fileChange': return filePaths(request.changes)
+    case 'permission': {
+      if (request.flowBoardTool) return toolNames(request.flowBoardTool.server, request.flowBoardTool.tool)
+      // Facts are the adapter's own only on a tool confirmation; elsewhere their labels can be an input's keys.
+      if (request.asks === 'tool') return toolNames(...['Server', 'Tool'].map(label => request.facts?.find(fact => fact.label === label)?.value))
+      if (request.asks === 'command') return request.command === undefined ? null : programOf(request.command)
+      return filePaths(request.changes ?? [])
+    }
+    case 'elicitation': return plainName(request.server)
+    case 'userInput': {
+      if (!agentsOwn(request)) return null
+      const words = request.questions.map(({ question, options }) =>
+        options.length ? `${question} (${options.map(option => option.label).join(' / ')})` : question).join('\n')
+      return secretIn(words) ? null : terminalText(words, true).trim()
+    }
+  }
+}
+
+/** The desk's own id of this one asking: an agent may use a request's id again. */
+const requestId = (request: Approval): string =>
+  createHash('sha256').update(JSON.stringify([request.id, request.requestedAt])).digest('hex').slice(0, 16)
+
+function toldRequest(request: Approval): BriefRequest {
+  const id = requestId(request), words = requestWords(request)
+  if (!words) return { id, kind: request.type }
+  const letters = [...words]
+  return { id, kind: request.type, text: letters.length > REQUEST_CHARS ? `${letters.slice(0, REQUEST_CHARS - 1).join('')}…` : words }
+}
+
 async function read(ctx: HostContext, params: HostParams<'brief/read'>): Promise<BriefResult> {
   const { turn: id, ...receipt } = lookup(ctx, params.run)
   const { runtime, sessionId } = receipt
   const current = () => ctx.registry.get(runtime, sessionId)
   const retained = current()?.session.turns.some(turn => turn.id === id) ? undefined : await ctx.transcripts.recover(runtime, sessionId)
-  const snapshot = (expired = false): BriefResult => {
+  // What this caller has been told of already: it ends no wait of theirs again.
+  const seen = new Set(params.seen)
+  const snapshot = (expired = false, closed = false): BriefResult => {
     const record = current()
     const session: Session | null | undefined = record?.session.turns.some(turn => turn.id === id) ? record.session : retained
     const turn = session?.turns.find(one => one.id === id)
-    const requests = [...(record?.approvals.values() ?? [])].filter(request =>
+    const open = [...(record?.approvals.values() ?? [])].filter(request =>
       request.turnId ? request.turnId === id : turn && record?.running.has(turn.id))
+    // Every open one is looked at; only then is the list cut, and one not yet told of is never what is cut.
+    const untold = open.filter(request => !seen.has(requestId(request)))
+    const kept = new Set([...new Set([...untold, ...open])].slice(0, REQUESTS_TOLD))
     const outcome = turn && turnWasStopped(turn) ? 'stopped' : turn?.status === 'failed' ? 'failed'
       : turn?.status === 'completed' ? 'finished'
-      : requests.some(request => request.type === 'userInput' || request.type === 'elicitation') ? 'asked'
-      : requests.length ? 'blocked' : !record?.live ? 'stopped' : expired ? 'timedOut' : null
+      : closed ? 'stopped'
+      : untold.some(request => request.type === 'userInput' || request.type === 'elicitation') ? 'asked'
+      : untold.length ? 'blocked' : !record?.live ? 'stopped' : expired ? 'timedOut' : null
+    // A turn that has ended asks for nothing more, whatever is still on the person's screen.
+    const stands = outcome !== 'finished' && outcome !== 'failed' && outcome !== 'stopped'
+    const requests = stands ? open.filter(request => kept.has(request)).map(toldRequest) : []
     const message = turn?.items.findLast(item => item.type === 'assistantMessage')
     const paths = turn?.items.flatMap(item => {
       // A write that reported failure still left its files (#2525); a pending or declined one did not.
@@ -187,7 +332,7 @@ async function read(ctx: HostContext, params: HostParams<'brief/read'>): Promise
     }) ?? []
     const agent = turn?.error?.code === 'auth' ? ctx.runtimes.get(runtime) : null
     return {
-      findings: [], ...receipt, outcome, lastMessage: message ? terminalText(message.text, true) : null,
+      findings: [], ...receipt, outcome, ...(requests.length ? { requests } : {}), lastMessage: message ? terminalText(message.text, true) : null,
       filesChanged: [...new Set(paths)],
       servers: ctx.servers.merge(receipt, []).flatMap(task => task.state === 'running' && task.server ? [task.server] : []),
       ...(session?.usage ? { usage: session.usage } : {}),
@@ -201,9 +346,9 @@ async function read(ctx: HostContext, params: HostParams<'brief/read'>): Promise
   const first = snapshot(params.wait && params.timeoutMs === 0)
   if (!params.wait || first.outcome) return withFindings(first)
   return new Promise((resolve, reject) => {
-    const finish = (expired = false) => {
+    const finish = (expired = false, closed = false) => {
       try {
-        const result = snapshot(expired)
+        const result = snapshot(expired, closed)
         if (!result.outcome) return
         resolve(withFindings(result))
       } catch (error) { reject(error) }
@@ -213,8 +358,14 @@ async function read(ctx: HostContext, params: HostParams<'brief/read'>): Promise
     const detach = ctx.observe(message => {
       if (message.method !== 'event' || message.params.runtime !== runtime) return
       const event = message.params.event
-      if (event.type === 'approval/requested' ? event.approval.sessionId === sessionId
-        : (event.type === 'turn/completed' || event.type === 'session/closed' || event.type === 'session/detached') && event.sessionId === sessionId) finish()
+      if (event.type === 'approval/requested') { if (event.approval.sessionId === sessionId) finish() }
+      else if (event.type === 'turn/completed') { if (event.sessionId === sessionId) finish() }
+      else if ((event.type === 'session/closed' || event.type === 'session/detached') && event.sessionId === sessionId) {
+        // Said before the record lets go of the handle, so it is taken at its word. A close from a handle another
+        // has since taken the place of says nothing about this turn.
+        const from = localSessionCloseOrigin(event), live = current()?.live
+        if (!from || !live || from === live) finish(false, true)
+      }
     })
     const timer = params.timeoutMs === undefined ? undefined : setTimeout(() => finish(true), params.timeoutMs)
     const cleanup = () => { detach(); clearTimeout(timer); ctx.clientSignal?.removeEventListener('abort', cancel) }

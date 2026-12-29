@@ -2452,6 +2452,47 @@ Escape, Tab or a click outside leave it on the picker.
   carries its command and says nothing of the sandbox, escalation, permissions
   or full access); **Grant additional access?** is kept for a request that
   widens, or might widen, what the agent may do.
+- A request that reaches a path outside the conversation's project lists the
+  path under **Outside the project**, and one that reaches a network host lists
+  the host under **Network**. A command whose own folder is outside reads
+  **outside the project, in**. Every path and host is shown, none counted away.
+  The card in the conversation and in the Team's Chat and the Needs-you row
+  mark the same things; the phone does not. **No mark says nothing**: a card
+  without these lists may reach any file or host.
+  What is read:
+  - the files of a file change, the path the agent's own file tool is given,
+    the address its own fetch tool is given, and the folder a command runs in;
+  - in a command line, only what a known program certainly does with its words:
+    the target of `>`, `>>` or `<`; the operands of `cat`, `head`, `tail`,
+    `less`, `ls`, `cp`, `mv`, `rm`, `rmdir`, `mkdir`, `touch`, `tee`, `ln`,
+    `chmod`, `chown`, `open`, `stat` and `du`; the address `curl` or `wget` is
+    given, the one `git` clones, fetches, pulls, pushes or lists, and the host
+    of `ssh`, `scp`, `sftp` and `rsync`. An address with a scheme counts when
+    that is `http`, `https`, `ftp`, `ftps`, `sftp`, `ssh` or `git`.
+
+  Nothing is read from a tool that comes from a tool server: its command runs
+  where the server does, and a link may only be something it was handed. Every
+  other program gets no mark whatever its words look like, among them
+  `grep`, `sed`, `awk`, `docker`, `gh`, `npm` and `python`. An option the desk
+  does not know the shape of leaves that whole command unmarked. In a Windows
+  folder a command line is not read at all, so it names no path and no host;
+  its own folder, file changes and file tools are still marked. Without a
+  scheme, `git` needs `user@` and a host with a dot, and `rsync` and `scp` need
+  `user@` or a dot. `sudo`, `env`,
+  a `NAME=` prefix and a shell's `-c` script are looked through. A plain
+  `cd folder` moves where later relative paths start; after one that cannot be
+  read for certain, or one inside `{ … }` or brackets, only absolute paths are
+  marked, and a `cd` in a list sent
+  to the background with `&` moves nothing after it. A word the shell has still
+  to work out (`$HOME/x`) is not read, nor is a line over 16,384 characters.
+  This machine (`localhost` and names under it, `127.0.0.0/8`, `::1`, `0.0.0.0`) is not the
+  network. A host is shown as the URL parser gives it (`xn--` for other
+  alphabets), never with a user or password, and an address with an `@` after
+  its host is left unmarked; an entry the agent sent that cannot be read so,
+  and may hold a password, or that holds a backslash, shows as **address**. The project is the
+  conversation's folder, every checkout of its repository and the folders
+  linked into it. Which checkouts those are is asked for each request: path
+  marks come with the answer, and there are none if it fails.
 - A request comes up by itself, and its answers can move, so **an answer takes no
   press of the pointer until it has stood where it is for 0.6 seconds**, counted
   from when it is on the screen. A press already on its way to what stood there,
@@ -2464,8 +2505,12 @@ Escape, Tab or a click outside leave it on the picker.
   answer that is only turned on or off starts its own time over and no other's, so
   a second choice picked quickly is kept though the first turned **Send** on. A
   menu that opens over the pointer (the usage limit's **Other agent…**) holds its
-  rows the same way. An answer that keeps moving takes no press until it holds
-  still. Nothing
+  rows the same way. The second half of a double press that began on something
+  else, a menu's row that closed over the card, answers nothing either. An answer
+  that keeps moving takes no press until it holds still, so **a thread that is
+  being written in stands still while the pointer is on a card in it that waits
+  for an answer**, and goes on to its end once the pointer is off the card; a
+  finger holds the card it touched until it touches something else. Nothing
   is drawn differently or disabled; a press that is not taken moves no focus and
   does not count as deliberate, so words still being typed answer nothing; the
   next press works. The keyboard and a screen reader answer as before, and what
@@ -3109,6 +3154,25 @@ Asked to install a plugin, the app opens **Install a plugin** the same way, with
 the source filled in and a line saying an assistant asked. Nothing is read until
 Continue, and the person installs it or not. A plugin an assistant turns on or
 off changes in Settings › Plugins at once.
+
+**A task an assistant handed out asks you something.** Nothing new is drawn:
+the request is the usual card in that task's conversation. The assistant's wait
+is told only what the desk can vouch for, so it can tell you, and only you can
+answer, in HarnessDesk, where the details are:
+
+- a single command: the program's name, never an argument, and nothing that is
+  being typed into a running command. A line that may run more than one
+  command, or starts with a word such as `sudo` that only starts another, is
+  not named;
+- a change to files: their paths, and how many are not shown;
+- a tool approval, or a message from a tool server: the name of the server or
+  the tool, never its words;
+- a question the agent asks itself: the question and its choices, left out when
+  they look like they hold a password, a key or a token;
+- anything else, a saved sign-in among it: the kind of request alone.
+
+It waits on and is not told the same request twice, so it is still there when
+the work ends.
 
 **Settings › Permissions › Local clients** has one switch, **Let command-line
 clients answer for me**, off by default. Its hover title includes other local
@@ -4049,11 +4113,40 @@ reviews the work — so *have another agent review the work* finds **Write and
 review** without knowing its name. Choosing one replaces the picker with a compact selected
 Flow summary and **Change**. The required inputs and role graph stay visible,
 with each role's runtime, model, effort and instruction choices in **Configure**.
-A role that names no model shows the model the agent's own configuration starts
-it with in the project, read from the agent's new-session defaults, and the
-agent's note on that model under **Model** when it gives one. The two pickers
-name what choosing nothing gives, **Default · *model*** and **Default ·
-*effort***, and read just **Default** where that is not known.
+A role nobody chose a model or an effort for, and that says nothing of thinking,
+starts on what a new conversation
+with that agent in the project would start on: the last ones you chose for the
+agent, else what the agent recommends, else its own setting. The dry run holds
+that value for the role, and it is what runs. The role's button names the model
+and the effort and nothing more, and in the two pickers the row that picks
+nothing reads **As in new conversations · *name***. After a choice
+that row still says what picking it gives: the name held for that seat before,
+remembered while the dialog is open; **Default** where nothing was held; and no
+name where the choice came before any dry run without one, or the last read of
+the agent was late or failed. A model you or the Flow chose stays when the
+effort goes back, so its effort row reads **Default**. **Default** is not used
+for it: beside a model or an effort that word means only what the agent starts with
+by itself. The dialog asks each agent once while it is open, again after you
+pick something else for it, and waits a few seconds at most. An agent that could
+not say is asked again a few seconds later, when the dry run next runs. A value
+nobody chose never refuses a start: if the agent will not take it, the seat opens
+without it. A model is still tried when the agent's model list cannot be read as
+the seat opens. An effort is sent only to an agent whose effort control the desk
+can set; others take the model alone. A model or an effort the Flow's file names,
+or one you pick here, is what starts, and a role whose file names only an effort
+is left as it is.
+
+Where nothing is held (the agent did not answer in time, or the desk cannot use
+what it said), the seat opens as its agent has it. The button names what the
+agent's own configuration starts it with in the project, read from the agent's
+new-session defaults, and the agent's note on that model shows under **Model**
+when it gives one. The two pickers then name what choosing nothing gives,
+**Default · *model*** and **Default · *effort***, and read just **Default** where
+that is not known. Just a Team and **Seat an Agent in this Team** have no dry run
+to hold a value, so they always read this way. A Team started from an assistant,
+the command line or a trigger, and **Run again**, leave such a role to the
+agent's own configuration. The button keeps one line: a long name is cut and the
+effort stays whole.
 **Runtime** also lists each agent installed on this Mac but not yet added, as
 **Add …**: choosing one registers it the way Settings › Runtimes › Add a
 runtime does and seats the role on it, with the rest of the draft kept, so a

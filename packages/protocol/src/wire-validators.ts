@@ -535,6 +535,12 @@ const withWorkspaceFolder = <T extends Record<string, unknown>>(read: Validator<
     return { ...read(params, path), expectedFolder: workspaceFolderBinding(expectedFolder, `${path}.expectedFolder`) }
   }
 
+/** By runtime, what a seat that names no model starts on (`SeatStarts`). */
+const seatStarts: Validator<Record<string, { model: string; effort?: string }>> = (value, path = '') => {
+  const start = goalShape({ model: isFilled, effort: optional(isFilled) })
+  return Object.fromEntries(Object.entries(isObject(value, path)).map(([runtime, one]) => [runtime, start(one, `${path}.${runtime}`)]))
+}
+
 /** Preserve every role key, including prototype names: the Flow compiler
  * must report an unknown role rather than silently dropping its override. */
 const flowSeatOverrides: Validator<Record<string, FlowSeat[]>> = (value, path = '') => {
@@ -1239,7 +1245,7 @@ const authoringValidators = {
   'authoring/save/pending': goalShape({}),
   'authoring/save/resume': goalShape({ id: goalHex([32]) }),
   'authoring/save/discard': goalShape({ id: goalHex([32]) }),
-  'authoring/start/preview': goalShape({ pluginSource: optional(pluginFlowSource), seats: optional(flowSeatOverrides), context: startContext, source: atMost(256 * 1024), vars: startVars, goal: optional(startGoal), independent: optional(confirmedRoles) }),
+  'authoring/start/preview': goalShape({ pluginSource: optional(pluginFlowSource), seats: optional(flowSeatOverrides), starts: optional(seatStarts), context: startContext, source: atMost(256 * 1024), vars: startVars, goal: optional(startGoal), independent: optional(confirmedRoles) }),
   'authoring/shape/render': goalShape({ policy: flowPolicyValidator, over: optional(atMost(256 * 1024)) }),
   'authoring/triggers/draft': goalShape({ id: triggerSlug, on: triggerSourceValidator, opens: triggerOpensValidator }),
   'authoring/triggers/render': goalShape({ definitions: triggerDefinitionsValidator }),
@@ -1924,7 +1930,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'brief/list': goalShape({ project: optional(isFilled), active: optional(isBoolean) }),
   'brief/stop': goalShape({ run: isFilled }),
   'brief/changes': goalShape({ run: isFilled }),
-  'brief/read': goalShape({ run: isFilled, wait: optional(isBoolean), timeoutMs: optional(screenNumber(0, 2_147_483_647)) }),
+  'brief/read': goalShape({ run: isFilled, wait: optional(isBoolean), timeoutMs: optional(screenNumber(0, 2_147_483_647)), seen: optional(flowWordList(1_000, atMost(64, isFilled))) }),
   'session/loadout': shape({ session: isString, runtime: optional(isString) }),
   'session/prepare-eviction': shape({ runtime: isString, sessionId: isString, identity: atMost(64, isString) }),
   'session/cache-snapshot': shape({ runtime: isString, sessionId: isString }),

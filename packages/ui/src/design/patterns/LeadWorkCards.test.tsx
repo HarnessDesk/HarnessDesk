@@ -35,6 +35,17 @@ test('without a callback every card only shows', async () => {
   expect(host.querySelector('[data-composer-track="agent"]')!.textContent).toBe('AlphaLarge')
 })
 
+test('asks while a line is open and can be settled here, and not when it only opens things', async () => {
+  const asks = () => host.querySelector('[data-asks]') !== null
+  await act(() => root.render(<LeadProof id="work" title="Add coupons" rows={ROWS} onChecked={() => {}} actions={<button>Open chat</button>} />))
+  expect(asks()).toBe(true)
+  expect(presses().filter(one => one.matches('[data-answer]')).map(one => one.textContent)).toEqual(['I checked it', 'I checked it'])
+  await act(() => root.render(<LeadProof id="work" title="Add coupons" rows={ROWS} actions={<button>Open chat</button>} />))
+  expect(asks()).toBe(false)
+  await act(() => root.render(<LeadProof id="work" title="Add coupons" rows={ROWS.slice(0, 1)} onChecked={() => {}} actions={<button>Open chat</button>} />))
+  expect(asks()).toBe(false)
+})
+
 test('words go in as text, and each press names its row', async () => {
   const said: string[] = []
   await act(() => root.render(<LeadProof id="work" title="Add coupons" rows={ROWS} onCheck={row => said.push(`check ${row}`)} onChecked={row => said.push(`checked ${row}`)} onNotNeeded={row => said.push(`not needed ${row}`)} />))

@@ -20,7 +20,7 @@ import { draftApprovalsOf, draftApprovalsProject, draftStartFolder, hostApproval
 import { isGitNotInstalled } from '../lib/git-view'
 import { canIsolateDraft, keepsWorkspacePlace } from '../lib/draft-isolation'
 import { automaticWorktreeName, messageText } from '../lib/worktree-branch'
-import { browserProfileSession, sameWorkspaceFolderIdentity, namingOpeningOf, isBrowserProfile, sessionBrowserProfile, recommendedOptionValues, refuseOptionValue, sessionModel, supersededUsageNotices, USAGE_CROSSING_KIND } from '@harnessdesk/protocol'
+import { browserProfileSession, sameWorkspaceFolderIdentity, namingOpeningOf, isBrowserProfile, sessionBrowserProfile, recommendedOptionValues, refuseOptionValue, leftToChoose, sessionModel, supersededUsageNotices, USAGE_CROSSING_KIND } from '@harnessdesk/protocol'
 import { createLeadState } from './lead'
 import { createAssistantsState } from './assistants'
 import { createPhoneState } from './phone'
@@ -183,6 +183,8 @@ import {
   type FlowRun,
   type FlowExecutionSummary,
   type FlowSeat,
+  type SeatStart,
+  type SeatStarts,
   type GoalCreateInput,
   type GoalId,
   type GoalReceipt,
@@ -543,6 +545,28 @@ const NOT_SENT = 'Your message was not sent.'
 
 /** How long the agent may take to answer a pick, or to say what a new chat would start with. */
 export const PICK_WAIT_MS = 60_000
+
+/** How long a dialog waits to hear what an agent would start a new conversation on, before it leaves that to the agent. */
+export const SEAT_START_WAIT_MS = 4_000
+
+/** How long after an agent failed to say it before a dialog asks it again. */
+export const SEAT_START_RETRY_MS = 5_000
+
+/** One agent's answer as a dialog holds it: the value once heard, or when it failed to give one. */
+interface HeardStart {
+  readonly runtime: string
+  readonly cwd: string
+  value: SeatStart | null
+  failedAt: number | null
+  ready: Promise<void>
+}
+
+/** Settles when `work` does, or after `ms`, whichever comes first. */
+const settledWithin = (work: Promise<unknown>, ms: number): Promise<void> => new Promise((resolve) => {
+  const done = () => { clearTimeout(timer); resolve() }
+  const timer = setTimeout(done, ms)
+  void work.then(done, done)
+})
 
 class NoAnswer extends Error { constructor() { super('The agent did not answer.') } }
 
@@ -4652,6 +4676,56 @@ export class AppStore {
     const level = effort?.type === 'select' && effort.currentValue ? effort : null
     return { model: option.currentValue, note: selectedChoice(option)?.description?.trim() || null,
       effort: level?.currentValue ?? null, effortLabel: level ? selectedChoice(level)?.label || level.currentValue : null }
+  }
+
+  /** What an open dialog has heard each agent would start a new conversation on, by agent, folder and picks. */
+  readonly #seatStarts = new Map<string, HeardStart>()
+
+  #seatStartKey(runtime: string, cwd: string): string {
+    return JSON.stringify([runtime, cwd, this.savedNewSessionDefaults(runtime as RuntimeId)])
+  }
+
+  /**
+   * What seats nobody chose a model for on these agents are offered in `cwd`: what a new conversation there would
+   * start on, asked the composer's own way (`newSessionDefaultsFor`) and remembering nothing. One read per agent and
+   * folder while a dialog is open, another after a new pick, and it is waited for a few seconds at most. An agent that
+   * has not said by then, or cannot, is left out, and its seats open as their agent has them. A failure is not kept:
+   * it is asked again a few seconds later, so one that was signing in or starting is heard without reopening.
+   */
+  async startsFor(runtimes: readonly string[], cwd: string): Promise<SeatStarts> {
+    const read = await Promise.all(runtimes.map(async (runtime) => {
+      const key = this.#seatStartKey(runtime, cwd)
+      let held = this.#seatStarts.get(key)
+      // Not once for each letter typed: a failed one is asked again only when a moment has passed.
+      if (!held || held.failedAt !== null && Date.now() - held.failedAt >= SEAT_START_RETRY_MS) {
+        const entry: HeardStart = { runtime, cwd, value: null, failedAt: null, ready: Promise.resolve() }
+        const answer = this.#readSeatStart(runtime as RuntimeId, cwd).catch(() => null)
+        entry.ready = settledWithin(answer.then((value) => {
+          entry.value = value
+          if (!value) entry.failedAt = Date.now()
+        }), SEAT_START_WAIT_MS)
+        this.#seatStarts.set(key, entry)
+        held = entry
+      }
+      await held.ready
+      return held.value ? [[runtime, held.value] as const] : []
+    }))
+    return Object.fromEntries(read.flat())
+  }
+
+  /** What has already been heard for `cwd` under the picks as they are, without asking or waiting. */
+  #heardSeatStarts(cwd: string): SeatStarts {
+    return Object.fromEntries([...this.#seatStarts].flatMap(([key, held]) =>
+      held.value && held.cwd === cwd && key === this.#seatStartKey(held.runtime, cwd) ? [[held.runtime, held.value] as const] : []))
+  }
+
+  async #readSeatStart(runtime: RuntimeId, cwd: string): Promise<SeatStart | null> {
+    const options = await this.newSessionDefaultsFor(runtime, cwd, { fresh: true, values: this.savedNewSessionDefaults(runtime) })
+    const model = findOption(options, 'model')
+    if (model?.type !== 'select' || typeof model.currentValue !== 'string' || !model.currentValue) return null
+    // The desk sets a seat's effort on the control of this name; under any other it is left to the agent.
+    const effort = findOption(options, 'effort')
+    return { model: model.currentValue, ...(effort?.type === 'select' && effort.currentValue ? { effort: effort.currentValue } : {}) }
   }
 
   runtimeResources() { return this.transport.request('runtime/resources', {}) }
@@ -10632,8 +10706,30 @@ export class AppStore {
 
   /** Closes the front door. Any preview in flight becomes stale the instant this runs. */
   closeFrontDoor(): void {
+    // The next dialog asks the agents again.
+    this.#seatStarts.clear()
     this.#frontDoorGen += 1
     this.#patch({ frontDoor: null })
+  }
+
+  /**
+   * One dry run, offered what seats nobody chose a model for would start on. Which agents those seats use is the
+   * host's answer, so one not yet read is read and the dry run asked once more; what it then holds is what is shown.
+   */
+  async #frontDoorDryRun(input: FrontDoorPreviewInput): Promise<FrontDoorPreview> {
+    const cwd = input.context.root
+    // What this dialog has already heard goes with the first ask, so typing a task reads no agent again.
+    const starts = this.#heardSeatStarts(cwd)
+    const ask = (offered: SeatStarts) => this.transport.request('authoring/start/preview',
+      { ...input, ...(Object.keys(offered).length ? { starts: offered } : {}) })
+    const preview = await ask(starts)
+    const wanted = [...new Set(preview.flow.seats.flatMap(({ plan }) => {
+      const seat = plan.winner === null ? undefined : plan.candidates[plan.winner]?.seat
+      return seat && leftToChoose(seat) && !starts[seat.runtime] ? [seat.runtime] : []
+    }))]
+    if (wanted.length === 0) return preview
+    const heard = await this.startsFor(wanted, cwd)
+    return Object.keys(heard).length ? ask({ ...starts, ...heard }) : preview
   }
 
   /**
@@ -10646,14 +10742,14 @@ export class AppStore {
   async previewFrontDoor(input: FrontDoorPreviewInput, options: { readonly publish?: boolean } = {}): Promise<FrontDoorPreview> {
     // A retained Flow page owns its local dry run. It must neither retire
     // nor publish into a New Team dialog open above that page.
-    if (options.publish === false) return this.transport.request('authoring/start/preview', input)
+    if (options.publish === false) return this.#frontDoorDryRun(input)
     const mine = ++this.#frontDoorGen
     if (this.#snapshot.frontDoor) this.#patch({ frontDoor: { ...this.#snapshot.frontDoor, preview: null } })
     // A person is at the dialog to answer, so its dry run asks (#2316).
     // Whoever asks for it — the form, the shape editor inside it — the
     // person's answer to its one question goes with it.
     const independent = input.independent ?? this.#snapshot.frontDoor?.independent ?? []
-    const preview = await this.transport.request('authoring/start/preview', { ...input, independent })
+    const preview = await this.#frontDoorDryRun({ ...input, independent })
     if (mine === this.#frontDoorGen && this.#snapshot.frontDoor) {
       this.#patch({ frontDoor: { ...this.#snapshot.frontDoor, preview } })
     }
@@ -11338,6 +11434,15 @@ export class AppStore {
   }
 
   #worktreeReads = 0
+
+  /**
+   * The folders of every checkout of the repository `folder` is in, for reading only: nothing here is kept. Empty is a
+   * folder the host lists none for; null is a question that failed.
+   */
+  async checkoutsOf(folder: string): Promise<readonly string[] | null> {
+    const listed = await this.transport.request('worktree/list', { root: folder }).catch(() => null)
+    return listed?.map(tree => tree.path) ?? null
+  }
 
   async loadWorktrees(): Promise<void> {
     const read = ++this.#worktreeReads

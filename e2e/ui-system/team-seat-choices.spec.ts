@@ -18,7 +18,7 @@ for (const [theme, width] of [['light', 1440], ['dark', 1024]] as const) {
     const unsupported = page.getByRole('menuitemradio', { name: /^Runtime 3/ })
     const installed = page.getByRole('menuitem', { name: /^Add Runtime 4/ })
     await expect(unsupported).toBeDisabled()
-    await expect(unsupported).toContainText('Cannot enforce local-only editing and commits')
+    await expect(unsupported).toContainText('Can’t write here: HarnessDesk can’t keep its changes inside this project')
     // An installed agent can be added from here; adding it does not seat it.
     await expect(installed).toBeEnabled()
     await expect(page.getByText('Seat access is checked after adding.', { exact: true })).toBeVisible()

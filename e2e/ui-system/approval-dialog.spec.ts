@@ -217,6 +217,8 @@ test.describe('a docked approval keeps its answers still', () => {
       await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
       await expect(keys.first()).toBeHidden()
       const { x, y } = await struckAtCentre(answers.nth(at))
+      // Bringing it into view can slide the card in a narrow frame, and its time starts over.
+      await page.waitForTimeout(900)
       const resting = await boxesOf(answers)
       await page.mouse.move(x, y)
       await page.mouse.down()

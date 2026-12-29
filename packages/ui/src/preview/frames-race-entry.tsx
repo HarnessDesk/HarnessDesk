@@ -31,14 +31,15 @@ export const RaceEntryFrames = () => {
       return own
     }
     const own = teamStartStore()
-    if (scene !== 'loading' && !scene?.startsWith('again-')) return own
     return new Proxy(own, { get(target, key, receiver) {
+      // An agent says what it starts with, which is what an attempt nobody chose a model for is named after.
+      if (key === 'startModelFor' && scene === 'form') return async () => ({ model: 'opus', note: null, effort: null, effortLabel: null })
       if (key === 'flowSource' && scene === 'loading') return () => new Promise<string>(() => {})
       // A catalogue entry that carries its steps draws the graph at once, so the
       // loading scene reads an entry without them: only then is there nothing to draw.
       if (key === 'flowCatalog' && scene === 'loading') return (root: string) => target.flowCatalog(root).then(found => found.map(({ policy: _policy, ...entry }) => entry))
       if (key === 'flowExecutionSource') return () => scene === 'again-source' ? new Promise(() => {}) : Promise.resolve({ source: 'saved-flow', vars: {} })
-      if (key === 'previewFlow') return () => new Promise(() => {})
+      if (key === 'previewFlow' && (scene === 'loading' || scene?.startsWith('again-'))) return () => new Promise(() => {})
       const value = Reflect.get(target, key, receiver)
       return typeof value === 'function' ? value.bind(target) : value
     } })

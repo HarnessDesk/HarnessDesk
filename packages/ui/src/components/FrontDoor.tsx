@@ -16,7 +16,7 @@ import { workspaceFolderAt } from '../lib/chats'
 import { projectNeedsOpening } from '../lib/workspace-recovery'
 import { absentFolder, folderWayBack, takeFolderWayBack, type AbsentFolder } from '../lib/folder-whereabouts'
 import { useSnapshot, useStore } from '../state/context'
-import { FlowPreviewReport, FlowStart, IndependentAnswers, previewAgentName, TeamPlanPending, TeamSeatControls } from './FlowStart'
+import { FlowPreviewReport, FlowStart, IndependentAnswers, previewAgentName, TeamPlanPending, TeamSeatControls, type SeatMemories } from './FlowStart'
 import { TriggerCreate } from './TriggerCreate'
 import { CaretIcon } from './Icons'
 
@@ -215,6 +215,8 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
   const [plainTeam, setPlainTeam] = useState(initialPlain && initialSource === undefined && !goal)
   const [isolated, setIsolated] = useState(false)
   const [selectedAgents, setSelectedAgents] = useState<ReadonlyMap<string, PlainAgentChoice>>(new Map())
+  // What each seat's dry run held, for as long as this dialog is open: its pickers say so after a choice.
+  const seatMemories = useRef<SeatMemories>(new Map())
   const [created, setCreated] = useState<GoalView | null>(null)
   const [taskAdded, setTaskAdded] = useState(false)
   // The task's card, and whether a Seat already holds it, so a retry neither adds it again nor hands it twice.
@@ -429,9 +431,10 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
         // setup sampled twice without a word (UX round 12-15).
         const shared = !plugin && firstUse && defaultsPolicy ? sharedAttemptRuntime(defaultsPolicy) : null
         if (shared && defaultsPolicy) {
-          const [models, start] = await Promise.all([store.modelsFor(runtimeId(shared)).catch(() => []), store.startModelFor(runtimeId(shared), root).catch(() => null)])
+          // The first attempt names no model, so it runs what a new conversation would: the other is varied from that.
+          const [models, starts] = await Promise.all([store.modelsFor(runtimeId(shared)).catch(() => []), store.startsFor([shared], root)])
           if (mine !== sequence.current) return
-          defaultsPolicy = varySharedAttempts(defaultsPolicy, models, startingModel(start, models))
+          defaultsPolicy = varySharedAttempts(defaultsPolicy, models, starts[shared]?.model ?? startingModel(null, models))
         }
         const inputs = learn.flow.compiled.document.format === 'agents' ? learn.flow.compiled.document.flow.inputs : []
         const primary = inputs.find(input => input.id !== 'brief' && (!policy || !boundInputValues(policy).has(input.id)))
@@ -992,7 +995,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
           </Rows></section>}
           {problem && failure(problem)}
           {compiled?.format === 'legacy' && <Banner measure="container" tone="warning">Update this Flow from its Flows page before it can start a Team here.</Banner>}
-          {compiled?.format === 'agents' && flow && <FlowStart root={root} onChange={() => {}} team={{ flow: compiled.flow, template: templates.current ?? compiled.flow, preview: flow, roster, vars, primary: primary?.id, disabled: starting || policyPending, editingDisabled: starting || !!pin.current, onVar: setVar, onReadingChange: setBriefReading, onPolicy: policy => void editPolicy(policy),
+          {compiled?.format === 'agents' && flow && <FlowStart root={root} onChange={() => {}} team={{ flow: compiled.flow, memories: seatMemories.current, template: templates.current ?? compiled.flow, preview: flow, roster, vars, primary: primary?.id, disabled: starting || policyPending, editingDisabled: starting || !!pin.current, onVar: setVar, onReadingChange: setBriefReading, onPolicy: policy => void editPolicy(policy),
             validation: listed.length > 0 && (!onlyAsks || asksShown) && <Banner measure="container" layout="stack" tone={onlyAsks ? 'warning' : 'danger'}
               title={onlyAsks ? 'One question before it starts' : 'This will not run yet'}
               actions={recovery(listed.map(one => one.text).join(' ')) ?? (asks.length > 0 ? <IndependentAnswers roles={asks} disabled={starting} onAnswer={confirmIndependent} /> : undefined)}>

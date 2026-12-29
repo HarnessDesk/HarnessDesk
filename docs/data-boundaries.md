@@ -160,7 +160,15 @@ is for is shown only for one in an open project, and how a tool server is
 started is not shown at all. What HarnessDesk's own plugins read for an
 assistant, what a task changed and what a skill says leave out files, lines and
 changes that look like they hold a password, a key or a token; a plugin you
-installed answers for itself. With Start work, that includes what a plugin's
+installed answers for itself. A task that is waiting for you also hands the
+assistant the kind of each request and, where the desk can vouch for it, a few
+words: the program name of a single command and no argument, the paths of the
+files, the name of a tool server and its tool, or a question the agent asks itself with its
+choices, cut to 500 characters and left out when it looks like it holds one of
+those. Nothing typed into a running command, no tool server's message and no
+saved sign-in's card is passed on. A text check cannot find a bare password, so
+a password the agent writes into its own question as plain words would pass, as
+it would in its last message. With Start work, that includes what a plugin's
 tool answers, and the tool may use the network as far as you let that plugin.
 Which assistants you have answered, and what each may do, is kept in
 `assistants.json` in the desk's state folder: the name each gave, your answer,

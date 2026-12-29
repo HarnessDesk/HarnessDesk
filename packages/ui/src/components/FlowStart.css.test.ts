@@ -10,10 +10,10 @@ const body = (selector: string): string => {
 }
 
 describe('New Team seat controls', () => {
-  it('wraps default effort in a bounded seat chip and keeps the full title for any selection', () => {
+  it('keeps the effort whole in a bounded seat chip and the full title for any selection', () => {
     expect(source).toContain('<Popover fullWidth aria-label={`Configure ${label}`} title={chip}')
-    expect(source).toContain("size: defaultEffort ? 'wrap' : 'sm'")
-    expect(source).toContain('truncate={!defaultEffort}')
+    // One line: a long name gives way, never the effort after it.
+    expect(source).toContain('<Text role="row" truncate>{summary}</Text>{effortName && <Text role="row" whole>')
     expect(body('.roleControls')).toMatch(/min-width:\s*0/)
     expect(body('.roleControls')).toMatch(/max-width:\s*100%/)
   })

@@ -77,6 +77,12 @@ export const isDefaultModel = (known: AgentDefault | null, model: string, all: r
 export const defaultNamed = (name: string | null | undefined): string => name ? `Default · ${name}` : 'Default'
 
 /**
+ * The same choice where a dry run holds a value from what a new conversation would start on (#2979). That value is not
+ * what the agent starts with by itself, so it is never called "Default".
+ */
+export const asNewConversations = (name: string | null | undefined): string => name ? `As in new conversations · ${name}` : 'As in new conversations'
+
+/**
  * Whether an effort is the agent's own "Default" row: it sends no level, so
  * the agent uses its own setting. That is choosing nothing, by another name.
  */
