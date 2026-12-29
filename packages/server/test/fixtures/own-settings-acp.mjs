@@ -12,13 +12,15 @@ import { createInterface } from 'node:readline'
 //            for which it says where it stands each time it is told
 //   models   what each next conversation runs, for an agent that lists its models
 //   lacks    the choices it does not list
+//   network  where a second permission stands, for an agent that has one
 // A folder can say any of these for the conversations in it, in a `.own.json` of its own.
 const agent = () => JSON.parse(readFileSync(process.env.AGENT_FILE, 'utf8'))
 const log = entry => appendFileSync(process.env.AGENT_LOG, `${JSON.stringify(entry)}\n`)
 const reply = (id, result) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id, result })}\n`)
 const inFolder = cwd => { try { return JSON.parse(readFileSync(join(cwd, '.own.json'), 'utf8')) } catch { return {} } }
-const sessions = new Map(), lacks = new Map()
-const listed = (id, options) => options.map(one => one.options ? { ...one, options: one.options.filter(choice => !lacks.get(id)?.includes(choice.value)) } : one)
+const sessions = new Map(), lacks = new Map(), networks = new Map()
+const listed = (id, options) => [...options.map(one => one.options ? { ...one, options: one.options.filter(choice => !lacks.get(id)?.includes(choice.value)) } : one),
+  ...networks.get(id) ? [{ id: 'network', name: 'Network', category: '_permissions', type: 'select', currentValue: networks.get(id), _meta: { harnessdesk: { carefulOrder: ['off', 'on'] } }, options: [{ value: 'off', name: 'Off' }, { value: 'on', name: 'On' }] }] : []]
 let ignored = 0, opened = 0
 const modes = ['default', 'code', 'yolo'].map(id => ({ id, name: id[0].toUpperCase() + id.slice(1) }))
 const switchOf = value => [{ id: 'shield', name: 'Shield', type: 'boolean', currentValue: value === 'up', _meta: { harnessdesk: { recommendedValue: true } } }]
@@ -38,9 +40,10 @@ createInterface({ input: process.stdin }).on('line', line => {
   if (method === 'initialize') reply(id, { protocolVersion: 1, agentInfo: { name: 'Own settings', version: '1' }, agentCapabilities: { sessionCapabilities: { close: {} } }, authMethods: [] })
   else if (method === 'session/new') {
     const sessionId = `own-${sessions.size + 1}`
-    const { opens: elsewhere, home, plain, models, lacks: without } = { ...agent(), ...inFolder(params.cwd) }, opens = params.cwd === homedir() ? home ?? elsewhere : elsewhere
+    const { opens: elsewhere, home, plain, models, lacks: without, network } = { ...agent(), ...inFolder(params.cwd) }, opens = params.cwd === homedir() ? home ?? elsewhere : elsewhere
     sessions.set(sessionId, opens)
     lacks.set(sessionId, without)
+    networks.set(sessionId, network)
     log({ new: sessionId })
     if (plain === 'native') return reply(id, { sessionId, modes: { currentModeId: opens, availableModes: modes } })
     reply(id, { sessionId, configOptions: listed(sessionId, optionsOf(opens)), ...(models ? { models: { currentModelId: models[opened++ % models.length],

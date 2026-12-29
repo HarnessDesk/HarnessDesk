@@ -20,7 +20,7 @@ import { tempDir } from './scratch.js'
 type Line = { readonly new?: string; readonly set?: string; readonly value?: string; readonly takes?: boolean; readonly sent?: string; readonly on?: string | null; readonly closed?: string }
 
 /** A real host on the real ACP adapter, with an agent whose conversations open on what its own file says. */
-const desk = async (t: TestContext, file: { readonly opens: string | null; readonly plain?: 'modes' | 'sandbox' | 'native' | 'switch'; readonly home?: string; readonly models?: readonly string[]; readonly lacks?: readonly string[] }) => {
+const desk = async (t: TestContext, file: { readonly opens: string | null; readonly plain?: 'modes' | 'sandbox' | 'native' | 'switch'; readonly home?: string; readonly models?: readonly string[]; readonly lacks?: readonly string[]; readonly network?: 'on' | 'off' }) => {
   const at = tempDir('hd-careful-start-'), settings = join(at, 'agent.json'), log = join(at, 'agent.log')
   const write = (next: object) => writeFileSync(settings, JSON.stringify(next))
   write(file)
@@ -679,4 +679,21 @@ test('an agent that cannot be held to the project\'s setting in a worktree ends 
   // The same request asked again, as after a dropped link, has the same answer and makes no second one.
   assert.deepEqual(await inBrowser(true, { worktree: true }, key), ended)
   assert.deepEqual(await trees(rig), made)
+})
+
+test('a permission only the worktree has goes ahead on its most careful choice, and else ends the start with words of its own', async t => {
+  for (const from of [phone, browser]) {
+    const rig = await desk(t, { opens: 'ask', network: 'on' })
+    projectSays(rig, { network: null })
+    const ended = await from(rig)(true, { worktree: true })
+    assert.equal(ended.id, '')
+    assert.match(ended.problem!, /^Network is on “On” in a new worktree, and the project has no such setting to go by\. .*worktree was left on the computer\.$/)
+    await rig.caughtUp()
+    assert.deepEqual([await rig.listed(), rig.lines().filter(line => line.sent)], [[], []])
+    rig.write({ opens: 'ask', network: 'off' })
+    const { id, problem } = await from(rig)(true, { worktree: true })
+    assert.equal(problem, undefined)
+    assert.deepEqual(rig.live(id)?.options().filter(one => one.category === '_permissions').map(one => one.currentValue), ['ask', 'off'])
+    assert.deepEqual(await rig.sent(1), ['ask'])
+  }
 })

@@ -201,10 +201,22 @@ test('a control freer in a worktree is put on the project\'s value, one that thi
     ['the control is not there', () => [list('net', 'edits', all)], 0],
     ['the same value does more there', () => [list('mode', 'ask', all, { choices: [{ value: 'ask', label: 'ask', risk: 'elevated' }] }), list('net', 'edits', all)], 0],
   ] as const) { const [said, count] = await put(answer); assert.match(String(said), ended, why); assert.equal(count, reads, why) }
+  // A permission the project does not have cannot be compared with it. Only its own most careful choice goes ahead.
+  const alone = [list('mode', 'ask', all)]
+  for (const [why, extra] of [
+    ['a choice nobody marks', list('net', 'edits', all)], ['one its order leaves out', list('net', 'other', ['other', ...all])], ['a list nobody ranks', list('net', 'ask', all, { category: 'mode', carefulOrder: undefined })],
+    ['one marked as doing more', list('net', 'more', all, { choices: [{ value: 'more', label: 'more', risk: 'elevated' }] })],
+  ] as const) {
+    const [said, count] = await put(() => [...alone, extra], alone)
+    assert.match(String(said), /^net is on “(edits|other|ask|more)” in a new worktree, and the project has no such setting to go by\. Nothing was sent, and no chat was kept/, why)
+    assert.equal(count, 0, why)
+  }
+  assert.deepEqual(await put(() => [...alone, list('net', 'ask', all)], alone), [{ model: 'one' }, 0])
   // How well or how long it works is no permission: another model or effort is the worktree's own.
   const effort = (value: string) => ({ id: 'effort', label: 'Effort', type: 'select', category: 'thought_level', currentValue: value, recommendedValue: 'low', choices: [{ value: 'low', label: 'Low' }, { value: 'high', label: 'High' }] }) as ConfigOption
   assert.deepEqual(await put(() => [effort('high')], [effort('low')]), [{ model: 'one' }, 0])
   assert.deepEqual(await put(() => [], [effort('low')]), [{ model: 'one' }, 0])
+  assert.deepEqual(await put(() => [effort('high')], []), [{ model: 'one' }, 0])
 })
 
 test('two devices that look at an agent in two projects each keep their answer, and it is not read without end', async () => {
