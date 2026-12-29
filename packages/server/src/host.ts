@@ -19412,6 +19412,7 @@ export class Host {
         if (cwd && agent.providerAt && await agent.providerAt(cwd) === null) return null
         return await agent.managerSharesAccount({ id, cwd }) ? agent : null
       },
+      signedInAs: async (runtime, when) => this.#runtimes.get(runtime)?.info.manager ? this.#signedInAs(String(runtime), when) : null,
       models: async agent => this.#runtimeCache.get(agent.info.id).models ?? await agent.listModels().catch(() => []),
       rates: () => this.#ledgerService.knownRates(),
       spent: (runtime, model) => {

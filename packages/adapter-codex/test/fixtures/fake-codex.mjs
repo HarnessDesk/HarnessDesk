@@ -2669,7 +2669,7 @@ rl.on('line', (line) => {
     case 'account/read':
       if (accountNotice === 'first-read') sayAccountNotice()
       replyAfterHold(process.env.FAKE_CODEX_HOLD_ACCOUNT, id, {
-        account: signedIn ? { type: 'chatgpt', email: process.argv.some(one => one.includes('agents.enabled=false')) && process.env.FAKE_CODEX_MANAGER_EMAIL || 'dev@example.com', planType: 'team' } : null,
+        account: process.env['FAKE_CODEX_ACCOUNT'] === 'apiKey' ? { type: 'apiKey' } : signedIn ? { type: 'chatgpt', email: process.argv.some(one => one.includes('agents.enabled=false')) && process.env.FAKE_CODEX_MANAGER_EMAIL || 'dev@example.com', planType: 'team' } : null,
         requiresOpenaiAuth: requiresAuth(),
       }, 'ACCOUNT_HELD')
       return

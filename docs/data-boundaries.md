@@ -1254,7 +1254,8 @@ its own vendor and to nobody else. It goes out only by the very account the chat
 itself uses. A chat that may be running on something else, such as an API key, a
 key helper, a token or another vendor's address set in the environment, in the
 agent's or the project's settings or at the desk, is not asked about, and
-neither is one where the desk cannot tell. The question runs apart from your
+neither is one where the desk cannot tell, or where somebody else signed in to
+the agent after its answer. The question runs apart from your
 chats: no tools, an empty folder of its own, and nothing kept in the agent's
 history. A chat that changed agents is not asked about again, and an agent with
 less than 5% of a limit left is not asked. The name, how often the

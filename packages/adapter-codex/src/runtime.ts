@@ -1457,7 +1457,7 @@ export class CodexRuntime implements AgentRuntime {
   /**
    * Both read the sign-in in Codex's own folder, so they part only over what the conversations' process is given beside
    * it, a token or a key by variable, or over another provider. Codex takes `OPENAI_API_KEY` only where nobody signed in
-   * with ChatGPT, and says itself which of the two it is on.
+   * with ChatGPT, and says itself which of the two it is on. On a key it is not the person's sign-in but their money.
    */
   async managerSharesAccount({ id, cwd }: { readonly id: SessionId; readonly cwd: string | null }): Promise<boolean> {
     if (this.#sessions.get(String(id))?.modelProvider !== 'openai') return false
@@ -1467,7 +1467,7 @@ export class CodexRuntime implements AgentRuntime {
       await this.#providerRead
       if (this.#provider !== 'openai' || await this.#resolveProvider(cwd ?? undefined) !== 'openai') return false
       const { account } = await this.#server.request('account/read', {})
-      return account !== null && (given.length === 0 || account.type === 'chatgpt')
+      return account?.type === 'chatgpt'
     } catch { return false }
   }
 

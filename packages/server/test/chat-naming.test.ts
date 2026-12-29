@@ -4,7 +4,7 @@ import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
-import { ManagerError, NAME_CHATS_PREFERENCE, runtimeId, sessionId, sessionLabel, type ManagerSessionOptions, type ModelInfo, type SessionId, type SessionOptions, type SessionSummary, type UserContent } from '@harnessdesk/protocol'
+import { ManagerError, NAME_CHATS_PREFERENCE, type AccountStatus, runtimeId, sessionId, sessionLabel, type ManagerSessionOptions, type ModelInfo, type SessionId, type SessionOptions, type SessionSummary, type UserContent } from '@harnessdesk/protocol'
 
 import { Host, Logger, StateStore, serve } from '../src/index.js'
 import { cheapestModel, nameFromAnswer } from '../src/chat-namer.js'
@@ -38,6 +38,14 @@ class NamingRuntime extends FakeRuntime {
   closed = 0
   /** Whether a question goes out by the account the chat itself uses; null for an agent that cannot say. */
   sameAccount: boolean | (() => boolean) = true
+  /** Who is signed in to it; null for an agent that could not say. */
+  signedIn: string | null = 'dev@example.com'
+  looked = 0
+  override async getAccount(): Promise<AccountStatus> {
+    this.looked += 1
+    if (this.signedIn === null) throw new Error('Nobody can say.')
+    return { accounts: [{ kind: 'subscription', label: 'Subscription', email: this.signedIn }], signInMethods: [] } as unknown as AccountStatus
+  }
   readonly askedAbout: { readonly id: SessionId; readonly cwd: string | null }[] = []
   async managerSharesAccount(chat: { readonly id: SessionId; readonly cwd: string | null }): Promise<boolean> {
     this.askedAbout.push(chat)
@@ -63,7 +71,7 @@ class NamingRuntime extends FakeRuntime {
 const desk = async (t: TestContext, given: { readonly nameHistory?: boolean; readonly quiet?: boolean; readonly preferences?: Record<string, unknown>; readonly provider?: string | null; readonly here?: boolean; readonly stateDir?: string; readonly settleMs?: number; readonly models?: readonly ModelInfo[] } = {}) => {
   const stateDir = given.stateDir ?? tempDir('hd-chat-naming-')
   await writeFile(join(stateDir, 'pricing.json'), JSON.stringify(PRICES))
-  const runtime = new NamingRuntime({ capabilities: { nameHistory: given.nameHistory ?? false }, models: given.models ?? MODELS, ...(given.provider === undefined ? {} : { provider: given.provider }) })
+  const runtime = new NamingRuntime({ capabilities: { nameHistory: given.nameHistory ?? false, account: true }, models: given.models ?? MODELS, ...(given.provider === undefined ? {} : { provider: given.provider }) })
   if (given.quiet !== false) Object.assign(runtime, { info: { ...runtime.info, manager: { how: 'Nothing to use.' } } })
   let waiting = 0
   const host = new Host({ logger: silent, state: new StateStore(join(stateDir, 'state.json')), version: '9.9.9', chatNaming: { settleMs: given.settleMs ?? 5, askMs: 2_000, waiting: chats => { waiting = chats } } })
@@ -221,9 +229,56 @@ test('nobody is asked unless the question goes out by the account the chat itsel
   assert.equal(other.runtime.opened, 0)
 })
 
+test('nobody is asked when somebody else signed in after the answer, or when nobody can say who', async t => {
+  const { runtime, start, say, label, quiet } = await desk(t, { settleMs: 150 })
+  const id = await start(), before = runtime.looked
+  await say(id, 'fix the checkout total')
+  await until('a look at who gave the answer', () => runtime.looked > before)
+  runtime.signedIn = 'other@example.com'
+  await quiet()
+  assert.equal(runtime.asked.length, 0)
+  assert.equal(await label(id), 'Fix the checkout total')
+  // The one it changed to answers the next message, and may be asked: the agent itself did nothing wrong.
+  await say(id, 'and add a test')
+  await quiet()
+  assert.equal(runtime.asked.length, 1)
+
+  runtime.signedIn = null
+  const opened = runtime.opened
+  await say(await start(), 'fix the login page')
+  await quiet()
+  assert.equal(runtime.opened, opened)
+})
+
+test('a greeting is not what a chat is about: the question waits for the first message that is', async t => {
+  const { runtime, start, say, label, quiet } = await desk(t), id = await start()
+  await say(id, 'hi', 'Hello! What can I do for you?')
+  await quiet()
+  assert.equal(runtime.opened, 0)
+  await say(id, 'fix the checkout total', 'Done, the total is rounded once.')
+  await quiet()
+  assert.equal(await label(id), 'Checkout total rounding')
+  assert.match(runtime.asked[0]!.text, /fix the checkout total/)
+  assert.match(runtime.asked[0]!.text, /rounded once/)
+  assert.doesNotMatch(runtime.asked[0]!.text, /What can I do/)
+})
+
+test('an agent that did not hear the question because of who is there is not left alone for it', async t => {
+  for (const what of ['away', 'account']) {
+    const { runtime, start, say, quiet } = await desk(t)
+    runtime.answer = () => Promise.reject(new ManagerError(what === 'away' ? 'stopped' : 'not-held', 'Not now.', what))
+    await say(await start(), 'fix the checkout total')
+    await quiet()
+    assert.equal(runtime.opened, 1)
+    await say(await start(), 'fix the login page')
+    await quiet()
+    assert.equal(runtime.opened, 2, what)
+  }
+})
+
 test('a chat that changed agents keeps its name, and nobody is asked about it again', async t => {
   const { host, client, runtime, start, say, row, quiet } = await desk(t)
-  const second = new NamingRuntime({ id: 'second', capabilities: { nameHistory: false }, models: MODELS } as never)
+  const second = new NamingRuntime({ id: 'second', capabilities: { nameHistory: false, account: true }, models: MODELS } as never)
   Object.assign(second, { info: { ...second.info, manager: { how: 'Nothing to use.' } } })
   host.register(second)
   await second.start()

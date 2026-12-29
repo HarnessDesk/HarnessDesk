@@ -274,6 +274,7 @@ test('a question is on the chat’s own account only when nothing but the sign-i
   assert.equal(await shares({ env: { CODEX_ACCESS_TOKEN: 'token-1' } }), false)
   assert.equal(await shares({ env: { CODEX_API_KEY: 'key-1' } }), false)
   assert.equal(await shares({ env: { FAKE_CODEX_ACCOUNT: 'signedOut' } }), false)
+  assert.equal(await shares({ env: { FAKE_CODEX_ACCOUNT: 'apiKey' } }), false, 'a key is money, whoever it belongs to')
   assert.equal(await shares({ env: { OPENAI_BASE_URL: 'https://proxy.example.com' } }), false)
   const { runtime } = await rig(t, [], { codexHome: home })
   assert.equal(await runtime.managerSharesAccount({ id: sessionId('nobody-opened'), cwd: home }), false)

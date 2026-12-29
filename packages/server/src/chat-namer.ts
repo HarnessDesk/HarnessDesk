@@ -1,8 +1,10 @@
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { ManagerError, nameWidthOf, namingOpeningOf, typedUserText, type AgentRuntime, type ManagerSession, type ModelInfo, type RuntimeId, type SessionId, type Turn } from '@harnessdesk/protocol'
+import { ManagerError, isMannersOnly, nameWidthOf, namingOpeningOf, typedUserText, type AgentRuntime, type ManagerSession, type ModelInfo, type RuntimeId, type SessionId, type Turn } from '@harnessdesk/protocol'
 
+import type { CarryOnAccount } from './carry-on/incidents.js'
+import { accountNow, isTold, mayLeave } from './carry-on/same-account.js'
 import type { ChatNames } from './chat-names.js'
 import type { ModelRates } from './ledger/pricing.js'
 
@@ -41,6 +43,8 @@ export interface ChatNamerOptions {
   readonly chat: (runtime: RuntimeId, id: SessionId) => NamingChat | null
   /** The chat's own agent, when it can be asked by the account the chat itself uses and leave nothing behind; null when not, and when nobody can tell. */
   readonly agent: (runtime: RuntimeId, id: SessionId) => Promise<AgentRuntime | null>
+  /** Who is signed in to the agent: as a turn of its ends, or at this moment. Empty or null where nobody can say. */
+  readonly signedInAs: (runtime: RuntimeId, when: 'turnEnds' | 'now') => Promise<CarryOnAccount | null>
   readonly models: (runtime: AgentRuntime) => Promise<readonly ModelInfo[]>
   readonly rates: () => Promise<(model: string) => ModelRates | null>
   readonly spent: (runtime: RuntimeId, model: string | null) => boolean
@@ -94,14 +98,18 @@ export const nameFromAnswer = (answer: string): string | null => {
 const answerOf = (turn: Turn): string =>
   turn.status !== 'completed' ? '' : turn.items.flatMap(item => item.type === 'assistantMessage' && item.text.trim() ? [item.text] : []).at(-1)?.trim() ?? ''
 
-/** The person's first message that says something, bounded; null where a chat holds none, a command alone for example. */
-const asked = (turns: readonly Turn[]): string | null => {
-  for (const turn of turns) for (const item of turn.items) {
+/**
+ * The person's first message that says something, bounded, and the answers given since. Null where a chat holds none yet:
+ * a command alone, or a greeting, says nothing of what the chat will be about.
+ */
+const asked = (turns: readonly Turn[]): { readonly words: string; readonly answers: readonly string[] } | null => {
+  for (const [at, turn] of turns.entries()) for (const item of turn.items) {
     if (item.type !== 'userMessage') continue
-    const text = namingOpeningOf(item.content) ? typedUserText(item.content).trim() : ''
+    const typed = namingOpeningOf(item.content) ? typedUserText(item.content).trim() : '', text = isMannersOnly(typed) ? '' : typed
     // The answer says what is in a picture.
-    if (!text && item.content.some(part => part.type === 'image' || part.type === 'localImage')) return '(a picture, without words)'
-    if (text) return text.length <= ASKED + ASKED_END ? text : `${text.slice(0, ASKED)}\n…\n${text.slice(-ASKED_END)}`
+    const words = !text && item.content.some(part => part.type === 'image' || part.type === 'localImage') ? '(a picture, without words)'
+      : text.length <= ASKED + ASKED_END ? text : `${text.slice(0, ASKED)}\n…\n${text.slice(-ASKED_END)}`
+    if (words) return { words, answers: turns.slice(at).map(answerOf).filter(Boolean) }
   }
   return null
 }
@@ -141,14 +149,16 @@ export class ChatNamer {
   turnEnded(runtime: RuntimeId, id: SessionId): void {
     const key = `${runtime} ${id}`
     if (this.#closed.signal.aborted || this.#pending.has(key) || !this.#options.on()) return
-    const answers = this.#options.chat(runtime, id)?.turns.filter(turn => answerOf(turn) !== '').length ?? 0
-    if (answers === 0) return
+    const answers = asked(this.#options.chat(runtime, id)?.turns ?? [])?.answers.length ?? 0
+    if (answers === 0 || !this.#owes(runtime, id, key, answers === 1)) return
     this.#hold(key, true)
+    // Now, while it is still the account that answered: somebody else may sign in before the question.
+    const who = accountNow(key, () => this.#options.signedInAs(runtime, 'turnEnds'))
     void this.#owed(runtime, id, key, answers === 1).catch(() => false).then(owed => {
       if (!owed || this.#closed.signal.aborted) { this.#hold(key, false); return }
       const timer = setTimeout(() => {
         this.#timers.delete(timer)
-        this.#line = this.#line.then(() => this.#name(runtime, id, key))
+        this.#line = this.#line.then(async () => this.#name(runtime, id, key, await who))
           .catch(error => this.#options.log('a chat could not be named', { runtime: String(runtime), error: String((error as Error)?.name ?? 'error') }))
           .finally(() => { this.#hold(key, false) })
       }, this.#options.settleMs ?? SETTLE_MS)
@@ -159,26 +169,30 @@ export class ChatNamer {
 
   /** Whether the chat still has a question coming: its first answer is this one, or came while nobody could be asked, or the first try gave nothing. */
   async #owed(runtime: RuntimeId, id: SessionId, key: string, first: boolean): Promise<boolean> {
-    if (!await this.#options.names.load() || this.#options.names.nameOf(runtime, id) !== null) return false
-    const tries = this.#options.names.tries(runtime, id)
-    if (tries >= TRIES || tries === 0 && !first && !this.#due.has(key)) return false
-    if (tries === 0) this.#due.add(key)
+    if (!await this.#options.names.load() || !this.#owes(runtime, id, key, first)) return false
+    if (this.#options.names.tries(runtime, id) === 0) this.#due.add(key)
     return true
   }
 
-  async #name(runtime: RuntimeId, id: SessionId, key: string): Promise<void> {
+  #owes(runtime: RuntimeId, id: SessionId, key: string, first: boolean): boolean {
+    const tries = this.#options.names.tries(runtime, id)
+    return this.#options.names.nameOf(runtime, id) === null && tries < TRIES && (tries > 0 || first || this.#due.has(key))
+  }
+
+  /** `who` was signed in when the chat's last answer came. */
+  async #name(runtime: RuntimeId, id: SessionId, key: string, who: CarryOnAccount | undefined): Promise<void> {
     const { names, chat } = this.#options
     const may = (): NamingChat | null => this.#closed.signal.aborted || !this.#options.on() ? null : chat(runtime, id)
-    if (!may() || (this.#resting.get(runtime) ?? 0) > this.#now()) return
+    if (!may() || !isTold(who) || (this.#resting.get(runtime) ?? 0) > this.#now()) return
     const agent = await this.#options.agent(runtime, id)
     if (!agent?.openManager || !await this.#options.mayAsk(runtime)) return
     const models = await this.#options.models(agent)
     // The cheapest may be what gave no name the first time, so the second try leaves the choice to the agent.
     const model = names.tries(runtime, id) > 0 ? null : cheapestModel(models, await this.#options.rates())
     if (this.#options.spent(runtime, model?.id ?? null)) return
-    const now = may(), words = now && asked(now.turns)
-    if (!now || !words) return
-    const answer = now.turns.map(answerOf).find(Boolean) ?? ''
+    const now = may(), about = now && asked(now.turns)
+    if (!now || !about?.answers.length) return
+    const { words, answers: [answer = ''] } = about
     const cwd = await this.#room()
     let text: string | null
     try {
@@ -186,8 +200,9 @@ export class ChatNamer {
       await names.asking(runtime, id)
       this.#due.delete(key)
       text = await this.#ask(agent, { cwd, model, models, project: now.project,
-        // Looked at again at the last moment: the account can change while the agent starts.
-        mayBegin: async () => await this.#options.mayAsk(runtime) && await this.#options.agent(runtime, id) === agent,
+        // Looked at at the last moment: the account can change while the agent starts, and before that.
+        mayBegin: async () => await this.#options.mayAsk(runtime) && await this.#options.agent(runtime, id) === agent &&
+          await mayLeave(who, key, () => this.#options.signedInAs(runtime, 'now')),
         text: `<message>\n${inert(words)}\n</message>\n<answer>\n${inert(answer.slice(0, ANSWERED))}\n</answer>` })
     } finally { await rm(cwd, { recursive: true, force: true }).catch(() => {}) }
     const name = text === null ? null : nameFromAnswer(text)
@@ -214,11 +229,14 @@ export class ChatNamer {
       // One that opens after its time is up is closed as it arrives.
       opening.then(late => { if (signal.aborted) void late.close().catch(() => {}) }, () => {})
       session = await Promise.race([opening, stopped])
+      // Not every agent asks this itself before the words are sent.
+      if (!await Promise.race([mayBegin(), stopped])) throw new ManagerError('stopped', 'Nobody may be asked now.', 'away')
       return (await Promise.race([session.turn(text, signal), stopped])).text
     } catch (error) {
       const failure = error instanceof ManagerError ? error.failure : 'failed'
       if (!this.#closed.signal.aborted) {
-        this.#resting.set(runtime, this.#now() + REST_MS)
+        // Nobody at the desk, or another account: that is about this moment, not about the agent.
+        if (!(error instanceof ManagerError && (error.what === 'away' || error.what === 'account'))) this.#resting.set(runtime, this.#now() + REST_MS)
         this.#options.log('a chat’s agent gave no name', { runtime: String(runtime), failure, ...(error instanceof ManagerError && error.what ? { what: error.what } : {}) })
       }
       return null

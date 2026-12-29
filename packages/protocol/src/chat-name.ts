@@ -324,6 +324,10 @@ const LIMIT = /(?<![\p{L}\p{M}])(?:except(?:ing)?|excluding|exclude|unless|witho
 const LIMIT_FIRST = /(?:^\s*|[,;:.!?—–-]\s*|(?<!\p{L})(?:and|but|so|then|please|just|y|et|und|e)\s+)(?:don['’]?t|do not|never|no|leave|keep|skip|ignore|if|when they|si|se|ne|wenn|falls)(?![\p{L}'’])|\sif\s/iu
 /** Asked to take something away, a clause that was cut is said to be missing whatever it was: every word there counts. */
 const REMOVES = /^(?:(?:can|could|should|may) (?:we|i) |how (?:do|can) i )?(?:delete|remove|drop|erase|wipe|clear|clean|purge|destroy|kill|stop|disable|revoke|reset|revert|roll ?back|undo|truncate|uninstall|overwrite|discard|prune|cancel|get rid of|force[- ]push|rm|supprime|efface|enlève|retire|lösche?|entferne?|elimina|borra|quita|apaga|remov[ea]|cancella|verwijder|usuń|удали|сотри|очисти|видали|sil|hapus|xóa|احذف|امسح|מחק|הסר)(?!\p{L})|删|刪|清空|清除|清理|移除|去掉|关掉|關掉|停用|禁用|回滚|回滾|重置|覆盖|覆蓋|削除|消して|삭제|지워/iu
+/** A name that speaks of all of something claims more than any other, so it too says when anything was left out. */
+const WHOLE = /(?<!\p{L})(?:all|every(?:thing|one|body|where)?|each|entire|whole|any(?:thing|one|body|where)?)(?!\p{L})|全部|所有|每个|每個|一切/iu
+/** Whether whatever was left out after these words counts, not only what is known to take something back. */
+const claims = (name: string): boolean => REMOVES.test(name) || WHOLE.test(name)
 const limits = (rest: string): boolean => /[\p{L}\p{N}]/u.test(rest) && (LIMIT.test(rest) || LIMIT_FIRST.test(rest))
 /** A sentence, or a line, that begins with a limit is about the one before it. */
 const LIMITS_BEFORE = (text: string): boolean => limits(text.trim().split(/\s+/).slice(0, 3).join(' ').slice(0, 24)) && !/^\s*(?:if|when|如果|if's)(?!\p{L})/iu.test(text)
@@ -383,8 +387,8 @@ const named = (line: string, left = false): string => {
   const end = (name: string): string => {
     if (pasted || name.endsWith('…')) return ''
     const rest = words.startsWith(name) ? words.slice(name.length) : ''
-    const more = /[\p{L}\p{N}]/u.test(rest) || open
-    return more && REMOVES.test(name) || limits(rest) || LIMITS_BEFORE(after) ? '…' : ''
+    const more = /[\p{L}\p{N}]/u.test(rest) || open || after !== ''
+    return more && claims(name) || limits(rest) || LIMITS_BEFORE(after) || whole.endsWith('…') ? '…' : ''
   }
   /** As much of the words as fits in `width` with what has to be said at their end. */
   const within = (width: number, marked = mark): string => {
@@ -447,6 +451,15 @@ const settle = (block: readonly Line[]): void => {
   }
 }
 
+/** Whether a whole message is a greeting or a thank-you, and asks for nothing yet. */
+export const isMannersOnly = (text: string): boolean => {
+  const said = text.split('\n').flatMap((line) => sentencesOf(plain(line))).filter((one) => /[\p{L}\p{N}]/u.test(one))
+  return said.length > 0 && said.every(mannersOnly)
+}
+
+/** Where a line that gets an ellipsis is cut, so that it is still there when the line is kept at 120 characters. */
+const KEPT = 110
+
 /** Words that say what kind of text comes next, not what the chat is about. */
 const LABEL = /^(?:continue|proceed|start|thanks?|help|goals?|summary|request|prompt|title|subject|todos?|requirements?|features?|motivation|intro(?:duction)?|notes?|purpose|objectives?|scope|role|scenario|situation|examples?|input|data|config|environment|hey|morning|evening|everyone|team|update|status|任务|任務|需求|背景|目标|目標|说明|說明|概述|要求|你好|早)$/iu
 const JOB = /(?<!\p{L})(?:review|implement|explain|trace)(?!\p{L})/iu, AT_SOMETHING = /(?<!\p{L})(?:this|that|these|those|it|its|here|below|above|following|attached|help|me|my|you|your|i)(?!\p{L})/iu
@@ -483,7 +496,16 @@ export const tellingLine = (text: string): string => {
   const first = lines[0]
   if (!first) return read.find((line) => line.trim() !== '')?.trim() ?? ''
   if (lines.length === 1) return first.text
-  if (first.last && first.kind === 'prose' && isHeading(shortRefs(plain(first.text)))) return first.text
+  /** The line, and that there is more where what comes under it can take something back. */
+  const said = (at: number): string => {
+    const { text, last } = lines[at]!, next = lines.slice(at + 1).find((line) => line.kind === 'prose')
+    const limited = next !== undefined && LIMITS_BEFORE(shortRefs(plain(next.text)))
+    // Right under it, it is one ask typed on two lines, and the limit itself can be read out.
+    if (limited && !last && next === lines[at + 1] && !LIST_MARK.test(next.text)) return `${text} ${next.text}`
+    if (/…$/.test(text) || !limited && !(at < lines.length - 1 && claims(shortRefs(plain(text))))) return text
+    return `${text.length > KEPT ? text.slice(0, KEPT).replace(/\s+\S*$/, '') : text}…`
+  }
+  if (first.last && first.kind === 'prose' && isHeading(shortRefs(plain(first.text)))) return said(0)
   let background: Line | undefined, points: Line | undefined
   const budget = { clauses: CLAUSES }
   for (const [at, line] of lines.entries()) {
@@ -491,11 +513,7 @@ export const tellingLine = (text: string): string => {
     const words = shortRefs(plain(line.text))
     if (!/[\p{L}\p{N}]/u.test(words)) continue
     const { weight } = chosen(words, budget)
-    if (weight === 'says') {
-      // The line under it can take something back: it is one ask, typed on two lines.
-      const next = line.last ? undefined : lines[at + 1]
-      return next?.kind === 'prose' && !LIST_MARK.test(next.text) && LIMITS_BEFORE(next.text) ? `${line.text} ${next.text}` : line.text
-    }
+    if (weight === 'says') return said(at)
     if (weight === 'background') background ??= line
     else if (!mannersOnly(words)) points ??= line
   }

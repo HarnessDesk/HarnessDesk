@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
+import { tellingLine } from '../src/chat-name.js'
 import { firstAsk, isBareCommand, isNamed, labelMatches, namingOpeningOf, sessionLabel, sessionOpening } from '../src/session-label.js'
 import type { Session } from '../src/session.js'
 
@@ -81,6 +82,10 @@ test('a title that only repeats the message is no name, at any length', () => {
     assert.equal(isNamed(title, line), false)
     assert.equal(sessionOpening(title, line), line)
   }
+  // The kept line can end in an ellipsis of the desk's own, which the agent's copy of it has not.
+  const kept = tellingLine('Delete all old branches\n\nBut keep release/*')
+  assert.equal(sessionLabel('Delete all old branches', kept), 'Delete all old branches…')
+  assert.equal(isNamed('Delete all old branches', kept), false)
   // The first words of a message can be the name somebody chose.
   assert.equal(sessionLabel('Checkout total', 'Checkout total is wrong when a coupon is used'), 'Checkout total')
   assert.equal(isNamed('Checkout total', 'Checkout total is wrong when a coupon is used'), true)

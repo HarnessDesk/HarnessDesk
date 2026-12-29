@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { CHAT_NAME_WIDTH, chatNameOf, tellingLine } from '../src/chat-name.js'
+import { CHAT_NAME_WIDTH, chatNameOf, isMannersOnly, tellingLine } from '../src/chat-name.js'
 import { openingOf } from '../src/context-envelope.js'
 import { sessionLabel } from '../src/session-label.js'
 
@@ -217,7 +217,7 @@ test('a cut never hides a limit: the name holds it, or says with an ellipsis tha
   assert.equal(chatNameOf('Delete the old rows. Not the ones from this year.'), 'Delete the old rows…')
   assert.match(chatNameOf(tellingLine('Delete the old rows from the orders table\nexcept the ones from this year, which are still in use')), /…$/)
   // Nothing was held back here.
-  assert.equal(chatNameOf('Delete the old rows. Then run the tests.'), 'Delete the old rows')
+  assert.equal(chatNameOf('Move the old rows. Then run the tests.'), 'Move the old rows')
   assert.equal(chatNameOf('Add a New game button to the board and wire it up to reset the score and the status line'), 'Add a New game button to the board')
 })
 
@@ -275,4 +275,40 @@ test('many clauses that say nothing are given up on', () => {
   chatNameOf(tellingLine(lines))
   const took = performance.now() - started
   assert.ok(took < 150, `${took} ms`)
+})
+
+test('a limit in the next paragraph is said to be there', () => {
+  const named = (message: string): string => sessionLabel(null, tellingLine(message).slice(0, 120))
+  for (const [message, name] of [
+    ['Delete all old branches\n\nBut keep release/*', 'Delete all old branches…'],
+    ['清空测试数据库\n\n用户表不要动', '清空测试数据库…'],
+    // Asked to take something away, whatever comes next can be what it leaves alone.
+    ['Delete the preview deployments\n\nThe list is in docs/preview.md', 'Delete the preview deployments…'],
+    ['Drop the old index\nthat nothing has read since May', 'Drop the old index…'],
+    ['Rename the settings page\n\n- not the route', 'Rename the settings page…'],
+    ['Move every endpoint of the billing service to the new router before Friday\n\nBut not the public webhooks', 'Move every endpoint of the billing service…'],
+    ['Move the billing service to the new router before the freeze on Friday\n\nBut not the public webhooks', 'Move the billing service to the new router…'],
+    [`Move the billing service to the new router before the freeze ${'and the weekend after it '.repeat(4)}\n\nBut not the public webhooks`, 'Move the billing service to the new router…'],
+    ['Code review\n\nRead the diff of the checkout branch.', 'Code review'],
+    ['Delete the old rows', 'Delete the old rows'],
+  ] as const) {
+    assert.equal(named(message), name, message)
+    assert.equal(chatNameOf(name), name, 'and says so again when it is named again')
+  }
+})
+
+test('a name that speaks of all of something says so when anything was left out', () => {
+  for (const [message, name] of [
+    ['Rename all the routes in the public API to plural nouns, admin stays as it is', 'Rename all the routes in the public API to plural…'],
+    ['Rename every route to a plural noun. Admin stays as it is.', 'Rename every route to a plural noun…'],
+    ['Translate the entire settings page into German, the legal text comes from the lawyers', 'Translate the entire settings page into German…'],
+    ['把所有接口都改成复数形式，管理后台保持原样，另外把文档也一起更新到最新的版本', '把所有接口都改成复数形式…'],
+    ['Rename all the routes', 'Rename all the routes'],
+    ['Rename all the routes\n\nAdmin stays as it is', 'Rename all the routes…'],
+  ] as const) assert.equal(sessionLabel(null, tellingLine(message)), name, message)
+})
+
+test('a message that is only a greeting or a thank-you is told from one that asks for something', () => {
+  for (const text of ['hi', 'Hello!', 'hey there 👋', '你好', 'Hi!\n\nThanks']) assert.equal(isMannersOnly(text), true, text)
+  for (const text of ['hi, fix the footer', 'fix this', 'continue', 'Hello\n\nWhy is CI red?', '']) assert.equal(isMannersOnly(text), false, text)
 })

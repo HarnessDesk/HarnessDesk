@@ -49,8 +49,8 @@ const lineOf = (raw: string | null | undefined): string => {
 const givenName = (title: string | null | undefined, preview: string | null | undefined): string => {
   const titled = lineOf(title), said = lineOf(preview)
   if (!titled || !said) return titled
-  const one = titled.toLocaleLowerCase(), two = said.toLocaleLowerCase(), begun = one.replace(/\s*(?:…|\.\.\.)$/, '')
-  if (one === two || begun !== one && begun !== '' && two.startsWith(begun)) return ''
+  const end = /\s*(?:…|\.\.\.)$/, one = titled.toLocaleLowerCase(), two = said.toLocaleLowerCase().replace(end, ''), begun = one.replace(end, '')
+  if (begun === two || begun !== one && begun !== '' && two.startsWith(begun)) return ''
   return titled.length > CHAT_NAME_WIDTH && (one.startsWith(two) || two.startsWith(one)) ? '' : titled
 }
 
