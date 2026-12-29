@@ -1,6 +1,6 @@
 import { pendingFlowCards, seatsBlockedByHand } from '@harnessdesk/client/views'
 import { QuietRuns, type QuietRunClock } from './quiet-runs.js'
-import { cutTurn, LATE_HELD, QUIT_HELD } from './cut-turn.js'
+import { cutTurn, LATE_HELD, QUIT_HELD, UNWRITTEN_HELD } from './cut-turn.js'
 import { ConsultAuthorityStore } from './consult-authority-store.js'
 import { LeadLifetime } from './lead/lifetime.js'
 import type { ComputerControl } from './computer-control.js'
@@ -1131,6 +1131,9 @@ type SeatPlace = {
   /** Limits narrow it (the ones a Seat is carried): its agent is told so as it opens, and answers none of its own requests. */
   readonly narrowed?: true
 }
+
+/** A waiting message that did not go because the disk would not let go of it (`#handOver`). */
+class UnwrittenReplyError extends Error {}
 
 /** One explicit Send now owns its row until it is tried or withdrawn. */
 type QueuedNow = { readonly id: string; ready: boolean }
@@ -5356,15 +5359,14 @@ export class Host {
   /**
    * Keeps on disk what waits in a queue, at each change of it, so that a crash loses none: for most messages one write as
    * they are queued and one as they go. Only the person's own replies: dispatch admissions belong to the process that gave
-   * them. One already with the agent may have arrived, so it is taken off before it is handed over (`#handedOver`), and a
-   * crash after that cannot send it again.
+   * them. One already with the agent may have arrived, so it is taken off before it is handed over (`#handOver`), and a
+   * crash after that cannot send it again. Answers whether the disk now holds what this says.
    */
-  #saveReplies(record: SessionRecord): void {
-    if (this.#disposed) return
+  #saveReplies(record: SessionRecord): boolean {
+    if (this.#disposed) return false
     const { byReplies: _, ...queue } = record.queue, saved = this.#savedReplies.get(record)
     const messages = queue.messages.flatMap((message): QueuedMessage[] =>
-      !message.person || message.fixed || this.registry.queuedAdmission(record, message.id) ||
-        (message.state === 'sending' && this.#handedOver.has(message.id)) ? [] : [{ ...message, state: 'queued' }])
+      !this.#keepsReply(record, message) || (message.state === 'sending' && this.#handedOver.has(message.id)) ? [] : [{ ...message, state: 'queued' }])
     const held = messages.flatMap(({ id }) => {
       const hold = this.registry.queuedHold(record, id)
       return hold ? [{ id, ...(hold.sender === undefined ? {} : { sender: hold.sender }) }] : []
@@ -5375,15 +5377,35 @@ export class Host {
     // `rev` stands for the words and what they carry: it counts every change of them.
     const now = messages.length === 0 ? undefined
       : JSON.stringify([kept.status, kept.reason, kept.unconfirmedSend, held, messages.map(one => [one.id, one.rev, one.sendAt, one.held])])
-    if (now === saved) return
+    if (now === saved) return true
     try {
       this.#sessionIndex.saveReplies(record.runtime, record.session.id, kept, held)
       if (now === undefined) this.#savedReplies.delete(record)
       else this.#savedReplies.set(record, now)
+      return true
     } catch {
       this.#savedReplies.set(record, '')
       this.#logger.warn('a waiting reply could not be saved')
+      return false
     }
+  }
+
+  #keepsReply(record: SessionRecord, message: QueuedMessage): boolean {
+    return message.person === true && !message.fixed && !this.registry.queuedAdmission(record, message.id)
+  }
+
+  /**
+   * The last thing before a waiting message goes to the agent: it is taken off the disk. Where the disk refuses, it does not
+   * go, because the next start would send it a second time. The caller puts it back and holds the queue (`#holdUnwritten`).
+   */
+  #handOver(record: SessionRecord, message: QueuedMessage): void {
+    this.#handedOver.add(message.id)
+    if (!this.#saveReplies(record) && this.#keepsReply(record, message)) throw new UnwrittenReplyError(UNWRITTEN_HELD)
+  }
+
+  /** Holds the whole queue, one with only messages for later too: the person sees why, and says when to try again. */
+  #holdUnwritten(record: SessionRecord): void {
+    if (!record.queue.unconfirmedSend) record.queue = { messages: record.queue.messages, status: 'paused', reason: UNWRITTEN_HELD }
   }
 
   /**
@@ -15125,8 +15147,9 @@ export class Host {
         ...summary, status: { type: 'notLoaded' }, turns: [], itemsLoaded: false,
       }, null))
       if (record && record.queue.messages.length === 0 && record.queue.status === 'waiting') {
-        record.queue = queue
+        // First what a device's message is held to: the queue is written as it is put back, and never without it.
         this.registry.holdRestored(record, held)
+        record.queue = queue
         const now = Date.now(), due = queue.messages.find(message => isDueQueued(message, now))
         if (due && queue.status === 'waiting') this.registry.pauseQueue(record, due.sendAt === undefined ? QUIT_HELD : LATE_HELD)
       }
@@ -15544,9 +15567,8 @@ export class Host {
         const steer = async () => {
           if (held()) throw new Error(STOPPED_TURN)
           this.registry.queuedHold(record, id)?.(true)
+          this.#handOver(record, sending)
           dispatched = true
-          this.#handedOver.add(id)
-          this.#saveReplies(record)
           await live.steer(sending.input, { joinOnly: true })
           steered = true
         }
@@ -15557,6 +15579,11 @@ export class Host {
       this.#restoreWaitingReply(record, id)
       if (dispatched && !steerRejection(error)) {
         this.#holdUnconfirmedReply(record, id, error)
+        throw error
+      }
+      if (error instanceof UnwrittenReplyError) {
+        this.#holdUnwritten(record)
+        this.#pushQueue(record)
         throw error
       }
       if (heldByStop && !held() && !this.#turnInFlight(record) && record.queue.messages.some((message) => message.id === id)) {
@@ -15696,13 +15723,17 @@ export class Host {
             return
           }
           this.registry.queuedHold(record, sending.id)?.()
-          const handoff = this.#beginSegmentSend(record, current, scope)
+          const goes = (): string | undefined => {
+            const handoff = this.#beginSegmentSend(record, current, scope)
+            this.#handOver(record, sending)
+            return handoff
+          }
+          // The first message after a switch of agents carries the packet: that it goes is written with it, or neither is.
+          const handoff = scope ? this.#sessionIndex.together(goes) : goes()
           admit?.dispatchStarted?.()
           const pending = this.#markSendPending(record, true)
           releaseSend = pending.release
           sendStarted = true
-          this.#handedOver.add(sending.id)
-          this.#saveReplies(record)
           const turn = await this.#sendWithPersonMarker(record, current, sending.input, this.registry.queuedPersonSeat(record, sending.id) ?? null, handoff)
           accepted = turn
           pending.accepted(turn)
@@ -15768,7 +15799,8 @@ export class Host {
           return
         }
         if (explicit) explicitRefusal = describeError(error)
-        else if (!stopped()) this.registry.pauseQueue(record, describeError(error))
+        if (error instanceof UnwrittenReplyError) this.#holdUnwritten(record)
+        else if (!explicit && !stopped()) this.registry.pauseQueue(record, describeError(error))
         this.#pushQueue(record)
         this.#queuedDeliveryNotice(record, describeError(error))
       } finally {

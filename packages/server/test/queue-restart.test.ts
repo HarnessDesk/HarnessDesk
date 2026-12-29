@@ -212,17 +212,103 @@ test('a crash after a message was picked up, and before the agent had it, keeps 
   assert.deepEqual([next.queue()?.status, next.queue()?.reason, next.waits(), next.sent], ['paused', LATE, ['at its time'], []])
 })
 
+/** The home's disk refuses what waits in a chat, as a full one or a locked database does, until it is `let` again. */
+const refusing = (one: Harness): { let: () => void } => {
+  const database = new DatabaseSync(join(one.stateDir, 'sessions.sqlite'))
+  database.exec('ALTER TABLE paused_replies RENAME TO away')
+  return { let: () => { database.exec('ALTER TABLE away RENAME TO paused_replies'); database.close() } }
+}
+const UNWRITTEN = 'HarnessDesk could not write to the disk.'
+
 test('what could not be written at once is written as the desk quits', async t => {
   const first = await desk(t)
-  const sendAt = Date.now() + HOUR, gone = await first.later('sent early', sendAt)
-  const database = new DatabaseSync(join(first.stateDir, 'sessions.sqlite'))
-  t.after(() => database.close())
-  database.exec('ALTER TABLE paused_replies RENAME TO away')
-  await first.now(gone)
+  const sendAt = Date.now() + HOUR, taken = await first.later('taken back', sendAt), disk = refusing(first)
+  await first.host.call('turn/queue/cancel', { ...first.address, id: taken })
   await first.later('for later', sendAt)
-  database.exec('ALTER TABLE away RENAME TO paused_replies')
-  assert.deepEqual((await afterCrash(t, crashed(first), first)).waits(), ['sent early'], 'neither change is on the disk yet')
+  disk.let()
+  assert.deepEqual((await afterCrash(t, crashed(first), first)).waits(), ['taken back'], 'neither change is on the disk yet')
   assert.deepEqual((await again(t, first)).waits(), ['for later'])
+})
+
+test('a message the disk would still hold does not go: it is held, and goes once when the person asks again', async t => {
+  const first = await desk(t)
+  const sendAt = Date.now() + HOUR, id = await first.later('only once', sendAt), before = first.queue()!.messages
+  const disk = refusing(first)
+  await first.now(id)
+  assert.deepEqual([first.sent, first.queue()?.status, first.queue()?.reason, first.queue()?.messages], [[], 'paused', UNWRITTEN, before])
+  // The home as it is now still has it with its time ahead. It never went, so there it goes once too.
+  disk.let()
+  assert.deepEqual((await afterCrash(t, crashed(first), first)).waits(), ['only once'])
+  await first.now(id)
+  assert.deepEqual([first.sent, first.queue()], [['only once'], undefined])
+  assert.deepEqual((await again(t, first)).waits(), [])
+})
+
+test('at its time too it does not go while the disk refuses, nor behind a turn', async t => {
+  for (const timed of [true, false]) {
+    const first = await desk(t), sendAt = Date.now() + HOUR
+    if (timed) await first.later('waits', sendAt)
+    else { first.does.work = true; await first.say('first turn'); await first.say('waits') }
+    const disk = refusing(first), sent = [...first.sent]
+    if (timed) { clockAt(t, sendAt); await looks(first) } else first.live().finish()
+    await until(() => first.queue()?.status === 'paused' || first.sent.length > sent.length)
+    assert.deepEqual([first.sent, first.queue()?.reason, first.waits()], [sent, UNWRITTEN, ['waits']], timed ? 'timed' : 'behind a turn')
+    disk.let()
+  }
+})
+
+test('added to a running turn while the disk refuses, a message stays where it was, held', async t => {
+  const first = await desk(t), added: string[] = []
+  first.does.work = true
+  await first.say('first turn')
+  const id = await first.later('into the turn', Date.now() + HOUR), before = first.queue()!.messages
+  const live = first.live(), steer = live.steer.bind(live), disk = refusing(first)
+  live.steer = (input, ...rest) => { added.push(wordsOf(input)); return steer(input, ...rest) }
+  await assert.rejects(first.now(id), new RegExp(UNWRITTEN))
+  assert.deepEqual([added, first.queue()?.status, first.queue()?.reason, first.queue()?.messages], [[], 'paused', UNWRITTEN, before])
+  disk.let()
+  await first.now(id)
+  assert.deepEqual([added, first.queue()], [['into the turn'], undefined])
+})
+
+test('a device\'s message is still held to it when a write fails as the desk starts', async t => {
+  const first = await desk(t), sendAt = Date.now() + HOUR, id = await first.later('from the phone', sendAt)
+  first.host.registry.holdQueued(first.record(), Object.assign(() => {}, { sender: 'phone-1' }), id)
+  await first.end()
+  const save = SessionIndex.prototype.saveReplies
+  t.after(() => { SessionIndex.prototype.saveReplies = save })
+  let writes = 0
+  SessionIndex.prototype.saveReplies = function (...args) { writes += 1; if (writes > 1) throw new Error('disk full'); return save.apply(this, args) }
+  const second = await desk(t, first.stateDir, String(first.address.sessionId)), home = crashed(second)
+  SessionIndex.prototype.saveReplies = save
+  const third = await afterCrash(t, home, second)
+  clockAt(t, sendAt)
+  await looks(third)
+  await until(() => third.queue()?.status === 'paused' || third.sent.length > 0)
+  assert.deepEqual([third.sent, third.waits()], [[], ['from the phone']])
+})
+
+test('a large picture is written once, beside its queue, and goes with its message', async t => {
+  const first = await desk(t), at = Date.now() + HOUR
+  const large = (letter: string): UserContent => ({ type: 'image', url: `data:image/png;base64,${letter.repeat(200_000)}`, name: `${letter}.png` })
+  const one = await first.later('one', at, [large('A')]), two = await first.later('two', at + 1, [large('B'), large('C')])
+  const before = first.queue(), database = new DatabaseSync(join(first.stateDir, 'sessions.sqlite'), { readOnly: true })
+  t.after(() => database.close())
+  const pictures = () => database.prepare('SELECT rowid, key FROM paused_pictures ORDER BY rowid').all().map(row => String(row['key']))
+  const row = () => String(database.prepare('SELECT queue FROM paused_replies').get()?.['queue'])
+  assert.equal(pictures().length, 3)
+  assert.ok(row().length < 2_000, 'the queue itself stays small')
+  // A version that keeps pictures in the queue must not take this one for its own, and send a picture that is not there.
+  assert.equal(JSON.parse(row()).status, undefined)
+  const kept = pictures()
+  await first.host.call('turn/queue/move', { ...first.address, id: two, to: 0 })
+  assert.deepEqual(pictures(), kept, 'a move writes no picture again')
+  await first.host.call('turn/queue/move', { ...first.address, id: one, to: 0 })
+  assert.deepEqual((await afterCrash(t, crashed(first), first)).queue(), before)
+  await first.host.call('turn/queue/cancel', { ...first.address, id: two })
+  assert.equal(pictures().length, 1)
+  await first.now(one)
+  assert.equal(pictures().length, 0)
 })
 
 for (const [what, failure] of [['the agent refused', Object.assign(new Error('Out of allowance.'), { code: 429 })], ['nobody can say arrived', new Error('The line broke.')]] as const) {
