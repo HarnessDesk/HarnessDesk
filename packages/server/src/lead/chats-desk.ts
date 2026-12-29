@@ -198,6 +198,7 @@ export class LeadDeskChats {
     for (const one of this.#rooms.values()) if (await one.recovers(id)) return true
     return false
   }
+  workingTitle(id: string): string | null { return (this.#holding(id) ?? this.#selected).workingTitle(id) }
   workState(id: string): ReturnType<LeadChats['workState']> { return (this.#holding(id) ?? this.#selected).workState(id) }
   liveHeld(include?: (id: string) => boolean): number { return [...this.#rooms.values()].reduce((sum, room) => sum + room.liveHeld(include), 0) }
   get effectsQueued(): boolean { return this.#selected.effectsQueued }
@@ -207,7 +208,7 @@ export class LeadDeskChats {
   readonly incidents = {
     waiting: (id: string): boolean => [...this.#rooms.values()].some(room => room.incidents?.waiting(id)),
     stop: async (id: string): Promise<boolean> => (await Promise.all([...this.#rooms.values()].map(room => room.incidents?.stop(id) ?? false))).some(Boolean),
-    cancel: (): void => { for (const room of this.#rooms.values()) room.incidents?.cancel() },
+    cancel: (heldToo = false): void => { for (const room of this.#rooms.values()) room.incidents?.cancel(heldToo) },
     idle: async (): Promise<void> => { await Promise.all([...this.#rooms.values()].map(room => room.incidents?.idle())) },
   }
   async idle(retries = true): Promise<void> { await this.#ready.catch(() => {}); await Promise.all([...this.#rooms.values()].map(room => room.idle(retries))) }

@@ -436,6 +436,26 @@ export type LeadName = 'dex' | 'lex'
 const LEAD_DISPLAY_NAMES: Readonly<Record<LeadName, string>> = { dex: 'Dex', lex: 'Lex' }
 /** The name the person picked, as both the receiving model and the transcript read it. */
 export const leadDisplayName = (name: LeadName): string => LEAD_DISPLAY_NAMES[name]
+/** How a stop reads after the name of what stopped. */
+const LEAD_STOP_ENDS = {
+  cancelled: 'was stopped.',
+  budget: 'was stopped at its spending allowance.',
+  rounds: 'was stopped at its round allowance.',
+  'unknown-spend': 'was stopped because HarnessDesk could not verify that it could continue.',
+  'connection-lost': 'was stopped when the connection to the workers was lost.',
+  recovery: "was stopped because its work couldn't be recovered.",
+  error: 'was stopped by an error.',
+  deadline: 'was stopped at its deadline.',
+} as const satisfies Record<LeadStopReason, string>
+/** Whether there is a goal to speak of: a plan the person agreed to, or a pull request the Lead follows. */
+export const leadHasGoal = (thread: { readonly contract?: unknown; readonly pr?: unknown }): boolean => !!thread.contract || !!thread.pr
+/**
+ * The line that says what stopped, and why when the person did not do it. Before a plan is agreed there is no goal, so
+ * it is the Lead that was stopped, by its name. `safeguard`: the spending stop was the desk's own ceiling.
+ */
+export const leadStopLine = (thread: { readonly name: LeadName; readonly contract?: unknown; readonly pr?: unknown },
+  reason: LeadStopReason, safeguard = false): string =>
+  `${leadHasGoal(thread) ? 'This goal' : leadDisplayName(thread.name)} ${reason === 'budget' && safeguard ? 'was stopped by a spending safeguard.' : LEAD_STOP_ENDS[reason]}`
 
 /** Who directs one ordinary chat the Lead has written to. */
 export type LeadChatHolder = 'lead' | 'person'

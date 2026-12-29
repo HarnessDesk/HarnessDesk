@@ -26,7 +26,6 @@ A hard reset to a commit that held an `.env` replaced the person's own ignored `
 
 ---
 
-
 ## One undrawable thing costs one thing — 2026-12-28
 
 One answer with a link the window could not draw made all of it blank: the chat,
@@ -77,6 +76,72 @@ error catches it. In its place stand one sentence and one button.
 
 Rule: a new place where a person would see a whole thing missing gets
 `FaultBoundary`; no screen catches errors of its own.
+
+---
+
+## A stop says what stopped, and what goes on — 2026-12-28
+
+Stopped while it wrote a reply, the Lead ended and a chat it had started went on
+and spent. The page said "This goal was stopped.", with no plan agreed and no word
+of the chat (#2982).
+
+- **No goal, no word of one.** Before a plan is agreed or a pull request followed,
+  the line reads "Dex was stopped.", by the name in the settings. The live line and
+  the one kept in the thread come from one function, `leadStopLine`.
+- **One name for what is stopped.** The wait that offers Stop, its button, the
+  question and the thread's line all say "this goal" when there is one, and the
+  Lead's name when there is none.
+- **Stop leaves the chats, and says so.** The person may want them to finish. After
+  a stop the page names each chat still at work, with Open and Stop, and the stop
+  question names them too. Rejected: stopping them with the Lead, which ends work
+  nobody asked to end, and a choice in the question, since a reply stops with none.
+- **Every chat the Lead directs, started by it or only written to.** The chat control
+  record knows them; a work item holds only those it started. The words are "a chat
+  Dex directs", true of both.
+- **The conversation answers, not the work item.** An item can wait on the person,
+  be closed or have a newer attempt while its chat still works. The host asks each
+  chat whether its turn or its sub-agents run. Its Stop is the chat's own and reaches
+  both. An agent that died or let go of a chat ends it here too.
+- **What a stop left is marked until it ends.** The host notes the chats at work as
+  the stop lands, in the work ledger, so the notice outlives the person's next
+  message, a second window and a page opened later. A chat leaves the note when it
+  ends, when the person takes it over, or when the Lead writes to it again: it is
+  then in hand, not left over. Rejected: showing it only while the thread is stopped,
+  since the next message hid a chat that worked on.
+- **The turn is what is left over, not the chat.** The host notes the turn each chat
+  was in as the stop landed. A message of the Lead's already on its way then counts
+  too, once it works. A turn somebody starts in that chat afterward is theirs, also
+  while the thread is still stopped. A turn no message opened, such as a compaction,
+  in a chat that had finished before the stop is nothing the stop left.
+- **A chat the person took over is not listed.** It is theirs, and its Stop is in its
+  own composer.
+- **After a person's stop, the Lead's own waits for the person.** They come back by
+  writing, by Resume, or by a yes on a card in the thread. A reminder, a repeat, a
+  trigger or a schedule says its own piece and releases nothing, and the desk's yes to
+  a repeat approved earlier is not the person's. Until then no check-back goes and
+  the end of a chat the stop left wakes nobody. A held check-back reads "Waits for
+  you", since its time has passed.
+- **The desk sends no chat on in the Lead's name either.** After a failed connection
+  or a limit it would write "Continue from where you stopped." Asking only whether the
+  thread is stopped was not enough: a reminder or a schedule opens it, and the person
+  is still not back.
+- **The failure is kept, only the sending waits.** Dropping it left the chat lying: with
+  the person back, nobody continued it and nobody asked. The time away uses up neither
+  its wait nor a try. Back again, they get the ordinary rule, continue or ask, counted
+  from then, and not for a chat that has worked since, or was stopped, taken over or
+  archived. Rejected: asking during the hold, since the question would wake the Lead.
+- **Released check-backs come as one wake, and none is lost.** Each on its own is a
+  model request. One wake names them all, in the order they came due. Of several
+  check-backs on one item the latest stands for the others. Rejected: only the latest
+  of all, which dropped looks at other work, and a word for the person among them.
+- **The desk asks no other agent by itself after a stop.** An opinion on finished work
+  spends the person's allowance. Files are still compared and approved checks still
+  run; the line says why nobody was asked, and Check it asks.
+- **A stop at an allowance is not a person's stop.** A thread stopped there, or closed
+  in any other way, takes a check-back as before.
+
+**Rule:** after Stop, the page names whatever still works until it ends, and nothing
+the Lead set for itself starts it again until the person is back.
 
 ---
 
@@ -12934,3 +12999,28 @@ Agents on Windows write a link the way the system writes the path: `C:\work\demo
 - **The sanitizer is told the chat's folder, and only a drive folder changes anything.** A drive letter followed by one slash or backslash, or a relative path with backslashes, is read by the same rule as every other file link and rewritten: a drive path to a local `file:` URL, a relative one with slashes. No drive letter stays in the page as a scheme, and the click handlers need no second rule. A `file:` address is left as written and read as one, backslashes and all, and a result that would begin with a drive letter is refused. A link the sanitizer cannot read is stripped, never an error: it runs while a chat is drawn. `c:name`, `c://host`, a server path and a path from the drive's root stay stripped.
 - **Rejected:** allowing a one-letter scheme in the list of safe addresses, which lets through anything spelled like one on every platform; and teaching each click handler the Windows spellings, which leaves three places to keep in step.
 
+## Board-only is said by its chip and its switch — 2026-12-28
+
+Issue #2969, the owner's call. In a split Chat the message box floats over the
+open pages, and a standing line above it, saying agents could not message each
+other and the person still could, covered more of them. The box keeps floating
+and the line is gone, from the plain Chat too. The **Board-only** chip in the
+box and the switch in Send to still say it, each with its title, and the box and
+Send stay open to the person. This replaces the messaging notice in “Team runs
+use plain words and Wrap starts from the result”.
+
+## An answer takes a press once it has stood where it is — 2026-12-28
+
+A request for approval comes up by itself, above the box a person is typing in or in the place of the one they have just answered. A press meant for Send, or the second half of a double press, landed on Allow and allowed a command nobody had read (#2980). The keyboard was already guarded; one card, the Lead's question about working alone, guarded the pointer.
+
+- **The rule looks at the card, not at why it changed** (`design/ui/answer-press.ts`): which answers and fields it holds, what each says, where each stands, and whether a press there would reach it. When any of that is not what it was, the card takes no pointer press for 600 ms. The first form counted per request and, in a list, per place from the top. It missed that "Deny with a reason…" leaves when pressed and "Always allow" slides under the same double press, and that the Lead's dock is fixed at its bottom, so the upper worker request drops into the lower one's place. A list of causes would miss the next one.
+- **Turned on or off is the answer's own change.** Nothing moved, so only that answer's time starts over. With a file attached, the first pick of a question turns Send on; holding the whole card lost a quick second pick without a word, and Send then went without it. A disabled button takes no pointer, so no hit test is asked of it.
+- **A menu that opens under the pointer waits too.** At the bottom of a window "Other agent…" opens over its own link, and the second half of a double press sent the work to an agent nobody chose. `ContextMenu` takes a `request` for this, and its rows wait from each opening. The link only opens the menu, so it is free.
+- **Counted from a painted frame, on the monotonic clock.** Drawn is not seen: with the page busy, a card could be a second old on its first frame. A press is timed by its own event, not by when the page handles it. A clock set back must not leave the buttons dead.
+- **Judged as it goes down.** What a press itself moves does not count against it. A click with no press of its own (`detail` above 0 and no mouse-down) is judged by when it came, never by an old press.
+- **A press that is not taken changes nothing.** The mouse-down is prevented, or the focus would move onto Allow and the next space bar would give it; and it is not the deliberate press that ends the typed-through guard, or the sentence still being typed would answer. Nothing is disabled or restyled, so nothing flickers.
+- **A press with no place on the screen is taken at once** (`detail === 0`: the keyboard, a screen reader).
+- **Every approval has it** through `ApprovalDialog` and `DecisionCard`, so a screen has nothing to remember, and `DecisionNotice` does the same. The Lead's question uses it instead of its own copy. A Flow step's answers, merge back's line, an Overview row and the browser hand-off bar use the hook.
+- **Declining and Cancel wait like allowing.** They answer too, and so do a question's choices. What only opens something to read or a question of its own does not answer and does not wait.
+- **What it costs.** An answer that keeps moving takes no press until it holds still: the Lead's result card in its thread, while something under it is still arriving. A card that holds still beside or below streaming words is not held up. The cards are looked at ten times a second; ten of them measured about 3 ms of work a second and no extra layout.
+- **Not covered:** the Lead's quick replies, and composer lines that are not one of the questions above (taking a chat over or handing it back, for one).

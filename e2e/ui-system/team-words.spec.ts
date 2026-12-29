@@ -25,8 +25,8 @@ for (const theme of ['light', 'dark']) for (const scene of ['run', 'wrap'] as co
         await expect(page.getByRole('button', { name: /Pick up a task/ })).toBeVisible()
         await expect(page.getByRole('button', { name: /Check who is editing these files/ })).toBeVisible()
         await expect(page.locator('[data-testid="turn-work"]')).not.toHaveAttribute('data-trouble')
-        await expect(page.locator('[data-slot="room-composer-notice"]')).toContainText('Agents cannot message each other')
-        await expect(page.locator('[data-slot="room-composer-notice"]')).not.toContainText('Board-only is on')
+        await expect(page.locator('[data-slot="composer-chip"]').filter({ hasText: 'Board-only' })).toBeVisible()
+        await expect(page.locator('[data-slot="room-composer-notice"]')).toHaveCount(0)
       }
     }
     if (process.env.TEAM_WORDS_FRAMES) await page.screenshot({ path: `${process.env.TEAM_WORDS_FRAMES}/${scene}-${before ? 'before' : 'after'}-${theme}.png` })

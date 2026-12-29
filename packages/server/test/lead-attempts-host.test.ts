@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import test from 'node:test'
 import { leadChatHandleOf, leadWorkCards } from '@harnessdesk/lead'
+import type { LeadWorkBoard } from '@harnessdesk/protocol'
 import { rig, type Rig } from './fixtures/lead-attempts-rig.js'
 
 type Card = { id: string, stage: string, fact?: string, stoppedBy?: string }
@@ -402,4 +403,240 @@ test('#2145: a question stored before the starts rule keeps the old answer behav
   const started = await r.execute({ method: 'lead/chat/start', params: { text: 'Fix the stalled build' } })
   assert.match((started.value as { id?: string }).id ?? '', /./, JSON.stringify(started.value))
   assert.equal((started.value as { problem?: string }).problem, undefined)
+})
+
+test('#2982: the board names the chats the Lead started that still work, through a stop of the Lead, until each one ends', async t => {
+  const r = await rig(t), boards: LeadWorkBoard[] = []
+  t.after(r.host.addBroadcaster(note => { if (note.method === 'lead/work/changed') boards.push(note.params) }))
+  const start = async (text: string) => (await r.execute({ method: 'lead/chat/start', params: { text, cause: 'person' } })).value as { id: string; ledgerItem: string }
+  const read = async () => ((await r.host.call('lead/work/list', {})).running ?? []).map(chat => chat.id).sort()
+  const becomes = async (ids: readonly string[], why: string) => {
+    for (let tries = 0; tries < 100 && JSON.stringify(await read()) !== JSON.stringify([...ids].sort()); tries++) await new Promise(resolve => setTimeout(resolve, 20))
+    assert.deepEqual(await read(), [...ids].sort(), why)
+  }
+  await r.personWrites('Fix the retry status list, and draft the release notes')
+  assert.equal((await r.host.call('lead/work/list', {})).running, undefined, 'nothing works yet, so nothing is said')
+  const one = await start('Fix the retry status list'), two = await start('Draft the release notes')
+  await becomes([one.id, two.id], 'both chats are in a turn')
+  await r.host.call('lead/stop', { expectedRevision: r.journal.state.seq })
+  assert.equal(r.journal.state.phase, 'stopped')
+  await becomes([one.id, two.id], 'stopping the Lead stops no chat, and the board says so')
+  const named = (await r.host.call('lead/work/list', {})).running!
+  assert.ok(named.every(chat => chat.title.trim()), 'each has a name to show')
+  assert.deepEqual((await r.host.call('lead/work/list', {})).running, named, 'a window opened later reads the same')
+  assert.equal(((await r.host.call('workspace/read', {})).work as { running?: unknown } | undefined)?.running, undefined, 'the phone\'s board keeps the shape its contract has')
+  // Work the person closed says nothing about its chat: that one still works.
+  await r.host.call('lead/work/close', { id: two.ledgerItem, outcome: 'dropped' })
+  await becomes([one.id, two.id], 'closing the item does not end its chat')
+  // The person's own chat is not the Lead's to report; handed back, it is again.
+  await r.host.call('lead/chat/takeOver', { id: one.id })
+  await becomes([two.id], 'a chat the person took over is theirs')
+  assert.deepEqual(boards.at(-1)?.running?.map(chat => chat.id), [two.id], 'an open window is told at once')
+  await r.host.call('lead/chat/handBack', { id: one.id })
+  await becomes([one.id, two.id], 'handed back, it is the Lead\'s again')
+  const phase = r.journal.state.phase, said = r.journal.state.messages.length
+  await windowStop(r, two.id); await becomes([one.id], 'a stopped chat leaves')
+  assert.deepEqual(boards.at(-1)?.running?.map(chat => chat.id), [one.id])
+  await windowStop(r, one.id); await becomes([], 'and the last one takes the line with it')
+  assert.equal((await r.host.call('lead/work/list', {})).running, undefined)
+  await new Promise(resolve => setTimeout(resolve, 400))
+  assert.deepEqual([r.journal.state.phase, r.journal.state.messages.length], [phase, said], 'a chat that ends after the stop wakes nobody')
+  // After a restart nothing works until something is started again, and the board says that too.
+  await r.stop()
+  const again = await rig(t, { stateDir: r.stateDir, repo: r.repo, records: r.records })
+  assert.equal((await again.host.call('lead/work/list', {})).running, undefined)
+})
+
+/** What the board names as still at work, waited for: the desk reads the chats again a moment after each change. */
+const following = (r: Rig) => {
+  const running = async () => (await r.host.call('lead/work/list', {})).running ?? []
+  const becomes = async (ids: readonly string[], why: string) => {
+    const want = JSON.stringify([...ids].sort())
+    for (let tries = 0; tries < 100 && JSON.stringify((await running()).map(chat => chat.id).sort()) !== want; tries++) await new Promise(resolve => setTimeout(resolve, 20))
+    assert.deepEqual((await running()).map(chat => chat.id).sort(), [...ids].sort(), why)
+  }
+  const left = async () => (await running()).filter(chat => chat.left).map(chat => chat.id).sort()
+  const leaves = async (ids: readonly string[], why: string) => {
+    const want = JSON.stringify([...ids].sort())
+    for (let tries = 0; tries < 100 && JSON.stringify(await left()) !== want; tries++) await new Promise(resolve => setTimeout(resolve, 20))
+    assert.deepEqual(await left(), [...ids].sort(), why)
+  }
+  const start = async (text: string) => ((await r.execute({ method: 'lead/chat/start', params: { text, cause: 'person' } })).value as { id: string }).id
+  const stop = () => r.host.call('lead/stop', { expectedRevision: r.journal.state.seq })
+  return { running, becomes, leaves, start, stop }
+}
+const signal = () => { let resolve!: () => void; const promise = new Promise<void>(done => { resolve = done }); return { promise, resolve } }
+const outlast = (r: Rig, id: string) => r.runtime.emit({ type: 'session/status', sessionId: session(r, id).id, status: { type: 'idle', subagentsRunning: true } })
+
+test('#2982: a chat the Lead only wrote to is on the board while it works, though no work item holds it', async t => {
+  const r = await rig(t), { becomes, leaves, stop } = following(r)
+  await r.personWrites('Ask the chat I opened to run the suite')
+  const own = await r.host.call('session/create', { runtime: r.runtime.info.id, options: { cwd: r.project.path } })
+  const id = `${r.runtime.info.id}:${own.id}`
+  assert.equal((await r.execute({ method: 'lead/chat/send', params: { id, text: 'Run the suite', cause: 'person' } })).outcome, 'succeeded')
+  await becomes([id], 'the Lead directs it, and it works')
+  assert.deepEqual((await r.host.call('lead/work/list', {})).items, [], 'no work item stands for it')
+  await stop()
+  await leaves([id], 'the stop left it at work')
+  await r.host.call('lead/chat/takeOver', { id })
+  await becomes([], 'taken over, it is the person\'s')
+})
+
+test('#2982: a chat whose sub-agents outlast its turn stays on the board until they end, and its Stop reaches them', async t => {
+  const r = await rig(t), { becomes, start } = following(r)
+  await r.personWrites('Check the docs')
+  const id = await start('Check the docs'), chat = session(r, id)
+  await becomes([id], 'its own turn runs')
+  chat.finish('The helpers go on.'); outlast(r, id)
+  await new Promise(resolve => setTimeout(resolve, 400))
+  await becomes([id], 'its own turn is over and its sub-agents still work')
+  let reached = 0
+  chat.interrupt = async () => { reached++; r.runtime.emit({ type: 'session/status', sessionId: chat.id, status: { type: 'idle' } }) }
+  await windowStop(r, id)
+  assert.equal(reached, 1, 'the Stop is the chat\'s own, which ends its sub-agents')
+  await becomes([], 'they have ended')
+})
+
+test('#2982: a chat whose agent died or was let go leaves the board without anything else happening', async t => {
+  const r = await rig(t), { becomes, start } = following(r)
+  await r.personWrites('Check the docs, then the links')
+  const one = await start('Review the handbook'), two = await start('Repair broken links')
+  await becomes([one, two], 'both work')
+  const boards: LeadWorkBoard[] = []
+  t.after(r.host.addBroadcaster(note => { if (note.method === 'lead/work/changed') boards.push(note.params) }))
+  r.runtime.emit({ type: 'session/detached', sessionId: session(r, one).id })
+  await becomes([two], 'the agent let go of the first')
+  assert.deepEqual(boards.at(-1)?.running?.map(chat => chat.id), [two], 'an open window is told')
+  r.runtime.setHealth({ state: 'unavailable', reason: 'unknown', message: 'It stopped.' })
+  await becomes([], 'its agent died')
+  assert.equal(boards.at(-1)?.running, undefined)
+})
+
+test('#2982: what a stop left at work stays marked after the person writes again, until it ends or the Lead writes to it', async t => {
+  const r = await rig(t), { becomes, leaves, start, stop, running } = following(r)
+  await r.personWrites('Check the docs, the links and the pictures')
+  const docs = await start('Review the handbook'), links = await start('Repair broken links'), pictures = await start('Shrink every picture')
+  await becomes([docs, links, pictures], 'all three work')
+  await leaves([], 'nothing was stopped yet')
+  await stop()
+  // The person writes at once: what the stop left is read as the stop lands, not when the desk next looks.
+  await r.journal.beginGoal('goal-after-stop', Date.now()); await r.personWrites('Only the links now')
+  await leaves([docs, links, pictures], 'the new message changes nothing about them')
+  const fresh = await start('Draft a short summary')
+  await becomes([docs, links, pictures, fresh], 'the new chat works too')
+  await leaves([docs, links, pictures], 'a chat started since then is no leftover')
+  assert.equal((await r.execute({ method: 'lead/chat/send', params: { id: links, text: 'Go on with these', cause: 'person' } })).outcome, 'succeeded')
+  await leaves([docs, pictures], 'the Lead directs that one again')
+  assert.deepEqual(await running(), await running(), 'a window opened later reads the same')
+  await r.host.call('lead/chat/takeOver', { id: pictures })
+  await leaves([docs], 'the person has that one')
+  session(r, docs).finish('Done.')
+  await leaves([], 'the last one ended')
+  // The person goes on in that chat themselves: that is new work, not what the stop left.
+  await r.host.call('turn/send', { runtime: r.runtime.info.id, sessionId: session(r, docs).id, input: [{ type: 'text', text: 'And the index' }] } as never)
+  await becomes([docs, links, fresh], 'it works again')
+  await leaves([], 'and is no leftover')
+})
+
+test('#2982: only what worked as the stop landed is a leftover; a turn the person starts after it is theirs', async t => {
+  const r = await rig(t), { becomes, leaves, start, stop } = following(r)
+  const goesOn = (id: string) => r.host.call('turn/send', { runtime: r.runtime.info.id, sessionId: session(r, id).id, input: [{ type: 'text', text: 'And the index' }] } as never)
+  await r.personWrites('Check the handbook and the links')
+  const docs = await start('Review the handbook'), links = await start('Repair broken links')
+  session(r, docs).finish('Done.'); await becomes([links], 'one of them is over')
+  await stop()
+  await leaves([links], 'the stop left the other')
+  await goesOn(docs)
+  await becomes([docs, links], 'the person goes on in the finished one')
+  await leaves([links], 'that is theirs, though the Lead is still stopped')
+  // The other ends, and the person goes on there before the desk has looked again.
+  session(r, links).finish('Done.'); await goesOn(links)
+  await becomes([docs, links], 'both work')
+  await leaves([], 'a new turn is not the one the stop left')
+  await r.journal.beginGoal('goal-after-stop', Date.now()); await r.personWrites('Only the pictures now')
+  await new Promise(resolve => setTimeout(resolve, 400))
+  await leaves([], 'nor does the next message to the Lead make it one')
+})
+
+test('#2982: a message of the Lead\'s that was on its way as the stop landed is a leftover once it works', async t => {
+  const r = await rig(t), { becomes, leaves, start, stop } = following(r)
+  await r.personWrites('Check the handbook')
+  const docs = await start('Review the handbook'), chat = session(r, docs)
+  chat.finish('Done.'); await becomes([], 'it is idle')
+  // Handed to the agent, which has not taken it yet when the stop lands.
+  const send = chat.send.bind(chat), { promise: handed, resolve: hand } = signal(), { promise: taken, resolve: take } = signal()
+  chat.send = async (...args) => { hand(); await taken; return send(...args) }
+  const going = r.execute({ method: 'lead/chat/send', params: { id: docs, text: 'Check the index as well', cause: 'person' } })
+  await handed
+  await stop()
+  take(); await going.catch(() => {})
+  await becomes([docs], 'the message arrives after the stop')
+  await leaves([docs], 'and nobody but the Lead sent it')
+  chat.finish('Done.'); await leaves([], 'over')
+})
+
+test('#2982: a chat that had finished before the stop is no leftover when it tidies up after itself', async t => {
+  const r = await rig(t), { becomes, leaves, start, stop } = following(r)
+  await r.personWrites('Check the handbook')
+  const docs = await start('Review the handbook'), chat = session(r, docs)
+  chat.finish('Done.'); await becomes([], 'it had finished')
+  await stop()
+  // A turn no message opened, as a compaction or a review is.
+  r.runtime.emit({ type: 'turn/started', sessionId: chat.id, turn: { id: 'compaction-1' as never, items: [], status: 'inProgress', startedAt: Date.now() } })
+  await becomes([docs], 'it works again')
+  await leaves([], 'the stop left nothing at work in it')
+})
+
+test('#2982: a window that connects while the stop holds is not told of the chats the stop left, so no wake comes of it', async t => {
+  const r = await rig(t), { becomes, start, stop } = following(r)
+  const told = async () => (await r.host.leadChatActivities()).map(chat => chat.id).sort()
+  await r.personWrites('Check the handbook and the links')
+  const docs = await start('Review the handbook')
+  await becomes([docs], 'it works'); assert.deepEqual(await told(), [docs])
+  await stop()
+  await r.journal.beginGoal('goal-of-a-reminder', Date.now())
+  assert.deepEqual(await told(), [], 'a chat that waits for an answer now would wake the Lead that just started')
+  const fresh = await start('Draft a short summary')
+  assert.deepEqual(await told(), [fresh])
+  await r.personWrites('Go on')
+  assert.deepEqual(await told(), [docs, fresh].sort())
+})
+
+test('#2982: while the person\'s stop holds, the end of a chat it left wakes nobody, whatever else opened the thread', async t => {
+  const r = await rig(t), { becomes, start, stop } = following(r), told: string[] = []
+  t.after(r.host.addBroadcaster(note => { if (note.method === 'lead/chat/changed' && note.params.state === 'idle') told.push(note.params.id) }))
+  // News of chats is told in order, so the one waited for shows that those before it are settled.
+  const hears = async (id: string) => { for (let tries = 0; tries < 400 && !told.includes(id); tries++) await new Promise(resolve => setTimeout(resolve, 20)) }
+  await r.personWrites('Check the handbook and the links')
+  const docs = await start('Review the handbook'), links = await start('Repair broken links')
+  await becomes([docs, links], 'both work')
+  await stop()
+  // A reminder of the person's own opens the thread: it says its piece, and the person has still not written.
+  await r.journal.beginGoal('goal-of-a-reminder', Date.now())
+  await r.journal.appendMessage('wake-1', 'A reminder came due.', 'schedule', undefined, { kind: 'reminder', reminder: 'remind-1', text: 'send the notes' })
+  session(r, docs).finish('Done.'); await becomes([links], 'the first one ended')
+  const fresh = await start('Draft a short summary')
+  session(r, fresh).finish('Done.'); await hears(fresh)
+  assert.deepEqual(told, [fresh], 'the Lead hears of the chat it started since, and not of the one the stop left')
+  await r.personWrites('Go on')
+  session(r, links).finish('Done.'); await hears(links)
+  assert.deepEqual(told, [fresh, links], 'the person is back, and so is the Lead\'s look at its chats')
+})
+
+test('#2982: the desk keeps the Lead\'s due check-backs through a restart until the person writes, and loses none of them', async t => {
+  const r = await rig(t)
+  await r.personWrites('Watch the release'); await following(r).stop(); await r.stop()
+  const ago = (minutes: number) => Date.now() - minutes * 60_000
+  mkdirSync(`${r.stateDir}/lead`, { recursive: true })
+  writeFileSync(`${r.stateDir}/lead/work.json`, JSON.stringify({ version: 1, next: 1, nextReminder: 4, items: [], reminders: [30, 20, 10].map((minutes, at) =>
+    ({ id: `remind-${at + 1}`, text: `Look ${at + 1}`, for: 'lead', dueAt: ago(minutes), createdAt: ago(60), state: 'set' })) }))
+  const again = await rig(t, { stateDir: r.stateDir, repo: r.repo, records: r.records })
+  const read = async () => ((await again.host.call('lead/work/list', {})).reminders ?? []).map(entry => [entry.id, entry.state, entry.held ?? false]).sort()
+  await again.host.leadTick()
+  assert.deepEqual(await read(), [['remind-1', 'set', true], ['remind-2', 'set', true], ['remind-3', 'set', true]], 'each says that it waits for the person')
+  const phone = (await again.host.call('workspace/read', {})).work as { reminders?: object[] } | undefined
+  assert.ok(phone?.reminders?.every(entry => !('held' in entry)), 'the phone\'s board keeps the shape its contract has')
+  await again.journal.beginGoal('goal-after-restart', Date.now()); await again.personWrites('Go on')
+  await again.host.leadTick()
+  assert.deepEqual(await read(), [['remind-1', 'set', false], ['remind-2', 'set', false], ['remind-3', 'set', false]], 'no key here, so no wake can go: every one of them is still owed')
 })

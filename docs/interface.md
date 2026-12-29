@@ -1789,8 +1789,7 @@ A completed turn keeps its work summary in neutral ink even when a sub-step
 failed; the count remains visible and each step keeps its own result in details.
 Board tools use plain action labels (for example, **Pick up a task** and
 **Check who is editing these files**), with their tool identifiers inside the
-opened row. The messaging notice says **Agents cannot message each other.
-You still can.** An agent's own verdict, including “Committed”, stays verbatim.
+opened row. An agent's own verdict, including “Committed”, stays verbatim.
 
 Opening any step shows the command under a prompt mark, then what it printed;
 the sentence never has the command glued to it, because a sentence in monospace
@@ -2286,6 +2285,28 @@ Escape, Tab or a click outside leave it on the picker.
   carries its command and says nothing of the sandbox, escalation, permissions
   or full access); **Grant additional access?** is kept for a request that
   widens, or might widen, what the agent may do.
+- A request comes up by itself, and its answers can move, so **an answer takes no
+  press of the pointer until it has stood where it is for 0.6 seconds**, counted
+  from when it is on the screen. A press already on its way to what stood there,
+  the second half of a double press, or one that began before the answer did
+  answers nothing. The time starts over whenever the answers on a card are not
+  what they were a moment ago: the next request in the same place (one
+  conversation's card says how many wait, **1 of 2**), the reason field opened or
+  closed, an answer added, the row wrapped anew, a card above or below leaving or
+  coming, a scroll, and a dialog, tab or window over the card and gone again. An
+  answer that is only turned on or off starts its own time over and no other's, so
+  a second choice picked quickly is kept though the first turned **Send** on. A
+  menu that opens over the pointer (the usage limit's **Other agent…**) holds its
+  rows the same way. An answer that keeps moving takes no press until it holds
+  still. Nothing
+  is drawn differently or disabled; a press that is not taken moves no focus and
+  does not count as deliberate, so words still being typed answer nothing; the
+  next press works. The keyboard and a screen reader answer as before, and what
+  only opens something to read takes a press at once. The same holds for a
+  question's choices, Lead's decisions and waiting actions, a Flow step's answers,
+  the decision notices above the composer (usage limit, merge back, a removed
+  worktree), a comparison's answer, the Overview's answers and the browser
+  hand-off bar.
 - A tool confirmation reads **Run this tool?**, with the server, tool and
   arguments, and offers **Allow once** and **Decline**. A phone or browser
   can allow the call once when it can show the complete request. A tool
@@ -4131,7 +4152,7 @@ use the same compact identity and one trailing setting value, then open that
 member's existing option menu.
 Empty Board and Chat content keeps one quiet sentence in the reading column.
 The Board toolbar keeps **New job**; an empty Goal also offers **Start with a team** there.
-Board-only Chat keeps the consequence of its messaging mode on screen: agents cannot message each other, while claims and signals continue. Chat’s Send to menu changes the mode; refused messages are never queued for release.
+Board-only Chat marks its mode with a **Board-only** chip in the message box, whose title says agents cannot message each other. Chat’s Send to menu changes the mode, and its **Board-only** switch adds in its title that claims and signals continue. The person can always write there. No line stands above the box for it, in a split Chat or a plain one; refused messages are never queued for release.
 
 Work has no count; Chat's count reflects actual pending replies and held
 messages. Unchecked cards do not add to it. When done cards have no observed check,
@@ -4429,7 +4450,7 @@ checked and can add lines; it can't write a mark, take one off or remove a line.
 
 Lead is one ongoing conversation. Questions, explanations and clarifications receive ordinary replies; they do not require a plan. A simple task can run in one ordinary chat, using the desk's selected agent and saved session permissions. Lead can find, read, message and stop ordinary chats in its selected project. Their approvals remain with the person. Ordinary chats have their own session spend; the Lead allowance covers its replies and reviewed Flow runs. The limits popover explains that distinction.
 
-While an ordinary reply is in flight the composer offers Stop reply. A completed reply leaves no planning banner or invented goal. Formal reviewed work retains its plan and approval cards. A setup failure keeps the composer available and explains the needed change without Resume; a new message carries that failure back to Lead so it can adjust. Transient interruptions retain Resume. A delegated chat waiting for a provider reset remains working while the host tries at most two continues. Exhausted retries or a credit failure bring the existing structured ask: retry, move to an available agent, or stop. A chosen move retains the old chat and carries the original request and a bounded progress digest into the new one. Person-held chats stay untouched. Tracked ordinary chat state changes coalesce into a background check; results and decisions can return to the same Lead conversation, while unchanged work stays quiet.
+While an ordinary reply is in flight the composer offers Stop reply. With no agreed plan and no followed pull request the thread then says **Dex was stopped.**, by the Lead's name, and not that a goal was. A chat the Lead directs, one it started or only wrote to, goes on: over the composer the page names it, with **Open** and **Stop**, and counts several behind a list that opens. A chat works while its own turn or its sub-agents run, and **Stop** reaches both; it is busy until the chat has left the notice, and free again when the stop is refused or the chat still works some seconds later. The notice stays when the person writes again, then reading "still running from before the stop", and goes when the last of those chats ends. A chat the person took over, one the Lead has written to since the stop, or one where somebody started a new turn, is not in it. The Lead's own check-backs wait for the person after a stop and read **Waits for you** in place of a time; when the person writes, resumes or approves, they go out together in one wake, and of several on the same work the latest stands for the others. Until then the desk does not send on a chat that lost its connection or hit a limit. It keeps the failure, and with the person back it continues the chat or asks, by the ordinary rule and with the whole wait and every try still there; a chat that has worked since, or was stopped, taken over or archived, is let be. A finished chat's files and approved checks are still looked at, and no other agent is asked until the person chooses **Check it**. A completed reply leaves no planning banner or invented goal. Formal reviewed work retains its plan and approval cards. A setup failure keeps the composer available and explains the needed change without Resume; a new message carries that failure back to Lead so it can adjust. Transient interruptions retain Resume. A delegated chat waiting for a provider reset remains working while the host tries at most two continues. Exhausted retries or a credit failure bring the existing structured ask: retry, move to an available agent, or stop. A chosen move retains the old chat and carries the original request and a bounded progress digest into the new one. Person-held chats stay untouched. Tracked ordinary chat state changes coalesce into a background check; results and decisions can return to the same Lead conversation, while unchanged work stays quiet.
 
 After half an hour in which no window or phone was looked at, the next look shows a **While you were away** card when something finished, stopped or came to need the person in that span, a reminder fired, a note was kept in memory, or a setting was applied. When nothing did, there is no card, and the Lead, asked, says the same and names the span. A window counts as looked at only while the person touches it (for two minutes after) or brings it forward. **What happened?** is a top-bar tool on the Lead's page, shown once the thread has a message, and brings the last day's card into the thread in one click; it sits in the bar rather than in the rail, which a narrow window draws over the thread. While the desk reads, its icon turns to a spinner and its name to **Reading…**. The card and the recap list, each under its own heading, Needs you (the Lead's work and any Team or chat on the desk that came to need the person), Reminders, Stopped or stuck, Done (work and chats that finished), Kept in memory and Settings applied; each row opens what it names, a reminder the Lead's Work list at that reminder and a note or a setting its row in Settings › Lead. A scheduled morning summary also needs activity to report. It is on by default, at 7:30 AM; the desk makes the list itself, and the Lead adds words to it only while somebody is there or its agent may work without anybody. A recap opens whenever the person asks for one.
 
@@ -4559,8 +4580,10 @@ being reviewed waits for desk activity. A stopped run or a settled result that
 wasn't accepted parks with `lead-predecessor-unavailable`. A binding or reviewed
 revision that cannot be confirmed parks with `lead-predecessor-unverifiable`.
 Both explain what happened and ask the person to message the chosen Lead name
-to change the plan, or stop the goal. Both offer Stop goal through ConfirmDialog,
-which explains that files and worktrees are left as they are. Every other active
+to change the plan, or stop. Both offer Stop goal, or Stop and the Lead's name when
+no goal is agreed, through ConfirmDialog, which names the same thing, explains that
+files and worktrees are left as they are, and names a chat the Lead directs that
+goes on working, or counts several. Every other active
 goal phase has Stop in the composer's corner, with Send beside it when a message is typed. Stopping cancels only owned work. A finished goal, whether
 accepted, declined or stopped, leaves the thread ready for a new one. Neither wait offers Resume; sending a message
 continues with those instructions. A revised plan proposed in the refused-start

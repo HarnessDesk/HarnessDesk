@@ -21,7 +21,7 @@ export interface MergeBackView {
   readonly tone: 'neutral' | 'warning' | 'success'
   readonly message: string
   readonly detail?: string
-  readonly choices: readonly { readonly id: MergeBackChoiceId; readonly label: string; readonly primary?: boolean; readonly title?: string }[]
+  readonly choices: readonly { readonly id: MergeBackChoiceId; readonly label: string; readonly primary?: boolean; readonly title?: string; readonly opens?: boolean }[]
 }
 
 const plural = (count: number, one: string, many = `${one}s`): string => `${count} ${count === 1 ? one : many}`
@@ -48,7 +48,7 @@ export const mergeBackView = (state: WorktreeMergeState, merged?: Extract<Worktr
       choices: [
         { id: 'done', label: 'Done', primary: true },
         ...(merged.upToDate || merged.pushable === false ? [] : [{ id: 'push' as const, label: `Push ${merged.base}` }]),
-        { id: 'remove', label: 'Remove the worktree…' },
+        { id: 'remove', label: 'Remove the worktree…', opens: true },
       ],
     }
   }
@@ -66,7 +66,7 @@ export const mergeBackView = (state: WorktreeMergeState, merged?: Extract<Worktr
       ...(state.conflicts.length > 1 ? { detail: someFiles(state.conflicts) } : {}),
       choices: [
         { id: 'agent', label: 'Let the agent resolve it', primary: true },
-        { id: 'self', label: 'Resolve myself' },
+        { id: 'self', label: 'Resolve myself', opens: true },
         { id: 'abort', label: 'Abort merge' },
       ],
     }
@@ -83,7 +83,7 @@ export const mergeBackView = (state: WorktreeMergeState, merged?: Extract<Worktr
         : `${plural(state.uncommitted.length, 'file')} not committed.`,
       choices: [
         { id: 'commit', label: `Commit and merge to ${base}`, primary: true, title: `Ask the agent to write the commit, then merge into ${base} when its turn ends` },
-        { id: 'review', label: 'Review first', title: 'Open the Changes panel to read every uncommitted file before anything is committed' },
+        { id: 'review', label: 'Review first', opens: true, title: 'Open the Changes panel to read every uncommitted file before anything is committed' },
         state.merging ? { id: 'abort', label: 'Abort merge' } : { id: 'later', label: 'Not now' },
       ],
     }

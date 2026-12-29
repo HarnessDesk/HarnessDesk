@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { LEAD_REQUEST_FAILURE_TEXT, LEAD_STOP_RECORD, leadFailureRecord, parseLeadMessage, type LeadMessage } from '@harnessdesk/protocol'
+import { LEAD_REQUEST_FAILURE_TEXT, LEAD_STOP_RECORD, leadFailureRecord, leadStopLine, parseLeadMessage, type LeadMessage } from '@harnessdesk/protocol'
 import { leadPlacedMessages } from '../src/lead/projection.js'
 
 const line = (revision: number, role: LeadMessage['role'], text: string, under?: number): LeadMessage =>
@@ -39,4 +39,15 @@ test('the journal\'s message shape takes the proposal position; the kept lines s
     assert.doesNotMatch(text, /amount held|counts against this goal/, 'no ledger wording in a sentence a phone shows')
     assert.doesNotMatch(leadFailureRecord(text), /Try again|Sending a message|Settings ›/, text)
   }
+})
+
+test('#2982: a stop names the goal only when there was one; before that it names the Lead, live and kept alike', () => {
+  const dex = { name: 'dex', contract: null, pr: null } as const, goal = { ...dex, contract: {} }
+  assert.equal(leadStopLine(dex, 'cancelled'), 'Dex was stopped.')
+  assert.equal(leadStopLine({ ...dex, name: 'lex' }, 'cancelled'), 'Lex was stopped.')
+  assert.equal(leadStopLine(goal, 'cancelled'), 'This goal was stopped.')
+  assert.equal(leadStopLine({ ...dex, pr: {} }, 'cancelled'), 'This goal was stopped.', 'a followed pull request is a goal')
+  assert.equal(leadStopLine(dex, 'budget'), 'Dex was stopped at its spending allowance.')
+  assert.equal(leadStopLine(dex, 'budget', true), 'Dex was stopped by a spending safeguard.')
+  for (const reason of Object.keys(LEAD_STOP_RECORD) as (keyof typeof LEAD_STOP_RECORD)[]) assert.doesNotMatch(leadStopLine(dex, reason), /goal/, reason)
 })

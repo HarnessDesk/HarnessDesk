@@ -172,8 +172,8 @@ it.each(['light', 'dark'])('previews a missing plan without an inert action and 
     expect(box.textContent).toContain("The previous step's result wasn't accepted, so the next step can't start. Message Dex to change the plan, or stop this goal.")
     expect([...box.querySelectorAll('[data-slot="composer-notices"] button')].map(node => node.textContent)).toEqual(['Stop goal'])
     await act(async () => root.render(<StoreProvider store={previewStore()}><LeadFrame scene="predecessor-unverifiable" /></StoreProvider>))
-    expect(box.textContent).toContain("HarnessDesk can't confirm what the previous step produced, so the next step won't start. Message Dex to change the plan, or stop this goal.")
-    expect([...box.querySelectorAll('[data-slot="composer-notices"] button')].map(node => node.textContent)).toEqual(['Stop goal'])
+    expect(box.textContent).toContain("HarnessDesk can't confirm what the previous step produced, so the next step won't start. Message Dex to change the plan, or stop Dex.")
+    expect([...box.querySelectorAll('[data-slot="composer-notices"] button')].map(node => node.textContent)).toEqual(['Stop Dex'])
   } finally { act(() => root.unmount()); box.remove(); window.history.replaceState(null, '', url); document.body.removeAttribute('data-hd-dark-theme') }
 })
 
@@ -195,7 +195,7 @@ it.each(['light', 'dark'])('previews the one quiet line while the Lead plans, wh
   const url = window.location.href; window.history.replaceState(null, '', `?theme=${theme}`)
   const box = document.createElement('div'); document.body.append(box); const root = createRoot(box)
   const line = () => box.querySelector('[data-slot="lead-live-line"]')
-  const frame = (scene: 'planning' | 'running' | 'stopped') => act(async () => root.render(<StoreProvider store={previewStore()}><LeadFrame scene={scene} /></StoreProvider>))
+  const frame = (scene: 'planning' | 'running' | 'stopped' | 'stopped-chat' | 'stopped-left') => act(async () => root.render(<StoreProvider store={previewStore()}><LeadFrame scene={scene} /></StoreProvider>))
   try {
     await frame('planning')
     expect(box.querySelector('[data-slot="lead-working"]')?.textContent).toContain('Thinking')
@@ -211,6 +211,17 @@ it.each(['light', 'dark'])('previews the one quiet line while the Lead plans, wh
     await frame('stopped')
     expect(line()?.textContent).toBe('This goal was stopped.')
     expect(line()?.hasAttribute('data-settled')).toBe(true)
+    // Stopped before a plan, with a chat that goes on: its Stop takes the notice with it.
+    await frame('stopped-chat')
+    expect(line()?.textContent).toBe('Dex was stopped.')
+    const still = () => box.querySelector('[data-slot="lead-still-running"]')
+    expect(still()?.textContent).toContain('\u201cMake the empty state keyboard accessible\u201d is still running.')
+    await act(async () => still()!.querySelector<HTMLButtonElement>('button[aria-label^="Stop "]')!.click())
+    await act(async () => {})
+    expect(still()).toBeNull()
+    // The person wrote again: only the chat the stop left is named, not the one started since.
+    await frame('stopped-left')
+    expect(still()?.textContent).toContain('\u201cMake the empty state keyboard accessible\u201d is still running from before the stop.')
   } finally { act(() => root.unmount()); box.remove(); window.history.replaceState(null, '', url); document.body.removeAttribute('data-hd-dark-theme') }
 })
 

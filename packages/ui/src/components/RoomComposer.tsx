@@ -565,16 +565,16 @@ export const RoomComposer = ({
 
   /* One line under the text, and only when there is news. The order is the
      order a person would want it: what will not arrive at all, then what will
-     arrive late, then the state of the room. */
+     arrive late. */
   /**
    * The one line under the text, and only when there is news.
    *
    * A list read in order rather than a ladder of ternaries, because the order
    * *is* the design and a reader should be able to see it: what will not be
    * taken at all, then who is not here, then what will arrive but cannot act
-   * on it, then what will arrive late, then the state of the room. The first
-   * true one wins; everything else that is also true is a second sentence
-   * nobody asked for.
+   * on it, then what will arrive late. The first true one wins; everything
+   * else that is also true is a second sentence nobody asked for. Board-only
+   * has no line here: the chip in the box and the switch in Send to say it.
    */
   const notices: readonly (false | { readonly tone: 'warn' | 'muted'; readonly text: ReactNode; readonly queue?: boolean })[] = [
     !known && defaultAudience !== undefined && {
@@ -620,10 +620,6 @@ export const RoomComposer = ({
       text: queued.length === recipients.length
         ? `${queued.length} ${queued.length === 1 ? 'agent' : 'agents'} working · Sends after their ${queued.length === 1 ? 'turn' : 'turns'}`
         : `${queued.length} ${queued.length === 1 ? 'agent' : 'agents'} working · Their ${queued.length === 1 ? 'copy sends' : 'copies send'} after the ${queued.length === 1 ? 'turn' : 'turns'}. The rest send now.`,
-    },
-    !messaging && {
-      tone: 'muted',
-      text: 'Agents cannot message each other. You still can.',
     },
   ]
   const notice = notices.find((one) => one !== false) || null

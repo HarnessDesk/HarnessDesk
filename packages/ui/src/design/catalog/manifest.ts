@@ -942,6 +942,14 @@ export const CATALOG_EXPORT_EXEMPTIONS = [
     export: 'packages/ui/src/design/ui/popup-state.ts#useMenusOpen',
     reason: 'useMenusOpen subscribes to popup state without rendering; the registered InfoCard uses it to suppress previews while a menu is open.',
   },
+  {
+    export: 'packages/ui/src/design/ui/answer-press.ts#useAnswerPress',
+    reason: 'useAnswerPress judges presses without rendering; the registered ApprovalDialog, DecisionCard and Notices draw the answers it holds.',
+  },
+  {
+    export: 'packages/ui/src/design/ui/answer-press.ts#pressRefused',
+    reason: 'pressRefused answers whether a press was taken without rendering; the registered ApprovalDialog draws the card it was made on.',
+  },
 ] as const satisfies readonly { readonly export: string; readonly reason: string }[]
 
 const primitive = ([name, exampleId, purpose]: ModuleSeed): CatalogEntry => ({

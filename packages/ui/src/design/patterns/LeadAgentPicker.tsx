@@ -1,7 +1,6 @@
-import type { MouseEvent, ReactNode } from 'react'
+import type { ReactNode } from 'react'
 
 import { CaretIcon, KeyIcon } from '../../components/Icons'
-import { useMeantPress } from '../../lib/meant-press'
 import { Button } from '../ui/button'
 import { ComposerTrack } from './ComposerTrack'
 import { DecisionCard } from './DecisionCard'
@@ -61,12 +60,9 @@ export const LeadAwayAsk = ({ id, agent, label, busy = false, error, onAnswer }:
   readonly error?: string | null
   readonly onAnswer?: (allow: boolean) => void
 }) => {
-  // A press meant for what stood here a moment ago is not an answer. One from the keyboard has no such place.
-  const { meant } = useMeantPress(id)
-  const answer = (event: MouseEvent, allow: boolean) => { if (meant(event)) onAnswer?.(allow) }
-  return <DecisionCard heading={`Let ${agent} work when you're away?`} data-lead-away-question={id} actions={onAnswer && <>
-    <Button disabled={busy} aria-busy={busy} onClick={event => answer(event, true)}>{`Allow ${agent}`}</Button>
-    <Button variant="outline" disabled={busy} onClick={event => answer(event, false)}>Only when I write</Button>
+  return <DecisionCard heading={`Let ${agent} work when you're away?`} data-lead-away-question={id} request={id} actions={onAnswer && <>
+    <Button disabled={busy} aria-busy={busy} onClick={() => onAnswer(true)}>{`Allow ${agent}`}</Button>
+    <Button variant="outline" disabled={busy} onClick={() => onAnswer(false)}>Only when I write</Button>
   </>}>
     <Text as="p" role="prose">{`${label} can then check results and start the next step. It uses your ${agent} plan. Without it, what's running finishes and you still get notices.`}</Text>
     {error && <Text as="p" role="muted" tone="warning">{error}</Text>}

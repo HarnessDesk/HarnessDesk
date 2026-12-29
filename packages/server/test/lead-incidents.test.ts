@@ -11,7 +11,7 @@ const rig = async (t: TestContext) => {
   const { LeadChatIncidents } = await import('../src/lead/' + 'incidents.js')
   const home = await mkdtemp('/tmp/hd-incidents-'), file = join(home, 'incidents.json')
   let signedIn: Who = null
-  let now = 1000, allowed = true, busy = false, personRevision = 0, alone = true
+  let now = 1000, held = false, allowed = true, busy = false, personRevision = 0, alone = true
   let entered!: () => void
   const retryEntered = new Promise<void>(resolve => { entered = resolve })
   let retryHook: (() => Promise<void | 'not-started' | 'busy'>) | undefined, retryCurrent: (() => boolean) | undefined
@@ -23,12 +23,12 @@ const rig = async (t: TestContext) => {
   const before = JSON.stringify(state)
   const ports = { file, project: 'fixture-project', now: () => now, personRevision: () => personRevision,
     schedule: (run: () => void, delay: number) => { scheduled.set(run, now + delay); return () => { scheduled.delete(run) } },
-    problem: (reason: string) => { problems.push(reason) }, signedInAs: async () => signedIn, turns: () => turns, mayContinue: async () => alone, busy: () => busy, allowed: async () => allowed, retry: async (id: string, current: () => boolean, started: () => void) => { retryCurrent = current; retries.push(id); entered(); const result = await retryHook?.(); if (result !== 'not-started' && result !== 'busy' && current()) started(); return result },
+    problem: (reason: string) => { problems.push(reason) }, signedInAs: async () => signedIn, turns: () => turns, mayContinue: async () => alone, busy: () => busy, allowed: async () => allowed, held: () => held, retry: async (id: string, current: () => boolean, started: () => void) => { retryCurrent = current; retries.push(id); entered(); const result = await retryHook?.(); if (result !== 'not-started' && result !== 'busy' && current()) started(); return result },
     publish: async (incident: any) => { wakes.push(incident) } }
   let service = new LeadChatIncidents(ports)
   t.after(async () => { service.close(); await service.idle(); await rm(home, { recursive: true, force: true }) })
   return { retryEntered, answer: () => ++personRevision, get service() { return service }, retries, wakes, scheduled, state, before, file,
-    problems, stayAsleep: () => { alone = false }, revoke: () => { allowed = false }, allow: () => { allowed = true }, setBusy: (value: boolean) => { busy = value },
+    problems, hold: (value: boolean) => { held = value }, stayAsleep: () => { alone = false }, revoke: () => { allowed = false }, allow: () => { allowed = true }, setBusy: (value: boolean) => { busy = value },
     elapse: (ms: number) => { now += ms },
     signIn: (who: Who) => { signedIn = who },
     /** What the chat's own turns say, told apart from what the record heard. */
@@ -517,4 +517,34 @@ test('another failure on top of a limit keeps the account that ran out, until th
   r.has(['one', 'failed', 'credits'], ['two', 'completed'], ['three', 'failed', 'network'])
   await r.service.ended(chat, 'three', { code: 'network', message: 'Offline' })
   r.signIn({ id: 'two' }); await r.service.lastLook(chat)
+})
+
+test('#2982: a failure while a stop holds is kept through a new goal and a restart, and starts its wait when the person is back', async t => {
+  const r = await rig(t), id = 'fixture:chat'
+  r.hold(true)
+  await r.service.ended(id, 'turn-1', { code: 'network', message: 'Lost connection' })
+  assert.deepEqual([r.service.get(id), r.service.waiting(id)], [undefined, false], 'nobody waits for it yet and nobody was asked')
+  r.service.cancel(); await r.service.idle(); await r.restart(); await r.advance(24 * 60 * 60_000)
+  await r.service.release(); await r.service.idle()
+  assert.deepEqual([r.retries, r.wakes, r.scheduled.size], [[], [], 0])
+  r.hold(false); r.service.cancel(); await r.service.release()
+  assert.equal(r.service.waiting(id), true)
+  await r.advance(59_999); assert.deepEqual(r.retries, [])
+  await r.advance(1); assert.deepEqual(r.retries, [id])
+  assert.equal(r.service.get(id)?.attempts, 1)
+})
+
+test('#2982: a failure that is being kept as the person comes back is not left lying', async t => {
+  const r = await rig(t), id = 'fixture:chat'
+  r.hold(true)
+  const ending = r.service.ended(id, 'turn-1', { code: 'credits', message: 'Empty' })
+  r.hold(false); await r.service.release(); await ending
+  assert.equal(r.wakes.length, 1)
+})
+
+test('#2982: switching the Lead off ends what was kept for the person\'s return', async t => {
+  const r = await rig(t)
+  r.hold(true); await r.service.ended('fixture:chat', 'turn-1', { code: 'network', message: 'Lost connection' })
+  r.service.cancel(true); await r.service.idle(); r.hold(false); await r.service.release(); await r.advance(24 * 60 * 60_000)
+  assert.deepEqual([r.retries, r.wakes], [[], []])
 })

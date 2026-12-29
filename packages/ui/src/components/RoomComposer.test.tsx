@@ -574,19 +574,33 @@ it('a recipient that cannot reach the tools is said before the send — and hone
   expect(words?.textContent).toContain('cannot claim work')
 })
 
-it('board-only stops the agents, not the person', () => {
-  rig([OPUS, GPT], false)
-  act(() => type('carry on'))
+for (const layout of ['thread', 'side-by-side'] as const) {
+  it(`board-only stops the agents, not the person, in the ${layout} chat`, () => {
+    rig([OPUS, GPT], false, layout === 'side-by-side' ? [OPUS.key, GPT.key] : undefined,
+      snapshot, layout === 'side-by-side' ? tileLabels : undefined)
+    act(() => type('carry on'))
 
-  /* The switch holds agents' messages; `Team.post` has no messaging check at
-     all. This box used to disable itself over it and tell the one participant
-     who can always talk that messages were off. */
-  expect(box().disabled).toBe(false)
-  expect(send().disabled).toBe(false)
-  expect(container.textContent).toContain('Agents cannot message each other')
-  expect(container.textContent).not.toContain('Board-only is on')
-  expect(container.textContent).toContain('You still can')
-})
+    /* The switch holds agents' messages; `Team.post` has no messaging check at
+       all. This box used to disable itself over it and tell the one participant
+       who can always talk that messages were off. */
+    expect(box().disabled).toBe(false)
+    expect(send().disabled).toBe(false)
+
+    /* No standing line over the box (#2969), and nothing left where it stood:
+       the tail has no child, so neither layout draws a line or a gap. */
+    expect(container.querySelector('[data-slot="room-composer-notice"]')).toBeNull()
+    expect(container.textContent).not.toContain('cannot message each other')
+    expect(container.querySelector('[data-slot="composer-tail"]')?.childNodes).toHaveLength(0)
+
+    // The chip in the box and the switch in Send to still say it.
+    const chip = [...container.querySelectorAll('[data-slot="composer-chip"]')].find(one => one.textContent === 'Board-only')
+    expect(chip?.getAttribute('title')).toBe('Agents cannot message each other. Change Board-only in Send to.')
+    act(() => anchor().click())
+    const hold = audienceRow('Board-only')
+    expect(hold.getAttribute('aria-checked')).toBe('true')
+    expect(hold.title).toBe('Agents cannot message each other; claims and signals continue.')
+  })
+}
 
 it('counts towards the limit only near it, and refuses to send past it', () => {
   rig()
@@ -1049,7 +1063,7 @@ for (const layout of ['thread', 'side-by-side'] as const) {
     expect(box().value).toBe('Check the retry budget')
     expect(box().disabled).toBe(false)
     expect(send().disabled).toBe(false)
-    expect(container.textContent).toContain('You still can')
+    expect(container.querySelector('[data-slot="room-composer-notice"]')).toBeNull()
     act(() => anchor().click())
     expect(audienceRow('Board-only').getAttribute('aria-checked')).toBe('true')
     act(() => anchor().click())

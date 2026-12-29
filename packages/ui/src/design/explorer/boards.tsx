@@ -1001,7 +1001,7 @@ const LegacyNoticeHosts = () => {
         <div style={{ width: 'min(var(--hd-column), 100%)' }}>
           <ComposerTail>
             <TurnWorkLive settled>Alpha is waiting for your approval</TurnWorkLive>
-            <TurnWorkLive settled>Board-only is on: agents cannot message each other. You still can.</TurnWorkLive>
+            <TurnWorkLive settled>Beta is not open; sending opens it too.</TurnWorkLive>
           </ComposerTail>
         </div>
       </Case>

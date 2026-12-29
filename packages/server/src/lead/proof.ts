@@ -30,6 +30,8 @@ export interface LeadProofPorts {
   readonly run: (check: LeadProjectCheck, cwd: string, work: number, signal: AbortSignal) => Promise<CommandRun>
   /** One read-only question to an agent of another vendor than the one that did the work. */
   readonly ask: (input: { readonly chat: string; readonly cwd: string; readonly start: LeadWorkStart | null; readonly question: string }, signal: AbortSignal) => Promise<LeadProofAnswer>
+  /** Whether the desk may ask another agent unasked. Not after a stop, until the person is back: it spends their allowance. */
+  readonly mayAsk?: () => boolean
   readonly now: () => number
 }
 
@@ -127,7 +129,7 @@ export class LeadProofDesk {
     this.#running.set(id, new Set(lines.map(line => line.id)))
     try {
       await this.ports.changed()
-      const { writes, unapproved } = await this.#find(card, chat, cwd, version, start, lines, by === 'person')
+      const { writes, unapproved } = await this.#find(card, chat, cwd, version, start, lines, by)
       if (this.#stop.signal.aborted) return not('The desk closed before it was found out.')
       this.#running.delete(id)
       const after = await this.ports.version(cwd)
@@ -136,8 +138,8 @@ export class LeadProofDesk {
     } finally { if (this.#running.delete(id)) await this.ports.changed().catch(() => {}) }
   }
 
-  async #find(card: LeadWorkCard, chat: string, cwd: string, version: string, start: LeadWorkStart | null, lines: readonly LeadProofLine[], person: boolean): Promise<{ readonly writes: readonly LeadProofWrite[]; readonly unapproved: readonly string[] }> {
-    const writes: LeadProofWrite[] = [], unapproved: string[] = [], at = () => this.ports.now()
+  async #find(card: LeadWorkCard, chat: string, cwd: string, version: string, start: LeadWorkStart | null, lines: readonly LeadProofLine[], by: 'person' | 'lead' | 'desk'): Promise<{ readonly writes: readonly LeadProofWrite[]; readonly unapproved: readonly string[] }> {
+    const writes: LeadProofWrite[] = [], unapproved: string[] = [], at = () => this.ports.now(), person = by === 'person'
     const files = lines.filter(line => line.need === 'files')
     if (files.length) {
       const changed = start ? await this.ports.files(cwd, start) : null
@@ -175,9 +177,11 @@ export class LeadProofDesk {
       const wrong = writes.some(write => write.mark && 'passed' in write.mark && !write.mark.passed) ||
         !person && card.proof!.lines.some(line => leadProofState(line, version) === 'failed' && !writes.some(write => write.line === line.id))
       const asked = this.#asked.get(card.id) ?? 0, enough = !person && asked >= UNASKED_OPINIONS
-      if (!wrong && !enough) this.#asked.set(card.id, person ? 0 : asked + 1)
+      const held = by === 'desk' && this.ports.mayAsk?.() === false
+      if (!wrong && !enough && !held) this.#asked.set(card.id, person ? 0 : asked + 1)
       const answer: LeadProofAnswer = wrong ? { problem: 'Another line is not right yet, so no agent was asked.' }
         : enough ? { problem: `Another agent has read this work ${UNASKED_OPINIONS} times. Ask again if you want one more.` }
+        : held ? { problem: 'No other agent was asked after the stop. Check this line to ask one.' }
         : await this.ports.ask({ chat, cwd, start, question: leadOpinionQuestion(card.title, opinions) }, this.#stop.signal).catch((): LeadProofAnswer => ({ problem: 'The agent asked did not answer.' }))
       const said = 'text' in answer ? readLeadOpinions(answer.text, opinions.map(line => line.id)) : null
       for (const line of opinions) {
