@@ -3287,7 +3287,7 @@ export class Host {
       cards: (goal: string) => this.#goalIntents(goal),
       leftovers: { stateDir: this.#state.directory, keepsWorktrees: () => archiveWorktreeOf(this.#state.state.preferences) === 'keep',
         inUse: (cwd, goal) => this.#sessionWorktrees.inUse(cwd, goal), branchLeft: cwd => this.#sessionWorktrees.branchLeft(cwd),
-        dropBranches: (root, common, branches) => this.#sessionWorktrees.dropLaneBranches(root, common, branches) },
+        dropBranches: (...asked) => this.#sessionWorktrees.dropLaneBranches(...asked) },
       holdBoard: (goal: string, reason: string) => this.#team.holdBoard(goal, reason),
       finish: (goal: string, operation: string) => this.#finishGoalOperation(goal, operation),
       clearWrap: (operation) => this.#clearGoalWrap(operation),
