@@ -205,7 +205,7 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
   const name = session ? indexedSessionLabel(row ?? session, session, '') : ''
   const view = mergeBackView(state, merged, name, path)
   if (!view || (dismissed && !merged)) return null
-  if (running && (view.kind === 'uncommitted' || view.kind === 'ready')) return null
+  if (running && (view.kind === 'uncommitted' || view.kind === 'ready' || view.kind === 'hooks')) return null
 
   const choose = (id: MergeBackChoiceId): void => {
     const base = state.base ?? ''

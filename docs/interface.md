@@ -1700,7 +1700,10 @@ files and merges them in one press. The desk makes that commit, so it works with
 an agent that may not write the project's Git data; it runs no commit hook and
 says so when the project has one. **Review first** opens Changes, where a commit
 is the person's own. When the files changed meanwhile, or the commit or the merge
-cannot be made, the notice says why. When the project's folder was moved or
+cannot be made, the notice says why. Work that changes the project's own Git
+hooks, where Git would run them at the merge, is not merged by a press, committed
+or not: the notice names them and offers **Review first**, and the merge is the
+person's own. When the project's folder was moved or
 deleted, no merge is offered: the notice says where it was and where this chat's
 files are, with **Show files** and **Archive**. Committed work: **Merge into main**, with
 **Bring main in first** when main has moved. The merge is tried before it is

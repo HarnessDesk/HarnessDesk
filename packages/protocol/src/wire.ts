@@ -844,6 +844,11 @@ export interface WorktreeMergeState {
    */
   readonly leavesOut?: readonly ('hooks' | 'signature')[]
   /**
+   * The project's own Git hooks this work changes, where the project keeps them among its files: Git would run them,
+   * as they are in this work, at the merge. The merge is refused until a person merges it themselves. Absent with none.
+   */
+  readonly changesHooks?: readonly string[]
+  /**
    * Where the worktree's project was, when it is not there any more: moved, deleted, on a disk that is away.
    * Git can say nothing here then, so every other field is empty and nothing can be merged; the worktree's files are as they were.
    */

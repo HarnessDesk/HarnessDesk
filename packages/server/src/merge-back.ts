@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
-import { realpath } from 'node:fs/promises'
-import { basename, resolve } from 'node:path'
+import { lstat, readdir, realpath } from 'node:fs/promises'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 
 import type { WorktreeMergeBack, WorktreeMergeState } from '@harnessdesk/protocol'
@@ -39,6 +39,12 @@ import { changes, list, repositoryRoot, samePath, shellCheckoutIdentity, startBr
  * as a Team's work is committed (`card-commit.ts`): exactly the files the card
  * named, with the message on it, and with nothing run that the agent could
  * have written — no hook, no filter.
+ *
+ * **Nor does the merge run what this work wrote.** The person's hooks run at a
+ * merge in the main checkout, as at any merge of theirs. Where the project
+ * keeps them among its own files, work that changes them would run the changed
+ * ones at once, unread: that is refused, and the person merges it by hand. A
+ * merge into the worktree runs no hook at all.
  */
 
 const run = promisify(execFile)
@@ -87,6 +93,47 @@ const mergeTarget = async (main: string, branch: string | null): Promise<string 
 const uncommittedIn = async (target: string): Promise<string[]> =>
   parsePorcelain(await git(target, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--no-renames'])).map((entry) => entry.path)
 
+const sameSpelling = (name: string): string => name.normalize('NFC').toLowerCase()
+
+/**
+ * Whether a file of the project is one of its Git hooks: its hooks folder is among its files (`core.hooksPath`), or
+ * Git's own folder has a link to one. Null, as in most projects, when no file of it is. Two spellings a disk may take
+ * for one are one here.
+ */
+const hooksAmongFiles = async (main: string): Promise<((name: string) => boolean) | null> => {
+  // Asked without the desk's own settings: they name another folder. Reading it runs nothing.
+  const folder = (await run('git', ['-C', main, 'rev-parse', '--path-format=absolute', '--git-path', 'hooks'], { timeout: 10_000 })).stdout.replace(/\r?\n$/, '')
+  const inside = await readdir(folder).catch(() => [])
+  // A folder `_` is one a tool writes, whose scripts call those of the same name beside it.
+  const at = [folder, ...(basename(folder) === '_' ? [dirname(folder)] : []), ...inside.map((name) => join(folder, name))]
+  const real = await Promise.all(at.map((path) => canonical(path))), top = await canonical(main)
+  const kept = new Set([...at.map((path) => relative(main, path)), ...real.map((path) => relative(top, path))]
+    .filter((path) => path !== '..' && !path.startsWith(`..${sep}`) && !isAbsolute(path) && path.split(sep)[0] !== '.git')
+    .map((path) => sameSpelling(path.split(sep).join('/'))))
+  if (kept.size === 0) return null
+  return (name) => {
+    const file = sameSpelling(name)
+    return [...kept].some((path) => path === '' || file === path || file.startsWith(`${path}/`) || path.startsWith(`${file}/`))
+  }
+}
+
+/** The project's Git hooks that this work changes: `pending` are the files not committed yet, and the rest is on its branch. */
+const hooksChanged = async (main: string, target: string, base: string, branch: string, pending: readonly string[]): Promise<readonly string[]> => {
+  const isHook = await hooksAmongFiles(main)
+  if (!isHook) return []
+  const committed = (await git(main, ['diff', '--name-only', '--no-renames', '--no-ext-diff', '-z', `refs/heads/${base}...refs/heads/${branch}`])).split('\0').filter(Boolean)
+  // One that is as `base` has it came with `base`, merged in here, and the merge back changes nothing in it.
+  const asOnBase = async (name: string): Promise<boolean> => {
+    const file = `:(top,literal)${name}`
+    const known = await git(target, ['ls-files', '--error-unmatch', '--', file]).then(() => true, () => false)
+    // A file Git does not know yet is in no comparison.
+    if (!known && await lstat(join(target, name)).then(() => true, (error: NodeJS.ErrnoException) => error.code !== 'ENOENT')) return false
+    return git(target, ['diff', '--quiet', '--no-ext-diff', '--no-textconv', `refs/heads/${base}`, '--', file]).then(() => true, () => false)
+  }
+  const own = await Promise.all(pending.filter(isHook).map(async (name) => await asOnBase(name) ? [] : [name]))
+  return [...new Set([...committed.filter(isHook), ...own.flat()])].sort()
+}
+
 export const mergeState = async (path: string, options: { readonly stateDir: string }): Promise<WorktreeMergeState> => {
   const { main, target, branch } = await locate(path, options.stateDir)
   const base = await mergeTarget(main, branch)
@@ -96,10 +143,11 @@ export const mergeState = async (path: string, options: { readonly stateDir: str
   const conflicts = merging ? await conflictedFiles(target) : []
   const counts = base && branch && base !== branch ? await divergence(main, base, branch) : { ahead: 0, behind: 0 }
   const leavesOut = uncommitted.length > 0 || merging ? await leftOutOfCommit(target) : []
+  const hooks = base && branch && base !== branch && (counts.ahead > 0 || uncommitted.length > 0) ? await hooksChanged(main, target, base, branch, uncommitted) : []
   const message = merging ? await concludingMessage(target) : null
   return {
     base, branch, ...counts, uncommitted, merging, mergeHead: underway?.mergeHead ?? null, mergeAttempt: underway?.attempt ?? null, conflicts,
-    ...(message ? { mergeMessage: message } : {}), ...(leavesOut.length > 0 ? { leavesOut } : {}),
+    ...(message ? { mergeMessage: message } : {}), ...(leavesOut.length > 0 ? { leavesOut } : {}), ...(hooks.length > 0 ? { changesHooks: hooks } : {}),
   }
 }
 
@@ -205,6 +253,12 @@ export const mergeBack = async (path: string, options: { readonly stateDir: stri
   if (underway !== null && !(shown && underway === 'merge')) {
     throw new Error(`A ${underway} is underway in this worktree. Conclude it, or abort it, before merging back.`)
   }
+  // Read before the hooks are looked at, and the merge takes this commit or none.
+  const tip = (await git(main, ['rev-parse', '--verify', `refs/heads/${branch}^{commit}`])).trim()
+  const hooks = await hooksChanged(main, target, base, branch, shown?.files ?? [])
+  if (hooks.length > 0) {
+    throw new Error(`This work changes the project’s Git hooks (${hooks.slice(0, 5).join(', ')}${hooks.length > 5 ? ` and ${hooks.length - 5} more` : ''}), which run at the merge. Review it first, then merge ${branch} into ${base} yourself.`)
+  }
   if (shown) {
     await assertTakesMerge({ main, base, folder, checkedOut }, options.stateDir)
     const commit = await commitShown(main, target, branch, shown)
@@ -226,7 +280,7 @@ export const mergeBack = async (path: string, options: { readonly stateDir: stri
   if ((await trialMerge(main, base, branch)).length === 0) {
     // `merge` holds the main checkout's lock, pins the branch it resolved,
     // and refuses if the main checkout switched branch since it was read.
-    const outcome = await merge(main, branch, base)
+    const outcome = await merge(main, branch, base, { at: tip })
     // It landed, whatever conflicts the main checkout's own edits met on coming back: a note beside the success.
     if (outcome.merged || outcome.conflicts.length === 0) {
       const commit = outcome.merged?.commit ?? (await git(main, ['rev-parse', `refs/heads/${base}`])).trim()
@@ -240,7 +294,7 @@ export const mergeBack = async (path: string, options: { readonly stateDir: stri
     await mergeAbort(main, outcome.stopped)
   }
 
-  const brought = await merge(target, base, branch)
+  const brought = await merge(target, base, branch, { hooks: false })
   if (brought.conflicts.length === 0) {
     // The worktree took the base cleanly after all — the trial and the merge
     // disagree only when something moved — so the merge back is clean now.
@@ -288,7 +342,7 @@ const mergeIntoBranchElsewhere = async (
       summary: `Merged ${branch} into ${base}${checkedOut ? `; ${folder} stays on ${checkedOut}` : ''}.`,
     }
   }
-  const brought = await merge(target, base, branch)
+  const brought = await merge(target, base, branch, { hooks: false })
   if (brought.conflicts.length === 0) {
     if (options.retried) throw new Error(`${base} kept moving while merging back, so it stopped. Try again once it settles.`)
     return mergeBack(path, { ...options, retried: true })

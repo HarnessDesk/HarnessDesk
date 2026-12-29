@@ -77,6 +77,7 @@ export const MERGE_BACK_FRAMES = [
   ['uncommitted-many', 'More files than fit, in a project with commit hooks', () => <Card state={{ ...STATE, ahead: 0, leavesOut: ['hooks'], uncommitted: Array.from({ length: 40 }, (_, at) => `packages/storefront/src/features/checkout/steps/step-${at + 1}.ts`) }} />],
   ['uncommitted-refused', 'Nothing was committed, and why', () => <Card error="Nothing was committed: Git has no name and email for you here. Set user.name and user.email in Git, then try again." state={{ ...STATE, ahead: 0, uncommitted: ['src/api/checkout.ts'] }} />],
   ['committed-not-merged', 'Committed, and the merge was refused', () => <Card error="Committed as 1a2b3c4, not merged into main. Your local changes to src/api/checkout.ts would be overwritten by the merge. Commit or stash those changes in the checkout being merged into, then merge again." state={STATE} />],
+  ['hooks', 'The work changes the hooks the merge would run', () => <Card state={{ ...STATE, ahead: 0, uncommitted: ['.husky/post-merge', 'src/api/retry.ts'], changesHooks: ['.husky/post-merge'] }} />],
   ['project-gone', 'The project was moved or deleted', () => <Card state={{ ...STATE, base: null, branch: null, ahead: 0, projectGone: '/work/storefront' }} />],
   ['ready', 'Committed, and main has moved', () => <Card state={{ ...STATE, behind: 1 }} />],
   ['conflict', 'The merge stopped in the worktree', () => <Card state={{ ...STATE, merging: true, conflicts: ['src/api/checkout.ts'] }} />],

@@ -28,6 +28,20 @@ describe('mergeBackView', () => {
     expect(resolved?.choices.map((choice) => choice.id)).toEqual(['commit', 'review', 'abort'])
   })
 
+  it('offers no merge of work that changes the hooks the merge would run', () => {
+    const committed = mergeBackView({ ...STATE, behind: 1, changesHooks: ['.hooks/post-merge'] })
+    expect(committed?.message).toBe("This work changes the project's Git hooks (post-merge), which run at the merge. Review it first.")
+    expect(committed?.detail).toBe('Then merge harnessdesk/parser into main yourself.')
+    expect(committed?.choices.map((choice) => choice.id)).toEqual(['review', 'later'])
+    expect(committed?.choices[0]).toMatchObject({ label: 'Review first', primary: true })
+    const uncommitted = { ...STATE, ahead: 0, uncommitted: ['a.ts', '.hooks/post-merge'], changesHooks: ['.hooks/post-merge'] }
+    expect(mergeBackView(uncommitted)?.detail).toBe('Then commit it and merge harnessdesk/parser into main yourself.')
+    expect(mergeBackView(uncommitted)?.files).toBeUndefined()
+    expect(mergeBackView({ ...uncommitted, merging: true })?.choices.map((choice) => choice.id)).toEqual(['review', 'abort'])
+    // A conflict is still first: it is resolved in the worktree, where no hook runs.
+    expect(mergeBackView({ ...uncommitted, merging: true, conflicts: ['a.ts'] })?.kind).toBe('conflicts')
+  })
+
   it('puts a conflict first, as a warning', () => {
     expect(mergeBackView({ ...STATE, uncommitted: ['x.ts'], merging: true, conflicts: ['x.ts'] })).toMatchObject({
       kind: 'conflicts',

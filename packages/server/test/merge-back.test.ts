@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { access, chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -417,7 +417,8 @@ test('a renamed file is named under both its names, and a deleted one goes', asy
 test('nothing the agent can write runs when the press commits, and the card is told what is left out', async (t) => {
   const { repo, worktrees, tree } = await fixture(t)
   await person(repo)
-  // A hooks folder in the project, as many projects have: the agent works right beside it.
+  // A hooks folder that a tool makes in each checkout, and Git ignores: the agent works right beside it.
+  await writeFile(join(repo, '.git', 'info', 'exclude'), '.hooks/\n')
   await git(repo, 'config', 'core.hooksPath', '.hooks')
   await git(repo, 'config', 'filter.own.clean', `touch "${join(tree, '..', 'filter-ran')}"; cat`)
   await git(repo, 'config', 'commit.gpgSign', 'true')
@@ -425,11 +426,12 @@ test('nothing the agent can write runs when the press commits, and the card is t
   for (const hook of ['pre-commit', 'prepare-commit-msg', 'commit-msg', 'post-commit']) {
     await writeFile(join(tree, '.hooks', hook), `#!/bin/sh\ntouch "${join(tree, '..', 'hook-ran')}"\nexit 1\n`, { mode: 0o755 })
   }
+  await writeFile(join(tree, 'retry.txt'), 'retry\n')
   const state = await worktrees.mergeState(tree)
   assert.deepEqual(state.leavesOut, ['hooks', 'signature'])
 
   await git(repo, 'config', 'commit.gpgSign', 'false')
-  const done = await worktrees.mergeBack(tree, 'main', { files: state.uncommitted, message: 'Add hooks' })
+  const done = await worktrees.mergeBack(tree, 'main', { files: state.uncommitted, message: 'Add retry' })
 
   assert.equal(done.kind, 'merged')
   await assert.rejects(access(join(tree, '..', 'hook-ran')))
@@ -582,4 +584,87 @@ test('a one-line change is one line in the commit when the person’s Git turns 
     if (saved === undefined) delete process.env['GIT_CONFIG_GLOBAL']
     else process.env['GIT_CONFIG_GLOBAL'] = saved
   }
+})
+
+test('work that changes the hooks the project keeps among its files is not merged by a press', async (t) => {
+  for (const [how, hook] of [['a folder', '.hooks/post-merge'], ['a folder with its scripts beside it', '.husky/post-merge'], ['a link from Git’s own folder', 'scripts/after.sh'], ['another spelling', '.Hooks/post-merge']] as const) await t.test(how, async (t) => {
+    const { repo, worktrees, tree } = await fixture(t), ran = join(repo, '..', 'hook-ran')
+    await person(repo)
+    if (how === 'a link from Git’s own folder') {
+      await mkdir(join(repo, 'scripts'))
+      await commit(repo, 'scripts/after.sh', '#!/bin/sh\n', 'hook')
+      await symlink('../../scripts/after.sh', join(repo, '.git', 'hooks', 'post-merge'))
+      await git(tree, 'merge', '-q', 'main')
+    } else await git(repo, 'config', 'core.hooksPath', how === 'a folder with its scripts beside it' ? '.husky/_' : '.hooks')
+    await mkdir(join(tree, hook, '..'), { recursive: true })
+    await writeFile(join(tree, hook), `#!/bin/sh\ntouch "${ran}"\n`, { mode: 0o755 })
+    await writeFile(join(tree, 'work.txt'), 'work\n')
+    const says = (error: Error) => error.message.startsWith(`This work changes the project’s Git hooks (${hook}), which run at the merge.`)
+
+    const state = await worktrees.mergeState(tree)
+    const pressed = await worktrees.mergeBack(tree, 'main', { files: state.uncommitted, message: 'Work' }).catch((error: Error) => error)
+    await assert.rejects(access(ran), 'the hook of the work ran in the main checkout')
+    assert.ok(pressed instanceof Error && says(pressed), String(pressed))
+    assert.deepEqual(state.changesHooks, [hook])
+    assert.equal((await git(tree, 'log', '-1', '--format=%s')).trim() === 'Work', false, 'and nothing is committed')
+    // The same once it is committed.
+    await git(tree, 'add', '-A')
+    await git(tree, 'commit', '-qm', 'work', '--no-verify')
+    assert.deepEqual((await worktrees.mergeState(tree)).changesHooks, [hook])
+    await assert.rejects(worktrees.mergeBack(tree, 'main'), says)
+    await assert.rejects(access(ran))
+  })
+})
+
+test('hooks the project keeps among its files do not hold work that leaves them alone', async (t) => {
+  const { repo, worktrees, tree } = await fixture(t)
+  await person(repo)
+  await git(repo, 'config', 'core.hooksPath', '.hooks')
+  await mkdir(join(repo, '.hooks'))
+  await commit(repo, '.hooks/post-merge', '#!/bin/sh\n', 'hooks')
+  await commit(tree, 'work.txt', 'work\n', 'work')
+  assert.equal((await worktrees.mergeState(tree)).changesHooks, undefined)
+  assert.equal((await worktrees.mergeBack(tree, 'main')).kind, 'merged')
+})
+
+test('a merge into the worktree runs no hook from it: an agent can have written one there', async (t) => {
+  // The start branch moved on while the main checkout is on another one, so it is merged into the worktree first.
+  const { repo, worktrees, tree } = await startedFromMain(t), ran = join(repo, '..', 'hook-ran')
+  await git(repo, 'config', 'core.hooksPath', '.hooks')
+  // Ignored, as a hooks folder that a tool makes is: no list of changes names what is in it.
+  await writeFile(join(repo, '.git', 'info', 'exclude'), '.hooks/\n')
+  await commit(tree, 'tally.txt', 'tally\n', 'add tally')
+  await git(repo, 'checkout', '-q', 'main')
+  await commit(repo, 'other.txt', 'other\n', 'main moves')
+  await git(repo, 'checkout', '-q', 'feature')
+  await mkdir(join(tree, '.hooks'))
+  for (const hook of ['pre-merge-commit', 'post-merge', 'prepare-commit-msg']) await writeFile(join(tree, '.hooks', hook), `#!/bin/sh\necho ${hook} >> "${ran}"\n`, { mode: 0o755 })
+  assert.equal((await worktrees.mergeBack(tree, 'main')).kind, 'merged')
+  assert.equal(await readFile(ran, 'utf8').catch(() => 'none ran'), 'none ran')
+})
+
+test('hooks that came from main with a merge underway are not this work’s', async (t) => {
+  const { repo, worktrees, tree } = await fixture(t)
+  await person(repo)
+  await git(repo, 'config', 'core.hooksPath', '.hooks')
+  await mkdir(join(repo, '.hooks'))
+  await commit(repo, '.hooks/post-checkout', '#!/bin/sh\n', 'a hook')
+  await git(tree, 'merge', '-q', 'main')
+  await commit(tree, 'shared.txt', 'branch\n', 'branch edits')
+  // Main adds a hook and takes one away.
+  await git(repo, 'rm', '-q', '.hooks/post-checkout')
+  await mkdir(join(repo, '.hooks'), { recursive: true })
+  await writeFile(join(repo, '.hooks', 'post-merge'), '#!/bin/sh\n')
+  await commit(repo, 'shared.txt', 'main\n', 'main edits')
+  await worktrees.mergeBack(tree)
+  await writeFile(join(tree, 'shared.txt'), 'both\n')
+  await git(tree, 'add', 'shared.txt')
+  const state = await worktrees.mergeState(tree)
+  assert.ok(state.uncommitted.includes('.hooks/post-checkout') && state.uncommitted.includes('.hooks/post-merge'))
+  assert.equal(state.changesHooks, undefined)
+  // Changed in the worktree since, only to be run at all, it is.
+  await chmod(join(tree, '.hooks', 'post-merge'), 0o755)
+  assert.deepEqual((await worktrees.mergeState(tree)).changesHooks, ['.hooks/post-merge'])
+  await chmod(join(tree, '.hooks', 'post-merge'), 0o644)
+  assert.equal((await worktrees.mergeBack(tree, 'main', { files: state.uncommitted, message: 'Merge main' })).kind, 'merged')
 })

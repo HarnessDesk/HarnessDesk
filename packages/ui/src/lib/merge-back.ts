@@ -5,12 +5,14 @@ import type { WorktreeMergeBack, WorktreeMergeState } from '@harnessdesk/protoco
  * the host's `worktree/mergeState` and the last merge's outcome. Pure, so the
  * notice, its tests and the preview rig all draw from one place.
  *
- * Four questions, each with its answers recommended first:
+ * Five questions, each with its answers recommended first:
  * - work not committed yet: commit the files named here, then merge. The desk
  *   commits, since an agent held to its folder cannot (B19), so every file is
  *   named and the message is there to read and change;
  * - commits ready: said as a fact with a Merge button, not asked — nobody
  *   asked to merge, so the notice offers the step rather than poses it;
+ * - work that changes the hooks Git runs at the merge: to be read first, and
+ *   never merged by one press;
  * - a merge stopped on conflicts in the worktree: the agent resolves them,
  *   the person does, or the merge is aborted;
  * - merged: done, push, or remove the worktree.
@@ -19,7 +21,7 @@ import type { WorktreeMergeBack, WorktreeMergeState } from '@harnessdesk/protoco
 export type MergeBackChoiceId = 'commit' | 'review' | 'later' | 'merge' | 'bring' | 'agent' | 'self' | 'abort' | 'push' | 'remove' | 'done' | 'show' | 'archive'
 
 export interface MergeBackView {
-  readonly kind: 'uncommitted' | 'ready' | 'conflicts' | 'merged' | 'pending' | 'project-gone'
+  readonly kind: 'uncommitted' | 'ready' | 'hooks' | 'conflicts' | 'merged' | 'pending' | 'project-gone'
   readonly tone: 'neutral' | 'warning' | 'success'
   readonly message: string
   readonly detail?: string
@@ -111,7 +113,20 @@ export const mergeBackView = (state: WorktreeMergeState, merged?: Extract<Worktr
       ],
     }
   }
-  if (state.uncommitted.length > 0 || state.merging) {
+  const pending = state.uncommitted.length > 0 || state.merging
+  if (state.changesHooks?.length && (pending || state.ahead > 0)) {
+    return {
+      kind: 'hooks',
+      tone: 'warning',
+      message: `This work changes the project's Git hooks (${someFiles(state.changesHooks)}), which run at the merge. Review it first.`,
+      detail: `Then ${pending ? 'commit it and ' : ''}merge ${state.branch} into ${base} yourself.`,
+      choices: [
+        { id: 'review', label: 'Review first', primary: true, opens: true, title: 'Open the Changes panel to read the hooks before Git runs them' },
+        state.merging ? { id: 'abort', label: 'Abort merge' } : { id: 'later', label: 'Not now' },
+      ],
+    }
+  }
+  if (pending) {
     // A merge whose conflicts are resolved but not yet committed is the same
     // question — commit, then merge — with a way back out of the merge.
     const files = state.uncommitted, named = files.length <= FILES_NAMED, without = leftOut(state)

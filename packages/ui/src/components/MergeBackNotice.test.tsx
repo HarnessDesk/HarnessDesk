@@ -292,6 +292,22 @@ it('commits no file it cannot name: with too many it offers the review instead',
   expect(button('Review first')!.getAttribute('data-variant')).toBe('default')
 })
 
+it('opens the review, and merges nothing, for work that changes the project’s Git hooks', async () => {
+  const { store } = await rig({ state: { ...UNCOMMITTED, changesHooks: ['.hooks/post-merge'] } })
+  expect(text()).toContain("This work changes the project's Git hooks (post-merge), which run at the merge. Review it first.")
+  expect(button('Commit and merge to main')).toBeUndefined()
+  await act(async () => button('Review first')!.click())
+  expect(store.openDetailsTab).toHaveBeenCalledWith('changes')
+  expect(store.mergeWorktreeBack).not.toHaveBeenCalled()
+})
+
+it('does not run a merge already asked for once the work changes the project’s Git hooks', async () => {
+  const { store, settle } = await rig({ state: CONFLICT, busy: true, armed: true })
+  await settle({ ...RESOLVED, changesHooks: ['.hooks/post-merge'] }, false)
+  expect(store.mergeWorktreeBack).not.toHaveBeenCalled()
+  expect(text()).toContain("This work changes the project's Git hooks")
+})
+
 it('says what this commit leaves out that the person’s own would not', async () => {
   await rig({ state: { ...UNCOMMITTED, leavesOut: ['hooks', 'signature'] } })
   expect(text()).toContain('Commit hooks do not run, and the commit is not signed.')
