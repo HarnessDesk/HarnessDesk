@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { test } from 'node:test'
 import { GitGateway } from '../src/git-gateway/index.js'
+import { whichOnPath } from '../src/installs/which.js'
 import { GitSteering, type SteerScope } from '../src/git-gateway/steering.js'
 import { ToolGateway } from '../src/tool-gateway.js'
 import { ForgePlane } from '../src/forge.js'
@@ -515,7 +516,7 @@ test('with steering switched off the read runs and leaves no line; refused there
  * Git's configuration is still read, for aliases.
  */
 const harmless = (home: string): NodeJS.ProcessEnv => {
-  const real = execFileSync('/usr/bin/which', ['git'], { encoding: 'utf8' }).trim()
+  const real = whichOnPath('git')!
   const fakeGit = join(home, 'fixture-git'), fakeGh = join(home, 'fixture-gh'), config = join(home, 'fixture-gitconfig')
   writeFileSync(fakeGit, `#!/bin/sh\nfor word in "$@"; do case "$word" in config|--list-cmds=*) exec ${real} "$@";; esac; done\necho "ran $*"\n`, { mode: 0o700 })
   writeFileSync(fakeGh, '#!/bin/sh\necho "ran $*"\n', { mode: 0o700 })
@@ -629,7 +630,7 @@ test('a fetch and a push over https ask their credential helper as before, and s
  * the system's configuration is off. Either way no real credential is reached.
  */
 const fixtureCore = (home: string): { env: NodeJS.ProcessEnv; git: string; core: string } => {
-  const real = execFileSync('/usr/bin/which', ['git'], { encoding: 'utf8' }).trim()
+  const real = whichOnPath('git')!
   const actual = execFileSync(real, ['--exec-path'], { encoding: 'utf8' }).trim()
   const core = join(home, 'git-core'), user = join(home, 'user'), config = join(home, 'fixture-gitconfig')
   mkdirSync(core); mkdirSync(user)
