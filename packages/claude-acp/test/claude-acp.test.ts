@@ -1876,6 +1876,8 @@ for (const [label, version] of [['older', '2.1.304'], ['unknown', undefined]] as
     assert.deepEqual(registered.map(line => JSON.parse(line.slice('skill-shell-hooks '.length))), [[]], 'the initialize request names no PreSkillShellCommand hook')
     assert.equal(await ask(runtime, session, 'skill-shell {"skill":"notes","command":"git log -1"}', tape), 'skill command ran: git log -1', 'the line runs as Claude Code itself runs it')
     assert.equal(approvals, 0)
+    // Those lines reach no hook, so the bridge cannot say that nothing has been asked for yet.
+    assert.equal((runtime as unknown as { tellsFirstTool: boolean }).tellsFirstTool, false)
   })
 }
 

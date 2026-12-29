@@ -75,3 +75,10 @@ test('final unknown verbs are native; resolved aliases are classified by their e
   assert.equal(parseGitWrite('git', ['p'], () => '!git push origin x')?.kind, 'unmappable')
   assert.equal(parseGitWrite('git', ['--exec-path', 'push']), null, 'git prints its exec path and exits')
 })
+
+test('a credential read is named by its own two words, never by what was typed after them', () => {
+  const named = (command: string) => { const write = parseGitCommand(command); return write?.kind === 'unmappable' ? write.credential : undefined }
+  assert.equal(named('gh auth token --hostname github.com'), 'gh auth token')
+  assert.equal(named('gh auth git-credential get'), 'gh auth git-credential')
+  assert.equal(named("bash -c 'gh auth token not-a-token-123'"), 'gh auth token')
+})

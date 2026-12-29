@@ -112,13 +112,16 @@ it('a Run setup click on another draft starts its own setup while the first is s
  * A window on a project whose desk holds the questions it is told to, so that
  * Send can be pressed while Run setup is still making the worktree.
  */
-const busyDesk = async (hold: (method: string, params: { name?: string }) => boolean) => {
+const busyDesk = async (hold: (method: string, params: { name?: string }) => boolean, draft: 'armed' | 'automatic' = 'armed') => {
   const store = new AppStore('ws://localhost:0/'), runtime = runtimeId('alpha')
   const held: { method: string; name?: string; answer(): void; refuse(message: string): void }[] = []
   let trees = 0, chats = 0
   const request = vi.spyOn(store.transport, 'request').mockImplementation(((method: string, params: { name?: string; path?: string; options?: { cwd?: string } }) => {
     const answer = (): unknown => {
-      if (method === 'workspace/open') return { path: params.path, name: 'project', lastOpenedAt: 1, git: null }
+      // A Git project's draft starts in a worktree of its own without anything being armed.
+      const automatic = draft === 'automatic' && params.path === '/project'
+      if (method === 'workspace/open') return { path: params.path, name: 'project', lastOpenedAt: 1,
+        ...(automatic ? { git: { branch: 'main', sha: 'a'.repeat(40) }, repo: { root: '/project', worktree: false } } : { git: null }) }
       if (method === 'runtime/sessionDefaults' || method === 'worktree/list' || method === 'workspace/recent') return []
       // As the host does it: a name already taken gets a number after it.
       if (method === 'worktree/create') { const taken = trees++ > 0 && params.name === 'feature'; return { path: `/trees/${params.name}${taken ? '-2' : ''}`, branch: `harnessdesk/${params.name}`, isMain: false } }
@@ -131,7 +134,8 @@ const busyDesk = async (hold: (method: string, params: { name?: string }) => boo
     return new Promise((resolve, reject) => held.push({ method, ...(params.name ? { name: params.name } : {}), answer: () => resolve(answer()), refuse: (message) => reject(new Error(message)) }))
   }) as never)
   await store.selectRuntime(runtime); await store.openWorkspace('/project'); store.setWindowSize(1280, 800)
-  await store.armWorktree('/project', 'feature')
+  if (draft === 'armed') await store.armWorktree('/project', 'feature')
+  else store.newDraft()
   const asked = (method: string) => request.mock.calls.filter(([one]) => one === method).map(([, params]) => params as Record<string, unknown>)
   const order = () => request.mock.calls.map(([method]) => method as string).filter((method) => ['worktree/create', 'terminal/open', 'session/create', 'turn/queue'].includes(method))
   return { store, held, asked, order }
@@ -214,4 +218,22 @@ it('Stop ends the wait for a setup, which goes on and keeps its worktree', async
   expect(asked('session/create')).toEqual([])
   expect(asked('session/startRecovery/takeBack')).toEqual([])
   expect(store.getSnapshot().draftPlace).toMatchObject({ kind: 'existing', path: '/trees/feature' })
+})
+
+it('Stop in a project’s default draft leaves a waiting setup its place, and the next Send starts there', async () => {
+  const { store, held, asked } = await busyDesk((method) => method === 'worktree/create', 'automatic')
+  const setup = store.runWorktreeSetup('pnpm install')
+  const sent = store.queue(WORDS)
+  await settle()
+  store.stopStart([...store.getSnapshot().draftsStarting.keys()][0]!)
+  expect(await sent).toBe(false)
+  const again = store.queue(WORDS)
+  await settle()
+  for (const one of held.splice(0)) one.answer()
+  expect(await setup).toBe(true)
+  expect(await again).toBe(true)
+  expect(asked('worktree/create')).toHaveLength(1)
+  const made = `/trees/${asked('worktree/create')[0]!['name'] as string}`
+  expect(asked('terminal/open')).toEqual([expect.objectContaining({ cwd: made })])
+  expect(asked('session/create')).toEqual([expect.objectContaining({ options: expect.objectContaining({ cwd: made }) })])
 })

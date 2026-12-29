@@ -559,3 +559,15 @@ test('an unacknowledged fork environment returns a visible branch that cannot ru
   assert.equal((await runtime.readSession(fork.id)).status.type, 'error')
   await assert.rejects(fork.send([{ type: 'text', text: 'must not run' }]), /did not acknowledge/)
 })
+
+test('a peer is before its first tool only when it says so: not saying, and not answering, are both no', { timeout: 20_000 }, async t => {
+  for (const [said, expected] of [[undefined, false], ['yes', true], ['no', false], ['silent', false]] as const) {
+    const runtime = make(said ? { FAKE_ACP_FIRST_TOOL: said } : {})
+    t.after(() => runtime.dispose())
+    await runtime.start()
+    const session = await runtime.createSession({ cwd: tmpdir() })
+    assert.equal(await session.beforeFirstTool?.('asking'), expected, String(said))
+    // The peer is told who asked, and answers for no other.
+    assert.equal(await session.beforeFirstTool?.('another'), false, String(said))
+  }
+})

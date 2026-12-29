@@ -2164,6 +2164,16 @@ export class Host {
             ...(scope.activeTurn ? { turnId: scope.activeTurn } : {}),
           }))
       },
+      unasked: async (scope, caller) => {
+        const live = this.registry.get(runtimeId(scope.runtime), makeSessionId(scope.sessionId))?.live
+        return !!live && live === scope.owner && await live.beforeFirstTool?.(caller) === true
+      },
+      audit: (runtime, sessionId, refusal) => {
+        // Empty for a caller no conversation is known by, as a plugin's call outside one is written.
+        const cwd = sessionId ? this.registry.get(runtimeId(runtime), makeSessionId(sessionId))?.session.cwd : undefined
+        this.#audit.append({ at: Date.now(), runtime: runtimeId(runtime), sessionId, ...(cwd ? { cwd } : {}),
+          kind: 'git/refused', name: refusal.command, detail: refusal.reason })
+      },
       say: (scope, text, banner) => {
         if (!banner) this.#say(scope.runtime, scope.sessionId, text, 'git:steering')
         if (banner) this.#onEvent(runtimeId(scope.runtime), { type: 'notice', class: 'conversation', kind: 'git:outside', sessionId: makeSessionId(scope.sessionId), level: 'warning', message: text })

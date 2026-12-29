@@ -39,6 +39,7 @@ import { readTaskOutput } from './task-output.js'
 import { childEnvironment, environmentAck, environmentIn } from './lane-environment.js'
 import { readOnlyShellCommand } from './shell-allowlist.js'
 import { closeAmbientConfig, guardWrites, sameWriteRoots, writeRootsAck, writeRootsApplied } from './write-roots.js'
+import { FIRST_TOOL, FIRST_TOOL_CAPABILITY, FirstToolWatch } from './first-tool.js'
 import { TaskRegistry } from './tasks.js'
 import { backgroundReport, oneLine, tagContents, userTexts } from './background-report.js'
 import { OwnTurns, storedOwnTurns, type StoredOwnTurn } from './own-turns.js'
@@ -591,7 +592,7 @@ export const withSkillShellHook = (options: Record<string, unknown>, skillShell:
   }
 }
 
-export const withOptions = (meta: Meta, values: Record<string, string>, abort: AbortController, cwd?: string, skillShell?: SkillShellHook): Record<string, unknown> => {
+export const withOptions = (meta: Meta, values: Record<string, string>, abort: AbortController, cwd?: string, skillShell?: SkillShellHook, watch?: FirstToolWatch): Record<string, unknown> => {
   const claudeCode = withSessionGuards(meta, cwd)
   const { options } = claudeCode
   const settings = options.settings ?? { env: { ...SESSION_ENV } }
@@ -641,9 +642,19 @@ export const withOptions = (meta: Meta, values: Record<string, string>, abort: A
   const steering = (options['env'] as NodeJS.ProcessEnv | undefined)?.['HD_GIT_STEER'] ?? process.env['HD_GIT_STEER']
   if (steering === 'ask' || steering === 'redirect') {
     const hooks = (options['hooks'] ?? {}) as Record<string, unknown>
-    options['hooks'] = { ...hooks, PreToolUse: [...((hooks['PreToolUse'] as unknown[] | undefined) ?? []), { hooks: [(input: Parameters<typeof gitSteeringHook>[0]) => gitSteeringHook(input, options['env'] as NodeJS.ProcessEnv | undefined)] }] }
+    const added = (event: string, hook: unknown) => [...((hooks[event] as unknown[] | undefined) ?? []), { hooks: [hook] }]
+    // Marked inside the call the CLI already waits for before a tool, so watching adds no call there.
+    const guard = (input: Parameters<typeof gitSteeringHook>[0]) => {
+      watch?.toolAboutToRun()
+      return gitSteeringHook(input, options['env'] as NodeJS.ProcessEnv | undefined)
+    }
+    // Installed is not running (an administrator can switch hooks off), so one that runs before any tool says so.
+    const heard = async () => { watch?.heard(); return {} }
+    options['hooks'] = { ...hooks, PreToolUse: added('PreToolUse', guard),
+      ...(watch ? { SessionStart: added('SessionStart', heard), UserPromptSubmit: added('UserPromptSubmit', heard) } : {}) }
   }
-  if (skillShell) withSkillShellHook(options, skillShell)
+  // A skill's shell lines run without the tool hook, so they are marked here.
+  if (skillShell) withSkillShellHook(options, watch ? (...asked) => { watch.toolAboutToRun(); return skillShell(...asked) } : skillShell)
   const next: Record<string, unknown> = { ...(meta ?? {}), claudeCode: { ...claudeCode, emitRawSDKMessages: true } }
   if (values['ceiling'] === 'read') {
     const harnessdesk = (next['harnessdesk'] ?? {}) as Record<string, unknown>
@@ -742,14 +753,17 @@ export const gitSteeringHook = async (input: { readonly tool_name: string; reado
     const cwd = typeof command === 'string' ? gitCommandDirectories(command).reduce((base, path) => resolve(base, path), process.cwd()) : process.cwd()
     try { return execFileSync(environment['HD_GIT_REAL_GIT'] || 'git', ['-C', cwd, ...args], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }).trim() } catch { return undefined }
   })
-  if (typeof command !== 'string' || !parseGitCommand(command, 0, alias)) return {}
+  const write = typeof command === 'string' ? parseGitCommand(command, 0, alias) : null
+  if (!write) return {}
+  // Named for the desk's audit record: the hook denies it here, so the desk hears of it no other way.
+  const credential = write.kind === 'unmappable' ? write.credential : undefined
   if (environment['HD_TOOLS_SOCKET'] && environment['HD_GIT_CALLER']) {
     const off = await new Promise<boolean>(resolve => {
       const socket = connect(environment['HD_TOOLS_SOCKET']!), finish = (value: boolean) => { socket.destroy(); resolve(value) }
       let buffer = ''
       socket.setTimeout(2000, () => finish(false))
       socket.on('error', () => finish(false))
-      socket.on('connect', () => socket.write(JSON.stringify({ id: 1, method: 'git/steer', params: { caller: environment['HD_GIT_CALLER'], modeOnly: true } }) + '\n'))
+      socket.on('connect', () => socket.write(JSON.stringify({ id: 1, method: 'git/steer', params: { caller: environment['HD_GIT_CALLER'], modeOnly: true, ...(credential ? { credential } : {}) } }) + '\n'))
       socket.on('data', chunk => { buffer += chunk.toString(); if (!buffer.includes('\n')) return; try { finish(JSON.parse(buffer).result?.action === 'own') } catch { finish(false) } })
     })
     if (off) return {}
@@ -1237,6 +1251,8 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
   /** The exact input a session was prepared with, and what actually got staged for it — set once at create/load, reapplied unchanged by `#recreate`. */
   readonly #attachments = new Map<string, { input: AttachmentInput; staged: StagedAttachments }>()
   readonly #stateDir: string
+  /** Whether the model in this process has asked for anything yet; the desk asks when it refuses a credential read. */
+  readonly #firstTool = new FirstToolWatch()
   readonly #log: (line: string) => void
   /** The client's own permission ask, before the tool-call provenance wrapper; the skill-shell hook adds its own claim. */
   readonly #askPermission: AcpClient['requestPermission']
@@ -1473,6 +1489,8 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
           // It can hold a conversation to the tools it is handed. False for a Claude Code older than what that rests on.
           [MANAGER_CAPABILITY]: claudeCodeAtLeast(claudeCodeVersionFor(), MANAGER_MIN_CLAUDE_CODE),
           [TASKS_CAPABILITY]: true,
+          // Only where a skill's shell lines are seen too: otherwise one could run, asked for by the model, unmarked.
+          [FIRST_TOOL_CAPABILITY]: this.#skillShellGuarded,
           [USAGE_CAPABILITY]: true,
           [SESSION_DELETE_CAPABILITY]: 'trash',
           readableHistory: true,
@@ -1580,7 +1598,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
   /** Everything a spawn carries: the controls and the skill-shell guard, then the thinking display. */
   #spawnOptions(meta: Meta, values: Record<string, string>, cwd?: string, id?: string): Promise<Record<string, unknown>> {
     const abort = new AbortController()
-    const prepared = withOptions(meta, values, abort, cwd, this.#skillShellGuarded ? this.#skillShellGuard(abort, values) : undefined)
+    const prepared = withOptions(meta, values, abort, cwd, this.#skillShellGuarded ? this.#skillShellGuard(abort, values) : undefined, this.#firstTool)
     this.#trackWriters((prepared['claudeCode'] as { options: Record<string, unknown> }).options, abort, id)
     return withThinkingDisplay(prepared, cwd)
   }
@@ -1936,6 +1954,12 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     }
   }
   async extMethod(method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    if (method === FIRST_TOOL) {
+      // Only for the caller this process was handed. A program left from an earlier one keeps that one's,
+      // and what this process has or has not asked for says nothing about who started it.
+      const own = typeof params['caller'] === 'string' && params['caller'] !== '' && params['caller'] === process.env['HD_GIT_CALLER']
+      return { beforeFirstTool: own && this.#firstTool.beforeFirstTool }
+    }
     if (method === USAGE_READ) {
       const live = Object.values(this.sessions).flatMap(session => session.query && !session.queryClosed ? [session.query] : [])
       return { limits: await this.#usageReader.read(live, params['refresh'] === true) }
@@ -2283,6 +2307,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       .onRequest(SESSION_DELETE, (params: unknown) => params as Record<string, unknown>, (ctx) => agent.extMethod(SESSION_DELETE, ctx.params))
       .onRequest(TASKS_LIST, (params: unknown) => params as Record<string, unknown>, (ctx) => agent.extMethod(TASKS_LIST, ctx.params))
       .onRequest(USAGE_READ, (params: unknown) => params as Record<string, unknown>, (ctx) => agent.extMethod(USAGE_READ, ctx.params))
+      .onRequest(FIRST_TOOL, (params: unknown) => params as Record<string, unknown>, (ctx) => agent.extMethod(FIRST_TOOL, ctx.params))
       .onRequest(TASKS_STOP, (params: unknown) => params as Record<string, unknown>, (ctx) => agent.extMethod(TASKS_STOP, ctx.params))
       .onRequest(TASKS_CLEAR, (params: unknown) => params as Record<string, unknown>, (ctx) => agent.extMethod(TASKS_CLEAR, ctx.params))
       .onRequest(DELEGATION_LIST, (params: unknown) => params as Record<string, unknown>, (ctx) => agent.extMethod(DELEGATION_LIST, ctx.params))

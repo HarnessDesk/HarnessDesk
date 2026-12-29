@@ -678,7 +678,7 @@ export const createDefaultHost = (
   const gateway = new ToolGateway(socketPath, {
     steerGit: async (caller, params, signal) => {
       const scope = caller ? steeringCallers.get(caller) : undefined
-      if (!scope) return { action: 'done', ok: false, output: 'HarnessDesk: this git write has no conversation caller.' }
+      if (!scope) return host.gitSteering.unclaimed(params)
       return host.gitSteering.handle(scope.runtime, scope.sessionId, params, signal)
     },
     listTools: (caller) => {

@@ -342,6 +342,45 @@ word can do that.
 
 ---
 
+## A refusal nobody asked for is kept, not said — 2026-12-28
+
+Claude Code reads the forge token by itself as it starts, and the desk refuses
+it, so a new chat opened with a refusal row before the agent had said anything.
+The request carries nothing that says who asked: the program and a script the
+model runs send the same words from the same place.
+
+What can be known is that before its first tool the model has run nothing. The
+bridge marks that inside the hook the CLI already waits for before a tool, and
+the desk asks it at the moment it refuses. It is asked rather than told: a
+report that was lost or late would leave the desk believing no tool had run.
+Anything short of a plain yes is a row: no hook of the desk known to have run,
+no answer within two seconds, an agent that cannot be asked. The mark is per
+process, so it starts anew whenever the program does. The process answers only
+for the caller it was itself handed: a script the model started before the
+conversation was opened again keeps the earlier one, and the new program having
+asked for nothing says nothing about it.
+
+A refused credential read is written to the audit record, by the command's own
+words and never its arguments. The line is written before anything that can
+fail, such as a checkout that changed, a damaged pin file or a conversation
+that is no longer live. A caller the desk does not know, such as one left from
+before a restart, gets a line tied to no conversation. One limit: a read the
+stand-in refuses because it cannot reach the desk leaves no line, since nothing
+is there to write it. Until this, such a read was written nowhere: the git
+record keeps refusals of operations, and this is none.
+
+A Claude Code too old for the hook on a skill's shell lines, or of unknown
+version, is not offered this: a command could run there unmarked.
+
+This also quiets a person's own start-up hooks or MCP servers that ask before
+the first tool. A read the program makes later in a chat is still a row,
+because nothing tells it from a script the model ran.
+
+**The rule:** showing too much is the safe side, and nothing is quiet that is
+not recorded.
+
+---
+
 ## The list fills its room before it hides a conversation — 2026-12-28
 
 A project showed five rows and hid the rest under **Show more**, on a list that

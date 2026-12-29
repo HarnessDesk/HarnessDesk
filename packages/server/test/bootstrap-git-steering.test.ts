@@ -44,6 +44,16 @@ try {
   const config = JSON.parse(started.slice(8)).config['shell_environment_policy.set']
   assert.equal(config.HD_TOOLS_SOCKET, toolSocketPath(root)); assert.equal(config.HD_GIT_CALLER, codexToken)
   assert.deepEqual((await call('git/steer', { caller: codexToken, modeOnly: true })).result, { action: 'done' })
+  // A caller the desk does not know, such as one left from before a restart, still leaves a line, tied to no conversation.
+  const auditFile = join(root, 'audit.ndjson')
+  const refused = () => { try { return readFileSync(auditFile, 'utf8').split(String.fromCharCode(10)).filter(line => line.includes('git/refused')).map(line => JSON.parse(line)) } catch { return [] } }
+  const stranger = await call('git/steer', { caller: 'from-before', binary: 'gh', argv: ['auth', 'token', 'not-a-token-123'], cwd })
+  assert.deepEqual(stranger.result, { action: 'done', ok: false, output: 'HarnessDesk: this git write has no conversation caller.' })
+  await call('git/steer', { caller: 'from-before', modeOnly: true, credential: 'gh auth git-credential' })
+  await call('git/steer', { caller: 'from-before', binary: 'git', argv: ['push'], cwd })
+  for (const end = Date.now() + 5000; refused().length < 2 && Date.now() < end;) await new Promise(resolve => setTimeout(resolve, 10))
+  const detail = 'HarnessDesk does not hand out forge credentials; use the pr_* tools for forge work.'
+  assert.deepEqual(refused().map(({ at, ...line }) => line), ['gh auth token', 'gh auth git-credential'].map(name => ({ runtime: '', sessionId: '', kind: 'git/refused', name, detail })))
   const denied = await call('tools/invoke', { caller: codexToken, namespace: 'fixture', name: 'probe', args: {} })
   assert.equal(denied.result.ok, false); assert.match(denied.result.error, /steering-only/)
   const mcp = await call('mcp/list', { caller: codexToken }); assert.deepEqual(mcp.result, { tools: [] }, 'steering token has no MCP scope')
