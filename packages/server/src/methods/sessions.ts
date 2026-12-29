@@ -339,7 +339,7 @@ export const endIdleTerminals = async (ctx: HostContext, runtime: RuntimeId, id:
 }
 
 /** The archive's part with the worktree. While something runs it stays; terminals at their prompt end before it goes. */
-const settleArchived = async (ctx: HostContext, runtime: RuntimeId, id: SessionId, unread = false): Promise<HostResult<'session/archive'>> => {
+export const settleArchived = async (ctx: HostContext, runtime: RuntimeId, id: SessionId, unread = false): Promise<HostResult<'session/archive'>> => {
   // What archiving does with the worktree is the person's setting
   // (Settings › Archive); removing it, branch kept, is the default.
   const mode = archiveWorktreeOf(ctx.state.state.preferences)

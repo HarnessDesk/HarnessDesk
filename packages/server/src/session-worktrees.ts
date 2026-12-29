@@ -2,11 +2,14 @@ import { createHash, randomUUID } from 'node:crypto'
 import { availableParallelism } from 'node:os'
 import { join, resolve, relative, sep } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { findOption, SessionFolderGoneError, type AgentSession, type CeilingControl } from '@harnessdesk/protocol'
+import { findOption, sessionKey, SessionFolderGoneError, type AgentSession, type CeilingControl } from '@harnessdesk/protocol'
 import type { HostParams, HostResult, RunsUnseen, RuntimeId, SessionBranches, SessionId, SessionReopenFolder, StorageCandidate, StorageCleanupPreview, StorageKeptWorktree, Worktree, WorktreeChanges, WorktreeCommit } from '@harnessdesk/protocol'
 import { SessionIndex, type TestCheckout, type IndexedWorktree, type SessionWorktreeRecord } from './session-index.js'
 import { assertOwnWorktree, clearHalfRestored, createDetached, testCommitOf, changesWithCommits, commitsOnlyAt, list, looseCommitAt, partlyInGitAt, remove, restore, repositoryRoot, samePath, shellCheckoutIdentity, worktreeEntryPath, worktreeMark, markWorktree, branchExists, deleteSessionBranch, sessionBranchFacts, WorktreePartlyInGitError, type WorktreeClaim } from './worktree.js'
+import { dropBranch, type BranchGrounds } from './branch-removal.js'
 import { holdCeiling } from './ceilings/hold.js'
+import { gitCommandsOff } from './git-hardening.js'
+import { withGitMutationAt } from './git-mutation.js'
 import { diskBytes } from './storage-walk.js'
 import { whyKept, WorktreeHeldError, worktreeKey, worktreeLook } from './worktree-contents.js'
 import { inventory } from './git-worktree.js'
@@ -392,6 +395,45 @@ export class SessionWorktrees {
       this.#forget(root, branch)
       return true
     } catch { return false /* The branch stays. */ }
+  }
+
+  /**
+   * The branches of a wrapped Team's lanes, each held to what it was decided on. Each takes its own turn, so that
+   * whoever waits for a worktree or the repository meanwhile waits for one deletion. Where one is refused, `again` looks
+   * at all that are left in that same turn, and it is tried once more if it still may go.
+   */
+  async dropLaneBranches(root: string, common: string, branches: readonly BranchGrounds[],
+    again: (left: ReadonlySet<string>) => Promise<readonly BranchGrounds[]> = async () => []): Promise<ReadonlySet<string>> {
+    const gone = new Set<string>(), left = new Set(branches.map(({ name }) => name)), off = await gitCommandsOff(root)
+    let may = branches
+    for (const { name } of branches) {
+      const drop = async (): Promise<void> => {
+        const branch = may.find(one => one.name === name)
+        if (!branch) return
+        await dropBranch(root, common, branch, off)
+        gone.add(name)
+        this.#forget(root, name)
+      }
+      await this.#serial(() => withGitMutationAt(common, () => drop().catch(async () => { may = await again(left); await drop() })))
+        .catch(() => { /* It stays, and the receipt says so. */ })
+      left.delete(name)
+    }
+    return gone
+  }
+
+  /** What `cleanup` would find in the way at this folder once the Team's own idle members are archived. */
+  async inUse(path: string, team: string): Promise<'conversation' | 'running' | null> {
+    const own = new Set(this.index.teamMembers(team).map(row => sessionKey(row.runtime, row.id)))
+    if (this.index.everIn(path).some(row => row.listed && !own.has(sessionKey(row.runtime, row.id)))) return 'conversation'
+    const kinds = new Set(this.running(path).map(({ kind }) => kind))
+    // Archive closes a terminal that waits at its prompt.
+    if (kinds.delete('terminal') && !await this.terminals.idle(path)) return 'running'
+    return kinds.size ? 'running' : null
+  }
+
+  /** The branch a worktree was on when it was removed. */
+  branchLeft(path: string): string | null {
+    return this.index.worktreesAt(path).find(row => row.branch !== null)?.branch ?? null
   }
 
   /** The branches conversations' worktrees in this repository were cut on. */

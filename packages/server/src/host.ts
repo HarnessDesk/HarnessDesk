@@ -84,7 +84,7 @@ import { Walkthroughs } from './walkthrough.js'
 import { ReviewBase } from './review-base.js'
 import { queueTurn, sendTurn } from './methods/turns.js'
 import { startLogin } from './methods/runtimes.js'
-import { archiveConversation, createConversation, endIdleTerminals, leaveArchive, removeUnsent, unplacedHelper } from './methods/sessions.js'
+import { archiveConversation, createConversation, endIdleTerminals, leaveArchive, removeUnsent, settleArchived, unplacedHelper } from './methods/sessions.js'
 import { createSessionWorktree } from './methods/worktrees.js'
 import { readProcessParents, startedByAgent } from './own-agents.js'
 import { AgentDownError, isRuntimeDown } from './reopen-again.js'
@@ -417,7 +417,7 @@ import {
 } from './goals/lane-environment.js'
 import { importMigrationSeats, migrateDesk } from './goals/migration.js'
 import { documentOf, GoalStore, restoredLane, type GoalDocument } from './goals/store.js'
-import type { GoalOperation } from './goals/operations.js'
+import type { GoalOperation, WrapLeft } from './goals/operations.js'
 import { acquireDeskWriter, type DeskWriter } from './goals/writer-lease.js'
 import { carryCardWork } from './card-claims.js'
 import { declinedRequest, recoverTeamMail, Team, type TeamPeer, type TeamSender, type TeamTurnFailure } from './team.js'
@@ -3281,9 +3281,13 @@ export class Host {
       flowLive: (goal: string) => this.#flows.liveExecutionsFor(goal).length > 0,
       executions: (goal: string) => this.#flows.executionsFor(goal),
       cards: (goal: string) => this.#goalIntents(goal),
+      leftovers: { stateDir: this.#state.directory, keepsWorktrees: () => archiveWorktreeOf(this.#state.state.preferences) === 'keep',
+        inUse: (cwd, goal) => this.#sessionWorktrees.inUse(cwd, goal), branchLeft: cwd => this.#sessionWorktrees.branchLeft(cwd),
+        dropBranches: (root, common, branches) => this.#sessionWorktrees.dropLaneBranches(root, common, branches) },
       holdBoard: (goal: string, reason: string) => this.#team.holdBoard(goal, reason),
       finish: (goal: string, operation: string) => this.#finishGoalOperation(goal, operation),
-      finishWrap: (operation) => this.#finishGoalWrap(operation),
+      clearWrap: (operation) => this.#clearGoalWrap(operation),
+      finishWrap: (operation, left) => this.#finishGoalWrap(operation, left),
       intakeHeld: (goal: string) => this.#intake?.held(goal) ?? false,
       intakeReceipt: async (goal: string) => {
         const status = await this.#intake?.goal(goal)
@@ -8294,7 +8298,8 @@ export class Host {
     for (const row of known) {
       const record = this.registry.get(row.runtime, row.id)
       if (record && (record.running.size > 0 || isBusy(record.session) || record.queue.messages.length > 0)) { stayed++; continue }
-      if (row.archived) { archived++; continue }
+      // The desk can have stopped between a member's archive and the end of its worktree.
+      if (row.archived) { await settleArchived(this.#context, row.runtime, row.id).catch(() => {}); archived++; continue }
       try {
         await archiveConversation(this.#context, { runtime: row.runtime, sessionId: row.id, archived: true })
         archived++
@@ -8303,7 +8308,12 @@ export class Host {
     return { archived, stayed }
   }
 
-  async #finishGoalWrap(operation: Extract<GoalOperation, { kind: 'wrap' }>): Promise<void> {
+  async #clearGoalWrap(operation: Extract<GoalOperation, { kind: 'wrap' }>): Promise<WrapLeft> {
+    const conversations = await this.#archiveTeamMembers(operation.goal), kept = await this.#goals.clearLanes(operation)
+    return { conversations, ...(kept ? { kept } : {}) }
+  }
+
+  async #finishGoalWrap(operation: Extract<GoalOperation, { kind: 'wrap' }>, cleared?: WrapLeft): Promise<void> {
     const document = this.#goalStore.read(operation.goal)
     if (document.operation === null && document.receipt?.id === operation.receipt.id) return
     if (document.operation?.kind !== 'wrap' || document.operation.id !== operation.id ||
@@ -8320,8 +8330,7 @@ export class Host {
     const unreviewed = { resolution: 'dropped' as const, reason: 'Added while the Goal was wrapping, so it was never reviewed.' }
     const setAside = document.board.intents.filter((intent) => !resolutions.has(intent.id))
       .map((intent) => ({ id: intent.id, ...unreviewed }))
-    const archiveResult = await this.#archiveTeamMembers(operation.goal)
-    const archivedReceipt = { ...operation.receipt, conversations: archiveResult }
+    const archivedReceipt = { ...operation.receipt, ...cleared ?? await this.#clearGoalWrap(operation) }
     const receipt: GoalReceipt = setAside.length === 0 ? archivedReceipt
       : { ...archivedReceipt, cards: [...operation.receipt.cards, ...setAside] }
     /*

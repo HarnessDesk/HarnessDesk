@@ -1463,7 +1463,21 @@ a worktree Archive would keep anyway stays under every choice.
 Wrapping a Team archives its idle conversations too. A working member stays,
 and the receipt counts how many stayed. While the summary is written and
 **Review receipt** still waits, the dialog names the cards that need a choice
-or a reason.
+or a reason. Reading the receipt and wrapping take seconds in a real project,
+so the pressed button says so: **Reading receipt…**, **Wrapping…**.
+
+The branches the desk cut for the Team's lanes (`harnessdesk/lane-…`) go with
+their worktrees once every commit on them is on the branch the change was
+merged into. The review says how many go, beside **Wrap Team**: “2 merged
+branches are deleted with it.” Under **Kept**, the receipt names what stays,
+the same before the press and after it. A row is one reason and the lanes it is
+true of, by whose they were: “Writer’s worktree: files that are nowhere else”.
+Below it stands what you can do, where there is something, and the
+names. A lane whose worktree stays is that one row, its branch included.
+Nothing kept, no section. A branch stays as well while a rebase or a bisect
+goes back to it. One you renamed or made in a lane is yours, stays too, and is
+named there.
+A Team wrapped by an older version shows its **Retained lanes** as recorded.
 
 **Every runtime can archive, whether or not it has an archive.** When a runtime
 supports archiving natively (like Codex), HarnessDesk triggers it directly. For
@@ -1736,8 +1750,9 @@ chip measured against the main checkout's branch. A merged branch has nothing
 that branch lacks: its Delete, and **Delete N merged** in the footer, delete
 without asking, with `git branch -d`'s care. An unmerged branch's **Delete…**
 asks first, saying its commits go with it. A branch you made yourself is never
-listed, even under the same prefix; a branch checked out anywhere, or moved
-since the list was read, is refused in words and stays. Done goes back to
+listed, even under the same prefix; a branch checked out anywhere, in the
+middle of a rebase or a bisect, or moved since the list was read, is refused in
+words and stays. Done goes back to
 Worktrees.
 
 **Background work has a chip, then a panel.** While an agent has work running

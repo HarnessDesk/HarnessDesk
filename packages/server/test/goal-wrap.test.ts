@@ -11,6 +11,7 @@ import { SerialRun } from '../src/flow-execution.js'
 import { migrateDesk } from '../src/goals/migration.js'
 import { GoalPlane } from '../src/goals/plane.js'
 import { receiptOf, GoalStore } from '../src/goals/store.js'
+import { Serial } from '../src/goals/assignments.js'
 import { previewWrap, wrapStamp, Wraps, type WrapInput, type WrapPort } from '../src/goals/wrap.js'
 import { goal, intent } from './fixtures/goals.js'
 import { tempDir } from './scratch.js'
@@ -155,6 +156,31 @@ test('a wrap journals before closing, fixes its identity, and admits one queued 
   assert.equal((await first).id, 'receipt-1')
   await assert.rejects(second, /changed while you reviewed/)
   assert.deepEqual(effects, ['stage:receipt-1', 'close:seat-1', 'finish:receipt-1'])
+})
+
+test('the queue the Teams share is free while a wrap looks at the project and clears it', async () => {
+  const order: string[] = [], serial = new Serial()
+  const other = (name: string) => serial.run(async () => { order.push(name) })
+  const reviewed = input(), stamp = previewWrap(reviewed, choices()).stamp
+  let state = reviewed
+  const port: WrapPort<string, string> = {
+    hold: () => { order.push('hold'); return () => { order.push('let go') } },
+    // Each waits for another Team's work in the queue: were it held, neither would ever answer.
+    look: async () => { await other('other, at the look'); return 'looked' },
+    read: async () => state,
+    stage: async (_goal, _receipt, _stamp, look) => { order.push(`stage ${look}`); state = input({ goal: goal('g1', { state: 'wrapping' }) }) },
+    closeSeats: async () => { order.push('close') },
+    clear: async () => {
+      await other('other, at the clearing')
+      // The same Team, asked again meanwhile: refused, and the board stays held for the first.
+      await assert.rejects(wraps.commit('g1', stamp, choices(), 'receipt-2', 20), /changed while you reviewed/)
+      return 'cleared'
+    },
+    finish: async (_goal, _receipt, left) => { order.push(`finish ${left}`) },
+  }
+  const wraps = new Wraps(port, serial)
+  await wraps.commit('g1', stamp, choices(), 'receipt-1', 10)
+  assert.deepEqual(order, ['other, at the look', 'hold', 'stage looked', 'close', 'other, at the clearing', 'other, at the look', 'finish cleared', 'let go'])
 })
 
 test('a failed stage closes no Seat and a failed close never writes finished state', async () => {

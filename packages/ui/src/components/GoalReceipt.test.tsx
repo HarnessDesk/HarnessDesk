@@ -320,3 +320,46 @@ it('names work rows from the frozen title, with an honest fallback for older rec
   expect(titles).toContain('#2Card title not recorded')
   expect(titles).toContain('#3Card title not recorded')
 })
+
+it('draws no heading over nothing', () => {
+  act(() => root.render(<GoalReceipt receipt={{ ...baseReceipt, cards: [], gaps: [] } as unknown as Receipt} root="/repo" />))
+  expect([...container.querySelectorAll('[data-slot="section-name"]')].map(one => one.textContent)).not.toContain('Work')
+  for (const rows of container.querySelectorAll('[data-slot="rows"]')) expect(rows.childElementCount).toBeGreaterThan(0)
+})
+
+it('names what a wrap leaves in one line for each kind and reason, and nothing where nothing stays', () => {
+  const lanes = [{ lane: 'l1', cwd: '/desk/lane-a', dirty: false, retained: true }]
+  const show = (receipt: object) => act(() => root.render(<GoalReceipt receipt={{ ...baseReceipt, lanes, ...receipt } as unknown as Receipt} root="/repo" />))
+  const rows = () => [...container.querySelectorAll('[data-slot="row"]')].map(row => row.querySelector('[data-slot="row-title"]')!.textContent)
+  show({ kept: [
+    { what: 'worktree', names: ['/desk/lane-b'], why: 'files that are nowhere else' },
+    { what: 'branch', names: ['harnessdesk/lane-b', 'harnessdesk/lane-c'], why: 'still checked out' },
+  ] })
+  expect(container.textContent).toContain('Kept')
+  expect(rows()).toEqual(['1 worktree: files that are nowhere else', '2 branches: still checked out'])
+  expect([...container.querySelectorAll('[data-slot="row-desc"]')].map(one => one.textContent)).toEqual(['/desk/lane-b', 'harnessdesk/lane-b, harnessdesk/lane-c'])
+  // What it says is what stays: not that a worktree the wrap takes away is retained.
+  expect(container.textContent).not.toContain('retained')
+  // The lanes by whose they were, and what can be done, before the names.
+  const members = ['a', 'b', 'c'].map((id, at) => ({ seat: `seat-${id}`, agent: ['Writer', 'Writer', 'Reviewer'][at], seatLabel: 'Opus', role: null }))
+  show({ members, kept: [
+    { what: 'worktree', names: ['/desk/lane-a'], seats: ['seat-a'], why: 'files that are nowhere else', todo: 'Commit or move the files.' },
+    { what: 'branch', names: ['harnessdesk/lane-b', 'harnessdesk/lane-c'], seats: ['seat-b', 'seat-c'], why: 'commits that were not merged', todo: 'Merge the work.' },
+    { what: 'branch', names: ['harnessdesk/x', 'harnessdesk/y'], seats: ['seat-a', 'seat-b'], why: 'in the middle of a rebase' },
+    { what: 'branch', names: ['harnessdesk/z'], seats: ['unknown'], why: 'Git could not be read' },
+  ] })
+  expect(rows()).toEqual([
+    'Writer · Opus’s worktree: files that are nowhere else',
+    'Writer · Opus’s and Reviewer’s branches: commits that were not merged',
+    'Writer · Opus’s 2 branches: in the middle of a rebase',
+    '1 branch: Git could not be read',
+  ])
+  expect([...container.querySelectorAll('[data-slot="row-desc"]')].map(one => one.textContent)).toEqual([
+    'Commit or move the files. /desk/lane-a', 'Merge the work. harnessdesk/lane-b, harnessdesk/lane-c', 'harnessdesk/x, harnessdesk/y', 'harnessdesk/z'])
+  show({ kept: [] })
+  expect(rows()).toEqual([])
+  expect(container.textContent).not.toMatch(/Kept|Retained/)
+  // Wrapped before the desk looked: it says what it recorded then.
+  show({})
+  expect(container.textContent).toContain('Clean checkout retained')
+})

@@ -45,13 +45,18 @@ export interface WrapInput {
 
 export type { WrapChoices } from '@harnessdesk/protocol'
 
-export interface WrapPort {
+/** `Look`: what is read of the project before the wrap is staged. `Left`: what archiving the members came to. */
+export interface WrapPort<Look = unknown, Left = unknown> {
   /** Refuses every change to the Goal's board until the answer is called: set before the board is read. */
   hold?(goal: string): () => void
+  /** Before the queue, which every Team shares: a look at the repository can take seconds. */
+  look?(goal: string): Promise<Look>
   read(goal: string): Promise<WrapInput>
-  stage(goal: string, receipt: GoalReceipt, stamp: string): Promise<void>
+  stage(goal: string, receipt: GoalReceipt, stamp: string, look?: Look): Promise<void>
   closeSeats(goal: string, ids: readonly string[]): Promise<void>
-  finish(goal: string, receipt: GoalReceipt): Promise<void>
+  /** Beside the queue again: the wrap is staged and its Seats are closed, so nothing else can move the Goal. */
+  clear?(goal: string, receipt: GoalReceipt): Promise<Left>
+  finish(goal: string, receipt: GoalReceipt, left?: Left): Promise<void>
 }
 
 export function wrapStamp(input: WrapInput, choices: WrapChoices): string {
@@ -110,23 +115,34 @@ export function previewWrap(input: WrapInput, choices: WrapChoices): WrapPreview
   }
 }
 
-export class Wraps {
-  constructor(private readonly port: WrapPort, private readonly serial = new Serial()) {}
+export class Wraps<Look = unknown, Left = unknown> {
+  /** The Goals being wrapped. The queue is let go in the middle, and another try must not let go of this one's board. */
+  readonly #under = new Set<string>()
+  constructor(private readonly port: WrapPort<Look, Left>, private readonly serial = new Serial()) {}
 
-  commit(goal: string, stamp: string, choices: WrapChoices, id: string, at: number): Promise<GoalReceipt> {
+  async commit(goal: string, stamp: string, choices: WrapChoices, id: string, at: number): Promise<GoalReceipt> {
     const approved = structuredClone(choices)
-    return this.serial.run(async () => {
-      // Nothing joins the board from here: what the receipt reviews is all there is to wrap.
-      const release = this.port.hold?.(goal) ?? (() => {})
-      try {
-        return await this.#commit(goal, stamp, approved, id, at)
-      } finally {
-        release()
-      }
-    })
+    const look = await this.port.look?.(goal)
+    let release = (): void => {}
+    try {
+      const receipt = await this.serial.run(async () => {
+        if (this.#under.has(goal)) throw new Error('This Goal changed while you reviewed its receipt. Review it again.')
+        this.#under.add(goal)
+        release = () => { this.#under.delete(goal) }
+        // Nothing joins the board from here: what the receipt reviews is all there is to wrap.
+        const held = this.port.hold?.(goal)
+        release = () => { this.#under.delete(goal); held?.() }
+        return this.#stage(goal, stamp, approved, id, at, look)
+      })
+      const left = await this.port.clear?.(goal, receipt)
+      await this.serial.run(() => this.port.finish(goal, receipt, left))
+      return receipt
+    } finally {
+      release()
+    }
   }
 
-  async #commit(goal: string, stamp: string, approved: WrapChoices, id: string, at: number): Promise<GoalReceipt> {
+  async #stage(goal: string, stamp: string, approved: WrapChoices, id: string, at: number, look: Look | undefined): Promise<GoalReceipt> {
     const input = await this.port.read(goal)
     if (wrapStamp(input, approved) !== stamp) {
       throw new Error('This Goal changed while you reviewed its receipt. Review it again.')
@@ -136,9 +152,8 @@ export class Wraps {
     if (Buffer.byteLength(JSON.stringify(receipt), 'utf8') > 8 * 1024 * 1024) {
       throw new Error('This receipt is too large to store. Shorten the summary or card reasons and review it again.')
     }
-    await this.port.stage(goal, receipt, stamp)
+    await this.port.stage(goal, receipt, stamp, look)
     await this.port.closeSeats(goal, receipt.seats)
-    await this.port.finish(goal, receipt)
     return receipt
   }
 }
