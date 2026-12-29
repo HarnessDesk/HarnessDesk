@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { replayDifferences } from '../src/reconcile-prose.js'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -176,6 +177,69 @@ test('a standing order told in slightly other words, or known by the same step, 
   }
 })
 
+test('a question with a tag typed in it, which the agent tells only up to there, is one turn, whole', () => {
+  // Claude Code wrote a reminder of its own after it, and the typed tag took everything up to the end of that one.
+  const typed = 'Why does the log contain <system-reminder> before my request?', cut = 'Why does the log contain'
+  const held = (id = 'turn-2-user') => [turn('turn-1', [ask('turn-1-user', 'first'), answer('a1', 'one')]), turn('turn-2', [ask(id, typed), answer('a2', 'Hooks.')])]
+  for (const id of ['turn-2-user', 'turn-3-user']) {
+    const record = (said = 'Hooks.') => [turn('turn-1', [ask('turn-1-user', 'first'), answer('b1', 'one')]), turn('turn-3', [ask(id, cut), answer('b2', said)])]
+    assert.deepEqual(words(joined(record(), held())), ['first', 'one', typed, 'Hooks.'], id)
+    assert.deepEqual(words(joined(record('Something else.'), held())).filter(text => text === typed || text === cut).sort(), [cut, typed], 'another answer: another question')
+  }
+  const pair = (desk: string, record: string) => words(joined([turn('turn-1', [ask('turn-1-user', record), answer('b1', 'Done.')])], [turn('turn-1', [ask('turn-1-user', desk), answer('a1', 'Done.')])]))
+  const closed = 'Explain <system-reminder>foo</system-reminder> to me'
+  assert.deepEqual(pair(closed, 'Explain to me'), [closed, 'Done.'], 'a closed tag inside it')
+  assert.ok(pair('Fix the header <nav> on phones too', 'Fix the header').includes('Fix the header'), 'any other tag is a word')
+})
+
+test('a message with a file, or with only a picture, is one turn in both records', () => {
+  // The desk names the picture and holds the file beside the words; the agent has the bytes, and a link in the text.
+  const png = { type: 'image' as const, url: 'data:image/png;base64,AAA' }, other = { ...png, url: 'data:image/png;base64,BBB' }
+  const text = (said: string) => ({ type: 'text' as const, text: said })
+  const said = (id: string, content: Extract<AgentItem, { type: 'userMessage' }>['content']): AgentItem => ({ id: itemId(id), type: 'userMessage', content })
+  const file = { type: 'mention' as const, name: 'a.ts', path: '/w/a.ts' }, link = text('[@a.ts](file:///w/a.ts)')
+  const both = (desk: Extract<AgentItem, { type: 'userMessage' }>['content'], record: typeof desk, id = 'turn-2-user', wants = true) => {
+    const held = [turn('turn-1', [ask('turn-1-user', 'first'), answer('a1', 'one')]), turn('turn-2', [said('turn-2-user', desk), answer('a2', 'Yes.')])]
+    const read = [turn('turn-1', [ask('turn-1-user', 'first'), answer('b1', 'one')]), turn('turn-3', [said(id, record), answer('b2', 'Yes.')])]
+    assert.equal(needsJoining({ ...base(), turns: read }, { turns: held }), wants, 'whether the record alone would tell it with less')
+    return joined(read, held).flatMap(one => one.items).flatMap(item => item.type === 'userMessage' ? [item.content] : []).slice(1)
+  }
+  for (const id of ['turn-2-user', 'turn-3-user']) {
+    assert.deepEqual(both([{ ...png, name: 'Pasted image' }], [png], id), [[{ ...png, name: 'Pasted image' }]], 'a picture alone')
+    assert.deepEqual(both([file, text('explain')], [link, text('explain')], id), [[file, text('explain')]], 'a file and words')
+    assert.deepEqual(both([text('Look at'), file, text('please')], [text('Look at'), link, text('please')], id), [[text('Look at'), file, text('please')]], 'a file between words')
+    assert.deepEqual(both([file], [link], id), [[file]], 'a file alone')
+  }
+  // An agent can keep a large picture smaller than it was sent: other bytes are no other message.
+  for (const id of ['turn-2-user', 'turn-3-user']) {
+    assert.deepEqual(both([{ ...png, name: 'Photo 1' }, text('What is this?')], [other, text('What is this?')], id), [[{ ...png, name: 'Photo 1' }, text('What is this?')]], 'a smaller picture and words')
+    assert.deepEqual(both([{ ...png, name: 'Photo 1' }], [other], id), [[{ ...png, name: 'Photo 1' }]], 'a smaller picture alone')
+  }
+  // The same words about two pictures: each keeps its own, whichever side lacks one, and also where one was made smaller.
+  const about = (list: readonly (readonly [string, string])[], id: string, from = 2) => [turn('turn-1', [ask('turn-1-user', 'first'), answer(`${id}1`, 'one')]),
+    ...list.map(([url, reply], i) => turn(`turn-${i + from}`, [said(`turn-${i + from}-user`, [{ type: 'image', url }, text('What is this?')]), ...(reply ? [answer(`${id}${i + from}`, reply)] : [])]))]
+  const seen = (turns: readonly Turn[]) => turns.slice(1).map(one => one.items.map(item => item.type === 'userMessage' ? item.content.flatMap(part => part.type === 'image' ? [part.url] : [])[0] : item.type === 'assistantMessage' ? item.text : ''))
+  const cat = ['data:,cat', 'A cat.'] as const, cow = ['data:,cow', 'A cow.'] as const, small = ['data:,cat-small', 'A cat.'] as const
+  for (const from of [2, 3]) {
+    assert.deepEqual(seen(joined(about([cow, cat], 'b'), about([cat], 'a', from))), [cow, cat], 'the desk lacks the first')
+    assert.deepEqual(seen(joined(about([cow, small], 'b'), about([cat], 'a', from))), [cow, cat], 'and the agent made the second smaller')
+    assert.deepEqual(seen(joined(about([small], 'b', from), about([cow, cat], 'a'))), [cow, cat], 'the agent lacks the first')
+  }
+  assert.deepEqual(seen(joined(about([cow], 'b'), about([cat], 'a'))).sort(), [cat, cow], 'each has one the other lacks')
+  assert.deepEqual(seen(joined(about([small], 'b'), about([['data:,cat', 'A c']], 'a'))), [cat], 'an answer the desk has the start of')
+  assert.deepEqual(both([text('What is this?')], [png, text('What is this?')]), [[png, text('What is this?')]], 'a picture only the agent has stays')
+  assert.deepEqual(both([text('/review\nthe last commit')], [text('/review the last commit')]), [[text('/review\nthe last commit')]], 'the spacing the agent lost stays')
+  assert.deepEqual(both([text('if a: b()')], [text('if a:\n    b()')], 'turn-2-user', false), [[text('if a:\n    b()')]], 'the spacing an earlier copy lost comes back')
+})
+
+test('a copy that differs only in spacing or in what a picture is called is not said to be different', () => {
+  const picture = (name?: string): AgentItem => ({ id: itemId('turn-2-user'), type: 'userMessage', content: [{ type: 'image', url: 'data:image/png;base64,AAA', ...(name ? { name } : {}) }] })
+  const differs = (desk: AgentItem, record: AgentItem) => { const found = replayDifferences([turn('turn-2', [desk])], [turn('turn-2', [record])]); return [found.deskItems, found.replayItems] }
+  assert.deepEqual(differs(ask('turn-2-user', 'if a:\n    b()'), ask('turn-2-user', 'if a: b()')), [{}, {}])
+  assert.deepEqual(differs(picture('Pasted image'), picture()), [{}, {}])
+  assert.deepEqual(differs(ask('turn-2-user', 'if a: b()'), ask('turn-2-user', 'if a: c()')), [{ userMessage: 1 }, { userMessage: 1 }])
+})
+
 test('two asks are not taken for one because their answers or their letters are the same', () => {
   const start = (id: string) => turn('turn-1', [ask(`${id}1`, 'start'), answer(`${id}2`, 'ok')])
   const both = (mine: string, theirs: string, my: string, their = my) => words(joined([start('n'), turn('turn-2', [ask('n3', theirs), answer('n4', their)])], [start('u'), turn('turn-2', [ask('u3', mine), answer('u4', my)])]))
@@ -254,6 +318,26 @@ for (const complete of [true, false]) for (const announces of [true, false]) tes
   assert.deepEqual(words(third.read.turns), [...shown, 'after the restart', 'saved'], 'nothing twice, nothing gone')
   await third.host.dispose()
   assert.deepEqual(words(stored(dir, sid)), [...shown, 'after the restart', 'saved'])
+})
+
+for (const complete of [true, false]) for (const renumbered of [true, false]) test(`a file, a picture and an indent are shown once and saved as they were sent (${complete ? 'complete' : 'lossy'} record, ${renumbered ? 'other' : 'the same'} numbers)`, async t => {
+  type Content = Extract<AgentItem, { type: 'userMessage' }>['content']
+  const dir = await scratch(t), sid = sessionId('attached'), first = make(complete), before = await makeHost(t, dir, first)
+  const text = (said: string) => ({ type: 'text' as const, text: said }), png = { type: 'image' as const, url: 'data:image/png;base64,AAA' }
+  const history = (id: string, told: readonly Content[]) => told.map((content, i) => turn(`${id}${i}`, [{ id: itemId(`${id}u${i}`), type: 'userMessage', content }, answer(`${id}a${i}`, `Answer ${i}.`)]))
+  const sent: Content[] = [[text('first')], [{ ...png, name: 'Pasted image' }], [{ type: 'mention', name: 'a.ts', path: '/w/a.ts' }, text('explain')], [text('if a:\n    b()')]]
+  const told: Content[] = [[text('first')], [png], [text('[@a.ts](file:///w/a.ts)'), text('explain')], [text('if a: b()')]]
+  const start: Session = { ...new FakeSession(first, sid, { cwd: dir, model: 'fake-1' }, {}).snapshot(), itemsLoaded: true }
+  first.emit({ type: 'session/started', session: { ...start, turns: history('t', sent) } })
+  await before.dispose()
+  const asked = (turns: readonly Turn[]) => turns.flatMap(one => one.items.flatMap((item): readonly unknown[] => item.type === 'userMessage' ? [item.content] : item.type === 'notice' ? [item.text] : []))
+  for (const opening of ['first', 'second']) {
+    const runtime = make(complete), record: Session = { ...start, turns: history(renumbered ? 'r' : 't', told) }
+    runtime.readSession = async () => { runtime.emit({ type: 'session/started', session: structuredClone(record) }); return structuredClone(record) }
+    const host = await makeHost(t, dir, runtime), read = await host.call('session/read', { runtime: runtime.info.id, sessionId: sid }) as Session
+    await host.dispose()
+    assert.deepEqual([asked(read.turns), asked(stored(dir, sid))], [sent, sent], `the ${opening} opening`)
+  }
 })
 
 test('a record that comes while a turn runs does not stop the saving', async t => {
