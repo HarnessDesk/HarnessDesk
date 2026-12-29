@@ -1,0 +1,141 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+import { ClaudeAcpAgent } from '@agentclientprotocol/claude-agent-acp'
+import { AcpRuntime } from '@harnessdesk/adapter-acp'
+import type { AgentEvent, BackgroundTask } from '@harnessdesk/protocol'
+
+import { HarnessDeskClaudeAgent, HOLDS_NEXT, HOLDS_WHEN_QUIET } from '../src/bridge.js'
+import { scratch } from './scratch.js'
+
+/**
+ * A setting changed while the conversation works never ends that work.
+ *
+ * Effort, auto-compact and output style belong to the Claude Code process, and
+ * a new value once meant a new process at once: a turn was cut, and a dev
+ * server or a sub-agent went with the old process.
+ */
+
+const BRIDGE = fileURLToPath(new URL('../src/main.js', import.meta.url))
+const FAKE = fileURLToPath(new URL('./fixtures/fake-claude.mjs', import.meta.url))
+
+const chat = async (t: TestContext) => {
+  const log = join(scratch('claude-settings-log-'), 'fake.log')
+  const cwd = scratch('claude-settings-')
+  const runtime = new AcpRuntime({
+    id: 'claude-code', name: 'Claude Code', command: process.execPath, args: [BRIDGE],
+    env: {
+      HOME: scratch('claude-home-'), CLAUDE_CODE_EXECUTABLE: FAKE, CLAUDE_CONFIG_DIR: scratch('claude-config-'),
+      CLAUDE_ACP_STATE_DIR: scratch('claude-acp-state-'), CLAUDECODE: '', CLAUDE_ACP_CLI_VERSION: '', FAKE_CLAUDE_LOG: log,
+    },
+  })
+  t.after(() => runtime.dispose())
+  const events: AgentEvent[] = []
+  runtime.subscribe(event => events.push(event))
+  await runtime.start()
+  const session = await runtime.createSession({ cwd })
+  const until = async (what: string, holds: () => boolean) => {
+    for (const end = Date.now() + 20_000; !holds();) {
+      assert.ok(Date.now() < end, `waited for ${what}`)
+      await new Promise(resolve => setTimeout(resolve, 10))
+    }
+  }
+  const ends = () => events.filter((event): event is Extract<AgentEvent, { type: 'turn/completed' }> => event.type === 'turn/completed' && event.sessionId === session.id)
+  /** What it answered: the scripted agent names what its process runs with. */
+  const answer = async (before: number) => {
+    await until('the answer', () => ends().length > before)
+    return ends()[before]!.turn.items.flatMap(item => item.type === 'assistantMessage' ? [item.text] : []).join('\n')
+  }
+  const ask = async (text: string) => {
+    const before = ends().length
+    await session.send([{ type: 'text', text }])
+    return answer(before)
+  }
+  const processes = () => new Set([...readFileSync(log, 'utf8').matchAll(new RegExp(`spawn (\\d+) .*session=${String(session.id)}`, 'g'))].map(([, pid]) => pid)).size
+  const shown = (id: string) => {
+    const option = session.options().find(one => one.id === id)
+    return [option?.currentValue, option?.description]
+  }
+  const tasks = async (): Promise<readonly BackgroundTask['state'][]> => (await runtime.tasks!.list(session.id)).map(task => task.state)
+  return { session, ask, answer, ends, processes, shown, tasks, events, until }
+}
+
+test('a new effort in the middle of a turn leaves the turn running, and holds from the next message', async t => {
+  const { session, ask, answer, ends, processes, shown, events, until } = await chat(t)
+  assert.match(await ask('one'), /effort=default/)
+  const one = processes(), plain = shown('effort')[1], before = ends().length
+  await session.send([{ type: 'text', text: 'bridge wait for steer' }])
+  await until('its first words', () => events.some(event => JSON.stringify(event).includes('waiting for direction')))
+  await session.setOption('effort', 'low')
+  assert.equal(ends().length, before, 'the turn goes on')
+  assert.deepEqual(shown('effort'), ['low', HOLDS_NEXT])
+  assert.equal(processes(), one)
+  await session.steer([{ type: 'text', text: 'go on' }])
+  assert.match(await answer(before), /effort=default/, 'the turn ends as it began')
+  assert.equal(ends()[before]!.turn.status, 'completed')
+  assert.match(await ask('two'), /effort=low/)
+  assert.deepEqual(shown('effort'), ['low', plain])
+  assert.equal(processes(), one + 1)
+})
+
+test('settings changed beside a background command leave it running', async t => {
+  const { session, ask, processes, shown, tasks } = await chat(t)
+  const started = /started (\S+)/.exec(await ask('bg npm run dev'))![1]
+  assert.deepEqual(await tasks(), ['running'])
+  const one = processes(), plain = shown('output_style')[1]
+  await session.setOption('effort', 'low')
+  await session.setOption('autocompact', '200k')
+  await session.setOption('output_style', 'Concise')
+  assert.deepEqual([processes(), await tasks()], [one, ['running']], 'nothing was started anew, and nothing ended')
+  assert.deepEqual([shown('effort'), shown('autocompact'), shown('output_style')],
+    [['low', HOLDS_NEXT], ['200k', HOLDS_NEXT], ['Concise', HOLDS_WHEN_QUIET]])
+  const next = await ask('two')
+  assert.match(next, /effort=low; autocompact=200k; style=default; resumed=none/, 'the next turn has them, in the same process')
+  assert.deepEqual([processes(), await tasks()], [one, ['running']])
+  assert.deepEqual(shown('output_style'), ['Concise', HOLDS_WHEN_QUIET])
+  await ask(`endbg ${started}`)
+  assert.match(await ask('three'), /effort=low; autocompact=200k; style=Concise/)
+  assert.deepEqual([processes(), shown('output_style')], [one + 1, ['Concise', plain]])
+})
+
+test('an output style chosen before the first message is written in from the second', async t => {
+  const { session, ask, shown } = await chat(t)
+  await session.setOption('output_style', 'Concise')
+  await ask('one')
+  assert.deepEqual(shown('output_style'), ['Concise', HOLDS_WHEN_QUIET])
+  assert.match(await ask('two'), /style=Concise/)
+})
+
+test('a new effort leaves a sub-agent working after its turn, and one chosen when it is done starts the process anew', async t => {
+  const id = 'effort-beside-a-child'
+  const effort = { type: 'select', id: 'effort', name: 'Effort', currentValue: 'high', options: ['low', 'high'].map(value => ({ value, name: value })) }
+  let resumed = 0
+  t.mock.method(ClaudeAcpAgent.prototype, 'newSession', async function (this: ClaudeAcpAgent) {
+    this.sessions[id] = { configOptions: [effort], query: {} } as unknown as (typeof this.sessions)[string]
+    return { sessionId: id, configOptions: [effort] }
+  })
+  t.mock.method(ClaudeAcpAgent.prototype, 'closeSession', async function (this: ClaudeAcpAgent) { delete this.sessions[id]; return {} })
+  t.mock.method(ClaudeAcpAgent.prototype, 'resumeSession', async function (this: ClaudeAcpAgent) {
+    resumed++
+    this.sessions[id] = { configOptions: [effort], query: {} } as unknown as (typeof this.sessions)[string]
+    return { configOptions: [effort] }
+  })
+  t.mock.method(ClaudeAcpAgent.prototype, 'prompt', async () => ({ stopReason: 'end_turn' }))
+  const client = { sessionUpdate: async () => {}, requestPermission: async () => ({ outcome: { outcome: 'cancelled' } }), extNotification: async (..._said: unknown[]) => {} }
+  const agent = new HarnessDeskClaudeAgent(client as never, { stateDir: scratch('claude-effort-child-'), log: () => {} })
+  await agent.newSession({ cwd: scratch('claude-work-'), mcpServers: [] })
+  await agent.prompt({ sessionId: id, prompt: [] })
+  const observe = (message: unknown) => client.extNotification('_claude/sdkMessage', { sessionId: id, message })
+  await observe({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'child', name: 'Agent', input: { subagent_type: 'Explore', prompt: 'Look around' } }] } })
+  await observe({ type: 'user', tool_use_result: { status: 'async_launched', agentId: 'in-the-background' }, message: { content: [{ type: 'tool_result', tool_use_id: 'child', content: 'Async agent launched successfully' }] } })
+  const choose = (value: string) => agent.setSessionConfigOption({ sessionId: id, configId: 'effort', value })
+  await choose('low')
+  assert.equal(resumed, 0, 'the process with the sub-agent in it goes on')
+  await observe({ type: 'system', subtype: 'task_notification', task_id: 'in-the-background', status: 'completed' })
+  assert.equal(resumed, 0, 'nor is it ended as the report comes in, which it is about to answer')
+  await choose('high')
+  assert.equal(resumed, 1)
+})

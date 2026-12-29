@@ -13571,3 +13571,13 @@ A dev server, a long test run or a sub-agent goes on after the turn that started
 - **One test before the desk lets a conversation go.** `workOutlastsTurn` (`packages/server/src/registry.ts`) is what a rest, a closed pane, an agent switch, a restore from the archive and Keep agents running all ask.
 - **It is the process's word, and ends with it.** The handle is asked only while there is one. A task that says it runs for ever keeps its agent only as long as that process lives.
 - **Rejected:** asking about models in a process of their own, which would need no restart at all. It is the better way and a larger change; the restart stays until then.
+
+## A setting changed while an agent works never ends the work — 2026-12-29
+
+Effort, the auto-compact window and the output style belong to the Claude Code process. Once a chat had its first message, a new value started that process anew at once: in the middle of a turn the turn was cut, and between turns a dev server or a sub-agent went with it. Nobody was asked.
+
+- **Kept, and taken up in front of the next message.** With a turn running, or anything in the background, the bridge keeps the choice. The next message that begins a turn finds it applied. With nothing at work it is applied at once, as before.
+- **Beside running work, by command.** A new process would end that work, however long it goes on, and a dev server can run for days. So effort and the window are then given with Claude Code's own `/effort` and `/autocompact`, as they already were before a first message. An output style has no such command, and waits until a message finds nothing running.
+- **Not as the last task ends.** That is the moment Claude Code goes back to work to answer the task's report. A new process there would lose the answer.
+- **The new value is shown, and the control says from when.** While it waits its description reads “Holds from your next message.”, which is where a control's description always is. Showing the old one would have looked like a refusal.
+- **A style chosen before the first message was lost.** It counted as applied though nothing had applied it. It now waits like the others.
