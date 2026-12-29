@@ -5,6 +5,7 @@ import { asksThePerson } from './switch-permissions.js'
 import {
   emptyQueue,
   isDueQueued,
+  revisedQueued,
   queueAt,
   mergeRead,
   PendingConversationNotices,
@@ -840,8 +841,19 @@ export class SessionRegistry {
     )
     if (size > QUEUE_CHAR_LIMIT) throw new Error('The queue for this conversation would be too large with these changes.')
     const messages = record.queue.messages.slice()
-    messages[index] = { ...message, input }
+    messages[index] = revisedQueued({ ...message, input })
     record.queue = { ...record.queue, messages }
+  }
+
+  /**
+   * A press on one waiting message is for what it said when it was shown (`QueuedMessage.rev`). Changed since, it is
+   * refused before anything is done with it. One that is gone has nothing to compare, and no `rev` compares nothing.
+   */
+  assertQueuedRevision(record: SessionRecord, id: string, rev: number | undefined, undone: 'sent' | 'removed'): void {
+    const message = rev === undefined ? undefined : record.queue.messages.find(one => one.id === id)
+    if (message && (message.rev ?? 0) !== rev) {
+      throw Object.assign(new Error(`That message was changed meanwhile. Nothing was ${undone}.`), { wireCode: 'replyChanged' })
+    }
   }
 
   /** Moves one message to `to`, clamped into range. Unknown ids do nothing. */

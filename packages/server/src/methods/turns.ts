@@ -182,6 +182,7 @@ export const turnMethods = {
 
   'turn/queue/cancel': (ctx, params) => {
     const record = ctx.sessions.record(params)
+    ctx.registry.assertQueuedRevision(record, params.id, params.rev, 'removed')
     ctx.registry.cancelQueued(record, params.id)
     ctx.queue.push(record)
     return null
@@ -217,6 +218,7 @@ export const turnMethods = {
     ctx.sessions.assertDispatchable(params)
     const record = ctx.sessions.record(params)
     const runtime = ctx.runtimes.resolve(params)
+    ctx.registry.assertQueuedRevision(record, params.id, params.rev, 'sent')
     await ctx.queue.sendQueuedNow(record, params.id, {
       steer: ctx.runtimes.infoOf(runtime).capabilities.steer,
       stop: async () => { await stopAsPerson(ctx, params) },

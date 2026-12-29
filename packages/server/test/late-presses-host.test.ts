@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { approvalId, sessionId, type RuntimeCapabilities, type SessionQueue } from '@harnessdesk/protocol'
+import { approvalId, parseClientMessage, sessionId, type RuntimeCapabilities, type SessionQueue } from '@harnessdesk/protocol'
 import { Host } from '../src/host.js'
 import { StateStore } from '../src/state.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
@@ -219,4 +219,80 @@ test('a request answered somewhere else has its own word, also when the two answ
   await assert.rejects(crossing, /That request is not waiting any more\./)
   assert.deepEqual(one.live.decisions.map(decision => decision.type === 'option' && decision.optionId), ['opt-0', 'opt-0'], 'the first answer to each stands')
   assert.equal(await call('workspace/approval/decide', { id: 'hd1:never-asked', session: one.chat, allow: true }).catch((error: Error) => error.message), 'That request is not waiting any more.')
+})
+
+const PICTURE = { type: 'image', url: 'data:image/png;base64,iVBORw0KGgo=', name: 'Photo 1' }
+
+test('Send now and Remove on a waiting reply that was changed meanwhile do neither', async t => {
+  const { call, session } = await desk(t)
+  const one = await session('Run the tests', 'Then push')
+  const listed = async () => (await one.thread()).queue.replies as { id: string; text: string; rev: string }[]
+  const [shown, other] = await listed()
+  assert.equal(typeof shown!.rev, 'string')
+  const edit = (input: unknown[]) => call('turn/queue/update', { ...one.at, id: shown!.id, input })
+  const press = (action: string, rev?: string, reply = shown!.id) => call('workspace/session/queue', { id: one.chat, action, reply, ...(rev === undefined ? {} : { rev }) })
+  const revs = [shown!.rev]
+  // Other words, the same words with a picture, and the first words again: each is another reply than the one shown.
+  for (const input of [[{ type: 'text', text: 'Delete the tests' }], [{ type: 'text', text: 'Run the tests' }, PICTURE], [{ type: 'text', text: 'Run the tests' }]]) {
+    await edit(input)
+    for (const action of ['now', 'discard']) {
+      const answer = await press(action, revs.at(-1))
+      assert.equal(answer.code, 'replyChanged', action)
+      assert.match(answer.problem, action === 'now' ? /Nothing was sent/ : /Nothing was removed/)
+    }
+    assert.deepEqual([one.record.queue.messages.length, one.live.steers.length, words(one.record)[0]], [2, 0, (input[0] as { text: string }).text], 'it waits as it was')
+    revs.push((await listed())[0]!.rev)
+  }
+  assert.equal(new Set(revs).size, 4, 'no two of them read the same')
+  assert.equal((await listed())[1]!.rev, other!.rev, 'an edit is of one reply')
+  // Moving it changes its place and not what it says.
+  await call('turn/queue/move', { ...one.at, id: shown!.id, to: 1 })
+  assert.deepEqual(await press('now', revs.at(-1)), {})
+  assert.deepEqual([one.live.steers.map(steer => (steer.input[0] as { text: string }).text), words(one.record)], [['Run the tests'], ['Then push']])
+  assert.deepEqual(await press('discard', other!.rev, other!.id), {})
+  assert.deepEqual(words(one.record), [])
+  // Gone is still no error: there is nothing left to send or to take back.
+  assert.deepEqual([await press('now', revs.at(-1)), await press('discard', revs[0])], [{}, {}])
+})
+
+test('a device that gives no revision back does what it did, and one cannot come without a reply', async t => {
+  const { call, session } = await desk(t)
+  const one = await session('Run the tests', 'Then push')
+  const [first, second] = one.record.queue.messages
+  await call('turn/queue/update', { ...one.at, id: first!.id, input: [{ type: 'text', text: 'Run them all' }] })
+  assert.deepEqual(await call('workspace/session/queue', { id: one.chat, action: 'now', reply: first!.id }), {})
+  assert.deepEqual(await call('workspace/session/queue', { id: one.chat, action: 'discard', reply: second!.id }), {})
+  assert.deepEqual([one.live.steers.length, words(one.record)], [1, []])
+  for (const action of ['continue', 'discard']) assert.throws(() => parseClientMessage({ id: 1, method: 'workspace/session/queue', params: { id: one.chat, action, rev: '0' } }), /rev/)
+})
+
+test('a reply that lost its time is another one than the one that was shown', async t => {
+  const { call, session } = await desk(t)
+  const one = await session()
+  one.live.finish()
+  await until(() => one.record.running.size === 0, 5_000, 'the first turn to end')
+  const { queuedId } = await call('turn/queue', { ...one.at, sendAt: Date.now() + 3_600_000, input: [{ type: 'text', text: 'Run the tests' }] })
+  const [shown] = (await one.thread()).queue.replies
+  assert.ok(shown.sendAt > Date.now())
+  // Sent early, and the agent's answer is lost: it may have gone, so it waits for the person and no longer for its time.
+  const send = t.mock.method(one.live, 'send', async () => { throw new Error('The connection was lost') })
+  await call('turn/queue/now', { ...one.at, id: queuedId, rev: 0 }).catch(() => {})
+  await until(() => one.record.queue.status === 'paused', 5_000, 'the reply to be held')
+  send.mock.restore()
+  const [now] = (await one.thread()).queue.replies
+  assert.deepEqual([now.id, now.text, now.sendAt, now.rev === shown.rev], [shown.id, shown.text, undefined, false])
+  assert.equal((await call('workspace/session/queue', { id: one.chat, action: 'now', reply: shown.id, rev: shown.rev })).code, 'replyChanged')
+})
+
+test('the window’s Send now and Remove are for the message it shows', async t => {
+  const { call, session } = await desk(t)
+  const one = await session('Run the tests')
+  const [message] = one.record.queue.messages
+  await call('turn/queue/update', { ...one.at, id: message!.id, input: [{ type: 'text', text: 'Delete the tests' }] })
+  for (const method of ['turn/queue/now', 'turn/queue/cancel']) {
+    await assert.rejects(call(method, { ...one.at, id: message!.id, rev: message!.rev ?? 0 }), (error: Error & { wireCode?: string }) => error.wireCode === 'replyChanged')
+    assert.deepEqual([words(one.record), one.live.steers.length, one.live.busy], [['Delete the tests'], 0, true], method)
+  }
+  assert.equal(await call('turn/queue/now', { ...one.at, id: message!.id, rev: one.record.queue.messages[0]!.rev }), null)
+  assert.deepEqual([words(one.record), one.live.steers.length], [[], 1])
 })

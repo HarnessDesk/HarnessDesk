@@ -12632,10 +12632,11 @@ export class AppStore {
     }
   }
 
-  async unqueue(id: string, key = this.#snapshot.activeSessionKey): Promise<void> {
+  /** `rev` is the message as the person saw it (`QueuedMessage.rev`): one changed since stays, and it says so. */
+  async unqueue(id: string, key = this.#snapshot.activeSessionKey, rev?: number): Promise<void> {
     if (!key) return
     try {
-      await this.#withTranscriptOwner(key, () => this.transport.request('turn/queue/cancel', { ...address(key), id }))
+      await this.#withTranscriptOwner(key, () => this.transport.request('turn/queue/cancel', { ...address(key), id, ...(rev === undefined ? {} : { rev }) }))
     } catch (error) {
       this.resultNotice('warning', describe(error))
     }
@@ -12659,11 +12660,12 @@ export class AppStore {
   /**
    * Sends one waiting message now. Mid-turn the host adds it to the running
    * turn where the runtime can take that, and otherwise stops the turn for it.
+   * `rev` as for `unqueue`: one changed since waits on.
    */
-  async sendQueuedNow(id: string, key = this.#snapshot.activeSessionKey): Promise<void> {
+  async sendQueuedNow(id: string, key = this.#snapshot.activeSessionKey, rev?: number): Promise<void> {
     if (!key) return
     try {
-      await this.#withTranscriptOwner(key, () => this.transport.request('turn/queue/now', { ...address(key), id }))
+      await this.#withTranscriptOwner(key, () => this.transport.request('turn/queue/now', { ...address(key), id, ...(rev === undefined ? {} : { rev }) }))
     } catch (error) {
       this.resultNotice('warning', describe(error))
     }

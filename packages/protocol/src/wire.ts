@@ -1406,9 +1406,10 @@ export interface HostMethods {
    * The replies waiting in a session's queue, the ones its thread lists in `queue`: `continue` releases a held queue
    * (the head goes once nothing runs), `discard` with `reply` takes that one back, and without it throws all of them
    * away. Run tier, as a reply is; `capabilities.queue` says a desk takes it. Answers `{}`; the queue as it now stands
-   * arrives with the next thread read.
+   * arrives with the next thread read. `rev` is the one the reply was listed with: when the reply was changed since,
+   * the answer is `replyChanged` and it is neither sent nor removed.
    */
-  'workspace/session/queue': { params: { readonly id: string; readonly action: 'continue' | 'discard' | 'now'; readonly reply?: string } & PhoneCaller; result: Record<string, never> | import('./phone.js').PhoneActProblem }
+  'workspace/session/queue': { params: { readonly id: string; readonly action: 'continue' | 'discard' | 'now'; readonly reply?: string; readonly rev?: string } & PhoneCaller; result: Record<string, never> | import('./phone.js').PhoneActProblem }
   /**
    * A phone's later actions on what it is already shown (docs/phone-actions.md). `steer` adds the person's words to
    * the turn that is running, once per key, and never starts or stops one; with `turn` only to the one the thread
@@ -2669,9 +2670,12 @@ export interface HostMethods {
     }
     result: { readonly queuedId: string | null; readonly sent: boolean }
   }
-  /** Drops one waiting message. An id that has already gone is not an error. */
+  /**
+   * Drops one waiting message. An id that has already gone is not an error. With `rev`, only the message as it was
+   * shown: one that was changed since is refused as `replyChanged`, and stays.
+   */
   'turn/queue/cancel': {
-    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly id: string }
+    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly id: string; readonly rev?: number }
     result: null
   }
   /** Replaces one waiting message's content without changing its place in the queue. */
@@ -2707,10 +2711,10 @@ export interface HostMethods {
    * Sends one waiting message now, whatever is running. Idle, it goes first.
    * Mid-turn, a runtime that can be steered takes it into the running turn;
    * one that cannot has its turn stopped, and the message opens the next.
-   * An id that has already gone is not an error.
+   * An id that has already gone is not an error. `rev` as in `turn/queue/cancel`.
    */
   'turn/queue/now': {
-    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly id: string }
+    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly id: string; readonly rev?: number }
     result: null
   }
   /** Throws the whole queue away, or dismisses an unconfirmed send when no reply is due, keeping later replies scheduled. */

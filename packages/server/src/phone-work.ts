@@ -273,9 +273,10 @@ export interface PhoneWorkPorts {
   /**
    * Continues a held queue, discards one waiting reply (`reply`) or all of them, or sends one waiting reply now. Host-only
    * receipt as `queue`. `now` refuses, before it touches the queue, with `cannotSteer` or `leadHolds` as its wire code
-   * when the reply cannot join the turn that is running: it never stops that turn.
+   * when the reply cannot join the turn that is running: it never stops that turn. A reply that is no longer the `rev`
+   * the phone was shown is refused with `replyChanged`, before anything is done with it.
    */
-  readonly queueControl?: (params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly action: 'continue' | 'discard' | 'now'; readonly reply?: string }, effectStarted?: EffectStarted) => Promise<void>
+  readonly queueControl?: (params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly action: 'continue' | 'discard' | 'now'; readonly reply?: string; readonly rev?: number }, effectStarted?: EffectStarted) => Promise<void>
   /**
    * With `turn`, only that one is stopped: it is looked at once more right before the agent is told, and when it is
    * over nothing is stopped or held and the answer is `ended`.
@@ -1928,6 +1929,9 @@ export class PhoneWork {
     // Releasing a waiting reply sends it, whoever wrote it; discarding sends nothing.
     const asks = params.action === 'discard' ? undefined : await guarded(() => this.#asksFirst(params.phone, runtime, session))
     const sends = stillHeld(held, undefined, asks)
+    // Anything but the desk's own number is no version of it, and reads as changed.
+    const rev = params.rev === undefined ? {} : { rev: /^\d{1,15}$/.test(params.rev) ? Number(params.rev) : -1 }
+    const changed = (undone: 'sent' | 'removed') => said('replyChanged', `That reply was changed meanwhile. Nothing was ${undone}.`)
     if (params.action === 'now') {
       // One waiting reply, sent now. Mid-turn it joins the turn where the agent takes words; where it cannot, the
       // desk's own "send now" would stop the turn, and a phone's never does: the reply stays waiting.
@@ -1937,14 +1941,18 @@ export class PhoneWork {
       if (running && !this.#ports.steers?.(runtime)) return said('cannotSteer', REPLY_WAITS)
       // The desk decides the same two again, with the queue in hand and before it touches it; anything else it says is
       // the link's error, as for continue and discard.
-      try { await control({ runtime, sessionId: session, action: 'now', reply: params.reply }, sends) } catch (error) {
+      try { await control({ runtime, sessionId: session, action: 'now', reply: params.reply, ...rev }, sends) } catch (error) {
+        if (wireCodeOf(error) === 'replyChanged') return changed('sent')
         if (wireCodeOf(error) === 'cannotSteer') return said('cannotSteer', REPLY_WAITS)
         if (wireCodeOf(error) === 'leadHolds') return said('leadHolds', LEAD_HOLDS_REPLY)
         return guarded(() => Promise.reject(error))
       }
       return {}
     }
-    await guarded(() => control({ runtime, sessionId: session, action: params.action, ...(params.reply !== undefined ? { reply: params.reply } : {}) }, sends))
+    try { await control({ runtime, sessionId: session, action: params.action, ...(params.reply !== undefined ? { reply: params.reply, ...rev } : {}) }, sends) } catch (error) {
+      if (wireCodeOf(error) === 'replyChanged') return changed('removed')
+      return guarded(() => Promise.reject(error))
+    }
     return {}
   }
 

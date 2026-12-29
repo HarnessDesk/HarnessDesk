@@ -115,6 +115,14 @@ told, and does nothing else in place of what is gone.
   - Words for a turn that is over are refused as `notRunning` and go into no
     other turn. The device keeps them, and their key is free.
   - Without `turn` both do what they did before: they act on what runs.
+- **A waiting reply has a version.** Each one in `queue.replies` has `rev`.
+  Send it back with `workspace/session/queue`, with `now` or `discard` and the
+  `reply`. It is another one after every change to the reply's words, its
+  pictures or its time, also when it says again what it said before. A reply
+  that was changed since is refused as `replyChanged`: it was neither sent nor
+  removed, and the next thread read shows it as it is. `rev` counts the
+  changes and says nothing of what they were. A reply that is gone is no
+  error, as before: it was sent or taken back.
 - **A request that ran out is not answered.** `workspace/approval/decide`
   answers `{ "expired": true }` when the agent had stopped waiting, before the
   answer came or while it was on its way. Nothing was allowed and nothing was

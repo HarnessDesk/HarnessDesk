@@ -162,6 +162,7 @@ import {
   isBusy,
   subagentsOutlastTurn,
   isDueQueued,
+  revisedQueued,
   isStoppable,
   isNoticeTurn,
   isSessionBusy,
@@ -5375,7 +5376,7 @@ export class Host {
       const messages = record.queue.messages.map((one): QueuedMessage => {
         if (this.#handedOver.has(one.id) || (one.state === 'queued' && one.id !== asked)) return one
         const { sendAt: _later, ...untimed } = one
-        return { ...(one.id === asked ? untimed : one), state: 'queued' }
+        return { ...(one.id === asked && one.sendAt !== undefined ? revisedQueued(untimed) : one), state: 'queued' }
       })
       const due = messages.filter(one => one.state === 'queued' && isDueQueued(one, now)), pauses = record.queue.status === 'waiting' && due.length > 0
       return pauses || messages.some((one, at) => one !== record.queue.messages[at])
@@ -15573,7 +15574,7 @@ export class Host {
     record.queue = { ...record.queue, messages: record.queue.messages.map(message => {
       if (message.id !== id || message.sendAt === undefined) return message
       const { sendAt: _time, ...untimed } = message
-      return untimed
+      return revisedQueued(untimed)
     }) }
     this.#queuedNow.delete(record)
     this.registry.pauseQueue(record, `${QUEUED_SEND_UNCONFIRMED_MESSAGE} ${describeError(error)}`, { afterUnconfirmedSend: true })
@@ -20557,6 +20558,7 @@ export class Host {
           const reply = record.queue.messages.find(message => message.id === params.reply)
           // Gone or already going: nothing to send, and no error.
           if (!reply || reply.state === 'sending') return
+          this.registry.assertQueuedRevision(record, reply.id, params.rev, 'sent')
           if (reply.fixed) throw new Error('This message waits until the agent is done.')
           const steer = this.#runtimes.get(params.runtime)?.info.capabilities.steer === true
           const refused = (): never => { throw Object.assign(new Error('This agent cannot take a reply while it works.'), { wireCode: 'cannotSteer' }) }
@@ -20605,6 +20607,7 @@ export class Host {
           if (!reply) return
           if (seat && !reply.person) throw new Error('You can only take back your own replies to this Team seat.')
           if (reply.state === 'sending') throw new Error('That reply is already on its way to the agent.')
+          this.registry.assertQueuedRevision(record, reply.id, params.rev, 'removed')
           effectStarted?.()
           this.registry.cancelQueued(record, reply.id)
         }

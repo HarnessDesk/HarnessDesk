@@ -1332,7 +1332,7 @@ export const phoneQueue = (queue: SessionQueue, now: number, seat: boolean): Pho
       named.join(', ') ||
       (split.injections.some(block => isLeadMessageSource(block.label)) ? 'A message from the Lead' : 'Context only')
     return {
-      id: message.id, text,
+      id: message.id, rev: String(message.rev ?? 0), text,
       ...(photos > 0 ? { photos } : {}),
       ...(message.sendAt !== undefined && message.sendAt > now ? { sendAt: message.sendAt } : {}),
       ...(message.state === 'sending' ? { sending: true as const } : {}),

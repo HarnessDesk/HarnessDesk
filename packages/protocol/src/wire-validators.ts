@@ -1653,9 +1653,10 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'workspace/session/delete': phoneShape({ id: phoneText(300) }),
   'workspace/stop': phoneShape({ id: phoneText(300), turn: optional(phoneText(120)) }),
   'workspace/session/queue': (value, path = '') => {
-    const params = phoneShape({ id: phoneText(300), action: literalUnion('continue', 'discard', 'now'), reply: optional(phoneText(120)), device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) })(value, path)
+    const params = phoneShape({ id: phoneText(300), action: literalUnion('continue', 'discard', 'now'), reply: optional(phoneText(120)), rev: optional(phoneText(40)), device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) })(value, path)
     // Continue releases the whole queue; only a discard can be about one reply.
     if (params.action === 'continue' && params.reply !== undefined) throw new ValidationError(`${path}.reply`, 'continue takes no reply')
+    if (params.rev !== undefined && params.reply === undefined) throw new ValidationError(`${path}.rev`, 'rev is of the reply that is named')
     // Now is about one waiting reply, named.
     if (params.action === 'now' && params.reply === undefined) throw new ValidationError(`${path}.reply`, 'now names the reply to send')
     return params
@@ -2013,11 +2014,11 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     if (params.afterDeny && params.sendAt !== undefined) throw new ValidationError(`${path}.sendAt`, 'a reason for a refusal is sent next, never at a time')
     return params
   },
-  'turn/queue/cancel': shape({ runtime: isString, sessionId: isString, id: isString }),
+  'turn/queue/cancel': shape({ runtime: isString, sessionId: isString, id: isString, rev: optional(nonNegativeSafeInteger) }),
   'turn/queue/update': shape({ runtime: isString, sessionId: isString, id: isString, input: nonEmptyUserContent }),
   'turn/queue/move': shape({ runtime: isString, sessionId: isString, id: isString, to: isNumber }),
   'turn/queue/flush': shape({ runtime: isString, sessionId: isString }),
-  'turn/queue/now': shape({ runtime: isString, sessionId: isString, id: isString }),
+  'turn/queue/now': shape({ runtime: isString, sessionId: isString, id: isString, rev: optional(nonNegativeSafeInteger) }),
   'turn/queue/clear': shape({ runtime: isString, sessionId: isString, onlyUnconfirmed: optional(isBoolean) }),
 
   'tasks/list': shape({ runtime: isString, sessionId: isString }),
