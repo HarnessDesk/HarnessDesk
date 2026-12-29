@@ -31,7 +31,7 @@ export const DecisionCardContent = ({ heading, mark, aside, actions, children, o
   titleAs?: 'h2' | typeof DialogTitle
 }) => {
   const press = useAnswerPress(request)
-  return <div data-part="decision" ref={press.ref} {...press.guard} className="flex min-w-0 items-start gap-2 wrap-anywhere">
+  return <div data-part="decision" data-asks={request === undefined ? undefined : ''} ref={press.ref} {...press.guard} className="flex min-w-0 items-start gap-2 wrap-anywhere">
     {mark && <span className="flex h-(--hd-line-lg) shrink-0 items-center">{mark}</span>}
     <div data-part="decision-body" className="flex min-w-0 flex-1 flex-col gap-2">
       <header className="flex min-w-0 items-start gap-2">
