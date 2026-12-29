@@ -1093,7 +1093,7 @@ test('an edit inside the project asked as a permission carries no warning mark, 
     assert.equal(asChange(`${cwd}/.claude/settings.json`, cwd).turn.highRisk, true, cwd)
   }
   assert.equal(asChange(`${CWD}/.claude/worktrees/one/src/data.js`).turn.highRisk, false, 'a checkout inside the project')
-  for (const path of [`${CWD}/.claude/worktrees/../settings.json`, `${CWD}/src/../.codex/config.toml`, '.cursor/rules/a.md']) assert.equal(asChange(path).turn.highRisk, true, path)
+  for (const path of [`${CWD}/.claude/worktrees/../settings.json`, `${CWD}/.claude/skills/.x/worktrees/one/SKILL.md`, `${CWD}/src/../.codex/config.toml`, '.cursor/rules/a.md']) assert.equal(asChange(path).turn.highRisk, true, path)
   assert.equal(asChange('/home/dev/.claude/settings.json', '/home/dev/.claude').turn.highRisk, true, 'the folder itself opened as the project')
   // What is asked for beside the change is on the card, and what cannot be shown whole is decided on the desk.
   const beside = (...more: { label: string; value: string; full?: string }[]) => ask([edit()], { facts: [{ label: 'File', value: `${CWD}/src/data.js` }, ...more] })

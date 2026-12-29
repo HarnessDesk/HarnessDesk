@@ -70,7 +70,7 @@ const TYPED_CODE = new RegExp([
   String.raw`\bcodes?\b[^.?!\n]{0,40}\b(?:sent|send|receiv\w*|got|get|texted|e?-?mail\w*|sms|text message|phone|authenticator|expires?)\b`,
   String.raw`\b(?:sent|receiv\w*|texted|e?-?mailed|sms|authenticator|security|confirmation|access|activation|backup|recovery|pairing|device|invit\w*|unlock|door|gate|entry|gift|promo|voucher|sort|zip|postal|(?:\d+|four|six|eight)[- ]digit)\b[^.?!\n]{0,20}\bcodes?\b`,
   String.raw`^\W*(?:(?:what(?:'s|\u2019s| is)|your|the) )*code\W*$`,
-  String.raw`(?:校[验驗]|[动動][态態]|激活|邀[请請]|安全)[码碼]|短信[码碼]|(?:認証|確認|暗証|招待)(?:コード|番号)|인증 ?(?:번호|코드)|\bc[oó]digo (?:que|de)\b|\bcode (?:reçu|envoyé|de)|\w*(?:bestätigungs|sicherheits|zugangs)code`,
+  String.raw`(?:校[验驗]|[动動][态態]|激活|邀[请請]|安全)[码碼]|短信[码碼]|(?:認証|確認|暗証|招待)(?:コード|番号)|인증 ?(?:번호|코드)|\bc[oó]digo (?:que|de)\b|\bcode (?:reçu|envoyé|de)|(?:bestätigungs|sicherheits|zugangs)code`,
 ].join('|'), 'i')
 /** Who somebody signs in as, and the numbers of their cards, accounts and papers. */
 const TYPED_IDENTITY = new RegExp([
@@ -692,8 +692,11 @@ const insideProject = (path: string, cwd: string | null | undefined): boolean =>
   return !path.split(/[\\/]/).includes('..')
 }
 
-/** Where an agent keeps its own settings in a project: what it may do, what it runs by itself, which tools it reaches. */
-const AGENT_SETTINGS = /(?:^|\/)(?:\.(?:claude|codex|cursor|gemini|grok|opencode|agents?|harnessdesk|kimi|qwen|copilot|windsurf|continue|clinerules|cline|roo|kiro|amp|goose|junie|trae)(?:\/|$)|\.?mcp\.json$|\.claude\.json$|opencode\.jsonc?$|\.roomodes$|\.aider[^/]*$)/i
+/**
+ * Where an agent keeps its own settings in a project: what it may do, what it runs by itself, which tools it reaches.
+ * The checkouts and chats kept in such a folder are projects of their own.
+ */
+const AGENT_SETTINGS = /(?:^|\/)(?:\.(?:claude|codex|cursor|gemini|grok|opencode|agents?|harnessdesk|kimi|qwen|copilot|windsurf|continue|clinerules|cline|roo|kiro|amp|goose|junie|trae)(?:$|\/(?!(?:worktrees|chats)\/))|\.?mcp\.json$|\.claude\.json$|opencode\.jsonc?$|\.roomodes$|\.aider[^/]*$)/i
 /**
  * Files that run later, or that an agent follows later, though nobody asks again then: an editor's and a build server's
  * settings, hooks, a shell's start-up, a build's and a package's own files, and the instructions an agent reads.
@@ -713,18 +716,15 @@ const RUNS_LATER = new RegExp(`(?:^|/)(?:${[
   String.raw`[^/]+\.config\.[cm]?[jt]s|\.[^/]+rc\.[cm]?[jt]s|(?:gulp|grunt)file[^/]*|(?:vercel|netlify|wrangler|fly)\.(?:jsonc?|toml)`,
   String.raw`agents(?:\.override)?\.md|claude(?:\.local)?\.md|gemini\.md|\.(?:cursor|windsurf)rules`,
 ].join('|')})$`, 'i')
-/** Folders the desk and agents keep whole projects in, inside their own: what follows is a project of its own. */
-const HOLDS_PROJECTS = /^(?:.*\/)?\.[^/]+\/(?:worktrees|chats)\//
-
-/** A changed file by its place in its project, a checkout inside an agent's own folder being one. */
-const inItsProject = (path: string): string => posix.normalize(path.split('\\').join('/')).replace(HOLDS_PROJECTS, '')
+/** A changed file as its project names it, whatever way there its path was written. */
+const plainPath = (path: string): string => posix.normalize(path.split('\\').join('/'))
 
 const placesOf = (change: FileChange): readonly string[] =>
   [change.path, ...(change.kind.type === 'update' && change.kind.movePath ? [change.kind.movePath] : [])]
 
 const changeIsLowRisk = (change: FileChange, cwd: string | null | undefined): boolean =>
   change.kind.type !== 'delete' && placesOf(change).every(path =>
-    insideProject(path, cwd) && !SENSITIVE_PATH.test(path.split('\\').join('/')) && !AGENT_SETTINGS.test(inItsProject(path)))
+    insideProject(path, cwd) && !SENSITIVE_PATH.test(path.split('\\').join('/')) && !AGENT_SETTINGS.test(plainPath(path)))
 
 /** Words an agent names an edit with, and nothing else. */
 const EDIT_WORDS = /^(?:edit|write|create|update|change|modify|add|replace|patch|apply|str|multi|file|files|to|in|and|the|a)$/i
@@ -752,7 +752,7 @@ const isPlainEdit = (approval: Extract<Approval, { type: 'permission' }>, cwd: s
   if ([reason, filesystem, network, networkAccess, browser, gateway, flowBoardTool, step, command].some(Boolean)) return false
   if (!facts.every(fact => namesChangedFile(fact, changes))) return false
   return changes.length <= PREVIEW_FILES && saysOnlyTheEdit(approval.summary, changes, cwd) && changes.every(change =>
-    changeIsLowRisk(change, cwd) && !holdsCredentials(change.path) && !RUNS_LATER.test(inItsProject(change.path)) &&
+    changeIsLowRisk(change, cwd) && !holdsCredentials(change.path) && !RUNS_LATER.test(plainPath(change.path)) &&
     // The card says no new name for a file that moves, and shows no line of a change it cannot read.
     !(change.kind.type === 'update' && change.kind.movePath) && changesWithHunks([change], cwd, () => {}).some(file => file.hunks.length > 0))
 }

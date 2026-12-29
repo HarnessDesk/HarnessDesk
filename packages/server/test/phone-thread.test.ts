@@ -876,6 +876,10 @@ test('an answer that may hold a secret is never shown', () => {
     const result = askedThread(items, [], {}, { answers: [answeredAt(asksFor([{ question, text: true }]), answers({}, { q0: typed }))] })
     assert.equal(stepsOf(result)[0]!.detail, `You chose: ${typed}`, question)
   }
+  // One word without an end is read as fast as any other.
+  const from = performance.now()
+  said({ question: 'x'.repeat(200_000), text: true }, 'use sk-placeholderSecret123 for it') // hd-secrets-ok: made up
+  assert.ok(performance.now() - from < 5_000)
   // Words for a question that takes none were never handed to the agent: they are no answer.
   assert.equal(said({ question: 'Which color?', options: ['Blue'] }, 'correct horse'), 'You gave no answer.')
 })
