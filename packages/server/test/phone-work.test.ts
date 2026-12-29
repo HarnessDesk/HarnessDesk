@@ -1104,14 +1104,18 @@ test('an edit inside the project asked as a permission carries no warning mark, 
   const runs = beside({ label: 'Command', value: `node ${CWD}/tool.js --all` }, { label: 'Address', value: 'https://example.com/a' })
   assert.equal(runs.turn.command, 'Edit src/data.js\nedit src/data.js\nCommand: node ./tool.js --all\nAddress: https://example.com/a')
   assert.deepEqual([...same(runs), runs.turn.caution], [true, undefined, undefined, true, true])
+  for (const [value, said] of [['write to /home/dev/other', 'write to ~/other'], ['because '.repeat(60).trim(), 'because '.repeat(60).trim()]] as const) {
+    const one = beside({ label: 'Reason', value })
+    assert.deepEqual([one.turn.command, one.readable, one.turn.caution], [`Edit src/data.js\nedit src/data.js\nReason: ${said}`, true, true])
+  }
   // One the desk's card opens in full is on this one in full.
   const long = `node tool.js ${'one '.repeat(200)}done`
   assert.ok(beside({ label: 'Command', value: `${long.slice(0, 500)}\u2026`, full: long }).turn.command.endsWith(`Command: ${long}`))
   for (const hidden of [{ label: 'Command', value: 'node tool.js --token sk-abcdefghijklmnop' }, { label: 'Command', value: 'node tool.js \u2026', full: `node tool.js ${'a '.repeat(2_500)}` },
-    { label: 'Reason', value: 'write to /home/dev/other' }, { label: 'Reason', value: 'because '.repeat(60) }]) {
+    { label: 'Reason', value: 'write to /Volumes/dev/other' }, { label: 'Reason', value: 'because '.repeat(600) }, { label: 'Reason', value: `${'because '.repeat(60)}\u2026`, full: 'because '.repeat(80) }]) {
     const one = beside(hidden)
     assert.deepEqual([one.turn.highRisk, one.turn.caution, one.turn.allowAtDesk, one.readable], [true, true, true, false], hidden.label)
-    assert.ok(!/sk-abc|\/home\/dev/.test(JSON.stringify(one.turn)))
+    assert.ok(!/sk-abc|\/home\/dev|\/Volumes\/dev/.test(JSON.stringify(one.turn)))
   }
   const r = rig()
   r.setPending([{ id: approvalId('ap-9'), sessionId: SID, requestedAt: 1, type: 'permission', summary: 'Edit src/data.js', changes: [edit()], options: [allow, deny] }])

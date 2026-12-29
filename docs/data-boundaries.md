@@ -486,9 +486,9 @@ card does, and refuses one on a Team seat's request.
 A request that names a change to files shows what else it asks for under them, on
 the phone's and the browser's card as on the desk's: a command it runs, an
 address, another file, any part of its input that is not the change itself. A
-command there is screened as any command on a card is, the rest like transcript
-text, and a request with anything cut short or hidden is allowed on the desk
-only.
+command there is screened as any command on a card is, a path is said as in the
+next paragraph, a changed file outside the project included, and a request with
+anything cut short or hidden is allowed on the desk only.
 A request that is neither a command nor a change to files (to read a file, open
 an address, reach a folder or a site) is named on that card as it is on the
 desk's: its sentence, its facts, and the folders and sites it reaches. A path is
