@@ -1,6 +1,6 @@
 import { isWalkthroughPrompt, movedFrom, walkthroughChatText, carryOnMarkerLine, cutOffByStop, turnWasStopped, firstAsk, planOf, turnElapsedMs, effectiveItemStatus, turnWorkCounts, stoppedTurnLine, sessionLabel, isLeadMessageSource, LEAD_MESSAGE_PREFIX, leadMessageKey, leadMessageWords, splitContextContent, wrapContext, type LeadChatControl, type PhoneSessionPermission } from '@harnessdesk/protocol'
 import { QUEUED_SEND_UNCONFIRMED, SERVER_PERMISSION_ENDED, stepWasStopped, transcriptToolTitle } from '@harnessdesk/protocol'
-import { basename, isAbsolute, relative, win32 } from 'node:path'
+import { basename, isAbsolute, relative, posix, win32 } from 'node:path'
 import { createHash } from 'node:crypto'
 import type {
   AgentItem, Approval, ApprovalDecision, ApprovalOption, CommandItem, FileChange, PhoneApprovalState, PhoneDiffLine, PhoneDiffHunk, PhoneQueuedReply, PhoneSessionChanges, PhoneWorkFileChange, PhoneWorkQueue, PhoneWorkStep, PhoneWorkThread, PhoneWorkTurn,
@@ -675,20 +675,48 @@ const insideProject = (path: string, cwd: string | null | undefined): boolean =>
   return !path.split(/[\\/]/).includes('..')
 }
 
-const changeIsLowRisk = (change: FileChange, cwd: string | null | undefined): boolean => {
-  if (change.kind.type === 'delete') return false
-  const paths = [change.path, ...(change.kind.type === 'update' && change.kind.movePath ? [change.kind.movePath] : [])]
-  return paths.every(path => insideProject(path, cwd) && !SENSITIVE_PATH.test(path.split('\\').join('/')))
-}
+/** Where an agent keeps its own settings in a project: what it may do, what it runs by itself, which tools it reaches. */
+const AGENT_SETTINGS = /(?:^|\/)(?:\.(?:claude|codex|cursor|gemini|grok|opencode|agents?|harnessdesk|kimi|qwen|copilot|windsurf|continue|clinerules|cline|roo|kiro|amp|goose|junie|trae)(?:\/|$)|\.?mcp\.json$|\.claude\.json$|opencode\.jsonc?$|\.roomodes$|\.aider[^/]*$)/i
+/**
+ * Files that run later, or that an agent follows later, though nobody asks again then: an editor's and a build server's
+ * settings, hooks, a shell's start-up, a build's and a package's own files, and the instructions an agent reads.
+ */
+const RUNS_LATER = new RegExp(`(?:^|/)(?:${[
+  String.raw`\.(?:vscode|idea|zed|devcontainer|circleci|buildkite|gitlab|woodpecker|githooks|lefthook|yarn|cargo|mvn|gradle|bundle)/.*`,
+  String.raw`\.gitlab-ci[^/]*|\.(?:travis|drone|appveyor)\.ya?ml|(?:azure|bitbucket)-pipelines[^/]*|(?:appveyor|codemagic|cloudbuild|buildspec)\.ya?ml|jenkinsfile[^/]*`,
+  String.raw`\.?lefthook[^/]*|\.pre-commit-(?:config|hooks)\.yaml|\.huskyrc[^/]*|\.?lint-?staged[^/]*|\.git(?:attributes|modules|config)`,
+  String.raw`(?:pre|post)-(?:commit|push|rebase|receive|merge|merge-commit|checkout|rewrite|update|applypatch|auto-gc)|(?:prepare-)?commit-msg|applypatch-msg`,
+  String.raw`\.(?:ba|z|k|c|tc)?sh(?:rc|env)|\.(?:bash_|z)?(?:profile|login|logout)|\.bash_aliases|config\.fish|[^/]*profile\.ps1|\.(?:vim|input)rc|\.?mise\.toml|\.tool-versions`,
+  String.raw`package\.json|(?:package-lock|npm-shrinkwrap)\.json|pnpm-(?:lock|workspace)\.yaml|\.pnpmfile\.c?js|yarn\.lock|\.yarnrc[^/]*|bunfig\.toml|bun\.lockb?|deno\.(?:jsonc?|lock)|(?:turbo|nx)\.json`,
+  String.raw`(?:gnu)?makefile|[^/]+\.mk|\.?justfile|[^/]+\.just|taskfile\.ya?ml|(?:docker|container)file[^/]*|[^/]+\.dockerfile|(?:docker-)?compose[^/]*\.ya?ml|procfile|vagrantfile|tiltfile`,
+  String.raw`cargo\.(?:toml|lock)|build\.rs|go\.(?:mod|sum|work)|package\.swift|project\.pbxproj|mix\.exs|composer\.(?:json|lock)|flake\.(?:nix|lock)|(?:default|shell)\.nix`,
+  String.raw`pyproject\.toml|setup\.(?:py|cfg)|(?:conftest|noxfile|sitecustomize)\.py|tox\.ini|requirements[^/]*\.txt|pipfile(?:\.lock)?|(?:uv|poetry)\.lock`,
+  String.raw`[^/]+\.gradle(?:\.kts)?|gradle\.properties|gradlew(?:\.bat)?|mvnw(?:\.cmd)?|pom\.xml|build\.sbt|[^/]+\.(?:cs|fs|vb)proj|[^/]+\.(?:props|targets)`,
+  String.raw`gemfile(?:\.lock)?|rakefile|[^/]+\.gemspec|podfile|fastfile|brewfile|cmakelists\.txt|[^/]+\.cmake|meson\.build|(?:build|workspace|module)(?:\.bazel)?|[^/]+\.bzl`,
+  String.raw`[^/]+\.config\.[cm]?[jt]s|\.[^/]+rc\.[cm]?[jt]s|(?:gulp|grunt)file[^/]*|(?:vercel|netlify|wrangler|fly)\.(?:jsonc?|toml)`,
+  String.raw`agents(?:\.override)?\.md|claude(?:\.local)?\.md|gemini\.md|\.(?:cursor|windsurf)rules`,
+].join('|')})$`, 'i')
+/** Folders the desk and agents keep whole projects in, inside their own: what follows is a project of its own. */
+const HOLDS_PROJECTS = /^(?:.*\/)?\.[^/]+\/(?:worktrees|chats)\//
+
+/** A changed file by its place in its project, a checkout inside an agent's own folder being one. */
+const inItsProject = (path: string): string => posix.normalize(path.split('\\').join('/')).replace(HOLDS_PROJECTS, '')
+
+const placesOf = (change: FileChange): readonly string[] =>
+  [change.path, ...(change.kind.type === 'update' && change.kind.movePath ? [change.kind.movePath] : [])]
+
+const changeIsLowRisk = (change: FileChange, cwd: string | null | undefined): boolean =>
+  change.kind.type !== 'delete' && placesOf(change).every(path =>
+    insideProject(path, cwd) && !SENSITIVE_PATH.test(path.split('\\').join('/')) && !AGENT_SETTINGS.test(inItsProject(path)))
 
 /** Words an agent names an edit with, and nothing else. */
 const EDIT_WORDS = /^(?:edit|write|create|update|change|modify|add|replace|patch|apply|str|multi|file|files|to|in|and|the|a)$/i
 
-/** Whether a request's sentence says only that these files are edited. Any other word may be more than the change shown. */
+/** Whether a request's sentence says only that these files are edited. Any other word may be more than the change shown, and one with a full stop in it may be another file. */
 const saysOnlyTheEdit = (summary: string, changes: readonly FileChange[], cwd: string): boolean => {
   const names = changes.flatMap(({ path }) => [path, fileOf(path, cwd), basename(path)]).sort((a, b) => b.length - a.length)
   const rest = names.reduce((text, name) => text.replace(new RegExp(`(?<![\\w./-])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w/-])`, 'g'), ' '), summary)
-  return rest.split(/[\s_,:;.?"'`“”‘’()]+/).every(word => word === '' || EDIT_WORDS.test(word))
+  return rest.split(/[\s_,:;?"'`“”‘’()]+/).every(word => word === '' || EDIT_WORDS.test(word))
 }
 
 /** Whether a request's fact only names one of the files it changes. */
@@ -697,7 +725,8 @@ const namesChangedFile = ({ label, value }: { readonly label: string; readonly v
 
 /**
  * Whether an edit asked as a permission is what the same edit is when it is asked as a file change: every file is in
- * the project, holds no secret and stays, every change is on the card, and the request asks for nothing beside them.
+ * the project, holds no secret, runs nothing later and stays, every change is on the card, and the request asks for
+ * nothing beside them.
  * It decides the warning mark alone, never what may be allowed.
  */
 const isPlainEdit = (approval: Extract<Approval, { type: 'permission' }>, cwd: string | null | undefined): boolean => {
@@ -705,8 +734,8 @@ const isPlainEdit = (approval: Extract<Approval, { type: 'permission' }>, cwd: s
   if (!cwd || (approval.cwd !== undefined && approval.cwd !== cwd)) return false
   if ([reason, filesystem, network, networkAccess, browser, gateway, flowBoardTool, step, command].some(Boolean)) return false
   if (!facts.every(fact => namesChangedFile(fact, changes))) return false
-  return changes.length <= FILES_NAMED && saysOnlyTheEdit(approval.summary, changes, cwd) && changes.every(change =>
-    changeIsLowRisk(change, cwd) && !holdsCredentials(change.path) &&
+  return changes.length <= PREVIEW_FILES && saysOnlyTheEdit(approval.summary, changes, cwd) && changes.every(change =>
+    changeIsLowRisk(change, cwd) && !holdsCredentials(change.path) && !RUNS_LATER.test(inItsProject(change.path)) &&
     // The card says no new name for a file that moves, and shows no line of a change it cannot read.
     !(change.kind.type === 'update' && change.kind.movePath) && changesWithHunks([change], cwd, () => {}).some(file => file.hunks.length > 0))
 }
