@@ -6022,18 +6022,14 @@ export class AppStore {
         // in: asking for the name again would cut a second one beside it. It
         // is the setup's, so a stopped start does not take it away.
         const setupMakes = start?.page.checkout
-        const created = await step(setupMakes ?? (() => {
-          const request = this.transport.request('worktree/create', {
-            root: workspace,
-            ...(expectedFolder ? { expectedFolder } : {}),
-            name: worktree!,
-            ...(options.base ? { base: options.base } : {}),
-            ...(fromDefault ? { fromDefault: true } : {}),
-            ...named,
-          })
-          start?.asks(request)
-          return request
-        }), setupMakes ? undefined : (tree) => ({ worktree: tree.path })).catch((error: unknown) => {
+        const created = await step(setupMakes ?? (() => this.transport.request('worktree/create', {
+          root: workspace,
+          ...(expectedFolder ? { expectedFolder } : {}),
+          name: worktree!,
+          ...(options.base ? { base: options.base } : {}),
+          ...(fromDefault ? { fromDefault: true } : {}),
+          ...named,
+        })), setupMakes ? undefined : (tree) => ({ worktree: tree.path })).catch((error: unknown) => {
           // Failed allocation made no usable checkout. Restore only this
           // automatic choice; a newer or explicitly armed place belongs to
           // the person. Successful allocations still survive runtime refusal.
@@ -6045,9 +6041,6 @@ export class AppStore {
         cwd = created.path
         if (options.onCheckout) await step(async () => options.onCheckout!(created))
         void this.loadWorktrees()
-        // Run setup was pressed after Send: it starts in this worktree before the chat does.
-        const setup = start?.setup
-        if (setup) await step(() => setup)
         // The worktree exists now. When it is the draft's armed place, the
         // draft points at it: an agent that fails to start leaves the draft as
         // it was, and a retry must start in this worktree, not cut a second
@@ -6724,7 +6717,6 @@ export class AppStore {
       if (!left()) this.resultNotice('error', detail)
       return null
     } finally {
-      start.asksNothing()
       if (!key && !start.stopped && start.record && left()) {
         const waits = this.#offered({ ...start.record, detail }, taken)
         this.#sendingFirst.delete(waits.id)
@@ -9542,8 +9534,6 @@ export class AppStore {
     const opening = this.#worktreeSetupOpening
     if (opening && opening.place === this.#snapshot.draftPlace && opening.navigation === navigation && opening.runtime === runtime) return opening.done
     if (!runtime || !command.trim()) return Promise.resolve(false)
-    const start = this.#startCuttingHere()
-    if (start) return start.setup ??= this.#setUpBeside(start, command, runtime, navigation)
     const automatic = this.#snapshot.draftPlace === null && !this.#snapshot.draftHandoff?.cwd && canIsolateDraft(this.#snapshot.workspace)
     const place = automatic ? this.#armAutomaticWorktree(this.#snapshot.workspace!.path) : this.#snapshot.draftPlace
     if (place?.kind !== 'worktree') return Promise.resolve(false)
@@ -9575,41 +9565,6 @@ export class AppStore {
     this.#worktreeSetupOpening = entry
     void entry.done.finally(() => { if (this.#worktreeSetupOpening === entry) this.#worktreeSetupOpening = null })
     return entry.done
-  }
-
-  /**
-   * The start of the draft in front, while the worktree it will start in is not
-   * on the page as made yet. Asking for one here as well would cut a second.
-   */
-  #startCuttingHere(): FirstStart | null {
-    const snapshot = this.#snapshot
-    const start = this.#starts.get(draftIdOf(snapshot))
-    // A start that waits on a setup of its own is not the one cutting.
-    if (!start || start.stopped || start.page.checkout) return null
-    const place = start.put ?? start.page.place.draftPlace
-    if (place !== snapshot.draftPlace) return null
-    if (place) return place.kind === 'worktree' ? start : null
-    // Sent before the draft said where: the start's own choice will be a worktree.
-    return !start.page.place.draftHandoff?.cwd && canIsolateDraft(start.page.place.workspace) ? start : null
-  }
-
-  /** Run setup pressed after Send: in the worktree that start asks for. */
-  async #setUpBeside(start: FirstStart, command: string, runtime: RuntimeId, navigation: number): Promise<boolean> {
-    try {
-      const tree = await start.tree
-      if (!tree) {
-        this.resultNotice('info', 'Setup was not started because the chat did not start.')
-        return false
-      }
-      if (draftIdOf(this.#snapshot) !== start.page.id || this.#snapshot.activeRuntime !== runtime || this.#navigationEpoch !== navigation ||
-        this.#snapshot.draftPlace !== (start.put ?? start.page.place.draftPlace)) {
-        this.resultNotice('info', 'The worktree was created. Setup was not started because the draft changed.')
-        return false
-      }
-      this.#patch({ draftPlace: { kind: 'existing', path: tree.path, branch: tree.branch } })
-      await this.openTerminal({ cwd: tree.path, command })
-      return true
-    } catch (error) { this.resultNotice('error', describe(error)); return false }
   }
 
   /**

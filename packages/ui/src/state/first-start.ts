@@ -82,22 +82,8 @@ export class FirstStart {
   record: FailedStart | null = null
   /** The place this start put on the page: the worktree it is making, then the one it made. */
   put: DraftPlace | null = null
-  /** A Run setup pressed after Send. The start waits for it before the chat starts, and leaves its worktree to it. */
-  setup: Promise<boolean> | null = null
-  /** The worktree this start asks for, answered as that request is; null when the start ends without asking. */
-  readonly tree: Promise<Worktree | null>
-  #asked!: (request: Promise<Worktree> | null) => void
 
-  constructor(readonly page: StartPage) {
-    this.tree = new Promise((resolve) => { this.#asked = resolve })
-    this.tree.catch(() => {})
-  }
-
-  /** The worktree has been asked for. The first word stands. */
-  asks(request: Promise<Worktree>): void { this.#asked(request) }
-
-  /** No worktree will be asked for after this. */
-  asksNothing(): void { this.#asked(null) }
+  constructor(readonly page: StartPage) {}
 
   get stopped(): boolean { return this.#stop.signal.aborted }
 
@@ -106,12 +92,6 @@ export class FirstStart {
 
   /** Puts something on the page back as it was, at the moment of Stop. */
   onStop(back: () => void): void { this.#back.push(back) }
-
-  /** What the start made that is still its own to take away: a worktree a setup waits for is the setup's now. */
-  #stillIts(): StartMade {
-    const made: StartMade = this.#made
-    return this.setup ? { ...(made.chat ? { chat: made.chat } : {}) } : made
-  }
 
   /**
    * The page is as it was at once. What was made goes after the step that Stop
@@ -122,12 +102,11 @@ export class FirstStart {
     if (this.stopped) return
     this.#stop.abort()
     for (const back of this.#back.splice(0)) back()
-    const late = setTimeout(() => clear.unanswered(this.#stillIts(), false), STOP_PATIENCE_MS)
+    const late = setTimeout(() => clear.unanswered(this.#made, false), STOP_PATIENCE_MS)
     void this.#last.then((lost) => {
       clearTimeout(late)
-      const made = this.#stillIts()
-      if (lost) clear.unanswered(made, true)
-      else if (made.chat || made.worktree) void clear.takeAway(made)
+      if (lost) clear.unanswered(this.#made, true)
+      else if (this.#made.chat || this.#made.worktree) void clear.takeAway(this.#made)
     })
   }
 
