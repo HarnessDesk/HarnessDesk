@@ -194,6 +194,78 @@ test('with the keystore locked the Lead can be moved to an agent, and back to th
   assert.equal(out['kept'], true)
 })
 
+/** The Lead asked something on its key and was stopped by the key; what the service answers next is the test's own. */
+const STOPPED = KEYSTORE.replace("const start = async id", `let answer = null
+const usual = transport.send
+transport.send = async request => answer ? answer(request) : usual(request)
+const start = async id`) + `
+/** A reply that calls a tool: the request that carries its result needs the key once more. */
+const callsTool = () => ({ status: 200, body: JSON.stringify({ id: 'msg_2', type: 'message', role: 'assistant', model: 'm', content: [{ type: 'tool_use', id: 'toolu_1', name: 'desk_summary', input: {} }], stop_reason: 'tool_use', usage: { input_tokens: 10, output_tokens: 5 } }) })
+const journalled = reason => until(() => readFileSync(join(stateDir, 'lead', 'desk.ndjson'), 'utf8').includes(reason))
+const look = window => [window.waitReason, window.wayOut, window.failure ?? null]
+const toAgent = async () => {
+  await desk.call('lead/agent/choose', { use: { kind: 'agent', agent: 'codex' } })
+  const moved = await thread()
+  out.moved = look(moved); out.record = moved.thread.messages.at(-1)
+  await desk.call('lead/resume', { expectedRevision: moved.revision })
+  const answered = await settled(window => !window.requestInFlight && window.thread.messages.at(-1)?.role === 'assistant')
+  out.answered = [answered.thread.messages.at(-1).text, answered.waitReason]
+}
+`
+const STOPS: Readonly<Record<string, readonly [script: string, before: string | null, record: RegExp]>> = {
+  refused: [`answer = () => ({ status: 401, processing: 'not-started', body: '' })
+      out.before = look(await ask('Two', window => window.waitReason))`, 'lead-request-key-refused', /refused the saved model key/],
+  // A desk never calls a key it has read lost, so here the store of saved keys itself says so from the second request on.
+  unreadable: [`const { CredentialBroker } = await import(new URL('./credentials.js', process.env.HD_BOOTSTRAP).href)
+      answer = () => {
+        mock.method(CredentialBroker.prototype, 'leadStatus', async () => ({ configured: true, protection: 'synthetic keystore', readable: false }))
+        mock.method(CredentialBroker.prototype, 'resolveLead', async () => { throw Object.assign(new Error('lost'), { leadKey: 'unreadable' }) })
+        return callsTool()
+      }
+      out.before = look(await ask('Two', window => window.waitReason))`, 'lead-request-key-unreadable', /can't read the saved model key/],
+  locked: [`answer = () => { shut = true; return callsTool() }
+      await say('Two'); out.locked = await journalled('lead-request-key-locked')`, null, /did not release the model key/],
+  'locked, and by now known to be unreadable': [`answer = () => { shut = true; return callsTool() }
+      await say('Two'); out.locked = await journalled('lead-request-key-locked')
+      shut = false; await start('new')
+      out.before = look(await thread())`, 'lead-request-key-unreadable', /did not release the model key/],
+}
+for (const [name, [script, before, record]] of Object.entries(STOPS)) test(`a Lead stopped by its key (${name}) goes on from an agent with Resume`, { timeout: 180_000 }, async () => {
+  const { out, heard } = await leadAgentDesk({ turns: [[{ say: 'From the agent.' }]], script: `${STOPPED}\n${script}\nawait toAgent()` })
+  if (before) assert.deepEqual([out['before'][0], out['before'][1]], [before, null])
+  else assert.equal(out['locked'], true)
+  assert.deepEqual(out['moved'], ['lead-agent-changed', 'resume', null], 'the wait is for the person to go on, and no key is asked for')
+  assert.equal(out['record'].role, 'system'); assert.match(out['record'].text, record, 'the thread keeps what stopped it')
+  assert.deepEqual(out['answered'], ['From the agent.', null])
+  const turns = heard.filter(entry => entry.event === 'turn')
+  assert.equal(turns.length, 1); assert.ok(turns[0]!['text'].includes('Two'), 'Resume sent what was left unanswered')
+})
+
+test('a Lead whose agent was stopped goes on from another agent with Resume, and not from the same one', { timeout: 180_000 }, async () => {
+  const { out } = await leadAgentDesk({
+    turns: [[{ item: { type: 'commandExecution', id: 'c1', command: 'ls', cwd: '/', processId: null, status: 'completed', commandActions: [], aggregatedOutput: '', exitCode: 0, durationMs: 1 } }, { say: 'I ran a command.' }]],
+    script: `
+      const look = window => [window.waitReason, window.wayOut]
+      out.breach = look(await ask('Go on', window => window.waitReason))
+      await desk.call('lead/agent/choose', { use: { kind: 'agent', agent: 'codex' } })
+      out.same = look(await thread())
+      const { AcpRuntime } = await import(process.env.HD_ACP), other = name => join(stateDir, name)
+      writeFileSync(other('other.json'), JSON.stringify({ turns: [[{ say: 'From the other one.' }]] }))
+      desk.register(new AcpRuntime({ id: 'other', name: 'Other', command: process.execPath, args: [process.env.HD_BRIDGE], trustsBridgeProvenance: true, unattended: 'never',
+        env: { CLAUDECODE: '', CLAUDE_CODE_EXECUTABLE: program(other('claude'), process.env.HD_FAKE_OTHER, { FAKE_CLAUDE_MANAGER: other('other.json'), FAKE_CLAUDE_MANAGER_LOG: other('other.jsonl') }), CLAUDE_ACP_CLI_VERSION: '2.1.334', CLAUDE_CONFIG_DIR: other('other-config'), CLAUDE_ACP_STATE_DIR: other('other-state') } }))
+      await desk.call('lead/agent/choose', { use: { kind: 'agent', agent: 'other' } })
+      const moved = await thread()
+      out.moved = look(moved)
+      await desk.call('lead/resume', { expectedRevision: moved.revision })
+      out.answered = (await settled(window => !window.requestInFlight && window.thread.messages.at(-1)?.role === 'assistant')).thread.messages.at(-1).text
+    `,
+  })
+  assert.deepEqual(out['breach'], ['lead-request-agent-breach', null])
+  assert.deepEqual(out['same'], ['lead-request-agent-breach', null], 'the stopped agent is not offered again')
+  assert.deepEqual(out['moved'], ['lead-agent-changed', 'resume'])
+  assert.equal(out['answered'], 'From the other one.')
+})
+
 test('with nobody there the Lead sleeps until somebody is back, unless its agent was switched on for that', { timeout: 180_000 }, async () => {
   const { out, heard } = await leadAgentDesk({
     env: { HD_HERE_MS: '1500' }, workers: [{ steps: [{ wait: 3000 }, { say: 'Counted: 3 files.' }] }],

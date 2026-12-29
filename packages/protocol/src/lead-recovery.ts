@@ -24,6 +24,11 @@ export const LEAD_AGENT_WAITS = ['lead-request-agent-missing', 'lead-request-age
 export const leadWaitNeedsAgent = (reason: string | null | undefined): boolean =>
   (LEAD_AGENT_WAITS as readonly (string | null | undefined)[]).includes(reason)
 
+/** Waits for what ran the Lead: its key, or its agent. They are over when another one runs it, whatever became of the one before. */
+export const LEAD_RUNNER_WAITS = [...LEAD_KEY_WAITS, 'lead-request-key-locked', ...LEAD_AGENT_WAITS, 'lead-request-agent-signed-out', 'lead-request-agent-limit'] as const
+export const leadWaitForRunner = (reason: string | null | undefined): boolean =>
+  (LEAD_RUNNER_WAITS as readonly (string | null | undefined)[]).includes(reason)
+
 /** The desk refused the request before it was sent, so no reply is owed. A surface says the
  * request was not sent, and why, rather than that the Lead is waiting on the person. */
 export const LEAD_UNSENT_WAITS = ['lead-request-unsent', 'lead-request-unsent-again', 'lead-request-withheld', 'lead-request-held', 'lead-request-held-again'] as const

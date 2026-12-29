@@ -9342,7 +9342,13 @@ export class Host {
         start: params => this.leadChats.start(params), send: params => this.leadChats.send(params), stop: params => this.leadChats.stop(params) },
       leadAgent: {
         view: () => this.#leadManager().view(),
-        choose: async choice => { if (this.#leadEnabled !== true) throw leadRefusal('lead-unavailable'); const manager = this.#leadManager(), service = this.#leadService; await manager.choose(choice, apply => service ? service.changeAgent(apply) : apply()); return manager.view() },
+        choose: async choice => {
+          if (this.#leadEnabled !== true) throw leadRefusal('lead-unavailable')
+          const manager = this.#leadManager(), service = this.#leadService
+          // The choice is made and saved: a wait that could not be ended is only logged.
+          if (await manager.choose(choice, apply => service ? service.changeAgent(apply) : apply())) await this.#leadControls?.runnerChanged().catch(() => { this.#logger.warn('The Lead still waits for what ran it before') })
+          return manager.view()
+        },
         setAway: async (agent, on) => { const manager = this.#leadManager(); await manager.setAway(agent, on); return manager.view() } },
       leadAutonomy: { view: () => this.leadAutonomy.view(), set: set => this.leadAutonomy.set(set), rules: () => this.leadAutonomy.rules(),
         updateRules: update => this.leadAutonomy.updateRules(update), setDeadline: set => this.leadAutonomy.setDeadline(set),

@@ -845,6 +845,33 @@ test('a wait recorded as a locked keychain is shown as the unreadable key it is 
   }
 })
 
+test('another one running the Lead ends a wait for a key or an agent, and no other', async () => {
+  const change = async (reason: string | null, phase: 'waiting-for-user' | null = 'waiting-for-user') => {
+    const s = await rig({ configured: true })
+    if (phase) await s.journal.setManagementPhase(phase, reason as never)
+    const before = s.journal.state
+    await s.controls.runnerChanged()
+    return { s, before, now: s.journal.state }
+  }
+  for (const reason of ['lead-request-key-missing', 'lead-request-key-unreadable', 'lead-request-key-locked', 'lead-request-key-refused',
+    'lead-request-agent-missing', 'lead-request-agent-signed-out', 'lead-request-agent-limit', 'lead-request-agent-breach']) {
+    const { s, now } = await change(reason), window = await s.controls.readThread()
+    assert.equal(now.managementReason, 'lead-agent-changed', reason)
+    assert.equal(window.waitReason, 'lead-agent-changed', reason); assert.equal(window.wayOut, 'resume', reason); assert.equal(window.failure, undefined, reason)
+    assert.equal(now.messages.at(-1)?.role, 'system', 'what stopped it stays in the thread')
+    assert.equal(s.sends.length, 0, 'the person goes on, not the desk')
+  }
+  // A plan, an approval, an uncertain send, a closed project, a worker's result, and a request that failed for itself.
+  for (const reason of ['lead-plan-unseatable', 'lead-plan-refused', 'lead-publication-needs-you', 'lead-request-uncertain', 'lead-chat-effect-uncertain', 'lead-request-project-closed',
+    'lead-result-awaiting-person', 'lead-handback-pending', 'lead-budget-unknown', 'lead-request-failed', 'lead-request-agent-failed', 'lead-request-agent-away']) {
+    const { before, now } = await change(reason)
+    assert.equal(now.managementReason, reason); assert.equal(now.seq, before.seq, reason)
+  }
+  const idle = await change(null, null)
+  assert.equal(idle.now.seq, idle.before.seq, 'an idle Lead is told nothing')
+  assert.equal((await idle.s.controls.readThread()).waitReason, null)
+})
+
 test('a press that finds the key unreadable is refused by name, and the open card changes with it', async () => {
   for (const press of ['resume', 'send'] as const) {
     // A slow store: what the desk asks by itself stays locked until the person's press has the answer.

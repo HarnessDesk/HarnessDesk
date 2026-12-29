@@ -1,7 +1,7 @@
 import { leadThreadStage } from './projection.js'
 import { LEAD_STEP_THINKING, LEAD_STOP_RECORD, boundLeadApprovalHistory, leadFailureRecord, leadModelName, leadSurfaceOf, leadDisplayName, leadHasGoal, leadStopLine, leadRequestFailure, leadWorkerApprovalEntries } from '@harnessdesk/protocol'
 import {
-  parseLeadApprovalRevoke, parseLeadMessage, parseLeadAsk, parseLeadProactiveOutput, leadProactiveReport, leadWaitNeedsChange, LEAD_CONTROL_REFUSALS, LEAD_MANAGEMENT_REASONS, parseLeadCardDecisionFor, parseLeadWindowProjection, parseLeadSettingsProjection, parseLeadSettingsUpdate, parseLeadNameReceipt,
+  parseLeadApprovalRevoke, parseLeadMessage, parseLeadAsk, parseLeadProactiveOutput, leadProactiveReport, leadWaitForRunner, leadWaitNeedsChange, LEAD_CONTROL_REFUSALS, LEAD_MANAGEMENT_REASONS, parseLeadCardDecisionFor, parseLeadWindowProjection, parseLeadSettingsProjection, parseLeadSettingsUpdate, parseLeadNameReceipt,
   parseLeadOrigin, type LeadOrigin, type LeadMessageTrigger, parseLeadThreadSend, parseLeadResume, parseLeadActionInput, parseLeadSteerInput, type LeadSteer, type LeadAction, type LeadActionInput,
   parseLeadBudgetRaise, parseLeadSpendLimitSet, leadNoSpendLimit, leadStoppedAtCeiling, type LeadBudgetRaise, type LeadSpendLimitSet, type LeadScheduledTask, type LeadAcceptanceContract, type LeadCard, type LeadCardDecision, type LeadWindowProjection, type LeadControlRefusal, type LeadProject,
   type LeadSettingsProjection, type LeadSettingsUpdate, type LeadNameReceipt, type LeadThreadSend, type WireNotification, type LeadPresence,
@@ -418,6 +418,16 @@ export class LeadControls {
       await this.#commitRequest(committed => journal.resume(journal.state.seq, this.#unanswered(), committed), false, PROJECT_CLOSED, false)
     } else void this.#notify(true)
     return !closed
+  }) }
+  /**
+   * Another agent runs the Lead now, or the key in place of one. A wait for the one before is over: what it was stays in
+   * the thread, and going on is the person's. Every other wait stands, and a Lead that waits for nothing is told nothing.
+   */
+  runnerChanged(): Promise<void> { return this.#queue(async () => {
+    const { journal } = this.options
+    if (this.#closed || journal.state.phase !== 'waiting-for-user' || !leadWaitForRunner(journal.state.managementReason)) return
+    await this.#keepStanding()
+    await journal.setManagementPhase('waiting-for-user', 'lead-agent-changed')
   }) }
   /** A press may be what found the key unreadable, and the journal does not move: the open window is told, so its card changes too. */
   #refuseUnreadable(): never {

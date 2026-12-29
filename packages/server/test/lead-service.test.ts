@@ -1129,6 +1129,28 @@ test('a desk closing while the Lead already waits for the person keeps the perso
   assert.equal(s.journal.state.managementReason, 'lead-run-not-started')
 })
 
+test('changing what runs the Lead keeps a wait that is not over for it, also while a plan is agreed', async t => {
+  for (const [phase, managementReason] of [['awaiting-plan', null], ['waiting-for-user', 'lead-plan-refused'], ['waiting-for-user', 'lead-request-uncertain'],
+    ['waiting-for-user', 'lead-result-awaiting-person'], ['waiting-for-user', 'lead-handback-pending'], ['waiting-for-user', 'lead-request-key-refused']] as const) {
+    const s = await rig(t, { probeRuntime: async () => ({ supported: true }) })
+    await s.service.setEnabled(true); await s.service.send(input)
+    const state = s.journal.state
+    const getter = t.mock.getter(s.journal, 'state', () => ({ ...state, phase, managementReason, contract: { digest: 'agreed' } as any }))
+    let written = 0
+    await s.service.changeAgent(async () => { written++ })
+    getter.mock.restore()
+    assert.equal(written, 1); assert.equal(s.process().live, false, 'the child of the one before is gone')
+    assert.equal(s.records.some(record => record.type === 'management'), false, `${phase} ${managementReason}`)
+  }
+  // Work under way is interrupted, and says so.
+  const s = await rig(t, { probeRuntime: async () => ({ supported: true }) })
+  await s.service.setEnabled(true); await s.service.send(input)
+  const state = s.journal.state
+  const getter = t.mock.getter(s.journal, 'state', () => ({ ...state, phase: 'running' as const, contract: { digest: 'agreed' } as any }))
+  await s.service.changeAgent(async () => {}); getter.mock.restore()
+  assert.equal(s.journal.state.managementReason, 'lead-agent-changed')
+})
+
 test('host screens nested and JSON-encoded tool results before provider transport', async t => {
   const requests: unknown[] = []
   const s = await providerRig(t, async request => { requests.push(request); return { status: 429, body: '{}' } })

@@ -135,6 +135,19 @@ test('a change between the key and an agent restarts the Lead; one agent for ano
   assert.deepEqual(restarts, ['key to agent', 'agent to key'])
 })
 
+test('a choice says whether another one runs the Lead now', async () => {
+  const r = rig([{ id: 'one', manager: 'ask' }, { id: 'two', manager: 'ask' }], { key: true })
+  const choose = (use: LeadBrainUse) => r.manager.choose({ use })
+  assert.equal(await choose({ kind: 'key' }), false, 'the key ran it already')
+  assert.equal(await choose({ kind: 'agent', agent: 'one' }), true)
+  assert.equal(await choose({ kind: 'agent', agent: 'one', model: 'large' }), false, 'another model is the same agent')
+  assert.equal(await r.manager.choose({ next: { kind: 'agent', agent: 'two' } }), false, 'who takes over is not who runs it')
+  assert.equal(await choose({ kind: 'agent', agent: 'two' }), true)
+  assert.equal(await choose({ kind: 'key' }), true)
+  const open = rig([{ id: 'one', manager: 'ask' }])
+  assert.equal(await open.manager.choose({ use: { kind: 'agent', agent: 'one' } }), true, 'nobody was chosen before')
+})
+
 test('with nobody there only an agent switched on for it may work or wake the Lead, and the key goes on as before', async () => {
   const made: Made[] = [{ id: 'one', manager: 'ask' }, { id: 'two', manager: 'ask' }, { id: 'plain' }, { id: 'three', manager: 'never' }]
   const r = rig(made, { here: false }), may = async () => Promise.all(made.map(one => r.manager.mayWork(one.id)))

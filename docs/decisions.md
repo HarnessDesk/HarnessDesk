@@ -13468,6 +13468,16 @@ A locked keystore refuses both of the Lead's reads, so the conversation is never
 - **Nothing is written over the key.** Choosing it again works once the keychain opens.
 - **Known limit.** Choosing the key again from a page that was read, while the keychain is still locked, leaves what was read on screen, and the Lead's page says it could not be read rather than naming the keychain. Opening the page again names it.
 
+## Moving the Lead ends the wait for what ran it — 2026-12-29
+
+The model service refused the saved key, the person chose a signed-in agent under **Runs on**, and the page went on asking for a working key without offering Resume. An idle Lead is not shown stopped by such a change, and the rule for that kept the old wait too.
+
+- **A wait for the key or the agent ends when another one runs the Lead.** It becomes the wait that already existed for this change, with its sentence and Resume. A refused, missing, unreadable or locked key counts, and so does an agent that is missing, stopped, signed out or out of allowance.
+- **The person goes on, not the desk.** Resume sends what was left unanswered. The sentence that had stopped it is written in the thread first, as it is before any message.
+- **Every other wait stands.** A plan, an approval, an uncertain send, a closed project and a worker's result are not answered by a new agent. While a plan was agreed they were replaced before; they no longer are.
+- **It is done once the choice is saved**, by the Lead's controls, so one agent for another works the same though nothing restarts. The same agent chosen again, another model, or an agent the desk has stopped ends nothing.
+- **A request that failed for itself keeps its sentence**, also when an agent failed it: it can be tried again either way.
+
 ## A request says when it reaches past the project — 2026-12-28
 
 A person allowed a read of a file two folders above the project, an append to a file outside the project, or `curl https://example.com`, and the card showed only the path or the line (#2387).

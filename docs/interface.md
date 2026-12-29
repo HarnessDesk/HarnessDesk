@@ -4905,7 +4905,11 @@ a conversation too long, a model service error, a rate limit the Lead gave up on
 answer in time. If a model service error, timeout or interruption leaves a request's cost unknown, the desk records its full estimate. The
 three key causes offer **Open Lead settings** and no Resume, because Resume would
 fail the same way; a message or a Resume sent while the desk has no key it can
-read is refused at once, saying so. Every other cause keeps Resume. While a rate-limited
+read is refused at once, saying so. Every other cause keeps Resume. A wait for the key or
+for the agent that runs the Lead (missing, stopped, signed out, out of allowance) is over
+when the person has another one run it under **Runs on**: the page then reads **You changed
+what runs Dex. Continue when you are ready.** with Resume, and the thread keeps what had
+stopped it. Any other wait stands through that change, and an idle Lead says nothing. While a rate-limited
 request waits to be sent again, the live line reads **Waiting 20 seconds for the
 model service, then trying again**. Recent activity in the Lead's menu shows what woke it and how it responded. Nothing retries a
 failed request on its own: each further try is the person's Resume or message.

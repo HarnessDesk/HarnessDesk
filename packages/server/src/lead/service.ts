@@ -179,7 +179,8 @@ export class LeadService {
   #closing: Promise<void> | null = null
   #generation = 0
   #changingKeys = 0
-  #idleChange = false
+  /** The change of agent under way interrupts nothing. */
+  #quietChange = false
   readonly #providerSends = new Set<string>()
   readonly #reservedHere = new Set<string>()
   // Requests this host handed to the transport in this lifetime. One reserved here and never handed over was never
@@ -492,7 +493,7 @@ export class LeadService {
     const { journal } = this.options
     if (['stopped', 'accepted', 'declined', 'following'].includes(journal.state.phase)) return
     if (reason === 'lead-host-shutdown' && journal.state.handbacks.some(op => op.stage === 'prepared' || op.stage === 'running' || op.stage === 'awaiting-ci')) return
-    if (reason === 'lead-agent-changed' && this.#idleChange) return
+    if (reason === 'lead-agent-changed' && this.#quietChange) return
     // A desk closing under a Lead that was already waiting for the person interrupted nothing: the person's wait stands.
     if (reason === 'lead-host-shutdown' && journal.state.phase === 'waiting-for-user') return
     await journal.setManagementPhase('waiting-for-user', reason)
@@ -697,8 +698,12 @@ export class LeadService {
     this.#publicProjection = null; this.#lastExit = null; this.#rateLimit = null
     ++this.#generation; ++this.#changingKeys
     return this.#queue(async () => {
-      // A Lead with no request out and no plan at work is interrupted by nothing, so it is not shown stopped.
-      this.#idleChange = !this.#requestInFlight && !['prepared', 'running', 'awaiting-ci'].some(stage => this.options.journal.state.handbacks.some(op => op.stage === stage)) && !this.options.journal.state.contract
+      // A Lead with no request out and no plan at work is interrupted by nothing, so it is not shown stopped. One that
+      // waits keeps its wait: what it waits for is not over. A wait for the key or the agent itself is ended by the
+      // controls (`runnerChanged`), once the choice is saved.
+      const { phase, handbacks, contract } = this.options.journal.state
+      this.#quietChange = phase === 'waiting-for-user' || phase === 'awaiting-plan' ||
+        !this.#requestInFlight && !['prepared', 'running', 'awaiting-ci'].some(stage => handbacks.some(op => op.stage === stage)) && !contract
       try {
         try { await this.#halt(reason) }
         catch (error) {
@@ -707,7 +712,7 @@ export class LeadService {
         }
         await write()
       }
-      finally { --this.#changingKeys; this.#idleChange = false }
+      finally { --this.#changingKeys; this.#quietChange = false }
     })
   }
   setKey(provider: 'anthropic', key: string): Promise<void> {
