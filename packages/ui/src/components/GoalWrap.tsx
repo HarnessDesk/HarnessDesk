@@ -119,12 +119,12 @@ export const GoalWrap = ({ view, onClose }: { readonly view: GoalView; readonly 
       footerAside={missing && <Note role="status">{`${missing}`}</Note>}
       footer={preview ? (
         <>
-          <Button disabled={busy || record} title={record ? RECORD_REASON : undefined} onClick={() => void commit()}>Wrap Team</Button>
+          <Button disabled={busy || record} title={record ? RECORD_REASON : undefined} onClick={() => void commit()}>{busy ? 'Wrapping…' : 'Wrap Team'}</Button>
           <Button variant="secondary" disabled={busy} onClick={() => setPreview(null)}>Edit</Button>
         </>
       ) : (
         <>
-          <Button disabled={!choices || busy || record} title={record ? RECORD_REASON : undefined} onClick={() => void review()}>Review receipt</Button>
+          <Button disabled={!choices || busy || record} title={record ? RECORD_REASON : undefined} onClick={() => void review()}>{busy ? 'Reading receipt…' : 'Review receipt'}</Button>
           <Button variant="secondary" disabled={busy} onClick={onClose}>Cancel</Button>
         </>
       )}

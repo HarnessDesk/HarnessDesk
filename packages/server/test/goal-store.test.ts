@@ -205,6 +205,23 @@ test('a receipt from before members and evidenceSeats existed is still read; mal
   assert.throws(() => wrappedWith({ ...base, evidenceSeats: 'fact-1' }), /cannot be read/)
 })
 
+test('a receipt says what its Team’s lanes left; one from before that is still read, and a malformed one is refused', () => {
+  const open = document('g1')
+  const base = {
+    version: 1 as const, id: 'receipt-1', goal: 'g1', sentence: 'Finish the Goal', wrappedAt: 3, summary: 'Finished.',
+    cards: [], seats: [], evidence: [], answers: [], lanes: [], revisions: [], citations: [], gaps: [],
+  }
+  const read = (kept?: unknown) => documentOf({ ...open, goal: { ...open.goal, state: 'wrapped' as const, receipt: 'receipt-1', revision: 1 },
+    receipt: kept === undefined ? base : { ...base, kept } }).receipt?.kept
+  assert.equal(read(), undefined)
+  assert.deepEqual(read([]), [])
+  const kept = [{ what: 'branch', names: ['harnessdesk/lane-a'], why: 'still checked out' }]
+  assert.deepEqual(read(kept), kept)
+  for (const bad of [{}, [null], [{ ...kept[0], what: 'folder' }], [{ ...kept[0], names: 'one' }], [{ ...kept[0], why: 3 }]]) {
+    assert.throws(() => read(bad), /cannot be read/)
+  }
+})
+
 /*
  * The host asks whether a wrapped Team keeps a conversation before every send, steer and queued delivery, so the store
  * answers from an index of what its receipts name instead of reading its documents. The index is held in the one place

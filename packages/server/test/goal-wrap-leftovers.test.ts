@@ -1,0 +1,149 @@
+import assert from 'node:assert/strict'
+import { access, readFile, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+
+import type { FlowExecution, GoalReceipt, GoalView, ReviewCandidate } from '@harnessdesk/protocol'
+
+import { Host } from '../src/host.js'
+import { StateStore } from '../src/state.js'
+import { asked, claimed, desk, git, review, settled, start, write, type Desk } from './fixtures/flow-host-evidence.js'
+import { silent } from './fixtures/harness.js'
+
+/*
+ * What wrapping a Team leaves in the project: a real host, a real repository and the real worktrees of its lanes, with
+ * fake agents. A Flow's change is merged by the person's answer, and then the Team is wrapped.
+ */
+
+const TIMED = { timeout: 120_000 } as const
+
+const FLOW = `
+version: 2
+name: Write and review apart
+inputs:
+  work: { label: Work }
+roles:
+  writer: { kind: agent, uses: implementer, grant: edit, isolate: true }
+  reviewer: { kind: agent, uses: code-reviewer, grant: read, isolate: true, independentOf: [writer] }
+  referee: { kind: person, review: true, outcomes: [merged, dropped] }
+complete: { referee: [merged, dropped] }
+seed: { role: writer, title: "{{work}}" }
+rules:
+  - { id: read, on: writer, then: { role: reviewer, title: Review the change } }
+  - { id: ask, on: reviewer, when: { every: [approve] }, then: { role: referee, title: Finish the change } }
+`
+
+const exists = (path: string): Promise<boolean> => access(path).then(() => true, () => false)
+const branches = async (d: Desk): Promise<string[]> => (await git(d.root, 'for-each-ref', '--format=%(refname:short)', 'refs/heads/harnessdesk')).split('\n').filter(Boolean)
+
+interface Finished { readonly d: Desk; readonly run: FlowExecution; readonly home: string; readonly lanes: readonly { readonly cwd: string; readonly branch: string }[] }
+
+const idle = (d: Desk): void => { for (const runtime of d.runtimes) for (const session of runtime.sessions.values()) session.finish() }
+
+/** A Run whose writer and reviewer each had a lane, answered by the person. */
+const finished = async (t: TestContext): Promise<Finished> => {
+  const d = await desk(t, undefined, { onMain: true })
+  // A Seat's brief is a turn of its own, which ends before its card's order comes.
+  for (const runtime of d.runtimes) runtime.onSend = (session, text, opts) => {
+    if (opts?.recordAs === 'notice' && text.startsWith('Do the ')) setTimeout(() => session.finish(), 0)
+  }
+  const run = await start(d, FLOW, { work: 'Say something useful' })
+  await write(d, (await claimed(d, run.goal, 'writer', 1))[0]!, 'written')
+  idle(d)
+  await review(d, (await claimed(d, run.goal, 'reviewer', 1))[0]!, 'approve')
+  idle(d)
+  const card = await asked(d, run, 'referee')
+  const [candidate] = await d.host.call('flow/review/candidates', { run: run.id, card: card.id }) as readonly ReviewCandidate[]
+  await d.host.call('flow/review/decide', { run: run.id, card: card.id, candidate: candidate!.id, verdict: 'merged', expectedBranch: 'main', merge: true })
+  await settled(d, run.id)
+  const lanes = (await d.host.call('lane/list', {})).filter(lane => lane.goal === run.goal).map(({ cwd, branch }) => ({ cwd, branch }))
+  assert.equal(lanes.length, 2)
+  return { d, run, lanes, home: dirname(lanes[0]!.cwd) }
+}
+
+const choicesFor = async (d: Desk, goal: string) => ({ summary: 'The change is finished.',
+  cards: (await d.host.call('goal/read', { goal }) as GoalView).board.intents.map(card => ({ id: card.id, resolution: 'finished' as const, reason: null })) })
+
+/** Reads until it answers, for as long as one step of a small Team may take. */
+const soon = async <T>(read: () => Promise<T | null>, what: () => string): Promise<T> => {
+  for (const end = Date.now() + 15_000; ;) {
+    const value = await read()
+    if (value !== null) return value
+    if (Date.now() > end) throw new Error(`Still waiting: ${what()}`)
+    await new Promise(resolve => setTimeout(resolve, 100))
+  }
+}
+
+/** Wraps as a window does: a Team that moved while its receipt was read is reviewed again. */
+const wrap = async (d: Desk, goal: string): Promise<{ reviewed: Omit<GoalReceipt, 'id' | 'wrappedAt'>; receipt: GoalReceipt }> => {
+  let said = ''
+  return soon(async () => {
+    const choices = await choicesFor(d, goal)
+    try {
+      const preview = await d.host.call('goal/preview', { goal, choices })
+      return { reviewed: preview.receipt, receipt: await d.host.call('goal/wrap', { goal, stamp: preview.stamp, choices }) }
+    } catch (error) {
+      said = error instanceof Error ? error.message : String(error)
+      if (/changed while you reviewed|running work/.test(said)) return null
+      throw error
+    }
+  }, () => `the Team to wrap (${said})`)
+}
+
+test('a merged Team leaves no branch and no folder, and its receipt says nothing stays', TIMED, async t => {
+  const { d, run, home, lanes } = await finished(t)
+  await git(d.root, 'branch', 'harnessdesk/lane-mine', 'main')
+  assert.equal((await branches(d)).length, 3)
+  const { reviewed, receipt } = await wrap(d, run.goal)
+  assert.deepEqual(await branches(d), ['harnessdesk/lane-mine'], 'only the branch a person made, under the desk’s own prefix')
+  assert.deepEqual(await Promise.all(lanes.map(one => exists(one.cwd))), [false, false])
+  await soon(async () => await exists(home) ? null : true, () => 'the empty folder to go')
+  assert.deepEqual(reviewed.kept, [])
+  assert.deepEqual(receipt.kept, [])
+  assert.deepEqual((await d.host.call('goal/receipt', { goal: run.goal }))?.kept, [], 'and that is what is saved')
+})
+
+test('what a wrap leaves is named before the press and after it, and does not fail the wrap', TIMED, async t => {
+  const { d, run, home, lanes } = await finished(t)
+  const [first, second] = lanes
+  await writeFile(join(first!.cwd, 'notes.txt'), 'only here\n')
+  await git(second!.cwd, 'commit', '-q', '--allow-empty', '-m', 'Not merged')
+  const { reviewed, receipt } = await wrap(d, run.goal)
+  const said = [
+    { what: 'worktree', names: [first!.cwd], why: 'files that are nowhere else' },
+    { what: 'branch', names: [second!.branch], why: 'commits that were not merged' },
+    { what: 'branch', names: [first!.branch], why: 'still checked out' },
+  ]
+  assert.deepEqual(reviewed.kept, said)
+  assert.deepEqual(receipt.kept, said)
+  assert.deepEqual(await branches(d), [first!.branch, second!.branch].sort())
+  assert.deepEqual([await exists(first!.cwd), await exists(second!.cwd), await exists(home)], [true, false, true])
+})
+
+test('a wrap the desk was stopped in goes on at the next start, by the commits it had looked at', TIMED, async t => {
+  const { d, run, lanes } = await finished(t)
+  const tips = await Promise.all(lanes.map(one => git(d.root, 'rev-parse', one.branch)))
+  const { receipt } = await wrap(d, run.goal)
+  await d.host.dispose()
+
+  // The state it leaves when it stops with the members archived and neither branch gone: the wrap is staged, not done.
+  const file = join(d.stateDir, 'goals', `${run.goal}.json`)
+  const { conversations: _conversations, kept: _kept, ...staged } = receipt
+  const document = JSON.parse(await readFile(file, 'utf8')) as { goal: object }
+  await writeFile(file, JSON.stringify({ ...document, receipt: null, goal: { ...document.goal, state: 'wrapping', receipt: null },
+    operation: { kind: 'wrap', id: 'cut-off', goal: run.goal, stamp: 'a'.repeat(64), receipt: staged, stops: {},
+      lanes: { into: ['main'], branches: lanes.map((one, at) => ({ name: one.branch, tip: tips[at], into: 'main' })) } } }))
+  await git(d.root, 'branch', lanes[0]!.branch, tips[0]!)
+  // Meanwhile the person went on with the other one.
+  await git(d.root, 'branch', lanes[1]!.branch, tips[1]!)
+  const later = await git(d.root, 'commit-tree', `${tips[1]}^{tree}`, '-p', tips[1]!, '-m', 'Later')
+  await git(d.root, 'update-ref', `refs/heads/${lanes[1]!.branch}`, later)
+
+  const host = new Host({ logger: silent, state: new StateStore(join(d.stateDir, 'state.json')), catalogRefreshMs: 0 })
+  t.after(() => host.dispose())
+  await host.start()
+  const view = await host.call('goal/read', { goal: run.goal }) as GoalView
+  assert.equal(view.goal.state, 'wrapped')
+  assert.deepEqual(view.receipt?.kept, [{ what: 'branch', names: [lanes[1]!.branch], why: 'commits that were not merged' }])
+  assert.deepEqual(await branches(d), [lanes[1]!.branch])
+})

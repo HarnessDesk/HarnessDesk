@@ -1407,7 +1407,15 @@ a worktree Archive would keep anyway stays under every choice.
 Wrapping a Team archives its idle conversations too. A working member stays,
 and the receipt counts how many stayed. While the summary is written and
 **Review receipt** still waits, the dialog names the cards that need a choice
-or a reason.
+or a reason. Reading the receipt and wrapping take seconds in a real project,
+so the pressed button says so: **Reading receipt…**, **Wrapping…**.
+
+The branches the desk cut for the Team's lanes (`harnessdesk/lane-…`) go with
+their worktrees once every commit on them is on the branch the change was
+merged into. Under **Kept**, the receipt names what stays, before the press and
+after it: one line for each kind and reason, such as “2 branches: commits
+that were not merged”, with the names below. Nothing kept, no section.
+A Team wrapped by an older version shows its **Retained lanes** as recorded.
 
 **Every runtime can archive, whether or not it has an archive.** When a runtime
 supports archiving natively (like Codex), HarnessDesk triggers it directly. For

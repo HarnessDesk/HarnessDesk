@@ -1988,7 +1988,8 @@ checkouts keep the existing protection below.
 A managed worktree is part of the conversation's lifecycle. Archive removes a
 clean checkout at once; Remove waits for the body sweep and its Undo window;
 Delete everywhere cleans up after the agent accepts the deletion. None of
-these deletes a branch. Another active conversation sharing the checkout keeps
+these deletes a branch; a wrap lets its lanes' merged ones go (see *A wrapped
+Team takes its merged lanes with it*, 2026-12-28). Another active conversation sharing the checkout keeps
 it, as do uncommitted files, ignored content and a refused Git removal. A
 detached checkout stays too: without a branch, removing it could lose the only
 reference to its commits. Ownership is checked again after the removal's Git
@@ -13163,3 +13164,17 @@ The press was taken as consent, so the restart stopped working chats without a w
 - **With agents kept running it asks the same.** Quit asks nothing about working chats there because it stops none. The install's quit is forced and stops them, so what Quit asks under that setting would promise they go on.
 - **One question at a time.** A quit waits for the open restart question as it does for its own, and a press while a quit question stands does nothing.
 - This replaces “Installing an update … ask nothing” in the entry on new chats a window is starting.
+
+## A wrapped Team takes its merged lanes with it, and says what stays — 2026-12-28
+
+Wrapping archives the members, and Archive takes their clean worktrees and keeps their branches, since Unarchive puts a worktree back from its branch. After a merged Flow that left a `harnessdesk/lane-…` branch for each Seat and an empty folder, and the receipt called the worktrees retained that it had just removed.
+
+- **A lane's branch goes when nothing is lost by it.** The desk made it for this Team: its name is the lane's own, from the lane's record. No checkout has it. Every commit on it is on the branch the change was merged into. Only its own reflog naming a commit keeps it too. Whatever cannot be read keeps it.
+- **The branch it was merged into, not the one the main checkout is on.** A person's answer records its merge. A merge by hand records nothing, so the branch the Run began on counts once work a lane did since is found on it. A lane without a commit of its own proves nothing there. With neither, every branch stays and the receipt says that no merge is on record.
+- **One way to delete a branch.** `deleteSessionBranch` got the destination as an option. It looks again under the repository's own queue and deletes only at the commit that was looked at. Never forced, never a remote branch.
+- **The commits looked at are staged with the wrap.** A wrap that was cut off goes on at the next start and does not take in what a branch gained since. One staged by an older version names no branches, and none goes.
+- **Beside the stamp, not in it.** The receipt a person reviews names what will stay, but a branch that moves meanwhile must not refuse the wrap of a finished Team. The finished receipt says what did stay.
+- **`rmdir` for the folders.** It takes an empty folder and nothing else. The project's folder goes after the background removals are done, and the wrap does not wait for that: files can take minutes.
+- **What this costs.** Unarchiving a member whose branch went opens in the main checkout with the line it always had for a missing branch. Every commit is on the branch it was merged into.
+- **Limits.** A squash or rebase merge leaves commits Git does not find on the destination, so those branches stay. A desk stopped between the wrap and the last background removal leaves the empty folder. A lane's ports stay reserved until released in Settings, as before.
+- **Rejected:** Archive's own “also delete its branch” for wraps. It measures against the main checkout's branch, which need not be where the change went, and it is a person's setting for their conversations.

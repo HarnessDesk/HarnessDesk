@@ -320,3 +320,24 @@ it('names work rows from the frozen title, with an honest fallback for older rec
   expect(titles).toContain('#2Card title not recorded')
   expect(titles).toContain('#3Card title not recorded')
 })
+
+it('names what a wrap leaves in one line for each kind and reason, and nothing where nothing stays', () => {
+  const lanes = [{ lane: 'l1', cwd: '/desk/lane-a', dirty: false, retained: true }]
+  const show = (receipt: object) => act(() => root.render(<GoalReceipt receipt={{ ...baseReceipt, lanes, ...receipt } as unknown as Receipt} root="/repo" />))
+  const rows = () => [...container.querySelectorAll('[data-slot="row"]')].map(row => row.querySelector('[data-slot="row-title"]')!.textContent)
+  show({ kept: [
+    { what: 'worktree', names: ['/desk/lane-b'], why: 'files that are nowhere else' },
+    { what: 'branch', names: ['harnessdesk/lane-b', 'harnessdesk/lane-c'], why: 'still checked out' },
+  ] })
+  expect(container.textContent).toContain('Kept')
+  expect(rows()).toEqual(['1 worktree: files that are nowhere else', '2 branches: still checked out'])
+  expect([...container.querySelectorAll('[data-slot="row-desc"]')].map(one => one.textContent)).toEqual(['/desk/lane-b', 'harnessdesk/lane-b, harnessdesk/lane-c'])
+  // What it says is what stays: not that a worktree the wrap takes away is retained.
+  expect(container.textContent).not.toContain('retained')
+  show({ kept: [] })
+  expect(rows()).toEqual([])
+  expect(container.textContent).not.toMatch(/Kept|Retained/)
+  // Wrapped before the desk looked: it says what it recorded then.
+  show({})
+  expect(container.textContent).toContain('Clean checkout retained')
+})

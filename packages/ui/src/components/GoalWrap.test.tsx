@@ -327,3 +327,26 @@ it('says a refused wrap above the question, where the person is', async () => {
   const said = [...document.querySelectorAll('[role="dialog"] *')].find(one => one.children.length === 0 && one.textContent?.includes('changed while you reviewed'))!
   expect(said.compareDocumentPosition(document.querySelector('[aria-label="What finished"]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 })
+
+/* Both steps read or change the project and take seconds: a grey button with its old words reads as a dead one. */
+it('says on the button that it reads the receipt, and then that it wraps', async () => {
+  const preview = { stamp: 's1', receipt: { version: 1, goal: 'g1', sentence: 'Ship', summary: 'Finished', cards: [], seats: [], evidence: [], answers: [], lanes: [], revisions: [], citations: [], gaps: [] } } as WrapPreview
+  let read!: () => void, refuse!: () => void
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot,
+    previewGoalWrap: vi.fn(() => new Promise<WrapPreview>(resolve => { read = () => resolve(preview) })),
+    wrapGoal: vi.fn(() => new Promise<never>((_resolve, reject) => { refuse = () => reject(new Error('Stop the running work first.')) })) } as unknown as AppStore
+  act(() => root.render(<StoreProvider store={store}><GoalWrap view={view} onClose={vi.fn()} /></StoreProvider>))
+  const button = (text: string) => [...document.querySelectorAll('button')].find(one => one.textContent === text)
+  act(() => type(document.querySelector<HTMLTextAreaElement>('[aria-label="What finished"]')!, 'Finished'))
+  finishCard(2, 'Open')
+  act(() => button('Review receipt')!.click())
+  expect(button('Reading receipt…')?.disabled).toBe(true)
+  expect(button('Review receipt')).toBeUndefined()
+  await act(async () => read())
+  act(() => button('Wrap Team')!.click())
+  expect(button('Wrapping…')?.disabled).toBe(true)
+  expect(button('Wrap Team')).toBeUndefined()
+  await act(async () => refuse())
+  expect(document.body.textContent).toContain('Stop the running work first.')
+  expect(button('Review receipt')?.disabled).toBe(false)
+})

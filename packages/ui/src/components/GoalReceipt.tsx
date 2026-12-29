@@ -1,6 +1,6 @@
 import { useState } from 'react'
 
-import type { GoalCitation, GoalReceipt as GoalReceiptRecord } from '@harnessdesk/protocol'
+import type { GoalCitation, GoalKept, GoalReceipt as GoalReceiptRecord } from '@harnessdesk/protocol'
 
 import { Dialog, Note, Row, RowButton, Rows, SectionHead, StateMark, SummaryItem, SummaryList, Text } from '../design'
 import { SeatFace, type SeatFaceIdentity } from './AgentCards'
@@ -37,6 +37,10 @@ const nameOf = (members: GoalReceiptRecord['members'], seat: string): string | n
   if (!member.seatLabel || member.seatLabel === member.agent) return member.agent
   return `${member.agent} · ${member.seatLabel}`
 }
+
+/** What stays and why, in one line: "2 branches: still checked out". */
+const keptLine = ({ what, names, why }: GoalKept): string =>
+  `${names.length} ${what === 'branch' ? (names.length === 1 ? 'branch' : 'branches') : (names.length === 1 ? 'worktree' : 'worktrees')}: ${why}`
 
 export const GoalReceipt = ({ receipt, insight, faces, onOpenFinding }: GoalReceiptProps) => {
   const [opened, setOpened] = useState<GoalCitation | null>(null)
@@ -136,7 +140,14 @@ export const GoalReceipt = ({ receipt, insight, faces, onOpenFinding }: GoalRece
         <Rows>{receipt.revisions.map((revision) => <Row key={revision.cwd} title={revision.cwd} desc={revision.head ?? 'Revision was not recorded'} />)}</Rows>
       </>
     ) : null}
-    {receipt.lanes.length > 0 ? (
+    {receipt.kept && receipt.kept.length > 0 ? (
+      <>
+        <SectionHead name="Kept" />
+        <Rows>{receipt.kept.map((one) => <Row key={`${one.what}:${one.why}`} title={keptLine(one)} desc={one.names.join(', ')} />)}</Rows>
+      </>
+    ) : null}
+    {/* A Team wrapped before the desk looked at what stays says what was recorded then. */}
+    {!receipt.kept && receipt.lanes.length > 0 ? (
       <>
         <SectionHead name="Retained lanes" />
         <Rows>{receipt.lanes.map((lane) => <Row key={lane.lane} title={lane.cwd} desc={lane.dirty === true ? 'Dirty checkout retained' : lane.dirty === false ? 'Clean checkout retained' : 'Checkout state was not recorded'} />)}</Rows>

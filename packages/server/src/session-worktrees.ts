@@ -373,6 +373,14 @@ export class SessionWorktrees {
     } catch { return false /* The branch stays. */ }
   }
 
+  /** The branch the desk cut for a Team's lane, as wrapping the Team lets it go: at the commit it was looked at with, and merged into `into`. */
+  dropLaneBranch(root: string, branch: { readonly name: string; readonly tip: string }, into: string): Promise<void> {
+    return this.#serial(async () => {
+      await deleteSessionBranch(root, branch, { stateDir: this.stateDir, keepsCommits: true, into, isSession: name => name === branch.name })
+      this.#forget(root, branch.name)
+    })
+  }
+
   /** The branches conversations' worktrees in this repository were cut on. */
   #sessionBranchNames(root: string): Map<string, string | null> {
     const names = new Map<string, string | null>()

@@ -22,7 +22,7 @@ const board = (id: string, name: string): TeamState => ({
   problem: null,
 })
 
-const receipt: GoalReceipt = {
+export const PREVIEW_WRAPPED: GoalReceipt = {
   version: 1,
   id: 'receipt-preview',
   goal: 'goal-wrapped',
@@ -38,6 +38,13 @@ const receipt: GoalReceipt = {
   citations: [],
   gaps: ['One optional platform check was not available.'],
 }
+
+/** What a wrap could not let go of, one line for each kind and reason. */
+export const PREVIEW_KEPT: NonNullable<GoalReceipt['kept']> = [
+  { what: 'worktree', names: ['/work/.harnessdesk/worktrees/HarnessDesk-4f1c2a90be/lane-7d41c0'], why: 'files that are nowhere else' },
+  { what: 'branch', names: ['harnessdesk/lane-91be3f', 'harnessdesk/lane-c20a5d'], why: 'commits that were not merged' },
+  { what: 'branch', names: ['harnessdesk/lane-7d41c0'], why: 'still checked out' },
+]
 
 const view = (
   id: string,
@@ -59,7 +66,7 @@ const view = (
     origin: options.origin ?? { kind: 'person' },
     createdAt: at - 60_000,
     updatedAt: at,
-    receipt: state === 'wrapped' ? (options.receipt ?? receipt).id : null,
+    receipt: state === 'wrapped' ? (options.receipt ?? PREVIEW_WRAPPED).id : null,
   },
   activity,
   waitingOn: options.waitingOn ?? [],
@@ -78,7 +85,7 @@ export const PREVIEW_GOALS: readonly GoalView[] = [
   view('goal-refused', 'Recover the retained lane', 'needs-you', 'open', {
     problem: 'No lane port block is free. Release a retained lane or change Workspaces › Lanes.',
   }),
-  view('goal-wrapped', receipt.sentence, null, 'wrapped', { receipt }),
+  view('goal-wrapped', PREVIEW_WRAPPED.sentence, null, 'wrapped', { receipt: PREVIEW_WRAPPED }),
   view('goal-restored', 'Imported release history', null, 'open', {
     problem: 'This Goal came from a backup. Start a new Goal to continue its work.',
   }),

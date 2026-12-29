@@ -1,6 +1,7 @@
 import type { EvidenceRecord, GoalReceipt, SeatId } from '@harnessdesk/protocol'
 
 import type { SeatOpening } from '../evidence/records.js'
+import type { LaneClearing } from './leftovers.js'
 
 /** Written before any cross-store mutation. A retry keeps these ids. */
 export type GoalOperation =
@@ -36,6 +37,8 @@ export type GoalOperation =
        * Optional so a wrap staged before this shipped still replays.
        */
       stops?: Readonly<Record<string, string | null>>
+      /** The lanes' branches that may go, each at the commit it was looked at with. Absent on a wrap staged before the desk looked: none goes. */
+      lanes?: LaneClearing
     }
   /**
    * A person carrying unresolved findings into this Goal: the dependency it

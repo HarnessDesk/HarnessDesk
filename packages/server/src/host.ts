@@ -3278,6 +3278,8 @@ export class Host {
       flowLive: (goal: string) => this.#flows.liveExecutionsFor(goal).length > 0,
       executions: (goal: string) => this.#flows.executionsFor(goal),
       cards: (goal: string) => this.#goalIntents(goal),
+      leftovers: { stateDir: this.#state.directory, keepsWorktrees: () => archiveWorktreeOf(this.#state.state.preferences) === 'keep',
+        dropBranch: (root, branch, into) => this.#sessionWorktrees.dropLaneBranch(root, branch, into) },
       holdBoard: (goal: string, reason: string) => this.#team.holdBoard(goal, reason),
       finish: (goal: string, operation: string) => this.#finishGoalOperation(goal, operation),
       finishWrap: (operation) => this.#finishGoalWrap(operation),
@@ -8315,7 +8317,8 @@ export class Host {
     const setAside = document.board.intents.filter((intent) => !resolutions.has(intent.id))
       .map((intent) => ({ id: intent.id, ...unreviewed }))
     const archiveResult = await this.#archiveTeamMembers(operation.goal)
-    const archivedReceipt = { ...operation.receipt, conversations: archiveResult }
+    const kept = await this.#goals.clearLanes(operation)
+    const archivedReceipt = { ...operation.receipt, conversations: archiveResult, ...(kept ? { kept } : {}) }
     const receipt: GoalReceipt = setAside.length === 0 ? archivedReceipt
       : { ...archivedReceipt, cards: [...operation.receipt.cards, ...setAside] }
     /*

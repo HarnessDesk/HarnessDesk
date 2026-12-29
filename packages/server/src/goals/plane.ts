@@ -18,6 +18,7 @@ import { MemoryPlane, type GoalMemoryPort } from '../memory/plane.js'
 import { STOP_HEAD_TIMEOUT_MS } from '../team.js'
 import { Assignments, Serial } from './assignments.js'
 import type { LaneAllocator } from './lanes.js'
+import { clearLanes, lookAtLanes, mergedInto, type LaneClearing, type LanesLook, type LeftoversPort } from './leftovers.js'
 import { goalMembers, memberNames, memberProjection, strandedRelease, teamNewsSessions } from './members.js'
 import { recoverOperation, releaseSeat, reserveEmpty, type CarryPort, type GoalOperation, type GoalOperationPort } from './operations.js'
 import { GoalStore, type GoalDocument } from './store.js'
@@ -120,6 +121,8 @@ export interface GoalPlanePort extends GoalOperationPort {
   executions?(goal: string): readonly FlowExecution[]
   /** The Goal's cards as they stand — the board's one writer's copy — which a wrap reviews. Absent, the document's. */
   cards?(goal: string): readonly Intent[]
+  /** What a wrap needs to let go of its lanes' branches. Absent: it looks at none, and says so by saying nothing. */
+  leftovers?: LeftoversPort
   /** Refuses every change to the Goal's board, with `reason`, until the answer is called. */
   holdBoard?(goal: string, reason: string): () => void
   /** The findings this Goal owns, as a wrap would freeze them, and what the receipt cannot vouch for. Absent: none recorded. */
@@ -700,7 +703,32 @@ export class GoalPlane {
 
   async preview(goal: string, choices: WrapChoices): Promise<WrapPreview> {
     await this.port.settledFor(goal)
-    return this.serial.run(async () => previewWrap(await this.#wrapInput(goal), structuredClone(choices)))
+    return this.serial.run(async () => {
+      const ready = previewWrap(await this.#wrapInput(goal), structuredClone(choices))
+      /* Beside the stamp, never in it: a branch that moved is looked at again
+         when it would go, and must not refuse the wrap of a finished Team. */
+      const look = await this.#lookAtLanes(goal)
+      return look ? { ...ready, receipt: { ...ready.receipt, kept: look.kept } } : ready
+    })
+  }
+
+  async #lookAtLanes(goal: string): Promise<(LanesLook & Pick<LaneClearing, 'into'>) | null> {
+    if (!this.port.leftovers) return null
+    const document = this.store.read(goal), { cwd } = document.goal
+    const lanes = this.#lanesOf(goal)
+    const into = await mergedInto(cwd, lanes, this.port.executions?.(goal) ?? [], this.port.cards?.(goal) ?? document.board.intents)
+    return { into, ...await lookAtLanes(cwd, lanes, into, this.port.leftovers) }
+  }
+
+  /** Every lane made for this Goal, one whose ports were let go too: its worktree and branch are still there. */
+  #lanesOf(goal: string): readonly import('@harnessdesk/protocol').Lane[] {
+    return (this.#lanes?.list() ?? []).filter((lane) => lane.goal === goal)
+  }
+
+  /** Once a wrap has archived its members: lets their lanes' branches go, and answers what stays. Undefined when it did not look. */
+  async clearLanes(operation: Extract<GoalOperation, { kind: 'wrap' }>): Promise<GoalReceipt['kept']> {
+    if (!this.port.leftovers || !operation.lanes) return undefined
+    return clearLanes(this.store.read(operation.goal).goal.cwd, this.#lanesOf(operation.goal), operation.lanes, this.port.leftovers)
   }
 
   async wrap(goal: string, stamp: string, choices: WrapChoices): Promise<GoalReceipt> {
@@ -1333,7 +1361,9 @@ export class GoalPlane {
        failing — to read a checkout again long after this process, or the
        one that held it, may be gone. */
     const stops = await this.#readWrapStops(receipt.seats)
-    const operation = { kind: 'wrap', id: randomUUID(), goal, stamp, receipt, stops } as const
+    const look = await this.#lookAtLanes(goal)
+    const operation = { kind: 'wrap', id: randomUUID(), goal, stamp, receipt, stops,
+      ...(look ? { lanes: { into: look.into, branches: look.branches } } : {}) } as const
     await this.store.save({
       ...document,
       operation,

@@ -1514,7 +1514,9 @@ export const deleteSessionBranch = async (
   branch: { readonly name: string; readonly tip?: string },
   options: { readonly force?: boolean; readonly stateDir: string; readonly isSession: (name: string) => boolean
     /** Nobody was asked: it stays as well while only its own history names a commit, or that cannot be read. */
-    readonly keepsCommits?: boolean },
+    readonly keepsCommits?: boolean
+    /** The branch its work went into, where that is known: it has to have the commit, whatever the main checkout is on. */
+    readonly into?: string },
 ): Promise<void> => {
   const main = await repositoryRoot(root)
   if (!main) throw new Error(`${root} is not a git repository.`)
@@ -1530,7 +1532,7 @@ export const deleteSessionBranch = async (
     if (tip === undefined) throw new Error(`${name} is already gone.`)
     if (branch.tip !== undefined && tip !== branch.tip) throw new Error(`${name} has moved since the list was read. Look again before deleting it.`)
     if (!options.force) {
-      const base = await currentBranchOf(listed.find((entry) => entry.isMain)?.path ?? main)
+      const base = options.into ?? await currentBranchOf(listed.find((entry) => entry.isMain)?.path ?? main)
       if (base === null) throw new Error(`The main checkout is not on a branch, so whether ${name} is merged cannot be told. It stays.`)
       if (!await containedIn(main, tip, base)) throw new Error(`${name} has commits ${base} does not have, so it stays unless you delete it anyway.`)
     }
