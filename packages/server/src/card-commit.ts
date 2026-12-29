@@ -152,6 +152,21 @@ const identityOf = async (cwd: string): Promise<{ readonly name: string; readonl
   return name && email ? { name, email } : null
 }
 
+/**
+ * How the person's own Git turns a file into what is stored: line endings, and the attributes file they keep for every
+ * project. The commit reads no configuration of theirs, so without these a file saved with their line endings would go
+ * in as rewritten from top to bottom. None of them names a program; a filter an attribute asks for is refused before.
+ */
+const storedAs = async (cwd: string): Promise<string[]> => (await Promise.all(['core.autocrlf', 'core.eol', 'core.safecrlf', 'core.attributesFile'].map(async (key) => {
+  try {
+    const value = await git(cwd, ['config', ...(key === 'core.attributesFile' ? ['--type=path'] : []), '--null', '--get', key], { env: readEnv() })
+    return ['-c', `${key}=${value.split('\0')[0]}`]
+  } catch (error) {
+    if ((error as { code?: unknown }).code === 1) return [] // Not set.
+    throw error
+  }
+}))).flat()
+
 /** What the person's own `git commit` here would do that the desk's never does: run the commit hooks, sign. Reading it runs nothing. */
 export const leftOutOfCommit = async (cwd: string): Promise<readonly ('hooks' | 'signature')[]> => {
   const ask = async (...args: string[]): Promise<string> => (await run('git', ['-C', cwd, ...args], { timeout: 10_000 }).catch(() => ({ stdout: '' }))).stdout.replace(/\n$/, '')
@@ -576,7 +591,7 @@ export const commitCardWork = async (
       GIT_COMMITTER_EMAIL: identity.email,
     })
     // `core.hooksPath` leaves out the hooks a configuration names itself.
-    const config = [...filters, ...await gitCommandsOff(top, { env: readEnv() }), '-c', 'gc.auto=0', '-c', 'maintenance.auto=false']
+    const config = [...filters, ...await gitCommandsOff(top, { env: readEnv() }), ...await storedAs(top), '-c', 'gc.auto=0', '-c', 'maintenance.auto=false']
     const add = (from: string): string[] => ['add', '--all', `--pathspec-from-file=${from}`, '--pathspec-file-nul']
     // With no path at all, `git add --all` takes the whole checkout.
     const staging = (!merging || shown !== null) && toStage.length > 0

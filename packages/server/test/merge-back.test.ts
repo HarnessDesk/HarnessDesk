@@ -566,3 +566,20 @@ test('a worktree whose .git was turned to another one is not committed in', asyn
   await assert.rejects(worktrees.mergeBack(tree, 'main', { files: ['notes.txt'], message: 'Add notes' }), /Nothing was committed: this folder is no longer the worktree/)
   assert.equal(await tips(), before)
 })
+
+test('a one-line change is one line in the commit when the person’s Git turns line endings', async (t) => {
+  const { repo, worktrees, tree } = await fixture(t)
+  await person(repo)
+  const global = join(repo, '..', 'global')
+  await writeFile(global, '[core]\n\tautocrlf = true\n')
+  const saved = process.env['GIT_CONFIG_GLOBAL']
+  process.env['GIT_CONFIG_GLOBAL'] = global
+  try {
+    await writeFile(join(tree, 'shared.txt'), 'one\r\ntwo\r\nthree\r\nfour\r\n')
+    await worktrees.mergeBack(tree, 'main', { files: ['shared.txt'], message: 'Add a line' })
+    assert.equal(await git(repo, 'show', '--numstat', '--format=', 'main'), '1\t0\tshared.txt\n')
+  } finally {
+    if (saved === undefined) delete process.env['GIT_CONFIG_GLOBAL']
+    else process.env['GIT_CONFIG_GLOBAL'] = saved
+  }
+})
