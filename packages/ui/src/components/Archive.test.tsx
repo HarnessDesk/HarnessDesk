@@ -622,6 +622,48 @@ it('names the commits that would go in the question', async () => {
   expect(document.querySelector('[role="alertdialog"]')!.textContent).toContain('This also deletes 2 commits that are on no branch0123456789 Tidy the shelfabcdef0123 Paint itPut a branch on them first to keep them.')
 })
 
+it('says in the question where the commit of a worktree on no branch stays, by name', async () => {
+  const commits: Record<string, object> = { one: { id: '0123456789', on: 'main' }, two: { id: 'abcdef0123', on: 'v1', tag: true }, three: { id: '0123456789', on: 'main' } }
+  const asked = async (...ids: string[]) => {
+    await mount([runtime('fake', 'Demo Agent')], { fake: keptRows(...ids) }, {}, async (method, params) => method === 'session/keptWorktreeReview'
+      ? { ...await onlyPackages(method, params), ...(commits[params.sessionId] ? { detached: true, commit: commits[params.sessionId] } : {}) } : null)
+    expect(keptSection().textContent).not.toContain('no branch')
+    await act(async () => button(`Discard ${ids.length} ·`)!.click())
+    const said = document.querySelector('[role="alertdialog"]')!.textContent
+    await act(async () => dialogButton('Keep')!.click())
+    return said
+  }
+  expect(await asked('one')).toContain('about 1 KB. Its commit 0123456789 stays on main.')
+  expect(await asked('two')).toContain('about 1 KB. Its commit abcdef0123 stays on the tag v1.')
+  expect(await asked('one', 'three')).toContain('about 2 KB. They are on no branch, and their commits stay on main.')
+  expect(await asked('one', 'plain')).toContain('about 2 KB. Branches are kept. One is on no branch, and its commit stays on main.')
+  expect(await asked('one', 'plain', 'two')).toContain('about 3 KB. Branches are kept. 2 are on no branch, and their commits stay on main and the tag v1.')
+})
+
+it('names the commit of one that stays because no branch has it, and offers no discard for it', async () => {
+  const commit = { id: '0123456789' }
+  await mount([runtime('fake', 'Demo Agent')], { fake: keptRows('loose') }, {}, async (method, params) => method === 'session/keptWorktreeReview'
+    ? { ...await onlyPackages(method, params), detached: true, commit, stamp: null } : { changes: { modified: 0, untracked: 0, unpushedCommits: 0, files: [], ignored: [], ignoredCount: 0 }, stamp: 'preview', holdsRepository: false, commit })
+  expect(keptSection().textContent).toContain('1 stays: on no branch')
+  expect(rowOf('Conversation loose').textContent).toContain('Commit 0123456789 is on no branch')
+  await act(async () => button('Review')!.click())
+  const said = document.querySelector('[role="alertdialog"]')!.textContent
+  expect(said).toContain('No branch or tag has its commit 0123456789. Put a branch on it first to discard the worktree.')
+  expect(said).not.toContain('is kept')
+  expect(off(dialogButton('Discard worktree'))).toBe(true)
+})
+
+it('says the same about one that is discarded alone', async () => {
+  for (const [commit, words] of [[{ id: '0123456789', on: 'main' }, 'Its commit 0123456789 stays on main.'], [undefined, 'The branch is kept.']] as const) {
+    await mount([runtime('fake', 'Demo Agent')], { fake: keptRows('one') }, {}, async (method, params) => method === 'session/keptWorktreeReview' ? onlyPackages(method, params)
+      : { changes: { modified: 0, untracked: 0, unpushedCommits: 0, files: [], ignored: [], ignoredCount: 0 }, stamp: 'preview', holdsRepository: false, ...(commit ? { commit } : {}) })
+    await act(async () => button('Review')!.click())
+    expect(document.querySelector('[role="alertdialog"]')!.textContent).toContain(`The folder and its uncommitted and ignored content go. ${words} There is no undo.`)
+    expect(off(dialogButton('Discard worktree'))).toBe(false)
+    await act(async () => dialogButton('Keep')!.click())
+  }
+})
+
 it('offers no review before a folder has been looked into', async () => {
   await mount([runtime('fake', 'Demo Agent')], { fake: keptRows('one') }, {}, () => new Promise(() => {}))
   expect(rowOf('Conversation one').textContent).toBe('Conversation oneChecking…1 KB')

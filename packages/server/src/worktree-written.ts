@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { utimes, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 
+import type { WorktreeCommit } from '@harnessdesk/protocol'
 import type { CheckoutReader } from './git-read.js'
 import { lstat, readdir, readFile } from './plain-fs.js'
 import { HistoryUnread, worktreeEntryOf } from './worktree-entry.js'
@@ -147,8 +148,8 @@ const loggedIn = async (path: string, whose: string, disk: Disk): Promise<Set<st
   if (!named.size) throw new HistoryUnread(`Git has no record of the commits ${whose} was at`)
   return named
 }
-/** What Git writes in an entry beside its log: where the last reset or rebase began, and changes it set aside for a moment. */
-const NAMED_BESIDE = ['ORIG_HEAD', 'MERGE_AUTOSTASH', 'rebase-merge/autostash', 'rebase-apply/autostash']
+/** What Git writes in an entry beside its log: where the last reset or rebase began, what a stopped merge or cherry-pick brings, and changes it set aside for a moment. */
+const NAMED_BESIDE = ['ORIG_HEAD', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'MERGE_AUTOSTASH', 'rebase-merge/autostash', 'rebase-apply/autostash']
 /** The refs only this worktree has (`refs/worktree`, `refs/bisect`). */
 const ownRefs = async (folder: string, disk: Disk): Promise<string[]> => {
   const entries = await disk(() => readdir(folder, { withFileTypes: true })).catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return []; throw error })
@@ -170,7 +171,8 @@ export const unnamedCommits = async (git: CheckoutReader, disk: Disk, branchGoes
   const beside = [...NAMED_BESIDE.map(name => join(git.gitDir, name)), ...await ownRefs(join(git.gitDir, 'refs'), disk)]
   const [own, common, head, ...more] = await Promise.all([loggedIn(join(git.gitDir, 'logs', 'HEAD'), 'it', disk),
     ...['commondir', 'HEAD'].map(name => textAt(join(git.gitDir, name), disk)), ...beside.map(path => textAt(path, disk))]) as [Set<string>, string, string, ...string[]]
-  for (const id of more.map(text => text.trim())) if (isCommit(id)) own.add(id)
+  // A merge of several names one on each line.
+  for (const id of more.flatMap(text => text.split(/\s+/))) if (isCommit(id)) own.add(id)
   const branch = /^ref: (refs\/heads\/.+)$/m.exec(head)?.[1], kept = new Set<string>()
   // Without a branch, whoever removes the worktree is asked about the commit it is at: another one may hold that too.
   if (!branch) kept.add(head.trim())
@@ -181,6 +183,21 @@ export const unnamedCommits = async (git: CheckoutReader, disk: Disk, branchGoes
     else for (const id of await loggedIn(log, 'its branch', disk).catch((error: unknown) => { if (error instanceof HistoryUnread) return []; throw error })) kept.add(id)
   }
   return unnamedOf(git, [...own].filter(id => !kept.has(id)), [...kept], branchGoes ? branch?.slice('refs/heads/'.length) : undefined)
+}
+
+/**
+ * The commit a worktree on no branch is at, with the branch or tag of the
+ * project that has it too: the main checkout's branch first, because that one
+ * says most and seldom goes. Null while it is on a branch. What was fetched
+ * from elsewhere does not count, since the next fetch can take it away.
+ */
+export const looseCommit = async (git: CheckoutReader, disk: Disk): Promise<WorktreeCommit | null> => {
+  const [head, common] = await Promise.all(['HEAD', 'commondir'].map(name => textAt(join(git.gitDir, name), disk))) as [string, string], commit = head.trim()
+  if (!isCommit(commit)) return null
+  const refs = (await git.run(['--no-replace-objects', 'for-each-ref', `--contains=${commit}`, '--format=%(refname)', 'refs/heads', 'refs/tags'])).split('\n').filter(Boolean)
+  const main = /^ref: (.+)$/m.exec(await textAt(join(resolve(git.gitDir, common.replace(/\r?\n$/, '')), 'HEAD'), disk))?.[1]
+  const [, kind, on] = /^refs\/(heads|tags)\/(.+)$/.exec((main && refs.includes(main) ? main : refs[0]) ?? '') ?? []
+  return { id: shortCommit(commit), ...(on ? { on } : {}), ...(kind === 'tags' ? { tag: true as const } : {}) }
 }
 
 /** The commits only a branch's own history names. `common` is the repository's own Git folder. */

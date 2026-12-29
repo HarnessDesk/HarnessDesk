@@ -760,7 +760,18 @@ export interface WorktreeChanges {
   readonly commitsUnread?: string
 }
 
+/** The commit that a worktree on no branch is at. */
+export interface WorktreeCommit {
+  /** Its first ten letters. */
+  readonly id: string
+  /** The branch of the project that has it too, or the tag. Absent when none has. */
+  readonly on?: string
+  readonly tag?: true
+}
+
 export interface SessionWorktreePreview {
+  /** Present when it is on no branch. It cannot be discarded while nothing else has this commit. */
+  readonly commit?: WorktreeCommit
   readonly changes: WorktreeChanges
   readonly stamp: string
   readonly holdsRepository: boolean
@@ -2355,6 +2366,8 @@ export interface HostMethods {
       readonly aside?: string
       readonly holdsRepository: boolean
       readonly detached: boolean
+      /** With `detached`. */
+      readonly commit?: WorktreeCommit
       /**
        * The conversations that keep it in use, by the name the list has for them. One on the lists can be opened; what
        * an `archived` one still runs can be stopped. `runs` is absent while one is only open on it.

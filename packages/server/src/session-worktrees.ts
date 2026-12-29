@@ -1,10 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { availableParallelism } from 'node:os'
 import { join, resolve, relative, sep } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { findOption, SessionFolderGoneError, type AgentSession, type CeilingControl } from '@harnessdesk/protocol'
-import type { HostParams, HostResult, RunsUnseen, RuntimeId, SessionBranches, SessionId, SessionReopenFolder, StorageCandidate, StorageKeptWorktree, Worktree, WorktreeChanges } from '@harnessdesk/protocol'
+import type { HostParams, HostResult, RunsUnseen, RuntimeId, SessionBranches, SessionId, SessionReopenFolder, StorageCandidate, StorageKeptWorktree, Worktree, WorktreeChanges, WorktreeCommit } from '@harnessdesk/protocol'
 import { SessionIndex, type TestCheckout, type IndexedWorktree, type SessionWorktreeRecord } from './session-index.js'
-import { assertOwnWorktree, clearHalfRestored, createDetached, testCommitOf, changesWithCommits, commitsOnlyAt, list, remove, restore, repositoryRoot, samePath, shellCheckoutIdentity, worktreeEntryPath, worktreeMark, markWorktree, branchExists, deleteSessionBranch, sessionBranchFacts, type WorktreeClaim } from './worktree.js'
+import { assertOwnWorktree, clearHalfRestored, createDetached, testCommitOf, changesWithCommits, commitsOnlyAt, list, looseCommitAt, remove, restore, repositoryRoot, samePath, shellCheckoutIdentity, worktreeEntryPath, worktreeMark, markWorktree, branchExists, deleteSessionBranch, sessionBranchFacts, type WorktreeClaim } from './worktree.js'
 import { holdCeiling } from './ceilings/hold.js'
 import { diskBytes } from './storage-walk.js'
 import { whyKept, WorktreeHeldError, worktreeKey, worktreeLook } from './worktree-contents.js'
@@ -42,6 +43,11 @@ const isClean = ({ modified, untracked, ignoredCount, commits, commitsUnread }: 
 /** The commits a question named, to compare with those that would go now. */
 const commitsShown = async (at: Checkout): Promise<string> => { const { commits, unread } = await commitsOnlyAt(at); return JSON.stringify([commits, unread]) }
 
+/** What the person was told of one on no branch still has to be so. */
+const assertSameCommit = (told: WorktreeCommit | null, now: WorktreeCommit): void => {
+  if (!isDeepStrictEqual(told, now)) throw new Error(`The commit ${now.id} of the worktree is on ${now.tag ? 'the tag ' : ''}${now.on} now. Review it again.`)
+}
+
 /** A conversation, as a worktree's mark names it. */
 const nameOf = (row: { runtime: RuntimeId; id: SessionId }): string => JSON.stringify([row.runtime, row.id])
 
@@ -50,7 +56,7 @@ export class SessionWorktrees {
   /** Everything asked for so far, and of that the last that has to be alone. */
   #tail: Promise<unknown> = Promise.resolve()
   #alone: Promise<unknown> = Promise.resolve()
-  readonly #previews = new Map<string, { path: string; inventory: string; commits: string; stamp: string }>()
+  readonly #previews = new Map<string, { path: string; inventory: string; commits: string; commit: WorktreeCommit | null; stamp: string }>()
   readonly #looks = atMost(AT_ONCE)
   readonly #discards = atMost(AT_ONCE)
   readonly #discarding = new Map<string, Promise<void>>()
@@ -615,7 +621,7 @@ export class SessionWorktrees {
     } else if (!record.branch || !await branchExists(record.root, record.branch)) {
       check()
       await this.#locate(runtime, id, record.root, check)
-      return { cwd: record.root, warning: 'The worktree branch is gone; this conversation opens in the main checkout.' }
+      return { cwd: record.root, warning: `The worktree ${record.branch ? 'branch is gone' : 'had no branch'}; this conversation opens in the main checkout.` }
     } else {
       check()
       await restore(record.root, record.path, record.branch, this.stateDir)
@@ -736,13 +742,16 @@ export class SessionWorktrees {
 
   /** What the batch holds a folder to: this folder, on this branch and commit, with nothing of its own. */
   async #archiveFacts(entry: Worktree) {
-    const { contents, key } = await worktreeLook(entry.path, { toShow: true })
+    const [{ contents, key }, commit] = await Promise.all([worktreeLook(entry.path, { toShow: true }),
+      // One that cannot be read does not take the rest of the answer with it.
+      entry.branch === null ? worktreeEntryOf(entry.path).then(looseCommitAt).catch(() => undefined) : null])
     const own = worstFirst([...contents.changed].sort(), contents.own)
+    const unread = contents.reason ?? (commit === undefined ? 'it could not be told which branch has its commit' : undefined)
     return {
       modified: contents.changed.length > 0, own: own.slice(0, OWN_SHOWN), ownCount: own.length,
-      ...(contents.reason ? { unread: contents.reason } : {}), ...(contents.otherDisk ? { otherDisk: true as const } : {}),
-      holdsRepository: contents.repository, detached: entry.branch === null,
-      stamp: contents.holds === 'output' && entry.branch !== null ? await this.#stampOf(entry, entry.path, key) : null,
+      ...(unread ? { unread } : {}), ...(contents.otherDisk ? { otherDisk: true as const } : {}),
+      holdsRepository: contents.repository, detached: entry.branch === null, ...(commit ? { commit } : {}),
+      stamp: contents.holds === 'output' && (entry.branch !== null || commit?.on) ? await this.#stampOf(entry, entry.path, key, commit ?? null) : null,
     }
   }
 
@@ -752,10 +761,10 @@ export class SessionWorktrees {
    * review is good for as long as nothing on the disk has changed, however
    * long the person takes, and whatever else was read since.
    */
-  async #stampOf(entry: Worktree, folder: string, key: string): Promise<string> {
+  async #stampOf(entry: Worktree, folder: string, key: string, commit: WorktreeCommit | null): Promise<string> {
     const identity = await lstat(folder, { bigint: true })
     if (!identity.isDirectory()) throw new Error('The worktree folder changed. Review it again.')
-    return createHash('sha256').update(JSON.stringify([entry.path, String(identity.dev), String(identity.ino), entry.head, entry.branch, key])).digest('hex')
+    return createHash('sha256').update(JSON.stringify([entry.path, String(identity.dev), String(identity.ino), entry.head, entry.branch, key, ...(commit ? [commit.on, commit.tag] : [])])).digest('hex')
   }
 
   async reviewKept(runtime: RuntimeId, id: SessionId): Promise<HostResult<'session/keptWorktreeReview'>> {
@@ -785,9 +794,12 @@ export class SessionWorktrees {
       const record = this.#keptRecord(runtime, id)
       this.#assertUnused(record.path)
       const { ownedBy, assertUnused } = this.#asFolder(record)
+      let commit: WorktreeCommit | null = null
       const removed = await this.removeWorktree(record.path, { stateDir: this.stateDir, keepDetached: true, onlyOutput: true, ownedBy,
+        // The first answer is held to the stamp, and the last one to the first.
+        assertCommit: now => { assertSameCommit(commit ??= now, now) },
         verifyRemoval: async (entry, at, look) => {
-          if (await this.#stampOf(entry, at.folder, look!.key) !== stamp) throw new Error('The worktree changed. Review it again.')
+          if (await this.#stampOf(entry, at.folder, look!.key, commit) !== stamp) throw new Error('The worktree changed. Review it again.')
         },
         assertUnused: target => {
           if (!samePath(this.#keptRecord(runtime, id).path, record.path)) throw new Error('The worktree changed.')
@@ -813,12 +825,12 @@ export class SessionWorktrees {
     // One reading for the question and its stamp: what the list names, files inside submodules
     // included, is what the discard is held to. A save after it no longer matches the stamp.
     const held = await inventory(record.path, { exactIgnored: true, allChanges: true })
-    const pending = await changesWithCommits(record.path, held)
+    const [pending, commit] = await Promise.all([changesWithCommits(record.path, held), worktreeEntryOf(record.path).then(looseCommitAt)])
     const stamp = randomUUID()
-    const approved = { path: record.path, inventory: held.stateId, commits: JSON.stringify([pending.commits ?? [], pending.commitsUnread]), stamp }
+    const approved = { path: record.path, inventory: held.stateId, commits: JSON.stringify([pending.commits ?? [], pending.commitsUnread]), commit, stamp }
     this.#previews.set(JSON.stringify([record.runtime, record.id]), approved)
     // Stamp is bound to the conversation as well as the full, uncapped inventory.
-    return { changes: pending, stamp, holdsRepository: held.holdsRepository === true }
+    return { changes: pending, stamp, holdsRepository: held.holdsRepository === true, ...(commit ? { commit } : {}) }
   }
 
   discard(runtime: RuntimeId, id: SessionId, stamp: string): Promise<HostResult<'session/discardWorktree'>> {
@@ -828,12 +840,14 @@ export class SessionWorktrees {
       const approved = this.#previews.get(key)
       if (!approved || approved.stamp !== stamp || !samePath(approved.path, record.path)) throw new Error('Review the worktree before discarding it.')
       this.#previews.delete(key)
-      if (approved.inventory !== (await inventory(record.path, { exactIgnored: true })).stateId || approved.commits !== await commitsShown(await worktreeEntryOf(record.path))) {
+      if (approved.inventory !== (await inventory(record.path, { exactIgnored: true })).stateId || approved.commits !== await commitsShown(await worktreeEntryOf(record.path))
+        || !isDeepStrictEqual(approved.commit, await looseCommitAt(await worktreeEntryOf(record.path)))) {
         return { discarded: false, preview: await this.#preview(record) }
       }
       // Discard and confirmed dirty Storage cleanup are the two lifecycle paths that force removal.
       const removed = await this.removeWorktree(record.path, { stateDir: this.stateDir, force: true, keepDetached: true,
         ownedBy: this.#claim(record),
+        assertCommit: now => { assertSameCommit(approved.commit, now) },
         verifyRemoval: async (_entry, at) => {
           if ((await inventory(at.folder, { exactIgnored: true, entry: at.entry })).stateId !== approved.inventory || await commitsShown(at) !== approved.commits) throw new Error('The worktree changed. Review it again before discarding.')
         },
