@@ -95,7 +95,7 @@ export const ApprovalChoiceHint = ({ className, ...props }: ComponentProps<'span
  * in both placements.
  *
  * A request comes up by itself, so its answers take no press of the pointer
- * until they have stood where they are for a moment (`useAnswerPress`);
+ * that can have been meant for what stood there a moment ago (`useAnswerPress`);
  * `focusKey` names the request. A screen has nothing to remember.
  *
  * The overlay leaves the conversation readable: its scrim tints without a

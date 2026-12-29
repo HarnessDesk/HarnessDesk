@@ -15,7 +15,7 @@ export const layout = {
   /** A dialog stands over everything. */
   covered: false,
   /** Where a control stands, when its order in the document is not where it is. */
-  place: null as ((element: Element) => { x: number; y: number }) | null,
+  place: null as ((element: Element) => { x: number; y: number; width?: number; height?: number }) | null,
 }
 
 export const installLayout = (): void => {
@@ -24,9 +24,9 @@ export const installLayout = (): void => {
   layout.covered = false
   layout.place = null
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
-    const at = layout.place?.(this) ?? { x: [...document.querySelectorAll(CONTROLS)].indexOf(this) * 100, y: 0 }
-    const x = at.x + layout.shift
-    return { x, y: at.y, left: x, top: at.y, right: x + 80, bottom: at.y + 30, width: 80, height: 30, toJSON: () => ({}) } as DOMRect
+    const { x: from, y, width = 80, height = 30 } = layout.place?.(this) ?? { x: [...document.querySelectorAll(CONTROLS)].indexOf(this) * 100, y: 0 }
+    const x = from + layout.shift
+    return { x, y, left: x, top: y, right: x + width, bottom: y + height, width, height, toJSON: () => ({}) } as DOMRect
   })
   document.elementFromPoint = (x, y) => layout.covered ? document.body : [...document.querySelectorAll(CONTROLS)].find((element) => {
     const box = element.getBoundingClientRect()
@@ -48,7 +48,8 @@ export const wait = (ms: number): void => { act(() => { vi.advanceTimersByTime(m
 export const stood = (): void => wait(700)
 
 export const fire = (target: Element, type: string, detail = 1, timeStamp?: number): MouseEvent => {
-  const event = new MouseEvent(type, { bubbles: true, cancelable: true, detail })
+  const { left, top, width, height } = target.getBoundingClientRect()
+  const event = new MouseEvent(type, { bubbles: true, cancelable: true, detail, clientX: left + width / 2, clientY: top + height / 2 })
   if (timeStamp !== undefined) Object.defineProperty(event, 'timeStamp', { value: timeStamp })
   act(() => { target.dispatchEvent(event) })
   return event

@@ -2283,23 +2283,23 @@ Escape, Tab or a click outside leave it on the picker.
   carries its command and says nothing of the sandbox, escalation, permissions
   or full access); **Grant additional access?** is kept for a request that
   widens, or might widen, what the agent may do.
-- A request comes up by itself, and its answers can move, so **an answer takes no
-  press of the pointer until it has stood where it is for 0.6 seconds**, counted
-  from when it is on the screen. A press already on its way to what stood there,
-  the second half of a double press, or one that began before the answer did
-  answers nothing. The time starts over whenever the answers on a card are not
-  what they were a moment ago: the next request in the same place (one
+- A request comes up by itself, and its answers can move, so **an answer takes a
+  press of the pointer only when nothing else can have been meant by it**. For
+  the 0.6 seconds before the press, the point pressed must have shown this answer,
+  or a part of its own card that takes no press. A press already on its way to
+  what stood there, the second half of a double press, or one that began before
+  the answer did answers nothing. So a press is not taken where a moment ago
+  another answer, a field or a link stood, where something outside the card was
+  (a card above it came or left, a scroll), under a dialog, a tab or a window that
+  has just gone, or on an answer only now turned on. The whole card waits again
+  when it asks something else: the next request in the same place (one
   conversation's card says how many wait, **1 of 2**), the reason field opened or
-  closed, an answer added, the row wrapped anew, a card above or below leaving or
-  coming, a scroll, and a dialog, tab or window over the card and gone again. An
-  answer that is only turned on or off starts its own time over and no other's, so
-  a second choice picked quickly is kept though the first turned **Send** on. A
-  menu that opens over the pointer (the usage limit's **Other agent…**) holds its
-  rows the same way. An answer that keeps moving takes no press until it holds
-  still. Nothing
-  is drawn differently or disabled; a press that is not taken moves no focus and
-  does not count as deliberate, so words still being typed answer nothing; the
-  next press works. The keyboard and a screen reader answer as before, and what
+  closed, an answer added. A card that moves a line at a time, because somebody is
+  writing in its thread, can be answered all the while. A menu that opens over the
+  pointer (the usage limit's **Other agent…**) holds its rows the same way.
+  Nothing is drawn differently or disabled; a press that is not taken moves no
+  focus and does not count as deliberate, so words still being typed answer
+  nothing; a press a moment later works. The keyboard and a screen reader answer as before, and what
   only opens something to read takes a press at once. The same holds for a
   question's choices, Lead's decisions and waiting actions, a Flow step's answers,
   the decision notices above the composer (usage limit, merge back, a removed
