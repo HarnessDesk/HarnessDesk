@@ -2306,6 +2306,9 @@ class PreviewStore {
       thinking: 'optional',
     },
   ]
+  // Nobody has said what a new conversation starts on, which the real store answers with an empty record: New Team
+  // reads it, and the nothing an unwritten method answers here stopped the form halfway with an error of its own.
+  startsFor = async (): Promise<Awaited<ReturnType<AppStore['startsFor']>>> => ({})
   loadSeating = async (): Promise<void> => {}
   setSeating = async (id: string, seats: readonly FlowSeat[] | null): Promise<void> => {
     const seating = this.#snapshot.seating
