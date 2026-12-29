@@ -82,7 +82,7 @@ const contextFor = (options: {
     loadouts: { observe: () => {} },
     briefs: { readOnly: () => false },
     sessionIndex: { archived: () => false, refreshMissingFolder: async (cwd: string) => { options.refreshedFolders?.push(cwd) }, reopen: () => {}, record: (session: Session) => indexed.push(session) },
-    sessionWorktrees: { test: () => undefined, prepare: async () => ({}) },
+    sessionWorktrees: { test: () => undefined, prepare: async () => ({}), inMain: () => undefined },
     runtimes: { resolve: () => runtime, get: () => runtime, ensureStarted: async () => {} },
     registry: { forReopen: () => undefined, opening: () => () => {}, upsert: (session: Session, live: AgentSession) => ({ session, live }) },
     laneEnvironment: { forSession: async () => undefined },
