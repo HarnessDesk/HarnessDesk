@@ -420,13 +420,19 @@ const whyItStands = ({ execution, cards, holds }: PhoneRunFacts): string | null 
   return null
 }
 
-/** How the desk's own sentences send their reader to Run again, or to wrap the Team. */
-const RUN_AGAIN = /\bchoose Run again\b|\bor Run again\b|^Run again from the first step\b|^Wrap the Team\b/i
-/** `why` for a device that is not offered Run again: whole but for the sentence that sends its person there. */
+/** A sentence of the desk's with nothing in it but the way to Run again, by the button's name as it is written. */
+const ONLY_RUN_AGAIN = /^(?:(?:Next: c|C)hoose Run again(?: to go on)?|Wrap the Team, or Run again from the first step)[.!?]?$/
+/**
+ * `why` for a device that is not offered Run again: the words that send its person there are left out, and the rest of
+ * their sentence stays. Anyone else's words are never the button's name, and with nothing left it is said whole.
+ */
 export const withoutRunAgain = (why: string): string => why.split('\n').flatMap(line => {
-  const said = line.split(/(?<=[.!?][”"’)]?)\s+/), left = said.filter(one => !RUN_AGAIN.test(one))
-  return left.length === said.length ? [line] : left.length ? [left.join(' ')] : []
-}).join('\n')
+  const said = line.split(/(?<=[.!?][”"’)]?)\s+/)
+  const left = said.flatMap(one => ONLY_RUN_AGAIN.test(one) ? [] : [one
+    .replace(/,? (?:(?:then|and) choose|or) Run again(?: to go on| from the first step)?(?=[.!?]?$)/, '')
+    .replace(/^Run again from the first step, or (.)/, (_, next: string) => next.toUpperCase())])
+  return left.length === said.length && left.every((one, at) => one === said[at]) ? [line] : left.length ? [left.join(' ')] : []
+}).join('\n') || why
 
 /** The light form a Team's item carries in the snapshot: the same derivation, so the list and the page agree. */
 export const phoneTeamRunLight = (run: PhoneTeamRun): PhoneTeamRunLight =>

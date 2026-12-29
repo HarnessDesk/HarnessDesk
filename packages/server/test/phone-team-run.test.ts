@@ -933,22 +933,28 @@ const answered = (outcome: string) => [card(1, 'writer', 'done', 'committed'), c
 const held = (heldFor: string) => ({ intake: { trigger: 'trigger-1', dispatchHeld: true, heldFor } }) as unknown as Partial<FlowExecution>
 const byAssistant = { kind: 'stopped', by: 'person', via: { via: 'mcp', client: 'Builder@1.0' } } as const
 
-test('for a device with no Run again, why ends before the sentence that sends its person there', () => {
+test('for a device with no Run again, why says the rest and leaves out what sends its person there', () => {
   const stalled = (reason: string) => phoneTeamRun(atReviewer({ state: 'stalled', end: { kind: 'stalled' }, reason }))!.why!
   for (const [why, left] of [
-    [stalled('The Seat for card #3 could not be opened: src/a.ts is locked.\nA round’s cards start together, so card #4 was not started either.\nNext: fix what stopped card #3, then choose Run again.'),
-      'The Seat for card #3 could not be opened: src/a.ts is locked.\nA round’s cards start together, so card #4 was not started either.'],
-    [stalled('The agent stopped before it had begun card #3. Any earlier work is kept. Check the agent in Settings › Runtimes, then choose Run again.'), 'The agent stopped before it had begun card #3. Any earlier work is kept.'],
+    // Only the words about the button go. What else the sentence says is still true, and still worth doing.
+    [stalled('The Seat for card #3 could not be opened: src/a.ts is locked.\nA round’s cards start together, so card #4 was not started either.\nNext: choose an available model, then choose Run again.'),
+      'The Seat for card #3 could not be opened: src/a.ts is locked.\nA round’s cards start together, so card #4 was not started either.\nNext: choose an available model.'],
+    [stalled('Card #3 is still open and nobody is working on it. Open its conversation to see why, then choose Run again.'), 'Card #3 is still open and nobody is working on it. Open its conversation to see why.'],
+    [stalled('This check was interrupted. Inspect its effects, then choose Run again.'), 'This check was interrupted. Inspect its effects.'],
+    [stalled('Any earlier work is kept. Check the agent in Settings › Runtimes, then choose Run again.'), 'Any earlier work is kept. Check the agent in Settings › Runtimes.'],
+    ['Card #3: its checkout has changes. Commit them. If the Run stays waiting, stop it and choose Run again.', 'Card #3: its checkout has changes. Commit them. If the Run stays waiting, stop it.'],
+    ['The Seat would not take your answer. Send it again, or Run again.', 'The Seat would not take your answer. Send it again.'],
+    ['Nothing in Fix follows “blocked”. Run again from the first step, or decide the task yourself on the Board.\nto-verify wants committed', 'Nothing in Fix follows “blocked”. Decide the task yourself on the Board.\nto-verify wants committed'],
+    // A sentence with nothing else in it goes, and a line with nothing left on it.
     [stalled('It could not go on. Choose Run again to go on.'), 'It could not go on.'],
+    ['You answered Not now. The Run stopped at your answer on Merge. Wrap the Team, or Run again from the first step.', 'You answered Not now. The Run stopped at your answer on Merge.'],
     [stalled('The 2 “review” cards were not opened: no split.\nNext: choose Run again. The “plan” card needs to record its split of the files when it finishes.'),
       'The 2 “review” cards were not opened: no split.\nThe “plan” card needs to record its split of the files when it finishes.'],
-    ['You answered Not now. The Run stopped at your answer on Merge. Wrap the Team, or Run again from the first step.', 'You answered Not now. The Run stopped at your answer on Merge.'],
-    ['Nothing in Fix follows “blocked”. Run again from the first step, or decide the task yourself on the Board.\nto-verify wants committed', 'Nothing in Fix follows “blocked”.\nto-verify wants committed'],
-    ['The Seat would not take your answer. Send it again, or Run again.', 'The Seat would not take your answer.'],
-    ['Card #3: its checkout has changes. Commit them. If the Run stays waiting, stop it and choose Run again.', 'Card #3: its checkout has changes. Commit them.'],
+    ['It could not go on.\nNext: choose Run again.', 'It could not go on.'],
   ] as const) assert.equal(withoutRunAgain(why), left)
-  // Everything else is left as it is, a check that was run again too.
-  for (const why of ['The check was run again.\n\nIt failed twice. Run again it did not pass.', 'Writer: Which key do I use?']) assert.equal(withoutRunAgain(why), why)
+  // The button is meant only by its name as the desk writes it. Anyone's own words stay, and so does the last word there is.
+  for (const why of ['Writer: Ask Sam for the key, or run again later.', 'Writer: Wait for the build, then run again.', 'Reviewer: Should I wrap the Team, or run again from the first step?', 'The check was run again.\n\nIt failed twice.',
+    'Writer: Which key do I use?', 'Choose Run again to go on.', 'Next: choose Run again.', 'Wrap the Team, or Run again from the first step.']) assert.equal(withoutRunAgain(why), why)
 })
 
 test('a Run that goes on while its seat stands still says what holds the seat, and on which step', () => {
