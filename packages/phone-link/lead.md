@@ -352,6 +352,8 @@ Supply both caps, leaving either unchanged to raise only the other. Dollar value
 }
 ```
 
+`canStop` is `true` while `lead/stop` would do something: a reply or a goal is under way, an operation may have run and nobody knows, or an earlier stop was not confirmed. It is absent when there is nothing to stop. A desk before 0.8.0 sends it only for the unconfirmed stop, so there a reply under way is read from `requestInFlight`.
+
 
 ## A request that failed
 

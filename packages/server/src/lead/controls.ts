@@ -366,10 +366,20 @@ export class LeadControls {
     // The wait's own time, when the record that began it carried one: a failure the journal dated, never the read time.
     const failure = failed && waitReason === state.managementReason && state.managementAt !== null ? { ...failed, at: state.managementAt } : failed
     const result = parseLeadWindowProjection({ stage, stageReason, version: 1, revision: state.seq, thread, settings, wayOut, waitReason,
-      ...(state.phase === 'stopped' && (state.mentionStopOneShot || state.personStopAfterMention || state.personStopProcessSeq !== null) ? { canStop: true } : {}), ...(failure && { failure }),
+      ...(this.#canStop(state) ? { canStop: true } : {}), ...(failure && { failure }),
       planConsentExpiresAt: state.consent?.expiresAt ?? null, requestInFlight, ...(recordedStepInFlight && { recordedStepInFlight }), ...(activity && { activity }), personActions, savedApprovals: approvalHistory.filter(rule => !rule.revoked).map(({ id, target, count, entries, dispatch }) => ({ id, target, count, ...(dispatch && auditFailed ? { uncertain: true } : {}), ...(entries?.length ? { entries } : {}) })), revokedApprovals: approvalHistory.filter(rule => rule.revoked).map(({ id, target, count, entries }) => ({ id, target, count, ...(entries?.length ? { entries } : {}) })), ...(progress && { progress }), ...(team && { team }), ...(presence && { presence }), ...(steers.length && { steers }) })
     try { await this.options.service.assertPublic(result, state.seq) } catch (error) { this.#publicFailure(error) }
     return result
+  }
+  /**
+   * Whether the person's Stop would do something now: end a goal or a reply under way, settle an operation whose outcome
+   * nobody knows, or finish a stop that was not confirmed. The window offers its own Stop by the same facts (`LeadPage`),
+   * so every surface that goes by this one offers it at the same moments.
+   */
+  #canStop(state: LeadState): boolean {
+    if (hasUncertainLeadChatEffect(state) && !state.chatEffectsAcknowledged) return true
+    if (['stopped', 'accepted', 'declined'].includes(state.phase)) return state.phase === 'stopped' && (state.mentionStopOneShot || state.personStopAfterMention || state.personStopProcessSeq !== null)
+    return leadHasGoal(state) || this.#inFlight()
   }
   /** Whether a reply is under way, from the message that asked for it until the Lead has said or done all it will. */
   get answering(): boolean { return this.#inFlight() }

@@ -3080,3 +3080,50 @@ test('an answer to the Lead, a Resume and an automatic turn are not told that so
   assert.equal(sends.length, 4)
   for (const texts of turnTexts(sends)) assert.doesNotMatch(texts.join('\n'), NEWEST_FIRST)
 })
+
+test('Stop is offered whenever it would do something, by the window’s own rule, and not when there is nothing to stop', async t => {
+  let reply!: () => void, uncertain = false
+  const s = await rig({ configured: true, manage: true, controls: { stopEffects: async () => {} }, service: { async send() {
+    await new Promise<void>(resolve => { reply = resolve })
+    if (uncertain) await s.journal.execute({ id: 'lost-chat', request: { method: 'lead/chat/start', params: { text: 'Inspect' }, project, start: null, runId: null },
+      context: { desk: { ...policy, mode: 'manage' }, projectPolicy: null, project, approved: null, budget: null, now: 100, policyInterpretation: 'idle' } }, async () => { throw new Error('synthetic') })
+    return { status: 'completed', text: 'Ready.' }
+  } } })
+  t.after(() => s.controls.close())
+  // As a phone and a browser read it: the field is there only when Stop is offered.
+  const offered = async () => { const { canStop } = parseLeadWindowProjection(JSON.parse(JSON.stringify(await s.controls.readThread()))); assert.notEqual(canStop, false); return canStop === true }
+  const replying = async () => { while (!reply) await new Promise(resolve => setTimeout(resolve, 1)) }
+  assert.equal(await offered(), false, 'nothing was asked yet')
+  await s.controls.send({ idempotencyKey: 'one', text: 'Look' })
+  assert.equal(await offered(), true, 'from the moment the message is taken')
+  await replying(); assert.equal(await offered(), true, 'while it thinks or works')
+  reply(); await s.controls.idle()
+  assert.equal(await offered(), false, 'it has answered')
+
+  // A stop during a reply ends it, and then there is nothing left to stop.
+  reply = undefined as never
+  await s.controls.send({ idempotencyKey: 'two', text: 'Look again' }); await replying()
+  const stopping = s.controls.stop({ expectedRevision: s.journal.state.seq }); reply()
+  assert.notEqual((await stopping).canStop, true)
+  assert.equal(await offered(), false)
+
+  // An operation whose outcome nobody knows holds every message until a stop: the way out has to be there, before and after the thread ends.
+  reply = undefined as never; uncertain = true
+  await s.controls.send({ idempotencyKey: 'three', text: 'Start a chat' }); await replying(); reply(); await s.controls.idle()
+  assert.equal((await s.controls.readThread()).requestInFlight, false)
+  assert.equal(await offered(), true)
+  await s.controls.stop({ expectedRevision: s.journal.state.seq })
+  assert.equal(await offered(), false)
+})
+
+test('Stop is offered for a goal that waits as well as for one that runs, until it ends', async t => {
+  const s = await rig({ configured: true, manage: true, controls: { stopEffects: async () => {} } })
+  t.after(() => s.controls.close())
+  await s.journal.offerCard(plan)
+  assert.notEqual((await s.controls.readThread()).canStop, true, 'a plan that waits for a yes has started nothing')
+  await s.controls.decide(planClick); await s.controls.idle()
+  assert.equal((await s.controls.readThread()).canStop, true)
+  await s.journal.setManagementPhase('waiting-for-user', 'lead-request-timed-out')
+  assert.equal((await s.controls.readThread()).canStop, true)
+  assert.notEqual((await s.controls.stop({ expectedRevision: s.journal.state.seq })).canStop, true)
+})
