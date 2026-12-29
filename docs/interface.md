@@ -2365,6 +2365,22 @@ Escape, Tab or a click outside leave it on the picker.
   carries its command and says nothing of the sandbox, escalation, permissions
   or full access); **Grant additional access?** is kept for a request that
   widens, or might widen, what the agent may do.
+- A request that names a folder outside the conversation's project lists it under
+  **Outside the project**, and one that names a network address lists the host
+  under **Network**; a command whose own folder is outside reads **outside the
+  project, in**. The card in the conversation and in the Team's Chat and the
+  Needs-you row mark the same things; the phone does not. **A card without these
+  marks promises nothing**: a program can reach any file or host its line never
+  names. What is read is the text of the request: the paths of a file change or
+  a file tool, the folder a command runs in, and in a command line (a shell
+  wrapper's script too) words that are an absolute, `~` or `..` path, or an
+  `http`, `https`, `ssh`, `git` or `ftp` address. A host written without a
+  scheme counts only after `curl`, `wget`, `ssh`, `sftp`, `scp`, `rsync` or
+  `git` where it cannot be a file name. A word the shell has still to work out
+  (`$HOME/x`) is not read. Nothing is run or looked up on disk. The project is
+  the conversation's folder, its repository's main checkout and worktrees, and
+  the folders linked into it; `/dev/null` and its like are not marked. A user
+  name or password in an address is never shown in a mark.
 - A request comes up by itself, and its answers can move, so **an answer takes no
   press of the pointer until it has stood where it is for 0.6 seconds**, counted
   from when it is on the screen. A press already on its way to what stood there,

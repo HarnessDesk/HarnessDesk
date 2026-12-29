@@ -13165,3 +13165,14 @@ An assistant hands out a task and waits on it. When the agent asked to be allowe
 - **Nothing here answers.** No method, scope or permission is new. The words are read where the task is read, and the answer stays the person's, in the app.
 - **`waiting` still lists Teams only.** It shows a conversation's requests to whoever reads it only where that conversation is a Team's Seat, which is what keeps the person's own chats out. A task is followed by its wait, and both help texts now say so. Listing tasks there is a separate change to what `waiting` covers.
 - **What it does not do.** The window's own line for such a task, and an agent asking several times where once would do, are untouched.
+
+## A request says when it reaches past the project — 2026-12-28
+
+A person allowed a read of `../../outside/notes.txt`, an append to a file outside the project, or `curl https://example.com`, and the card showed only the path or the line (#2387).
+
+- **Marks, not a verdict.** The card names the folder outside and the host, under the labels it already had for what an agent sends. It never says a request stays inside, and no mark means nothing: a script or a program reaches wherever it likes. Which requests are asked, allowed or refused is untouched.
+- **Only what the text says for certain.** File changes, a file tool's own arguments (read off the transcript row the request belongs to), the folder a command runs in, and words of a line that are a path or an address. Nothing is run, and no path is looked up on disk, so a link is seen only where the desk already knows both its spellings.
+- **The project is every checkout of the repository the desk knows**, with the folders linked into it. A second clone of the same remote is outside. No folder of the desk's own is counted in: no card names one.
+- **A reader of its own.** The phone's readers ask whether every word of a line is understood, and give up at a redirect or a substitution. This one has to find the certain words in a line it cannot wholly read, so it is `approvalReach` in the protocol, where the phone can use it later.
+- **Known to mark more than it needs to.** A quoted word shaped like a path is read as one, such as an API route given to `grep` (`'/api/users'`). `echo` of a path marks it too: nothing is guessed from a program's name.
+- Rejected: asking an agent's adapter to add the paths to the request. Policy and the Lead read those facts, and a mark must change nothing they decide.
