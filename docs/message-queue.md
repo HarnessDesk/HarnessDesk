@@ -60,12 +60,13 @@ real keystrokes and mouse clicks.
 | Click **✕** (Remove) on a row | That one is gone; the rest keep their order and the queue keeps its status ✓ |
 | Click **✕** on the last row | The strip disappears unless there is an unconfirmed send to review. The removed message is never sent. |
 | **Send now** on a held queue | The chosen reply goes out and the queue resumes, every held reply with it. One timed for later still waits for its time. An unconfirmed delivery keeps the queue held for review. |
+| **Continue** under a stopped turn, with messages held | The held messages go, in order, as **Send now** does, and nothing is added. With none held it asks the agent for the rest of its answer |
 | **Send now** is refused | The reply keeps its place and scheduled time. A held queue stays held. If delivery could not be confirmed, the reply stays held for review and cannot send at its scheduled time. |
 | **Send now** or **Remove** comes just after the message was changed on another device | It is neither sent nor removed, and says so: *That message was changed meanwhile.* It waits as it now reads |
 | **Discard** / **Discard all** | The whole queue is thrown away ✓ |
 | **Dismiss** when an unconfirmed send has no replies due | Clears the warning above the composer. Later replies keep their scheduled times, and the transcript keeps the attempted message. |
 | ⌘R, or the window reopened | The queue comes back, its hold and reason intact ✓ |
-| **Quit**, **Restart to Update**, or the system ends the app | What you had waiting is held and saved. When the app opens again it is there, with *Stopped when HarnessDesk quit.*, and goes when you press **Send now**. A held queue comes back as it was held |
+| **Quit**, **Restart to Update**, or the system ends the app | What you had waiting is held and saved. When the app opens again it is there, with *Stopped when HarnessDesk quit.*, and goes when you press **Continue** or **Send now**. A held queue comes back as it was held |
 | The app or the computer goes down without warning | A held queue comes back. One that was still waiting for its turn to end does not |
 
 A held queue puts its conversation in the sidebar's **Needs you** band, because

@@ -8925,7 +8925,9 @@ that ran 33 s, with the closed hours counted. On a read the host's account of
 how a turn ended wins over a replay that says "completed": a recorded cut stands, a
 turn the host saw start and never end (a crash) reads as cut at the last save,
 and a stopped turn stays stopped. The cut notice offers Continue on the last
-turn, which sends the conversation on as the next message would. The desktop
+turn, which sends the conversation on as the next message would. With messages
+held it lets those go instead and adds none: a message of its own only waited
+behind them, and nothing started. The desktop
 asks before a quit that would stop a message being sent, a new chat's first one
 included, or a running turn
 (how many conversations, Quit or Cancel). It says that the first message of a
