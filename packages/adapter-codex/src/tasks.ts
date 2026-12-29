@@ -328,6 +328,16 @@ export class CodexTasks implements RuntimeTasks {
     return this.#view(session)
   }
 
+  /** The names of what outlived its turn here and still runs, by the last look. */
+  running(session: string): readonly string[] {
+    return this.#view(session as SessionId).filter((task) => task.state === 'running').map((task) => task.label)
+  }
+
+  /** Whether anything on any thread, a sub-agent's too, outlived its turn and still runs. */
+  get busy(): boolean {
+    return [...this.#threads.keys()].some((thread) => this.running(thread).length > 0)
+  }
+
   noteTerminalInput({ threadId, processId, stdin }: CodexProtocol.v2.TerminalInteractionNotification): void {
     const task = this.#threads.get(threadId)?.get(processId)
     if (task?.alive) task.interrupted = stdin === '\x03'

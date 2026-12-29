@@ -23,6 +23,24 @@ In New session on a phone or in a browser, an agent that was not the default and
 
 **The rule:** a device is shown for an agent only what that agent said for this start, and a pick from it is judged against that same agent.
 
+## A line of code on a phone is the file's own, or says what is hidden — 2026-12-29
+
+A Team's Changes showed `from 'seats.js'` where the file says `from '/src/seats.js'`. A change was cleaned as prose is: a path was cut to its last name, a value after `token =` became `…`, trailing space went. What a person reads there they approve or send back.
+
+- **Every character, or a mark.** `packages/server/src/phone-code.ts` finds the parts to keep back in the line as it is written and puts `‹hidden here›` in their place. Nothing else is touched, so two lines that differ in the file differ on the phone.
+- **The mark is words, in the line.** An older phone or page shows it without knowing of it, and it is not `…`, which code can hold. `hidden` on the file lets a newer one say it above the lines too, with where all of it can be read.
+- **What is kept back is what was before**: keys, secret values, sign-ins in links, addresses, folders of this computer. A path is one of those where it is written as a home folder is (`/Users/<name>/…`), or where its first folder is on this computer and not a system's own. `/src/…`, `/api/…` and `/usr/bin/env` stay.
+- **A program's names are not its secrets.** `token = await getToken()` stays; a string or a number written out after such a name is hidden, also after an arrow (`'password' => '…'`). In a settings file, a comment or a string, a bare word is the value.
+- **A character nobody sees is written out.** One that turns the order of a line, or has no width, stands there by its number (`‹U+202E›`) and counts as hidden, so a line reads as it runs. One that joins two pictures into one stays.
+- **What a test, a lock file and a pinned action say is no secret**: a value of three characters or fewer, an address at `example.com`, `example.org`, `.test` or `.invalid`, a `sha512-…` digest, and a commit after `@`, `rev:` or `"version":`. An edit of these is answered from the phone.
+- **A turn's own changes are kept back as a checkout's are.** A file that holds credentials has its name and counts, a hunk with a secret in it is left out, and the file carries `hidden`.
+- **A request with a hidden part is answered at the desk**, as a command with one is, and so is one of a file that holds credentials. That counts all of the change, not only the lines the card has room for: past 400 lines of a file, or 1,500 in all, it is not read for a device and is answered at the desk too.
+- **The first folders of this computer are listed once a minute**, for the whole desk, not asked about path by path. On a Mac, `/home` is not asked at all unless the person's own home is there: it answers from the network. A folder that cannot be listed is taken for one that is there.
+- **Where it is not sure, it hides, and says so.** `min(8, 'Too short')` after `password:` loses its words. A mark too many sends a person to the computer; one too few shows a secret, and none at all is what this ends.
+- **Output of a command keeps the older rule.** It is not what is approved.
+
+**The rule:** text of a file goes to a device through `codeLines`, never through `scrub…`, and what it takes out leaves its mark.
+
 ## A chat keeps what was chosen for it, and its name is what the next message runs on — 2026-12-29
 
 A chat started on a small model was named as a larger one about twenty minutes later, in the window and on the phone, though nobody had changed anything. The message itself still ran on the chosen model. Looking for the cause found a second fault that was real: after the app started again, a chat could come back with wider permissions than it was left with.
@@ -35,9 +53,9 @@ A chat started on a small model was named as a larger one about twenty minutes l
 
 **A permission that had no place stops the next message once.** Where a kept permission cannot be put back, or cannot be told, the next message is refused with both names and the chat reads as the agent brought it back. The hold ends when the person chooses that control, or sends again the same way: a typed message after a typed one, a waiting message sent from where it waits. A message that comes due by itself is not the person's word. While the hold stands the file keeps the permission the chat was left on, so quitting cannot make the agent's own the remembered one. A Team's seat is told in its own chat and not stopped, as no message of a person's would meet the hold there.
 
-**On purpose.** A careful value the desk kept is put back even where the agent's own configuration was made wider since: the chat was left careful, and a wider configuration is no word about this chat. Only the person's own message ends a hold: one typed in a window or on their phone or browser, or a waiting one they send themselves, and it is one word whichever way it goes. The Lead's, an assistant's or a message whose time came is refused with the words and leaves the hold.
+**On purpose.** A Team seat under a ceiling does not get back a pick that names another value for one of the ceiling's own settings: nothing holds them again once the picks are put back. A careful value the desk kept is put back even where the agent's own configuration was made wider since: the chat was left careful, and a wider configuration is no word about this chat. Only the person's own message ends a hold: one typed in a window or on their phone or browser, or a waiting one they send themselves, and it is one word whichever way it goes. The Lead's, an assistant's or a message whose time came is refused with the words and leaves the hold.
 
-**Open.** On/off permission switches are not kept in the file yet. A Team seat under a ceiling does not get back a pick that names another value for one of the ceiling's own settings; this is read from the code and has no test yet.
+**Open.** On/off permission switches are not kept in the file yet.
 
 **Not done.** A model the agent no longer offers is said in the chat and the message goes on the agent's model, as before. What the real Codex brings back for a resumed thread was not run; the scripted one was made to answer from its configuration, and the desk no longer depends on the answer.
 
@@ -2333,6 +2351,12 @@ ignored is made again by whatever made it. A file that is gone by the time it
 is read stands for nothing, so a scratch file a writer renames away does not
 split two readings of the same lane.
 
+The digest holds the commits only Git's record of the worktree names as well: an
+edit a stopped rebase set aside, or a ref of the worktree's own. No status lists
+them, so a forced removal took them without a word. The two Remove questions show
+them with the list Discard shows. The yes is sent as `force`. With nothing
+uncommitted it covers the commits alone, and a submodule still refuses.
+
 **The rule:** bound the reading and refuse on a miss; hold a person's work to
 its contents and what a tool makes again to its names, sizes and modes.
 
@@ -3800,8 +3824,11 @@ and the composer control is gone, so the two never say the same thing.
 The way back is a checkout, not a merge. `worktree/bringHome` checks the
 worktree's branch out in the main checkout and removes the worktree. Git will
 not check out a branch two trees hold, so the order is forced: uncommitted work
-is refused rather than discarded, and a checkout git refuses puts the worktree
-back from its branch — naming what git ignores there, which `git status` never
+is refused rather than discarded. What Git would refuse the switch for is asked
+before anything goes, Git itself included, which tries the switch on a copy of
+its index: the folder used to be taken first and made again after Git's no, and
+everything Git ignores in it was lost for a move that never happened. A checkout
+that still fails puts the worktree back from its branch — naming what git ignores there, which `git status` never
 counted and the removal took — or, when git will not allow even that, says the
 folder is gone rather than claiming it stayed. Only worktrees HarnessDesk made,
 of a repository opened here, are moved, as only they are removed. A
@@ -9013,7 +9040,7 @@ turn the host saw start and never end (a crash) reads as cut at the last save,
 and a stopped turn stays stopped. The cut notice offers Continue on the last
 turn, which sends the conversation on as the next message would. The desktop
 asks before a quit that would stop a message being sent, a new chat's first one
-included, or a running turn
+included, a running turn, or a background task or sub-agent that outlasted its turn
 (how many conversations, Quit or Cancel). It says that the first message of a
 new chat will be in the Inbox, when the desk has saved it. It does not ask when a signal
 (SIGTERM, SIGINT) asks to quit, when
@@ -13710,3 +13737,47 @@ A person pressed Stop on a phone. In the second it took to arrive the turn ended
 - **Rejected:** a time limit on a press ("older than ten seconds is late"). A slow link would lose a Stop that was right, and a quick turn would still be hit by one that was wrong.
 
 **The rule:** a control that acts on something that can be replaced sends which one it was for, and the desk does nothing when that one is gone.
+
+## A message set for later goes by itself after a restart too — 2026-12-29
+
+The rule was that nothing goes by itself after the host has started again: a message that fires late is worse than one that waits. A message set for tomorrow at nine was held in memory only, so a quit, or a restart to update, lost it and nothing said so. This turns the rule round on purpose, for one case.
+
+- **The time is the person's own word.** A reply that waits for a turn has no moment of its own, and after a restart nobody knows when its turn would have ended. One with a time does. While that is ahead, waiting for it is what the person asked for, whether the app was closed in between or not.
+- **Late is held, even by a minute.** Once the time has passed with the app closed, only the person can say that the message is still wanted. A computer that slept over the time is another case and stays as it was: the desk was running, and sends within a minute of waking.
+- **One that a device sent waits for the person.** What the device might do was checked by the desk that ran then.
+- **Off the disk first, then to the agent.** Kept messages could be sent twice: once now, and once by the next start. So the disk lets go of a message before the agent gets it, and when the disk refuses, the message is held and not sent. A message held for no good reason costs a press. One sent twice can do work twice.
+- **Rejected:** a mark that says "sent" beside the message, written afterwards. A crash between the two is the case that matters, and there the mark is missing.
+
+**The rule:** after a start only a message whose own time is still ahead goes by itself, and no message goes while the disk still says that it waits.
+
+## Work that outlives a turn is work — 2026-12-29
+
+A dev server, a long test run or a sub-agent goes on after the turn that started it, in the agent's own process. The desk ends that process by itself to ask about models each half-hour, for a new install, for a changed key and after a quiet spell, and it counted only a turn as busy. So the work ended, its row went, and its report never came.
+
+- **The handle says what outlasts a turn.** `AgentSession.outlasting()` names the background tasks and sub-agents the agent last said still run. The status flag `subagentsRunning` could not carry it: it also offers Stop, and most agents' Stop reaches no sub-agent once the turn is over.
+- **One test before a restart, in the adapter.** A turn, work that outlasts one, a question that waits and a conversation on its way open or shut each put it off (`#whatRuns`, and `#busy` where the agent is asked without a restart and only a new install ends it).
+- **Nothing remembers to try again.** The timer asks each half-hour, so what was put off is done the first time nothing runs. A refresh a person presses is refused in one sentence that names the work.
+- **One test before the desk lets a conversation go.** `workOutlastsTurn` (`packages/server/src/registry.ts`) is what a rest, a closed pane, an agent switch, a restore from the archive and Keep agents running all ask.
+- **It is the process's word, and ends with it.** The handle is asked only while there is one. A task that says it runs for ever keeps its agent only as long as that process lives.
+- **Rejected:** asking about models in a process of their own, which would need no restart at all. It is the better way and a larger change; the restart stays until then.
+
+## A setting changed while an agent works never ends the work — 2026-12-29
+
+Effort, the auto-compact window and the output style belong to the Claude Code process. Once a chat had its first message, a new value started that process anew at once: in the middle of a turn the turn was cut, and between turns a dev server or a sub-agent went with it. Nobody was asked.
+
+- **Kept, and taken up in front of the next message.** With a turn running, or anything in the background, the bridge keeps the choice. The next message that begins a turn finds it applied. With nothing at work it is applied at once, as before.
+- **Beside running work, by command.** A new process would end that work, however long it goes on, and a dev server can run for days. So effort and the window are then given with Claude Code's own `/effort` and `/autocompact`, as they already were before a first message. An output style has no such command, and waits until a message finds nothing running.
+- **Not as the last task ends.** That is the moment Claude Code goes back to work to answer the task's report. A new process there would lose the answer.
+- **The new value is shown, and the control says from when.** While it waits its description reads “Holds from your next message.”, which is where a control's description always is. Showing the old one would have looked like a refusal.
+- **A style chosen before the first message was lost.** It counted as applied though nothing had applied it. It now waits like the others.
+
+## Work that ends with its agent reads as stopped — 2026-12-29
+
+When an agent died, or the app quit, a dev server or a test run went from the list as if it had never been there, and a sub-agent's row said “Ended” or, after a quit, “Working” for good.
+
+- **On the list as stopped.** What an agent's process still ran when it was lost stays on the conversation's list, stopped, until **Clear**. The next process knows nothing of it, so the host lays it beside that process's own list (`withCutTasks`).
+- **One line in the chat.** The list is not kept across a quit, so the chat says it: “Run the tests” stopped when HarnessDesk quit, or when its agent stopped. Written before any agent is told of the quit, with the turns it cuts.
+- **A sub-agent reads “Stopped”.** “Ended” stays for one whose conversation was only let go, where nobody can say how it ended.
+- **Claude Code can die alone.** Its process is a child of the bridge, which lives on. A death between turns has no turn to fail, so the bridge ends the tasks and sub-agents of that process when its stream closes. Until then they would have kept the agent busy for ever.
+- **Quit asks about this work too**, with the question it already had. Restart to Update asks the same one.
+- **Limit:** a power cut or a killed app writes no line.

@@ -620,6 +620,16 @@ const runPrompt = async (id, params) => {
     return reply(id, { stopReason: 'end_turn' })
   }
 
+  // A sub-agent that outlives its turn and then needs the person: the question comes with no turn open.
+  if (text.includes('ask for leave after the turn')) {
+    setTimeout(() => void request('session/request_permission', {
+      sessionId: state.id,
+      toolCall: { toolCallId: 'late-ask', title: 'Run the deploy script', kind: 'execute' },
+      options: [{ optionId: 'yes', name: 'Allow', kind: 'allow_once' }, { optionId: 'no', name: 'Reject', kind: 'reject_once' }],
+    }).catch(() => {}), 30)
+    return reply(id, { stopReason: 'end_turn' })
+  }
+
   if (text.includes('ask outside a session')) {
     // A request-scoped form, as an agent sends one while signing in or being
     // set up: it names the client request it belongs to, not a session.

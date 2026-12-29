@@ -1,6 +1,6 @@
 import { carryOnAskedText, heldCards, pendingFlowCards, QUEUE_PAUSED, RUNTIME_NOT_ADDED, seatsBlockedByHand } from '@harnessdesk/client/views'
 import { QuietRuns, type QuietRunClock } from './quiet-runs.js'
-import { cutTurn, QUIT_HELD } from './cut-turn.js'
+import { cutChild, cutTurn, cutWorkText, LATE_HELD, QUIT_HELD, UNWRITTEN_HELD } from './cut-turn.js'
 import { ConsultAuthorityStore } from './consult-authority-store.js'
 import { LeadLifetime } from './lead/lifetime.js'
 import type { ComputerControl } from './computer-control.js'
@@ -351,7 +351,7 @@ import { LibraryUpdates } from './library-updates.js'
 import { LibraryUsageReader } from './library-usage.js'
 import { McpConnectionTests } from './mcp-test.js'
 import type { Logger } from './log.js'
-import { SessionRegistry, judgedSettings, seatedSession, seatedSettings, type SessionRecord } from './registry.js'
+import { SessionRegistry, judgedSettings, seatedSession, seatedSettings, withCutTasks, workOutlastsTurn, type SessionRecord } from './registry.js'
 import { SendLaterAlarm } from './send-later.js'
 import { RootsJudge } from './roots-judge.js'
 import { savedWorkspaceBinding, savedWorkspaceFolder, StateStore, type ShellProjectIdentity, type WorkspaceRecord } from './state.js'
@@ -1134,6 +1134,9 @@ type SeatPlace = {
   readonly narrowed?: true
 }
 
+/** A waiting message that did not go because the disk would not let go of it (`#handOver`). */
+class UnwrittenReplyError extends Error {}
+
 /** One explicit Send now owns its row until it is tried or withdrawn. */
 type QueuedNow = { readonly id: string; ready: boolean }
 
@@ -1198,7 +1201,7 @@ export class Host {
   workInProgress(): number {
     // `isStoppable`, not `isBusy`: a conversation whose own turn ended while its sub-agents work is still working.
     const conversations = this.registry.all().filter(record => this.#turnInFlight(record) || isStoppable(record.session) ||
-      (record.queue.status !== 'paused' && hasDueQueued(record)) || record.queue.messages.some(message => message.state === 'sending') || record.tasks.some(task => task.state === 'running')).length
+      (record.queue.status !== 'paused' && hasDueQueued(record)) || record.queue.messages.some(message => message.state === 'sending') || workOutlastsTurn(record)).length
     return conversations + this.#flows.underway() + this.#withoutTurn(this.#phoneWork?.startsUnderWay())
   }
 
@@ -1702,26 +1705,19 @@ export class Host {
       if (!this.#runtimeFolds.has(recordKey(record))) this.#invalidateTranscriptCache(record)
       this.#rootsJudge.judge(record)
     })
-    this.registry.onQueueChanged((record, previous) => {
-      const { byReplies: _, ...queue } = record.queue
-      if (this.#disposed || ![queue, previous].some(one => one.status === 'paused' || one.messages.some(message => message.held))) return
-      // Dispatch admissions belong to the original process. Only replies from the person can be kept.
-      const messages = queue.messages.filter(message => message.person && message.state === 'queued' &&
-        !message.fixed && !this.registry.queuedAdmission(record, message.id))
-      const held = messages.flatMap(({ id }) => {
-        const hold = this.registry.queuedHold(record, id)
-        return hold ? [{ id, ...(hold.sender === undefined ? {} : { sender: hold.sender }) }] : []
-      })
-      // A held reply is kept while an older one still goes. After a restart they all wait for the person.
-      const reason = messages.find(message => message.held)?.held
-      try { this.#sessionIndex.savePausedReplies(record.runtime, record.session.id, { ...queue, messages, ...(queue.status === 'waiting' && reason ? { status: 'paused', reason } : {}) }, held) }
-      catch { this.#logger.warn('a paused reply could not be saved') }
-    })
-    this.registry.onHandleRetired((record, hadTasks) => {
+    this.registry.onQueueChanged(record => this.#saveReplies(record))
+    this.registry.onHandleRetired((record, hadTasks, cut) => {
       if (this.#disposed) return
       this.#quietRuns.detach(sessionKey(record.runtime, record.session.id))
-      if (hadTasks) this.#push({ method: 'event',
-        params: { runtime: record.runtime, event: { type: 'session/tasks', sessionId: record.session.id, tasks: [] } } })
+      if (hadTasks) {
+        const owner = { runtime: record.runtime, sessionId: record.session.id }
+        record.tasks = this.#jobs.merge(owner, this.#servers.merge(owner, record.tasks))
+        this.#push({ method: 'event', params: { runtime: record.runtime, event: { type: 'session/tasks', sessionId: record.session.id, tasks: record.tasks } } })
+      }
+      // Lost with the agent, not closed here. Said once its turns have ended, so that the line is the last one there.
+      if (cut.length > 0 && record.detached) queueMicrotask(() => {
+        if (!this.#disposed) this.#say(record.runtime, record.session.id, cutWorkText(cut.map(task => task.label), `${this.#runtimes.get(record.runtime)?.info.presentation.name ?? 'the agent'} stopped`))
+      })
     })
     this.registry.onDeleted(record => {
       if (record.live) this.#handleLife(record.live).abort()
@@ -4440,7 +4436,7 @@ export class Host {
     await this.#names.load()
     await this.#lastPicks.load()
     if (this.#disposed) return
-    await this.#restorePausedReplies()
+    await this.#restoreReplies()
     if (this.#disposed) return
     for (const state of this.#team.states()) this.#indexTeam(state)
     this.#sessionIndexSeed = this.#sessionIndex.seed(this.#state.directory, {
@@ -4538,6 +4534,8 @@ export class Host {
     })().catch(resumeFailed)
     if ((this.options.catalogRefreshMs ?? 1) > 0) this.#catalogs.start()
     this.#startIdleReaper()
+    // What was set for later before this start goes at its time from here on, now that an agent can be asked.
+    this.#armSendLater()
     this.onDispose(() => this.#closeLead())
     await this.#features.initialize()
     // Behind everything else, so that no start waits for git.
@@ -4894,8 +4892,7 @@ export class Host {
     if (this.#phoneSignIns.holds(id)) return false
     if (includeReads && (this.#runtimeReads.get(String(id)) ?? 0) > 0) return false
     if (this.registry.all().some((record) => record.runtime === id && (
-      record.live !== null || record.running.size > 0 || record.approvals.size > 0 ||
-      record.tasks.some((task) => task.state === 'running')
+      record.live !== null || record.running.size > 0 || record.approvals.size > 0 || workOutlastsTurn(record)
     ))) return false
     // A message timed for later holds nothing open: the drain reopens the conversation at its time.
     if (this.registry.all().some((record) => record.runtime === id && hasDueQueued(record))) return false
@@ -4914,7 +4911,7 @@ export class Host {
       (this.#sessionActivity.get(key) ?? 0) === 0
     if (quiet && seat.board) {
       quiet = (!record || (record.running.size === 0 && record.approvals.size === 0 && !hasDueQueued(record) &&
-        !record.tasks.some((task) => task.state === 'running') && !this.#queueBusy(record))) &&
+        !workOutlastsTurn(record) && !this.#queueBusy(record))) &&
         !this.#draining.has(key) && !this.#reattaching.has(key)
       try {
         const board = this.#team.stateFor(seat.board)
@@ -5018,7 +5015,7 @@ export class Host {
     const key = recordKey(record)
     return Boolean(record.live) && record.session.turns.some(turn => turn.status !== 'failed' && !isNoticeTurn(turn)) &&
       record.running.size === 0 && record.approvals.size === 0 &&
-      !hasDueQueued(record) && !record.tasks.some(task => task.state === 'running') &&
+      !hasDueQueued(record) && !workOutlastsTurn(record) &&
       (this.#sessionActivity.get(key) ?? 0) === 0 && !this.#queueBusy(record) &&
       !this.#draining.has(key) && !this.#reattaching.has(key)
   }
@@ -5143,11 +5140,11 @@ export class Host {
 
   /**
    * Work is in flight in this conversation: a turn running, an approval
-   * waiting, a task, a send on its way or a queue being delivered.
+   * waiting, what outlasted a turn, a send on its way or a queue being delivered.
    */
   #conversationWorking(record: SessionRecord): boolean {
     const key = recordKey(record)
-    return record.running.size > 0 || record.approvals.size > 0 || record.tasks.some(task => task.state === 'running') ||
+    return record.running.size > 0 || record.approvals.size > 0 || workOutlastsTurn(record) ||
       this.#queueBusy(record) || this.#draining.has(key) || (this.#sessionActivity.get(key) ?? 0) > 0 ||
       this.#flows.orderPending(record.runtime, record.session.id)
   }
@@ -5285,9 +5282,9 @@ export class Host {
     void this.#reconcileIndexArchive(runtime)
   }
 
-  /** How many conversations have a send or turn in flight, or a first message on its way, which a quit would cut off. */
+  /** How many conversations have a send, a turn or work that outlasted one in flight, or a first message on its way, which a quit would cut off. */
   workingConversations(): number {
-    return this.registry.all().filter((record) => this.#turnInFlight(record)).length + this.startsInWindows() + this.#withoutTurn(this.#phoneWork?.startsUnderWay())
+    return this.registry.all().filter((record) => this.#turnInFlight(record) || workOutlastsTurn(record)).length + this.startsInWindows() + this.#withoutTurn(this.#phoneWork?.startsUnderWay())
   }
 
   /** How many new chats a window is starting: no agent gets their first message once that window has closed. */
@@ -5379,13 +5376,68 @@ export class Host {
     return this.#shutdown
   }
 
+  /** Each queue as it was last written, while it has a row: nothing is written twice. Empty where a write failed, so the next change or the quit tries again. */
+  readonly #savedReplies = new WeakMap<SessionRecord, string>()
+
   /**
-   * A quit holds the person's replies that wait behind a turn, as their Stop does: a held reply is saved (`onQueueChanged`),
+   * Keeps on disk what waits in a queue, at each change of it, so that a crash loses none: for most messages one write as
+   * they are queued and one as they go. Only the person's own replies: dispatch admissions belong to the process that gave
+   * them. One already with the agent may have arrived, so it is taken off before it is handed over (`#handOver`), and a
+   * crash after that cannot send it again. Answers whether the disk now holds what this says.
+   */
+  #saveReplies(record: SessionRecord): boolean {
+    if (this.#disposed) return false
+    const { byReplies: _, ...queue } = record.queue, saved = this.#savedReplies.get(record)
+    const messages = queue.messages.flatMap((message): QueuedMessage[] =>
+      !this.#keepsReply(record, message) || (message.state === 'sending' && this.#handedOver.has(message.id)) ? [] : [{ ...message, state: 'queued' }])
+    const held = messages.flatMap(({ id }) => {
+      const hold = this.registry.queuedHold(record, id)
+      return hold ? [{ id, ...(hold.sender === undefined ? {} : { sender: hold.sender }) }] : []
+    })
+    // A held reply is kept while an older one still goes. After a restart they all wait for the person.
+    const reason = messages.find(message => message.held)?.held
+    const kept = { ...queue, messages, ...(queue.status === 'waiting' && reason ? { status: 'paused' as const, reason } : {}) }
+    // `rev` stands for the words and what they carry: it counts every change of them.
+    const now = messages.length === 0 ? undefined
+      : JSON.stringify([kept.status, kept.reason, kept.unconfirmedSend, held, messages.map(one => [one.id, one.rev, one.sendAt, one.held])])
+    if (now === saved) return true
+    try {
+      this.#sessionIndex.saveReplies(record.runtime, record.session.id, kept, held)
+      if (now === undefined) this.#savedReplies.delete(record)
+      else this.#savedReplies.set(record, now)
+      return true
+    } catch {
+      this.#savedReplies.set(record, '')
+      this.#logger.warn('a waiting reply could not be saved')
+      return false
+    }
+  }
+
+  #keepsReply(record: SessionRecord, message: QueuedMessage): boolean {
+    return message.person === true && !message.fixed && !this.registry.queuedAdmission(record, message.id)
+  }
+
+  /**
+   * The last thing before a waiting message goes to the agent: it is taken off the disk. Where the disk refuses, it does not
+   * go, because the next start would send it a second time. The caller puts it back and holds the queue (`#holdUnwritten`).
+   */
+  #handOver(record: SessionRecord, message: QueuedMessage): void {
+    this.#handedOver.add(message.id)
+    if (!this.#saveReplies(record) && this.#keepsReply(record, message)) throw new UnwrittenReplyError(UNWRITTEN_HELD)
+  }
+
+  /** Holds the whole queue, one with only messages for later too: the person sees why, and says when to try again. */
+  #holdUnwritten(record: SessionRecord): void {
+    if (!record.queue.unconfirmedSend) record.queue = { messages: record.queue.messages, status: 'paused', reason: UNWRITTEN_HELD }
+  }
+
+  /**
+   * A quit holds the person's replies that wait behind a turn, as their Stop does: a held reply is saved (`#saveReplies`),
    * comes back with its chat and goes only when they say so. Asked first, while a change to a queue is still heard. A reply
    * picked up and not yet with the agent waits again: once this desk is disposed, nothing more is handed over. One the
    * person said Send now for has no later time any more. Where the agent refused a message, its reason stays: it says more
-   * than the quit does. One write for all of them, and none where nothing changes, so a busy database holds the quit up
-   * once at most, and a write that fails never stops it.
+   * than the quit does. A queue with only messages set for later stays as it was saved. One write for all of them, and none
+   * where nothing changes, so a busy database holds the quit up once at most, and a write that fails never stops it.
    */
   #keepWaitingReplies(): void {
     const now = Date.now(), changes = this.registry.all().flatMap(record => {
@@ -5396,7 +5448,7 @@ export class Host {
         return { ...(one.id === asked && one.sendAt !== undefined ? revisedQueued(untimed) : one), state: 'queued' }
       })
       const due = messages.filter(one => one.state === 'queued' && isDueQueued(one, now)), pauses = record.queue.status === 'waiting' && due.length > 0
-      return pauses || messages.some((one, at) => one !== record.queue.messages[at])
+      return pauses || this.#savedReplies.get(record) === '' || messages.some((one, at) => one !== record.queue.messages[at])
         ? [{ record, messages, reason: pauses ? due.find(one => one.held)?.held ?? QUIT_HELD : null }] : []
     })
     if (changes.length === 0) return
@@ -5411,8 +5463,8 @@ export class Host {
   }
 
   /**
-   * A quit ends every turn still running, because the agents are this
-   * process's children. Written down first, before any runtime is told, as
+   * A quit ends every turn still running, and what outlasted one, because the
+   * agents are this process's children. Written down first, before any runtime is told, as
    * turns the quit cut: otherwise the stored copy still says "in progress" and
    * a later read, meeting a backend that replays the same turn with no end,
    * calls it finished — with the time the app stayed closed counted as work.
@@ -5423,7 +5475,9 @@ export class Host {
     // set `#disposed`, which the event intake checks first, and the runtime
     // subscriptions are removed before the transcripts flush.
     for (const record of this.registry.all()) {
-      if (record.running.size === 0) continue
+      // A plugin's job keeps its own record of the quit.
+      const cut = record.tasks.filter(task => task.state === 'running' && !task.job)
+      if (record.running.size === 0 && !cut.length && !workOutlastsTurn(record)) continue
       // One record that will not cut must not stop the quit for the others.
       try {
         const awaiting = new Set([...record.approvals.values()].flatMap((ask) => ask.type === 'command' && ask.kind !== 'stdin' && ask.itemId ? [String(ask.itemId)] : []))
@@ -5434,6 +5488,13 @@ export class Host {
           // What it changed before the cut goes into the run record too; the quit waits for the line below.
           if (turn) this.#recordTurnFiles(record, String(id))
         }
+        // What outlasted its turn ends with the app too, and each says so where the chat is read tomorrow.
+        for (const turn of record.live ? record.session.turns : []) for (const item of turn.items) {
+          if (item.type === 'subagent' && item.status === 'inProgress') this.registry.apply(record.runtime, { type: 'item/completed', sessionId: record.session.id, turnId: turn.id, item: cutChild(item, now) })
+        }
+        const last = record.session.turns.at(-1)
+        if (last && cut.length) this.registry.apply(record.runtime, { type: 'item/completed', sessionId: record.session.id, turnId: last.id,
+          item: { id: itemId(`desk-${randomBytes(6).toString('hex')}`), type: 'notice', text: cutWorkText(cut.map(task => task.label), 'HarnessDesk quit') } })
         if (!record.transcriptIncomplete && !this.#recoveredTranscriptBases.has(record.bodyGeneration)) {
           this.#transcripts.record(record.session, { now: true, insight: this.#turnInsight.forSession(record.runtime, record.session.id), generation: record.bodyGeneration, revision: record.bodyRevision, authorityEpoch: record.bodyAuthorityEpoch })
         }
@@ -9010,10 +9071,10 @@ export class Host {
       if (this.#disposed || !this.ownsRuntime(from) || !this.ownsRuntime(to) || source !== this.registry.get(runtime, sessionId) || live !== source.live ||
           !samePath(live.settings().cwd, cwd) || source.session.turns.length !== turnCount || source.session.turns.at(-1)?.id !== lastTurn) throw new Error('The conversation changed while switching. Open it again.')
       if (this.#segmentChanges.has(key) || this.#dispatching.has(key) || this.#draining.has(key) || this.#queueBusy(source) ||
-          (source.session.status.type !== 'idle' && source.session.status.type !== 'error') || (source.session.status.type === 'idle' && source.session.status.subagentsRunning) ||
+          (source.session.status.type !== 'idle' && source.session.status.type !== 'error') ||
           // An error event can land mid-turn while the process keeps going; `error` rests only once the last turn has ended.
           (source.session.status.type === 'error' && source.session.turns.at(-1)?.status === 'inProgress') || source.running.size || source.approvals.size ||
-          source.queue.messages.length || source.tasks.some(task => task.state === 'running') || this.registry.opens(runtime, sessionId).pending)
+          source.queue.messages.length || workOutlastsTurn(source) || this.registry.opens(runtime, sessionId).pending)
         throw new Error('Wait for the conversation to become idle and finish any queued work before switching agents.')
       // A switch opens a new conversation under another agent, which keeps none of the limits this one is held to. Refused while any
       // are stored for it or above it, or while they cannot be read to the top, and the person is told where they are set.
@@ -15245,8 +15306,13 @@ export class Host {
     return `q-${Date.now().toString(36)}-${this.#queuedCounter}`
   }
 
-  async #restorePausedReplies(): Promise<void> {
-    for (const { runtime, id, queue, held } of this.#sessionIndex.pausedReplies()) {
+  /**
+   * What was waiting as the desk ended. A held queue comes back held, and after a crash so does one that waited for a turn,
+   * as a quit would have held it. A message set for later goes on waiting for its time, and one whose time has passed
+   * meanwhile holds the queue: only the person can say that it is still wanted.
+   */
+  async #restoreReplies(): Promise<void> {
+    for (const { runtime, id, queue, held } of this.#sessionIndex.savedReplies()) {
       if (!this.#runtimes.has(runtime) || this.#sessionIndex.isRemoved(runtime, id)) continue
       await this.#prepareReopenTranscript(runtime, id)
       if (this.#disposed) return
@@ -15256,8 +15322,11 @@ export class Host {
         ...summary, status: { type: 'notLoaded' }, turns: [], itemsLoaded: false,
       }, null))
       if (record && record.queue.messages.length === 0 && record.queue.status === 'waiting') {
-        record.queue = queue
+        // First what a device's message is held to: the queue is written as it is put back, and never without it.
         this.registry.holdRestored(record, held)
+        record.queue = queue
+        const now = Date.now(), due = queue.messages.find(message => isDueQueued(message, now))
+        if (due && queue.status === 'waiting') this.registry.pauseQueue(record, due.sendAt === undefined ? QUIT_HELD : LATE_HELD)
       }
     }
   }
@@ -15279,8 +15348,8 @@ export class Host {
 
   /**
    * Messages timed to send later. One alarm for the host, at the earliest
-   * waiting time (`SendLaterAlarm`); it lives in memory with the queue, so a
-   * timed message is sent only while the host is running.
+   * waiting time (`SendLaterAlarm`); a timed message is sent only while the
+   * host is running, and the next start sets the alarm again for what is kept.
    */
   readonly #sendLater = new SendLaterAlarm(() => {
     this.#sendLaterRang()
@@ -15674,8 +15743,8 @@ export class Host {
         const steer = async () => {
           if (held()) throw new Error(STOPPED_TURN)
           this.registry.queuedHold(record, id)?.(true)
+          this.#handOver(record, sending)
           dispatched = true
-          this.#handedOver.add(id)
           await live.steer(sending.input, { joinOnly: true })
           steered = true
         }
@@ -15686,6 +15755,11 @@ export class Host {
       this.#restoreWaitingReply(record, id)
       if (dispatched && !steerRejection(error)) {
         this.#holdUnconfirmedReply(record, id, error)
+        throw error
+      }
+      if (error instanceof UnwrittenReplyError) {
+        this.#holdUnwritten(record)
+        this.#pushQueue(record)
         throw error
       }
       if (heldByStop && !held() && !this.#turnInFlight(record) && record.queue.messages.some((message) => message.id === id)) {
@@ -15825,13 +15899,19 @@ export class Host {
             return
           }
           this.registry.queuedHold(record, sending.id)?.()
-          // The person's Resume counts for the message at the head as their Send now does, once; a resume by anything else leaves no mark.
-          const handoff = this.#beginSegmentSend(record, current, scope, true, this.#ownResumes.delete(record) || explicit)
+          const goes = (): string | undefined => {
+            // Refused here for its permission, the message is still on the disk: only what goes is taken off.
+            // The person's Resume counts for the message at the head as their Send now does, once; a resume by anything else leaves no mark.
+            const handoff = this.#beginSegmentSend(record, current, scope, true, this.#ownResumes.delete(record) || explicit)
+            this.#handOver(record, sending)
+            return handoff
+          }
+          // The first message after a switch of agents carries the packet: that it goes is written with it, or neither is.
+          const handoff = scope ? this.#sessionIndex.together(goes) : goes()
           admit?.dispatchStarted?.()
           const pending = this.#markSendPending(record, true)
           releaseSend = pending.release
           sendStarted = true
-          this.#handedOver.add(sending.id)
           const turn = await this.#sendWithPersonMarker(record, current, sending.input, this.registry.queuedPersonSeat(record, sending.id) ?? null, handoff)
           accepted = turn
           pending.accepted(turn)
@@ -15897,8 +15977,9 @@ export class Host {
           return
         }
         if (explicit) explicitRefusal = describeError(error)
+        if (error instanceof UnwrittenReplyError) this.#holdUnwritten(record)
         // A hold stops the queue however the message was sent: what is due behind it must not go on by itself.
-        if ((!explicit && !stopped()) || (error as { wireCode?: string } | null)?.wireCode === 'pickUnplaced') this.registry.pauseQueue(record, describeError(error))
+        else if ((!explicit && !stopped()) || (error as { wireCode?: string } | null)?.wireCode === 'pickUnplaced') this.registry.pauseQueue(record, describeError(error))
         this.#pushQueue(record)
         this.#queuedDeliveryNotice(record, describeError(error))
       } finally {
@@ -17167,6 +17248,9 @@ export class Host {
       createdAt: session.createdAt, updatedAt: session.updatedAt,
       status: session.status, git: session.git ?? null,
     }, { origin: 'imported', teamId: this.#indexTeamOf(session.runtime, session.id) })
+    // What waits in a chat is kept with its row, so a message queued before there was one is written now.
+    const record = this.registry.get(session.runtime, session.id)
+    if (record && this.#savedReplies.get(record) === '') this.#saveReplies(record)
     if (this.#startCalled && !this.#disposed) {
       void this.#sessionWorktrees.remember(session.runtime, session.id).catch(error => this.#logger.warn('conversation worktree inventory could not be read', { error: String(error) }))
     }
@@ -18146,7 +18230,7 @@ export class Host {
     // A native task snapshot replaces only the native part of the list.
     if (record && event.type === 'session/tasks') {
       const owner = { runtime: record.runtime, sessionId: event.sessionId }
-      record.tasks = this.#jobs.merge(owner, this.#servers.merge(owner, event.tasks))
+      record.tasks = this.#jobs.merge(owner, this.#servers.merge(owner, withCutTasks(record, event.tasks)))
       outgoing = { ...event, tasks: record.tasks }
     }
     // What the host just folded in is what a read tomorrow will be missing.

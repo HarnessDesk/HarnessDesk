@@ -1885,6 +1885,7 @@ export class CodexRuntime implements AgentRuntime {
       interruptible: (threadId, turnId) => this.#reviewTurns.interruptible(threadId, turnId),
       stopDescendants: (threadId) => this.#stopDescendants(threadId),
       subagentsRunning: (threadId) => this.#subagentsRunning(threadId),
+      outlasting: (threadId) => [...this.tasks.running(threadId), ...(this.#subagentsRunning(threadId) ? ['a sub-agent'] : [])],
       startSettled: () => this.#reconsiderSubagents(),
       ...(this.#settleMs !== undefined ? { settleMs: this.#settleMs } : {}),
       ...(this.#capabilities ? { capabilities: this.#capabilities } : {}),
@@ -1970,10 +1971,10 @@ export class CodexRuntime implements AgentRuntime {
 
   /**
    * `AgentRuntime.checkInstallation`: runs discovery again and, when it lands
-   * on a different build than the one running and no turn is in flight,
-   * stops the app-server and starts it on the new one. Live sessions are
-   * dropped as on any restart — Codex keeps the threads, and the host resumes
-   * them — which is why a turn in flight makes this wait for the next call.
+   * on a different build than the one running and nothing is at work
+   * (`#busy`), stops the app-server and starts it on the new one. Live sessions
+   * are dropped as on any restart — Codex keeps the threads, and the host
+   * resumes them — which is why work in flight makes this wait for the next call.
    */
   async checkInstallation(): Promise<InstallationCheck> {
     const running = this.#server.installation
@@ -2004,12 +2005,14 @@ export class CodexRuntime implements AgentRuntime {
     return { ...report, restarted: true }
   }
 
-  /** True while any live session has a turn in flight. */
+  /**
+   * True while stopping the app-server would cut something off: a turn in
+   * flight or being started, what outlasted one, a question that waits, a
+   * conversation being opened, or a program in the integrated terminal.
+   */
   #busy(): boolean {
-    for (const session of this.#sessions.values()) {
-      if (session.activeTurnId !== null) return true
-    }
-    return false
+    if (this.#opening > 0 || this.#approvals.size > 0 || this.tasks.busy || this.processes.busy) return true
+    return [...this.#sessions.values()].some((session) => session.activeTurnId !== null || session.starting > 0 || session.outlasting().length > 0)
   }
 
   /** The live session handle, if this runtime currently owns one. */
