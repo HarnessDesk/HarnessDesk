@@ -75,6 +75,8 @@ After a disk was replaced, the Lead's project was no longer an open folder. Read
 - **What the person writes stays in the box.** A message is refused before it is written down. Queueing it would have sent words into a project the person might not open again.
 - **The button opens that folder, not a picker.** The Lead's project is one path. A picker would let the person choose another folder and leave the Lead waiting. The press is the person's opening of it, with no check loosened: if the folder is gone, the ordinary refusal says so.
 - **It goes on by itself, because opening the folder was the answer.** Only a thread that stopped for this does. One that waits for something else waits as before.
+- **A project opened through a link is open while the link leads to the folder that was opened.** The saved real path and the saved identity must both match. The first version compared the path with its real path, so such a project was never open and the button changed nothing.
+- **The Lead's chat tools still refuse a project opened through a link, as they did before.** The page does not call it closed for that. Their records are kept by the real path on purpose, so that no other name for a folder can hide a chat the person holds. Changing that is work of its own.
 
 **The rule:** a refusal that only the person can lift names what they have to do, and nothing is asked of a model until they have.
 

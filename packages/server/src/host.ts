@@ -5724,13 +5724,22 @@ export class Host {
         throw error
       }
     }
-    // Whether the Lead's own project is a folder open here, by the check its tools make. Asked before every model request:
-    // while it is not, each tool would be refused, and only the person can open it. Said in the log once each time it
-    // changes, by what the disk says of the folder and never by its path.
+    // The project keeps the path the person opened it at, which can be a link. That is the project while it still leads to
+    // the folder recorded then: both the saved real path and the saved identity match.
+    const linkedProjectOpen = async (path: string): Promise<boolean> => {
+      const there = await measureWorkspaceFolder(path)
+      return there.settled === 'value' && this.#state.state.workspaces.some(entry => {
+        const opened = samePath(entry.path, path) && !entry.fromBackup ? savedWorkspaceBinding(entry) : undefined
+        return opened !== undefined && sameWorkspaceFolder(there.value, opened)
+      })
+    }
+    // Whether the Lead's own project is a folder open here. Asked before every model request, and by a tool that was refused
+    // there: while it is not, only the person can open it. Said in the log once each time it changes, by what the disk says
+    // of the folder and never by its path.
     let projectClosed = false
     const projectOpen = async (): Promise<boolean> => {
       const { path } = project
-      const open = await this.#leadBudgets.port.member(project) && await realpath(path).then(real => real === path, () => false)
+      const open = await this.#leadBudgets.port.member(project) && (await realpath(path).then(real => real === path, () => false) || await linkedProjectOpen(path))
       if (projectClosed !== open) return open
       projectClosed = !open
       if (open) this.#logger.info('Lead project folder is open here again')
@@ -5939,7 +5948,7 @@ export class Host {
       })),
       noteDispatchNotStarted: id => journal.noteDispatchNotStarted(id),
       member: () => this.#leadBudgets.port.member(project),
-      selected: () => this.#leadChatProject?.path === project.path,
+      closed: async () => this.#leadChatProject?.id === project.id && !await projectOpen(),
       testFolder: async (runtime, id, root, cwd) => {
         const test = this.#sessionIndex.testCheckout(runtime, id)
         if (!test || !samePath(test.source, root) || !samePath(test.path, cwd)) return false
