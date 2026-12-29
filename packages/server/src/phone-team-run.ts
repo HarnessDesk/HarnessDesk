@@ -376,7 +376,7 @@ export const phoneTeamRun = (facts: PhoneRunFacts): PhoneTeamRun | null => {
   const stoppedByName = scrub(stopper?.name ?? '', 40)
   const reason = !running || state === 'needs-you' ? scrub(execution.reason ?? '', 240) : ''
   // What is ready or landed waits for its person or for nobody, and `landing` says so.
-  const why = landing === 'not-ready' ? scrubText(whyItStands(facts) ?? '', WHY_LIMIT) : ''
+  const why = landing === 'not-ready' ? scrubTextStrict(whyItStands(facts) ?? '', WHY_LIMIT) : ''
   const round = runRound(execution)
   const branch = subject.branch ? scrub(subject.branch, 120) : ''
   return {
