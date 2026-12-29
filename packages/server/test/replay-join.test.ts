@@ -176,6 +176,17 @@ test('a standing order told in slightly other words, or known by the same step, 
   }
 })
 
+test('a question with a tag typed in it, which the agent tells only up to there, is one turn, whole', () => {
+  // Claude Code wrote a reminder of its own after it, and the typed tag took everything up to the end of that one.
+  const typed = 'Why does the log contain <system-reminder> before my request?', cut = 'Why does the log contain'
+  const held = (id = 'turn-2-user') => [turn('turn-1', [ask('turn-1-user', 'first'), answer('a1', 'one')]), turn('turn-2', [ask(id, typed), answer('a2', 'Hooks.')])]
+  for (const id of ['turn-2-user', 'turn-3-user']) {
+    const record = (said = 'Hooks.') => [turn('turn-1', [ask('turn-1-user', 'first'), answer('b1', 'one')]), turn('turn-3', [ask(id, cut), answer('b2', said)])]
+    assert.deepEqual(words(joined(record(), held())), ['first', 'one', typed, 'Hooks.'], id)
+    assert.deepEqual(words(joined(record('Something else.'), held())).filter(text => text === typed || text === cut).sort(), [cut, typed], 'another answer: another question')
+  }
+})
+
 test('two asks are not taken for one because their answers or their letters are the same', () => {
   const start = (id: string) => turn('turn-1', [ask(`${id}1`, 'start'), answer(`${id}2`, 'ok')])
   const both = (mine: string, theirs: string, my: string, their = my) => words(joined([start('n'), turn('turn-2', [ask('n3', theirs), answer('n4', their)])], [start('u'), turn('turn-2', [ask('u3', mine), answer('u4', my)])]))

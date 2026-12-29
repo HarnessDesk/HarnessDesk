@@ -307,7 +307,8 @@ const LONG_ANSWER = 200
 /** What tells one ask from another: its words, what the agent said after it, and the steps it ran. */
 const told = (ask: Ask) => {
   const said = ask.after.flatMap(item => item.type === 'assistantMessage' && item.text.trim() ? [item.text.trim()] : [])
-  return { key: personKey(ask.item), plain: plainWords(ask.item) ?? '', first: said[0] ?? '', said: said.join('\n'), steps: new Set(ask.after.filter(isStep).map(item => String(item.id))) }
+  const words = wordsOf(ask.item) ?? '', tag = words.search(/<[a-z][\w-]*[\s>]/i)
+  return { key: personKey(ask.item), plain: withoutShape(words), untilTag: tag > 0 ? withoutShape(words.slice(0, tag)) : '', first: said[0] ?? '', said: said.join('\n'), steps: new Set(ask.after.filter(isStep).map(item => String(item.id))) }
 }
 
 /** The places of each value, in order. */
@@ -385,8 +386,10 @@ function pairAsks(turns: readonly Turn[], held: Pick<Session, 'turns'>): { match
   }
   settle(ours.length)
   // What is left on both sides can still be one turn told in two ways: the
-  // agent ran the same step for it, only quotes and spacing differ, or it gave
-  // the same long answer, which can have grown since.
+  // agent ran the same step for it, only quotes and spacing differ, it gave the
+  // same long answer, which can have grown since, or the same answer to words
+  // that end where a tag was typed: an agent that adds blocks of its own in such
+  // tags can take what follows for one.
   const lone = new Set<AgentItem>()
   const nextOf = new Array<number>(ours.length).fill(theirs.length)
   for (let o = ours.length - 2; o >= 0; o--) nextOf[o] = pair[o + 1] === -1 ? nextOf[o + 1]! : pair[o + 1]!
@@ -395,7 +398,7 @@ function pairAsks(turns: readonly Turn[], held: Pick<Session, 'turns'>): { match
   ours.forEach((one, o) => {
     if (pair[o] !== -1) { before = pair[o]!; return }
     if (named.has(one.item)) return
-    const next = nextOf[o]!, { said, first, plain } = our[o]!
+    const next = nextOf[o]!, { said, first, plain, untilTag } = our[o]!
     const free = (places: Iterable<number> | undefined, fits: (n: number) => boolean = () => true): number | undefined => {
       for (const n of places ?? []) if (!taken.has(n) && fits(n)) return n
       return undefined
@@ -404,6 +407,7 @@ function pairAsks(turns: readonly Turn[], held: Pick<Session, 'turns'>): { match
     const twin = free([...sameWork[o]!].sort((x, y) => x - y))
       ?? (plain ? free(plainAt.get(plain), between) : undefined)
       ?? (said.length >= LONG_ANSWER ? free(firstAt.get(first), n => between(n) && (their[n]!.said === said || their[n]!.said.startsWith(`${said}\n`))) : undefined)
+      ?? (untilTag && said ? free(plainAt.get(untilTag), n => between(n) && said === their[n]!.said) : undefined)
       ?? free(keyAt.get(String(ourKeys[o])), n => said === their[n]!.said)
     if (twin === undefined) lone.add(one.item); else join(o, twin)
   })
