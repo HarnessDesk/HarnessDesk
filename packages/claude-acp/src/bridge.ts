@@ -1556,6 +1556,8 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       if (stored) delete stored.resumeBeforePrompt
       this.#rawToolResults.delete(params.sessionId)
       this.#suppliedMcpServers.delete(params.sessionId)
+      // What the person allowed for good was for this session, as the agent's own answers are.
+      this.#skillShellAllowed.delete(params.sessionId)
       this.#releaseAttachments(params.sessionId)
       // Release this pane's poller even if its writer takes longer to exit.
       const poller = this.#outputPollers.get(params.sessionId)

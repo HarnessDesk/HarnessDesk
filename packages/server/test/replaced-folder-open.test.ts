@@ -297,10 +297,7 @@ test('a chat that changed agents comes along after a restart, with its own recor
   await chat.host.call('turn/send', { ...at, input: words('before') })
   target.sessions.get(at.sessionId)!.finish()
 
-  // While its session is open it is left where it was: the desk cannot yet end that session and open it again.
   await chat.replace()
-  await press(chat)
-  await assert.rejects(chat.host.call('turn/send', { ...at, input: words('too soon') }), CHANGED)
 
   // After a restart, as after a restore or a move to a new computer.
   await chat.stop()
@@ -310,9 +307,7 @@ test('a chat that changed agents comes along after a restart, with its own recor
   host.register(new FakeRuntime())
   host.register(again)
   await host.start()
-  // Shutting a desk down after a switched chat was reopened cannot flush its transcript, with or without a change of
-  // folder. That is not what this test is about.
-  t.after(() => host.dispose().catch(() => {}))
+  t.after(() => host.dispose())
   await host.call('workspace/open', { path: chat.path, chosen: true })
   await host.call('session/read', { ...at, reopen: true })
   await host.call('session/resume', at)

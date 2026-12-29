@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { realpath } from 'node:fs/promises'
+import { mkdir, realpath, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
@@ -150,6 +150,32 @@ test('a job that ends during a turn goes into that turn, and no other turn start
   await settle()
   assert.equal(desk.turns().length, before, 'no turn of its own')
 })
+
+for (const opened of [false, true]) {
+  test(`a job that ends after its folder was replaced and opened again starts no turn there${opened ? ', nor once the chat is on screen' : ''}`, async (t) => {
+    const desk = await rig(t)
+    await desk.personTurn()
+    await desk.start('before')
+    await rm(desk.cwd, { recursive: true })
+    await mkdir(join(desk.cwd, 'made-again'), { recursive: true })
+    // The job ends while the other folder stands there: its notice cannot go, and is still owed when the person opens the folder.
+    desk.end('before')
+    await until(() => !desk.record().tasks.some((task) => task.state === 'running'), 15_000, 'the job to end')
+    await settle()
+    await desk.host.call('workspace/open', { path: desk.cwd, chosen: true })
+    const open = async () => { await desk.host.call('session/read', { ...desk.owner, reopen: true }); await desk.host.call('session/resume', desk.owner) }
+    if (opened) await open()
+    await settle(6_000)
+    assert.equal(desk.noticeTurns().length, 0, 'the agent is not woken in a folder the person has not written in')
+    if (!opened) await open()
+    await until(() => desk.notes().length === 1, 15_000, 'the desk note')
+    assert.match(desk.notes()[0]!.text, /The agent was not woken: its project folder changed since its last turn/)
+    await desk.personTurn('Go on here.')
+    await desk.start('after')
+    desk.end('after')
+    await until(() => desk.noticeTurns().length === 1, 15_000, 'a wake again after the person wrote')
+  })
+}
 
 test('jobs that end together make one notice', async (t) => {
   const desk = await rig(t)

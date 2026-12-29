@@ -119,6 +119,10 @@ before sending. A browser with Start work alone can send only if the copy
 leaves approvals to the person. A copy that inherited elevated permissions
 needs its message sent on the desk.
 
+A source whose project folder is another one now is refused before anything is
+copied, with the same words as a reply there. The key is free: the same request
+goes through once the folder has been opened again on the desk.
+
 - `{"id":"agent:copy"}` confirms the reply and names the copy to open using
   `workspace/thread/read`. The native fork keeps the history, folder, model
   and permissions of the source. The original stays where it was.

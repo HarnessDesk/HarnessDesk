@@ -3419,7 +3419,9 @@ ordinary conversations, and those of a folder inside it in the same checkout,
 then carry on in the folder there now and take a reply, without a restart. No
 other way of opening it does this. What they had been allowed to do stays with
 the folder before: an *Always*, a conversation's own *Allow*, other folders a
-limit let them write under it, and replies still queued, which wait for you. A
+limit let them write under it, and replies still queued, which wait for you.
+Where the agent holds on to the session it was told *Always* in, the first reply
+waits for it to end, about a minute, or says to try again. A
 turn from before reads as it did and offers no Undo or Review. A Team's and a
 seat's conversations, one with a worktree of its own and one that is working
 stay as they were.
@@ -3428,7 +3430,8 @@ Before a reply goes in — sent, queued, added to a running turn,
 sent from a phone or a task the command line continues — the desk reads the
 saved folder, again once an agent that was not running is open, and refuses only when it finds another one there. With no saved
 identity, a disk that does not answer or a folder it cannot read, the reply goes
-as before. A refused message keeps its words.
+as before. A refused message keeps its words. A copy with no other folder of its
+own is refused the same way.
 The page also lists the project's checks. Flows and Triggers live in the
 Flows destination, beside Teams in the left column; workspace preferences
 do not read either catalogue.

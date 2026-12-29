@@ -207,6 +207,8 @@ test('unconfirmed allocation recovery is explicit, durable, and never replays th
   await halt(h)
   h = await start({}, stateDir)
   const reopened = new FakeRuntime({ id: target.info.id })
+  // As any agent, it never gives out an id again: the unconfirmed chat keeps its own.
+  reopened.reserveSessionIds(target.sessions.size)
   h.host.register(reopened)
   await assert.rejects(h.host.call('session/switchAgent', request), /abandoned/)
   await h.host.call('session/resume', source)

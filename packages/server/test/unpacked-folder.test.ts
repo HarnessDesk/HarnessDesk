@@ -127,7 +127,7 @@ for (const [name, unpack] of Object.entries(WAYS)) {
     assert.equal(row.folderGone, false)
     assert.equal(row.folderReplaced, undefined)
     assert.equal(row.folderSince, undefined, 'its turns are still of this folder')
-    await until(() => state.state.workspaces.find(one => one.path === chat.path)!.folderIdentity === after || null, 'the earlier birth to be saved with the project')
+    await until(() => state.state.workspaces.find(one => one.path === chat.path)!.folderIdentity === after || null, 'the earlier birth to be saved with the project', 15_000)
     await until(async () => (await readFile(join(state.directory, 'state.json'), 'utf8')).includes(after) || null, 'the project to be written')
 
     await chat.host.call('workspace/open', { path: chat.path })

@@ -46,7 +46,7 @@ import type { RunsFor } from '../still-running.js'
 import { WorktreeStaysAway } from '../worktree-gone.js'
 import { grantedSession } from '../grants/settings.js'
 import { otherFolderIdentity } from '../folder-identity.js'
-import { assertAbsoluteCwd, changedWorkspaceFolder, CONFINE_DEADLINE_MS, readWorkspaceFolder, sameWorkspaceFolder, workspaceActionPath } from '../workspace.js'
+import { assertAbsoluteCwd, changedWorkspaceFolder, CONFINE_DEADLINE_MS, measureWorkspaceFolder, readWorkspaceFolder, sameWorkspaceFolder, workspaceActionPath } from '../workspace.js'
 import type { HostContext, MethodsUnder } from './context.js'
 import { checkOption } from './runtimes.js'
 import { queueTurn, stopAsPerson, stopTask } from './turns.js'
@@ -547,6 +547,19 @@ const inSavedFolder = async (ctx: HostContext, runtime: RuntimeId, id: SessionId
     && !(saved.identity && now.identity && otherFolderIdentity(saved.identity, now.identity)), () => false)
 }
 
+/**
+ * A copy without another folder of its own goes on in its source's: refused where that is no longer the folder the
+ * source worked in, or the copy would hold the earlier folder's turns with nothing to say they are not this one's.
+ */
+const assertForkFolder = async (ctx: HostContext, runtime: RuntimeId, id: SessionId, cwd: string | undefined): Promise<void> => {
+  const saved = ctx.sessionIndex.folder(runtime, id)?.binding
+  if (!saved?.identity) return
+  const read = await measureWorkspaceFolder(cwd ?? saved.path)
+  // One that is gone or does not answer is said as that where the copy is made.
+  if (read.settled !== 'value' || (read.value.path !== saved.path && cwd !== undefined)) return
+  if (read.value.path !== saved.path || (read.value.identity && otherFolderIdentity(saved.identity, read.value.identity))) throw changedWorkspaceFolder()
+}
+
 const forkFrom = async (ctx: HostContext, params: HostParams<'session/fork'>, effectStarted?: EffectStarted): Promise<Session> => {
   if (ctx.briefs.readOnly(params.runtime, params.sessionId)) throw new Error('Start a new conversation to work outside this read-only conversation.')
   assertAbsoluteCwd(params.options)
@@ -569,6 +582,7 @@ const forkFrom = async (ctx: HostContext, params: HostParams<'session/fork'>, ef
   // A fork is a new conversation that would otherwise run without what its source is held to. A source whose limits cannot be read
   // yet is refused here, before the agent is asked to copy it: a copy refused afterwards is still there, in the agent's own history.
   if (ctx.grants.view({ runtime: runtime.info.id, sessionId: makeSessionId(params.sessionId) }).pending) throw new Error(unplacedHelper('fork'))
+  await assertForkFolder(ctx, runtime.info.id, makeSessionId(params.sessionId), options.cwd)
   effectStarted?.()
   const live = await runtime.forkSession(makeSessionId(params.sessionId), {
     ...options,

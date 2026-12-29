@@ -218,6 +218,7 @@ import {
   type Intent,
   type TeamActor,
   type TeamState,
+  fromEarlierFolder,
   type Turn,
   type UserContent,
   type Unsubscribe,
@@ -11213,24 +11214,44 @@ export class Host {
    */
   async #bringAlong(root: WorkspaceFolderBinding): Promise<void> {
     const saved = this.#sessionIndex.foldersUnder(root.path)
-    const paths = [...new Set(saved.map(one => one.path))]
-    const top = await gitOps.topLevel(root.path)
-    const there = new Map<string, WorkspaceFolderBinding>()
-    await Promise.all(paths.map(async path => {
-      const read = await measureWorkspaceFolder(path)
+    const read = new Map<string, WorkspaceFolderBinding>()
+    await Promise.all([...new Set(saved.map(one => one.path))].map(async path => {
+      const now = await measureWorkspaceFolder(path)
       // Gone, unreadable or reached through a link now: not this folder.
-      if (read.settled !== 'value' || read.value.path !== path || !read.value.identity) return
-      if (path !== root.path && await gitOps.topLevel(path) !== top) return
-      there.set(path, read.value)
-      await this.#sessionIndexRepos.refreshMissing(path, read.value)
+      if (now.settled !== 'value' || now.value.path !== path || !now.value.identity) return
+      read.set(path, now.value)
+      // The list may still hold an earlier reading; where it holds this one, nothing is asked.
+      if (this.#sessionIndex.repo(path)) await this.#sessionIndexRepos.refreshMissing(path, now.value)
+    }))
+    const replaced = saved.filter(one => {
+      const now = read.get(one.path)?.identity
+      return now && otherFolderIdentity(one.identity, now)
+    })
+    if (replaced.length === 0) return
+    const there = new Map<string, WorkspaceFolderBinding>()
+    const paths = [...new Set(replaced.map(one => one.path))]
+    const top = paths.some(path => path !== root.path) ? await gitOps.topLevel(root.path) : null
+    await Promise.all(paths.map(async path => {
+      if (path === root.path || await gitOps.topLevel(path) === top) there.set(path, read.get(path)!)
+    }))
+    const coming = replaced.flatMap(one => {
+      const now = there.get(one.path)?.identity
+      return now && this.#comesAlong(one.runtime, one.id) ? [{ ...one, identity: now }] : []
+    })
+    // Its own Allow was a yes for the folder before: it asks again. Saved first, like the end of its walkthrough, so that
+    // a desk that stops halfway leaves a chat that asks and still has to be opened again, never one that has both.
+    await Promise.all(coming.map(async ({ runtime, id }) => {
+      const picks = this.#lastPicks.of(runtime, id)
+      if (picks?.picks[HOST_APPROVALS_OPTION_ID] === 'allow') await this.#lastPicks.set(runtime, id, withApprovalsPick(picks, 'ask'))
+      await this.#walkthroughs.forget({ runtime, sessionId: id })
     }))
     // Read once more, with nothing awaited between this and the saving: a folder swapped meanwhile takes nothing along.
     try { await Promise.all([root, ...there.values()].map(folder => readWorkspaceFolder(folder.path, folder))) }
     catch { return }
-    const along = saved.flatMap(one => {
-      const now = there.get(one.path)?.identity
-      return now && otherFolderIdentity(one.identity, now) && this.#comesAlong(one.runtime, one.id) ? [{ ...one, identity: now }] : []
-    })
+    const along = coming.filter(one => this.#comesAlong(one.runtime, one.id))
+    const askAgain = (record: SessionRecord): void => {
+      if (record.restedOptions?.[HOST_APPROVALS_OPTION_ID] === 'allow') record.restedOptions = { ...record.restedOptions, [HOST_APPROVALS_OPTION_ID]: 'ask' }
+    }
     const closing: Promise<void>[] = []
     const conversations = this.#sessionIndex.conversations
     for (const { runtime, id, path, identity } of along) {
@@ -11251,26 +11272,25 @@ export class Host {
         this.registry.holdBehind(record, () => true, 'The folder changed after this was queued.', true)
         this.#pushQueue(record)
       }
-      // Its agent's session ends, as an idle one's does, and with it whatever it was told to allow from then on.
-      const live = record?.live
-      if (record && live) closing.push(this.#trackHandleRelease(recordKey(record), live, () => {
+      // Its agent's session ends, as an idle one's does, and with it whatever it was told to allow from then on. One let go
+      // just before may still be loaded there, so the next open is told to be a new session whether or not one is open here.
+      this.#runtimes.get(runtime)?.openAfresh?.(id)
+      if (!record) continue
+      askAgain(record)
+      const live = record.live
+      if (live) closing.push(this.#trackHandleRelease(recordKey(record), live, () => {
         this.#holdPicks(record, live)
+        askAgain(record)
         return this.#letGo(runtime, id, live)
       }))
     }
     this.#sessionIndex.moveToFolder(along)
-    await Promise.all(closing)
+    // Before the sessions have ended: a reply can come to one while another is still ending.
     for (const { runtime, id, path, identity } of along) {
       const record = this.registry.get(runtime, id)
-      if (record) {
-        record.session = { ...record.session, folderBinding: { path, identity }, folderSince: this.#sessionIndex.folderSince(runtime, id), git: null }
-        if (record.restedOptions?.[HOST_APPROVALS_OPTION_ID] === 'allow') record.restedOptions = { ...record.restedOptions, [HOST_APPROVALS_OPTION_ID]: 'ask' }
-      }
-      // Its own Allow was a yes for the folder before: it asks again.
-      const picks = this.#lastPicks.of(runtime, id)
-      if (picks?.picks[HOST_APPROVALS_OPTION_ID] === 'allow') await this.#lastPicks.set(runtime, id, withApprovalsPick(picks, 'ask'))
-      await this.#walkthroughs.forget({ runtime, sessionId: id })
+      if (record) record.session = { ...record.session, folderBinding: { path, identity }, folderSince: this.#sessionIndex.folderSince(runtime, id), git: null }
     }
+    await Promise.all(closing)
   }
 
   /** Whether an ordinary conversation can be taken to another folder now: not a Seat or a consult, and not at work. */
@@ -11279,9 +11299,8 @@ export class Host {
     const record = this.registry.get(runtime, id)
     if (!record) return true
     if (this.#conversationWorking(record) || this.#dispatching.has(recordKey(record))) return false
-    // Its session is ended to take it along, so it has to be one that can be opened again here: its agent's, and not a
-    // chat that changed agents, whose ended session the desk cannot yet open again without a restart.
-    return !record.live || Boolean(this.#runtimes.get(runtime)?.info.capabilities.resume) && !this.#sessionIndex.conversations.contains(runtime, id)
+    // Its session is ended to take it along, so its agent has to be able to open it again.
+    return !record.live || Boolean(this.#runtimes.get(runtime)?.info.capabilities.resume)
   }
 
   async #openWorkspace(path: string, expected?: HostParams<'workspace/open'>['expectedFolder'], listed = false, restore = false, chosen = false) {
@@ -13979,6 +13998,8 @@ export class Host {
     if (this.#carryOn.live(runtime, sessionId)) return quiet('a continuation waits on you here')
     if (record.queue.status === 'paused') return quiet('its message queue is paused')
     const last = record.session.turns.at(-1)
+    const ran = last ?? record.lastRan
+    if (ran && fromEarlierFolder(this.#sessionIndex.folderSince(at.runtime, at.sessionId), ran)) return quiet('its project folder changed since its last turn')
     if (last?.status === 'interrupted') return quiet('you stopped its last turn')
     if (last?.status === 'failed') return quiet('its last turn failed')
     // A conversation the desk rested after it went quiet reopens on the next send; one never opened since the desk started waits.
@@ -16699,6 +16720,8 @@ export class Host {
       reservation = null
       this.#descriptorOwners.set(generation, new WeakRef(record))
       this.#flushSessionIndex(record.runtime, session.id)
+      const last = session.turns.at(-1)
+      if (last) record.lastRan = { startedAt: last.startedAt, completedAt: last.completedAt }
       record.session = { ...session, turns: [], itemsLoaded: false }
       this.#durableTranscriptBases.delete(record)
       this.#transcripts.unbindBase(session, generation)
