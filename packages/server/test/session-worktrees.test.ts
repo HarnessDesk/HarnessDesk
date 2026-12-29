@@ -733,7 +733,7 @@ describe('conversation-owned worktrees', { concurrency: 4 }, () => {
     await writeFile(join(repo, '.git', 'info', 'attributes'), 'tracked.txt filter=picky\n')
     for (const [key, value] of [['clean', 'cat'], ['smudge', 'test -f .git && cat'], ['required', 'true']] as const) git(repo, 'config', `filter.picky.${key}`, value)
     await host.call('workspace/open', { path: repo })
-    await assert.rejects(host.call('worktree/bringHome', { path: tree.path }), /was put back from its branch/)
+    await assert.rejects(host.call('worktree/bringHome', { path: tree.path }), /so the worktree stays as it was/)
     assert.equal(await readFile(await markOf(tree.path), 'utf8'), names)
     await writeFile(join(tree.path, '.env'), 'own value')
     for (const one of [pointer, second]) await host.call('session/archive', { ...one, archived: true })

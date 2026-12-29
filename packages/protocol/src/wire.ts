@@ -2496,7 +2496,7 @@ export interface HostMethods {
     params: Record<string, never>
     result: readonly { readonly path: string; readonly usedBy: readonly KeptWorktreeUser[] }[]
   }
-  /** The kept worktrees whose folder could not be put back at `path`, and where each stands. */
+  /** The conversations' worktrees whose folder could not be put back at `path`, and where each stands. */
   'session/worktreesAside': {
     params: Record<string, never>
     result: readonly { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly title: string | null; readonly path: string; readonly folder: string }[]
@@ -3112,18 +3112,19 @@ export interface HostMethods {
    * and not while a conversation in it is working. Refused — with the same list `worktree/remove` refuses on — while
    * anything there is uncommitted, or a file is only partly in Git and
    * `partlyInGit` is not the `id` that `worktree/changes` gave for it, and refused in git's own words when the
-   * main tree will not take the switch; the worktree is then put back from its
-   * branch, the refusal naming what git ignored there, or, when git will not
-   * allow even that, the refusal says the folder is gone.
+   * main tree will not take the switch; the worktree is then as it was, with
+   * what git ignores there. Where something else has taken its place
+   * meanwhile, the refusal says where the folder stands.
    *
    * `from` is the branch the main checkout was on, so the interface can say
    * what was left behind. `root` is the main checkout itself. `warning` is
    * what git reported after a switch it did make: a failing post-checkout
-   * hook exits non-zero once the branch is already out.
+   * hook exits non-zero once the branch is already out. `stays` is set when the
+   * worktree is still there after the switch, on no branch, and `warning` says why.
    */
   'worktree/bringHome': {
     params: { readonly path: string; readonly partlyInGit?: string }
-    result: { readonly branch: string; readonly from: string | null; readonly root: string; readonly warning?: string }
+    result: { readonly branch: string; readonly from: string | null; readonly root: string; readonly warning?: string; readonly stays?: true }
   }
   /** Where the worktree's work stands against the branch it merges into. Only for a worktree HarnessDesk made. */
   'worktree/mergeState': { params: { readonly path: string }; result: WorktreeMergeState }

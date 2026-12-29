@@ -1078,6 +1078,18 @@ describe('bringing a worktree back', () => {
     expect(store.getSnapshot().notices.map((notice) => notice.message)).toContain(warning)
   })
 
+  it('does not say the folder is gone when it stays', async () => {
+    await openIn(TREE)
+    const warning = `repo is on harnessdesk/parser-fix, but its worktree stays at ${TREE}, on no branch. Something was saved there meanwhile: notes.md.`
+    answers['worktree/bringHome'] = { branch: 'harnessdesk/parser-fix', from: 'main', root: REPO.path, warning, stays: true }
+
+    expect(await store.bringWorktreeHome(TREE)).toBeNull()
+
+    const said = store.getSnapshot().notices.map((notice) => notice.message)
+    expect(said).toContain('repo switched from main to harnessdesk/parser-fix.')
+    expect(said).toContain(warning)
+  })
+
   it('moves nothing after a refusal when the worktree list cannot be read again', async () => {
     await openIn(TREE)
     answers['worktree/list'] = [LISTED.main, LISTED.tree]

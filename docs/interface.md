@@ -1747,13 +1747,17 @@ If the incoming branch would overwrite a file Git does not track in the main che
 the dialog names the file and leaves both checkouts in place. Both checkouts
 also stay in place if Git cannot finish checking the incoming paths.
 The same goes for uncommitted changes in the main checkout to a file the branch changed
-too, conflicts still to settle there, a Git command that is at work or stopped half way,
+too, a merge, cherry-pick, revert or rebase that is not finished there, a Git command
+that is at work or stopped half way,
 and a branch that is checked out somewhere else as well: all of it is asked before the
-worktree goes, and once more right before its folder does.
-If the switch still fails after the worktree has been removed, its message says why. The
-worktree is put back from its branch, and the message names what git ignored there
-— and on the rare occasion git will not allow even that, the message says the
-folder is gone and the branch kept, and what lived in it closes. A switch git
+worktree goes, and once more right before the switch.
+The worktree's folder is only set aside until the main checkout is on the branch. If the
+switch still fails, the message says why and the worktree is as it was, with
+everything git ignores there. If the app is ended in the middle, the
+next start puts the folder back, or says where it stands when something else has
+taken its place. If something is saved in the folder during the switch, the
+branch is in the main checkout, the worktree stays on no branch, and a warning
+names what was saved. A switch git
 reports as failed after making it (a failing post-checkout hook) completes, and
 git's words come up as a warning. The conversation cannot follow its folder, so
 a draft opens in the main checkout carrying it as a hand-off.

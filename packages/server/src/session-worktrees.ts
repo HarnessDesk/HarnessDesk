@@ -364,11 +364,11 @@ export class SessionWorktrees {
     return { warning: error instanceof Error ? error.message : String(error), ...(error instanceof WorktreeAsideError ? { aside: error.folder } : {}) }
   }
 
-  /** The kept worktrees whose folder stands under another name (`session/worktreesAside`). */
+  /** The worktrees whose folder stands under another name, a conversation's in use as well as a kept one (`session/worktreesAside`). */
   async aside(): Promise<HostResult<'session/worktreesAside'>> {
     const found = new Map<string, HostResult<'session/worktreesAside'>[number]>()
     for (const row of this.index.storageWorktrees()) {
-      if (row.state !== 'kept' || found.has(row.path)) continue
+      if (row.state === 'removed' || found.has(row.path)) continue
       const folder = await setAsideOf(row.path)
       if (folder) found.set(row.path, { runtime: row.runtime, sessionId: row.id, title: row.title, path: row.path, folder })
     }
