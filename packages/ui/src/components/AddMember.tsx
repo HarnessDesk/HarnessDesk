@@ -8,7 +8,7 @@ import { isRecord, RECORD_REASON } from '../lib/team-record'
 import { useSnapshot, useStore } from '../state/context'
 import { RuntimeMark } from './RuntimeBrandIcons'
 import { AgentIcon } from './Icons'
-import { TeamSeatControls } from './FlowStart'
+import { TeamSeatControls, useSeatStarts } from './FlowStart'
 import styles from './AddMember.module.css'
 
 /** Goal membership has one door: seat an Agent and persist its Seat before its order. */
@@ -70,6 +70,11 @@ const MemberPicker = ({ room, root, onClose }: AddMemberProps) => {
     setPlans(null)
     setRefresh(value => value + 1)
   }
+  // The seat opens on what its button names: the agent picked here, else the one the plan would take.
+  const shown = configured ?? automatic?.seat
+  const bare = shown && !shown.model && !shown.effort ? shown.runtime : undefined
+  const start = useSeatStarts(root, bare ? [bare] : [])[bare ?? '']
+  useEffect(() => () => store.forgetSeatStarts(), [store])
   const seat = async (): Promise<void> => {
     if (!goal || !roster || !selected?.digest || busy || record) return
     // A late plan can offer a different default, or a new roster can reuse the submitted ID.
@@ -77,11 +82,8 @@ const MemberPicker = ({ room, root, onClose }: AddMemberProps) => {
     setRosterAtSubmit(roster)
     setProblem(null)
     try {
-      // The seat opens on what its button names: the agent picked here, else the one the plan would take.
-      const shown = configured ?? automatic?.seat
-      const starts = shown && !shown.model ? await store.startsFor([shown.runtime], root) : {}
       await store.seatGoal({ goal: room, agent: selected.id, expected: { path: selected.path, origin: selected.origin, digest: selected.digest },
-        ...(configured ? { seats: [configured] } : {}), ...(Object.keys(starts).length ? { starts } : {}) })
+        ...(configured ? { seats: [configured] } : {}), ...(shown && start ? { starts: { [shown.runtime]: start } } : {}) })
       onClose()
     } catch (error) {
       setProblem(error instanceof Error ? error.message : 'The Goal would not seat that Agent.')
@@ -144,7 +146,7 @@ const MemberPicker = ({ room, root, onClose }: AddMemberProps) => {
           )}
         </div>
         {selected && <Rows><Row layout="aligned-control" title="Seat setup" control={<TeamSeatControls key={selected.id} manual label={agentName(selected)} root={root}
-          seat={configured} automaticSeat={automatic?.seat}
+          seat={configured} start={start} automaticSeat={automatic?.seat}
           automaticName={automatic ? markFor(automatic, snapshot.runtimes).presentation.name : null}
           disabled={busy || record} onChange={seat => { setPicked(selected); setConfigured(seat); setProblem(null) }} />} /></Rows>}
         {problem ? <ActionError>{problem}</ActionError> : null}

@@ -650,16 +650,11 @@ it('reads the Team start model, note and actual effort from a fresh probe', asyn
   const effort: ConfigOption = { id: 'thinking', label: 'Effort', category: 'thought_level', type: 'select', currentValue: 'max', recommendedValue: 'medium',
     choices: [{ value: 'medium', label: 'Medium' }, { value: 'max', label: 'Max' }] }
   const request = vi.spyOn(store.transport, 'request').mockResolvedValue([model, effort] as never)
-  request.mockImplementation((async (_method: HostMethodName, params: { values?: Record<string, unknown> }) =>
-    [model, { ...effort, currentValue: params.values?.['thinking'] ?? 'max' }]) as never)
-  // The effort a new conversation starts on, which the agent recommends over what its configuration holds (#2979).
-  expect(await store.startModelFor(runtime, '/project')).toEqual({ model: 'current', note: 'Current note.', effort: 'medium', effortLabel: 'Medium' })
+  expect(await store.startModelFor(runtime, '/project')).toEqual({ model: 'current', note: 'Current note.', effortLabel: 'Max' })
   // A fresh read never inherits the composer's or Settings' shared draft picks.
   expect(request).toHaveBeenCalledWith('runtime/sessionDefaults', { runtime, cwd: '/project', fresh: true })
-  // Reading it saved nothing: a seat's button is not a choice the person made.
-  expect(request.mock.calls.every(([method]) => method === 'runtime/sessionDefaults')).toBe(true)
   request.mockResolvedValue([{ ...model, choices: [{ value: 'current', label: 'Current model' }] }] as never)
-  expect(await store.startModelFor(runtime, '/project')).toEqual({ model: 'current', note: null, effort: null, effortLabel: null })
+  expect(await store.startModelFor(runtime, '/project')).toEqual({ model: 'current', note: null, effortLabel: null })
 })
 
 it('shares one start-model read across Seats on the same agent and folder (#2524)', async () => {
@@ -672,7 +667,7 @@ it('shares one start-model read across Seats on the same agent and folder (#2524
   expect(request).toHaveBeenCalledTimes(1)
   answer([model] as never)
   expect(await Promise.all([first, second])).toEqual([
-    { model: 'current', note: null, effort: null, effortLabel: null }, { model: 'current', note: null, effort: null, effortLabel: null },
+    { model: 'current', note: null, effortLabel: null }, { model: 'current', note: null, effortLabel: null },
   ])
   // Once answered, a later read asks again: the agent's configuration may have changed.
   request.mockResolvedValue([model] as never)

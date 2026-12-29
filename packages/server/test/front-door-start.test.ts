@@ -321,38 +321,49 @@ test('durability failure closes provisional seat', async () => {
   assert.deepEqual(steps, ['open holds s1', 'hold s1 read', 'record s1', 'retire s1'])
 })
 
-/** `HoldFake` with an effort control, so a start's effort can be read back off the Seat it opened. */
+/** `HoldFake` with an effort control, and the ways an agent can fail to take what nobody chose. */
 class EffortSession extends HoldSession {
   effort = 'max'
+  control = 'effort'
 
   override options() {
     return [...super.options(), {
-      type: 'select' as const, id: 'effort', category: 'thought_level' as const, label: 'Effort', currentValue: this.effort,
+      type: 'select' as const, id: this.control, category: 'thought_level' as const, label: 'Effort', currentValue: this.effort,
       choices: ['low', 'max'].map((value) => ({ value, label: value })),
     }]
   }
 
   override async setOption(id: string, value: OptionValue): Promise<void> {
-    if (id === 'effort') this.effort = String(value)
+    if (id === this.control) this.effort = String(value)
     else await super.setOption(id, value)
   }
 }
 
 class EffortFake extends HoldFake {
+  /** The name the agent gives its effort control. */
+  control = 'effort'
+  /** A model it lists and then will not open a conversation on. */
+  wontOpen: string | null = null
+  /** Asked what a new conversation would offer, it never answers. */
+  silentOptions = false
+
   override async defaultSessionOptions(cwd?: string, values: Readonly<Record<string, OptionValue>> = {}) {
-    const { effort, ...others } = values
+    if (this.silentOptions) return new Promise<never>(() => {})
+    const { [this.control]: effort, ...others } = values
     return [...await super.defaultSessionOptions(cwd, others), {
-      type: 'select' as const, id: 'effort', category: 'thought_level' as const, label: 'Effort', currentValue: String(effort ?? 'max'),
+      type: 'select' as const, id: this.control, category: 'thought_level' as const, label: 'Effort', currentValue: String(effort ?? 'max'),
       choices: ['low', 'max'].map((value) => ({ value, label: value })),
     }]
   }
 
   override async createSession(options: SessionOptions) {
     this.createOptions.push(options)
+    if (this.wontOpen !== null && options.model === this.wontOpen) throw new Error(`${this.wontOpen} is not available to this account`)
     const id = sessionId(`effort-session-${this.createOptions.length}`)
     const model = options.model ?? 'fake-1'
     const session = new EffortSession(this, id, { cwd: options.cwd, model }, { model, tone: 'plain', uppercase: false }, this)
-    session.effort = String(options.options?.['effort'] ?? 'max')
+    session.control = this.control
+    session.effort = String(options.options?.[this.control] ?? 'max')
     this.sessions.set(String(id), session)
     this.minted.set(String(id), options.cwd)
     this.held.push(session)
@@ -361,15 +372,22 @@ class EffortFake extends HoldFake {
   }
 }
 
-const chosen = async (t: TestContext, source: string) => {
+const STARTS = { holdfake: { model: 'fake-2', effort: 'low' } }
+
+/** A front-door dry run that was told `starts`, then Start. */
+const chosen = async (
+  t: TestContext, source: string,
+  given: { readonly starts?: Readonly<Record<string, { model: string; effort?: string }>>; readonly agent?: Partial<Pick<EffortFake, 'control' | 'wontOpen' | 'silentOptions'>>; readonly deadline?: number } = {},
+) => {
   const stateDir = tempDir('hd-front-door-starts-state-')
   const host = new Host({
     logger: silent,
     state: new StateStore(join(stateDir, 'state.json')),
     builtinAgents: tempDir('hd-front-door-starts-builtins-'),
     catalogRefreshMs: 0,
+    ...(given.deadline ? { seatReadDeadlineMs: given.deadline } : {}),
   })
-  const holds = new EffortFake()
+  const holds = Object.assign(new EffortFake(), given.agent)
   host.register(holds)
   await host.start()
   t.after(() => host.dispose())
@@ -377,33 +395,64 @@ const chosen = async (t: TestContext, source: string) => {
   await host.call('workspace/open', { path: work })
   await mkdir(join(stateDir, 'agents', 'reviewer'), { recursive: true })
   await writeFile(join(stateDir, 'agents', 'reviewer', 'AGENT.md'), '---\nname: Reviewer\nceiling: read\nanswers: [done]\nprefer: [holdfake]\n---\nRead the diff.\n', 'utf8')
-  const starts = { holdfake: { model: 'fake-2', effort: 'low' } }
+  const starts = given.starts ?? STARTS
   const preview = (await host.call('authoring/start/preview', { context: { kind: 'project', root: work }, source, vars: {}, starts })) as FrontDoorPreview
   assert.ok(preview.flow.token, JSON.stringify(preview.flow.problems))
   const run = (await host.call('flow/start-goal', { root: work, source, token: preview.flow.token, sentence: preview.sentence })) as FlowExecution
   assert.equal(run.state, 'running', run.reason ?? '')
   const view = (await host.call('goal/read', { goal: run.goal })) as { members: readonly SeatRecord[] }
-  return { holds, preview, starts, seat: view.members[0]?.seat }
+  const plan = preview.flow.seats[0]!.plan
+  const opened = holds.createOptions.at(-1)!
+  return { holds, winner: plan.candidates[plan.winner!]!, opened: { model: opened.model, options: opened.options }, seat: view.members[0]?.seat }
 }
 
 test('a role nobody chose a model for starts on what the dialog said it would', async (t) => {
-  const { holds, preview, starts, seat } = await chosen(t, SHAPE)
-  // The dry run names it, and still says nobody chose it.
-  const winner = preview.flow.seats[0]!.plan.candidates[preview.flow.seats[0]!.plan.winner!]!
+  const { winner, opened, seat } = await chosen(t, SHAPE)
+  // The dry run holds it, and still says nobody chose it.
   assert.deepEqual(winner.seat, { runtime: 'holdfake' })
+  assert.deepEqual({ model: winner.starts?.model, effort: winner.starts?.effort }, { model: 'fake-2', effort: 'low' })
   assert.match(winner.label, /Fake Two/)
-  assert.deepEqual(preview.flow.starts, starts)
-  assert.equal(holds.createOptions[0]?.model, 'fake-2')
-  assert.deepEqual(holds.createOptions[0]?.options, { effort: 'low' })
+  assert.deepEqual(opened, { model: 'fake-2', options: { effort: 'low' } })
   assert.deepEqual(seat, { runtime: 'holdfake', model: 'fake-2', effort: 'low' })
 })
 
 test('a model the Flow names for a role stays as it is', async (t) => {
   const named = SHAPE.replace('grant: read }', 'grant: read, seats: [{ runtime: holdfake, model: fake-1 }] }')
-  const { holds, seat } = await chosen(t, named)
-  assert.equal(holds.createOptions[0]?.model, 'fake-1')
-  assert.deepEqual(holds.createOptions[0]?.options, {})
+  const { opened, seat } = await chosen(t, named)
+  assert.deepEqual(opened, { model: 'fake-1', options: {} })
   assert.deepEqual(seat, { runtime: 'holdfake', model: 'fake-1' })
+})
+
+test('an agent whose effort control has another name opens on the model alone', async (t) => {
+  const { opened, seat } = await chosen(t, SHAPE, { agent: { control: 'thinking_level' } })
+  assert.deepEqual(opened, { model: 'fake-2', options: {} })
+  assert.deepEqual(seat, { runtime: 'holdfake', model: 'fake-2' })
+})
+
+test('an agent slow to say what it offers does not hold up Start for a model nobody chose', async (t) => {
+  const { opened } = await chosen(t, SHAPE, { agent: { silentOptions: true }, deadline: 250 })
+  assert.equal(opened.model, 'fake-2')
+})
+
+test('a role whose Flow names only an effort opens as before', async (t) => {
+  const effortOnly = SHAPE.replace('grant: read }', 'grant: read, seats: [{ runtime: holdfake, effort: low }] }')
+  const { winner, opened, seat } = await chosen(t, effortOnly)
+  assert.equal(winner.starts, undefined)
+  assert.deepEqual(opened, { model: undefined, options: { effort: 'low' } })
+  assert.deepEqual(seat, { runtime: 'holdfake', effort: 'low' })
+})
+
+test('a model the desk cannot check is left out, and the seat opens as before', async (t) => {
+  const { winner, opened, seat } = await chosen(t, SHAPE, { starts: { holdfake: { model: 'gone', effort: 'low' } } })
+  assert.equal(winner.starts, undefined)
+  assert.deepEqual(opened, { model: undefined, options: {} })
+  assert.deepEqual(seat, { runtime: 'holdfake' })
+})
+
+test('a model nobody chose that will not open never keeps the seat shut', async (t) => {
+  const { opened, seat } = await chosen(t, SHAPE, { agent: { wontOpen: 'fake-2' } })
+  assert.deepEqual(opened, { model: undefined, options: {} })
+  assert.deepEqual(seat, { runtime: 'holdfake' })
 })
 
 const BUILD_THEN_REVIEW = `

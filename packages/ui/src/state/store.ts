@@ -182,6 +182,7 @@ import {
   type FlowRun,
   type FlowExecutionSummary,
   type FlowSeat,
+  type SeatStart,
   type SeatStarts,
   type GoalCreateInput,
   type GoalId,
@@ -492,7 +493,7 @@ const FORGOTTEN_FOLDERS_KEPT = 2000
 
 export type UnheldCeilings = 'seat' | 'refuse'
 
-type StartModel = { readonly model: string; readonly note: string | null; readonly effort: string | null; readonly effortLabel: string | null }
+type StartModel = { readonly model: string; readonly note: string | null; readonly effortLabel: string | null }
 
 interface TerminalOpenOptions {
   readonly session?: SessionKey
@@ -545,6 +546,16 @@ const NOT_SENT = 'Your message was not sent.'
 
 /** How long the agent may take to answer a pick, or to say what a new chat would start with. */
 export const PICK_WAIT_MS = 60_000
+
+/** How long a dialog waits to hear what an agent would start a new conversation on, before it leaves that to the agent. */
+export const SEAT_START_WAIT_MS = 4_000
+
+/** Settles when `work` does, or after `ms`, whichever comes first. */
+const settledWithin = (work: Promise<unknown>, ms: number): Promise<void> => new Promise((resolve) => {
+  const done = () => { clearTimeout(timer); resolve() }
+  const timer = setTimeout(done, ms)
+  void work.then(done, done)
+})
 
 class NoAnswer extends Error { constructor() { super('The agent did not answer.') } }
 
@@ -4585,11 +4596,11 @@ export class AppStore {
   }
 
   /**
-   * The model and effort a new conversation on this agent in `cwd` would
-   * start on: the person's last pick, else the agent's own default as it
-   * reports it. A seat nobody chose a model for is shown this and opens on it,
-   * so it is asked the composer's own way (`newSessionDefaultsFor`), never
-   * worked out a second time. The agent's note on that model travels with it.
+   * The model a fresh conversation on this agent in `cwd` starts with when
+   * nothing names one: the agent's own configuration settles it, so it is
+   * read from the agent's new-session defaults (no composer pick applied),
+   * never from the catalogue's default, which that configuration can
+   * override (#2323). The agent's note and current effort travel with it.
    * Null when the agent cannot say.
    */
   startModelFor(runtime: RuntimeId, cwd?: string): Promise<StartModel | null> {
@@ -4611,29 +4622,67 @@ export class AppStore {
   readonly keptTeamDrafts = new Map<string, unknown>()
 
   async #readStartModel(runtime: RuntimeId, cwd?: string): Promise<StartModel | null> {
-    // Asked with the saved picks and remembering nothing, so reading it for a seat changes no one's choices. An agent
-    // that never answers is one that cannot say: a dry run waits on this.
-    const options = await answered(this.newSessionDefaultsFor(runtime, cwd ?? null, { fresh: true, values: this.savedNewSessionDefaults(runtime) })).catch(() => null)
+    // `fresh`: a Composer or Settings pick already applied to the shared draft
+    // is not what a bare Seat starts with, so it must not be read back here.
+    const options = await this.transport.request('runtime/sessionDefaults', { runtime, ...(cwd ? { cwd } : {}), fresh: true }).catch(() => null)
     if (!options) return null
     const option = findOption(options, 'model')
     if (option?.type !== 'select' || typeof option.currentValue !== 'string' || !option.currentValue) return null
     // The note belongs to the selected choice; `description` describes the control.
     const effort = options.find(one => one.category === 'thought_level' && one.type === 'select')
-    const chosen = effort?.type === 'select' && effort.currentValue ? effort.currentValue : null
-    const effortLabel = chosen && effort?.type === 'select' ? selectedChoice(effort)?.label || chosen : null
-    return { model: option.currentValue, note: selectedChoice(option)?.description?.trim() || null, effort: chosen, effortLabel }
+    const effortLabel = effort?.type === 'select' && effort.currentValue
+      ? selectedChoice(effort)?.label || effort.currentValue : null
+    return { model: option.currentValue, note: selectedChoice(option)?.description?.trim() || null, effortLabel }
+  }
+
+  /** What an open dialog has heard each agent would start a new conversation on, one read per agent, folder and picks. */
+  readonly #seatStarts = new Map<string, { readonly runtime: string; readonly cwd: string; value: SeatStart | null; ready: Promise<unknown> }>()
+
+  #seatStartKey(runtime: string, cwd: string): string {
+    return JSON.stringify([runtime, cwd, this.savedNewSessionDefaults(runtime as RuntimeId)])
   }
 
   /**
-   * What seats naming no model on these agents start on in `cwd`, to send with them: exactly what their buttons name
-   * (`startModelFor`). An agent that cannot say is left out, and starts on its own default.
+   * What seats nobody chose a model for on these agents are offered in `cwd`: what a new conversation there would
+   * start on, asked the composer's own way (`newSessionDefaultsFor`) and remembering nothing. One read per agent and
+   * folder while a dialog is open, and another after a new pick. It is waited for a few seconds, once; an agent that
+   * has not said by then, or cannot, is left out, and its seats open as their agent has them.
    */
   async startsFor(runtimes: readonly string[], cwd: string): Promise<SeatStarts> {
     const read = await Promise.all(runtimes.map(async (runtime) => {
-      const start = await this.startModelFor(runtime as RuntimeId, cwd)
-      return start ? [[runtime, { model: start.model, ...(start.effort ? { effort: start.effort } : {}) }] as const] : []
+      const key = this.#seatStartKey(runtime, cwd)
+      let held = this.#seatStarts.get(key)
+      if (!held) {
+        const answer = this.#readSeatStart(runtime as RuntimeId, cwd).catch(() => null)
+        held = { runtime, cwd, value: null, ready: Promise.resolve() }
+        const entry = held
+        entry.ready = settledWithin(answer.then((value) => { entry.value = value }), SEAT_START_WAIT_MS)
+        this.#seatStarts.set(key, entry)
+      }
+      await held.ready
+      return held.value ? [[runtime, held.value] as const] : []
     }))
     return Object.fromEntries(read.flat())
+  }
+
+  /** What has already been heard for `cwd` under the picks as they are, without asking or waiting. */
+  #heardSeatStarts(cwd: string): SeatStarts {
+    return Object.fromEntries([...this.#seatStarts].flatMap(([key, held]) =>
+      held.value && held.cwd === cwd && key === this.#seatStartKey(held.runtime, cwd) ? [[held.runtime, held.value] as const] : []))
+  }
+
+  /** A dialog that offered seats their starts has closed: the next one asks the agents again. */
+  forgetSeatStarts(): void {
+    this.#seatStarts.clear()
+  }
+
+  async #readSeatStart(runtime: RuntimeId, cwd: string): Promise<SeatStart | null> {
+    const options = await this.newSessionDefaultsFor(runtime, cwd, { fresh: true, values: this.savedNewSessionDefaults(runtime) })
+    const model = findOption(options, 'model')
+    if (model?.type !== 'select' || typeof model.currentValue !== 'string' || !model.currentValue) return null
+    // The desk sets a seat's effort on the control of this name; under any other it is left to the agent.
+    const effort = findOption(options, 'effort')
+    return { model: model.currentValue, ...(effort?.type === 'select' && effort.currentValue ? { effort: effort.currentValue } : {}) }
   }
 
   runtimeResources() { return this.transport.request('runtime/resources', {}) }
@@ -10560,37 +10609,29 @@ export class AppStore {
 
   /** Closes the front door. Any preview in flight becomes stale the instant this runs. */
   closeFrontDoor(): void {
-    this.#frontDoorBare.clear()
+    this.forgetSeatStarts()
     this.#frontDoorGen += 1
     this.#patch({ frontDoor: null })
   }
 
-  /** The agents a front door's seats have named no model for, so the next dry run reads them before it asks. */
-  readonly #frontDoorBare = new Set<string>()
-
   /**
-   * One dry run, told what every seat that names no model starts on. Which agents those are is the host's answer, so
-   * the first one that turns up is read and asked about again; the token handed back is for what was then shown.
+   * One dry run, offered what seats nobody chose a model for would start on. Which agents those seats use is the
+   * host's answer, so one not yet read is read and the dry run asked once more; what it then holds is what is shown.
    */
   async #frontDoorDryRun(input: FrontDoorPreviewInput): Promise<FrontDoorPreview> {
-    let starts: SeatStarts = {}
-    const asked = new Set<string>()
-    let wanted: readonly string[] = [...this.#frontDoorBare]
-    for (;;) {
-      // With nothing to read, the dry run is asked for at once.
-      if (wanted.length > 0) {
-        for (const runtime of wanted) asked.add(runtime)
-        starts = { ...starts, ...await this.startsFor(wanted, input.context.root) }
-      }
-      const preview = await this.transport.request('authoring/start/preview', { ...input, ...(Object.keys(starts).length ? { starts } : {}) })
-      wanted = [...new Set(preview.flow.seats.flatMap(({ plan }) => {
-        const seat = plan.winner === null ? undefined : plan.candidates[plan.winner]?.seat
-        return seat && !seat.model ? [seat.runtime] : []
-      }))]
-      for (const runtime of wanted) this.#frontDoorBare.add(runtime)
-      wanted = wanted.filter((runtime) => !asked.has(runtime))
-      if (wanted.length === 0) return preview
-    }
+    const cwd = input.context.root
+    // What this dialog has already heard goes with the first ask, so typing a task reads no agent again.
+    const starts = this.#heardSeatStarts(cwd)
+    const ask = (offered: SeatStarts) => this.transport.request('authoring/start/preview',
+      { ...input, ...(Object.keys(offered).length ? { starts: offered } : {}) })
+    const preview = await ask(starts)
+    const wanted = [...new Set(preview.flow.seats.flatMap(({ plan }) => {
+      const seat = plan.winner === null ? undefined : plan.candidates[plan.winner]?.seat
+      return seat && !seat.model && !seat.effort && !starts[seat.runtime] ? [seat.runtime] : []
+    }))]
+    if (wanted.length === 0) return preview
+    const heard = await this.startsFor(wanted, cwd)
+    return Object.keys(heard).length ? ask({ ...starts, ...heard }) : preview
   }
 
   /**

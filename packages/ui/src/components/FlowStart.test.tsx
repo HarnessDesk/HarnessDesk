@@ -167,12 +167,12 @@ it('lists each step with its agent as a row above the drawing, and the drawing s
   expect(rows.compareDocumentPosition(container.querySelector('[data-slot="flow-graph"]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   expect(container.querySelector('[data-step="writer"] [aria-label="Configure Writes"]')).toBeNull()
   // The drawing is the one every Team page wears: the step and what it may do, never a second copy of its agent.
-  await vi.waitFor(() => expect(container.querySelector('[aria-label="Configure Writes"]')?.textContent).toContain('Gamma · Large model'))
+  await vi.waitFor(() => expect(container.querySelector('[aria-label="Configure Writes"]')?.textContent).toContain('Gamma · Default model'))
   expect(container.querySelector('[data-step="writer"]')?.textContent).toBe('WriterEdit')
   // The independence question's No finds a step's agent by this tag.
   expect(container.querySelector<HTMLElement>('[aria-label="Configure Writes"]')?.dataset.flowRole).toBe('writer')
   expect(container.querySelectorAll('[data-slot="flow-graph"]')).toHaveLength(1)
-  expect(container.querySelector('[aria-label="Configure Writes"]')?.textContent).toContain('Gamma · Large model')
+  expect(container.querySelector('[aria-label="Configure Writes"]')?.textContent).toContain('Gamma · Default model')
   expect(container.textContent).toContain('Builder instructions')
   expect(document.querySelector('[aria-label="Runtime for Writes"]')).toBeNull()
   expect(document.querySelector('[aria-label="Model for Writes"]')).toBeNull()
@@ -270,7 +270,7 @@ it('adds an installed runtime from a seat that requires held access without seat
   expect(onPolicy).not.toHaveBeenCalled()
 })
 
-it('names the agent’s starting model and marks its starting effort as the default', async () => {
+it('says the agent’s own default where the dry run holds no model, and keeps the agent’s note', async () => {
   const policy = TEAM_START_POLICIES['fix-and-review']
   const theStore = store({ entries: [], source: () => '', preview: emptyPreview,
     runtimes: [{ id: 'gamma', presentation: { name: 'Gamma' } } as never] })
@@ -284,13 +284,26 @@ it('names the agent’s starting model and marks its starting effort as the defa
     preview: { ...emptyPreview(), seats: [seat('writer', false)] }, roster: new Map(), vars: {}, onVar: () => {}, onReadingChange: () => {}, onPolicy: () => {},
   }} /></StoreProvider>))
   expect(theStore.startModelFor).toHaveBeenCalledWith('gamma', '/repo')
-  expect(container.querySelector('[aria-label="Configure Writes"]')?.textContent).toBe('Gamma · Sol 2 · Max (default)')
+  // What the agent's configuration says is not what the seat is promised: the button names no model for itself.
+  expect(container.querySelector('[aria-label="Configure Writes"]')?.textContent).toBe('Gamma · Default model')
   await openConfiguration('Writes')
   expect(document.querySelector('[aria-label="Writes configuration"]')?.textContent).toContain(note)
 })
 
-it('names what the dry run holds for a role nobody chose a model for, on one line (#2979)', async () => {
+const held = (role: string, starts: { model: string; effort?: string }): FlowPreviewSeat => {
+  const one = seat(role, false)
+  return { ...one, plan: { ...one.plan, candidates: one.plan.candidates.map(candidate => ({ ...candidate, starts: { ...starts, label: 'Gamma' } })) } }
+}
+
+const writes = async (theStore: AppStore, writer: FlowPreviewSeat, onPolicy: (policy: FlowPolicy) => void = () => {}) => {
   const policy = TEAM_START_POLICIES['fix-and-review']
+  await act(async () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" onChange={() => {}} team={{ flow: policy, template: policy,
+    preview: { ...emptyPreview(), seats: [writer] }, roster: new Map(), vars: {}, onVar: () => {}, onReadingChange: () => {}, onPolicy,
+  }} /></StoreProvider>))
+  return container.querySelector('[aria-label="Configure Writes"]')!
+}
+
+it('names what the dry run holds for a role nobody chose a model for, on one line (#2979)', async () => {
   const theStore = store({ entries: [], source: () => '', preview: emptyPreview,
     runtimes: [{ id: 'gamma', presentation: { name: 'Gamma' } } as never] })
   const long = 'A model with a name long enough to fill the whole button twice over'
@@ -298,13 +311,8 @@ it('names what the dry run holds for a role nobody chose a model for, on one lin
     { id: 'strongest', displayName: 'Strongest', hidden: false, reasoningLevels: [], supportsImages: false },
     { id: 'usual', displayName: long, hidden: false, reasoningLevels: [{ id: 'medium', label: 'Medium' }], supportsImages: false },
   ])
-  // A read made before the person's picks moved: the dry run's own values are what the seat opens on.
-  Object.assign(theStore, { startModelFor: vi.fn().mockResolvedValue({ model: 'strongest', effort: 'max', effortLabel: 'Max', note: 'About the strongest.' }) })
-  await act(async () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" onChange={() => {}} team={{ flow: policy, template: policy,
-    preview: { ...emptyPreview(), starts: { gamma: { model: 'usual', effort: 'medium' } }, seats: [seat('writer', false)] },
-    roster: new Map(), vars: {}, onVar: () => {}, onReadingChange: () => {}, onPolicy: () => {},
-  }} /></StoreProvider>))
-  const button = container.querySelector('[aria-label="Configure Writes"]')!
+  Object.assign(theStore, { startModelFor: vi.fn().mockResolvedValue({ model: 'strongest', effortLabel: 'Max', note: 'About the strongest.' }) })
+  const button = await writes(theStore, held('writer', { model: 'usual', effort: 'medium' }))
   expect(button.textContent).toBe(`Gamma · ${long} · Medium (default)`)
   // The name gives way and the effort does not.
   const [name, effort] = [...button.querySelectorAll('[data-slot="text"]')]
@@ -318,16 +326,24 @@ it('names what the dry run holds for a role nobody chose a model for, on one lin
   expect(document.querySelector('[aria-label="Writes configuration"]')?.textContent).not.toContain('About the strongest.')
 })
 
+it('keeps the model the button named when the person picks another effort (#2979)', async () => {
+  const theStore = store({ entries: [], source: () => '', preview: emptyPreview,
+    runtimes: [{ id: 'gamma', presentation: { name: 'Gamma' } } as never] })
+  vi.mocked(theStore.modelsFor).mockResolvedValue([{ id: 'usual', displayName: 'Usual', hidden: false, supportsImages: false,
+    reasoningLevels: [{ id: 'medium', label: 'Medium' }, { id: 'high', label: 'High' }] }])
+  const onPolicy = vi.fn()
+  await writes(theStore, held('writer', { model: 'usual', effort: 'medium' }), onPolicy)
+  await openConfiguration('Writes')
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Effort for Writes"]')!.click())
+  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find(one => one.textContent === 'High')!.click())
+  expect(onPolicy.mock.calls.at(-1)?.[0].roles.find((role: { id: string }) => role.id === 'writer').seats).toEqual([{ runtime: 'gamma', model: 'usual', effort: 'high' }])
+})
+
 it('does not call an agent’s own default effort a default twice (#2979)', async () => {
-  const policy = TEAM_START_POLICIES['fix-and-review']
   const theStore = store({ entries: [], source: () => '', preview: emptyPreview,
     runtimes: [{ id: 'gamma', presentation: { name: 'Gamma' } } as never] })
   vi.mocked(theStore.modelsFor).mockResolvedValue([{ id: 'usual', displayName: 'Usual', hidden: false, reasoningLevels: [{ id: 'default', label: 'Default' }], supportsImages: false }])
-  await act(async () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" onChange={() => {}} team={{ flow: policy, template: policy,
-    preview: { ...emptyPreview(), starts: { gamma: { model: 'usual', effort: 'default' } }, seats: [seat('writer', false)] },
-    roster: new Map(), vars: {}, onVar: () => {}, onReadingChange: () => {}, onPolicy: () => {},
-  }} /></StoreProvider>))
-  expect(container.querySelector('[aria-label="Configure Writes"]')?.textContent).toBe('Gamma · Usual · Default effort')
+  expect((await writes(theStore, held('writer', { model: 'usual', effort: 'default' }))).textContent).toBe('Gamma · Usual · Default effort')
 })
 
 it('shows pinned model and effort from the automatic winner without making the role explicit', async () => {
@@ -473,7 +489,7 @@ it('shows what Automatic resolves to, or that no agent can run', async () => {
 
   const writes = container.querySelector<HTMLButtonElement>('button[aria-label="Configure Writes"]')!
   const reviews = container.querySelector<HTMLButtonElement>('button[aria-label="Configure Reviews"]')!
-  expect(writes.textContent).toBe('Codex')
+  expect(writes.textContent).toBe('Codex · Default model')
   expect(reviews.textContent).toBe('Nothing can run')
 })
 

@@ -1,3 +1,4 @@
+import type { SeatStart } from './flow-policy.js'
 import type { CeilingLevel, SeatCeiling } from './evidence.js'
 import type { FlowSeat } from './flow.js'
 
@@ -295,6 +296,12 @@ export interface SeatCandidate {
   readonly seat: FlowSeat
   /** How it reads: "Claude · Opus 5 · High". The runtime's name and the runtime's own labels, never the spec. */
   readonly label: string
+  /**
+   * Only on a candidate that names no model and no effort, where the window that asked said what a new conversation
+   * on its agent starts on and this desk can use it: what it will be opened on, and how that reads. A surface names a
+   * model nobody chose only from here.
+   */
+  readonly starts?: SeatStart & { readonly label: string }
   /** The runtime as the desk calls it, even when nothing by that id is added here. */
   readonly runtimeName: string
   /** Would be taken, was passed over, or was never reached because one above it would be taken. */

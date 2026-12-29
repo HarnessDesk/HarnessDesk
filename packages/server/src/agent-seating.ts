@@ -58,13 +58,19 @@ import { renderFlowTemplate, seatSpec } from './flow.js'
  */
 
 /**
- * The seat as it will be opened: one that names no model takes what the window said a new conversation on its agent
- * starts on. An effort the seat names itself stays.
+ * A seat nobody chose a model or an effort for, on what the window said a new conversation on its agent starts on, as
+ * far as this desk can tell it will take: a model its catalogue was read to offer and that is not spent, with the
+ * effort unless the model's own levels leave it out. Otherwise the seat itself. A seat that names either is a choice,
+ * and is never changed.
  */
-export const startingSeat = (seat: FlowSeat, starts: SeatStarts | undefined): FlowSeat => {
+export const startingSeat = (seat: FlowSeat, starts: SeatStarts | undefined, offers: readonly SeatOffer[]): FlowSeat => {
   const start = starts?.[seat.runtime]
-  if (!start || seat.model) return seat
-  return { ...seat, model: start.model, ...(seat.effort || !start.effort ? {} : { effort: start.effort }) }
+  if (!start || seat.model || seat.effort) return seat
+  const offer = offers.find((one) => one.runtime === seat.runtime)
+  if (!offer?.models?.includes(start.model) || offer.spentModels?.includes(start.model)) return seat
+  const levels = offer.modelEfforts?.get(start.model)
+  const effort = start.effort && (start.effort === 'default' || !levels?.length || levels.includes(start.effort)) ? start.effort : undefined
+  return { ...seat, model: start.model, ...(effort ? { effort } : {}) }
 }
 
 /**

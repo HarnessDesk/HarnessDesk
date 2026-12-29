@@ -635,8 +635,6 @@ export interface FlowPreview {
   readonly token: string | null
   readonly attended?: boolean
   readonly overrides?: Readonly<Record<string, { readonly file: readonly FlowSeat[]; readonly run: readonly FlowSeat[] }>>
-  /** What this preview's seats that name no model start on. The token holds it, and the run it starts keeps it. */
-  readonly starts?: SeatStarts
   readonly compiled: CompiledFlow
   readonly seats: readonly FlowPreviewSeat[]
   readonly commands: readonly {
@@ -655,10 +653,13 @@ export interface FlowPreview {
 }
 
 /**
- * By runtime, the model and effort a Seat that names no model starts on: what a new conversation with that agent in
- * the project would start on, as the window that asked resolved it. A Seat that names its model is never changed.
+ * What a new conversation with an agent in the project would start on, as the window that asked resolved it: offered
+ * to a Seat that names no model and no effort, and left out wherever it cannot be used.
  */
-export type SeatStarts = Readonly<Record<string, { readonly model: string; readonly effort?: string }>>
+export type SeatStart = { readonly model: string; readonly effort?: string }
+
+/** By runtime. */
+export type SeatStarts = Readonly<Record<string, SeatStart>>
 
 /** Per-run choices; the flow's own document remains the file's. */
 export interface FlowRunOptions {

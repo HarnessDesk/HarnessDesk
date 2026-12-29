@@ -11,13 +11,18 @@ the rule is the last line of its section.
 
 New Team showed, and started, whatever the agent's own configuration held underneath: a strong model at its highest effort that nobody had chosen there, while a new conversation with the same agent started on the person's last pick (#2979). The button and the seat agreed with each other and both disagreed with the composer, once for every role, out of the person's plan.
 
-- **The composer's question, not a second rule.** The window asks `newSessionDefaultsFor` for the model and effort, with the saved picks, remembering nothing. With nothing saved that is what the agent recommends, never a model the app ranks.
-- **What is shown is what is sent.** The dry run takes those values by agent (`starts`), says them back, and its token holds them; the run keeps them, so a later round and a restart open on them too. A Seat that names a model is never touched.
-- **An automatic Seat stays automatic.** The values are by agent and fill a Seat as it is planned and opened, so its list of agents and its fallbacks are unchanged and the file's text says what it said.
+The first fix filled the value into the seat as it was planned, so everything that judges a choice judged it too, and seats that had always opened were refused: an effort control under another name, a model the catalogue did not list, a slow agent, a Flow that named only an effort.
+
+- **The composer's question, not a second rule.** The window asks `newSessionDefaultsFor` for the model and effort, with the saved picks, remembering nothing: once per agent and folder while the dialog is open, again after a new pick, and waited for a few seconds. With nothing saved that is what the agent recommends, never a model the app ranks.
+- **Offered, never chosen.** The dry run takes the values by agent (`starts`) and plans and checks every seat without them. It notes them beside a candidate that names neither a model nor an effort (`SeatCandidate.starts`), only when the catalogue offers the model, it is not spent, and the effort is one of its levels. The token and the run keep what the winning candidates hold.
+- **What nobody chose never keeps a seat shut.** Opening tries the held model and effort, then the model alone, then the seat as its list has it. Nothing about them enters what a token compares, so a world that moved refuses no start.
+- **What is shown is what is held.** A button names a model nobody chose only from that note, or from the value its own dialog sends with the seat. Otherwise it says **Default model**: the agent's own.
+- **The effort only where the desk can set it.** A seat's effort is set on the control called `effort`. Under another name, none is sent.
+- **An automatic Seat stays automatic,** and a fallback agent opens as before: its list of agents and the file's text are unchanged.
 - **Only the window sends them.** A start from an assistant, the command line or a trigger is unchanged: nobody was shown a value there, and changing what unattended work costs is its own decision.
 - **Rejected:** writing the model into the Run's seat overrides. It pins an automatic Seat to one agent for the life of the run and records a choice the person never made.
 
-**The rule:** where the window names a model for a Seat nobody chose one for, it sends that same value with the request that opens the Seat.
+**The rule:** a value nobody chose is named only where it is held for the seat, and may never be the reason a seat does not open.
 
 ---
 

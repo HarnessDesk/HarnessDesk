@@ -163,44 +163,108 @@ it('carries a confirmed independent role into every later dialog dry run until t
  * default as it reports it — never whatever the agent's configuration holds
  * underneath them (#2979).
  */
-const agentDesk = () => {
+const agentDesk = (given: { readonly effortId?: string; readonly silent?: readonly string[] } = {}) => {
   const offered = ['strongest', 'usual', 'picked'].map(value => ({ value, label: value }))
+  const effortId = given.effortId ?? 'effort'
   const options = (values: Record<string, unknown> = {}): ConfigOption[] => [
     // The agent's configuration holds the strongest model at its highest effort; a new conversation does not start there.
     { id: 'model', label: 'Model', category: 'model', type: 'select', currentValue: String(values['model'] ?? 'strongest'), recommendedValue: 'usual', choices: offered },
-    { id: 'effort', label: 'Effort', category: 'thought_level', type: 'select', currentValue: String(values['effort'] ?? 'max'), recommendedValue: 'medium',
+    { id: effortId, label: 'Effort', category: 'thought_level', type: 'select', currentValue: String(values[effortId] ?? 'max'), recommendedValue: 'medium',
       choices: ['medium', 'high', 'max'].map(value => ({ value, label: value })) },
   ]
   const seat = (role: string, spec: { runtime: string; model?: string }) => ({
     role, index: 0, agent: role, isolate: false, reviews: false,
     plan: { candidates: [{ seat: spec, label: spec.runtime, state: 'taken' }], winner: 0, from: 'prefer', ceiling: null, blocked: null },
   })
-  const asked: FrontDoorPreviewInput[] = []
+  const desk = {
+    asked: [] as FrontDoorPreviewInput[],
+    /** How many times each agent was asked what a new conversation would offer. */
+    reads: {} as Record<string, number>,
+    seats: [seat('writer', { runtime: 'alpha' }), seat('reviewer', { runtime: 'beta', model: 'named' })],
+    seat,
+  }
   vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName, params: unknown) => {
-    if (method === 'runtime/sessionDefaults') return options((params as { values?: Record<string, unknown> }).values)
+    if (method === 'runtime/sessionDefaults') {
+      const { runtime, values } = params as { runtime: string; values?: Record<string, unknown> }
+      desk.reads[runtime] = (desk.reads[runtime] ?? 0) + 1
+      if (given.silent?.includes(runtime)) return new Promise(() => {})
+      return options(values)
+    }
     if (method === 'authoring/start/preview') {
-      asked.push(params as FrontDoorPreviewInput)
-      const preview = previewOf(`t${asked.length}`)
-      return { ...preview, flow: { ...preview.flow, seats: [seat('writer', { runtime: 'alpha' }), seat('reviewer', { runtime: 'beta', model: 'named' })] } }
+      desk.asked.push(params as FrontDoorPreviewInput)
+      const preview = previewOf(`t${desk.asked.length}`)
+      return { ...preview, flow: { ...preview.flow, seats: desk.seats } }
     }
     return {}
   }) as never)
-  return asked
+  return desk
 }
+
+const dryRun = (task = '') => store.previewFrontDoor({ context: CONTEXT, source: 'version: 2\n', vars: { task } })
 
 it.each([
   ['nothing was ever chosen', null, { model: 'usual', effort: 'medium' }],
   ['the person last chose a model', 'picked', { model: 'picked', effort: 'medium' }],
 ] as const)('New Team starts a role nobody chose a model for on what a new conversation would: %s', async (_name, pick, expected) => {
-  const asked = agentDesk()
+  const desk = agentDesk()
   if (pick) await store.setNewSessionDefault(runtimeId('alpha'), 'model', pick)
   store.openFrontDoor(CONTEXT)
 
-  await store.previewFrontDoor({ context: CONTEXT, source: 'version: 2\n', vars: {} })
+  await dryRun()
 
   // Only the agent a seat names no model for is read; the role whose model is named stays as it is.
-  expect(asked.at(-1)?.starts).toEqual({ alpha: expected })
-  expect(store.getSnapshot().frontDoor?.preview?.flow.token).toBe(`t${asked.length}`)
-  // What the seat's button reads is the same value, from the same place.
-  expect(await store.startModelFor(runtimeId('alpha'), '/repo')).toMatchObject({ model: expected.model, effort: expected.effort })
+  expect(desk.asked.at(-1)?.starts).toEqual({ alpha: expected })
+  expect(desk.reads['beta']).toBeUndefined()
+  expect(store.getSnapshot().frontDoor?.preview?.flow.token).toBe(`t${desk.asked.length}`)
+})
+
+it('sends no effort for an agent whose effort control the desk cannot set by name', async () => {
+  const desk = agentDesk({ effortId: 'thinking_level' })
+  store.openFrontDoor(CONTEXT)
+  await dryRun()
+  expect(desk.asked.at(-1)?.starts).toEqual({ alpha: { model: 'usual' } })
+})
+
+it('waits a few seconds for an agent that never answers, once, and not at all for one no seat uses', async () => {
+  vi.useFakeTimers()
+  try {
+    const desk = agentDesk({ silent: ['alpha'] })
+    store.openFrontDoor(CONTEXT)
+    let done = false
+    const settled = async (work: Promise<unknown>, after: number) => {
+      done = false
+      void work.then(() => { done = true })
+      await vi.advanceTimersByTimeAsync(after)
+      return done
+    }
+
+    // The dry run goes ahead without the value: nothing is sent for that agent, and Start has its token.
+    expect(await settled(dryRun(), 8_000)).toBe(true)
+    expect(desk.asked.at(-1)?.starts).toBeUndefined()
+    expect(store.getSnapshot().frontDoor?.preview?.flow.token).toBe(`t${desk.asked.length}`)
+    const asked = desk.reads['alpha']
+
+    expect(await settled(dryRun('a'), 0)).toBe(true)
+    desk.seats = [desk.seat('writer', { runtime: 'gamma' })]
+    expect(await settled(dryRun('ab'), 0)).toBe(true)
+    expect(desk.reads['alpha']).toBe(asked)
+    expect(desk.asked.at(-1)?.starts?.['gamma']).toEqual({ model: 'usual', effort: 'medium' })
+  } finally { vi.useRealTimers() }
+})
+
+it('reads an agent once while the dialog is open, and again after a new pick in the composer', async () => {
+  const desk = agentDesk()
+  store.openFrontDoor(CONTEXT)
+  await dryRun()
+  const first = desk.reads['alpha']
+
+  for (const task of ['F', 'Fi', 'Fix']) await dryRun(task)
+  expect(desk.reads['alpha']).toBe(first)
+  expect(desk.asked.at(-1)?.starts).toEqual({ alpha: { model: 'usual', effort: 'medium' } })
+
+  await store.setNewSessionDefault(runtimeId('alpha'), 'model', 'picked')
+  const picked = desk.reads['alpha']!
+  await dryRun('Fix it')
+  expect(desk.reads['alpha']).toBeGreaterThan(picked)
+  expect(desk.asked.at(-1)?.starts).toEqual({ alpha: { model: 'picked', effort: 'medium' } })
 })

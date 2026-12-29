@@ -32,7 +32,7 @@ import type { FlowCatalog } from './flow-catalog.js'
 import type { PluginFlows } from './plugin-flows.js'
 import type { SeatOptionsProblem } from './seat-options.js'
 import type { CheckRetry, FlowLeadBinding } from './flow-execution.js'
-import { sentenceOf, startingSeat } from './agent-seating.js'
+import { sentenceOf } from './agent-seating.js'
 import { rolesAtPredecessor } from './flow-handed.js'
 import { INDEPENDENT_PROVIDER, independentProviderReason, type FlowIndependenceRuntimes } from './flow-provider.js'
 import { checkGuardNames, compileFlowPolicy, mayCommit, parseFlowPolicy, reviewsIn } from './flow-policy.js'
@@ -156,7 +156,7 @@ export const CHANGED_CHECKOUT = 'The files here that are not committed have chan
 
 interface HeldPreview {
   readonly requireHeld?: true
-  /** What the held seats that name no model start on: see `FlowPreview.starts`. */
+  /** What the winning seats nobody chose a model for are to be opened on; offered to the run, never part of what the token compares. */
   readonly starts?: SeatStarts
   lead?: FlowLeadBinding
   readonly continuation?: { readonly run: string; readonly team: string; readonly cwd: string; readonly pinned?: true }
@@ -221,6 +221,15 @@ const fingerprint = (input: { compiled: CompiledFlow; seats: readonly FlowPrevie
       ceiling: seat.plan.ceiling,
     })),
   })
+
+/** By agent, what the winning candidates hold for the seats nobody chose a model for: see `SeatCandidate.starts`. */
+const startsOf = (seats: readonly FlowPreviewSeat[]): { readonly starts?: SeatStarts } => {
+  const starts = Object.fromEntries(seats.flatMap(({ plan }) => {
+    const winner = plan.winner === null ? undefined : plan.candidates[plan.winner]
+    return winner?.starts ? [[winner.seat.runtime, { model: winner.starts.model, ...(winner.starts.effort ? { effort: winner.starts.effort } : {}) }]] : []
+  }))
+  return Object.keys(starts).length ? { starts } : {}
+}
 
 /** Why an old-format flow's preview carries no start token: the one thing that makes it startable here. */
 export const LEGACY_START = 'This Flow uses the old format, so it cannot start a new Team. Update it from the project’s Flows list first.'
@@ -476,7 +485,7 @@ export class FlowPreviews {
       const independent = [...new Set([...(options.independent ?? []), ...carried])].sort()
       this.#tokens.set(token, {
         ...(options.requireHeld ? { requireHeld: true as const } : {}),
-        ...(options.starts ? { starts: options.starts } : {}),
+        ...startsOf(built.seats),
         root, source: actualSource, vars: structuredClone(actualVars), attended: options.attended !== false, overrides: options.seats ?? {},
         independent: options.independent || savedAnswers?.independent?.length ? independent : null,
         ...(independent.length ? { independentRuntimes: runtimes } : {}),
@@ -499,7 +508,7 @@ export class FlowPreviews {
         })
       }
     }
-    return { ...built, ...(options.attended !== undefined ? { attended: options.attended } : {}), ...(options.starts ? { starts: options.starts } : {}), commands: retryCheck ? [retryCheck.command] : built.commands, problems: [...built.problems, ...warnings], token }
+    return { ...built, ...(options.attended !== undefined ? { attended: options.attended } : {}), commands: retryCheck ? [retryCheck.command] : built.commands, problems: [...built.problems, ...warnings], token }
   }
 
   /**
@@ -847,9 +856,9 @@ export class FlowPreviews {
           }
         }
         const selected = plan.winner === null ? null : plan.candidates[plan.winner]
-        // A seat the window said a model for is already named by it, in its label.
-        if (!plan.blocked && selected && !startingSeat(selected.seat, starts).model && this.#port.seatDefaultLabel) {
-          const label = await this.#port.seatDefaultLabel(selected.seat, cwd)
+        if (!plan.blocked && selected && !selected.seat.model && (selected.starts || this.#port.seatDefaultLabel)) {
+          // A seat the window said a model for reads as that one; only the others ask the agent what it starts on.
+          const label = selected.starts?.label ?? await this.#port.seatDefaultLabel!(selected.seat, cwd)
           if (label) plan = {
             ...plan,
             candidates: plan.candidates.map(candidate => candidate === selected ? { ...candidate, label } : candidate),
@@ -879,7 +888,7 @@ export class FlowPreviews {
           })
         }
         if (!plan.blocked && selected && this.#port.seatOptionsProblem) {
-          const problem = await this.#port.seatOptionsProblem(startingSeat(selected.seat, starts), cwd)
+          const problem = await this.#port.seatOptionsProblem(selected.seat, cwd)
           if (problem) problems.push({ level: 'error', at: `roles.${role.id}.seat[${binding.index}]`, ...problem })
         }
         if (!plan.blocked && plan.winner !== null && this.#port.pluginToolsProblem) {
@@ -1004,7 +1013,7 @@ export class FlowPreviews {
         if (JSON.stringify(fresh) !== JSON.stringify(held.continuation)) return null
       } catch { return null }
     }
-    const fresh = await this.#build(root, source, !held.attended, held.frontDoor !== undefined || held.requireHeld === true, null, held.overrides, held.continuation?.cwd, held.independent === null ? null : new Set(held.independent), held.vars, held.compiled.pluginSource, null, pinnedToCommit(held.frontDoor, held.continuation), held.starts)
+    const fresh = await this.#build(root, source, !held.attended, held.frontDoor !== undefined || held.requireHeld === true, null, held.overrides, held.continuation?.cwd, held.independent === null ? null : new Set(held.independent), held.vars, held.compiled.pluginSource, null, pinnedToCommit(held.frontDoor, held.continuation))
     if (fresh.problems.some((one) => one.level === 'error')) return null
     if (fingerprint({ compiled: fresh.compiled, seats: fresh.seats, commands: fresh.commands }) !== fingerprint(held)) return null
     if (held.frontDoor) {

@@ -16,7 +16,7 @@ import { workspaceFolderAt } from '../lib/chats'
 import { projectNeedsOpening } from '../lib/workspace-recovery'
 import { absentFolder, folderWayBack, takeFolderWayBack, type AbsentFolder } from '../lib/folder-whereabouts'
 import { useSnapshot, useStore } from '../state/context'
-import { FlowPreviewReport, FlowStart, IndependentAnswers, previewAgentName, TeamPlanPending, TeamSeatControls } from './FlowStart'
+import { FlowPreviewReport, FlowStart, IndependentAnswers, previewAgentName, TeamPlanPending, TeamSeatControls, useSeatStarts } from './FlowStart'
 import { TriggerCreate } from './TriggerCreate'
 import { CaretIcon } from './Icons'
 
@@ -83,6 +83,9 @@ const seatFailure = (agent: string, error: unknown): string => {
 
 // A stand-in store (the preview's, a test's) may answer with something else: it keeps nothing.
 const keptDraftsOf = (store: { readonly keptTeamDrafts?: Map<string, unknown> }) => store.keptTeamDrafts instanceof Map ? store.keptTeamDrafts as Map<string, KeptDraft> : undefined
+
+/** The agent of a picked seat that names no model and no effort: the one whose start is held for it. */
+const bareRuntime = (seat: FlowSeat | undefined): string | undefined => seat && !seat.model && !seat.effort ? seat.runtime : undefined
 
 const choiceKey = (entry: Chosen): string => JSON.stringify([entry.kind, entry.origin, entry.id])
 
@@ -215,6 +218,8 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
   const [plainTeam, setPlainTeam] = useState(initialPlain && initialSource === undefined && !goal)
   const [isolated, setIsolated] = useState(false)
   const [selectedAgents, setSelectedAgents] = useState<ReadonlyMap<string, PlainAgentChoice>>(new Map())
+  // What the picked agents' buttons name, and what goes with each seat.
+  const plainStarts = useSeatStarts(root, plainTeam ? [...selectedAgents.values()].flatMap(one => bareRuntime(one.seat) ?? []) : [])
   const [created, setCreated] = useState<GoalView | null>(null)
   const [taskAdded, setTaskAdded] = useState(false)
   // The task's card, and whether a Seat already holds it, so a retry neither adds it again nor hands it twice.
@@ -429,9 +434,10 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
         // setup sampled twice without a word (UX round 12-15).
         const shared = !plugin && firstUse && defaultsPolicy ? sharedAttemptRuntime(defaultsPolicy) : null
         if (shared && defaultsPolicy) {
-          const [models, start] = await Promise.all([store.modelsFor(runtimeId(shared)).catch(() => []), store.startModelFor(runtimeId(shared), root).catch(() => null)])
+          // The first attempt names no model, so it runs what a new conversation would: the other is varied from that.
+          const [models, starts] = await Promise.all([store.modelsFor(runtimeId(shared)).catch(() => []), store.startsFor([shared], root)])
           if (mine !== sequence.current) return
-          defaultsPolicy = varySharedAttempts(defaultsPolicy, models, startingModel(start, models))
+          defaultsPolicy = varySharedAttempts(defaultsPolicy, models, startingModel(starts[shared], models))
         }
         const inputs = learn.flow.compiled.document.format === 'agents' ? learn.flow.compiled.document.flow.inputs : []
         const primary = inputs.find(input => input.id !== 'brief' && (!policy || !boundInputValues(policy).has(input.id)))
@@ -786,9 +792,10 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
         if (done.has(agent)) continue
         try {
           // An agent picked with no model opens on what its button names.
-          const starts = choice.seat && !choice.seat.model ? await store.startsFor([choice.seat.runtime], root) : {}
+          const bare = bareRuntime(choice.seat)
+          const held = bare ? plainStarts[bare] : undefined
           await store.seatGoal({ goal: team.goal.id, agent, expected: choice.expected,
-            ...(choice.seat ? { seats: [choice.seat] } : {}), ...(Object.keys(starts).length ? { starts } : {}), ...(agent === writer && card !== null ? { card } : {}) })
+            ...(choice.seat ? { seats: [choice.seat] } : {}), ...(bare && held ? { starts: { [bare]: held } } : {}), ...(agent === writer && card !== null ? { card } : {}) })
           if (agent === writer) setCardGiven(true)
           done.add(agent)
           setSeated(new Set(done))
@@ -1022,7 +1029,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
                 <Row title={name} control={<Checkbox checked={checked} disabled={starting || !agent.digest} aria-label={`Include ${name}`}
                   onCheckedChange={value => choosePlainAgent(agent, value === true)} />} />
                 {checked && <SubRows label={`Seat setup for ${name}`}><Row layout="aligned-control" title="Seat setup"
-                  control={<TeamSeatControls manual label={name} root={root} seat={choice.seat} automaticName={null} disabled={starting}
+                  control={<TeamSeatControls manual label={name} root={root} seat={choice.seat} start={plainStarts[bareRuntime(choice.seat) ?? '']} automaticName={null} disabled={starting}
                     onChange={seat => configurePlainAgent(agent, seat)} />} /></SubRows>}
               </Fragment>
             })}

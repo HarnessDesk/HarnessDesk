@@ -3863,17 +3863,25 @@ reviews the work — so *have another agent review the work* finds **Write and
 review** without knowing its name. Choosing one replaces the picker with a compact selected
 Flow summary and **Change**. The required inputs and role graph stay visible,
 with each role's runtime, model, effort and instruction choices in **Configure**.
-A role nobody chose a model for starts on what a new conversation with that agent
-in the project would start on, and its button names that model and effort before
-**Start Team**: the last ones you chose for the agent, else the agent's own
-default as it reports it. The effort reads **(default)**, **Model** still says
-**Default model**, and the agent's note on that model shows under it when it
-gives one. A model the Flow's file names, or one you pick here, is what starts.
-The button keeps one line: a long name is cut and the effort stays whole. An
-agent you pick without a model in Just a Team, or in **Seat an Agent in this
-Team**, starts the same way. A Team started from an assistant, the command line
-or a trigger, and **Run again**, leave such a role to the agent's own
-configuration.
+A role nobody chose a model or an effort for starts on what a new conversation
+with that agent in the project would start on: the last ones you chose for the
+agent, else the agent's own default as it reports it. Its button names them
+before **Start Team**, the effort marked **(default)**; **Model** still says
+**Default model**. The dialog asks each agent once while it is open, again after
+you pick something else for it, and waits a few seconds at most. Where it has no
+value to hold, the button reads **Default model**, names no effort, and the role
+starts on the agent's own default. That is what happens when the agent does not
+answer in time or the desk cannot use what it said. A value nobody chose never
+refuses a start: if the agent will not take it, the seat opens without it. An
+effort is sent only to an agent whose effort control the desk can set; others
+take the model alone. A model or an effort the Flow's file names, or one you
+pick here, is what starts, and a role whose file names only an effort is left
+as it is. The agent's note on its configured model shows under **Model** when
+that is what the seat will run. The button keeps one line: a long name is cut
+and the effort stays whole. An agent you pick without a model in Just a Team,
+or in **Seat an Agent in this Team**, is treated the same way. A Team started
+from an assistant, the command line or a trigger, and **Run again**, leave such
+a role to the agent's own configuration.
 **Runtime** also lists each agent installed on this Mac but not yet added, as
 **Add …**: choosing one registers it the way Settings › Runtimes › Add a
 runtime does and seats the role on it, with the rest of the draft kept, so a

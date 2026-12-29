@@ -620,7 +620,7 @@ export async function seatAgent(
   const incarnation = ctx.attachments ? await incarnationOf(project ?? params.cwd) : ''
   const list = candidatesFor(definition, await ctx.seating.read(), params.seats)
   if ('refused' in list) throw new Error(`${definition.name} cannot be seated: ${list.refused}`)
-  const candidates = list.seats.map(seat => startingSeat(seat, context.starts))
+  const candidates = list.seats
   await Promise.all([...new Set(candidates.map(candidate => candidate.runtime))].map(async id => {
     const runtime = ctx.runtimes.get(id)
     if (runtime && (runtime.health().state === 'idle' || runtime.health().state === 'starting')) {
@@ -663,7 +663,7 @@ export async function seatAgent(
       : undefined
     const attachmentsInput: SessionAttachments | undefined =
       prepared && prepared.declarations.length > 0 ? prepared.input : undefined
-    const opened = await openAsAsked(ctx, selected, {
+    const where = {
       cwd: await workspaceActionPath(params.cwd, params.expectedFolder, CONFINE_DEADLINE_MS), project, title: definition.name,
       ...(params.expectedFolder ? { expectedFolder: params.expectedFolder } : {}),
       ceiling: level,
@@ -673,7 +673,22 @@ export async function seatAgent(
       withheldTools: context.offersAsk ? [] : ['ask_agent'],
       // Its agent is told limits narrow it as it opens, before there is a record of them to say it: it answers none of its own requests.
       ...(isNarrowed(limits ?? null) ? { narrowed: true as const } : {}),
-    }, words)
+    }
+    /* What nobody chose never keeps a seat from opening: what the window held for it is tried first, then its model
+       alone, then the seat as its list has it. Only that last answer is the candidate's. */
+    const start = startingSeat(selected, context.starts, offers)
+    let spec = selected
+    let onStart: OpenedSeat | null = null
+    if (start !== selected) {
+      for (const one of start.effort ? [start, { ...selected, model: start.model! }] : [start]) {
+        const answer = await openAsAsked(ctx, one, where, words)
+        if ('reason' in answer) continue
+        spec = one
+        onStart = answer
+        break
+      }
+    }
+    const opened = onStart ?? await openAsAsked(ctx, selected, where, words)
     if ('reason' in opened) {
       passed.push(opened)
       // The runtime refused the effort itself: stop here, on this candidate's
@@ -726,7 +741,7 @@ export async function seatAgent(
         agent: { id: definition.id, name: definition.name, origin: entry.origin },
         briefDigest: digest,
         ...(definition.runtimeServers !== undefined ? { runtimeServers: definition.runtimeServers } : {}),
-        seat: selected,
+        seat: spec,
         seatLabel: seated.seatLabel,
         passedOver: seated.passedOver,
         standing: seated.standing,
@@ -1501,11 +1516,14 @@ export const previewAgent = async (
   // A role's own explicit `seats:` reads like `prefer` here: `SeatPlan.from` tells
   // a person "the machine" or "the Agent" chose this list, and a role's own list is
   // the flow author's choice, presented the way an Agent's own `prefer` is.
-  // Planned as it will be opened, so a refusal is about the model that would run; each candidate still says what its
-  // list asked for, so a model nobody chose is not shown as a choice.
-  const opened = list.seats.map(seat => startingSeat(seat, options.starts))
-  const plan = planSeats(entry, opened, nativeServerOffers(ctx, entry.definition, desk.offers), words, list.from === 'seats' ? 'prefer' : list.from, need, {
+  const offers = nativeServerOffers(ctx, entry.definition, desk.offers)
+  const plan = planSeats(entry, list.seats, offers, words, list.from === 'seats' ? 'prefer' : list.from, need, {
     includeCandidateCeilings: options.includeCandidateCeilings,
   })
-  return { ...plan, candidates: plan.candidates.map((candidate, index) => opened[index] === list.seats[index] ? candidate : { ...candidate, seat: list.seats[index]! }) }
+  // Planned without it, so nothing nobody chose can pass a candidate over: it is only noted beside the ones that can use it.
+  return { ...plan, candidates: plan.candidates.map((candidate) => {
+    const start = startingSeat(candidate.seat, options.starts, offers)
+    return start === candidate.seat ? candidate
+      : { ...candidate, starts: { model: start.model!, ...(start.effort ? { effort: start.effort } : {}), label: describeSeat(start, words) } }
+  }) }
 }

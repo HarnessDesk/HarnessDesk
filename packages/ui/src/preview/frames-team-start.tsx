@@ -74,7 +74,7 @@ export const teamStartStore = (): AppStore => {
   const eligibility = params.get('race-entry') === 'eligibility'
   const held = { settings: [], how: 'Native guard' }
   // `unchosen`: roles nobody chose a model for, on an agent whose model has a long name. The button names what the
-  // dry run holds for them (`FlowPreview.starts`), on one line.
+  // dry run holds for them (`SeatCandidate.starts`), on one line.
   const unchosen = params.has('unchosen')
   const longModel = { id: 'long', displayName: 'Frontier reasoning model with an unusually long name', supportsImages: false, reasoningLevels: [{ id: 'medium', label: 'Medium' }] }
   const runtimes = [previewRuntime('codex', 'Runtime 1'), previewRuntime('claude-code', 'Runtime 2'), previewRuntime('windsurf', 'Runtime 3')].map((one, index) => ({
@@ -118,7 +118,8 @@ export const teamStartStore = (): AppStore => {
         } }
         return { role: role.id, index, agent, isolate: role.isolate, reviews: role.grant === 'read', attachments, plan: {
           id: agent, from: 'prefer' as const, winner: 0, blocked: null, ceiling: { level: role.grant, hold: 'held' as const },
-          candidates: [{ seat, label: presentation.name, runtimeName: presentation.name, state: 'taken' as const, reason: null, fix: null }],
+          candidates: [{ seat, label: presentation.name, runtimeName: presentation.name, state: 'taken' as const, reason: null, fix: null,
+            ...(unchosen ? { starts: { model: longModel.id, effort: 'medium', label: presentation.name } } : {}) }],
         } }
       }))
       // The problems list repeats a declaration's own sentence with where it is about, as the host writes both (#1582).
@@ -140,8 +141,7 @@ export const teamStartStore = (): AppStore => {
           : { level: 'error', at: 'roles.reviewer', confirm: { kind: 'independent', role: 'reviewer' },
             text: 'Should the agent that reviews be a different kind from the agent that writes? A second opinion from the same company’s model catches less, and this app can’t see whose model Runtime 3 uses. If Runtime 3 and Runtime 2 use different companies’ models, say so; if not, choose another agent to review.' })
       }
-      const starts = unchosen ? Object.fromEntries(runtimes.map(one => [one.id, { model: longModel.id, effort: 'medium' }])) : undefined
-      const flow: FlowPreview = { ...(starts ? { starts } : {}), token: problems.some(one => one.level === 'error') ? null : 'synthetic-team-start', compiled: { document: { format: 'agents', flow: policy }, bindings: [], problems: [] }, seats, // hd-secrets-ok: invented preview token, never a host credential.
+      const flow: FlowPreview = { token: problems.some(one => one.level === 'error') ? null : 'synthetic-team-start', compiled: { document: { format: 'agents', flow: policy }, bindings: [], problems: [] }, seats, // hd-secrets-ok: invented preview token, never a host credential.
         commands: policy.roles.flatMap(role => role.kind === 'check' ? [{ role: role.id, run: role.check.run, cwd: TEAM_ROOT, timeout: role.check.timeout, permission: 'read' as const }] : []),
         guards: [], messaging: 'board-only', problems }
       const preview = { flow, source: input.source, vars: input.vars, sentence: policy.name, goal: input.goal ?? null,
