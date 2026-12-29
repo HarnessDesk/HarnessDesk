@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { statSync } from 'node:fs'
 import { mkdir, readFile, rm, utimes, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
@@ -22,6 +24,8 @@ import { tempDir } from './scratch.js'
 
 const mac = { skip: process.platform !== 'darwin' }
 const FOLDER = '/work/storefront'
+/** The disk the person's home folder is on, and one that can be taken out and have another put in its place. */
+const HERE = statSync(homedir(), { bigint: true }).dev, AWAY = HERE + 1n
 
 const onPlatform = (t: TestContext, platform: NodeJS.Platform): void => {
   const real = Object.getOwnPropertyDescriptor(process, 'platform')!
@@ -60,21 +64,21 @@ const all = (same: boolean) => ({ reply: same, list: same, project: same, locate
 
 test('on macOS the same device and inode born earlier is the same folder, everywhere a folder is recognised', async t => {
   onPlatform(t, 'darwin')
-  assert.deepEqual(await verdicts(t, '7:42:2000', '7:42:1000'), all(true))
+  assert.deepEqual(await verdicts(t, `${HERE}:42:2000`, `${HERE}:42:1000`), all(true))
   // Not by how the numbers read as text.
-  assert.deepEqual(await verdicts(t, '7:42:1000', '7:42:999'), all(true))
+  assert.deepEqual(await verdicts(t, `${HERE}:42:1000`, `${HERE}:42:999`), all(true))
 })
 
 test('a later birth on the same inode, no birth, another inode and another device are another folder', async t => {
   onPlatform(t, 'darwin')
-  for (const [saved, read] of [['7:42:1000', '7:42:2000'], ['7:42:999', '7:42:1000'], ['7:42:1000', '7:42:0'], ['7:42:0', '7:42:1000'], ['7:42:2000', '7:43:1000'], ['7:42:2000', '8:42:1000']] as const) {
+  for (const [saved, read] of [[`${HERE}:42:1000`, `${HERE}:42:2000`], [`${HERE}:42:999`, `${HERE}:42:1000`], [`${HERE}:42:1000`, `${HERE}:42:0`], [`${HERE}:42:0`, `${HERE}:42:1000`], [`${HERE}:42:2000`, `${HERE}:43:1000`], [`${HERE}:42:2000`, '8:42:1000']] as const) {
     assert.deepEqual(await verdicts(t, saved, read), all(false), `${saved} then ${read}`)
   }
 })
 
 test('off macOS an earlier birth is another folder', async t => {
   onPlatform(t, 'linux')
-  assert.deepEqual(await verdicts(t, '7:42:2000', '7:42:1000'), all(false))
+  assert.deepEqual(await verdicts(t, `${HERE}:42:2000`, `${HERE}:42:1000`), all(false))
 })
 
 test('the earlier birth is saved with the conversation, and with nothing else', t => {
@@ -82,14 +86,14 @@ test('the earlier birth is saved with the conversation, and with nothing else', 
   const index = new SessionIndex(join(tempDir('hd-unpacked-index-'), 'sessions.sqlite'))
   t.after(() => index.close())
   const runtime = runtimeId('fake')
-  const saved = { mine: '7:42:2000', later: '7:42:500', other: '7:43:2000' }
+  const saved = { mine: `${HERE}:42:2000`, later: `${HERE}:42:500`, other: `${HERE}:43:2000` }
   for (const [name, identity] of Object.entries(saved)) {
     index.upsert({ runtime, id: sessionId(name), cwd: FOLDER, title: name, preview: null, createdAt: 1, updatedAt: 1, status: { type: 'notLoaded' } }, { origin: 'desk', archived: false })
     index.captureFolder(runtime, sessionId(name), FOLDER, { path: FOLDER, identity })
   }
-  index.putRepo(FOLDER, { repo: null, exists: true, folder: { path: FOLDER, identity: '7:42:1000' }, checkedAt: 1 })
+  index.putRepo(FOLDER, { repo: null, exists: true, folder: { path: FOLDER, identity: `${HERE}:42:1000` }, checkedAt: 1 })
   const now = Object.fromEntries(Object.keys(saved).map(name => [name, index.folder(runtime, sessionId(name))!.binding.identity]))
-  assert.deepEqual(now, { ...saved, mine: '7:42:1000' })
+  assert.deepEqual(now, { ...saved, mine: `${HERE}:42:1000` })
 })
 
 const WAYS: Record<string, (from: string, to: string) => void> = {
@@ -215,4 +219,10 @@ test('a worktree of another repository at the path is listed as the worktree it 
   git(main, 'worktree', 'add', '-q', chat.path)
   const row = await chat.rowWhen(one => one.folderReplaced === true, 'the replaced folder to be measured')
   assert.deepEqual(row.repo, { root: main, worktree: true })
+})
+
+test('on another disk an earlier birth is another folder: a disk put in its place has the same number and inodes', mac, async t => {
+  // Two disks of one name, mounted one after the other, gave their `project` folders 16777283:16 both times.
+  assert.deepEqual(await verdicts(t, `${AWAY}:16:2000`, `${AWAY}:16:1000`), all(false))
+  assert.deepEqual(await verdicts(t, `${AWAY}:16:2000`, `${AWAY}:16:2000`), all(true))
 })
