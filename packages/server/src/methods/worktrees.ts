@@ -147,7 +147,7 @@ export const worktreeMethods = {
         throw new Error(`A conversation in ${home} is still working, and the merge writes there. Merge it back once its turn ends.`)
       }
     }
-    return ctx.worktrees.mergeBack(params.path, params.base)
+    return ctx.worktrees.mergeBack(params.path, params.base, params.commit)
   },
 
   // Branches a conversation's own worktree was cut on and no worktree has

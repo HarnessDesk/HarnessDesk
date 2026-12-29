@@ -18,7 +18,7 @@ import { automaticCheckout, GitWarning, readCheckout, readGit } from './git-read
 import { commonDir } from './git-ops.js'
 import { withGitMutation } from './git-mutation.js'
 import { gitReason, gitSaid } from './git-reason.js'
-import { mergeBack, mergeState } from './merge-back.js'
+import { mergeBack, mergeState, type ShownCommit } from './merge-back.js'
 import { pathWithin, samePath, worktreePathKey } from './path-identity.js'
 import { access, existsSync, lstat, lstatSync, readdir, readFile, readFileSync, realpath, realpathNativeSync, rm, rmdir, stat } from './plain-fs.js'
 import { CHECKOUT_TIMEOUT_MS, gitLink, HistoryUnread, MARK, markIn, worktreeEntryOf, type Checkout } from './worktree-entry.js'
@@ -455,8 +455,8 @@ export class Worktrees {
     return mergeState(path, { stateDir: this.stateDir })
   }
 
-  mergeBack(path: string, base?: string): Promise<WorktreeMergeBack> {
-    return mergeBack(path, { stateDir: this.stateDir, ...(base === undefined ? {} : { base }) })
+  mergeBack(path: string, base?: string, commit?: ShownCommit): Promise<WorktreeMergeBack> {
+    return mergeBack(path, { stateDir: this.stateDir, ...(base === undefined ? {} : { base }), ...(commit ? { commit } : {}) })
   }
 }
 

@@ -1225,6 +1225,7 @@ test('a worktree is not merged back while a conversation in it is working', asyn
   const working = { id: 's-1', runtime: 'fake', cwd: join(tree, 'src'), status: { type: 'active' }, turns: [] }
   const nested = join(repo, '.worktrees', 'other')
   let asked = 0
+  let committed: unknown
   const ctx = (sessions: readonly unknown[]): HostContext =>
     contextWith({
       workspaces: { openRoots: () => [repo] },
@@ -1235,8 +1236,9 @@ test('a worktree is not merged back while a conversation in it is working', asyn
           { path: tree, branch: 'wt', head: 'b', isMain: false, managed: true },
           { path: nested, branch: 'other', head: 'c', isMain: false, managed: false },
         ],
-        mergeBack: async () => {
+        mergeBack: async (_path: string, _base?: string, commit?: unknown) => {
           asked += 1
+          committed = commit
           return { kind: 'merged', base: 'main', commit: 'a'.repeat(40), root: repo, upToDate: false, summary: 'Merged.' }
         },
       },
@@ -1252,6 +1254,12 @@ test('a worktree is not merged back while a conversation in it is working', asyn
 
   await dispatch(ctx([{ ...working, cwd: join(nested, 'src') }, { ...working, id: 's-2', status: { type: 'idle' } }]), 'worktree/mergeBack', { path: tree })
   assert.equal(asked, 1, 'and it goes once the turn is over')
+
+  // What the person was shown goes along as it was sent, and is not committed under a turn either.
+  const commit = { files: ['a.ts'], message: 'Change a' }
+  await assert.rejects(dispatch(ctx([working]), 'worktree/mergeBack', { path: tree, base: 'main', commit }), /still working/)
+  await dispatch(ctx([]), 'worktree/mergeBack', { path: tree, base: 'main', commit })
+  assert.deepEqual(committed, commit)
 })
 
 test('a legacy recent workspace keeps its opened spelling when the missing real path cannot be read', { timeout: 5_000 }, async (t) => {

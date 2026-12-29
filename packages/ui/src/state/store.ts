@@ -11481,11 +11481,12 @@ export class AppStore {
    * (`worktree/mergeBack`). A merge that would conflict changes nothing in
    * the main checkout and stops in the worktree instead; the outcome says
    * which. Refusals reject, in the host's own words, for the notice that
-   * asked to show where the click was.
+   * asked to show where the click was. `commit` is what the notice named: the
+   * host commits those files, and no others, before it merges.
    */
-  async mergeWorktreeBack(path: string, base: string): Promise<WorktreeMergeBack> {
+  async mergeWorktreeBack(path: string, base: string, commit?: { readonly files: readonly string[]; readonly message: string }): Promise<WorktreeMergeBack> {
     try {
-      return await this.transport.request('worktree/mergeBack', { path, base })
+      return await this.transport.request('worktree/mergeBack', { path, base, ...(commit ? { commit } : {}) })
     } finally {
       await this.loadWorktrees()
     }
@@ -11504,8 +11505,8 @@ export class AppStore {
 
   /**
    * Conversations whose next turn end should merge their worktree back: the
-   * person asked the agent to commit, or to resolve a conflict, and then to
-   * merge, in one answer. Held here rather than in the notice so the answer
+   * person asked the agent to resolve a conflict and then to merge, in one
+   * answer. Held here rather than in the notice so the answer
    * survives the conversation being looked away from mid-turn.
    */
   #mergeBackArmed = new Map<SessionKey, string>()

@@ -8790,12 +8790,23 @@ Not done: collapsing a lockfile or other huge file by default, and counting an u
 
 *Issues #2342 and #2340.* Getting a worktree's work into main took the git menu, a separate commit, and "Bring it back", which is a checkout and not a merge. Three designs were drawn from the design system (one sheet behind the git control, the Changes pane as a track, the conversation carrying it); the owner picked the conversation.
 
-- **The question comes when a turn ends, over the composer.** *(Reversed for committed work on 2026-12-09: see "Committed worktree work is a status line, not a question".)* `MergeBackNotice` reads `worktree/mergeState` each time the conversation goes idle and fills `DecisionNotice`, the card a usage limit already uses. Answers that need the agent — commit, resolve a conflict — are queued to it as an ordinary message and arm a merge for when that turn ends, so one answer carries the work the whole way.
+- **The question comes when a turn ends, over the composer.** *(Reversed for committed work on 2026-12-09: see "Committed worktree work is a status line, not a question".)* `MergeBackNotice` reads `worktree/mergeState` each time the conversation goes idle and fills `DecisionNotice`, the card a usage limit already uses. Answers that need the agent — commit, resolve a conflict — are queued to it as an ordinary message and arm a merge for when that turn ends, so one answer carries the work the whole way. *(Reversed for the commit on 2026-12-29: see "The press commits, not the agent".)*
 - **A conflict never lands in the main checkout.** `worktree/mergeBack` tries the merge with `git merge-tree --write-tree` (git 2.38) first. A clean one is made in the main checkout. One that would conflict leaves it untouched and merges main into the worktree instead: the agent can write there, the person may have edits open in the main checkout, and `git/mergeAbort` there risks nothing of theirs. Once concluded, the work merges back cleanly.
 - **The worktree stays after a merge.** Removing it is its own answer, through the existing removal dialog, which lists what git ignores before anything goes; a box on the merge would have hidden that.
 - **The base is the branch the main checkout is on**, read when asked; a detached main checkout is refused with the reason.
 
 Not done here: a per-hunk conflict view, a drafted commit message in the commit step, receipts in the transcript, and an Open a pull request answer.
+
+## The press commits, not the agent — 2026-12-29
+
+*B19 of the review of 12-29.* **Commit and merge to main** asked the agent to commit. With the app's own defaults, a new worktree and an agent held to its folder, it cannot: a worktree's index and `HEAD` are in the project's `.git`, which such an agent may not write. Its turn ended, and the same card came back without a word. Letting the agent write there is what "The host commits for an agent; an agent is never given `.git`" rules out.
+
+- **The desk commits, in the same press as the merge.** `worktree/mergeBack` takes `commit`, and makes it with the code that commits a Team's card (`card-commit.ts`): on the worktree's recorded branch and nowhere else, with no hook, no filter and no signing. An agent can write the project's hook scripts in its worktree, and a person who presses this has not said that those may run outside its limits. The card says so where it makes a difference ("Commit hooks do not run."); **Review first** leads to a commit in Changes, which is the person's own and runs them.
+- **Nothing is committed that is not on the card.** It names every changed file by its whole path, a renamed one under both names, and the host refuses when the files there are not those, staging nothing. With more than a hundred files the card cannot name them, and offers only the review.
+- **The message is on the card too, and is the person's.** It is proposed from the conversation's name and can be changed. No co-author line is added, since that would be in the commit and not on the card; `commit_work` still adds it.
+- **A merge that is refused after the commit says both.** What would refuse the merge anyway (a merge underway in the main checkout, the branch checked out elsewhere) is asked before the commit. The rest, such as the person's own edits in the way, leaves the commit on the worktree's branch: "Committed as 1a2b3c4, not merged into main", with Git's reason, over the line that offers the merge again.
+
+Rejected: asking the agent for the message first (a turn, and its files could change under the card), and falling back to the desk only after the agent failed (every press would first cost a turn that cannot succeed).
 
 ## A conflicted file is settled block by block in Changes — 2026-11-25
 

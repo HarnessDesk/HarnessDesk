@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { WorktreeMergeState } from '@harnessdesk/protocol'
 
-import { mergeBackMark, mergeBackView, someFiles } from './merge-back'
+import { commitSubject, mergeBackMark, mergeBackView, someFiles } from './merge-back'
 
 const STATE: WorktreeMergeState = { base: 'main', branch: 'harnessdesk/parser', ahead: 2, behind: 0, uncommitted: [], merging: false, mergeHead: null, conflicts: [] }
 
@@ -23,8 +23,8 @@ describe('mergeBackView', () => {
   it('asks for a commit before a merge, and for an abort while one is underway', () => {
     expect(mergeBackView({ ...STATE, uncommitted: ['a.ts', 'b.ts'] })).toMatchObject({ kind: 'uncommitted', detail: '2 files not committed.' })
     const resolved = mergeBackView({ ...STATE, merging: true })
-    expect(resolved?.detail).toBe('Conflicts resolved, not committed')
-    expect(mergeBackView({ ...STATE, merging: true, uncommitted: ['x.ts'] })?.detail).toBe('Conflicts resolved, 1 file not committed')
+    expect(resolved?.detail).toBe('Conflicts resolved, not committed.')
+    expect(mergeBackView({ ...STATE, merging: true, uncommitted: ['x.ts'] })?.detail).toBe('Conflicts resolved, 1 file not committed.')
     expect(resolved?.choices.map((choice) => choice.id)).toEqual(['commit', 'review', 'abort'])
   })
 
@@ -53,6 +53,18 @@ describe('mergeBackView', () => {
     const merged = { kind: 'merged', base: 'main', commit: 'abcdef123', root: '/code/repo', summary: '', upToDate: false, pushable: false } as const
     expect(mergeBackView(STATE, merged)?.choices.map((choice) => choice.id)).toEqual(['done', 'remove'])
   })
+})
+
+it('proposes a commit subject from the conversation’s name, one line and not too long', () => {
+  expect(commitSubject('  Round prices\n up ', ['a.ts'])).toBe('Round prices up')
+  expect(commitSubject('', ['src/a.ts', 'b.ts', 'c.ts'])).toBe('Change a.ts, b.ts and 1 more')
+  const long = commitSubject('Make the checkout retry once when it times out, and cover that with a test, please', ['a.ts'])
+  expect(long).toBe('Make the checkout retry once when it times out, and cover that with a…')
+})
+
+it('takes the message of a merge underway from Git, not from the conversation', () => {
+  const view = mergeBackView({ ...STATE, merging: true, uncommitted: ['x.ts'], mergeMessage: "Merge branch 'main' into harnessdesk/parser\n\n# Conflicts:" }, null, 'Round prices up')
+  expect(view?.commitMessage).toBe("Merge branch 'main' into harnessdesk/parser")
 })
 
 it('names a few files and counts the rest', () => {

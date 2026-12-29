@@ -5,12 +5,15 @@ import { promisify } from 'node:util'
 
 import type { WorktreeMergeBack, WorktreeMergeState } from '@harnessdesk/protocol'
 
-import { concluding } from './git.js'
+import { commitCardWork, leftOutOfCommit, type CardCommit } from './card-commit.js'
+import { concluding, concludingMessage } from './git.js'
 import { conflictedFiles, merge, mergeAbort, stoppedMerge } from './git-actions.js'
 import { HARDENED_GIT_CONFIG, gitFiltersOff, gitMergeDriversOff } from './git-hardening.js'
 import { MERGE_PREVIEW_FAILURE } from './git-ignored.js'
+import { withGitMutation } from './git-mutation.js'
 import { readGit } from './git-read.js'
-import { changes, list, repositoryRoot, samePath, startBranchOf, WorktreeDirtyError } from './worktree.js'
+import { parsePorcelain } from './porcelain.js'
+import { changes, list, repositoryRoot, samePath, shellCheckoutIdentity, startBranchOf, WorktreeDirtyError } from './worktree.js'
 
 /**
  * Getting a worktree's work back into the branch the main checkout is on, in
@@ -29,6 +32,13 @@ import { changes, list, repositoryRoot, samePath, startBranchOf, WorktreeDirtyEr
  * Merging is a verb the person asked for, so git runs with their own
  * configuration and hooks (`git-actions.ts` `merge`); the reads around it run
  * hardened, as every host read does.
+ *
+ * **Work not committed yet is committed by the desk, not by the agent.** An
+ * agent held to its folder may not write where a worktree keeps its Git data,
+ * and that is not widened (docs/decisions.md). So the press itself commits,
+ * as a Team's work is committed (`card-commit.ts`): exactly the files the card
+ * named, with the message on it, and with nothing run that the agent could
+ * have written — no hook, no filter.
  */
 
 const run = promisify(execFile)
@@ -73,15 +83,63 @@ const divergence = async (root: string, base: string, branch: string): Promise<{
 const mergeTarget = async (main: string, branch: string | null): Promise<string | null> =>
   (branch ? await startBranchOf(main, branch) : null) ?? await branchOf(main)
 
+/** Every changed or new file, by name: a renamed one under both, since a commit takes the old one away. */
+const uncommittedIn = async (target: string): Promise<string[]> =>
+  parsePorcelain(await git(target, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--no-renames'])).map((entry) => entry.path)
+
 export const mergeState = async (path: string, options: { readonly stateDir: string }): Promise<WorktreeMergeState> => {
   const { main, target, branch } = await locate(path, options.stateDir)
   const base = await mergeTarget(main, branch)
-  const pending = await changes(target)
+  const uncommitted = await uncommittedIn(target)
   const underway = await stoppedMerge(target)
   const merging = (await concluding(target)) === 'merge'
   const conflicts = merging ? await conflictedFiles(target) : []
   const counts = base && branch && base !== branch ? await divergence(main, base, branch) : { ahead: 0, behind: 0 }
-  return { base, branch, ...counts, uncommitted: pending.files, merging, mergeHead: underway?.mergeHead ?? null, mergeAttempt: underway?.attempt ?? null, conflicts }
+  const leavesOut = uncommitted.length > 0 || merging ? await leftOutOfCommit(target) : []
+  const message = merging ? await concludingMessage(target) : null
+  return {
+    base, branch, ...counts, uncommitted, merging, mergeHead: underway?.mergeHead ?? null, mergeAttempt: underway?.attempt ?? null, conflicts,
+    ...(message ? { mergeMessage: message } : {}), ...(leavesOut.length > 0 ? { leavesOut } : {}),
+  }
+}
+
+/** What the person is told when the work could not be committed: why, that nothing was, and what helps. */
+const notCommitted = (said: Extract<CardCommit, { refused: string }>): string => {
+  const about = said.why?.about ?? [], names = about.slice(0, 5).join(', ') + (about.length > 5 ? ` and ${about.length - 5} more` : ''), one = about.length === 1
+  if (said.strayed) return 'Nothing was committed: this folder is no longer the worktree this chat was given.'
+  switch (said.why?.because) {
+    case 'moved': return 'Nothing was committed: the files changed since they were listed here. Look at the list again.'
+    case 'conflicts': return `Nothing was committed: ${names} still ${one ? 'has' : 'have'} conflicts.`
+    case 'filtered': return 'Nothing was committed: some of these files need a Git filter, such as LFS, which HarnessDesk does not run here. Commit them in Changes.'
+    case 'author': return 'Nothing was committed: Git has no name and email for you here. Set user.name and user.email in Git, then try again.'
+    case 'git-version': return 'Nothing was committed: this needs Git 2.32 or newer.'
+    case 'repositories': return `Nothing was committed: ${names} ${one ? 'is a Git repository of its own' : 'are Git repositories of their own'}. Commit ${one ? 'it' : 'them'} first, in a terminal.`
+    case 'unread': return `Nothing was committed: the files could not be read${names ? ` (${names})` : ''}. Try again.`
+    case 'git': return `Nothing was committed. Git said: ${names}`
+    default: return 'Nothing was committed: there is nothing here to commit.'
+  }
+}
+
+/** The files a person was shown, and the message beside them. */
+export interface ShownCommit { readonly files: readonly string[]; readonly message: string }
+
+/** Commits what the person was shown, on the worktree's own branch and nowhere else, or throws why not in their words. */
+const commitShown = async (main: string, target: string, branch: string, { files, message }: ShownCommit): Promise<string> => withGitMutation(target, async () => {
+  // A bare main repository has no checkout of its own to compare with, and the worktree then speaks for it.
+  const project = await shellCheckoutIdentity(main) ? main : target
+  const made = await commitCardWork(target, [], message, null, null, { project, lane: true, branches: [branch] }, files)
+  if ('refused' in made) throw new Error(notCommitted(made))
+  return made.commit
+})
+
+/** What would refuse the merge whatever is committed first, so it is asked before anything is. */
+const assertTakesMerge = async ({ main, base, folder, checkedOut }: { readonly main: string; readonly base: string; readonly folder: string; readonly checkedOut: string | null }, stateDir: string): Promise<void> => {
+  if (base === checkedOut) {
+    if ((await concluding(main)) !== null) throw new Error(`${folder} is in the middle of a merge of its own. Conclude or abort it there first.`)
+    return
+  }
+  const holder = (await list(main, stateDir)).find((entry) => entry.branch === base)
+  if (holder) throw new Error(`${base} is checked out in ${basename(holder.path)}, so nothing was merged here. Merge into it there.`)
 }
 
 /**
@@ -122,8 +180,13 @@ export const trialMerge = async (main: string, base: string, branch: string): Pr
  * `options.base` is the branch the person was offered to merge into. A main
  * checkout that has switched since — even during the agent's turn that
  * committed the work — is refused, never merged into instead.
+ *
+ * `options.commit` is work the person was shown and pressed to commit first.
+ * Whatever would refuse the merge anyway is asked before it, and a merge that
+ * is refused after it says that the work is committed: it is safe on the
+ * worktree's branch, and the next press merges it.
  */
-export const mergeBack = async (path: string, options: { readonly stateDir: string; readonly base?: string; readonly retried?: boolean }): Promise<WorktreeMergeBack> => {
+export const mergeBack = async (path: string, options: { readonly stateDir: string; readonly base?: string; readonly commit?: ShownCommit; readonly retried?: boolean }): Promise<WorktreeMergeBack> => {
   const { main, target, branch } = await locate(path, options.stateDir)
   if (!branch) throw new Error(`${path} is not on a branch, so there is nothing to merge back. Make a branch there first.`)
   const checkedOut = await branchOf(main)
@@ -137,16 +200,22 @@ export const mergeBack = async (path: string, options: { readonly stateDir: stri
       ? `This worktree merges into ${base}, not ${options.base}, so nothing was merged. Look again before merging back.`
       : `${folder} is on ${base} now, not ${options.base}, so nothing was merged. Look again before merging back.`)
   }
+  const { commit: shown, ...after } = options
   const underway = await concluding(target)
-  if (underway !== null) {
+  if (underway !== null && !(shown && underway === 'merge')) {
     throw new Error(`A ${underway} is underway in this worktree. Conclude it, or abort it, before merging back.`)
+  }
+  if (shown) {
+    await assertTakesMerge({ main, base, folder, checkedOut }, options.stateDir)
+    const commit = await commitShown(main, target, branch, shown)
+    return mergeBack(path, { ...after, base }).catch((error: unknown) => {
+      throw new Error(`Committed as ${commit.slice(0, 7)}, not merged into ${base}. ${error instanceof Error ? error.message : String(error)}`, { cause: error })
+    })
   }
   const pending = await changes(target)
   if (pending.modified > 0 || pending.untracked > 0) throw new WorktreeDirtyError(target, pending)
+  await assertTakesMerge({ main, base, folder, checkedOut }, options.stateDir)
   if (base !== checkedOut) return mergeIntoBranchElsewhere(path, { main, target, branch, base, folder, checkedOut }, options)
-  if ((await concluding(main)) !== null) {
-    throw new Error(`${folder} is in the middle of a merge of its own. Conclude or abort it there first.`)
-  }
 
   const { ahead } = await divergence(main, base, branch)
   if (ahead === 0) {
@@ -204,8 +273,6 @@ const mergeIntoBranchElsewhere = async (
   options: { readonly stateDir: string; readonly base?: string; readonly retried?: boolean },
 ): Promise<WorktreeMergeBack> => {
   const { main, target, branch, base, folder, checkedOut } = at
-  const holder = (await list(main, options.stateDir)).find((entry) => entry.branch === base)
-  if (holder) throw new Error(`${base} is checked out in ${basename(holder.path)}, so nothing was merged here. Merge into it there.`)
   const { ahead, behind } = await divergence(main, base, branch)
   const baseTip = (await git(main, ['rev-parse', '--verify', `refs/heads/${base}`])).trim()
   if (ahead === 0) {

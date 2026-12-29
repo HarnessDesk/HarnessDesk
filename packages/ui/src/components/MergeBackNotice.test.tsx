@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import type { Worktree, WorktreeMergeBack, WorktreeMergeState } from '@harnessdesk/protocol'
 
-import { commitPrompt, resolvePrompt } from '../lib/merge-back'
+import { resolvePrompt } from '../lib/merge-back'
 import { mergeBackOffer } from '../lib/merge-back-offer'
 import { TREE_POLL_MS } from '../lib/tree-refresh'
 import { StoreProvider } from '../state/context'
@@ -38,9 +38,14 @@ const KEY = 'codex:thread-1'
 const MAIN: Worktree = { path: '/code/repo', branch: 'main', head: 'a', isMain: true, managed: false }
 const TREE: Worktree = { path: '/state/worktrees/repo-1a/parser', branch: 'harnessdesk/parser', head: 'b', isMain: false, managed: true }
 const STATE: WorktreeMergeState = { base: 'main', branch: 'harnessdesk/parser', ahead: 1, behind: 0, uncommitted: [], merging: false, mergeHead: null, conflicts: [] }
+const UNCOMMITTED: WorktreeMergeState = { ...STATE, ahead: 0, uncommitted: ['src/parser.ts', 'test/parser.ts'] }
+const CONFLICT: WorktreeMergeState = { ...STATE, merging: true, mergeHead: 'f00dfeed12', mergeAttempt: 'attempt-1', conflicts: ['src/parser.ts'], uncommitted: ['src/parser.ts'] }
+/** The agent resolved the conflict and committed. */
+const RESOLVED: Partial<WorktreeMergeState> = { ahead: 1, merging: false, mergeHead: null, mergeAttempt: null, conflicts: [], uncommitted: [] }
 const MERGED: WorktreeMergeBack = { kind: 'merged', base: 'main', commit: 'c0ffee1234', root: MAIN.path, upToDate: false, summary: 'Merged harnessdesk/parser into main in repo.' }
 
-const sessionAt = (cwd: string, busy = false) => ({
+const sessionAt = (cwd: string, busy = false, title?: string) => ({
+  ...(title ? { title } : {}),
   id: 'thread-1',
   runtime: 'codex',
   cwd,
@@ -48,12 +53,12 @@ const sessionAt = (cwd: string, busy = false) => ({
   turns: [],
 })
 
-const rig = async ({ state = STATE, cwd = TREE.path, busy = false, armed = false }: { state?: WorktreeMergeState; cwd?: string; busy?: boolean; armed?: boolean } = {}) => {
+const rig = async ({ state = STATE, cwd = TREE.path, busy = false, armed = false, title }: { state?: WorktreeMergeState; cwd?: string; busy?: boolean; armed?: boolean; title?: string } = {}) => {
   let snapshot = {
     ...emptySnapshot(),
     status: 'open',
     worktrees: [MAIN, TREE],
-    sessions: new Map([[KEY, sessionAt(cwd, busy)]]),
+    sessions: new Map([[KEY, sessionAt(cwd, busy, title)]]),
   } as unknown as AppSnapshot
   const listeners = new Set<() => void>()
   let current = state
@@ -71,7 +76,7 @@ const rig = async ({ state = STATE, cwd = TREE.path, busy = false, armed = false
     transport: { request: vi.fn(async () => ({ summary: 'Pushed main.' })) },
     mergeState: vi.fn(async () => current),
     mergeWorktreeBack: vi.fn(async (): Promise<WorktreeMergeBack> => {
-      current = { ...current, ahead: 0 }
+      current = { ...current, ahead: 0, uncommitted: [] }
       return MERGED
     }),
     abortMerge: vi.fn(async () => {
@@ -152,6 +157,12 @@ const button = (text: string): HTMLButtonElement | undefined =>
 
 const text = (): string => document.body.textContent ?? ''
 
+const messageField = (): HTMLInputElement | null => document.querySelector('input[aria-label="Commit message"]')
+const write = async (value: string) => act(async () => {
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(messageField(), value)
+  messageField()!.dispatchEvent(new Event('input', { bubbles: true }))
+})
+
 it('says committed work is not in main yet, merges it on the button, then offers the push', async () => {
   const { store } = await rig()
   expect(text()).toContain('1 commit is not in main yet.')
@@ -215,56 +226,99 @@ it('lets a merge it reported go once a later turn leaves new work', async () => 
   expect(text()).toContain('1 commit is not in main yet.')
 })
 
-it('hands uncommitted work to the agent and merges when its turn ends', async () => {
-  const { store, settle } = await rig({ state: { ...STATE, ahead: 0, uncommitted: ['src/parser.ts'] } })
+it('commits and merges what the card names, with an agent that may not write the repository (B19)', async () => {
+  const { store, settle } = await rig({ state: UNCOMMITTED, title: 'Retry the parser once' })
   expect(text()).toContain('This work is not in main yet.')
-  expect(text()).toContain('1 file not committed')
+  expect(text()).toContain('2 files not committed.')
   expect(text()).not.toContain('Continue earlier work')
+  // Everything the press commits is on the card: each file by its whole name, and the message.
+  expect([...document.querySelectorAll('ul[aria-label="Files to commit"] li')].map((entry) => entry.textContent)).toEqual(['src/parser.ts', 'test/parser.ts'])
+  expect(messageField()!.value).toBe('Retry the parser once')
   // Review first says where it leads, so it is not taken for the edit card's Review.
   expect(button('Review first')!.title).toContain('Open the Changes panel')
 
   await act(async () => button('Commit and merge to main')!.click())
-  expect(store.queue).toHaveBeenCalledWith([{ type: 'text', text: commitPrompt('main') }], KEY)
-  expect(store.armMergeBack).toHaveBeenCalledWith(KEY, 'main')
-
-  // From the answer to the merge, one progress line: never the offer to commit again beside the agent's commit (M21).
-  expect(text()).toContain('Merging into main when this turn ends.')
-  expect(button('Commit and merge to main')).toBeUndefined()
-  await settle({}, true)
-  expect(text()).toContain('Merging into main when this turn ends.')
-  expect(button('Commit and merge to main')).toBeUndefined()
-  // The agent committed: the turn ends with one commit and nothing loose.
-  await settle({ ahead: 1, uncommitted: [] }, false)
-  expect(store.mergeWorktreeBack).toHaveBeenCalledWith(TREE.path, 'main')
+  // An agent held to its folder cannot commit: whatever it is asked, its turn ends with the files as they were.
+  if ((store.queue as ReturnType<typeof vi.fn>).mock.calls.length > 0) {
+    await settle({}, true)
+    await settle({}, false)
+  }
   expect(text()).toContain('Merged into main.')
+  expect(store.queue).not.toHaveBeenCalled()
+  expect(store.mergeWorktreeBack).toHaveBeenCalledWith(TREE.path, 'main', { files: ['src/parser.ts', 'test/parser.ts'], message: 'Retry the parser once' })
 })
 
-it('says it is merging while it merges, not that the commit is still to be merged', async () => {
-  const { store, settle } = await rig({ state: { ...STATE, ahead: 0, uncommitted: ['src/parser.ts'] } })
+it('commits under the message the person wrote, and not without one', async () => {
+  const { store } = await rig({ state: UNCOMMITTED })
+  // No name to take it from: the files give it.
+  expect(messageField()!.value).toBe('Change parser.ts, parser.ts')
+  await write('  ')
+  expect(button('Commit and merge to main')!.disabled).toBe(true)
+  await write('Parse once more ')
   await act(async () => button('Commit and merge to main')!.click())
-  await settle({}, true)
+  expect(store.mergeWorktreeBack).toHaveBeenCalledWith(TREE.path, 'main', { files: UNCOMMITTED.uncommitted, message: 'Parse once more' })
+})
+
+it('says why nothing was committed, and keeps the message the person wrote (B19)', async () => {
+  const { store } = await rig({ state: UNCOMMITTED })
+  ;(store.mergeWorktreeBack as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('Nothing was committed: Git has no name and email for you here.'))
+  await write('Parse once more')
+  await act(async () => button('Commit and merge to main')!.click())
+  expect(text()).toContain('Nothing was committed: Git has no name and email for you here.')
+  expect(button('Commit and merge to main')).toBeDefined()
+  expect(messageField()!.value).toBe('Parse once more')
+})
+
+it('says what is left when the work is committed and its merge is refused', async () => {
+  const { store, byHand } = await rig({ state: UNCOMMITTED })
+  ;(store.mergeWorktreeBack as ReturnType<typeof vi.fn>).mockImplementationOnce(async () => {
+    byHand({ ahead: 1, uncommitted: [] })
+    throw new Error('Committed as c0ffee1, not merged into main. Your local changes to parser.ts are in the way.')
+  })
+  await act(async () => button('Commit and merge to main')!.click())
+  expect(text()).toContain('1 commit is not in main yet.')
+  expect(text()).toContain('Committed as c0ffee1, not merged into main.')
+  expect(text()).not.toContain('not committed')
+  expect(button('Merge into main')).toBeDefined()
+})
+
+it('commits no file it cannot name: with too many it offers the review instead', async () => {
+  await rig({ state: { ...UNCOMMITTED, uncommitted: Array.from({ length: 101 }, (_, at) => `src/file-${at}.ts`) } })
+  expect(text()).toContain('101 files not committed, too many to name here.')
+  expect(button('Commit and merge to main')).toBeUndefined()
+  expect(button('Review first')!.getAttribute('data-variant')).toBe('default')
+})
+
+it('says what this commit leaves out that the person’s own would not', async () => {
+  await rig({ state: { ...UNCOMMITTED, leavesOut: ['hooks', 'signature'] } })
+  expect(text()).toContain('Commit hooks do not run, and the commit is not signed.')
+})
+
+it('says it is merging while it merges, not that the work is still to be committed', async () => {
+  const { store } = await rig({ state: UNCOMMITTED })
   let finish!: () => void
   const merge = (store.mergeWorktreeBack as ReturnType<typeof vi.fn>).getMockImplementation() as (...args: unknown[]) => Promise<unknown>
   ;(store.mergeWorktreeBack as ReturnType<typeof vi.fn>).mockImplementationOnce(async (...args: unknown[]) => {
     await new Promise<void>((resolve) => { finish = resolve })
     return merge(...args)
   })
-  await settle({ ahead: 1, uncommitted: [] }, false)
+  await act(async () => button('Commit and merge to main')!.click())
   expect(text()).toContain('Merging into main…')
   expect(text()).not.toContain('is not in main yet')
   await act(async () => finish())
   expect(text()).toContain('Merged into main.')
 })
 
-it('does not offer the commit again while the read after the agent’s commit is on its way (M21)', async () => {
-  const { store, settle } = await rig({ state: { ...STATE, ahead: 0, uncommitted: ['a.ts', 'b.ts', 'c.ts', 'd.ts'] } })
-  await act(async () => button('Commit and merge to main')!.click())
+it('does not offer the conflict again while the read after the agent’s commit is on its way (M21)', async () => {
+  const { store, settle } = await rig({ state: CONFLICT })
+  await act(async () => button('Let the agent resolve it')!.click())
   await settle({}, true)
+  expect(text()).toContain('Merging into main when this turn ends.')
   let answer!: (state: WorktreeMergeState) => void
   ;(store.mergeState as ReturnType<typeof vi.fn>).mockImplementationOnce(() => new Promise<WorktreeMergeState>((resolve) => { answer = resolve }))
   await settle({}, false)
-  expect(text()).not.toContain('4 files not committed')
-  expect(button('Commit and merge to main')).toBeUndefined()
+  expect(text()).not.toContain('conflicts')
+  expect(button('Let the agent resolve it')).toBeUndefined()
   expect(text()).toContain('Merging into main when this turn ends.')
   await act(async () => answer({ ...STATE, ahead: 1 }))
   expect(store.mergeWorktreeBack).toHaveBeenCalledWith(TREE.path, 'main')
@@ -324,11 +378,11 @@ it('stays dismissed until there is new work', async () => {
 })
 
 it('drops an armed merge when the turn end cannot be read', async () => {
-  const { store, settle } = await rig({ state: { ...STATE, ahead: 0, uncommitted: ['src/parser.ts'] } })
-  await act(async () => button('Commit and merge to main')!.click())
+  const { store, settle } = await rig({ state: CONFLICT })
+  await act(async () => button('Let the agent resolve it')!.click())
   ;(store.mergeState as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('git is gone'))
   await settle({}, true)
-  await settle({ ahead: 1, uncommitted: [] }, false)
+  await settle(RESOLVED, false)
   expect(store.takeMergeBack).toHaveBeenCalled()
   // The next turn ends with work to merge, and the notice asks rather than merging.
   await settle({}, true)
@@ -338,11 +392,11 @@ it('drops an armed merge when the turn end cannot be read', async () => {
 })
 
 it('does not carry an armed merge to a branch the main checkout switched to during the turn', async () => {
-  const { store, settle } = await rig({ state: { ...STATE, ahead: 0, uncommitted: ['src/parser.ts'] } })
-  await act(async () => button('Commit and merge to main')!.click())
+  const { store, settle } = await rig({ state: CONFLICT })
+  await act(async () => button('Let the agent resolve it')!.click())
   await settle({}, true)
   // The agent committed, and meanwhile the main checkout moved to another branch.
-  await settle({ ahead: 1, uncommitted: [], base: 'release' }, false)
+  await settle({ ...RESOLVED, base: 'release' }, false)
   expect(store.mergeWorktreeBack).not.toHaveBeenCalled()
   expect(text()).toContain('1 commit is not in release yet.')
 })
@@ -403,14 +457,14 @@ it('stops following the worktree while the notice is dismissed', async () => {
 })
 
 it('a refresh while the turn-end read is on its way does not drop the armed merge', async () => {
-  const { store, settle } = await rig({ state: { ...STATE, ahead: 0, uncommitted: ['src/parser.ts'] } })
-  await act(async () => button('Commit and merge to main')!.click())
+  const { store, settle } = await rig({ state: CONFLICT })
+  await act(async () => button('Let the agent resolve it')!.click())
   await settle({}, true)
   // The turn ends; its read is slow, and the window comes back meanwhile.
   let answer!: () => void
   const mergeState = store.mergeState as unknown as { mockImplementationOnce: (fn: () => Promise<WorktreeMergeState>) => void }
-  mergeState.mockImplementationOnce(() => new Promise((resolve) => { answer = () => resolve({ ...STATE, ahead: 1, uncommitted: [] }) }))
-  await settle({ ahead: 1, uncommitted: [] }, false)
+  mergeState.mockImplementationOnce(() => new Promise((resolve) => { answer = () => resolve({ ...STATE, ahead: 1 }) }))
+  await settle(RESOLVED, false)
   await act(async () => { window.dispatchEvent(new Event('focus')) })
   await act(async () => answer())
   expect(store.mergeWorktreeBack).toHaveBeenCalledWith(TREE.path, 'main')
@@ -452,12 +506,12 @@ it('waits to offer committed work too, while sub-agents outlast the turn', async
 })
 
 it('does not run a merge already asked for until what the turn left running has ended', async () => {
-  const { store, settle, background } = await rig({ state: { ...STATE, ahead: 0, uncommitted: ['src/parser.ts'] } })
-  await act(async () => button('Commit and merge to main')!.click())
+  const { store, settle, background } = await rig({ state: CONFLICT })
+  await act(async () => button('Let the agent resolve it')!.click())
   await settle({}, true)
   // The agent committed and left its tests running.
   await background(true)
-  await settle({ ahead: 1, uncommitted: [] }, false)
+  await settle(RESOLVED, false)
   expect(store.mergeWorktreeBack).not.toHaveBeenCalled()
   expect(text()).toContain('Merging into main when the running work ends.')
 
