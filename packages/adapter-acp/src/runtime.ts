@@ -4242,7 +4242,15 @@ export class AcpRuntime implements AgentRuntime {
     if ((receipt.process !== undefined && receipt.process !== this.#controlProcessGeneration) || receipt.sequence <= this.#acceptedAuthObservation) return
     // An open alone cannot lift a signed-out identity record, even when the
     // reply was held behind a logout that subsequently failed.
-    if (receipt.kind === 'open' && this.#config.identityIsStatus && this.#signIn.state === 'required' && this.#signIn.signedOut) return
+    const byTheDesk = this.#config.identityIsStatus && this.#signIn.state === 'required' && this.#signIn.signedOut
+    if (receipt.kind === 'open' && byTheDesk) return
+    // A refusal after the desk's own sign-out follows from it. Taken in its
+    // place, a later sign-in elsewhere could no longer be seen in the record.
+    if (receipt.kind === 'refusal' && byTheDesk && receipt.observation.state === 'required') {
+      this.#acceptedAuthObservation = receipt.sequence
+      this.#refused = true
+      return
+    }
     this.#noteSignIn(receipt.observation, receipt.sequence, silent ? 'silent' : undefined)
   }
 
@@ -4369,8 +4377,9 @@ export class AcpRuntime implements AgentRuntime {
    * who is signed in: that one is asked instead, and shows nobody a page.
    */
   awaitsSignIn(): boolean {
-    // Where a record says who is signed in, the desk's own sign-out is no refusal: the agent may open conversations still.
-    if (this.#signIn.state === 'required') return !(this.#signIn.signedOut && this.#config.identityIsStatus)
+    // Where a record says who is signed in, the desk's own sign-out is no refusal until the agent refuses: it may open
+    // conversations still. `#refused` says which.
+    if (this.#signIn.state === 'required') return this.#refused
     if (this.#signIn.state === 'observed' || this.#health.state === 'ready' || this.#health.state === 'starting' || this.#accountConfig?.status) return false
     return this.#refused
   }
