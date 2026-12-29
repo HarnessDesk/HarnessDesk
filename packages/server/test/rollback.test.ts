@@ -2,7 +2,7 @@ import { readStored } from './fixtures/stored-transcripts.js'
 import assert from 'node:assert/strict'
 import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import test from 'node:test'
+import test, { type TestContext } from 'node:test'
 
 import type { Session } from '@harnessdesk/protocol'
 
@@ -37,10 +37,23 @@ const lastRead = (client: Client): Session['turns'] | null => {
 }
 
 /** A conversation of three finished turns, one, two and three, all of them on disk. */
-const threeTurns = async () => {
+const threeTurns = async (t: TestContext, cwd = WORK) => {
   const harness = await start()
-  const client = await Client.connect(harness.server)
-  const session = (await client.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: WORK } })) as Session
+  let client: Client | null = null
+  let halted = false
+  const close = async (): Promise<void> => {
+    if (halted) return
+    halted = true
+    client?.close()
+    await halt(harness)
+  }
+  // Before anything that can fail: a start the desk refuses would otherwise leave the host open, and the run never ends.
+  t.after(async () => {
+    await close()
+    await rm(harness.stateDir, { recursive: true, force: true })
+  })
+  client = await Client.connect(harness.server)
+  const session = (await client.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd } })) as Session
   const live = harness.runtime.sessions.get(session.id) as FakeSession
   // The fake keeps no history of its own to undo: what a rollback trims here is the host's copy and its store.
   ;(live as unknown as { rollback(turns: number): Promise<void> }).rollback = async () => {}
@@ -53,15 +66,17 @@ const threeTurns = async () => {
   const stored = () => readStored(harness.stateDir, FAKE_RUNTIME_ID, String(session.id))
   const onDisk = (): string[] => spoken(stored()?.turns ?? [])
   await client.until(() => onDisk().length === 3, 5_000, 'three turns in the database')
-  let halted = false
-  const close = async (): Promise<void> => {
-    if (halted) return
-    halted = true
-    client.close()
-    await halt(harness)
-  }
   return { harness, client, session, stored, onDisk, close }
 }
+
+test('a chat the desk refuses to start leaves no host open behind it', async (t) => {
+  const listening = () => process.getActiveResourcesInfo().filter((one) => one === 'TCPServerWrap').length
+  const before = listening()
+  await t.test('the start is refused', async (inner) => {
+    await assert.rejects(threeTurns(inner, join(WORK, 'not-there')), /no longer there/)
+  })
+  assert.equal(listening(), before, 'the host’s server is still listening')
+})
 
 /**
  * The host started again on the state a halted one left, as a relaunch does,
@@ -84,8 +99,8 @@ const reopened = async (stateDir: string, session: Session, past?: Session['turn
   }
 }
 
-test('a rollback reaches the transcript store, and after a relaunch the dropped turn stays gone (#156)', async () => {
-  const { harness, client, session, stored, onDisk, close } = await threeTurns()
+test('a rollback reaches the transcript store, and after a relaunch the dropped turn stays gone (#156)', async (t) => {
+  const { harness, client, session, stored, onDisk, close } = await threeTurns(t)
   try {
     // The turns as the agent lists them once it has dropped the last: their ids, with nothing in them.
     const theirs = stored()!.turns
@@ -113,8 +128,8 @@ test('a rollback reaches the transcript store, and after a relaunch the dropped 
  * other window on the same conversation went on drawing the turns that are
  * gone, until something happened to read the conversation again.
  */
-test('a rollback reaches a second window, which drops the turns without asking (#259)', async () => {
-  const { harness, client, session, close } = await threeTurns()
+test('a rollback reaches a second window, which drops the turns without asking (#259)', async (t) => {
+  const { harness, client, session, close } = await threeTurns(t)
   const other = await Client.connect(harness.server)
   try {
     // A window opened on a conversation that already has its three turns: what
@@ -147,8 +162,8 @@ test('a rollback reaches a second window, which drops the turns without asking (
   }
 })
 
-test('a rollback of every turn forgets the transcript, and after a relaunch nothing comes back (#156)', async () => {
-  const { harness, client, session, stored, close } = await threeTurns()
+test('a rollback of every turn forgets the transcript, and after a relaunch nothing comes back (#156)', async (t) => {
+  const { harness, client, session, stored, close } = await threeTurns(t)
   try {
     await client.call('session/rollback', { runtime: FAKE_RUNTIME_ID, sessionId: session.id, turns: 1 })
     await client.call('session/rollback', { runtime: FAKE_RUNTIME_ID, sessionId: session.id, turns: 2 })
