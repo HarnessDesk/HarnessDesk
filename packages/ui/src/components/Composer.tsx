@@ -1321,7 +1321,8 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
             message={{
               id: `composer-stored-recoverable-draft-${item.id}`,
               tone: 'warning',
-              title: item.reason === 'edit' ? 'Edit not saved.' : 'Message not sent.',
+              // Words that were only set aside were never sent, so nothing about them failed.
+              title: item.reason === 'edit' ? 'Edit not saved.' : item.reason === 'saved' && !item.refusal ? 'Draft kept.' : 'Message not sent.',
               body: item.detail,
               action: { label: 'Restore', onSelect: () => restoreStoredDraft(ownerKey, item.id) },
             }}
