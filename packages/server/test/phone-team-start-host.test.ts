@@ -308,6 +308,38 @@ test('a phone stops a Run it can see, once per key, and the Run records the phon
   await assert.rejects(host.call('workspace/team/run/read', { id: 'goal-unknown' }), /no Flow run/)
 })
 
+test('a Run that ended short of its end can be run again from a phone, as a new Team on the same task', async (t) => {
+  const { host, work, project, allow } = await desk(t)
+  await allow(true)
+  const goal = 'Fix the banner\n\nKeep the old wording.'
+  const page = (id: string) => host.call('workspace/team/run/read', { id, ...PHONE })
+  // One the person started in the window, and stopped there.
+  const preview = await host.call('flow/preview', { root: work, source: FLOW, vars: { task: goal } })
+  const first = await host.call('flow/start-goal', { root: work, source: FLOW, vars: { task: goal }, token: preview.token!, sentence: 'Fix the banner' }) as FlowExecution
+  assert.equal((await page(first.goal)).again, undefined, 'it is going')
+  await host.call('flow/execution/stop', { run: first.id, reason: 'Stopped by you' })
+  const stopped = await page(first.goal)
+  assert.deepEqual([stopped.canStop, stopped.canRunAgain, stopped.again], [undefined, true, { project, flow: 'fix-and-check', task: goal }])
+  assert.equal((await host.call('workspace/team/run/read', { id: first.goal })).again, undefined, 'said to the device that asks, and here none did')
+
+  // What it names is taken as it stands, and makes a Team of its own.
+  const { flow, task } = stopped.again!
+  const { revision } = (await host.call('workspace/team/flows', { project, ...PHONE })).flows.find(one => one.id === flow)!
+  const shown = await host.call('workspace/team/preview', { project, flow, revision, goal: task, key: KEY, ...PHONE })
+  assert.ok(!('code' in shown), JSON.stringify(shown))
+  const second = await host.call('workspace/team/start', { project, flow, goal: task, key: KEY, ...PHONE })
+  assert.equal(second.code, undefined, JSON.stringify(second))
+  assert.notEqual(second.id, first.goal)
+  const [was, is] = await Promise.all([first.id, second.run!].map(run => host.call('flow/execution/source', { run })))
+  assert.deepEqual(is, was, 'the same Flow and the same inputs')
+
+  // That one again, stopped from the phone; and no longer once its Flow is another.
+  await host.call('workspace/team/stop', { id: second.id, run: second.run!, key: `${KEY}-s`, ...PHONE })
+  assert.deepEqual((await page(second.id)).again, { project, flow, task: goal })
+  await writeFile(join(work, '.harnessdesk', 'flows', 'fix-and-check.yml'), FLOW.replace('wait: 240', 'wait: 120'))
+  assert.equal((await page(second.id)).canRunAgain, undefined)
+})
+
 test('a Run whose seat asks needs its person: the page says what, the Inbox raises the Team, and the phone answers the seat', async (t) => {
   const { host, runtime, project, allow } = await desk(t)
   await allow(true)
@@ -383,6 +415,8 @@ test('a paired browser starts a saved Flow by Start work on its own row, not the
   claimed.mock.restore()
   setTiers(['read', 'run'])
   assert.deepEqual(await host.call('workspace/team/stop', stop), { state: 'stopped' })
+  // Run again too goes by Start work on its row, not by the phones' switch.
+  assert.deepEqual((await host.call('workspace/team/run/read', { id: first.id, ...PHONE })).again, { project, flow: 'fix-and-check', task: goal })
   // Taken away: the next one is refused at once. And what a phone may start is still the phones' switch.
   setTiers(['read', 'answer'])
   assert.equal(((await host.call('workspace/team/preview', { ...asked, key: KEY.replace(/11$/, '22'), revision: choice.revision })) as { code?: string }).code, 'off')

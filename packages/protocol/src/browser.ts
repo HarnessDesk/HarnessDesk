@@ -91,6 +91,8 @@ export interface BrowserDeskTeamRun extends BrowserTeamRun {
   /** `PhoneTeamRun.why`, with each account called by its agent. */
   readonly why?: string
   readonly canStop?: PhoneTeamRun['canStop']
+  readonly canRunAgain?: PhoneTeamRun['canRunAgain']
+  readonly again?: PhoneTeamRun['again']
   readonly round?: PhoneTeamRun['round']
 }
 

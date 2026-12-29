@@ -330,7 +330,28 @@ in `needs`, which has its own words.
 
 `canStop` is there while the Run is going or stalled and the device that asks
 may run things here: `workspace/team/stop` would then stop it. The link says
-which device asks, as it does for the stop itself. `round` is the round the Run
+which device asks, as it does for the stop itself.
+
+`canRunAgain` comes with `again: { project, flow, task }`, the start that does
+the same work again, in the words `workspace/team/flows`, `preview` and `start`
+take. It is that start and no other: looked at first, counted on the day, and a
+new Team. The Run on the page stays as it is, so one that stalled still wants
+its stop. It is offered for a Run that stands still or ended short of its end,
+to a device that may start Flows and has a start left today, when
+
+- the project is open under one name, and its saved Flow is still the text the
+  Run was made of, one a device can start;
+- the Run was given a task and nothing else, and the task reaches the device
+  as it is: one with a path of this computer, an address or a key in it, or
+  over 2,000 characters, does not;
+- the Run is not a trigger's or the Lead's, is not of a plugin's Flow or on a
+  pull request, and its Team is not wrapped.
+
+Agents picked by hand for that one Run are not carried over: the look says who
+would take each seat. A Run whose Flow was changed for that one start is run
+again at the computer.
+
+`round` is the round the Run
 is in and how many it may take, counted as the window's Run card counts them: a
 write and its review are one.
 

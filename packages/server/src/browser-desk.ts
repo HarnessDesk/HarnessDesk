@@ -152,7 +152,8 @@ const thread = shape<BrowserThread>({
 
 /** What only this browser is told of a Run: why it stands still, and what may be done to it from here. */
 const runAdded = shape<Omit<BrowserDeskTeamRun, keyof BrowserTeamRun>>({
-  why: maybe(str), canStop: maybe(yes), round: maybe(shape<NonNullable<BrowserDeskTeamRun['round']>>({ now: num, of: num })),
+  why: maybe(str), canStop: maybe(yes), canRunAgain: maybe(yes), again: maybe(shape<NonNullable<BrowserDeskTeamRun['again']>>({ project: str, flow: str, task: str })),
+  round: maybe(shape<NonNullable<BrowserDeskTeamRun['round']>>({ now: num, of: num })),
 })
 /**
  * The Run as a browser already reads it, with that, and with the conversations it may read here: each step's own, and

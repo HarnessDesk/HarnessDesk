@@ -19988,7 +19988,20 @@ export class Host {
         name: board.nicknames?.[sessionKey(runtimeId(seat.session.runtime), makeSessionId(seat.session.sessionId))] ?? seat.role ?? seat.agent?.name ?? this.#agentNamed(seat.session.runtime),
       })),
       writer: writer ? { runtime: runtimeId(writer.session.runtime), session: makeSessionId(writer.session.sessionId) } : null,
+      ...(brief ? {} : this.#ranFrom(execution)),
     }
+  }
+
+  /**
+   * What a Run was made of, for a device that may start the same again: none of a trigger's Run or the Lead's, which
+   * are theirs to repeat, of one on a pull request or other named work, of a plugin's Flow, or of a Team that is over.
+   */
+  #ranFrom(execution: FlowExecution): Pick<PhoneTeamRunSource, 'ran'> {
+    if (execution.intake || execution.target || execution.pluginSource || this.#flows.isLeadManaged(execution.id)) return {}
+    try {
+      const { goal } = this.#goalStore.read(execution.goal as import('@harnessdesk/protocol').GoalId), stored = this.#flows.storedRun(execution.id)
+      return stored && goal.state === 'open' ? { ran: { root: goal.root, source: stored.source, vars: stored.vars } } : {}
+    } catch { return {} }
   }
 
   /** Reads made for the phone's snapshot in the last moments, by what was read. In memory only. */

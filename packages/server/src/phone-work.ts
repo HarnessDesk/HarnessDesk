@@ -20,7 +20,7 @@ import { folderName, phoneAppliesAtDesk, phoneProposalLine, phoneSecretName, scr
 import { HomeFileReadError } from './home-file.js'
 import { isShellProjectIdentity } from './shell-project.js'
 import { isManagedChatFolder } from './chats.js'
-import { canonicalPath } from './path-identity.js'
+import { canonicalPath, sameCanonicalPath } from './path-identity.js'
 import { samePath } from './worktree.js'
 import type { AssistantProjects } from './assistant-device.js'
 import type { StateStore } from './state.js'
@@ -137,6 +137,8 @@ export interface PhoneTeamRunSource {
   readonly seats: readonly { readonly id: string; readonly runtime: RuntimeId; readonly session: SessionId; readonly name: string }[]
   /** The writing seat's conversation, when the Run's change is in exactly one checkout. */
   readonly writer: { readonly runtime: RuntimeId; readonly session: SessionId } | null
+  /** The project, the Flow's text and the inputs this Run was made of, where a start with nothing else would do its work again. */
+  readonly ran?: { readonly root: string; readonly source: string; readonly vars: Readonly<Record<string, string>> }
 }
 
 export interface PhoneWorkPorts {
@@ -1373,12 +1375,23 @@ export class PhoneWork {
 
   /** The Team's latest Flow run, every state derived from what the host recorded. */
   async teamRunRead(params: HostParams<'workspace/team/run/read'>): Promise<HostResult<'workspace/team/run/read'>> {
-    const { run } = await this.#teamRun(params.id), { phone } = params
-    if (!phone) return run
+    const { run, source } = await this.#teamRun(params.id), { phone } = params
+    const door = phone ? this.#ports.flowDoorOf?.(phone) ?? this.#ports.flowDoor : null
+    if (!phone || !door || this.#ports.deviceKind?.(phone) === 'assistant') return run
     // What `teamStop` would do for this device now, and nothing it would refuse.
-    const door = this.#ports.flowDoorOf?.(phone) ?? this.#ports.flowDoor
-    const canStop = !!this.#ports.stopTeamRun && this.#ports.runOf?.(run.run)?.state === 'running' && door?.mayRun(phone) === true
-    return { ...run, ...(canStop ? { canStop } : {}) }
+    const canStop = !!this.#ports.stopTeamRun && this.#ports.runOf?.(run.run)?.state === 'running' && door.mayRun(phone)
+    const again = await this.#again(phone, door, run, source)
+    return { ...run, ...(canStop ? { canStop } : {}), ...(again ? { canRunAgain: true, again } : {}) }
+  }
+
+  /** The start that does a Run's work again, for one that stands still or ended short of its end, as this device would name it. */
+  async #again(device: string, door: PhoneFlowDoor, run: PhoneTeamRun, { ran, facts: { execution } }: PhoneTeamRunSource): Promise<PhoneTeamRun['again'] | null> {
+    if (!ran || execution.state === 'running' || execution.end?.kind === 'complete' || run.landing !== 'not-ready') return null
+    try {
+      const open = [...this.#projectNames()].find(([, roots]) => roots.length === 1 && sameCanonicalPath(roots[0]!, ran.root))
+      const flow = open && await door.again(device, open[1][0]!, ran)
+      return flow ? { project: open[0], ...flow } : null
+    } catch { return null }
   }
 
   /** The Run's change: the writing seat's, read by the desk from that seat's own checkout, as a session's change is. */

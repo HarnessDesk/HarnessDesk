@@ -1704,6 +1704,14 @@ export interface PhoneTeamRun {
    * things here. Absent on older desks.
    */
   readonly canStop?: true
+  /**
+   * The device that asks may start this Run's Flow on its task again now, and `again` is what to start: what
+   * `workspace/team/flows` and `workspace/team/preview` take. It is a new Team, looked at before it starts like any
+   * other start; this one stays as it is. Only for a Run that stands still or ended short of its end. Absent when the
+   * Flow was changed or taken away, when a device cannot start it, when the Run was given more than a task, and on older desks.
+   */
+  readonly canRunAgain?: true
+  readonly again?: { readonly project: string; readonly flow: string; readonly task: string }
   /** Which round it is in and how many it may take, counted as the window counts them. Absent before the first, where no limit is on record, and on older desks. */
   readonly round?: { readonly now: number; readonly of: number }
   /**

@@ -13035,6 +13035,7 @@ A Team that stalled told a browser to see to it at the computer, with no reason.
 - **A browser is sent it because its words are now cleaned.** The reason was held back since it can name accounts. It goes through the place every refusal goes through, which calls an account by its agent. A name that begins with its agent's own used to keep its second half there; it goes whole now.
 - **A browser let in under the older words is not sent it.** Its person agreed to the list of work only. Nor is it told which conversation a step is. One that may read conversations is, since it can list and open the same ones already.
 - **What may be done is said by the desk, for the device that asks.** `canStop` is there only when the stop would be taken. A page that guessed from the state offered a button to a browser that may only read.
+- **Run again from away is the start there already is.** The window's Run again goes on in the same Team, on its checkout, with choices a small page does not have. From a phone or a browser it is a new Team by the same door: the same look first, the same count. The desk names the Flow and the task only where that start would do the same work. Where the Run had more to it, nothing is offered.
 
 ## A browser may start work and answer — 2026-12-24
 

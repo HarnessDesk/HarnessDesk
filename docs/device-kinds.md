@@ -217,8 +217,8 @@ is left out, and an answer that cannot be read at all is refused. So:
   its rounds. What the desk writes to its Lead when a saved task's time comes
   names those limits, so a browser is sent one line of it, the task's title;
 - a Team's run page (`workspace/team/run/read`) says what the phone's does of
-  where the Run stands: `why` it stands still, the `round` it is in, and
-  `canStop`, which is there only while this browser may stop it;
+  where the Run stands: `why` it stands still, the `round` it is in, and what
+  this browser may do about it: `canStop`, and `canRunAgain` with what to start;
 - each step of that page, and each request a seat makes, names its conversation
   (`session`), the id the phone has. The browser may read that conversation, so
   the page can open it. A browser under the older words may not, and is told
