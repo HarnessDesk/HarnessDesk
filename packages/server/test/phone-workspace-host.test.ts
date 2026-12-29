@@ -40,6 +40,8 @@ const desk = async (t: TestContext, bulk = false, interrupt = true, startTimes?:
   const db = new DatabaseSync(join(root, 'sessions.sqlite'))
   db.prepare('UPDATE sessions SET usage=? WHERE id=?').run(JSON.stringify({ total: { totalTokens: 5 }, last: { totalTokens: 5 }, cost: { amount: 0.75, currency: 'USD' } }), 'priced')
   db.close()
+  // The folder the seeded conversations ran in. A chat whose folder is gone is left out of a phone's list.
+  await mkdir(join(root, 'acme-api'), { recursive: true })
   // The price catalogue the ledger would otherwise fetch from the network: cached, fresh and empty.
   await mkdir(join(root, 'cache'), { recursive: true })
   await writeFile(join(root, 'cache', 'model-pricing.json'), JSON.stringify({ fetchedAt: Date.now(), catalogue: {} }))
@@ -336,6 +338,44 @@ test('the host lists the person’s own sessions for a phone, priced by the desk
   assert.ok(!text.includes(root), 'no path of the desk’s own leaves in a response')
   assert.ok(!text.includes('@'))
   assert.deepEqual((await host.call('phone/sessions/list', { state: 'archived' })).rows.map(one => one.title), ['Old idea'])
+})
+
+test('a folder removed or restored while a phone looks takes its chats out of the list and brings them back', async t => {
+  const { host, root, runtime } = await desk(t)
+  const folder = join(root, 'acme-api'), other = join(root, 'other')
+  const key = (id: string): string => `${runtime.info.id}:${id}`
+  // `priced` and `free` are records the desk keeps; this one the agent holds open, in a folder of its own.
+  await mkdir(other)
+  const held = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: other } })
+  const listed = async (): Promise<string[]> => (await host.call('phone/sessions/list', {})).rows.map(row => row.id).sort()
+  const comesToList = async (ids: readonly string[]): Promise<void> => {
+    const want = JSON.stringify([...ids].sort())
+    let got: string[] = []
+    for (let i = 0; i < 500; i++) {
+      got = await listed()
+      if (JSON.stringify(got) === want) return
+      await new Promise(resolve => setTimeout(resolve, 20))
+    }
+    assert.deepEqual(got, [...ids].sort())
+  }
+  const every = [key('priced'), key('free'), key(held.id)]
+  await comesToList(every)
+
+  await rename(folder, `${folder}-aside`)
+  await rename(other, `${other}-aside`)
+  await comesToList([key(held.id)])
+  assert.equal((await host.call('phone/sessions/list', {})).counts.done, 1)
+  assert.deepEqual((await host.call('phone/sessions/list', { state: 'archived' })).rows.map(row => row.id), [key('shelved')])
+  // Reading one still works, and only reading it does not put it back.
+  runtime.minted.set('priced', folder)
+  assert.ok(await host.call('workspace/thread/read', { id: key('priced') }))
+  assert.deepEqual(await listed(), [key(held.id)])
+
+  // No row of the folder put back is on any page, and still it is noticed.
+  await rename(`${folder}-aside`, folder)
+  const now = Date.now
+  t.mock.method(Date, 'now', () => now() + 60_000)
+  await comesToList(every)
 })
 
 test('the host answers an empty Teams list for a desk with no Team', async t => {

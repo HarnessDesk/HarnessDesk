@@ -18,6 +18,7 @@ export const createPhoneState = (transport: PhoneTransport) => {
   let state: PhoneLinkState = off
   let screen: ScreenState | null = null
   let starts: PhoneStartsView | null = null
+  let codeWanted = false
   const listeners = new Set<() => void>()
   const notify = () => { for (const listener of listeners) listener() }
   const set = (next: PhoneLinkState) => { state = next; notify() }
@@ -36,7 +37,10 @@ export const createPhoneState = (transport: PhoneTransport) => {
     /** Whether a paired phone may start a saved Flow here, and today's count. Null until read. */
     get starts(): PhoneStartsView | null { return starts },
     get generation(): number { return generation },
-    reset(): void { ++generation; screen = null; starts = null; set(off) },
+    /** A code was asked for outside Settings › Mobile, which makes and shows it as it comes into view. */
+    get codeWanted(): boolean { return codeWanted },
+    wantCode(wanted: boolean): void { if (wanted !== codeWanted) { codeWanted = wanted; notify() } },
+    reset(): void { ++generation; screen = null; starts = null; codeWanted = false; set(off) },
     subscribe(listener: () => void): () => void { listeners.add(listener); return () => { listeners.delete(listener) } },
     changed(notification: WireNotification): void {
       if (notification.method === 'phone/changed') set(notification.params)

@@ -14,7 +14,8 @@ export const useLeadAgents = (active: boolean): LeadAgentView | null => {
   const store = useStore(), snapshot = useSnapshot(), state = store.lead.state
   const agents = snapshot.runtimes.map(({ id }) => [id, snapshot.healthByRuntime[id]?.state, snapshot.accountsByRuntime[id]?.accounts.map(account => account.label).join(),
     ...snapshot.usage.filter(report => report.runtime === id).map(report => report.error?.needsSignIn ? 'out' : isBlocked(report) ? 'spent' : 'room')].join(':')).join(' ')
-  const ready = active && (state.revision >= 0 || !!state.projectMissing)
+  // A locked key refuses the conversation, not this: what runs the Lead needs neither.
+  const ready = active && (state.revision >= 0 || !!state.projectMissing || !!state.keyLocked)
   useEffect(() => { if (ready) void store.lead.readAgent().catch(() => {}) }, [store, ready, agents, state.revision, state.waitReason, state.requestInFlight])
   return state.agent ?? null
 }

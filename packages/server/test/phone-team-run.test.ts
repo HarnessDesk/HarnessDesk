@@ -878,3 +878,18 @@ test('the plan omits unnamed rules, names multiplicity only above one, and is al
   }
   assert.equal(read({ ...flow, roles }).path?.length, 40)
 })
+
+test('a step whose answer sent the work back is not reached until it opens again', () => {
+  // The causes are the host's own: the round before and the rule that fired.
+  const rounds = [round(1, 'writer', 'closed', ['seat-writer']), { ...round(2, 'verify', 'closed'), cause: 'after:1:written' },
+    { ...round(3, 'reviewer', 'closed', ['seat-reviewer']), cause: 'after:2:passed' }, { ...round(4, 'referee', 'closed'), cause: 'after:3:approved', personRequested: 4 },
+    { ...round(5, 'writer', 'running', ['seat-writer']), cause: 'after:4: review-again', personRequested: 4 }]
+  const cards = [card(1, 'writer', 'done', 'committed'), card(2, 'verify', 'done', 'pass'), card(3, 'reviewer', 'done', 'approve'),
+    { ...card(4, 'referee', 'done'), state: 'abandoned' as const, note: 'Sent back to the writer' }, card(5, 'writer', 'claimed')]
+  const run = phoneTeamRun({ ...atReferee([]), execution: execution(rounds), cards })!
+  assert.deepEqual(run.path!.map(step => step.state), ['working', 'future', 'future', 'future'])
+  // The rounds already taken stay the record of the Run.
+  assert.deepEqual(run.steps.slice(0, 4).map(step => step.state), ['done', 'done', 'done', 'done'])
+  const over = phoneTeamRun({ ...atReferee([]), execution: execution(rounds, { state: 'stopped' }), cards })!
+  assert.deepEqual(over.path!.slice(1).map(step => step.state), ['done', 'done', 'done'])
+})

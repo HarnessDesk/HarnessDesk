@@ -1,10 +1,10 @@
-import { randomBytes } from 'node:crypto'
-import { utimes, writeFile } from 'node:fs/promises'
+import { createHash, randomBytes } from 'node:crypto'
+import { utimes, writeFile, type FileHandle } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 
-import type { WorktreeCommit } from '@harnessdesk/protocol'
+import type { PartlyInGit, WorktreeCommit } from '@harnessdesk/protocol'
 import type { CheckoutReader } from './git-read.js'
-import { lstat, readdir, readFile } from './plain-fs.js'
+import { lstat, open, readdir, readFile } from './plain-fs.js'
 import { HistoryUnread, worktreeEntryOf } from './worktree-entry.js'
 
 /**
@@ -79,44 +79,81 @@ export const rewritten = async (git: CheckoutReader, files: readonly TrackedFile
   return { changed: [...new Set([...flipped, ...differ.filter(path => !programs.has(path))])], untold: differ.filter(path => programs.has(path) && !flipped.has(path)) }
 }
 
+/**
+ * The files Git calls clean though it does not have all that is in them, or
+ * null. One that `git status` names as well is left to what is said of that.
+ * The id is of these files as they are now: a yes to losing that part of them
+ * holds until one of them is written again or another one comes.
+ */
+export const partlyInGit = async (git: CheckoutReader, disk: Disk): Promise<PartlyInGit | null> => {
+  // Those are not opened either: one of them may be unreadable, and its metadata is enough to discard it by.
+  const said = new Set(await git.modified()), tracked: TrackedFile[] = []
+  await git.fields(['ls-files', '--stage', '-z'], line => { const file = trackedFile(line); if (file && !said.has(file.path)) tracked.push(file) })
+  const files = [...(await rewritten(git, tracked, disk)).changed].sort()
+  if (!files.length) return null
+  const seen = createHash('sha256')
+  for (const path of files) {
+    const info = await disk(() => lstat(join(git.root, path), { bigint: true })).catch(() => null)
+    seen.update(JSON.stringify([path, ...info ? [info.ino, info.mode, info.size, info.mtimeNs, info.ctimeNs].map(String) : []]))
+  }
+  return { files, id: seen.digest('hex') }
+}
+
 /** `cat-file` takes one question on a line, and drops blanks before a name and a line end after it. */
 const asksAlone = (path: string): boolean => /\n|^[ \t]|\r$/.test(path)
 
+const PIECE = 256 * 1024
 const differing = async (git: CheckoutReader, files: readonly TrackedFile[], disk: Disk): Promise<string[]> => {
   const found: string[] = [], together = files.filter(file => !asksAlone(file.path))
+  // Read a piece at a time beside what Git writes: a file can be bigger than the memory there is for it.
+  const piece = Buffer.allocUnsafe(PIECE)
+  let opened: FileHandle | null = null
   const compare = async (file: TrackedFile) => {
-    const there = await disk(() => readFile(join(git.root, file.path)))
+    const there = opened = await disk(() => open(join(git.root, file.path)))
     let at = 0, same = true
     return {
-      take: (part: Buffer): void => { same &&= at + part.length <= there.length && part.equals(there.subarray(at, at + part.length)); at += part.length },
-      end: (): void => { if (!same || at !== there.length) found.push(file.path) },
+      take: async (part: Buffer): Promise<void> => {
+        for (let from = 0; same && from < part.length;) {
+          const { bytesRead } = await there.read(piece, 0, Math.min(PIECE, part.length - from), at + from)
+          same = bytesRead > 0 && piece.subarray(0, bytesRead).equals(part.subarray(from, from + bytesRead))
+          from += bytesRead
+        }
+        at += part.length
+      },
+      end: async (): Promise<void> => {
+        if (!same || (await there.stat()).size !== at) found.push(file.path)
+        opened = null
+        await there.close()
+      },
     }
   }
-  if (together.length) {
-    // The sizes Git can print are those before the conversion, so a line nobody can guess stands between the files.
-    const line = randomBytes(16).toString('hex'), between = Buffer.from(`\n${line}\n`)
-    let rest: Buffer = Buffer.from('\n'), count = 0, now: Awaited<ReturnType<typeof compare>> | null = null
-    await git.stream([...git.programsOff, 'cat-file', `--batch=${line}`, '--buffer', '--filters'], async chunk => {
-      rest = Buffer.concat([rest, chunk])
-      for (let end = rest.indexOf(between); end >= 0; end = rest.indexOf(between)) {
-        now?.take(rest.subarray(0, end)); now?.end()
-        now = await compare(together[count++]!)
-        rest = rest.subarray(end + between.length)
-      }
-      const known = Math.max(0, rest.length - between.length)
-      now?.take(rest.subarray(0, known))
-      rest = rest.subarray(known)
-    }, Buffer.from(together.map(({ oid, path }) => `${oid} ${path}\n`).join('')))
-    if (!now || count !== together.length || rest.at(-1) !== 10) throw new Error('Git ended its files in the middle.')
-    const last = now as Awaited<ReturnType<typeof compare>>
-    last.take(rest.subarray(0, -1)); last.end()
-  }
-  for (const file of files) {
-    if (!asksAlone(file.path)) continue
-    const one = await compare(file)
-    await git.stream([...git.programsOff, 'cat-file', '--filters', `--path=${file.path}`, file.oid], one.take)
-    one.end()
-  }
+  try {
+    if (together.length) {
+      // The sizes Git can print are those before the conversion, so a line nobody can guess stands between the files.
+      const line = randomBytes(16).toString('hex'), between = Buffer.from(`\n${line}\n`)
+      let rest: Buffer = Buffer.from('\n'), count = 0, now: Awaited<ReturnType<typeof compare>> | null = null
+      await git.stream([...git.programsOff, 'cat-file', `--batch=${line}`, '--buffer', '--filters'], async chunk => {
+        rest = Buffer.concat([rest, chunk])
+        for (let end = rest.indexOf(between); end >= 0; end = rest.indexOf(between)) {
+          await now?.take(rest.subarray(0, end)); await now?.end()
+          now = await compare(together[count++]!)
+          rest = rest.subarray(end + between.length)
+        }
+        const known = Math.max(0, rest.length - between.length)
+        await now?.take(rest.subarray(0, known))
+        rest = rest.subarray(known)
+      }, Buffer.from(together.map(({ oid, path }) => `${oid} ${path}\n`).join('')))
+      if (!now || count !== together.length || rest.at(-1) !== 10) throw new Error('Git ended its files in the middle.')
+      const last = now as Awaited<ReturnType<typeof compare>>
+      await last.take(rest.subarray(0, -1)); await last.end()
+    }
+    for (const file of files) {
+      if (!asksAlone(file.path)) continue
+      const one = await compare(file)
+      await git.stream([...git.programsOff, 'cat-file', '--filters', `--path=${file.path}`, file.oid], one.take)
+      await one.end()
+    }
+  } finally { await (opened as FileHandle | null)?.close() }
   return found
 }
 
@@ -198,6 +235,29 @@ export const looseCommit = async (git: CheckoutReader, disk: Disk): Promise<Work
   const main = /^ref: (.+)$/m.exec(await textAt(join(resolve(git.gitDir, common.replace(/\r?\n$/, '')), 'HEAD'), disk))?.[1]
   const [, kind, on] = /^refs\/(heads|tags)\/(.+)$/.exec((main && refs.includes(main) ? main : refs[0]) ?? '') ?? []
   return { id: shortCommit(commit), ...(on ? { on } : {}), ...(kind === 'tags' ? { tag: true as const } : {}) }
+}
+
+/** The commits of a repository of its own, such as a submodule's, that are on no branch it fetched. */
+export const unpushedCommits = async (git: CheckoutReader, disk: Disk): Promise<string[]> => {
+  const head = await loggedIn(join(git.gitDir, 'logs', 'HEAD'), 'a submodule of it', disk)
+  const logs = await Promise.all((await ownRefs(join(git.gitDir, 'logs', 'refs'), disk)).map(log => textAt(log, disk)))
+  const logged = new Set([...head, ...logs.flatMap(text => text.split('\n').flatMap(line => /^(\S+) (\S+) /.exec(line)?.slice(1) ?? [])).filter(isCommit)])
+  return (await git.run(['rev-list', '--ignore-missing', `--max-count=${COMMITS_NAMED}`, 'HEAD', '--branches', '--not', '--remotes', '--not', '--stdin'], [...logged].map(id => `${id}\n`).join(''))).split('\n').filter(Boolean)
+}
+
+/**
+ * The staged files whose content no commit has at their path: neither the one
+ * the worktree is at, nor the one it was last seen at, for a branch that has
+ * moved on since. Without an index nothing was ever staged.
+ */
+export const stagedOnly = async (git: CheckoutReader, disk: Disk): Promise<string[]> => {
+  if (!await disk(() => lstat(join(git.gitDir, 'index'))).then(() => true, (error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return false; throw error })) return []
+  const against = async (commit: string) => new Set((await git.run(['diff-index', '--cached', '--name-only', '--no-renames', '-z', commit, '--'])).split('\0').filter(Boolean))
+  const last = (await textAt(join(git.gitDir, 'logs', 'HEAD'), disk)).trimEnd().split('\n').at(-1)?.split(' ')[1]
+  const seen = last && isCommit(last) ? await against(last) : null
+  if (seen && !seen.size) return []
+  const now = await against('HEAD').catch((error: unknown) => { if (seen) return seen; throw error }) // Its branch may be gone.
+  return [...now].filter(file => !seen || seen.has(file)).sort()
 }
 
 /** The commits only a branch's own history names. `common` is the repository's own Git folder. */

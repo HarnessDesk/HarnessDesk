@@ -660,10 +660,10 @@ test('the wire carries a worktree removal review request and its confirmation', 
   const path = tempDir('hd-methods-removal-wire-')
   const ask = { path, forRemoval: true }
   assert.deepEqual(parseClientMessage({ id: 1, method: 'worktree/changes', params: ask }).params, ask)
-  const confirmed = { path, force: true, expect: 'reviewed-state' }
+  const confirmed = { path, force: true, expect: 'reviewed-state', partlyInGit: 'the-named-files' }
   assert.deepEqual(parseClientMessage({ id: 2, method: 'worktree/remove', params: confirmed }).params, confirmed)
   assert.deepEqual(parseClientMessage({ id: 3, method: 'worktree/remove', params: { path, force: false } }).params,
-    { path, force: false, expect: undefined })
+    { path, force: false, expect: undefined, partlyInGit: undefined })
 })
 
 for (const force of [true, false]) {

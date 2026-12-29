@@ -916,7 +916,7 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
       ...(unusedOff?.length ? { unusedOff } : {}),
       // A phone's alone: no other kind is ever sent a notification.
       ...(kind && kind !== 'phone' ? {} : { alerts: alertsOf(id) }) })),
-    pending: service.pending().map(({ id, kind, name, deviceId, requestedAt, code }) => ({ id, ...(kind !== 'phone' ? { kind } : {}), name, deviceId, requestedAt, code })),
+    pending: service.pending().map(({ id, kind, name, deviceId, requestedAt, code, left }) => ({ id, ...(kind !== 'phone' ? { kind } : {}), name, deviceId, requestedAt, code, ...(left ? { left } : {}) })),
     usedCodes: [...service.usedCodes()],
     replacedCodes: [...service.replacedCodes()],
     refusals: service.refusals().map(({ reason, at, name }) => ({ reason, at, name })),

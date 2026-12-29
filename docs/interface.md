@@ -1123,7 +1123,15 @@ records no name. Past five lines the notice ends with "and N more" (the count st
 its ten minutes are up or a phone pairs.
 Then choose Allow or Not now on the desk, in the one **Allow this phone?**
 dialog, which appears whatever page is open; Settings › Mobile does not ask a
-second time. Phones lists the name,
+second time. If the phone's link drops while the desk asks (its person looked at
+another app), the dialog says that it is not connected and to open HarnessDesk on
+it and try the same code again. **Allow** is off and the match code is left out
+until the same phone is back; **Not now** still ends it. If the desk has reached
+its limit of paired devices meanwhile, the dialog says that instead. A phone that
+is connected is asked about before one that is away. Once it cannot come back,
+because two minutes since it first showed the code, or the code's own time, are
+over, the dialog says **This phone has gone** and offers **New code**, which opens
+Settings › Mobile with one. Phones lists the name,
 Read/Run/Answer grants (and Use apps, below), and **Connected on this network**,
 **Connected through your account** or the last-seen time. Remove asks for
 confirmation, disconnects the device and requires a new pairing to return;
@@ -1205,6 +1213,17 @@ or a fresh chat folder, with model and effort choices from that agent when
 available. Replies keep the conversation's settings. Archived
 conversations are read-only until restored on the desk; Team-owned sessions
 remain with their Team. Approval answers require Answer separately from Run.
+
+As the sidebar does, the phone's open list leaves out a chat whose folder is
+gone, since nobody can continue it. One stays if it is pinned, an agent has it
+open, or it is working, queued or waiting for you; merely reading one does not
+keep it. The sidebar also keeps a chat whose removed worktree it can put back
+from its branch; the phone has no way to do that and leaves it out. The list's
+counts and the Lead's desk summary count the same chats. The archive and
+search still find the rest. The Dashboard's finished figures, spend and **Most
+expensive** still include them, since they say what happened: tidying up a
+folder takes nothing off them. A folder not yet measured counts as there, and
+one put back brings its chats back on a later read.
 
 **Appearance › App icon** is one compact row with the current application
 artwork and **Change…**. Its dialog contains the existing eight-column artwork
@@ -1346,9 +1365,22 @@ and no other conversation is recorded there. A switched branch or a restored
 folder makes no difference. If it cannot be shown, nothing is deleted and the
 message points to Remove in History's worktree list; after the project folder
 was moved, it points to Git's worktree repair, which joins the two again.
-Returning to the conversation puts the worktree back from its branch; if the
-branch is gone, it opens in the main checkout and says so. A return that is cut
-off leaves nothing half there, says why in one sentence and can be tried again.
+Returning to the conversation puts the worktree back from its branch, also when
+its folder was deleted in the Finder. Restore always brings the conversation
+back. When its worktree cannot come along, it opens in the main checkout and says why
+in one sentence, over the conversation too: the branch is gone, the main checkout is on
+it after Bring it back, the disk is not there, Git has the worktree locked. It stays in
+the main checkout until you archive and restore it again, also after a restart. Once
+the reason is over, the sentence says that nothing keeps its worktree away any more. While
+its agent is still at work in the main checkout, Restore leaves it there and says so. Its
+agent is told with your next message which folder it works in now and why, unless that is
+a command, which stays as you typed it. **Only Restore and
+Undo open it there.** A message sent to an archived conversation whose worktree cannot
+come back is refused with the reason and stays in the box, and **Recreate worktree**
+says the reason too: the agent would otherwise begin to work among your own files. When a
+hook of the project fails after Git has made the worktree, the worktree is used and the
+notice says what the hook said. A put-back that is cut
+off leaves nothing half there and can be tried again.
 When the computer went down in the middle, the next return clears what was left
 first. If somebody has put something in that folder since, it stays, and the
 message names what is in it.
@@ -1366,15 +1398,35 @@ or puts the folder back.
 When something else has taken its place meanwhile, such as a folder a program
 made again, the notice names where the folder with your files is, with **Open
 folder**. Its row in Archive and in Storage says **Could not be put back** and
-opens it too, and so does a notice after the next start. Restore is refused with
-the same words until the place is free, and then puts the folder back first.
+opens it too, and so does a notice after the next start. Until the place is free,
+Restore opens the conversation in the main checkout; after that it puts the folder back first.
+
+A kept worktree whose folder was deleted without Git says **Folder is gone**, and
+**Clear** takes it off the list; the branch is kept. Git's record of the worktree is not deleted:
+it is put aside whole, in `harnessdesk-worktrees` in the project's Git folder. If the
+folder was only moved elsewhere, Git says "not a git repository" in it until that record is
+put back. Restore names the file that says how: `locked`, in the folder of its name in
+Git's `worktrees`. Archive the conversation before you follow it, because its new worktree is
+on the same branch. While something is only in
+that record (a commit on no branch, a commit or staged file of a submodule, a staged file), it
+stays where it is, the row names what is there and Clear waits; Restore names it too
+and opens the conversation in the main checkout. When the folder may only be
+out of reach (its disk, a folder that cannot be read, a lock), or Git knows it at another
+place where it stands, the row says that and stays.
 
 A file that Git calls clean is still named when a checkout would write it another
 way, such as a notebook whose results a filter keeps out of the commits. So is a
 commit that no branch, tag or remote has, as "commit" and the start of its number.
+There is nothing to commit or stash in such a file, so **Remove**, **Bring it back**
+and **Discard** say it in a sentence of its own before anything goes, "Git has run.ipynb,
+but not all that is in it", and the button is the yes to that: **Remove and lose that
+part**. It covers the files it named as they were then. When one of them is written
+again or another one comes, nothing goes and the question is asked again. The clean-up
+of inactive conversations in Storage does not name such files, so it leaves the worktree.
 
 **Only a person takes a conversation out of the archive**: Unarchive, choosing
-it to go on in it, typing in it, or a message sent to it. A window that comes
+it to go on in it, typing in it, or a message sent to it. The last three leave it there
+when its worktree cannot come back, and say why. A window that comes
 back with it on screen, a Team that draws it as a member, a preview and Back or
 Forward read it where it is, and its worktree stays as the archive left it.
 Reloading the window or losing the connection does not list it again either,
@@ -1396,8 +1448,9 @@ while its conversation stays is different: opening the conversation does not
 undo that removal. The conversation stays under the project it came from, and
 while its branch is recorded it offers **Recreate worktree** in place of the
 composer. Recreate puts the worktree back from the branch, the same way
-Unarchive does, and the conversation carries on there; if the branch was
-deleted outside the app, it says so in words and the copy and Archive stay.
+Unarchive does, and the conversation carries on there. When the branch was
+deleted outside the app, or the main checkout has it after Bring it back, it says so in
+words, and the copy and Archive stay.
 Archiving it instead records the worktree as removed, so a later Unarchive
 recreates it.
 
@@ -1637,7 +1690,7 @@ packages and build output where the computer found no file of your own are said 
 built again, except for files you put there yourself: it does not look deep into
 `node_modules/`.
 Any other folder (`uploads/`), and a file of your own inside build output
-(`dist/notes.txt`), is named as not in git. When the computer cannot tell within two seconds,
+(`notes.txt` in `dist`), is named as not in git. When the computer cannot tell within two seconds,
 nothing is said to be built again. The same holds for **Remove worktree** and
 **Discard worktree**.
 It waits while a conversation in the worktree is still working, asked again right before the folder goes. Uncommitted work stops it: the dialog lists the files and offers to ask the agent to commit them.
@@ -3651,9 +3704,12 @@ chosen attempt’s clean checkout, **Accept** records the answer and finishes
 the run. A recorded person choice says **You picked A**. No
 recorded selected attempt means no decision card. When the selected attempt's
 branch moved after the review approved it, a note names both short commits
-("The review approved 1a2b3c4, but fix/cart has moved to 5d6e7f8 since") and
-**Review again** sends the step back to the reviewer on the new commit; the
-dialog closes and a new person step follows the next approval. Merged and
+("The review approved 1a2b3c4, but this attempt has moved to 5d6e7f8 since";
+the branch's name is on hover) and **Review again** sends the step back to the
+reviewer on the new commit; the dialog closes and a new person step follows the
+next approval. Before the question is opened, the step's card in the Flow and
+the Team's **A decision is waiting** line already read **Older version
+reviewed**. Merged and
 Dropped stay available, and Dropped still asks which attempt.
 
 On a reviewed merge step, **Approve and merge…** opens the review and merge
@@ -3664,6 +3720,14 @@ the feedback on the revision card. The Flow's checks run
 on the revised commit before the reviewer reads it. Pending findings still ask
 for a decision before the next approval. You can find the requested rounds in
 the Run's record.
+
+A step whose answer sent the work back does not look finished. It reads as a
+step the Run has not reached, as does every step between the writer and it that
+will run again, until its next round opens. The record above keeps the first
+round with its time, and its row reads **Sent back to the writer** (or **Sent
+back for another review**) rather than Done. Details, when it stands on that
+card, says **Not started** as the Flow does, and goes on to the step's new card
+when it opens, unless the person has chosen something else meanwhile.
 
 A conflict-free merge records its revision, resulting commit, destination and
 time in the person step's handoff. Split then shows that receipt in the
@@ -4708,7 +4772,10 @@ neither do it nor propose it, and a phone can only read it. The API key group is
 **Use an API key…** is chosen. A stored key written under another protection, or one an open keychain no longer has the key for, reads **Can't be read on this computer** on the Key
 row, with **Enter again…**, never Configured; a key a locked keychain holds is not
 called that, however often it is tried. A wait recorded as a locked keychain is shown as the unreadable key
-once that is known. The uncontrolled key input is emptied before its exclusive request,
+once that is known. While a locked keychain keeps the conversation and settings from being read, this
+page and the Lead's own page say so and still offer **Runs on** (with **Work when I'm away** here), which need
+neither. Choosing an agent reads the Lead again at once; the saved key is left as it is, and can be chosen
+again. The uncontrolled key input is emptied before its exclusive request,
 including refusal; removing a key asks for confirmation. Changed authority groups
 have a trailing Save. Tightening applies immediately; widening creates a decision
 message and shows Waiting for your approval in the conversation with an Open

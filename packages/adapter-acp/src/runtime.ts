@@ -4242,13 +4242,15 @@ export class AcpRuntime implements AgentRuntime {
     if ((receipt.process !== undefined && receipt.process !== this.#controlProcessGeneration) || receipt.sequence <= this.#acceptedAuthObservation) return
     // An open alone cannot lift a signed-out identity record, even when the
     // reply was held behind a logout that subsequently failed.
-    const byTheDesk = this.#config.identityIsStatus && this.#signIn.state === 'required' && this.#signIn.signedOut
-    if (receipt.kind === 'open' && byTheDesk) return
-    // A refusal after the desk's own sign-out follows from it. Taken in its
-    // place, a later sign-in elsewhere could no longer be seen in the record.
-    if (receipt.kind === 'refusal' && byTheDesk && receipt.observation.state === 'required') {
+    if (receipt.kind === 'open' && this.#config.identityIsStatus && this.#signIn.state === 'required' && this.#signIn.signedOut) return
+    // The desk's own question, refused after the desk's own sign-out, tells nothing the sign-out did not. The agent is
+    // left alone from here (`awaitsSignIn`), while the sentence stays and the agent's record can still lift it.
+    if (receipt.kind === 'probe' && this.#signIn.state === 'required' && this.#signIn.signedOut) {
       this.#acceptedAuthObservation = receipt.sequence
+      if (this.#refused) return
       this.#refused = true
+      // Announced, so that the desk keeps the refusal across a restart.
+      this.emit({ type: 'account/changed', runtime: runtimeId(this.#config.id) })
       return
     }
     this.#noteSignIn(receipt.observation, receipt.sequence, silent ? 'silent' : undefined)
@@ -4377,9 +4379,9 @@ export class AcpRuntime implements AgentRuntime {
    * who is signed in: that one is asked instead, and shows nobody a page.
    */
   awaitsSignIn(): boolean {
-    // Where a record says who is signed in, the desk's own sign-out is no refusal until the agent refuses: it may open
-    // conversations still. `#refused` says which.
-    if (this.#signIn.state === 'required') return this.#refused
+    // Where a record says who is signed in, the desk's own sign-out is no refusal: the agent may open conversations still,
+    // until it has refused one.
+    if (this.#signIn.state === 'required') return this.#refused || !(this.#signIn.signedOut && this.#config.identityIsStatus)
     if (this.#signIn.state === 'observed' || this.#health.state === 'ready' || this.#health.state === 'starting' || this.#accountConfig?.status) return false
     return this.#refused
   }
@@ -4517,6 +4519,8 @@ export class AcpRuntime implements AgentRuntime {
     folder?: SessionReopenFolder,
     probe = false,
   ): Promise<T> {
+    // A probe nobody is starting a conversation for is the desk's own question.
+    const refusalKind = probe && this.#startsAsked === 0 ? 'probe' : 'refusal'
     const existingId = typeof params['sessionId'] === 'string' ? makeSessionId(params['sessionId']) : undefined
     const canOpen = () => !track?.abandoned && (track?.isCurrent?.() ?? true) && (!existingId || !this.#deleting.has(existingId))
     if (!canOpen()) throw new Error('The reopen was given up.')
@@ -4627,7 +4631,7 @@ export class AcpRuntime implements AgentRuntime {
       // it says about the sign-in, so neither classification can hide the
       // other.
       if (servers.length === 0 || !REFUSES_TOOL_SERVER.test(message)) {
-        throw this.#sayAuth(error, authGeneration)
+        throw this.#sayAuth(error, authGeneration, refusalKind)
       }
       // Two opens can race into the same refusal — the eager probe and the
       // first real session — and the flag flips once, so the announcement
@@ -4651,7 +4655,7 @@ export class AcpRuntime implements AgentRuntime {
         return claim(result, false)
       } catch (again) {
         if (!canOpen()) throw new Error('The reopen was given up.')
-        throw this.#sayAuth(again, authGeneration)
+        throw this.#sayAuth(again, authGeneration, refusalKind)
       }
     } finally {
       if (forking) {
@@ -4707,9 +4711,9 @@ export class AcpRuntime implements AgentRuntime {
   }
 
   /** A failed open, noted and marked when it was for want of a sign-in; any other comes back as it was. */
-  #sayAuth(error: unknown, authGeneration: AuthWorld): unknown {
+  #sayAuth(error: unknown, authGeneration: AuthWorld, kind: 'probe' | 'refusal'): unknown {
     if (!isAuthRefusal(error)) return error
-    this.#observeAuth(authGeneration, { state: 'required', message: describeAcp(error) }, 'refusal')
+    this.#observeAuth(authGeneration, { state: 'required', message: describeAcp(error) }, kind)
     return asSignInRefusal(error as Error)
   }
 
@@ -6005,7 +6009,7 @@ const describeAcp = (error: unknown): string => {
 // retain old nodes, so find iteratively and compress paths as they are read.
 type AuthWorld = { parent?: AuthWorld; previous?: AuthWorld | undefined; pending?: boolean }
 
-type AuthReceipt = { observation: SignInObservation; kind: 'login' | 'cli' | 'open' | 'refusal'; sequence: number; process?: number | undefined }
+type AuthReceipt = { observation: SignInObservation; kind: 'login' | 'cli' | 'open' | 'probe' | 'refusal'; sequence: number; process?: number | undefined }
 type AuthModeReceipt = { mode: 'key' | 'other'; ordinal: number; process?: number | undefined }
 type AuthReceipts = { open?: AuthReceipt; strong?: AuthReceipt; strongAcp?: AuthReceipt; mode?: AuthModeReceipt; hostMode?: AuthModeReceipt }
 

@@ -2,7 +2,7 @@ import type {
   EvidenceRecord, FlowExecution, FlowLanded, FlowPolicy, Intent,
   PhoneAgentLabel, PhoneRunCheck, PhoneRunNeed, PhoneRunPathStep, PhoneRunPlan, PhoneRunReview, PhoneRunState, PhoneRunStep, PhoneTeamRun, PhoneTeamRunLight,
 } from '@harnessdesk/protocol'
-import { landedWords, ruleTitleWords, splitCardTitle, stepName as wordOf } from '@harnessdesk/protocol'
+import { landedWords, ruleTitleWords, splitCardTitle, stepName as wordOf, stepsWaitingAgain } from '@harnessdesk/protocol'
 import { comparisonMergeOf, runStopper, shownOutcome } from '@harnessdesk/client/views'
 
 import { phoneTeamTitle, scrub, scrubText } from './phone-redact.js'
@@ -36,7 +36,7 @@ export interface PhoneRunFacts {
   /** The Team's latest run, of the current Flow format. */
   readonly execution: FlowExecution
   /** The Team's board. */
-  readonly cards: readonly Pick<Intent, 'id' | 'title' | 'state' | 'role' | 'outcome' | 'blockedBy' | 'blockedReason' | 'handoff'>[]
+  readonly cards: readonly Pick<Intent, 'id' | 'title' | 'state' | 'role' | 'outcome' | 'blockedBy' | 'blockedReason' | 'handoff' | 'note'>[]
   /** Every fact the desk recorded for the Team, in the order written. */
   readonly records: readonly EvidenceRecord[]
   /**
@@ -176,10 +176,12 @@ const pathOf = (policy: FlowPolicy, facts: PhoneRunFacts): PhoneRunPathStep[] =>
   const running = execution.state === 'running', ended = execution.state === 'settled' || execution.state === 'stopped'
   const checking = new Set(execution.operations.flatMap(one =>
     one.kind === 'check' && one.state === 'started' && one.card !== null && cardOf.has(one.card) && !over(cardOf.get(one.card)) ? [one.card] : []))
+  const again = stepsWaitingAgain(execution, facts.cards)
   const stateOf = (role: FlowPolicy['roles'][number]): PhoneRunPathStep['state'] => {
     const visits = execution.rounds.filter(round => round.role === role.id)
     const latest = visits.at(-1)
-    if (!latest) return 'future'
+    // Sent back and not opened again reads as not reached; a check being run again is at work.
+    if (!latest || again.has(role.id) && !(role.kind === 'check' && visits.some(one => one.cards.some(id => checking.has(id))))) return 'future'
     if (role.kind === 'job' || role.kind === 'consent') {
       const events = (execution.steps ?? []).filter(event => event.role === role.id && latest.cards.includes(event.card))
       const last = events.findLast(event => event.phase === 'terminal')

@@ -288,6 +288,24 @@ test('the window learns a code was used when a phone shows it, before it is aske
   } finally { await s.done() }
 })
 
+test('the window hears that a waiting phone left, and an Allow then answers with the phone still waiting and not paired', async () => {
+  const s = await rig()
+  try {
+    const code = await dispatch(s.ctx, 'phone/pairing', {})
+    const phone = await PhoneSim.fromCode(code.url)
+    await phone.open(s.running.service.port, phone.offer!.deskPub)
+    await phone.enroll(phone.offer!.enroll, 'Jane’s phone')
+    const pending = () => s.running.control.state().pending
+    for (let i = 0; i < 200 && pending().length === 0; i++) await new Promise(r => setTimeout(r, 10))
+    assert.equal('left' in pending()[0]!, false)
+    phone.close()
+    for (let i = 0; i < 200 && !pending()[0]?.left; i++) await new Promise(r => setTimeout(r, 10))
+    const after = await dispatch(s.ctx, 'phone/allow', { id: pending()[0]!.id })
+    assert.deepEqual([after.devices.length, after.pending.map(one => one.left)], [0, ['away']])
+    assert.equal('codeExpiresAt' in after.pending[0]!, false)
+  } finally { await s.done() }
+})
+
 test('a refused phone shows in the window\'s state, with its name and why, and never in a phone\'s reach', async () => {
   const s = await rig()
   try {

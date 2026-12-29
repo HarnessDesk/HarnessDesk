@@ -122,6 +122,19 @@ export const LostCommits = ({ changes }: { changes: WorktreeChanges }) => {
     : <Listed title="There may be commits here that are on no branch" entries={[]}>They could not be looked for, because {commitsUnread}.</Listed>
 }
 
+/**
+ * Files Git calls clean, though a checkout would write them another way. There
+ * is nothing to commit or stash, so all there is to say is what goes: the verb
+ * beside it is the yes to that, and it covers these files only.
+ */
+export const LOSES_THAT_PART = 'and lose that part'
+export const PartlyInGitFiles = ({ changes, className }: { changes: Pick<WorktreeChanges, 'partlyInGit'>; className?: string }) => {
+  const files = changes.partlyInGit?.files ?? [], one = files.length === 1
+  if (!files.length) return null
+  return <Listed className={className} entries={one ? [] : files}
+    title={one ? `Git has ${files[0]}, but not all that is in it` : `Git has these ${files.length} files, but not all that is in them`} />
+}
+
 export const UncommittedFiles = ({
   changes,
   ...rest
@@ -133,17 +146,17 @@ export const UncommittedFiles = ({
 }) => <Listed entries={changes.files} {...rest} />
 
 /** What would go, by name, and what the person can do about it. */
-const Listed = ({ entries, title, className, children }: { entries: readonly string[]; title: string; className?: string; children: ReactNode }) => (
+const Listed = ({ entries, title, className, children }: { entries: readonly string[]; title: string; className?: string | undefined; children?: ReactNode }) => (
   <Alert tone="warning" className={className}>
     <AlertIcon />
     <AlertContent>
-      <AlertTitle>{title}</AlertTitle>
+      <AlertTitle className="wrap-anywhere">{title}</AlertTitle>
       {entries.length > 0 && <NoteList className="my-1 break-all">
         {entries.map((entry) => (
           <li key={entry}>{entry}</li>
         ))}
       </NoteList>}
-      <AlertDescription>{children}</AlertDescription>
+      {children && <AlertDescription>{children}</AlertDescription>}
     </AlertContent>
   </Alert>
 )

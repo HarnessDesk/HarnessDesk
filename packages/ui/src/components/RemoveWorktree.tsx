@@ -8,7 +8,7 @@ import { isPathInside } from '../lib/paths'
 import { usePlaceName } from '../lib/session-branches'
 import { useSnapshot, useStore } from '../state/context'
 import { BranchIcon } from './Icons'
-import { IgnoredEntries, UncommittedFiles, WorktreeProblem, describeUncommitted } from './WorktreeAlerts'
+import { IgnoredEntries, LOSES_THAT_PART, PartlyInGitFiles, UncommittedFiles, WorktreeProblem, describeUncommitted } from './WorktreeAlerts'
 
 /**
  * Removing a worktree.
@@ -31,6 +31,9 @@ import { IgnoredEntries, UncommittedFiles, WorktreeProblem, describeUncommitted 
  * being forced and `git status` counts none of them, so this dialog said
  * "only the checkout goes" over a folder holding an `.env` that was never in
  * git and could not be got back (#209).
+ *
+ * And the files Git calls clean without having all that is in them. The host
+ * refuses to take those without a yes that names them, so the verb says it.
  */
 
 /** The dialog body's paragraph rhythm, for the alerts set among its paragraphs. */
@@ -71,6 +74,7 @@ export const RemoveWorktree = ({
   }, [store, worktree.path, review])
 
   const dirty = changes !== null && changes.modified + changes.untracked > 0
+  const partly = changes?.partlyInGit
   // A conversation mid-turn in the worktree would lose whatever it writes after
   // the folder goes, so the removal waits for the turn to end.
   const working = [...snapshot.sessions.values()].some(
@@ -81,7 +85,7 @@ export const RemoveWorktree = ({
     if (!changes || blocked || busy || working) return
     setBusy(true)
     try {
-      const removed = await store.removeWorktree(worktree.path, dirty, changes.stateId)
+      const removed = await store.removeWorktree(worktree.path, dirty, changes.stateId, ...(partly ? [partly.id] : []))
       if (removed === true) onClose()
       else if (removed === 'changed') {
         setPreview(null)
@@ -97,7 +101,7 @@ export const RemoveWorktree = ({
     <ConfirmDialog
       title="Remove worktree"
       icon={<BranchIcon size={15} />}
-      confirmLabel={dirty ? discardLabel : 'Remove worktree'}
+      confirmLabel={dirty ? discardLabel : partly ? `Remove ${LOSES_THAT_PART}` : 'Remove worktree'}
       reserveConfirmLabel={discardLabel}
       reserveHeight
       tone="destructive"
@@ -135,15 +139,17 @@ export const RemoveWorktree = ({
         </p>
       )}
 
-      {!blocked && changes !== null && !dirty && (
+      {!blocked && changes !== null && !dirty && (!partly || (worktree.branch && changes.unpushedCommits > 0)) && (
         <p>
-          Nothing uncommitted.
+          {!partly && 'Nothing uncommitted.'}
           {worktree.branch && changes.unpushedCommits > 0 &&
             ` ${changes.unpushedCommits} commit${changes.unpushedCommits === 1 ? '' : 's'} on the branch ${
               changes.unpushedCommits === 1 ? 'has' : 'have'
             } not been pushed; the branch keeps ${changes.unpushedCommits === 1 ? 'it' : 'them'}.`}
         </p>
       )}
+
+      {!blocked && changes && <PartlyInGitFiles className={RHYTHM} changes={changes} />}
 
       {!blocked && changes && <IgnoredEntries className={RHYTHM} changes={changes} />}
 

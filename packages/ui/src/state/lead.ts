@@ -52,6 +52,11 @@ export interface LeadState {
    * journal to read. Cleared by the first projection that arrives.
    */
   readonly projectMissing?: boolean
+  /**
+   * The host refused a read because the keystore did not release the saved key, and nothing of the Lead's is shown.
+   * What runs it needs neither, so that is still offered. Cleared by the first projection that arrives.
+   */
+  readonly keyLocked?: boolean
 }
 /** State and actions only. The owner supplies a feature capability, never a runtime id. */
 export const createLeadState = (source: LeadTransport, available: () => boolean) => {
@@ -76,13 +81,18 @@ export const createLeadState = (source: LeadTransport, available: () => boolean)
       state = { ...state, projectMissing: true }
       for (const listener of listeners) listener()
     }
+    if (code === 'lead-key-locked' && available() && !state.settings && !state.keyLocked) {
+      state = { ...state, keyLocked: true }
+      for (const listener of listeners) listener()
+    }
     throw error
   }
   const apply = (projection: LeadChanged, requestedFrom?: LeadState) => {
     if (!available()) return
     // A response started before a live update cannot put its older approval
     // snapshot back over that update at the same durable revision.
-    if (projection.revision === state.revision && requestedFrom && requestedFrom !== state) return
+    // With the key locked away nothing is shown yet, so there is nothing newer for an answer to put itself over.
+    if (projection.revision === state.revision && requestedFrom && requestedFrom !== state && !state.keyLocked) return
     if (projection.revision < state.revision || projection.revision === state.revision && 'error' in projection) return
     if (projection.revision === state.revision && !state.error && !('error' in projection)) {
       // Worker approvals are live host relays. Their cards may change while
@@ -116,9 +126,13 @@ export const createLeadState = (source: LeadTransport, available: () => boolean)
   // Which agents may work while nobody is there is read and set with the Lead off as well.
   const applyAgent = (view: LeadAgentView) => {
     if (!Array.isArray(view?.agents)) return
+    const moved = view.runs === 'agent' && state.agent?.runs !== 'agent'
     state = { ...state, agent: view }
     for (const listener of listeners) listener()
+    // Moved off the key while it is locked away: the read the keystore refused goes through now, so it is made once.
+    if (moved && state.keyLocked) void readThread().catch(() => {})
   }
+  const readThread = async () => { check(); const before = state; const result = await transport.request('lead/thread/read', {}).catch(refusedRead); apply(result, before); return result.thread }
   // Each view is whole; one older than what is shown never replaces it.
   const applyMemory = (view: LeadMemoryView) => {
     if (!available() || !Array.isArray(view?.core) || (state.memory && view.revision < state.memory.revision)) return
@@ -256,7 +270,7 @@ export const createLeadState = (source: LeadTransport, available: () => boolean)
     async cancelReminder(id: string) { check(); const board = await transport.request('lead/reminder/cancel', { id }); applyWork(board); return board },
     /** The person's clear of a reminder that fired: it leaves the board and the Lead's notes, and is never said again (#2144). */
     async clearReminder(id: string) { check(); const board = await transport.request('lead/reminder/clear', { id }); applyWork(board); return board },
-    async readThread() { check(); const before = state; const result = await transport.request('lead/thread/read', {}).catch(refusedRead); apply(result, before); return result.thread },
+    readThread,
     async readSettings() { check(); const before = state; const result = await transport.request('lead/settings/read', {}).catch(refusedRead); apply(result, before); return result.settings },
     async send(text: string, idempotencyKey: string, ask?: string) {
       check(); const receipt = await transport.request('lead/thread/send', { text, idempotencyKey, device: device(), ...(ask ? { ask } : {}) })

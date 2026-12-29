@@ -1375,7 +1375,19 @@ A `review: true` step that follows a review also notices a branch that moved
 after the approval. When the attempt's head is not the commit the review
 approved, and no reviewer has read the new head since, its candidate carries
 `unreviewed: { approved }` and the person can send it back with
-`flow/review/again`. The host refuses that unless the head really moved; it
+`flow/review/again`.
+
+The person does not have to open the question to learn it. The host keeps the
+same answer on that round (`unreviewed: { approved, at }`), and the Merge card
+in the Flow and the Team's **A decision is waiting** line read **Older version
+reviewed**, with both commits on hover. It is read when the step opens, when a
+turn of the Team's conversations ends and when the question is opened, never
+while the window draws. A commit made some other way, in a terminal say, shows
+at the next of those.
+
+The sentence in the question names the two commits and "this attempt"; the
+branch's name is on hover. A terminal keeps a name, and says a Team's own
+branch as its first eight characters. The host refuses that unless the head really moved; it
 abandons the person card ("Sent back for another review") and opens a new
 round of the role that reviewed, with the same title, brief and dependencies
 as the round that approved, on the moved head. An approve there opens a fresh
@@ -1400,6 +1412,20 @@ approval to you. The requested pass uses none of the automatic round budget,
 also when the Flow takes it past a step that the last pass did not need.
 Any further repair the Flow starts on its own uses its ordinary budget.
 The separate limits on unattended trigger work still apply.
+
+While a sent-back change is being redone, the Run does not draw the last pass
+as finished. The person's step, and every step between the one the work went
+back to and it, reads as not reached until it opens again: on the Run's page
+and its Flow, on the Teams board, and in the path a paired phone is sent. The
+same holds when a person's answer is taken by a rule back to a step that writes
+and has run before, and for the steps after the reviewer on **Review again**. A
+step that only repaired the last pass, and does not run again, stays done. The
+rounds already taken stay in the Run's record with their times, where a card
+sent back by its button says so. Details, standing on the old card, reads
+**Not started** as the Flow does, with why in place of "0 of 1 answered", and
+goes on to the new card when that opens; a card the person chose meanwhile stays
+chosen. A Run that is settled or stopped is drawn as it ended. `stepsWaitingAgain` in `packages/protocol` is the one rule behind all
+of them.
 
 Write and review's
 person card reads `revision {{evidence.review.short}} on

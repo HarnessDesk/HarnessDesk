@@ -301,6 +301,37 @@ it.each(['the only copy', 'already retained'] as const)('handles a detached comm
   }
 })
 
+it('names a file Git has only in part, and asks again with the one that has come since', async () => {
+  const asked = [{ files: ['run.ipynb'], id: 'one' }, { files: ['more.ipynb', 'run.ipynb'], id: 'two' }]
+  let looks = 0
+  const request = vi.fn(async (method: string, params: { partlyInGit?: string }) => {
+    if (method === 'git/worktrees') return [tree(MAIN, { branch: 'main', isMain: true, isCurrent: true }), tree(OTHER, { branch: 'draft' })]
+    if (method === 'git/worktreeInventory') return { changes: [], ignored: [], changeCount: 0, ignoredCount: 0, stateId: 'reviewed', partlyInGit: asked[looks++] }
+    if (method === 'git/worktreeRemove') {
+      if (params.partlyInGit !== 'two') throw Object.assign(new Error('Git has more.ipynb, run.ipynb, but not all that is in them, so nothing was deleted.'), { code: 'worktreeChanged' })
+      return { branch: 'draft' }
+    }
+    throw new Error(`unexpected ${method}`)
+  })
+  const snapshot = { ...emptySnapshot(), status: 'open' } as unknown as AppSnapshot
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, transport: { request }, notice: vi.fn() } as unknown as AppStore
+  await act(async () => {
+    root.render(<StoreProvider store={store}><WorktreeDialog root={MAIN} onAdd={vi.fn()} onDone={vi.fn()} /></StoreProvider>)
+  })
+  const action = await openWorktreeActions(OTHER)
+  await act(async () => action('Remove…')!.click())
+  const question = () => document.querySelector('[role="alertdialog"]')
+  expect(question()?.textContent).toContain('Git has run.ipynb, but not all that is in it')
+  expect(question()?.textContent).not.toContain('nothing in it to lose')
+
+  await act(async () => button('Remove and lose that part')!.click())
+  expect(question()?.textContent).toContain('Git has these 2 files, but not all that is in them')
+  expect(question()?.textContent).toContain('so nothing was deleted')
+  await act(async () => button('Remove and lose that part')!.click())
+  expect(request.mock.calls.filter(([method]) => method === 'git/worktreeRemove').map(([, params]) => params.partlyInGit)).toEqual(['one', 'two'])
+  expect(question()).toBeNull()
+})
+
 it.each(['a failed prune', 'a partial prune'] as const)('shows the next checkout’s files after %s', async outcome => {
   const stale = '/work/storefront-stale'
   const safe = '/work/storefront-safe'

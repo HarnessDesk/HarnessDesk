@@ -82,3 +82,49 @@ test('a credential read is named by its own two words, never by what was typed a
   assert.equal(named('gh auth git-credential get'), 'gh auth git-credential')
   assert.equal(named("bash -c 'gh auth token not-a-token-123'"), 'gh auth token')
 })
+
+const readOf = (write: ReturnType<typeof parseGitWrite>) => write?.kind === 'unmappable' ? write.credential : undefined
+const ALIASES: Record<string, string> = { cf: 'credential fill', c: 'credential' }
+const alias = (verb: string) => ALIASES[verb] ?? null
+
+test('gh auth status with its token flag is a credential read, wherever the flag stands', () => {
+  for (const args of ['--show-token', '-t', '--show-token=true', '-t=true', '-at', '-ta', '-th github.com', '-h github.com -t', '-t -h github.com',
+    '--hostname github.com --show-token', '-a --show-token', '--show-token=false -t']) {
+    const write = parseGitWrite('gh', ['auth', 'status', ...args.split(' ')])
+    assert.equal(readOf(write), 'gh auth status --show-token', args)
+    assert.equal(write?.kind === 'unmappable' && write.reason, 'HarnessDesk does not hand out forge credentials; use the pr_* tools for forge work.', args)
+  }
+  for (const args of ['auth --show-token=true status', '--show-token=true auth status'])
+    assert.equal(readOf(parseGitWrite('gh', args.split(' '))), 'gh auth status --show-token', args)
+})
+
+test('gh auth status without the token flag goes on', () => {
+  for (const args of ['', '--hostname github.com', '--hostname=github.com', '-h github.com', '-a', '--active', '--json hosts', '--show-token=false',
+    '-t=false', '-t --show-token=false', '-ht', '--hostname -t', '-h -t', '--help', '-t --help', '-- -t'])
+    assert.equal(parseGitWrite('gh', ['auth', 'status', ...args.split(' ').filter(Boolean)]), null, args)
+})
+
+test('git credential fill is a credential read, behind global options and through an alias', () => {
+  for (const args of ['credential fill', '-C /work credential fill', '-C/work credential fill', '-c a.b=c credential fill', '--git-dir=.git credential fill',
+    '--no-pager credential fill', 'cf', '-C /work cf', '-c alias.cf=credential cf', 'c fill', '-c a.b=c c fill'])
+    assert.equal(readOf(parseGitWrite('git', args.split(' '), alias)), 'git credential fill', args)
+})
+
+test('git credential approve and reject, the built-in helpers and ordinary Git work go on', () => {
+  for (const args of ['credential approve', 'credential reject', 'c approve', 'credential', 'credential --help', 'credential fill --help',
+    'credential-store get', 'credential-cache get', 'credential-osxkeychain get', 'fetch origin', '-C /work fetch', 'pull', 'clone https://example.invalid/a.git',
+    'config credential.helper store', 'help credential'])
+    assert.equal(parseGitWrite('git', args.split(' '), alias), null, args)
+})
+
+test('in a command line, only the words of that command count', () => {
+  for (const command of ['gh auth status && ls -lt', 'gh auth status; tail -t x', 'gh auth status | sort -t: -k2', 'gh auth status\nls -lt',
+    'gh auth status 2>&1 | grep -t x', 'gh auth status # -t would print it', 'ls # gh auth status -t', 'echo run gh auth status -t',
+    'git commit -m "gh auth status -t"', 'grep -r "git credential fill" docs', '(gh auth status) && ls -t'])
+    assert.equal(readOf(parseGitCommand(command)), undefined, JSON.stringify(command))
+  for (const command of ['gh auth status -t', 'gh auth status -t 2>&1', 'gh auth status 2>&1 -t', 'gh auth status > out.txt -t', 'gh auth status &> out.txt -t',
+    "bash -c 'gh auth status -t'", 'X=$(gh auth status -t)', 'ls && gh auth status --show-token'])
+    assert.equal(readOf(parseGitCommand(command)), 'gh auth status --show-token', command)
+  for (const command of ['git credential fill', 'cd x && git credential fill', "sh -c 'git -c a.b=c credential fill'", 'git credential fill < request.txt'])
+    assert.equal(readOf(parseGitCommand(command)), 'git credential fill', command)
+})

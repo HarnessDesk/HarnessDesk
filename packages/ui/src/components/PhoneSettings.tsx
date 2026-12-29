@@ -474,22 +474,26 @@ const EnabledPhoneSettingsSection = ({ codeAsked = false, onCodeAsked }: {
 }) => {
   const { store, state, screen, starts, error, setError, busy, pairing, setPairing, run, generation } = usePhone(), active = useDestinationActive()
   const [turning, setTurning] = useState<boolean | null>(null)
+  // New code was chosen in the dialog about a phone that has gone (`PhoneAsk`): made whoever else is paired.
+  const wanted = useSyncExternalStore(store.phone.subscribe, () => store.phone.codeWanted)
   // The generation whose first read of the link has come back. Until then `state` can be an earlier one (another
   // page's, or a state pushed before this mount), whose phones are not yet this link's.
   const [readIn, setReadIn] = useState<number | null>(null)
   useEffect(() => {
     // Only on a page in view, a code being made for a person looking at it; and only once this link's own phones
     // are known, so a phone already paired is never handed a code nobody asked for.
-    if (!codeAsked || !active || readIn !== generation || !state.enabled || busy) return
+    if (!(codeAsked || wanted) || !active || readIn !== generation || !state.enabled || busy) return
     onCodeAsked?.()
+    store.phone.wantCode(false)
     // A phone already paired is what turning Mobile on was for; a browser on the list is not a phone.
-    if (state.devices.some(device => (device.kind ?? 'phone') === 'phone')) return
+    if (!wanted && state.devices.some(device => (device.kind ?? 'phone') === 'phone')) return
     void run(async () => setPairing(await store.phone.pairing()))
     // `run` and `setPairing` are this render's; the ask is answered once, when the link is up.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [codeAsked, active, readIn, generation, state.enabled, busy, store])
+  }, [codeAsked, wanted, active, readIn, generation, state.enabled, busy, store])
   // A link that failed to come up answers the ask with its refusal; the code is not asked for again later, unasked.
   useEffect(() => { if (codeAsked && error) onCodeAsked?.() }, [codeAsked, error, onCodeAsked])
+  useEffect(() => { if (wanted && error) store.phone.wantCode(false) }, [wanted, error, store])
   // Reads, unlike actions, never hold the page busy: the screen state waits on macOS's grants and can take seconds,
   // and a read still out must not disable what can already be pressed. A reset (the link went away, Mobile turned
   // off and on) discards whatever was in flight, so the page reads again in the new generation rather than keep
@@ -553,19 +557,37 @@ export const phoneMatchCode = (deviceId: string): string => `${deviceId.slice(0,
 export const PhoneAsk = () => {
   const { store, state } = usePhone()
   // An assistant from the account waits in the same list and is asked about on the assistants' own page (`AssistantAsk`).
-  const ask = state.pending.find(one => one.kind !== 'assistant')
+  const asks = state.pending.filter(one => one.kind !== 'assistant'), there = asks.filter(one => !one.left)
+  // One that is there can be answered, so it goes before one that is away. The question on screen stays while its phone
+  // is there: another coming back must not put its own Allow under a press meant for this one.
+  const [shown, setShown] = useState<string | null>(null)
+  const ask = there.find(one => one.id === shown) ?? there[0] ?? asks[0]
+  const asked = ask?.id ?? null
+  useEffect(() => { setShown(asked) }, [asked])
   if (!ask) return null
-  return <DialogBoundary subject={ask.id} onClose={() => { void store.phone.deny(ask.id).catch(() => {}) }}><PhoneAskDialog ask={ask} /></DialogBoundary>
+  return <DialogBoundary subject={ask.id} onClose={() => { void store.phone.deny(ask.id).catch(() => {}) }}><PhoneAskDialog key={ask.id} ask={ask} /></DialogBoundary>
 }
 
 const PhoneAskDialog = ({ ask }: { readonly ask: PhoneLinkState['pending'][number] }) => {
   const { store, busy, run, error } = usePhone()
   // What is asking is the desk's own record of the code it showed, never the device's word for itself.
   const browser = ask.kind === 'browser'
-  return <ConfirmDialog title={browser ? 'Allow this browser?' : 'Allow this phone?'} confirmLabel="Allow" cancelLabel="Not now" busy={busy}
+  if (ask.left === 'gone') return <ConfirmDialog title="This phone has gone" confirmLabel="New code" cancelLabel="Close" busy={busy}
+    onConfirm={() => void run(async () => {
+      await store.phone.deny(ask.id)
+      store.phone.wantCode(true)
+      store.openDestination({ kind: 'settings', route: { kind: 'section', section: 'phone', focus: null } })
+    })} onCancel={() => void run(() => store.phone.deny(ask.id))}>
+    <Text as="p" role="prose">{ask.name} left before it was allowed. To pair it, scan a new code.</Text>
+    {error && <Banner role="alert" tone="warning">{error}</Banner>}
+  </ConfirmDialog>
+  return <ConfirmDialog title={browser ? 'Allow this browser?' : 'Allow this phone?'} confirmLabel="Allow" cancelLabel="Not now" busy={busy} pending={ask.left !== undefined}
     onConfirm={() => void run(() => store.phone.allow(ask.id))} onCancel={() => void run(() => store.phone.deny(ask.id))}>
-    <Text as="p" role="prose">{ask.name} showed this desk's {browser ? 'browser link' : 'pairing code'}. Match on both screens:</Text>
-    <Text as="p" role="page"><CodeText as="code" size="inherit">{phoneMatchCode(ask.deviceId)}</CodeText></Text>
+    {ask.left ? <Text as="p" role="prose">{ask.left === 'full' ? `${ask.name} is not connected, and this desk is already at its limit of paired devices. Remove one to add another.`
+      : `${ask.name} is not connected. Open HarnessDesk on it and try the same code again.`}</Text> : <>
+      <Text as="p" role="prose">{ask.name} showed this desk's {browser ? 'browser link' : 'pairing code'}. Match on both screens:</Text>
+      <Text as="p" role="page"><CodeText as="code" size="inherit">{phoneMatchCode(ask.deviceId)}</CodeText></Text>
+    </>}
     <Text as="p" role="prose">{browser ? BROWSER_ALLOW_WORDS : PHONE_ALLOW_WORDS}</Text>
     {error && <Banner role="alert" tone="warning">{error}</Banner>}
   </ConfirmDialog>

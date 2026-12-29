@@ -90,6 +90,9 @@ export type CachedSessionRepo = { folder?: WorkspaceFolderBinding; repo: RepoInf
 interface PendingFacts { title?: string | null; archived?: boolean | null; teamId?: string | null }
 const pendingKey = (runtime: RuntimeId, id: SessionId): string => `pending:${JSON.stringify([runtime, id])}`
 const startCommitKey = (runtime: RuntimeId, id: SessionId): string => `start-commit:${JSON.stringify([runtime, id])}`
+const placeKey = (runtime: RuntimeId, id: SessionId): string => `worktree-place:${JSON.stringify([runtime, id])}`
+/** A conversation that went on without its own worktree: what its window says of that, and what its agent has still to be told. */
+export interface WorktreePlace { readonly warning: string | null; readonly tell: string | null }
 const removalOriginKey = (runtime: RuntimeId, id: SessionId): string => `removed-origin:${JSON.stringify([runtime, id])}`
 export const SESSION_REMOVE_UNDO_MS = 8_000
 // Windows spells one folder with either separator and any letter case (#2595, #2601).
@@ -119,34 +122,50 @@ const TOUCHED_SINCE = `s.origin='desk' AND s.removed_at IS NULL AND s.team_id IS
 export const lastActivity = (summary: Pick<SessionSummary, 'updatedAt' | 'lastCompletedAt'>): number =>
   Math.max(summary.updatedAt, summary.lastCompletedAt ?? 0)
 
-/** The conversation a worktree's path was made for: the first its mark named, else the oldest recorded there. */
+/**
+ * The conversation a worktree's path was made for: the first its mark named, whatever has become of its record there,
+ * else the oldest still recorded there. A later one, a reader as often as not, never takes the name over.
+ */
 const CHATS = `SELECT o.runtime,o.id AS sessionId,COALESCE(n.title,o.title) AS title,n.preview,COALESCE(n.created_at,o.updated_at) AS createdAt
   FROM session_worktrees o LEFT JOIN sessions n USING(runtime,id) WHERE`
 const MADE_FOR = `${CHATS} o.state<>'removed' AND`
 const OLDEST = 'n.created_at IS NULL,n.created_at,o.rowid'
+const FIRST_NAMED = `(SELECT json_extract(value,'$[0]') FROM meta WHERE key='worktree-names:'||s.worktree_path)`
+const CHAT_OBJECT = `json_object('runtime',m.runtime,'sessionId',m.sessionId,'title',m.title,'preview',m.preview,'createdAt',m.createdAt)`
+
+/** Whether a conversation's folder was there when last measured: 1, 0, or null where it never was. */
+const FOLDER_EXISTS = `CASE WHEN f.path IS NULL THEN raw."exists"
+    WHEN measured."exists"=0 THEN 0
+    WHEN measured.physical_path IS NOT NULL THEN r.cwd IS NOT NULL END`
+const FOLDER_JOINS = `LEFT JOIN session_folders f ON f.runtime=s.runtime AND f.id=s.id
+  LEFT JOIN repos raw ON raw.cwd=s.cwd
+  LEFT JOIN repos measured ON measured.cwd=f.path
+  LEFT JOIN repos r ON r.cwd=COALESCE(f.path,s.cwd) AND (f.path IS NULL OR
+    (r.physical_path=f.path AND (f.identity IS NULL OR r.folder_identity=f.identity OR same_folder_identity(r.folder_identity,f.identity))))`
+/**
+ * Whether a phone's open list has a conversation: not one whose folder is gone, unless it is pinned or named in the one
+ * parameter, a JSON array of `runtime:session`. Read over `sessions s` with `FOLDER_JOINS`.
+ */
+const PHONE_LISTED = `((${FOLDER_EXISTS}) IS NOT 0
+  OR EXISTS(SELECT 1 FROM session_pins p WHERE p.runtime=s.runtime AND p.id=s.id)
+  OR s.runtime||':'||s.id IN (SELECT value FROM json_each(?)))`
 
 const SELECT = `SELECT s.*,
   (SELECT value FROM meta WHERE key='worktree-work:'||${worktreeKey}) AS worktree_work,
-  (SELECT json_object('runtime',m.runtime,'sessionId',m.sessionId,'title',m.title,'preview',m.preview,'createdAt',m.createdAt)
-    FROM (${MADE_FOR} o.path=s.worktree_path
-      ORDER BY json_array(o.runtime,o.id) IS NOT (SELECT json_extract(value,'$[0]') FROM meta WHERE key='worktree-names:'||s.worktree_path),${OLDEST} LIMIT 1) m) AS made_for,
+  COALESCE(
+    (SELECT ${CHAT_OBJECT} FROM (${CHATS} o.runtime=json_extract(${FIRST_NAMED},'$[0]') AND o.id=json_extract(${FIRST_NAMED},'$[1]')) m),
+    (SELECT ${CHAT_OBJECT} FROM (${MADE_FOR} o.path=s.worktree_path ORDER BY ${OLDEST} LIMIT 1) m)) AS made_for,
   (SELECT json_object('udid',c.udid,'name',c.name,'managed',json(CASE WHEN m.udid IS NULL THEN 'false' ELSE 'true' END),
       'count',(SELECT count(*) FROM simulator_claims n WHERE n.runtime=s.runtime AND n.id=s.id))
     FROM simulator_claims c LEFT JOIN created_simulators m ON m.udid=c.udid
     WHERE c.runtime=s.runtime AND c.id=s.id ORDER BY m.udid IS NULL,c.rowid LIMIT 1) AS simulator,
   EXISTS(SELECT 1 FROM phone_sessions m WHERE m.runtime=s.runtime AND m.id=s.id) AS from_phone, r.repo_root AS cached_root, r.worktree, r.origin_url,
   CASE WHEN f.path IS NULL THEN raw.cwd IS NULL ELSE measured.cwd IS NULL END AS folder_pending,
-  CASE WHEN f.path IS NULL THEN raw."exists"
-    WHEN measured."exists"=0 THEN 0
-    WHEN measured.physical_path IS NOT NULL THEN r.cwd IS NOT NULL END AS "exists",
+  ${FOLDER_EXISTS} AS "exists",
   CASE WHEN f.path IS NULL THEN raw.available_project_folder WHEN r."exists" AND f.path<>s.cwd THEN f.path END AS available_project_folder,
   (f.path IS NULL AND (raw.physical_path<>s.cwd OR raw.available_project_folder IS NOT NULL)) AS unbound_alias,
   f.path AS folder_path, f.identity AS folder_identity, p.position AS pinned_order, w.root AS worktree_root
-  FROM sessions s LEFT JOIN session_folders f ON f.runtime=s.runtime AND f.id=s.id
-  LEFT JOIN repos raw ON raw.cwd=s.cwd
-  LEFT JOIN repos measured ON measured.cwd=f.path
-  LEFT JOIN repos r ON r.cwd=COALESCE(f.path,s.cwd) AND (f.path IS NULL OR
-    (r.physical_path=f.path AND (f.identity IS NULL OR r.folder_identity=f.identity OR same_folder_identity(r.folder_identity,f.identity))))
+  FROM sessions s ${FOLDER_JOINS}
   LEFT JOIN session_pins p ON p.runtime=s.runtime AND p.id=s.id
   LEFT JOIN session_worktrees w ON w.runtime=s.runtime AND w.id=s.id`
 /** Dollars from the usage the desk stored with a session; null when the agent did not price it or priced it in another currency. */
@@ -572,9 +591,10 @@ export class SessionIndex {
   /**
    * The phone's list: the person's own conversations (never a Team's seats), by last activity, newest first, each with
    * the dollars the desk stored for it. Same cursor shape as `list`, with the last activity in place of `updated_at`;
-   * the archived flag is part of it so a cursor never crosses lists.
+   * the archived flag is part of it so a cursor never crosses lists. The open list leaves out a chat whose folder is
+   * gone (`PHONE_LISTED`, with `keep`) before the page is cut, so a page is short only when nothing more is listed.
    */
-  phoneList(options: { archived: boolean; cursor?: string; pageSize: number }): { rows: { summary: SessionSummary; cost: number | null }[]; nextCursor: string | null } {
+  phoneList(options: { archived: boolean; cursor?: string; pageSize: number; keep?: readonly string[] }): { rows: { summary: SessionSummary; cost: number | null }[]; nextCursor: string | null } {
     const flag = options.archived ? 1 : 0
     const params: (string | number)[] = [flag]
     let after = ''
@@ -588,9 +608,15 @@ export class SessionIndex {
       params.push(cursor[0] as number, cursor[0] as number, cursor[1], cursor[1], cursor[2])
     }
     const pageSize = Math.min(200, Math.max(1, Math.floor(options.pageSize)))
-    // The page is chosen on the bare rows, then joined to what a row shows, so the folder and repository joins run for
-    // one page rather than for every conversation the order has to sort.
-    const rows = this.#db.prepare(`WITH page AS (SELECT s.runtime, s.id, ${ACTIVITY} AS activity FROM sessions s
+    // The page is chosen first, then joined to what a row shows, so that join runs for one page rather than for every
+    // conversation the order has to sort. The open list reads folders while choosing: what it leaves out takes no place.
+    let joins = ''
+    if (!options.archived) {
+      joins = FOLDER_JOINS
+      after += ` AND ${PHONE_LISTED}`
+      params.push(JSON.stringify(options.keep ?? []))
+    }
+    const rows = this.#db.prepare(`WITH page AS (SELECT s.runtime, s.id, ${ACTIVITY} AS activity FROM sessions s ${joins}
       WHERE s.origin='desk' AND s.removed_at IS NULL AND s.team_id IS NULL AND s.archived = ?${after}
       ORDER BY activity DESC, s.runtime, s.id LIMIT ?)
       ${SELECT} JOIN page ON page.runtime=s.runtime AND page.id=s.id ORDER BY page.activity DESC, s.runtime, s.id`).all(...params, pageSize + 1) as unknown as Row[]
@@ -602,10 +628,14 @@ export class SessionIndex {
     }
   }
 
-  /** How many of the person's own conversations are open and how many archived; a Team's seats count in neither. */
-  phoneCounts(): { active: number; archived: number; byRuntime: readonly { runtime: RuntimeId; active: number; archived: number }[] } {
-    const rows = this.#db.prepare(`SELECT runtime, archived, COUNT(*) AS n FROM sessions WHERE origin='desk' AND removed_at IS NULL AND team_id IS NULL
-      GROUP BY runtime, archived`).all() as unknown as { runtime: string; archived: number | null; n: number }[]
+  /**
+   * How many of the person's own conversations are open and how many archived; a Team's seats count in neither. The
+   * open ones are those `phoneList` lists, by the same `keep`.
+   */
+  phoneCounts(keep: readonly string[] = []): { active: number; archived: number; byRuntime: readonly { runtime: RuntimeId; active: number; archived: number }[] } {
+    const rows = this.#db.prepare(`SELECT s.runtime, s.archived, COUNT(*) AS n FROM sessions s ${FOLDER_JOINS}
+      WHERE s.origin='desk' AND s.removed_at IS NULL AND s.team_id IS NULL AND (s.archived IS NOT 0 OR ${PHONE_LISTED})
+      GROUP BY s.runtime, s.archived`).all(JSON.stringify(keep)) as unknown as { runtime: string; archived: number | null; n: number }[]
     const byRuntime = new Map<string, { runtime: RuntimeId; active: number; archived: number }>()
     for (const row of rows) {
       const one = byRuntime.get(row.runtime) ?? { runtime: row.runtime as RuntimeId, active: 0, archived: 0 }
@@ -614,6 +644,14 @@ export class SessionIndex {
     }
     const all = [...byRuntime.values()]
     return { active: all.reduce((sum, one) => sum + one.active, 0), archived: all.reduce((sum, one) => sum + one.archived, 0), byRuntime: all }
+  }
+
+  /** The folders of the open chats a phone's list may leave out, to measure again: one put back brings its chats back. */
+  phoneGoneFolders(): readonly string[] {
+    const rows = this.#db.prepare(`SELECT DISTINCT s.cwd, f.path FROM sessions s ${FOLDER_JOINS}
+      WHERE s.origin='desk' AND s.removed_at IS NULL AND s.team_id IS NULL AND s.archived=0 AND (${FOLDER_EXISTS}) IS 0`)
+      .all() as unknown as { cwd: string; path: string | null }[]
+    return [...new Set(rows.flatMap(row => row.path === null ? [row.cwd] : [row.cwd, row.path]))]
   }
 
   /** How many of the person's own open conversations were touched since a time. */
@@ -744,6 +782,7 @@ export class SessionIndex {
         this.#db.prepare('DELETE FROM sessions WHERE runtime=? AND id=?').run(row.runtime, row.id)
         this.#clearFacts(row.runtime, row.id)
         this.forgetStartCommit(row.runtime, row.id)
+        this.setWorktreePlace(row.runtime, row.id, null)
       }
       this.#db.prepare('DELETE FROM imports WHERE runtime=?').run(runtime)
       return rows
@@ -840,6 +879,7 @@ export class SessionIndex {
     this.#db.prepare('DELETE FROM simulator_claims WHERE runtime=? AND id=?').run(runtime, id)
     this.setPinned(runtime, id, false)
     this.forgetStartCommit(runtime, id)
+    this.setWorktreePlace(runtime, id, null)
     this.#db.prepare('DELETE FROM brief_runs WHERE runtime=? AND id=?').run(runtime, id)
     // What limited the conversation, and the helpers it started, are gone with it: a removal keeps them, as it can be undone.
     return this.conversations.forget(runtime, id, carry)
@@ -1043,6 +1083,16 @@ export class SessionIndex {
     this.#db.prepare('DELETE FROM meta WHERE key=?').run(startCommitKey(runtime, id))
   }
 
+  worktreePlace(runtime: RuntimeId, id: SessionId): WorktreePlace | null {
+    const row = this.#db.prepare('SELECT value FROM meta WHERE key=?').get(placeKey(runtime, id))
+    return row ? JSON.parse(String(row.value)) as WorktreePlace : null
+  }
+
+  setWorktreePlace(runtime: RuntimeId, id: SessionId, place: WorktreePlace | null): void {
+    if (place) this.#db.prepare('INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(placeKey(runtime, id), JSON.stringify(place))
+    else this.#db.prepare('DELETE FROM meta WHERE key=?').run(placeKey(runtime, id))
+  }
+
   /** A run identifies one accepted turn. The brief and answer stay in the conversation transcript. */
   beginBrief({ run, runtime, sessionId, mode }: HostResult<'brief/start'>, turn: string | null = null): void {
     this.#db.prepare('INSERT INTO brief_runs(run,runtime,id,mode,turn) VALUES(?,?,?,?,?)').run(run, runtime, sessionId, mode, turn)
@@ -1134,15 +1184,15 @@ export class SessionIndex {
 
   /**
    * The conversation the worktree at a path was made for, archived or deleted
-   * ones too. `first` is the conversation its mark names first; without one,
-   * the oldest recorded there is taken for it. A worktree that was moved took
-   * its mark along, so the one named there is its own wherever it is recorded.
+   * ones too. `first` is the conversation its mark names first, and it is that
+   * one wherever it is recorded: the mark moves with the folder, and a record
+   * may have ended while the folder stood. Without one, the oldest still
+   * recorded there is taken for it.
    */
   worktreeChat(path: string, first?: string): WorktreeChat | undefined {
     const indexedPath = windowsPaths ? 'worktree_path_key(o.path)' : 'o.path'
-    const rows = this.#db.prepare(`${MADE_FOR} ${indexedPath}=? ORDER BY ${OLDEST}`).all(worktreePathKey(path)) as unknown as WorktreeChat[]
-    const found = rows.find(row => JSON.stringify([row.runtime, row.sessionId]) === first) ?? rows[0]
-      ?? (first ? this.#db.prepare(`${CHATS} json_array(o.runtime,o.id)=?`).get(first) as unknown as WorktreeChat | undefined : undefined)
+    const named = first ? this.#db.prepare(`${CHATS} json_array(o.runtime,o.id)=?`).get(first) : undefined
+    const found = (named ?? this.#db.prepare(`${MADE_FOR} ${indexedPath}=? ORDER BY ${OLDEST} LIMIT 1`).get(worktreePathKey(path))) as unknown as WorktreeChat | undefined
     return found && { ...found }
   }
 
@@ -1157,6 +1207,8 @@ export class SessionIndex {
    */
   endWorktrees(tree: { readonly path: string; readonly branch: string | null }): void {
     this.#db.prepare('DELETE FROM meta WHERE key=?').run(`worktree-work:${worktreePathKey(tree.path)}`)
+    // The old worktree's names go with it: the new one's first chat is its own.
+    this.#db.prepare('DELETE FROM meta WHERE key=?').run(`worktree-names:${tree.path}`)
     for (const record of this.worktreesAt(tree.path)) this.rememberWorktree({ ...record, state: 'removed', branch: record.branch === tree.branch ? null : record.branch })
   }
 

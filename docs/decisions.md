@@ -7,6 +7,26 @@ the rule is the last line of its section.
 
 ---
 
+## A phone that drops off comes back to the same question — 2026-12-28
+
+A person looked at another app while the desk asked **Allow this phone?**. The phone's link dropped, the code was spent, and the phone's next try with it was refused as "already used". The dialog stayed for as long as the ended link had not said goodbye, and Allow in it paired nothing and said nothing.
+
+- **The code stays good for the key that used it, while the desk asks.** Same phone means the same key, with its signature over the new link's handshake, checked before the code is looked at, as a first pairing's is. Everything else about a code stands: any other key is refused in the same words, one code has one wait, Not now ends it, and the wait and the code keep the ends they had. It is kept in memory, so a restart ends it as it ends every code.
+- **The newest link has the place.** A desk can take a phone's old link for open long after the phone left it, so a second link is that phone coming back. The older one is closed, never asked about apart.
+- **The name stays the first one.** The person was asked about that name, so the phone is paired under it, whatever it calls itself when it comes back.
+- **A phone that is there is asked about first.** Only it can be answered. Its question then stays on screen while it is there: another phone coming back must not put its own Allow under a press meant for this one.
+- **A link the desk ended is over at once.** The question no longer waits for the far end to confirm the close, which a phone in a pocket may not do for half a minute.
+- **Allow is off while the phone is away.** Rejected: taking the yes and letting the phone in when it returns. The dialog would have to say "allowed, not paired yet", and the two codes could no longer be compared. For the same reason the dialog leaves out the match code while the phone is away, and says what to do on the phone instead.
+- **No promise on a full desk.** If the desk reaches its limit of paired devices while the phone is away, the dialog says that, not to try the code again.
+- **A phone let in with a newer code is no longer asked about under the older one.** Its question has its answer.
+- **When it cannot come back, the dialog says so and offers a new code.** It stays until it is read, unless a newer code has been made. The phone that waited is noted as late (`code-expired`) if it comes after that. Any other phone with that code is noted as using a used one, as before.
+- **Phones only.** A browser's or an assistant's request still ends with its link.
+- **Limit:** a phone that vanishes without its link ending looks connected, so Allow pairs it and it is in the list. The iPhone app saves a computer it pairs nearby only after it hears yes, so it does not know this one: it needs a new code, since the old one is used.
+
+**The rule:** a dialog that waits for a device offers its yes only while the device is there to be let in.
+
+---
+
 ## Git writes over a person's file only when they have read its name — 2026-12-28
 
 A hard reset to a commit that held an `.env` replaced the person's own ignored `.env` and reported success. The dialog said it erases uncommitted work, and an ignored file is in no list of changes, so nothing had told them. The first answer compared the names in `git status` with the names Git would write, and still lost files: a name composed another way, a folder where a file goes, a repository inside the checkout, an ignore rule that changes halfway through a rebase.
@@ -293,6 +313,12 @@ rows on screen are asked first, so a rename shows at once. A worktree is known
 by its path. A branch name is looked up only in its own repository, because two
 projects can each have a branch of the same name.
 
+The first name in the mark wins whatever has become of that conversation's
+record: it may sit at another path, the worktree having moved, or say the
+worktree went while the folder still stands. Either way a later conversation
+recorded at the path took the name over. A new worktree at a used path starts
+with no names, so it takes none from the one before it.
+
 A worktree that was moved is at a path no conversation knows. Its mark moves
 with it, so the host still says whose it is, and where no listing was read its
 branch says it. The conversation's own record is left alone: Archive decides by
@@ -359,6 +385,14 @@ process, so it starts anew whenever the program does. The process answers only
 for the caller it was itself handed: a script the model started before the
 conversation was opened again keeps the earlier one, and the new program having
 asked for nothing says nothing about it.
+
+`gh auth status` with its token flag (`-t`, `--show-token`, alone or in a group)
+and `git credential fill` (also behind Git's global options, or through an
+alias) are refused as credential reads, as `gh auth token` is. They go on as
+before: `gh auth status` without that flag, `git credential approve` and
+`reject`, and Git's own requests to a credential helper during a fetch or a
+push, a program Git starts from a hook among them. A program an agent runs that
+calls `git credential fill` itself is refused too.
 
 A refused credential read is written to the audit record, by the command's own
 words and never its arguments. The line is written before anything that can
@@ -977,8 +1011,9 @@ characters of Git's progress.
   the way of a folder that stays. Then all the work is under our name for it, while
   Archive said it was kept, the list called it no worktree of this conversation, and
   Restore opened the program's empty folder and reported success. Now the notice, the row
-  in Archive, Storage and every start name the folder and open it, Restore refuses until
-  the place is free and then puts it back first, and Git's entry stays locked.
+  in Archive, Storage and every start name the folder and open it, Restore brings the
+  conversation back without it until the place is free and then puts it back first, and Git's
+  entry stays locked.
 - **What was cut off is settled at the next start**, before anything looks at
   these folders. Only a folder with the second name was judged, so only that one
   is ever deleted, and only when its entry is gone. Every other gets its own
@@ -1984,7 +2019,7 @@ conversation action.
 The index records the managed path, branch and whether the worktree is present,
 removed or kept. Its separate inventory survives even a deleted index row.
 Returning to a conversation recreates its checkout from the retained branch
-before resuming the agent. A missing branch opens the main checkout with one
+before resuming the agent. With its branch gone, Restore opens the main checkout with one
 line explaining why.
 
 Archive reads the local index, including archived Team members. A kept worktree
@@ -2118,6 +2153,104 @@ split two readings of the same lane.
 
 **The rule:** bound the reading and refuse on a miss; hold a person's work to
 its contents and what a tool makes again to its names, sizes and modes.
+
+## A file Git has only in part gets its own yes
+
+A filter can keep a notebook's results out of the commits, and Git then calls
+the file clean. The host found that out only as it removed the folder, and
+refused with "1 modified file. Commit or stash them", which nobody can do: there
+is nothing to commit. `force` was the only way on, and it said nothing about the
+file at all.
+
+The check a removal refuses by (`partlyInGit` in `worktree-written.ts`) now also
+answers the questions before it: Bring it back, Remove in the worktree's menu,
+Remove in History, and Discard. They name the files, and the answer carries an
+id made from those names and the files' own metadata. The host works it out again
+as its last look, in the folder that was moved aside. A folder of the person's own
+is not moved aside, and a comparison can take long, so there it goes before the
+last look: what is saved in the meantime is seen. `force` does not stand in
+for it, because the list `force` answers to never had these files in it. A file
+only a filter's own program could tell about goes as Git lets it, as before.
+The files are compared a piece at a time, because Node reads none of more than
+2 GiB at once. What a filter prints on the side, or that it is missing, is no answer
+to the question and does not take its place.
+
+**The rule:** a refusal says what a person can do about it, and a yes covers what
+it named and nothing that came later.
+
+## A worktree whose folder is not there: Git's record is never deleted, and the conversation always comes back — 2026-12-28
+
+Every test removed the worktree with `git worktree remove`, and people delete
+folders. Git then still has its record, makes nothing at that path and gives the
+branch to nobody, so Recreate and Restore failed in Git's words, the conversation
+stayed in the archive, and a kept worktree could never be cleared off the list.
+
+The first answer deleted the record once the folder was seen to be gone. That cannot
+be seen: a folder dragged elsewhere, or on a disk that is not plugged in while its
+mount folder stays, looks deleted. And the record alone can hold work.
+
+- **A record that holds something of its own stays as it is** (`worktree-gone.ts`):
+  commits of its submodules that they did not fetch, staged files whose content no
+  commit has, at its own index and at a submodule's, and commits on no branch. The
+  conversation opens in the main checkout and the sentence names them; Clear names
+  them and waits. What cannot be read counts as held.
+- **One that holds nothing is put aside whole, in one rename**, to
+  `harnessdesk-worktrees/<number>/<name>` in the repository's Git folder. Git does not look
+  there. Nothing deletes it. When the new worktree cannot be made, it is put back.
+- **Its name stays taken.** The `.git` file of an old folder leads to a name, and Git gives
+  a free name to the next worktree of that folder's name: a commit in one then moved the other.
+  A folder with only a `locked` file stands under the old name. Git neither lists
+  nor prunes it, and calls the next one `task1`. An old folder that turns up is then no
+  repository, and the text in that file says how to join the two again, in this order: archive
+  the conversation, put the record in its place, and run `git worktree repair` in the folder.
+  Archive comes first because the new worktree is on the same branch. With both there, a commit
+  in the old folder leaves the new one with the old content staged, and its next commit
+  takes the person's change out again. Restore says where that text is. A crash between
+  the two steps leaves the name's folder beside the record, and it is put in place before
+  the next worktree is made.
+- **Where Git's record says that the folder is at another place, and it is there, it is
+  not gone**, as after `git worktree move`. Neither Clear nor Restore does anything, and both say where.
+- `git worktree prune` is never used: it drops the record of every folder that is
+  out of reach at that moment. A folder whose parent cannot be read, a locked record and one
+  whose mark names another conversation are left alone as before.
+- **Restore never leaves a conversation in the archive because of its worktree.** What
+  cannot be put back is left as it is, and the conversation opens in the main checkout, as
+  it did for a branch that is gone. The same goes for a branch the main checkout has
+  after Bring it back. This is for Restore and for Undo, which a person presses to have the
+  conversation back. A test is the exception: it belongs to its commit, so it comes
+  back into the list and does not open elsewhere.
+- **Nothing else opens a conversation in the main checkout.** A message to an archived
+  one used to do it, without a word: "delete the old build folder and commit" ran among
+  the person's own files. Now the message is refused with the reason
+  (`SessionWorktrees.comeBack`, `mayOpenInMain`), what was put aside is put back, and the
+  conversation stays archived. Recreate is there to get the worktree, so it is refused
+  with the reason as well. Opened from the archive, the conversation is shown there with
+  the reason.
+- **Both sides are told.** The reason is in the desk's index (`WorktreePlace`) and not only
+  in memory, so the window says it after a restart. The agent is told with the next
+  message, in the envelope that a read-only test already uses, and again when the
+  conversation is back in its worktree. It counts as told once the agent has
+  taken the message. A slash command goes without it, because with words in front it
+  is no command any more; the message after it carries them.
+- **What is told is the folder the agent is in.** `prepare` always names that folder; an
+  agent that is given none goes by its own record, which can be the other one. Once the
+  worktree can be had again the reason is not given any more, but the conversation stays in the
+  main checkout until archive and Restore. An agent still at work there at Restore stays
+  too, with that as the reason: its turn cannot be moved. An idle one is closed and opens
+  where the conversation comes back.
+- **A hook that fails does not take the worktree away.** Git runs `post-checkout` after the
+  worktree is made, and then reports the hook's failure as its own. When nothing is
+  missing in it, it is the conversation's worktree, and the hook's words are said.
+- **Only Restore looks for the worktree again.** A conversation at work in the main
+  checkout that moved back by itself once the disk was there would change folders under
+  its agent.
+
+A project folder that was moved is left as it was: the conversation comes back and
+names the old place. To follow the project would mean to rewrite what is recorded for
+every conversation in it.
+
+**The rule:** a missing folder proves nothing, so nothing is deleted for it, and a
+conversation is worth more than its folder.
 
 ## The sidebar reads the desk's conversation index
 
@@ -8629,6 +8762,9 @@ is now on the page while its code is live.
 Rule: the window shows a pairing code only while the host has not listed it as
 used and its `expiresAt` has not passed.
 
+What "spent" means for the phone that spent it was narrowed on 2026-12-28 (see
+"A phone that drops off comes back to the same question").
+
 ## A turn the quit cut is recorded as cut, and Quit asks first
 
 Quitting kills the agents (they are the host's children), so a turn in flight
@@ -9930,14 +10066,18 @@ them when it creates, reopens or forks a conversation. A person changes them
 through `session/grant/set`. A conversation nothing limits is sent no view,
 since the host lays one over its settings only where a limit stands, so the fold
 asks the host for it (`session/grant`), and when the host says that the
-conversation may be limited it reads "Access · No extra limits" and offers the switch.
+conversation may be limited it offers the switch, and its line says what the
+message box says: "Access · Auto", the word of the agent's own permission
+setting, or a saved preset's name. Only where the agent names no level does it
+read "Access · No extra limits".
 It said "No limits" until a tester read it beside a composer chip saying
 "Workspace write" for the same conversation and took one for a contradiction
-of the other (2026-12-15). They are two layers: the chip is the agent's own
-permission setting, the sandbox it runs under, and this fold is what
-HarnessDesk lays over it, which can only narrow it. So the line says "extra",
-and the open fold says once that the agent's own setting still applies and
-that a limit here never widens it.
+of the other (2026-12-15), then "No extra limits", which was still a second
+word for what the chip calls "Auto" (2026-12-28). There are two layers, the
+chip's permission setting and what HarnessDesk lays over it, which can only
+narrow it; where nothing is laid over it there is one thing to name, so there
+is one word, and the open fold says once that the agent's own setting applies
+and that a limit here never widens it.
 It asks again whenever the limits it was shown are gone or the conversation's
 settings change, and never shows what it was told before it asked again, so a
 conversation whose limits a person cleared can be limited again, and one that
@@ -12998,7 +13138,10 @@ of them.
   sentence answers every menu, folder and timer, over a restart of the desk too.
   Sign in, **Refresh models**, a key given to it and the person's own message still
   reach it, and nothing else is asked beside them. Only a refusal counts, never an
-  empty account: some agents open conversations with nobody signed in. Where a
+  empty account: some agents open conversations with nobody signed in. Nor is the
+  desk's own sign-out one, where a record names the account: the agent is still
+  asked for its models. If it refuses that question, it is left alone and its row
+  goes on reading "Signed out.", which the refusal only confirms. Where a
   command can say who is signed in, that is asked at launch as before: it shows
   nobody a page.
 - **A sign-in made in a terminal is seen when the person says so.** The window
@@ -13170,3 +13313,26 @@ The press was taken as consent, so the restart stopped working chats without a w
 - **With agents kept running it asks the same.** Quit asks nothing about working chats there because it stops none. The install's quit is forced and stops them, so what Quit asks under that setting would promise they go on.
 - **One question at a time.** A quit waits for the open restart question as it does for its own, and a press while a quit question stands does nothing.
 - This replaces “Installing an update … ask nothing” in the entry on new chats a window is starting.
+
+## A locked keychain still says who runs the Lead — 2026-12-28
+
+A locked keystore refuses both of the Lead's reads, so the conversation is never shown unchecked. The window drew only that sentence, and **Runs on** with it was gone: nobody could move the Lead off the key it could not read.
+
+- **What runs it is offered beside the sentence**, in Settings › Lead and on the Lead's page. Reading and choosing it needs neither the key nor the conversation.
+- **Nothing else comes with it.** No name, message or setting is shown until a read goes through.
+- **A move to an agent reads the Lead once more.** Nothing retries while the key stays locked, and unlocking alone is picked up when the page is next opened.
+- **Nothing is written over the key.** Choosing it again works once the keychain opens.
+- **Known limit.** Choosing the key again from a page that was read, while the keychain is still locked, leaves what was read on screen, and the Lead's page says it could not be read rather than naming the keychain. Opening the page again names it.
+
+## A phone's list leaves out what nobody can continue — 2026-12-29
+
+The sidebar leaves out what ran in a folder that is gone; the phone's list did not, so one desk's phone showed hundreds of old chats that refuse every message.
+
+- **The host decides, with no new wire field.** A chat whose folder was measured gone is not in the open list, its counts or the desk summary. An unmeasured folder is not a gone one.
+- **The page is cut after, not before.** The index leaves them out in the query that pages, so a page is short only when nothing more is listed, and the scan ceiling is not spent on them.
+- **What is current stays.** Pinned, open with an agent, working, queued or waiting for the person. A transcript the desk holds only because somebody read it is none of these, so reading a chat does not list it.
+- **A removable worktree is no exception.** The sidebar keeps a chat whose worktree it can put back from its branch. A phone cannot put it back, so its list does not have it.
+- **History keeps them.** The archive, search, the finished figures, spend and Most expensive include them: they say what happened, not what can be continued, so removing a finished chat's folder takes nothing off them.
+- **A folder put back is noticed.** A chat left out is on no page, so the phone's reads ask about those folders again, at most every half minute.
+
+**The rule:** a new list or count of open chats for a phone takes the same `keep` as the others (`PhoneWorkspace`), never a filter of its own.

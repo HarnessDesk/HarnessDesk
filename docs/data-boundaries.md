@@ -355,7 +355,16 @@ the paired phone and this desk. The desk keeps, in memory only, a random id for
 each code, the ids of the last eight codes spent and the ids of the last eight
 that a newer code replaced (making a code ends every other live one), so its own
 window can say why a code no longer works; neither the id nor those lists are in
-the code or ever sent to a phone. It also keeps, in memory only, up to five
+the code or ever sent to a phone. While the desk asks about a phone, it also
+keeps a digest of the code's secret with that phone's device id, in memory only,
+and the name it gave first, so the same phone can come back to the question if its
+link drops; it goes when the question is answered or its time ends, and nothing
+more is sent to the phone. If the time ends while the phone is away, the question
+stays on the desk to say that the phone has gone: its name, public key and device
+id stay in memory until the question is closed, a new code is made or Mobile
+stops. The device id also stays with that spent code's digest, among the last
+spent codes the desk remembers, so that only this phone is told it came too late.
+It also keeps, in memory only, up to five
 connection attempts it refused in the last ten minutes: when, one of seven reasons
 (not paired, removed, code expired or replaced, code used, code not matched, key
 not proven, desk full) and the name the phone gave itself, cleaned (markup,
