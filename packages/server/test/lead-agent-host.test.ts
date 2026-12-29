@@ -107,6 +107,93 @@ test('a stored key keeps the Lead on the key until the person chooses an agent',
   assert.ok(heard.find(entry => entry.event === 'turn')!['text'].includes('From the key.'), 'the agent is told what was said on the key')
 })
 
+/**
+ * A keystore of its own for the desk's script: it opens what it sealed and nothing sealed with another key, and while
+ * `shut` it opens and seals nothing. `key` notes what reached the model service, as same, other or none.
+ */
+const KEYSTORE = `
+const stored = 'sk-ant-canary-not-a-real-key-0003' // hd-secrets-ok: a stand-in
+let shut = false
+const keystore = id => ({ protection: 'synthetic keystore',
+  encrypt: plain => { if (shut) throw new Error('shut'); return Buffer.from(id + '|' + plain) },
+  decrypt: blob => { const [by, plain] = blob.toString().split('|'); if (shut || by !== id) throw new Error('not opened'); return plain } })
+const requests = []
+const transport = { async send(request) { const sent = request.headers['x-api-key']; requests.push(sent === stored ? 'same' : sent ? 'other' : 'none')
+  return { status: 200, body: JSON.stringify({ id: 'msg_1', type: 'message', role: 'assistant', model: 'm', content: [{ type: 'text', text: 'From the key.' }], stop_reason: 'end_turn', usage: { input_tokens: 10, output_tokens: 5 } }) } } }
+const start = async id => { await close(made); made = await open({ credentialCipher: keystore(id), leadMessagesTransport: transport }); desk = made.host }
+const file = () => readFileSync(join(stateDir, 'credentials.json'), 'utf8')
+/** A Lead that already ran on a saved model key, with one exchange in its thread. */
+await start('old')
+await desk.call('lead/settings/update', { expectedRevision: (await desk.call('lead/settings/read', {})).revision, credential: { provider: 'anthropic', key: stored } })
+await ask('One')
+const saved = file()
+`
+
+test('a key sealed by another key reads as unreadable, and the Lead goes on with a signed-in agent', { timeout: 180_000 }, async () => {
+  const { out, heard } = await leadAgentDesk({
+    turns: [[{ say: 'From the agent.' }]],
+    script: KEYSTORE + `
+      await start('new')
+      const settings = (await desk.call('lead/settings/read', {})).settings
+      out.settings = [settings.key.configured, settings.key.unreadable, settings.runsOn ?? null]
+      out.thread = (await thread()).thread.messages.map(one => one.text)
+      const view = await desk.call('lead/agent/read', {})
+      out.view = [view.runs, view.keyStored, view.agents.map(one => one.name)]
+      await desk.call('lead/agent/choose', { use: { kind: 'agent', agent: 'codex' } })
+      const answered = await ask('Two')
+      out.answered = [answered.thread.messages.map(one => one.text), answered.waitReason, answered.settings.runsOn.name]
+      out.requests = requests
+      out.untouched = file() === saved
+    `,
+  })
+  assert.deepEqual(out['settings'], [true, true, null], 'the key is there and cannot be read, and the Lead is still set to it')
+  assert.deepEqual(out['thread'], ['One', 'From the key.'])
+  assert.deepEqual(out['view'], ['key', true, ['Codex']])
+  assert.deepEqual(out['answered'], [['One', 'From the key.', 'Two', 'From the agent.'], null, 'Codex'])
+  assert.deepEqual(out['requests'], ['same'], 'nothing was asked of the model service after the key was lost')
+  assert.equal(out['untouched'], true, 'nothing is written over the key')
+  assert.ok(heard.find(entry => entry.event === 'turn')!['text'].includes('Two'))
+})
+
+test('with the keystore locked the Lead can be moved to an agent, and back to the same key once it opens', { timeout: 180_000 }, async () => {
+  const { out } = await leadAgentDesk({
+    turns: [[{ say: 'From the agent.' }]],
+    script: KEYSTORE + `
+      await start('old')
+      shut = true
+      const reads = async () => [await codes(() => desk.call('lead/thread/read', {})), await codes(() => desk.call('lead/settings/read', {}))]
+      out.locked = await reads()
+      const view = await desk.call('lead/agent/read', {})
+      out.view = [view.runs, view.keyStored, view.agents.map(one => one.name)]
+      out.chosen = (await desk.call('lead/agent/choose', { use: { kind: 'agent', agent: 'codex' } })).runs
+      out.open = await reads()
+      out.thread = (await thread()).thread.messages.map(one => one.text)
+      out.agent = (await ask('Two')).thread.messages.at(-1).text
+      out.back = (await desk.call('lead/agent/choose', { use: { kind: 'key' } })).runs
+      out.again = await reads()
+      out.refused = await codes(() => say('Three'))
+      out.untouched = file() === saved
+      shut = false
+      out.unlocked = (await ask('Four')).thread.messages.map(one => one.text)
+      out.requests = requests
+      out.kept = file() === saved
+    `,
+  })
+  assert.deepEqual(out['locked'], ['lead-key-locked', 'lead-key-locked'])
+  assert.deepEqual(out['view'], ['key', true, ['Codex']], 'who runs it needs neither the key nor the thread')
+  assert.equal(out['chosen'], 'agent')
+  assert.deepEqual(out['open'], [null, null])
+  assert.deepEqual(out['thread'], ['One', 'From the key.'])
+  assert.equal(out['agent'], 'From the agent.')
+  assert.equal(out['back'], 'key')
+  assert.deepEqual(out['again'], ['lead-key-locked', 'lead-key-locked'])
+  assert.equal(out['refused'], 'lead-key-locked')
+  assert.equal(out['untouched'], true, 'nothing is written over a locked key')
+  assert.deepEqual(out['unlocked'], ['One', 'From the key.', 'Two', 'From the agent.', 'Four', 'From the key.'])
+  assert.deepEqual(out['requests'], ['same', 'same'], 'the key that answers afterwards is the one saved before')
+  assert.equal(out['kept'], true)
+})
+
 test('with nobody there the Lead sleeps until somebody is back, unless its agent was switched on for that', { timeout: 180_000 }, async () => {
   const { out, heard } = await leadAgentDesk({
     env: { HD_HERE_MS: '1500' }, workers: [{ steps: [{ wait: 3000 }, { say: 'Counted: 3 files.' }] }],

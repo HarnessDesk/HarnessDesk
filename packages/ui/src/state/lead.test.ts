@@ -374,3 +374,24 @@ it('tracks manual stop capability across projections at the same revision and cl
   facade.changed({ method: 'lead/changed', params: { version: 1, revision: 8, error: 'lead-projection-failed' } })
   expect(facade.state.canStop).toBeUndefined()
 })
+it('shows the read a locked keystore refused once an agent runs the Lead, also when the desk only said it could not be read', async () => {
+  const { createLeadState } = await load()
+  const view = { version: 1, use: { kind: 'agent', agent: 'alpha' }, next: { kind: 'auto' }, runs: 'agent', keyStored: true, current: 'alpha', model: null, agents: [] }
+  let shut = true, answer!: (value: unknown) => void
+  const request = vi.fn((method: string) => method === 'lead/thread/read'
+    ? shut ? Promise.reject(Object.assign(new Error('locked'), { wireCode: 'lead-key-locked' })) : new Promise(done => { answer = done })
+    : Promise.resolve(view))
+  const facade = createLeadState({ request }, () => true)
+  facade.changed({ method: 'lead/changed', params: { version: 1, revision: 4, error: 'lead-projection-failed' } })
+  await expect(facade.readThread()).rejects.toMatchObject({ wireCode: 'lead-key-locked' })
+  expect(facade.state.keyLocked).toBe(true)
+  shut = false
+  await facade.chooseAgent({ use: { kind: 'agent', agent: 'alpha' } })
+  // Who runs it is read again while that answer is on its way, as the desk's own word of the change makes a window do.
+  await facade.readAgent()
+  answer(projection(4))
+  await vi.waitFor(() => expect(facade.state.settings).not.toBeNull())
+  expect(facade.state.keyLocked).toBeUndefined()
+  expect(facade.state.error).toBeNull()
+  expect(request.mock.calls.filter(([method]) => method === 'lead/thread/read')).toHaveLength(2)
+})
