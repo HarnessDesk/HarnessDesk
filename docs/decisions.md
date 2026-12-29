@@ -19,7 +19,11 @@ A chat started on a small model was named as a larger one about twenty minutes l
 
 **A permission that had no place stops the next message once.** Where a kept permission cannot be put back, or cannot be told, the next message is refused with both names and the chat reads as the agent brought it back. The hold ends when the person chooses that control, or sends again the same way: a typed message after a typed one, a waiting message sent from where it waits. A message that comes due by itself is not the person's word. While the hold stands the file keeps the permission the chat was left on, so quitting cannot make the agent's own the remembered one. A Team's seat is told in its own chat and not stopped, as no message of a person's would meet the hold there.
 
-**Not done.** A model the agent no longer offers is said in the chat and the message goes on the agent's model, as before. On/off permission switches are not kept in the file. What the real Codex brings back for a resumed thread was not run; the scripted one was made to answer from its configuration, and the desk no longer depends on the answer.
+**On purpose.** A careful value the desk kept is put back even where the agent's own configuration was made wider since: the chat was left careful, and a wider configuration is no word about this chat. Only the person's own message ends a hold: one typed in a window or on their phone or browser, or a waiting one they send themselves, and it is one word whichever way it goes. The Lead's, an assistant's or a message whose time came is refused with the words and leaves the hold.
+
+**Open.** On/off permission switches are not kept in the file yet. A Team seat under a ceiling: whether a rested pick that would be wider is refused by the agent's handle itself was not looked at.
+
+**Not done.** A model the agent no longer offers is said in the chat and the message goes on the agent's model, as before. What the real Codex brings back for a resumed thread was not run; the scripted one was made to answer from its configuration, and the desk no longer depends on the answer.
 
 Rule: a name, an effort or a permission shown for a chat is what its next message runs under, or it is not shown; and nothing the desk remembers may widen what an agent brought back.
 

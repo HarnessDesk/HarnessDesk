@@ -9764,7 +9764,7 @@ export class Host {
         nextId: () => this.#nextQueuedId(),
         retiredPersonSeat: (record) => this.#retiredPersonSeat(record),
         busy: (record) => this.#queueBusy(record),
-        sendNow: (record, input, held, effectStarted, admitLive, personSeat, older) => this.#sendNow(record, input, held, effectStarted, admitLive, personSeat, older),
+        sendNow: (record, input, held, effectStarted, admitLive, personSeat, older, own) => this.#sendNow(record, input, held, effectStarted, admitLive, personSeat, older, own),
         sendQueuedNow: (record, id, how) => this.#sendQueuedNow(record, id, how),
         goesNext: (record, id, how) => this.#refusalReasonNext(record, id, how.steer),
         stopHolds: (record) => this.#personStopHolds(record),
@@ -14323,14 +14323,17 @@ export class Host {
   }
 
   /** Refuses a message once where the conversation is not on what was chosen for it (`#unplacedPicks`); the next one goes. The Lead's own workers are not held: nobody is there to choose. */
-  #refuseUnplacedPick(record: SessionRecord, waiting = false): void {
+  #refuseUnplacedPick(record: SessionRecord, waiting: boolean, own: boolean): void {
     const key = recordKey(record), held = this.#unplacedPicks.get(key)
     if (!held) return
-    // Only the same way of sending counts as the person's word: a message typed again after one was refused, or a waiting
-    // one sent from where it waits after the queue said why it stopped. A message that came due by itself is neither.
-    const way = waiting ? 'waiting' : 'typed'
-    if (held.said === way || this.#leadOwnsWorker?.(String(record.runtime), String(record.session.id), false)) { this.#unplacedPicks.delete(key); return }
-    held.said = way
+    if (this.#leadOwnsWorker?.(String(record.runtime), String(record.session.id), false)) { this.#unplacedPicks.delete(key); return }
+    // Only a message the person sends themselves, after they were told, is their word that the conversation may go on as
+    // it stands: typed in a window or on their own phone or browser, or a waiting one they send from where it waits. It is
+    // one word, whichever way it goes. The Lead's, an assistant's or a message whose time came is refused with the words
+    // and leaves the hold. The person is told by a message of their own that is refused, or by the queue, which stops and
+    // says why.
+    if (own && held.said) { this.#unplacedPicks.delete(key); return }
+    if (own || waiting) held.said = true
     // A message that waited is not typed again: it is sent from where it waits.
     throw Object.assign(new Error(`${unplacedWords(held)} Choose another, or ${waiting ? 'send the waiting message' : 'send again'} to go on as it is.`), { wireCode: 'pickUnplaced' })
   }
@@ -14379,6 +14382,7 @@ export class Host {
       ((option !== undefined && isSwitchPermission(option)) || optionId === 'mode' || remembered?.categories?.[optionId] === 'mode')
     const agent = runtime.info.presentation.name
     const unplaced: UnplacedPicks = { permissions: new Map() }
+    let modelGoneSaid = false
     try {
       // The model first: what effort levels exist depends on it.
       const ordered = Object.entries(picks).sort(([a], [b]) => Number(isModel(b)) - Number(isModel(a)))
@@ -14411,10 +14415,18 @@ export class Host {
             unplaced.permissions.set(optionId, { value: String(value), ...(remembered?.labels[optionId] ? { label: remembered.labels[optionId] } : {}), gone: !option,
               words: `${agent} no longer offers the permission this conversation was on (${remembered?.labels[optionId] ?? String(value)}).${now ? ` It is on ${now} now.` : ''}` })
           }
-          if (remembered && isModel(optionId) && (!option || option.type === 'select')) {
+          if (isModel(optionId) && (!option || option.type === 'select')) {
             const current = option ?? live.options().find(one => one.id === 'model' || one.category === 'model')
             const now = current?.type === 'select'
               ? current.choices.find(choice => choice.value === current.currentValue)?.label ?? String(current.currentValue) : null
+            // Held in this run of the app, with no file to put right: it was dropped without a word, and the next
+            // message ran on the agent's model. It is said the same way, once.
+            if (!remembered) {
+              if (!modelGoneSaid) this.#onEvent(runtime.info.id, { type: 'notice', class: 'conversation', kind: 'conversation:model-unavailable', sessionId: id, level: 'warning',
+                message: `This conversation was on ${String(value)}, which ${runtime.info.presentation.name} no longer offers. ${now ? `It is on ${now} now. Choose a model to change it.` : 'The agent now chooses its model.'}` })
+              modelGoneSaid = true
+              continue
+            }
             // Said once per reopen, however many stale model controls the entry
             // holds, and written once: every removal lands in the same rewrite.
             if (!rewrite) {
@@ -15360,7 +15372,7 @@ export class Host {
   async #sendNow(record: SessionRecord, input: readonly UserContent[], held?: AgentSession, effectStarted?: EffectStarted,
     admitLive?: DispatchAdmission<AgentSession>, personSeat: string | null = null,
     // Words already waiting when this message was sent wait for the turn before it, not for this one.
-    older: ReadonlySet<string> = new Set(record.queue.messages.map(message => message.id))): Promise<TurnId> {
+    older: ReadonlySet<string> = new Set(record.queue.messages.map(message => message.id)), own = false): Promise<TurnId> {
     if (this.#sendingNow.get(recordKey(record))?.queued) throw new Error('A queued reply is still starting. Wait for it before sending.')
     const pending = this.#markSendPending(record, false)
     this.#nameByOpening(record, input)
@@ -15380,7 +15392,7 @@ export class Host {
         await admitLive?.lastLook?.()
         admitLive?.assertDispatch?.()
         effectStarted?.stillAllowed?.()
-        const handoff = this.#beginSegmentSend(record, live, scope)
+        const handoff = this.#beginSegmentSend(record, live, scope, false, own)
         effectStarted?.()
         admitLive?.dispatchStarted?.()
         sendStarted = true
@@ -15433,8 +15445,8 @@ export class Host {
    * as its own instruction.
    */
   /** Mark only an explicitly admitted person message, for its exact owner and closed Seat. */
-  #beginSegmentSend(record: SessionRecord, live: AgentSession, scope: import('./conversation-segments.js').HandoffScope | null, waiting = false): string | undefined {
-    this.#refuseUnplacedPick(record, waiting)
+  #beginSegmentSend(record: SessionRecord, live: AgentSession, scope: import('./conversation-segments.js').HandoffScope | null, waiting = false, own = false): string | undefined {
+    this.#refuseUnplacedPick(record, waiting, own)
     if (!scope) return
     const settings = live.settings()
     if (this.#indexTeamOf(record.runtime, record.session.id) || this.#evidence.seats.latestOf(record.runtime, record.session.id))
@@ -15782,7 +15794,7 @@ export class Host {
             return
           }
           this.registry.queuedHold(record, sending.id)?.()
-          const handoff = this.#beginSegmentSend(record, current, scope, true)
+          const handoff = this.#beginSegmentSend(record, current, scope, true, explicit)
           admit?.dispatchStarted?.()
           const pending = this.#markSendPending(record, true)
           releaseSend = pending.release
@@ -15853,7 +15865,8 @@ export class Host {
           return
         }
         if (explicit) explicitRefusal = describeError(error)
-        else if (!stopped()) this.registry.pauseQueue(record, describeError(error))
+        // A hold stops the queue however the message was sent: what is due behind it must not go on by itself.
+        if ((!explicit && !stopped()) || (error as { wireCode?: string } | null)?.wireCode === 'pickUnplaced') this.registry.pauseQueue(record, describeError(error))
         this.#pushQueue(record)
         this.#queuedDeliveryNotice(record, describeError(error))
       } finally {
@@ -20609,7 +20622,7 @@ export class Host {
         this.#noteReach(params)
         const admission = this.#scopedLiveAdmission(params, admitCwd)
         const judged = settled && !this.#sessionIndex.testCheckout(params.runtime, params.sessionId)
-        await sendTurn(this.#context, params, judged ? sendAsSettled(settled, admission) : admission, false, effectStarted).catch(async (error: unknown) => {
+        await sendTurn(this.#context, params, judged ? sendAsSettled(settled, admission) : admission, false, effectStarted, true).catch(async (error: unknown) => {
           throw error instanceof StartRefused && !await removeUnsent(this.#context, params) ? new StartRefused(error.why, true) : error
         })
       },
