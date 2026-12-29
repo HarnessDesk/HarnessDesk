@@ -1985,7 +1985,7 @@ conversation action.
 The index records the managed path, branch and whether the worktree is present,
 removed or kept. Its separate inventory survives even a deleted index row.
 Returning to a conversation recreates its checkout from the retained branch
-before resuming the agent. A missing branch opens the main checkout with one
+before resuming the agent. With its branch gone, Restore opens the main checkout with one
 line explaining why.
 
 Archive reads the local index, including archived Team members. A kept worktree
@@ -2179,8 +2179,25 @@ mount folder stays, looks deleted. And the record alone can hold work.
 - **Restore never leaves a conversation in the archive because of its worktree.** What
   cannot be put back is left as it is, and the conversation opens in the main checkout, as
   it did for a branch that is gone. The same goes for a branch the main checkout has
-  after Bring it back. A test is the exception: it belongs to its commit, so it comes
+  after Bring it back. This is for Restore and for Undo, which a person presses to have the
+  conversation back. A test is the exception: it belongs to its commit, so it comes
   back into the list and does not open elsewhere.
+- **Nothing else opens a conversation in the main checkout.** A message to an archived
+  one used to do it, without a word: "delete the old build folder and commit" ran among
+  the person's own files. Now the message is refused with the reason
+  (`SessionWorktrees.comeBack`, `mayOpenInMain`), what was put aside is put back, and the
+  conversation stays archived. Recreate is there to get the worktree, so it is refused
+  with the reason as well. Opened from the archive, the conversation is shown there with
+  the reason.
+- **Both sides are told.** The reason is in the desk's index (`WorktreePlace`) and not only
+  in memory, so the window says it after a restart. The agent is told with the next
+  message, in the envelope that a read-only test already uses, and again when the
+  conversation is back in its worktree. It counts as told once the agent has
+  taken the message. A slash command goes without it, because with words in front it
+  is no command any more; the message after it carries them.
+- **A hook that fails does not take the worktree away.** Git runs `post-checkout` after the
+  worktree is made, and then reports the hook's failure as its own. When nothing is
+  missing in it, it is the conversation's worktree, and the hook's words are said.
 - **Only Restore looks for the worktree again.** A conversation at work in the main
   checkout that moved back by itself once the disk was there would change folders under
   its agent.

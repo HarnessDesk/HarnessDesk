@@ -289,6 +289,7 @@ test('a conversation whose worktree went on no branch opens in the main checkout
   const { repo, host, keep } = await fixture(t), { tree, chat } = await keep('On none', PACKAGES)
   git(tree.path, 'checkout', '-q', '--detach')
   await host.call('session/discardIgnoredWorktree', { ...chat, stamp: (await host.call('session/keptWorktreeReview', chat)).stamp! })
+  await host.call('session/archive', { ...chat, archived: false })
   const opened = await host.call('session/resume', chat)
   assert.deepEqual([opened.cwd, opened.worktreeWarning], [repo, 'The worktree had no branch; this conversation opens in the main checkout.'])
   assert.equal(git(repo, 'branch', '--list', tree.branch!).trim(), tree.branch, 'its first one is still there')
@@ -296,6 +297,7 @@ test('a conversation whose worktree went on no branch opens in the main checkout
   const other = await keep('On one', PACKAGES)
   await host.call('session/discardIgnoredWorktree', { ...other.chat, stamp: (await host.call('session/keptWorktreeReview', other.chat)).stamp! })
   git(repo, 'branch', '-qD', other.tree.branch!)
+  await host.call('session/archive', { ...other.chat, archived: false })
   assert.equal((await host.call('session/resume', other.chat)).worktreeWarning, 'The worktree branch is gone; this conversation opens in the main checkout.')
 })
 

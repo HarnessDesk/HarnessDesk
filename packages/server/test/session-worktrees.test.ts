@@ -283,10 +283,12 @@ describe('conversation-owned worktrees', { concurrency: 4 }, () => {
     assert.equal(await exists(own), true)
   })
 
-  test('a missing retained branch reopens in the main checkout with an explanation', async t => {
+  test('with its retained branch gone, only Restore opens it, in the main checkout and with an explanation', async t => {
     const { host, pointer, tree, repo, runtime } = await fixture(t)
     await host.call('session/archive', { ...pointer, archived: true })
     git(repo, 'branch', '-m', tree.branch!, 'retained-under-another-name')
+    await assert.rejects(host.call('session/resume', pointer), /stays in the archive, because its branch .* is gone/)
+    await host.call('session/archive', { ...pointer, archived: false })
     const restored = await host.call('session/resume', pointer)
     assert.equal(restored.cwd, repo)
     assert.match(restored.worktreeWarning ?? '', /branch is gone.*main checkout/)

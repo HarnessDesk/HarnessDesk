@@ -621,7 +621,7 @@ export interface Session {
   readonly usage?: SessionUsage | null
   readonly goal?: SessionGoal | null
   readonly turns: readonly Turn[]
-  /** Explanation when a retained worktree branch no longer exists. */
+  /** Why the conversation is not in its own worktree, in a sentence for the person. */
   readonly worktreeWarning?: string
   /** Served from the desk because the agent’s own record is unavailable. */
   readonly deskCopy?: boolean

@@ -42,6 +42,7 @@ import { OpenUnavailableError } from '../open-coordinator.js'
 import { laneEnvironmentFor } from '../goals/lane-environment.js'
 import type { TestCheckout } from '../session-index.js'
 import type { RunsFor } from '../still-running.js'
+import { WorktreeStaysAway } from '../worktree-gone.js'
 import { grantedSession } from '../grants/settings.js'
 import { assertAbsoluteCwd, CONFINE_DEADLINE_MS, workspaceActionPath } from '../workspace.js'
 import type { HostContext, MethodsUnder } from './context.js'
@@ -242,8 +243,11 @@ export const removeUnsent = async (ctx: HostContext, at: { readonly runtime: Run
   return removed !== null
 }
 
-/** Archive authority and worktree cleanup are shared by the row and Team wrap. */
-export const archiveConversation = async (ctx: HostContext, params: HostParams<'session/archive'>, check: () => void = () => {}): Promise<HostResult<'session/archive'>> => {
+/**
+ * Archive authority and worktree cleanup are shared by the row and Team wrap. `mayOpenInMain`: a person pressed Restore,
+ * so it comes back in the main checkout when its worktree cannot (`SessionWorktrees.comeBack`).
+ */
+export const archiveConversation = async (ctx: HostContext, params: HostParams<'session/archive'>, check: () => void = () => {}, mayOpenInMain = true): Promise<HostResult<'session/archive'>> => {
   check()
   const runtime = ctx.runtimes.resolve(params)
   const id = makeSessionId(params.sessionId)
@@ -259,7 +263,7 @@ export const archiveConversation = async (ctx: HostContext, params: HostParams<'
   check()
   const remembered = await ctx.sessionWorktrees.remember(runtime.info.id, id, true, check).then(() => true, () => false)
   check()
-  const restored = params.archived ? {} : await ctx.sessionWorktrees.comeBack(runtime.info.id, id, check)
+  const restored = params.archived ? {} : await ctx.sessionWorktrees.comeBack(runtime.info.id, id, check, mayOpenInMain)
   check()
   // Archive removed the worktree, and the archive listing measured its folder
   // as gone. Measure the restored folder before the row returns, or the
@@ -356,8 +360,18 @@ const archivedRunning = async (ctx: HostContext): Promise<HostResult<'session/ar
   return found
 }
 
+/** With why it is not in its own worktree as that is now: what the host holds can be from before a return. */
+const placed = (session: Session, warning: string | undefined): Session => {
+  if (session.worktreeWarning === warning) return session
+  const { worktreeWarning: _before, ...rest } = session
+  return warning ? { ...rest, worktreeWarning: warning } : rest
+}
+
 const leavingArchive = new WeakMap<HostContext['registry'], Map<string, Promise<void>>>()
-/** Somebody opens it or is about to work in it. An agent that keeps its own archive refuses to open what is in it. */
+/**
+ * Somebody opens it or is about to work in it. An agent that keeps its own archive refuses to open what is in it. One that
+ * cannot have its worktree back stays there, and `WorktreeStaysAway` says why.
+ */
 export const leaveArchive = async (ctx: HostContext, runtime: RuntimeId, sessionId: SessionId, check?: () => void): Promise<void> => {
   if (!ctx.sessionIndex.archived(runtime, sessionId)) return
   let leaving = leavingArchive.get(ctx.registry)
@@ -366,7 +380,7 @@ export const leaveArchive = async (ctx: HostContext, runtime: RuntimeId, session
   // Opening, typing and Enter ask for it a moment apart, and it leaves once. One that gave up leaves the next to try.
   for (let pending = held.get(key); pending; pending = held.get(key)) await pending.catch(() => {})
   if (!ctx.sessionIndex.archived(runtime, sessionId)) return
-  const mine = archiveConversation(ctx, { runtime, sessionId, archived: false }, check).then(() => {}).finally(() => { held.delete(key) })
+  const mine = archiveConversation(ctx, { runtime, sessionId, archived: false }, check, false).then(() => {}).finally(() => { held.delete(key) })
   held.set(key, mine)
   await mine
 }
@@ -612,14 +626,21 @@ export const sessionMethods = {
       if (retained) return grantedSession(ctx.conversations.project(retained), ctx.grants.view)
     }
     if (!runtime) throw new Error('HarnessDesk has no saved messages for this conversation.')
-    const session = await ctx.sessions.read(runtime, makeSessionId(params.sessionId), { keepArchived: params.reopen !== true })
+    const id = makeSessionId(params.sessionId)
+    // One that cannot have its worktree back stays in the archive, and is shown there with the reason.
+    const stays = params.reopen !== true || historical ? undefined : await leaveArchive(ctx, runtime.info.id, id).then(() => undefined, (error: unknown) => {
+      if (error instanceof WorktreeStaysAway) return error.message
+      throw error
+    })
+    const session = await ctx.sessions.read(runtime, id, { keepArchived: params.reopen !== true || stays !== undefined })
     if (!historical) ctx.sessionIndex.reopen(session)
     // The pending mark describes this client view, not a new writable fact.
     // Folding it into the record would change the snapshot a protected retry owns.
     const { historyPending, conversation: _nativeLineage, ...facts } = session
     const record = ctx.registry.upsert(historyPending || _nativeLineage !== undefined ? facts : session, ctx.registry.get(session.runtime, session.id)?.live ?? null)
     ctx.sessions.noteReconciled(record, session)
-    const read = historyPending ? { ...record.session, historyPending: true } : record.session
+    const read = placed(historyPending ? { ...record.session, historyPending: true } : record.session,
+      stays ?? (ctx.sessionIndex.archived(runtime.info.id, id) ? undefined : ctx.sessionWorktrees.inMain(runtime.info.id, id) ?? session.worktreeWarning))
     if (!record.live) await ctx.sessions.releaseBody({ runtime: read.runtime, sessionId: read.id })
     const shown = grantedSession(ctx.conversations.project(read), ctx.grants.view)
     // About this answer only: the index, not the record, holds the mark.
@@ -680,7 +701,7 @@ export const sessionMethods = {
         await announceUnavailableTools(ctx, runtime, record.session, check)
         check()
         // Taken last: what the agent wrote during the checks has already reached the window, which takes this body's words over its own.
-        const resumed = record.session
+        const resumed = placed(record.session, ctx.sessionWorktrees.inMain(runtime.info.id, live.id))
         return ctx.conversations.project(folderGone === undefined ? resumed : { ...resumed, folderGone })
       }), ctx.grants.view)
     }
@@ -767,7 +788,7 @@ export const sessionMethods = {
       await announceUnavailableTools(ctx, runtime, resumedRecord.session)
       // Taken last. The hold moves the controls and the agent reports each, to the record; and what the agent wrote during the
       // checks has already reached the window, which takes this body's words over its own.
-      const resumed = resumedRecord.session
+      const resumed = placed(resumedRecord.session, ctx.sessionWorktrees.inMain(runtime.info.id, live.id))
       return grantedSession(ctx.conversations.project(folderGone === undefined ? resumed : { ...resumed, folderGone }), ctx.grants.view)
     } finally { release?.() }
   },

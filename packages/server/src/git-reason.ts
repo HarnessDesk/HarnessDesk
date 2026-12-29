@@ -87,6 +87,6 @@ export const gitSaid = (error: unknown): string => {
   const said = `${stderr ?? ''}\n${stdout ?? ''}`
     .split(/[\n\r]+/)
     .map((line) => line.trim())
-    .filter((line) => line.length > 0 && !/^hint:/i.test(line) && !PROGRESS.test(line) && !/^Preparing worktree \(/.test(line))
+    .filter((line) => line.length > 0 && !/^hint:/i.test(line) && !PROGRESS.test(line) && !/^(Preparing worktree \(|HEAD is now at )/.test(line))
   return said.length > 0 ? said.join(' ') : stderr ? 'git did not say why.' : error instanceof Error ? error.message : String(error)
 }

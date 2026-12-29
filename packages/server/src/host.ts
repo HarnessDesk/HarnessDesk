@@ -1902,7 +1902,8 @@ export class Host {
       undefined,
       path => this.registry.all().some(({ session, live }) => live !== null &&
         pathWithin(path, canonicalPath(session.cwd))),
-      { idle: async path => await this.#stillRunning.idleTerminals(path) !== null, closingTakesFolder: () => archiveWorktreeOf(this.#state.state.preferences) !== 'keep' })
+      { idle: async path => await this.#stillRunning.idleTerminals(path) !== null, closingTakesFolder: () => archiveWorktreeOf(this.#state.state.preferences) !== 'keep' },
+      (runtime, sessionId, message) => this.#push({ method: 'session/worktreeKept', params: { runtime, sessionId, message } }))
     this.#storage = new Storage(this.#sessionIndex, this.#state.directory, usage => this.#push({ method: 'storage/usageChanged', params: usage }))
     this.#reviewBase = new ReviewBase(this.#sessionIndex)
     this.#sessionIndexRepos = new SessionIndexRepos(this.#sessionIndex, { savedFolder: cwd => {
@@ -2199,8 +2200,9 @@ export class Host {
           async (live) => {
             this.#assertDispatchable({ runtime, sessionId: makeSessionId(id) })
             const input: readonly UserContent[] = from ? [deskContextContent(text)] : [{ type: 'text', text }]
-            if (from) await this.#startTurn(runtime, id, from, () => live.send(input))
-            else await live.send(input)
+            const send = () => this.#sendToldOfFolder(runtime, makeSessionId(id), input, told => live.send(told))
+            if (from) await this.#startTurn(runtime, id, from, send)
+            else await send()
           },
         ), id))
       },
@@ -14680,7 +14682,8 @@ export class Host {
       const indexed = this.#sessionIndex.get(runtime.info.id, id)
       const cwd = restored.cwd || indexed?.cwd || read.cwd
       const binding = indexed?.folderBinding
-      const session = this.#preserveReadRecency({ ...read, cwd, ...(binding !== undefined ? { folderBinding: binding } : {}),
+      const { worktreeWarning: _before, ...body } = read
+      const session = this.#preserveReadRecency({ ...body, cwd, ...(binding !== undefined ? { folderBinding: binding } : {}),
         ...(restored.warning ? { worktreeWarning: restored.warning } : {}) })
       if (read.historyPending) {
         return session
@@ -15207,6 +15210,19 @@ export class Host {
     return this.#sessionIndex.conversations.beginSend({ runtime: record.runtime, sessionId: record.session.id }, record.session.turns)
   }
 
+  /**
+   * A conversation that goes on in the main checkout, or is back in its worktree, works in another folder than its agent
+   * knows, so the agent is told with the next message. A command stays as it was typed, or it would be none any more: the
+   * message after it carries the words.
+   */
+  async #sendToldOfFolder(runtime: RuntimeId, id: SessionId, input: readonly UserContent[], send: (input: readonly UserContent[]) => Promise<TurnId>): Promise<TurnId> {
+    const text = this.#sessionWorktrees.untold(runtime, id)
+    if (!text || /^\/[A-Za-z0-9][\w:.-]*(\s|$)/.test(splitContextContent(input).text.trim())) return send(input)
+    const turn = await send([deskContextContent(wrapContext('The folder of this conversation changed', text)), ...input])
+    this.#sessionWorktrees.told(runtime, id, text)
+    return turn
+  }
+
   async #sendWithPersonMarker(record: SessionRecord, live: AgentSession, input: readonly UserContent[], admittedSeat: string | null, packet?: string): Promise<TurnId> {
     const retiredId = admittedSeat && this.#retiredPersonSeat(record) === admittedSeat ? admittedSeat : null
     const seen = retiredId ? this.#seenTurnIds.get(record) : null
@@ -15215,8 +15231,8 @@ export class Host {
     const test = this.#sessionIndex.testCheckout(at.runtime, at.sessionId)
     const message = packet ? [deskContextContent(packet), ...input] : input
     this.registry.turnBegins(record, live)
-    const turn = await live.send(test ? [deskContextContent(wrapContext('Test this commit',
-      `Test commit ${test.hash} in this read-only checkout. Run the app and checks here. Do not edit source or change revisions. Include the full commit hash in every report and handoff.`)), ...message] : message)
+    const turn = await this.#sendToldOfFolder(at.runtime, at.sessionId, test ? [deskContextContent(wrapContext('Test this commit',
+      `Test commit ${test.hash} in this read-only checkout. Run the app and checks here. Do not edit source or change revisions. Include the full commit hash in every report and handoff.`)), ...message] : message, told => live.send(told))
     if (packet) this.#sessionIndex.conversations.acceptSend(at)
     const active = [...record.running].some(id => String(id) === String(turn))
     const completed = record.session.turns.some(one => String(one.id) === String(turn) && one.status !== 'inProgress')

@@ -1572,20 +1572,26 @@ export const deleteSessionBranch = async (
 
 /**
  * Recreate the same managed path from its retained branch; no new branch. One
- * that is cut off leaves nothing, so that it can be tried again.
+ * that is cut off leaves nothing, so that it can be tried again. Returns what
+ * the project's own hook said when that failed after Git had made the worktree:
+ * it is there and whole all the same.
  */
-export const restore = async (root: string, path: string, branch: string, stateDir: string, timeoutMs = CHECKOUT_TIMEOUT_MS): Promise<void> => {
+export const restore = async (root: string, path: string, branch: string, stateDir: string, timeoutMs = CHECKOUT_TIMEOUT_MS): Promise<string | null> => {
   const home = await worktreeHomePath(root, stateDir)
   // The checkout is absent, but a saved alias can still resolve through its parent.
   const target = await worktreeEntryPath(path)
   if (!isManagedWorktree(target, home)) throw new Error('That path is not a managed worktree.')
   await mkdir(home, { recursive: true })
   const free = await isFree(target)
-  await personGit(root, ['worktree', 'add', target, branch], timeoutMs).then(() => noteWritten(target), async (error: unknown) => {
-    const left = free && !await isComplete(target) ? await leftAfter(root, target) : ''
+  const hook = await personGit(root, ['worktree', 'add', target, branch], timeoutMs).then(() => null, async (error: unknown) => {
+    const whole = free && await isComplete(target)
+    if (whole) return gitSaid(error)
+    const left = free ? await leftAfter(root, target) : ''
     throw new WorktreeStaysAway(`${left ? `a folder with some of its files stands at ${target}, and ` : ''}Git could not make its worktree again: ${gitSaid(error).replace(/\.$/, '')}`,
       `The worktree could not be put back: ${gitSaid(error)}${left}`, { cause: error })
   })
+  await noteWritten(target)
+  return hook
 }
 
 /** Nothing stands there. An empty folder is as good as none; Git makes the worktree in it. */

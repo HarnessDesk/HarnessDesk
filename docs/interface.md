@@ -1343,7 +1343,14 @@ its folder was deleted in the Finder. Restore always brings the conversation
 back. When its worktree cannot come along, it opens in the main checkout and says why
 in one sentence, over the conversation too: the branch is gone, the main checkout is on
 it after Bring it back, the disk is not there, Git has the worktree locked. It stays in
-the main checkout until you archive and restore it again. A put-back that is cut
+the main checkout until you archive and restore it again, also after a restart, and its
+agent is told with your next message which folder it works in now and why, unless that is
+a command, which stays as you typed it. **Only Restore and
+Undo open it there.** A message sent to an archived conversation whose worktree cannot
+come back is refused with the reason and stays in the box, and **Recreate worktree**
+says the reason too: the agent would otherwise begin to work among your own files. When a
+hook of the project fails after Git has made the worktree, the worktree is used and the
+notice says what the hook said. A put-back that is cut
 off leaves nothing half there and can be tried again.
 When the computer went down in the middle, the next return clears what was left
 first. If somebody has put something in that folder since, it stays, and the
@@ -1387,7 +1394,8 @@ again or another one comes, nothing goes and the question is asked again. The cl
 of inactive conversations in Storage does not name such files, so it leaves the worktree.
 
 **Only a person takes a conversation out of the archive**: Unarchive, choosing
-it to go on in it, typing in it, or a message sent to it. A window that comes
+it to go on in it, typing in it, or a message sent to it. The last three leave it there
+when its worktree cannot come back, and say why. A window that comes
 back with it on screen, a Team that draws it as a member, a preview and Back or
 Forward read it where it is, and its worktree stays as the archive left it.
 Reloading the window or losing the connection does not list it again either,
@@ -1409,9 +1417,9 @@ while its conversation stays is different: opening the conversation does not
 undo that removal. The conversation stays under the project it came from, and
 while its branch is recorded it offers **Recreate worktree** in place of the
 composer. Recreate puts the worktree back from the branch, the same way
-Unarchive does, and the conversation carries on there. After Bring it back the main
-checkout has the branch, so it carries on in the main checkout and says so. If the branch was
-deleted outside the app, it says so in words and the copy and Archive stay.
+Unarchive does, and the conversation carries on there. When the branch was
+deleted outside the app, or the main checkout has it after Bring it back, it says so in
+words, and the copy and Archive stay.
 Archiving it instead records the worktree as removed, so a later Unarchive
 recreates it.
 

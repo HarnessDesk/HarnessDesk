@@ -32,12 +32,19 @@ async function fixture(t: { after(fn: () => Promise<void>): void }) {
   execFileSync('git', ['init', '-q', '-b', 'main', repo])
   await writeFile(join(repo, 'tracked.txt'), 'original\n'); await writeFile(join(repo, '.gitignore'), '.env\n')
   git(repo, 'add', '.'); git(repo, 'commit', '-qm', 'Synthetic initial commit')
-  const host = new Host({ state: new StateStore(join(home, 'state.json')), builtinAgents: join(home, 'agents'),
-    libraryHome: join(home, 'library'), logger: new Logger('test', { level: 'error', console: false }) })
-  const runtime = new FakeRuntime()
-  host.register(runtime)
-  t.after(async () => { await host.dispose(); await rm(root, { recursive: true, force: true }) })
-  await host.start()
+  const hosts: Host[] = [], notices: string[] = [], heard: string[] = []
+  const desk = async () => {
+    const host = new Host({ state: new StateStore(join(home, 'state.json')), builtinAgents: join(home, 'agents'),
+      libraryHome: join(home, 'library'), logger: new Logger('test', { level: 'error', console: false }) })
+    const runtime = new FakeRuntime()
+    host.register(runtime); hosts.push(host)
+    host.addBroadcaster(said => { if (said.method === 'session/worktreeKept') notices.push(said.params.message) })
+    runtime.onSend = (session, text) => { heard.push(text); session.finish() }
+    await host.start()
+    return { host, runtime }
+  }
+  const { host, runtime } = await desk()
+  t.after(async () => { for (const one of hosts) await one.dispose(); await rm(root, { recursive: true, force: true }) })
   const worktrees = new Worktrees(home), tree = await worktrees.create(repo, { name: 'Synthetic task' })
   // Another worktree whose folder is out of reach: what is done for the first must never reach its entry.
   const other = await worktrees.create(repo, { name: 'Neighbour task' })
@@ -51,7 +58,14 @@ async function fixture(t: { after(fn: () => Promise<void>): void }) {
     return data.find(one => one.id === session.id)
   }
   for (let left = 250; left && (await row())?.worktree?.state !== 'present'; left--) await new Promise(resolve => setTimeout(resolve, 20))
-  return { root, repo, home, host, runtime, tree, tip, entry, pointer, row,
+  /** The desk started again, with the agent's own history as it was. */
+  const again = async () => {
+    await hosts.at(-1)!.dispose()
+    const next = await desk()
+    for (const [id, one] of runtime.minted) next.runtime.minted.set(id, one)
+    return next
+  }
+  return { root, repo, home, host, runtime, tree, tip, entry, pointer, row, again, notices, heard,
     archive: () => host.call('session/archive', { ...pointer, archived: true }),
     restore: () => host.call('session/archive', { ...pointer, archived: false }),
     /** Archived while it held an `.env`, so it was kept. */
@@ -290,12 +304,90 @@ describe('Git’s record of a worktree whose folder is not there', { concurrency
   })
 })
 
+const say = (host: Host, f: Fixture, text: string) => host.call('turn/send', { ...f.pointer, input: [{ type: 'text', text }] })
+
+describe('who may bring a conversation to the main checkout', { concurrency: 4 }, () => {
+  const away: Record<string, { readonly go: (f: Fixture) => Promise<unknown>; readonly said: RegExp }> = {
+    'its folder is out of reach': { go: async f => { await f.keep(); await rename(dirname(f.tree.path), join(f.root, 'unplugged')) }, said: /cannot be read/ },
+    'its branch is gone': { go: async f => { await f.archive(); git(f.repo, 'branch', '-m', f.tree.branch!, 'under-another-name') }, said: /its branch \S+ is gone/ },
+    'its folder was deleted and its branch is gone': { go: async f => { await f.keep(); await deleteFolder(f.tree.path); git(f.repo, 'update-ref', '--no-deref', `refs/heads/${f.tree.branch}-2`, f.tip); git(f.repo, 'update-ref', '-d', `refs/heads/${f.tree.branch}`) }, said: /its branch \S+ is gone/ },
+    'its branch is in the main checkout': { go: async f => { await f.archive(); git(f.repo, 'checkout', '-q', f.tree.branch!) }, said: /is checked out in the main checkout/ },
+  }
+  for (const [why, { go, said }] of Object.entries(away)) test(`a message is refused with the reason and the conversation stays archived: ${why}`, async t => {
+    const f = await fixture(t)
+    await go(f)
+    const { host } = await f.again(), record = await exists(f.entry)
+    const refused = (error: Error): boolean => {
+      assert.match(error.message, /^This conversation stays in the archive, because /)
+      assert.match(error.message, said); assert.match(error.message, /Restore it in Settings › Archive to go on in the main checkout\.$/)
+      assert.doesNotMatch(error.message, RAW)
+      return true
+    }
+    await assert.rejects(say(host, f, 'Delete the old build folder'), refused)
+    await assert.rejects(host.call('turn/queue', { ...f.pointer, input: [{ type: 'text', text: 'And commit' }] }), refused)
+    await assert.rejects(host.call('session/resume', f.pointer), refused)
+    // Opened from the archive it is shown, and says why it stays there.
+    const shown = await host.call('session/read', { ...f.pointer, reopen: true })
+    assert.equal(shown.keptArchived, true); assert.match(shown.worktreeWarning ?? '', said)
+    assert.deepEqual(f.heard, [])
+    assert.equal(await exists(f.entry), record, 'nothing was done, so Git’s record is where it was')
+    const { data: [row] } = await host.call('session/index', { archived: 'only' })
+    assert.deepEqual([row?.id, row?.cwd], [f.pointer.sessionId, f.tree.path])
+    // Restore, pressed by a person, brings it there.
+    assert.match((await host.call('session/archive', { ...f.pointer, archived: false }))?.warning ?? '', /main checkout/)
+    assert.equal((await host.call('session/read', f.pointer)).cwd, f.repo)
+  })
+
+  test('one that goes on in the main checkout says so after a restart too, and its agent is told once', async t => {
+    const f = await fixture(t)
+    await f.keep(); await rename(dirname(f.tree.path), join(f.root, 'unplugged'))
+    const warning = (await f.restore())!.warning!
+    let { host } = await f.again()
+    for (const method of ['session/read', 'session/resume', 'session/read'] as const) assert.equal((await host.call(method, f.pointer)).worktreeWarning, warning, method)
+    // A command is the agent's own to read, and stays as it was typed.
+    await say(host, f, '/compact')
+    assert.deepEqual(f.heard, ['/compact'])
+    ;({ host } = await f.again())
+    await say(host, f, 'Go on')
+    const told = f.heard.at(-1)!
+    assert.ok(told.includes(f.tree.path) && told.includes(f.repo) && told.includes('cannot be read') && told.endsWith('Go on'), told)
+    ;({ host } = await f.again())
+    await say(host, f, 'And on')
+    assert.equal(f.heard.at(-1), 'And on', 'once is enough')
+    assert.equal((await host.call('session/read', f.pointer)).worktreeWarning, warning)
+    // Back in its worktree, it hears that as well.
+    await rename(join(f.root, 'unplugged'), dirname(f.tree.path))
+    ;({ host } = await f.again())
+    await host.call('session/archive', { ...f.pointer, archived: true })
+    assert.equal(await host.call('session/archive', { ...f.pointer, archived: false }), null)
+    assert.equal((await host.call('session/read', f.pointer)).worktreeWarning, undefined)
+    await say(host, f, 'Here again')
+    assert.match(f.heard.at(-1)!, /worktree again[^]*Here again$/)
+  })
+
+  for (const by of ['Restore', 'a message'] as const) test(`a post-checkout hook that fails does not take the worktree from the conversation: ${by}`, async t => {
+    const f = await fixture(t), hook = join(f.repo, '.git', 'hooks', 'post-checkout')
+    await f.archive()
+    await mkdir(dirname(hook), { recursive: true })
+    await writeFile(hook, '#!/bin/sh\necho "husky: node: command not found" >&2\nexit 127\n'); await chmod(hook, 0o755)
+    const said = 'Its worktree is back, but a hook of the project failed after that: husky: node: command not found'
+    if (by === 'Restore') assert.deepEqual(await f.restore(), { warning: said })
+    else { await say(f.host, f, 'Go on'); assert.deepEqual(f.notices, [said]); assert.equal(f.heard.at(-1), 'Go on') }
+    await isBack(f)
+    const read = await f.host.call('session/read', f.pointer)
+    assert.deepEqual([read.cwd, read.worktreeWarning], [f.tree.path, undefined])
+    await f.host.call('turn/interrupt', f.pointer).catch(() => {})
+  })
+})
+
 describe('the main checkout is on the branch after Bring it back', () => {
-  for (const verb of ['Recreate', 'Restore'] as const) test(`${verb} opens the chat there`, async t => {
+  test('Restore opens the chat there, and Recreate says why it cannot', async t => {
     const f = await fixture(t), said = `Its branch ${f.tree.branch} is checked out in the main checkout, so this conversation opens there.`
     await f.host.call('worktree/bringHome', { path: f.tree.path })
-    if (verb === 'Recreate') assert.equal((await f.host.call('session/restoreWorktree', f.pointer)).cwd, f.repo)
-    else { await f.archive(); assert.deepEqual(await f.restore(), { warning: said }) }
+    await assert.rejects(f.host.call('session/restoreWorktree', f.pointer), { message:
+      `The worktree cannot be recreated, because its branch ${f.tree.branch} is checked out in the main checkout. Archive and restore this conversation to go on in the main checkout.` })
+    assert.equal((await f.row())?.cwd, f.tree.path)
+    await f.archive(); assert.deepEqual(await f.restore(), { warning: said })
     const read = await f.host.call('session/read', f.pointer)
     assert.equal(read.cwd, f.repo); assert.equal(read.worktreeWarning, said)
     assert.equal(git(f.repo, 'branch', '--show-current'), f.tree.branch)

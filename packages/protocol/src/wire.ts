@@ -2294,7 +2294,8 @@ export interface HostMethods {
   /**
    * A conversation's messages. Reading takes nothing out of the archive. With
    * `reopen`, a person went back to it: an archived one is listed again, with
-   * the worktree its archive removed. `keptArchived` says it is still archived.
+   * the worktree its archive removed. `keptArchived` says it is still archived,
+   * as one is whose worktree cannot come back; `worktreeWarning` then says why.
    */
   'session/read': {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly reopen?: true }
@@ -2357,7 +2358,7 @@ export interface HostMethods {
     /** `stop`: end what still runs for it, then do with its worktree what Archive does. It never archives: one that is out of the archive by then is only stopped. */
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly archived: boolean; readonly stop?: boolean }
     /**
-     * Sentences for the notice. `warning`: why its worktree stays. `went`: what went with its worktree. `running`: what
+     * Sentences for the notice. `warning`: why its worktree stays, or why it is not back. `went`: what went with its worktree. `running`: what
      * goes on unseen, which Stop ends, and `runs` what kind of thing that is. `aside`: where its folder stands, when it
      * could not be put back.
      */
@@ -2440,9 +2441,9 @@ export interface HostMethods {
    * conversation stayed — History › Worktrees › Remove, or a merged
    * worktree's Remove — from the branch git kept, at the same path. Only on
    * the person's word: reading or reopening such a conversation does not
-   * recreate it. After Bring it back the main checkout has the branch, and
-   * `cwd` is the main checkout. Refused, in words, when the worktree is still
-   * there or its branch is gone, and while the conversation is working.
+   * recreate it. Refused, in words, when the worktree is still there, when its
+   * branch is gone or the main checkout has it, as after Bring it back, and
+   * while the conversation is working.
    */
   'session/restoreWorktree': {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }
@@ -4769,7 +4770,10 @@ export type WireNotification =
       readonly params: { readonly room: string; readonly evidence: BoardEvidence }
     }
   | {
-      /** What a deferred Remove sweep did with the conversation's worktree: kept it, or removed it with its packages. */
+      /**
+       * What was done with the conversation's worktree while nobody waited for an answer: a deferred Remove sweep kept it, or
+       * removed it with its packages; it was put back, and a hook of the project failed after that.
+       */
       readonly method: 'session/worktreeKept'
       readonly params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly message: string; readonly aside?: string }
     }
