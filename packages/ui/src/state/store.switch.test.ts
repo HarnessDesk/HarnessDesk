@@ -732,6 +732,19 @@ describe('switching the agent in an open conversation', () => {
     expect(calls.filter(call => call.method === 'session/resume')).toEqual([{ method: 'session/resume', params: { runtime: CLAUDE, sessionId: nextId, reading: true } }])
   })
 
+  it('lets the refusal of a switch go once the change has worked', async () => {
+    await seat()
+    answerSessions()
+    await store.openSession(ID, { runtime: CODEX })
+    const said = 'Mode is Auto. Set it to Manual before switching agents.'
+    answers['session/switchAgent'] = () => { throw Object.assign(new Error(said), { code: 'internal' }) }
+    await store.switchConversationAgent(KEY, CLAUDE)
+    expect(store.getSnapshot().notices.map(notice => notice.message)).toContain(said)
+    answers['session/switchAgent'] = lineage
+    await store.switchConversationAgent(KEY, CLAUDE)
+    expect(store.getSnapshot().notices.map(notice => notice.message)).not.toContain(said)
+  })
+
   it('holds sends and duplicate clicks while switching, and reuses the attempt after a lost reply', async () => {
     await seat()
     answerSessions()

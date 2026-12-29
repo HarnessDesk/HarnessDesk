@@ -67,7 +67,8 @@ export class ReviewBase {
    * away, because by then the agent may already have moved HEAD.
    */
   async remember(runtime: RuntimeId, id: SessionId, cwd: string, record: StartGateRecord, waitMs = REMEMBER_WAIT_MS): Promise<void> {
-    if (!startsFresh(record) || this.index.startCommit(runtime, id)) return
+    // Also the first turn in a folder opened again: what came before began in another.
+    if ((!startsFresh(record) && this.index.folderSince(runtime, id) === undefined) || this.index.startCommit(runtime, id)) return
     let timer: ReturnType<typeof setTimeout> | undefined
     // The race decides: a read that loses it is never recorded, however it ends.
     const timeout = new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), waitMs); timer.unref() })
@@ -80,6 +81,8 @@ export class ReviewBase {
   async read(runtime: RuntimeId, id: SessionId, cwd: string, agentSha?: string): Promise<{ sha: string | null; source: ReviewBaseSource }> {
     const recorded = this.index.startCommit(runtime, id)
     if (isCommitId(recorded) && await exists(cwd, recorded)) return { sha: recorded, source: 'recorded' }
+    // The agent's own start is of the folder before, even where this one has that commit.
+    if (this.index.folderSince(runtime, id) !== undefined) return { sha: null, source: 'none' }
     if (isCommitId(agentSha) && await exists(cwd, agentSha)) return { sha: agentSha, source: 'agent' }
     const root = this.index.worktree(runtime, id)?.root
     if (root) {

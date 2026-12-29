@@ -1478,8 +1478,10 @@ undo that removal. The conversation stays under the project it came from, and
 while its branch is recorded it offers **Recreate worktree** in place of the
 composer. Recreate puts the worktree back from the branch, the same way
 Unarchive does, and the conversation carries on there. When the branch was
-deleted outside the app, or the main checkout has it after Bring it back, it says so in
-words, and the copy and Archive stay.
+deleted outside the app too, the notice says that it is gone and offers no
+Recreate; the copy and Archive stay. When the main checkout has the branch after
+Bring it back, or something else now stands where the folder was, Recreate says
+so in words and leaves what is there.
 Archiving it instead records the worktree as removed, so a later Unarchive
 recreates it.
 
@@ -2634,7 +2636,10 @@ Escape, Tab or a click outside leave it on the picker.
   closes the conversation pane and offers Undo without a confirmation. The copy
   carries the conversation across as a hand-off packet and starts the copy in
   the open folder — the one the composer's *Work in* control names, and which
-  you can point elsewhere before sending. The transcript above it
+  you can point elsewhere before sending. A conversation that had a worktree
+  starts its copy in the project's main folder, and so does one whose open
+  folder is another conversation's worktree, unless that main folder is known
+  to be gone too. The transcript above it
   is whole and stays readable — the host serves its own copy when the runtime
   cannot — so this is a read-only conversation, not a broken one. The sidebar
   row wears a mark for the same state, on the right rail beside the worktree
@@ -2642,7 +2647,8 @@ Escape, Tab or a click outside leave it on the picker.
   is what says so before the click.
   When the deleted folder was the conversation's own worktree and its branch
   is still recorded, the notice is a decision instead: *Recreate worktree*
-  first, then *Open a copy in another folder* and *Archive*. That row stays
+  first, then *Open a copy in another folder* and *Archive*; with the branch gone
+  as well, it says that and offers only the last two. That row stays
   under its project in the sidebar rather than joining the folders-gone line.
 
 **Typing while the runtime works.** Full behaviour, scenario by scenario,
@@ -2863,6 +2869,9 @@ empty chat with** that agent.
 
 In an idle ordinary chat, the composer’s agent menu offers **Switch this chat to**.
 Choose an available agent to continue in the same folder and sidebar entry.
+A chat switches from the permission setting it would ordinarily start on; on
+any other, the refusal names the control, what it is set to and what to set it
+to, and goes once a switch has worked.
 The new agent receives a summary with your next message. Each switch marker shows the number of recent turns and characters in the handoff.
 **View context** opens the actual text prepared for that agent. The marker records when
 the agent accepts the message, when delivery is unconfirmed, or when another switch
@@ -3443,8 +3452,37 @@ one that was opened (the disk was replaced, a copy was put in its place) is
 not gone, and is not fine either: the desk does nothing in it until the person
 opens it again. The same places carry *Folder changed*, say "<project> at
 <path> changed since you opened it. Open it again to use it." and offer *Open
-again*. Old Teams and conversations stay with the
-old path (`docs/decisions.md`).
+again*. Old Teams stay with the old path, and so do the conversations of a
+project that moved to another one (`docs/decisions.md`).
+
+A conversation whose folder is another one now is not gone. It stays listed
+under its project, which carries *Folder changed* and offers *Open again*, and
+it reads as before. Where the message box was it says *Folder changed*, with
+*Open again*, a copy in another folder and Archive; a seat's says only that the
+folder changed. It says so as soon as a reply is refused, and also while the
+agent still has the conversation open. *Open again* opens the saved project
+that holds the folder, or the folder itself. On macOS, unpacking or copying an
+older folder into a project leaves it the same folder.
+
+Opening that folder yourself — the folder picker, *Open folder*, *Open again*,
+*Locate folder…* or a project menu — is your word that it is the project. Its
+ordinary conversations, and those of a folder inside it in the same checkout,
+then carry on in the folder there now and take a reply, without a restart. No
+other way of opening it does this. What they had been allowed to do stays with
+the folder before: an *Always*, a conversation's own *Allow*, other folders a
+limit let them write under it, and replies still queued, which wait for you.
+Where the agent holds on to the session it was told *Always* in, the first reply
+waits for it to end, about a minute, or says to try again. A
+turn from before reads as it did and offers no Undo or Review. A Team's and a
+seat's conversations, one with a worktree of its own and one that is working
+stay as they were.
+
+Before a reply goes in — sent, queued, added to a running turn,
+sent from a phone or a task the command line continues — the desk reads the
+saved folder, again once an agent that was not running is open, and refuses only when it finds another one there. With no saved
+identity, a disk that does not answer or a folder it cannot read, the reply goes
+as before. A refused message keeps its words. A copy with no other folder of its
+own is refused the same way.
 The page also lists the project's checks. Flows and Triggers live in the
 Flows destination, beside Teams in the left column; workspace preferences
 do not read either catalogue.

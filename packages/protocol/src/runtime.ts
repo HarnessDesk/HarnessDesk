@@ -1563,6 +1563,12 @@ export interface AgentRuntime {
   createSession(options: SessionOptions): Promise<AgentSession>
   /** Bring an existing session back into memory so it can take turns again. */
   resumeSession(id: SessionId, options?: Partial<SessionOptions>): Promise<AgentSession>
+  /**
+   * What this conversation's agent was told to allow from then on has ended: the next open has to be a new session of
+   * it, or be refused, and never one the agent still holds from before. For an agent whose close does not end a session
+   * at once; one whose close does needs none of this.
+   */
+  openAfresh?(id: SessionId): void
   /** Exact per-session owner generation for an attempt. Must not be reused after the owning generation dies. */
   resumeOwner?(id: SessionId): object
   /** Start an attempt under that same owner only after the host has installed its coordinator. */

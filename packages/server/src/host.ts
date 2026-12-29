@@ -69,7 +69,7 @@ import { changesPhoneUsage, phoneLinkOff } from './phone-link.js'
 import { PhoneWorkspace, phoneSubject } from './phone-workspace.js'
 import { CarefulChanges } from './careful-change.js'
 import { asInProject, keepAsSettled, sendAsSettled } from './careful-start.js'
-import { PhoneWork, SIGN_IN_ON_COMPUTER, StartRefused, deskPhoneProjectRoots, phoneSessionModel, phoneSessionValues, phoneStartDefaults, type HeldDevice, type PhoneTeamRunSource } from './phone-work.js'
+import { PhoneWork, PhoneWorkRefusal, SIGN_IN_ON_COMPUTER, StartRefused, deskPhoneProjectRoots, phoneSessionModel, phoneSessionValues, phoneStartDefaults, type HeldDevice, type PhoneTeamRunSource } from './phone-work.js'
 import { folderName } from './phone-redact.js'
 import { teamAskWords } from './phone-thread.js'
 import { PhoneDone } from './phone-done.js'
@@ -224,6 +224,7 @@ import {
   type Intent,
   type TeamActor,
   type TeamState,
+  fromEarlierFolder,
   type Turn,
   type UserContent,
   type Unsubscribe,
@@ -453,6 +454,7 @@ import type { UsageSample } from './ledger/insight.js'
 import { InsightContexts } from './insight/context.js'
 import { within } from './seat-reads.js'
 import { expectedRecentFolderPath, recoverRecentWorkspaceFolder } from './workspace-recovery.js'
+import { otherFolderIdentity, unpackedInto } from './folder-identity.js'
 import { CONFINE_DEADLINE_MS, LocalFiles, WORKSPACE_FOLDER_TIMEOUT_MS, assertAbsolute, captureWorkspace, changedWorkspaceFolder, confine, confineWorkspaceAction, directFolderPath, isMissingWorkspaceFileError, measureWorkspaceFolder, outsideEveryWorkspace, readWorkspaceFolder, rootHeld, sameWorkspaceFolder, verifyWorkspaceSelection, volumeSilent } from './workspace.js'
 import { dispatch, TERMINAL_CHIP, type HostContext } from './methods/index.js'
 import { startGoal } from './methods/flows.js'
@@ -1908,6 +1910,11 @@ export class Host {
       this.#forgetRecoveredBody(runtime, id)
     })
     this.#sessionIndex = new SessionIndex(join(this.#state.directory, 'sessions.sqlite'), (change) => {
+      // An open conversation holds the folder its row does, whose birth can have moved back.
+      for (const { runtime, id, folderBinding } of change.upserted) {
+        const record = this.registry.get(runtime, id), held = record?.session.folderBinding
+        if (record && folderBinding && held && samePath(held.path, folderBinding.path) && held.identity !== folderBinding.identity) record.session = { ...record.session, folderBinding }
+      }
       const firstPage = this.#listSessionIndex({})
       if (change.resolveRepos !== false) this.#measureSessionFolders(firstPage.data)
       this.#push({ method: 'session/indexChanged', params: { pinnedSessions: this.#sessionIndex.pins(), upserted: change.upserted.filter(row => this.#runtimes.has(row.runtime)).map(row => this.#indexStatus(row)), removed: change.removed, firstPageCursor: firstPage.nextCursor ?? null } })
@@ -7791,9 +7798,37 @@ export class Host {
     return !!record?.live && await this.#rememberPicks(record)
   })
 
+  /**
+   * A reply checks its folder is still the same one. It is refused only where the saved folder was read now and is
+   * another: no saved identity, a volume that does not answer in time and a folder that cannot be read leave the reply
+   * as it was. A Team, a Run, a Seat and a consult keep the checks they have.
+   */
+  async #assertReplyFolder({ runtime, sessionId }: { runtime: RuntimeId; sessionId: SessionId }): Promise<void> {
+    const saved = this.#sessionIndex.folder(runtime, sessionId)?.binding
+    if (!saved?.identity || this.#keepsItsLimits(runtime, sessionId) || this.#indexTeamOf(runtime, sessionId)) return
+    const read = await measureWorkspaceFolder(saved.path)
+    if (read.settled !== 'value' || !read.value.identity) return
+    this.#keepFolderBirth(saved, read.value)
+    if (!otherFolderIdentity(saved.identity, read.value.identity)) return
+    // Measured again, after any reading that began before, so that the list and a chat on screen say so at once.
+    void this.#sessionIndexRepos.refreshMissing(saved.path, read.value)
+    throw changedWorkspaceFolder()
+  }
+
+  /** The folder just read is the saved one with its birth moved back: the project and its conversations are saved with that. */
+  #keepFolderBirth(saved: WorkspaceFolderBinding, read: WorkspaceFolderBinding): void {
+    if (!unpackedInto(saved.identity, read.identity)) return
+    this.#sessionIndex.keepFolderBirth(read)
+    void this.#state.keepFolderBirth(read).catch(error => this.#logger.warn('could not save the birth of a folder', { error: describeError(error) }))
+  }
+
   async #dispatch<T>(params: { runtime: RuntimeId; sessionId: SessionId }, work: (live: AgentSession) => Promise<T>): Promise<T> {
     return this.#holdDispatch(params, async () => {
+      await this.#assertReplyFolder(params)
+      const open = this.registry.get(params.runtime, params.sessionId)?.live
       const live = await this.#live(params)
+      // Opening its agent takes a while, and the folder can have been replaced meanwhile.
+      if (live !== open) await this.#assertReplyFolder(params)
       await this.#carefulChanges.ready(params)
       this.#assertDispatchable(params)
       return work(live)
@@ -9206,6 +9241,7 @@ export class Host {
       verifySwitchPermissions(target.live.options(), switchPermissions(live.options(), sourceDefaults, targetDefaults, sameAgent))
       // Its first message is judged against these folders and no others: they were shown to be the project's here.
       const roots = extraRoots(target.live.settings().workspaceRoots, target.live.settings().cwd)
+      this.#sessionIndex.copyFolderSince({ runtime, id: sessionId }, { runtime: targetRuntime, id: created.id })
       return store.link(request, created.id, packet, { folder, permissions: picks, ...(roots.length ? { roots } : {}) })
     } catch (error) { throw store.failure(request, error) }
   }
@@ -9301,6 +9337,9 @@ export class Host {
       sessionIndex: {
         get: (runtime, id) => this.#sessionIndex.get(runtime, id),
         everIn: (path) => this.#sessionIndex.everIn(path),
+        folder: (runtime, id) => this.#sessionIndex.folder(runtime, id),
+        folderSince: (runtime, id) => this.#sessionIndex.folderSince(runtime, id),
+        copyFolderSince: (from, to) => this.#sessionIndex.copyFolderSince(from, to),
         simulatorStatus: udid => this.#sessionIndex.simulatorStatus(udid),
         removeSimulator: (udid, remove) => this.#sessionIndex.removeSimulator(udid, remove),
         turnReverted: (runtime, id, turn) => this.#sessionIndex.turnReverted(runtime, id, turn),
@@ -9942,7 +9981,7 @@ export class Host {
         recordedFolder: path => this.#recordedFolder(path),
         confineRoom: (folder) => this.#confineRoom(folder),
         admitTeamProject: (...given) => this.#admitTeamProject(...given),
-        open: (path, expected, listed, restore) => this.#openWorkspace(path, expected, listed, restore),
+        open: (path, expected, listed, restore, chosen) => this.#openWorkspace(path, expected, listed, restore, chosen),
         gitStatus: (path, signal) => gitService.status(path, signal),
         repoOf: (cwd) => this.#repoOf(cwd),
         boardRootOf: (cwd) => this.#boardRootOf(cwd),
@@ -10398,6 +10437,7 @@ export class Host {
         return
       }
       if (!sameWorkspaceFolder(measured.value, folder)) return
+      this.#keepFolderBirth(folder, measured.value)
       if (!session || !rememberReported || this.#rememberReportedFolder(session, measured.value)) roots.add(folder.path)
     }))
     return [...roots]
@@ -11329,7 +11369,103 @@ export class Host {
     this.#openForPlugins({ path: latest.path, real: folder.path }, git?.branch ?? null, identity)
   }
 
-  async #openWorkspace(path: string, expected?: HostParams<'workspace/open'>['expectedFolder'], listed = false, restore = false) {
+  /**
+   * The person chose this folder in the window: their word that it is the project. Its ordinary conversations, saved at
+   * this folder or inside it in the same checkout, go on in the folder that is there now, and what was allowed or noted
+   * of the folder before ends. A Team's, a Seat's, a consult, one with a worktree of its own and one at work stay.
+   */
+  async #bringAlong(root: WorkspaceFolderBinding): Promise<void> {
+    const saved = this.#sessionIndex.foldersUnder(root.path)
+    const read = new Map<string, WorkspaceFolderBinding>()
+    await Promise.all([...new Set(saved.map(one => one.path))].map(async path => {
+      const now = await measureWorkspaceFolder(path)
+      // Gone, unreadable or reached through a link now: not this folder.
+      if (now.settled !== 'value' || !samePath(now.value.path, path) || !now.value.identity) return
+      read.set(path, now.value)
+      // The list may still hold an earlier reading; where it holds this one, nothing is asked.
+      if (this.#sessionIndex.repo(path)) await this.#sessionIndexRepos.refreshMissing(path, now.value)
+    }))
+    const replaced = saved.filter(one => {
+      const now = read.get(one.path)?.identity
+      return now && otherFolderIdentity(one.identity, now)
+    })
+    if (replaced.length === 0) return
+    const there = new Map<string, WorkspaceFolderBinding>()
+    const paths = [...new Set(replaced.map(one => one.path))]
+    const top = paths.some(path => !samePath(path, root.path)) ? await gitOps.topLevel(root.path) : null
+    await Promise.all(paths.map(async path => {
+      if (samePath(path, root.path) || await gitOps.topLevel(path) === top) there.set(path, read.get(path)!)
+    }))
+    const coming = replaced.flatMap(one => {
+      const now = there.get(one.path)?.identity
+      return now && this.#comesAlong(one.runtime, one.id) ? [{ ...one, identity: now }] : []
+    })
+    // Its own Allow was a yes for the folder before: it asks again. Saved first, like the end of its walkthrough, so that
+    // a desk that stops halfway leaves a chat that asks and still has to be opened again, never one that has both.
+    await Promise.all(coming.map(async ({ runtime, id }) => {
+      const picks = this.#lastPicks.of(runtime, id)
+      if (picks?.picks[HOST_APPROVALS_OPTION_ID] === 'allow') await this.#lastPicks.set(runtime, id, withApprovalsPick(picks, 'ask'))
+      await this.#walkthroughs.forget({ runtime, sessionId: id })
+    }))
+    // Read once more, with nothing awaited between this and the saving: a folder swapped meanwhile takes nothing along.
+    try { await Promise.all([root, ...there.values()].map(folder => readWorkspaceFolder(folder.path, folder))) }
+    catch { return }
+    const along = coming.filter(one => this.#comesAlong(one.runtime, one.id))
+    const askAgain = (record: SessionRecord): void => {
+      if (record.restedOptions?.[HOST_APPROVALS_OPTION_ID] === 'allow') record.restedOptions = { ...record.restedOptions, [HOST_APPROVALS_OPTION_ID]: 'ask' }
+    }
+    const closing: Promise<void>[] = []
+    const conversations = this.#sessionIndex.conversations
+    for (const { runtime, id, path, identity } of along) {
+      const at = { runtime, sessionId: id }
+      const grant = conversations.grant(at)
+      if (grant && grant.grant.write !== 'any') {
+        const write = grant.grant.write.filter(folder => folder === path || !pathWithin(root.path, folder))
+        if (write.length < grant.grant.write.length) conversations.setGrant(at, { ...grant.grant, write }, grant.source)
+      }
+      conversations.moveScope(at, path, identity)
+      this.options.computer?.engine.close(JSON.stringify([String(runtime), String(id)]))
+      this.#browserSites.endConversation({ runtime: String(runtime), sessionId: String(id) })
+      // What was about to go by itself waits for the person.
+      void this.#carryOn.personSent(String(runtime), String(id)).catch(() => {})
+      const record = this.registry.get(runtime, id)
+      if (record?.queue.messages.length) {
+        // Each reply is held, one timed for later too: none goes until the person sends it.
+        this.registry.holdBehind(record, () => true, 'The folder changed after this was queued.', true)
+        this.#pushQueue(record)
+      }
+      // Its agent's session ends, as an idle one's does, and with it whatever it was told to allow from then on. One let go
+      // just before may still be loaded there, so the next open is told to be a new session whether or not one is open here.
+      this.#runtimes.get(runtime)?.openAfresh?.(id)
+      if (!record) continue
+      askAgain(record)
+      const live = record.live
+      if (live) closing.push(this.#trackHandleRelease(recordKey(record), live, () => {
+        this.#holdPicks(record, live)
+        askAgain(record)
+        return this.#letGo(runtime, id, live)
+      }))
+    }
+    this.#sessionIndex.moveToFolder(along)
+    // Before the sessions have ended: a reply can come to one while another is still ending.
+    for (const { runtime, id, path, identity } of along) {
+      const record = this.registry.get(runtime, id)
+      if (record) record.session = { ...record.session, folderBinding: { path, identity }, folderSince: this.#sessionIndex.folderSince(runtime, id), git: null }
+    }
+    await Promise.all(closing)
+  }
+
+  /** Whether an ordinary conversation can be taken to another folder now: not a Seat or a consult, and not at work. */
+  #comesAlong(runtime: RuntimeId, id: SessionId): boolean {
+    if (this.#keepsItsLimits(runtime, id) || this.#indexTeamOf(runtime, id)) return false
+    const record = this.registry.get(runtime, id)
+    if (!record) return true
+    if (this.#conversationWorking(record) || this.#dispatching.has(recordKey(record))) return false
+    // Its session is ended to take it along, so its agent has to be able to open it again.
+    return !record.live || Boolean(this.#runtimes.get(runtime)?.info.capabilities.resume)
+  }
+
+  async #openWorkspace(path: string, expected?: HostParams<'workspace/open'>['expectedFolder'], listed = false, restore = false, chosen = false) {
     const restoring = restore && !listed
     const target = expected?.path ?? path
     if (restoring) {
@@ -11385,6 +11521,10 @@ export class Host {
     // board — or to a parent of the one just opened — must resolve again.
     this.#boardRoots.clear()
     this.#rejudgeRoots()
+    if (chosen && !expected && !listed && !restore && record.folderIdentity) {
+      await this.#bringAlong({ path: realPath, identity: record.folderIdentity }).catch(error =>
+        this.#logger.warn('the conversations of a folder opened again could not be brought along', { error: describeError(error) }))
+    }
     // A fresh explicit open can bind the same spelling to a different folder.
     // Its Git facts must share the captured physical destination as well.
     const git = await gitService.status(realPath)
@@ -14021,6 +14161,8 @@ export class Host {
     if (this.#carryOn.live(runtime, sessionId)) return quiet('a continuation waits on you here')
     if (record.queue.status === 'paused') return quiet('its message queue is paused')
     const last = record.session.turns.at(-1)
+    const ran = last ?? record.lastRan
+    if (ran && fromEarlierFolder(this.#sessionIndex.folderSince(at.runtime, at.sessionId), ran)) return quiet('its project folder changed since its last turn')
     if (last?.status === 'interrupted') return quiet('you stopped its last turn')
     if (last?.status === 'failed') return quiet('its last turn failed')
     // A conversation the desk rested after it went quiet reopens on the next send; one never opened since the desk started waits.
@@ -15098,6 +15240,7 @@ export class Host {
       const binding = indexed?.folderBinding
       const { worktreeWarning: _before, ...body } = read
       const session = this.#preserveReadRecency({ ...body, cwd, ...(binding !== undefined ? { folderBinding: binding } : {}),
+        ...(indexed?.folderSince !== undefined ? { folderSince: indexed.folderSince } : {}),
         ...(restored.warning ? { worktreeWarning: restored.warning } : {}) })
       if (read.historyPending) {
         return session
@@ -15965,6 +16108,9 @@ export class Host {
           if (test || this.#sessionIndex.readOnlyBrief(record.runtime, record.session.id))
             await this.#sessionWorktrees.holdReadOnly(test, current, this.#infoOf(this.#runtime(record)).ceilings?.read)
           if (admit) await admit(current)
+          if (this.#sessionIndex.folderSince(record.runtime, record.session.id) !== undefined) {
+            await this.#reviewBase.remember(record.runtime, record.session.id, record.session.cwd, record).catch(() => {})
+          }
           await this.#carefulChanges.ready({ runtime: record.runtime, sessionId: record.session.id })
           const gone = () => !record.queue.messages.some(message => message.id === sending.id)
           if (gone()) { cancelled = true; return }
@@ -16907,6 +17053,8 @@ export class Host {
       reservation = null
       this.#descriptorOwners.set(generation, new WeakRef(record))
       this.#flushSessionIndex(record.runtime, session.id)
+      const last = session.turns.at(-1)
+      if (last) record.lastRan = { startedAt: last.startedAt, completedAt: last.completedAt }
       record.session = { ...session, turns: [], itemsLoaded: false }
       this.#durableTranscriptBases.delete(record)
       this.#transcripts.unbindBase(session, generation)
@@ -17074,9 +17222,14 @@ export class Host {
     return { ...native, ...(row ? { title: row.title, preview: row.preview } : {}), conversation }
   }
 
+  /** A Seat stays with the folder it was seated in, so opening the one now there does not bring it along. */
+  #keptWithItsFolder(row: SessionSummary): { folderReplaced?: boolean } {
+    return row.folderReplaced === undefined ? {} : { folderReplaced: row.folderReplaced && !this.#keepsItsLimits(row.runtime, row.id) }
+  }
+
   #indexStatus(row: SessionSummary): SessionSummary {
     const record = this.registry.get(row.runtime, row.id)
-    return { ...this.#conversationProjection(row), status: record?.live ? record.running.size > 0 ? { type: 'active' }
+    return { ...this.#conversationProjection(row), ...this.#keptWithItsFolder(row), status: record?.live ? record.running.size > 0 ? { type: 'active' }
       : record.session.status.type === 'active' ? { type: 'idle' } : record.session.status : { type: 'notLoaded' } }
   }
 
@@ -17387,7 +17540,7 @@ export class Host {
       }
       existing.live = live
       const folder = this.#sessionIndex.folder(runtime.info.id, id)
-      if (folder) existing.session = { ...existing.session, folderBinding: folder.binding }
+      if (folder) existing.session = { ...existing.session, folderBinding: folder.binding, folderSince: this.#sessionIndex.folderSince(runtime.info.id, id) }
       this.#recordSessionIndex(existing.session, true)
       if (observe) this.#observeLoadout(runtime, id, existing.session.cwd)
       return existing.session
@@ -19374,7 +19527,7 @@ export class Host {
         const indexed = this.#sessionIndex.get(row.runtime, row.id)
         if (indexed && indexed.folderBinding !== undefined) {
           this.#measureSessionFolders([indexed])
-          return { ...row, repo: indexed.repo, folderBinding: indexed.folderBinding, folderGone: indexed.folderGone ?? gone,
+          return { ...row, repo: indexed.repo, folderBinding: indexed.folderBinding, folderGone: indexed.folderGone ?? gone, ...this.#keptWithItsFolder(indexed),
             ...(indexed.availableProjectFolder ? { availableProjectFolder: indexed.availableProjectFolder } : {}) }
         }
         return {
@@ -20737,6 +20890,7 @@ export class Host {
           this.#assertDispatchable(at)
         } catch (error) { return { refused: error instanceof Error ? error.message : '' } }
         this.#noteReach(at)
+        let left = false
         // The person's own words, into this turn only: when it ended first the agent says so, and nothing is started.
         const input = recordDeskInput([{ type: 'text', text }])
         try {
@@ -20746,6 +20900,7 @@ export class Host {
             await this.#flows.withPersonSteer(runtime, sessionId, input, () => {
               if (turn !== undefined && !this.registry.get(runtime, sessionId)?.running.has(turn as TurnId)) throw turnOver()
               effectStarted?.()
+              left = true
               return live.steer(input, { joinOnly: true })
             })
             return 'added' as const
@@ -20754,6 +20909,9 @@ export class Host {
           // Known not to have gone, or the agent's own refusal; anything else does not say whether the words went.
           const known = steerRejection(error)
           if (known) return known
+          // Nor did they go when it was refused on the way: the folder is another one, or the agent could not be opened.
+          // What the device may do was taken back is said as that.
+          if (!left && !(error instanceof PhoneWorkRefusal)) return { refused: error instanceof Error ? error.message : '' }
           throw error
         }
       },

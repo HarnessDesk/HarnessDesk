@@ -53,6 +53,14 @@ it('refreshes known matching folders and legacy selections without borrowing a d
   expect(recentWorkspace(legacy, [unresolved])).toBe(unresolved)
 })
 
+it('takes the folder’s birth as the host saved it again, for the same recorded open', () => {
+  const opened = { path: '/chosen', realPath: '/project', folderIdentity: '1:2:9', name: 'chosen', lastOpenedAt: 1 }
+  const again = { ...opened, folderIdentity: '1:2:3' }
+  expect(recentWorkspace(opened, [again])).toBe(again)
+  // Opened again at another folder, the window stays with the one it has.
+  expect(recentWorkspace(opened, [{ ...again, lastOpenedAt: 2 }])).toMatchObject({ path: '/project', folderIdentity: '1:2:9' })
+})
+
 it('recognizes an exact physical folder across Windows spellings and distinguishes nested packages', () => {
   const opened = { path: 'C:/chosen', realPath: 'C:/project/pkg', name: 'chosen', lastOpenedAt: 1 }
   const matching = { ...opened, realPath: 'c:\\PROJECT\\pkg', lastOpenedAt: 2 }

@@ -108,7 +108,7 @@ import { StopTurn } from './StopTurn'
 import { MissingFromCopy, MissingFromCopyStatus } from './MissingFromCopy'
 import { RemoveWorktree } from './RemoveWorktree'
 import { BringHome } from './BringHome'
-import { measuredSessionFolder, missingSessionFolder, sessionFolderRecord } from '../lib/session-folders'
+import { folderToOpenAgain, measuredSessionFolder, missingSessionFolder, sessionFolderRecord } from '../lib/session-folders'
 import { FolderGone } from './FolderGone'
 import { FrontDoor } from './FrontDoor'
 import { ConversationReview } from './ConversationReview'
@@ -1087,7 +1087,7 @@ export const Conversation = ({
             that implies it can is replaced by the note saying so, rather than
             left sitting there to be typed into and refused. */}
         {!composer ? null : folderGone && folderRow ? (
-          <ConversationComposerFrame replacement={<FolderGone folder={measuredSessionFolder(folderRow)} said={folderGone} binding={folderRow.folderBinding} />} />
+          <ConversationComposerFrame replacement={<FolderGone folder={measuredSessionFolder(folderRow)} said={folderGone} binding={folderRow.folderBinding} replaced={folderRow.folderReplaced} project={folderToOpenAgain(folderRow, snapshot.workspaces)} />} />
         ) : removed ? (
           (items.length > 0 || lineage) && <ConversationComposerFrame replacement={removed} />
         ) : session?.continueFromCopy && key ? (

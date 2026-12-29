@@ -292,14 +292,14 @@ test('two different agents switch only from the chat’s ordinary setting, and t
       const now = outcome(() => switchPermissions(source, sourceDefaults, target, false))
       const expected = outcome(() => crossAgentRule(source, sourceDefaults, target))
       // The refusal names the setting to change; the rule above only says which kind of refusal it is.
-      assert.deepEqual('picks' in now ? now : { refused: /custom permissions/.test(now.refused) ? 'This chat has custom permissions.'
+      assert.deepEqual('picks' in now ? now : { refused: /before switching agents\.$/.test(now.refused) ? 'This chat has custom permissions.'
         : /offers no ordinary choice/.test(now.refused) ? 'The new agent offers no ordinary choice.' : now.refused }, expected,
         `source ${held}/${auto}, its defaults ${sourceOpens} recommending ${sourceRecommends}, new agent ${targetOpens} recommending ${targetRecommends}/${targetAuto}`)
       kinds['picks' in now ? 'picks' : 'refused'] += 1
       cases += 1
     }
   assert.ok(kinds.picks > 0 && kinds.refused > 0 && cases === 4 * 4 * 5 * 4 * 5 * 4, JSON.stringify({ ...kinds, cases }))
-  assert.throws(() => switchPermissions([hostApprovalsOption('allow')], [hostApprovalsOption('ask')], [hostApprovalsOption('ask')], false), /custom permissions/)
+  assert.throws(() => switchPermissions([hostApprovalsOption('allow')], [hostApprovalsOption('ask')], [hostApprovalsOption('ask')], false), /before switching agents/)
   // A new agent whose Approvals open on Allow without asking is opened on Ask instead: never carried, never opened on.
   assert.deepEqual(switchPermissions([hostApprovalsOption('ask')], [hostApprovalsOption('ask')], [hostApprovalsOption('allow')], false), { [HOST_APPROVALS_OPTION_ID]: 'ask' })
   assert.deepEqual(switchPermissions([hostApprovalsOption('ask')], [hostApprovalsOption('ask')], [hostApprovalsOption('ask')], false), { [HOST_APPROVALS_OPTION_ID]: 'ask' })

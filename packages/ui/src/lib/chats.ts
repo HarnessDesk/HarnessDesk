@@ -54,7 +54,8 @@ export const recentWorkspace = (current: WorkspaceEntry | null, workspaces: read
   if (current.realPath && entry.realPath) {
     // Another window explicitly reopened this spelling at a different folder. Actions in this
     // window still belong to the physical folder it opened, including a package inside a checkout.
-    const replaced = current.folderIdentity && entry.folderIdentity && !sameWorkspaceFolderIdentity(current.folderIdentity, entry.folderIdentity)
+    // The same recorded open is the same folder: the host saves its birth again where an unpacked archive moved it.
+    const replaced = entry.lastOpenedAt !== current.lastOpenedAt && current.folderIdentity && entry.folderIdentity && !sameWorkspaceFolderIdentity(current.folderIdentity, entry.folderIdentity)
     if (!sameFolder(entry.realPath, current.realPath) || replaced) {
       const saved = workspaces.find(one => one.path === current.realPath)
       return { ...current, path: current.realPath, name: saved?.name ?? current.name }
