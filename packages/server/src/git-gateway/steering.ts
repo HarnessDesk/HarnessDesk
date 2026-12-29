@@ -88,11 +88,14 @@ export class GitSteering {
         const realVar = binary === 'git' ? 'HD_GIT_REAL_GIT' : 'HD_GIT_REAL_GH'
         writeFileSync(join(this.directory, binary), `#!/bin/sh\n# HARNESSDESK_GIT_STAND_IN\ncase "$1" in ${reads})\n  real="$${realVar}"\n  case "$real" in */git-steer-bin/*|"") echo 'HarnessDesk: refusing recursive or unavailable git stand-in.' >&2; exit 1;; esac\n  if LC_ALL=C /usr/bin/head -c 256 \"$real\" | /usr/bin/grep -q HARNESSDESK_GIT_STAND_IN; then echo 'HarnessDesk: refusing recursive git stand-in.' >&2; exit 1; fi\n  unset HD_TOOLS_SOCKET HD_TOOLS_CALLER HD_GIT_CALLER\n  exec "$real" "$@";;\nesac\n${process.versions.electron ? 'ELECTRON_RUN_AS_NODE=1 ' : ''}exec ${quoted(process.execPath)} ${quoted(script)} "$@"\n`, { mode: 0o700 })
       }
-      // Restore PATH after login profiles without replacing the user's files.
-      for (const file of ['.zshenv', '.zprofile', '.zshrc', '.zlogin']) writeFileSync(join(this.directory, file), `hd_profile="\${HD_GIT_USER_ZDOTDIR:-$HOME}/${file}"\nZDOTDIR="\${HD_GIT_USER_ZDOTDIR:-$HOME}"\nexport ZDOTDIR\nif [ "$hd_profile" != ${quoted(join(this.directory, file))} ] && [ -f "$hd_profile" ]; then . "$hd_profile"; fi\nif [ "$HISTFILE" = ${quoted(join(this.directory, ".zsh_history"))} ]; then HISTFILE="$ZDOTDIR/.zsh_history"; fi\n: \${HISTFILE:=$ZDOTDIR/.zsh_history}\nexport HISTFILE\nexport ZDOTDIR=${quoted(this.directory)}\nexport PATH=${quoted(this.directory)}:$PATH\n`, { mode: 0o600 })
+      // Restore PATH after login profiles without replacing the user's files. Not below Git: it puts its own
+      // directory first on the PATH of everything it starts, and names it in GIT_EXEC_PATH, so a zsh hook finds
+      // the real git as an sh hook does. Looked at before any profile moves PATH, and passed on to what that shell
+      // starts, so a login shell or a nested one below a hook keeps it too.
+      for (const file of ['.zshenv', '.zprofile', '.zshrc', '.zlogin']) writeFileSync(join(this.directory, file), `if [ -n "$GIT_EXEC_PATH" ] && [ "\${PATH%%:*}" = "$GIT_EXEC_PATH" ]; then export HD_GIT_STARTED_BY_GIT=1; fi\nhd_profile="\${HD_GIT_USER_ZDOTDIR:-$HOME}/${file}"\nZDOTDIR="\${HD_GIT_USER_ZDOTDIR:-$HOME}"\nexport ZDOTDIR\nif [ "$hd_profile" != ${quoted(join(this.directory, file))} ] && [ -f "$hd_profile" ]; then . "$hd_profile"; fi\nif [ "$HISTFILE" = ${quoted(join(this.directory, ".zsh_history"))} ]; then HISTFILE="$ZDOTDIR/.zsh_history"; fi\n: \${HISTFILE:=$ZDOTDIR/.zsh_history}\nexport HISTFILE\nexport ZDOTDIR=${quoted(this.directory)}\n[ -n "$HD_GIT_STARTED_BY_GIT" ] || export PATH=${quoted(this.directory)}:$PATH\n`, { mode: 0o600 })
       this.#installed = true
     }
-    return { PATH: `${this.directory}${delimiter}${path}`, HD_GIT_REAL_GIT: this.#git, HD_GIT_REAL_GH: this.#gh, HD_GIT_STEER: mode, HD_GIT_CALLER: caller, ZDOTDIR: this.directory, HD_GIT_USER_ZDOTDIR: process.env['HD_GIT_USER_ZDOTDIR'] ?? process.env['ZDOTDIR'] ?? '' }
+    return { PATH: `${this.directory}${delimiter}${path}`, HD_GIT_REAL_GIT: this.#git, HD_GIT_REAL_GH: this.#gh, HD_GIT_STEER: mode, HD_GIT_CALLER: caller, HD_GIT_STARTED_BY_GIT: '', ZDOTDIR: this.directory, HD_GIT_USER_ZDOTDIR: process.env['HD_GIT_USER_ZDOTDIR'] ?? process.env['ZDOTDIR'] ?? '' }
   }
   #key(scope: SteerScope): string { return `${scope.runtime}\0${scope.sessionId}\0${scope.turn}` }
   #mark(scope: SteerScope, command: string): void {

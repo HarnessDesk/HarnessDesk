@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile, execFileSync, spawn } from 'node:child_process'
-import { mkdtempSync, existsSync, mkdirSync, writeFileSync, rmSync, realpathSync, linkSync, readFileSync } from 'node:fs'
+import { mkdtempSync, existsSync, mkdirSync, writeFileSync, rmSync, realpathSync, linkSync, readFileSync, readdirSync, symlinkSync } from 'node:fs'
 import { createServer } from 'node:https'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -601,4 +601,64 @@ test('a fetch and a push over https ask their credential helper as before, and s
   assert.equal(fetched.code, 0, fetched.stdout + fetched.stderr)
   assert.match(readFileSync(asked, 'utf8'), /^get$/m)
   assert.deepEqual(f.rows.filter(row => row.startsWith('Refused')), []); assert.deepEqual(f.audited, [])
+})
+
+/**
+ * A stand-in for Git's own program directory, which Git puts first on the PATH
+ * of everything it starts. Its `git` answers `FILL-RAN` to `credential fill`
+ * instead of running it, and is the real Git for the rest. A login shell moves
+ * PATH past it; the real Git then has one helper to ask, the fixture's, since
+ * the system's configuration is off. Either way no real credential is reached.
+ */
+const fixtureCore = (home: string): { env: NodeJS.ProcessEnv; git: string; core: string } => {
+  const real = execFileSync('/usr/bin/which', ['git'], { encoding: 'utf8' }).trim()
+  const actual = execFileSync(real, ['--exec-path'], { encoding: 'utf8' }).trim()
+  const core = join(home, 'git-core'), user = join(home, 'user'), config = join(home, 'fixture-gitconfig')
+  mkdirSync(core); mkdirSync(user)
+  writeFileSync(config, '[credential]\n\thelper = "!f() { echo username=jane; echo password=fixture-not-real; }; f"\n')
+  for (const name of readdirSync(actual)) if (name !== 'git') symlinkSync(join(actual, name), join(core, name))
+  writeFileSync(join(core, 'git'), `#!/bin/sh\nlast=\nfor word in "$@"; do if [ "$last" = credential ] && [ "$word" = fill ]; then echo FILL-RAN; exit 0; fi; last="$word"; done\nexec ${real} "$@"\n`, { mode: 0o700 })
+  // No profile of whoever runs the test, and no configuration but the fixture's.
+  return { env: { HOME: user, HD_GIT_USER_ZDOTDIR: user, GIT_EXEC_PATH: core, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: config, GIT_TERMINAL_PROMPT: '0' }, git: real, core }
+}
+
+test('a zsh hook Git starts keeps the Git it was given, whatever the hook starts in turn', async t => {
+  const f = await rig(t), fixture = fixtureCore(f.home), said = join(f.home, 'said')
+  const ask = 'command -v git; echo url=https://example.invalid | git credential fill'
+  const hooks: [string, string][] = [
+    ['#!/bin/zsh', ask],
+    ['#!/bin/zsh -l', ask],
+    ['#!/bin/zsh', `zsh -c '${ask}'`],
+    ['#!/bin/zsh', `zsh -lc 'zsh -c "${ask}"'`],
+    ['#!/bin/sh', `zsh -ilc '${ask}'`],
+  ]
+  for (const [shebang, body] of hooks) {
+    writeFileSync(join(f.cwd, '.git', 'hooks', 'pre-commit'), `${shebang}\n{ ${body}; } > '${said}' 2>&1\nexit 0\n`, { mode: 0o700 })
+    // Git reached through the stand-in, and Git called by its full path with the conversation's caller still set.
+    for (const [route, binary] of [['the stand-in', join(f.steer.directory, 'git')], ['its full path', fixture.git]] as const) {
+      rmSync(said, { force: true })
+      await run(binary, ['commit', '-q', '--allow-empty', '-m', 'x'], { cwd: f.cwd, env: { ...f.env, ...fixture.env } })
+      const lines = readFileSync(said, 'utf8').trim().split('\n'), which = `${shebang} ${body}, Git by ${route}: ${JSON.stringify(lines)}`
+      assert.ok(lines.includes('FILL-RAN') || lines.includes('password=fixture-not-real'), which)
+      assert.ok(!lines.some(line => line.includes('git-steer-bin') || line.startsWith('HarnessDesk')), which)
+    }
+  }
+  assert.deepEqual(f.rows, []); assert.deepEqual(f.audited, [])
+})
+
+test('a zsh the agent starts is steered as before: plain, login, interactive and nested', async t => {
+  const f = await rig(t), fixture = fixtureCore(f.home)
+  const ask = 'command -v git; echo url=https://example.invalid | git credential fill'
+  // Git's variable alone, as a person's environment might export it, says nothing about who started the shell.
+  for (const env of [{ ...f.env, ...fixture.env }, { ...f.env, ...fixture.env, GIT_EXEC_PATH: '' }]) {
+    for (const args of [['-c', ask], ['-lc', ask], ['-ilc', ask], ['-c', `zsh -c '${ask}'`], ['-lc', `zsh -lc 'zsh -c "${ask}"'`]]) {
+      f.rows.length = 0
+      const result = await run('/bin/zsh', args, { cwd: f.cwd, env }).then(out => ({ code: 0, ...out }), (failure: { code: number; stdout: string; stderr: string }) => failure)
+      const which = `zsh ${args.join(' ')}: ${result.stdout}${result.stderr}`
+      assert.equal(result.stdout.split('\n')[0], join(f.steer.directory, 'git'), which)
+      assert.doesNotMatch(result.stdout, /FILL-RAN|fixture-not-real/, which)
+      assert.match(result.stdout, /^HarnessDesk: refused — /m, which)
+      assert.equal(f.rows.length, 1, which)
+    }
+  }
 })
