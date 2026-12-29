@@ -16,6 +16,7 @@ import {
   type SeatLeft,
   type SeatPlan,
   type SeatReason,
+  type SeatStarts,
   type SessionSettings,
   type StandingOrder,
 } from '@harnessdesk/protocol'
@@ -55,6 +56,16 @@ import { renderFlowTemplate, seatSpec } from './flow.js'
  * that refuses an asked-for effort outright while opening, which stops the
  * whole seating there rather than trying the next candidate (`PassedOver.fatal`, #1013).
  */
+
+/**
+ * The seat as it will be opened: one that names no model takes what the window said a new conversation on its agent
+ * starts on. An effort the seat names itself stays.
+ */
+export const startingSeat = (seat: FlowSeat, starts: SeatStarts | undefined): FlowSeat => {
+  const start = starts?.[seat.runtime]
+  if (!start || seat.model) return seat
+  return { ...seat, model: start.model, ...(seat.effort || !start.effort ? {} : { effort: start.effort }) }
+}
 
 /**
  * What this machine can seat on one runtime, right now. One per runtime — the

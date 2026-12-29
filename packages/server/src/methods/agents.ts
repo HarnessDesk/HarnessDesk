@@ -24,6 +24,7 @@ import {
   type ModelInfo,
   type RuntimeHealth,
   type SeatPlan,
+  type SeatStarts,
   type SeatGrant,
   type SeatId,
   type SeatLeft,
@@ -77,6 +78,7 @@ import {
   type PassedOver,
   type SeatOffer,
   type SeatWords,
+  startingSeat,
 } from '../agent-seating.js'
 import { AGENT_FILE_LIMIT, PROJECT_AGENT_DIR } from '../agents.js'
 import { sameSeat } from '../flow.js'
@@ -473,6 +475,8 @@ export interface AgentSeatContext {
    * unheld-ceiling policy — refuse unless a person chose otherwise — applies.
    */
   unattended?: boolean
+  /** Set by the Goal plane from a run's own stored policy: what a seat that names no model starts on. */
+  starts?: SeatStarts
   /**
    * Set by the Goal plane from a front-door run's own stored policy, never by
    * a wire caller: this Seat is kept only once its ceiling reads back held at
@@ -616,7 +620,7 @@ export async function seatAgent(
   const incarnation = ctx.attachments ? await incarnationOf(project ?? params.cwd) : ''
   const list = candidatesFor(definition, await ctx.seating.read(), params.seats)
   if ('refused' in list) throw new Error(`${definition.name} cannot be seated: ${list.refused}`)
-  const candidates = list.seats
+  const candidates = list.seats.map(seat => startingSeat(seat, context.starts))
   await Promise.all([...new Set(candidates.map(candidate => candidate.runtime))].map(async id => {
     const runtime = ctx.runtimes.get(id)
     if (runtime && (runtime.health().state === 'idle' || runtime.health().state === 'starting')) {
@@ -1475,7 +1479,7 @@ export const previewAgent = async (
   entry: AgentEntry,
   seats: readonly FlowSeat[],
   grant: CeilingLevel,
-  options: { readonly unattended?: boolean; readonly requireHeld?: true; readonly includeCandidateCeilings?: true } = {},
+  options: { readonly unattended?: boolean; readonly requireHeld?: true; readonly includeCandidateCeilings?: true; readonly starts?: SeatStarts } = {},
 ): Promise<SeatPlan> => {
   if (!entry.definition || entry.digest === null) return blockedPlan(entry, unusable(entry))
   const machine = await ctx.seating.read()
@@ -1497,7 +1501,11 @@ export const previewAgent = async (
   // A role's own explicit `seats:` reads like `prefer` here: `SeatPlan.from` tells
   // a person "the machine" or "the Agent" chose this list, and a role's own list is
   // the flow author's choice, presented the way an Agent's own `prefer` is.
-  return planSeats(entry, list.seats, nativeServerOffers(ctx, entry.definition, desk.offers), words, list.from === 'seats' ? 'prefer' : list.from, need, {
+  // Planned as it will be opened, so a refusal is about the model that would run; each candidate still says what its
+  // list asked for, so a model nobody chose is not shown as a choice.
+  const opened = list.seats.map(seat => startingSeat(seat, options.starts))
+  const plan = planSeats(entry, opened, nativeServerOffers(ctx, entry.definition, desk.offers), words, list.from === 'seats' ? 'prefer' : list.from, need, {
     includeCandidateCeilings: options.includeCandidateCeilings,
   })
+  return { ...plan, candidates: plan.candidates.map((candidate, index) => opened[index] === list.seats[index] ? candidate : { ...candidate, seat: list.seats[index]! }) }
 }

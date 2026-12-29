@@ -62,6 +62,7 @@ import type {
   TriggerFact,
   UserContent,
   WorkspaceFolderBinding,
+  SeatStarts,
 } from '@harnessdesk/protocol'
 
 import { blockedByCaller } from './card-claims.js'
@@ -103,6 +104,8 @@ import { canonicalDestination } from './git-worktree.js'
  */
 
 export type StoredFlowExecution = FlowExecution & {
+  /** What a Seat of this run that names no model starts on, as the person was shown at Start. */
+  readonly starts?: SeatStarts
   readonly stepProject?: string
   readonly independentRuntimes?: FlowIndependenceRuntimes
   /** A settled ending still eligible for a phone alert. Cleared durably before sending. */
@@ -304,6 +307,8 @@ export interface FlowStartRequest {
   readonly vars?: Readonly<Record<string, string>>
   readonly continues?: string | null
   readonly authorization: StoredFlowExecution['authorization']
+  /** From the preview token only: what a Seat that names no model starts on. */
+  readonly starts?: SeatStarts
   /** From a strict preview token only: every Seat this run opens must hold its ceiling. */
   readonly requireHeld?: true
   /** From a strict preview token only: the empty Goal this run lands on, at the revision the preview saw. */
@@ -3942,6 +3947,8 @@ export class FlowExecutions {
       findings: startingFindings(policy),
       // Frozen with it: every Seat this run ever opens holds its ceiling, later and recovered rounds too.
       ...(request.requireHeld ? { requireHeld: true as const } : {}),
+      // What the dialog showed for a Seat nobody chose a model for: later rounds open on it too.
+      ...(request.starts ? { starts: structuredClone(request.starts) } : {}),
       ...(request.goal ? { reserving: { goal: request.goal.id, revision: request.goal.revision } } : {}),
       ...(request.target ? { target: request.target } : {}),
       ...(request.startedBy ? { startedBy: startedByOf(request.startedBy) } : {}),
@@ -5404,6 +5411,7 @@ export class FlowExecutions {
           ...(base !== null ? { base, ...(!isolate && binding.grant === 'read' ? { reading: true as const } : {}) } : {}),
           // The run's own frozen policy, read from its record every time — never the request that started it.
           ...(run.requireHeld === true ? { requireHeld: true as const } : {}),
+          ...(run.starts ? { starts: run.starts } : {}),
           ...(run.attended === false ? { unattended: true as const } : {}),
         })
       } catch (error) {

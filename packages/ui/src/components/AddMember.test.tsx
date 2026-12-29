@@ -101,6 +101,7 @@ const rig = (withGoal = true) => {
     acpRegistry: vi.fn().mockResolvedValue({ agents: [] }),
     modelsFor: vi.fn().mockResolvedValue([]),
     startModelFor: vi.fn().mockResolvedValue(null),
+    startsFor: vi.fn().mockResolvedValue({}),
   } as unknown as AppStore
   return store
 }
@@ -155,6 +156,17 @@ it('seats the selected role on the explicit runtime and model', async () => {
   expect(store.seatGoal).toHaveBeenCalledWith({ goal: 'goal-1', agent: 'reviewer', expected: plans[0]!.identity,
     seats: [{ runtime: 'alternate', model: 'small' }] })
   expect(onClose).toHaveBeenCalledOnce()
+})
+
+it('sends what its button names for a seat nobody chose a model for (#2979)', async () => {
+  const store = rig()
+  const starts = { codex: { model: 'usual', effort: 'medium' } }
+  vi.mocked(store.startsFor).mockResolvedValue(starts)
+  await render(store)
+  await press('Seat Agent')
+  // The automatic seat keeps its list: nothing is pinned, the host is only told what that agent starts on.
+  expect(store.startsFor).toHaveBeenCalledWith(['codex'], '/repo')
+  expect(store.seatGoal).toHaveBeenCalledWith({ goal: 'goal-1', agent: 'reviewer', expected: plans[0]!.identity, starts })
 })
 
 it('shows a refused Agent as selectable with its reason and partial fade', async () => {

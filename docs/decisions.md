@@ -7,6 +7,20 @@ the rule is the last line of its section.
 
 ---
 
+## A role nobody chose a model for starts as a new conversation would — 2026-12-28
+
+New Team showed, and started, whatever the agent's own configuration held underneath: a strong model at its highest effort that nobody had chosen there, while a new conversation with the same agent started on the person's last pick (#2979). The button and the seat agreed with each other and both disagreed with the composer, once for every role, out of the person's plan.
+
+- **The composer's question, not a second rule.** The window asks `newSessionDefaultsFor` for the model and effort, with the saved picks, remembering nothing. With nothing saved that is what the agent recommends, never a model the app ranks.
+- **What is shown is what is sent.** The dry run takes those values by agent (`starts`), says them back, and its token holds them; the run keeps them, so a later round and a restart open on them too. A Seat that names a model is never touched.
+- **An automatic Seat stays automatic.** The values are by agent and fill a Seat as it is planned and opened, so its list of agents and its fallbacks are unchanged and the file's text says what it said.
+- **Only the window sends them.** A start from an assistant, the command line or a trigger is unchanged: nobody was shown a value there, and changing what unattended work costs is its own decision.
+- **Rejected:** writing the model into the Run's seat overrides. It pins an automatic Seat to one agent for the life of the run and records a choice the person never made.
+
+**The rule:** where the window names a model for a Seat nobody chose one for, it sends that same value with the request that opens the Seat.
+
+---
+
 ## Git writes over a person's file only when they have read its name — 2026-12-28
 
 A hard reset to a commit that held an `.env` replaced the person's own ignored `.env` and reported success. The dialog said it erases uncommitted work, and an ignored file is in no list of changes, so nothing had told them. The first answer compared the names in `git status` with the names Git would write, and still lost files: a name composed another way, a folder where a file goes, a repository inside the checkout, an ignore rule that changes halfway through a rebase.

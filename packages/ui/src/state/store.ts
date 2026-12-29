@@ -182,6 +182,7 @@ import {
   type FlowRun,
   type FlowExecutionSummary,
   type FlowSeat,
+  type SeatStarts,
   type GoalCreateInput,
   type GoalId,
   type GoalReceipt,
@@ -491,7 +492,7 @@ const FORGOTTEN_FOLDERS_KEPT = 2000
 
 export type UnheldCeilings = 'seat' | 'refuse'
 
-type StartModel = { readonly model: string; readonly note: string | null; readonly effortLabel: string | null }
+type StartModel = { readonly model: string; readonly note: string | null; readonly effort: string | null; readonly effortLabel: string | null }
 
 interface TerminalOpenOptions {
   readonly session?: SessionKey
@@ -4584,11 +4585,11 @@ export class AppStore {
   }
 
   /**
-   * The model a fresh conversation on this agent in `cwd` starts with when
-   * nothing names one: the agent's own configuration settles it, so it is
-   * read from the agent's new-session defaults (no composer pick applied),
-   * never from the catalogue's default, which that configuration can
-   * override (#2323). The agent's note and current effort travel with it.
+   * The model and effort a new conversation on this agent in `cwd` would
+   * start on: the person's last pick, else the agent's own default as it
+   * reports it. A seat nobody chose a model for is shown this and opens on it,
+   * so it is asked the composer's own way (`newSessionDefaultsFor`), never
+   * worked out a second time. The agent's note on that model travels with it.
    * Null when the agent cannot say.
    */
   startModelFor(runtime: RuntimeId, cwd?: string): Promise<StartModel | null> {
@@ -4610,17 +4611,29 @@ export class AppStore {
   readonly keptTeamDrafts = new Map<string, unknown>()
 
   async #readStartModel(runtime: RuntimeId, cwd?: string): Promise<StartModel | null> {
-    // `fresh`: a Composer or Settings pick already applied to the shared draft
-    // is not what a bare Seat starts with, so it must not be read back here.
-    const options = await this.transport.request('runtime/sessionDefaults', { runtime, ...(cwd ? { cwd } : {}), fresh: true }).catch(() => null)
+    // Asked with the saved picks and remembering nothing, so reading it for a seat changes no one's choices. An agent
+    // that never answers is one that cannot say: a dry run waits on this.
+    const options = await answered(this.newSessionDefaultsFor(runtime, cwd ?? null, { fresh: true, values: this.savedNewSessionDefaults(runtime) })).catch(() => null)
     if (!options) return null
     const option = findOption(options, 'model')
     if (option?.type !== 'select' || typeof option.currentValue !== 'string' || !option.currentValue) return null
     // The note belongs to the selected choice; `description` describes the control.
     const effort = options.find(one => one.category === 'thought_level' && one.type === 'select')
-    const effortLabel = effort?.type === 'select' && effort.currentValue
-      ? selectedChoice(effort)?.label || effort.currentValue : null
-    return { model: option.currentValue, note: selectedChoice(option)?.description?.trim() || null, effortLabel }
+    const chosen = effort?.type === 'select' && effort.currentValue ? effort.currentValue : null
+    const effortLabel = chosen && effort?.type === 'select' ? selectedChoice(effort)?.label || chosen : null
+    return { model: option.currentValue, note: selectedChoice(option)?.description?.trim() || null, effort: chosen, effortLabel }
+  }
+
+  /**
+   * What seats naming no model on these agents start on in `cwd`, to send with them: exactly what their buttons name
+   * (`startModelFor`). An agent that cannot say is left out, and starts on its own default.
+   */
+  async startsFor(runtimes: readonly string[], cwd: string): Promise<SeatStarts> {
+    const read = await Promise.all(runtimes.map(async (runtime) => {
+      const start = await this.startModelFor(runtime as RuntimeId, cwd)
+      return start ? [[runtime, { model: start.model, ...(start.effort ? { effort: start.effort } : {}) }] as const] : []
+    }))
+    return Object.fromEntries(read.flat())
   }
 
   runtimeResources() { return this.transport.request('runtime/resources', {}) }
@@ -10547,8 +10560,37 @@ export class AppStore {
 
   /** Closes the front door. Any preview in flight becomes stale the instant this runs. */
   closeFrontDoor(): void {
+    this.#frontDoorBare.clear()
     this.#frontDoorGen += 1
     this.#patch({ frontDoor: null })
+  }
+
+  /** The agents a front door's seats have named no model for, so the next dry run reads them before it asks. */
+  readonly #frontDoorBare = new Set<string>()
+
+  /**
+   * One dry run, told what every seat that names no model starts on. Which agents those are is the host's answer, so
+   * the first one that turns up is read and asked about again; the token handed back is for what was then shown.
+   */
+  async #frontDoorDryRun(input: FrontDoorPreviewInput): Promise<FrontDoorPreview> {
+    let starts: SeatStarts = {}
+    const asked = new Set<string>()
+    let wanted: readonly string[] = [...this.#frontDoorBare]
+    for (;;) {
+      // With nothing to read, the dry run is asked for at once.
+      if (wanted.length > 0) {
+        for (const runtime of wanted) asked.add(runtime)
+        starts = { ...starts, ...await this.startsFor(wanted, input.context.root) }
+      }
+      const preview = await this.transport.request('authoring/start/preview', { ...input, ...(Object.keys(starts).length ? { starts } : {}) })
+      wanted = [...new Set(preview.flow.seats.flatMap(({ plan }) => {
+        const seat = plan.winner === null ? undefined : plan.candidates[plan.winner]?.seat
+        return seat && !seat.model ? [seat.runtime] : []
+      }))]
+      for (const runtime of wanted) this.#frontDoorBare.add(runtime)
+      wanted = wanted.filter((runtime) => !asked.has(runtime))
+      if (wanted.length === 0) return preview
+    }
   }
 
   /**
@@ -10561,14 +10603,14 @@ export class AppStore {
   async previewFrontDoor(input: FrontDoorPreviewInput, options: { readonly publish?: boolean } = {}): Promise<FrontDoorPreview> {
     // A retained Flow page owns its local dry run. It must neither retire
     // nor publish into a New Team dialog open above that page.
-    if (options.publish === false) return this.transport.request('authoring/start/preview', input)
+    if (options.publish === false) return this.#frontDoorDryRun(input)
     const mine = ++this.#frontDoorGen
     if (this.#snapshot.frontDoor) this.#patch({ frontDoor: { ...this.#snapshot.frontDoor, preview: null } })
     // A person is at the dialog to answer, so its dry run asks (#2316).
     // Whoever asks for it — the form, the shape editor inside it — the
     // person's answer to its one question goes with it.
     const independent = input.independent ?? this.#snapshot.frontDoor?.independent ?? []
-    const preview = await this.transport.request('authoring/start/preview', { ...input, independent })
+    const preview = await this.#frontDoorDryRun({ ...input, independent })
     if (mine === this.#frontDoorGen && this.#snapshot.frontDoor) {
       this.#patch({ frontDoor: { ...this.#snapshot.frontDoor, preview } })
     }

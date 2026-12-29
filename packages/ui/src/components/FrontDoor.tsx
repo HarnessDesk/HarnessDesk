@@ -785,8 +785,10 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
       for (const [agent, choice] of order) {
         if (done.has(agent)) continue
         try {
+          // An agent picked with no model opens on what its button names.
+          const starts = choice.seat && !choice.seat.model ? await store.startsFor([choice.seat.runtime], root) : {}
           await store.seatGoal({ goal: team.goal.id, agent, expected: choice.expected,
-            ...(choice.seat ? { seats: [choice.seat] } : {}), ...(agent === writer && card !== null ? { card } : {}) })
+            ...(choice.seat ? { seats: [choice.seat] } : {}), ...(Object.keys(starts).length ? { starts } : {}), ...(agent === writer && card !== null ? { card } : {}) })
           if (agent === writer) setCardGiven(true)
           done.add(agent)
           setSeated(new Set(done))

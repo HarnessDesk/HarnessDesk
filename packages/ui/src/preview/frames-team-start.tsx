@@ -73,6 +73,10 @@ export const teamStartStore = (): AppStore => {
     : []
   const eligibility = params.get('race-entry') === 'eligibility'
   const held = { settings: [], how: 'Native guard' }
+  // `unchosen`: roles nobody chose a model for, on an agent whose model has a long name. The button names what the
+  // dry run holds for them (`FlowPreview.starts`), on one line.
+  const unchosen = params.has('unchosen')
+  const longModel = { id: 'long', displayName: 'Frontier reasoning model with an unusually long name', supportsImages: false, reasoningLevels: [{ id: 'medium', label: 'Medium' }] }
   const runtimes = [previewRuntime('codex', 'Runtime 1'), previewRuntime('claude-code', 'Runtime 2'), previewRuntime('windsurf', 'Runtime 3')].map((one, index) => ({
     ...one,
     ceilings: (eligibility && index === 2) || (params.has('unheld-read') && index !== 0) ? {} : { read: held, edit: held },
@@ -81,6 +85,7 @@ export const teamStartStore = (): AppStore => {
   return new Proxy(base, { get(target, key, receiver) {
     if (key === 'agentCatalog' && eligibility) return async () => [{ key: 'runtime-4', name: 'Runtime 4', available: true, registered: false, requires: { found: true } }]
     if (key === 'modelsFor' && params.has('manual-seat')) return async () => [{ id: 'compact', displayName: 'Compact model', supportsImages: false, reasoningLevels: [] }]
+    if (key === 'modelsFor' && unchosen) return async () => [longModel]
     if (key === 'flowCatalog') return async () => [...addedFlows, ...entries]
     if (key === 'flowSource') return async (_root: string, id: string) => id === 'old-fix' ? PREVIEW_FLOW_SOURCE['old-fix']
       : TEAM_START_SOURCES[id === 'plugin-checks' ? 'fix-and-review' : id] ?? ''
@@ -92,7 +97,7 @@ export const teamStartStore = (): AppStore => {
         : TEAM_START_POLICIES[id as keyof typeof TEAM_START_POLICIES] ?? TEAM_START_POLICIES['fix-and-review']
       const seats: FlowPreview['seats'] = policy.roles.flatMap(role => role.kind !== 'agent' ? [] : Array.from({ length: role.count ?? Math.max(role.uses.length, role.seats.length, 1) }, (_, index) => {
         const agent = role.uses[index] ?? role.uses[0] ?? 'implementer'
-        if (id === 'fix-and-review' && (role.id === 'writer' || role.id === 'reviewer')) {
+        if (!unchosen && id === 'fix-and-review' && (role.id === 'writer' || role.id === 'reviewer')) {
           const runtimeName = role.id === 'writer' ? 'Claude' : 'Windsurf'
           const runtime = role.id === 'writer' ? 'claude-code' : 'windsurf'
           const reason = role.id === 'writer' ? { kind: 'notInstalled' as const, added: false } : { kind: 'signedOut' as const }
@@ -103,7 +108,7 @@ export const teamStartStore = (): AppStore => {
           } }
         }
         const runtime = target.getSnapshot().runtimes[role.id === policy.seed.role ? index : role.id === 'judge' ? 2 : 1]!
-        const seat = role.seats[index] ?? role.seats[0] ?? { runtime: runtime.id, model: 'opus', effort: 'high' }
+        const seat = role.seats[index] ?? role.seats[0] ?? (unchosen ? { runtime: runtime.id } : { runtime: runtime.id, model: 'opus', effort: 'high' })
         const presentation = target.getSnapshot().runtimes.find(one => one.id === seat.runtime)?.presentation ?? runtime.presentation
         // The seed Agent's declarations all load; the reviewer's declare one skill that would not; anything else shows runtime defaults.
         const attachments = role.id === policy.seed.role ? SEAT_ATTACHMENTS.all : role.id === 'reviewer' ? SEAT_ATTACHMENTS.wont : SEAT_ATTACHMENTS.defaults
@@ -135,7 +140,8 @@ export const teamStartStore = (): AppStore => {
           : { level: 'error', at: 'roles.reviewer', confirm: { kind: 'independent', role: 'reviewer' },
             text: 'Should the agent that reviews be a different kind from the agent that writes? A second opinion from the same company’s model catches less, and this app can’t see whose model Runtime 3 uses. If Runtime 3 and Runtime 2 use different companies’ models, say so; if not, choose another agent to review.' })
       }
-      const flow: FlowPreview = { token: problems.some(one => one.level === 'error') ? null : 'synthetic-team-start', compiled: { document: { format: 'agents', flow: policy }, bindings: [], problems: [] }, seats, // hd-secrets-ok: invented preview token, never a host credential.
+      const starts = unchosen ? Object.fromEntries(runtimes.map(one => [one.id, { model: longModel.id, effort: 'medium' }])) : undefined
+      const flow: FlowPreview = { ...(starts ? { starts } : {}), token: problems.some(one => one.level === 'error') ? null : 'synthetic-team-start', compiled: { document: { format: 'agents', flow: policy }, bindings: [], problems: [] }, seats, // hd-secrets-ok: invented preview token, never a host credential.
         commands: policy.roles.flatMap(role => role.kind === 'check' ? [{ role: role.id, run: role.check.run, cwd: TEAM_ROOT, timeout: role.check.timeout, permission: 'read' as const }] : []),
         guards: [], messaging: 'board-only', problems }
       const preview = { flow, source: input.source, vars: input.vars, sentence: policy.name, goal: input.goal ?? null,

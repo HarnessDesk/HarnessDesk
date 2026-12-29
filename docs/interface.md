@@ -3863,9 +3863,17 @@ reviews the work — so *have another agent review the work* finds **Write and
 review** without knowing its name. Choosing one replaces the picker with a compact selected
 Flow summary and **Change**. The required inputs and role graph stay visible,
 with each role's runtime, model, effort and instruction choices in **Configure**.
-A role that names no model shows the model the agent's own configuration starts
-it with in the project, read from the agent's new-session defaults, and the
-agent's note on that model under **Model** when it gives one.
+A role nobody chose a model for starts on what a new conversation with that agent
+in the project would start on, and its button names that model and effort before
+**Start Team**: the last ones you chose for the agent, else the agent's own
+default as it reports it. The effort reads **(default)**, **Model** still says
+**Default model**, and the agent's note on that model shows under it when it
+gives one. A model the Flow's file names, or one you pick here, is what starts.
+The button keeps one line: a long name is cut and the effort stays whole. An
+agent you pick without a model in Just a Team, or in **Seat an Agent in this
+Team**, starts the same way. A Team started from an assistant, the command line
+or a trigger, and **Run again**, leave such a role to the agent's own
+configuration.
 **Runtime** also lists each agent installed on this Mac but not yet added, as
 **Add …**: choosing one registers it the way Settings › Runtimes › Add a
 runtime does and seats the role on it, with the rest of the draft kept, so a

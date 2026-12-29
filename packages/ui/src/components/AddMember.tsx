@@ -77,8 +77,11 @@ const MemberPicker = ({ room, root, onClose }: AddMemberProps) => {
     setRosterAtSubmit(roster)
     setProblem(null)
     try {
+      // The seat opens on what its button names: the agent picked here, else the one the plan would take.
+      const shown = configured ?? automatic?.seat
+      const starts = shown && !shown.model ? await store.startsFor([shown.runtime], root) : {}
       await store.seatGoal({ goal: room, agent: selected.id, expected: { path: selected.path, origin: selected.origin, digest: selected.digest },
-        ...(configured ? { seats: [configured] } : {}) })
+        ...(configured ? { seats: [configured] } : {}), ...(Object.keys(starts).length ? { starts } : {}) })
       onClose()
     } catch (error) {
       setProblem(error instanceof Error ? error.message : 'The Goal would not seat that Agent.')

@@ -1,7 +1,7 @@
 import { readPluginFlow, providerChanged } from '../lib/plugin-flow'
 import { Fragment, useId, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 
-import { runtimeId, ruleTitleWords, DEFAULT_FLOW_BUDGET, supportsWriteReviewCheck, writeReviewCheckOf, type AgentEntry, type CeilingLevel, type FlowAgentRole, type FlowEntry, type FlowPolicy, type FlowPreview, type FlowPreviewSeat, type FlowProblem, type FlowRunOptions, type FlowSeat, type ModelInfo, type SeatCandidate } from '@harnessdesk/protocol'
+import { runtimeId, ruleTitleWords, DEFAULT_FLOW_BUDGET, supportsWriteReviewCheck, writeReviewCheckOf, type AgentEntry, type CeilingLevel, type FlowAgentRole, type FlowEntry, type FlowPolicy, type FlowPreview, type FlowPreviewSeat, type FlowProblem, type FlowRunOptions, type FlowSeat, type ModelInfo, type SeatCandidate, type SeatStarts } from '@harnessdesk/protocol'
 
 import { FlowHostPreview, ActionError, Banner, Button, Chip, CodeText, DisclosureChevron, Field, Fieldset, FlowGraph, Input, NativeSelect, Menu, MenuItem, MenuNote, Popover, Note, NoteList, Rows, Row, SectionHead, Segmented, SubRows, Switch, Text, Textarea } from '../design'
 import { agentName, firstReason, fixWords, markFor, matchesAgentDefinition, passedOver, reasonWords, seatNeeds, seatTaken, unheldChoice, ceilingUnknown } from '../lib/agents'
@@ -915,7 +915,7 @@ const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabl
     const alternative = alternativeFor(seat)
     // Taking the judge away is an edit to the steps.
     const optional = hasJudge && role.id === 'judge' && !editingDisabled
-    const controls = { label, root, optional, seat: configured, automaticSeat: automatic?.seat, automaticName, needs: seatNeeds(seat.plan) ?? roleCeiling(role, roster), passed: passedOver(seat.plan, preview.seats.map(one => one.plan)) }
+    const controls = { label, root, optional, starts: preview.starts, seat: configured, automaticSeat: automatic?.seat, automaticName, needs: seatNeeds(seat.plan) ?? roleCeiling(role, roster), passed: passedOver(seat.plan, preview.seats.map(one => one.plan)) }
     const mark = picked ? <RuntimeMark runtime={snapshot.runtimes.find(one => one.id === picked.runtime) ?? { id: picked.runtime, presentation: { name: 'Selected runtime' } }} size={16} /> : <AgentIcon size={16} />
     // Whose instructions the seat reads, beside the step's name as the Judge row says it.
     const instructions = previewAgentName(preview, seat, roster)
@@ -970,7 +970,7 @@ const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabl
       return content ? [content] : []
     }).concat(hasJudge && step.id === 'judge' && !judgePreview ? [{
       key: 'judge-pending', title: 'Judge', instructions: null, mark: <AgentIcon size={16} />, badge: undefined, problem: null,
-      picker: <TeamSeatControls label="Judge" root={root} optional seat={judgeSeat} automaticName={null} needs={judgeNeeds} disabled={stepsLocked} onChange={chooseJudge} />,
+      picker: <TeamSeatControls label="Judge" root={root} starts={preview.starts} optional seat={judgeSeat} automaticName={null} needs={judgeNeeds} disabled={stepsLocked} onChange={chooseJudge} />,
     }] : []))
   return <div className={styles.flow}>
     <FlowHostPreview preview={preview} />
@@ -1008,7 +1008,7 @@ const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabl
       <Field label="When the review approves">{() => <Segmented label="When the review approves" value={flow.roles.find(one => one.id === 'referee')?.kind === 'agent' ? 'merge' : 'wait'} options={[{ value: 'merge', label: 'Merge it', disabled: stepsLocked }, { value: 'wait', label: 'Wait for me', disabled: stepsLocked }]} onChange={value => onPolicy(withReviewHandoff(flow, value))} />}</Field>
     </div>}
     {hasJudge && !judgeOn && <Rows><Row title={<span className={styles.roleTitle}>Judge<Chip tone="neutral" size="sm">Optional</Chip>{judgePreview && <Text as="span" role="meta">{instructionName(judgePreview)}</Text>}</span>} desc={judgeOn && judgePreview && !judgeAutomatic ? firstReason(judgePreview.plan, snapshot.runtimes) ?? undefined : undefined} control={<div className={styles.roleControls}>
-      <TeamSeatControls label="Judge" root={root} optional seat={judgeSeat} needs={judgeNeeds}
+      <TeamSeatControls label="Judge" root={root} starts={preview.starts} optional seat={judgeSeat} needs={judgeNeeds}
         automaticName={null} instructions={judgePreview ? instructionControl(judgePreview) : undefined}
         disabled={stepsLocked} onChange={chooseJudge} />
       {judgeAlternative && <Button variant="secondary" size="sm" disabled={stepsLocked} onClick={() => chooseJudge({ runtime: judgeAlternative.id })}>Use {judgeAlternative.presentation.name}</Button>}
@@ -1068,7 +1068,7 @@ const TeamSeatPicker = ({ label, title, value, choices, addChoices, disabled, on
   </Menu>}
 </Popover>
 
-export const TeamSeatControls = ({ flowRole, label, root, seat, automaticSeat, automaticName, instructions, disabled, optional, display, needs, passed, manual, onChange }: {
+export const TeamSeatControls = ({ flowRole, label, root, starts, seat, automaticSeat, automaticName, instructions, disabled, optional, display, needs, passed, manual, onChange }: {
   readonly flowRole?: string
   readonly label: string
   /** The access an unattended seat must hold before its runtime can be selected. */
@@ -1076,6 +1076,8 @@ export const TeamSeatControls = ({ flowRole, label, root, seat, automaticSeat, a
   /** The agents the desk's own check passed over, where it has run. */
   readonly passed?: ReadonlyMap<string, SeatCandidate>
   readonly root?: string
+  /** What the dry run holds for seats that name no model: where it has one, it is what this seat opens on. */
+  readonly starts?: SeatStarts
   readonly seat?: FlowSeat
   readonly automaticSeat?: FlowSeat
   readonly automaticName: string | null
@@ -1097,8 +1099,8 @@ export const TeamSeatControls = ({ flowRole, label, root, seat, automaticSeat, a
     if (runtime) void store.modelsFor(runtimeId(runtime)).then(models => { if (live) setCatalog({ runtime, models }) }, () => { if (live) setCatalog({ runtime, models: [] }) })
     return () => { live = false }
   }, [runtime, store])
-  // A Seat that names no model runs whatever the agent's own configuration
-  // starts with, which can differ from the catalogue's default (#2323).
+  // A Seat that names no model opens on what a new conversation with its agent
+  // would start on (#2979), which the catalogue's default need not be (#2323).
   const [start, setStart] = useState<{ key: string; value: Awaited<ReturnType<typeof store.startModelFor>> } | null>(null)
   // A Seat that names its model never shows the start model, so it is not read:
   // the read can wake an idle runtime and leave a probe conversation behind (#2524).
@@ -1119,7 +1121,8 @@ export const TeamSeatControls = ({ flowRole, label, root, seat, automaticSeat, a
   }).choices
   const modelNames = new Map<string, number>()
   for (const one of listedModels) modelNames.set(one.label, (modelNames.get(one.label) ?? 0) + 1)
-  const startModel = defaults?.model ?? null
+  const starting = runtime && !effectiveSeat?.model ? starts?.[runtime] : undefined
+  const startModel = starting?.model ?? defaults?.model ?? null
   // Only an agent that cannot say what it starts with is taken at its catalogue's word.
   const model = effectiveSeat?.model || startModel ? models.find(one => one.id === (effectiveSeat?.model ?? startModel))
     : started ? models.find(one => one.isDefault) : undefined
@@ -1171,7 +1174,12 @@ export const TeamSeatControls = ({ flowRole, label, root, seat, automaticSeat, a
     ? models.find(one => one.id === effectiveSeat.model)?.displayName ?? effectiveSeat.model
     : startModel ? model?.displayName ?? startModel : model?.displayName
   const summary = [runtimeName, modelName].filter(Boolean).join(' · ')
-  const defaultEffort = !effectiveSeat?.effort && defaults?.effortLabel ? `${defaults.effortLabel} (default)` : null
+  const startEffort = starting?.effort
+    ? model?.reasoningLevels.find(one => one.id === starting.effort)?.label ?? (starting.effort === defaults?.effort ? defaults.effortLabel : starting.effort)
+    : defaults?.effortLabel
+  // Some agents' own default is an effort called just that, which "Default (default)" would say twice.
+  const defaultEffort = !effectiveSeat?.effort && startEffort
+    ? (starting?.effort ?? defaults?.effort) === 'default' ? 'Default effort' : `${startEffort} (default)` : null
   const effortName = effectiveSeat?.effort
     ? model?.reasoningLevels.find(one => one.id === effectiveSeat.effort)?.label ?? effectiveSeat.effort
     : defaultEffort
@@ -1196,15 +1204,15 @@ export const TeamSeatControls = ({ flowRole, label, root, seat, automaticSeat, a
   const tagRole = useCallback((node: HTMLButtonElement | null) => { if (node && flowRole) node.dataset.flowRole = flowRole }, [flowRole])
   if (display) return <Text role="meta" truncate title={summary}>{summary}</Text>
   return <Popover fullWidth aria-label={`Configure ${label}`} title={chip} disabled={disabled} focusableWhenDisabled align="right" drop="up" panelWidth="fixed" triggerRef={tagRole}
-    triggerVariant={{ variant: 'outline', size: defaultEffort ? 'wrap' : 'sm' }}
-    label={<><Text role="row" align={defaultEffort ? 'center' : undefined} truncate={!defaultEffort}
-      className={defaultEffort ? 'wrap-anywhere' : undefined}>{chip}</Text><CaretIcon size={13} /></>}>
+    triggerVariant={{ variant: 'outline', size: 'sm' }}
+    // One line: a long name gives way, and the effort after it stays whole.
+    label={<><Text role="row" truncate>{summary}</Text>{effortName && <Text role="row" className="shrink-0">{` · ${effortName}`}</Text>}<CaretIcon size={13} /></>}>
     {() => <div role="group" aria-label={`${label} configuration`}>
       <Rows>
         <Row layout="aligned-control" title="Runtime" control={<TeamSeatPicker label={`Runtime for ${label}`} title={selectedRuntime?.presentation.name ?? automaticName ?? undefined} disabled={disabled} value={seat?.runtime ?? ''} choices={agentChoices} addChoices={addChoices}
           onChange={chooseRuntime} onOpenChange={checkUnknown} />} />
         {effectiveSeat && <>
-          <Row layout="aligned-control" title="Model" desc={defaults?.note ?? undefined} control={<TeamSeatPicker label={`Model for ${label}`} disabled={disabled} value={effectiveSeat.model ?? ''}
+          <Row layout="aligned-control" title="Model" desc={starting && starting.model !== defaults?.model ? undefined : defaults?.note ?? undefined} control={<TeamSeatPicker label={`Model for ${label}`} disabled={disabled} value={effectiveSeat.model ?? ''}
             choices={[{ value: '', label: 'Default model' },
               ...(effectiveSeat.model && !models.some(one => one.id === effectiveSeat.model) ? [{ value: effectiveSeat.model, label: effectiveSeat.model }] : []),
               ...listedModels.map(one => ({ value: one.value, label: one.label, hint: (modelNames.get(one.label) ?? 0) > 1 ? one.value : undefined }))]}

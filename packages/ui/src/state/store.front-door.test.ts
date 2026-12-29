@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 
-import type { FrontDoorPreview, HostMethodName, StartContext } from '@harnessdesk/protocol'
+import { runtimeId, type ConfigOption, type FrontDoorPreview, type FrontDoorPreviewInput, type HostMethodName, type StartContext } from '@harnessdesk/protocol'
 
 import { AppStore } from './store'
 
@@ -155,4 +155,52 @@ it('carries a confirmed independent role into every later dialog dry run until t
   store.openFrontDoor(CONTEXT)
   await store.previewFrontDoor({ context: CONTEXT, source: 'c', vars: {} })
   expect(request.mock.lastCall?.[1]).toHaveProperty('independent', [])
+})
+
+/*
+ * A role nobody chose a model for starts on what a new conversation with that
+ * agent would start on: the person's last pick there, or the agent's own
+ * default as it reports it — never whatever the agent's configuration holds
+ * underneath them (#2979).
+ */
+const agentDesk = () => {
+  const offered = ['strongest', 'usual', 'picked'].map(value => ({ value, label: value }))
+  const options = (values: Record<string, unknown> = {}): ConfigOption[] => [
+    // The agent's configuration holds the strongest model at its highest effort; a new conversation does not start there.
+    { id: 'model', label: 'Model', category: 'model', type: 'select', currentValue: String(values['model'] ?? 'strongest'), recommendedValue: 'usual', choices: offered },
+    { id: 'effort', label: 'Effort', category: 'thought_level', type: 'select', currentValue: String(values['effort'] ?? 'max'), recommendedValue: 'medium',
+      choices: ['medium', 'high', 'max'].map(value => ({ value, label: value })) },
+  ]
+  const seat = (role: string, spec: { runtime: string; model?: string }) => ({
+    role, index: 0, agent: role, isolate: false, reviews: false,
+    plan: { candidates: [{ seat: spec, label: spec.runtime, state: 'taken' }], winner: 0, from: 'prefer', ceiling: null, blocked: null },
+  })
+  const asked: FrontDoorPreviewInput[] = []
+  vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName, params: unknown) => {
+    if (method === 'runtime/sessionDefaults') return options((params as { values?: Record<string, unknown> }).values)
+    if (method === 'authoring/start/preview') {
+      asked.push(params as FrontDoorPreviewInput)
+      const preview = previewOf(`t${asked.length}`)
+      return { ...preview, flow: { ...preview.flow, seats: [seat('writer', { runtime: 'alpha' }), seat('reviewer', { runtime: 'beta', model: 'named' })] } }
+    }
+    return {}
+  }) as never)
+  return asked
+}
+
+it.each([
+  ['nothing was ever chosen', null, { model: 'usual', effort: 'medium' }],
+  ['the person last chose a model', 'picked', { model: 'picked', effort: 'medium' }],
+] as const)('New Team starts a role nobody chose a model for on what a new conversation would: %s', async (_name, pick, expected) => {
+  const asked = agentDesk()
+  if (pick) await store.setNewSessionDefault(runtimeId('alpha'), 'model', pick)
+  store.openFrontDoor(CONTEXT)
+
+  await store.previewFrontDoor({ context: CONTEXT, source: 'version: 2\n', vars: {} })
+
+  // Only the agent a seat names no model for is read; the role whose model is named stays as it is.
+  expect(asked.at(-1)?.starts).toEqual({ alpha: expected })
+  expect(store.getSnapshot().frontDoor?.preview?.flow.token).toBe(`t${asked.length}`)
+  // What the seat's button reads is the same value, from the same place.
+  expect(await store.startModelFor(runtimeId('alpha'), '/repo')).toMatchObject({ model: expected.model, effort: expected.effort })
 })

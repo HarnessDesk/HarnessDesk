@@ -1,4 +1,5 @@
 import type { AgentEntrySelection } from './agent.js'
+import type { SeatStarts } from './flow-policy.js'
 import type { LeadStage } from './lead-stage.js'
 import type { CeilingLevel, EvidenceRecord, SeatId, SeatRecord, Sha } from './evidence.js'
 import type { FindingReceipt } from './findings.js'
@@ -216,6 +217,8 @@ export interface GoalSeatRequest {
   /** Present when a person chose a specific definition in the project roster. */
   expected?: AgentEntrySelection
   seats?: readonly FlowSeat[]
+  /** What a seat naming no model opens on, as the window showed it: a candidate list keeps its order and fallbacks. */
+  starts?: SeatStarts
   grant?: SeatGrant
   card?: number
   isolate?: boolean

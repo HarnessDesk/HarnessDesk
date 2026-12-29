@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import {
   activityOf, cardsLeftBehind, checkoutWait, pullRequestWait, checkedDependencies, endedOnPersonAnswer, flowStepOf, evidenceForCard, placeCard, sessionKey,
   type BoardEvidence, type CarryFindingsInput, type EvidenceRecord, type FindingReceipt, type FlowExecution, type FlowPermission, type FlowRun, type FlowSeat,
-  type Goal, type GoalCitation, type GoalCreateInput, type GoalMemoryIndex, type GoalOrigin, type GoalReceiptEvidenceSeat, type GoalReceipt, type GoalSeatRequest, type GoalView,
+  type Goal, type GoalCitation, type GoalCreateInput, type GoalMemoryIndex, type GoalOrigin, type GoalReceiptEvidenceSeat, type GoalReceipt, type GoalSeatRequest, type GoalView, type SeatStarts,
   type Intent, type SeatId, type SeatRecord, type SessionPointer, type TeamSnapshotOrder, type TeamState,
   type WorkspaceFolderBinding, type WrapChoices, type WrapPreview,
 } from '@harnessdesk/protocol'
@@ -134,7 +134,7 @@ export interface GoalPlanePort extends GoalOperationPort {
    * Goal's own persisted origin — never from the request: a Goal a trigger
    * opened seats under the unattended ceiling policy.
    */
-  seatAgent(input: GoalSeatRequest, goal: Goal, policy: { readonly unattended: boolean; readonly requireHeld?: true; readonly role: string | null }): Promise<SeatRecord>
+  seatAgent(input: GoalSeatRequest, goal: Goal, policy: { readonly unattended: boolean; readonly requireHeld?: true; readonly role: string | null; readonly starts?: SeatStarts }): Promise<SeatRecord>
   /**
    * Carry-on (piece D): a card's claim passes from a Seat to its replacement
    * in the same checkout, keeping the claim's own snapshot. Not a new claim:
@@ -959,7 +959,7 @@ export class GoalPlane {
       this.#dispatch(input.goal)
       const goal = this.store.read(input.goal).goal
       // These host-only choices come from the trigger origin or the run’s frozen policy; wire seating cannot supply them.
-      const policy = { role: input.role ?? null, unattended: goal.origin.kind === 'trigger' || input.unattended === true, ...(input.requireHeld === true ? { requireHeld: true as const } : {}) }
+      const policy = { role: input.role ?? null, unattended: goal.origin.kind === 'trigger' || input.unattended === true, ...(input.requireHeld === true ? { requireHeld: true as const } : {}), ...(input.starts ? { starts: input.starts } : {}) }
       // A Goal pinned to a commit seats nobody in the project's own checkout: each Seat gets its own, cut from that commit.
       const isolate = input.base !== undefined || goal.at !== undefined || (input.isolate ?? goal.checkout === 'isolated')
       const record = await this.#withLane(goal, isolate, (where) => this.port.seatAgent(input, where, policy), {
