@@ -104,26 +104,28 @@ test('phone response filtering does not remove coincident fields from other doma
   assert.deepEqual(phoneResult('workspace/read', value), value)
 })
 
-test('phone receives the old Lead reply state without the desktop-only recorded-step field', async () => {
+test('phone receives the old Lead reply state without the desktop-only fields', async () => {
   const s = await rig()
   try {
     await s.journal.stop(); await s.journal.runStopEffects(async () => {}); await s.controls.idle()
     const host = s.host as { call: (method: string, params: unknown) => Promise<unknown> }
-    const call = host.call
+    const call = host.call, waiting = { messages: [{ id: 'next', text: 'Typed on the computer', at: 1, rev: 0 }] }
     host.call = async (method, params) => {
       const result = await call(method, params)
-      return method === 'lead/thread/read' ? { ...result as object, recordedStepInFlight: true } : result
+      return method === 'lead/thread/read' ? { ...result as object, recordedStepInFlight: true, waiting } : result
     }
     const phone = await s.pair()
     const read = await phone.request('lead/thread/read', {})
     assert.equal(read.ok, true)
     assert.equal(read.result.requestInFlight, false)
     assert.equal('recordedStepInFlight' in read.result, false)
+    assert.equal('waiting' in read.result, false)
     const view = await s.controls.readThread()
-    s.broadcast({ method: 'lead/changed', params: { ...view, recordedStepInFlight: true } } as never)
+    s.broadcast({ method: 'lead/changed', params: { ...view, recordedStepInFlight: true, waiting } } as never)
     const event = await phone.next(m => m.t === 'evt' && m.topic === 'lead')
     assert.equal(event.data.requestInFlight, false)
     assert.equal('recordedStepInFlight' in event.data, false)
+    assert.equal('waiting' in event.data, false)
     phone.close()
   } finally { await s.done() }
 })
@@ -140,6 +142,19 @@ test('a paired phone reads and writes the Lead thread and gets its changes live'
     const changed = await phone.next(m => m.t === 'evt' && m.topic === 'lead')
     assert.equal(changed.data.version, 1)
     assert.ok(changed.seq >= 1)
+    phone.close()
+  } finally { await s.done() }
+})
+
+test('a phone that asks for its message to wait is refused as before: it cannot show what waits', async () => {
+  const s = await rig()
+  try {
+    const host = s.host as { call: (method: string, params: unknown) => Promise<unknown> }, call = host.call, sent: unknown[] = []
+    host.call = async (method, params) => { if (method === 'lead/thread/send') sent.push(params); return call(method, params) }
+    const phone = await s.pair()
+    assert.equal((await phone.request('lead/thread/send', { idempotencyKey: 'phone-1', text: 'Inspect the check', queue: true })).ok, true)
+    await s.controls.idle()
+    assert.equal(sent.length, 1); assert.equal('queue' in (sent[0] as object), false)
     phone.close()
   } finally { await s.done() }
 })

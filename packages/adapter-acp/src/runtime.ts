@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 import {
   networkDestination,
+  NOT_RUN_BESIDE_DECLINE,
   shellResultExitCode,
   toolCallVerb,
   type NetworkAccess,
@@ -562,6 +563,8 @@ const HELD_PROBES_MAX = 4
 const CHECK_TURN_MS = 10_000
 /** A catalogue read that fails after this long is one a person waited for. */
 const SLOW_REFUSAL_MS = 1_000
+/** An agent drops what stood beside a declined request at once. One it drops later than this ran out by itself. */
+const BESIDE_DECLINE_MS = 10_000
 
 /** What a stop's reopen is opening on, so a reopen given up on can end it. */
 interface ReopenTrack {
@@ -6805,7 +6808,9 @@ class AcpSession implements AgentSession {
   /** The open approvals that are forms (`elicitation/create`), which a stop answers with a cancel at once. */
   readonly #pendingForms = new Set<ApprovalId>()
   /** The original call can ask twice, first for a command and then for a site. */
-  readonly #permissionCalls = new Map<ApprovalId, { approval: Approval; toolCallId?: string }>()
+  readonly #permissionCalls = new Map<ApprovalId, { approval: Approval; toolCallId?: string; besideDeclineAt?: number }>()
+  /** Tool calls the agent dropped, unanswered, as the person declined the request beside them. */
+  readonly #droppedCalls = new Set<string>()
   /**
    * Tool calls the person refused. An agent answers a refusal with a failed tool call, the same as one that ran and
    * broke, and the turn then said "edited 1 file · 1 failed" for a file nobody wrote: a failure here is a decline.
@@ -7788,8 +7793,8 @@ class AcpSession implements AgentSession {
     turn.own.timer.unref?.()
   }
 
-  /** A stopped question can still be answered on the desk. A finished operation cannot. */
-  #closePermissionAsks(turn: MutableTurn | null, toolCallId?: string): void {
+  /** A stopped question can still be answered on the desk. A finished operation cannot. `failed`: its own step did, not the turn. */
+  #closePermissionAsks(turn: MutableTurn | null, toolCallId?: string, failed = false): void {
     for (const [id, ask] of this.#permissionCalls) {
       if (turn && ask.approval.turnId !== turn.id) continue
       if (toolCallId !== undefined && ask.toolCallId !== toolCallId) continue
@@ -7800,11 +7805,13 @@ class AcpSession implements AgentSession {
       const resolve = this.#pendingPermissions.get(id)
       this.#pendingPermissions.delete(id)
       resolve?.(null)
+      const besideDecline = !stopped && failed && ask.besideDeclineAt !== undefined && Date.now() - ask.besideDeclineAt < BESIDE_DECLINE_MS
+      if (besideDecline && ask.toolCallId) this.#droppedCalls.add(ask.toolCallId)
       this.#host.emit({
         type: 'approval/resolved',
         sessionId: this.id,
         approvalId: id,
-        resolution: stopped ? { outcome: 'abandoned', reason: 'The turn was stopped before it was answered.' } : { outcome: 'expired' },
+        resolution: stopped ? { outcome: 'abandoned', reason: 'The turn was stopped before it was answered.' } : { outcome: 'expired', ...(besideDecline ? { besideDecline } : {}) },
       })
     }
   }
@@ -7884,7 +7891,7 @@ class AcpSession implements AgentSession {
     if (this.#reopenPhase === 'closing') this.#reopenPhase = 'opening'
   }
 
-  async respondToApproval(id: ApprovalId, decision: ApprovalDecision): Promise<void> {
+  async respondToApproval(id: ApprovalId, decision: ApprovalDecision, by?: { readonly person?: boolean }): Promise<void> {
     const resolve = this.#pendingPermissions.get(id)
     if (!resolve) return
     this.#pendingPermissions.delete(id)
@@ -7895,6 +7902,8 @@ class AcpSession implements AgentSession {
         asked.approval.options.some(option => option.id === decision.optionId && option.intent === 'deny')) {
       this.#refusedCalls.add(asked.toolCallId)
       if (this.#currentTurn) this.#currentTurn.declined = true
+      // What is said of the ones beside it is that the person declined, so only for theirs.
+      if (by?.person) for (const beside of this.#permissionCalls.values()) if (beside.approval.turnId === asked.approval.turnId) beside.besideDeclineAt = Date.now()
     }
     resolve(decision)
     // The agent has its answer to act on: how long it has been quiet counts from here.
@@ -8048,7 +8057,15 @@ class AcpSession implements AgentSession {
     if (turn?.own) this.#awaitQuiet(turn)
     if (turn && !this.#replaying && (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') &&
         (update.status === 'completed' || update.status === 'failed')) {
-      this.#closePermissionAsks(turn, update.toolCallId)
+      this.#closePermissionAsks(turn, update.toolCallId, update.status === 'failed')
+    }
+    // What the agent wrote there is for its model ("cancelled", "try again"): the step says why it never ran.
+    if (update.sessionUpdate === 'tool_call_update' && this.#droppedCalls.has(update.toolCallId)) {
+      update = { ...update, rawOutput: undefined, content: [{ type: 'content', content: { type: 'text', text: NOT_RUN_BESIDE_DECLINE } }] }
+    }
+    // The agent went on: a request it drops from here is not dropped for the decline.
+    if (update.sessionUpdate === 'agent_message_chunk' || update.sessionUpdate === 'agent_thought_chunk' || update.sessionUpdate === 'tool_call') {
+      for (const ask of this.#permissionCalls.values()) delete ask.besideDeclineAt
     }
     switch (update.sessionUpdate) {
       case 'user_message_chunk': {
@@ -8147,7 +8164,7 @@ class AcpSession implements AgentSession {
         const status =
           update.status === undefined ? previous.status :
             update.status === 'completed' ? 'completed'
-              : update.status === 'failed' ? (this.#refusedCalls.has(update.toolCallId) ? 'declined' : 'failed') : 'inProgress'
+              : update.status === 'failed' ? (this.#refusedCalls.has(update.toolCallId) || this.#droppedCalls.has(update.toolCallId) ? 'declined' : 'failed') : 'inProgress'
         // A call that fails once the person has pressed Stop was cut by the
         // stop, not refused or broken: its "failure" is the agent's own note
         // that the call was cancelled, written for the model ("the user

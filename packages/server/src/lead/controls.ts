@@ -2,7 +2,7 @@ import { leadThreadStage } from './projection.js'
 import { LEAD_STEP_THINKING, LEAD_STOP_RECORD, boundLeadApprovalHistory, leadFailureRecord, leadModelName, leadSurfaceOf, leadDisplayName, leadHasGoal, leadStopLine, leadRequestFailure, leadWorkerApprovalEntries } from '@harnessdesk/protocol'
 import {
   parseLeadApprovalRevoke, parseLeadMessage, parseLeadAsk, parseLeadProactiveOutput, leadProactiveReport, leadWaitForRunner, leadWaitNeedsChange, LEAD_CONTROL_REFUSALS, LEAD_MANAGEMENT_REASONS, parseLeadCardDecisionFor, parseLeadWindowProjection, parseLeadSettingsProjection, parseLeadSettingsUpdate, parseLeadNameReceipt,
-  parseLeadOrigin, type LeadOrigin, type LeadMessageTrigger, parseLeadThreadSend, parseLeadResume, parseLeadActionInput, parseLeadSteerInput, type LeadSteer, type LeadAction, type LeadActionInput,
+  parseLeadOrigin, type LeadOrigin, type LeadMessageTrigger, parseLeadThreadSend, parseLeadWaitingChange, type LeadWaitingChange, type LeadSendReceipt, parseLeadResume, parseLeadActionInput, parseLeadSteerInput, type LeadSteer, type LeadAction, type LeadActionInput,
   parseLeadBudgetRaise, parseLeadSpendLimitSet, leadNoSpendLimit, leadStoppedAtCeiling, type LeadBudgetRaise, type LeadSpendLimitSet, type LeadScheduledTask, type LeadAcceptanceContract, type LeadCard, type LeadCardDecision, type LeadWindowProjection, type LeadControlRefusal, type LeadProject,
   type LeadSettingsProjection, type LeadSettingsUpdate, type LeadNameReceipt, type LeadThreadSend, type WireNotification, type LeadPresence,
 } from '@harnessdesk/protocol'
@@ -14,6 +14,7 @@ import { fitLeadTrigger } from './automatic-goals.js'
 import { leadMemoryScan, leadRememberRequest } from './memory-scan.js'
 import { LEAD_REPEAT_REDRAFT, LEAD_SCHEDULED } from './scheduled-words.js'
 import type { LeadContextStore } from './context-store.js'
+import type { LeadWaitingMessages } from './waiting.js'
 import type { LeadContextFacts } from '@harnessdesk/protocol'
 
 export const LEAD_PLAN_CONSENT_MS = 86_400_000
@@ -100,6 +101,8 @@ interface LeadControlsOptions {
   readonly now: () => number
   readonly nextId: () => string
   readonly push: (notification: WireNotification) => void
+  /** What the person wrote while the Lead was at work. Absent, a message sent then is refused. */
+  readonly waiting?: LeadWaitingMessages
   /** Live host registry relays, never child proposals or person decisions. */
   readonly readWorkerApprovals?: () => readonly Extract<LeadCard, { type: 'waiting' }>[]
   readonly readPersonActions?: () => Promise<readonly LeadAction[]>
@@ -184,6 +187,8 @@ export class LeadControls {
   /** When that was, and what the journal had come to. */
   #projectRead = { at: 0, seq: -1 }
   #requestInFlight = false
+  /** What waits has its turn in the queue already. */
+  #passing = false
   #automaticRequest = false
   /** Set only by a path the person took (their own message, their plan approval, their resume); read once by the next request. */
   #personRequest = false
@@ -209,7 +214,7 @@ export class LeadControls {
   readonly #openedSeq: number
   constructor(private readonly options: LeadControlsOptions) {
     this.#openedSeq = options.journal.state.seq
-    this.#detach = options.journal.onChange(() => { this.#settleShown(); void this.#notify() })
+    this.#detach = options.journal.onChange(() => { this.#settleShown(); void this.#notify(); this.#passOn() })
   }
   #notify(liveApprovals = false): Promise<void> {
     this.#notifications = this.#notifications.then(async () => {
@@ -239,8 +244,7 @@ export class LeadControls {
     if (shown) this.#shownWrite = this.#shownWrite.then(() => shown(pending.at)).catch(() => { /* The next reply keeps it. */ })
   }
   async idle(): Promise<void> {
-    await this.#tail
-    while (this.#continuation) await this.#continuation
+    for (let tail; tail !== this.#tail || this.#continuation;) { tail = this.#tail; await tail; await this.#continuation }
     await this.#notifications
   }
   #refuse(error: unknown): never {
@@ -335,8 +339,9 @@ export class LeadControls {
     if (this.#failedRevision === state.seq) throw leadRefusal('lead-projection-failed')
     // The journal keeps why a wait began. A key known by now to be unreadable is shown as that: no unlocking ends it, and its way out is Settings.
     if (settings.key.unreadable && state.managementReason === 'lead-request-key-locked') state = { ...state, managementReason: 'lead-request-key-unreadable' }
+    const waiting = this.options.waiting?.shown(id => state.sends.some(send => send.key === id))
     try { thread = leadWindowThread(state, this.options.project, settings, this.options.now(), [
-      ...(this.options.readWorkerApprovals?.() ?? []), ...leadApprovalCards(personActions, state.contract?.digest ?? '')]) }
+      ...(this.options.readWorkerApprovals?.() ?? []), ...leadApprovalCards(personActions, state.contract?.digest ?? '')], waiting ? Buffer.byteLength(JSON.stringify(waiting)) : 0) }
     catch { this.#failedRevision = state.seq; throw leadRefusal('lead-projection-failed') }
     // It stands before every other wait: whatever the person does about those is refused while the folder is not open.
     const closed = this.#projectClosed === true && !settings.unavailable && !this.#inFlight()
@@ -367,7 +372,7 @@ export class LeadControls {
     const failure = failed && waitReason === state.managementReason && state.managementAt !== null ? { ...failed, at: state.managementAt } : failed
     const result = parseLeadWindowProjection({ stage, stageReason, version: 1, revision: state.seq, thread, settings, wayOut, waitReason,
       ...(this.#canStop(state) ? { canStop: true } : {}), ...(failure && { failure }),
-      planConsentExpiresAt: state.consent?.expiresAt ?? null, requestInFlight, ...(recordedStepInFlight && { recordedStepInFlight }), ...(activity && { activity }), personActions, savedApprovals: approvalHistory.filter(rule => !rule.revoked).map(({ id, target, count, entries, dispatch }) => ({ id, target, count, ...(dispatch && auditFailed ? { uncertain: true } : {}), ...(entries?.length ? { entries } : {}) })), revokedApprovals: approvalHistory.filter(rule => rule.revoked).map(({ id, target, count, entries }) => ({ id, target, count, ...(entries?.length ? { entries } : {}) })), ...(progress && { progress }), ...(team && { team }), ...(presence && { presence }), ...(steers.length && { steers }) })
+      planConsentExpiresAt: state.consent?.expiresAt ?? null, requestInFlight, ...(recordedStepInFlight && { recordedStepInFlight }), ...(activity && { activity }), ...(waiting && { waiting }), personActions, savedApprovals: approvalHistory.filter(rule => !rule.revoked).map(({ id, target, count, entries, dispatch }) => ({ id, target, count, ...(dispatch && auditFailed ? { uncertain: true } : {}), ...(entries?.length ? { entries } : {}) })), revokedApprovals: approvalHistory.filter(rule => rule.revoked).map(({ id, target, count, entries }) => ({ id, target, count, ...(entries?.length ? { entries } : {}) })), ...(progress && { progress }), ...(team && { team }), ...(presence && { presence }), ...(steers.length && { steers }) })
     try { await this.options.service.assertPublic(result, state.seq) } catch (error) { this.#publicFailure(error) }
     return result
   }
@@ -438,10 +443,20 @@ export class LeadControls {
    */
   runnerChanged(): Promise<void> { return this.#queue(async () => {
     const { journal } = this.options
+    await this.#holdForRunner()
     if (this.#closed || journal.state.phase !== 'waiting-for-user' || !leadWaitForRunner(journal.state.managementReason)) return
     await this.#keepStanding()
     await journal.setManagementPhase('waiting-for-user', 'lead-agent-changed')
   }) }
+  /** Another account is signed in to the agent that runs the Lead. */
+  accountChanged(): Promise<void> { return this.#queue(() => this.#holdForRunner()) }
+  /** What waits was written for who ran the Lead then: whether it goes to another is the person's to say. */
+  async #holdForRunner(): Promise<void> {
+    const { waiting } = this.options
+    if (this.#closed || !waiting?.messages.length || waiting.held) return
+    await waiting.hold('runner').catch(() => { /* Held in this desk all the same. */ })
+    void this.#notify(true)
+  }
   /** A press may be what found the key unreadable, and the journal does not move: the open window is told, so its card changes too. */
   #refuseUnreadable(): never {
     void this.#notify(true)
@@ -509,23 +524,30 @@ export class LeadControls {
   /** `automaticTrigger` describes the event an automatic goal opened on; the journal keeps it with the model's text (#2183). */
   send(value: LeadThreadSend, automaticOrigin?: LeadOrigin, automaticProject?: string, automaticTrigger?: LeadMessageTrigger,
     /** Asked right before the message is written down, and before a goal is opened for it: throws when who sent it may no longer. */
-    stillAllowed?: () => void) { return this.#queue(async () => {
-    const input = parseLeadThreadSend(value), { journal, service } = this.options
+    stillAllowed?: () => void) { return this.#queue(() => this.#send(value, automaticOrigin, automaticProject, automaticTrigger, stillAllowed)) }
+  async #send(value: LeadThreadSend, automaticOrigin?: LeadOrigin, automaticProject?: string, automaticTrigger?: LeadMessageTrigger, stillAllowed?: () => void): Promise<LeadSendReceipt> {
+    const input = parseLeadThreadSend(value), { journal, service, waiting } = this.options
     // The trigger only describes the turn: what fails it is dropped, never a reason to refuse the send (#2183).
     const trigger = automaticOrigin ? fitLeadTrigger(automaticTrigger) : undefined
-    if (leadContainsSecret(input)) throw leadRefusal('lead-secret-refused')
-    // A request to keep words aimed at an agent is refused here, before the model reads it: memory is read on every
-    // later turn, so the scan every proposal passes runs on the person's request too (docs/decisions.md).
-    const kept = automaticOrigin ? null : leadRememberRequest(input.text, leadDisplayName(journal.state.name))
-    if (kept !== null) {
-      const scan = leadMemoryScan(kept)
-      if (!scan.ok && scan.reason === 'instruction') throw leadRefusal('lead-memory-instruction-refused')
-    }
+    if (!automaticOrigin) this.#refuseWords(input)
+    else if (leadContainsSecret(input)) throw leadRefusal('lead-secret-refused')
     const previous = journal.state.sends.find(send => send.key === input.idempotencyKey)
     if (previous) return { messageId: previous.messageId, revision: previous.revision }
     // Before anything looks whether the Lead is free, since this takes a moment. An automatic goal may move the Lead to a
     // project of its own, which is looked at there.
     if (!automaticProject || automaticProject === this.options.project.path) await this.#refuseClosedProject()
+    // What is typed while the Lead's question holds the others is the answer to it, and goes before them.
+    if (input.queue && waiting && !automaticOrigin && (this.#inFlight() || waiting.messages.length && waiting.held !== 'question')) {
+      const { idempotencyKey: id, text, device } = input
+      if (!waiting.messages.some(message => message.id === id)) {
+        try { await service.assertPublic(input) } catch (error) { this.#publicFailure(error) }
+        stillAllowed?.()
+        if (!await waiting.add({ id, text, ...(device ? { device } : {}) })) throw leadRefusal('lead-request-in-flight')
+        void this.#notify(true)
+        this.#passOn()
+      }
+      return { messageId: id, revision: journal.state.seq, waiting: true }
+    }
     const origin = automaticOrigin ? parseLeadOrigin(automaticOrigin) : null
     const idle = () => canOfferAutomaticLeadGoal(journal.state, input.idempotencyKey)
     if (origin && !idle()) throw leadRefusal('lead-request-in-flight')
@@ -582,7 +604,105 @@ export class LeadControls {
       if (resume) await journal.resume(undefined, true, committed)
       return receipt
     }, !!origin)
-  }) }
+  }
+  /** The Lead may be free now: what waits goes in its turn, after everything asked before. */
+  #passOn(): void {
+    const { waiting } = this.options
+    if (this.#passing || this.#closed || !waiting?.messages.length) return
+    const answered = () => waiting.held === 'question' && !this.#asksPerson()
+    if (!answered() && (waiting.held || this.#inFlight() || this.#continuation)) return
+    this.#passing = true
+    void this.#queue(async () => {
+      this.#passing = false
+      if (answered()) { await waiting.hold(null).catch(() => { /* Let go in this desk all the same. */ }); void this.#notify(true) }
+      await this.#passWaiting()
+    }).catch(() => { /* What did not go still waits. */ })
+  }
+  /** Sends what waits, the first one first, until the Lead is at work again. `asked`: the person said so, past what the Lead stopped on. */
+  async #passWaiting(asked = false): Promise<void> {
+    const { journal, waiting } = this.options
+    for (let first; !this.#closed && waiting && !waiting.held && !this.#inFlight() && !this.#continuation && (first = waiting.messages[0]);) {
+      // What the Lead was doing ended without its answer. Words written for after it are not the answer to that.
+      if (!asked && journal.state.phase === 'waiting-for-user' && journal.state.managementReason) {
+        await waiting.hold('unfinished')
+        void this.#notify(true)
+        return
+      }
+      if (!asked && this.#asksPerson()) {
+        await waiting.hold('question')
+        void this.#notify(true)
+        return
+      }
+      if (!await this.#passOne(first)) return
+    }
+  }
+  /**
+   * The Lead put something to the person after the last thing they said: a question, or a card to decide. Words written
+   * before that are no answer to it, and the model would take a waiting "ok, go ahead" for one.
+   */
+  #asksPerson(): boolean {
+    const { messages, cards, decidedCards, cardPositions } = this.options.journal.state
+    const said = messages.findLastIndex(message => message.role === 'user' && !message.wake && (message.source === undefined || message.source === 'person'))
+    return messages.slice(said + 1).some(message => message.role === 'assistant' && (!!message.ask || !!message.proactive || asksInWords(message.text))) ||
+      cards.some(card => (card.type === 'plan' || card.type === 'result' || card.type === 'waiting' && card.kind === 'person') &&
+        !decidedCards.includes(`${card.id}:${card.revision}`) && (cardPositions[card.id] ?? 0) > (messages[said]?.revision ?? 0))
+  }
+  /** False when it did not go, and still waits. */
+  async #passOne({ id: idempotencyKey, text, device }: LeadWaitingMessages['messages'][number]): Promise<boolean> {
+    const waiting = this.options.waiting!
+    try { await this.#send({ idempotencyKey, text, ...(device ? { device } : {}) }) }
+    catch (error) {
+      const code = (error as { wireCode?: unknown })?.wireCode
+      if (code !== 'lead-request-in-flight') await waiting.hold('refused', code)
+      void this.#notify(true)
+      return false
+    }
+    await waiting.sent(idempotencyKey).catch(() => { /* It is in the thread, which is what a restart goes by. */ })
+    void this.#notify(true)
+    return true
+  }
+  /** The person's own acts on what waits. */
+  async changeWaiting(value: LeadWaitingChange): Promise<LeadWindowProjection> {
+    const { journal, service, waiting } = this.options
+    let input: LeadWaitingChange
+    try { input = parseLeadWaitingChange(value) } catch (error) { return this.#refuse(error) }
+    if (!waiting) throw leadRefusal('lead-unavailable')
+    const shown = (): LeadWaitingMessages['messages'][number] | undefined => {
+      const message = 'id' in input ? waiting.messages.find(one => one.id === input.id) : undefined
+      if (message ? 'rev' in input && message.rev !== input.rev : input.action === 'edit') throw leadRefusal('lead-waiting-changed')
+      return message
+    }
+    if (input.action === 'now' && shown() && this.#inFlight()) {
+      if (leadHasGoal(journal.state)) throw leadRefusal('lead-request-in-flight')
+      await this.stop({ expectedRevision: journal.state.seq })
+    }
+    return this.#queue(async () => {
+      const message = shown()
+      if (input.action === 'clear') await waiting.clear()
+      else if (input.action === 'continue') { await waiting.hold(null); await this.#passWaiting(true) }
+      else if (!message) { /* Gone already: it was sent, or taken back elsewhere. */ }
+      else if (input.action === 'remove') await waiting.remove(message.id)
+      else if (input.action === 'move') await waiting.move(message.id, input.to)
+      else if (input.action === 'edit') {
+        this.#refuseWords(input)
+        try { await service.assertPublic(input) } catch (error) { this.#publicFailure(error) }
+        if (!await waiting.edit(message.id, input.text)) throw leadRefusal('lead-request-in-flight')
+      // The others follow it, as in a chat.
+      } else if (await this.#passOne(message)) await waiting.hold(null).catch(() => { /* It went: a refusal would say it had not. */ })
+      void this.#notify(true)
+      return this.#projection()
+    })
+  }
+  /** Words the Lead must not get, sent or changed while they wait. */
+  #refuseWords(input: { readonly text: string }): void {
+    if (leadContainsSecret(input)) throw leadRefusal('lead-secret-refused')
+    // A request to keep words aimed at an agent is refused here, before the model reads it: memory is read on every
+    // later turn, so the scan every proposal passes runs on the person's request too (docs/decisions.md).
+    const kept = leadRememberRequest(input.text, leadDisplayName(this.options.journal.state.name))
+    if (kept === null) return
+    const scan = leadMemoryScan(kept)
+    if (!scan.ok && scan.reason === 'instruction') throw leadRefusal('lead-memory-instruction-refused')
+  }
   async #commitRequest<T>(commit: (committed: () => void) => Promise<T>, proactive = false,
     waitReason = this.options.journal.state.managementReason, conversation = true, person = !proactive): Promise<T> {
     let committed = false
@@ -610,7 +730,7 @@ export class LeadControls {
       if (this.#continuation !== work) return
       this.#continuation = null
       if (this.#continueAgain && !this.#closed) this.#detachContinue(true)
-      else this.#requestInFlight = false
+      else { this.#requestInFlight = false; this.#passOn() }
     })
     this.#continuation = work
   }
@@ -1066,7 +1186,7 @@ export class LeadControls {
       if (key === null) await service.deleteKey(provider)
       else {
         const state = journal.state
-        if (leadContainsSecret([state.messages, state.decisionMessages, state.cards.filter(card => !state.decidedCards.includes(`${card.id}:${card.revision}`))], key))
+        if (leadContainsSecret([this.options.waiting?.messages ?? [], state.messages, state.decisionMessages, state.cards.filter(card => !state.decidedCards.includes(`${card.id}:${card.revision}`))], key))
           throw leadRefusal('lead-secret-in-thread')
         await service.setKey(provider, key)
       }
@@ -1100,6 +1220,7 @@ export class LeadControls {
       if (['accepted', 'declined', 'stopped'].includes(state.phase) && !state.mentionStopOneShot && !state.personStopAfterMention && state.personStopProcessSeq === null &&
         !(hasUncertainLeadChatEffect(state) && !state.chatEffectsAcknowledged)) throw leadRefusal('lead-thread-closed')
       this.#continueAgain = false
+      await this.options.waiting?.hold('stopped').catch(() => { /* Held in this desk all the same. */ })
       if (state.mentionStopOneShot) await journal.stopAfterMention(this.options.stopEffects)
       else if (state.personStopAfterMention || state.personStopProcessSeq !== null) await journal.retryPersonStopProcess(this.options.stopEffects)
       else await journal.stop(this.options.stopEffects)
@@ -1124,6 +1245,7 @@ export class LeadControls {
     const { journal } = this.options
     if (['accepted', 'declined', 'stopped'].includes(journal.state.phase) || !owns(journal.state)) return false
     this.#continueAgain = false
+    await this.options.waiting?.hold('stopped').catch(() => { /* Held in this desk all the same. */ })
     await journal.stop(this.options.stopEffects, from)
     await this.options.stopRequest?.()
     if (this.#continuation) await this.#continuation
@@ -1169,6 +1291,9 @@ export class LeadControls {
     return this.#projection()
   }) }
 }
+
+/** A question in a reply's own words, wherever it stands: a mark at the end of a word, and not one in code or an address. */
+const asksInWords = (text: string): boolean => /？|\?(?=["'”’)\]*_]*(?:\s|$))/.test(text.replace(/```[\s\S]*?(?:```|$)|`[^`\n]*`/g, ' '))
 
 /**
  * The thread waits on the person: a stop they must answer (a failed or held request, a summary to resume from, an

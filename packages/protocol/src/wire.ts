@@ -12,7 +12,7 @@ import type {
   PhoneDashboard, PhoneLinkState, PhonePairing, PhoneRange, PhoneSessionsList, PhoneSessionState, PhoneTeamsList, PhoneTier,
   PhoneWorkItem, PhoneWorkSnapshot, PhoneSessionChanges, PhoneWorkThread,
 } from './phone.js'
-import type { LeadChatControlList, LeadRepeatControl, LeadBudgetRaise, LeadSpendLimitSet, LeadWakeLog, LeadActionInput, LeadCardDecision, LeadWindowProjection, LeadNameReceipt, LeadSettingsUpdate, LeadThreadSend, LeadSendReceipt, LeadChanged, LeadSchedule, LeadMemory, LeadContextFacts, LeadContextUse } from './lead.js'
+import type { LeadChatControlList, LeadRepeatControl, LeadBudgetRaise, LeadSpendLimitSet, LeadWakeLog, LeadActionInput, LeadCardDecision, LeadWindowProjection, LeadNameReceipt, LeadSettingsUpdate, LeadThreadSend, LeadSendReceipt, LeadWaitingChange, LeadChanged, LeadSchedule, LeadMemory, LeadContextFacts, LeadContextUse } from './lead.js'
 import type { ConversationLoadouts } from './loadout.js'
 import type { RuntimeInboxEntry } from './notices.js'
 import type { SeatDoing, SeatActivityState } from './tool-activity.js'
@@ -1529,6 +1529,7 @@ export interface HostMethods {
   'lead/wakes/read': { params: Record<string, never>; result: LeadWakeLog }
   'lead/thread/read': { params: Record<string, never>; result: LeadWindowProjection }
   'lead/thread/send': { params: LeadThreadSend; result: LeadSendReceipt }
+  'lead/thread/waiting': { params: LeadWaitingChange; result: LeadWindowProjection }
   'lead/card/decide': { params: LeadCardDecision; result: LeadWindowProjection }
   'lead/approval/revoke': { params: { readonly id: string; readonly contractDigest: string }; result: LeadWindowProjection }
   'lead/action/perform': { params: LeadActionInput; result: LeadWindowProjection }

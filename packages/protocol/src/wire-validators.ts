@@ -9,7 +9,7 @@ import { PHONE_SIGN_IN_CODE_LIMIT } from './phone-signin.js'
 import { sendAtProblem } from './session.js'
 import { LEAD_STAGES } from './lead-stage.js'
 import { SIMULATOR_UDID } from './ios.js'
-import { parseLeadApprovalRevoke, parseLeadRepeatControl, parseLeadBudgetRaise, parseLeadSpendLimitSet, parseLeadActionInput, parseLeadCardDecision, parseLeadEmpty, parseLeadResume, parseLeadSettingsUpdate, parseLeadSteerInput, parseLeadScheduleUpdate, parseLeadMemoryUpdate, parseLeadThreadSend } from './lead.js'
+import { parseLeadApprovalRevoke, parseLeadRepeatControl, parseLeadBudgetRaise, parseLeadSpendLimitSet, parseLeadActionInput, parseLeadCardDecision, parseLeadEmpty, parseLeadResume, parseLeadSettingsUpdate, parseLeadSteerInput, parseLeadScheduleUpdate, parseLeadMemoryUpdate, parseLeadThreadSend, parseLeadWaitingChange } from './lead.js'
 import { AGENT_DESCRIPTION_LIMIT, AGENT_NAME_LIMIT, SEAT_PREFERENCE_LIMIT } from './agent.js'
 import { AUTHORING_AGENT_LIMIT, SHAPE_LAYOUT_SIZE_LIMIT, type AgentFieldEdit, type AuthoringTarget, type StartContext, type WritableAuthoringTarget } from './authoring.js'
 import { TYPED_ANSWER_MAX, TYPED_ANSWERS_MAX, type ApprovalDecision } from './approval.js'
@@ -1725,6 +1725,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'lead/chat/stop': phoneShape({ id: phoneText(300), effectId: optional(phoneText(256)) }),
   'lead/thread/read': parseLeadEmpty,
   'lead/thread/send': parseLeadThreadSend,
+  'lead/thread/waiting': parseLeadWaitingChange,
   'lead/card/decide': parseLeadCardDecision,
   'lead/approval/revoke': parseLeadApprovalRevoke,
   'lead/action/perform': parseLeadActionInput,

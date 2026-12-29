@@ -338,7 +338,7 @@ and editing never changes the composer or its draft.
   reads it; `packages/server/src/phone-work.ts` — `sessionQueue`, and the
   phone reply that releases a held queue.
 - `packages/ui/src/lib/queue.ts` — `describeQueued`, `queuedLabel`.
-- `packages/ui/src/components/MessageQueue.tsx` — the strip (drag-and-drop,
+- `packages/ui/src/components/WaitingMessages.tsx` — the strip, also on the Lead’s page through `LeadWaitingMessages.tsx` (drag-and-drop,
   arrow buttons, editing into note chips, discard, Send now per row).
 - `packages/ui/src/components/Composer.tsx` — Enter and ⌘↵ / Ctrl+↵ dispatch,
   placeholder text, Stop and Queue buttons.

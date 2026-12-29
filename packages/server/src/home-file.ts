@@ -124,6 +124,7 @@ const SAVED: Readonly<Record<string, string>> = {
   'lead/presence.json': 'The Lead’s brief settings',
   'lead/memory-store.json': 'What the Lead remembers',
   'lead/work.json': 'The Lead’s work',
+  'lead/waiting.json': 'Messages waiting for the Lead',
 }
 const BY_NAME = new Map(Object.entries(SAVED).map(([file, what]) => [basename(file), what]))
 

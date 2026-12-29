@@ -330,7 +330,7 @@ export const turnMethods = {
       }
     })()
     if (!live || expired()) return { outcome: 'expired' }
-    await live.respondToApproval(approvalId, params.decision)
+    await live.respondToApproval(approvalId, params.decision, { person: true })
     return null
   },
 } satisfies MethodsUnder<'turn/' | 'tasks/' | 'approval/'>

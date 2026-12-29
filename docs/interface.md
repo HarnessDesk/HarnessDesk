@@ -4817,7 +4817,8 @@ composer as a session. Its name occupies the session title slot; the top bar
 carries the rail toggle and the settings glyph, titled Lead settings, which opens
 Settings › Lead. There is no body heading. A single LeadAvatar slot shows the chosen name's artwork and expression.
 An empty conversation is one LeadGreeting: the face, "Hi, I'm Dex" (or Lex), and
-"Tell me what you want done." Until settings arrive the name reads Lead, the disc is
+"Tell me what you want done. I put your agents on it and tell you how it went."
+Until its name is chosen it asks **Call me** Dex or Lex there, and after that at the head of the thread. Until settings arrive the name reads Lead, the disc is
 empty and the greeting says "Hi there". With no folder open the host has no Lead
 journal yet, so the page shows the name a journal starts with, Dex: the greeting
 says the Lead works inside one project folder and offers **Open folder…**, the
@@ -4829,7 +4830,14 @@ on the page. A phone says the same sentence without the button. While it stands
 there is no Resume, a message that is sent stays in the box, and no model is
 asked anything; once the folder is open a reply it interrupted goes on. The
 composer says Message Dex… or Message Lex…; Enter sends, Shift+Enter adds a
-line, and Send waits for the host's in-flight request. The Lead remains a
+line. A message sent while it works waits above the composer, as in a
+conversation: it can be edited, moved, removed or sent now, and goes when the
+Lead is done. Send now stops the reply under way first, and is off while an
+agreed goal is at work. A Stop, a quit, a reply that ends without an answer, or
+another agent or account under the Lead holds what waits, with the reason, until
+**Continue** or **Send now**. So does a question of the Lead's; an answer typed
+then goes first and lets the others follow. A phone or a
+browser is still told to wait. The Lead remains a
 host-owned thread, never a Session.
 
 The Lead page has the session's right rail while there is work in hand, and no rail and no toggle otherwise. It is one

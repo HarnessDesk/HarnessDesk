@@ -911,6 +911,27 @@ const runPrompt = async (id, params) => {
     return reply(id, { stopReason: 'end_turn' })
   }
 
+  // An edit and a command, both waiting for a yes. Once the edit is answered the command is dropped, as an agent that
+  // runs a group of steps does when one of them is refused; 'later' drops it only after the agent has gone on.
+  if (text.includes('an edit beside a command')) {
+    const options = [{ optionId: 'yes', name: 'Allow once', kind: 'allow_once' }, { optionId: 'no', name: 'Reject', kind: 'reject_once' }]
+    const ask = (toolCallId, title, kind, rawInput) => {
+      update(state.id, { sessionUpdate: 'tool_call', toolCallId, title, kind, status: 'pending', rawInput })
+      return request('session/request_permission', { sessionId: state.id, toolCall: { toolCallId, title, kind, rawInput }, options })
+    }
+    const edit = ask('tc-edit', 'Edit notes.md', 'edit', { file_path: 'notes.md' })
+    void ask('tc-beside', 'npm test', 'execute', { command: 'npm test' }).catch(() => {})
+    const { outcome } = await edit
+    const refused = outcome.optionId === 'no'
+    update(state.id, { sessionUpdate: 'tool_call_update', toolCallId: 'tc-edit', status: refused ? 'failed' : 'completed' })
+    if (text.includes('left open')) return reply(id, { stopReason: 'end_turn' })
+    if (text.includes('later')) say('going on.')
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    update(state.id, { sessionUpdate: 'tool_call_update', toolCallId: 'tc-beside', status: 'failed', rawOutput: 'The tool use was cancelled.' })
+    say('left as it is.')
+    return reply(id, { stopReason: 'end_turn' })
+  }
+
   // A shell call that reports its result while the turn is being cancelled.
   if (text.startsWith('runheld ')) {
     const variant = text.split(' ').at(-1)

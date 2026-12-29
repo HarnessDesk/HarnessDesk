@@ -36,6 +36,7 @@ import { LeadPrFollow, type LeadPrFollowOptions } from './lead/pr-follow.js'
 import { leadPublicationPorts } from './lead/pr-publication.js'
 import { LeadPersonActions } from './lead/person-actions.js'
 import { LeadChatWatches } from './lead/chat-watches.js'
+import { LeadWaitingMessages } from './lead/waiting.js'
 import { leadChatCandidates, readLeadChatLimits } from './lead/chat-candidates.js'
 import type { FlowStoppedVia, RateLimits, WrapChoices } from '@harnessdesk/protocol'
 import { LeadChats, LeadChatBusyError } from './lead/chats.js'
@@ -6563,7 +6564,11 @@ export class Host {
       deskNow: async () => [leadClockLine(Date.now()),
         leadWorkCards(this.#withLeadAsk(await work.board()), Date.now()) ?? '<work-ledger>\nNo open work, no reminders and nothing stopped in the last day.\n</work-ledger>'].join('\n'),
     }).catch(() => {})
-    this.#leadControls = new LeadControls({ journal,
+    // A list that cannot be read stays where it is: the Lead works without one, and says it is busy as before.
+    let waiting: LeadWaitingMessages | undefined
+    try { waiting = LeadWaitingMessages.open(join(this.#state.directory, 'lead', 'waiting.json'), id => journal.state.sends.some(send => send.key === id)) }
+    catch { this.#logger.warn('The messages waiting for the Lead could not be read.') }
+    this.#leadControls = new LeadControls({ journal, ...(waiting ? { waiting } : {}),
       readWorkContext: async turn => {
         const expiry = presence.takeExpiryNote(turn.proactive)
         // The person's own message under a goal whose time ran out is answered, and told so.
@@ -9559,13 +9564,15 @@ export class Host {
         const answered = await this.leadPresence.beforeSend(params.device, params.text, params.ask)
         try {
           const receipt = await (await this.#leadWindow()).send(params, undefined, undefined, undefined, still)
-          if (answered) await answered(true, receipt.messageId).catch(() => {})
+          // What waits is not in the thread yet, so it has answered nothing.
+          if (answered) await answered(!receipt.waiting, receipt.messageId).catch(() => {})
           return receipt
         } catch (error) {
           if (answered) await answered(false).catch(() => {})
           throw gone ?? error
         }
       },
+      leadThreadWaiting: async params => (await this.#leadWindow()).changeWaiting(params),
       leadApprovalRevoke: async params => (await this.#leadWindow()).revokeApproval(params),
       leadActionPerform: async params => (await this.#leadWindow()).perform(params),
       leadCardDecide: async (params) => (await this.#leadWindow()).decide(params),
@@ -17764,6 +17771,8 @@ export class Host {
       if (this.#usage?.asked(runtime)) void this.#usage.forgetHistory(runtime)
       // A sign-in change can lift the limit a card asks about; a background refresh of observations cannot (#2377).
       if (!event.background && !this.#disposed) void this.#carryOn.accountChanged(String(runtime)).catch(() => {})
+      const lead = this.#leadManagerOpen?.transport
+      if (!event.background && !this.#disposed && (lead?.agent ?? lead?.opening) === String(runtime)) void this.#leadControls?.accountChanged().catch(() => {})
     }
     if (event.type === 'account/loginCompleted' && event.success) this.#accountReads.get(runtime)?.authCompleted()
     if (event.type === 'account/changed') this.#rememberRefusal(runtime)
@@ -18140,7 +18149,8 @@ export class Host {
       if (denied) this.#team.noteDenial(runtime, String(event.sessionId))
     }
     // A scoped notice survives the turn summary and is visible even with work folded.
-    if (event.type === 'approval/resolved' && event.resolution.outcome === 'expired') {
+    // A request dropped beside one the person declined did not run out: its own step says why it was not run.
+    if (event.type === 'approval/resolved' && event.resolution.outcome === 'expired' && !event.resolution.besideDecline) {
       const pending = this.registry.get(runtime, event.sessionId)?.approvals.get(String(event.approvalId))
       if (pending) this.#onEvent(runtime, {
         type: 'notice', class: 'conversation', level: 'warning', sessionId: event.sessionId,
