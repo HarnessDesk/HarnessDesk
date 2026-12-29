@@ -1573,6 +1573,12 @@ export interface AgentSession {
   readonly id: SessionId
   readonly runtime: RuntimeId
   settings(): SessionSettings
+  /**
+   * True only when `caller` is what the process answering was itself handed, and its model has asked
+   * for no tool since that program started, so nothing the model did can have run the caller's command.
+   * A caller left from an earlier process is false, and so is an agent that cannot say.
+   */
+  beforeFirstTool?(caller: string): Promise<boolean>
   /** Reserve history identities retained by the host but possibly omitted by a replay. */
   reserveTurnIds?(ids: readonly TurnId[]): void
   /**

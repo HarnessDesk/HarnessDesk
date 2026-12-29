@@ -29,8 +29,6 @@ const refusedBy = (guard: LeadRequestGuard) => Object.assign(new Error('lead-pro
  */
 export type LeadRequestStage = 'before-send' | 'transport' | 'provider'
 export interface LeadRequestFailed { readonly requestId: string; readonly stage: LeadRequestStage; readonly reason: string; readonly spent: 'nothing' | 'unknown'; readonly status?: number }
-/** How many tries, over at least how long, before a keystore that keeps refusing a key is read as a key to enter again. */
-export const LEAD_KEY_LOCKED_TRIES = 3, LEAD_KEY_LOCKED_MS = 60_000
 /** A provider send that failed for a cause this host can name. The message stays the one bare code a caller may see. */
 const sendFailed = (code: string) => Object.assign(new Error('lead-provider-failed'), { leadFailure: code })
 /** Causes that stop a send before the transport without touching its reservation: the child settles it at zero. */
@@ -156,28 +154,6 @@ export class LeadService {
   get rateLimit(): LeadRateLimitFacts | null { return this.#rateLimit }
   #requestFailed(failure: LeadRequestFailed): void {
     try { this.options.onRequestFailed?.(failure) } catch { /* A log never owns the request. */ }
-  }
-  /**
-   * Tries that met a keystore that would not release a key this process has never read: how many, and when the first
-   * was. One failure says nothing (a locked keystore after sleep throws once and then works), so the person is told to
-   * unlock and try again. Three tries over a minute or more, each the person's own send or Resume or a request made
-   * for them, are a keystore that will not give this key up: only then is the key called unreadable and entering it
-   * again offered. A read of the window never counts, and any success, or a new key, starts over.
-   */
-  #keyLocked: { readonly attempts: number; readonly firstAt: number } | null = null
-  #keyLockedAttempt(): void {
-    const now = (this.options.now ?? Date.now)()
-    this.#keyLocked = this.#keyLocked ? { attempts: this.#keyLocked.attempts + 1, firstAt: this.#keyLocked.firstAt } : { attempts: 1, firstAt: now }
-  }
-  /** The stored key's standing as every caller here reads it, with a keystore that keeps failing read as unreadable. */
-  async #keyStatus(attempt: boolean) {
-    const status = await this.options.broker.leadStatus('anthropic')
-    if (!status.locked) { this.#keyLocked = null; return status }
-    if (attempt) this.#keyLockedAttempt()
-    const tried = this.#keyLocked
-    if (!tried || tried.attempts < LEAD_KEY_LOCKED_TRIES || (this.options.now ?? Date.now)() - tried.firstAt < LEAD_KEY_LOCKED_MS) return status
-    const { locked: _locked, ...rest } = status
-    return { ...rest, readable: false }
   }
   get requestInFlight(): boolean { return this.#requestInFlight }
   /** Host dispatches, including accepted queued work, must observe lifecycle revocation immediately. */
@@ -344,8 +320,6 @@ export class LeadService {
           try { key = agent?.standIn ?? await options.broker.resolveLead('anthropic') }
           catch (error) {
             const problem = leadKeyProblem(error)
-            // A request made and stopped by the keystore is one of the tries that decide whether the key is called unreadable.
-            if (problem === 'locked') this.#keyLockedAttempt()
             throw sendFailed(problem ? `lead-key-${problem}` : 'lead-key-unavailable')
           }
           this.#assertOpen()
@@ -628,7 +602,7 @@ export class LeadService {
         // release the key just now is different: the key may be in use, so nothing is shown unchecked, and the
         // refusal says to unlock and try again.
         // On an agent the key is not in use, so one that cannot be read now holds nothing up. One that can is still kept out.
-        const status = await this.#keyStatus(false)
+        const status = await this.options.broker.leadStatus('anthropic')
         if (status.locked && !onAgent) throw publicRefusal('lead-key-locked')
         key = !status.configured || status.locked || status.readable === false ? null
           : await this.options.broker.resolveLead('anthropic').catch(error => { if (onAgent) return null; throw error })
@@ -650,13 +624,14 @@ export class LeadService {
     if (!this.#runtimeReported) { this.#runtimeReported = true; this.options.onRuntimeUnavailable?.(choice.reason) }
     return choice.reason
   }
-  /** `attempt`: the person is sending or resuming, which counts toward calling a keystore that keeps failing unreadable. */
-  async status(provider: 'anthropic', attempt = false): Promise<LeadServiceStatus> {
+  /** `pressed`: the person is sending or resuming, so a slow keystore is waited for, unless an agent runs the Lead and the key is not in use. */
+  async status(provider: 'anthropic', pressed = false): Promise<LeadServiceStatus> {
+    const onAgent = await this.options.agents?.active() ?? false
     // Disabled owners can serve window reads and receipts without a child.
-    const status: Awaited<ReturnType<CredentialBroker['leadStatus']>> = await this.#keyStatus(attempt)
+    const status: Awaited<ReturnType<CredentialBroker['leadStatus']>> = await this.options.broker.leadStatus('anthropic', pressed && !onAgent)
     const reason = this.#enabled ? await this.#runtimeUnavailable() : null
     // On an agent there is no key to miss: a reader that knows only about keys sees nothing wrong with one.
-    const agent = await this.options.agents?.active() ? await this.options.agents!.standing() : null
+    const agent = onAgent ? await this.options.agents!.standing() : null
     return { ...(agent ? { configured: true, protection: status.protection, readable: true, agent } : status), ...(reason === null ? {} : { unavailable: 'runtime' as const, unavailableReason: reason.slice(0, LEAD_LIMITS.unavailableReasonChars) }) }
   }
   setEnabled(enabled: boolean): Promise<void> {
@@ -697,7 +672,6 @@ export class LeadService {
         finally { await this.#release() }
         // A child that could not start for want of a readable key made no request: the caller is told which, by name.
         const problem = leadKeyProblem(error)
-        if (problem === 'locked') this.#keyLockedAttempt()
         throw problem ? publicRefusal(`lead-key-${problem}`) : error
       }
     })
@@ -716,7 +690,7 @@ export class LeadService {
   }
   #changeBrain(reason: 'lead-key-changed' | 'lead-agent-changed', write: () => Promise<unknown>, deleting = false): Promise<void> {
     if (this.#closed) return Promise.reject(new Error('lead-closed'))
-    this.#publicProjection = null; this.#lastExit = null; this.#rateLimit = null; this.#keyLocked = null
+    this.#publicProjection = null; this.#lastExit = null; this.#rateLimit = null
     ++this.#generation; ++this.#changingKeys
     return this.#queue(async () => {
       // A Lead with no request out and no plan at work is interrupted by nothing, so it is not shown stopped.

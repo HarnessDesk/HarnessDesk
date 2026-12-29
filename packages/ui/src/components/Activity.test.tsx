@@ -32,6 +32,17 @@ const ROWS: readonly AuditRow[] = [
   { at: noon - DAY, runtime: 'codex', sessionId: 's2', kind: 'turn/completed' },
 ]
 
+it('says a refused credential read in words, not by the record’s own kind', async () => {
+  const snapshot = emptySnapshot()
+  const refused: AuditRow = { at: noon, runtime: 'codex', sessionId: 's1', kind: 'git/refused', name: 'gh auth token', detail: 'No forge credentials are handed out.' }
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, loadAudit: async () => [refused] } as unknown as AppStore
+  await act(async () => root.render(<StoreProvider store={store}>
+    <Activity query="" onFoot={() => {}} />
+  </StoreProvider>))
+  expect(container.textContent).toContain('Refused gh auth token — No forge credentials are handed out.')
+  expect(container.textContent).not.toContain('git/refused')
+})
+
 it('leaves empty audit counts and the workspace name out of the footer', async () => {
   const snapshot = { ...emptySnapshot(), workspace: { name: 'Sample workspace' } } as unknown as ReturnType<typeof emptySnapshot>
   const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, loadAudit: async () => [] } as unknown as AppStore

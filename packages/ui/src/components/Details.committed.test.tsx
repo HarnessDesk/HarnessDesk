@@ -53,9 +53,10 @@ interface Rig {
   readonly turnDiff?: string
   readonly teamReview?: boolean
   readonly linked?: boolean
+  readonly branchDiff?: string
 }
 
-const rig = async ({ base = BASE, files = [], ancestor = true, diffFails = false, branch = 'harnessdesk/readme', folder = '/work/wt', treeDiff = '', turnDiff, teamReview = false, linked = false }: Rig = {}) => {
+const rig = async ({ base = BASE, files = [], ancestor = true, diffFails = false, branch = 'harnessdesk/readme', folder = '/work/wt', treeDiff = '', turnDiff, teamReview = false, linked = false, branchDiff = BRANCH_DIFF }: Rig = {}) => {
   const session = { runtime: 'fixture', id: 'worktree', cwd: folder, status: { type: 'idle' }, turns: [{ id: turnId('t1'), status: 'completed', items: [], diff: turnDiff }] } as unknown as Session
   const team = { id: 'team', members: [KEY], root: '/work', intents: [] } as unknown as TeamState
   const snapshot = { ...emptySnapshot(), activeSessionKey: KEY, teams: new Map([[team.id, team]]), sessions: new Map([[KEY, session]]), workspace: { path: folder, name: 'wt', lastOpenedAt: 1 } } as AppSnapshot
@@ -70,7 +71,7 @@ const rig = async ({ base = BASE, files = [], ancestor = true, diffFails = false
     if (method === 'git/isAncestor') return { ancestor }
     if (method === 'git/diffRange') {
       if (diffFails) throw new Error('Could not diff: object not found')
-      return { diff: params.from === BASE && params.to === HEAD ? BRANCH_DIFF : '' }
+      return { diff: params.from === BASE && params.to === HEAD ? branchDiff : '' }
     }
     return { diff: treeDiff }
   })
@@ -180,6 +181,51 @@ it('keeps the scope in view on Review: the committed heading, then its file (ken
   // so the file never reads as this turn's own edit.
   expect(scrolled[0]?.textContent).toBe('Committed since this conversation started · 1')
   expect(scrolled[1]?.textContent).toContain('README.md')
+})
+
+const fileDiff = (path: string, line: string): string => `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n-before\n+${line}\n`
+const openedRows = (): number => [...host.querySelectorAll('button')].filter(one => one.textContent === 'Revise…').length
+
+it('opens every file of a commit on Review, though one is edited again since and the turn has a patch of its own', async () => {
+  await rig({
+    branchDiff: ['a.ts', 'b.ts', 'c.ts'].map(path => fileDiff(path, `committed ${path}`)).join(''),
+    turnDiff: fileDiff('a.ts', 'committed a.ts'),
+    files: [{ path: 'a.ts', status: 'modified', staged: false }],
+    treeDiff: fileDiff('a.ts', 'edited again'),
+  })
+  const scrolled: Element[] = []
+  const original = Element.prototype.scrollIntoView
+  Element.prototype.scrollIntoView = function (this: Element) { scrolled.push(this) }
+  try {
+    await act(async () => requestChangesReveal(KEY, ['a.ts', 'b.ts', 'c.ts'], true))
+  } finally { Element.prototype.scrollIntoView = original }
+  expect(scrolled[0]?.textContent).toBe('Committed since this conversation started · 3')
+  expect(openedRows()).toBe(3)
+  // Stage belongs to the tree: the later edit of a.ts is not what Review opened.
+  expect(button('Stage')).toBeUndefined()
+  // One of several closes by itself.
+  await act(async () => host.querySelector<HTMLElement>('[title="b.ts"]')!.click())
+  expect(openedRows()).toBe(2)
+})
+
+it("never opens another linked repository's file of the same name for a commit it does not hold", async () => {
+  await rig({ linked: true, files: [{ path: 'README.md', status: 'modified', staged: false }], treeDiff: BRANCH_DIFF })
+  await act(async () => requestChangesReveal(KEY, ['README.md'], true))
+  expect(openedRows()).toBe(0)
+  expect(host.querySelector('[role="status"]')?.textContent).toContain('no patch is available')
+})
+
+it('lists the files of a very large commit on Review without opening every one', async () => {
+  const paths = Array.from({ length: 60 }, (_, at) => `gen/${at}.ts`)
+  await rig({ branchDiff: paths.map(path => fileDiff(path, 'x')).join('') })
+  const scrolled: Element[] = []
+  const original = Element.prototype.scrollIntoView
+  Element.prototype.scrollIntoView = function (this: Element) { scrolled.push(this) }
+  try {
+    await act(async () => requestChangesReveal(KEY, paths, true))
+  } finally { Element.prototype.scrollIntoView = original }
+  expect(scrolled[0]?.textContent).toBe('Committed since this conversation started · 60')
+  expect(openedRows()).toBe(0)
 })
 
 it('labels the working-tree total when opened from a turn that touched fewer files', async () => {

@@ -213,3 +213,42 @@ test('a signal while the question is on screen does not wait on it', async () =>
   await settled()
   assert.equal(log.disposals, 1)
 })
+
+test('every quit but an install’s own is told, and one the person says no to is told again', async () => {
+  for (const [name, options, expected] of [
+    ['Cancel', { working: () => 1, ask: async () => 1 }, 2],
+    ['Quit', { working: () => 1, ask: async () => 0 }, 1],
+    ['nothing working', { working: () => 0, ask: async () => assert.fail('nothing to ask') }, 1],
+    ['the install’s own', { working: () => 1, ask: async () => assert.fail('asks nothing'), installing: () => true }, 0],
+  ]) {
+    const app = new EventEmitter()
+    let told = 0
+    app.quit = () => {}
+    attachQuitConfirmation(app, { ...options, onStay: () => { told += 1 } })
+    app.emit('before-quit', { preventDefault() {} })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    assert.equal(told, expected, name)
+  }
+})
+
+test('before a restart the quit question is asked over chats at work, and its answer told', async () => {
+  const make = (options) => attachQuitConfirmation(new EventEmitter(), { working: () => 2, ...options })
+  for (const [response, goes] of [[0, true], [1, false]]) {
+    const prompts = []
+    const confirmation = make({ ask: async (prompt) => { prompts.push(prompt); return response } })
+    assert.equal(await confirmation.askToRestart(), goes)
+    assert.deepEqual(prompts, [{ ...quitPrompt(2), buttons: ['Restart to Update', 'Cancel'] }])
+    assert.equal(confirmation.asking(), false)
+  }
+  assert.equal(make({ working: () => 0, ask: () => assert.fail('nothing to ask') }).askToRestart(), true)
+})
+
+test('a restart question that fails leaves nothing standing, and nothing restarts', async () => {
+  for (const ask of [() => { throw new Error('synthetic') }, () => Promise.reject(new Error('synthetic'))]) {
+    const confirmation = attachQuitConfirmation(new EventEmitter(), { working: () => 1, ask })
+    const answer = confirmation.askToRestart()
+    assert.equal(confirmation.askToRestart(), false, 'one question at a time')
+    await assert.rejects(answer, /synthetic/)
+    assert.equal(confirmation.asking(), false)
+  }
+})

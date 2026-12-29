@@ -35,6 +35,8 @@ import {
   stateWords,
   wordList,
 } from '../lib/agents'
+import { agentDefault, defaultNamed, defaultsFolder, isDefaultModel, leavesEffortToAgent, startKey } from '../lib/agent-default'
+import { useAskAgentStart } from '../lib/use-agent-start'
 import { relativeTo, shortPath } from '../lib/paths'
 import { ceilingTitle, flagWords, runtimeHolds } from '../lib/ceilings'
 import { useSnapshot, useStore } from '../state/context'
@@ -777,6 +779,7 @@ const AddSeatDialog = ({
   const [thinkingSet, setThinkingSet] = useState(false)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
+  const missingRuntime = !snapshot.runtimes.some(one => one.id === runtime)
 
   useEffect(() => {
     if (!runtime) return
@@ -798,13 +801,21 @@ const AddSeatDialog = ({
     }
   }, [runtime, store, initial, mode])
 
+  // A seat that names its model asks nothing, as in New Team (#2524).
+  const folder = defaultsFolder(snapshot, null)
+  useAskAgentStart(runtime as RuntimeId, folder, !model && !missingRuntime)
+  const byDefault = models ? agentDefault(snapshot.startModels?.[startKey(runtime, folder)], models) : null
   // Its efforts and its switch are the chosen model's — or, for its default, the model it defaults to.
-  const shape = models?.find((one) => (model ? one.id === model : one.isDefault)) ?? null
+  const shape = models?.find((one) => one.id === (model || byDefault?.model)) ?? null
+  const defaultModel = byDefault?.model ? models?.find((one) => one.id === byDefault.model)?.displayName ?? byDefault.model : null
+  const defaultEffort = !model || isDefaultModel(byDefault, model, (models ?? []).map((one) => ({ value: one.id, aliasOf: one.aliasOf })))
+    ? byDefault?.effortLabel : null
   const unknownModel = models !== null && Boolean(model) && !models.some(one => one.id === model)
-  const unknownEffort = Boolean(effort && shape && !shape.reasoningLevels.some(one => one.id === effort))
+  // The agent's own "Default" effort picks no level: the list's first row, and never an unavailable one.
+  const pickedEffort = leavesEffortToAgent(effort) ? '' : effort
+  const unknownEffort = Boolean(pickedEffort && shape && !shape.reasoningLevels.some(one => one.id === effort))
   const unreadable = !snapshot.seating || snapshot.seating.problems.some(one => one.id === null)
   const full = mode === 'primary' ? (compared?.length ?? 0) > SEAT_PREFERENCE_LIMIT : (compared?.length ?? 0) >= SEAT_PREFERENCE_LIMIT
-  const missingRuntime = !snapshot.runtimes.some(one => one.id === runtime)
 
   const add = async (): Promise<void> => {
     setBusy(true)
@@ -868,7 +879,7 @@ const AddSeatDialog = ({
               setThinkingSet(false)
             }}
           >
-            <option value="">Its default</option>
+            <option value="">{defaultNamed(defaultModel)}</option>
             {unknownModel && <option value={model} disabled>{model} · unavailable</option>}
             {(models ?? []).map((one) => (
               <option key={one.id} value={one.id}>
@@ -881,10 +892,10 @@ const AddSeatDialog = ({
       {shape && (shape.reasoningLevels.length > 0 || effort) && (
         <Field label="Effort">
           {(control) => (
-            <NativeSelect {...control} value={effort} onChange={(event) => setEffort(event.target.value)}>
-              <option value="">Its default</option>
+            <NativeSelect {...control} value={pickedEffort} onChange={(event) => setEffort(event.target.value)}>
+              <option value="">{defaultNamed(defaultEffort)}</option>
               {unknownEffort && <option value={effort} disabled>{effort} · unavailable</option>}
-              {shape.reasoningLevels.map((level) => (
+              {shape.reasoningLevels.filter((level) => !leavesEffortToAgent(level.label)).map((level) => (
                 <option key={level.id} value={level.id}>
                   {level.label}
                 </option>

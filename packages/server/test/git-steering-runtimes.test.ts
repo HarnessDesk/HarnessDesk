@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, mkdirSync, writeFileSync, realpathSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, realpathSync, rmSync, readFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -22,7 +22,7 @@ const until = async (predicate: () => boolean | Promise<boolean>, message: strin
   const end = Date.now() + 10_000
   while (!await predicate()) { assert.ok(Date.now() < end, message); await new Promise(resolve => setTimeout(resolve, 10)) }
 }
-async function fixture(t: { after(fn: () => void | Promise<void>): void }, kind: 'codex' | 'acp' | 'cursor' | 'claude', off: boolean | 'project' = false, approve = false) {
+async function fixture(t: { after(fn: () => void | Promise<void>): void }, kind: 'codex' | 'acp' | 'cursor' | 'claude', off: boolean | 'project' = false, approve = false, claude: string | null = '2.1.332') {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'hd-steer-runtime-'))), cwd = join(home, 'checkout'), stateDir = join(home, 'state'), remote = join(home, 'remote.git')
   mkdirSync(stateDir); git(home, 'init', '-q', '-b', 'x', cwd); git(home, 'init', '-q', '--bare', remote)
   git(cwd, 'config', 'user.name', 'Jane Doe'); git(cwd, 'config', 'user.email', 'dev@example.com')
@@ -38,7 +38,7 @@ async function fixture(t: { after(fn: () => void | Promise<void>): void }, kind:
   const launch = async (root: string, caller: string) => { const env = await host.gitSteering.environment(root, caller); return env ? { ...env, HD_TOOLS_SOCKET: socket } : undefined }
   const claim = (caller: string, session: string) => { callers.set(caller, session) }
   const runtime: AgentRuntime = kind === 'codex' ? new CodexRuntime({ id: runtimeId('fixture'), binaryPath: codex, clientName: 'test', env: { HOME: home, CODEX_HOME: home, FAKE_CODEX_GIT_APPROVAL: '1' }, gitEnvironment: launch, onGitSession: claim }) : new AcpRuntime({ id: 'fixture', name: 'Fixture Agent', command: process.execPath, args: [kind === 'cursor' ? cursor : kind === 'claude' ? fileURLToPath(new URL('../../../claude-acp/dist/src/main.js', import.meta.url)) : peer],
-    env: { HOME: home, ...(kind === 'claude' ? { CLAUDE_CODE_EXECUTABLE: fileURLToPath(new URL('../../../claude-acp/test/fixtures/fake-claude.mjs', import.meta.url)), CLAUDE_CONFIG_DIR: join(home, 'claude'), CLAUDE_ACP_STATE_DIR: join(home, 'claude-state'), CLAUDECODE: '' } : {}), ...(kind === 'cursor' ? { CURSOR_ACP_COMMAND: cursorFake, CURSOR_ACP_STATE_DIR: join(home, 'cursor'), CURSOR_CONFIG_DIR: join(home, 'cursor-config') } : {}) }, gitEnvironment: launch, onGitSession: claim })
+    env: { HOME: home, ...(kind === 'claude' ? { CLAUDE_CODE_EXECUTABLE: fileURLToPath(new URL('../../../claude-acp/test/fixtures/fake-claude.mjs', import.meta.url)), CLAUDE_CONFIG_DIR: join(home, 'claude'), CLAUDE_ACP_STATE_DIR: join(home, 'claude-state'), CLAUDECODE: '', ...(claude ? { CLAUDE_ACP_CLI_VERSION: claude } : {}) } : {}), ...(kind === 'cursor' ? { CURSOR_ACP_COMMAND: cursorFake, CURSOR_ACP_STATE_DIR: join(home, 'cursor'), CURSOR_CONFIG_DIR: join(home, 'cursor-config') } : {}) }, gitEnvironment: launch, onGitSession: claim })
   host.register(runtime)
   const gateway = new ToolGateway(socket, { listTools: () => [], invokeByName: async () => ({ ok: false, error: 'unused' }), steerGit: (caller, params, signal) => {
     const id = caller && callers.get(caller)
@@ -150,3 +150,73 @@ test('Never leaves native git unchanged while a pinned outside push is still obs
   assert.equal(events.some(event => event.type === 'approval/requested' || event.type === 'notice' && event.message.includes('went around')), false)
   assert.equal(await f.host.call('git/record/attribute', { root: f.cwd, branch: 'x', sha: git(f.cwd, 'rev-parse', 'HEAD') }), 'outside')
 })
+
+type Fixture = Awaited<ReturnType<typeof fixture>>
+const TOKEN_READ = { binary: 'gh', args: ['auth', 'token', '--hostname', 'github.com'] }
+const tokenRows = (events: readonly unknown[]) => (events as { type: string; item?: { type: string; text?: string } }[])
+  .filter(event => event.type === 'item/completed' && event.item?.type === 'notice' && event.item.text?.startsWith('Refused · gh auth token'))
+/** The audit log's lines for refused credential reads, once there are `count` of them. */
+const audited = async (f: Fixture, count: number) => {
+  const path = join(f.home, 'state', 'audit.ndjson')
+  const read = () => existsSync(path) ? readFileSync(path, 'utf8').split('\n').filter(line => line.includes('"git/refused"')).map(line => JSON.parse(line) as Record<string, unknown>) : []
+  await until(() => read().length >= count, `${count} audit lines`)
+  return read()
+}
+
+for (const kind of ['codex', 'acp', 'cursor'] as const) test(`${kind}: a refused credential read is a row, as before, and an audit line`, { timeout: 30_000 }, async t => {
+  const f = await fixture(t, kind)
+  const events = await f.turn('git-steer-run ' + JSON.stringify(TOKEN_READ))
+  assert.equal(tokenRows(events).length, 1, JSON.stringify(events))
+  const [line] = await audited(f, 1)
+  assert.deepEqual({ ...line, at: 0 }, { at: 0, runtime: 'fixture', sessionId: String(f.session.id), cwd: f.cwd, kind: 'git/refused', name: 'gh auth token',
+    detail: 'HarnessDesk does not hand out forge credentials; use the pr_* tools for forge work.' })
+})
+
+test('claude: what its program asks before the model has used a tool is audited and not a row; afterwards it is both', { timeout: 30_000 }, async t => {
+  const f = await fixture(t, 'claude')
+  const ask = (more: object = {}) => f.turn('git-steer-run ' + JSON.stringify({ ...TOKEN_READ, ...more }))
+  const first = await ask()
+  assert.ok(JSON.stringify(first).includes('refused — HarnessDesk does not hand out forge credentials'), JSON.stringify(first))
+  assert.equal(tokenRows(first).length, 0, JSON.stringify(first))
+  await audited(f, 1)
+  // A script the model runs asks for it.
+  assert.equal(tokenRows(await ask({ tool: { tool_name: 'Bash', tool_input: { command: 'bash ./release.sh' } } })).length, 1)
+  assert.equal(tokenRows(await ask()).length, 1, 'once the model has asked for a tool, every later one is said')
+  const lines = await audited(f, 3)
+  assert.ok(lines.every(line => line['name'] === 'gh auth token'), JSON.stringify(lines))
+
+  // Opened again, the program starts anew.
+  const address = { runtime: runtimeId('fixture'), sessionId: f.session.id }
+  await f.host.call('session/close', address)
+  await f.host.call('session/resume', address)
+  assert.equal(tokenRows(await ask()).length, 0, 'quiet again after the conversation is opened again')
+  await audited(f, 4)
+})
+
+test('claude: where no hook of the desk is known to run, the row stays', { timeout: 30_000 }, async t => {
+  const f = await fixture(t, 'claude')
+  const events = await f.turn('git-steer-run ' + JSON.stringify({ ...TOKEN_READ, promptHooks: false }))
+  assert.equal(tokenRows(events).length, 1, JSON.stringify(events))
+})
+
+test('claude: a caller left from before the conversation was opened again is a row, and only the new process’s own is quiet', { timeout: 30_000 }, async t => {
+  const f = await fixture(t, 'claude')
+  const run = (request: object) => f.turn('git-steer-run ' + JSON.stringify(request))
+  // What a script the model starts is handed, and goes on holding.
+  const printed = await run({ binary: 'printenv', args: ['HD_GIT_CALLER'], tool: { tool_name: 'Bash', tool_input: { command: 'bash ./release.sh' } } })
+  const old = printed.flatMap(event => event.type === 'turn/completed' ? event.turn.items.flatMap(item => item.type === 'assistantMessage' ? [item.text.trim()] : []) : []).at(-1)!
+  assert.match(old, /^[0-9a-f-]{36}$/, JSON.stringify(printed))
+  const address = { runtime: runtimeId('fixture'), sessionId: f.session.id }
+  await f.host.call('session/close', address)
+  await f.host.call('session/resume', address)
+  assert.equal(tokenRows(await run(TOKEN_READ)).length, 0, 'the new process’s own read')
+  assert.equal(tokenRows(await run({ ...TOKEN_READ, env: { HD_GIT_CALLER: old } })).length, 1, 'the leftover’s read')
+})
+
+for (const [label, version] of [['older than the skill-shell hook', '2.1.331'], ['of unknown version', null]] as const) {
+  test(`claude: a Claude Code ${label} keeps the row, since its skill shell lines go unseen`, { timeout: 30_000 }, async t => {
+    const f = await fixture(t, 'claude', false, false, version)
+    const events = await f.turn('git-steer-run ' + JSON.stringify(TOKEN_READ))
+    assert.equal(tokenRows(events).length, 1, JSON.stringify(events))
+  })
+}

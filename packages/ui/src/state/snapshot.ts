@@ -492,6 +492,10 @@ export interface AppSnapshot {
   readonly carriedLevels: import('../lib/carried-levels').CarriedLevels
   /** The model each agent last said a project's new conversation starts on (`lib/last-models`). */
   readonly lastModels: import('../lib/last-models').LastModels
+  /** What each agent said it starts with when nobody chooses, by agent and folder; this window's only (`lib/agent-default`). */
+  readonly startModels: import('../lib/agent-default').StartModels
+  /** How often an agent's answers in `startModels` were forgotten, for an open menu or page to ask again. */
+  readonly startModelsForgotten: Readonly<Record<string, number>>
   /**
    * The kept levels the draft's controls show and the next conversation from
    * the composer starts on, or null. Derived on every change (`draftCarriedOf`).
@@ -1190,6 +1194,8 @@ const EMPTY: AppSnapshot = {
   draftApprovals: null,
   carriedLevels: {},
   lastModels: {},
+  startModels: {},
+  startModelsForgotten: {},
   draftCarried: null,
   teamsPrefs: { hidden: {} },
   hiddenModels: {},

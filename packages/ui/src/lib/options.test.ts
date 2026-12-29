@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest'
 
 import type { ConfigOption, SelectOption } from '@harnessdesk/protocol'
 
-import { defaultValues, levelWorthNaming, riskTone, summarise, withoutRepeatedNames, withoutSharedProvider } from './options'
+import { recommendedValues, levelWorthNaming, riskTone, summarise, withoutRepeatedNames, withoutSharedProvider } from './options'
 
 const select = (id: string, current: string, risk?: 'elevated' | 'high'): ConfigOption => ({
   type: 'select',
@@ -79,7 +79,7 @@ test('levelWorthNaming leaves a default level off the trigger', () => {
   expect(levelWorthNaming('High')).toBe(true)
 })
 
-test('withoutRepeatedNames folds an agent-marked default row into the row it runs', () => {
+test('withoutRepeatedNames folds an agent-marked recommended row into the row it runs', () => {
   const option = (currentValue: string): SelectOption => ({
     type: 'select',
     id: 'model',
@@ -94,9 +94,9 @@ test('withoutRepeatedNames folds an agent-marked default row into the row it run
   })
   expect(withoutRepeatedNames(option('default')).choices.map((choice) => choice.value)).toEqual(['default', 'haiku'])
   expect(withoutRepeatedNames(option('sonnet')).choices.map((choice) => choice.value)).toEqual(['sonnet', 'haiku'])
-  // On neither: the alias, so picking it follows the agent's default.
+  // On neither: the alias, so picking it follows the recommendation.
   expect(withoutRepeatedNames(option('haiku')).choices.map((choice) => choice.value)).toEqual(['default', 'haiku'])
-  expect([...defaultValues(option('haiku'))]).toEqual(['default', 'sonnet'])
+  expect([...recommendedValues(option('haiku').choices)]).toEqual(['default', 'sonnet'])
 })
 
 test('withoutRepeatedNames keeps two models that only share a name, both pickable', () => {
@@ -113,7 +113,7 @@ test('withoutRepeatedNames keeps two models that only share a name, both pickabl
     ],
   }
   expect(withoutRepeatedNames(option)).toBe(option)
-  expect(defaultValues(option).size).toBe(0)
+  expect(recommendedValues(option.choices).size).toBe(0)
   // A marker naming a row under another name is no pair either.
   const named = { ...option, choices: [{ value: 'a', label: 'Model X', aliasOf: 'c' }, ...option.choices.slice(1)] }
   expect(withoutRepeatedNames(named)).toBe(named)

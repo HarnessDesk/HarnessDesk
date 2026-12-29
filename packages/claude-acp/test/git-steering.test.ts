@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { withOptions } from '../src/bridge.js'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { createServer } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { gitSteeringHook, withOptions } from '../src/bridge.js'
+import { FirstToolWatch } from '../src/first-tool.js'
 
 test('SDK PreToolUse receives a model-readable steering denial at every ceiling; off adds nothing', async () => {
   for (const ceiling of ['read', 'edit', 'publish', 'merge']) for (const mode of ['ask', 'redirect', 'off']) {
@@ -21,4 +26,53 @@ test('final Claude steering hook passes ordinary local git commands', async () =
   const hooks = (result['claudeCode'] as { options: { hooks: { PreToolUse: { hooks: ((input: unknown) => Promise<unknown>)[] }[] } } }).options.hooks.PreToolUse
   const hook = hooks.at(-1)!.hooks[0]!
   for (const command of ['git rm f', 'git mv f g', 'git merge-base HEAD HEAD', 'git show-ref', 'git -c color.ui=never status']) assert.deepEqual(await hook({ tool_name: 'Bash', tool_input: { command } }), {}, command)
+})
+
+type Hooks = Record<string, { hooks: ((input: unknown) => Promise<unknown>)[] }[] | undefined>
+const steeredHooks = (watch?: FirstToolWatch, mode = 'ask', skillShell?: () => Promise<Record<string, never>>): Hooks => {
+  const result = withOptions({ claudeCode: { options: { env: { HD_GIT_STEER: mode } } } }, { ceiling: 'edit' }, new AbortController(), undefined, skillShell, watch)
+  return (result['claudeCode'] as { options: { hooks?: Hooks } }).options.hooks ?? {}
+}
+
+test('the model has asked for nothing only while the hooks are known to run and no tool has been about to', async () => {
+  for (const proof of ['SessionStart', 'UserPromptSubmit']) {
+    const watch = new FirstToolWatch(), hooks = steeredHooks(watch)
+    // Installed is not the same as running: an administrator can switch every hook off.
+    assert.equal(watch.beforeFirstTool, false)
+    assert.deepEqual(await hooks[proof]!.at(-1)!.hooks[0]!({}), {})
+    assert.equal(watch.beforeFirstTool, true, proof)
+    assert.deepEqual(await hooks['PreToolUse']!.at(-1)!.hooks[0]!({ tool_name: 'Read', tool_input: {} }), {})
+    assert.equal(watch.beforeFirstTool, false, proof)
+    await hooks[proof]!.at(-1)!.hooks[0]!({})
+    assert.equal(watch.beforeFirstTool, false, proof)
+  }
+})
+
+test('watching for the first tool adds no call before a tool, and nothing where steering is off', () => {
+  const calls = (hooks: Hooks) => (hooks['PreToolUse'] ?? []).flatMap(entry => entry.hooks).length
+  assert.equal(calls(steeredHooks(new FirstToolWatch())), calls(steeredHooks()))
+  assert.deepEqual(Object.keys(steeredHooks(new FirstToolWatch(), 'off')), [])
+})
+
+test("a skill's shell line counts as something asked for", async () => {
+  const watch = new FirstToolWatch(), hooks = steeredHooks(watch, 'ask', async () => ({}))
+  await hooks['UserPromptSubmit']!.at(-1)!.hooks[0]!({})
+  assert.deepEqual(await hooks['PreSkillShellCommand']!.at(-1)!.hooks[0]!({}), {})
+  assert.equal(watch.beforeFirstTool, false)
+})
+
+test('a credential read the model typed is denied as before, and the desk is told which one', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'hd-hook-')), socket = join(home, 's')
+  const heard: unknown[] = []
+  const server = createServer(connection => connection.on('data', data => {
+    heard.push((JSON.parse(String(data)) as { params: unknown }).params)
+    connection.write(JSON.stringify({ id: 1, result: { action: 'done' } }) + '\n')
+  }))
+  await new Promise<void>(resolve => server.listen(socket, resolve))
+  t.after(() => { server.close(); rmSync(home, { recursive: true, force: true }) })
+  const env = { HD_TOOLS_SOCKET: socket, HD_GIT_CALLER: 'token' }
+  const ask = async (command: string) => (await gitSteeringHook({ tool_name: 'Bash', tool_input: { command } }, env)) as { hookSpecificOutput?: { permissionDecision: string } }
+  assert.equal((await ask('gh auth token --hostname github.com not-a-token-123')).hookSpecificOutput?.permissionDecision, 'deny')
+  assert.equal((await ask('git push origin x')).hookSpecificOutput?.permissionDecision, 'deny')
+  assert.deepEqual(heard, [{ caller: 'token', modeOnly: true, credential: 'gh auth token' }, { caller: 'token', modeOnly: true }])
 })

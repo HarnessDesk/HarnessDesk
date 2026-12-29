@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util'
-import { preserveDeskContext, type AgentItem, type Session, type Turn } from '@harnessdesk/protocol'
+import { preserveDeskContext, splitContext, splitContextContent, type AgentItem, type Session, type Turn, type UserMessageItem } from '@harnessdesk/protocol'
 
 /** Canonical JSON retains array order and ignores object property order. */
 const canonical = (value: unknown): string => JSON.stringify(value, (_key, entry: unknown) => {
@@ -24,8 +24,28 @@ const plainReplayText = (item: AgentItem): string | undefined =>
   item.type === 'userMessage' && !item.context?.length && item.content.length === 1 && item.content[0]?.type === 'text' &&
   !item.content[0].spans?.length && !item.content[0].deskContext ? item.content[0].text : undefined
 
-/** A sent notice can come back as the same text in the agent's user channel. */
-export const isReplayOfNotice = (saved: AgentItem, replay: AgentItem): boolean => saved.type === 'notice' && plainReplayText(replay) === saved.text
+/** The same words, however they are spaced: a copy saved by an earlier version can hold a message with its spacing closed up. */
+const spaced = (text: string): string => text.replace(/\s+/g, ' ').trim()
+
+/**
+ * What a message is known by in both records: the words in it, without the
+ * context the desk or a plugin wrote around them. One record can hold that
+ * context as part of the text and the other as blocks beside it, or not at
+ * all. A message that is nothing but context is known by its blocks.
+ */
+export const messageWords = (item: UserMessageItem): string => wordsIn(splitContextContent(item.content), item.context)
+
+/** The words of a notice, as `messageWords` gives them for the message it can come back as. */
+export const noticeWords = (text: string): string => wordsIn(splitContext(text))
+
+const wordsIn = ({ text, injections }: ReturnType<typeof splitContext>, beside: UserMessageItem['context'] = []): string =>
+  spaced(text) || [...beside, ...injections].map(block => spaced(`${block.label}\n${block.text}`)).join('\n')
+
+/** A sent notice can come back as the same words in the agent's user channel. */
+export const isReplayOfNotice = (saved: AgentItem, replay: AgentItem): boolean =>
+  saved.type === 'notice' && replay.type === 'userMessage' && replay.content.length > 0 &&
+  replay.content.every(part => part.type === 'text' && !part.spans?.length && !part.deskContext) &&
+  messageWords(replay) === noticeWords(saved.text)
 
 const promptKey = (text: string): string => canonical({ type: 'userMessage', content: [{ type: 'text', text }] })
 const differenceKey = (item: AgentItem): string => {
@@ -48,7 +68,11 @@ export function replayDifferences(desk: readonly Turn[], replay: readonly Turn[]
   }
   // Match actual person messages first, then look for echoed desk notices.
   for (const item of saved.filter(item => !take(differenceKey(item)))) {
-    if (item.type === 'notice' && take(promptKey(item.text))) continue
+    if (item.type === 'notice') {
+      if (take(promptKey(item.text))) continue
+      const echo = keyed.find(one => (byContent.get(one.key) ?? 0) > 0 && isReplayOfNotice(item, one.item))
+      if (echo && take(echo.key)) continue
+    }
     deskItems[item.type] = (deskItems[item.type] ?? 0) + 1
   }
   for (const { item, key } of keyed) if (take(key)) replayItems[item.type] = (replayItems[item.type] ?? 0) + 1

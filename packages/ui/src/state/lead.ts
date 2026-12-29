@@ -86,9 +86,10 @@ export const createLeadState = (source: LeadTransport, available: () => boolean)
     if (projection.revision < state.revision || projection.revision === state.revision && 'error' in projection) return
     if (projection.revision === state.revision && !state.error && !('error' in projection)) {
       // Worker approvals are live host relays. Their cards may change while
-      // the journal revision used by settings and Resume stays unchanged.
+      // the journal revision used by settings and Resume stays unchanged. So
+      // may what a wait is shown as, once more is known of the stored key.
       const approvals = (thread: LeadThread | null) => thread?.cards.filter(card => card.type === 'waiting' && card.kind === 'worker-approval') ?? []
-      if (projection.canStop === state.canStop && projection.recordedStepInFlight === state.recordedStepInFlight && JSON.stringify(projection.activity) === JSON.stringify(state.activity) && projection.requestInFlight === state.requestInFlight && projection.stage === state.stage && projection.stageReason === state.stageReason && JSON.stringify(approvals(projection.thread)) === JSON.stringify(approvals(state.thread)) && JSON.stringify(projection.personActions ?? []) === JSON.stringify(state.personActions)) return
+      if (projection.canStop === state.canStop && projection.recordedStepInFlight === state.recordedStepInFlight && JSON.stringify(projection.activity) === JSON.stringify(state.activity) && projection.requestInFlight === state.requestInFlight && projection.stage === state.stage && projection.stageReason === state.stageReason && projection.waitReason === state.waitReason && projection.wayOut === state.wayOut && projection.settings.key.unreadable === state.settings?.key.unreadable && JSON.stringify(approvals(projection.thread)) === JSON.stringify(approvals(state.thread)) && JSON.stringify(projection.personActions ?? []) === JSON.stringify(state.personActions)) return
     }
     state = 'error' in projection
       ? { ...state, revision: projection.revision, canStop: undefined, wayOut: null, error: projection.error }

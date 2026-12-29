@@ -522,7 +522,7 @@ const showMessage = async (request) => {
   const shown = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined
   // On macOS a parentless message box blocks and cannot be aborted. A tray
   // quit may have no desk window, so use a transparent native sheet parent.
-  const owner = request.signal && process.platform === 'darwin' && (!shown?.isVisible() || shown.isMinimized())
+  const owner = request.signal && !request.inPlace && process.platform === 'darwin' && (!shown?.isVisible() || shown.isMinimized())
     ? new BaseWindow({
       width: 1, height: 1, center: true, show: false, frame: false,
       transparent: true, backgroundColor: '#00000000', hasShadow: false, skipTaskbar: true,
@@ -812,6 +812,9 @@ const startAppUpdates = () => {
     platform: process.platform,
     version: app.getVersion(),
     line: updateLine.get,
+    native: process.platform === 'darwin' ? nativeUpdater : null,
+    quitting: () => ['deciding', 'closing', 'abandoning', 'exiting'].includes(quitController.state),
+    confirmRestart: () => quitConfirmation.askToRestart(),
     // Chromium's network, as the updater uses: it follows the system's proxy, which Node's does not.
     fetch: (url, options) => net.fetch(url, { ...options, signal: AbortSignal.timeout(20_000) }),
     onMenu: (item) => {
@@ -1195,6 +1198,7 @@ const quitConfirmation = attachQuitConfirmation(app, {
   env: process.env,
   ask: showMessage,
   installing: () => appUpdates?.installing() === true,
+  onStay: () => appUpdates?.stay(),
   // With "Keep agents running after HarnessDesk quits" on, this quit stops no
   // agent (`quitPlan` below decides the same way), only what a window is starting.
   finishesInBackground: async () => (await planQuit()) === 'finish',
