@@ -1634,7 +1634,7 @@ packages and build output where the computer found no file of your own are said 
 built again, except for files you put there yourself: it does not look deep into
 `node_modules/`.
 Any other folder (`uploads/`), and a file of your own inside build output
-(`dist/notes.txt`), is named as not in git. When the computer cannot tell within two seconds,
+(`notes.txt` in `dist`), is named as not in git. When the computer cannot tell within two seconds,
 nothing is said to be built again. The same holds for **Remove worktree** and
 **Discard worktree**.
 It waits while a conversation in the worktree is still working, asked again right before the folder goes. Uncommitted work stops it: the dialog lists the files and offers to ask the agent to commit them.
