@@ -56,6 +56,7 @@ test('background work is named, and not said to be continued', () => {
   const goesOn = 'Quitting stops it. You can continue it when HarnessDesk opens again, but a message still being sent may be lost.'
   assert.deepEqual(words(2, 0, true, server), ['A conversation is still working.', `${goesOn} “npm run dev” will not go on.`])
   assert.deepEqual(words(1, 0, true, { ...server, chats: 0 }), ['A conversation is still working.', `${goesOn} “npm run dev” will not go on.`], 'one chat with both')
+  assert.deepEqual(words(3, 1, true, server), ['2 conversations are still working.', 'Quitting stops them. You can continue them when HarnessDesk opens again, but a message still being sent may be lost. The first message of a new chat will be in the Inbox. “npm run dev” will not go on.'])
   assert.deepEqual(words(2, 1, true, server), ['A new chat is still starting.', 'Quitting stops it. Its message will be in the Inbox when HarnessDesk opens again. “npm run dev” will not go on.'])
 })
 

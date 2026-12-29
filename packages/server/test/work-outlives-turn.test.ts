@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -252,6 +253,13 @@ test('work that a quit ended reads as stopped after the next start', async t => 
     await client.call('turn/send', { runtime: 'outlives', sessionId: id, input: [{ type: 'text', text }] })
     await until(() => client.events.filter(event => event.type === 'turn/completed').length > index)
   }
+  // Beside it, a message waits for its time and a new chat starts: the question counts the chat, and what it says of each holds.
+  await client.call('turn/queue', { runtime: 'outlives', sessionId: id, input: [{ type: 'text', text: 'for later' }], sendAt: Date.now() + 3_600_000 })
+  await client.call('session/startRecovery/begin', { id: randomUUID(), text: 'Fix the parser', input: [{ type: 'text', text: 'Fix the parser' }], runtime: 'outlives', routeId: null,
+    place: { cwd: dir, whole: true }, detail: 'HarnessDesk was closed or reloaded before this message was sent.' })
+  const { host } = first
+  assert.deepEqual([host.workingConversations(), host.startsInWindows(), host.startsAreKept(), host.workLeftRunning()],
+    [2, 1, true, { chats: 1, work: '“Run npm run dev” and “Explore”', several: true }])
   client.close()
   await halt(first)
   const again = await start({ catalogRefreshMs: 0 }, first.stateDir, agent())
@@ -260,4 +268,7 @@ test('work that a quit ended reads as stopped after the next start', async t => 
   t.after(() => reader.close())
   const { turns } = await reader.call('session/read', { runtime: 'outlives', sessionId: id }) as Session
   assert.deepEqual(told(turns), { lines: ['“Run npm run dev” stopped when HarnessDesk quit.'], helpers: ['completed stopped'] })
+  const queue = again.host.registry.queues().find(one => one.sessionId === id)?.queue
+  assert.deepEqual([queue?.status, queue?.messages.flatMap(one => one.input.map(part => part.type === 'text' ? part.text : ''))], ['waiting', ['for later']], 'the timed message is kept, and still goes at its time')
+  assert.deepEqual((await reader.call('session/startRecovery/list', {}) as readonly { text: string }[]).map(one => one.text), ['Fix the parser'], 'and the new chat\'s message is in the Inbox')
 })
