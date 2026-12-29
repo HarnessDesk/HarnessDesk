@@ -82,17 +82,15 @@ const startOver = (since: Clock): void => {
    handle it does not move. One that does not (a test page) counts from now. */
 const timeOf = (event: Event): number => event.timeStamp > 0 && event.timeStamp <= performance.now() ? event.timeStamp : performance.now()
 
-/** `run` is the presses on one spot that led up to it, none longer ago than an answer has to stand. */
-type Press = { readonly at: number; readonly on: Node; readonly x: number; readonly y: number; readonly run: readonly Press[] }
+type Press = { readonly at: number; readonly on: Node; readonly x: number; readonly y: number }
 /** Two presses this close together are on one spot. */
 const SPOT_PX = 4
-const pressed = (event: globalThis.MouseEvent, last: Press | null): Press => {
-  const at = timeOf(event), { clientX: x, clientY: y } = event
-  const again = last !== null && at >= last.at && Math.abs(x - last.x) <= SPOT_PX && Math.abs(y - last.y) <= SPOT_PX
-  return { at, on: event.target as Node, x, y, run: again ? [...last.run, { ...last, run: [] }].filter(one => at - one.at < ANSWER_SETTLE_MS) : [] }
-}
+const pressed = (event: globalThis.MouseEvent): Press => ({ at: timeOf(event), on: event.target as Node, x: event.clientX, y: event.clientY })
+/** The presses no longer ago than an answer has to stand, wherever they were. */
+let recent: readonly Press[] = []
+const besides = (press: Press, answer: Element): boolean => recent.some(one => one !== press
+  && Math.abs(press.x - one.x) <= SPOT_PX && Math.abs(press.y - one.y) <= SPOT_PX && answerOf(one.on) !== answer)
 const answerOf = (on: Node): Element | null => (on as Element).closest?.(ANSWERS) ?? null
-let last: Press | null = null
 let down: Press | null = null
 let clicked: Press | null = null
 const cards = new Set<(press: Press, event: Event) => void>()
@@ -104,7 +102,8 @@ export const pressRefused = (event: Event): boolean => refused.has(event)
 if (typeof window !== 'undefined') {
   // Heard first of all, so a card has judged a press before anything else hears of it.
   window.addEventListener('pointerdown', (event) => {
-    last = down = pressed(event, last)
+    const press = down = pressed(event)
+    recent = [...recent.filter(one => press.at >= one.at && press.at - one.at < ANSWER_SETTLE_MS), press]
     for (const judge of cards) judge(down, event)
   }, true)
   // A click takes the press that led to it; one made without a press has none.
@@ -155,7 +154,7 @@ export const useAnswerPress = (request: string | undefined) => {
       if (!surface.contains(press.on)) return
       const answer = answerOf(press.on)
       // Right after a press on something else at this spot, it belongs to that one.
-      const taken = !early(press.at, answer) && !(answer && press.run.some(one => answerOf(one.on) !== answer))
+      const taken = !early(press.at, answer) && !(answer && besides(press, answer))
       if (!taken) refused.add(event)
       judged.current = { press, request, taken }
     }

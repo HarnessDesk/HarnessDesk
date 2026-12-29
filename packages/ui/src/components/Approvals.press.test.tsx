@@ -264,6 +264,25 @@ it.each([[[0, 500], 650], [[0, 300], 620], [[0, 200, 400], 650]])('takes no pres
   expect(respond).toHaveBeenCalledOnce()
 })
 
+it('still knows of a press on something else at that spot after one beside it', () => {
+  show([command('a')])
+  stood()
+  const { left, top, width, height } = button('Run it').getBoundingClientRect()
+  const at = (x: number) => {
+    const row = document.createElement('div')
+    document.body.append(row)
+    row.getBoundingClientRect = () => ({ left: left + x, top, width, height }) as DOMRect
+    for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) fire(row, type)
+    row.remove()
+  }
+  at(0)
+  wait(200)
+  at(30)
+  wait(200)
+  press('Run it')
+  expect(respond).not.toHaveBeenCalled()
+})
+
 it('does not refuse for good somebody who goes on pressing', () => {
   show([command('a')])
   stood()
