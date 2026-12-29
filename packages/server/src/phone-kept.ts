@@ -6,7 +6,8 @@ import type { SessionPicksEntry } from './session-picks.js'
  * keeps for it across a restart and puts back when the next message opens it (`#restoreRestedPicks`), each with its
  * one value. The model by the name it had, unless the agent is known to offer it no more. The desk's own Approvals,
  * unless something stands over the conversation that decides it (`held`). An agent's own permission mode is left out:
- * the agent says what it brings a conversation back on, and that can be more careful than what was kept (D111).
+ * it is put back only where that is known not to widen what the agent brings the conversation back on, and only the
+ * open can tell (`widening`).
  */
 export const keptOptions = (saved: SessionPicksEntry | null, offered: readonly { readonly id: string }[] | null | undefined, held: boolean): ConfigOption[] => {
   const picks = saved?.picks ?? {}, id = Object.keys(picks).find(one => one === 'model' || saved?.categories?.[one] === 'model')

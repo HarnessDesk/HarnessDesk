@@ -13,7 +13,7 @@ A chat nobody held open named another model on the phone and in the browser than
 
 - **Read as the window's read is.** The phone's read lays the kept choice over what the agent answered, by the same rule, and no longer takes what the record was last told for a chat that is not open.
 - **Without a list, only what the desk decides itself.** After a restart the desk keeps the model by its name, and its own Approvals. Both are put back before the next message, so both are shown, the model only while the agent is not known to have dropped it.
-- **An agent's own permission mode is left out there.** The agent says what it brings a chat back on, and that can be more careful than what was last seen. A wrong word about permissions is worse than none. So is a Team seat's, an Agent's and a read-only chat's, which take theirs from how they were opened.
+- **An agent's own permission mode is left out there.** The desk keeps it too, and puts it back only where the agent's own list shows that this lets it do no more than what it came back on, which can be more careful than what was last seen. Only opening the chat tells. A wrong word about permissions is worse than none. So is a Team seat's, an Agent's and a read-only chat's, which take theirs from how they were opened.
 - **Rejected:** opening the chat to ask. Reading never starts work.
 
 **The rule:** what a reader is told a chat runs on is what the next message runs on, proved by the message, or it is left out.

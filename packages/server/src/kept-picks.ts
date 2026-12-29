@@ -1,5 +1,40 @@
 import { refuseOptionValue, type ConfigOption, type OptionValue, type Session } from '@harnessdesk/protocol'
 
+import { isSwitchPermission } from './switch-permissions.js'
+
+const RISK: Readonly<Record<string, number>> = { elevated: 1, high: 2 }
+
+/** What putting a kept value back would do to how much the agent may do, compared with the value its control holds now. */
+export type Widening = 'wider' | 'notWider' | 'unknown'
+
+/**
+ * Whether `value` would let the agent do more than the value its permission control holds now, as far as the control
+ * says: leaving its planning mode is wider and going to it is not; then the adapter's own order from careful to wide,
+ * where both values are in it; then the marks on its choices, where they differ. Anything else cannot be told, and
+ * `unknown` is never read as "not wider".
+ *
+ * It is asked of a pick kept in a file, when a conversation is opened after the app started again. The agent may have
+ * been made more careful since, in its own window, and the file cannot know. So what the file holds is put back only
+ * where that is known to leave the conversation as careful as its agent brought it back, or more; a wider one is left
+ * as it came back; one that cannot be told is put to the person (`UnplacedPicks`).
+ *
+ * `permission` is whether the control is one: by what it is, or by the pick having been kept as one (a control with
+ * the id `mode` and no category is one).
+ */
+export const widening = (option: ConfigOption, value: OptionValue, permission: boolean = isSwitchPermission(option)): Widening => {
+  if (value === option.currentValue) return 'notWider'
+  if (option.type === 'boolean') return option.category === '_permissions' && value === true ? 'wider' : 'notWider'
+  if (!permission) return 'notWider'
+  if (typeof value !== 'string') return 'unknown'
+  const plan = option.collaboration?.planValue
+  if (plan !== undefined && value === plan) return 'notWider'
+  if (plan !== undefined && option.currentValue === plan) return 'wider'
+  const order = option.carefulOrder
+  if (order?.includes(value) && order.includes(option.currentValue)) return order.indexOf(value) > order.indexOf(option.currentValue) ? 'wider' : 'notWider'
+  const risk = (one: string): number => RISK[option.choices.find(choice => choice.value === one)?.risk ?? ''] ?? 0
+  return risk(value) > risk(option.currentValue) ? 'wider' : risk(value) < risk(option.currentValue) ? 'notWider' : 'unknown'
+}
+
 /**
  * A conversation read while the desk holds no handle of it, said as its next
  * message will run.
@@ -22,13 +57,13 @@ import { refuseOptionValue, type ConfigOption, type OptionValue, type Session } 
 export const withKeptPicks = <S extends Pick<Session, 'settings' | 'options'>>(
   session: S,
   kept: Readonly<Record<string, unknown>> | undefined,
-  refused: (optionId: string, value: OptionValue) => string | null = () => null,
+  refused: (option: ConfigOption, value: OptionValue) => string | null | boolean = () => null,
 ): S => {
   if (!kept || !session.options) return session
   const place = (option: ConfigOption): OptionValue | undefined => {
     if (!Object.hasOwn(kept, option.id)) return undefined
     const value = kept[option.id] as OptionValue
-    return value === option.currentValue || refused(option.id, value) || refuseOptionValue(option, value) ? undefined : value
+    return value === option.currentValue || refused(option, value) || refuseOptionValue(option, value) ? undefined : value
   }
   const isModel = (option: ConfigOption): boolean => option.id === 'model' || option.category === 'model'
   const modelMoves = session.options.some(option => isModel(option) && place(option) !== undefined)
@@ -48,3 +83,17 @@ export const withKeptPicks = <S extends Pick<Session, 'settings' | 'options'>>(
   if (!changed) return session
   return { ...session, options, ...(model !== undefined && session.settings ? { settings: { ...session.settings, model } } : {}) }
 }
+
+/** What an open could not put back of a conversation's kept picks, and has not been settled since (`Host`'s `#unplacedPicks`). */
+export interface UnplacedPicks {
+  /** The words for a model that had no place. */
+  model?: string
+  /** By option id: the permission the desk kept, which stays the one in its file while the hold stands. `gone`: the control itself is no longer there. */
+  readonly permissions: Map<string, { readonly words: string; readonly value: string; readonly label?: string; readonly gone: boolean }>
+  /** The person has been told, by a message that was refused: the next one goes. */
+  said?: boolean
+}
+
+/** A hold in words: the model first, then each permission. */
+export const unplacedWords = (held: UnplacedPicks): string =>
+  [...(held.model !== undefined ? [held.model] : []), ...[...held.permissions.values()].map(one => one.words)].join(' ')
