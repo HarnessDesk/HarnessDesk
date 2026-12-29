@@ -555,7 +555,7 @@ it('settings are a short first page; the seldom-used ones each open their own, w
   for (const name of ['Save permissions', 'Save allowances']) expect(button(name).closest('[data-slot="row"]')).not.toBeNull()
 })
 
-it.each(['2', 'Escape'])('guards typed-through %s after explicit decision navigation takes focus', async key => {
+it.each(['1', '2'])('guards typed-through %s after explicit decision navigation takes focus', async key => {
   vi.useFakeTimers()
   try {
     const base = leadProjection(), { store, focusDecision } = await mount({ ...base, wayOut: 'decide-plan', thread: { ...base.thread, cards: [leadPlan] } })

@@ -325,3 +325,48 @@ it('answers a press with no place on the screen at once, as a screen reader make
   expect(respond).toHaveBeenCalledOnce()
 
 })
+
+const interrupt = () => (stores.get(root) as unknown as { interrupt: ReturnType<typeof vi.fn> }).interrupt
+
+it.each(Object.keys(KINDS).flatMap(kind => [[kind, 'overlay'], [kind, 'docked']] as const))('answers nothing on Escape and leaves the turn running, for a %s card (%s)', (kind, placement) => {
+  show([KINDS[kind]!], placement)
+  wait(1_200)
+  act(() => card().focus())
+  wait(1_200)
+  for (let at = 0; at < 3; at += 1) { key('Escape'); wait(700) }
+  // From the message box as well, where Escape is Stop while nothing waits for an answer.
+  act(() => composer().focus())
+  type('wait')
+  for (let at = 0; at < 3; at += 1) { act(() => composer().focus()); key('Escape'); wait(700) }
+  expect(respond).not.toHaveBeenCalled()
+  expect(interrupt()).not.toHaveBeenCalled()
+  expect(composer().value).toBe('wait')
+  expect(card()).not.toBeNull()
+})
+
+it('never ends the turn with Escape on a card whose only other answer ends it', () => {
+  show([{ ...command(), options: [{ id: 'yes', label: 'Allow', intent: 'approve' }, { id: 'end', label: 'Cancel turn', intent: 'cancel' }] } as unknown as Approval])
+  wait(1_200)
+  key('Escape')
+  expect(respond).not.toHaveBeenCalled()
+  expect(interrupt()).not.toHaveBeenCalled()
+})
+
+it('stops the turn from the message box again once the request is answered', () => {
+  show([command()])
+  wait(1_200)
+  show([])
+  act(() => composer().focus())
+  key('Escape')
+  expect(interrupt()).toHaveBeenCalledOnce()
+})
+
+it('answers nothing with Escape on Dex’s question', () => {
+  const approve = vi.fn(), decline = vi.fn()
+  act(() => root.render(<LeadDecision id="plan" title="Review plan" pending={false} onApprove={approve} onDecline={decline} />))
+  act(() => card().focus())
+  wait(1_200)
+  key('Escape')
+  expect(approve).not.toHaveBeenCalled()
+  expect(decline).not.toHaveBeenCalled()
+})

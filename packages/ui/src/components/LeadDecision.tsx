@@ -23,6 +23,6 @@ export const LeadDecision = ({ id, type, title, pending, onApprove, onDecline, o
     ...(onDecline ? [{ id: 'decline', label: 'Decline', shortcut: NO_KEY, placement: 'safe' as const, disabled: pending, pending, onSelect: onDecline }] : []),
     ...(onOpenPr ? [{ id: 'open-pr', label: 'Accept and open PR', placement: 'proceed' as const, disabled: pending, pending, onSelect: onOpenPr }] : []),
   ]
-  useApprovalKeys(scope, true, actions, pending ? undefined : onDecline, false)
+  useApprovalKeys(scope, true, actions, false)
   return <div data-lead-decision={id} data-lead-decision-type={type}><ApprovalDialog ref={node => { scope.current = node; focusRef?.(node) }} title={title} icon={review ? null : <AlertIcon />} focused={false} focusKey={id} placement="docked" dockPrimaryAction={type === 'result' && link ? 'open' : undefined} review={review ? { disclosure: 'Publication options', actionId: 'open-pr', expanded, toggle: () => setExpanded(value => !value) } : undefined} actions={actions}>{evidence ?? detail ?? null}</ApprovalDialog></div>
 }

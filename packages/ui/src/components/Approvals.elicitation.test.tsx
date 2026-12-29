@@ -118,7 +118,7 @@ describe('Approvals elicitation (#384)', () => {
     })
   })
 
-  it('submits a cancel decision when pressing Escape', async () => {
+  it('answers nothing when pressing Escape', async () => {
     const store = mount(elicitationApproval)
     await settled()
 
@@ -126,8 +126,6 @@ describe('Approvals elicitation (#384)', () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
     })
 
-    expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'elicitation-1', {
-      type: 'cancel',
-    })
+    expect(store.respondToApproval).not.toHaveBeenCalled()
   })
 })

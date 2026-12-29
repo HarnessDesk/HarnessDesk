@@ -393,6 +393,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
      sending, queueing and the placeholder still read the turn as over. */
   // A first message on its way is stopped by the same button, and comes back into the box.
   const stoppable = session ? isStoppable(session) : draftStarting
+  const asked = snapshot.approvals.some(entry => entry.key === key)
   /* One stop at a time: from the press until the turn has actually stopped,
      Stop says it is stopping and takes no second press. And Stop appears in the
      exact place Send just was, so the second click of a double-click on Send
@@ -1128,13 +1129,15 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
       // And Escape stops a turn only. Work the agent left running after its
       // turn — a dev server, a watcher — is ended by Stop itself, never by a
       // key pressed while typing (an Escape meant for Find killed a preview).
+      // Nor while a request waits for an answer here: that Escape is meant for
+      // its card, which stands over this box, and it answers nothing there.
       if (event.key === 'Escape' && !event.nativeEvent.isComposing
         && !event.currentTarget.closest('[inert], [hidden], [data-hidden]')) {
         if (answerEscape()) {
           event.preventDefault()
           return
         }
-        if (stoppable
+        if (stoppable && !asked
           && !event.currentTarget.closest('[data-slot="side-by-side-tile"][data-expanded]')) {
           event.preventDefault()
           stop()
@@ -1149,7 +1152,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
         void submit(event.metaKey || event.ctrlKey ? 'now' : 'auto')
       }
     },
-    [active, attachments.length, canType, endChord, items, key, menuOpen, pick, session, stop, submit, trigger.kind, stoppable],
+    [active, attachments.length, asked, canType, endChord, items, key, menuOpen, pick, session, stop, submit, trigger.kind, stoppable],
   )
 
   // A review action elsewhere — "revise this file" in the changes panel, or

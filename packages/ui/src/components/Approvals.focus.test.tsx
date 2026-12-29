@@ -219,34 +219,11 @@ it('takes no digit of the sentence for the next card either, nor from a key held
   }
 })
 
-it('holds Escape up for no longer than the sentence, however often it is pressed', () => {
-  vi.useFakeTimers()
-  nothingTyped()
-  const composer = document.createElement('textarea')
-  document.body.appendChild(composer)
-  const press = (key: string, at: Element): void => {
-    act(() => { at.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })) })
-  }
-  try {
-    mount('pane-1', null)
-    composer.focus()
-    press('p', composer)
-    const store = mount('pane-1')
-    for (let at = 0; at < 8; at += 1) { press('Escape', card()!); vi.advanceTimersByTime(200) }
-    expect(store.respondToApproval).not.toHaveBeenCalled()
-    press('Escape', card()!)
-    expect(store.respondToApproval).toHaveBeenCalledOnce()
-  } finally {
-    vi.useRealTimers()
-    composer.remove()
-  }
-})
-
 it('leaves the keys alone while something covers the card', async () => {
   /* A sidebar floating over a narrow window makes the pane under it inert.
-     The keys are the sidebar's then: Escape is how it is put away, and denying
-     a command nobody can see with the same press would be the worst answer
-     that key could give. A digit typed into its filter is only a digit. */
+     The keys are the sidebar's then: Escape is how it is put away, and a
+     digit typed into its filter is only a digit, never an answer to a command
+     nobody can see. */
   const store = mount('pane-1')
   await settled()
   container.setAttribute('inert', '')
@@ -259,37 +236,33 @@ it('leaves the keys alone while something covers the card', async () => {
   }
   expect(store.respondToApproval).not.toHaveBeenCalled()
 
-  // Uncovered, the fastest safe answer is one key away again.
+  // Uncovered, no is one key away again.
   container.removeAttribute('inert')
   act(() => {
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true, cancelable: true }))
   })
   expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'ask-1', { type: 'option', optionId: 'no' })
 })
 
-it('leaves an Escape alone that something else has already spent', async () => {
+it('leaves a key alone that something else has already spent', async () => {
   /* A menu open elsewhere — the sidebar's account menu, beside a pending
-     approval in a wide window — takes Escape to close itself and says so. On
-     the document, whichever listener came first answered, and the press that
-     closed the menu denied the command as well; measured in a real engine. A
-     denial cannot be taken back. */
+     approval in a wide window — takes a key for itself and says so. On the
+     document, whichever listener came first answered, and the press meant for
+     the menu denied the command as well; measured in a real engine. */
   const store = mount('pane-1')
   await settled()
-  // Registered after the card's, as a menu opened later would be.
-  const spend = (event: KeyboardEvent): void => {
-    if (event.key === 'Escape') event.preventDefault()
-  }
-  document.addEventListener('keydown', spend)
-  act(() => {
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+  const digit = () => act(() => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true, cancelable: true }))
   })
+  // Registered after the card's, as a menu opened later would be.
+  const spend = (event: KeyboardEvent): void => event.preventDefault()
+  document.addEventListener('keydown', spend)
+  digit()
   document.removeEventListener('keydown', spend)
   expect(store.respondToApproval).not.toHaveBeenCalled()
 
-  // Unspent, the fastest safe answer is still one key away.
-  act(() => {
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
-  })
+  // Unspent, it is still an answer.
+  digit()
   expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'ask-1', { type: 'option', optionId: 'no' })
 })
 

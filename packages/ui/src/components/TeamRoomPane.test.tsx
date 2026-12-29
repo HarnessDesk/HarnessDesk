@@ -3092,9 +3092,7 @@ it('an approval arriving mid-sentence keeps the draft, caret and scroll position
 
 /**
  * Inside the card too, a field's number keys are the field's: a typed "1" in a
- * free-text answer must never approve a command. Escape is not one of them: in
- * an empty field it dismisses, as the overlay does, and Approvals.userInput.test
- * pins that.
+ * free-text answer must never approve a command.
  */
 it.each(['input', 'textarea', 'contenteditable'])('a key typed in a %s inside the docked card never answers it', async (kind) => {
   const { store, respondToApproval } = triggerRig(PENDING)

@@ -83,7 +83,26 @@ test('a stdin approval (0.153.0) is input to the running command, never a comman
   assert.equal(approval.input, 'y\n')
   assert.equal(approval.command, 'npm run release')
   assert.equal(approval.cwd, '/w')
-  assert.deepEqual(approval.options.map((option) => option.intent), ['approve', 'cancel'])
+  assert.deepEqual(approval.options.map((option) => option.intent), ['approve', 'deny', 'cancel'])
+})
+
+test('a command offered only yes or the end of the turn has a plain no as well', () => {
+  const { approval, raw } = mapCommandApproval('r2', params({ command: 'ls ..', cwd: '/w', availableDecisions: ['accept', 'cancel'] }))
+  assert.equal(approval.type, 'command')
+  if (approval.type !== 'command') return
+  assert.deepEqual(approval.options.map(({ label, intent }) => [label, intent]), [['Allow', 'approve'], ['Deny', 'deny'], ['Cancel turn', 'cancel']])
+  // Each answer says to Codex what its button says to the person.
+  assert.deepEqual(approval.options.map((option) => raw.get(option.id)), ['accept', 'decline', 'cancel'])
+})
+
+test('a plain no is added once, and only beside the end of the turn', () => {
+  const said = (availableDecisions: ('accept' | 'acceptForSession' | 'decline' | 'cancel')[]) => {
+    const { approval, raw } = mapCommandApproval('r2', params({ command: 'ls', cwd: '/w', availableDecisions }))
+    return approval.type === 'command' ? approval.options.map((option) => raw.get(option.id)) : []
+  }
+  assert.deepEqual(said(['accept', 'decline', 'cancel']), ['accept', 'decline', 'cancel'])
+  assert.deepEqual(said(['accept', 'acceptForSession', 'decline']), ['accept', 'acceptForSession', 'decline'])
+  assert.deepEqual(said(['accept']), ['accept'])
 })
 
 test('a stdin approval whose command was never seen still says what it is', () => {

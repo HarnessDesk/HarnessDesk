@@ -270,9 +270,8 @@ const PermissionBody = ({ approval, hideSummary = false, sentences, home, projec
  *
  * Enter in a field sends the card when it holds only that one question, and
  * something is typed; with several questions, Enter would send the others
- * unanswered, so it does nothing. Escape in a field with words in it only
- * leaves the field, so a slip of the key never throws the words away: a
- * second Escape, or one in an empty field, dismisses as anywhere else.
+ * unanswered, so it does nothing. Escape leaves the field for the card and
+ * keeps the words.
  */
 const UserInputBody = ({
   approval,
@@ -321,10 +320,9 @@ const UserInputBody = ({
               onKeyDown={(event) => {
                 if (event.nativeEvent.isComposing) return
                 const field = event.currentTarget
-                if (event.key === 'Escape' && field.value !== '') {
+                if (event.key === 'Escape') {
                   event.preventDefault()
                   field.blur()
-                  // Back to the card, so the next Escape is the card's.
                   field.closest<HTMLElement>('[role="dialog"], [data-slot="approval-card"]')?.focus()
                 } else if (event.key === 'Enter' && !event.repeat && approval.questions.length === 1 && field.value.trim() !== '') {
                   event.preventDefault()
@@ -358,7 +356,7 @@ interface ApprovalsProps {
  * belongs to the agent that asked, and the dialog sits over its transcript so
  * there is never a question of which conversation is asking. Keyboard
  * shortcuts answer only in the focused pane — two agents asking at once must
- * not share one Escape key.
+ * not share one key.
  *
  * `placement="docked"` draws the same question as an inline card rather than
  * over the pane — the room's own use, where the thread belongs to everyone
@@ -413,7 +411,7 @@ const NO_ANSWERS: readonly never[] = []
 /** The card in place of one that could not be drawn: it answers nothing, and what is typed on it is not lost either. */
 const Undrawn = (props: Omit<ComponentProps<typeof ApprovalDialog>, 'ref'>) => {
   const scope = useRef<HTMLDivElement>(null)
-  useApprovalKeys(scope, true, NO_ANSWERS, undefined, props.placement !== 'docked' && props.focused)
+  useApprovalKeys(scope, true, NO_ANSWERS, props.placement !== 'docked' && props.focused)
   return <ApprovalDialog ref={scope} {...props} />
 }
 
@@ -561,8 +559,8 @@ const ApprovalCard = ({ placement, takeFocus, requester, mine, focused }: Requir
     const ordered = approvalChoiceOrder(options)
     return [...ordered.filter(option => placementOf(option) === 'safe'), ...ordered.filter(option => placementOf(option) === 'proceed')]
   }, [options, placementOf])
-  /* A refusal can carry words where the approval offers one: the same deny
-     the Escape key gives, then the reason in the person's own words: in this turn where the agent takes one, else next. */
+  /* A refusal can carry words where the approval offers one: the same plain
+     deny, then the reason in the person's own words: in this turn where the agent takes one, else next. */
   const denyOption = approval && (approval.type === 'command' || approval.type === 'fileChange' || approval.type === 'permission')
     ? options.find(option => option.intent === 'deny' && option.wantsReason) ?? options.find(option => option.intent === 'deny')
     : undefined
@@ -611,9 +609,7 @@ const ApprovalCard = ({ placement, takeFocus, requester, mine, focused }: Requir
     () => actionOptions.flatMap(option => keys.has(option.id) ? [{ shortcut: keys.get(option.id), onSelect: () => pick(option) }] : []),
     [actionOptions, keys, pick],
   )
-  useApprovalKeys(scope, Boolean(approval) && attachmentModal === null, keyActions,
-    () => { const deny = options.find(option => option.intent === 'deny') ?? options.at(-1); if (deny && deny === denyOption && reasoning) void submitReason(); else if (deny) choose(deny) },
-    !docked && focused)
+  useApprovalKeys(scope, Boolean(approval) && attachmentModal === null, keyActions, !docked && focused)
 
   if (!approval || !reach) return null
 
@@ -663,7 +659,7 @@ const ApprovalCard = ({ placement, takeFocus, requester, mine, focused }: Requir
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing) return
             if (event.key === 'Escape') {
-              // Back to the buttons, and nothing is answered: the card's own Escape is a deny.
+              // Back to the buttons, and nothing is answered.
               event.preventDefault()
               if (request) unsentReasons.delete(request)
               setReasoning(false)

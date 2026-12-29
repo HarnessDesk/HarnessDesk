@@ -2033,8 +2033,8 @@ after the chosen ones. A blank field sends nothing. **Send** and
 that opens while a sentence is being typed waits for a pause before it takes
 the keyboard, and words typed on it go back to the box they were for. Enter in
 the field sends a card of one question once something is typed, and does
-nothing on a card of several. Escape in a field with words in it leaves the
-field and keeps the words; the next Escape dismisses the card.
+nothing on a card of several. Escape in the field leaves it for the card and
+keeps the words.
 
 **Attach** is available on cards that accept a typed answer. Choose an image
 or find a workspace file where the conversation supports it. You can also
@@ -2556,6 +2556,9 @@ Escape, Tab or a click outside leave it on the picker.
   not an answer that lasts (for this session, always), not **Cancel turn**, not
   **Open changes** or **Accept and open PR**. Enter and the space bar press the button that has the focus, once the
   card has stood.
+- Escape answers no request and never ends the turn, on the card or in the
+  message box while a request waits there. **Stop** still ends the turn.
+- A command always offers a plain **Deny** where it offers **Cancel turn**.
 - A tool confirmation reads **Run this tool?**, with the server, tool and
   arguments, and offers **Allow once** and **Decline**. A phone or browser
   can allow the call once when it can show the complete request. A tool
@@ -2620,8 +2623,9 @@ turn**, so the steer is visible before the click; ⌘-clicking it steers. A
 pointer needs no chord: while the turn can take what is typed, a quiet **Add
 to this turn** button sits inboard of the queue button. Escape
 in the composer stops the running turn and keeps the draft — except in an
-expanded side-by-side tile, where Escape closes the tile, and while the find
-bar is open, which Escape closes first. Escape never ends background work the
+expanded side-by-side tile, where Escape closes the tile, while the find
+bar is open, which Escape closes first, and while a request waits for an answer
+in this chat. Escape never ends background work the
 agent left running after its turn (a dev server, a watcher): only the Stop
 button does. Stop ignores the
 second click of a double-click and the tail of the click that sent the

@@ -123,13 +123,6 @@ it('answers its keys and takes the focus while a side panel holds the focus (#23
   expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'ask-1', { type: 'option', optionId: 'yes' })
 })
 
-it('answers Escape while a side panel holds the focus (#2382)', async () => {
-  const store = mount(command, { kind: 'changes' })
-  await settled()
-  press('Escape')
-  expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'ask-1', { type: 'option', optionId: 'no' })
-})
-
 it('leaves its keys alone while a docked conversation holds the focus, so two agents never share one key', async () => {
   const store = mount(command, { kind: 'conversation', session: sessionKey(RUNTIME, 'session-2') })
   await settled()

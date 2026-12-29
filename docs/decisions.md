@@ -13618,3 +13618,16 @@ The numbers followed the order the answers were drawn in. So 2 was Yes on one ca
 - **Not changed:** which button is the filled one. For a write outside the project that is still Yes.
 
 **The rule:** a new card with a yes and a no takes its digits from `answerKeys`, or `NO_KEY` and `YES_KEY`. A card without them has no digits.
+
+## Escape is no answer — 2026-12-29
+
+A person pressed Escape to put a request aside and read the sentence behind it. The agent had offered only yes and the end of the turn, Escape took the last answer in the list, and the turn was over. There was no plain no to press either.
+
+- **Escape on a request does nothing.** Everywhere else it closes something without a decision, so nobody expects a decision of it here. It does not refuse, does not cancel a question and does not end the turn. The same on Lead's card.
+- **In a field on the card it leaves the field** for the card and keeps the words. In "Deny with a reason…" it closes the field, as before.
+- **In the message box it does not stop the turn while a request waits there.** The card stands over the box and the keyboard goes between them, so an Escape meant for the card would land on Stop. The Stop button works all along, and Escape is Stop again once the request is answered.
+- **A plain no beside the end of the turn.** Codex offers many commands with yes and cancel alone. Its `decline` is a decision for every command, so the adapter adds it, and the phone then shows Deny as well where it had only Cancel turn.
+- **Rejected:** hiding the card on Escape. The request would still hold the turn with nothing on screen to say so, and it needs a way back that nobody has learned.
+- **What it costs.** Refusing with one key is 1, not Escape.
+
+**The rule:** a key that puts things aside elsewhere never decides anything on a request.

@@ -474,49 +474,17 @@ it('Enter in the field sends a card of one question, once something is typed', (
   })
 })
 
-it('Escape in a field with words in it only leaves the field; the next Escape dismisses', async () => {
-  const store = mount(oneTyped())
-  const field = fields()[0]!
-  act(() => field.focus())
-  typeInto(field, 'jane/typed')
-  expect(press(field, 'Escape').defaultPrevented).toBe(true)
-  expect(store.respondToApproval).not.toHaveBeenCalled()
-  expect(document.activeElement).not.toBe(field)
-  expect(field.value).toBe('jane/typed')
-  await settled()
-  press(document.activeElement ?? document.body, 'Escape')
-  expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'user-input-typed', { type: 'cancel' })
-})
-
-it('Escape in an empty field dismisses at once', async () => {
-  const store = mount(oneTyped())
+it.each([['overlay', 'jane/typed'], ['overlay', ''], ['docked', 'jane/typed'], ['docked', '']] as const)('Escape in the field leaves it for the card and answers nothing (%s, "%s")', async (placement, words) => {
+  const store = mount(oneTyped(), info, placement)
   await settled()
   const field = fields()[0]!
   act(() => field.focus())
-  press(field, 'Escape')
-  expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'user-input-typed', { type: 'cancel' })
-})
-
-it('docked: Escape in a field with words in it leaves the field for the card; the next Escape dismisses', async () => {
-  const store = mount(oneTyped(), info, 'docked')
-  const field = fields()[0]!
-  act(() => field.focus())
-  typeInto(field, 'jane/typed')
+  if (words) typeInto(field, words)
   expect(press(field, 'Escape').defaultPrevented).toBe(true)
-  expect(store.respondToApproval).not.toHaveBeenCalled()
-  const card = document.querySelector<HTMLElement>('[data-slot="approval-card"]')!
+  const card = document.querySelector<HTMLElement>('[role="dialog"], [data-slot="approval-card"]')!
   expect(document.activeElement).toBe(card)
-  expect(field.value).toBe('jane/typed')
+  expect(field.value).toBe(words)
   await settled()
   press(card, 'Escape')
-  expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'user-input-typed', { type: 'cancel' })
-})
-
-it('docked: Escape in an empty field dismisses at once', async () => {
-  const store = mount(oneTyped(), info, 'docked')
-  await settled()
-  const field = fields()[0]!
-  act(() => field.focus())
-  press(field, 'Escape')
-  expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'user-input-typed', { type: 'cancel' })
+  expect(store.respondToApproval).not.toHaveBeenCalled()
 })
